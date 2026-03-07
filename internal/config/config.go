@@ -27,7 +27,12 @@ type Config struct {
 func LoadFromPath(path string) (*Config, error) {
 	cfg := defaults()
 
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
+	_, statErr := os.Stat(path)
+	if statErr != nil && os.IsNotExist(statErr) {
+		// File doesn't exist, return defaults
+	} else if statErr != nil {
+		return nil, statErr
+	} else {
 		if _, err := toml.DecodeFile(path, cfg); err != nil {
 			return nil, err
 		}
