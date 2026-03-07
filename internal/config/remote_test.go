@@ -61,6 +61,7 @@ func TestNormalizeRemoteURL(t *testing.T) {
 		{"ssh protocol", "ssh://git@github.com/acme/app.git", "github.com/acme/app"},
 		{"ssh protocol no .git", "ssh://git@github.com/acme/app", "github.com/acme/app"},
 		{"https trailing slash", "https://github.com/acme/app/", "github.com/acme/app"},
+		{"ssh with port", "ssh://git@gitlab.corp.com:2222/team/repo.git", "gitlab.corp.com/team/repo"},
 		{"already normalized", "github.com/acme/app", "github.com/acme/app"},
 		{"empty string", "", ""},
 	}

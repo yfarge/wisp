@@ -34,10 +34,16 @@ func NormalizeRemoteURL(raw string) string {
 		s = s[at+1:]
 	}
 
-	// Convert colon syntax (git@host:path) to slash
+	// Convert colon syntax (git@host:path) to slash, handling host:port/path
 	if colon := strings.Index(s, ":"); colon != -1 {
 		rest := s[colon+1:]
-		if !strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, "//") {
+		if strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, "//") {
+			// Already slash-separated (e.g., after stripping ssh:// protocol)
+		} else if slash := strings.Index(rest, "/"); slash != -1 && isNumeric(rest[:slash]) {
+			// Port number: host:port/path -> host/path
+			s = s[:colon] + rest[slash:]
+		} else {
+			// Colon syntax: host:owner/repo -> host/owner/repo
 			s = s[:colon] + "/" + rest
 		}
 	}
@@ -49,6 +55,18 @@ func NormalizeRemoteURL(raw string) string {
 	s = strings.TrimRight(s, "/")
 
 	return s
+}
+
+func isNumeric(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // SetupCommandsForRepo returns the setup commands for the repo matching the
