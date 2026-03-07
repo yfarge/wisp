@@ -80,6 +80,7 @@ func RunCreate(args []string) {
 	// Run setup commands only if we just created the worktree
 	if !wtExisted {
 		remoteURL := config.DetectRemoteURL()
+		log.Debug("detected remote", "url", remoteURL)
 		setupCmds := cfg.SetupCommandsForRepo(remoteURL)
 		for _, setupCmd := range setupCmds {
 			fmt.Printf("wt: running setup: %s\n", setupCmd)
