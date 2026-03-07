@@ -13,33 +13,42 @@ type Window struct {
 	Command string `toml:"command"`
 }
 
+type RepoConfig struct {
+	SetupCommands []string `toml:"setup_commands"`
+}
+
 type Config struct {
-	WorktreeDir    string   `toml:"worktree_dir"`
-	DefaultBaseRef string   `toml:"default_base_ref"`
-	Windows        []Window `toml:"windows"`
-	SetupCommands  []string `toml:"setup_commands"`
+	WorktreeDir    string                `toml:"worktree_dir"`
+	DefaultBaseRef string                `toml:"default_base_ref"`
+	Windows        []Window              `toml:"windows"`
+	Repos          map[string]RepoConfig `toml:"repos"`
+}
+
+func LoadFromPath(path string) (*Config, error) {
+	cfg := defaults()
+
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		if _, err := toml.DecodeFile(path, cfg); err != nil {
+			return nil, err
+		}
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	cfg.WorktreeDir = expandTilde(cfg.WorktreeDir, home)
+	return cfg, nil
 }
 
 func Load() (*Config, error) {
-	cfg := defaults()
-
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
 
 	path := filepath.Join(home, ".config", "wt", "config.toml")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		cfg.WorktreeDir = expandTilde(cfg.WorktreeDir, home)
-		return cfg, nil
-	}
-
-	if _, err := toml.DecodeFile(path, cfg); err != nil {
-		return nil, err
-	}
-
-	cfg.WorktreeDir = expandTilde(cfg.WorktreeDir, home)
-	return cfg, nil
+	return LoadFromPath(path)
 }
 
 func defaults() *Config {
@@ -51,7 +60,6 @@ func defaults() *Config {
 			{Name: "claude", Command: "claude"},
 			{Name: "terminal", Command: ""},
 		},
-		SetupCommands: nil,
 	}
 }
 
