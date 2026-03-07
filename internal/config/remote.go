@@ -37,3 +37,21 @@ func NormalizeRemoteURL(raw string) string {
 
 	return s
 }
+
+// SetupCommandsForRepo returns the setup commands for the repo matching the
+// given remote URL. Returns nil if no match is found.
+func (c *Config) SetupCommandsForRepo(remoteURL string) []string {
+	if len(c.Repos) == 0 {
+		return nil
+	}
+
+	normalized := NormalizeRemoteURL(remoteURL)
+	if normalized == "" {
+		return nil
+	}
+
+	if repo, ok := c.Repos[normalized]; ok {
+		return repo.SetupCommands
+	}
+	return nil
+}
