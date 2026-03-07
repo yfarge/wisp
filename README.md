@@ -72,12 +72,14 @@ command = "claude"
 name = "terminal"
 command = ""
 
-setup_commands = [
-  "npm install",
-]
+[repos."github.com/acme/frontend"]
+setup_commands = ["npm install"]
+
+[repos."github.com/acme/api"]
+setup_commands = ["go mod download", "cp .env.example .env"]
 ```
 
-All fields are optional. Defaults: worktrees in `~/worktrees`, three windows (editor, claude, terminal), no setup commands.
+All fields are optional. Defaults: worktrees in `~/worktrees`, three windows (editor, claude, terminal). Setup commands are configured per-repo, keyed by normalized git remote URL (protocol and `.git` suffix stripped).
 
 ## Plugins
 
