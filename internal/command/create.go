@@ -79,7 +79,18 @@ func RunCreate(args []string) {
 
 	// Run setup commands only if we just created the worktree
 	if !wtExisted {
-		// TODO: replace with per-repo setup commands (Task 4)
+		remoteURL := config.DetectRemoteURL()
+		setupCmds := cfg.SetupCommandsForRepo(remoteURL)
+		for _, setupCmd := range setupCmds {
+			fmt.Printf("wt: running setup: %s\n", setupCmd)
+			cmd := exec.Command("sh", "-c", setupCmd)
+			cmd.Dir = wtPath
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
+			if err := cmd.Run(); err != nil {
+				fatal("setup command failed (%s): %v", setupCmd, err)
+			}
+		}
 	}
 
 	// Hook: after-worktree-create
