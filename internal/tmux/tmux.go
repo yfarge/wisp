@@ -16,7 +16,6 @@ func CreateSession(name string, workdir string) error {
 	if SessionExists(name) {
 		return nil
 	}
-
 	cmd := exec.Command("tmux", "new-session", "-d", "-s", name, "-c", workdir)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -43,11 +42,16 @@ func SendCommand(session string, window string, command string) error {
 	return cmd.Run()
 }
 
+func SelectWindow(session string, index int) error {
+	target := session + ":0"
+	cmd := exec.Command("tmux", "select-window", "-t", target)
+	return cmd.Run()
+}
+
 func KillSession(name string) error {
 	if !SessionExists(name) {
 		return nil
 	}
-
 	cmd := exec.Command("tmux", "kill-session", "-t", name)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -58,7 +62,6 @@ func CurrentSession() string {
 	if os.Getenv("TMUX") == "" {
 		return ""
 	}
-
 	out, err := exec.Command("tmux", "display-message", "-p", "#S").Output()
 	if err != nil {
 		return ""
@@ -73,7 +76,6 @@ func AttachOrSwitch(name string) error {
 		cmd.Stderr = os.Stderr
 		return cmd.Run()
 	}
-
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		return err
@@ -82,13 +84,10 @@ func AttachOrSwitch(name string) error {
 }
 
 func SwitchToLastOrDetach() error {
-	// Try switching to last session
 	cmd := exec.Command("tmux", "switch-client", "-l")
 	if cmd.Run() == nil {
 		return nil
 	}
-
-	// No other session — detach
 	cmd = exec.Command("tmux", "detach-client")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

@@ -15,9 +15,9 @@ import (
 	"wt/internal/worktree"
 )
 
-func RunCreate(args []string) {
+func RunAdd(args []string) {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: wt create <branch-name> [base-ref]")
+		fmt.Fprintln(os.Stderr, "usage: wt add <branch-name> [base-ref]")
 		os.Exit(1)
 	}
 
@@ -33,6 +33,12 @@ func RunCreate(args []string) {
 		fatal("failed to load config: %v", err)
 	}
 
+	// Detect repo name
+	repoName, err := config.DetectRepoName()
+	if err != nil {
+		fatal("%v", err)
+	}
+
 	// Initialize plugin manager
 	mgr, err := plugin.NewManager()
 	if err != nil {
@@ -44,12 +50,7 @@ func RunCreate(args []string) {
 		baseRef = cfg.DefaultBaseRef
 	}
 
-	log.Debug("creating worktree session", "branch", branchName, "base", baseRef, "dir", cfg.WorktreeDir)
-
-	// Validate we're inside a git repo
-	if err := exec.Command("git", "rev-parse", "--git-dir").Run(); err != nil {
-		fatal("not inside a git repository")
-	}
+	log.Debug("creating worktree session", "branch", branchName, "base", baseRef, "repo", repoName, "dir", cfg.WorktreeDir)
 
 	// Create branch (idempotent)
 	if err := branch.Create(branchName, baseRef); err != nil {
@@ -67,9 +68,13 @@ func RunCreate(args []string) {
 		fatal("%v", err)
 	}
 
-	// Create worktree (idempotent)
+	// Create worktree (idempotent) — nested under repo name
 	dirName := sanitizeName(branchName)
-	wtPath := filepath.Join(cfg.WorktreeDir, dirName)
+	repoDir := filepath.Join(cfg.WorktreeDir, repoName)
+	if err := os.MkdirAll(repoDir, 0755); err != nil {
+		fatal("failed to create repo directory: %v", err)
+	}
+	wtPath := filepath.Join(repoDir, dirName)
 	wtExisted := worktree.Exists(wtPath)
 	if err := worktree.Create(wtPath, branchName); err != nil {
 		fatal("failed to create worktree: %v", err)
@@ -105,7 +110,7 @@ func RunCreate(args []string) {
 	}
 
 	// Create tmux session (idempotent)
-	sessionName := sanitizeName(branchName)
+	sessionName := repoName + "/" + sanitizeName(branchName)
 	setupTmuxSession(sessionName, wtPath, cfg.Windows)
 
 	// Hook: after-session-create

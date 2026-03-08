@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,8 +34,12 @@ func LoadFromPath(path string) (*Config, error) {
 	} else if statErr != nil {
 		return nil, statErr
 	} else {
-		if _, err := toml.DecodeFile(path, cfg); err != nil {
+		meta, err := toml.DecodeFile(path, cfg)
+		if err != nil {
 			return nil, err
+		}
+		for _, key := range meta.Undecoded() {
+			fmt.Fprintf(os.Stderr, "wt: warning: unknown config key %q\n", key)
 		}
 	}
 

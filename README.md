@@ -19,10 +19,10 @@ go install .
 ## Usage
 
 ```
-wt create <branch-name> [base-ref]    # create branch + worktree + tmux session
-wt delete <branch-name>               # tear down session + worktree + branch
+wt add <branch-name> [base-ref]       # add branch + worktree + tmux session
+wt remove <branch-name>               # tear down session + worktree + branch
 wt resume <branch-name>               # reattach to an existing session
-wt list [--json]                       # list worktrees and session status
+wt list [--json] [--all]               # list worktrees and session status
 wt plugin install <go-import-path>     # install a plugin
 wt plugin install-local <path>         # install a plugin from local source
 wt plugin remove <name>                # remove a plugin
@@ -33,14 +33,16 @@ Pass `-v` for debug logging.
 
 ## How it works
 
-**Create** (`wt create feature-login main`):
+**Add** (`wt add feature-login main`):
 1. Creates git branch `feature-login` from `main`
-2. Creates git worktree at `~/worktrees/feature-login`
+2. Creates git worktree at `~/worktrees/<repo>/feature-login` (nested under the repo name)
 3. Runs setup commands (e.g., `npm install`)
-4. Creates a tmux session with configured windows (editor, claude, terminal)
+4. Creates a tmux session named `<repo>/feature-login`
 5. Attaches to the session
 
-**Delete** (`wt delete feature-login`):
+Sessions are named `<repo>/<branch>`, so branch names like `test` can be reused across repos without collision.
+
+**Remove** (`wt remove feature-login`):
 1. Checks if the branch has been merged into `origin/HEAD` (ancestry check, similar to [git-spice](https://github.com/abhinav/git-spice))
 2. If merged, deletes automatically. If unmerged, prompts for confirmation.
 3. Removes the worktree
@@ -83,17 +85,17 @@ All fields are optional. Defaults: worktrees in `~/worktrees`, three windows (ed
 
 ## Plugins
 
-Plugins are Go binaries that communicate over gRPC. They receive lifecycle hooks during create and delete operations.
+Plugins are Go binaries that communicate over gRPC. They receive lifecycle hooks during add and remove operations.
 
 ### Available hooks
 
 | Hook | Fired during | Context |
 |------|-------------|---------|
-| `after-branch-create` | create | branch name, base ref |
-| `after-worktree-create` | create | branch, base ref, worktree path |
-| `after-session-create` | create | branch, base ref, worktree path, session name |
-| `after-worktree-remove` | delete | branch, worktree path, session name |
-| `before-branch-delete` | delete | branch name |
+| `after-branch-create` | add | branch name, base ref |
+| `after-worktree-create` | add | branch, base ref, worktree path |
+| `after-session-create` | add | branch, base ref, worktree path, session name |
+| `after-worktree-remove` | remove | branch, worktree path, session name |
+| `before-branch-delete` | remove | branch name |
 
 ### Writing a plugin
 

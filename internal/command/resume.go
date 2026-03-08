@@ -25,11 +25,17 @@ func RunResume(args []string) {
 		fatal("failed to load config: %v", err)
 	}
 
-	sessionName := sanitizeName(branchName)
-	dirName := sanitizeName(branchName)
-	wtPath := filepath.Join(cfg.WorktreeDir, dirName)
+	// Detect repo name
+	repoName, err := config.DetectRepoName()
+	if err != nil {
+		fatal("%v", err)
+	}
 
-	log.Debug("resuming session", "branch", branchName, "session", sessionName, "path", wtPath)
+	sessionName := repoName + "/" + sanitizeName(branchName)
+	dirName := sanitizeName(branchName)
+	wtPath := filepath.Join(cfg.WorktreeDir, repoName, dirName)
+
+	log.Debug("resuming session", "branch", branchName, "session", sessionName, "repo", repoName, "path", wtPath)
 
 	if !branch.Exists(branchName) {
 		fatal("branch %s does not exist", branchName)

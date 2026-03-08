@@ -1,8 +1,6 @@
 package command
 
 import (
-	"os/exec"
-
 	"wt/internal/config"
 	"wt/internal/log"
 	"wt/internal/tmux"
@@ -40,6 +38,6 @@ func setupTmuxSession(sessionName, workdir string, windows []config.Window) {
 			}
 		}
 
-		exec.Command("tmux", "select-window", "-t", sessionName+":0").Run()
+		tmux.SelectWindow(sessionName, 0)
 	}
 }

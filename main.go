@@ -29,10 +29,10 @@ func main() {
 	}
 
 	switch filtered[0] {
-	case "create":
-		command.RunCreate(filtered[1:])
-	case "delete":
-		command.RunDelete(filtered[1:])
+	case "add":
+		command.RunAdd(filtered[1:])
+	case "remove":
+		command.RunRemove(filtered[1:])
 	case "resume":
 		command.RunResume(filtered[1:])
 	case "list":
@@ -52,10 +52,10 @@ func printUsage() {
 	fmt.Print(`wt — Git Worktree + Tmux Session Manager
 
 Usage:
-  wt create <branch-name> [base-ref]
-  wt delete <branch-name>
+  wt add <branch-name> [base-ref]
+  wt remove <branch-name>
   wt resume <branch-name>
-  wt list [--json]
+  wt list [--json] [--all]
   wt plugin install <go-import-path>
   wt plugin install-local <path>
   wt plugin remove <name>
@@ -65,19 +65,25 @@ Flags:
   -v         Verbose output (debug logging)
 
 Commands:
-  create     Create a branch, worktree, and tmux session
-  delete     Remove the tmux session, worktree, and branch
+  add        Create a branch, worktree, and tmux session
+  remove     Remove the tmux session, worktree, and branch
   resume     Resume a tmux session for an existing worktree
   list       List worktrees and their tmux session status
   plugin     Manage plugins (install, remove, list)
 
+Worktrees are organized by repository:
+  ~/worktrees/<repo-name>/<branch>/
+
+Sessions are named <repo>/<branch> for cross-repo isolation.
+
 Examples:
-  wt create feature-login          # branch off HEAD (or config default)
-  wt create feature-login main     # branch off main
-  wt delete feature-login          # clean up session + worktree
-  wt resume feature-login          # resume after reboot
-  wt list                          # show all worktrees
-  wt list --json                   # JSON output
+  wt add feature-login          # branch off HEAD (or config default)
+  wt add feature-login main     # branch off main
+  wt remove feature-login       # clean up session + worktree
+  wt resume feature-login       # resume after reboot
+  wt list                       # show worktrees for current repo
+  wt list --all                 # show worktrees for all repos
+  wt list --json                # JSON output
   wt plugin install github.com/yousef/wt-plugin-gitspice
   wt plugin install-local ../wt-plugin-gitspice
   wt plugin list
