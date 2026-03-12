@@ -106,12 +106,12 @@ Creates a new workspace.
 3. Error if workspace `<name>` already exists: `"workspace '<name>' already exists, use 'ws resume <name>' to reconnect"`
 4. Detect repo from cwd (git common dir + remote URL). Works from within any worktree of the repo.
 5. Fire `before-workspace-create` hooks (env vars populated with detected repo info; `WS_WORKTREE_PATH` set to the target path that will be created)
-6. Create git worktree at `<worktree_dir>/<repo-name>/<name>` via `git worktree add <path> -b <name> <base-ref>`. This creates a new branch named `<name>` based on `base-ref` (default: config `default_base_ref`, fallback: HEAD) and checks it out in the worktree. The branch is a side effect of worktree creation, not a managed resource — `ws remove` does not delete it.
-7. Fire `after-worktree-create` hooks (global then per-repo, cwd = worktree)
-8. Fire `before-session-create` hooks
-9. Create tmux session `<repo-name>/<name>` with configured windows
-10. Fire `after-session-create` hooks
-11. Write workspace record to `~/.config/ws/workspaces/<name>.json`
+6. Create git worktree at `<worktree_dir>/<repo-name>/<name>` via `git worktree add <path> -b <name> <base-ref>`. This creates a new branch named `<name>` based on `base-ref` (default: config `default_base_ref`, fallback: HEAD) and checks it out in the worktree. If a branch named `<name>` already exists, use `git worktree add <path> <name>` instead (check out the existing branch). The branch is a side effect of worktree creation, not a managed resource — `ws remove` does not delete it.
+7. Write workspace record to `~/.config/ws/workspaces/<name>.json`. This is written early so that if a later step fails, `ws remove` can clean up the partial state.
+8. Fire `after-worktree-create` hooks (global then per-repo, cwd = worktree)
+9. Fire `before-session-create` hooks
+10. Create tmux session `<repo-name>/<name>` with configured windows
+11. Fire `after-session-create` hooks
 12. Fire `after-workspace-create` hooks
 13. Attach/switch to the tmux session
 
