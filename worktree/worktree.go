@@ -1,0 +1,51 @@
+// worktree/worktree.go
+package worktree
+
+import (
+	"os"
+	"os/exec"
+)
+
+func Exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// Create creates a git worktree at path. If branchName already exists as a
+// branch, it checks it out. Otherwise, creates a new branch with -b.
+// baseRef is the starting point (empty string = HEAD).
+func Create(path string, branchName string, baseRef string) error {
+	if Exists(path) {
+		return nil
+	}
+
+	// Check if a local branch with this name already exists
+	check := exec.Command("git", "rev-parse", "--verify", "refs/heads/"+branchName)
+	branchExists := check.Run() == nil
+
+	var cmd *exec.Cmd
+	if branchExists {
+		cmd = exec.Command("git", "worktree", "add", path, branchName)
+	} else if baseRef != "" {
+		cmd = exec.Command("git", "worktree", "add", "-b", branchName, path, baseRef)
+	} else {
+		cmd = exec.Command("git", "worktree", "add", "-b", branchName, path)
+	}
+
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
+// Remove removes a git worktree. Uses -C to operate from the worktree path
+// itself, so git can resolve the parent repo without relying on the caller's
+// cwd being inside a git repo.
+func Remove(path string) error {
+	if !Exists(path) {
+		return nil
+	}
+	cmd := exec.Command("git", "-C", path, "worktree", "remove", "--force", path)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
