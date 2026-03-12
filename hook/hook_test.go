@@ -1,0 +1,119 @@
+// hook/hook_test.go
+package hook
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestRunNoHooks(t *testing.T) {
+	err := Run(nil, nil, "/tmp", Env{})
+	if err != nil {
+		t.Errorf("Run() with nil hooks: %v", err)
+	}
+}
+
+func TestRunGlobalOnly(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+
+	global := []string{"touch " + marker}
+
+	err := Run(global, nil, dir, Env{Name: "test"})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	if _, err := os.Stat(marker); err != nil {
+		t.Error("global hook did not run")
+	}
+}
+
+func TestRunGlobalThenRepo(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "order.log")
+
+	global := []string{"echo global >> " + logFile}
+	repo := []string{"echo repo >> " + logFile}
+
+	err := Run(global, repo, dir, Env{Name: "test"})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	data, _ := os.ReadFile(logFile)
+	got := string(data)
+	if got != "global\nrepo\n" {
+		t.Errorf("execution order = %q, want 'global\\nrepo\\n'", got)
+	}
+}
+
+func TestRunAbortsOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "should-not-exist")
+
+	global := []string{
+		"exit 1",
+		"touch " + marker,
+	}
+
+	err := Run(global, nil, dir, Env{Name: "test"})
+	if err == nil {
+		t.Fatal("Run() expected error on failing hook")
+	}
+
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Error("second hook ran after first failed")
+	}
+}
+
+func TestRunSetsEnvVars(t *testing.T) {
+	dir := t.TempDir()
+	outFile := filepath.Join(dir, "env.txt")
+
+	global := []string{
+		"echo $WS_NAME $WS_REPO > " + outFile,
+	}
+
+	env := Env{
+		Name:         "my-ws",
+		Repo:         "github.com/acme/app",
+		WorktreePath: "/tmp/wt",
+		SessionName:  "app/my-ws",
+	}
+
+	err := Run(global, nil, dir, env)
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	data, _ := os.ReadFile(outFile)
+	got := string(data)
+	if got != "my-ws github.com/acme/app\n" {
+		t.Errorf("env vars = %q", got)
+	}
+}
+
+func TestResolve(t *testing.T) {
+	global := map[string][]string{
+		"after-worktree-create": {"echo global"},
+	}
+	repo := map[string][]string{
+		"after-worktree-create": {"npm install"},
+	}
+
+	g, r := Resolve("after-worktree-create", global, repo)
+	if len(g) != 1 || g[0] != "echo global" {
+		t.Errorf("global = %v", g)
+	}
+	if len(r) != 1 || r[0] != "npm install" {
+		t.Errorf("repo = %v", r)
+	}
+
+	// Non-existent event returns nil
+	g2, r2 := Resolve("nonexistent", global, repo)
+	if g2 != nil || r2 != nil {
+		t.Errorf("nonexistent event: global=%v, repo=%v", g2, r2)
+	}
+}
