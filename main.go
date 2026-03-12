@@ -1,11 +1,12 @@
+// main.go
 package main
 
 import (
 	"fmt"
 	"os"
 
-	"wt/internal/command"
-	"wt/internal/log"
+	"ws/command"
+	"ws/log"
 )
 
 func main() {
@@ -37,8 +38,6 @@ func main() {
 		command.RunResume(filtered[1:])
 	case "list":
 		command.RunList(filtered[1:])
-	case "plugin":
-		command.RunPlugin(filtered[1:])
 	case "help", "--help", "-h":
 		printUsage()
 	default:
@@ -49,43 +48,34 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Print(`wt — Git Worktree + Tmux Session Manager
+	fmt.Print(`ws — Workspace Orchestrator
 
 Usage:
-  wt add <branch-name> [base-ref]
-  wt remove <branch-name>
-  wt resume <branch-name>
-  wt list [--json] [--all]
-  wt plugin install <go-import-path>
-  wt plugin install-local <path>
-  wt plugin remove <name>
-  wt plugin list [--json]
+  ws add <name> [base-ref]
+  ws remove <name>
+  ws resume <name>
+  ws list [--json]
 
 Flags:
   -v         Verbose output (debug logging)
 
 Commands:
-  add        Create a branch, worktree, and tmux session
-  remove     Remove the tmux session, worktree, and branch
-  resume     Resume a tmux session for an existing worktree
-  list       List worktrees and their tmux session status
-  plugin     Manage plugins (install, remove, list)
+  add        Create a workspace (worktree + tmux session)
+  remove     Remove a workspace and its resources
+  resume     Resume a workspace's tmux session
+  list       List all workspaces
 
-Worktrees are organized by repository:
-  ~/worktrees/<repo-name>/<branch>/
+Workspaces are organized by repository:
+  ~/worktrees/<repo-name>/<workspace-name>/
 
-Sessions are named <repo>/<branch> for cross-repo isolation.
+Sessions are named <repo>/<workspace> for cross-repo isolation.
 
 Examples:
-  wt add feature-login          # branch off HEAD (or config default)
-  wt add feature-login main     # branch off main
-  wt remove feature-login       # clean up session + worktree
-  wt resume feature-login       # resume after reboot
-  wt list                       # show worktrees for current repo
-  wt list --all                 # show worktrees for all repos
-  wt list --json                # JSON output
-  wt plugin install github.com/yousef/wt-plugin-gitspice
-  wt plugin install-local ../wt-plugin-gitspice
-  wt plugin list
+  ws add my-feature              # branch off HEAD (or config default)
+  ws add my-feature main         # branch off main
+  ws remove my-feature           # tear down workspace
+  ws resume my-feature           # resume after reboot
+  ws list                        # show all workspaces
+  ws list --json                 # JSON output
 `)
 }
