@@ -81,7 +81,10 @@ func Load(name string) (*Workspace, error) {
 	}
 	data, err := os.ReadFile(p)
 	if err != nil {
-		return nil, fmt.Errorf("workspace '%s' not found", name)
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("workspace '%s' not found", name)
+		}
+		return nil, fmt.Errorf("workspace '%s': %w", name, err)
 	}
 	var w Workspace
 	if err := json.Unmarshal(data, &w); err != nil {

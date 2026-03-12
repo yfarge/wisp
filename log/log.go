@@ -5,7 +5,9 @@ import (
 	"os"
 )
 
-var logger *slog.Logger
+var logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+	Level: slog.LevelInfo,
+}))
 
 func Init(verbose bool) {
 	level := slog.LevelInfo
