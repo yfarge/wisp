@@ -1,0 +1,153 @@
+// command/add.go
+package command
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"ws/config"
+	"ws/hook"
+	"ws/log"
+	"ws/tmux"
+	"ws/workspace"
+	"ws/worktree"
+)
+
+func RunAdd(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: ws add <name> [base-ref]")
+		os.Exit(1)
+	}
+
+	name := args[0]
+	baseRef := ""
+	if len(args) >= 2 {
+		baseRef = args[1]
+	}
+
+	// Must be inside a git repo (spec: check this first)
+	repoName, err := config.DetectRepoName()
+	if err != nil {
+		fatal("ws add must be run from within a git repository")
+	}
+
+	// Validate workspace name
+	if err := workspace.ValidateName(name); err != nil {
+		fatal("%v", err)
+	}
+
+	// Check if workspace already exists
+	if workspace.Exists(name) {
+		fatal("workspace '%s' already exists, use 'ws resume %s' to reconnect", name, name)
+	}
+
+	// Load config
+	cfg, err := config.Load()
+	if err != nil {
+		fatal("failed to load config: %v", err)
+	}
+
+	// Resolve base ref: CLI arg > config default > HEAD
+	if baseRef == "" {
+		baseRef = cfg.DefaultBaseRef
+	}
+
+	// Detect remote URL for per-repo hooks
+	remoteURL := config.DetectRemoteURL()
+	repo := config.NormalizeRemoteURL(remoteURL)
+
+	// Compute worktree path
+	wtPath, err := filepath.Abs(filepath.Join(cfg.WorktreeDir, repoName, name))
+	if err != nil {
+		fatal("failed to resolve worktree path: %v", err)
+	}
+
+	log.Debug("creating workspace", "name", name, "repo", repo, "worktree", wtPath)
+
+	// Resolve per-repo hooks
+	var repoHooks map[string][]string
+	if repo != "" {
+		if rc, ok := cfg.Repos[repo]; ok {
+			repoHooks = rc.Hooks
+		}
+	}
+
+	// Build workspace record early — used for SessionName() and saved early for cleanup on failure
+	ws := &workspace.Workspace{
+		Name:         name,
+		Repo:         repo,
+		RepoName:     repoName,
+		WorktreePath: wtPath,
+		CreatedAt:    time.Now().UTC(),
+	}
+	sessionName := ws.SessionName()
+
+	// Build hook env
+	hookEnv := hook.Env{
+		Name:         name,
+		Repo:         repo,
+		WorktreePath: wtPath,
+		SessionName:  sessionName,
+	}
+
+	// Fire before-workspace-create
+	cwd, _ := os.Getwd()
+	globalCmds, repoCmds := hook.Resolve("before-workspace-create", cfg.Hooks, repoHooks)
+	if err := hook.Run(globalCmds, repoCmds, cwd, hookEnv); err != nil {
+		fatal("%v", err)
+	}
+
+	// Create worktree directory parent
+	if err := os.MkdirAll(filepath.Dir(wtPath), 0755); err != nil {
+		fatal("failed to create worktree parent: %v", err)
+	}
+
+	// Create git worktree
+	if err := worktree.Create(wtPath, name, baseRef); err != nil {
+		fatal("failed to create worktree: %v", err)
+	}
+
+	log.Debug("worktree created", "path", wtPath)
+
+	// Save workspace record (early, so ws remove can clean up if a later hook fails)
+	if err := workspace.Save(ws); err != nil {
+		fatal("failed to save workspace record: %v", err)
+	}
+
+	// Fire after-worktree-create
+	globalCmds, repoCmds = hook.Resolve("after-worktree-create", cfg.Hooks, repoHooks)
+	if err := hook.Run(globalCmds, repoCmds, wtPath, hookEnv); err != nil {
+		fatal("%v", err)
+	}
+
+	// Fire before-session-create
+	globalCmds, repoCmds = hook.Resolve("before-session-create", cfg.Hooks, repoHooks)
+	if err := hook.Run(globalCmds, repoCmds, wtPath, hookEnv); err != nil {
+		fatal("%v", err)
+	}
+
+	// Create tmux session with windows
+	windows := toTmuxWindows(cfg.Windows)
+	if err := tmux.SetupSession(sessionName, wtPath, windows); err != nil {
+		fatal("failed to create tmux session: %v", err)
+	}
+
+	// Fire after-session-create
+	globalCmds, repoCmds = hook.Resolve("after-session-create", cfg.Hooks, repoHooks)
+	if err := hook.Run(globalCmds, repoCmds, wtPath, hookEnv); err != nil {
+		fatal("%v", err)
+	}
+
+	// Fire after-workspace-create
+	globalCmds, repoCmds = hook.Resolve("after-workspace-create", cfg.Hooks, repoHooks)
+	if err := hook.Run(globalCmds, repoCmds, wtPath, hookEnv); err != nil {
+		fatal("%v", err)
+	}
+
+	// Attach/switch to session
+	if err := tmux.AttachOrSwitch(sessionName); err != nil {
+		fatal("failed to attach to tmux session: %v", err)
+	}
+}
