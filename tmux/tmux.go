@@ -2,6 +2,7 @@
 package tmux
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -84,15 +85,15 @@ func AttachOrSwitch(name string) error {
 	return syscall.Exec(tmuxPath, []string{"tmux", "attach-session", "-t", name}, os.Environ())
 }
 
-func SwitchToLastOrDetach() error {
-	cmd := exec.Command("tmux", "switch-client", "-l")
-	if cmd.Run() == nil {
-		return nil
+func SwitchToLast() error {
+	// Try last-used session, then next session.
+	for _, flag := range []string{"-l", "-n"} {
+		cmd := exec.Command("tmux", "switch-client", flag)
+		if cmd.Run() == nil {
+			return nil
+		}
 	}
-	cmd = exec.Command("tmux", "detach-client")
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return fmt.Errorf("no other tmux session to switch to")
 }
 
 // WindowConfig describes a tmux window to create.

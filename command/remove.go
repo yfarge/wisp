@@ -4,6 +4,8 @@ package command
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"syscall"
 
 	"ws/config"
 	"ws/hook"
@@ -21,13 +23,55 @@ func RunRemove(args []string) {
 
 	name := args[0]
 
-	// Load workspace record
 	ws, err := workspace.Load(name)
 	if err != nil {
 		fatal("%v", err)
 	}
 
-	// Load config for hooks
+	sessionName := ws.SessionName()
+
+	// If we are inside the session being removed, switch away and run
+	// cleanup in the background so the user doesn't have to wait.
+	if tmux.SessionExists(sessionName) && tmux.CurrentSession() == sessionName {
+		if err := tmux.SwitchToLast(); err != nil {
+			fatal("failed to switch away from session: %v", err)
+		}
+		fmt.Printf("ws: removing workspace '%s'\n", name)
+		spawnCleanup(name)
+		return
+	}
+
+	cleanup(name)
+}
+
+// RunCleanup is the entry point for the internal _cleanup command.
+func RunCleanup(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: ws _cleanup <name>")
+		os.Exit(1)
+	}
+	cleanup(args[0])
+}
+
+func spawnCleanup(name string) {
+	exe, err := os.Executable()
+	if err != nil {
+		fatal("failed to resolve executable path: %v", err)
+	}
+	cmd := exec.Command(exe, "_cleanup", name)
+	// Start a new session so the process survives the tmux session kill.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		fatal("failed to spawn cleanup: %v", err)
+	}
+}
+
+func cleanup(name string) {
+	ws, err := workspace.Load(name)
+	if err != nil {
+		fatal("%v", err)
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		fatal("failed to load config: %v", err)
@@ -35,7 +79,7 @@ func RunRemove(args []string) {
 
 	sessionName := ws.SessionName()
 
-	log.Debug("removing workspace", "name", name, "session", sessionName, "worktree", ws.WorktreePath)
+	log.Debug("cleaning up workspace", "name", name, "session", sessionName, "worktree", ws.WorktreePath)
 
 	// Build hook env
 	hookEnv := hook.Env{
@@ -65,28 +109,11 @@ func RunRemove(args []string) {
 		fatal("%v", err)
 	}
 
-	// Tmux session teardown
-	if tmux.SessionExists(sessionName) {
+	hasSession := tmux.SessionExists(sessionName)
+
+	if hasSession {
 		// Fire before-session-remove
 		globalCmds, repoCmds = hook.Resolve("before-session-remove", cfg.Hooks, repoHooks)
-		if err := hook.Run(globalCmds, repoCmds, hookDir, hookEnv); err != nil {
-			fatal("%v", err)
-		}
-
-		// Handle session switching
-		if tmux.CurrentSession() == sessionName {
-			if err := tmux.SwitchToLastOrDetach(); err != nil {
-				fatal("failed to switch away from session: %v", err)
-			}
-		}
-
-		if err := tmux.KillSession(sessionName); err != nil {
-			fatal("failed to kill tmux session: %v", err)
-		}
-		log.Debug("killed tmux session", "name", sessionName)
-
-		// Fire after-session-remove
-		globalCmds, repoCmds = hook.Resolve("after-session-remove", cfg.Hooks, repoHooks)
 		if err := hook.Run(globalCmds, repoCmds, hookDir, hookEnv); err != nil {
 			fatal("%v", err)
 		}
@@ -107,6 +134,21 @@ func RunRemove(args []string) {
 	// Delete workspace record
 	if err := workspace.Delete(name); err != nil {
 		fatal("failed to delete workspace record: %v", err)
+	}
+
+	// Kill tmux session by name
+	if hasSession {
+		if err := tmux.KillSession(sessionName); err != nil {
+			fatal("failed to kill tmux session: %v", err)
+		}
+		log.Debug("killed tmux session", "name", sessionName)
+
+		// Fire after-session-remove
+		cwd, _ := os.Getwd()
+		globalCmds, repoCmds = hook.Resolve("after-session-remove", cfg.Hooks, repoHooks)
+		if err := hook.Run(globalCmds, repoCmds, cwd, hookEnv); err != nil {
+			fatal("%v", err)
+		}
 	}
 
 	// Fire after-workspace-remove
