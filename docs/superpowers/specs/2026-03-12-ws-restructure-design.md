@@ -28,6 +28,7 @@ Each workspace is a JSON file at `~/.config/ws/workspaces/<name>.json`:
 {
   "name": "my-feature",
   "repo": "github.com/acme/app",
+  "repo_name": "app",
   "worktree_path": "/Users/you/worktrees/app/my-feature",
   "created_at": "2026-03-12T10:00:00Z"
 }
@@ -35,6 +36,7 @@ Each workspace is a JSON file at `~/.config/ws/workspaces/<name>.json`:
 
 - **`name`**: The workspace identifier. Globally unique across all repos.
 - **`repo`**: Normalized remote URL. Used for per-repo config lookup. May be empty for repos with no remote configured — per-repo hooks simply won't match.
+- **`repo_name`**: The git directory basename (e.g., `app`). Used to derive the tmux session name as `<repo_name>/<workspace_name>`. Stored in the record so that `ws remove`, `ws resume`, and `ws list` can derive the session name without requiring the caller to be inside the git repo.
 - **`worktree_path`**: Absolute path to the git worktree on disk.
 - **`created_at`**: Timestamp of creation.
 
