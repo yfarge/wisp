@@ -34,9 +34,13 @@ Each workspace is a JSON file at `~/.config/ws/workspaces/<name>.json`:
 ```
 
 - **`name`**: The workspace identifier. Globally unique across all repos.
-- **`repo`**: Normalized remote URL. Used for per-repo config lookup.
+- **`repo`**: Normalized remote URL. Used for per-repo config lookup. May be empty for repos with no remote configured — per-repo hooks simply won't match.
 - **`worktree_path`**: Absolute path to the git worktree on disk.
 - **`created_at`**: Timestamp of creation.
+
+### Workspace Name Constraints
+
+Workspace names must be valid as filesystem directory names, JSON filenames, and tmux session name components. Allowed characters: alphanumeric, hyphens (`-`), and underscores (`_`). Names must not be empty. `ws add` validates this and errors with `"invalid workspace name '<name>': must contain only alphanumeric characters, hyphens, and underscores"` if violated.
 
 ### Derived State (not stored)
 
@@ -87,6 +91,7 @@ after-worktree-create = ["npm install", "cp .env.example .env"]
 ### Behaviors
 
 - Per-repo hooks **append** to global hooks (global runs first, then per-repo).
+- All 9 hook events are valid keys under both `[hooks]` (global) and `[repos.<url>.hooks]` (per-repo).
 - Tilde (`~`) expansion handled on load.
 - Unknown config keys produce a warning.
 
@@ -97,17 +102,18 @@ after-worktree-create = ["npm install", "cp .env.example .env"]
 Creates a new workspace.
 
 1. Error if not inside a git repo: `"ws add must be run from within a git repository"`
-2. Error if workspace `<name>` already exists: `"workspace '<name>' already exists, use 'ws resume <name>' to reconnect"`
-3. Fire `before-workspace-create` hooks
-4. Detect repo from cwd (git common dir + remote URL)
-5. Create git worktree at `<worktree_dir>/<repo-name>/<name>` from `base-ref` (default: config `default_base_ref`, fallback: HEAD)
-6. Fire `after-worktree-create` hooks (global then per-repo, cwd = worktree)
-7. Fire `before-session-create` hooks
-8. Create tmux session `<repo-name>/<name>` with configured windows
-9. Fire `after-session-create` hooks
-10. Write workspace record to `~/.config/ws/workspaces/<name>.json`
-11. Fire `after-workspace-create` hooks
-12. Attach/switch to the tmux session
+2. Validate workspace name (alphanumeric, hyphens, underscores only)
+3. Error if workspace `<name>` already exists: `"workspace '<name>' already exists, use 'ws resume <name>' to reconnect"`
+4. Detect repo from cwd (git common dir + remote URL). Works from within any worktree of the repo.
+5. Fire `before-workspace-create` hooks (env vars populated with detected repo info; `WS_WORKTREE_PATH` set to the target path that will be created)
+6. Create git worktree at `<worktree_dir>/<repo-name>/<name>` via `git worktree add <path> -b <name> <base-ref>`. This creates a new branch named `<name>` based on `base-ref` (default: config `default_base_ref`, fallback: HEAD) and checks it out in the worktree. The branch is a side effect of worktree creation, not a managed resource — `ws remove` does not delete it.
+7. Fire `after-worktree-create` hooks (global then per-repo, cwd = worktree)
+8. Fire `before-session-create` hooks
+9. Create tmux session `<repo-name>/<name>` with configured windows
+10. Fire `after-session-create` hooks
+11. Write workspace record to `~/.config/ws/workspaces/<name>.json`
+12. Fire `after-workspace-create` hooks
+13. Attach/switch to the tmux session
 
 ### `ws remove <name>`
 
@@ -120,7 +126,7 @@ Tears down a workspace. No branch cleanup.
    b. If user is in the target session: switch to previous session, or detach from tmux if no other session exists
    c. Kill the tmux session
    d. Fire `after-session-remove` hooks
-4. Remove the worktree via `git worktree remove --force` (skip if worktree path doesn't exist)
+4. Remove the worktree via `git worktree remove --force` (skip if worktree path doesn't exist). The repo root is determined from the worktree path's git common dir stored in the workspace record — no requirement for the user to be in a git repo.
 5. Delete the workspace record file
 6. Fire `after-workspace-remove` hooks
 
@@ -135,7 +141,7 @@ Reconnects to an existing workspace.
 
 ### `ws list [--json]`
 
-Lists all workspaces. Works from anywhere — no git repo required.
+Lists all workspaces across all repos. Works from anywhere — no git repo required. (Unlike `wt list` which defaulted to the current repo, `ws list` always shows everything since workspace records are global.)
 
 1. Read all workspace records from `~/.config/ws/workspaces/`
 2. Enrich each with runtime state: current branch (from git), tmux session active (from tmux)
@@ -172,7 +178,7 @@ Prints usage text.
 
 ### Environment Variables
 
-All hooks receive these environment variables:
+All hooks receive these environment variables (values are set based on what is known at the time of the hook — all four are populated for every hook since repo detection and path computation happen before any hooks fire):
 
 | Variable           | Value                    |
 |--------------------|--------------------------|
@@ -240,6 +246,7 @@ No circular dependencies. Each package has one clear responsibility.
 | Scenario | Behavior |
 |----------|----------|
 | `ws add` outside a git repo | `"ws add must be run from within a git repository"`, exit 1 |
+| `ws add` with invalid name | `"invalid workspace name '<name>': must contain only alphanumeric characters, hyphens, and underscores"`, exit 1 |
 | `ws add` with existing name | `"workspace '<name>' already exists, use 'ws resume <name>' to reconnect"`, exit 1 |
 | `ws remove` / `ws resume` unknown name | `"workspace '<name>' not found"`, exit 1 |
 | `ws resume` worktree path missing | `"worktree path for workspace '<name>' no longer exists at <path>"`, exit 1 |
