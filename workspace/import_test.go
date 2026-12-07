@@ -208,3 +208,25 @@ func TestAdoptRecordsUnrecordedWorktreesAsArchived(t *testing.T) {
 		t.Errorf("adopted twice: %v", rep.Adopted)
 	}
 }
+
+func TestAdoptSkipsDotFolders(t *testing.T) {
+	st := testStore(t)
+	root := t.TempDir()
+	for _, rel := range []string{".trash/backend-x-20261207-150405", "backend/x"} {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(p, ".git"), []byte("gitdir: /x\n"), 0o644)
+	}
+	isWorktree := func(p string) bool { _, err := os.Stat(filepath.Join(p, ".git")); return err == nil }
+	repoOf := func(p string) string { return "github.com/acme/" + filepath.Base(filepath.Dir(p)) }
+
+	rep, err := Adopt(st, root, isWorktree, repoOf, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(rep.Adopted, " ") != "backend/x" || len(rep.BadName) != 0 {
+		t.Errorf("report = %+v, want only backend/x", rep)
+	}
+}

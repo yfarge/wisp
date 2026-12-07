@@ -141,7 +141,8 @@ func Adopt(st *store.Store, root string, isWorktree func(string) bool, repoOf fu
 		return rep, err
 	}
 	for _, r := range repos {
-		if !r.IsDir() {
+		// Skip folders such as .trash, which holds removed worktrees.
+		if !r.IsDir() || strings.HasPrefix(r.Name(), ".") {
 			continue
 		}
 		names, err := os.ReadDir(filepath.Join(root, r.Name()))
