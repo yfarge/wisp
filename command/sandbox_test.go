@@ -1,0 +1,249 @@
+package command
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"wisp/store"
+)
+
+// These tests run the real wisp binary against a sandbox: a fake HOME, its
+// own state folder and a private tmux server. They never touch your tmux,
+// config, state or worktrees.
+
+var (
+	buildOnce sync.Once
+	wispBin   string
+	buildErr  error
+	sockSeq   atomic.Int32
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if wispBin != "" {
+		os.RemoveAll(filepath.Dir(wispBin))
+	}
+	os.Exit(code)
+}
+
+func builtWisp(t *testing.T) string {
+	t.Helper()
+	buildOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "wisp-bin-")
+		if err != nil {
+			buildErr = err
+			return
+		}
+		wispBin = filepath.Join(dir, "wisp")
+		out, err := exec.Command("go", "build", "-o", wispBin, "wisp").CombinedOutput()
+		if err != nil {
+			buildErr = fmt.Errorf("go build: %v\n%s", err, out)
+		}
+	})
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
+	return wispBin
+}
+
+type sandbox struct {
+	t    *testing.T
+	home string
+	sock string
+	bin  string
+	env  []string
+}
+
+// newSandbox makes a fake HOME with a config whose only window is a shell,
+// and starts a private tmux server with a session called keep.
+func newSandbox(t *testing.T, config string) *sandbox {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("runs wisp, git and tmux")
+	}
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux")
+	}
+	// A short home: tmux and git are happier with short paths.
+	home, err := os.MkdirTemp("/tmp", "wisp-sb-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ = filepath.EvalSymlinks(home)
+	s := &sandbox{t: t, home: home, bin: builtWisp(t), sock: fmt.Sprintf("wisp-sb-%d-%d", os.Getpid(), sockSeq.Add(1))}
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "HOME" || name == "TMUX" || name == "TMUX_PANE" || strings.HasPrefix(name, "WISP_") || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "GIT_") {
+			continue
+		}
+		s.env = append(s.env, kv)
+	}
+	s.env = append(s.env,
+		"HOME="+home,
+		"XDG_STATE_HOME="+filepath.Join(home, "state"),
+		"WISP_TMUX_SOCKET="+s.sock,
+		"WISP_NOTIFIER=off",
+		"GIT_CONFIG_GLOBAL="+filepath.Join(home, ".gitconfig"),
+		"GIT_CONFIG_NOSYSTEM=1",
+		"SHELL=/bin/sh",
+	)
+	s.write(".gitconfig", "[user]\n\tname = t\n\temail = t@t\n[init]\n\tdefaultBranch = main\n")
+	if config == "" {
+		config = "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"
+	}
+	s.write(".config/wisp/config.toml", fmt.Sprintf("worktree_dir = %q\n", filepath.Join(home, "worktrees"))+config)
+	s.run(home, "tmux", "-L", s.sock, "-f", "/dev/null", "new-session", "-d", "-s", "keep")
+	socket := s.tmux("display-message", "-p", "#{socket_path}")
+	t.Cleanup(func() {
+		exec.Command("tmux", "-L", s.sock, "kill-server").Run()
+		os.Remove(socket) // tmux leaves it
+		os.RemoveAll(home)
+	})
+	return s
+}
+
+func (s *sandbox) write(rel, content string) {
+	s.t.Helper()
+	p := filepath.Join(s.home, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *sandbox) path(rel string) string { return filepath.Join(s.home, rel) }
+
+func (s *sandbox) run(dir, name string, args ...string) string {
+	s.t.Helper()
+	out, err := s.try(dir, name, args...)
+	if err != nil {
+		s.t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	}
+	return out
+}
+
+func (s *sandbox) try(dir, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Env = s.env
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func (s *sandbox) wisp(dir string, args ...string) (string, error) {
+	return s.try(dir, s.bin, args...)
+}
+
+func (s *sandbox) tmux(args ...string) string {
+	s.t.Helper()
+	return s.run(s.home, "tmux", append([]string{"-L", s.sock}, args...)...)
+}
+
+// repo makes src/<name>, a clone of a bare origin with one commit on main.
+func (s *sandbox) repo(name string) string {
+	s.t.Helper()
+	origin, clone := s.path("origin/"+name+".git"), s.path("src/"+name)
+	s.run(s.home, "git", "init", "-q", "--bare", "-b", "main", origin)
+	s.run(s.home, "git", "clone", "-q", origin, clone)
+	s.run(clone, "git", "commit", "-q", "--allow-empty", "-m", "first")
+	s.run(clone, "git", "push", "-q", "-u", "origin", "main")
+	return clone
+}
+
+// attach attaches a client to the server, as a terminal would.
+func (s *sandbox) attach(session string) {
+	s.t.Helper()
+	cmd := exec.Command("script", "-q", "/dev/null", "tmux", "-L", s.sock, "attach", "-t", "="+session)
+	cmd.Env = append(append([]string{}, s.env...), "TERM=xterm-256color")
+	// script copies stdin to the terminal and ends at its end, so it gets
+	// a pipe nobody writes to.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { stdin.Close(); cmd.Process.Kill(); cmd.Wait() })
+	s.waitFor("a client attached", func() bool {
+		out, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients")
+		return out != ""
+	})
+}
+
+// pane is the pane of a session's window with this name.
+func (s *sandbox) pane(session, window string) string {
+	s.t.Helper()
+	for _, line := range strings.Split(s.tmux("list-panes", "-s", "-t", "="+session, "-F", "#{window_name}\t#{pane_id}"), "\n") {
+		if name, id, _ := strings.Cut(line, "\t"); name == window {
+			return id
+		}
+	}
+	s.t.Fatalf("no window %s in %s", window, session)
+	return ""
+}
+
+// typeIn runs a command in a pane's shell, as you would at its prompt.
+func (s *sandbox) typeIn(pane, command string) {
+	s.t.Helper()
+	s.tmux("send-keys", "-t", pane, "-l", command)
+	s.tmux("send-keys", "-t", pane, "Enter")
+}
+
+func (s *sandbox) waitFor(what string, ok func() bool) {
+	s.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			s.t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// hasRecord reports whether a workspace record has this worktree path.
+func (s *sandbox) hasRecord(path string) bool {
+	s.t.Helper()
+	out, err := s.wisp(s.home, "list", "--all", "--json")
+	if err != nil {
+		s.t.Fatalf("wisp list: %v\n%s", err, out)
+	}
+	var entries []listEntry
+	if err := json.Unmarshal([]byte(out), &entries); err != nil {
+		s.t.Fatalf("wisp list --json: %v\n%s", err, out)
+	}
+	for _, e := range entries {
+		if e.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *sandbox) hasSession(name string) bool {
+	_, err := s.try(s.home, "tmux", "-L", s.sock, "has-session", "-t", "="+name)
+	return err == nil
+}
+
+// sql runs a statement on the sandbox's database.
+func (s *sandbox) sql(query string, args ...any) {
+	s.t.Helper()
+	st, err := store.Open(filepath.Join(s.home, "state", "wisp", "wisp.db"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.DB.Exec(query, args...); err != nil {
+		s.t.Fatal(err)
+	}
+}

@@ -19,6 +19,20 @@ func IsWorktree(path string) bool {
 	return err == nil
 }
 
+// IsLinked reports whether path is a linked worktree: its .git is a file
+// pointing at the repository.
+func IsLinked(path string) bool {
+	fi, err := os.Lstat(filepath.Join(path, ".git"))
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// IsMainCheckout reports whether path is a repository's main checkout: its
+// .git is the repository itself, with every branch, stash and reflog.
+func IsMainCheckout(path string) bool {
+	fi, err := os.Lstat(filepath.Join(path, ".git"))
+	return err == nil && fi.IsDir()
+}
+
 // Create creates a git worktree at path. If branchName already exists as a
 // branch, it checks it out. Otherwise, creates a new branch with -b.
 // baseRef is the starting point (empty string = HEAD); a branch with a

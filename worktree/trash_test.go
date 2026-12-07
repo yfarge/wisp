@@ -249,3 +249,32 @@ func TestPurgeRetriesAnEntryThatFailsOnce(t *testing.T) {
 		t.Errorf("%s wasn't retried: %v", p, err)
 	}
 }
+
+// A repository's main checkout holds every branch, stash and reflog: wisp
+// never deletes one.
+func TestTrashRefusesAMainCheckout(t *testing.T) {
+	_, clone, _ := remoteRepos(t)
+	trash := filepath.Join(t.TempDir(), ".trash")
+
+	if _, err := Trash(clone, trash, "backend-clone", trashNow); err == nil || !strings.Contains(err.Error(), "main checkout") {
+		t.Errorf("err = %v, want one saying it's a main checkout", err)
+	}
+	if _, err := os.Stat(filepath.Join(clone, ".git", "HEAD")); err != nil {
+		t.Errorf("the repository moved: %v", err)
+	}
+}
+
+func TestIsLinkedIsTrueOnlyForALinkedWorktree(t *testing.T) {
+	_, clone, _ := remoteRepos(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
+	if IsLinked(clone) {
+		t.Error("the main checkout counts as a linked worktree")
+	}
+	if !IsLinked(wt) {
+		t.Error("a linked worktree doesn't count")
+	}
+	if IsLinked(t.TempDir()) {
+		t.Error("a plain folder counts")
+	}
+}

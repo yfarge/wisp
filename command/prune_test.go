@@ -2,6 +2,7 @@ package command
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +73,21 @@ func TestPruneAsksAboutEachAndNeverForces(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "won't remove backend/b") {
 		t.Errorf("no refusal shown:\n%s", out.String())
+	}
+}
+
+func TestPruneWontRemoveWhatGitCouldntCheck(t *testing.T) {
+	cands := []pruneCandidate{
+		{w: &workspace.Workspace{Name: "a", RepoName: "backend"}, state: "dormant", checkErr: errors.New("index file corrupt")},
+	}
+	var did []string
+	act := func(verb string, c pruneCandidate) error { did = append(did, verb+" "+c.w.Name); return nil }
+	var out bytes.Buffer
+	askEach(strings.NewReader("r\ns\n"), &out, cands, act)
+	if len(did) != 0 {
+		t.Errorf("did %q\n%s", did, out.String())
+	}
+	if !strings.Contains(out.String(), "couldn't check") {
+		t.Errorf("no reason shown:\n%s", out.String())
 	}
 }

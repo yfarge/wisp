@@ -16,8 +16,11 @@ import (
 func trashDir(cfg *config.Config) string { return filepath.Join(cfg.WorktreeDir, ".trash") }
 
 // purgeLog is the purge's log, in logs/ beside wisp.db.
-func purgeLog() string {
-	return filepath.Join(filepath.Dir(store.DefaultPath()), "logs", "purge.log")
+func purgeLog() string { return stateLog("purge.log") }
+
+// stateLog is a log file in wisp's state folder.
+func stateLog(name string) string {
+	return filepath.Join(filepath.Dir(store.DefaultPath()), "logs", name)
 }
 
 // purgeCommand runs _purge at background priority (taskpolicy -b, on

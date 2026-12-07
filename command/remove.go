@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -56,9 +57,12 @@ func RunRemove(args []string) {
 
 	// Checked here, for every workspace, before anything changes.
 	for _, w := range targets {
+		if err := refuseMainCheckout(w); err != nil {
+			fatal("%v", err)
+		}
 		if worktree.IsWorktree(w.WorktreePath) {
-			dirty, unpushed := gitUnsaved(w.WorktreePath)
-			if err := refuseRemove(w.Qualified(), dirty, unpushed, force); err != nil {
+			dirty, unpushed, checkErr := gitUnsaved(w.WorktreePath)
+			if err := refuseRemove(w.Qualified(), dirty, unpushed, checkErr, force); err != nil {
 				fatal("%v", err)
 			}
 		}
@@ -68,19 +72,20 @@ func RunRemove(args []string) {
 		flags = append(flags, "--delete-branch")
 	}
 
-	// If the session goes and we are inside it, switch away and run
-	// cleanup in the background so the user doesn't have to wait.
+	// Removing closes windows: the whole session if it goes, else each
+	// repo's own. When the window this runs in is one of them, the rest
+	// runs detached, or it would die with its window partway through.
 	sessionName := targets[0].SessionName()
 	sessionGoes := len(targets) >= len(remaining)
-	if sessionGoes && tmux.SessionExists(sessionName) && tmux.CurrentSession() == sessionName {
-		if err := tmux.SwitchToLast(); err != nil {
-			fatal("failed to switch away from session: %v", err)
-		}
-		for _, w := range targets {
-			fmt.Printf("wisp: removing workspace '%s'\n", w.Qualified())
+	if tmux.CurrentSession() == sessionName && (sessionGoes || closesOwnWindow(targets)) {
+		if sessionGoes {
+			if err := tmux.SwitchToLast(); err != nil {
+				fatal("failed to switch away from session: %v", err)
+			}
 		}
 		var names []string
 		for _, w := range targets {
+			fmt.Printf("wisp: removing workspace '%s'\n", w.Qualified())
 			names = append(names, w.Qualified())
 		}
 		spawnCleanup(names, flags) // one process, removing them in turn
@@ -100,10 +105,27 @@ func taskGuard(name string, w *workspace.Workspace, task bool) error {
 	return fmt.Errorf("%s is a task; remove one repo's workspace by its full name, such as %s, or all of them with --task", w.SessionName(), w.Qualified())
 }
 
+// refuseMainCheckout keeps remove from deleting a whole repository: a
+// record can point at a main checkout (wisp once adopted them), and even
+// --force doesn't delete one.
+func refuseMainCheckout(w *workspace.Workspace) error {
+	if !worktree.IsMainCheckout(w.WorktreePath) {
+		return nil
+	}
+	return fmt.Errorf("%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Qualified(), w.WorktreePath, w.Qualified())
+}
+
 // refuseRemove is remove's guard: work that only the worktree holds isn't
-// thrown away without --force.
-func refuseRemove(name string, dirty, unpushed int, force bool) error {
-	if force || (dirty == 0 && unpushed == 0) {
+// thrown away without --force, and neither is a worktree git couldn't
+// check (checkErr).
+func refuseRemove(name string, dirty, unpushed int, checkErr error, force bool) error {
+	if force {
+		return nil
+	}
+	if checkErr != nil {
+		return fmt.Errorf("couldn't check %s for unsaved work (%v); pass --force to remove it anyway", name, checkErr)
+	}
+	if dirty == 0 && unpushed == 0 {
 		return nil
 	}
 	var what []string
@@ -117,18 +139,50 @@ func refuseRemove(name string, dirty, unpushed int, force bool) error {
 }
 
 // gitUnsaved counts a worktree's uncommitted changes and its commits that
-// no remote has.
-func gitUnsaved(path string) (dirty, unpushed int) {
-	if out, err := exec.Command("git", "-C", path, "status", "--porcelain").Output(); err == nil {
-		dirty = countLines(string(out))
+// no remote has. err says git couldn't tell, which is no reason to think
+// nothing would be lost.
+func gitUnsaved(path string) (dirty, unpushed int, err error) {
+	out, err := exec.Command("git", "-C", path, "status", "--porcelain").Output()
+	if err != nil {
+		return 0, 0, fmt.Errorf("git status: %v", gitErr(err))
 	}
-	if out, err := exec.Command("git", "-C", path, "rev-list", "--count", "HEAD", "--not", "--remotes").Output(); err == nil {
-		unpushed, _ = strconv.Atoi(strings.TrimSpace(string(out)))
+	dirty = countLines(string(out))
+	out, err = exec.Command("git", "-C", path, "rev-list", "--count", "HEAD", "--not", "--remotes").Output()
+	if err != nil {
+		return 0, 0, fmt.Errorf("git rev-list: %v", gitErr(err))
 	}
-	return dirty, unpushed
+	if unpushed, err = strconv.Atoi(strings.TrimSpace(string(out))); err != nil {
+		return 0, 0, fmt.Errorf("git rev-list: %v", err)
+	}
+	return dirty, unpushed, nil
 }
 
-// RunCleanup is the entry point for the internal _cleanup command.
+// gitErr is git's own message when it gave one.
+func gitErr(err error) string {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if msg := lastLine(strings.TrimSpace(string(exit.Stderr))); msg != "" {
+			return msg
+		}
+	}
+	return err.Error()
+}
+
+// closesOwnWindow reports whether removing these workspaces from a task
+// whose session stays closes the window wisp runs in.
+func closesOwnWindow(targets []*workspace.Workspace) bool {
+	own := tmux.CurrentWindowName()
+	for _, w := range targets {
+		if w.InTask && isRepoWindow(own, w.RepoName) {
+			return true
+		}
+	}
+	return false
+}
+
+// RunCleanup is the internal _cleanup command: remove's work, detached
+// from the terminal that asked for it, with its output in cleanup.log.
+// Nobody watches that log, so a failure also shows in tmux.
 func RunCleanup(args []string) {
 	args, deleteBranch := takeFlag(args, "--delete-branch")
 	if len(args) == 0 {
@@ -136,27 +190,47 @@ func RunCleanup(args []string) {
 		os.Exit(1)
 	}
 	for _, name := range args {
+		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), name)
+		onFatal = func(msg string) {
+			tmux.Run("display-message", "-d", "0", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
+		}
 		cleanup(name, deleteBranch)
 	}
 }
+
+func cleanupLog() string { return stateLog("cleanup.log") }
 
 func spawnCleanup(names []string, flags []string) {
 	exe, err := os.Executable()
 	if err != nil {
 		fatal("failed to resolve executable path: %v", err)
 	}
+	if err := os.MkdirAll(filepath.Dir(cleanupLog()), 0o700); err != nil {
+		fatal("%v", err)
+	}
+	logFile, err := os.OpenFile(cleanupLog(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		fatal("%v", err)
+	}
+	defer logFile.Close()
 	cmd := exec.Command(exe, append(append([]string{"_cleanup"}, names...), flags...)...)
+	cmd.Stdout, cmd.Stderr = logFile, logFile
 	// Start a new session so the process survives the tmux session kill.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		fatal("failed to spawn cleanup: %v", err)
 	}
+	cmd.Process.Release()
+	fmt.Printf("wisp: finishing in the background (log: %s)\n", cleanupLog())
 }
 
 func cleanup(name string, deleteBranch bool) {
 	st := openStore()
 	defer st.Close()
 	ws := resolve(st, name)
+	if err := refuseMainCheckout(ws); err != nil {
+		fatal("%v", err)
+	}
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -186,27 +260,33 @@ func cleanup(name string, deleteBranch bool) {
 		fatal("%v", err)
 	}
 	// A task's session stays while other repos are in it; only this repo's
-	// windows close.
+	// windows close. Either way, what ran in the worktree stops before it
+	// moves.
 	others := 0
 	if ws.InTask {
 		if members, err := workspace.SessionWorkspaces(st, ws.SessionID); err == nil {
 			others = len(members) - 1
 		}
 	}
-	hasSession := tmux.SessionExists(sessionName)
-	if hasSession && others > 0 {
-		closeRepoWindows(sessionName, ws.RepoName)
-		hasSession = false
-	}
-	if hasSession {
-		if err := runHooks("before-session-remove", cfg, repoHooks, hookDir, hookEnv); err != nil {
-			fatal("%v", err)
+	sessionEnded := false
+	if tmux.SessionExists(sessionName) {
+		if others > 0 {
+			closeRepoWindows(sessionName, ws.RepoName)
+		} else {
+			if err := runHooks("before-session-remove", cfg, repoHooks, hookDir, hookEnv); err != nil {
+				fatal("%v", err)
+			}
+			if err := tmux.KillSession(sessionName); err != nil {
+				fatal("failed to kill tmux session: %v", err)
+			}
+			sessionEnded = true
 		}
 	}
 
 	// Dev servers started outside the session (or that outlive it) would
-	// hold the block's ports.
-	if ws.Number > 0 {
+	// hold the block's ports. A task's number is shared, so its block is
+	// freed only with its last workspace.
+	if ws.Number > 0 && others == 0 {
 		stopListeners(ws.Number)
 	}
 
@@ -258,17 +338,11 @@ func cleanup(name string, deleteBranch bool) {
 	if ws.InTask && others == 0 && insideDir(ws.Folder, cfg.WorktreeDir) {
 		os.RemoveAll(ws.Folder) // the task folder, with its .claude link
 	}
-	if hasSession {
-		if err := tmux.KillSession(sessionName); err != nil {
-			fatal("failed to kill tmux session: %v", err)
-		}
-	}
-	// Once the session is gone, so nothing of it still writes in there.
 	if trashed {
 		startPurge(cfg)
 		fmt.Printf("wisp: deleting its files in the background (log: %s)\n", purgeLog())
 	}
-	if hasSession {
+	if sessionEnded {
 		cwd, _ := os.Getwd()
 		if err := runHooks("after-session-remove", cfg, repoHooks, cwd, hookEnv); err != nil {
 			fatal("%v", err)
@@ -323,8 +397,14 @@ func closeRepoWindows(session, repo string) {
 	}
 	for _, line := range strings.Split(out, "\n") {
 		id, name, _ := strings.Cut(line, "\t")
-		if strings.HasPrefix(name, repo+":") {
+		if isRepoWindow(name, repo) {
 			tmux.Run("kill-window", "-t", id)
 		}
 	}
+}
+
+// isRepoWindow reports whether a task session's window belongs to a repo:
+// its name is repo:window, such as backend:server.
+func isRepoWindow(window, repo string) bool {
+	return strings.HasPrefix(window, repo+":")
 }

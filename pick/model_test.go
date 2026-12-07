@@ -1,6 +1,7 @@
 package pick
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ type fakeActions struct {
 	calls    []string
 	dirty    int
 	unpushed int
+	checkErr error
 }
 
 func (f *fakeActions) Switch(it *Item, pane string) error {
@@ -29,7 +31,7 @@ func (f *fakeActions) Archive(it *Item) error {
 	f.calls = append(f.calls, "archive "+it.Key)
 	return nil
 }
-func (f *fakeActions) Unsaved(*Item) (int, int) { return f.dirty, f.unpushed }
+func (f *fakeActions) Unsaved(*Item) (int, int, error) { return f.dirty, f.unpushed, f.checkErr }
 func (f *fakeActions) Create(from *Item, name string) error {
 	f.calls = append(f.calls, "create "+name+" from "+from.Key)
 	return nil
@@ -310,6 +312,15 @@ func TestRemoveRefusesToLoseWork(t *testing.T) {
 	press(m, "x")
 	if !strings.Contains(bottomLine(m), "2 uncommitted") || strings.Contains(strings.Join(acts.calls, ""), "remove") {
 		t.Errorf("line = %q, calls %q", bottomLine(m), acts.calls)
+	}
+}
+
+func TestRemoveRefusesWhenGitCantSayWhatWouldBeLost(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	acts.checkErr = errors.New("index file corrupt")
+	press(m, "x")
+	if !strings.Contains(bottomLine(m), "couldn't check") || strings.Contains(bottomLine(m), "?") {
+		t.Errorf("line = %q, want a refusal, not a question", bottomLine(m))
 	}
 }
 

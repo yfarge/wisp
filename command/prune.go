@@ -24,6 +24,7 @@ type pruneCandidate struct {
 	state           string // dormant, archived, worktree gone
 	idle            time.Time
 	dirty, unpushed int
+	checkErr        error // git couldn't count them
 	sizeKB          int64
 }
 
@@ -123,7 +124,7 @@ func measure(cands []pruneCandidate) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			c.dirty, c.unpushed = gitUnsaved(c.w.WorktreePath)
+			c.dirty, c.unpushed, c.checkErr = gitUnsaved(c.w.WorktreePath)
 			if out, err := exec.Command("du", "-sk", c.w.WorktreePath).Output(); err == nil {
 				if f := strings.Fields(string(out)); len(f) > 0 {
 					c.sizeKB, _ = strconv.ParseInt(f[0], 10, 64)
@@ -149,6 +150,9 @@ func printCandidates(out io.Writer, cands []pruneCandidate, now time.Time) {
 }
 
 func workLine(c pruneCandidate) string {
+	if c.checkErr != nil {
+		return "couldn't check: " + c.checkErr.Error()
+	}
 	var parts []string
 	if c.dirty > 0 {
 		parts = append(parts, fmt.Sprintf("%d uncommitted", c.dirty))
@@ -188,7 +192,7 @@ func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb 
 					verb = "archive"
 				}
 			case "r":
-				if c.dirty > 0 || c.unpushed > 0 {
+				if c.dirty > 0 || c.unpushed > 0 || c.checkErr != nil {
 					fmt.Fprintf(out, "wisp: won't remove %s: it has %s (wisp remove --force does)\n", name, workLine(c))
 					continue
 				}

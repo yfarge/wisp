@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -50,8 +51,26 @@ func Command(cmdStr, workdir string, env Env) *exec.Cmd {
 	argv := append(strings.Fields(env.Exec), "sh", "-c", cmdStr)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = workdir
-	cmd.Env = append(os.Environ(), env.Vars()...)
+	cmd.Env = append(inherited(), env.Vars()...)
 	return cmd
+}
+
+// workspaceVars are the variables Vars can set. Settings such as
+// WISP_TMUX_SOCKET aren't among them, and pass through.
+var workspaceVars = []string{"WISP_NAME", "WISP_REPO", "WISP_WORKTREE_PATH", "WISP_SESSION_NAME", "WISP_NUMBER", "WISP_OLD_NAME"}
+
+// inherited is wisp's own environment without the workspace variables: wisp
+// often runs inside a workspace, and a hook for another workspace mustn't
+// see that one's number or old name.
+func inherited() []string {
+	var kept []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(workspaceVars, name) {
+			kept = append(kept, kv)
+		}
+	}
+	return kept
 }
 
 // Vars are the WISP_* environment variables every hook and setup command gets.

@@ -63,7 +63,7 @@ A task is work across several repos under one name. `wisp add ENG-1 --repos back
 - **One session** named `ENG-1`. Each `[[windows]]` agent window opens once, at the task folder. Every other window opens once per repo, as `backend:server`, and each repo's setup runs in its own `backend:setup` window.
 - **A Claude settings link:** with `[task] claude_settings = "~/work/.claude/settings.json"`, the task folder's `.claude/settings.json` links to it, so an agent started there follows the repos' rules.
 
-`wisp add ENG-1` from another repo, such as `tools`, adds that repo to the task, and to its session if it's running. The task's name works wherever a name does. `wisp archive` and `wisp resume` act on the whole task. `wisp remove` needs one repo's full name (`wisp remove frontend/ENG-1` closes only its windows), or `--task` to remove every repo and the folder.
+`wisp add ENG-1` from another repo, such as `tools`, adds that repo to the task, and to its session if it's running. `wisp archive`, `wisp resume` and `wisp rename` take the task's name and act on the whole task; `wisp setup` and `wisp info` take one repo's full name, such as `backend/ENG-1`. In the picker, a task is one row, and its keys act on the whole task. `wisp remove` needs one repo's full name (`wisp remove frontend/ENG-1` closes only its windows), or `--task` to remove every repo and the folder.
 
 `wisp rename ENG-1 ENG-2` moves the task folder, or a lone workspace's worktree, and renames the session and the records. With `--branch`, it also renames each branch still called `ENG-1`. It checks every collision (names, folder, branches, sessions) before changing anything. The session must be stopped (`wisp archive` first) because its agents and servers hold the old paths. Agents resume in their conversations afterwards: `wisp` links Claude's conversation folder for the new path to the old one. The `after-workspace-rename` hook gets `WISP_OLD_NAME`, to rename what's named after the workspace.
 
@@ -92,10 +92,11 @@ Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` f
 - **Archive** (`wisp archive`, `a` in the picker) saves the session's snapshot and stops it. The worktree, database and number stay. The workspace is hidden from `wisp list` (`--all` shows it), and `wisp resume` brings it back with its agents.
 - **Remove** (`wisp remove`) is for good. It:
   - runs the hooks (the backend's drops its database);
-  - stops whatever still listens in the workspace's port block;
+  - stops its session (or, for one repo of a task, closes that repo's windows);
+  - stops whatever still listens in the workspace's port block (a task's, only once its last repo goes);
   - removes the worktree and its folder, and frees the number.
 
-  It refuses uncommitted changes, or commits that no remote has, unless you pass `--force`. The branch stays; `--delete-branch` deletes it if it's merged into the base branch (as the remote has it), its own upstream or the remote's default branch. A squash-merged branch doesn't count: its commits aren't in main. The worktree is moved into `<worktree_dir>/.trash` and deleted in the background, so `wisp remove` returns in a few seconds; `~/.local/state/wisp/logs/purge.log` logs it, and the next `wisp add` or tmux start finishes a deletion that was interrupted.
+  It refuses uncommitted changes, or commits that no remote has, unless you pass `--force`. The branch stays; `--delete-branch` deletes it if it's merged into the base branch (as the remote has it), its own upstream or the remote's default branch. A squash-merged branch doesn't count: its commits aren't in main. The worktree is moved into `<worktree_dir>/.trash` and deleted in the background, so `wisp remove` returns in a few seconds; `~/.local/state/wisp/logs/purge.log` logs it, and the next `wisp add` or tmux start finishes a deletion that was interrupted. Run from a window that the removal closes, `wisp remove` finishes in the background; `~/.local/state/wisp/logs/cleanup.log` gets its output, and tmux shows a message if it fails. It also refuses if git can't tell what would be lost (`--force` overrides), and it never removes a repository's main checkout, even with `--force`.
 - **Dormant** (☾) means no session and no activity for 30 days. Activity is a status change, a focus, or a commit.
 - **Prune:** `wisp prune` lists dormant and long-untouched archived workspaces, and records whose worktree is gone. It shows their unsaved work and disk use. `wisp prune --yes` asks about each: archive, remove or skip. It never forces a removal.
 

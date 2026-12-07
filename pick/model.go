@@ -27,8 +27,9 @@ type Actions interface {
 	Rerun(it *Item) error
 	// Create makes a workspace called name in from's repo.
 	Create(from *Item, name string) error
-	// Unsaved counts uncommitted changes and unpushed commits.
-	Unsaved(it *Item) (dirty, unpushed int)
+	// Unsaved counts uncommitted changes and unpushed commits; err says
+	// git couldn't.
+	Unsaved(it *Item) (dirty, unpushed int, err error)
 }
 
 // SetupState is what the bottom line and detail need of an item's setup.
@@ -536,7 +537,9 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		if it != nil {
 			// Remove deletes the worktree but keeps the branch, so only
 			// uncommitted changes would be lost.
-			if dirty, unpushed := m.opt.Actions.Unsaved(it); dirty > 0 {
+			if dirty, unpushed, err := m.opt.Actions.Unsaved(it); err != nil {
+				m.say(fmt.Sprintf("couldn't check %s for unsaved work (%v); not removing it", it.Key, err))
+			} else if dirty > 0 {
 				m.say(fmt.Sprintf("%s has %d uncommitted %s; not removing it", it.Key, dirty, plural(dirty, "change", "changes")))
 			} else {
 				m.confirm, m.confirmUnpushed = it, unpushed

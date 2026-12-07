@@ -161,3 +161,18 @@ func TestVarsCarryTheOldNameOnARename(t *testing.T) {
 		t.Error("WISP_OLD_NAME set outside a rename")
 	}
 }
+
+// wisp runs inside a workspace, so its own environment carries that
+// workspace's WISP_* variables. A hook for another workspace mustn't see them.
+func TestCommandDropsInheritedWispVars(t *testing.T) {
+	t.Setenv("WISP_NUMBER", "3")
+	t.Setenv("WISP_OLD_NAME", "stale")
+	t.Setenv("WISP_TMUX_SOCKET", "sock") // a setting, which hooks keep
+	out, err := Command(`echo "[$WISP_NUMBER][$WISP_OLD_NAME][$WISP_NAME][$WISP_TMUX_SOCKET]"`, t.TempDir(), Env{Name: "new"}).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "[][][new][sock]" {
+		t.Errorf("hook saw %s, want [][][new][sock]", got)
+	}
+}

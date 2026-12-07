@@ -7,9 +7,17 @@ import (
 )
 
 func fatal(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "wisp: "+format+"\n", args...)
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintln(os.Stderr, "wisp: "+msg)
+	if onFatal != nil {
+		onFatal(msg)
+	}
 	os.Exit(1)
 }
+
+// onFatal, if set, also tells someone about a fatal error: a detached
+// command has no terminal to print it in.
+var onFatal func(msg string)
 
 // takeFlag removes a boolean flag from args and reports whether it was there.
 func takeFlag(args []string, flag string) ([]string, bool) {

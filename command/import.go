@@ -69,7 +69,7 @@ func printNames(label string, names []string) {
 // record, as archived.
 func adoptWorktrees(st *store.Store, dryRun bool) {
 	cfg := loadConfig()
-	rep, err := workspace.Adopt(st, cfg.WorktreeDir, worktree.IsWorktree, repoOf, dryRun)
+	rep, err := workspace.Adopt(st, cfg.WorktreeDir, worktree.IsLinked, repoOf, dryRun)
 	if err != nil {
 		fatal("adopting worktrees: %v", err)
 	}

@@ -1,6 +1,8 @@
 package command
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,17 +27,17 @@ func TestRemovesOnlyFoldersInsideTheWorktreeDir(t *testing.T) {
 }
 
 func TestRemoveRefusesToLoseWorkWithoutForce(t *testing.T) {
-	if err := refuseRemove("backend/x", 0, 0, false); err != nil {
+	if err := refuseRemove("backend/x", 0, 0, nil, false); err != nil {
 		t.Errorf("clean: %v", err)
 	}
-	if err := refuseRemove("backend/x", 3, 2, true); err != nil {
+	if err := refuseRemove("backend/x", 3, 2, nil, true); err != nil {
 		t.Errorf("forced: %v", err)
 	}
-	err := refuseRemove("backend/x", 3, 2, false)
+	err := refuseRemove("backend/x", 3, 2, nil, false)
 	if err == nil || !strings.Contains(err.Error(), "3 uncommitted changes") || !strings.Contains(err.Error(), "2 commits on no remote") || !strings.Contains(err.Error(), "--force") {
 		t.Errorf("dirty: %v", err)
 	}
-	if err := refuseRemove("backend/x", 0, 1, false); err == nil || strings.Contains(err.Error(), "uncommitted") {
+	if err := refuseRemove("backend/x", 0, 1, nil, false); err == nil || strings.Contains(err.Error(), "uncommitted") {
 		t.Errorf("unpushed only: %v", err)
 	}
 }
@@ -51,5 +53,20 @@ func TestRemovingFromATaskNeedsTheQualifiedNameOrTask(t *testing.T) {
 	lone := &workspace.Workspace{Name: "x", RepoName: "backend"}
 	if err := taskGuard("x", lone, false); err != nil {
 		t.Errorf("lone: %v", err)
+	}
+}
+
+func TestRemoveRefusesWhenGitCantSayWhatWouldBeLost(t *testing.T) {
+	broken := t.TempDir()
+	os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere\n"), 0o644)
+	_, _, err := gitUnsaved(broken)
+	if err == nil {
+		t.Fatal("gitUnsaved on a broken worktree: no error")
+	}
+	if err := refuseRemove("backend/x", 0, 0, err, false); err == nil || !strings.Contains(err.Error(), "couldn't check") || !strings.Contains(err.Error(), "--force") {
+		t.Errorf("refuseRemove = %v", err)
+	}
+	if err := refuseRemove("backend/x", 0, 0, err, true); err != nil {
+		t.Errorf("forced: %v", err)
 	}
 }

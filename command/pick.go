@@ -164,15 +164,40 @@ func (a *pickActions) Leave() {
 // Remove runs once the picker has checked for uncommitted changes and you
 // confirmed the unpushed commits, which stay on the kept branch.
 func (a *pickActions) Remove(it *pick.Item) error {
-	return runWs("remove", "--force", it.Key)
+	return runWs(removeArgs(it)...)
+}
+
+// removeArgs removes an item's whole session: a task takes --task, since
+// remove otherwise wants one repo's full name.
+func removeArgs(it *pick.Item) []string {
+	if len(it.Repos) > 0 && it.Repos[0].Workspace.InTask {
+		return []string{"remove", "--force", "--task", it.Key}
+	}
+	return []string{"remove", "--force", it.Key}
 }
 
 func (a *pickActions) Archive(it *pick.Item) error {
 	return runWs("archive", it.Key)
 }
 
+// Rerun runs setup again for each of the item's workspaces.
 func (a *pickActions) Rerun(it *pick.Item) error {
-	return runWs("setup", it.Key)
+	for _, name := range setupNames(it) {
+		if err := runWs("setup", name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setupNames are the full names of an item's workspaces: setup takes one
+// workspace, and a task's name means several.
+func setupNames(it *pick.Item) []string {
+	var names []string
+	for _, r := range it.Repos {
+		names = append(names, r.Workspace.Qualified())
+	}
+	return names
 }
 
 // Create runs wisp add from the repo's main checkout, then switches to it.
@@ -191,12 +216,15 @@ func (a *pickActions) Create(from *pick.Item, name string) error {
 	return a.Switch(&pick.Item{Key: key, Live: true}, "")
 }
 
-func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int) {
+func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int, err error) {
 	for _, r := range it.Repos {
-		d, u := gitUnsaved(r.Workspace.WorktreePath)
+		d, u, err := gitUnsaved(r.Workspace.WorktreePath)
+		if err != nil {
+			return 0, 0, err
+		}
 		dirty, unpushed = dirty+d, unpushed+u
 	}
-	return dirty, unpushed
+	return dirty, unpushed, nil
 }
 
 func runWs(args ...string) error {

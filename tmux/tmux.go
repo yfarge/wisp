@@ -123,6 +123,20 @@ func CurrentSession() string {
 	return strings.TrimSpace(string(out))
 }
 
+// CurrentWindowName is the name of the window wisp runs in, "" outside
+// tmux. It asks about wisp's own pane, which the client may not be showing.
+func CurrentWindowName() string {
+	pane := os.Getenv("TMUX_PANE")
+	if os.Getenv("TMUX") == "" || pane == "" {
+		return ""
+	}
+	out, err := command("display-message", "-p", "-t", pane, "#{window_name}").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func AttachOrSwitch(name string) error {
 	if os.Getenv("TMUX") != "" {
 		cmd := command("switch-client", "-t", name)
