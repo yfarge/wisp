@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -338,9 +339,38 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.reload()
 		}
 	case tea.KeyMsg:
+		// A paste comes as one event holding all its text: with bracketed
+		// paste it's marked, and its name is "[text]"; without, it's a
+		// burst of runes. Either way it's text, never a shortcut.
+		if msg.Type == tea.KeyRunes && (msg.Paste || len(msg.Runes) > 1) {
+			m.paste(string(msg.Runes))
+			return m, nil
+		}
 		return m.key(msg.String())
 	}
 	return m, nil
+}
+
+// paste adds pasted text, newlines and other control characters left out,
+// to whatever is being typed: a filter or a new workspace's name.
+// Elsewhere it does nothing.
+func (m *Model) paste(text string) {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, text)
+	switch {
+	case m.creating != nil:
+		m.name += text
+	case m.typing:
+		m.filter += text
+		m.fixSelection()
+	case m.typingAgents:
+		m.agentFilter += text
+		m.agentSel = 0
+	}
 }
 
 func (m *Model) key(k string) (tea.Model, tea.Cmd) {

@@ -378,3 +378,47 @@ func TestArchivePutsTheSelectedWorkspaceAway(t *testing.T) {
 		t.Errorf("line = %q", bottomLine(m))
 	}
 }
+
+// paste sends text the way a terminal pastes it: one key event holding all
+// of it, marked as a paste (bracketed paste), or not (a burst of input).
+func paste(m *Model, s string, bracketed bool) {
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s), Paste: bracketed})
+}
+
+func TestPastingIntoTheFilters(t *testing.T) {
+	for _, bracketed := range []bool{true, false} {
+		m, _ := newModel(t, sample(), nil)
+		press(m, "/")
+		paste(m, "busy\n", bracketed)
+		press(m, "enter")
+		if lines := strings.Join(listText(m), "\n"); !strings.Contains(lines, "/ busy") || strings.Contains(lines, "backend/waiting") {
+			t.Errorf("bracketed %v: pasting into the list filter:\n%s", bracketed, lines)
+		}
+
+		m, _ = newModel(t, sample(), nil)
+		press(m, "j", "right", "/")
+		paste(m, "title 3", bracketed)
+		press(m, "enter")
+		if got := m.SelectedAgent(); got == nil || got.Window != "3" {
+			t.Errorf("bracketed %v: pasting into the agent filter selected %+v", bracketed, got)
+		}
+	}
+}
+
+func TestPastingANewWorkspaceName(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	press(m, "c")
+	paste(m, "ENG-123", true)
+	press(m, "enter")
+	if len(acts.calls) != 1 || !strings.Contains(acts.calls[0], "ENG-123") {
+		t.Errorf("calls = %q", acts.calls)
+	}
+}
+
+func TestAPasteOutsideAFilterIsNoShortcut(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	paste(m, "x", true) // x removes, when typed
+	if len(acts.calls) != 0 || strings.Contains(bottomLine(m), "remove") {
+		t.Errorf("a pasted x acted as a key: calls %q, line %q", acts.calls, bottomLine(m))
+	}
+}
