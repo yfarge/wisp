@@ -16,6 +16,7 @@ import (
 	"wisp/setup"
 	"wisp/store"
 	"wisp/tmux"
+	"wisp/workspace"
 )
 
 // pickSession is the hidden session the always-running picker lives in.
@@ -90,7 +91,7 @@ func (a *pickActions) setupState(it *pick.Item) pick.SetupState {
 	}
 	var s pick.SetupState
 	for _, r := range it.Repos {
-		if setup.NeedsRerun(a.st, r.Workspace.ID) {
+		if setupFailed(a.st, it.Key, r.Workspace) {
 			s.Failed = true
 		}
 		if stale, _ := setup.Stale(a.st, r.Workspace); stale {
@@ -99,6 +100,17 @@ func (a *pickActions) setupState(it *pick.Item) pick.SetupState {
 	}
 	a.cache[it.Key] = setupCache{s, time.Now()}
 	return s
+}
+
+// setupFailed reports whether a workspace's latest setup failed, or ended
+// without finishing: it never finished and no setup window is running it.
+// One still running hasn't failed.
+func setupFailed(st *store.Store, session string, w *workspace.Workspace) bool {
+	run, err := setup.Latest(st, w.ID)
+	if err != nil || run == nil || run.Succeeded() {
+		return false
+	}
+	return run.Finished() || !tmux.WindowExists(session, setupWindowName(w))
 }
 
 // opener is what prefix + s recorded: the client, the session it came
@@ -114,22 +126,39 @@ func pickOpener() opener {
 	return opener{f[0], f[1], f[2]}
 }
 
-// switchVia switches the client to via and then to target in one tmux
-// call, so the client's last session ends up as via (prefix + L goes
-// there) and never as the picker.
-func switchVia(client, via, target string) error {
-	var args []string
-	c := func(a ...string) []string {
-		if client != "" {
-			return append([]string{"switch-client", "-c", client}, a...)
+// switchFrom leaves the picker for target, a session or a pane in
+// targetSession. It passes through the session the picker was opened from,
+// in one tmux call, so the client's last session ends up as that one
+// (prefix + L goes back there) and never as the picker. Going back to that
+// session itself, it passes through the one before it.
+func switchFrom(o opener, target, targetSession string) error {
+	via := o.prev
+	if targetSession == o.prev {
+		via = o.last
+	}
+	if via == targetSession || via == pickSession || !tmux.SessionExists(via) {
+		via = ""
+	}
+	sw := func(t string) []string {
+		if o.client != "" {
+			return []string{"switch-client", "-c", o.client, "-t", t}
 		}
-		return append([]string{"switch-client"}, a...)
+		return []string{"switch-client", "-t", t}
 	}
-	if via != "" && via != target && via != pickSession {
-		args = append(c("-t", via), ";")
+	var args []string
+	if via != "" {
+		args = append(sw("="+via), ";")
 	}
-	args = append(args, c("-t", target)...)
-	return tmux.Run(args...)
+	return tmux.Run(append(args, sw(exactTarget(target))...)...)
+}
+
+// exactTarget makes a session name match only that session: tmux would
+// otherwise take A for A2 when A is gone. A pane (%N) is exact already.
+func exactTarget(target string) string {
+	if strings.HasPrefix(target, "%") {
+		return target
+	}
+	return "=" + target
 }
 
 func (a *pickActions) Switch(it *pick.Item, pane string) error {
@@ -145,10 +174,10 @@ func (a *pickActions) Switch(it *pick.Item, pane string) error {
 		target = pane
 	}
 	if !a.serve {
-		return switchVia("", "", target)
+		return switchFrom(opener{}, target, it.Key)
 	}
 	o := pickOpener()
-	return switchVia(o.client, o.prev, target)
+	return switchFrom(o, target, it.Key)
 }
 
 func (a *pickActions) Leave() {
@@ -157,7 +186,11 @@ func (a *pickActions) Leave() {
 	}
 	o := pickOpener()
 	if o.client != "" && o.prev != "" {
-		switchVia(o.client, o.last, o.prev)
+		back := o.prev
+		if !tmux.SessionExists(back) {
+			back = o.last // you removed or archived it in the picker
+		}
+		switchFrom(o, back, back)
 	}
 }
 

@@ -9,19 +9,24 @@ import (
 	"wisp/log"
 )
 
-func main() {
-	verbose := false
-	args := os.Args[1:]
-
-	var filtered []string
-	for _, a := range args {
-		if a == "-v" {
+// takeVerbose takes wisp's -v out of args. After --, the arguments are
+// someone else's (wisp pane set-resume -- <command>) and stay as they are.
+func takeVerbose(args []string) (rest []string, verbose bool) {
+	for i, a := range args {
+		switch a {
+		case "--":
+			return append(rest, args[i:]...), verbose
+		case "-v":
 			verbose = true
-		} else {
-			filtered = append(filtered, a)
+		default:
+			rest = append(rest, a)
 		}
 	}
+	return rest, verbose
+}
 
+func main() {
+	filtered, verbose := takeVerbose(os.Args[1:])
 	log.Init(verbose)
 	command.MoveFromWs()
 	if command.HandleComplete() {

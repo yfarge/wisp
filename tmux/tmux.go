@@ -221,7 +221,7 @@ func RunInWindow(session, name, workdir, shellCmd string, env map[string]string)
 
 // WindowExists reports whether the session has a window with that name.
 func WindowExists(session, name string) bool {
-	out, err := command("list-windows", "-t", session, "-F", "#{window_name}").Output()
+	out, err := command("list-windows", "-t", "="+session, "-F", "#{window_name}").Output()
 	if err != nil {
 		return false
 	}

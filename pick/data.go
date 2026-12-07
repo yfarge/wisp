@@ -272,6 +272,9 @@ func Branch(worktree string) string {
 	if data, err := os.ReadFile(gitPath); err == nil {
 		if d, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: "); ok {
 			dir = d
+			if !filepath.IsAbs(dir) { // worktree.useRelativePaths
+				dir = filepath.Join(worktree, dir)
+			}
 		}
 	}
 	head, err := os.ReadFile(filepath.Join(dir, "HEAD"))
