@@ -3,7 +3,9 @@ package tmux
 
 import (
 	"os"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCurrentSessionOutsideTmux(t *testing.T) {
@@ -57,5 +59,42 @@ func TestSessionOptionUnsetIsEmpty(t *testing.T) {
 	}
 	if got := SessionOption("backend/y", "@ws_session"); got != "" {
 		t.Errorf("SessionOption = %q, want empty", got)
+	}
+}
+
+func TestRunInWindowClosesWhenTheCommandExits(t *testing.T) {
+	privateServer(t)
+	dir := t.TempDir()
+	if err := CreateSession("backend/w", dir); err != nil {
+		t.Fatal(err)
+	}
+	marker := dir + "/ran"
+	err := RunInWindow("backend/w", "setup", dir, "echo $WS_PASSED > "+marker+"; sleep 0.3", map[string]string{"WS_PASSED": "yes"})
+	if err != nil {
+		t.Fatalf("RunInWindow: %v", err)
+	}
+	if !WindowExists("backend/w", "setup") {
+		t.Fatal("setup window missing while its command runs")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for WindowExists("backend/w", "setup") {
+		if time.Now().After(deadline) {
+			t.Fatal("setup window still open after its command exited")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	got, _ := os.ReadFile(marker)
+	if strings.TrimSpace(string(got)) != "yes" {
+		t.Errorf("window env: marker = %q, want yes", got)
+	}
+}
+
+func TestWindowExistsIsFalseForAnotherName(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("backend/v", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if WindowExists("backend/v", "setup") {
+		t.Error("WindowExists = true for a window that was never made")
 	}
 }

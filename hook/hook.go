@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // Env contains the environment variables passed to hook commands.
@@ -13,6 +14,8 @@ type Env struct {
 	Repo         string
 	WorktreePath string
 	SessionName  string
+	// Exec, if set, goes in front of every command (from config "exec").
+	Exec string
 }
 
 // Resolve returns the global and per-repo hook commands for a given event.
@@ -36,17 +39,30 @@ func Run(globalCmds, repoCmds []string, workdir string, env Env) error {
 	return nil
 }
 
-func runOne(cmdStr, workdir string, env Env) error {
-	cmd := exec.Command("sh", "-c", cmdStr)
+// Command builds the process for one hook or setup command: sh -c, behind
+// the exec prefix if one is set, in workdir, with the WS_* variables.
+func Command(cmdStr, workdir string, env Env) *exec.Cmd {
+	argv := append(strings.Fields(env.Exec), "sh", "-c", cmdStr)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = workdir
+	cmd.Env = append(os.Environ(), env.Vars()...)
+	return cmd
+}
+
+// Vars are the WS_* environment variables every hook and setup command gets.
+func (e Env) Vars() []string {
+	return []string{
+		"WS_NAME=" + e.Name,
+		"WS_REPO=" + e.Repo,
+		"WS_WORKTREE_PATH=" + e.WorktreePath,
+		"WS_SESSION_NAME=" + e.SessionName,
+	}
+}
+
+func runOne(cmdStr, workdir string, env Env) error {
+	cmd := Command(cmdStr, workdir, env)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = append(os.Environ(),
-		"WS_NAME="+env.Name,
-		"WS_REPO="+env.Repo,
-		"WS_WORKTREE_PATH="+env.WorktreePath,
-		"WS_SESSION_NAME="+env.SessionName,
-	)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("hook command failed (%s): %w", cmdStr, err)
 	}

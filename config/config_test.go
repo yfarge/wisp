@@ -144,3 +144,39 @@ after-worktree-create = ["npm install"]
 		t.Errorf("expected no warnings, got: %q", buf.String())
 	}
 }
+
+func TestLoadSetupExecAndWaitForSetup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	content := `
+exec = "mise exec --"
+setup = ["echo global"]
+
+[[windows]]
+name = "server"
+command = "pnpm dev"
+wait_for_setup = true
+
+[repos."github.com/acme/app"]
+setup = ["pnpm install", "pnpm setup:cert"]
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Exec != "mise exec --" {
+		t.Errorf("Exec = %q", cfg.Exec)
+	}
+	if !cfg.Windows[0].WaitForSetup {
+		t.Error("wait_for_setup not read")
+	}
+	got := strings.Join(cfg.SetupFor("github.com/acme/app"), "|")
+	if got != "echo global|pnpm install|pnpm setup:cert" {
+		t.Errorf("SetupFor(app) = %q, want global then repo commands", got)
+	}
+	if got := strings.Join(cfg.SetupFor("github.com/acme/other"), "|"); got != "echo global" {
+		t.Errorf("SetupFor(other) = %q, want only the global command", got)
+	}
+}

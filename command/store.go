@@ -3,10 +3,12 @@ package command
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"ws/config"
 	"ws/store"
+	"ws/tmux"
 	"ws/workspace"
 	"ws/worktree"
 )
@@ -56,4 +58,29 @@ func resolve(st *store.Store, name string) *workspace.Workspace {
 		fatal("%v", err)
 	}
 	return w
+}
+
+// currentWorkspace is the workspace of the tmux session you're in, else the
+// one whose worktree holds the current folder; it exits when there's none.
+func currentWorkspace(st *store.Store) *workspace.Workspace {
+	all, err := workspace.List(st)
+	if err != nil {
+		fatal("%v", err)
+	}
+	if s := tmux.CurrentSession(); s != "" {
+		for _, w := range all {
+			if w.SessionName() == s {
+				return w
+			}
+		}
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		for _, w := range all {
+			if cwd == w.WorktreePath || strings.HasPrefix(cwd, w.WorktreePath+string(os.PathSeparator)) {
+				return w
+			}
+		}
+	}
+	fatal("not in a workspace; name one")
+	return nil
 }

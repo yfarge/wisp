@@ -12,18 +12,27 @@ import (
 type Window struct {
 	Name    string `toml:"name"`
 	Command string `toml:"command"`
+	// WaitForSetup holds the command until setup succeeds (dev servers,
+	// test watchers).
+	WaitForSetup bool `toml:"wait_for_setup"`
 }
 
 type RepoConfig struct {
+	Setup []string            `toml:"setup"`
 	Hooks map[string][]string `toml:"hooks"`
 }
 
 type Config struct {
-	WorktreeDir    string                `toml:"worktree_dir"`
-	DefaultBaseRef string                `toml:"default_base_ref"`
-	Windows        []Window              `toml:"windows"`
-	Hooks          map[string][]string   `toml:"hooks"`
-	Repos          map[string]RepoConfig `toml:"repos"`
+	WorktreeDir    string   `toml:"worktree_dir"`
+	DefaultBaseRef string   `toml:"default_base_ref"`
+	Windows        []Window `toml:"windows"`
+	// Exec goes in front of every setup command and lifecycle hook, such
+	// as "mise exec --", so each runs with its branch's tool versions.
+	Exec string `toml:"exec"`
+	// Setup runs in a window of its own, after the global commands.
+	Setup []string              `toml:"setup"`
+	Hooks map[string][]string   `toml:"hooks"`
+	Repos map[string]RepoConfig `toml:"repos"`
 }
 
 func LoadFromPath(path string) (*Config, error) {
@@ -81,4 +90,14 @@ func expandTilde(path string, home string) string {
 		return home
 	}
 	return path
+}
+
+// SetupFor returns the setup commands for a repo: the global ones, then
+// the repo's own.
+func (c *Config) SetupFor(repo string) []string {
+	cmds := append([]string{}, c.Setup...)
+	if rc, ok := c.Repos[repo]; ok {
+		cmds = append(cmds, rc.Setup...)
+	}
+	return cmds
 }

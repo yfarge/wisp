@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"syscall"
 )
@@ -168,4 +169,39 @@ func SetupSession(sessionName, workdir string, windows []WindowConfig) error {
 
 	SelectWindow(sessionName, 0)
 	return nil
+}
+
+// RunInWindow opens a window in the background whose process is shellCmd,
+// so the window closes when the command exits. env is set in the window
+// (a new window takes the tmux server's environment, not the caller's).
+func RunInWindow(session, name, workdir, shellCmd string, env map[string]string) error {
+	args := []string{"new-window", "-d", "-t", session + ":", "-n", name, "-c", workdir}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		args = append(args, "-e", k+"="+env[k])
+	}
+	args = append(args, shellCmd)
+	out, err := command(args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tmux new-window %s in %s: %v: %s", name, session, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// WindowExists reports whether the session has a window with that name.
+func WindowExists(session, name string) bool {
+	out, err := command("list-windows", "-t", session, "-F", "#{window_name}").Output()
+	if err != nil {
+		return false
+	}
+	for _, n := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if n == name {
+			return true
+		}
+	}
+	return false
 }

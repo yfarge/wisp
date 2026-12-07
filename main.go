@@ -38,6 +38,8 @@ func main() {
 		command.RunResume(filtered[1:])
 	case "list":
 		command.RunList(filtered[1:])
+	case "setup":
+		command.RunSetup(filtered[1:])
 	case "import":
 		command.RunImport(filtered[1:])
 	case "db":
@@ -61,6 +63,7 @@ Usage:
   ws remove <name>
   ws resume <name>
   ws list [--json]
+  ws setup [name]
   ws import [--dry-run]
   ws db restore [backup]
 
@@ -72,6 +75,7 @@ Commands:
   remove     Remove a workspace and its resources
   resume     Resume a workspace's tmux session
   list       List all workspaces
+  setup      Run setup again (in the session's setup window when it's running)
   import     Import the old JSON workspace records (every command does this once on its own)
   db restore Replace the state database with a backup (the newest by default)
 

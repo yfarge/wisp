@@ -1,0 +1,214 @@
+package setup
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"ws/hook"
+	"ws/store"
+	"ws/workspace"
+)
+
+type fixture struct {
+	st  *store.Store
+	ws  *workspace.Workspace
+	out *bytes.Buffer
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "state", "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	wt := filepath.Join(dir, "backend", "feat")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := &workspace.Workspace{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", WorktreePath: wt}
+	if err := workspace.Create(st, w); err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{st: st, ws: w, out: &bytes.Buffer{}}
+}
+
+func (f *fixture) run(t *testing.T, exec string, cmds ...string) *Run {
+	t.Helper()
+	id, err := Begin(f.st, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Execute(f.st, id, cmds, hook.Env{WorktreePath: f.ws.WorktreePath, Exec: exec}, f.out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (f *fixture) write(t *testing.T, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.ws.WorktreePath, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExecuteRecordsASuccessfulRunWithLockfileHashes(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, "pnpm-lock.yaml", "lock v1")
+
+	r := f.run(t, "", "echo hello from setup")
+
+	if !r.Succeeded() {
+		t.Fatalf("run = %+v, want success", r)
+	}
+	if r.LockfileHashes["pnpm-lock.yaml"] == "" {
+		t.Errorf("hashes = %v, want pnpm-lock.yaml", r.LockfileHashes)
+	}
+	log, err := os.ReadFile(r.LogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"echo hello from setup", "hello from setup"} {
+		if !strings.Contains(string(log), want) || !strings.Contains(f.out.String(), want) {
+			t.Errorf("log or terminal lacks %q", want)
+		}
+	}
+	if got, _ := Latest(f.st, f.ws.ID); got == nil || got.ID != r.ID {
+		t.Errorf("Latest = %+v, want run %d", got, r.ID)
+	}
+}
+
+func TestExecuteStopsAtTheFirstFailure(t *testing.T) {
+	f := newFixture(t)
+	r := f.run(t, "", "exit 3", "echo never")
+
+	if r.Succeeded() || r.ExitCode == nil || *r.ExitCode != 3 {
+		t.Fatalf("run = %+v, want exit code 3", r)
+	}
+	if strings.Contains(f.out.String(), "never") {
+		t.Error("ran the command after the failure")
+	}
+	if len(r.LockfileHashes) != 0 {
+		t.Error("a failed run recorded lockfile hashes")
+	}
+}
+
+func TestExecuteRunsBehindTheExecPrefix(t *testing.T) {
+	f := newFixture(t)
+	r := f.run(t, "env SETUP_WRAPPED=1", `test "$SETUP_WRAPPED" = 1`)
+	if !r.Succeeded() {
+		t.Error("the command didn't see the exec prefix's environment")
+	}
+}
+
+func TestStaleWhenALockfileChangesAfterSuccess(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, "pnpm-lock.yaml", "lock v1")
+	f.run(t, "", "true")
+
+	if stale, _ := Stale(f.st, f.ws); stale {
+		t.Error("stale right after a successful run")
+	}
+	f.write(t, "pnpm-lock.yaml", "lock v2")
+	if stale, _ := Stale(f.st, f.ws); !stale {
+		t.Error("not stale after pnpm-lock.yaml changed")
+	}
+}
+
+func TestNotStaleWithoutASuccessfulRun(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, "uv.lock", "x")
+	if stale, _ := Stale(f.st, f.ws); stale {
+		t.Error("stale with no runs at all")
+	}
+}
+
+func TestNeedsRerunOnlyAfterAFailedOrUnfinishedRun(t *testing.T) {
+	f := newFixture(t)
+	if NeedsRerun(f.st, f.ws.ID) {
+		t.Error("needs rerun with no runs (imported workspaces were set up by the old hooks)")
+	}
+	f.run(t, "", "false")
+	if !NeedsRerun(f.st, f.ws.ID) {
+		t.Error("no rerun after a failed run")
+	}
+	f.run(t, "", "true")
+	if NeedsRerun(f.st, f.ws.ID) {
+		t.Error("rerun after a successful run")
+	}
+	if _, err := Begin(f.st, f.ws); err != nil { // started, never finished
+		t.Fatal(err)
+	}
+	if !NeedsRerun(f.st, f.ws.ID) {
+		t.Error("no rerun after an unfinished run")
+	}
+}
+
+func TestKeepsTheLastTwentyRunsAndTheirLogs(t *testing.T) {
+	f := newFixture(t)
+	var first *Run
+	for i := 0; i < 22; i++ {
+		r := f.run(t, "", "true")
+		if i == 0 {
+			first = r
+		}
+	}
+	var n int
+	f.st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs WHERE workspace_id = ?", f.ws.ID).Scan(&n)
+	if n != 20 {
+		t.Errorf("runs kept = %d, want 20", n)
+	}
+	if _, err := os.Stat(first.LogPath); !os.IsNotExist(err) {
+		t.Errorf("the oldest run's log is still there: %v", err)
+	}
+}
+
+func TestWaitReturnsOnceTheRunSucceeds(t *testing.T) {
+	f := newFixture(t)
+	id, err := Begin(f.st, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		Execute(f.st, id, []string{"true"}, hook.Env{WorktreePath: f.ws.WorktreePath}, &bytes.Buffer{})
+	}()
+	done := make(chan error)
+	go func() { done <- Wait(f.st, f.ws.ID, 10*time.Millisecond, &bytes.Buffer{}) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait didn't return after the run succeeded")
+	}
+}
+
+func TestWaitReturnsAtOnceWithNoRuns(t *testing.T) {
+	f := newFixture(t)
+	if err := Wait(f.st, f.ws.ID, time.Hour, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveLogsDeletesEveryRunsLog(t *testing.T) {
+	f := newFixture(t)
+	a := f.run(t, "", "true")
+	b := f.run(t, "", "false")
+
+	if err := RemoveLogs(f.st, f.ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*Run{a, b} {
+		if _, err := os.Stat(r.LogPath); !os.IsNotExist(err) {
+			t.Errorf("log %s still there", r.LogPath)
+		}
+	}
+}

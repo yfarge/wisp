@@ -93,6 +93,7 @@ func RunAdd(args []string) {
 		Repo:         repo,
 		WorktreePath: wtPath,
 		SessionName:  sessionName,
+		Exec:         cfg.Exec,
 	}
 
 	// Fire before-workspace-create
@@ -131,13 +132,19 @@ func RunAdd(args []string) {
 		fatal("%v", err)
 	}
 
-	// Create tmux session with windows
-	windows := toTmuxWindows(cfg.Windows)
+	// Open the session at once; setup runs in its own window.
+	runID := beginSetup(st, cfg, ws)
+	windows := sessionWindows(cfg, ws, exe(), runID != 0)
 	if err := tmux.SetupSession(sessionName, wtPath, windows); err != nil {
 		fatal("failed to create tmux session: %v", err)
 	}
 	if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {
 		fatal("%v", err)
+	}
+	if runID != 0 {
+		if err := openSetupWindow(ws, runID); err != nil {
+			fatal("%v", err)
+		}
 	}
 
 	// Fire after-session-create

@@ -117,3 +117,17 @@ func TestResolve(t *testing.T) {
 		t.Errorf("nonexistent event: global=%v, repo=%v", g2, r2)
 	}
 }
+
+func TestRunWrapsEachCommandWithExec(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "wrapped")
+	// "env HOOK_WRAPPED=1" stands in for "mise exec --": a prefix that
+	// changes the environment the command runs in.
+	err := Run([]string{`test "$HOOK_WRAPPED" = 1 && touch ` + marker}, nil, dir, Env{Exec: "env HOOK_WRAPPED=1"})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Error("the command didn't run inside the exec prefix")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"ws/config"
 	"ws/hook"
 	"ws/log"
+	"ws/setup"
 	"ws/tmux"
 	"ws/workspace"
 	"ws/worktree"
@@ -84,6 +85,7 @@ func cleanup(name string) {
 		Repo:         ws.Repo,
 		WorktreePath: ws.WorktreePath,
 		SessionName:  sessionName,
+		Exec:         cfg.Exec,
 	}
 
 	// Resolve per-repo hooks
@@ -129,6 +131,9 @@ func cleanup(name string) {
 	}
 
 	// Delete workspace record
+	if err := setup.RemoveLogs(st, ws.ID); err != nil {
+		fmt.Fprintf(os.Stderr, "ws: warning: removing setup logs: %v\n", err)
+	}
 	if err := workspace.Delete(st, ws); err != nil {
 		fatal("failed to delete workspace record: %v", err)
 	}
