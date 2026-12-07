@@ -215,7 +215,16 @@ func setupEnv(cfg *config.Config, w *workspace.Workspace) hook.Env {
 		WorktreePath: w.WorktreePath,
 		SessionName:  w.SessionName(),
 		Exec:         cfg.Exec,
+		Number:       w.Number,
 	}
+}
+
+// sessionEnv is what a workspace's tmux session carries in its environment.
+func sessionEnv(w *workspace.Workspace) map[string]string {
+	if w.Number == 0 {
+		return nil
+	}
+	return map[string]string{"WS_NUMBER": strconv.Itoa(w.Number)}
 }
 
 // passThroughEnv carries the variables that point ws at its state into a

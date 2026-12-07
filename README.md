@@ -107,14 +107,34 @@ before-workspace-remove = ["./scripts/drop-db.sh"]
 
 Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/ws/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `ws resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`.
 
-The lifecycle hooks still run, blocking, for quick steps. They get `WS_NAME`, `WS_REPO`, `WS_WORKTREE_PATH` and `WS_SESSION_NAME`:
+The lifecycle hooks still run, blocking, for quick steps. They get `WS_NAME`, `WS_REPO`, `WS_WORKTREE_PATH`, `WS_SESSION_NAME` and, once setup has run, `WS_NUMBER`:
 - `before-workspace-create`, `after-worktree-create`, `before-session-create`, `after-session-create`, `after-workspace-create`
 - `before-workspace-remove`, `before-session-remove`, `after-session-remove`, `after-workspace-remove`
+
+### Numbers, ports and databases
+
+Each workspace gets a **number** at its first setup: the lowest one free, kept until `ws remove`. `ws` passes it as `WS_NUMBER` to setup, the hooks and the tmux session, and `ws info` shows it. Nothing else about ports or databases is built into `ws`: per-repo setup scripts turn the number into them.
+
+`scripts/setup/` has Acme's, to copy to `~/.config/ws/scripts/`. They give each workspace a block of 10 ports at `20000 + 10 × number` (API +0, consumer +1, Vite +2, Storybook +3), written to its untracked `mise.local.toml`:
+- `backend.sh` clones the workspace's database `appdb_<name>` from `appdb_template`, migrates it to the branch, and sets `APP_DEV_NO_ASYNC=true` so only the main checkout runs background work.
+- `backend-remove.sh` drops that database, as a `before-workspace-remove` hook.
+- `frontend.sh` sets the Vite and Storybook ports and the backend URL in the same block. Start Vite with `pnpm exec vite --port $WS_VITE_PORT --strictPort`.
+- `refresh-template.sh` copies `appdb` to `appdb_template`. Run it by hand, with the main checkout's backend stopped.
+
+```toml
+[repos."github.com/acme/backend"]
+setup = ["pnpm install", "pnpm --filter @acme/backend run setup:cert", "~/.config/ws/scripts/backend.sh"]
+
+[repos."github.com/acme/backend".hooks]
+before-workspace-remove = ["~/.config/ws/scripts/backend-remove.sh"]
+```
+
+Two backends at once also need the backend to take its port from `APP_PORT`, and the frontend its API URL from `VITE_APP_DEV_API_URL`; until then a workspace's frontend runs against the main checkout's backend.
 
 ## State
 
 Everything `ws` knows is in `~/.local/state/ws/ws.db` (SQLite):
-- workspaces;
+- workspaces, with their numbers;
 - sessions, with their snapshots;
 - each pane's status and its history (7 days kept), and its resume command;
 - setup runs (the last 20 per workspace).

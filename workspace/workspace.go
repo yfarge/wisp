@@ -27,6 +27,7 @@ type Workspace struct {
 	Archived     bool
 	Adopted      bool
 	Missing      bool // its worktree folder is gone
+	Number       int  // WS_NUMBER, given at first setup; 0 until then
 }
 
 // Qualified is the name that always works: repo/name.
@@ -85,13 +86,14 @@ func Create(st *store.Store, w *Workspace) error {
 	return nil
 }
 
-const columns = `id, session_id, repo, repo_name, name, path, archived, adopted, missing, created_at`
+const columns = `id, session_id, repo, repo_name, name, path, archived, adopted, missing, created_at,
+	(SELECT COALESCE(number, 0) FROM sessions WHERE sessions.id = workspaces.session_id)`
 
 func scan(row interface{ Scan(...any) error }) (*Workspace, error) {
 	var w Workspace
 	var created string
 	if err := row.Scan(&w.ID, &w.SessionID, &w.Repo, &w.RepoName, &w.Name, &w.WorktreePath,
-		&w.Archived, &w.Adopted, &w.Missing, &created); err != nil {
+		&w.Archived, &w.Adopted, &w.Missing, &created, &w.Number); err != nil {
 		return nil, err
 	}
 	t, err := time.Parse(time.RFC3339Nano, created)

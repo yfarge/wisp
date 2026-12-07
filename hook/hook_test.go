@@ -4,6 +4,7 @@ package hook
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -129,5 +130,24 @@ func TestRunWrapsEachCommandWithExec(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Error("the command didn't run inside the exec prefix")
+	}
+}
+
+func TestVarsCarryTheNumberOnceThereIsOne(t *testing.T) {
+	has := func(e Env, v string) bool {
+		for _, x := range e.Vars() {
+			if x == v {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(Env{Number: 4}, "WS_NUMBER=4") {
+		t.Error("WS_NUMBER=4 missing")
+	}
+	for _, v := range (Env{}).Vars() {
+		if strings.HasPrefix(v, "WS_NUMBER=") {
+			t.Errorf("no number yet, but %s", v)
+		}
 	}
 }

@@ -179,3 +179,14 @@ func TestClaimPaneOptionKeepsTheFirstValue(t *testing.T) {
 		t.Errorf("@ws_pane = %q, want the claimed %q", info.WsPane, first)
 	}
 }
+
+func TestSetupSessionSetsTheSessionEnvironment(t *testing.T) {
+	privateServer(t)
+	dir := t.TempDir()
+	if err := SetupSession("backend/e", dir, []WindowConfig{{Name: "a"}, {Name: "b"}}, map[string]string{"WS_NUMBER": "3"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Output("show-environment", "-t", "backend/e", "WS_NUMBER"); got != "WS_NUMBER=3" {
+		t.Errorf("session environment = %q, want WS_NUMBER=3", got)
+	}
+}

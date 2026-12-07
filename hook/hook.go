@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -16,6 +17,8 @@ type Env struct {
 	SessionName  string
 	// Exec, if set, goes in front of every command (from config "exec").
 	Exec string
+	// Number is the workspace's number, 0 before its first setup.
+	Number int
 }
 
 // Resolve returns the global and per-repo hook commands for a given event.
@@ -51,12 +54,16 @@ func Command(cmdStr, workdir string, env Env) *exec.Cmd {
 
 // Vars are the WS_* environment variables every hook and setup command gets.
 func (e Env) Vars() []string {
-	return []string{
+	vars := []string{
 		"WS_NAME=" + e.Name,
 		"WS_REPO=" + e.Repo,
 		"WS_WORKTREE_PATH=" + e.WorktreePath,
 		"WS_SESSION_NAME=" + e.SessionName,
 	}
+	if e.Number > 0 {
+		vars = append(vars, "WS_NUMBER="+strconv.Itoa(e.Number))
+	}
+	return vars
 }
 
 func runOne(cmdStr, workdir string, env Env) error {

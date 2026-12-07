@@ -135,8 +135,9 @@ func RunAdd(args []string) {
 
 	// Open the session at once; setup runs in its own window.
 	runID := beginSetup(st, cfg, ws)
+	hookEnv.Number = ws.Number // taken by the first setup
 	windows := sessionWindows(cfg, ws, exe(), runID != 0)
-	if err := tmux.SetupSession(sessionName, wtPath, windows); err != nil {
+	if err := tmux.SetupSession(sessionName, wtPath, windows, sessionEnv(ws)); err != nil {
 		fatal("failed to create tmux session: %v", err)
 	}
 	if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {

@@ -58,13 +58,33 @@ func Begin(st *store.Store, w *workspace.Workspace) (int64, error) {
 	now := time.Now()
 	name := strings.ReplaceAll(w.Qualified(), "/", "--")
 	logPath := filepath.Join(dir, fmt.Sprintf("setup-%s-%s-%s.log", name, now.Format("20060102-150405"), store.NewID()))
-	res, err := st.DB.Exec(
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	// The first setup gives the workspace the lowest free number, picked and
+	// taken in one transaction so two setups can't take the same one.
+	if _, err := tx.Exec(`UPDATE sessions SET number = (
+		  SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM sessions WHERE number IS NOT NULL)
+		  WHERE n NOT IN (SELECT number FROM sessions WHERE number IS NOT NULL))
+		WHERE id = ? AND number IS NULL`, w.SessionID); err != nil {
+		return 0, err
+	}
+	if err := tx.QueryRow(`SELECT COALESCE(number, 0) FROM sessions WHERE id = ?`, w.SessionID).Scan(&w.Number); err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(
 		`INSERT INTO setup_runs (workspace_id, started_at, log_path) VALUES (?, ?, ?)`,
 		w.ID, store.Stamp(now), logPath)
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }
 
 // Execute runs the commands of run id in order, each under a heading,

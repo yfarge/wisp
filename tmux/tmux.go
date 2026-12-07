@@ -30,10 +30,18 @@ func SessionExists(name string) bool {
 }
 
 func CreateSession(name string, workdir string) error {
+	return createSession(name, workdir, nil)
+}
+
+// createSession starts a session whose environment carries env, which every
+// window opened in it later inherits.
+func createSession(name, workdir string, env map[string]string) error {
 	if SessionExists(name) {
 		return nil
 	}
-	cmd := command("new-session", "-d", "-s", name, "-c", workdir)
+	args := []string{"new-session", "-d", "-s", name, "-c", workdir}
+	args = append(args, EnvArgs(env)...)
+	cmd := command(args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
@@ -137,9 +145,9 @@ type WindowConfig struct {
 
 // SetupSession creates a tmux session with the given windows.
 // Idempotent — if the session already exists, does nothing.
-func SetupSession(sessionName, workdir string, windows []WindowConfig) error {
+func SetupSession(sessionName, workdir string, windows []WindowConfig, env map[string]string) error {
 	existed := SessionExists(sessionName)
-	if err := CreateSession(sessionName, workdir); err != nil {
+	if err := createSession(sessionName, workdir, env); err != nil {
 		return err
 	}
 
@@ -177,14 +185,7 @@ func SetupSession(sessionName, workdir string, windows []WindowConfig) error {
 // (a new window takes the tmux server's environment, not the caller's).
 func RunInWindow(session, name, workdir, shellCmd string, env map[string]string) error {
 	args := []string{"new-window", "-d", "-t", session + ":", "-n", name, "-c", workdir}
-	keys := make([]string, 0, len(env))
-	for k := range env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		args = append(args, "-e", k+"="+env[k])
-	}
+	args = append(args, EnvArgs(env)...)
 	args = append(args, shellCmd)
 	out, err := command(args...).CombinedOutput()
 	if err != nil {
@@ -346,4 +347,18 @@ func Source(conf string) error {
 		return fmt.Errorf("tmux source-file: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// EnvArgs turns env into -e flags, in a fixed order.
+func EnvArgs(env map[string]string) []string {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var args []string
+	for _, k := range keys {
+		args = append(args, "-e", k+"="+env[k])
+	}
+	return args
 }

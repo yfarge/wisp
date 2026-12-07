@@ -374,6 +374,7 @@ func rebuild(st *store.Store, cfg *config.Config, w *workspace.Workspace, snap r
 		var err error
 		if wi == 0 {
 			args := []string{"new-session", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-s", name, "-n", win.Name, "-c", plans[0].Dir}
+			args = append(args, tmux.EnvArgs(sessionEnv(w))...)
 			if wd, ht := restore.LayoutSize(win.Layout); wd > 0 && ht > 0 {
 				args = append(args, "-x", strconv.Itoa(wd), "-y", strconv.Itoa(ht))
 			}
@@ -587,7 +588,7 @@ func buildSession(st *store.Store, cfg *config.Config, w *workspace.Workspace, s
 		if starts, err = rebuild(st, cfg, w, *snap, recs, hasSetup); err != nil {
 			return starts, err
 		}
-	} else if err := tmux.SetupSession(w.SessionName(), w.WorktreePath, sessionWindows(cfg, w, exe(), hasSetup)); err != nil {
+	} else if err := tmux.SetupSession(w.SessionName(), w.WorktreePath, sessionWindows(cfg, w, exe(), hasSetup), sessionEnv(w)); err != nil {
 		return nil, fmt.Errorf("failed to create tmux session: %v", err)
 	}
 	if err := tmux.SetSessionOption(w.SessionName(), "@ws_session", w.SessionID); err != nil {

@@ -212,3 +212,39 @@ func TestRemoveLogsDeletesEveryRunsLog(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
+	f := newFixture(t)
+	add := func(name string) *workspace.Workspace {
+		w := &workspace.Workspace{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", WorktreePath: t.TempDir()}
+		if err := workspace.Create(f.st, w); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	number := func(w *workspace.Workspace) int {
+		got, err := workspace.Resolve(f.st, w.Qualified(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Number
+	}
+	if n := number(f.ws); n != 0 {
+		t.Fatalf("before setup: number %d, want none", n)
+	}
+	Begin(f.st, f.ws)
+	Begin(f.st, f.ws)
+	second := add("second")
+	Begin(f.st, second)
+	if number(f.ws) != 1 || number(second) != 2 || f.ws.Number != 1 {
+		t.Fatalf("numbers = %d, %d, want 1 and 2 kept across reruns", number(f.ws), number(second))
+	}
+	if err := workspace.Delete(f.st, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	third := add("third")
+	Begin(f.st, third)
+	if n := number(third); n != 1 {
+		t.Errorf("after remove: the next workspace got %d, want the freed 1", n)
+	}
+}

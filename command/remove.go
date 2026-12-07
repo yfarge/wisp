@@ -80,13 +80,7 @@ func cleanup(name string) {
 	log.Debug("cleaning up workspace", "name", name, "session", sessionName, "worktree", ws.WorktreePath)
 
 	// Build hook env
-	hookEnv := hook.Env{
-		Name:         ws.Name,
-		Repo:         ws.Repo,
-		WorktreePath: ws.WorktreePath,
-		SessionName:  sessionName,
-		Exec:         cfg.Exec,
-	}
+	hookEnv := setupEnv(cfg, ws)
 
 	// Resolve per-repo hooks
 	var repoHooks map[string][]string

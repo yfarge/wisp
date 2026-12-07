@@ -31,6 +31,7 @@ func RunInfo(args []string) {
 	row("path", w.WorktreePath)
 	row("branch", pick.Branch(w.WorktreePath))
 	row("created", w.CreatedAt.Local().Format("Jan 2 2006 15:04"))
+	row("number", numberLine(w.Number))
 	switch {
 	case w.Archived:
 		row("state", "archived")
@@ -85,4 +86,14 @@ func currentWorkspaceOr(st *store.Store, args []string) *workspace.Workspace {
 		return resolve(st, args[0])
 	}
 	return currentWorkspace(st)
+}
+
+// numberLine shows a workspace's number with the port block the setup
+// scripts give it: 10 ports at 20000 + 10 × number.
+func numberLine(n int) string {
+	if n == 0 {
+		return "none yet (given at first setup)"
+	}
+	base := 20000 + 10*n
+	return fmt.Sprintf("%d, ports %d–%d", n, base, base+9)
 }
