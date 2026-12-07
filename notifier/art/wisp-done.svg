@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2f5c"/>
+      <stop offset="1" stop-color="#151833"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.58" r="0.5">
+      <stop offset="0" stop-color="#7ef7d4" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#7ef7d4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#c9fff0"/>
+      <stop offset="0.45" stop-color="#7ef7d4"/>
+      <stop offset="1" stop-color="#36c3c8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- the icon tile -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <!-- a few stars -->
+  <g fill="#ffffff" opacity="0.7">
+    <circle cx="232" cy="250" r="7"/>
+    <circle cx="800" cy="300" r="5"/>
+    <circle cx="760" cy="215" r="9"/>
+    <circle cx="205" cy="640" r="5"/>
+    <circle cx="835" cy="700" r="6"/>
+  </g>
+
+  <!-- glow behind the wisp -->
+  <circle cx="512" cy="590" r="330" fill="url(#glow)"/>
+
+  <!-- the wisp: a round body rising into a flame tip that curls right -->
+  <path fill="url(#body)" d="
+    M 512 840
+    C 365 840 285 745 290 625
+    C 295 520 350 455 395 395
+    C 440 335 455 275 430 195
+    C 520 225 585 285 610 355
+    C 625 320 655 300 690 295
+    C 675 340 690 380 712 430
+    C 742 495 742 560 735 625
+    C 725 745 650 840 512 840 Z"/>
+  <!-- soft highlight -->
+  <path fill="#ffffff" opacity="0.35" d="M 365 610 C 360 520 400 470 440 420 C 420 490 405 545 410 615 Z"/>
+
+  <!-- face: done -->
+  <path d="M 410 625 Q 445 580 480 625" stroke="#1b1d3a" stroke-width="16" stroke-linecap="round" fill="none"/>
+  <path d="M 555 625 Q 590 580 625 625" stroke="#1b1d3a" stroke-width="16" stroke-linecap="round" fill="none"/>
+  <ellipse cx="395" cy="690" rx="34" ry="20" fill="#ff8fb1" opacity="0.7"/>
+  <ellipse cx="640" cy="690" rx="34" ry="20" fill="#ff8fb1" opacity="0.7"/>
+  <path d="M 470 680 Q 517 745 564 680 Z" fill="#1b1d3a"/>
+  <path d="M 490 700 Q 517 728 544 700 Z" fill="#ff6f91"/>
+  <g fill="#ffe27a">
+    <path d="M 790 250 L 805 295 L 850 310 L 805 325 L 790 370 L 775 325 L 730 310 L 775 295 Z"/>
+    <path d="M 230 330 L 240 360 L 270 370 L 240 380 L 230 410 L 220 380 L 190 370 L 220 360 Z"/>
+    <path d="M 815 520 L 822 540 L 842 547 L 822 554 L 815 574 L 808 554 L 788 547 L 808 540 Z"/>
+  </g>
+</svg>

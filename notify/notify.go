@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -17,7 +18,15 @@ type Note struct {
 	Title   string
 	Message string
 	Pane    string
+	Mood    string // which Wisp the notification shows: MoodNeedsYou, MoodDone or MoodFailed
 }
+
+// Moods of a note, each a picture of Wisp, the ws mascot.
+const (
+	MoodNeedsYou = "needs-you"
+	MoodDone     = "done"
+	MoodFailed   = "failed"
+)
 
 // Notifier posts notes.
 type Notifier interface {
@@ -58,19 +67,59 @@ func (l logFile) Notify(n Note) error {
 
 type macOS struct{}
 
+// Notify sends through ws's own notifier app when it's installed (Wisp as
+// the icon, and a click jumps to the pane), else terminal-notifier, else
+// AppleScript, which can do neither.
 func (macOS) Notify(n Note) error {
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		tmuxPath = "tmux"
+	}
+	var sock []string
+	if s := os.Getenv("WS_TMUX_SOCKET"); s != "" {
+		sock = []string{"-L", s}
+	}
+	terminal := os.Getenv("__CFBundleIdentifier")
+	if app := notifierApp(); app != "" {
+		if exec.Command(app, notifierAppArgs(n, tmuxPath, sock, terminal)...).Run() == nil {
+			return nil
+		}
+	}
 	if tn, err := exec.LookPath("terminal-notifier"); err == nil {
-		tmuxPath, err := exec.LookPath("tmux")
-		if err != nil {
-			tmuxPath = "tmux"
-		}
-		var sock []string
-		if s := os.Getenv("WS_TMUX_SOCKET"); s != "" {
-			sock = []string{"-L", s}
-		}
-		return exec.Command(tn, terminalNotifierArgs(n, tmuxPath, sock, os.Getenv("__CFBundleIdentifier"))...).Run()
+		return exec.Command(tn, terminalNotifierArgs(n, tmuxPath, sock, terminal)...).Run()
 	}
 	return exec.Command("osascript", "-e", appleScript(n)).Run()
+}
+
+// notifierApp is the installed ws notifier's executable (notifier/ in the
+// ws repo builds it), or "". WS_NOTIFIER_APP points elsewhere.
+func notifierApp() string {
+	p := os.Getenv("WS_NOTIFIER_APP")
+	if p == "" {
+		home, _ := os.UserHomeDir()
+		p = filepath.Join(home, "Applications", "ws Notifier.app", "Contents", "MacOS", "ws-notifier")
+	}
+	if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+		return p
+	}
+	return ""
+}
+
+// notifierAppArgs: one notification per pane (a new one replaces the old);
+// a click runs tmux switch-client to the pane and brings the terminal
+// forward.
+func notifierAppArgs(n Note, tmuxPath string, sock []string, terminalApp string) []string {
+	args := []string{"--title", n.Title, "--message", n.Message}
+	if n.Mood != "" {
+		args = append(args, "--mood", n.Mood)
+	}
+	args = append(args, "--group", "ws-"+n.Pane)
+	if terminalApp != "" {
+		args = append(args, "--activate", terminalApp)
+	}
+	args = append(args, "--run", tmuxPath)
+	args = append(args, sock...)
+	return append(args, "switch-client", "-t", n.Pane)
 }
 
 // terminalNotifierArgs groups notes per pane (a new one replaces the old),

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ws/claude"
+	"ws/notify"
 	"ws/status"
 	"ws/store"
 	"ws/workspace"
@@ -85,5 +86,24 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	}
 	if info, _ := status.GetAgent(st, "p1"); info.Title != "From the hooks" {
 		t.Errorf("re-read a known conversation: %q", info.Title)
+	}
+}
+
+func TestNoteMoodFollowsTheStatus(t *testing.T) {
+	cases := []struct {
+		s      status.Status
+		reason string
+		want   string
+	}{
+		{status.Done, "", notify.MoodDone},
+		{status.NeedsYou, status.ReasonApproval, notify.MoodNeedsYou},
+		{status.NeedsYou, status.ReasonQuestion, notify.MoodNeedsYou},
+		{status.NeedsYou, status.ReasonFailed, notify.MoodFailed},
+		{status.NeedsYou, status.ReasonSetupFailed, notify.MoodFailed},
+	}
+	for _, c := range cases {
+		if got := noteMood(c.s, c.reason); got != c.want {
+			t.Errorf("noteMood(%s, %q) = %q, want %q", c.s, c.reason, got, c.want)
+		}
 	}
 }

@@ -47,3 +47,28 @@ func TestAppleScriptQuotesTheText(t *testing.T) {
 		t.Errorf("script = %s, want %s", got, want)
 	}
 }
+
+func TestNotifierAppArgsCarryTheMoodAndTheJump(t *testing.T) {
+	got := notifierAppArgs(Note{Title: "backend/feat", Message: "done · Fix the test", Pane: "%3", Mood: MoodDone},
+		"/opt/tmux", []string{"-L", "x"}, "org.alacritty")
+	want := []string{
+		"--title", "backend/feat", "--message", "done · Fix the test", "--mood", "done",
+		"--group", "ws-%3", "--activate", "org.alacritty",
+		"--run", "/opt/tmux", "-L", "x", "switch-client", "-t", "%3",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("args =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestNotifierAppIsUsedWhenInstalled(t *testing.T) {
+	app := filepath.Join(t.TempDir(), "ws-notifier")
+	t.Setenv("WS_NOTIFIER_APP", app)
+	if notifierApp() != "" {
+		t.Error("found an app that isn't there")
+	}
+	os.WriteFile(app, []byte("#!/bin/sh\n"), 0o755)
+	if notifierApp() != app {
+		t.Errorf("notifierApp = %q", notifierApp())
+	}
+}

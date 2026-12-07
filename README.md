@@ -72,6 +72,7 @@ A task is work across several repos under one name. `ws add ENG-1 --repos backen
 
 Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` failed turn or failed setup), *done* (finished while you weren't looking) or *idle*.
 - **Where it shows:** an icon before each window's name, and the sessions waiting on you on the right of the status bar. A notification follows after 2 s, unless you're looking at that pane.
+- **Notifications** come from *ws Notifier*, a small app with Wisp, the ws mascot, as its icon. Wisp's face matches the event: alert for *needs you*, happy for *done*, worried for *failed*. Clicking a notification switches tmux to the agent's pane and brings the terminal forward. `notifier/install.sh` builds it into `~/Applications` (it needs the Xcode command line tools). Allow its notifications when macOS asks, or later in System Settings → Notifications → ws. Without it, `ws` falls back to `terminal-notifier`, then to AppleScript, which can't jump.
 - **Where it comes from:** Claude Code's hooks call `ws hook claude <event>`. Every 5 s, `ws status-line` checks against `claude agents --json`, which catches an Esc interrupt or a Claude that exited.
 - **Other agents** can report too, with `ws pane status <working|needs_you|done|idle|none> [--reason …]`.
 

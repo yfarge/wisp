@@ -300,7 +300,18 @@ func RunNotify(args []string) {
 	if a, err := status.GetAgent(st, p.ID); err == nil && a.Title != "" {
 		msg += " · " + a.Title
 	}
-	notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane})
+	notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)})
+}
+
+// noteMood picks Wisp's face for a notification.
+func noteMood(s status.Status, reason string) string {
+	switch {
+	case s == status.Done:
+		return notify.MoodDone
+	case reason == status.ReasonFailed || reason == status.ReasonSetupFailed:
+		return notify.MoodFailed
+	}
+	return notify.MoodNeedsYou
 }
 
 // RunStatusLine is `ws status-line`, which tmux runs on every status-bar
