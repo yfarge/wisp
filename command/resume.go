@@ -56,11 +56,13 @@ func RunResume(args []string) {
 		row, _ := session.Get(st, ws.SessionID)
 		recs := loadRecords(st, []string{ws.SessionID})
 		starts, err := buildSession(st, cfg, members, row.Snapshot, recs)
+		// Started even when building failed partway: their records are
+		// marked tried, so the next resume would start them fresh.
+		var sum summary
+		startAgents(st, starts, &sum)
 		if err != nil {
 			fatal("%v", err)
 		}
-		var sum summary
-		startAgents(st, starts, &sum)
 		built = true
 	}
 

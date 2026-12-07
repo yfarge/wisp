@@ -5,6 +5,7 @@ package session
 import (
 	"database/sql"
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"wisp/restore"
@@ -103,4 +104,31 @@ func query(st *store.Store, where string, args ...any) ([]Row, error) {
 		out = append(out, r)
 	}
 	return out, rs.Err()
+}
+
+// LastDeadServer is the start time of the newest tmux server, other than
+// current, that left snapshots of sessions it was running: the server that
+// died last. Sessions an earlier server lost, and that weren't resumed
+// since, weren't running when tmux last died.
+func LastDeadServer(rows []Row, current string) string {
+	last := ""
+	for _, r := range rows {
+		if r.Snapshot == nil || r.Stopped || r.Snapshot.Server == current {
+			continue
+		}
+		if newerServer(r.Snapshot.Server, last) {
+			last = r.Snapshot.Server
+		}
+	}
+	return last
+}
+
+// newerServer compares tmux start times, which are Unix seconds.
+func newerServer(a, b string) bool {
+	x, errA := strconv.ParseInt(a, 10, 64)
+	y, errB := strconv.ParseInt(b, 10, 64)
+	if errA != nil || errB != nil {
+		return a > b
+	}
+	return x > y
 }

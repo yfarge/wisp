@@ -62,3 +62,23 @@ func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 		t.Error("still stopped after it ran again")
 	}
 }
+
+// Sessions lost in an earlier crash that you didn't restore are no longer
+// "the sessions running when tmux died" after the next one.
+func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {
+	row := func(server string, stopped bool) Row {
+		return Row{Snapshot: &restore.Snapshot{Server: server}, Stopped: stopped}
+	}
+	rows := []Row{row("100", false), row("100", false), row("200", false), row("300", true), {}}
+	if got := LastDeadServer(rows, "400"); got != "200" {
+		t.Errorf("LastDeadServer = %q, want 200", got)
+	}
+	// While 200 still runs, the sessions 100 lost are the ones to restore.
+	if got := LastDeadServer(rows, "200"); got != "100" {
+		t.Errorf("with 200 running, LastDeadServer = %q, want 100", got)
+	}
+	// Start times compare as numbers.
+	if got := LastDeadServer([]Row{row("999", false), row("1000", false)}, ""); got != "1000" {
+		t.Errorf("LastDeadServer = %q, want 1000", got)
+	}
+}

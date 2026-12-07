@@ -47,8 +47,9 @@ func processes() []restore.Proc {
 	return procs
 }
 
-// startTimes reads when each process started, so a reused pid isn't
-// mistaken for the agent that had it.
+// startTimes reads when each process started, in UTC, so a reused pid
+// isn't mistaken for the agent that had it, and a change of time zone
+// doesn't make every agent look like another process.
 func startTimes(pids []int) map[int]string {
 	m := map[int]string{}
 	if len(pids) == 0 {
@@ -58,7 +59,9 @@ func startTimes(pids []int) map[int]string {
 	for i, p := range pids {
 		ids[i] = strconv.Itoa(p)
 	}
-	out, _ := exec.Command("ps", "-o", "pid=,lstart=", "-p", strings.Join(ids, ",")).Output()
+	cmd := exec.Command("ps", "-o", "pid=,lstart=", "-p", strings.Join(ids, ","))
+	cmd.Env = append(os.Environ(), "TZ=UTC")
+	out, _ := cmd.Output()
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 2 {
@@ -149,7 +152,7 @@ func clearExitedOwners(st *store.Store, procs []restore.Proc, live map[string]tm
 		if !ok || lp.WsPane != r.PaneID || r.OwnerPID == 0 {
 			continue // the pane isn't live: tmux may have died with it
 		}
-		if !alive[r.OwnerPID] || (r.OwnerStarted != "" && started[r.OwnerPID] != r.OwnerStarted) {
+		if !alive[r.OwnerPID] || (r.OwnerStarted != "" && !sameStart(r.OwnerStarted, started[r.OwnerPID])) {
 			status.ClearResume(st, r.PaneID)
 		}
 	}
@@ -295,7 +298,8 @@ type agentStart struct {
 type summary struct {
 	sessions, resumed int
 	fresh             []string
-	skipped           []string
+	skipped           []string // not built
+	problems          []string // built, but something failed along the way
 }
 
 func (s summary) String() string {
@@ -305,6 +309,9 @@ func (s summary) String() string {
 	}
 	if len(s.skipped) > 0 {
 		out += "\nskipped: " + strings.Join(s.skipped, "; ")
+	}
+	if len(s.problems) > 0 {
+		out += "\nproblems: " + strings.Join(s.problems, "; ")
 	}
 	return out
 }
@@ -508,9 +515,12 @@ func RunWatchAgent(args []string) {
 }
 
 // restorable lists the sessions that were running when tmux died: they
-// have a snapshot, weren't stopped or archived, and aren't running now.
+// have a snapshot from the server that died last, weren't stopped or
+// archived, and aren't running now.
 func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*workspace.Workspace, []string) {
 	rows, _ := session.All(st)
+	current, _ := tmux.Output("display-message", "-p", "#{start_time}")
+	lastDead := session.LastDeadServer(rows, current)
 	all, _ := workspace.List(st)
 	bySession := map[string]*workspace.Workspace{}
 	for _, w := range all {
@@ -523,7 +533,7 @@ func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*wor
 	var skipped []string
 	for _, r := range rows {
 		w := bySession[r.ID]
-		if r.Snapshot == nil || r.Stopped || w == nil || tmux.SessionExists(r.Name) {
+		if r.Snapshot == nil || r.Stopped || r.Snapshot.Server != lastDead || w == nil || tmux.SessionExists(r.Name) {
 			continue
 		}
 		members, _ := workspace.SessionWorkspaces(st, r.ID)
@@ -561,11 +571,15 @@ func resumeAll(noAttach bool) {
 		snap := snaps[sid]
 		s, err := buildSession(st, cfg, members, &snap, recs)
 		starts = append(starts, s...)
-		if err != nil {
-			sum.skipped = append(sum.skipped, members[0].SessionName()+": "+err.Error())
-			continue
+		switch name := members[0].SessionName(); {
+		case err != nil && !tmux.SessionExists(name):
+			sum.skipped = append(sum.skipped, name+": "+err.Error())
+		case err != nil:
+			sum.sessions++
+			sum.problems = append(sum.problems, name+": "+err.Error())
+		default:
+			sum.sessions++
 		}
-		sum.sessions++
 	}
 	startAgents(st, starts, &sum)
 	fmt.Println("wisp:", sum)
@@ -646,4 +660,18 @@ func goneWorktrees(members []*workspace.Workspace) string {
 		}
 	}
 	return strings.Join(gone, ", ")
+}
+
+// startLayout is how ps prints lstart, with its spaces collapsed.
+const startLayout = "Mon Jan 2 15:04:05 2006"
+
+// sameStart reports whether a recorded start time is now's, a UTC start
+// time from startTimes. Records from before start times were UTC hold
+// local time, and match when they're the same moment.
+func sameStart(recorded, now string) bool {
+	if recorded == now {
+		return true
+	}
+	t, err := time.ParseInLocation(startLayout, now, time.UTC)
+	return err == nil && t.In(time.Local).Format(startLayout) == recorded
 }

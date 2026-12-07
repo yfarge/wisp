@@ -24,8 +24,9 @@ func MoveFromWs() {
 	}
 	oldState, newState := store.LegacyDir(), filepath.Dir(store.DefaultPath())
 	if _, err := os.Stat(oldState); err == nil {
+		// Going on would open a new, empty database in place of the old one.
 		if err := store.MoveState(oldState, newState); err != nil {
-			fmt.Fprintf(os.Stderr, "wisp: warning: moving %s to %s: %v\n", oldState, newState, err)
+			fatal("couldn't move ws's state from %s to %s: %v\nNothing was deleted. Fix that and run wisp again; it tries the move again.", oldState, newState, err)
 		}
 	}
 }

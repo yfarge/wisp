@@ -1,0 +1,118 @@
+package command
+
+import (
+	"os"
+	"testing"
+
+	"wisp/restore"
+	"wisp/session"
+	"wisp/status"
+	"wisp/store"
+	"wisp/workspace"
+)
+
+func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	s.repo("backend")
+	for _, name := range []string{"a", "b", "c"} {
+		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+			t.Fatalf("wisp add: %v\n%s", err, out)
+		}
+		s.tmux("kill-session", "-t", "=backend/"+name)
+	}
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// The Mac restarted with a, b and c; you resumed only a, then it
+	// restarted again.
+	for name, server := range map[string]string{"a": "200", "b": "100", "c": "100"} {
+		w, err := workspace.Resolve(st, "backend/"+name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := session.Save(st, w.SessionID, restore.Snapshot{Server: server, Windows: []restore.Window{{Name: "terminal"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	snaps, ws, _ := restorable(st)
+	var got []string
+	for id := range snaps {
+		got = append(got, ws[id][0].Name)
+	}
+	if len(got) != 1 || got[0] != "a" {
+		t.Errorf("restorable = %v, want only a", got)
+	}
+}
+
+// When building the session fails after its agents were planned (here,
+// a failing after-session-create hook), resume still starts them: their
+// records are already marked tried, so a second resume would start them
+// fresh, without their conversations.
+func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n[hooks]\nafter-session-create = [\"test ! -e $HOME/fail-hooks || exit 4\"]\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("kill-session", "-t", "=backend/feat")
+	s.write("fail-hooks", "")
+	marker := s.path("agent-started")
+	agent := s.path("bin/agentx")
+	s.write("bin/agentx", "#!/bin/sh\ntouch "+marker+"\n")
+
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := workspace.Resolve(st, "backend/feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "terminal", Panes: []restore.Pane{{ID: "p1", Dir: w.WorktreePath}}}}}
+	if _, err := session.Save(st, w.SessionID, snap); err != nil {
+		t.Fatal(err)
+	}
+	status.Register(st, status.Pane{ID: "p1", SessionID: w.SessionID})
+	if err := status.SetResume(st, "p1", status.Resume{Command: []string{agent, "--resume", "abc"}, Cwd: w.WorktreePath}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	out, err := s.wisp(s.home, "resume", "--no-attach", "backend/feat")
+	if err == nil {
+		t.Fatalf("the failing hook went unreported:\n%s", out)
+	}
+	s.waitFor("the agent to start", func() bool { return exists(marker) })
+}
+
+// ps prints start times in the local time zone: a recorded agent mustn't
+// look like a different process after the Mac changes zone.
+func TestStartTimesDontDependOnTheTimeZone(t *testing.T) {
+	pid := os.Getpid()
+	t.Setenv("TZ", "America/Chicago")
+	chicago := startTimes([]int{pid})[pid]
+	t.Setenv("TZ", "Asia/Tokyo")
+	tokyo := startTimes([]int{pid})[pid]
+	if chicago == "" || chicago != tokyo {
+		t.Errorf("start time %q in Chicago, %q in Tokyo", chicago, tokyo)
+	}
+}
+
+// Records written before start times were zone-independent hold local
+// time: they still match the agent that wrote them.
+func TestAStartTimeInLocalTimeStillMatches(t *testing.T) {
+	t.Setenv("TZ", "America/Chicago")
+	if !sameStart("Mon Dec 7 10:13:28 2026", "Mon Dec 7 16:13:28 2026") {
+		t.Error("a local-time record doesn't match its UTC start time")
+	}
+	if sameStart("Mon Dec 7 10:13:29 2026", "Mon Dec 7 16:13:28 2026") {
+		t.Error("another process's start time matches")
+	}
+	if !sameStart("Mon Dec 7 16:13:28 2026", "Mon Dec 7 16:13:28 2026") {
+		t.Error("the same UTC start time doesn't match")
+	}
+}

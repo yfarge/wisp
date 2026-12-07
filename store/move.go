@@ -11,9 +11,12 @@ import (
 // MoveState moves the state folder from oldDir (ws's, before it was
 // renamed wisp) to newDir, once. The database is copied with VACUUM INTO
 // rather than moved: other processes may have it open, and moving its
-// -wal and -shm files under them would corrupt it. Logs and backups move,
-// the backups renamed wisp-<date>.db. A newDir that exists is left alone,
-// and so is oldDir then.
+// -wal and -shm files under them would corrupt it. Logs and backups move
+// once the copy is in place, the backups renamed wisp-<date>.db. A newDir
+// that exists is left alone, and so is oldDir then.
+//
+// It fails without losing anything: the copy is made in newDir.moving,
+// which holds nothing else, and oldDir goes only once all of it moved.
 func MoveState(oldDir, newDir string) error {
 	if exists(newDir) || !exists(oldDir) {
 		return nil
@@ -34,7 +37,7 @@ func MoveState(oldDir, newDir string) error {
 		return nil
 	}
 
-	tmp := newDir + ".moving"
+	tmp := newDir + ".moving" // only ever the database copy: safe to delete
 	os.RemoveAll(tmp)
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return err
@@ -45,24 +48,29 @@ func MoveState(oldDir, newDir string) error {
 			return err
 		}
 	}
+	if err := os.Rename(tmp, newDir); err != nil {
+		os.RemoveAll(tmp)
+		return err
+	}
+
 	if logs := filepath.Join(oldDir, "logs"); exists(logs) {
-		if err := os.Rename(logs, filepath.Join(tmp, "logs")); err != nil {
-			os.RemoveAll(tmp)
+		if err := os.Rename(logs, filepath.Join(newDir, "logs")); err != nil {
 			return err
 		}
 	}
 	if entries, err := os.ReadDir(filepath.Join(oldDir, "backups")); err == nil {
-		os.MkdirAll(filepath.Join(tmp, "backups"), 0o700)
+		if err := os.MkdirAll(filepath.Join(newDir, "backups"), 0o700); err != nil {
+			return err
+		}
 		for _, e := range entries {
 			name := e.Name()
 			if rest, ok := strings.CutPrefix(name, "ws-"); ok {
 				name = "wisp-" + rest
 			}
-			os.Rename(filepath.Join(oldDir, "backups", e.Name()), filepath.Join(tmp, "backups", name))
+			if err := os.Rename(filepath.Join(oldDir, "backups", e.Name()), filepath.Join(newDir, "backups", name)); err != nil {
+				return err
+			}
 		}
-	}
-	if err := os.Rename(tmp, newDir); err != nil {
-		return err
 	}
 	return os.RemoveAll(oldDir)
 }
