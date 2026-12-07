@@ -257,3 +257,35 @@ func TestSaveAgentKeepsWhatIsKnownAndFillsTheRest(t *testing.T) {
 		t.Errorf("agent = %+v\nwant    %+v", got, want)
 	}
 }
+
+func TestAgentsListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "a", "%1", "@1")
+	f.register(t, "b", "%2", "@1")
+	f.register(t, "gone", "%3", "@1")
+	f.set(t, "a", Working, "")
+	f.set(t, "gone", Done, "")
+	Detach(f.st, "gone", SourceCheck)
+	SaveAgent(f.st, "a", AgentInfo{Title: "Fix it"})
+
+	got, err := Agents(f.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "a" || got[0].Info.Title != "Fix it" || got[0].SessionID != f.ws.SessionID {
+		t.Errorf("Agents = %+v", got)
+	}
+}
+
+func TestSaveTranscriptReplacesTheExchangeAndRecap(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	SaveAgent(f.st, "p1", AgentInfo{Title: "Fix it", Recap: "Old recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"})
+	if err := SaveTranscript(f.st, "p1", AgentInfo{LastPrompt: "c", LastReply: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := GetAgent(f.st, "p1")
+	if got.Title != "Fix it" || got.Recap != "" || !got.RecapAt.IsZero() || got.LastPrompt != "c" || got.LastReply != "d" {
+		t.Errorf("agent = %+v", got)
+	}
+}

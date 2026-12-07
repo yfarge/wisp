@@ -1,0 +1,227 @@
+// Package pick is ws pick, the workspace picker on prefix + s: workspaces
+// in status sections on the left, the selected one's agents on the right.
+package pick
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"ws/status"
+	"ws/store"
+	"ws/tmux"
+	"ws/workspace"
+)
+
+// Agent is an agent pane of a workspace's session.
+type Agent struct {
+	PaneID     string
+	TmuxPane   string
+	Window     string // window name
+	Status     status.Status
+	Reason     string
+	Since      time.Time
+	Title      string
+	Recap      string
+	RecapAt    time.Time
+	LastPrompt string
+	LastReply  string
+}
+
+// Repo is one workspace of an item: a lone workspace has one, a task one
+// per repo.
+type Repo struct {
+	Workspace *workspace.Workspace
+	Branch    string
+}
+
+// Item is one row of the list: a session, holding a lone workspace or a
+// task's workspaces.
+type Item struct {
+	Key       string // the tmux session name: repo/name, or the task name
+	SessionID string
+	Live      bool // its tmux session is running
+	Archived  bool
+	Dormant   bool
+	Repos     []Repo
+	Agents    []*Agent // most urgent first
+	Created   time.Time
+}
+
+// Status is the item's rolled-up status: None when it has no session or is
+// archived, Idle for a running session with no agent reporting.
+func (it *Item) Status() status.Status {
+	if !it.Live || it.Archived {
+		return status.None
+	}
+	if len(it.Agents) == 0 {
+		return status.Idle
+	}
+	return it.Agents[0].Status
+}
+
+// Since is when the most urgent agent entered its status, or when the
+// workspace was created.
+func (it *Item) Since() time.Time {
+	if len(it.Agents) > 0 && !it.Agents[0].Since.IsZero() {
+		return it.Agents[0].Since
+	}
+	return it.Created
+}
+
+// rank orders sections: needs you, done, working, idle, then the hidden
+// ones (no session, archived).
+func rank(s status.Status) int {
+	switch s {
+	case status.NeedsYou:
+		return 0
+	case status.Done:
+		return 1
+	case status.Working:
+		return 2
+	case status.Idle:
+		return 3
+	}
+	return 4
+}
+
+// sortAgents puts the most urgent first; among needs you the longest
+// waiting, otherwise the most recent change.
+func sortAgents(as []*Agent) {
+	sort.SliceStable(as, func(i, j int) bool { return agentLess(as[i], as[j]) })
+}
+
+func agentLess(a, b *Agent) bool {
+	if rank(a.Status) != rank(b.Status) {
+		return rank(a.Status) < rank(b.Status)
+	}
+	if a.Status == status.NeedsYou {
+		return a.Since.Before(b.Since)
+	}
+	return a.Since.After(b.Since)
+}
+
+// Sort orders items by section, then as agents are ordered, then by name.
+func Sort(items []*Item) {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if a.Archived != b.Archived {
+			return !a.Archived
+		}
+		ra, rb := rank(a.Status()), rank(b.Status())
+		if ra != rb {
+			return ra < rb
+		}
+		if !a.Since().Equal(b.Since()) {
+			if a.Status() == status.NeedsYou {
+				return a.Since().Before(b.Since())
+			}
+			return a.Since().After(b.Since())
+		}
+		return a.Key < b.Key
+	})
+}
+
+// Load reads the items from ws.db and tmux.
+func Load(st *store.Store) ([]*Item, error) {
+	all, err := workspace.List(st)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{} // session id → tmux name
+	rows, err := st.DB.Query(`SELECT id, tmux_name FROM sessions`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		names[id] = name
+	}
+	rows.Close()
+
+	live := map[string]bool{}
+	windows := map[string]string{} // window id → name
+	if out, err := tmux.Output("list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			f := strings.SplitN(line, "\t", 3)
+			if len(f) == 3 {
+				live[f[0]] = true
+				windows[f[1]] = f[2]
+			}
+		}
+	}
+
+	bySession := map[string]*Item{}
+	var items []*Item
+	for _, w := range all {
+		it, ok := bySession[w.SessionID]
+		if !ok {
+			key := names[w.SessionID]
+			if key == "" {
+				key = w.SessionName()
+			}
+			it = &Item{Key: key, SessionID: w.SessionID, Live: live[key], Archived: true, Created: w.CreatedAt}
+			bySession[w.SessionID] = it
+			items = append(items, it)
+		}
+		it.Repos = append(it.Repos, Repo{Workspace: w, Branch: Branch(w.WorktreePath)})
+		it.Archived = it.Archived && w.Archived
+		if w.CreatedAt.After(it.Created) {
+			it.Created = w.CreatedAt
+		}
+	}
+
+	agents, err := status.Agents(st)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range agents {
+		it := bySession[a.SessionID]
+		if it == nil || !it.Live {
+			continue
+		}
+		name := windows[a.Window]
+		if name == "" {
+			name = a.Window
+		}
+		it.Agents = append(it.Agents, &Agent{
+			PaneID: a.ID, TmuxPane: a.TmuxPane, Window: name, Status: a.Status, Reason: a.Reason,
+			Since: a.StatusSince, Title: a.Info.Title, Recap: a.Info.Recap, RecapAt: a.Info.RecapAt,
+			LastPrompt: a.Info.LastPrompt, LastReply: a.Info.LastReply,
+		})
+	}
+	for _, it := range items {
+		sortAgents(it.Agents)
+	}
+	Sort(items)
+	return items, nil
+}
+
+// Branch reads a worktree's current branch from its files, without git.
+func Branch(worktree string) string {
+	gitPath := filepath.Join(worktree, ".git")
+	dir := gitPath
+	if data, err := os.ReadFile(gitPath); err == nil {
+		if d, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: "); ok {
+			dir = d
+		}
+	}
+	head, err := os.ReadFile(filepath.Join(dir, "HEAD"))
+	if err != nil {
+		return ""
+	}
+	h := strings.TrimSpace(string(head))
+	if ref, ok := strings.CutPrefix(h, "ref: refs/heads/"); ok {
+		return ref
+	}
+	if len(h) > 8 {
+		return h[:8] // detached
+	}
+	return h
+}

@@ -16,8 +16,9 @@ import (
 )
 
 func RunAdd(args []string) {
+	args, noAttach := takeFlag(args, "--no-attach")
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: ws add <name> [base-ref]")
+		fmt.Fprintln(os.Stderr, "usage: ws add <name> [base-ref] [--no-attach]")
 		os.Exit(1)
 	}
 
@@ -161,6 +162,9 @@ func RunAdd(args []string) {
 	}
 
 	// Attach/switch to session
+	if noAttach {
+		return
+	}
 	if err := tmux.AttachOrSwitch(sessionName); err != nil {
 		fatal("failed to attach to tmux session: %v", err)
 	}

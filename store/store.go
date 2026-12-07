@@ -226,3 +226,13 @@ func (s *Store) apply(m migration) error {
 	}
 	return tx.Commit()
 }
+
+// NewerSchema reports that a newer ws has migrated the database since this
+// one opened it; a long-running ws (the picker) then replaces itself.
+func (s *Store) NewerSchema() bool {
+	var latest int
+	if err := s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM migrations`).Scan(&latest); err != nil {
+		return false
+	}
+	return latest > migrations[len(migrations)-1].id
+}

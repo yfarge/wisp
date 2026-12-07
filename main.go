@@ -56,6 +56,10 @@ func main() {
 		command.RunTmuxInit(filtered[1:])
 	case "install-hooks":
 		command.RunInstallHooks(filtered[1:])
+	case "pick":
+		command.RunPick(filtered[1:])
+	case "info":
+		command.RunInfo(filtered[1:])
 	case "import":
 		command.RunImport(filtered[1:])
 	case "db":
@@ -79,6 +83,8 @@ Usage:
   ws remove <name>
   ws resume <name>
   ws list [--json]
+  ws info <name>
+  ws pick
   ws setup [name]
   ws jump
   ws explain <name | %N>
@@ -96,6 +102,8 @@ Commands:
   remove     Remove a workspace and its resources
   resume     Resume a workspace's tmux session
   list       List all workspaces
+  info       Show a workspace in full: path, branch, windows, agents, setup
+  pick       The workspace picker (prefix + s runs it, always open, in session _ws)
   setup      Run setup again (in the session's setup window when it's running)
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from

@@ -433,3 +433,57 @@ func GetAgent(st *store.Store, paneID string) (AgentInfo, error) {
 	}
 	return a, err
 }
+
+// AgentPane is a live pane with a status and what ws knows of its agent.
+type AgentPane struct {
+	Pane
+	Info AgentInfo
+}
+
+// Agents lists every live pane that has a status, with its agent's details.
+func Agents(st *store.Store) ([]AgentPane, error) {
+	rows, err := st.DB.Query(`SELECT id, session_id, tmux_pane, COALESCE(window, ''), COALESCE(agent, ''),
+		status, COALESCE(reason, ''), COALESCE(status_since, ''), seen,
+		COALESCE(agent_session_id, ''), COALESCE(transcript_path, ''), COALESCE(title, ''),
+		COALESCE(recap, ''), COALESCE(recap_at, ''), COALESCE(last_prompt, ''), COALESCE(last_reply, '')
+		FROM panes WHERE status IS NOT NULL AND tmux_pane IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AgentPane
+	for rows.Next() {
+		var a AgentPane
+		var since, recapAt string
+		if err := rows.Scan(&a.ID, &a.SessionID, &a.TmuxPane, &a.Window, &a.Agent, &a.Status, &a.Reason, &since, &a.Seen,
+			&a.Info.SessionID, &a.Info.TranscriptPath, &a.Info.Title, &a.Info.Recap, &recapAt,
+			&a.Info.LastPrompt, &a.Info.LastReply); err != nil {
+			return nil, err
+		}
+		a.StatusSince, _ = time.Parse(time.RFC3339Nano, since)
+		if recapAt != "" {
+			a.Info.RecapAt, _ = time.Parse(time.RFC3339Nano, recapAt)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// SaveTranscript stores what was read from a transcript at the end of a
+// turn: the exchange and recap as they are now (an empty recap clears an
+// out-of-date one), and the title when there is one.
+func SaveTranscript(st *store.Store, paneID string, a AgentInfo) error {
+	var recapAt any
+	if !a.RecapAt.IsZero() {
+		recapAt = store.Stamp(a.RecapAt)
+	}
+	_, err := st.DB.Exec(`UPDATE panes SET
+		agent_session_id = COALESCE(?, agent_session_id),
+		transcript_path  = COALESCE(?, transcript_path),
+		title            = COALESCE(?, title),
+		recap = ?, recap_at = ?, last_prompt = ?, last_reply = ?
+		WHERE id = ?`,
+		nullIfEmpty(a.SessionID), nullIfEmpty(a.TranscriptPath), nullIfEmpty(a.Title),
+		nullIfEmpty(a.Recap), recapAt, nullIfEmpty(a.LastPrompt), nullIfEmpty(a.LastReply), paneID)
+	return err
+}

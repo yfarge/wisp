@@ -1,139 +1,102 @@
-# wt
+# ws
 
-Git worktree + tmux session manager. One command to create a branch, worktree, and tmux session with your preferred window layout. One command to tear it all down.
+A workspace is a git worktree with its own tmux session. `ws` creates one in a second, runs its setup in a window of its own, shows which Claude needs you, and gets you there with one key.
 
 ## Install
 
 ```bash
-go install github.com/youseffarge/wt@latest
+go build -o ~/.local/bin/ws .
 ```
 
-Or build from source:
+Then, once:
 
 ```bash
-git clone git@github.com:youseffarge/wt.git
-cd wt
-go install .
+ws install-hooks              # Claude Code reports its status to ws (~/.claude/settings.json)
 ```
 
-## Usage
+and add to `~/.tmux.conf`:
 
-```
-wt add <branch-name> [base-ref]       # add branch + worktree + tmux session
-wt remove <branch-name>               # tear down session + worktree + branch
-wt resume <branch-name>               # reattach to an existing session
-wt list [--json] [--all]               # list worktrees and session status
-wt plugin install <go-import-path>     # install a plugin
-wt plugin install-local <path>         # install a plugin from local source
-wt plugin remove <name>                # remove a plugin
-wt plugin list [--json]                # list installed plugins
+```tmux
+run-shell "ws tmux-init"
 ```
 
-Pass `-v` for debug logging.
+`ws tmux-init` sets up what the status needs (focus events, a 5-second status bar, window icons, the queue on the right), binds `prefix + s` to the picker and `prefix + N` to the agent waiting longest. It's safe to run again.
 
-## How it works
+The first `ws` command moves the old JSON records (`~/.config/ws/workspaces/`) into the state database and keeps them in `workspaces.bak/`. `ws import --dry-run` previews that.
 
-**Add** (`wt add feature-login main`):
-1. Creates git branch `feature-login` from `main`
-2. Creates git worktree at `~/worktrees/<repo>/feature-login` (nested under the repo name)
-3. Runs setup commands (e.g., `npm install`)
-4. Creates a tmux session named `<repo>/feature-login`
-5. Attaches to the session
+## Daily use
 
-Sessions are named `<repo>/<branch>`, so branch names like `test` can be reused across repos without collision.
+```
+ws add <name> [base-ref]     create a workspace from the repo you're in and switch to it
+ws resume <name>             switch to it, starting its session if it isn't running
+ws remove <name>             remove the worktree and session (the branch stays)
+ws setup [name]              run setup again
+ws list [--json]             list workspaces
+ws info [name]               a workspace in full: path, branch, windows, agents, setup
+ws explain <name | %N>       a pane's recent status changes, for a status that looks wrong
+ws jump                      switch to the agent waiting on you longest (prefix + N)
+ws pick                      the picker (prefix + s runs it, always open, in session _ws)
+```
 
-**Remove** (`wt remove feature-login`):
-1. Checks if the branch has been merged into `origin/HEAD` (ancestry check, similar to [git-spice](https://github.com/abhinav/git-spice))
-2. If merged, deletes automatically. If unmerged, prompts for confirmation.
-3. Removes the worktree
-4. Deletes the branch
-5. Kills the tmux session
+A name is `repo/name`, or just `name` when you're in that repo or it's the only one.
 
-**Resume** (`wt resume feature-login`):
-1. Verifies branch and worktree exist
-2. Creates the tmux session if it doesn't exist (e.g., after a reboot)
-3. Attaches to the session
+### The picker
+
+`prefix + s` shows every workspace grouped by status: *needs you*, *done*, *working*, *idle*. On the right are the selected workspace's agents, each with its title, what it waits on, and its recap or last exchange.
+
+- `enter` switches, or starts a workspace with no session.
+- `→` moves into the agents, and `enter` there goes straight to that agent's window.
+- `n` jumps to the longest wait.
+- `/` filters the side you're on.
+- `.` shows workspaces with no session.
+- `s` reruns setup, `c` creates a workspace in the same repo, and `x` removes one. It refuses when there are uncommitted changes.
+- `?` lists every key, and `esc` goes back to where you were.
+
+### Status
+
+Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` failed turn or failed setup), *done* (finished while you weren't looking) or *idle*.
+- **Where it shows:** an icon before each window's name, and the sessions waiting on you on the right of the status bar. A notification follows after 2 s, unless you're looking at that pane.
+- **Where it comes from:** Claude Code's hooks call `ws hook claude <event>`. Every 5 s, `ws status-line` checks against `claude agents --json`, which catches an Esc interrupt or a Claude that exited.
+- **Other agents** can report too, with `ws pane status <working|needs_you|done|idle|none> [--reason …]`.
 
 ## Configuration
 
-Config lives at `~/.config/wt/config.toml`:
+`~/.config/ws/config.toml`:
 
 ```toml
 worktree_dir = "~/worktrees"
-default_base_ref = "main"
+exec         = "mise exec --"        # in front of every setup command and hook
 
 [[windows]]
-name = "editor"
-command = "nvim ."
-
-[[windows]]
-name = "claude"
+name    = "claude"
 command = "claude"
 
 [[windows]]
-name = "terminal"
-command = ""
+name           = "server"
+command        = "pnpm dev"
+wait_for_setup = true                # start once setup has succeeded
 
-[repos."github.com/acme/frontend"]
-setup_commands = ["npm install"]
+[repos."github.com/acme/backend"]
+setup = ["pnpm install", "pnpm run setup:cert"]
 
-[repos."github.com/acme/api"]
-setup_commands = ["go mod download", "cp .env.example .env"]
+[repos."github.com/acme/backend".hooks]
+before-workspace-remove = ["./scripts/drop-db.sh"]
 ```
 
-All fields are optional. Defaults: worktrees in `~/worktrees`, three windows (editor, claude, terminal). Setup commands are configured per-repo, keyed by normalized git remote URL (protocol and `.git` suffix stripped).
+Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/ws/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `ws resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`.
 
-## Plugins
+The lifecycle hooks still run, blocking, for quick steps. They get `WS_NAME`, `WS_REPO`, `WS_WORKTREE_PATH` and `WS_SESSION_NAME`:
+- `before-workspace-create`, `after-worktree-create`, `before-session-create`, `after-session-create`, `after-workspace-create`
+- `before-workspace-remove`, `before-session-remove`, `after-session-remove`, `after-workspace-remove`
 
-Plugins are Go binaries that communicate over gRPC. They receive lifecycle hooks during add and remove operations.
+## State
 
-### Available hooks
+Everything `ws` knows is in `~/.local/state/ws/ws.db` (SQLite):
+- workspaces;
+- sessions;
+- each pane's status and its history (7 days kept);
+- setup runs (the last 20 per workspace).
 
-| Hook | Fired during | Context |
-|------|-------------|---------|
-| `after-branch-create` | add | branch name, base ref |
-| `after-worktree-create` | add | branch, base ref, worktree path |
-| `after-session-create` | add | branch, base ref, worktree path, session name |
-| `after-worktree-remove` | remove | branch, worktree path, session name |
-| `before-branch-delete` | remove | branch name |
+`ws` writes a backup each day to `backups/` beside it and keeps 7. `ws db restore` puts the newest one back.
 
-### Writing a plugin
-
-A plugin implements the `WtPlugin` interface and calls `plugin.Serve`:
-
-```go
-package main
-
-import (
-    "context"
-    "wt/plugin"
-)
-
-type myPlugin struct{}
-
-func (p *myPlugin) Hook(ctx context.Context, hookCtx *plugin.HookContext) error {
-    switch hookCtx.HookName {
-    case "after-worktree-create":
-        // do something
-    }
-    return nil
-}
-
-func main() {
-    plugin.Serve(&myPlugin{})
-}
-```
-
-### Example: git-spice integration
-
-The [wt-plugin-gitspice](https://github.com/youseffarge/wt-plugin-gitspice) plugin runs `gs branch track` on worktree creation and `gs branch untrack` before branch deletion.
-
-```bash
-wt plugin install-local ../wt-plugin-gitspice
-```
-
-## Requirements
-
-- Go 1.25+
-- git
-- tmux
+`XDG_STATE_HOME` moves the state folder. `WS_TMUX_SOCKET` points `ws` at another tmux server (`tmux -L`), which is how the tests stay off your real sessions. `WS_NOTIFIER=off` turns notifications off.

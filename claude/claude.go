@@ -120,7 +120,8 @@ type TranscriptInfo struct {
 const tailBytes = 512 << 10
 
 // ReadTranscript reads the latest title, recap, prompt and reply from the
-// end of a transcript. A missing or unreadable file gives nothing.
+// end of a transcript. The recap is kept only while it's newer than your
+// last prompt. A missing or unreadable file gives nothing.
 func ReadTranscript(path string) TranscriptInfo {
 	var info TranscriptInfo
 	f, err := os.Open(path)
@@ -167,6 +168,9 @@ func ReadTranscript(path string) TranscriptInfo {
 			var s string
 			if json.Unmarshal(e.Message.Content, &s) == nil && s != "" {
 				info.LastPrompt = s
+				info.LastReply = ""
+				// You've prompted since the recap, so it's out of date.
+				info.Recap, info.RecapAt = "", time.Time{}
 			}
 		case e.Type == "assistant":
 			if t := text(e.Message.Content); t != "" {

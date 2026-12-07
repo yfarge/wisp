@@ -1,0 +1,365 @@
+package pick
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"ws/status"
+	"ws/workspace"
+)
+
+type fakeActions struct {
+	calls    []string
+	dirty    int
+	unpushed int
+}
+
+func (f *fakeActions) Switch(it *Item, pane string) error {
+	f.calls = append(f.calls, "switch "+it.Key+" "+pane)
+	return nil
+}
+func (f *fakeActions) Leave()                   { f.calls = append(f.calls, "leave") }
+func (f *fakeActions) Remove(it *Item) error    { f.calls = append(f.calls, "remove "+it.Key); return nil }
+func (f *fakeActions) Rerun(it *Item) error     { f.calls = append(f.calls, "setup "+it.Key); return nil }
+func (f *fakeActions) Unsaved(*Item) (int, int) { return f.dirty, f.unpushed }
+func (f *fakeActions) Create(from *Item, name string) error {
+	f.calls = append(f.calls, "create "+name+" from "+from.Key)
+	return nil
+}
+
+var now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+func item(key string, live bool, agents ...*Agent) *Item {
+	repo, name, _ := strings.Cut(key, "/")
+	it := &Item{Key: key, Live: live, Created: now.Add(-48 * time.Hour),
+		Repos: []Repo{{Workspace: &workspace.Workspace{Name: name, RepoName: repo}, Branch: name}}}
+	it.Agents = agents
+	sortAgents(it.Agents)
+	return it
+}
+
+func agent(window string, s status.Status, ago time.Duration) *Agent {
+	return &Agent{PaneID: "p-" + window, TmuxPane: "%" + window, Window: window, Status: s, Since: now.Add(-ago), Title: "title " + window}
+}
+
+func sample() []*Item {
+	items := []*Item{
+		item("backend/idle-one", true, agent("1", status.Idle, 3*time.Hour)),
+		item("backend/waiting", true, agent("2", status.NeedsYou, 10*time.Minute), agent("3", status.Working, time.Minute)),
+		item("frontend/busy", true, agent("4", status.Working, 2*time.Minute)),
+		item("frontend/old-wait", true, agent("5", status.NeedsYou, time.Hour)),
+		item("backend/no-session", false),
+		item("data/finished", true, agent("6", status.Done, 5*time.Minute)),
+	}
+	Sort(items)
+	return items
+}
+
+func newModel(t *testing.T, items []*Item, setup func(*Item) SetupState) (*Model, *fakeActions) {
+	t.Helper()
+	acts := &fakeActions{}
+	m := New(Options{Actions: acts, SetupState: setup, Now: func() time.Time { return now }})
+	m.SetItems(items)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	return m, acts
+}
+
+func key(k string) tea.KeyMsg {
+	switch k {
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	case "right":
+		return tea.KeyMsg{Type: tea.KeyRight}
+	case "left":
+		return tea.KeyMsg{Type: tea.KeyLeft}
+	case "tab":
+		return tea.KeyMsg{Type: tea.KeyTab}
+	case "backspace":
+		return tea.KeyMsg{Type: tea.KeyBackspace}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+}
+
+// press sends keys, running any command they return as tea would.
+func press(m *Model, keys ...string) {
+	for _, k := range keys {
+		_, cmd := m.Update(key(k))
+		for cmd != nil {
+			msg := cmd()
+			if msg == nil {
+				break
+			}
+			if _, ok := msg.(tea.QuitMsg); ok {
+				break
+			}
+			_, cmd = m.Update(msg)
+		}
+	}
+}
+
+func typed(m *Model, s string) {
+	for _, r := range s {
+		press(m, string(r))
+	}
+}
+
+func listText(m *Model) []string {
+	var out []string
+	for _, line := range strings.Split(ansi.Strip(m.View()), "\n") {
+		left := line
+		if i := strings.Index(line, "│"); i >= 0 {
+			left = line[:i]
+		}
+		out = append(out, strings.TrimRight(left, " "))
+	}
+	return out
+}
+
+func TestSectionsInOrderWithCountsAndHiddenOnesCollapsed(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	text := strings.Join(listText(m), "\n")
+	order := []string{"NEEDS YOU · 2", "frontend/old-wait", "backend/waiting", "DONE · 1", "data/finished",
+		"WORKING · 1", "frontend/busy", "IDLE · 1", "backend/idle-one", "1 more (. to show)"}
+	pos := 0
+	for _, want := range order {
+		i := strings.Index(text[pos:], want)
+		if i < 0 {
+			t.Fatalf("%q missing or out of order in\n%s", want, text)
+		}
+		pos += i + len(want)
+	}
+	if strings.Contains(text, "backend/no-session") {
+		t.Error("a workspace with no session shows before . is pressed")
+	}
+	press(m, ".")
+	if !strings.Contains(strings.Join(listText(m), "\n"), "backend/no-session") {
+		t.Error(". didn't show the workspace with no session")
+	}
+}
+
+func TestAgesAlignInOneColumn(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	end := -1
+	for _, line := range listText(m) {
+		for _, age := range []string{"10m", "1h", "5m", "2m", "3h"} {
+			if strings.HasSuffix(line, " "+age) {
+				if end >= 0 && len([]rune(line)) != end {
+					t.Errorf("age column out of line: %q ends at %d, others at %d", line, len([]rune(line)), end)
+				}
+				end = len([]rune(line))
+			}
+		}
+	}
+	if end < 0 {
+		t.Fatal("no ages found")
+	}
+}
+
+func TestCursorFollowsTheWorkspaceWhenRowsReorder(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	press(m, "j", "j") // old-wait → waiting → finished
+	if got := m.Selected().Key; got != "data/finished" {
+		t.Fatalf("selected %q", got)
+	}
+	items := sample()
+	for _, it := range items {
+		if it.Key == "data/finished" {
+			it.Agents[0].Status = status.Working
+		}
+	}
+	Sort(items)
+	m.SetItems(items)
+	if got := m.Selected().Key; got != "data/finished" {
+		t.Errorf("after a reorder the cursor is on %q, want data/finished", got)
+	}
+}
+
+func TestNextWaitingGoesToTheLongestWait(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	press(m, "j", "j", "j", "n")
+	if got := m.Selected().Key; got != "frontend/old-wait" {
+		t.Errorf("n went to %q, want frontend/old-wait", got)
+	}
+}
+
+func TestEnterSwitchesToTheSessionAndInTheAgentsToThePane(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	press(m, "j", "enter") // backend/waiting
+	press(m, "right", "j", "enter")
+	want := []string{"switch backend/waiting ", "switch backend/waiting %3"}
+	if strings.Join(acts.calls, "|") != strings.Join(want, "|") {
+		t.Errorf("calls = %q, want %q", acts.calls, want)
+	}
+}
+
+func TestRightMovesIntoTheAgentsOnlyWhenThereAreSome(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	press(m, ".")
+	for m.Selected().Key != "backend/no-session" {
+		press(m, "j")
+	}
+	press(m, "right")
+	if m.InAgents() {
+		t.Error("moved into the agents of a workspace with none")
+	}
+}
+
+func TestFilterTheListThenEscClearsItBeforeLeaving(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	press(m, "/")
+	typed(m, "busy")
+	press(m, "enter")
+	lines := strings.Join(listText(m), "\n")
+	if !strings.Contains(lines, "/ busy") || !strings.Contains(lines, "frontend/busy") || strings.Contains(lines, "backend/waiting") {
+		t.Errorf("filtered list:\n%s", lines)
+	}
+	press(m, "esc")
+	if strings.Contains(strings.Join(listText(m), "\n"), "/ busy") || len(acts.calls) != 0 {
+		t.Errorf("first esc didn't just clear the filter: calls %q", acts.calls)
+	}
+	press(m, "esc")
+	if len(acts.calls) != 1 || acts.calls[0] != "leave" {
+		t.Errorf("second esc: calls %q, want leave", acts.calls)
+	}
+}
+
+func TestFilterMatchesAgentTitles(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	press(m, "/")
+	typed(m, "title 6")
+	if got := m.Selected().Key; got != "data/finished" {
+		t.Errorf("filtering by an agent's title selected %q", got)
+	}
+}
+
+func TestAgentFilterAndEscBack(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	press(m, "j", "right", "/")
+	typed(m, "title 3")
+	press(m, "enter")
+	if got := m.SelectedAgent(); got == nil || got.Window != "3" {
+		t.Fatalf("agent filter selected %+v", got)
+	}
+	press(m, "esc")
+	if !m.InAgents() {
+		t.Error("esc with an agent filter left the agents instead of clearing it")
+	}
+	press(m, "esc")
+	if m.InAgents() {
+		t.Error("second esc didn't go back to the list")
+	}
+}
+
+func bottomLine(m *Model) string {
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	return lines[len(lines)-1]
+}
+
+func TestBottomLineShowsTheKeysForWhereTheFocusIs(t *testing.T) {
+	stale := func(it *Item) SetupState { return SetupState{Stale: it.Key == "frontend/old-wait"} }
+	m, _ := newModel(t, sample(), stale)
+	line := bottomLine(m)
+	for _, want := range []string{"enter switch", "s rerun setup", "→ agents", "n next waiting", "/ filter", "? keys", "esc back"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("list line %q lacks %q", line, want)
+		}
+	}
+	press(m, "j")
+	if strings.Contains(bottomLine(m), "rerun setup") {
+		t.Error("s rerun setup shows for a workspace whose setup is fine")
+	}
+	press(m, "right")
+	line = bottomLine(m)
+	if !strings.Contains(line, "enter switch to agent") || !strings.Contains(line, "← back") {
+		t.Errorf("agents line = %q", line)
+	}
+	press(m, "left", ".")
+	for m.Selected().Key != "backend/no-session" {
+		press(m, "j")
+	}
+	if line := bottomLine(m); !strings.Contains(line, "enter start") || strings.Contains(line, "→ agents") {
+		t.Errorf("no-session line = %q", line)
+	}
+}
+
+func TestBottomLineDropsHintsWhenNarrowButKeepsHelpAndBack(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 20})
+	line := bottomLine(m)
+	if !strings.Contains(line, "? keys") || !strings.Contains(line, "esc back") || strings.Contains(line, "n next waiting") {
+		t.Errorf("narrow line = %q", line)
+	}
+	if ansi.StringWidth(line) > 40 {
+		t.Errorf("line is %d wide", ansi.StringWidth(line))
+	}
+}
+
+func TestRemoveRefusesToLoseWork(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	acts.dirty = 2
+	press(m, "x")
+	if !strings.Contains(bottomLine(m), "2 uncommitted") || strings.Contains(strings.Join(acts.calls, ""), "remove") {
+		t.Errorf("line = %q, calls %q", bottomLine(m), acts.calls)
+	}
+}
+
+func TestRemoveAsksFirst(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	press(m, "x")
+	if !strings.Contains(bottomLine(m), "remove frontend/old-wait?") {
+		t.Fatalf("line = %q", bottomLine(m))
+	}
+	press(m, "n")
+	if len(acts.calls) != 0 {
+		t.Errorf("n removed it: %q", acts.calls)
+	}
+	press(m, "x", "y")
+	if len(acts.calls) != 1 || acts.calls[0] != "remove frontend/old-wait" {
+		t.Errorf("calls = %q", acts.calls)
+	}
+}
+
+func TestCreateAsksForANameInTheSelectedRepo(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	press(m, "c")
+	if !strings.Contains(bottomLine(m), "new workspace in frontend") {
+		t.Fatalf("line = %q", bottomLine(m))
+	}
+	typed(m, "ENG-1")
+	press(m, "enter")
+	if len(acts.calls) != 1 || acts.calls[0] != "create ENG-1 from frontend/old-wait" {
+		t.Errorf("calls = %q", acts.calls)
+	}
+}
+
+func TestDetailShowsTheAgentsWithRecapOrLastExchange(t *testing.T) {
+	items := sample()
+	w := items[1] // backend/waiting
+	w.Agents[0].Recap, w.Agents[0].RecapAt = "Moved the webhooks.", now.Add(-time.Minute)
+	w.Agents[1].LastPrompt, w.Agents[1].LastReply = "why?", "because."
+	w.Agents[0].Reason = status.ReasonApproval
+	m, _ := newModel(t, items, nil)
+	press(m, "j")
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"backend/waiting", "title 2", "→ approval", "Moved the webhooks.", "title 3", "you: why?", "because."} {
+		if !strings.Contains(view, want) {
+			t.Errorf("detail lacks %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestRemoveAllowsUnpushedCommitsSinceTheBranchStays(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	acts.unpushed = 3
+	press(m, "x")
+	line := bottomLine(m)
+	if !strings.Contains(line, "remove frontend/old-wait?") || !strings.Contains(line, "branch stays") {
+		t.Errorf("line = %q", line)
+	}
+}

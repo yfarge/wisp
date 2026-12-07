@@ -151,3 +151,20 @@ func TestPaneOfFollowsParentsToThePaneShell(t *testing.T) {
 		t.Errorf("PaneOf(900) = %q, want none", got)
 	}
 }
+
+func TestReadTranscriptDropsARecapOlderThanTheLastPrompt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	lines := []string{
+		`{"type":"system","subtype":"away_summary","content":"Old recap.","timestamp":"2026-11-19T16:10:37.918Z"}`,
+		`{"type":"user","message":{"role":"user","content":"next question"}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"next answer"}]}}`,
+	}
+	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	info := ReadTranscript(path)
+	if info.Recap != "" || !info.RecapAt.IsZero() {
+		t.Errorf("recap = %q, want none: you've prompted since", info.Recap)
+	}
+	if info.LastPrompt != "next question" || info.LastReply != "next answer" {
+		t.Errorf("exchange = %q / %q", info.LastPrompt, info.LastReply)
+	}
+}

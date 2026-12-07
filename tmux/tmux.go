@@ -321,3 +321,14 @@ func SwitchToPane(pane string) error {
 	Run("select-window", "-t", pane)
 	return Run("select-pane", "-t", pane)
 }
+
+// Source runs tmux configuration text, as source-file does.
+func Source(conf string) error {
+	cmd := command("source-file", "-")
+	cmd.Stdin = strings.NewReader(conf)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tmux source-file: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

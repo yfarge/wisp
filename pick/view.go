@@ -1,0 +1,366 @@
+package pick
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"ws/status"
+)
+
+var (
+	dim    = lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
+	bold   = lipgloss.NewStyle().Bold(true)
+	selBg  = lipgloss.NewStyle().Background(lipgloss.Color("237"))
+	softBg = lipgloss.NewStyle().Background(lipgloss.Color("235"))
+	warn   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	accent = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
+)
+
+var statusColour = map[status.Status]lipgloss.Color{
+	status.NeedsYou: "203", status.Done: "78", status.Working: "221", status.Idle: "245", status.None: "240",
+}
+
+func statusStyle(s status.Status) lipgloss.Style {
+	return lipgloss.NewStyle().Foreground(statusColour[s])
+}
+
+// icon is the list's glyph for a status; idle and no session get circles.
+func icon(s status.Status, reason string) string {
+	g := status.Glyph(s, reason)
+	switch s {
+	case status.Working:
+		g = "◐"
+	case status.Idle:
+		g = "○"
+	case status.None:
+		g = "·"
+	}
+	return statusStyle(s).Render(g)
+}
+
+func describe(s status.Status) string {
+	if s == status.NeedsYou {
+		return "needs you"
+	}
+	return string(s)
+}
+
+func (m *Model) View() string {
+	if m.w == 0 {
+		return ""
+	}
+	body := m.h - 1
+	var main string
+	switch {
+	case m.help:
+		main = helpText()
+	case m.w < 60:
+		main = m.viewList(m.w, body)
+	default:
+		lw := min(46, max(30, m.w*2/7))
+		sep := dim.Render(strings.TrimSuffix(strings.Repeat("│\n", body), "\n"))
+		main = lipgloss.JoinHorizontal(lipgloss.Top, m.viewList(lw, body), " ", sep, " ", m.viewDetail(m.w-lw-3, body))
+	}
+	main = lipgloss.NewStyle().Height(body).MaxHeight(body).Render(main)
+	return main + "\n" + m.bottomLine()
+}
+
+func (m *Model) viewList(lw, h int) string {
+	now := m.opt.Now()
+	rows := m.rows()
+	sel := m.selIndex(rows)
+	var lines []string
+	cursor := 0
+	if m.filter != "" && !m.typing {
+		lines = append(lines, " "+accent.Render("/ "+m.filter), "")
+	}
+	if len(rows) == 0 {
+		msg := "No workspaces yet. c creates one."
+		if m.filter != "" {
+			msg = "Nothing matches \"" + m.filter + "\"."
+		}
+		lines = append(lines, dim.Render(" "+msg))
+	}
+	for i, r := range rows {
+		var line string
+		switch {
+		case r.header != "":
+			if i > 0 {
+				lines = append(lines, "")
+			}
+			line = " " + r.style.Render(r.header)
+		case r.more > 0:
+			line = dim.Render(fmt.Sprintf(" ─ %d more (. to show)", r.more))
+		default:
+			it := r.it
+			ico := icon(it.Status(), "")
+			if len(it.Agents) > 0 {
+				ico = icon(it.Status(), it.Agents[0].Reason)
+			}
+			if it.Archived {
+				ico = dim.Render("▫")
+			}
+			name := it.Key
+			if j := strings.Index(name, "/"); j >= 0 {
+				name = dim.Render(name[:j+1]) + name[j+1:]
+			}
+			when := ago(it.Since(), now)
+			if it.Dormant && !it.Archived {
+				when = "☾" + when
+			}
+			// The age is padded before it's styled, so colour codes can't
+			// shift its column.
+			line = fmt.Sprintf(" %s %s %s", ico, pad(name, lw-9), dim.Render(fmt.Sprintf("%4s", when)))
+		}
+		if i == sel {
+			cursor = len(lines)
+			if m.inAgents {
+				line = softBg.Render(pad(line, lw))
+			} else {
+				line = selBg.Render(pad(line, lw))
+			}
+		}
+		lines = append(lines, line)
+	}
+	return lipgloss.NewStyle().Width(lw).Render(crop(lines, cursor, h))
+}
+
+func (m *Model) viewDetail(rw, h int) string {
+	now := m.opt.Now()
+	wrap := func(s string, indent, maxLines int, style lipgloss.Style) []string {
+		txt := lipgloss.NewStyle().Width(rw - indent).Render(oneLine(s))
+		ls := strings.Split(txt, "\n")
+		if len(ls) > maxLines {
+			ls = ls[:maxLines]
+			ls[maxLines-1] = trunc(strings.TrimRight(ls[maxLines-1], " ")+" …", rw-indent)
+		}
+		for i := range ls {
+			ls[i] = strings.Repeat(" ", indent) + style.Render(strings.TrimRight(ls[i], " "))
+		}
+		return ls
+	}
+
+	var r []string
+	cursor := 0
+	it := m.Selected()
+	switch {
+	case m.sel == moreRow:
+		r = append(r, dim.Render("Enter or . shows workspaces with no session, and archived ones."))
+	case it == nil:
+	default:
+		s := it.Status()
+		head := bold.Render(it.Key) + "  "
+		switch {
+		case it.Archived:
+			head += dim.Render("archived")
+		case !it.Live:
+			head += dim.Render("no session")
+		default:
+			reason := ""
+			if len(it.Agents) > 0 {
+				reason = it.Agents[0].Reason
+			}
+			head += statusStyle(s).Render(strings.TrimSpace(status.Glyph(s, reason) + " " + describe(s)))
+		}
+		if it.Dormant && !it.Archived {
+			head += dim.Render("  ☾ dormant")
+		}
+		r = append(r, head)
+		setup := m.opt.SetupState(it)
+		for _, repo := range it.Repos {
+			line := dim.Render(pad(repo.Workspace.RepoName, 10)) + " " + trunc(repo.Branch, rw-26)
+			switch {
+			case setup.Failed:
+				line += "  " + statusStyle(status.NeedsYou).Render("setup failed")
+			case setup.Stale:
+				line += "  " + warn.Render("setup stale")
+			}
+			r = append(r, line)
+		}
+		as := m.agents()
+		if m.agentFilter != "" && !m.typingAgents {
+			r = append(r, "", accent.Render("/ "+m.agentFilter))
+		}
+		switch {
+		case m.agentFilter != "" && len(as) == 0:
+			r = append(r, "", dim.Render("No agent here matches \""+m.agentFilter+"\"."))
+		case it.Archived:
+			r = append(r, "", dim.Render("Archived. Enter resumes it."))
+		case !it.Live:
+			r = append(r, "", dim.Render("No session. Enter starts it."))
+		case len(it.Agents) == 0:
+			r = append(r, "", dim.Render("No agent running here."))
+		}
+		for i, a := range as {
+			r = append(r, "")
+			chosen := m.inAgents && i == m.agentSel
+			if chosen {
+				cursor = len(r)
+			}
+			title, window := a.Title, "  "+a.Window
+			if title == "" {
+				title, window = a.Window, ""
+			}
+			when := describe(a.Status) + " " + ago(a.Since, now)
+			if a.Status == status.NeedsYou {
+				when = "waiting " + ago(a.Since, now)
+			}
+			marker := "  "
+			if chosen {
+				marker = "▶ "
+			}
+			line := marker + icon(a.Status, a.Reason) + " " + bold.Render(trunc(title, rw-len(when)-len(window)-8)) + dim.Render(window)
+			line += strings.Repeat(" ", max(1, rw-lipgloss.Width(line)-len(when))) + statusStyle(a.Status).Render(when)
+			if chosen {
+				line = selBg.Render(pad(line, rw))
+			}
+			r = append(r, line)
+			if a.Status == status.NeedsYou && a.Reason != "" {
+				r = append(r, "    "+statusStyle(a.Status).Render("→ "+a.Reason))
+			}
+			switch {
+			case a.Recap != "":
+				r = append(r, dim.Render("    ※ recap · "+ago(a.RecapAt, now)))
+				r = append(r, wrap(a.Recap, 4, 3, lipgloss.NewStyle())...)
+			default:
+				if a.LastPrompt != "" {
+					r = append(r, wrap("you: "+a.LastPrompt, 4, 1, dim)...)
+				}
+				if a.LastReply != "" {
+					r = append(r, wrap(a.LastReply, 4, 3, lipgloss.NewStyle())...)
+				}
+			}
+			if chosen {
+				cursor = min(len(r)-1, cursor+3)
+			}
+		}
+	}
+	return lipgloss.NewStyle().Width(rw).Render(crop(r, cursor, h))
+}
+
+// bottomLine is the one line of keys for where the focus is, or a prompt,
+// confirm or message while there is one. Hints drop from the right of the
+// left group when it's narrow; "? keys · esc …" always stays.
+func (m *Model) bottomLine() string {
+	switch {
+	case m.confirm != nil:
+		branch := "the branch stays"
+		if n := m.confirmUnpushed; n > 0 {
+			branch = fmt.Sprintf("the branch stays, with %d unpushed %s", n, plural(n, "commit", "commits"))
+		}
+		return trunc(warn.Render(" remove "+m.confirm.Key+"? its worktree and session go; "+branch+"  [y/N]"), m.w)
+	case m.creating != nil:
+		return trunc(dim.Render(" new workspace in "+m.creating.Repos[0].Workspace.RepoName+": ")+m.name+"█", m.w)
+	case m.typingAgents:
+		return trunc(dim.Render(" filter agents: ")+m.agentFilter+"█", m.w)
+	case m.typing:
+		return trunc(dim.Render(" filter workspaces: ")+m.filter+"█", m.w)
+	case m.toast != "" && m.opt.Now().Sub(m.toastAt) < 4*time.Second:
+		return trunc(" "+bold.Render(m.toast), m.w)
+	}
+
+	var keys []string
+	esc := "esc back"
+	switch {
+	case m.help:
+	case m.inAgents:
+		keys = []string{"enter switch to agent", "j/k choose", "/ filter agents", "← back"}
+		if m.agentFilter != "" {
+			esc = "esc clear filter"
+		}
+	default:
+		it := m.Selected()
+		switch {
+		case m.sel == moreRow:
+			keys = append(keys, "enter show all")
+		case it == nil:
+		case it.Archived:
+			keys = append(keys, "enter resume")
+		case !it.Live:
+			keys = append(keys, "enter start")
+		default:
+			keys = append(keys, "enter switch")
+		}
+		if it != nil {
+			if s := m.opt.SetupState(it); s.Failed || s.Stale {
+				keys = append(keys, "s rerun setup")
+			}
+			if len(it.Agents) > 0 {
+				keys = append(keys, "→ agents")
+			}
+		}
+		keys = append(keys, "n next waiting", "/ filter")
+		if m.showAll {
+			keys = append(keys, ". hide sessionless")
+		} else {
+			keys = append(keys, ". show all")
+		}
+		if m.filter != "" {
+			esc = "esc clear filter"
+		}
+	}
+	render := func(ks []string) string {
+		out := make([]string, len(ks))
+		for i, k := range ks {
+			key, label, _ := strings.Cut(k, " ")
+			out[i] = key + " " + dim.Render(label)
+		}
+		return strings.Join(out, dim.Render(" · "))
+	}
+	right := render([]string{"? keys", esc})
+	if m.help {
+		right = render([]string{"? close", esc})
+	}
+	left := render(keys)
+	for len(keys) > 0 && lipgloss.Width(left)+lipgloss.Width(right)+4 > m.w {
+		keys = keys[:len(keys)-1]
+		left = render(keys)
+	}
+	gap := max(2, m.w-lipgloss.Width(left)-lipgloss.Width(right)-2)
+	return trunc(" "+left+strings.Repeat(" ", gap)+right, m.w)
+}
+
+func helpText() string {
+	return bold.Render("Keys") + `
+
+  ` + bold.Render("In the list") + `
+  enter         switch to the session · start one with no session · resume an archived one
+  → l tab       move into the selected workspace's agents
+  j k           move                 g G  top, bottom
+  n             the workspace that has needed you longest
+  /             filter workspaces    esc clears it
+  .             show workspaces with no session, and archived ones
+
+  ` + bold.Render("In the agents") + `
+  enter         switch to that agent's window
+  j k           choose               /   filter these agents
+  ← h tab esc   back to the list     (esc clears a filter first)
+
+  ` + bold.Render("On the selected workspace") + `
+  s             run setup again      c   create a workspace in its repo
+  x             remove (refuses to lose work)
+
+  ` + bold.Render("Anywhere") + `
+  ?             close this           esc q   back to where you were
+`
+}
+
+// crop keeps the cursor line in view.
+func crop(lines []string, cursor, h int) string {
+	if h <= 0 {
+		return ""
+	}
+	start := 0
+	if cursor >= h {
+		start = cursor - h + 1
+	}
+	end := min(len(lines), start+h)
+	out := append([]string(nil), lines[start:end]...)
+	for len(out) < h {
+		out = append(out, "")
+	}
+	return strings.Join(out, "\n")
+}

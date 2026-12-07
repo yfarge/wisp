@@ -1,0 +1,88 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"ws/pick"
+	"ws/setup"
+	"ws/status"
+	"ws/store"
+	"ws/tmux"
+	"ws/workspace"
+)
+
+// RunInfo is `ws info <name>`: what the picker leaves out.
+func RunInfo(args []string) {
+	if len(args) > 1 {
+		fmt.Fprintln(os.Stderr, "usage: ws info [name]")
+		os.Exit(1)
+	}
+	st := openStore()
+	defer st.Close()
+	w := currentWorkspaceOr(st, args)
+	session := w.SessionName()
+
+	row := func(k, v string) { fmt.Printf("%-10s %s\n", k, v) }
+	row("workspace", w.Qualified())
+	row("repo", w.Repo)
+	row("path", w.WorktreePath)
+	row("branch", pick.Branch(w.WorktreePath))
+	row("created", w.CreatedAt.Local().Format("Jan 2 2006 15:04"))
+	switch {
+	case w.Archived:
+		row("state", "archived")
+	case w.Missing:
+		row("state", "worktree missing")
+	}
+
+	if tmux.SessionExists(session) {
+		out, _ := tmux.Output("list-windows", "-t", session, "-F", "#{window_index}:#{window_name}")
+		row("session", session+" (running)")
+		row("windows", strings.ReplaceAll(out, "\n", "  "))
+	} else {
+		row("session", session+" (not running)")
+	}
+
+	if r, _ := setup.Latest(st, w.ID); r == nil {
+		row("setup", "never run by ws")
+	} else {
+		s := "running since " + r.StartedAt.Local().Format("15:04:05")
+		if r.Finished() {
+			took := r.FinishedAt.Sub(r.StartedAt).Round(time.Second)
+			if r.Succeeded() {
+				s = fmt.Sprintf("ok in %s, %s", took, r.FinishedAt.Local().Format("Jan 2 15:04"))
+			} else {
+				s = fmt.Sprintf("failed (exit %d) after %s, %s", *r.ExitCode, took, r.FinishedAt.Local().Format("Jan 2 15:04"))
+			}
+		}
+		if stale, _ := setup.Stale(st, w); stale {
+			s += "; stale (a lockfile changed since)"
+		}
+		row("setup", s)
+		row("setup log", r.LogPath)
+	}
+
+	panes, _ := status.SessionPanes(st, w.SessionID)
+	for _, p := range panes {
+		if p.Status == status.None || p.TmuxPane == "" {
+			continue
+		}
+		a, _ := status.GetAgent(st, p.ID)
+		line := fmt.Sprintf("%s %s in %s", p.Agent, status.Describe(p.Status, p.Reason), p.TmuxPane)
+		if a.Title != "" {
+			line += ": " + a.Title
+		}
+		row("agent", line)
+	}
+}
+
+// currentWorkspaceOr resolves the named workspace, or the current one.
+func currentWorkspaceOr(st *store.Store, args []string) *workspace.Workspace {
+	if len(args) == 1 {
+		return resolve(st, args[0])
+	}
+	return currentWorkspace(st)
+}

@@ -195,3 +195,18 @@ func TestStampsSortAsText(t *testing.T) {
 		t.Errorf("Stamp doesn't parse back: %v, %v", got, err)
 	}
 }
+
+func TestNewerSchemaWhenAnotherBuildAddedAMigration(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if st.NewerSchema() {
+		t.Error("NewerSchema on a database this build wrote")
+	}
+	st.DB.Exec(`INSERT INTO migrations (id, name, applied_at) VALUES (999, 'from a newer ws', ?)`, Now())
+	if !st.NewerSchema() {
+		t.Error("NewerSchema false after a newer build migrated")
+	}
+}

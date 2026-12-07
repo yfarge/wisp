@@ -1,0 +1,244 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"ws/pick"
+	"ws/setup"
+	"ws/store"
+	"ws/tmux"
+)
+
+// pickSession is the hidden session the always-running picker lives in.
+const pickSession = "_ws"
+
+// RunPick is `ws pick [--serve]`. With --serve it runs for good in the
+// _ws session, shown by prefix + s; without, it runs once in the current
+// tmux pane.
+func RunPick(args []string) {
+	args, serve := takeFlag(args, "--serve")
+	if len(args) > 0 {
+		fmt.Fprintln(os.Stderr, "usage: ws pick [--serve]")
+		os.Exit(1)
+	}
+	if os.Getenv("TMUX") == "" && os.Getenv("WS_TMUX_SOCKET") == "" {
+		fatal("ws pick runs inside tmux (prefix + s once ws tmux-init is in tmux.conf)")
+	}
+	st := openStore()
+	defer st.Close()
+
+	self := exe()
+	built := modTime(self)
+	acts := &pickActions{serve: serve, st: st, cache: map[string]setupCache{}}
+	m := pick.New(pick.Options{
+		Serve:      serve,
+		Actions:    acts,
+		Load:       func() ([]*pick.Item, error) { return pick.Load(st) },
+		SetupState: acts.setupState,
+		Restart: func() bool {
+			return st.NewerSchema() || !modTime(self).Equal(built)
+		},
+	})
+	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+		fatal("%v", err)
+	}
+	if m.Restart() {
+		st.Close()
+		// The binary on disk is the newer ws; run it in this process's place.
+		if err := syscall.Exec(self, os.Args, os.Environ()); err != nil {
+			fatal("restarting the picker: %v", err)
+		}
+	}
+}
+
+func modTime(path string) time.Time {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime()
+}
+
+type setupCache struct {
+	state pick.SetupState
+	at    time.Time
+}
+
+type pickActions struct {
+	serve bool
+	st    *store.Store
+	mu    sync.Mutex
+	cache map[string]setupCache
+}
+
+// setupState is asked on every redraw, so it's cached for a few seconds:
+// working out staleness reads the lockfiles.
+func (a *pickActions) setupState(it *pick.Item) pick.SetupState {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if c, ok := a.cache[it.Key]; ok && time.Since(c.at) < 3*time.Second {
+		return c.state
+	}
+	var s pick.SetupState
+	for _, r := range it.Repos {
+		if setup.NeedsRerun(a.st, r.Workspace.ID) {
+			s.Failed = true
+		}
+		if stale, _ := setup.Stale(a.st, r.Workspace); stale {
+			s.Stale = true
+		}
+	}
+	a.cache[it.Key] = setupCache{s, time.Now()}
+	return s
+}
+
+// opener is what prefix + s recorded: the client, the session it came
+// from, and that client's last session before it.
+type opener struct{ client, prev, last string }
+
+func pickOpener() opener {
+	out, _ := tmux.Output("display-message", "-p", "#{@ws_pick_client}\t#{@ws_pick_prev}\t#{@ws_pick_last}")
+	f := strings.Split(out, "\t")
+	for len(f) < 3 {
+		f = append(f, "")
+	}
+	return opener{f[0], f[1], f[2]}
+}
+
+// switchVia switches the client to via and then to target in one tmux
+// call, so the client's last session ends up as via (prefix + L goes
+// there) and never as the picker.
+func switchVia(client, via, target string) error {
+	var args []string
+	c := func(a ...string) []string {
+		if client != "" {
+			return append([]string{"switch-client", "-c", client}, a...)
+		}
+		return append([]string{"switch-client"}, a...)
+	}
+	if via != "" && via != target && via != pickSession {
+		args = append(c("-t", via), ";")
+	}
+	args = append(args, c("-t", target)...)
+	return tmux.Run(args...)
+}
+
+func (a *pickActions) Switch(it *pick.Item, pane string) error {
+	if !it.Live || it.Archived {
+		if out, err := exec.Command(exe(), "resume", "--no-attach", it.Key).CombinedOutput(); err != nil {
+			return fmt.Errorf("starting %s: %s", it.Key, strings.TrimSpace(string(out)))
+		}
+	}
+	target := it.Key
+	if pane != "" {
+		tmux.Run("select-window", "-t", pane)
+		tmux.Run("select-pane", "-t", pane)
+		target = pane
+	}
+	if !a.serve {
+		return switchVia("", "", target)
+	}
+	o := pickOpener()
+	return switchVia(o.client, o.prev, target)
+}
+
+func (a *pickActions) Leave() {
+	if !a.serve {
+		return
+	}
+	o := pickOpener()
+	if o.client != "" && o.prev != "" {
+		switchVia(o.client, o.last, o.prev)
+	}
+}
+
+func (a *pickActions) Remove(it *pick.Item) error {
+	return runWs("remove", it.Key)
+}
+
+func (a *pickActions) Rerun(it *pick.Item) error {
+	return runWs("setup", it.Key)
+}
+
+// Create runs ws add from the repo's main checkout, then switches to it.
+func (a *pickActions) Create(from *pick.Item, name string) error {
+	wt := from.Repos[0].Workspace.WorktreePath
+	out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		return fmt.Errorf("finding %s's repo: %v", from.Key, err)
+	}
+	cmd := exec.Command(exe(), "add", "--no-attach", name)
+	cmd.Dir = filepath.Dir(strings.TrimSpace(string(out)))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("creating %s: %s", name, lastLine(string(out)))
+	}
+	key := from.Repos[0].Workspace.RepoName + "/" + name
+	return a.Switch(&pick.Item{Key: key, Live: true}, "")
+}
+
+func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int) {
+	for _, r := range it.Repos {
+		p := r.Workspace.WorktreePath
+		if out, err := exec.Command("git", "-C", p, "status", "--porcelain").Output(); err == nil {
+			dirty += countLines(string(out))
+		}
+		if out, err := exec.Command("git", "-C", p, "rev-list", "--count", "HEAD", "--not", "--remotes").Output(); err == nil {
+			n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+			unpushed += n
+		}
+	}
+	return dirty, unpushed
+}
+
+func runWs(args ...string) error {
+	out, err := exec.Command(exe(), args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("ws %s: %s", strings.Join(args, " "), lastLine(string(out)))
+	}
+	return nil
+}
+
+func countLines(s string) int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
+}
+
+func lastLine(s string) string {
+	ls := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimPrefix(ls[len(ls)-1], "ws: ")
+}
+
+// pickBinding is prefix + s: it records the client, where it came from and
+// its last session, resets the picker (F12) and switches the client to it.
+// Pressed from the picker, it sends F11 and the picker goes back.
+func pickBinding(ws string) string {
+	start := fmt.Sprintf(`new-session -d -s %[1]s -x 200 -y 60 "%[2]s pick --serve" ; set-option -t %[1]s status off`, pickSession, ws)
+	return fmt.Sprintf(`bind-key s {
+  if-shell -F '#{==:#{session_name},%[1]s}' {
+    send-keys -t %[1]s: F11
+  } {
+    if-shell -F '#{S:#{?#{==:#{session_name},%[1]s},1,}}' '' {
+      %[2]s
+    }
+    set-option -gF @ws_pick_client '#{client_name}'
+    set-option -gF @ws_pick_prev '#{session_name}'
+    set-option -gF @ws_pick_last '#{client_last_session}'
+    send-keys -t %[1]s: F12
+    switch-client -t %[1]s
+  }
+}
+`, pickSession, start)
+}

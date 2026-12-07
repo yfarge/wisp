@@ -1,0 +1,620 @@
+package pick
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"ws/status"
+)
+
+// Actions are what the picker does to the world. The real ones drive tmux
+// and run ws; tests record the calls.
+type Actions interface {
+	// Switch goes to the item's session, or to one of its panes, starting
+	// the session first when it isn't running.
+	Switch(it *Item, tmuxPane string) error
+	// Leave goes back to where you were.
+	Leave()
+	Remove(it *Item) error
+	Rerun(it *Item) error
+	// Create makes a workspace called name in from's repo.
+	Create(from *Item, name string) error
+	// Unsaved counts uncommitted changes and unpushed commits.
+	Unsaved(it *Item) (dirty, unpushed int)
+}
+
+// SetupState is what the bottom line and detail need of an item's setup.
+type SetupState struct{ Failed, Stale bool }
+
+// Options configure a picker.
+type Options struct {
+	// Serve keeps the picker running in the _ws session: leaving switches
+	// the client back instead of quitting.
+	Serve      bool
+	Actions    Actions
+	Load       func() ([]*Item, error)
+	SetupState func(*Item) SetupState
+	// Restart reports that a newer ws is installed, checked on each reload.
+	Restart func() bool
+	Now     func() time.Time
+}
+
+// Model is the picker.
+type Model struct {
+	opt   Options
+	items []*Item
+
+	sel     string // the selected row: an item key, or moreRow
+	showAll bool   // show items with no session and archived ones
+
+	filter, agentFilter  string
+	typing, typingAgents bool
+	inAgents             bool
+	agentSel             int
+	help                 bool
+	confirm              *Item // remove, waiting for y
+	confirmUnpushed      int
+	creating             *Item // create, typing a name
+	name                 string
+	toast                string
+	toastAt              time.Time
+	w, h                 int
+	restart              bool
+}
+
+const moreRow = "\x00more"
+
+// New makes a picker.
+func New(opt Options) *Model {
+	if opt.Now == nil {
+		opt.Now = time.Now
+	}
+	if opt.SetupState == nil {
+		opt.SetupState = func(*Item) SetupState { return SetupState{} }
+	}
+	return &Model{opt: opt}
+}
+
+// Restart reports that the picker quit so a newer ws can replace it.
+func (m *Model) Restart() bool { return m.restart }
+
+// SetItems replaces the items, keeping the selection on the same workspace.
+func (m *Model) SetItems(items []*Item) {
+	m.items = items
+	m.fixSelection()
+}
+
+type reloadMsg struct{}
+type doneMsg struct {
+	text string
+	err  error
+	quit bool // a switch in a picker that isn't serving
+}
+
+func reloadSoon() tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return reloadMsg{} })
+}
+
+func (m *Model) Init() tea.Cmd {
+	if m.opt.Load != nil {
+		m.reload()
+		return reloadSoon()
+	}
+	return nil
+}
+
+func (m *Model) reload() {
+	if items, err := m.opt.Load(); err == nil {
+		m.SetItems(items)
+	} else {
+		m.say("reload: " + err.Error())
+	}
+}
+
+// reset puts a serving picker back to a fresh list, as prefix + s opens it.
+func (m *Model) reset() {
+	m.sel, m.showAll = "", false
+	m.filter, m.agentFilter, m.typing, m.typingAgents = "", "", false, false
+	m.inAgents, m.agentSel, m.help, m.confirm, m.creating, m.toast = false, 0, false, nil, nil, ""
+	if m.opt.Load != nil {
+		m.reload()
+	}
+	m.fixSelection()
+}
+
+func (m *Model) say(s string) { m.toast, m.toastAt = s, m.opt.Now() }
+
+// row is a line of the list.
+type row struct {
+	header string
+	style  lipgloss.Style
+	more   int // the collapsed line: how many are hidden
+	it     *Item
+}
+
+func (r row) id() string {
+	if r.more > 0 {
+		return moreRow
+	}
+	if r.it != nil {
+		return r.it.Key
+	}
+	return ""
+}
+
+// visible is the items the list filter lets through.
+func (m *Model) visible() []*Item {
+	if m.filter == "" {
+		return m.items
+	}
+	q := strings.ToLower(m.filter)
+	var out []*Item
+	for _, it := range m.items {
+		hay := it.Key
+		for _, r := range it.Repos {
+			hay += " " + r.Branch
+		}
+		for _, a := range it.Agents {
+			hay += " " + a.Title
+		}
+		if strings.Contains(strings.ToLower(hay), q) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+var sectionNames = map[status.Status]string{
+	status.NeedsYou: "NEEDS YOU", status.Done: "DONE", status.Working: "WORKING", status.Idle: "IDLE",
+}
+
+func (m *Model) rows() []row {
+	vis := m.visible()
+	count := map[string]int{}
+	hidden := 0
+	for _, it := range vis {
+		switch {
+		case it.Archived:
+			count["archived"]++
+		case it.Status() == status.None:
+			count["none"]++
+		default:
+			count[string(it.Status())]++
+		}
+		if it.Archived || it.Status() == status.None {
+			hidden++
+		}
+	}
+	var rows []row
+	last := "-"
+	for _, it := range vis {
+		section, title := string(it.Status()), sectionNames[it.Status()]
+		style := statusStyle(it.Status()).Bold(true)
+		if it.Archived || it.Status() == status.None {
+			if !m.showAll {
+				continue
+			}
+			section, title, style = "none", "NO SESSION", dim.Bold(true)
+			if it.Archived {
+				section, title = "archived", "ARCHIVED"
+			}
+		}
+		if section != last {
+			last = section
+			rows = append(rows, row{header: fmt.Sprintf("%s · %d", title, count[section]), style: style})
+		}
+		rows = append(rows, row{it: it})
+	}
+	if hidden > 0 && !m.showAll {
+		rows = append(rows, row{more: hidden})
+	}
+	return rows
+}
+
+// selIndex finds the selected row by identity, so the cursor follows the
+// workspace when rows reorder.
+func (m *Model) selIndex(rows []row) int {
+	first := -1
+	for i, r := range rows {
+		if r.header != "" {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		if r.id() == m.sel {
+			return i
+		}
+	}
+	return first
+}
+
+func (m *Model) fixSelection() {
+	rows := m.rows()
+	if i := m.selIndex(rows); i >= 0 {
+		m.sel = rows[i].id()
+	} else {
+		m.sel = ""
+	}
+	if n := len(m.agents()); m.agentSel >= n {
+		m.agentSel = max(0, n-1)
+	}
+	if m.inAgents && len(m.Selected().agentsOrNil()) == 0 {
+		m.inAgents = false
+	}
+}
+
+func (it *Item) agentsOrNil() []*Agent {
+	if it == nil {
+		return nil
+	}
+	return it.Agents
+}
+
+// Selected is the selected item, nil on the collapsed line or when empty.
+func (m *Model) Selected() *Item {
+	rows := m.rows()
+	if i := m.selIndex(rows); i >= 0 {
+		return rows[i].it
+	}
+	return nil
+}
+
+// InAgents reports whether the focus is on the agents.
+func (m *Model) InAgents() bool { return m.inAgents }
+
+// agents is the selected item's agents, narrowed by the agent filter.
+func (m *Model) agents() []*Agent {
+	it := m.Selected()
+	if it == nil {
+		return nil
+	}
+	if m.agentFilter == "" {
+		return it.Agents
+	}
+	q := strings.ToLower(m.agentFilter)
+	var out []*Agent
+	for _, a := range it.Agents {
+		hay := strings.ToLower(strings.Join([]string{a.Title, a.Window, a.Reason, a.Recap, a.LastPrompt, a.LastReply}, " "))
+		if strings.Contains(hay, q) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// SelectedAgent is the chosen agent while the focus is on the agents.
+func (m *Model) SelectedAgent() *Agent {
+	as := m.agents()
+	if !m.inAgents || m.agentSel >= len(as) {
+		return nil
+	}
+	return as[m.agentSel]
+}
+
+func (m *Model) move(d int) {
+	rows := m.rows()
+	i := m.selIndex(rows)
+	if i < 0 {
+		return
+	}
+	for j := i + d; j >= 0 && j < len(rows); j += d {
+		if rows[j].header == "" {
+			m.sel = rows[j].id()
+			m.agentSel = 0
+			return
+		}
+	}
+}
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+	case reloadMsg:
+		if m.opt.Restart != nil && m.opt.Restart() {
+			m.restart = true
+			return m, tea.Quit
+		}
+		m.reload()
+		return m, reloadSoon()
+	case doneMsg:
+		if msg.err != nil {
+			m.say(msg.err.Error())
+		} else if msg.text != "" {
+			m.say(msg.text)
+		}
+		if msg.quit {
+			return m, tea.Quit
+		}
+		if m.opt.Load != nil {
+			m.reload()
+		}
+	case tea.KeyMsg:
+		return m.key(msg.String())
+	}
+	return m, nil
+}
+
+func (m *Model) key(k string) (tea.Model, tea.Cmd) {
+	// Serving: prefix + s sends F12 before showing the picker, and F11 when
+	// pressed again from it.
+	if m.opt.Serve {
+		switch k {
+		case "f12":
+			m.reset()
+			return m, nil
+		case "f11":
+			m.opt.Actions.Leave()
+			return m, nil
+		case "ctrl+c":
+			return m, nil // kill the _ws session to stop it
+		}
+	} else if k == "ctrl+c" {
+		return m, tea.Quit
+	}
+
+	switch {
+	case m.confirm != nil:
+		it := m.confirm
+		m.confirm = nil
+		if k == "y" || k == "Y" {
+			return m, m.run("removing "+it.Key, func() error { return m.opt.Actions.Remove(it) }, "removed "+it.Key)
+		}
+		m.say("not removed")
+		return m, nil
+	case m.creating != nil:
+		return m.typeName(k)
+	case m.typing:
+		m.filter = edit(m.filter, k, &m.typing)
+		m.fixSelection()
+		return m, nil
+	case m.typingAgents:
+		m.agentFilter = edit(m.agentFilter, k, &m.typingAgents)
+		m.agentSel = 0
+		return m, nil
+	case m.help:
+		switch k {
+		case "?", "esc", "q":
+			m.help = false
+		}
+		return m, nil
+	}
+
+	if k == "?" {
+		m.help = true
+		return m, nil
+	}
+	if m.inAgents {
+		return m.agentKey(k)
+	}
+	return m.listKey(k)
+}
+
+// edit applies a key to a filter or name being typed; Enter or Esc ends
+// typing, and Esc also clears it.
+func edit(s, k string, typing *bool) string {
+	switch k {
+	case "enter":
+		*typing = false
+	case "esc":
+		*typing = false
+		return ""
+	case "backspace":
+		if r := []rune(s); len(r) > 0 {
+			return string(r[:len(r)-1])
+		}
+	case "ctrl+u":
+		return ""
+	default:
+		if r := []rune(k); len(r) == 1 || k == " " {
+			return s + k
+		}
+	}
+	return s
+}
+
+func (m *Model) typeName(k string) (tea.Model, tea.Cmd) {
+	from := m.creating
+	typing := true
+	if k == "esc" {
+		m.creating, m.name = nil, ""
+		return m, nil
+	}
+	m.name = edit(m.name, k, &typing)
+	if typing {
+		return m, nil
+	}
+	name := strings.TrimSpace(m.name)
+	m.creating, m.name = nil, ""
+	if name == "" {
+		return m, nil
+	}
+	return m, m.run("creating "+name, func() error { return m.opt.Actions.Create(from, name) }, "")
+}
+
+// run does an action in the background with a message meanwhile.
+func (m *Model) run(doing string, f func() error, done string) tea.Cmd {
+	m.say(doing + "…")
+	return func() tea.Msg { return doneMsg{text: done, err: f()} }
+}
+
+func (m *Model) switchTo(it *Item, pane string) tea.Cmd {
+	serve := m.opt.Serve
+	return func() tea.Msg {
+		err := m.opt.Actions.Switch(it, pane)
+		return doneMsg{err: err, quit: err == nil && !serve}
+	}
+}
+
+func (m *Model) leave() (tea.Model, tea.Cmd) {
+	m.opt.Actions.Leave()
+	if m.opt.Serve {
+		return m, nil
+	}
+	return m, tea.Quit
+}
+
+func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
+	it := m.Selected()
+	switch k {
+	case "j", "down", "ctrl+n":
+		m.move(1)
+	case "k", "up", "ctrl+p":
+		m.move(-1)
+	case "g", "home":
+		m.sel = ""
+		m.fixSelection()
+	case "G", "end":
+		rows := m.rows()
+		for i := len(rows) - 1; i >= 0; i-- {
+			if rows[i].header == "" {
+				m.sel = rows[i].id()
+				break
+			}
+		}
+	case "enter":
+		switch {
+		case m.sel == moreRow:
+			m.showAll = true
+		case it != nil:
+			return m, m.switchTo(it, "")
+		}
+	case "right", "l", "tab":
+		if len(it.agentsOrNil()) > 0 {
+			m.inAgents, m.agentSel, m.agentFilter = true, 0, ""
+		}
+	case "n":
+		m.nextWaiting()
+	case "/":
+		m.typing = true
+	case ".":
+		m.showAll = !m.showAll
+		m.fixSelection()
+	case "s":
+		if it != nil {
+			return m, m.run("starting setup for "+it.Key, func() error { return m.opt.Actions.Rerun(it) }, "setup started for "+it.Key)
+		}
+	case "x":
+		if it != nil {
+			// Remove deletes the worktree but keeps the branch, so only
+			// uncommitted changes would be lost.
+			if dirty, unpushed := m.opt.Actions.Unsaved(it); dirty > 0 {
+				m.say(fmt.Sprintf("%s has %d uncommitted %s; not removing it", it.Key, dirty, plural(dirty, "change", "changes")))
+			} else {
+				m.confirm, m.confirmUnpushed = it, unpushed
+			}
+		}
+	case "c":
+		if it != nil {
+			m.creating, m.name = it, ""
+		}
+	case "a":
+		m.say("archive comes with cleanup; for now, ws remove")
+	case "esc":
+		if m.filter != "" {
+			m.filter = ""
+			m.fixSelection()
+			return m, nil
+		}
+		return m.leave()
+	case "q":
+		return m.leave()
+	}
+	return m, nil
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+func (m *Model) agentKey(k string) (tea.Model, tea.Cmd) {
+	as := m.agents()
+	switch k {
+	case "j", "down", "ctrl+n":
+		if m.agentSel < len(as)-1 {
+			m.agentSel++
+		}
+	case "k", "up", "ctrl+p":
+		if m.agentSel > 0 {
+			m.agentSel--
+		}
+	case "enter":
+		if a := m.SelectedAgent(); a != nil {
+			return m, m.switchTo(m.Selected(), a.TmuxPane)
+		}
+	case "/":
+		m.typingAgents = true
+	case "esc":
+		if m.agentFilter != "" {
+			m.agentFilter, m.agentSel = "", 0
+		} else {
+			m.inAgents = false
+		}
+	case "left", "h", "tab", "shift+tab":
+		m.inAgents, m.agentFilter = false, ""
+	case "q":
+		return m.leave()
+	}
+	return m, nil
+}
+
+// nextWaiting selects the item that has needed you longest, else the
+// longest done.
+func (m *Model) nextWaiting() {
+	var best *Item
+	for _, it := range m.visible() {
+		s := it.Status()
+		if s != status.NeedsYou && s != status.Done {
+			continue
+		}
+		if best == nil || rank(s) < rank(best.Status()) ||
+			(s == best.Status() && it.Since().Before(best.Since())) {
+			best = it
+		}
+	}
+	if best == nil {
+		m.say("nothing is waiting on you")
+		return
+	}
+	m.sel, m.inAgents, m.agentSel = best.Key, false, 0
+}
+
+// ago is a short age: now, 5m, 3h, 2d.
+func ago(t, now time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
+func trunc(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return ansi.Truncate(s, n, "…")
+}
+
+func pad(s string, n int) string {
+	s = trunc(s, n)
+	return s + strings.Repeat(" ", max(0, n-lipgloss.Width(s)))
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

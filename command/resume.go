@@ -14,8 +14,9 @@ import (
 )
 
 func RunResume(args []string) {
+	args, noAttach := takeFlag(args, "--no-attach")
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: ws resume <name>")
+		fmt.Fprintln(os.Stderr, "usage: ws resume <name> [--no-attach]")
 		os.Exit(1)
 	}
 
@@ -105,6 +106,9 @@ func RunResume(args []string) {
 	}
 
 	// Attach/switch
+	if noAttach {
+		return
+	}
 	if err := tmux.AttachOrSwitch(sessionName); err != nil {
 		fatal("failed to attach to tmux session: %v", err)
 	}

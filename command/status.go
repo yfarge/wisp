@@ -227,7 +227,11 @@ func RunHook(args []string) {
 			info.Title, info.Recap, info.RecapAt = t.Title, t.Recap, t.RecapAt
 			info.LastPrompt, info.LastReply = t.LastPrompt, t.LastReply
 		}
-		status.SaveAgent(st, p.WsPane, info)
+		if act.Kind == claude.Stop && in.TranscriptPath != "" {
+			status.SaveTranscript(st, p.WsPane, info)
+		} else {
+			status.SaveAgent(st, p.WsPane, info)
+		}
 	}
 }
 
@@ -477,7 +481,8 @@ func RunExplain(args []string) {
 // RunTmuxInit is `ws tmux-init`, run from tmux.conf with
 // `run-shell "ws tmux-init"`. It sets up what status needs: pane ids for
 // windows and splits you add, focus tracking, the 5-second redraw, the
-// window icons, the queue on the right of the status bar, and prefix + N.
+// window icons, the queue on the right of the status bar, prefix + N, and
+// prefix + s for the picker.
 // It's safe to run again.
 func RunTmuxInit(args []string) {
 	ws := shellQuote(exe())
@@ -509,6 +514,9 @@ func RunTmuxInit(args []string) {
 	}
 	if n, _ := tmux.Output("show-options", "-gv", "status-right-length"); atoi(n) < 120 {
 		tmux.Run("set-option", "-g", "status-right-length", "120")
+	}
+	if err := tmux.Source(pickBinding(ws)); err != nil {
+		fatal("%v", err)
 	}
 }
 
