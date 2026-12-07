@@ -21,12 +21,10 @@ func RunRemove(args []string) {
 		os.Exit(1)
 	}
 
-	name := args[0]
-
-	ws, err := workspace.Load(name)
-	if err != nil {
-		fatal("%v", err)
-	}
+	st := openStore()
+	ws := resolve(st, args[0])
+	st.Close()
+	name := ws.Qualified()
 
 	sessionName := ws.SessionName()
 
@@ -67,10 +65,9 @@ func spawnCleanup(name string) {
 }
 
 func cleanup(name string) {
-	ws, err := workspace.Load(name)
-	if err != nil {
-		fatal("%v", err)
-	}
+	st := openStore()
+	defer st.Close()
+	ws := resolve(st, name)
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -132,7 +129,7 @@ func cleanup(name string) {
 	}
 
 	// Delete workspace record
-	if err := workspace.Delete(name); err != nil {
+	if err := workspace.Delete(st, ws); err != nil {
 		fatal("failed to delete workspace record: %v", err)
 	}
 

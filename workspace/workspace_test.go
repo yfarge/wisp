@@ -1,136 +1,190 @@
 package workspace
 
 import (
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"ws/store"
 )
 
-func testDir(t *testing.T) string {
+func testStore(t *testing.T) *store.Store {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "ws-test")
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	st, err := store.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("WS_STATE_DIR", dir)
-	return dir
+	t.Cleanup(func() { st.Close() })
+	return st
 }
 
-func TestSaveAndLoad(t *testing.T) {
-	testDir(t)
-	w := &Workspace{
-		Name:         "my-feature",
-		Repo:         "github.com/acme/app",
-		RepoName:     "app",
-		WorktreePath: "/tmp/worktrees/app/my-feature",
+func newWorkspace(repoName, name string) *Workspace {
+	return &Workspace{
+		Name:         name,
+		Repo:         "github.com/acme/" + repoName,
+		RepoName:     repoName,
+		WorktreePath: "/tmp/worktrees/" + repoName + "/" + name,
 		CreatedAt:    time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC),
 	}
+}
 
-	if err := Save(w); err != nil {
-		t.Fatalf("Save() error: %v", err)
+func mustCreate(t *testing.T, st *store.Store, w *Workspace) *Workspace {
+	t.Helper()
+	if err := Create(st, w); err != nil {
+		t.Fatalf("Create(%s): %v", w.Qualified(), err)
 	}
+	return w
+}
 
-	got, err := Load("my-feature")
+func TestCreateGivesIdsAndASessionRow(t *testing.T) {
+	st := testStore(t)
+	w := mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+
+	if len(w.ID) != 8 || len(w.SessionID) != 8 {
+		t.Fatalf("ids = %q / %q, want 8 characters each", w.ID, w.SessionID)
+	}
+	var tmuxName, folder string
+	err := st.DB.QueryRow("SELECT tmux_name, folder FROM sessions WHERE id = ?", w.SessionID).Scan(&tmuxName, &folder)
 	if err != nil {
-		t.Fatalf("Load() error: %v", err)
+		t.Fatalf("session row: %v", err)
 	}
-
-	if got.Name != w.Name {
-		t.Errorf("Name = %q, want %q", got.Name, w.Name)
-	}
-	if got.Repo != w.Repo {
-		t.Errorf("Repo = %q, want %q", got.Repo, w.Repo)
-	}
-	if got.RepoName != w.RepoName {
-		t.Errorf("RepoName = %q, want %q", got.RepoName, w.RepoName)
-	}
-	if got.WorktreePath != w.WorktreePath {
-		t.Errorf("WorktreePath = %q, want %q", got.WorktreePath, w.WorktreePath)
-	}
-	if !got.CreatedAt.Equal(w.CreatedAt) {
-		t.Errorf("CreatedAt = %v, want %v", got.CreatedAt, w.CreatedAt)
+	if tmuxName != "backend/ENG-1" || folder != w.WorktreePath {
+		t.Errorf("session row = %q, %q; want backend/ENG-1, %q", tmuxName, folder, w.WorktreePath)
 	}
 }
 
-func TestExists(t *testing.T) {
-	testDir(t)
-
-	if Exists("nonexistent") {
-		t.Error("Exists() = true for nonexistent workspace")
+func TestCreateRefusesTheSameNameTwiceInOneRepo(t *testing.T) {
+	st := testStore(t)
+	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+	err := Create(st, newWorkspace("backend", "ENG-1"))
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("second Create = %v, want an 'already exists' error", err)
 	}
+}
 
-	w := &Workspace{
-		Name:         "test-ws",
-		Repo:         "github.com/acme/app",
-		RepoName:     "app",
-		WorktreePath: "/tmp/test",
-		CreatedAt:    time.Now().UTC(),
+func TestCreateAllowsTheSameNameInAnotherRepo(t *testing.T) {
+	st := testStore(t)
+	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+	if err := Create(st, newWorkspace("frontend", "ENG-1")); err != nil {
+		t.Errorf("Create in another repo: %v", err)
 	}
-	if err := Save(w); err != nil {
+}
+
+func TestResolveQualifiedName(t *testing.T) {
+	st := testStore(t)
+	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+	want := mustCreate(t, st, newWorkspace("frontend", "ENG-1"))
+
+	got, err := Resolve(st, "frontend/ENG-1", "backend")
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	if !Exists("test-ws") {
-		t.Error("Exists() = false for saved workspace")
+	if got.ID != want.ID {
+		t.Errorf("Resolve(frontend/ENG-1) = %s, want %s", got.Qualified(), want.Qualified())
 	}
 }
 
-func TestDelete(t *testing.T) {
-	testDir(t)
+func TestResolveBareNamePrefersTheCurrentRepo(t *testing.T) {
+	st := testStore(t)
+	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+	want := mustCreate(t, st, newWorkspace("frontend", "ENG-1"))
 
-	w := &Workspace{
-		Name:         "to-delete",
-		Repo:         "github.com/acme/app",
-		RepoName:     "app",
-		WorktreePath: "/tmp/test",
-		CreatedAt:    time.Now().UTC(),
-	}
-	if err := Save(w); err != nil {
+	got, err := Resolve(st, "ENG-1", "frontend")
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	if err := Delete("to-delete"); err != nil {
-		t.Fatalf("Delete() error: %v", err)
-	}
-
-	if Exists("to-delete") {
-		t.Error("workspace still exists after Delete()")
+	if got.ID != want.ID {
+		t.Errorf("Resolve from frontend = %s, want %s", got.Qualified(), want.Qualified())
 	}
 }
 
-func TestList(t *testing.T) {
-	testDir(t)
+func TestResolveBareNameFindsTheOnlyMatch(t *testing.T) {
+	st := testStore(t)
+	want := mustCreate(t, st, newWorkspace("backend", "ENG-1"))
 
-	for _, name := range []string{"ws-a", "ws-b", "ws-c"} {
-		w := &Workspace{
-			Name:         name,
-			Repo:         "github.com/acme/app",
-			RepoName:     "app",
-			WorktreePath: "/tmp/" + name,
-			CreatedAt:    time.Now().UTC(),
-		}
-		if err := Save(w); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	list, err := List()
+	got, err := Resolve(st, "ENG-1", "frontend")
 	if err != nil {
-		t.Fatalf("List() error: %v", err)
+		t.Fatal(err)
 	}
-
-	if len(list) != 3 {
-		t.Errorf("List() len = %d, want 3", len(list))
+	if got.ID != want.ID {
+		t.Errorf("Resolve = %s, want %s", got.Qualified(), want.Qualified())
 	}
 }
 
-func TestLoadNotFound(t *testing.T) {
-	testDir(t)
+func TestResolveAmbiguousBareNameListsTheMatches(t *testing.T) {
+	st := testStore(t)
+	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+	mustCreate(t, st, newWorkspace("frontend", "ENG-1"))
 
-	_, err := Load("nonexistent")
+	_, err := Resolve(st, "ENG-1", "")
 	if err == nil {
-		t.Error("Load() expected error for nonexistent workspace")
+		t.Fatal("Resolve succeeded on an ambiguous name")
+	}
+	for _, want := range []string{"backend/ENG-1", "frontend/ENG-1"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q doesn't list %s", err, want)
+		}
+	}
+}
+
+func TestResolveUnknownName(t *testing.T) {
+	st := testStore(t)
+	_, err := Resolve(st, "nope", "backend")
+	if err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("Resolve(nope) = %v, want 'not found'", err)
+	}
+}
+
+func TestResolveReturnsWhatWasCreated(t *testing.T) {
+	st := testStore(t)
+	w := newWorkspace("backend", "ENG-1")
+	w.Archived, w.Adopted, w.Missing = true, true, true
+	mustCreate(t, st, w)
+
+	got, err := Resolve(st, "backend/ENG-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Repo != w.Repo || got.RepoName != "backend" || got.WorktreePath != w.WorktreePath ||
+		!got.CreatedAt.Equal(w.CreatedAt) || !got.Archived || !got.Adopted || !got.Missing || got.SessionID != w.SessionID {
+		t.Errorf("Resolve = %+v, want %+v", got, w)
+	}
+}
+
+func TestListIsSortedByQualifiedName(t *testing.T) {
+	st := testStore(t)
+	mustCreate(t, st, newWorkspace("frontend", "b"))
+	mustCreate(t, st, newWorkspace("backend", "z"))
+	mustCreate(t, st, newWorkspace("backend", "a"))
+
+	all, err := List(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range all {
+		got = append(got, w.Qualified())
+	}
+	if strings.Join(got, ",") != "backend/a,backend/z,frontend/b" {
+		t.Errorf("List = %v", got)
+	}
+}
+
+func TestDeleteRemovesTheWorkspaceAndItsSession(t *testing.T) {
+	st := testStore(t)
+	w := mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+
+	if err := Delete(st, w); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(st, "backend/ENG-1", ""); err == nil {
+		t.Error("workspace still resolves after Delete")
+	}
+	var n int
+	st.DB.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&n)
+	if n != 0 {
+		t.Errorf("sessions left after Delete = %d, want 0", n)
 	}
 }
 
@@ -166,23 +220,15 @@ func TestValidateName(t *testing.T) {
 }
 
 func TestSessionName(t *testing.T) {
-	w := &Workspace{
-		Name:     "my-feature",
-		RepoName: "app",
-	}
-	got := w.SessionName()
-	if got != "app/my-feature" {
+	w := &Workspace{Name: "my-feature", RepoName: "app"}
+	if got := w.SessionName(); got != "app/my-feature" {
 		t.Errorf("SessionName() = %q, want %q", got, "app/my-feature")
 	}
 }
 
 func TestSessionNameNoRepo(t *testing.T) {
-	w := &Workspace{
-		Name:     "my-feature",
-		RepoName: "",
-	}
-	got := w.SessionName()
-	if got != "my-feature" {
+	w := &Workspace{Name: "my-feature"}
+	if got := w.SessionName(); got != "my-feature" {
 		t.Errorf("SessionName() = %q, want %q", got, "my-feature")
 	}
 }

@@ -38,6 +38,10 @@ func main() {
 		command.RunResume(filtered[1:])
 	case "list":
 		command.RunList(filtered[1:])
+	case "import":
+		command.RunImport(filtered[1:])
+	case "db":
+		command.RunDB(filtered[1:])
 	case "_cleanup":
 		command.RunCleanup(filtered[1:])
 	case "help", "--help", "-h":
@@ -57,6 +61,8 @@ Usage:
   ws remove <name>
   ws resume <name>
   ws list [--json]
+  ws import [--dry-run]
+  ws db restore [backup]
 
 Flags:
   -v         Verbose output (debug logging)
@@ -66,11 +72,18 @@ Commands:
   remove     Remove a workspace and its resources
   resume     Resume a workspace's tmux session
   list       List all workspaces
+  import     Import the old JSON workspace records (every command does this once on its own)
+  db restore Replace the state database with a backup (the newest by default)
 
 Workspaces are organized by repository:
   ~/worktrees/<repo-name>/<workspace-name>/
 
-Sessions are named <repo>/<workspace> for cross-repo isolation.
+Sessions are named <repo>/<workspace> for cross-repo isolation. A bare
+name means the workspace in the current repo, else the only one with that
+name; backend/my-feature always works.
+
+State lives in ~/.local/state/ws/ws.db (or $XDG_STATE_HOME/ws/ws.db), with a
+daily backup in backups/ beside it, the newest 7 kept.
 
 Examples:
   ws add my-feature              # branch off HEAD (or config default)

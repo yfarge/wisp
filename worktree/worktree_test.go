@@ -142,3 +142,20 @@ func TestCreateWithBaseRef(t *testing.T) {
 	// Cleanup
 	Remove(wtPath)
 }
+
+func TestIsWorktreeNeedsAGitEntry(t *testing.T) {
+	empty := t.TempDir()
+	if IsWorktree(empty) {
+		t.Errorf("IsWorktree(empty folder) = true, want false")
+	}
+	if IsWorktree(empty + "/nonexistent") {
+		t.Error("IsWorktree(missing path) = true, want false")
+	}
+	wt := t.TempDir()
+	if err := os.WriteFile(wt+"/.git", []byte("gitdir: /somewhere\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !IsWorktree(wt) {
+		t.Errorf("IsWorktree(folder with .git) = false, want true")
+	}
+}

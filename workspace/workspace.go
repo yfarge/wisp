@@ -1,29 +1,44 @@
+// Package workspace stores workspace records in ws.db.
+//
+// A workspace is identified by repo plus name (backend/ENG-3794), with a
+// stable id behind it. Each lone workspace points at its own sessions row,
+// which holds what its tmux session is built from.
 package workspace
 
 import (
-	"encoding/json"
+	"database/sql"
+	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
+
+	"ws/store"
 )
 
 type Workspace struct {
-	Name         string    `json:"name"`
-	Repo         string    `json:"repo"`
-	RepoName     string    `json:"repo_name"`
-	WorktreePath string    `json:"worktree_path"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           string
+	SessionID    string
+	Name         string
+	Repo         string // github.com/acme/backend
+	RepoName     string // backend
+	WorktreePath string
+	CreatedAt    time.Time
+	Archived     bool
+	Adopted      bool
+	Missing      bool // its worktree folder is gone
 }
 
-// SessionName returns the tmux session name for this workspace.
-func (w *Workspace) SessionName() string {
+// Qualified is the name that always works: repo/name.
+func (w *Workspace) Qualified() string {
 	if w.RepoName == "" {
 		return w.Name
 	}
 	return w.RepoName + "/" + w.Name
 }
+
+// SessionName returns the tmux session name for this workspace.
+func (w *Workspace) SessionName() string { return w.Qualified() }
 
 var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
@@ -34,105 +49,127 @@ func ValidateName(name string) error {
 	return nil
 }
 
-// stateDir returns the directory where workspace records are stored.
-// Uses WS_STATE_DIR env var for testing, otherwise ~/.config/ws/workspaces.
-func stateDir() (string, error) {
-	if d := os.Getenv("WS_STATE_DIR"); d != "" {
-		return d, nil
-	}
-	home, err := os.UserHomeDir()
+// Create inserts the workspace and its session row in one transaction,
+// filling in ID and SessionID.
+func Create(st *store.Store, w *Workspace) error {
+	tx, err := st.DB.Begin()
 	if err != nil {
-		return "", err
+		return err
 	}
-	return filepath.Join(home, ".config", "ws", "workspaces"), nil
+	defer tx.Rollback()
+
+	var n int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM workspaces WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("workspace '%s' already exists", w.Qualified())
+	}
+
+	sessionID, id := store.NewID(), store.NewID()
+	if _, err := tx.Exec("INSERT INTO sessions (id, tmux_name, folder, stopped) VALUES (?, ?, ?, ?)",
+		sessionID, w.SessionName(), w.WorktreePath, w.Archived); err != nil {
+		return fmt.Errorf("session for '%s': %w", w.Qualified(), err)
+	}
+	if _, err := tx.Exec(`INSERT INTO workspaces
+		(id, session_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, sessionID, w.Repo, w.RepoName, w.Name, w.WorktreePath,
+		w.Archived, w.Adopted, w.Missing, w.CreatedAt.UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	w.ID, w.SessionID = id, sessionID
+	return nil
 }
 
-func pathFor(name string) (string, error) {
-	dir, err := stateDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, name+".json"), nil
-}
+const columns = `id, session_id, repo, repo_name, name, path, archived, adopted, missing, created_at`
 
-func Save(w *Workspace) error {
-	dir, err := stateDir()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	p, err := pathFor(w.Name)
-	if err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(w, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(p, data, 0644)
-}
-
-func Load(name string) (*Workspace, error) {
-	p, err := pathFor(name)
-	if err != nil {
-		return nil, err
-	}
-	data, err := os.ReadFile(p)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("workspace '%s' not found", name)
-		}
-		return nil, fmt.Errorf("workspace '%s': %w", name, err)
-	}
+func scan(row interface{ Scan(...any) error }) (*Workspace, error) {
 	var w Workspace
-	if err := json.Unmarshal(data, &w); err != nil {
+	var created string
+	if err := row.Scan(&w.ID, &w.SessionID, &w.Repo, &w.RepoName, &w.Name, &w.WorktreePath,
+		&w.Archived, &w.Adopted, &w.Missing, &created); err != nil {
 		return nil, err
 	}
+	t, err := time.Parse(time.RFC3339Nano, created)
+	if err != nil {
+		return nil, fmt.Errorf("workspace %s: bad created_at %q", w.ID, created)
+	}
+	w.CreatedAt = t
 	return &w, nil
 }
 
-func Exists(name string) bool {
-	p, err := pathFor(name)
+func query(st *store.Store, where string, args ...any) ([]*Workspace, error) {
+	rows, err := st.DB.Query("SELECT "+columns+" FROM workspaces "+where+" ORDER BY repo_name, name", args...)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	_, err = os.Stat(p)
-	return err == nil
+	defer rows.Close()
+	var out []*Workspace
+	for rows.Next() {
+		w, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
 }
 
-func Delete(name string) error {
-	p, err := pathFor(name)
+// Resolve finds a workspace by its qualified name (backend/X), or by a bare
+// name: in currentRepo first, then the only match anywhere. An ambiguous
+// bare name is an error that lists the matches.
+func Resolve(st *store.Store, name, currentRepo string) (*Workspace, error) {
+	if repoName, bare, ok := strings.Cut(name, "/"); ok {
+		w, err := scan(st.DB.QueryRow("SELECT "+columns+" FROM workspaces WHERE repo_name = ? AND name = ?", repoName, bare))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("workspace '%s' not found", name)
+		}
+		return w, err
+	}
+	matches, err := query(st, "WHERE name = ?", name)
+	if err != nil {
+		return nil, err
+	}
+	switch len(matches) {
+	case 0:
+		return nil, fmt.Errorf("workspace '%s' not found", name)
+	case 1:
+		return matches[0], nil
+	}
+	var names []string
+	for _, w := range matches {
+		if w.RepoName == currentRepo {
+			return w, nil
+		}
+		names = append(names, w.Qualified())
+	}
+	return nil, fmt.Errorf("'%s' is in more than one repo; use one of: %s", name, strings.Join(names, ", "))
+}
+
+// List returns every workspace, sorted by qualified name.
+func List(st *store.Store) ([]*Workspace, error) { return query(st, "") }
+
+// Delete removes the workspace's rows, and its session row once no
+// workspace uses it.
+func Delete(st *store.Store, w *Workspace) error {
+	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
 	}
-	return os.Remove(p)
-}
-
-func List() ([]*Workspace, error) {
-	dir, err := stateDir()
-	if err != nil {
-		return nil, err
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM setup_runs WHERE workspace_id = ?", w.ID); err != nil {
+		return err
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
+	if _, err := tx.Exec("DELETE FROM workspaces WHERE id = ?", w.ID); err != nil {
+		return err
 	}
-	var result []*Workspace
-	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
-			continue
-		}
-		name := e.Name()[:len(e.Name())-5] // strip .json
-		w, err := Load(name)
-		if err != nil {
-			continue
-		}
-		result = append(result, w)
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE id = ?
+		AND NOT EXISTS (SELECT 1 FROM workspaces WHERE session_id = ?)`, w.SessionID, w.SessionID); err != nil {
+		return err
 	}
-	return result, nil
+	return tx.Commit()
 }

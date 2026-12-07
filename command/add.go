@@ -38,10 +38,8 @@ func RunAdd(args []string) {
 		fatal("%v", err)
 	}
 
-	// Check if workspace already exists
-	if workspace.Exists(name) {
-		fatal("workspace '%s' already exists, use 'ws resume %s' to reconnect", name, name)
-	}
+	st := openStore()
+	defer st.Close()
 
 	// Load config
 	cfg, err := config.Load()
@@ -84,6 +82,11 @@ func RunAdd(args []string) {
 	}
 	sessionName := ws.SessionName()
 
+	// Check if workspace already exists
+	if existing, _ := workspace.Resolve(st, ws.Qualified(), repoName); existing != nil {
+		fatal("workspace '%s' already exists, use 'ws resume %s' to reconnect", ws.Qualified(), ws.Qualified())
+	}
+
 	// Build hook env
 	hookEnv := hook.Env{
 		Name:         name,
@@ -112,7 +115,7 @@ func RunAdd(args []string) {
 	log.Debug("worktree created", "path", wtPath)
 
 	// Save workspace record (early, so ws remove can clean up if a later hook fails)
-	if err := workspace.Save(ws); err != nil {
+	if err := workspace.Create(st, ws); err != nil {
 		fatal("failed to save workspace record: %v", err)
 	}
 
@@ -132,6 +135,9 @@ func RunAdd(args []string) {
 	windows := toTmuxWindows(cfg.Windows)
 	if err := tmux.SetupSession(sessionName, wtPath, windows); err != nil {
 		fatal("failed to create tmux session: %v", err)
+	}
+	if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {
+		fatal("%v", err)
 	}
 
 	// Fire after-session-create

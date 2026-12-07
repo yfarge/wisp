@@ -9,7 +9,6 @@ import (
 	"ws/hook"
 	"ws/log"
 	"ws/tmux"
-	"ws/workspace"
 	"ws/worktree"
 )
 
@@ -21,11 +20,9 @@ func RunResume(args []string) {
 
 	name := args[0]
 
-	// Load workspace record
-	ws, err := workspace.Load(name)
-	if err != nil {
-		fatal("%v", err)
-	}
+	st := openStore()
+	defer st.Close()
+	ws := resolve(st, name)
 
 	// Verify worktree exists
 	if !worktree.Exists(ws.WorktreePath) {
@@ -69,10 +66,20 @@ func RunResume(args []string) {
 		if err := tmux.SetupSession(sessionName, ws.WorktreePath, windows); err != nil {
 			fatal("failed to create tmux session: %v", err)
 		}
+		if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {
+			fatal("%v", err)
+		}
 
 		// Fire after-session-create
 		globalCmds, repoCmds = hook.Resolve("after-session-create", cfg.Hooks, repoHooks)
 		if err := hook.Run(globalCmds, repoCmds, ws.WorktreePath, hookEnv); err != nil {
+			fatal("%v", err)
+		}
+	}
+
+	// Tag sessions made before ws.db, so they carry their id too.
+	if tmux.SessionOption(sessionName, "@ws_session") != ws.SessionID {
+		if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {
 			fatal("%v", err)
 		}
 	}

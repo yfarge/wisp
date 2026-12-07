@@ -1,0 +1,184 @@
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func testPath(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "state", "ws", "ws.db")
+}
+
+func TestOpenCreatesPrivateFolderAndFile(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	dir, err := os.Stat(filepath.Dir(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dir.Mode().Perm(); got != 0o700 {
+		t.Errorf("state folder mode = %o, want 700", got)
+	}
+	file, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := file.Mode().Perm(); got != 0o600 {
+		t.Errorf("database mode = %o, want 600", got)
+	}
+}
+
+func TestOpenAppliesSettings(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	for pragma, want := range map[string]string{
+		"journal_mode":         "wal",
+		"busy_timeout":         "5000",
+		"foreign_keys":         "1",
+		"synchronous":          "1", // NORMAL
+		"checkpoint_fullfsync": "1",
+		"temp_store":           "2", // MEMORY
+	} {
+		var got string
+		if err := st.DB.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {
+			t.Fatalf("PRAGMA %s: %v", pragma, err)
+		}
+		if got != want {
+			t.Errorf("PRAGMA %s = %q, want %q", pragma, got, want)
+		}
+	}
+}
+
+func TestOpenRecordsEachMigrationOnce(t *testing.T) {
+	p := testPath(t)
+	for i := 0; i < 2; i++ {
+		st, err := Open(p)
+		if err != nil {
+			t.Fatalf("Open #%d: %v", i+1, err)
+		}
+		st.Close()
+	}
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migrations").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != len(migrations) {
+		t.Errorf("migrations recorded = %d, want %d", n, len(migrations))
+	}
+}
+
+func TestOpenCreatesSchema(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, table := range []string{"sessions", "workspaces", "panes", "status_events", "setup_runs"} {
+		var name string
+		err := st.DB.QueryRow("SELECT name FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&name)
+		if err != nil {
+			t.Errorf("table %s missing: %v", table, err)
+		}
+	}
+}
+
+func TestOpenRefusesDatabaseFromNewerBuild(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("INSERT INTO migrations (id, name, applied_at) VALUES (999, 'from-the-future', 'x')"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	_, err = Open(p)
+	if err == nil {
+		t.Fatal("Open succeeded on a database with an unknown migration")
+	}
+	for _, want := range []string{"999_from-the-future", "nothing was changed"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+}
+
+func TestOpenRefusesMismatchedMigrationName(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE migrations SET name = 'something-else' WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	_, err = Open(p)
+	if err == nil {
+		t.Fatal("Open succeeded on a database whose history differs from this build")
+	}
+	if !strings.Contains(err.Error(), "1_something-else") {
+		t.Errorf("error %q does not name the differing migration", err)
+	}
+}
+
+func TestOpenExplainsDamagedDatabase(t *testing.T) {
+	p := testPath(t)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(strings.Repeat("not a database ", 400)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Open(p)
+	if err == nil {
+		t.Fatal("Open succeeded on a damaged file")
+	}
+	for _, want := range []string{"damaged", "-wal", "ws db restore"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+}
+
+func TestNewIDIsShortAndUnique(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 1000; i++ {
+		id := NewID()
+		if len(id) != 8 {
+			t.Fatalf("NewID() = %q, want 8 characters", id)
+		}
+		if seen[id] {
+			t.Fatalf("NewID() repeated %q", id)
+		}
+		seen[id] = true
+	}
+}
+
+func TestDefaultPathFollowsXDGStateHome(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/tmp/xdg-state")
+	if got, want := DefaultPath(), "/tmp/xdg-state/ws/ws.db"; got != want {
+		t.Errorf("DefaultPath() = %q, want %q", got, want)
+	}
+}

@@ -4,10 +4,18 @@ package worktree
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 func Exists(path string) bool {
 	_, err := os.Stat(path)
+	return err == nil
+}
+
+// IsWorktree reports whether path holds a git checkout: a .git file (a
+// linked worktree) or folder. An empty leftover folder is not one.
+func IsWorktree(path string) bool {
+	_, err := os.Stat(filepath.Join(path, ".git"))
 	return err == nil
 }
 

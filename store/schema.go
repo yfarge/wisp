@@ -1,0 +1,85 @@
+package store
+
+// migrations is the ordered schema history. Never edit or renumber an
+// entry once it has shipped; add a new one.
+var migrations = []migration{
+	{1, "initial", `
+-- One per lone workspace or task: everything its tmux session is built from.
+CREATE TABLE sessions (
+  id          TEXT PRIMARY KEY,           -- also the tmux option @ws_session
+  tmux_name   TEXT NOT NULL UNIQUE,       -- backend/ENG-3794, or ENG-3794 for a task
+  folder      TEXT NOT NULL,              -- the worktree, or the task folder
+  is_task     INTEGER NOT NULL DEFAULT 0,
+  number      INTEGER UNIQUE,             -- NULL until first setup; freed by remove
+  stopped     INTEGER NOT NULL DEFAULT 0, -- ended while tmux was running
+  last_window TEXT,
+  snapshot    TEXT,                       -- JSON: windows, layouts, panes
+  snapshot_at TEXT
+);
+
+CREATE TABLE workspaces (
+  id               TEXT PRIMARY KEY,
+  session_id       TEXT NOT NULL REFERENCES sessions(id),
+  repo             TEXT NOT NULL,         -- github.com/acme/backend
+  repo_name        TEXT NOT NULL,         -- backend: the qualifier in backend/NAME
+  name             TEXT NOT NULL,
+  path             TEXT NOT NULL,
+  archived         INTEGER NOT NULL DEFAULT 0,
+  adopted          INTEGER NOT NULL DEFAULT 0,
+  missing          INTEGER NOT NULL DEFAULT 0,
+  created_at       TEXT NOT NULL,
+  last_activity_at TEXT,
+  UNIQUE (repo, name)
+);
+CREATE INDEX workspaces_name ON workspaces(name);
+CREATE INDEX workspaces_session ON workspaces(session_id);
+
+CREATE TABLE panes (
+  id               TEXT PRIMARY KEY,      -- tmux option @ws_pane
+  session_id       TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  tmux_pane        TEXT,                  -- %N while live
+  window           TEXT,
+  agent            TEXT,                  -- claude | omp | NULL
+  status           TEXT,                  -- working | needs_you | done | idle
+  reason           TEXT,
+  status_since     TEXT,
+  seen             INTEGER NOT NULL DEFAULT 1,
+  title            TEXT,
+  recap            TEXT,
+  recap_at         TEXT,
+  last_prompt      TEXT,
+  last_reply       TEXT,
+  agent_session_id TEXT,
+  transcript_path  TEXT,
+  resume_command   TEXT,                  -- JSON argv
+  resume_cwd       TEXT,
+  owner_pid        INTEGER,
+  owner_started    TEXT,
+  restore_state    TEXT                   -- NULL | tried | failed
+);
+CREATE INDEX panes_session ON panes(session_id);
+
+CREATE TABLE status_events (               -- kept 7 days
+  id          INTEGER PRIMARY KEY,
+  pane_id     TEXT NOT NULL,
+  at          TEXT NOT NULL,
+  from_status TEXT,
+  to_status   TEXT,
+  reason      TEXT,
+  source      TEXT NOT NULL                 -- hook | check
+);
+CREATE INDEX status_events_at ON status_events(at);
+CREATE INDEX status_events_pane ON status_events(pane_id, at);
+
+CREATE TABLE setup_runs (                   -- last 20 per workspace
+  id              INTEGER PRIMARY KEY,
+  workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  started_at      TEXT NOT NULL,
+  finished_at     TEXT,
+  exit_code       INTEGER,
+  log_path        TEXT NOT NULL,
+  lockfile_hashes TEXT                      -- JSON, on success
+);
+CREATE INDEX setup_runs_workspace ON setup_runs(workspace_id, started_at);
+`},
+}

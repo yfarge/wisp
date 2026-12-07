@@ -29,7 +29,9 @@ func RunList(args []string) {
 		}
 	}
 
-	workspaces, err := workspace.List()
+	st := openStore()
+	defer st.Close()
+	workspaces, err := workspace.List(st)
 	if err != nil {
 		fatal("failed to list workspaces: %v", err)
 	}

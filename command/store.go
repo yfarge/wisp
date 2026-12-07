@@ -1,0 +1,59 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"ws/config"
+	"ws/store"
+	"ws/workspace"
+	"ws/worktree"
+)
+
+// openStore opens ws.db for a command. The first time, it imports the old
+// JSON records and moves them aside; once a day it writes a backup.
+func openStore() *store.Store {
+	st, err := store.Open(store.DefaultPath())
+	if err != nil {
+		fatal("%v", err)
+	}
+	if dir := workspace.LegacyDir(); dirExists(dir) {
+		rep, err := workspace.Import(st, dir, worktree.IsWorktree, false)
+		if err != nil {
+			fatal("importing workspace records from %s: %v", dir, err)
+		}
+		fmt.Fprintf(os.Stderr, "ws: imported %d workspace records into %s", len(rep.Imported), st.Path)
+		if len(rep.Missing) > 0 {
+			fmt.Fprintf(os.Stderr, " (%d whose worktree is missing)", len(rep.Missing))
+		}
+		fmt.Fprintf(os.Stderr, "; the JSON records are kept in %s\n", rep.MovedTo)
+	}
+	if _, err := st.Backup(time.Now()); err != nil {
+		fmt.Fprintf(os.Stderr, "ws: warning: daily backup failed: %v\n", err)
+	}
+	return st
+}
+
+func dirExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// currentRepoName is the repo you're in, for resolving bare names; "" outside one.
+func currentRepoName() string {
+	name, err := config.DetectRepoName()
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
+// resolve finds a workspace by qualified or bare name, or exits.
+func resolve(st *store.Store, name string) *workspace.Workspace {
+	w, err := workspace.Resolve(st, name, currentRepoName())
+	if err != nil {
+		fatal("%v", err)
+	}
+	return w
+}

@@ -1,0 +1,221 @@
+// Package store owns ws.db, the one source of truth for ws's state.
+//
+// Every ws process opens the database itself; there is no server. The
+// settings, the migration history check and the damaged-database message
+// follow T3 Code's SQLite setup (see the ws-next ERD).
+package store
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store is an open ws.db.
+type Store struct {
+	DB   *sql.DB
+	Path string
+}
+
+// DefaultPath is $XDG_STATE_HOME/ws/ws.db, or ~/.local/state/ws/ws.db.
+func DefaultPath() string {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(base, "ws", "ws.db")
+}
+
+// Open opens (creating if needed) the database at path, applies the
+// connection settings and runs any pending migrations.
+func Open(path string) (*Store, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	// The folder also holds backups and logs; keep it private even if it
+	// already existed with a wider mode.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, err
+	}
+	// Create the file ourselves so it, and the -wal and -shm files SQLite
+	// derives from it, are 0600 from the start.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	if err := os.Chmod(path, 0o600); err != nil {
+		return nil, err
+	}
+
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		return nil, err
+	}
+	st := &Store{DB: db, Path: path}
+	if err := st.migrate(); err != nil {
+		db.Close()
+		if isDamaged(err) {
+			return nil, damagedError(path)
+		}
+		return nil, err
+	}
+	return st, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.DB.Close() }
+
+func dsn(path string) string {
+	pragmas := []string{
+		// Hooks from ~20 agents write from separate processes; wait
+		// rather than fail with SQLITE_BUSY. First, so the rest wait too.
+		"busy_timeout(5000)",
+		"journal_mode(WAL)",
+		// App crashes lose nothing; an OS crash can roll back commits
+		// after the last checkpoint, without corruption.
+		"synchronous(NORMAL)",
+		// macOS fsync misses drive caches; this flushes them at checkpoints.
+		"checkpoint_fullfsync(1)",
+		"foreign_keys(1)",
+		"temp_store(MEMORY)",
+		"journal_size_limit(67108864)",
+	}
+	q := "_txlock=immediate"
+	for _, p := range pragmas {
+		q += "&_pragma=" + p
+	}
+	return "file:" + path + "?" + q
+}
+
+// isDamaged reports SQLITE_CORRUPT (11) and SQLITE_NOTADB (26).
+func isDamaged(err error) bool {
+	var coded interface{ Code() int }
+	if errors.As(err, &coded) {
+		switch coded.Code() & 0xff {
+		case 11, 26:
+			return true
+		}
+	}
+	return false
+}
+
+func damagedError(path string) error {
+	return fmt.Errorf("the ws database at %s is damaged or is not a SQLite database. "+
+		"To recover, move %s and the %s-wal and %s-shm files next to it out of the folder, "+
+		"then run `ws db restore` to put back the newest backup. Nothing else was touched",
+		path, filepath.Base(path), filepath.Base(path), filepath.Base(path))
+}
+
+// NewID returns a short random id: 8 lowercase base32 characters. Ids are
+// for machines (tmux options, rows); names are for people.
+func NewID() string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	for i := range b {
+		b[i] = alphabet[int(b[i])%len(alphabet)]
+	}
+	return string(b)
+}
+
+// Now is the time format stored in the database.
+func Now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+
+type migration struct {
+	id   int
+	name string
+	sql  string
+}
+
+func (s *Store) migrate() error {
+	if _, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS migrations (
+		id         INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL,
+		applied_at TEXT NOT NULL
+	)`); err != nil {
+		return err
+	}
+	if err := s.checkHistory(); err != nil {
+		return err
+	}
+	for _, m := range migrations {
+		if err := s.apply(m); err != nil {
+			return fmt.Errorf("migration %d_%s: %w", m.id, m.name, err)
+		}
+	}
+	return nil
+}
+
+// checkHistory refuses a database whose recorded migrations differ from
+// this build's list, or that holds migrations this build doesn't know.
+func (s *Store) checkHistory() error {
+	rows, err := s.DB.Query("SELECT id, name FROM migrations ORDER BY id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	known := map[int]string{}
+	for _, m := range migrations {
+		known[m.id] = m.name
+	}
+	var problems []string
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		want, ok := known[id]
+		switch {
+		case !ok:
+			problems = append(problems, fmt.Sprintf("%d_%s (unknown to this build)", id, name))
+		case want != name:
+			problems = append(problems, fmt.Sprintf("%d_%s (this build: %d_%s)", id, name, id, want))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("the ws database at %s was written by a different ws build: %s. "+
+			"Use the ws build that wrote it, or restore a backup with `ws db restore`; nothing was changed",
+			s.Path, strings.Join(problems, ", "))
+	}
+	return nil
+}
+
+// apply runs one migration in its own transaction, unless another process
+// already recorded it.
+func (s *Store) apply(m migration) error {
+	tx, err := s.DB.Begin() // BEGIN IMMEDIATE, from _txlock
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var done int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM migrations WHERE id = ?", m.id).Scan(&done); err != nil {
+		return err
+	}
+	if done > 0 {
+		return nil
+	}
+	if _, err := tx.Exec(m.sql); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("INSERT INTO migrations (id, name, applied_at) VALUES (?, ?, ?)", m.id, m.name, Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
