@@ -170,3 +170,23 @@ func TestAgentArgsAreTheNearestClaudeAboveTheHook(t *testing.T) {
 		t.Errorf("not under the pane: owner %d, want 0", owner)
 	}
 }
+
+// Claudes started before the hooks: the 5-second check builds their resume
+// command from the running process's command line.
+func TestClaudeResumeFromARunningClaudesCommandLine(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"claude", "--permission-mode=auto"}, "claude --resume s1 --permission-mode=auto"},
+		{[]string{"claude", "--resume"}, "claude --resume s1"}, // the conversation picker
+		{[]string{"claude", "--resume", "old"}, "claude --resume s1"},
+		{[]string{"claude", "-c"}, "claude --resume s1"},
+	}
+	for _, c := range cases {
+		got, ok := ClaudeResume(c.args, "s1")
+		if !ok || strings.Join(got, " ") != c.want {
+			t.Errorf("ClaudeResume(%v) = %v, %v; want %s", c.args, got, ok, c.want)
+		}
+	}
+}

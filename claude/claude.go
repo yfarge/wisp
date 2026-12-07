@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -144,7 +146,13 @@ func ReadTranscript(path string) TranscriptInfo {
 			LastPrompt string          `json:"lastPrompt"`
 			Content    json.RawMessage `json:"content"`
 			Timestamp  string          `json:"timestamp"`
-			Message    struct {
+			// Set on user records that aren't prompts.
+			IsMeta           bool `json:"isMeta"`
+			IsCompactSummary bool `json:"isCompactSummary"`
+			Origin           struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
+			Message struct {
 				Role    string          `json:"role"`
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
@@ -166,9 +174,9 @@ func ReadTranscript(path string) TranscriptInfo {
 			}
 		case e.Type == "last-prompt" && e.LastPrompt != "":
 			info.LastPrompt = e.LastPrompt
-		case e.Type == "user" && e.Message.Role == "user":
-			var s string
-			if json.Unmarshal(e.Message.Content, &s) == nil && s != "" {
+		case e.Type == "user" && e.Message.Role == "user" && !e.IsMeta && !e.IsCompactSummary &&
+			(e.Origin.Kind == "" || e.Origin.Kind == "human"):
+			if s, ok := promptText(e.Message.Content); ok {
 				info.LastPrompt = s
 				info.LastReply = ""
 				// You've prompted since the recap, so it's out of date.
@@ -181,6 +189,52 @@ func ReadTranscript(path string) TranscriptInfo {
 		}
 	}
 	return info
+}
+
+// promptText is the text of a prompt you typed: a string, or text blocks
+// beside images. Tool results and the interrupt marker aren't prompts.
+func promptText(content json.RawMessage) (string, bool) {
+	var s string
+	if json.Unmarshal(content, &s) != nil {
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(content, &blocks) != nil {
+			return "", false
+		}
+		var parts []string
+		for _, b := range blocks {
+			switch b.Type {
+			case "tool_result":
+				return "", false
+			case "text":
+				parts = append(parts, b.Text)
+			}
+		}
+		s = strings.Join(parts, "\n")
+	}
+	switch {
+	case s == "", strings.HasPrefix(s, "[Request interrupted"),
+		// A command Claude Code runs itself (/copy, /model) and its output.
+		strings.HasPrefix(s, "<command-name>"), strings.HasPrefix(s, "<local-command-"):
+		return "", false
+	case strings.HasPrefix(s, "<command-message>"):
+		// A command that prompts the agent: shown as typed.
+		name, args := tagText(s, "command-name"), tagText(s, "command-args")
+		return strings.TrimSpace(name + " " + args), name != ""
+	}
+	return s, true
+}
+
+// tagText is the text inside a transcript's <tag>…</tag>.
+func tagText(s, tag string) string {
+	_, rest, ok := strings.Cut(s, "<"+tag+">")
+	if !ok {
+		return ""
+	}
+	in, _, _ := strings.Cut(rest, "</"+tag+">")
+	return strings.TrimSpace(in)
 }
 
 // text joins the text blocks of a message's content.
@@ -274,6 +328,30 @@ func PaneOf(pid int, parents map[int]int, panePids map[int]string) string {
 			return p
 		}
 		pid = parents[pid]
+	}
+	return ""
+}
+
+// notAlnum is what Claude Code turns into - when naming a directory's
+// project folder under ~/.claude/projects.
+var notAlnum = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+// FindTranscript finds a conversation's file under projectsDir: in the
+// folder for cwd first, else in whichever folder has it (the agent may
+// have changed directory since it started). "" if there's none.
+func FindTranscript(projectsDir, sessionID, cwd string) string {
+	if sessionID == "" || strings.ContainsAny(sessionID, `/\*?[`) {
+		return ""
+	}
+	name := sessionID + ".jsonl"
+	if cwd != "" {
+		p := filepath.Join(projectsDir, notAlnum.ReplaceAllString(cwd, "-"), name)
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	if m, _ := filepath.Glob(filepath.Join(projectsDir, "*", name)); len(m) > 0 {
+		return m[0]
 	}
 	return ""
 }

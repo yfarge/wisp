@@ -175,3 +175,77 @@ func TestParseInputReadsTheAgentTypeAndNewDirectory(t *testing.T) {
 		t.Errorf("ParseInput = %+v, %v", in, err)
 	}
 }
+
+func TestFindTranscriptLooksInTheCwdsFolderThenEverywhere(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string) string {
+		p := filepath.Join(dir, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("{}\n"), 0o644)
+		return p
+	}
+	here := write("-Users-y-worktrees-backend-a/s1.jsonl")
+	if got := FindTranscript(dir, "s1", "/Users/y/worktrees/backend/a"); got != here {
+		t.Errorf("in the cwd's folder: %q", got)
+	}
+	// It moved directory since it started: found in whichever folder has it.
+	moved := write("-Users-y-worktrees-backend-b/s2.jsonl")
+	if got := FindTranscript(dir, "s2", "/Users/y/worktrees/backend/b/apps"); got != moved {
+		t.Errorf("elsewhere: %q", got)
+	}
+	if got := FindTranscript(dir, "nope", "/x"); got != "" {
+		t.Errorf("missing: %q", got)
+	}
+	if got := FindTranscript(dir, "", "/x"); got != "" {
+		t.Errorf("no session id: %q", got)
+	}
+}
+
+// Compaction summaries, task notifications and injected messages are user
+// records too, but not prompts: they don't replace the exchange.
+func TestReadTranscriptSkipsUserRecordsThatArentPrompts(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"why does it flake?"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"A race in setup."}]}}
+{"type":"user","message":{"role":"user","content":"<task-notification>done</task-notification>"},"origin":{"kind":"task-notification"}}
+{"type":"user","message":{"role":"user","content":"This session is being continued"},"isCompactSummary":true}
+{"type":"user","message":{"role":"user","content":"<system-reminder>x</system-reminder>"},"isMeta":true}
+{"type":"user","message":{"role":"user","content":"[Request interrupted by user]"}}
+`), 0o644)
+	got := ReadTranscript(p)
+	if got.LastPrompt != "why does it flake?" || got.LastReply != "A race in setup." {
+		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)
+	}
+}
+
+// A prompt with an image or a long paste comes as text blocks.
+func TestReadTranscriptReadsAPromptGivenAsBlocks(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"first"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"image"},{"type":"text","text":"what's wrong here?"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"x"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+`), 0o644)
+	got := ReadTranscript(p)
+	if got.LastPrompt != "what's wrong here?" || got.LastReply != "" {
+		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)
+	}
+}
+
+// A command Claude Code runs itself (/copy) isn't a prompt; one that
+// prompts the agent (a skill) is, shown as you typed it.
+func TestReadTranscriptTellsSlashCommandsApart(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"<command-message>grilling</command-message>\n<command-name>/grilling</command-name>\n<command-args>the rename plan</command-args>"},"origin":{"kind":"human"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Q1: ..."}]}}
+{"type":"user","message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"},"isMeta":true}
+{"type":"user","message":{"role":"user","content":"<command-name>/copy</command-name>\n<command-message>copy</command-message>-"}}
+{"type":"user","message":{"role":"user","content":"<command-name>/model</command-name>\n<command-args>opus</command-args>"}}
+{"type":"user","message":{"role":"user","content":"<local-command-stdout>Copied to clipboard</local-command-stdout>"}}
+`), 0o644)
+	got := ReadTranscript(p)
+	if got.LastPrompt != "/grilling the rename plan" || got.LastReply != "Q1: ..." {
+		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)
+	}
+}

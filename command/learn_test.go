@@ -1,0 +1,89 @@
+package command
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"ws/claude"
+	"ws/status"
+	"ws/store"
+	"ws/workspace"
+)
+
+// A Claude started before the hooks has said nothing to ws: the 5-second
+// check reads its conversation, for the picker, and records how to resume it.
+func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w := &workspace.Workspace{Name: "a", RepoName: "backend", Repo: "r", WorktreePath: "/wt/a"}
+	if err := workspace.Create(st, w); err != nil {
+		t.Fatal(err)
+	}
+	status.Register(st, status.Pane{ID: "p1", SessionID: w.SessionID, TmuxPane: "%1"})
+
+	projects := t.TempDir()
+	tr := filepath.Join(projects, "-wt-a", "s1.jsonl")
+	os.MkdirAll(filepath.Dir(tr), 0o755)
+	os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Fix the flaky test"}
+{"type":"user","message":{"role":"user","content":"why does it flake?"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"A race in setup."}]}}
+`), 0o644)
+
+	a := claude.Agent{PID: 42, SessionID: "s1", Cwd: "/wt/a"}
+	learnAgent(st, "p1", a, projects, func(int) ([]string, string) {
+		return []string{"claude", "--permission-mode=auto"}, "Mon Dec 7 10:00:00 2026"
+	})
+
+	info, _ := status.GetAgent(st, "p1")
+	if info.SessionID != "s1" || info.TranscriptPath != tr || info.Title != "Fix the flaky test" ||
+		info.LastPrompt != "why does it flake?" || info.LastReply != "A race in setup." {
+		t.Errorf("agent = %+v", info)
+	}
+	var cmd, cwd string
+	var owner int
+	st.DB.QueryRow("SELECT resume_command, resume_cwd, owner_pid FROM panes WHERE id = 'p1'").Scan(&cmd, &cwd, &owner)
+	if !strings.Contains(cmd, `"--resume","s1"`) || cwd != "/wt/a" || owner != 42 {
+		t.Errorf("resume = %s in %s, owner %d", cmd, cwd, owner)
+	}
+
+	// Known already (the hooks told ws): nothing is read or changed.
+	os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Something else"}`+"\n"), 0o644)
+	learnAgent(st, "p1", a, projects, func(int) ([]string, string) {
+		t.Error("looked up the process of an agent ws knows")
+		return nil, ""
+	})
+	if info, _ := status.GetAgent(st, "p1"); info.Title != "Fix the flaky test" {
+		t.Errorf("read again: %q", info.Title)
+	}
+}
+
+// The hooks told ws the conversation, but nothing recorded how to resume
+// it (Claude started before the hooks): the command is still recorded.
+func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w := &workspace.Workspace{Name: "a", RepoName: "backend", Repo: "r", WorktreePath: "/wt/a"}
+	workspace.Create(st, w)
+	status.Register(st, status.Pane{ID: "p1", SessionID: w.SessionID, TmuxPane: "%1"})
+	status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "s1", Title: "From the hooks"})
+
+	learnAgent(st, "p1", claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {
+		return []string{"claude"}, "t0"
+	})
+	var cmd string
+	st.DB.QueryRow("SELECT COALESCE(resume_command, '') FROM panes WHERE id = 'p1'").Scan(&cmd)
+	if !strings.Contains(cmd, `"--resume","s1"`) {
+		t.Errorf("resume = %q", cmd)
+	}
+	if info, _ := status.GetAgent(st, "p1"); info.Title != "From the hooks" {
+		t.Errorf("re-read a known conversation: %q", info.Title)
+	}
+}

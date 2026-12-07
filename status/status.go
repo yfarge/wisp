@@ -519,6 +519,13 @@ func SetResume(st *store.Store, paneID string, r Resume) error {
 	return err
 }
 
+// HasResume reports whether a pane has a resume command recorded.
+func HasResume(st *store.Store, paneID string) bool {
+	var n int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NOT NULL`, paneID).Scan(&n)
+	return n > 0
+}
+
 // SetResumeCwd keeps a recorded agent's directory current.
 func SetResumeCwd(st *store.Store, paneID, cwd string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET resume_cwd = ? WHERE id = ? AND resume_command IS NOT NULL`, cwd, paneID)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -12,6 +13,7 @@ import (
 
 	"ws/claude"
 	"ws/notify"
+	"ws/restore"
 	"ws/status"
 	"ws/store"
 	"ws/tmux"
@@ -405,7 +407,39 @@ func check(st *store.Store, now time.Time) {
 			}
 		}
 	}
+	// Agents ws hasn't heard from: their conversation and resume command.
+	if len(byPane) > 0 {
+		var procs map[int]restore.Proc
+		procOf := func(pid int) ([]string, string) {
+			if procs == nil {
+				procs = map[int]restore.Proc{}
+				for _, p := range processes() {
+					procs[p.PID] = p
+				}
+			}
+			p, ok := procs[pid]
+			if !ok {
+				return nil, ""
+			}
+			return strings.Fields(p.Args), startTimes([]int{pid})[pid]
+		}
+		projects := claudeProjectsDir()
+		for id, a := range byPane {
+			if lp := live[id]; lp.WsPane != "" {
+				learnAgent(st, lp.WsPane, a, projects, procOf)
+			}
+		}
+	}
 	status.PruneEvents(st, now)
+}
+
+// claudeProjectsDir is where Claude Code keeps conversations.
+func claudeProjectsDir() string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return filepath.Join(d, "projects")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude", "projects")
 }
 
 func claudeAgents() ([]claude.Agent, bool) {
@@ -557,4 +591,43 @@ func RunTmuxInit(args []string) {
 func atoi(s string) int {
 	n, _ := strconv.Atoi(strings.TrimSpace(s))
 	return n
+}
+
+// learnAgent catches ws up on a Claude it has heard nothing from, such as
+// one started before the hooks: it reads the conversation, for the
+// picker, and records how to resume it. An agent whose conversation ws
+// knows is left to its hooks. proc gives a process's command line and
+// start time.
+func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
+	if a.SessionID == "" {
+		return
+	}
+	known, err := status.GetAgent(st, paneID)
+	if err != nil {
+		return
+	}
+	if known.SessionID == a.SessionID {
+		if !status.HasResume(st, paneID) {
+			recordRunning(st, paneID, a, proc)
+		}
+		return
+	}
+	info := status.AgentInfo{SessionID: a.SessionID}
+	if path := claude.FindTranscript(projectsDir, a.SessionID, a.Cwd); path != "" {
+		t := claude.ReadTranscript(path)
+		info.TranscriptPath = path
+		info.Title, info.Recap, info.RecapAt = t.Title, t.Recap, t.RecapAt
+		info.LastPrompt, info.LastReply = t.LastPrompt, t.LastReply
+	}
+	status.SaveTranscript(st, paneID, info)
+	recordRunning(st, paneID, a, proc)
+}
+
+// recordRunning records a running Claude's resume command from its
+// process's command line.
+func recordRunning(st *store.Store, paneID string, a claude.Agent, proc func(pid int) ([]string, string)) {
+	args, started := proc(a.PID)
+	if cmd, ok := restore.ClaudeResume(args, a.SessionID); ok && len(args) > 0 {
+		status.SetResume(st, paneID, status.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started})
+	}
 }
