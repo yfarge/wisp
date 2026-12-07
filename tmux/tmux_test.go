@@ -4,6 +4,7 @@ package tmux
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -183,10 +184,47 @@ func TestClaimPaneOptionKeepsTheFirstValue(t *testing.T) {
 func TestSetupSessionSetsTheSessionEnvironment(t *testing.T) {
 	privateServer(t)
 	dir := t.TempDir()
-	if err := SetupSession("backend/e", dir, []WindowConfig{{Name: "a"}, {Name: "b"}}, map[string]string{"WS_NUMBER": "3"}); err != nil {
+	if err := SetupSession("backend/e", dir, []WindowConfig{{Name: "a"}, {Name: "b"}}, map[string]string{"WS_NUMBER": "3"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := Output("show-environment", "-t", "backend/e", "WS_NUMBER"); got != "WS_NUMBER=3" {
 		t.Errorf("session environment = %q, want WS_NUMBER=3", got)
+	}
+}
+
+// An agent's hook reads @ws_session as soon as the agent starts, so the
+// session has it before any window's command runs.
+func TestSetupSessionTagsTheSessionBeforeCommandsRun(t *testing.T) {
+	privateServer(t)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "seen")
+	read := fmt.Sprintf("tmux -L %s show-options -v -t backend/z @ws_session > %s", os.Getenv("WS_TMUX_SOCKET"), out)
+	if err := SetupSession("backend/z", dir, []WindowConfig{{Name: "a", Command: read}}, nil, "abcd2345"); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	for i := 0; i < 50; i++ {
+		if got, _ = os.ReadFile(out); len(got) > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if strings.TrimSpace(string(got)) != "abcd2345" {
+		t.Errorf("the window's command saw @ws_session = %q", got)
+	}
+}
+
+// tmux matches a session name by prefix; ENG-1 isn't running because
+// ENG-12 is.
+func TestSessionExistsMatchesTheWholeName(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("ENG-12", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if SessionExists("ENG-1") {
+		t.Error("ENG-1 exists because ENG-12 does")
+	}
+	if !SessionExists("ENG-12") {
+		t.Error("ENG-12 doesn't exist")
 	}
 }

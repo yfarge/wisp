@@ -93,11 +93,12 @@ func currentWorkspace(st *store.Store) *workspace.Workspace {
 	return nil
 }
 
-// repoOf is a worktree's repo, from its origin remote.
+// repoOf is a worktree's repo: its origin remote, or with none, its main
+// checkout's folder, so two local repos never look like one.
 func repoOf(path string) string {
 	out, err := exec.Command("git", "-C", path, "config", "--get", "remote.origin.url").Output()
-	if err != nil {
-		return ""
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		return mainCheckout(path)
 	}
 	return config.NormalizeRemoteURL(strings.TrimSpace(string(out)))
 }

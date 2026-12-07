@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"ws/config"
@@ -17,8 +18,20 @@ import (
 
 func RunAdd(args []string) {
 	args, noAttach := takeFlag(args, "--no-attach")
-	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: ws add <name> [base-ref] [--no-attach]")
+	var repos []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--repos" && i+1 < len(args) {
+			for _, r := range strings.Split(args[i+1], ",") {
+				if r = strings.TrimSpace(r); r != "" {
+					repos = append(repos, r)
+				}
+			}
+			args = append(args[:i], args[i+2:]...)
+			i--
+		}
+	}
+	if len(args) < 1 || len(args) > 2 {
+		fmt.Fprintln(os.Stderr, "usage: ws add <name> [base-ref] [--repos a,b] [--no-attach]")
 		os.Exit(1)
 	}
 
@@ -26,6 +39,20 @@ func RunAdd(args []string) {
 	baseRef := ""
 	if len(args) >= 2 {
 		baseRef = args[1]
+	}
+	if len(repos) > 0 {
+		addTask(name, repos, baseRef, noAttach)
+		return
+	}
+	// The repo you're in joins a task of this name, if there is one.
+	if repoName, err := config.DetectRepoName(); err == nil {
+		st := openStore()
+		ws, err := workspace.ResolveSession(st, name, "")
+		st.Close()
+		if err == nil && ws[0].InTask && ws[0].Session == name {
+			addTask(name, []string{repoName}, baseRef, noAttach)
+			return
+		}
 	}
 
 	// Must be inside a git repo (spec: check this first)
@@ -137,7 +164,7 @@ func RunAdd(args []string) {
 	runID := beginSetup(st, cfg, ws)
 	hookEnv.Number = ws.Number // taken by the first setup
 	windows := sessionWindows(cfg, ws, exe(), runID != 0)
-	if err := tmux.SetupSession(sessionName, wtPath, windows, sessionEnv(ws)); err != nil {
+	if err := tmux.SetupSession(sessionName, wtPath, windows, sessionEnv([]*workspace.Workspace{ws}), ws.SessionID); err != nil {
 		fatal("failed to create tmux session: %v", err)
 	}
 	if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {

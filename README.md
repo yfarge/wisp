@@ -28,10 +28,12 @@ The first `ws` command moves the old JSON records (`~/.config/ws/workspaces/`) i
 
 ```
 ws add <name> [base-ref]     create a workspace from the repo you're in and switch to it
+ws add <name> --repos a,b    create a task: a worktree of each repo, in one session
 ws resume <name>             switch to it, rebuilding its session if it isn't running
 ws resume --all              after tmux restarts: bring back every session it lost
 ws archive <name>            stop its session and hide it; ws resume brings it back
 ws remove <name>             remove it for good: worktree, folder, session (the branch stays)
+ws rename <old> <new>        rename a stopped workspace or task; --branch renames the branch too
 ws prune                     list workspaces untouched for 30 days, to archive or remove
 ws setup [name]              run setup again
 ws list [--all] [--json]     list workspaces; --all includes archived ones
@@ -42,6 +44,17 @@ ws pick                      the picker (prefix + s runs it, always open, in ses
 ```
 
 A name is `repo/name`, or just `name` when you're in that repo or it's the only one.
+
+### Tasks
+
+A task is work across several repos under one name. `ws add ENG-1 --repos backend,frontend` makes:
+- **A task folder**, `~/worktrees/ENG-1/`, with a worktree of each repo in it (`backend/`, `frontend/`). Each is a workspace (`backend/ENG-1`) with its own setup, but they share one number.
+- **One session** named `ENG-1`. Each `[[windows]]` agent window opens once, at the task folder. Every other window opens once per repo, as `backend:server`, and each repo's setup runs in its own `backend:setup` window.
+- **A Claude settings link:** with `[task] claude_settings = "~/work/.claude/settings.json"`, the task folder's `.claude/settings.json` links to it, so an agent started there follows the repos' rules.
+
+`ws add ENG-1` from another repo, such as `tools`, adds that repo to the task, and to its session if it's running. The task's name works wherever a name does. `ws archive` and `ws resume` act on the whole task. `ws remove` needs one repo's full name (`ws remove frontend/ENG-1` closes only its windows), or `--task` to remove every repo and the folder.
+
+`ws rename ENG-1 ENG-2` moves the task folder, or a lone workspace's worktree, and renames the session and the records. With `--branch`, it also renames each branch still called `ENG-1`. It checks every collision (names, folder, branches, sessions) before changing anything. The session must be stopped (`ws archive` first) because its agents and servers hold the old paths. Agents resume in their conversations afterwards: `ws` links Claude's conversation folder for the new path to the old one. The `after-workspace-rename` hook gets `WS_OLD_NAME`, to rename what's named after the workspace.
 
 ### The picker
 
@@ -126,6 +139,7 @@ Setup runs in a `setup` window: one heading per command, logged to `~/.local/sta
 The lifecycle hooks still run, blocking, for quick steps. They get `WS_NAME`, `WS_REPO`, `WS_WORKTREE_PATH`, `WS_SESSION_NAME` and, once setup has run, `WS_NUMBER`:
 - `before-workspace-create`, `after-worktree-create`, `before-session-create`, `after-session-create`, `after-workspace-create`
 - `before-workspace-remove`, `before-session-remove`, `after-session-remove`, `after-workspace-remove`
+- `after-workspace-rename`, with `WS_OLD_NAME` too
 
 ### Numbers, ports and databases
 
@@ -134,6 +148,7 @@ Each workspace gets a **number** at its first setup: the lowest one free, kept u
 `scripts/setup/` has Acme's, to copy to `~/.config/ws/scripts/`. They give each workspace a block of 10 ports at `20000 + 10 × number` (API +0, consumer +1, Vite +2, Storybook +3), written to its untracked `mise.local.toml`:
 - `backend.sh` clones the workspace's database `appdb_<name>` from `appdb_template`, migrates it to the branch, and sets `APP_DEV_NO_ASYNC=true` so only the main checkout runs background work.
 - `backend-remove.sh` drops that database, as a `before-workspace-remove` hook.
+- `backend-rename.sh` renames it to the new name and runs `backend.sh` again, as an `after-workspace-rename` hook.
 - `frontend.sh` sets the Vite and Storybook ports and the backend URL in the same block. Start Vite with `pnpm exec vite --port $WS_VITE_PORT --strictPort`.
 - `refresh-template.sh` copies `appdb` to `appdb_template`. Run it by hand, with the main checkout's backend stopped.
 
@@ -143,6 +158,7 @@ setup = ["pnpm install", "pnpm --filter @acme/backend run setup:cert", "~/.confi
 
 [repos."github.com/acme/backend".hooks]
 before-workspace-remove = ["~/.config/ws/scripts/backend-remove.sh"]
+after-workspace-rename  = ["~/.config/ws/scripts/backend-rename.sh"]
 ```
 
 Two backends at once also need the backend to take its port from `APP_PORT`, and the frontend its API URL from `VITE_APP_DEV_API_URL`; until then a workspace's frontend runs against the main checkout's backend.

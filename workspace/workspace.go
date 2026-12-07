@@ -29,6 +29,9 @@ type Workspace struct {
 	Missing      bool      // its worktree folder is gone
 	Number       int       // WS_NUMBER, given at first setup; 0 until then
 	LastActivity time.Time // the last status change or focus in its session
+	Session      string    // its tmux session's name, from its session row
+	Folder       string    // its session's folder: the worktree, or the task folder
+	InTask       bool      // it shares a task's session with other repos
 }
 
 // Qualified is the name that always works: repo/name.
@@ -39,8 +42,14 @@ func (w *Workspace) Qualified() string {
 	return w.RepoName + "/" + w.Name
 }
 
-// SessionName returns the tmux session name for this workspace.
-func (w *Workspace) SessionName() string { return w.Qualified() }
+// SessionName returns the tmux session name for this workspace: repo/name
+// on its own, the task's name in a task.
+func (w *Workspace) SessionName() string {
+	if w.Session != "" {
+		return w.Session
+	}
+	return w.Qualified()
+}
 
 var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
@@ -83,19 +92,91 @@ func Create(st *store.Store, w *Workspace) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	w.ID, w.SessionID = id, sessionID
+	w.ID, w.SessionID, w.Session, w.Folder = id, sessionID, w.SessionName(), w.WorktreePath
 	return nil
+}
+
+// CreateInTask saves a workspace into the task named by its name, whose
+// folder holds a worktree of each of its repos; the task's session row is
+// made with its first workspace.
+func CreateInTask(st *store.Store, w *Workspace, folder string) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM workspaces WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("workspace '%s' already exists", w.Qualified())
+	}
+	var sessionID string
+	var isTask bool
+	err = tx.QueryRow("SELECT id, is_task FROM sessions WHERE tmux_name = ?", w.Name).Scan(&sessionID, &isTask)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		sessionID = store.NewID()
+		if _, err := tx.Exec("INSERT INTO sessions (id, tmux_name, folder, is_task) VALUES (?, ?, ?, 1)", sessionID, w.Name, folder); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case !isTask:
+		return fmt.Errorf("a session called '%s' exists and isn't a task", w.Name)
+	}
+	id := store.NewID()
+	if _, err := tx.Exec(`INSERT INTO workspaces
+		(id, session_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, sessionID, w.Repo, w.RepoName, w.Name, w.WorktreePath,
+		w.Archived, w.Adopted, w.Missing, store.Stamp(w.CreatedAt)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	w.ID, w.SessionID, w.Session, w.Folder, w.InTask = id, sessionID, w.Name, folder, true
+	return nil
+}
+
+// SessionWorkspaces lists the workspaces of one session: one for a lone
+// workspace, each repo's for a task.
+func SessionWorkspaces(st *store.Store, sessionID string) ([]*Workspace, error) {
+	return query(st, "WHERE session_id = ?", sessionID)
+}
+
+// ResolveSession finds a session's workspaces by a task's name, or by any
+// name Resolve takes, which brings the whole session its workspace is in.
+func ResolveSession(st *store.Store, name, currentRepo string) ([]*Workspace, error) {
+	var sessionID string
+	err := st.DB.QueryRow("SELECT id FROM sessions WHERE tmux_name = ? AND is_task = 1", name).Scan(&sessionID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if sessionID == "" {
+		w, err := Resolve(st, name, currentRepo)
+		if err != nil {
+			return nil, err
+		}
+		sessionID = w.SessionID
+	}
+	return SessionWorkspaces(st, sessionID)
 }
 
 const columns = `id, session_id, repo, repo_name, name, path, archived, adopted, missing, created_at,
 	(SELECT COALESCE(number, 0) FROM sessions WHERE sessions.id = workspaces.session_id),
-	COALESCE(last_activity_at, '')`
+	COALESCE(last_activity_at, ''),
+	(SELECT tmux_name FROM sessions WHERE sessions.id = workspaces.session_id),
+	(SELECT folder FROM sessions WHERE sessions.id = workspaces.session_id),
+	(SELECT is_task FROM sessions WHERE sessions.id = workspaces.session_id)`
 
 func scan(row interface{ Scan(...any) error }) (*Workspace, error) {
 	var w Workspace
 	var created, activity string
 	if err := row.Scan(&w.ID, &w.SessionID, &w.Repo, &w.RepoName, &w.Name, &w.WorktreePath,
-		&w.Archived, &w.Adopted, &w.Missing, &created, &w.Number, &activity); err != nil {
+		&w.Archived, &w.Adopted, &w.Missing, &created, &w.Number, &activity, &w.Session, &w.Folder, &w.InTask); err != nil {
 		return nil, err
 	}
 	if activity != "" {

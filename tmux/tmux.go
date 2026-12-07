@@ -25,22 +25,33 @@ func socketArgs() []string {
 }
 
 func SessionExists(name string) bool {
-	cmd := command("has-session", "-t", name)
+	cmd := command("has-session", "-t", "="+name)
 	return cmd.Run() == nil
 }
 
 func CreateSession(name string, workdir string) error {
-	return createSession(name, workdir, nil)
+	return createSession(name, workdir, nil, "")
+}
+
+// TagArgs, after a new-session's arguments, set the new session's
+// @ws_session in the same tmux command, so no hook ever sees the session
+// without it.
+func TagArgs(session, id string) []string {
+	if id == "" {
+		return nil
+	}
+	return []string{";", "set-option", "-t", session, "@ws_session", id}
 }
 
 // createSession starts a session whose environment carries env, which every
 // window opened in it later inherits.
-func createSession(name, workdir string, env map[string]string) error {
+func createSession(name, workdir string, env map[string]string, id string) error {
 	if SessionExists(name) {
 		return nil
 	}
 	args := []string{"new-session", "-d", "-s", name, "-c", workdir}
 	args = append(args, EnvArgs(env)...)
+	args = append(args, TagArgs(name, id)...)
 	cmd := command(args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -143,11 +154,11 @@ type WindowConfig struct {
 	Command string
 }
 
-// SetupSession creates a tmux session with the given windows.
-// Idempotent — if the session already exists, does nothing.
-func SetupSession(sessionName, workdir string, windows []WindowConfig, env map[string]string) error {
+// SetupSession creates a tmux session with the given windows, tagged with
+// the session id. Idempotent — if the session already exists, does nothing.
+func SetupSession(sessionName, workdir string, windows []WindowConfig, env map[string]string, id string) error {
 	existed := SessionExists(sessionName)
-	if err := createSession(sessionName, workdir, env); err != nil {
+	if err := createSession(sessionName, workdir, env, id); err != nil {
 		return err
 	}
 

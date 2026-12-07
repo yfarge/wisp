@@ -29,6 +29,14 @@ type Restore struct {
 	Allow []string `toml:"allow"`
 }
 
+// Task configures task folders.
+type Task struct {
+	// ClaudeSettings is a hand-written Claude Code settings file linked
+	// into each task folder as .claude/settings.json, so the repos'
+	// guardrails apply to a Claude started there.
+	ClaudeSettings string `toml:"claude_settings"`
+}
+
 type Config struct {
 	WorktreeDir    string   `toml:"worktree_dir"`
 	DefaultBaseRef string   `toml:"default_base_ref"`
@@ -41,6 +49,7 @@ type Config struct {
 	Hooks   map[string][]string   `toml:"hooks"`
 	Repos   map[string]RepoConfig `toml:"repos"`
 	Restore Restore               `toml:"restore"`
+	Task    Task                  `toml:"task"`
 }
 
 func LoadFromPath(path string) (*Config, error) {
@@ -73,6 +82,9 @@ func LoadFromPath(path string) (*Config, error) {
 		return nil, err
 	}
 	cfg.WorktreeDir = expandTilde(cfg.WorktreeDir, home)
+	if cfg.Task.ClaudeSettings != "" {
+		cfg.Task.ClaudeSettings = expandTilde(cfg.Task.ClaudeSettings, home)
+	}
 	return cfg, nil
 }
 

@@ -151,3 +151,13 @@ func TestVarsCarryTheNumberOnceThereIsOne(t *testing.T) {
 		}
 	}
 }
+
+func TestVarsCarryTheOldNameOnARename(t *testing.T) {
+	vars := strings.Join(Env{Name: "b", OldName: "a"}.Vars(), " ")
+	if !strings.Contains(vars, "WS_OLD_NAME=a") {
+		t.Errorf("vars = %s", vars)
+	}
+	if strings.Contains(strings.Join(Env{Name: "b"}.Vars(), " "), "WS_OLD_NAME") {
+		t.Error("WS_OLD_NAME set outside a rename")
+	}
+}

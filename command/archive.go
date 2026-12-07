@@ -19,7 +19,11 @@ func RunArchive(args []string) {
 	}
 	st := openStore()
 	defer st.Close()
-	w := resolve(st, args[0])
+	members, err := workspace.ResolveSession(st, args[0], currentRepoName())
+	if err != nil {
+		fatal("%v", err)
+	}
+	w := members[0] // a task is archived whole: it has one session
 	session := w.SessionName()
 
 	if err := workspace.SetArchived(st, w.SessionID, true); err != nil {
@@ -32,12 +36,12 @@ func RunArchive(args []string) {
 				fatal("archived, but couldn't switch away to stop the session: %v", err)
 			}
 		}
-		fmt.Printf("ws: archived %s; ws resume %s brings it back\n", w.Qualified(), w.Qualified())
+		fmt.Printf("ws: archived %s; ws resume %s brings it back\n", session, session)
 		// Last: from inside the session, this process stops with it.
 		if err := tmux.KillSession(session); err != nil {
 			fatal("%v", err)
 		}
 		return
 	}
-	fmt.Printf("ws: archived %s; ws resume %s brings it back\n", w.Qualified(), w.Qualified())
+	fmt.Printf("ws: archived %s; ws resume %s brings it back\n", session, session)
 }

@@ -60,6 +60,8 @@ func main() {
 		command.RunPrune(filtered[1:])
 	case "archive":
 		command.RunArchive(filtered[1:])
+	case "rename":
+		command.RunRename(filtered[1:])
 	case "snapshot":
 		command.RunSnapshot(filtered[1:])
 	case "_watch-agent":
@@ -87,9 +89,10 @@ func printUsage() {
 	fmt.Print(`ws — Workspace Orchestrator
 
 Usage:
-  ws add <name> [base-ref]
-  ws remove <name> [--force] [--delete-branch]
+  ws add <name> [base-ref] [--repos a,b]
+  ws remove <name> [--force] [--delete-branch] [--task]
   ws archive <name>
+  ws rename <old> <new> [--branch]
   ws prune [--yes] [--older-than <days>]
   ws resume <name> | --all
   ws list [--all] [--json]
@@ -109,10 +112,15 @@ Flags:
   -v         Verbose output (debug logging)
 
 Commands:
-  add        Create a workspace (worktree + tmux session)
+  add        Create a workspace (worktree + tmux session); --repos makes a task, one
+             session over a worktree of each repo, and add inside a task's repo joins it
   remove     Remove a workspace, its worktree and folder (refuses to lose work without --force;
-             the branch stays unless --delete-branch, and only if it's merged)
-  archive    Stop a workspace's session and hide it, keeping everything; ws resume brings it back
+             the branch stays unless --delete-branch, and only if it's merged); a task's
+             workspace by its full name (backend/ENG-1), or all of them with --task
+  archive    Stop a workspace's (or a task's) session and hide it, keeping everything;
+             ws resume brings it back
+  rename     Rename a stopped workspace or task: its folder, session and records, and its
+             branch with --branch; the after-workspace-rename hook gets WS_OLD_NAME
   prune      List workspaces untouched for 30 days; --yes asks to archive or remove each
   resume     Switch to a workspace, rebuilding its session from its snapshot if it
              isn't running; --all restores every session tmux lost
@@ -135,6 +143,9 @@ Sessions are named <repo>/<workspace> for cross-repo isolation. A bare
 name means the workspace in the current repo, else the only one with that
 name; backend/my-feature always works.
 
+A task (ws add ENG-1 --repos backend,frontend) keeps a worktree of each
+repo in ~/worktrees/ENG-1/<repo>/, in one session named ENG-1.
+
 State lives in ~/.local/state/ws/ws.db (or $XDG_STATE_HOME/ws/ws.db), with a
 daily backup in backups/ beside it, the newest 7 kept.
 
@@ -142,6 +153,8 @@ Examples:
   ws add my-feature              # branch off HEAD (or config default)
   ws add my-feature main         # branch off main
   ws remove my-feature           # tear down workspace
+  ws add ENG-1 --repos backend,frontend   # a task across two repos
+  ws rename ENG-1 ENG-2 --branch       # after ws archive ENG-1
   ws resume my-feature           # switch to it, rebuilding it if needed
   ws resume --all                # after a reboot: every session, each agent in its conversation
   ws list                        # show all workspaces

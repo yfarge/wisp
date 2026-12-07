@@ -19,6 +19,8 @@ type Env struct {
 	Exec string
 	// Number is the workspace's number, 0 before its first setup.
 	Number int
+	// OldName is the name before a rename, for after-workspace-rename.
+	OldName string
 }
 
 // Resolve returns the global and per-repo hook commands for a given event.
@@ -62,6 +64,9 @@ func (e Env) Vars() []string {
 	}
 	if e.Number > 0 {
 		vars = append(vars, "WS_NUMBER="+strconv.Itoa(e.Number))
+	}
+	if e.OldName != "" {
+		vars = append(vars, "WS_OLD_NAME="+e.OldName)
 	}
 	return vars
 }

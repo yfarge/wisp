@@ -23,21 +23,31 @@ func IsWorktree(path string) bool {
 // branch, it checks it out. Otherwise, creates a new branch with -b.
 // baseRef is the starting point (empty string = HEAD).
 func Create(path string, branchName string, baseRef string) error {
+	return CreateIn("", path, branchName, baseRef)
+}
+
+// CreateIn is Create for the repo at repoDir ("" for the current folder).
+func CreateIn(repoDir, path, branchName, baseRef string) error {
 	if Exists(path) {
 		return nil
 	}
+	git := func(args ...string) *exec.Cmd {
+		if repoDir != "" {
+			args = append([]string{"-C", repoDir}, args...)
+		}
+		return exec.Command("git", args...)
+	}
 
 	// Check if a local branch with this name already exists
-	check := exec.Command("git", "rev-parse", "--verify", "refs/heads/"+branchName)
-	branchExists := check.Run() == nil
+	branchExists := git("rev-parse", "--verify", "refs/heads/"+branchName).Run() == nil
 
 	var cmd *exec.Cmd
 	if branchExists {
-		cmd = exec.Command("git", "worktree", "add", path, branchName)
+		cmd = git("worktree", "add", path, branchName)
 	} else if baseRef != "" {
-		cmd = exec.Command("git", "worktree", "add", "-b", branchName, path, baseRef)
+		cmd = git("worktree", "add", "-b", branchName, path, baseRef)
 	} else {
-		cmd = exec.Command("git", "worktree", "add", "-b", branchName, path)
+		cmd = git("worktree", "add", "-b", branchName, path)
 	}
 
 	cmd.Stdout = os.Stdout

@@ -11,7 +11,6 @@ import (
 	"ws/setup"
 	"ws/tmux"
 	"ws/workspace"
-	"ws/worktree"
 )
 
 func RunResume(args []string) {
@@ -30,10 +29,13 @@ func RunResume(args []string) {
 
 	st := openStore()
 	defer st.Close()
-	ws := resolve(st, name)
-
-	if !worktree.Exists(ws.WorktreePath) {
-		fatal("worktree path for workspace '%s' no longer exists at %s", name, ws.WorktreePath)
+	members, err := workspace.ResolveSession(st, name, currentRepoName())
+	if err != nil {
+		fatal("%v", err)
+	}
+	ws := members[0]
+	if gone := goneWorktrees(members); gone != "" {
+		fatal("the worktree of %s no longer exists", gone)
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -45,7 +47,7 @@ func RunResume(args []string) {
 			fatal("%v", err)
 		}
 	}
-	log.Debug("resuming workspace", "name", name, "session", sessionName, "worktree", ws.WorktreePath)
+	log.Debug("resuming", "name", name, "session", sessionName)
 
 	// A session that isn't running is rebuilt from its snapshot, or from
 	// [[windows]] when it has none.
@@ -53,7 +55,7 @@ func RunResume(args []string) {
 	if !tmux.SessionExists(sessionName) {
 		row, _ := session.Get(st, ws.SessionID)
 		recs := loadRecords(st, []string{ws.SessionID})
-		starts, err := buildSession(st, cfg, ws, row.Snapshot, recs)
+		starts, err := buildSession(st, cfg, members, row.Snapshot, recs)
 		if err != nil {
 			fatal("%v", err)
 		}
@@ -72,10 +74,12 @@ func RunResume(args []string) {
 
 	// A running session whose last setup failed gets a fresh setup window,
 	// unless the failed one is still open with its retry key.
-	if !built && setup.NeedsRerun(st, ws.ID) && !tmux.WindowExists(sessionName, setupWindow) {
-		if id := beginSetup(st, cfg, ws); id != 0 {
-			if err := openSetupWindow(ws, id); err != nil {
-				fatal("%v", err)
+	for _, m := range members {
+		if !built && setup.NeedsRerun(st, m.ID) && !tmux.WindowExists(sessionName, setupWindowName(m)) {
+			if id := beginSetup(st, cfg, m); id != 0 {
+				if err := openSetupWindow(m, id); err != nil {
+					fatal("%v", err)
+				}
 			}
 		}
 	}

@@ -229,3 +229,16 @@ func TestRepoHooksAreARepoOwnHooksOrNone(t *testing.T) {
 		t.Errorf("RepoHooks(other) = %v, want none", got)
 	}
 }
+
+func TestTaskClaudeSettingsIsReadWithTheHomeExpanded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte("[task]\nclaude_settings = \"~/work/.claude/settings.json\"\n"), 0o644)
+	cfg, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	if cfg.Task.ClaudeSettings != filepath.Join(home, "work/.claude/settings.json") {
+		t.Errorf("ClaudeSettings = %q", cfg.Task.ClaudeSettings)
+	}
+}

@@ -1,0 +1,223 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"ws/config"
+	"ws/pick"
+	"ws/store"
+	"ws/tmux"
+	"ws/workspace"
+	"ws/worktree"
+)
+
+// RunRename is `ws rename <old> <new> [--branch]`: it moves a workspace's
+// folder (a task's whole folder) and renames its records and session, and
+// with --branch its branch too. Every collision is checked before anything
+// changes. The session must be stopped: its agents and servers hold the
+// old paths. The after-workspace-rename hook gets WS_OLD_NAME, to rename
+// what's named after the workspace, such as its database.
+func RunRename(args []string) {
+	args, branch := takeFlag(args, "--branch")
+	if len(args) != 2 {
+		fmt.Fprintln(os.Stderr, "usage: ws rename <old> <new> [--branch]")
+		os.Exit(1)
+	}
+	oldName, newName := args[0], args[1]
+	if err := workspace.ValidateName(newName); err != nil {
+		fatal("%v", err)
+	}
+
+	st := openStore()
+	defer st.Close()
+	members, err := workspace.ResolveSession(st, oldName, currentRepoName())
+	if err != nil {
+		fatal("%v", err)
+	}
+	first := members[0]
+	oldName = first.Name
+	if newName == oldName {
+		fatal("%s is already called %s", first.SessionName(), newName)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fatal("failed to load config: %v", err)
+	}
+
+	session := first.SessionName()
+	if tmux.SessionExists(session) {
+		fatal("%s is running, and its agents and servers hold the old paths. Stop it first with ws archive %s; ws resume %s brings it back after the rename",
+			session, oldName, newName)
+	}
+
+	newSession := newName
+	if !first.InTask {
+		newSession = first.RepoName + "/" + newName
+	}
+	oldFolder, newFolder := renamedFolder(first, newName)
+
+	// Every collision, before anything changes.
+	conflicts := workspace.RenameConflicts(st, members, newName, newSession)
+	if _, err := os.Lstat(newFolder); err == nil {
+		conflicts = append(conflicts, newFolder+" already exists")
+	}
+	if tmux.SessionExists(newSession) {
+		conflicts = append(conflicts, "a tmux session called "+newSession+" is running")
+	}
+	type move struct {
+		w            *workspace.Workspace
+		repoDir, to  string
+		renameBranch bool
+	}
+	var moves []move
+	for _, m := range members {
+		mv := move{w: m, to: workspace.MovePath(m.WorktreePath, oldFolder, newFolder)}
+		if worktree.IsWorktree(m.WorktreePath) {
+			mv.repoDir = mainCheckout(m.WorktreePath)
+		}
+		if branch && mv.repoDir != "" {
+			switch b := pick.Branch(m.WorktreePath); {
+			case b != oldName:
+				fmt.Fprintf(os.Stderr, "ws: %s's branch is %s, not %s; it keeps it\n", m.Qualified(), b, oldName)
+			case gitRefExists(mv.repoDir, "refs/heads/"+newName):
+				conflicts = append(conflicts, fmt.Sprintf("%s already has a branch %s", m.RepoName, newName))
+			default:
+				mv.renameBranch = true
+			}
+		}
+		moves = append(moves, mv)
+	}
+	if len(conflicts) > 0 {
+		fatal("can't rename %s to %s:\n  %s", session, newName, strings.Join(conflicts, "\n  "))
+	}
+
+	// Move the folder, then tell git where each worktree went.
+	moved := false
+	if _, err := os.Stat(oldFolder); err == nil {
+		if err := os.Rename(oldFolder, newFolder); err != nil {
+			fatal("moving %s: %v", oldFolder, err)
+		}
+		moved = true
+		for _, mv := range moves {
+			if mv.repoDir == "" {
+				continue
+			}
+			if out, err := exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.to).CombinedOutput(); err != nil {
+				os.Rename(newFolder, oldFolder)
+				for _, back := range moves {
+					if back.repoDir != "" {
+						exec.Command("git", "-C", back.repoDir, "worktree", "repair", back.w.WorktreePath).Run()
+					}
+				}
+				fatal("git couldn't follow the move of %s, so it's back where it was: %s", mv.w.Qualified(), strings.TrimSpace(string(out)))
+			}
+		}
+	}
+
+	transcripts := sessionTranscripts(st, first.SessionID)
+	if err := workspace.Rename(st, first.SessionID, newName, newSession, oldFolder, newFolder); err != nil {
+		if moved {
+			os.Rename(newFolder, oldFolder)
+			for _, mv := range moves {
+				if mv.repoDir != "" {
+					exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.w.WorktreePath).Run()
+				}
+			}
+		}
+		fatal("renaming the records: %v", err)
+	}
+	fmt.Printf("ws: renamed %s to %s\n", session, newSession)
+
+	for _, mv := range moves {
+		if !mv.renameBranch {
+			continue
+		}
+		if out, err := exec.Command("git", "-C", mv.to, "branch", "-m", oldName, newName).CombinedOutput(); err != nil {
+			msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+			fmt.Fprintf(os.Stderr, "ws: kept %s's branch %s: %s\n", mv.w.RepoName, oldName, msg)
+		} else {
+			fmt.Printf("ws: renamed %s's branch to %s\n", mv.w.RepoName, newName)
+		}
+	}
+
+	// Claude finds a conversation by the folder it started in: link the
+	// new folder's name to the old one's, so resume still finds it.
+	for _, t := range transcripts {
+		link, target, ok := claudeProjectLink(t, oldFolder, newFolder)
+		if !ok {
+			continue
+		}
+		if _, err := os.Lstat(link); err == nil {
+			continue
+		}
+		if err := os.Symlink(filepath.Base(target), link); err != nil {
+			fmt.Fprintf(os.Stderr, "ws: warning: linking Claude's conversations in %s: %v\n", target, err)
+		}
+	}
+
+	renamed, _ := workspace.SessionWorkspaces(st, first.SessionID)
+	for _, w := range renamed {
+		env := setupEnv(cfg, w)
+		env.OldName = oldName
+		if err := runHooks("after-workspace-rename", cfg, cfg.RepoHooks(w.Repo), w.WorktreePath, env); err != nil {
+			fmt.Fprintf(os.Stderr, "ws: warning: %s: %v\n", w.Qualified(), err)
+		}
+	}
+	fmt.Printf("ws: bring it back with ws resume %s\n", newName)
+}
+
+// renamedFolder is the session's folder now and after the rename: the task
+// folder, or a lone workspace's worktree, beside where it is.
+func renamedFolder(w *workspace.Workspace, newName string) (string, string) {
+	old := w.Folder
+	if old == "" {
+		old = w.WorktreePath
+	}
+	return old, filepath.Join(filepath.Dir(old), newName)
+}
+
+func gitRefExists(repoDir, ref string) bool {
+	return exec.Command("git", "-C", repoDir, "show-ref", "--verify", "--quiet", ref).Run() == nil
+}
+
+// sessionTranscripts lists the conversation files of the session's panes.
+func sessionTranscripts(st *store.Store, sessionID string) []string {
+	rows, err := st.DB.Query(`SELECT DISTINCT transcript_path FROM panes
+		WHERE session_id = ? AND COALESCE(transcript_path, '') != ''`, sessionID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if rows.Scan(&p) == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// claudeFolderName is how Claude Code names a directory's project folder
+// under ~/.claude/projects: anything but a letter or digit becomes -.
+var notAlnum = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+func claudeFolderName(dir string) string { return notAlnum.ReplaceAllString(dir, "-") }
+
+// claudeProjectLink is the project folder a conversation started inside
+// oldFolder needs after the move (link), and the folder it points to
+// (target). ok is false for a conversation started elsewhere.
+func claudeProjectLink(transcriptPath, oldFolder, newFolder string) (link, target string, ok bool) {
+	target = filepath.Dir(transcriptPath)
+	name, prefix := filepath.Base(target), claudeFolderName(oldFolder)
+	rest, found := strings.CutPrefix(name, prefix)
+	if !found || (rest != "" && !strings.HasPrefix(rest, "-")) {
+		return "", "", false
+	}
+	return filepath.Join(filepath.Dir(target), claudeFolderName(newFolder)+rest), target, true
+}

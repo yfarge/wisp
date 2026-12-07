@@ -76,8 +76,8 @@ func rerun(name string) {
 
 	session := w.SessionName()
 	if tmux.SessionExists(session) {
-		if tmux.WindowExists(session, setupWindow) {
-			fatal("the setup window is already open in %s:%s (press r there to retry)", session, setupWindow)
+		if tmux.WindowExists(session, setupWindowName(w)) {
+			fatal("the setup window is already open in %s:%s (press r there to retry)", session, setupWindowName(w))
 		}
 		id, err := setup.Begin(st, w)
 		if err != nil {
@@ -86,7 +86,7 @@ func rerun(name string) {
 		if err := openSetupWindow(w, id); err != nil {
 			fatal("%v", err)
 		}
-		fmt.Printf("ws: setup started in %s:%s\n", session, setupWindow)
+		fmt.Printf("ws: setup started in %s:%s\n", session, setupWindowName(w))
 		return
 	}
 
@@ -191,7 +191,7 @@ func beginSetup(st *store.Store, cfg *config.Config, w *workspace.Workspace) int
 
 func openSetupWindow(w *workspace.Workspace, id int64) error {
 	cmd := strings.Join([]string{shellQuote(exe()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Qualified())}, " ")
-	return tmux.RunInWindow(w.SessionName(), setupWindow, w.WorktreePath, cmd, passThroughEnv())
+	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.WorktreePath, cmd, passThroughEnv())
 }
 
 // sessionWindows is the session's windows from config, with each
@@ -199,11 +199,7 @@ func openSetupWindow(w *workspace.Workspace, id int64) error {
 func sessionWindows(cfg *config.Config, w *workspace.Workspace, exePath string, hasSetup bool) []tmux.WindowConfig {
 	out := make([]tmux.WindowConfig, len(cfg.Windows))
 	for i, win := range cfg.Windows {
-		cmd := win.Command
-		if hasSetup && win.WaitForSetup && cmd != "" {
-			cmd = shellQuote(exePath) + " setup --wait " + shellQuote(w.Qualified()) + " && " + cmd
-		}
-		out[i] = tmux.WindowConfig{Name: win.Name, Command: cmd}
+		out[i] = tmux.WindowConfig{Name: win.Name, Command: waitWrap(win, w, exePath, hasSetup)}
 	}
 	return out
 }
@@ -219,12 +215,15 @@ func setupEnv(cfg *config.Config, w *workspace.Workspace) hook.Env {
 	}
 }
 
-// sessionEnv is what a workspace's tmux session carries in its environment.
-func sessionEnv(w *workspace.Workspace) map[string]string {
-	if w.Number == 0 {
-		return nil
+// sessionEnv is what a session carries in its environment. A task's
+// workspaces share its number.
+func sessionEnv(members []*workspace.Workspace) map[string]string {
+	for _, w := range members {
+		if w.Number > 0 {
+			return map[string]string{"WS_NUMBER": strconv.Itoa(w.Number)}
+		}
 	}
-	return map[string]string{"WS_NUMBER": strconv.Itoa(w.Number)}
+	return nil
 }
 
 // passThroughEnv carries the variables that point ws at its state into a
