@@ -1,4 +1,4 @@
-// Package session keeps what ws knows of each tmux session between
+// Package session keeps what wisp knows of each tmux session between
 // restarts: its last snapshot, and whether it was stopped on purpose.
 package session
 
@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"ws/restore"
-	"ws/store"
+	"wisp/restore"
+	"wisp/store"
 )
 
 // Row is a session's restore state.

@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"ws/status"
+	"wisp/status"
 )
 
 var (

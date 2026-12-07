@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"ws/claude"
-	"ws/notify"
-	"ws/status"
-	"ws/store"
-	"ws/workspace"
+	"wisp/claude"
+	"wisp/notify"
+	"wisp/status"
+	"wisp/store"
+	"wisp/workspace"
 )
 
 // A Claude started before the hooks has said nothing to ws: the 5-second

@@ -9,16 +9,16 @@ import (
 	"syscall"
 	"time"
 
-	"ws/claude"
-	"ws/config"
-	"ws/hook"
-	"ws/restore"
-	"ws/session"
-	"ws/setup"
-	"ws/status"
-	"ws/store"
-	"ws/tmux"
-	"ws/workspace"
+	"wisp/claude"
+	"wisp/config"
+	"wisp/hook"
+	"wisp/restore"
+	"wisp/session"
+	"wisp/setup"
+	"wisp/status"
+	"wisp/store"
+	"wisp/tmux"
+	"wisp/workspace"
 )
 
 // agentBatch is how many agents start at once on restore; each takes a
@@ -73,7 +73,7 @@ func startTimes(pids []int) map[int]string {
 const snapshotFormat = "#{session_name}\t#{@ws_session}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{window_active}\t" +
 	"#{pane_id}\t#{@ws_pane}\t#{pane_current_path}\t#{pane_pid}\t#{pane_active}\t#{session_activity}"
 
-// captureSnapshots saves each running ws session's snapshot when it
+// captureSnapshots saves each running wisp session's snapshot when it
 // changed, and marks stopped the sessions this tmux server lost.
 func captureSnapshots(st *store.Store, procs []restore.Proc) {
 	server, err := tmux.Output("display-message", "-p", "#{start_time}")
@@ -84,7 +84,7 @@ func captureSnapshots(st *store.Store, procs []restore.Proc) {
 	if err != nil {
 		return
 	}
-	snaps := map[string]*restore.Snapshot{} // by ws session id
+	snaps := map[string]*restore.Snapshot{} // by wisp session id
 	lastWindow := map[string]string{}       // the tmux window each session's last snapshot window came from
 	live := map[string]bool{}
 	var order []string
@@ -171,7 +171,7 @@ func keepRestore(st *store.Store) {
 	clearExitedOwners(st, procs, live)
 }
 
-// RunSnapshot is `ws snapshot`, which tmux hooks run when windows and
+// RunSnapshot is `wisp snapshot`, which tmux hooks run when windows and
 // panes come, go or are renamed.
 func RunSnapshot(args []string) {
 	st, err := quietStore()
@@ -211,12 +211,12 @@ func recordClaude(st *store.Store, target string, in claude.Input) {
 	})
 }
 
-// setResume is `ws pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>`
-// and `ws pane set-resume --clear`, for agents to record their own resume
+// setResume is `wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>`
+// and `wisp pane set-resume --clear`, for agents to record their own resume
 // command.
 func setResume(target string, args []string) {
 	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: ws pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       ws pane set-resume --clear")
+		fmt.Fprintln(os.Stderr, "usage: wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear")
 		os.Exit(1)
 	}
 	clear := false
@@ -264,7 +264,7 @@ func setResume(target string, args []string) {
 		fatal("%v", err)
 	}
 	if p.WsPane == "" {
-		return // not a ws session
+		return // not a wisp session
 	}
 	if clear {
 		if err := status.ClearResume(st, p.WsPane); err != nil {
@@ -483,7 +483,7 @@ func startAgents(st *store.Store, starts []agentStart, sum *summary) {
 	}
 }
 
-// RunWatchAgent is `ws _watch-agent <pane id> <%N> <fresh command>`.
+// RunWatchAgent is `wisp _watch-agent <pane id> <%N> <fresh command>`.
 func RunWatchAgent(args []string) {
 	if len(args) != 3 {
 		os.Exit(1)
@@ -537,7 +537,7 @@ func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*wor
 	return snaps, ws, skipped
 }
 
-// resumeAll is `ws resume --all`: it rebuilds the sessions running when
+// resumeAll is `wisp resume --all`: it rebuilds the sessions running when
 // tmux died, most recently active first, starts their agents a few at a
 // time, switches to the latest and prints a summary.
 func resumeAll(noAttach bool) {
@@ -547,7 +547,7 @@ func resumeAll(noAttach bool) {
 	snaps, ws, skipped := restorable(st)
 	sum := summary{skipped: skipped}
 	if len(snaps) == 0 {
-		fmt.Println("ws: no sessions to restore")
+		fmt.Println("wisp: no sessions to restore")
 		if len(skipped) > 0 {
 			fmt.Println(sum)
 		}
@@ -568,7 +568,7 @@ func resumeAll(noAttach bool) {
 		sum.sessions++
 	}
 	startAgents(st, starts, &sum)
-	fmt.Println("ws:", sum)
+	fmt.Println("wisp:", sum)
 	if noAttach {
 		return
 	}

@@ -1,4 +1,4 @@
-// Package pick is ws pick, the workspace picker on prefix + s: workspaces
+// Package pick is wisp pick, the workspace picker on prefix + s: workspaces
 // in status sections on the left, the selected one's agents on the right.
 package pick
 
@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"ws/status"
-	"ws/store"
-	"ws/tmux"
-	"ws/workspace"
+	"wisp/status"
+	"wisp/store"
+	"wisp/tmux"
+	"wisp/workspace"
 )
 
 // Agent is an agent pane of a workspace's session.
@@ -184,7 +184,7 @@ func Sort(items []*Item) {
 	})
 }
 
-// Load reads the items from ws.db and tmux.
+// Load reads the items from wisp.db and tmux.
 func Load(st *store.Store) ([]*Item, error) {
 	all, err := workspace.List(st)
 	if err != nil {

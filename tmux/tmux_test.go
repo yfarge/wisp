@@ -37,7 +37,7 @@ func TestSessionExistsNonexistent(t *testing.T) {
 func privateServer(t *testing.T) {
 	t.Helper()
 	sock := "ws-test-" + t.Name()
-	t.Setenv("WS_TMUX_SOCKET", sock)
+	t.Setenv("WISP_TMUX_SOCKET", sock)
 	t.Cleanup(func() { command("kill-server").Run() })
 }
 
@@ -71,7 +71,7 @@ func TestRunInWindowClosesWhenTheCommandExits(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := dir + "/ran"
-	err := RunInWindow("backend/w", "setup", dir, "echo $WS_PASSED > "+marker+"; sleep 0.3", map[string]string{"WS_PASSED": "yes"})
+	err := RunInWindow("backend/w", "setup", dir, "echo $WISP_PASSED > "+marker+"; sleep 0.3", map[string]string{"WISP_PASSED": "yes"})
 	if err != nil {
 		t.Fatalf("RunInWindow: %v", err)
 	}
@@ -184,11 +184,11 @@ func TestClaimPaneOptionKeepsTheFirstValue(t *testing.T) {
 func TestSetupSessionSetsTheSessionEnvironment(t *testing.T) {
 	privateServer(t)
 	dir := t.TempDir()
-	if err := SetupSession("backend/e", dir, []WindowConfig{{Name: "a"}, {Name: "b"}}, map[string]string{"WS_NUMBER": "3"}, ""); err != nil {
+	if err := SetupSession("backend/e", dir, []WindowConfig{{Name: "a"}, {Name: "b"}}, map[string]string{"WISP_NUMBER": "3"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := Output("show-environment", "-t", "backend/e", "WS_NUMBER"); got != "WS_NUMBER=3" {
-		t.Errorf("session environment = %q, want WS_NUMBER=3", got)
+	if got, _ := Output("show-environment", "-t", "backend/e", "WISP_NUMBER"); got != "WISP_NUMBER=3" {
+		t.Errorf("session environment = %q, want WISP_NUMBER=3", got)
 	}
 }
 
@@ -198,7 +198,7 @@ func TestSetupSessionTagsTheSessionBeforeCommandsRun(t *testing.T) {
 	privateServer(t)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "seen")
-	read := fmt.Sprintf("tmux -L %s show-options -v -t backend/z @ws_session > %s", os.Getenv("WS_TMUX_SOCKET"), out)
+	read := fmt.Sprintf("tmux -L %s show-options -v -t backend/z @ws_session > %s", os.Getenv("WISP_TMUX_SOCKET"), out)
 	if err := SetupSession("backend/z", dir, []WindowConfig{{Name: "a", Command: read}}, nil, "abcd2345"); err != nil {
 		t.Fatal(err)
 	}

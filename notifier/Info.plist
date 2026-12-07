@@ -2,14 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Kept from before ws was renamed wisp: macOS keeps the notification permission by this id. -->
 	<key>CFBundleIdentifier</key>
 	<string>dev.ws.notifier</string>
 	<key>CFBundleName</key>
-	<string>ws</string>
+	<string>Wisp</string>
 	<key>CFBundleDisplayName</key>
-	<string>ws</string>
+	<string>Wisp</string>
 	<key>CFBundleExecutable</key>
-	<string>ws-notifier</string>
+	<string>wisp-notifier</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>

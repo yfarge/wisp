@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"ws/config"
-	"ws/workspace"
+	"wisp/config"
+	"wisp/workspace"
 )
 
 func TestSessionWindowsHoldWaitForSetupWindowsUntilSetupSucceeds(t *testing.T) {
@@ -53,14 +53,31 @@ func TestShellQuoteSurvivesTheShell(t *testing.T) {
 	}
 }
 
-func TestTmuxInitReplacesAPickerSessionNotRunningWsPick(t *testing.T) {
-	t.Setenv("WS_TMUX_SOCKET", "ws-test-pickinit")
+func TestTmuxInitReplacesAPickerSessionNotRunningWispPick(t *testing.T) {
+	t.Setenv("WISP_TMUX_SOCKET", "ws-test-pickinit")
 	t.Cleanup(func() { exec.Command("tmux", "-L", "ws-test-pickinit", "kill-server").Run() })
-	if err := exec.Command("tmux", "-L", "ws-test-pickinit", "new-session", "-d", "-s", "_ws", "sleep 60").Run(); err != nil {
+	if err := exec.Command("tmux", "-L", "ws-test-pickinit", "new-session", "-d", "-s", "_wisp", "sleep 60").Run(); err != nil {
 		t.Fatal(err)
 	}
 	replaceForeignPicker()
-	if exec.Command("tmux", "-L", "ws-test-pickinit", "has-session", "-t", "=_ws").Run() == nil {
-		t.Error("a _ws session running something else is still there")
+	if exec.Command("tmux", "-L", "ws-test-pickinit", "has-session", "-t", "=_wisp").Run() == nil {
+		t.Error("a _wisp session running something else is still there")
+	}
+}
+
+// ws's picker, from before the rename, goes: prefix + s opens _wisp now.
+func TestTmuxInitRemovesTheOldWsPicker(t *testing.T) {
+	t.Setenv("WISP_TMUX_SOCKET", "ws-test-oldpicker")
+	t.Cleanup(func() { exec.Command("tmux", "-L", "ws-test-oldpicker", "kill-server").Run() })
+	exec.Command("tmux", "-L", "ws-test-oldpicker", "new-session", "-d", "-s", "keep", "sleep 60").Run()
+	if err := exec.Command("tmux", "-L", "ws-test-oldpicker", "new-session", "-d", "-s", "_ws", "sleep 60 # ws pick --serve").Run(); err != nil {
+		t.Fatal(err)
+	}
+	removeOldPicker()
+	if exec.Command("tmux", "-L", "ws-test-oldpicker", "has-session", "-t", "=_ws").Run() == nil {
+		t.Error("the old _ws picker is still there")
+	}
+	if exec.Command("tmux", "-L", "ws-test-oldpicker", "has-session", "-t", "=keep").Run() != nil {
+		t.Error("removed another session")
 	}
 }

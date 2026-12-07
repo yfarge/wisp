@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"ws/status"
+	"wisp/status"
 )
 
-// Input is the JSON a hook gets on stdin; only the fields ws reads.
+// Input is the JSON a hook gets on stdin; only the fields wisp reads.
 type Input struct {
 	SessionID        string `json:"session_id"`
 	TranscriptPath   string `json:"transcript_path"`

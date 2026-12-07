@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 
-	"ws/store"
+	"wisp/store"
 )
 
-// RunDB handles `ws db <subcommand>`.
+// RunDB handles `wisp db <subcommand>`.
 func RunDB(args []string) {
 	if len(args) < 1 || args[0] != "restore" || len(args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: ws db restore [backup]")
+		fmt.Fprintln(os.Stderr, "usage: wisp db restore [backup]")
 		os.Exit(1)
 	}
 
@@ -31,8 +31,8 @@ func RunDB(args []string) {
 	if err != nil {
 		fatal("restoring %s: %v", backup, err)
 	}
-	fmt.Printf("ws: restored %s from %s\n", path, backup)
+	fmt.Printf("wisp: restored %s from %s\n", path, backup)
 	if replaced != "" {
-		fmt.Printf("ws: the database it replaced is kept at %s\n", replaced)
+		fmt.Printf("wisp: the database it replaced is kept at %s\n", replaced)
 	}
 }

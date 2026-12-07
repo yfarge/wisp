@@ -1,60 +1,69 @@
-# ws
+# wisp
 
-A workspace is a git worktree with its own tmux session. `ws` creates one in a second, runs its setup in a window of its own, shows which Claude needs you, and gets you there with one key.
+A workspace is a git worktree with its own tmux session. `wisp` creates one in a second, runs its setup in a window of its own, shows which Claude needs you, and gets you there with one key.
 
 ## Install
 
 ```bash
-go build -o ~/.local/bin/ws .
+go build -o ~/.local/bin/wisp .
+ln -sf wisp ~/.local/bin/ws     # the short name still works
 ```
+
+wisp was called ws. Its first run moves `~/.config/ws` to `~/.config/wisp` (pointing `config.toml`'s paths into it at the new folder) and the state in `~/.local/state/ws` to `~/.local/state/wisp`. Setup commands and hooks get `WISP_*` variables (`WISP_NAME`, `WISP_NUMBER` …) in place of `WS_*`.
 
 Then, once:
 
 ```bash
-ws install-hooks              # Claude Code reports its status to ws (~/.claude/settings.json)
+wisp install-hooks              # Claude Code reports its status to wisp (~/.claude/settings.json)
 ```
 
 and add to `~/.tmux.conf`:
 
 ```tmux
-run-shell "ws tmux-init"
+run-shell "wisp tmux-init"
 ```
 
-`ws tmux-init` sets up what the status needs (focus events, a 5-second status bar, window icons, the queue on the right), binds `prefix + s` to the picker and `prefix + N` to the agent waiting longest. It's safe to run again.
+`wisp tmux-init` sets up what the status needs (focus events, a 5-second status bar, window icons, the queue on the right), binds `prefix + s` to the picker and `prefix + N` to the agent waiting longest. It's safe to run again.
 
-The first `ws` command moves the old JSON records (`~/.config/ws/workspaces/`) into the state database and keeps them in `workspaces.bak/`. `ws import --dry-run` previews that.
+For Tab completion of commands and workspace names (for `wisp` and `ws`), add to `~/.zshrc`:
+
+```zsh
+eval "$(wisp completion zsh)"
+```
+
+The first `wisp` command moves the old JSON records (`~/.config/wisp/workspaces/`) into the state database and keeps them in `workspaces.bak/`. `wisp import --dry-run` previews that.
 
 ## Daily use
 
 ```
-ws add <name> [base-ref]     create a workspace from the repo you're in and switch to it
-ws add <name> --repos a,b    create a task: a worktree of each repo, in one session
-ws resume <name>             switch to it, rebuilding its session if it isn't running
-ws resume --all              after tmux restarts: bring back every session it lost
-ws archive <name>            stop its session and hide it; ws resume brings it back
-ws remove <name>             remove it for good: worktree, folder, session (the branch stays)
-ws rename <old> <new>        rename a stopped workspace or task; --branch renames the branch too
-ws prune                     list workspaces untouched for 30 days, to archive or remove
-ws setup [name]              run setup again
-ws list [--all] [--json]     list workspaces; --all includes archived ones
-ws info [name]               a workspace in full: path, branch, windows, agents, setup
-ws explain <name | %N>       a pane's recent status changes, for a status that looks wrong
-ws jump                      switch to the agent waiting on you longest (prefix + N)
-ws pick                      the picker (prefix + s runs it, always open, in session _ws)
+wisp add <name> [base-ref]     create a workspace from the repo you're in and switch to it
+wisp add <name> --repos a,b    create a task: a worktree of each repo, in one session
+wisp resume <name>             switch to it, rebuilding its session if it isn't running
+wisp resume --all              after tmux restarts: bring back every session it lost
+wisp archive <name>            stop its session and hide it; wisp resume brings it back
+wisp remove <name>             remove it for good: worktree, folder, session (the branch stays)
+wisp rename <old> <new>        rename a stopped workspace or task; --branch renames the branch too
+wisp prune                     list workspaces untouched for 30 days, to archive or remove
+wisp setup [name]              run setup again
+wisp list [--all] [--json]     list workspaces; --all includes archived ones
+wisp info [name]               a workspace in full: path, branch, windows, agents, setup
+wisp explain <name | %N>       a pane's recent status changes, for a status that looks wrong
+wisp jump                      switch to the agent waiting on you longest (prefix + N)
+wisp pick                      the picker (prefix + s runs it, always open, in session _wisp)
 ```
 
 A name is `repo/name`, or just `name` when you're in that repo or it's the only one.
 
 ### Tasks
 
-A task is work across several repos under one name. `ws add ENG-1 --repos backend,frontend` makes:
+A task is work across several repos under one name. `wisp add ENG-1 --repos backend,frontend` makes:
 - **A task folder**, `~/worktrees/ENG-1/`, with a worktree of each repo in it (`backend/`, `frontend/`). Each is a workspace (`backend/ENG-1`) with its own setup, but they share one number.
 - **One session** named `ENG-1`. Each `[[windows]]` agent window opens once, at the task folder. Every other window opens once per repo, as `backend:server`, and each repo's setup runs in its own `backend:setup` window.
 - **A Claude settings link:** with `[task] claude_settings = "~/work/.claude/settings.json"`, the task folder's `.claude/settings.json` links to it, so an agent started there follows the repos' rules.
 
-`ws add ENG-1` from another repo, such as `tools`, adds that repo to the task, and to its session if it's running. The task's name works wherever a name does. `ws archive` and `ws resume` act on the whole task. `ws remove` needs one repo's full name (`ws remove frontend/ENG-1` closes only its windows), or `--task` to remove every repo and the folder.
+`wisp add ENG-1` from another repo, such as `tools`, adds that repo to the task, and to its session if it's running. The task's name works wherever a name does. `wisp archive` and `wisp resume` act on the whole task. `wisp remove` needs one repo's full name (`wisp remove frontend/ENG-1` closes only its windows), or `--task` to remove every repo and the folder.
 
-`ws rename ENG-1 ENG-2` moves the task folder, or a lone workspace's worktree, and renames the session and the records. With `--branch`, it also renames each branch still called `ENG-1`. It checks every collision (names, folder, branches, sessions) before changing anything. The session must be stopped (`ws archive` first) because its agents and servers hold the old paths. Agents resume in their conversations afterwards: `ws` links Claude's conversation folder for the new path to the old one. The `after-workspace-rename` hook gets `WS_OLD_NAME`, to rename what's named after the workspace.
+`wisp rename ENG-1 ENG-2` moves the task folder, or a lone workspace's worktree, and renames the session and the records. With `--branch`, it also renames each branch still called `ENG-1`. It checks every collision (names, folder, branches, sessions) before changing anything. The session must be stopped (`wisp archive` first) because its agents and servers hold the old paths. Agents resume in their conversations afterwards: `wisp` links Claude's conversation folder for the new path to the old one. The `after-workspace-rename` hook gets `WISP_OLD_NAME`, to rename what's named after the workspace.
 
 ### The picker
 
@@ -72,33 +81,33 @@ A task is work across several repos under one name. `ws add ENG-1 --repos backen
 
 Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` failed turn or failed setup), *done* (finished while you weren't looking) or *idle*.
 - **Where it shows:** an icon before each window's name, and the sessions waiting on you on the right of the status bar. A notification follows after 2 s, unless you're looking at that pane.
-- **Notifications** come from *ws Notifier*, a small app with Wisp, the ws mascot, as its icon. Wisp's face matches the event: alert for *needs you*, happy for *done*, worried for *failed*. Clicking a notification switches tmux to the agent's pane and brings the terminal forward. `notifier/install.sh` builds it into `~/Applications` (it needs the Xcode command line tools). Allow its notifications when macOS asks, or later in System Settings → Notifications → ws. Without it, `ws` falls back to `terminal-notifier`, then to AppleScript, which can't jump.
-- **Where it comes from:** Claude Code's hooks call `ws hook claude <event>`. Every 5 s, `ws status-line` checks against `claude agents --json`, which catches an Esc interrupt or a Claude that exited.
-- **Other agents** can report too, with `ws pane status <working|needs_you|done|idle|none> [--reason …]`.
+- **Notifications** come from *wisp Notifier*, a small app with Wisp, the wisp mascot, as its icon. Wisp's face matches the event: alert for *needs you*, happy for *done*, worried for *failed*. Clicking a notification switches tmux to the agent's pane and brings the terminal forward. `notifier/install.sh` builds it into `~/Applications` (it needs the Xcode command line tools). Allow its notifications when macOS asks, or later in System Settings → Notifications → Wisp. Without it, `wisp` falls back to `terminal-notifier`, then to AppleScript, which can't jump.
+- **Where it comes from:** Claude Code's hooks call `wisp hook claude <event>`. Every 5 s, `wisp status-line` checks against `claude agents --json`, which catches an Esc interrupt or a Claude that exited.
+- **Other agents** can report too, with `wisp pane status <working|needs_you|done|idle|none> [--reason …]`.
 
 ### Putting workspaces away
 
-- **Archive** (`ws archive`, `a` in the picker) saves the session's snapshot and stops it. The worktree, database and number stay. The workspace is hidden from `ws list` (`--all` shows it), and `ws resume` brings it back with its agents.
-- **Remove** (`ws remove`) is for good. It:
+- **Archive** (`wisp archive`, `a` in the picker) saves the session's snapshot and stops it. The worktree, database and number stay. The workspace is hidden from `wisp list` (`--all` shows it), and `wisp resume` brings it back with its agents.
+- **Remove** (`wisp remove`) is for good. It:
   - runs the hooks (the backend's drops its database);
   - stops whatever still listens in the workspace's port block;
   - removes the worktree and its folder, and frees the number.
 
   It refuses uncommitted changes, or commits that no remote has, unless you pass `--force`. The branch stays; `--delete-branch` deletes it if it's merged.
 - **Dormant** (☾) means no session and no activity for 30 days. Activity is a status change, a focus, or a commit.
-- **Prune:** `ws prune` lists dormant and long-untouched archived workspaces, and records whose worktree is gone. It shows their unsaved work and disk use. `ws prune --yes` asks about each: archive, remove or skip. It never forces a removal.
+- **Prune:** `wisp prune` lists dormant and long-untouched archived workspaces, and records whose worktree is gone. It shows their unsaved work and disk use. `wisp prune --yes` asks about each: archive, remove or skip. It never forces a removal.
 
 The first run also adopts the worktrees under `worktree_dir` that have no record, as archived, so they go through the same checks.
 
 ### Restore after a restart
 
-`ws` keeps a **snapshot** of each session: its windows, splits and layouts, and each pane's directory and command. Each Claude pane also keeps a **resume command**, `claude --resume <conversation>` plus the flags that shape a session (`--model`, `--permission-mode` and so on).
+`wisp` keeps a **snapshot** of each session: its windows, splits and layouts, and each pane's directory and command. Each Claude pane also keeps a **resume command**, `claude --resume <conversation>` plus the flags that shape a session (`--model`, `--permission-mode` and so on).
 - **When they're saved:** the snapshot every 5 s when something changed, and at once when windows and panes come, go or are renamed. The resume command on Claude's `SessionStart` and `CwdChanged` hooks.
-- **What comes back:** `ws resume --all` rebuilds the sessions that were running when tmux died, most recently active first, and resumes their agents 4 at a time.
+- **What comes back:** `wisp resume --all` rebuilds the sessions that were running when tmux died, most recently active first, and resumes their agents 4 at a time.
   - Agents on `restore.allow` resume in their conversation.
   - `[[windows]]` commands run again.
   - Anything else, `pnpm dev` say, is typed at the prompt but not run, so nothing starts behind your back.
-- **What doesn't:** a session you stopped yourself while tmux ran stays stopped; `ws resume <name>` still rebuilds it. A Claude you quit isn't revived.
+- **What doesn't:** a session you stopped yourself while tmux ran stays stopped; `wisp resume <name>` still rebuilds it. A Claude you quit isn't revived.
 - **When something's missing:**
   - a worktree that's gone is skipped;
   - a directory that's gone opens at the worktree root;
@@ -106,11 +115,11 @@ The first run also adopts the worktrees under `worktree_dir` that have no record
   - two panes on one conversation: only the more recent one resumes;
   - a resume that fails starts a fresh agent once, and isn't tried again.
 
-Other agents can record their own resume command with `ws pane set-resume -- <command…>` (`--clear` forgets it).
+Other agents can record their own resume command with `wisp pane set-resume -- <command…>` (`--clear` forgets it).
 
 ## Configuration
 
-`~/.config/ws/config.toml`:
+`~/.config/wisp/config.toml`:
 
 ```toml
 worktree_dir = "~/worktrees"
@@ -135,43 +144,43 @@ setup = ["pnpm install", "pnpm run setup:cert"]
 before-workspace-remove = ["./scripts/drop-db.sh"]
 ```
 
-Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/ws/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `ws resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`.
+Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/wisp/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `wisp resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`.
 
-The lifecycle hooks still run, blocking, for quick steps. They get `WS_NAME`, `WS_REPO`, `WS_WORKTREE_PATH`, `WS_SESSION_NAME` and, once setup has run, `WS_NUMBER`:
+The lifecycle hooks still run, blocking, for quick steps. They get `WISP_NAME`, `WISP_REPO`, `WISP_WORKTREE_PATH`, `WISP_SESSION_NAME` and, once setup has run, `WISP_NUMBER`:
 - `before-workspace-create`, `after-worktree-create`, `before-session-create`, `after-session-create`, `after-workspace-create`
 - `before-workspace-remove`, `before-session-remove`, `after-session-remove`, `after-workspace-remove`
-- `after-workspace-rename`, with `WS_OLD_NAME` too
+- `after-workspace-rename`, with `WISP_OLD_NAME` too
 
 ### Numbers, ports and databases
 
-Each workspace gets a **number** at its first setup: the lowest one free, kept until `ws remove`. `ws` passes it as `WS_NUMBER` to setup, the hooks and the tmux session, and `ws info` shows it. Nothing else about ports or databases is built into `ws`: per-repo setup scripts turn the number into them.
+Each workspace gets a **number** at its first setup: the lowest one free, kept until `wisp remove`. `wisp` passes it as `WISP_NUMBER` to setup, the hooks and the tmux session, and `wisp info` shows it. Nothing else about ports or databases is built into `wisp`: per-repo setup scripts turn the number into them.
 
-`scripts/setup/` has Acme's, to copy to `~/.config/ws/scripts/`. They give each workspace a block of 10 ports at `20000 + 10 × number` (API +0, consumer +1, Vite +2, Storybook +3), written to its untracked `mise.local.toml`:
+`scripts/setup/` has Acme's, to copy to `~/.config/wisp/scripts/`. They give each workspace a block of 10 ports at `20000 + 10 × number` (API +0, consumer +1, Vite +2, Storybook +3), written to its untracked `mise.local.toml`:
 - `backend.sh` clones the workspace's database `appdb_<name>` from `appdb_template`, migrates it to the branch, and sets `APP_DEV_NO_ASYNC=true` so only the main checkout runs background work.
 - `backend-remove.sh` drops that database, as a `before-workspace-remove` hook.
 - `backend-rename.sh` renames it to the new name and runs `backend.sh` again, as an `after-workspace-rename` hook.
-- `frontend.sh` sets the Vite and Storybook ports and the backend URL in the same block. Start Vite with `pnpm exec vite --port $WS_VITE_PORT --strictPort`.
+- `frontend.sh` sets the Vite and Storybook ports and the backend URL in the same block. Start Vite with `pnpm exec vite --port $WISP_VITE_PORT --strictPort`.
 - `refresh-template.sh` copies `appdb` to `appdb_template`. Run it by hand, with the main checkout's backend stopped.
 
 ```toml
 [repos."github.com/acme/backend"]
-setup = ["pnpm install", "pnpm --filter @acme/backend run setup:cert", "~/.config/ws/scripts/backend.sh"]
+setup = ["pnpm install", "pnpm --filter @acme/backend run setup:cert", "~/.config/wisp/scripts/backend.sh"]
 
 [repos."github.com/acme/backend".hooks]
-before-workspace-remove = ["~/.config/ws/scripts/backend-remove.sh"]
-after-workspace-rename  = ["~/.config/ws/scripts/backend-rename.sh"]
+before-workspace-remove = ["~/.config/wisp/scripts/backend-remove.sh"]
+after-workspace-rename  = ["~/.config/wisp/scripts/backend-rename.sh"]
 ```
 
 Two backends at once also need the backend to take its port from `APP_PORT`, and the frontend its API URL from `VITE_APP_DEV_API_URL`; until then a workspace's frontend runs against the main checkout's backend.
 
 ## State
 
-Everything `ws` knows is in `~/.local/state/ws/ws.db` (SQLite):
+Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 - workspaces, with their numbers;
 - sessions, with their snapshots;
 - each pane's status and its history (7 days kept), and its resume command;
 - setup runs (the last 20 per workspace).
 
-`ws` writes a backup each day to `backups/` beside it and keeps 7. `ws db restore` puts the newest one back.
+`wisp` writes a backup each day to `backups/` beside it and keeps 7. `wisp db restore` puts the newest one back.
 
-`XDG_STATE_HOME` moves the state folder. `WS_TMUX_SOCKET` points `ws` at another tmux server (`tmux -L`), which is how the tests stay off your real sessions. `WS_NOTIFIER=off` turns notifications off.
+`XDG_STATE_HOME` moves the state folder. `WISP_TMUX_SOCKET` points `wisp` at another tmux server (`tmux -L`), which is how the tests stay off your real sessions. `WISP_NOTIFIER=off` turns notifications off.

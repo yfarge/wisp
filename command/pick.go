@@ -12,26 +12,26 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"ws/pick"
-	"ws/setup"
-	"ws/store"
-	"ws/tmux"
+	"wisp/pick"
+	"wisp/setup"
+	"wisp/store"
+	"wisp/tmux"
 )
 
 // pickSession is the hidden session the always-running picker lives in.
-const pickSession = "_ws"
+const pickSession = "_wisp"
 
-// RunPick is `ws pick [--serve]`. With --serve it runs for good in the
+// RunPick is `wisp pick [--serve]`. With --serve it runs for good in the
 // _ws session, shown by prefix + s; without, it runs once in the current
 // tmux pane.
 func RunPick(args []string) {
 	args, serve := takeFlag(args, "--serve")
 	if len(args) > 0 {
-		fmt.Fprintln(os.Stderr, "usage: ws pick [--serve]")
+		fmt.Fprintln(os.Stderr, "usage: wisp pick [--serve]")
 		os.Exit(1)
 	}
-	if os.Getenv("TMUX") == "" && os.Getenv("WS_TMUX_SOCKET") == "" {
-		fatal("ws pick runs inside tmux (prefix + s once ws tmux-init is in tmux.conf)")
+	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
+		fatal("wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
 	}
 	st := openStore()
 	defer st.Close()
@@ -53,7 +53,7 @@ func RunPick(args []string) {
 	}
 	if m.Restart() {
 		st.Close()
-		// The binary on disk is the newer ws; run it in this process's place.
+		// The binary on disk is the newer wisp; run it in this process's place.
 		if err := syscall.Exec(self, os.Args, os.Environ()); err != nil {
 			fatal("restarting the picker: %v", err)
 		}
@@ -175,7 +175,7 @@ func (a *pickActions) Rerun(it *pick.Item) error {
 	return runWs("setup", it.Key)
 }
 
-// Create runs ws add from the repo's main checkout, then switches to it.
+// Create runs wisp add from the repo's main checkout, then switches to it.
 func (a *pickActions) Create(from *pick.Item, name string) error {
 	wt := from.Repos[0].Workspace.WorktreePath
 	out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
@@ -202,7 +202,7 @@ func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int) {
 func runWs(args ...string) error {
 	out, err := exec.Command(exe(), args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("ws %s: %s", strings.Join(args, " "), lastLine(string(out)))
+		return fmt.Errorf("wisp %s: %s", strings.Join(args, " "), lastLine(string(out)))
 	}
 	return nil
 }
@@ -217,7 +217,7 @@ func countLines(s string) int {
 
 func lastLine(s string) string {
 	ls := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimPrefix(ls[len(ls)-1], "ws: ")
+	return strings.TrimPrefix(ls[len(ls)-1], "wisp: ")
 }
 
 // pickBinding is prefix + s: it records the client, where it came from and
@@ -242,14 +242,22 @@ func pickBinding(ws string) string {
 `, pickSession, start)
 }
 
-// replaceForeignPicker stops a _ws session that isn't running ws pick (the
+// replaceForeignPicker stops a _ws session that isn't running wisp pick (the
 // prototype picker, say), so prefix + s starts the real one.
 func replaceForeignPicker() {
 	cmd, err := tmux.Output("display-message", "-p", "-t", "="+pickSession+":", "#{pane_start_command}")
 	if err != nil {
-		return // no _ws session
+		return // no _wisp session
 	}
 	if !strings.Contains(cmd, " pick --serve") || strings.Contains(cmd, "wspick") {
 		tmux.Run("kill-session", "-t", "="+pickSession)
+	}
+}
+
+// removeOldPicker stops wisp's picker session from before the rename, _ws.
+func removeOldPicker() {
+	cmd, err := tmux.Output("display-message", "-p", "-t", "=_ws:", "#{pane_start_command}")
+	if err == nil && strings.Contains(cmd, " pick --serve") {
+		tmux.Run("kill-session", "-t", "=_ws")
 	}
 }

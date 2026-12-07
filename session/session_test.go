@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"ws/restore"
-	"ws/store"
-	"ws/workspace"
+	"wisp/restore"
+	"wisp/store"
+	"wisp/workspace"
 )
 
 func setup(t *testing.T) (*store.Store, *workspace.Workspace) {

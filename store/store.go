@@ -1,8 +1,8 @@
-// Package store owns ws.db, the one source of truth for ws's state.
+// Package store owns wisp.db, the one source of truth for wisp's state.
 //
-// Every ws process opens the database itself; there is no server. The
+// Every wisp process opens the database itself; there is no server. The
 // settings, the migration history check and the damaged-database message
-// follow T3 Code's SQLite setup (see the ws-next ERD).
+// follow T3 Code's SQLite setup (see the wisp-next ERD).
 package store
 
 import (
@@ -18,20 +18,25 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Store is an open ws.db.
+// Store is an open wisp.db.
 type Store struct {
 	DB   *sql.DB
 	Path string
 }
 
-// DefaultPath is $XDG_STATE_HOME/ws/ws.db, or ~/.local/state/ws/ws.db.
-func DefaultPath() string {
+// DefaultPath is $XDG_STATE_HOME/wisp/wisp.db, or ~/.local/state/wisp/wisp.db.
+func DefaultPath() string { return filepath.Join(stateBase(), "wisp", "wisp.db") }
+
+// LegacyDir is the state folder from before wisp was renamed wisp.
+func LegacyDir() string { return filepath.Join(stateBase(), "ws") }
+
+func stateBase() string {
 	base := os.Getenv("XDG_STATE_HOME")
 	if base == "" {
 		home, _ := os.UserHomeDir()
 		base = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(base, "ws", "ws.db")
+	return base
 }
 
 // Open opens (creating if needed) the database at path, applies the
@@ -110,9 +115,9 @@ func isDamaged(err error) bool {
 }
 
 func damagedError(path string) error {
-	return fmt.Errorf("the ws database at %s is damaged or is not a SQLite database. "+
+	return fmt.Errorf("the wisp database at %s is damaged or is not a SQLite database. "+
 		"To recover, move %s and the %s-wal and %s-shm files next to it out of the folder, "+
-		"then run `ws db restore` to put back the newest backup. Nothing else was touched",
+		"then run `wisp db restore` to put back the newest backup. Nothing else was touched",
 		path, filepath.Base(path), filepath.Base(path), filepath.Base(path))
 }
 
@@ -196,8 +201,8 @@ func (s *Store) checkHistory() error {
 		return err
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("the ws database at %s was written by a different ws build: %s. "+
-			"Use the ws build that wrote it, or restore a backup with `ws db restore`; nothing was changed",
+		return fmt.Errorf("the wisp database at %s was written by a different wisp build: %s. "+
+			"Use the wisp build that wrote it, or restore a backup with `wisp db restore`; nothing was changed",
 			s.Path, strings.Join(problems, ", "))
 	}
 	return nil
@@ -227,8 +232,8 @@ func (s *Store) apply(m migration) error {
 	return tx.Commit()
 }
 
-// NewerSchema reports that a newer ws has migrated the database since this
-// one opened it; a long-running ws (the picker) then replaces itself.
+// NewerSchema reports that a newer wisp has migrated the database since this
+// one opened it; a long-running wisp (the picker) then replaces itself.
 func (s *Store) NewerSchema() bool {
 	var latest int
 	if err := s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM migrations`).Scan(&latest); err != nil {

@@ -1,4 +1,4 @@
-// Package workspace stores workspace records in ws.db.
+// Package workspace stores workspace records in wisp.db.
 //
 // A workspace is identified by repo plus name (backend/ENG-3794), with a
 // stable id behind it. Each lone workspace points at its own sessions row,
@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"ws/store"
+	"wisp/store"
 )
 
 type Workspace struct {
@@ -27,7 +27,7 @@ type Workspace struct {
 	Archived     bool
 	Adopted      bool
 	Missing      bool      // its worktree folder is gone
-	Number       int       // WS_NUMBER, given at first setup; 0 until then
+	Number       int       // WISP_NUMBER, given at first setup; 0 until then
 	LastActivity time.Time // the last status change or focus in its session
 	Session      string    // its tmux session's name, from its session row
 	Folder       string    // its session's folder: the worktree, or the task folder

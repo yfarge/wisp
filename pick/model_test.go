@@ -8,8 +8,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"ws/status"
-	"ws/workspace"
+	"wisp/status"
+	"wisp/workspace"
 )
 
 type fakeActions struct {

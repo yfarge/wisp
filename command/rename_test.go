@@ -3,7 +3,7 @@ package command
 import (
 	"testing"
 
-	"ws/workspace"
+	"wisp/workspace"
 )
 
 func TestRenamedFolderKeepsTheParent(t *testing.T) {

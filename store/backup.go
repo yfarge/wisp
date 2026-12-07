@@ -16,7 +16,7 @@ const keepBackups = 7
 // BackupDir is the backups folder beside the database.
 func BackupDir(dbPath string) string { return filepath.Join(filepath.Dir(dbPath), "backups") }
 
-func backupName(t time.Time) string { return "ws-" + t.Format("2006-01-02") + ".db" }
+func backupName(t time.Time) string { return "wisp-" + t.Format("2006-01-02") + ".db" }
 
 // Backup writes today's copy of the database with VACUUM INTO, unless one
 // exists already, and keeps only the newest seven. It returns the path it
@@ -50,11 +50,11 @@ func backups(dir string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasPrefix(e.Name(), "ws-") && strings.HasSuffix(e.Name(), ".db") {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), "wisp-") && strings.HasSuffix(e.Name(), ".db") {
 			names = append(names, e.Name())
 		}
 	}
-	sort.Strings(names) // ws-YYYY-MM-DD.db sorts by date
+	sort.Strings(names) // wisp-YYYY-MM-DD.db sorts by date
 	return names, nil
 }
 

@@ -9,9 +9,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"ws/pick"
-	"ws/tmux"
-	"ws/workspace"
+	"wisp/pick"
+	"wisp/tmux"
+	"wisp/workspace"
 )
 
 type listEntry struct {
@@ -25,13 +25,13 @@ type listEntry struct {
 	Dormant    bool   `json:"dormant"`
 }
 
-// RunList is `ws list [--all] [--json]`. Archived workspaces show only
+// RunList is `wisp list [--all] [--json]`. Archived workspaces show only
 // with --all.
 func RunList(args []string) {
 	args, jsonOutput := takeFlag(args, "--json")
 	args, all := takeFlag(args, "--all")
 	if len(args) > 0 {
-		fmt.Fprintln(os.Stderr, "usage: ws list [--all] [--json]")
+		fmt.Fprintln(os.Stderr, "usage: wisp list [--all] [--json]")
 		os.Exit(1)
 	}
 

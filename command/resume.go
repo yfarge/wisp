@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"os"
 
-	"ws/config"
-	"ws/log"
-	"ws/session"
-	"ws/setup"
-	"ws/tmux"
-	"ws/workspace"
+	"wisp/config"
+	"wisp/log"
+	"wisp/session"
+	"wisp/setup"
+	"wisp/tmux"
+	"wisp/workspace"
 )
 
 func RunResume(args []string) {
@@ -21,7 +21,7 @@ func RunResume(args []string) {
 		return
 	}
 	if len(args) != 1 || all {
-		fmt.Fprintln(os.Stderr, "usage: ws resume <name> [--no-attach]\n       ws resume --all [--no-attach]")
+		fmt.Fprintln(os.Stderr, "usage: wisp resume <name> [--no-attach]\n       wisp resume --all [--no-attach]")
 		os.Exit(1)
 	}
 
@@ -64,7 +64,7 @@ func RunResume(args []string) {
 		built = true
 	}
 
-	// Tag sessions made before ws.db, so they carry their id too.
+	// Tag sessions made before wisp.db, so they carry their id too.
 	if tmux.SessionOption(sessionName, "@ws_session") != ws.SessionID {
 		if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {
 			fatal("%v", err)

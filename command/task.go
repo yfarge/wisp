@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"ws/config"
-	"ws/session"
-	"ws/tmux"
-	"ws/workspace"
-	"ws/worktree"
+	"wisp/config"
+	"wisp/session"
+	"wisp/tmux"
+	"wisp/workspace"
+	"wisp/worktree"
 )
 
 // winSpec is one window to open: its name, folder and command.
@@ -132,10 +132,10 @@ func findRepo(name, current string, known map[string]string, isRepo func(string)
 	if p, ok := known[name]; ok && isRepo(p) {
 		return p, nil
 	}
-	return "", fmt.Errorf("can't find the %s repo: run ws add from it or from a repo beside it", name)
+	return "", fmt.Errorf("can't find the %s repo: run wisp add from it or from a repo beside it", name)
 }
 
-// addTask is `ws add <name> --repos a,b`: a task folder holding a worktree
+// addTask is `wisp add <name> --repos a,b`: a task folder holding a worktree
 // of each repo, one session with the agent at the task folder and each
 // repo's windows, and each repo's setup in its own window, side by side.
 // Repos already in the task are skipped, so this also adds a repo to a
@@ -180,7 +180,7 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 	dirs := map[*workspace.Workspace]string{}
 	for _, repo := range repos {
 		if inTask[repo] {
-			fmt.Printf("ws: %s is already in %s\n", repo, name)
+			fmt.Printf("wisp: %s is already in %s\n", repo, name)
 			continue
 		}
 		inTask[repo] = true
@@ -309,7 +309,7 @@ func linkClaudeSettings(cfg *config.Config, folder string) {
 		return
 	}
 	if !exists(target) {
-		fmt.Fprintf(os.Stderr, "ws: warning: [task] claude_settings %s doesn't exist; not linked\n", target)
+		fmt.Fprintf(os.Stderr, "wisp: warning: [task] claude_settings %s doesn't exist; not linked\n", target)
 		return
 	}
 	link := filepath.Join(folder, ".claude", "settings.json")
@@ -318,7 +318,7 @@ func linkClaudeSettings(cfg *config.Config, folder string) {
 	}
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err == nil {
 		if err := os.Symlink(target, link); err != nil {
-			fmt.Fprintf(os.Stderr, "ws: warning: linking %s: %v\n", link, err)
+			fmt.Fprintf(os.Stderr, "wisp: warning: linking %s: %v\n", link, err)
 		}
 	}
 }

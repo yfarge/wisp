@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"ws/command"
-	"ws/log"
+	"wisp/command"
+	"wisp/log"
 )
 
 func main() {
@@ -23,6 +23,10 @@ func main() {
 	}
 
 	log.Init(verbose)
+	command.MoveFromWs()
+	if command.HandleComplete() {
+		return
+	}
 
 	if len(filtered) < 1 {
 		printUsage()
@@ -74,6 +78,8 @@ func main() {
 		command.RunImport(filtered[1:])
 	case "db":
 		command.RunDB(filtered[1:])
+	case "completion":
+		command.RunCompletion(filtered[1:])
 	case "_cleanup":
 		command.RunCleanup(filtered[1:])
 	case "help", "--help", "-h":
@@ -86,27 +92,27 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Print(`ws — Workspace Orchestrator
+	fmt.Print(`wisp — Workspace Orchestrator
 
 Usage:
-  ws add <name> [base-ref] [--repos a,b]
-  ws remove <name> [--force] [--delete-branch] [--task]
-  ws archive <name>
-  ws rename <old> <new> [--branch]
-  ws prune [--yes] [--older-than <days>]
-  ws resume <name> | --all
-  ws list [--all] [--json]
-  ws info <name>
-  ws pick
-  ws setup [name]
-  ws jump
-  ws explain <name | %N>
-  ws pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
-  ws pane set-resume [--pid owner] [--cwd dir] -- <command…> | --clear
-  ws install-hooks [--remove]
-  ws tmux-init
-  ws import [--dry-run]
-  ws db restore [backup]
+  wisp add <name> [base-ref] [--repos a,b]
+  wisp remove <name> [--force] [--delete-branch] [--task]
+  wisp archive <name>
+  wisp rename <old> <new> [--branch]
+  wisp prune [--yes] [--older-than <days>]
+  wisp resume <name> | --all
+  wisp list [--all] [--json]
+  wisp info <name>
+  wisp pick
+  wisp setup [name]
+  wisp jump
+  wisp explain <name | %N>
+  wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
+  wisp pane set-resume [--pid owner] [--cwd dir] -- <command…> | --clear
+  wisp install-hooks [--remove]
+  wisp tmux-init
+  wisp import [--dry-run]
+  wisp db restore [backup]
 
 Flags:
   -v         Verbose output (debug logging)
@@ -118,22 +124,23 @@ Commands:
              the branch stays unless --delete-branch, and only if it's merged); a task's
              workspace by its full name (backend/ENG-1), or all of them with --task
   archive    Stop a workspace's (or a task's) session and hide it, keeping everything;
-             ws resume brings it back
+             wisp resume brings it back
   rename     Rename a stopped workspace or task: its folder, session and records, and its
-             branch with --branch; the after-workspace-rename hook gets WS_OLD_NAME
+             branch with --branch; the after-workspace-rename hook gets WISP_OLD_NAME
   prune      List workspaces untouched for 30 days; --yes asks to archive or remove each
   resume     Switch to a workspace, rebuilding its session from its snapshot if it
              isn't running; --all restores every session tmux lost
   list       List workspaces (--all includes archived ones); ☾ marks dormant ones
   info       Show a workspace in full: path, branch, windows, agents, setup
-  pick       The workspace picker (prefix + s runs it, always open, in session _ws)
+  pick       The workspace picker (prefix + s runs it, always open, in session _wisp)
   setup      Run setup again (in the session's setup window when it's running)
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)
   install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
-  tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "ws tmux-init"
+  tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
   import     Import the old JSON workspace records (every command does this once on its own)
+  completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
 
 Workspaces are organized by repository:
@@ -143,21 +150,21 @@ Sessions are named <repo>/<workspace> for cross-repo isolation. A bare
 name means the workspace in the current repo, else the only one with that
 name; backend/my-feature always works.
 
-A task (ws add ENG-1 --repos backend,frontend) keeps a worktree of each
+A task (wisp add ENG-1 --repos backend,frontend) keeps a worktree of each
 repo in ~/worktrees/ENG-1/<repo>/, in one session named ENG-1.
 
-State lives in ~/.local/state/ws/ws.db (or $XDG_STATE_HOME/ws/ws.db), with a
+State lives in ~/.local/state/wisp/wisp.db (or $XDG_STATE_HOME/wisp/wisp.db), with a
 daily backup in backups/ beside it, the newest 7 kept.
 
 Examples:
-  ws add my-feature              # branch off HEAD (or config default)
-  ws add my-feature main         # branch off main
-  ws remove my-feature           # tear down workspace
-  ws add ENG-1 --repos backend,frontend   # a task across two repos
-  ws rename ENG-1 ENG-2 --branch       # after ws archive ENG-1
-  ws resume my-feature           # switch to it, rebuilding it if needed
-  ws resume --all                # after a reboot: every session, each agent in its conversation
-  ws list                        # show all workspaces
-  ws list --json                 # JSON output
+  wisp add my-feature              # branch off HEAD (or config default)
+  wisp add my-feature main         # branch off main
+  wisp remove my-feature           # tear down workspace
+  wisp add ENG-1 --repos backend,frontend   # a task across two repos
+  wisp rename ENG-1 ENG-2 --branch       # after wisp archive ENG-1
+  wisp resume my-feature           # switch to it, rebuilding it if needed
+  wisp resume --all                # after a reboot: every session, each agent in its conversation
+  wisp list                        # show all workspaces
+  wisp list --json                 # JSON output
 `)
 }

@@ -10,7 +10,7 @@ import (
 
 func testPath(t *testing.T) string {
 	t.Helper()
-	return filepath.Join(t.TempDir(), "state", "ws", "ws.db")
+	return filepath.Join(t.TempDir(), "state", "wisp", "wisp.db")
 }
 
 func TestOpenCreatesPrivateFolderAndFile(t *testing.T) {
@@ -156,7 +156,7 @@ func TestOpenExplainsDamagedDatabase(t *testing.T) {
 	if err == nil {
 		t.Fatal("Open succeeded on a damaged file")
 	}
-	for _, want := range []string{"damaged", "-wal", "ws db restore"} {
+	for _, want := range []string{"damaged", "-wal", "wisp db restore"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
@@ -179,7 +179,7 @@ func TestNewIDIsShortAndUnique(t *testing.T) {
 
 func TestDefaultPathFollowsXDGStateHome(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", "/tmp/xdg-state")
-	if got, want := DefaultPath(), "/tmp/xdg-state/ws/ws.db"; got != want {
+	if got, want := DefaultPath(), "/tmp/xdg-state/wisp/wisp.db"; got != want {
 		t.Errorf("DefaultPath() = %q, want %q", got, want)
 	}
 }

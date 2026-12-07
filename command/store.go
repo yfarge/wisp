@@ -7,14 +7,14 @@ import (
 	"strings"
 	"time"
 
-	"ws/config"
-	"ws/store"
-	"ws/tmux"
-	"ws/workspace"
-	"ws/worktree"
+	"wisp/config"
+	"wisp/store"
+	"wisp/tmux"
+	"wisp/workspace"
+	"wisp/worktree"
 )
 
-// openStore opens ws.db for a command. The first time, it imports the old
+// openStore opens wisp.db for a command. The first time, it imports the old
 // JSON records and moves them aside; once a day it writes a backup.
 func openStore() *store.Store {
 	st, err := store.Open(store.DefaultPath())
@@ -26,21 +26,21 @@ func openStore() *store.Store {
 		if err != nil {
 			fatal("importing workspace records from %s: %v", dir, err)
 		}
-		fmt.Fprintf(os.Stderr, "ws: imported %d workspace records into %s", len(rep.Imported), st.Path)
+		fmt.Fprintf(os.Stderr, "wisp: imported %d workspace records into %s", len(rep.Imported), st.Path)
 		if len(rep.Missing) > 0 {
 			fmt.Fprintf(os.Stderr, " (%d whose worktree is missing)", len(rep.Missing))
 		}
 		fmt.Fprintf(os.Stderr, "; the JSON records are kept in %s\n", rep.MovedTo)
 		if cfg, err := config.Load(); err == nil {
 			if rep, err := workspace.Adopt(st, cfg.WorktreeDir, worktree.IsWorktree, repoOf, false); err != nil {
-				fmt.Fprintf(os.Stderr, "ws: warning: adopting worktrees: %v\n", err)
+				fmt.Fprintf(os.Stderr, "wisp: warning: adopting worktrees: %v\n", err)
 			} else if len(rep.Adopted) > 0 {
-				fmt.Fprintf(os.Stderr, "ws: adopted %d %s with no record, as archived (ws list --all shows them, ws prune cleans up)\n", len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"))
+				fmt.Fprintf(os.Stderr, "wisp: adopted %d %s with no record, as archived (wisp list --all shows them, wisp prune cleans up)\n", len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"))
 			}
 		}
 	}
 	if _, err := st.Backup(time.Now()); err != nil {
-		fmt.Fprintf(os.Stderr, "ws: warning: daily backup failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wisp: warning: daily backup failed: %v\n", err)
 	}
 	return st
 }

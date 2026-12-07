@@ -1,5 +1,5 @@
 // Package status keeps each pane's status (working, needs you, done, idle)
-// in ws.db, with a status_events row for every change, and derives what
+// in wisp.db, with a status_events row for every change, and derives what
 // tmux shows from it: window icons and the queue of sessions waiting on you.
 package status
 
@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"ws/store"
+	"wisp/store"
 )
 
 // Status is a pane's status. None means the pane has no agent reporting.
@@ -368,7 +368,7 @@ func PruneEvents(st *store.Store, now time.Time) error {
 	return err
 }
 
-// Describe is a status in words, for ws explain and the picker.
+// Describe is a status in words, for wisp explain and the picker.
 func Describe(s Status, reason string) string {
 	switch s {
 	case None:
@@ -389,7 +389,7 @@ func nullIfEmpty(s string) any {
 	return s
 }
 
-// AgentInfo is what ws knows of the agent in a pane, for the picker and
+// AgentInfo is what wisp knows of the agent in a pane, for the picker and
 // for restore.
 type AgentInfo struct {
 	SessionID      string
@@ -421,7 +421,7 @@ func SaveAgent(st *store.Store, paneID string, a AgentInfo) error {
 	return err
 }
 
-// GetAgent reads what ws knows of a pane's agent.
+// GetAgent reads what wisp knows of a pane's agent.
 func GetAgent(st *store.Store, paneID string) (AgentInfo, error) {
 	var a AgentInfo
 	var recapAt string
@@ -435,7 +435,7 @@ func GetAgent(st *store.Store, paneID string) (AgentInfo, error) {
 	return a, err
 }
 
-// AgentPane is a live pane with a status and what ws knows of its agent.
+// AgentPane is a live pane with a status and what wisp knows of its agent.
 type AgentPane struct {
 	Pane
 	Info AgentInfo
@@ -498,7 +498,7 @@ const (
 // Resume is a pane's resume command and its owner, the agent process.
 type Resume struct {
 	PaneID       string
-	SessionID    string // the ws session
+	SessionID    string // the wisp session
 	TmuxPane     string
 	Command      []string
 	Cwd          string

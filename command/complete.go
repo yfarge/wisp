@@ -1,0 +1,141 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"wisp/workspace"
+)
+
+// completeCommands are the commands Tab offers; internal ones are left out.
+var completeCommands = []string{"add", "archive", "completion", "db", "explain", "import", "info", "install-hooks",
+	"jump", "list", "pane", "pick", "prune", "remove", "rename", "resume", "setup", "tmux-init"}
+
+// nameArg is the argument, counted from 1, that takes a workspace or task
+// name.
+var nameArg = map[string]int{"archive": 1, "explain": 1, "info": 1, "remove": 1, "rename": 1, "resume": 1, "setup": 1}
+
+var completeFlags = map[string][]string{
+	"add":    {"--no-attach", "--repos"},
+	"list":   {"--all", "--json"},
+	"prune":  {"--older-than", "--yes"},
+	"remove": {"--delete-branch", "--force", "--task"},
+	"rename": {"--branch"},
+	"resume": {"--all", "--no-attach"},
+}
+
+// complete gives what Tab offers for a command line typed so far.
+func complete(line string, names []string) []string {
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return nil
+	}
+	if strings.HasSuffix(line, " ") {
+		words = append(words, "")
+	}
+	partial := words[len(words)-1]
+	var before []string // the words between the program and the partial one, without -v
+	for _, w := range words[1 : len(words)-1] {
+		if w != "-v" {
+			before = append(before, w)
+		}
+	}
+	if len(before) == 0 {
+		return withPrefix(completeCommands, partial)
+	}
+	cmd := before[0]
+	if strings.HasPrefix(partial, "-") {
+		return withPrefix(completeFlags[cmd], partial)
+	}
+	pos := 1
+	for _, w := range before[1:] {
+		if !strings.HasPrefix(w, "-") {
+			pos++
+		}
+	}
+	if nameArg[cmd] == pos {
+		return withPrefix(names, partial)
+	}
+	return nil
+}
+
+func withPrefix(all []string, prefix string) []string {
+	var out []string
+	for _, s := range all {
+		if strings.HasPrefix(s, prefix) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// completionScript is what `wisp completion <shell>` prints for the shell
+// to eval: Tab runs wisp itself, with COMP_LINE set, for both wisp and ws.
+func completionScript(shell, exe string) string {
+	line := "complete -C " + shellQuote(exe) + " wisp ws\n"
+	if shell == "zsh" {
+		return "autoload -U +X bashcompinit && bashcompinit && " + line
+	}
+	return line
+}
+
+// RunCompletion is `wisp completion <zsh|bash>`, for your shell's startup:
+// eval "$(wisp completion zsh)".
+func RunCompletion(args []string) {
+	if len(args) != 1 || (args[0] != "zsh" && args[0] != "bash") {
+		fmt.Fprintln(os.Stderr, "usage: wisp completion <zsh|bash>")
+		os.Exit(1)
+	}
+	fmt.Print(completionScript(args[0], exe()))
+}
+
+// HandleComplete answers the shell when it runs wisp to complete a word
+// (COMP_LINE is set), and reports whether it did.
+func HandleComplete() bool {
+	line, ok := os.LookupEnv("COMP_LINE")
+	if !ok {
+		return false
+	}
+	if p, err := parsePoint(os.Getenv("COMP_POINT"), len(line)); err == nil {
+		line = line[:p]
+	}
+	for _, s := range complete(line, completionNames()) {
+		fmt.Println(s)
+	}
+	return true
+}
+
+func parsePoint(s string, max int) (int, error) {
+	var p int
+	if _, err := fmt.Sscanf(s, "%d", &p); err != nil || p < 0 || p > max {
+		return 0, fmt.Errorf("bad COMP_POINT %q", s)
+	}
+	return p, nil
+}
+
+// completionNames are every workspace's qualified and bare names, and
+// every task's name.
+func completionNames() []string {
+	st, err := quietStore()
+	if err != nil {
+		return nil
+	}
+	defer st.Close()
+	all, err := workspace.List(st)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, w := range all {
+		seen[w.Qualified()] = true
+		seen[w.Name] = true
+	}
+	out := make([]string, 0, len(seen))
+	for n := range seen {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}

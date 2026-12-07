@@ -9,15 +9,15 @@ import (
 )
 
 func TestFromEnvOff(t *testing.T) {
-	t.Setenv("WS_NOTIFIER", "off")
+	t.Setenv("WISP_NOTIFIER", "off")
 	if _, ok := FromEnv().(off); !ok {
-		t.Errorf("WS_NOTIFIER=off gave %T", FromEnv())
+		t.Errorf("WISP_NOTIFIER=off gave %T", FromEnv())
 	}
 }
 
 func TestLogBackendAppendsALine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.log")
-	t.Setenv("WS_NOTIFIER", "log:"+path)
+	t.Setenv("WISP_NOTIFIER", "log:"+path)
 	n := FromEnv()
 	if err := n.Notify(Note{Title: "backend/feat", Message: "needs you (approval)", Pane: "%3"}); err != nil {
 		t.Fatal(err)
@@ -31,7 +31,7 @@ func TestLogBackendAppendsALine(t *testing.T) {
 func TestTerminalNotifierArgsJumpToThePane(t *testing.T) {
 	got := terminalNotifierArgs(Note{Title: "backend/feat", Message: "done", Pane: "%3"}, "/opt/tmux", []string{"-L", "x"}, "com.mitchellh.ghostty")
 	want := []string{
-		"-title", "backend/feat", "-message", "done", "-group", "ws-%3",
+		"-title", "backend/feat", "-message", "done", "-group", "wisp-%3",
 		"-execute", "'/opt/tmux' -L 'x' switch-client -t '%3'",
 		"-activate", "com.mitchellh.ghostty",
 	}
@@ -53,7 +53,7 @@ func TestNotifierAppArgsCarryTheMoodAndTheJump(t *testing.T) {
 		"/opt/tmux", []string{"-L", "x"}, "org.alacritty")
 	want := []string{
 		"--title", "backend/feat", "--message", "done · Fix the test", "--mood", "done",
-		"--group", "ws-%3", "--activate", "org.alacritty",
+		"--group", "wisp-%3", "--activate", "org.alacritty",
 		"--run", "/opt/tmux", "-L", "x", "switch-client", "-t", "%3",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -62,8 +62,8 @@ func TestNotifierAppArgsCarryTheMoodAndTheJump(t *testing.T) {
 }
 
 func TestNotifierAppIsUsedWhenInstalled(t *testing.T) {
-	app := filepath.Join(t.TempDir(), "ws-notifier")
-	t.Setenv("WS_NOTIFIER_APP", app)
+	app := filepath.Join(t.TempDir(), "wisp-notifier")
+	t.Setenv("WISP_NOTIFIER_APP", app)
 	if notifierApp() != "" {
 		t.Error("found an app that isn't there")
 	}

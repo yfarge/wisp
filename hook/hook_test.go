@@ -74,7 +74,7 @@ func TestRunSetsEnvVars(t *testing.T) {
 	outFile := filepath.Join(dir, "env.txt")
 
 	global := []string{
-		"echo $WS_NAME $WS_REPO > " + outFile,
+		"echo $WISP_NAME $WISP_REPO > " + outFile,
 	}
 
 	env := Env{
@@ -142,11 +142,11 @@ func TestVarsCarryTheNumberOnceThereIsOne(t *testing.T) {
 		}
 		return false
 	}
-	if !has(Env{Number: 4}, "WS_NUMBER=4") {
-		t.Error("WS_NUMBER=4 missing")
+	if !has(Env{Number: 4}, "WISP_NUMBER=4") {
+		t.Error("WISP_NUMBER=4 missing")
 	}
 	for _, v := range (Env{}).Vars() {
-		if strings.HasPrefix(v, "WS_NUMBER=") {
+		if strings.HasPrefix(v, "WISP_NUMBER=") {
 			t.Errorf("no number yet, but %s", v)
 		}
 	}
@@ -154,10 +154,10 @@ func TestVarsCarryTheNumberOnceThereIsOne(t *testing.T) {
 
 func TestVarsCarryTheOldNameOnARename(t *testing.T) {
 	vars := strings.Join(Env{Name: "b", OldName: "a"}.Vars(), " ")
-	if !strings.Contains(vars, "WS_OLD_NAME=a") {
+	if !strings.Contains(vars, "WISP_OLD_NAME=a") {
 		t.Errorf("vars = %s", vars)
 	}
-	if strings.Contains(strings.Join(Env{Name: "b"}.Vars(), " "), "WS_OLD_NAME") {
-		t.Error("WS_OLD_NAME set outside a rename")
+	if strings.Contains(strings.Join(Env{Name: "b"}.Vars(), " "), "WISP_OLD_NAME") {
+		t.Error("WISP_OLD_NAME set outside a rename")
 	}
 }

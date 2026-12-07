@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds ws Notifier, the app ws sends macOS notifications through (Wisp as
+# Builds Wisp, the app wisp sends macOS notifications through (Wisp as
 # the icon, a click jumps to the agent's pane), and installs it in
 # ~/Applications, or in the folder given. Needs the Xcode command line tools.
 set -euo pipefail
@@ -8,7 +8,7 @@ dest=${1:-$HOME/Applications}
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 
-app="$build/ws Notifier.app"
+app="$build/Wisp.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$build/AppIcon.iconset"
 swiftc -O "$here/tools/render.swift" -o "$build/render"
 
@@ -24,12 +24,12 @@ for mood in needs-you "done" failed; do
 done
 
 cp "$here/Info.plist" "$app/Contents/Info.plist"
-swiftc -O "$here/main.swift" -o "$app/Contents/MacOS/ws-notifier"
+swiftc -O "$here/main.swift" -o "$app/Contents/MacOS/wisp-notifier"
 codesign --force --sign - "$app"
 
 mkdir -p "$dest"
-rm -rf "$dest/ws Notifier.app"
+rm -rf "$dest/Wisp.app" "$dest/ws Notifier.app" # and the app from before the rename
 cp -R "$app" "$dest/"
 # Tell Launch Services about it, so macOS finds it when a notification is clicked.
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$dest/ws Notifier.app" || true
-echo "installed $dest/ws Notifier.app"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$dest/Wisp.app" || true
+echo "installed $dest/Wisp.app"

@@ -1,8 +1,8 @@
-// ws Notifier: posts ws's notifications with Wisp, the ws mascot, as the
+// Wisp: posts wisp's notifications with Wisp, the mascot, as the
 // icon, and on a click runs the command they carry (tmux switch-client to
 // the agent's pane) and brings the terminal forward.
 //
-//   ws-notifier --title T --message M [--mood needs-you|done|failed]
+//   wisp-notifier --title T --message M [--mood needs-you|done|failed]
 //               [--group G] [--activate <bundle id>] [--run <command…>]
 //
 // Launched by macOS when a notification is clicked, it gets the click
@@ -41,7 +41,7 @@ func parse(_ args: [String]) -> Post? {
 }
 
 func fail(_ msg: String) -> Never {
-    FileHandle.standardError.write("ws-notifier: \(msg)\n".data(using: .utf8)!)
+    FileHandle.standardError.write("wisp-notifier: \(msg)\n".data(using: .utf8)!)
     exit(1)
 }
 
@@ -67,12 +67,12 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else {
-                fail("notifications are off for ws: turn them on in System Settings → Notifications → ws")
+                fail("notifications are off for Wisp: turn them on in System Settings → Notifications → Wisp")
             }
             let c = UNMutableNotificationContent()
             c.title = p.title
             c.body = p.message
-            c.threadIdentifier = "ws"
+            c.threadIdentifier = "wisp"
             c.userInfo = ["run": p.run, "activate": p.activate]
             if !p.mood.isEmpty, let url = Bundle.main.url(forResource: "wisp-\(p.mood)", withExtension: "png") {
                 // An attachment's file is moved into the notification store: hand it a copy.
@@ -113,7 +113,7 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) }
     }
 
-    // Show it even if ws Notifier happens to be frontmost.
+    // Show it even if Wisp happens to be frontmost.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         done([.banner, .list, .sound])

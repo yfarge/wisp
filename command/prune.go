@@ -12,13 +12,13 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"ws/pick"
-	"ws/tmux"
-	"ws/workspace"
-	"ws/worktree"
+	"wisp/pick"
+	"wisp/tmux"
+	"wisp/workspace"
+	"wisp/worktree"
 )
 
-// pruneCandidate is a workspace ws prune offers to put away.
+// pruneCandidate is a workspace wisp prune offers to put away.
 type pruneCandidate struct {
 	w               *workspace.Workspace
 	state           string // dormant, archived, worktree gone
@@ -27,7 +27,7 @@ type pruneCandidate struct {
 	sizeKB          int64
 }
 
-// RunPrune is `ws prune [--yes] [--older-than <days>]`: it lists the
+// RunPrune is `wisp prune [--yes] [--older-than <days>]`: it lists the
 // workspaces with no session untouched for 30 days, archived or not, and
 // the records whose worktree is gone, with what removing each would lose.
 // With --yes it asks about each in turn: archive, remove or skip.
@@ -46,7 +46,7 @@ func RunPrune(args []string) {
 		}
 	}
 	if len(args) > 0 {
-		fmt.Fprintln(os.Stderr, "usage: ws prune [--yes] [--older-than <days, or 8w>]")
+		fmt.Fprintln(os.Stderr, "usage: wisp prune [--yes] [--older-than <days, or 8w>]")
 		os.Exit(1)
 	}
 
@@ -64,13 +64,13 @@ func RunPrune(args []string) {
 	}
 	cands := pruneCandidates(all, live, pick.LastCommit, worktree.IsWorktree, time.Now(), age)
 	if len(cands) == 0 {
-		fmt.Printf("ws: nothing untouched for %s\n", days(age))
+		fmt.Printf("wisp: nothing untouched for %s\n", days(age))
 		return
 	}
 	measure(cands)
 	printCandidates(os.Stdout, cands, time.Now())
 	if !yes {
-		fmt.Println("\nA dry run: ws prune --yes asks about each, to archive, remove or skip it.")
+		fmt.Println("\nA dry run: wisp prune --yes asks about each, to archive, remove or skip it.")
 		return
 	}
 	fmt.Println()
@@ -162,7 +162,7 @@ func workLine(c pruneCandidate) string {
 	return strings.Join(parts, ", ")
 }
 
-// askEach asks about each candidate in turn. Removing goes through ws
+// askEach asks about each candidate in turn. Removing goes through wisp
 // remove's checks: prune never forces, so a workspace with work on it can
 // only be archived or skipped here.
 func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb string, c pruneCandidate) error) {
@@ -189,7 +189,7 @@ func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb 
 				}
 			case "r":
 				if c.dirty > 0 || c.unpushed > 0 {
-					fmt.Fprintf(out, "ws: won't remove %s: it has %s (ws remove --force does)\n", name, workLine(c))
+					fmt.Fprintf(out, "wisp: won't remove %s: it has %s (wisp remove --force does)\n", name, workLine(c))
 					continue
 				}
 				verb = "remove"
@@ -201,7 +201,7 @@ func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb 
 			}
 			if verb != "skip" {
 				if err := act(verb, c); err != nil {
-					fmt.Fprintf(out, "ws: %v\n", err)
+					fmt.Fprintf(out, "wisp: %v\n", err)
 				}
 			}
 			break

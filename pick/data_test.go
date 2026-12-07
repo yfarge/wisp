@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"ws/workspace"
+	"wisp/workspace"
 )
 
 func TestActivityRollsUpFromStatusFocusAndCommits(t *testing.T) {

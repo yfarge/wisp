@@ -9,25 +9,25 @@ import (
 	"strings"
 	"time"
 
-	"ws/config"
-	"ws/hook"
-	"ws/setup"
-	"ws/status"
-	"ws/store"
-	"ws/tmux"
-	"ws/workspace"
+	"wisp/config"
+	"wisp/hook"
+	"wisp/setup"
+	"wisp/status"
+	"wisp/store"
+	"wisp/tmux"
+	"wisp/workspace"
 )
 
 const setupWindow = "setup"
 
-// RunSetup handles `ws setup [name]`, which reruns a workspace's setup, and
-// the two forms ws uses inside the session:
+// RunSetup handles `wisp setup [name]`, which reruns a workspace's setup, and
+// the two forms wisp uses inside the session:
 //
-//	ws setup --run <id> <name>   the setup window's process
-//	ws setup --wait <name>       holds a wait_for_setup window until setup succeeds
+//	wisp setup --run <id> <name>   the setup window's process
+//	wisp setup --wait <name>       holds a wait_for_setup window until setup succeeds
 func RunSetup(args []string) {
 	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: ws setup [name]")
+		fmt.Fprintln(os.Stderr, "usage: wisp setup [name]")
 		os.Exit(1)
 	}
 	switch {
@@ -56,7 +56,7 @@ func RunSetup(args []string) {
 	}
 }
 
-// rerun is `ws setup [name]`: in the session's setup window when the
+// rerun is `wisp setup [name]`: in the session's setup window when the
 // session is running, otherwise right here.
 func rerun(name string) {
 	st := openStore()
@@ -70,7 +70,7 @@ func rerun(name string) {
 	cfg := loadConfig()
 	cmds := cfg.SetupFor(w.Repo)
 	if len(cmds) == 0 {
-		fmt.Printf("ws: no setup configured for %s (add setup = [...] to config.toml)\n", w.Qualified())
+		fmt.Printf("wisp: no setup configured for %s (add setup = [...] to config.toml)\n", w.Qualified())
 		return
 	}
 
@@ -86,7 +86,7 @@ func rerun(name string) {
 		if err := openSetupWindow(w, id); err != nil {
 			fatal("%v", err)
 		}
-		fmt.Printf("ws: setup started in %s:%s\n", session, setupWindowName(w))
+		fmt.Printf("wisp: setup started in %s:%s\n", session, setupWindowName(w))
 		return
 	}
 
@@ -99,7 +99,7 @@ func rerun(name string) {
 		fatal("%v", err)
 	}
 	if !r.Succeeded() {
-		fmt.Fprintf(os.Stderr, "ws: setup failed; log: %s\n", r.LogPath)
+		fmt.Fprintf(os.Stderr, "wisp: setup failed; log: %s\n", r.LogPath)
 		os.Exit(*r.ExitCode)
 	}
 }
@@ -125,7 +125,7 @@ func runInWindow(id int64, name string) {
 		setStatus(status.Working, "")
 		r, err := setup.Execute(st, id, cmds, env, os.Stdout)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "ws: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 			waitKey("q close")
 			os.Exit(1)
 		}
@@ -175,7 +175,7 @@ func waitKey(keys string) byte {
 	}
 }
 
-// beginSetup records a run before the session is built, for ws add and ws
+// beginSetup records a run before the session is built, for wisp add and wisp
 // resume (0 when no setup is configured). It comes before the session's
 // windows so wait_for_setup windows find the run and wait for it.
 func beginSetup(st *store.Store, cfg *config.Config, w *workspace.Workspace) int64 {
@@ -220,17 +220,17 @@ func setupEnv(cfg *config.Config, w *workspace.Workspace) hook.Env {
 func sessionEnv(members []*workspace.Workspace) map[string]string {
 	for _, w := range members {
 		if w.Number > 0 {
-			return map[string]string{"WS_NUMBER": strconv.Itoa(w.Number)}
+			return map[string]string{"WISP_NUMBER": strconv.Itoa(w.Number)}
 		}
 	}
 	return nil
 }
 
-// passThroughEnv carries the variables that point ws at its state into a
+// passThroughEnv carries the variables that point wisp at its state into a
 // new tmux window, which otherwise gets the tmux server's environment.
 func passThroughEnv() map[string]string {
 	env := map[string]string{}
-	for _, k := range []string{"XDG_STATE_HOME", "WS_STATE_DIR", "WS_TMUX_SOCKET"} {
+	for _, k := range []string{"XDG_STATE_HOME", "WISP_STATE_DIR", "WISP_TMUX_SOCKET"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env[k] = v
 		}
@@ -238,11 +238,11 @@ func passThroughEnv() map[string]string {
 	return env
 }
 
-// exe is this ws binary, so windows run the same build.
+// exe is this wisp binary, so windows run the same build.
 func exe() string {
 	p, err := os.Executable()
 	if err != nil {
-		return "ws"
+		return "wisp"
 	}
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		return r

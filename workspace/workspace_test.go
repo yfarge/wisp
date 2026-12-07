@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"ws/store"
+	"wisp/store"
 )
 
 func testStore(t *testing.T) *store.Store {

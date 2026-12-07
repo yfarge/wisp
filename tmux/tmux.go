@@ -11,14 +11,14 @@ import (
 	"syscall"
 )
 
-// command runs tmux. WS_TMUX_SOCKET points it at a private server
+// command runs tmux. WISP_TMUX_SOCKET points it at a private server
 // (tmux -L), which is how the tests avoid touching your real sessions.
 func command(args ...string) *exec.Cmd {
 	return exec.Command("tmux", append(socketArgs(), args...)...)
 }
 
 func socketArgs() []string {
-	if s := os.Getenv("WS_TMUX_SOCKET"); s != "" {
+	if s := os.Getenv("WISP_TMUX_SOCKET"); s != "" {
 		return []string{"-L", s}
 	}
 	return nil
@@ -219,14 +219,14 @@ func WindowExists(session, name string) bool {
 	return false
 }
 
-// Pane is a live tmux pane and the ws ids it carries.
+// Pane is a live tmux pane and the wisp ids it carries.
 type Pane struct {
 	ID        string // %N
 	PID       int    // the pane's process, usually a shell
 	Window    string // @N
 	Session   string
-	WsPane    string // @ws_pane, "" until ws tags it
-	WsSession string // the session's @ws_session, "" outside ws sessions
+	WsPane    string // @ws_pane, "" until wisp tags it
+	WsSession string // the session's @ws_session, "" outside wisp sessions
 	Active    bool   // the active pane of the session's current window
 	Looking   bool   // Active, and a focused client shows the session
 }
@@ -325,7 +325,7 @@ func SetWindowOption(window, key, value string) error {
 	return nil
 }
 
-// Run runs a tmux command on ws's server.
+// Run runs a tmux command on wisp's server.
 func Run(args ...string) error {
 	out, err := command(args...).CombinedOutput()
 	if err != nil {

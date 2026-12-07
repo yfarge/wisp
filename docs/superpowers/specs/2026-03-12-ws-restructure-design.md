@@ -107,7 +107,7 @@ Creates a new workspace.
 2. Validate workspace name (alphanumeric, hyphens, underscores only)
 3. Error if workspace `<name>` already exists: `"workspace '<name>' already exists, use 'ws resume <name>' to reconnect"`
 4. Detect repo from cwd (git common dir + remote URL). Works from within any worktree of the repo.
-5. Fire `before-workspace-create` hooks (env vars populated with detected repo info; `WS_WORKTREE_PATH` set to the target path that will be created)
+5. Fire `before-workspace-create` hooks (env vars populated with detected repo info; `WISP_WORKTREE_PATH` set to the target path that will be created)
 6. Create git worktree at `<worktree_dir>/<repo-name>/<name>` via `git worktree add <path> -b <name> <base-ref>`. This creates a new branch named `<name>` based on `base-ref` (default: config `default_base_ref`, fallback: HEAD) and checks it out in the worktree. If a branch named `<name>` already exists, use `git worktree add <path> <name>` instead (check out the existing branch). The branch is a side effect of worktree creation, not a managed resource — `ws remove` does not delete it.
 7. Write workspace record to `~/.config/ws/workspaces/<name>.json`. This is written early so that if a later step fails, `ws remove` can clean up the partial state.
 8. Fire `after-worktree-create` hooks (global then per-repo, cwd = worktree)
@@ -184,10 +184,10 @@ All hooks receive these environment variables (values are set based on what is k
 
 | Variable           | Value                    |
 |--------------------|--------------------------|
-| `WS_NAME`          | Workspace name           |
-| `WS_REPO`          | Normalized repo URL      |
-| `WS_WORKTREE_PATH` | Absolute worktree path   |
-| `WS_SESSION_NAME`  | Tmux session name        |
+| `WISP_NAME`          | Workspace name           |
+| `WISP_REPO`          | Normalized repo URL      |
+| `WISP_WORKTREE_PATH` | Absolute worktree path   |
+| `WISP_SESSION_NAME`  | Tmux session name        |
 
 ## Package Architecture
 

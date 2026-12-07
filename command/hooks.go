@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// claudeHooks are the Claude Code events ws listens to, with their matchers.
+// claudeHooks are the Claude Code events wisp listens to, with their matchers.
 var claudeHooks = []struct{ event, matcher string }{
 	{"SessionStart", ""},
 	{"UserPromptSubmit", ""},
@@ -23,16 +23,16 @@ var claudeHooks = []struct{ event, matcher string }{
 	{"CwdChanged", ""},
 }
 
-// ourHook marks the hook commands ws installed.
+// ourHook marks the hook commands wisp installed.
 const ourHook = " hook claude "
 
-// RunInstallHooks handles `ws install-hooks [--remove]`: it adds ws's
+// RunInstallHooks handles `wisp install-hooks [--remove]`: it adds wisp's
 // status hooks to Claude Code's user settings, or takes them out.
 func RunInstallHooks(args []string) {
 	remove := false
 	for _, a := range args {
 		if a != "--remove" {
-			fmt.Fprintln(os.Stderr, "usage: ws install-hooks [--remove]")
+			fmt.Fprintln(os.Stderr, "usage: wisp install-hooks [--remove]")
 			os.Exit(1)
 		}
 		remove = true
@@ -47,18 +47,18 @@ func RunInstallHooks(args []string) {
 		fatal("%s: %v", path, err)
 	}
 	if bytes.Equal(old, updated) {
-		fmt.Printf("ws: %s already up to date\n", path)
+		fmt.Printf("wisp: %s already up to date\n", path)
 		return
 	}
 	if len(old) > 0 {
-		if err := os.WriteFile(path+".ws-bak", old, 0o600); err != nil {
+		if err := os.WriteFile(path+".wisp-bak", old, 0o600); err != nil {
 			fatal("backing up %s: %v", path, err)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		fatal("%v", err)
 	}
-	tmp := path + ".ws-tmp"
+	tmp := path + ".wisp-tmp"
 	if err := os.WriteFile(tmp, updated, 0o600); err != nil {
 		fatal("%v", err)
 	}
@@ -66,12 +66,12 @@ func RunInstallHooks(args []string) {
 		fatal("%v", err)
 	}
 	if remove {
-		fmt.Printf("ws: removed the status hooks from %s\n", path)
+		fmt.Printf("wisp: removed the status hooks from %s\n", path)
 	} else {
-		fmt.Printf("ws: installed the status hooks in %s\n", path)
+		fmt.Printf("wisp: installed the status hooks in %s\n", path)
 	}
 	if len(old) > 0 {
-		fmt.Printf("ws: the previous file is kept in %s.ws-bak\n", path)
+		fmt.Printf("wisp: the previous file is kept in %s.wisp-bak\n", path)
 	}
 }
 
@@ -83,7 +83,7 @@ func claudeSettingsPath() string {
 	return filepath.Join(home, ".claude", "settings.json")
 }
 
-// installHooks returns settings with ws's hooks in (or out, with remove).
+// installHooks returns settings with wisp's hooks in (or out, with remove).
 // Other hooks and settings stay, and so does the order of top-level keys.
 func installHooks(settings []byte, exePath string, remove bool) ([]byte, error) {
 	keys, values, err := orderedObject(settings)

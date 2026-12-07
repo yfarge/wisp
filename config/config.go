@@ -73,7 +73,7 @@ func LoadFromPath(path string) (*Config, error) {
 			cfg.Windows = defaultWindows
 		}
 		for _, key := range meta.Undecoded() {
-			fmt.Fprintf(os.Stderr, "ws: warning: unknown config key %q\n", key)
+			fmt.Fprintf(os.Stderr, "wisp: warning: unknown config key %q\n", key)
 		}
 	}
 
@@ -93,7 +93,7 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(home, ".config", "ws", "config.toml")
+	path := filepath.Join(home, ".config", "wisp", "config.toml")
 	return LoadFromPath(path)
 }
 
@@ -136,4 +136,33 @@ func (c *Config) RepoHooks(repo string) map[string][]string {
 		return rc.Hooks
 	}
 	return nil
+}
+
+// MoveDir moves the config folder from oldDir (ws's, before it was renamed
+// wisp) to newDir, once, and points config.toml's paths into the old
+// folder at the new one: both the absolute form and the ~ form (oldTilde,
+// newTilde). A newDir that exists is left alone.
+func MoveDir(oldDir, newDir, oldTilde, newTilde string) error {
+	if _, err := os.Stat(newDir); err == nil {
+		return nil
+	}
+	if _, err := os.Stat(oldDir); err != nil {
+		return nil
+	}
+	if err := os.Rename(oldDir, newDir); err != nil {
+		return err
+	}
+	path := filepath.Join(newDir, "config.toml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil // no config
+	}
+	s := string(b)
+	for _, r := range [][2]string{{oldDir, newDir}, {oldTilde, newTilde}} {
+		s = strings.ReplaceAll(s, r[0]+"/", r[1]+"/")
+	}
+	if s == string(b) {
+		return nil
+	}
+	return os.WriteFile(path, []byte(s), 0o644)
 }

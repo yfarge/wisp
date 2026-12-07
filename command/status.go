@@ -11,13 +11,13 @@ import (
 	"syscall"
 	"time"
 
-	"ws/claude"
-	"ws/notify"
-	"ws/restore"
-	"ws/status"
-	"ws/store"
-	"ws/tmux"
-	"ws/workspace"
+	"wisp/claude"
+	"wisp/notify"
+	"wisp/restore"
+	"wisp/status"
+	"wisp/store"
+	"wisp/tmux"
+	"wisp/workspace"
 )
 
 // notifyDelay is how long a status must hold before it's notified.
@@ -27,19 +27,19 @@ const notifyDelay = 2 * time.Second
 // it, so a hook and the check racing can't flip it.
 const settle = 3 * time.Second
 
-// quietStore opens ws.db for the commands tmux and Claude run many times a
+// quietStore opens wisp.db for the commands tmux and Claude run many times a
 // minute: no import, no backup, and no output when it fails.
 func quietStore() (*store.Store, error) { return store.Open(store.DefaultPath()) }
 
-// RunPane handles `ws pane <register|status|seen>`, the agent-agnostic
+// RunPane handles `wisp pane <register|status|seen>`, the agent-agnostic
 // status commands. Each finds its pane through --pane or $TMUX_PANE.
 //
-//	ws pane register [%N]
-//	ws pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
-//	ws pane seen [%N]
+//	wisp pane register [%N]
+//	wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
+//	wisp pane seen [%N]
 func RunPane(args []string) {
 	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: ws pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       ws pane register [%N]\n       ws pane seen [%N]\n       ws pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       ws pane set-resume --clear")
+		fmt.Fprintln(os.Stderr, "usage: wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       wisp pane register [%N]\n       wisp pane seen [%N]\n       wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear")
 		os.Exit(1)
 	}
 	if len(args) < 1 {
@@ -115,15 +115,15 @@ func RunPane(args []string) {
 	}
 }
 
-// registerPane tags a pane in a ws session with @ws_pane and records it.
-// It returns the pane, with WsPane "" when it isn't in a ws session.
+// registerPane tags a pane in a wisp session with @ws_pane and records it.
+// It returns the pane, with WsPane "" when it isn't in a wisp session.
 func registerPane(st *store.Store, target string) (tmux.Pane, error) {
 	p, err := tmux.PaneInfo(target)
 	if err != nil || p.WsSession == "" {
 		return p, err
 	}
 	if p.WsPane == "" {
-		// tmux hooks and ws itself may register a new pane at once: the
+		// tmux hooks and wisp itself may register a new pane at once: the
 		// first id set is the pane's.
 		id, err := tmux.ClaimPaneOption(p.ID, "@ws_pane", store.NewID())
 		if err != nil {
@@ -134,7 +134,7 @@ func registerPane(st *store.Store, target string) (tmux.Pane, error) {
 	return p, status.Register(st, status.Pane{ID: p.WsPane, SessionID: p.WsSession, TmuxPane: p.ID, Window: p.Window})
 }
 
-// tagPanes registers every pane of a session ws just built.
+// tagPanes registers every pane of a session wisp just built.
 func tagPanes(st *store.Store, session string) {
 	panes, err := tmux.ListPanes()
 	if err != nil {
@@ -148,7 +148,7 @@ func tagPanes(st *store.Store, session string) {
 }
 
 // report applies a status change to the pane target, updates the window's
-// icon, and, when asked, notifies after notifyDelay. Panes outside ws
+// icon, and, when asked, notifies after notifyDelay. Panes outside wisp
 // sessions are left alone.
 func report(st *store.Store, target string, c status.Change, notifyChange bool) (bool, error) {
 	p, err := registerPane(st, target)
@@ -193,12 +193,12 @@ func markSeen(st *store.Store, target string) {
 	}
 }
 
-// RunHook handles `ws hook claude <event>`, which Claude Code's hooks
+// RunHook handles `wisp hook claude <event>`, which Claude Code's hooks
 // call with the event's JSON on stdin. It never fails the hook: a status
 // problem must not get in the agent's way.
 func RunHook(args []string) {
 	if len(args) != 2 || args[0] != "claude" {
-		fmt.Fprintln(os.Stderr, "usage: ws hook claude <event>")
+		fmt.Fprintln(os.Stderr, "usage: wisp hook claude <event>")
 		os.Exit(1)
 	}
 	event := args[1]
@@ -241,7 +241,7 @@ func RunHook(args []string) {
 		c.Status, c.Reason = status.None, ""
 	}
 	if _, err := report(st, target, c, true); err != nil {
-		fmt.Fprintf(os.Stderr, "ws: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 		return
 	}
 
@@ -264,7 +264,7 @@ func RunHook(args []string) {
 	}
 }
 
-// spawnNotify starts a detached `ws _notify`, which waits notifyDelay and
+// spawnNotify starts a detached `wisp _notify`, which waits notifyDelay and
 // notifies if the status still holds.
 func spawnNotify(paneID string, since time.Time) {
 	cmd := exec.Command(exe(), "_notify", paneID, store.Stamp(since))
@@ -274,7 +274,7 @@ func spawnNotify(paneID string, since time.Time) {
 	}
 }
 
-// RunNotify is `ws _notify <pane> <since>`.
+// RunNotify is `wisp _notify <pane> <since>`.
 func RunNotify(args []string) {
 	if len(args) != 2 {
 		os.Exit(1)
@@ -314,7 +314,7 @@ func noteMood(s status.Status, reason string) string {
 	return notify.MoodNeedsYou
 }
 
-// RunStatusLine is `ws status-line`, which tmux runs on every status-bar
+// RunStatusLine is `wisp status-line`, which tmux runs on every status-bar
 // redraw (every 5 s). It checks the statuses against Claude's own view,
 // then prints the sessions waiting on you.
 func RunStatusLine(args []string) {
@@ -410,7 +410,7 @@ func check(st *store.Store, now time.Time) {
 			set(lp, s, reason)
 		}
 	}
-	// Claudes ws has no status for, like ones started before the hooks.
+	// Claudes wisp has no status for, like ones started before the hooks.
 	for id, a := range byPane {
 		if !seen[id] {
 			if s, reason, change := claude.Correct(status.None, "", a); change {
@@ -418,7 +418,7 @@ func check(st *store.Store, now time.Time) {
 			}
 		}
 	}
-	// Agents ws hasn't heard from: their conversation and resume command.
+	// Agents wisp hasn't heard from: their conversation and resume command.
 	if len(byPane) > 0 {
 		var procs map[int]restore.Proc
 		procOf := func(pid int) ([]string, string) {
@@ -481,7 +481,7 @@ func processParents() map[int]int {
 	return m
 }
 
-// RunJump is `ws jump` (prefix + N): switch to the pane waiting longest.
+// RunJump is `wisp jump` (prefix + N): switch to the pane waiting longest.
 func RunJump(args []string) {
 	st, err := quietStore()
 	if err != nil {
@@ -493,7 +493,7 @@ func RunJump(args []string) {
 		fatal("%v", err)
 	}
 	if len(q) == 0 {
-		tmux.Run("display-message", "ws: nothing is waiting on you")
+		tmux.Run("display-message", "wisp: nothing is waiting on you")
 		return
 	}
 	if err := tmux.SwitchToPane(q[0].TmuxPane); err != nil {
@@ -501,11 +501,11 @@ func RunJump(args []string) {
 	}
 }
 
-// RunExplain is `ws explain <name | %N | pane id>`: a pane's recent status
+// RunExplain is `wisp explain <name | %N | pane id>`: a pane's recent status
 // events and where they came from, for a status that looks wrong.
 func RunExplain(args []string) {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: ws explain <name | %N | pane id>")
+		fmt.Fprintln(os.Stderr, "usage: wisp explain <name | %N | pane id>")
 		os.Exit(1)
 	}
 	st := openStore()
@@ -551,8 +551,8 @@ func RunExplain(args []string) {
 	}
 }
 
-// RunTmuxInit is `ws tmux-init`, run from tmux.conf with
-// `run-shell "ws tmux-init"`. It sets up what status needs: pane ids for
+// RunTmuxInit is `wisp tmux-init`, run from tmux.conf with
+// `run-shell "wisp tmux-init"`. It sets up what status needs: pane ids for
 // windows and splits you add, focus tracking, the 5-second redraw, the
 // window icons, the queue on the right of the status bar, prefix + N, and
 // prefix + s for the picker.
@@ -594,6 +594,7 @@ func RunTmuxInit(args []string) {
 		tmux.Run("set-option", "-g", "status-right-length", "120")
 	}
 	replaceForeignPicker()
+	removeOldPicker()
 	if err := tmux.Source(pickBinding(ws)); err != nil {
 		fatal("%v", err)
 	}
@@ -604,9 +605,9 @@ func atoi(s string) int {
 	return n
 }
 
-// learnAgent catches ws up on a Claude it has heard nothing from, such as
+// learnAgent catches wisp up on a Claude it has heard nothing from, such as
 // one started before the hooks: it reads the conversation, for the
-// picker, and records how to resume it. An agent whose conversation ws
+// picker, and records how to resume it. An agent whose conversation wisp
 // knows is left to its hooks. proc gives a process's command line and
 // start time.
 func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"ws/restore"
+	"wisp/restore"
 )
 
 func TestMovePathOnlyMovesWhatIsInsideTheFolder(t *testing.T) {

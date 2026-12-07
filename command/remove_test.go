@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"ws/workspace"
+	"wisp/workspace"
 )
 
 func TestRemovesOnlyFoldersInsideTheWorktreeDir(t *testing.T) {

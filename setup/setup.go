@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"ws/hook"
-	"ws/store"
-	"ws/workspace"
+	"wisp/hook"
+	"wisp/store"
+	"wisp/workspace"
 )
 
 // Keep is how many runs (and their logs) are kept per workspace.
@@ -45,7 +45,7 @@ func (r *Run) Finished() bool { return r.FinishedAt != nil }
 // Succeeded reports whether every command exited 0.
 func (r *Run) Succeeded() bool { return r.ExitCode != nil && *r.ExitCode == 0 }
 
-// LogDir is where setup logs go: logs/ beside ws.db.
+// LogDir is where setup logs go: logs/ beside wisp.db.
 func LogDir(st *store.Store) string { return filepath.Join(filepath.Dir(st.Path), "logs") }
 
 // Begin records a new run before it starts, so a run that dies half way
@@ -89,7 +89,7 @@ func Begin(st *store.Store, w *workspace.Workspace) (int64, error) {
 
 // Execute runs the commands of run id in order, each under a heading,
 // writing to out and to the run's log. It stops at the first failure. On
-// success it records the lockfile hashes. The returned error is for ws's
+// success it records the lockfile hashes. The returned error is for wisp's
 // own failures; a failing command shows in the run's exit code.
 func Execute(st *store.Store, id int64, cmds []string, env hook.Env, out io.Writer) (*Run, error) {
 	r, err := get(st, id)
@@ -131,7 +131,7 @@ func Execute(st *store.Store, id int64, cmds []string, env hook.Env, out io.Writ
 		return nil, err
 	}
 	if err := prune(st, r.WorkspaceID); err != nil {
-		fmt.Fprintf(out, "ws: warning: pruning old setup runs: %v\n", err)
+		fmt.Fprintf(out, "wisp: warning: pruning old setup runs: %v\n", err)
 	}
 	return get(st, id)
 }
@@ -230,9 +230,9 @@ func Wait(st *store.Store, workspaceID string, poll time.Duration, out io.Writer
 		if r == nil || r.Succeeded() {
 			return nil
 		}
-		msg := "ws: waiting for setup to finish…"
+		msg := "wisp: waiting for setup to finish…"
 		if r.Finished() {
-			msg = "ws: setup failed; waiting for it to be rerun (see the setup window)…"
+			msg = "wisp: setup failed; waiting for it to be rerun (see the setup window)…"
 		}
 		if msg != said {
 			fmt.Fprintln(out, msg)
@@ -303,7 +303,7 @@ func prune(st *store.Store, workspaceID string) error {
 	return nil
 }
 
-// RemoveLogs deletes the logs of all a workspace's runs, for ws remove
+// RemoveLogs deletes the logs of all a workspace's runs, for wisp remove
 // (which deletes the rows with the workspace).
 func RemoveLogs(st *store.Store, workspaceID string) error {
 	rows, err := st.DB.Query(`SELECT log_path FROM setup_runs WHERE workspace_id = ?`, workspaceID)

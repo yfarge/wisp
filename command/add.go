@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"ws/config"
-	"ws/hook"
-	"ws/log"
-	"ws/tmux"
-	"ws/workspace"
-	"ws/worktree"
+	"wisp/config"
+	"wisp/hook"
+	"wisp/log"
+	"wisp/tmux"
+	"wisp/workspace"
+	"wisp/worktree"
 )
 
 func RunAdd(args []string) {
@@ -31,7 +31,7 @@ func RunAdd(args []string) {
 		}
 	}
 	if len(args) < 1 || len(args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: ws add <name> [base-ref] [--repos a,b] [--no-attach]")
+		fmt.Fprintln(os.Stderr, "usage: wisp add <name> [base-ref] [--repos a,b] [--no-attach]")
 		os.Exit(1)
 	}
 
@@ -58,7 +58,7 @@ func RunAdd(args []string) {
 	// Must be inside a git repo (spec: check this first)
 	repoName, err := config.DetectRepoName()
 	if err != nil {
-		fatal("ws add must be run from within a git repository")
+		fatal("wisp add must be run from within a git repository")
 	}
 
 	// Validate workspace name
@@ -112,7 +112,7 @@ func RunAdd(args []string) {
 
 	// Check if workspace already exists
 	if existing, _ := workspace.Resolve(st, ws.Qualified(), repoName); existing != nil {
-		fatal("workspace '%s' already exists, use 'ws resume %s' to reconnect", ws.Qualified(), ws.Qualified())
+		fatal("workspace '%s' already exists, use 'wisp resume %s' to reconnect", ws.Qualified(), ws.Qualified())
 	}
 
 	// Build hook env
@@ -143,7 +143,7 @@ func RunAdd(args []string) {
 
 	log.Debug("worktree created", "path", wtPath)
 
-	// Save workspace record (early, so ws remove can clean up if a later hook fails)
+	// Save workspace record (early, so wisp remove can clean up if a later hook fails)
 	if err := workspace.Create(st, ws); err != nil {
 		fatal("failed to save workspace record: %v", err)
 	}

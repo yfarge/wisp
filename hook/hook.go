@@ -45,7 +45,7 @@ func Run(globalCmds, repoCmds []string, workdir string, env Env) error {
 }
 
 // Command builds the process for one hook or setup command: sh -c, behind
-// the exec prefix if one is set, in workdir, with the WS_* variables.
+// the exec prefix if one is set, in workdir, with the WISP_* variables.
 func Command(cmdStr, workdir string, env Env) *exec.Cmd {
 	argv := append(strings.Fields(env.Exec), "sh", "-c", cmdStr)
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -54,19 +54,19 @@ func Command(cmdStr, workdir string, env Env) *exec.Cmd {
 	return cmd
 }
 
-// Vars are the WS_* environment variables every hook and setup command gets.
+// Vars are the WISP_* environment variables every hook and setup command gets.
 func (e Env) Vars() []string {
 	vars := []string{
-		"WS_NAME=" + e.Name,
-		"WS_REPO=" + e.Repo,
-		"WS_WORKTREE_PATH=" + e.WorktreePath,
-		"WS_SESSION_NAME=" + e.SessionName,
+		"WISP_NAME=" + e.Name,
+		"WISP_REPO=" + e.Repo,
+		"WISP_WORKTREE_PATH=" + e.WorktreePath,
+		"WISP_SESSION_NAME=" + e.SessionName,
 	}
 	if e.Number > 0 {
-		vars = append(vars, "WS_NUMBER="+strconv.Itoa(e.Number))
+		vars = append(vars, "WISP_NUMBER="+strconv.Itoa(e.Number))
 	}
 	if e.OldName != "" {
-		vars = append(vars, "WS_OLD_NAME="+e.OldName)
+		vars = append(vars, "WISP_OLD_NAME="+e.OldName)
 	}
 	return vars
 }

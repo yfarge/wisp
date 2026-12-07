@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"ws/workspace"
+	"wisp/workspace"
 )
 
 func TestPruneCandidates(t *testing.T) {

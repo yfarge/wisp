@@ -9,11 +9,11 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"ws/status"
+	"wisp/status"
 )
 
 // Actions are what the picker does to the world. The real ones drive tmux
-// and run ws; tests record the calls.
+// and run wisp; tests record the calls.
 type Actions interface {
 	// Switch goes to the item's session, or to one of its panes, starting
 	// the session first when it isn't running.
@@ -41,7 +41,7 @@ type Options struct {
 	Actions    Actions
 	Load       func() ([]*Item, error)
 	SetupState func(*Item) SetupState
-	// Restart reports that a newer ws is installed, checked on each reload.
+	// Restart reports that a newer wisp is installed, checked on each reload.
 	Restart func() bool
 	Now     func() time.Time
 }
@@ -82,7 +82,7 @@ func New(opt Options) *Model {
 	return &Model{opt: opt}
 }
 
-// Restart reports that the picker quit so a newer ws can replace it.
+// Restart reports that the picker quit so a newer wisp can replace it.
 func (m *Model) Restart() bool { return m.restart }
 
 // SetItems replaces the items, keeping the selection on the same workspace.

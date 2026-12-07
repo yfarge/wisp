@@ -9,18 +9,18 @@ import (
 	"strings"
 	"syscall"
 
-	"ws/config"
-	"ws/log"
-	"ws/pick"
-	"ws/setup"
-	"ws/tmux"
-	"ws/workspace"
-	"ws/worktree"
+	"wisp/config"
+	"wisp/log"
+	"wisp/pick"
+	"wisp/setup"
+	"wisp/tmux"
+	"wisp/workspace"
+	"wisp/worktree"
 )
 
-const removeUsage = "usage: ws remove <name> [--force] [--delete-branch] [--task]"
+const removeUsage = "usage: wisp remove <name> [--force] [--delete-branch] [--task]"
 
-// RunRemove is `ws remove <name> [--force] [--delete-branch]`: it stops
+// RunRemove is `wisp remove <name> [--force] [--delete-branch]`: it stops
 // the session, runs the hooks, stops whatever listens in the workspace's
 // port block, removes the worktree and its folder, and deletes the record,
 // which frees the number. The branch stays unless --delete-branch, and
@@ -75,7 +75,7 @@ func RunRemove(args []string) {
 			fatal("failed to switch away from session: %v", err)
 		}
 		for _, w := range targets {
-			fmt.Printf("ws: removing workspace '%s'\n", w.Qualified())
+			fmt.Printf("wisp: removing workspace '%s'\n", w.Qualified())
 		}
 		var names []string
 		for _, w := range targets {
@@ -111,7 +111,7 @@ func refuseRemove(name string, dirty, unpushed int, force bool) error {
 	if unpushed > 0 {
 		what = append(what, fmt.Sprintf("%d %s on no remote", unpushed, plural(unpushed, "commit", "commits")))
 	}
-	return fmt.Errorf("%s has %s; push or commit them, archive it (ws archive), or pass --force", name, strings.Join(what, " and "))
+	return fmt.Errorf("%s has %s; push or commit them, archive it (wisp archive), or pass --force", name, strings.Join(what, " and "))
 }
 
 // gitUnsaved counts a worktree's uncommitted changes and its commits that
@@ -130,7 +130,7 @@ func gitUnsaved(path string) (dirty, unpushed int) {
 func RunCleanup(args []string) {
 	args, deleteBranch := takeFlag(args, "--delete-branch")
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: ws _cleanup <name>… [--delete-branch]")
+		fmt.Fprintln(os.Stderr, "usage: wisp _cleanup <name>… [--delete-branch]")
 		os.Exit(1)
 	}
 	for _, name := range args {
@@ -218,24 +218,24 @@ func cleanup(name string, deleteBranch bool) {
 	if worktree.Exists(ws.WorktreePath) {
 		if insideDir(ws.WorktreePath, cfg.WorktreeDir) {
 			if err := os.RemoveAll(ws.WorktreePath); err != nil {
-				fmt.Fprintf(os.Stderr, "ws: warning: removing %s: %v\n", ws.WorktreePath, err)
+				fmt.Fprintf(os.Stderr, "wisp: warning: removing %s: %v\n", ws.WorktreePath, err)
 			}
 		} else {
-			fmt.Fprintf(os.Stderr, "ws: left %s in place: it's outside %s\n", ws.WorktreePath, cfg.WorktreeDir)
+			fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", ws.WorktreePath, cfg.WorktreeDir)
 		}
 	}
 
 	if branch != "" && repoDir != "" {
 		if out, err := exec.Command("git", "-C", repoDir, "branch", "-d", branch).CombinedOutput(); err != nil {
 			msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-			fmt.Fprintf(os.Stderr, "ws: kept branch %s: %s\n", branch, strings.TrimPrefix(msg, "error: "))
+			fmt.Fprintf(os.Stderr, "wisp: kept branch %s: %s\n", branch, strings.TrimPrefix(msg, "error: "))
 		} else {
-			fmt.Printf("ws: deleted branch %s\n", branch)
+			fmt.Printf("wisp: deleted branch %s\n", branch)
 		}
 	}
 
 	if err := setup.RemoveLogs(st, ws.ID); err != nil {
-		fmt.Fprintf(os.Stderr, "ws: warning: removing setup logs: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wisp: warning: removing setup logs: %v\n", err)
 	}
 	if err := workspace.Delete(st, ws); err != nil {
 		fatal("failed to delete workspace record: %v", err)
@@ -257,7 +257,7 @@ func cleanup(name string, deleteBranch bool) {
 	if err := runHooks("after-workspace-remove", cfg, repoHooks, cwd, hookEnv); err != nil {
 		fatal("%v", err)
 	}
-	fmt.Printf("ws: removed workspace '%s'\n", name)
+	fmt.Printf("wisp: removed workspace '%s'\n", name)
 }
 
 // insideDir reports whether path is strictly inside root.
@@ -288,7 +288,7 @@ func stopListeners(number int) {
 	for _, f := range strings.Fields(string(out)) {
 		if pid, err := strconv.Atoi(f); err == nil && pid > 1 && pid != os.Getpid() {
 			if syscall.Kill(pid, syscall.SIGTERM) == nil {
-				fmt.Printf("ws: stopped process %d, listening on ports %d–%d\n", pid, base, base+9)
+				fmt.Printf("wisp: stopped process %d, listening on ports %d–%d\n", pid, base, base+9)
 			}
 		}
 	}

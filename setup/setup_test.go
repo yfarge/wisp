@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"ws/hook"
-	"ws/store"
-	"ws/workspace"
+	"wisp/hook"
+	"wisp/store"
+	"wisp/workspace"
 )
 
 type fixture struct {

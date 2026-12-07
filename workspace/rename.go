@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ws/restore"
-	"ws/store"
+	"wisp/restore"
+	"wisp/store"
 )
 
 // MovePath gives a path's new place after the folder from moved to to; a

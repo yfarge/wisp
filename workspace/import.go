@@ -10,17 +10,17 @@ import (
 	"strings"
 	"time"
 
-	"ws/store"
+	"wisp/store"
 )
 
-// LegacyDir is where ws kept one JSON file per workspace before ws.db.
-// WS_STATE_DIR overrides it, as it did for the JSON records.
+// LegacyDir is where wisp kept one JSON file per workspace before wisp.db.
+// WISP_STATE_DIR overrides it, as it did for the JSON records.
 func LegacyDir() string {
-	if d := os.Getenv("WS_STATE_DIR"); d != "" {
+	if d := os.Getenv("WISP_STATE_DIR"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "ws", "workspaces")
+	return filepath.Join(home, ".config", "wisp", "workspaces")
 }
 
 type legacyRecord struct {
@@ -121,7 +121,7 @@ type AdoptReport struct {
 
 // Adopt records each worktree under root/<repo>/<name> that has no record
 // as an archived workspace, with no session, setup or number, so cleanup
-// sees it and goes through ws prune's checks. Worktrees elsewhere are left
+// sees it and goes through wisp prune's checks. Worktrees elsewhere are left
 // alone. It's safe to run again.
 func Adopt(st *store.Store, root string, isWorktree func(string) bool, repoOf func(string) string, dryRun bool) (AdoptReport, error) {
 	var rep AdoptReport

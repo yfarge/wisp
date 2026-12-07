@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"ws/status"
+	"wisp/status"
 )
 
 func TestMapHookEvents(t *testing.T) {

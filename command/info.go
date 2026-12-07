@@ -6,18 +6,18 @@ import (
 	"strings"
 	"time"
 
-	"ws/pick"
-	"ws/setup"
-	"ws/status"
-	"ws/store"
-	"ws/tmux"
-	"ws/workspace"
+	"wisp/pick"
+	"wisp/setup"
+	"wisp/status"
+	"wisp/store"
+	"wisp/tmux"
+	"wisp/workspace"
 )
 
-// RunInfo is `ws info <name>`: what the picker leaves out.
+// RunInfo is `wisp info <name>`: what the picker leaves out.
 func RunInfo(args []string) {
 	if len(args) > 1 {
-		fmt.Fprintln(os.Stderr, "usage: ws info [name]")
+		fmt.Fprintln(os.Stderr, "usage: wisp info [name]")
 		os.Exit(1)
 	}
 	st := openStore()
@@ -48,7 +48,7 @@ func RunInfo(args []string) {
 	}
 
 	if r, _ := setup.Latest(st, w.ID); r == nil {
-		row("setup", "never run by ws")
+		row("setup", "never run by wisp")
 	} else {
 		s := "running since " + r.StartedAt.Local().Format("15:04:05")
 		if r.Finished() {

@@ -7,7 +7,7 @@ import (
 )
 
 func fatal(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "ws: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "wisp: "+format+"\n", args...)
 	os.Exit(1)
 }
 

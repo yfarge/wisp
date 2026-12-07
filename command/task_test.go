@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"ws/config"
-	"ws/workspace"
+	"wisp/config"
+	"wisp/workspace"
 )
 
 func taskMembers() []*workspace.Workspace {

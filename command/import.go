@@ -5,12 +5,12 @@ import (
 	"os"
 	"strings"
 
-	"ws/store"
-	"ws/workspace"
-	"ws/worktree"
+	"wisp/store"
+	"wisp/workspace"
+	"wisp/worktree"
 )
 
-// RunImport imports the old JSON workspace records into ws.db. Every other
+// RunImport imports the old JSON workspace records into wisp.db. Every other
 // command does this on its own the first time; this one previews it.
 func RunImport(args []string) {
 	dryRun := false
@@ -19,7 +19,7 @@ func RunImport(args []string) {
 		case "--dry-run", "-n":
 			dryRun = true
 		default:
-			fmt.Fprintln(os.Stderr, "usage: ws import [--dry-run]")
+			fmt.Fprintln(os.Stderr, "usage: wisp import [--dry-run]")
 			os.Exit(1)
 		}
 	}
@@ -42,16 +42,16 @@ func RunImport(args []string) {
 	}
 	defer adoptWorktrees(st, dryRun)
 	if len(rep.Imported)+len(rep.Skipped) == 0 {
-		fmt.Printf("ws: no JSON records in %s; nothing to import\n", dir)
+		fmt.Printf("wisp: no JSON records in %s; nothing to import\n", dir)
 		return
 	}
-	fmt.Printf("ws: %s %d records from %s into %s\n", verb, len(rep.Imported), dir, st.Path)
+	fmt.Printf("wisp: %s %d records from %s into %s\n", verb, len(rep.Imported), dir, st.Path)
 	printNames("already in the database", rep.Skipped)
-	printNames("worktree missing (flagged; ws prune will offer to remove them)", rep.Missing)
+	printNames("worktree missing (flagged; wisp prune will offer to remove them)", rep.Missing)
 	if rep.MovedTo != "" {
-		fmt.Printf("ws: the JSON records are kept in %s\n", rep.MovedTo)
+		fmt.Printf("wisp: the JSON records are kept in %s\n", rep.MovedTo)
 	} else if dryRun {
-		fmt.Printf("ws: then %s would move to %s.bak\n", dir, strings.TrimRight(dir, "/"))
+		fmt.Printf("wisp: then %s would move to %s.bak\n", dir, strings.TrimRight(dir, "/"))
 	}
 }
 
@@ -78,7 +78,7 @@ func adoptWorktrees(st *store.Store, dryRun bool) {
 		verb = "would adopt"
 	}
 	if len(rep.Adopted) > 0 {
-		fmt.Printf("ws: %s %d %s under %s with no record, as archived:\n", verb, len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"), cfg.WorktreeDir)
+		fmt.Printf("wisp: %s %d %s under %s with no record, as archived:\n", verb, len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"), cfg.WorktreeDir)
 		for _, n := range rep.Adopted {
 			fmt.Printf("    %s\n", n)
 		}

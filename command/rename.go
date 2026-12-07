@@ -8,24 +8,24 @@ import (
 	"regexp"
 	"strings"
 
-	"ws/config"
-	"ws/pick"
-	"ws/store"
-	"ws/tmux"
-	"ws/workspace"
-	"ws/worktree"
+	"wisp/config"
+	"wisp/pick"
+	"wisp/store"
+	"wisp/tmux"
+	"wisp/workspace"
+	"wisp/worktree"
 )
 
-// RunRename is `ws rename <old> <new> [--branch]`: it moves a workspace's
+// RunRename is `wisp rename <old> <new> [--branch]`: it moves a workspace's
 // folder (a task's whole folder) and renames its records and session, and
 // with --branch its branch too. Every collision is checked before anything
 // changes. The session must be stopped: its agents and servers hold the
-// old paths. The after-workspace-rename hook gets WS_OLD_NAME, to rename
+// old paths. The after-workspace-rename hook gets WISP_OLD_NAME, to rename
 // what's named after the workspace, such as its database.
 func RunRename(args []string) {
 	args, branch := takeFlag(args, "--branch")
 	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: ws rename <old> <new> [--branch]")
+		fmt.Fprintln(os.Stderr, "usage: wisp rename <old> <new> [--branch]")
 		os.Exit(1)
 	}
 	oldName, newName := args[0], args[1]
@@ -51,7 +51,7 @@ func RunRename(args []string) {
 
 	session := first.SessionName()
 	if tmux.SessionExists(session) {
-		fatal("%s is running, and its agents and servers hold the old paths. Stop it first with ws archive %s; ws resume %s brings it back after the rename",
+		fatal("%s is running, and its agents and servers hold the old paths. Stop it first with wisp archive %s; wisp resume %s brings it back after the rename",
 			session, oldName, newName)
 	}
 
@@ -83,7 +83,7 @@ func RunRename(args []string) {
 		if branch && mv.repoDir != "" {
 			switch b := pick.Branch(m.WorktreePath); {
 			case b != oldName:
-				fmt.Fprintf(os.Stderr, "ws: %s's branch is %s, not %s; it keeps it\n", m.Qualified(), b, oldName)
+				fmt.Fprintf(os.Stderr, "wisp: %s's branch is %s, not %s; it keeps it\n", m.Qualified(), b, oldName)
 			case gitRefExists(mv.repoDir, "refs/heads/"+newName):
 				conflicts = append(conflicts, fmt.Sprintf("%s already has a branch %s", m.RepoName, newName))
 			default:
@@ -131,7 +131,7 @@ func RunRename(args []string) {
 		}
 		fatal("renaming the records: %v", err)
 	}
-	fmt.Printf("ws: renamed %s to %s\n", session, newSession)
+	fmt.Printf("wisp: renamed %s to %s\n", session, newSession)
 
 	for _, mv := range moves {
 		if !mv.renameBranch {
@@ -139,9 +139,9 @@ func RunRename(args []string) {
 		}
 		if out, err := exec.Command("git", "-C", mv.to, "branch", "-m", oldName, newName).CombinedOutput(); err != nil {
 			msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-			fmt.Fprintf(os.Stderr, "ws: kept %s's branch %s: %s\n", mv.w.RepoName, oldName, msg)
+			fmt.Fprintf(os.Stderr, "wisp: kept %s's branch %s: %s\n", mv.w.RepoName, oldName, msg)
 		} else {
-			fmt.Printf("ws: renamed %s's branch to %s\n", mv.w.RepoName, newName)
+			fmt.Printf("wisp: renamed %s's branch to %s\n", mv.w.RepoName, newName)
 		}
 	}
 
@@ -156,7 +156,7 @@ func RunRename(args []string) {
 			continue
 		}
 		if err := os.Symlink(filepath.Base(target), link); err != nil {
-			fmt.Fprintf(os.Stderr, "ws: warning: linking Claude's conversations in %s: %v\n", target, err)
+			fmt.Fprintf(os.Stderr, "wisp: warning: linking Claude's conversations in %s: %v\n", target, err)
 		}
 	}
 
@@ -165,10 +165,10 @@ func RunRename(args []string) {
 		env := setupEnv(cfg, w)
 		env.OldName = oldName
 		if err := runHooks("after-workspace-rename", cfg, cfg.RepoHooks(w.Repo), w.WorktreePath, env); err != nil {
-			fmt.Fprintf(os.Stderr, "ws: warning: %s: %v\n", w.Qualified(), err)
+			fmt.Fprintf(os.Stderr, "wisp: warning: %s: %v\n", w.Qualified(), err)
 		}
 	}
-	fmt.Printf("ws: bring it back with ws resume %s\n", newName)
+	fmt.Printf("wisp: bring it back with wisp resume %s\n", newName)
 }
 
 // renamedFolder is the session's folder now and after the rename: the task

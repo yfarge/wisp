@@ -20,7 +20,7 @@ func TestBackupWritesOneCopyPerDay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
-	if want := filepath.Join(BackupDir(st.Path), "ws-2026-12-07.db"); first != want {
+	if want := filepath.Join(BackupDir(st.Path), "wisp-2026-12-07.db"); first != want {
 		t.Errorf("Backup wrote %q, want %q", first, want)
 	}
 	again, err := st.Backup(day(7))
@@ -57,7 +57,7 @@ func TestBackupKeepsTheNewestSeven(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if len(names) != 7 || names[0] != "ws-2026-12-03.db" || names[6] != "ws-2026-12-09.db" {
+	if len(names) != 7 || names[0] != "wisp-2026-12-03.db" || names[6] != "wisp-2026-12-09.db" {
 		t.Errorf("backups = %v, want 2026-12-03 to 2026-12-09", names)
 	}
 }
@@ -120,8 +120,8 @@ func TestLatestBackupPicksTheNewest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Base(got) != "ws-2026-12-05.db" {
-		t.Errorf("LatestBackup = %q, want ws-2026-12-05.db", got)
+	if filepath.Base(got) != "wisp-2026-12-05.db" {
+		t.Errorf("LatestBackup = %q, want wisp-2026-12-05.db", got)
 	}
 }
 

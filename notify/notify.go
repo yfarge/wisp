@@ -21,7 +21,7 @@ type Note struct {
 	Mood    string // which Wisp the notification shows: MoodNeedsYou, MoodDone or MoodFailed
 }
 
-// Moods of a note, each a picture of Wisp, the ws mascot.
+// Moods of a note, each a picture of Wisp, the wisp mascot.
 const (
 	MoodNeedsYou = "needs-you"
 	MoodDone     = "done"
@@ -33,11 +33,11 @@ type Notifier interface {
 	Notify(Note) error
 }
 
-// FromEnv picks the backend. WS_NOTIFIER=off turns notifications off and
-// WS_NOTIFIER=log:<path> appends them to a file (for tests); otherwise
+// FromEnv picks the backend. WISP_NOTIFIER=off turns notifications off and
+// WISP_NOTIFIER=log:<path> appends them to a file (for tests); otherwise
 // macOS gets the real thing and other systems nothing.
 func FromEnv() Notifier {
-	v := os.Getenv("WS_NOTIFIER")
+	v := os.Getenv("WISP_NOTIFIER")
 	switch {
 	case v == "off":
 		return off{}
@@ -67,7 +67,7 @@ func (l logFile) Notify(n Note) error {
 
 type macOS struct{}
 
-// Notify sends through ws's own notifier app when it's installed (Wisp as
+// Notify sends through wisp's own notifier app when it's installed (Wisp as
 // the icon, and a click jumps to the pane), else terminal-notifier, else
 // AppleScript, which can do neither.
 func (macOS) Notify(n Note) error {
@@ -76,7 +76,7 @@ func (macOS) Notify(n Note) error {
 		tmuxPath = "tmux"
 	}
 	var sock []string
-	if s := os.Getenv("WS_TMUX_SOCKET"); s != "" {
+	if s := os.Getenv("WISP_TMUX_SOCKET"); s != "" {
 		sock = []string{"-L", s}
 	}
 	terminal := os.Getenv("__CFBundleIdentifier")
@@ -91,13 +91,13 @@ func (macOS) Notify(n Note) error {
 	return exec.Command("osascript", "-e", appleScript(n)).Run()
 }
 
-// notifierApp is the installed ws notifier's executable (notifier/ in the
-// ws repo builds it), or "". WS_NOTIFIER_APP points elsewhere.
+// notifierApp is the installed wisp notifier's executable (notifier/ in the
+// wisp repo builds it), or "". WISP_NOTIFIER_APP points elsewhere.
 func notifierApp() string {
-	p := os.Getenv("WS_NOTIFIER_APP")
+	p := os.Getenv("WISP_NOTIFIER_APP")
 	if p == "" {
 		home, _ := os.UserHomeDir()
-		p = filepath.Join(home, "Applications", "ws Notifier.app", "Contents", "MacOS", "ws-notifier")
+		p = filepath.Join(home, "Applications", "Wisp.app", "Contents", "MacOS", "wisp-notifier")
 	}
 	if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
 		return p
@@ -113,7 +113,7 @@ func notifierAppArgs(n Note, tmuxPath string, sock []string, terminalApp string)
 	if n.Mood != "" {
 		args = append(args, "--mood", n.Mood)
 	}
-	args = append(args, "--group", "ws-"+n.Pane)
+	args = append(args, "--group", "wisp-"+n.Pane)
 	if terminalApp != "" {
 		args = append(args, "--activate", terminalApp)
 	}
@@ -134,7 +134,7 @@ func terminalNotifierArgs(n Note, tmuxPath string, sock []string, terminalApp st
 	}
 	jump = append(jump, "switch-client", "-t", quote(n.Pane))
 	args := []string{
-		"-title", n.Title, "-message", n.Message, "-group", "ws-" + n.Pane,
+		"-title", n.Title, "-message", n.Message, "-group", "wisp-" + n.Pane,
 		"-execute", strings.Join(jump, " "),
 	}
 	if terminalApp != "" {
