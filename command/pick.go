@@ -242,3 +242,15 @@ func pickBinding(ws string) string {
 }
 `, pickSession, start)
 }
+
+// replaceForeignPicker stops a _ws session that isn't running ws pick (the
+// prototype picker, say), so prefix + s starts the real one.
+func replaceForeignPicker() {
+	cmd, err := tmux.Output("display-message", "-p", "-t", "="+pickSession+":", "#{pane_start_command}")
+	if err != nil {
+		return // no _ws session
+	}
+	if !strings.Contains(cmd, " pick --serve") || strings.Contains(cmd, "wspick") {
+		tmux.Run("kill-session", "-t", "="+pickSession)
+	}
+}

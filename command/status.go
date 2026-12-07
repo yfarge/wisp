@@ -515,6 +515,7 @@ func RunTmuxInit(args []string) {
 	if n, _ := tmux.Output("show-options", "-gv", "status-right-length"); atoi(n) < 120 {
 		tmux.Run("set-option", "-g", "status-right-length", "120")
 	}
+	replaceForeignPicker()
 	if err := tmux.Source(pickBinding(ws)); err != nil {
 		fatal("%v", err)
 	}

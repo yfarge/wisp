@@ -52,3 +52,15 @@ func TestShellQuoteSurvivesTheShell(t *testing.T) {
 		t.Error("not single-quoted")
 	}
 }
+
+func TestTmuxInitReplacesAPickerSessionNotRunningWsPick(t *testing.T) {
+	t.Setenv("WS_TMUX_SOCKET", "ws-test-pickinit")
+	t.Cleanup(func() { exec.Command("tmux", "-L", "ws-test-pickinit", "kill-server").Run() })
+	if err := exec.Command("tmux", "-L", "ws-test-pickinit", "new-session", "-d", "-s", "_ws", "sleep 60").Run(); err != nil {
+		t.Fatal(err)
+	}
+	replaceForeignPicker()
+	if exec.Command("tmux", "-L", "ws-test-pickinit", "has-session", "-t", "=_ws").Run() == nil {
+		t.Error("a _ws session running something else is still there")
+	}
+}
