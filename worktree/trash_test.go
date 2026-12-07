@@ -75,7 +75,7 @@ func TestTrashMovesAPlainFolder(t *testing.T) {
 	}
 }
 
-func TestTrashLeavesAnAdminFolderThatPointsElsewhere(t *testing.T) {
+func TestTrashRefusesAWorktreeWhoseAdminFolderPointsElsewhere(t *testing.T) {
 	dir := t.TempDir()
 	wt, admin := filepath.Join(dir, "wt"), filepath.Join(dir, "repo", ".git", "worktrees", "wt")
 	os.MkdirAll(wt, 0o755)
@@ -83,11 +83,51 @@ func TestTrashLeavesAnAdminFolderThatPointsElsewhere(t *testing.T) {
 	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+admin+"\n"), 0o644)
 	os.WriteFile(filepath.Join(admin, "gitdir"), []byte(filepath.Join(dir, "other", ".git")+"\n"), 0o644)
 
-	if _, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-wt", trashNow); err != nil {
-		t.Fatal(err)
+	if _, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-wt", trashNow); err == nil {
+		t.Error("trashed a worktree git would still have registered")
 	}
 	if _, err := os.Stat(admin); err != nil {
 		t.Errorf("deleted an admin folder that belongs to another worktree: %v", err)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("moved the worktree anyway: %v", err)
+	}
+}
+
+func TestTrashForgetsAWorktreeWithRelativePaths(t *testing.T) {
+	_, clone, _ := remoteRepos(t)
+	dir := t.TempDir()
+	wt := filepath.Join(dir, "wt")
+	gitIn(t, clone, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "feat", wt)
+
+	if _, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-feat", trashNow); err != nil {
+		t.Fatal(err)
+	}
+	if list := gitIn(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, "wt") {
+		t.Errorf("git still lists the worktree:\n%s", list)
+	}
+	gitIn(t, clone, "branch", "-D", "feat")
+}
+
+func TestTrashFailsRatherThanHangingOnANameTooLong(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "x")
+	os.MkdirAll(p, 0o755)
+	done := make(chan error, 1)
+	go func() {
+		_, err := Trash(p, filepath.Join(dir, ".trash"), strings.Repeat("a", 300), trashNow)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("no error for a 300-character name")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Trash hangs on a name too long for the disk")
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Errorf("the folder moved: %v", err)
 	}
 }
 
@@ -185,5 +225,27 @@ func TestPurgeIsBusyWhileAnotherHoldsTheLock(t *testing.T) {
 	}
 	if _, err := os.Stat(p); err != nil {
 		t.Errorf("deleted while another held the lock: %v", err)
+	}
+}
+
+func TestPurgeRetriesAnEntryThatFailsOnce(t *testing.T) {
+	retryDelay = 300 * time.Millisecond
+	t.Cleanup(func() { retryDelay = 5 * time.Second })
+	trash := t.TempDir()
+	p := trashEntry(t, trash, "backend-busy-1", "locked.txt")
+	// An undeletable file stands in for a process still writing into the
+	// folder; it's let go before the retry.
+	locked := filepath.Join(p, "locked.txt")
+	if err := syscall.Chflags(locked, 0x2); err != nil { // UF_IMMUTABLE
+		t.Skip("chflags:", err)
+	}
+	t.Cleanup(func() { syscall.Chflags(locked, 0) })
+	go func() { time.Sleep(100 * time.Millisecond); syscall.Chflags(locked, 0) }()
+
+	if _, err := Purge(trash, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		t.Errorf("%s wasn't retried: %v", p, err)
 	}
 }

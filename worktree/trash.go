@@ -18,15 +18,22 @@ import (
 // A rename on the same disk is instant, however many files the folder
 // holds. It returns where the folder went; on error nothing has moved.
 func Trash(path, trashDir, label string, now time.Time) (string, error) {
-	admin := adminDir(path)
+	admin, err := adminDir(path)
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(trashDir, 0o755); err != nil {
 		return "", err
 	}
 	base := filepath.Join(trashDir, label+"-"+now.Format("20060102-150405"))
 	dest := base
 	for i := 2; ; i++ {
-		if _, err := os.Lstat(dest); os.IsNotExist(err) {
+		_, err := os.Lstat(dest)
+		if errors.Is(err, fs.ErrNotExist) {
 			break
+		}
+		if err != nil {
+			return "", err // such as a name too long for the disk
 		}
 		dest = fmt.Sprintf("%s-%d", base, i)
 	}
@@ -34,45 +41,55 @@ func Trash(path, trashDir, label string, now time.Time) (string, error) {
 		return "", err
 	}
 	if admin != "" {
-		os.RemoveAll(admin)
+		if err := os.RemoveAll(admin); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: git still lists %s; git worktree prune forgets it: %v\n", path, err)
+		}
 	}
 	return dest, nil
 }
 
 // adminDir is the worktree's folder in the repo's .git/worktrees, read
-// from its .git file, before the worktree moves, and only when that
-// folder points back at this worktree: one that belongs to another worktree is never returned.
-func adminDir(path string) string {
+// from its .git file before the worktree moves. It's "" for a folder that
+// isn't a linked worktree. It's an error when the admin folder doesn't
+// point back at this worktree, so a worktree git would still have
+// registered is never trashed, and another worktree's admin folder is
+// never deleted.
+func adminDir(path string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(path, ".git"))
 	if err != nil {
-		return "" // not a linked worktree (a folder, or a main checkout)
+		return "", nil // a plain folder, or a main checkout's .git folder
 	}
 	admin, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
 	if !ok {
-		return ""
+		return "", fmt.Errorf("%s/.git isn't a gitdir file", path)
 	}
 	if !filepath.IsAbs(admin) {
 		admin = filepath.Join(path, admin)
 	}
 	back, err := os.ReadFile(filepath.Join(admin, "gitdir"))
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("reading git's record of %s: %w", path, err)
 	}
-	// Compared with symlinks resolved: git records real paths.
+	// With worktree.useRelativePaths the record is relative to the admin
+	// folder. Compared with symlinks resolved: git records real paths.
+	backPath := strings.TrimSpace(string(back))
+	if !filepath.IsAbs(backPath) {
+		backPath = filepath.Join(admin, backPath)
+	}
 	want, err1 := filepath.EvalSymlinks(filepath.Join(path, ".git"))
-	got, err2 := filepath.EvalSymlinks(strings.TrimSpace(string(back)))
+	got, err2 := filepath.EvalSymlinks(backPath)
 	if err1 != nil || err2 != nil || want != got {
-		return ""
+		return "", fmt.Errorf("git's record of %s points at %s", path, backPath)
 	}
-	return admin
+	return admin, nil
 }
 
 // Purge deletes everything in trashDir, oldest first, logging one line
 // per entry. Only one Purge runs at a time: while another holds
 // trashDir/.lock, it returns busy and deletes nothing. It goes round
-// again for entries that arrive (or survive) while it works, until a
-// round finds nothing or deletes nothing. err is the first failure, once
-// every entry has been tried.
+// again for entries that arrive (or survive) while it works; when a round
+// deletes nothing, it waits retryDelay and tries once more. err is the
+// first failure of the last round.
 func Purge(trashDir string, log io.Writer) (busy bool, err error) {
 	lock, err := os.OpenFile(filepath.Join(trashDir, ".lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -88,10 +105,14 @@ func Purge(trashDir string, log io.Writer) (busy bool, err error) {
 		}
 		return false, err
 	}
-	var first error
+	retried := false
 	for {
 		pending := trashEntries(trashDir)
+		if len(pending) == 0 {
+			return false, nil
+		}
 		deleted := 0
+		var first error
 		for _, p := range pending {
 			if e := removeTree(p); e != nil {
 				fmt.Fprintf(log, "%s %s: %v\n", time.Now().Format(time.RFC3339), p, e)
@@ -103,9 +124,16 @@ func Purge(trashDir string, log io.Writer) (busy bool, err error) {
 			deleted++
 			fmt.Fprintf(log, "%s %s: deleted\n", time.Now().Format(time.RFC3339), p)
 		}
-		if len(pending) == 0 || deleted == 0 {
+		if deleted > 0 {
+			continue // round again: what's left, and what arrived meanwhile
+		}
+		if retried {
 			return false, first
 		}
+		// Nothing would go: give whatever still writes into it (a dev
+		// server stopping) a moment, then try once more.
+		retried = true
+		time.Sleep(retryDelay)
 	}
 }
 
@@ -151,3 +179,7 @@ func removeTree(p string) error {
 	})
 	return os.RemoveAll(p)
 }
+
+// retryDelay is how long Purge waits before trying again the entries that
+// failed, such as one a stopping dev server was still writing into.
+var retryDelay = 5 * time.Second

@@ -254,10 +254,6 @@ func cleanup(name string, deleteBranch bool) {
 	if err := workspace.Delete(st, ws); err != nil {
 		fatal("failed to delete workspace record: %v", err)
 	}
-	if trashed {
-		startPurge(cfg)
-		fmt.Printf("wisp: deleting its files in the background (log: %s)\n", purgeLog())
-	}
 
 	if ws.InTask && others == 0 && insideDir(ws.Folder, cfg.WorktreeDir) {
 		os.RemoveAll(ws.Folder) // the task folder, with its .claude link
@@ -266,6 +262,13 @@ func cleanup(name string, deleteBranch bool) {
 		if err := tmux.KillSession(sessionName); err != nil {
 			fatal("failed to kill tmux session: %v", err)
 		}
+	}
+	// Once the session is gone, so nothing of it still writes in there.
+	if trashed {
+		startPurge(cfg)
+		fmt.Printf("wisp: deleting its files in the background (log: %s)\n", purgeLog())
+	}
+	if hasSession {
 		cwd, _ := os.Getwd()
 		if err := runHooks("after-session-remove", cfg, repoHooks, cwd, hookEnv); err != nil {
 			fatal("%v", err)
