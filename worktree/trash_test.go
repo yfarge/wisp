@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -87,5 +88,102 @@ func TestTrashLeavesAnAdminFolderThatPointsElsewhere(t *testing.T) {
 	}
 	if _, err := os.Stat(admin); err != nil {
 		t.Errorf("deleted an admin folder that belongs to another worktree: %v", err)
+	}
+}
+
+func trashEntry(t *testing.T, trash, name string, files ...string) string {
+	t.Helper()
+	p := filepath.Join(trash, name)
+	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(p, f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(p, f), []byte(f), 0o644)
+	}
+	return p
+}
+
+func entries(t *testing.T, dir string) []string {
+	t.Helper()
+	es, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestPurgeEmptiesTheTrash(t *testing.T) {
+	trash := t.TempDir()
+	trashEntry(t, trash, "backend-a-1", "x/y/z.txt", "top.txt")
+	trashEntry(t, trash, "frontend-b-1", "node_modules/p/index.js")
+	var log strings.Builder
+
+	busy, err := Purge(trash, &log)
+	if busy || err != nil {
+		t.Fatalf("busy %v, err %v", busy, err)
+	}
+	if got := strings.Join(entries(t, trash), " "); got != ".lock" {
+		t.Errorf("left %q, want only .lock", got)
+	}
+	for _, n := range []string{"backend-a-1", "frontend-b-1"} {
+		if !strings.Contains(log.String(), n) {
+			t.Errorf("the log doesn't name %s:\n%s", n, log.String())
+		}
+	}
+}
+
+func TestPurgeDeletesReadOnlyFolders(t *testing.T) {
+	trash := t.TempDir()
+	p := trashEntry(t, trash, "backend-ro-1", "a/b/file")
+	os.Chmod(filepath.Join(p, "a", "b"), 0o555)
+	t.Cleanup(func() { os.Chmod(filepath.Join(p, "a", "b"), 0o755) })
+
+	if _, err := Purge(trash, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		t.Errorf("%s survived: %v", p, err)
+	}
+}
+
+func TestPurgeNeverFollowsSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	trash, outside := filepath.Join(dir, ".trash"), filepath.Join(dir, "outside")
+	os.MkdirAll(outside, 0o755)
+	os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("keep"), 0o644)
+	p := trashEntry(t, trash, "backend-links-1", "node_modules/real.js")
+	os.Symlink(outside, filepath.Join(p, "node_modules", "linked"))
+	os.Symlink(outside, filepath.Join(trash, "a-link-entry"))
+
+	if _, err := Purge(trash, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "keep.txt")); err != nil {
+		t.Errorf("deleted through a link: %v", err)
+	}
+	if got := strings.Join(entries(t, trash), " "); got != ".lock" {
+		t.Errorf("left %q, want only .lock", got)
+	}
+}
+
+func TestPurgeIsBusyWhileAnotherHoldsTheLock(t *testing.T) {
+	trash := t.TempDir()
+	p := trashEntry(t, trash, "backend-a-1", "f")
+	f, err := os.OpenFile(filepath.Join(trash, ".lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+
+	busy, err := Purge(trash, &strings.Builder{})
+	if !busy || err != nil {
+		t.Errorf("busy %v, err %v; want busy", busy, err)
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Errorf("deleted while another held the lock: %v", err)
 	}
 }
