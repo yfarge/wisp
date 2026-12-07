@@ -147,6 +147,7 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 	st := openStore()
 	defer st.Close()
 	cfg := loadConfig()
+	startPurge(cfg) // finishes deletions a remove left unfinished
 	if baseRef == "" {
 		baseRef = cfg.DefaultBaseRef
 	}

@@ -80,6 +80,8 @@ func main() {
 		command.RunDB(filtered[1:])
 	case "completion":
 		command.RunCompletion(filtered[1:])
+	case "_purge":
+		command.RunPurge(filtered[1:])
 	case "_cleanup":
 		command.RunCleanup(filtered[1:])
 	case "help", "--help", "-h":

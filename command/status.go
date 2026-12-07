@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wisp/claude"
+	"wisp/config"
 	"wisp/notify"
 	"wisp/restore"
 	"wisp/status"
@@ -558,6 +559,9 @@ func RunExplain(args []string) {
 // prefix + s for the picker.
 // It's safe to run again.
 func RunTmuxInit(args []string) {
+	if cfg, err := config.Load(); err == nil {
+		startPurge(cfg) // finishes deletions a remove left unfinished
+	}
 	ws := shellQuote(exe())
 	cmds := [][]string{
 		{"set-option", "-g", "focus-events", "on"},

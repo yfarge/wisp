@@ -74,6 +74,7 @@ func RunAdd(args []string) {
 	if err != nil {
 		fatal("failed to load config: %v", err)
 	}
+	startPurge(cfg) // finishes deletions a remove left unfinished
 
 	// Resolve base ref: CLI arg > config default > HEAD
 	if baseRef == "" {

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"wisp/config"
 	"wisp/log"
@@ -209,20 +210,33 @@ func cleanup(name string, deleteBranch bool) {
 		stopListeners(ws.Number)
 	}
 
-	if isWorktree {
-		if err := worktree.Remove(ws.WorktreePath); err != nil {
-			fatal("failed to remove worktree: %v", err)
+	// Deleting a worktree's files takes about a minute (node_modules), so
+	// the folder moves into the trash, which is instant, and _purge
+	// deletes it in the background.
+	trashed := false
+	if worktree.Exists(ws.WorktreePath) && insideDir(ws.WorktreePath, cfg.WorktreeDir) {
+		if _, err := worktree.Trash(ws.WorktreePath, trashDir(cfg), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", ws.WorktreePath, err)
+		} else {
+			trashed = true
 		}
 	}
-	// git leaves ignored files (node_modules, .cert) behind; the folder goes
-	// too, so no record points at an empty folder again.
-	if worktree.Exists(ws.WorktreePath) {
-		if insideDir(ws.WorktreePath, cfg.WorktreeDir) {
-			if err := os.RemoveAll(ws.WorktreePath); err != nil {
-				fmt.Fprintf(os.Stderr, "wisp: warning: removing %s: %v\n", ws.WorktreePath, err)
+	if !trashed {
+		if isWorktree {
+			if err := worktree.Remove(ws.WorktreePath); err != nil {
+				fatal("failed to remove worktree: %v", err)
 			}
-		} else {
-			fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", ws.WorktreePath, cfg.WorktreeDir)
+		}
+		// git leaves ignored files (node_modules, .cert) behind; the folder
+		// goes too, so no record points at an empty folder again.
+		if worktree.Exists(ws.WorktreePath) {
+			if insideDir(ws.WorktreePath, cfg.WorktreeDir) {
+				if err := os.RemoveAll(ws.WorktreePath); err != nil {
+					fmt.Fprintf(os.Stderr, "wisp: warning: removing %s: %v\n", ws.WorktreePath, err)
+				}
+			} else {
+				fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", ws.WorktreePath, cfg.WorktreeDir)
+			}
 		}
 	}
 
@@ -239,6 +253,10 @@ func cleanup(name string, deleteBranch bool) {
 	}
 	if err := workspace.Delete(st, ws); err != nil {
 		fatal("failed to delete workspace record: %v", err)
+	}
+	if trashed {
+		startPurge(cfg)
+		fmt.Printf("wisp: deleting its files in the background (log: %s)\n", purgeLog())
 	}
 
 	if ws.InTask && others == 0 && insideDir(ws.Folder, cfg.WorktreeDir) {
