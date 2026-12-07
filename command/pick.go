@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -162,8 +161,14 @@ func (a *pickActions) Leave() {
 	}
 }
 
+// Remove runs once the picker has checked for uncommitted changes and you
+// confirmed the unpushed commits, which stay on the kept branch.
 func (a *pickActions) Remove(it *pick.Item) error {
-	return runWs("remove", it.Key)
+	return runWs("remove", "--force", it.Key)
+}
+
+func (a *pickActions) Archive(it *pick.Item) error {
+	return runWs("archive", it.Key)
 }
 
 func (a *pickActions) Rerun(it *pick.Item) error {
@@ -188,14 +193,8 @@ func (a *pickActions) Create(from *pick.Item, name string) error {
 
 func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int) {
 	for _, r := range it.Repos {
-		p := r.Workspace.WorktreePath
-		if out, err := exec.Command("git", "-C", p, "status", "--porcelain").Output(); err == nil {
-			dirty += countLines(string(out))
-		}
-		if out, err := exec.Command("git", "-C", p, "rev-list", "--count", "HEAD", "--not", "--remotes").Output(); err == nil {
-			n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-			unpushed += n
-		}
+		d, u := gitUnsaved(r.Workspace.WorktreePath)
+		dirty, unpushed = dirty+d, unpushed+u
 	}
 	return dirty, unpushed
 }

@@ -112,3 +112,65 @@ func Import(st *store.Store, dir string, worktreeExists func(string) bool, dryRu
 	rep.MovedTo = target
 	return rep, nil
 }
+
+// AdoptReport says what Adopt did, or would do on a dry run.
+type AdoptReport struct {
+	Adopted []string // qualified names
+	BadName []string // folders whose name can't be a workspace's
+}
+
+// Adopt records each worktree under root/<repo>/<name> that has no record
+// as an archived workspace, with no session, setup or number, so cleanup
+// sees it and goes through ws prune's checks. Worktrees elsewhere are left
+// alone. It's safe to run again.
+func Adopt(st *store.Store, root string, isWorktree func(string) bool, repoOf func(string) string, dryRun bool) (AdoptReport, error) {
+	var rep AdoptReport
+	all, err := List(st)
+	if err != nil {
+		return rep, err
+	}
+	recorded := map[string]bool{}
+	for _, w := range all {
+		recorded[filepath.Clean(w.WorktreePath)] = true
+	}
+	repos, err := os.ReadDir(root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return rep, nil
+		}
+		return rep, err
+	}
+	for _, r := range repos {
+		if !r.IsDir() {
+			continue
+		}
+		names, err := os.ReadDir(filepath.Join(root, r.Name()))
+		if err != nil {
+			continue
+		}
+		for _, n := range names {
+			path := filepath.Join(root, r.Name(), n.Name())
+			if !n.IsDir() || recorded[path] || !isWorktree(path) {
+				continue
+			}
+			w := &Workspace{Name: n.Name(), Repo: repoOf(path), RepoName: r.Name(), WorktreePath: path, Archived: true, Adopted: true}
+			if ValidateName(w.Name) != nil {
+				rep.BadName = append(rep.BadName, w.Qualified())
+				continue
+			}
+			if fi, err := n.Info(); err == nil {
+				w.CreatedAt = fi.ModTime().UTC()
+			}
+			if existing, _ := Resolve(st, w.Qualified(), ""); existing != nil {
+				continue // the name is taken by a record elsewhere
+			}
+			if !dryRun {
+				if err := Create(st, w); err != nil {
+					return rep, err
+				}
+			}
+			rep.Adopted = append(rep.Adopted, w.Qualified())
+		}
+	}
+	return rep, nil
+}

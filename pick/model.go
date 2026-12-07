@@ -21,6 +21,8 @@ type Actions interface {
 	// Leave goes back to where you were.
 	Leave()
 	Remove(it *Item) error
+	// Archive stops the session and hides the workspace; Enter resumes it.
+	Archive(it *Item) error
 	Rerun(it *Item) error
 	// Create makes a workspace called name in from's repo.
 	Create(from *Item, name string) error
@@ -515,7 +517,9 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 			m.creating, m.name = it, ""
 		}
 	case "a":
-		m.say("archive comes with cleanup; for now, ws remove")
+		if it != nil && !it.Archived {
+			return m, m.run("archiving "+it.Key, func() error { return m.opt.Actions.Archive(it) }, "archived "+it.Key+"; enter resumes it")
+		}
 	case "esc":
 		if m.filter != "" {
 			m.filter = ""

@@ -15,6 +15,7 @@ import (
 	"ws/status"
 	"ws/store"
 	"ws/tmux"
+	"ws/workspace"
 )
 
 // notifyDelay is how long a status must hold before it's notified.
@@ -160,6 +161,7 @@ func report(st *store.Store, target string, c status.Change, notifyChange bool) 
 	if err != nil || !changed {
 		return changed, err
 	}
+	workspace.Touch(st, p.WsSession, time.Now())
 	refreshIcon(st, p.Window)
 	if notifyChange && (c.Status == status.NeedsYou || c.Status == status.Done) {
 		if cur, err := status.Get(st, p.WsPane); err == nil && cur != nil {
@@ -183,6 +185,7 @@ func markSeen(st *store.Store, target string) {
 	if err != nil || p.WsPane == "" {
 		return
 	}
+	workspace.Touch(st, p.WsSession, time.Now()) // a focus is activity
 	if changed, _ := status.Seen(st, p.WsPane); changed {
 		refreshIcon(st, p.Window)
 	}

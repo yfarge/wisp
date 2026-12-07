@@ -26,8 +26,9 @@ type Workspace struct {
 	CreatedAt    time.Time
 	Archived     bool
 	Adopted      bool
-	Missing      bool // its worktree folder is gone
-	Number       int  // WS_NUMBER, given at first setup; 0 until then
+	Missing      bool      // its worktree folder is gone
+	Number       int       // WS_NUMBER, given at first setup; 0 until then
+	LastActivity time.Time // the last status change or focus in its session
 }
 
 // Qualified is the name that always works: repo/name.
@@ -87,14 +88,18 @@ func Create(st *store.Store, w *Workspace) error {
 }
 
 const columns = `id, session_id, repo, repo_name, name, path, archived, adopted, missing, created_at,
-	(SELECT COALESCE(number, 0) FROM sessions WHERE sessions.id = workspaces.session_id)`
+	(SELECT COALESCE(number, 0) FROM sessions WHERE sessions.id = workspaces.session_id),
+	COALESCE(last_activity_at, '')`
 
 func scan(row interface{ Scan(...any) error }) (*Workspace, error) {
 	var w Workspace
-	var created string
+	var created, activity string
 	if err := row.Scan(&w.ID, &w.SessionID, &w.Repo, &w.RepoName, &w.Name, &w.WorktreePath,
-		&w.Archived, &w.Adopted, &w.Missing, &created, &w.Number); err != nil {
+		&w.Archived, &w.Adopted, &w.Missing, &created, &w.Number, &activity); err != nil {
 		return nil, err
+	}
+	if activity != "" {
+		w.LastActivity, _ = time.Parse(time.RFC3339Nano, activity)
 	}
 	t, err := time.Parse(time.RFC3339Nano, created)
 	if err != nil {
@@ -174,4 +179,37 @@ func Delete(st *store.Store, w *Workspace) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// SetArchived archives or brings back every workspace of a session.
+func SetArchived(st *store.Store, sessionID string, archived bool) error {
+	_, err := st.DB.Exec(`UPDATE workspaces SET archived = ? WHERE session_id = ?`, archived, sessionID)
+	return err
+}
+
+// Touch records activity in a session's workspaces; an older time than
+// the one recorded changes nothing.
+func Touch(st *store.Store, sessionID string, at time.Time) error {
+	stamp := store.Stamp(at)
+	_, err := st.DB.Exec(`UPDATE workspaces SET last_activity_at = ?
+		WHERE session_id = ? AND (last_activity_at IS NULL OR last_activity_at < ?)`, stamp, sessionID, stamp)
+	return err
+}
+
+// DormantAfter is how long a workspace with no session goes untouched
+// before it's dormant.
+const DormantAfter = 30 * 24 * time.Hour
+
+// Dormant reports whether a workspace has had no session and no activity
+// (status, focus or commit) for longer than after. With nothing known it
+// isn't.
+func Dormant(now time.Time, after time.Duration, live bool, activity, lastCommit time.Time) bool {
+	if live {
+		return false
+	}
+	latest := activity
+	if lastCommit.After(latest) {
+		latest = lastCommit
+	}
+	return !latest.IsZero() && now.Sub(latest) > after
 }

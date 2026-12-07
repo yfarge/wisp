@@ -30,9 +30,11 @@ The first `ws` command moves the old JSON records (`~/.config/ws/workspaces/`) i
 ws add <name> [base-ref]     create a workspace from the repo you're in and switch to it
 ws resume <name>             switch to it, rebuilding its session if it isn't running
 ws resume --all              after tmux restarts: bring back every session it lost
-ws remove <name>             remove the worktree and session (the branch stays)
+ws archive <name>            stop its session and hide it; ws resume brings it back
+ws remove <name>             remove it for good: worktree, folder, session (the branch stays)
+ws prune                     list workspaces untouched for 30 days, to archive or remove
 ws setup [name]              run setup again
-ws list [--json]             list workspaces
+ws list [--all] [--json]     list workspaces; --all includes archived ones
 ws info [name]               a workspace in full: path, branch, windows, agents, setup
 ws explain <name | %N>       a pane's recent status changes, for a status that looks wrong
 ws jump                      switch to the agent waiting on you longest (prefix + N)
@@ -50,7 +52,7 @@ A name is `repo/name`, or just `name` when you're in that repo or it's the only 
 - `n` jumps to the longest wait.
 - `/` filters the side you're on.
 - `.` shows workspaces with no session.
-- `s` reruns setup, `c` creates a workspace in the same repo, and `x` removes one. It refuses when there are uncommitted changes.
+- `s` reruns setup, `c` creates a workspace in the same repo, `a` archives one, and `x` removes one. Remove refuses when there are uncommitted changes.
 - `?` lists every key, and `esc` goes back to where you were.
 
 ### Status
@@ -59,6 +61,20 @@ Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` f
 - **Where it shows:** an icon before each window's name, and the sessions waiting on you on the right of the status bar. A notification follows after 2 s, unless you're looking at that pane.
 - **Where it comes from:** Claude Code's hooks call `ws hook claude <event>`. Every 5 s, `ws status-line` checks against `claude agents --json`, which catches an Esc interrupt or a Claude that exited.
 - **Other agents** can report too, with `ws pane status <working|needs_you|done|idle|none> [--reason …]`.
+
+### Putting workspaces away
+
+- **Archive** (`ws archive`, `a` in the picker) saves the session's snapshot and stops it. The worktree, database and number stay. The workspace is hidden from `ws list` (`--all` shows it), and `ws resume` brings it back with its agents.
+- **Remove** (`ws remove`) is for good. It:
+  - runs the hooks (the backend's drops its database);
+  - stops whatever still listens in the workspace's port block;
+  - removes the worktree and its folder, and frees the number.
+
+  It refuses uncommitted changes, or commits that no remote has, unless you pass `--force`. The branch stays; `--delete-branch` deletes it if it's merged.
+- **Dormant** (☾) means no session and no activity for 30 days. Activity is a status change, a focus, or a commit.
+- **Prune:** `ws prune` lists dormant and long-untouched archived workspaces, and records whose worktree is gone. It shows their unsaved work and disk use. `ws prune --yes` asks about each: archive, remove or skip. It never forces a removal.
+
+The first run also adopts the worktrees under `worktree_dir` that have no record, as archived, so they go through the same checks.
 
 ### Restore after a restart
 

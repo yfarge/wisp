@@ -4,9 +4,12 @@ package pick
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"ws/status"
@@ -44,7 +47,8 @@ type Item struct {
 	SessionID string
 	Live      bool // its tmux session is running
 	Archived  bool
-	Dormant   bool
+	Dormant   bool      // no session and nothing for 30 days
+	Active    time.Time // last status change, focus or (with no session) commit
 	Repos     []Repo
 	Agents    []*Agent // most urgent first
 	Created   time.Time
@@ -68,7 +72,63 @@ func (it *Item) Since() time.Time {
 	if len(it.Agents) > 0 && !it.Agents[0].Since.IsZero() {
 		return it.Agents[0].Since
 	}
+	if !it.Active.IsZero() {
+		return it.Active
+	}
 	return it.Created
+}
+
+// rollUp works out an item's last activity and whether it's dormant.
+// Commits are read only for items with no session, since a running one
+// can't be dormant and git is slow across many worktrees.
+func rollUp(it *Item, now time.Time, lastCommit func(path string) time.Time) {
+	var activity, commit time.Time
+	for _, r := range it.Repos {
+		if r.Workspace.LastActivity.After(activity) {
+			activity = r.Workspace.LastActivity
+		}
+		if !it.Live {
+			if c := lastCommit(r.Workspace.WorktreePath); c.After(commit) {
+				commit = c
+			}
+		}
+	}
+	it.Active = activity
+	if commit.After(it.Active) {
+		it.Active = commit
+	}
+	it.Dormant = workspace.Dormant(now, workspace.DormantAfter, it.Live, activity, commit)
+}
+
+// commitCache keeps worktrees' last commit times for a few minutes, since
+// the picker reloads every few seconds.
+var commitCache = struct {
+	sync.Mutex
+	m map[string]cachedCommit
+}{m: map[string]cachedCommit{}}
+
+type cachedCommit struct {
+	at, read time.Time
+}
+
+// LastCommit is when a worktree's HEAD was committed; zero when unknown.
+func LastCommit(path string) time.Time {
+	commitCache.Lock()
+	c, ok := commitCache.m[path]
+	commitCache.Unlock()
+	if ok && time.Since(c.read) < 5*time.Minute {
+		return c.at
+	}
+	var at time.Time
+	if out, err := exec.Command("git", "-C", path, "log", "-1", "--format=%ct").Output(); err == nil {
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil {
+			at = time.Unix(n, 0)
+		}
+	}
+	commitCache.Lock()
+	commitCache.m[path] = cachedCommit{at, time.Now()}
+	commitCache.Unlock()
+	return at
 }
 
 // rank orders sections: needs you, done, working, idle, then the hidden
@@ -196,8 +256,10 @@ func Load(st *store.Store) ([]*Item, error) {
 			LastPrompt: a.Info.LastPrompt, LastReply: a.Info.LastReply,
 		})
 	}
+	now := time.Now()
 	for _, it := range items {
 		sortAgents(it.Agents)
+		rollUp(it, now, LastCommit)
 	}
 	Sort(items)
 	return items, nil

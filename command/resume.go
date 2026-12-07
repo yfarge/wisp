@@ -10,6 +10,7 @@ import (
 	"ws/session"
 	"ws/setup"
 	"ws/tmux"
+	"ws/workspace"
 	"ws/worktree"
 )
 
@@ -39,6 +40,11 @@ func RunResume(args []string) {
 		fatal("failed to load config: %v", err)
 	}
 	sessionName := ws.SessionName()
+	if ws.Archived {
+		if err := workspace.SetArchived(st, ws.SessionID, false); err != nil {
+			fatal("%v", err)
+		}
+	}
 	log.Debug("resuming workspace", "name", name, "session", sessionName, "worktree", ws.WorktreePath)
 
 	// A session that isn't running is rebuilt from its snapshot, or from

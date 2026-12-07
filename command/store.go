@@ -3,6 +3,7 @@ package command
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -30,6 +31,13 @@ func openStore() *store.Store {
 			fmt.Fprintf(os.Stderr, " (%d whose worktree is missing)", len(rep.Missing))
 		}
 		fmt.Fprintf(os.Stderr, "; the JSON records are kept in %s\n", rep.MovedTo)
+		if cfg, err := config.Load(); err == nil {
+			if rep, err := workspace.Adopt(st, cfg.WorktreeDir, worktree.IsWorktree, repoOf, false); err != nil {
+				fmt.Fprintf(os.Stderr, "ws: warning: adopting worktrees: %v\n", err)
+			} else if len(rep.Adopted) > 0 {
+				fmt.Fprintf(os.Stderr, "ws: adopted %d %s with no record, as archived (ws list --all shows them, ws prune cleans up)\n", len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"))
+			}
+		}
 	}
 	if _, err := st.Backup(time.Now()); err != nil {
 		fmt.Fprintf(os.Stderr, "ws: warning: daily backup failed: %v\n", err)
@@ -83,4 +91,13 @@ func currentWorkspace(st *store.Store) *workspace.Workspace {
 	}
 	fatal("not in a workspace; name one")
 	return nil
+}
+
+// repoOf is a worktree's repo, from its origin remote.
+func repoOf(path string) string {
+	out, err := exec.Command("git", "-C", path, "config", "--get", "remote.origin.url").Output()
+	if err != nil {
+		return ""
+	}
+	return config.NormalizeRemoteURL(strings.TrimSpace(string(out)))
 }

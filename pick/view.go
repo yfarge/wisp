@@ -341,6 +341,7 @@ func helpText() string {
 
   ` + bold.Render("On the selected workspace") + `
   s             run setup again      c   create a workspace in its repo
+  a             archive: stop it, keep everything, hide it
   x             remove (refuses to lose work)
 
   ` + bold.Render("Anywhere") + `

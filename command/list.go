@@ -4,11 +4,12 @@ package command
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
-	"strings"
 	"text/tabwriter"
+	"time"
 
+	"ws/pick"
 	"ws/tmux"
 	"ws/workspace"
 )
@@ -19,14 +20,19 @@ type listEntry struct {
 	Branch     string `json:"branch"`
 	Path       string `json:"path"`
 	TmuxActive bool   `json:"tmux_active"`
+	Number     int    `json:"number,omitempty"`
+	Archived   bool   `json:"archived"`
+	Dormant    bool   `json:"dormant"`
 }
 
+// RunList is `ws list [--all] [--json]`. Archived workspaces show only
+// with --all.
 func RunList(args []string) {
-	jsonOutput := false
-	for _, arg := range args {
-		if arg == "--json" {
-			jsonOutput = true
-		}
+	args, jsonOutput := takeFlag(args, "--json")
+	args, all := takeFlag(args, "--all")
+	if len(args) > 0 {
+		fmt.Fprintln(os.Stderr, "usage: ws list [--all] [--json]")
+		os.Exit(1)
 	}
 
 	st := openStore()
@@ -36,56 +42,67 @@ func RunList(args []string) {
 		fatal("failed to list workspaces: %v", err)
 	}
 
+	now := time.Now()
 	entries := make([]listEntry, 0, len(workspaces))
 	for _, ws := range workspaces {
-		sessionName := ws.SessionName()
-		entry := listEntry{
+		live := tmux.SessionExists(ws.SessionName())
+		var commit time.Time
+		if !live && !ws.Archived {
+			commit = pick.LastCommit(ws.WorktreePath)
+		}
+		entries = append(entries, listEntry{
 			Name:       ws.Name,
 			Repo:       ws.Repo,
-			Branch:     detectBranch(ws.WorktreePath),
+			Branch:     pick.Branch(ws.WorktreePath),
 			Path:       ws.WorktreePath,
-			TmuxActive: tmux.SessionExists(sessionName),
-		}
-		entries = append(entries, entry)
+			TmuxActive: live,
+			Number:     ws.Number,
+			Archived:   ws.Archived,
+			Dormant:    !ws.Archived && workspace.Dormant(now, workspace.DormantAfter, live, ws.LastActivity, commit),
+		})
 	}
-
+	entries = visible(entries, all)
 	if jsonOutput {
 		printJSON(entries)
 	} else {
-		printTable(entries)
+		printTable(os.Stdout, entries)
 	}
 }
 
-func detectBranch(wtPath string) string {
-	out, err := exec.Command("git", "-C", wtPath, "branch", "--show-current").Output()
-	if err != nil {
-		return "(unknown)"
+// visible drops archived workspaces unless all.
+func visible(entries []listEntry, all bool) []listEntry {
+	out := []listEntry{}
+	for _, e := range entries {
+		if all || !e.Archived {
+			out = append(out, e)
+		}
 	}
-	return strings.TrimSpace(string(out))
+	return out
 }
 
-func printTable(entries []listEntry) {
+func printTable(out io.Writer, entries []listEntry) {
 	if len(entries) == 0 {
-		fmt.Println("No workspaces found.")
+		fmt.Fprintln(out, "No workspaces found.")
 		return
 	}
-
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tREPO\tBRANCH\tPATH\tTMUX")
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tREPO\tBRANCH\tPATH\tSTATE")
 	for _, e := range entries {
-		status := "inactive"
-		if e.TmuxActive {
-			status = "active"
+		state := "no session"
+		switch {
+		case e.Archived:
+			state = "archived"
+		case e.TmuxActive:
+			state = "active"
+		case e.Dormant:
+			state = "☾ dormant"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Repo, e.Branch, e.Path, status)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Repo, e.Branch, e.Path, state)
 	}
 	w.Flush()
 }
 
 func printJSON(entries []listEntry) {
-	if entries == nil {
-		entries = []listEntry{}
-	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	enc.Encode(entries)

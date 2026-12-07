@@ -163,3 +163,48 @@ func TestImportWithNoFolderDoesNothing(t *testing.T) {
 		t.Errorf("report = %+v, want empty", rep)
 	}
 }
+
+func TestAdoptRecordsUnrecordedWorktreesAsArchived(t *testing.T) {
+	st := testStore(t)
+	root := t.TempDir()
+	mk := func(rel string, git bool) string {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if git {
+			os.WriteFile(filepath.Join(p, ".git"), []byte("gitdir: /x\n"), 0o644)
+		}
+		return p
+	}
+	mk("backend/a", true)
+	recorded := mk("backend/b", true)
+	mk("backend/empty", false)
+	mk("backend/has.dot", true)
+	mk("frontend/x", true)
+	mustCreate(t, st, &Workspace{Name: "b", Repo: "github.com/acme/backend", RepoName: "backend", WorktreePath: recorded})
+	isWorktree := func(p string) bool { _, err := os.Stat(filepath.Join(p, ".git")); return err == nil }
+	repoOf := func(p string) string { return "github.com/acme/" + filepath.Base(filepath.Dir(p)) }
+
+	rep, err := Adopt(st, root, isWorktree, repoOf, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := List(st); len(all) != 1 {
+		t.Fatalf("a dry run adopted: %d records", len(all))
+	}
+	rep, err = Adopt(st, root, isWorktree, repoOf, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(rep.Adopted, " ") != "backend/a frontend/x" || strings.Join(rep.BadName, " ") != "backend/has.dot" {
+		t.Errorf("report = %+v", rep)
+	}
+	a, err := Resolve(st, "backend/a", "")
+	if err != nil || !a.Archived || !a.Adopted || a.Repo != "github.com/acme/backend" || a.Number != 0 {
+		t.Errorf("adopted = %+v, %v", a, err)
+	}
+	if rep, _ := Adopt(st, root, isWorktree, repoOf, false); len(rep.Adopted) != 0 {
+		t.Errorf("adopted twice: %v", rep.Adopted)
+	}
+}

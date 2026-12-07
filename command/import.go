@@ -40,6 +40,7 @@ func RunImport(args []string) {
 	if dryRun {
 		verb = "would import"
 	}
+	defer adoptWorktrees(st, dryRun)
 	if len(rep.Imported)+len(rep.Skipped) == 0 {
 		fmt.Printf("ws: no JSON records in %s; nothing to import\n", dir)
 		return
@@ -62,4 +63,25 @@ func printNames(label string, names []string) {
 	for _, n := range names {
 		fmt.Printf("    %s\n", n)
 	}
+}
+
+// adoptWorktrees records the worktrees under worktree_dir that have no
+// record, as archived.
+func adoptWorktrees(st *store.Store, dryRun bool) {
+	cfg := loadConfig()
+	rep, err := workspace.Adopt(st, cfg.WorktreeDir, worktree.IsWorktree, repoOf, dryRun)
+	if err != nil {
+		fatal("adopting worktrees: %v", err)
+	}
+	verb := "adopted"
+	if dryRun {
+		verb = "would adopt"
+	}
+	if len(rep.Adopted) > 0 {
+		fmt.Printf("ws: %s %d %s under %s with no record, as archived:\n", verb, len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"), cfg.WorktreeDir)
+		for _, n := range rep.Adopted {
+			fmt.Printf("    %s\n", n)
+		}
+	}
+	printNames("not adopted: the folder name can't be a workspace name", rep.BadName)
 }

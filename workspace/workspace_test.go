@@ -232,3 +232,54 @@ func TestSessionNameNoRepo(t *testing.T) {
 		t.Errorf("SessionName() = %q, want %q", got, "my-feature")
 	}
 }
+
+func TestArchiveHidesAndResumeBringsBack(t *testing.T) {
+	st := testStore(t)
+	w := mustCreate(t, st, newWorkspace("backend", "a"))
+	if err := SetArchived(st, w.SessionID, true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := Resolve(st, "backend/a", "")
+	if !got.Archived {
+		t.Fatal("not archived")
+	}
+	SetArchived(st, w.SessionID, false)
+	if got, _ := Resolve(st, "backend/a", ""); got.Archived {
+		t.Error("still archived after unarchiving")
+	}
+}
+
+func TestTouchKeepsTheLatestActivity(t *testing.T) {
+	st := testStore(t)
+	w := mustCreate(t, st, newWorkspace("backend", "a"))
+	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	Touch(st, w.SessionID, t1)
+	Touch(st, w.SessionID, t1.Add(-time.Hour)) // an older report changes nothing
+	got, _ := Resolve(st, "backend/a", "")
+	if !got.LastActivity.Equal(t1) {
+		t.Errorf("LastActivity = %v, want %v", got.LastActivity, t1)
+	}
+}
+
+func TestDormantMeansNoSessionAndNothingFor30Days(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	old, recent := now.AddDate(0, 0, -31), now.AddDate(0, 0, -3)
+	cases := []struct {
+		name             string
+		live             bool
+		activity, commit time.Time
+		want             bool
+	}{
+		{"untouched and no session", false, old, old, true},
+		{"a session keeps it awake", true, old, old, false},
+		{"recent activity", false, recent, old, false},
+		{"a recent commit", false, old, recent, false},
+		{"never touched, old commit", false, time.Time{}, old, true},
+		{"nothing known", false, time.Time{}, time.Time{}, false},
+	}
+	for _, c := range cases {
+		if got := Dormant(now, 30*24*time.Hour, c.live, c.activity, c.commit); got != c.want {
+			t.Errorf("%s: Dormant = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

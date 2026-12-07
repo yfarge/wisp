@@ -56,6 +56,10 @@ func main() {
 		command.RunTmuxInit(filtered[1:])
 	case "install-hooks":
 		command.RunInstallHooks(filtered[1:])
+	case "prune":
+		command.RunPrune(filtered[1:])
+	case "archive":
+		command.RunArchive(filtered[1:])
 	case "snapshot":
 		command.RunSnapshot(filtered[1:])
 	case "_watch-agent":
@@ -84,9 +88,11 @@ func printUsage() {
 
 Usage:
   ws add <name> [base-ref]
-  ws remove <name>
+  ws remove <name> [--force] [--delete-branch]
+  ws archive <name>
+  ws prune [--yes] [--older-than <days>]
   ws resume <name> | --all
-  ws list [--json]
+  ws list [--all] [--json]
   ws info <name>
   ws pick
   ws setup [name]
@@ -104,10 +110,13 @@ Flags:
 
 Commands:
   add        Create a workspace (worktree + tmux session)
-  remove     Remove a workspace and its resources
+  remove     Remove a workspace, its worktree and folder (refuses to lose work without --force;
+             the branch stays unless --delete-branch, and only if it's merged)
+  archive    Stop a workspace's session and hide it, keeping everything; ws resume brings it back
+  prune      List workspaces untouched for 30 days; --yes asks to archive or remove each
   resume     Switch to a workspace, rebuilding its session from its snapshot if it
              isn't running; --all restores every session tmux lost
-  list       List all workspaces
+  list       List workspaces (--all includes archived ones); ☾ marks dormant ones
   info       Show a workspace in full: path, branch, windows, agents, setup
   pick       The workspace picker (prefix + s runs it, always open, in session _ws)
   setup      Run setup again (in the session's setup window when it's running)

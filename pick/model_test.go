@@ -22,9 +22,13 @@ func (f *fakeActions) Switch(it *Item, pane string) error {
 	f.calls = append(f.calls, "switch "+it.Key+" "+pane)
 	return nil
 }
-func (f *fakeActions) Leave()                   { f.calls = append(f.calls, "leave") }
-func (f *fakeActions) Remove(it *Item) error    { f.calls = append(f.calls, "remove "+it.Key); return nil }
-func (f *fakeActions) Rerun(it *Item) error     { f.calls = append(f.calls, "setup "+it.Key); return nil }
+func (f *fakeActions) Leave()                { f.calls = append(f.calls, "leave") }
+func (f *fakeActions) Remove(it *Item) error { f.calls = append(f.calls, "remove "+it.Key); return nil }
+func (f *fakeActions) Rerun(it *Item) error  { f.calls = append(f.calls, "setup "+it.Key); return nil }
+func (f *fakeActions) Archive(it *Item) error {
+	f.calls = append(f.calls, "archive "+it.Key)
+	return nil
+}
 func (f *fakeActions) Unsaved(*Item) (int, int) { return f.dirty, f.unpushed }
 func (f *fakeActions) Create(from *Item, name string) error {
 	f.calls = append(f.calls, "create "+name+" from "+from.Key)
@@ -361,5 +365,16 @@ func TestRemoveAllowsUnpushedCommitsSinceTheBranchStays(t *testing.T) {
 	line := bottomLine(m)
 	if !strings.Contains(line, "remove frontend/old-wait?") || !strings.Contains(line, "branch stays") {
 		t.Errorf("line = %q", line)
+	}
+}
+
+func TestArchivePutsTheSelectedWorkspaceAway(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	press(m, "a")
+	if len(acts.calls) != 1 || acts.calls[0] != "archive frontend/old-wait" {
+		t.Errorf("calls = %q", acts.calls)
+	}
+	if !strings.Contains(bottomLine(m), "archived frontend/old-wait") {
+		t.Errorf("line = %q", bottomLine(m))
 	}
 }
