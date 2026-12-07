@@ -37,6 +37,8 @@ The first `wisp` command moves the old JSON records (`~/.config/wisp/workspaces/
 
 ```
 wisp add <name> [base-ref]     create a workspace from the repo you're in and switch to it
+                               (a branch with a remote copy, such as main, starts from
+                               origin/main, fetched first)
 wisp add <name> --repos a,b    create a task: a worktree of each repo, in one session
 wisp resume <name>             switch to it, rebuilding its session if it isn't running
 wisp resume --all              after tmux restarts: bring back every session it lost
@@ -93,7 +95,7 @@ Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` f
   - stops whatever still listens in the workspace's port block;
   - removes the worktree and its folder, and frees the number.
 
-  It refuses uncommitted changes, or commits that no remote has, unless you pass `--force`. The branch stays; `--delete-branch` deletes it if it's merged.
+  It refuses uncommitted changes, or commits that no remote has, unless you pass `--force`. The branch stays; `--delete-branch` deletes it if it's merged into the base branch (as the remote has it), its own upstream or the remote's default branch. A squash-merged branch doesn't count: its commits aren't in main.
 - **Dormant** (☾) means no session and no activity for 30 days. Activity is a status change, a focus, or a commit.
 - **Prune:** `wisp prune` lists dormant and long-untouched archived workspaces, and records whose worktree is gone. It shows their unsaved work and disk use. `wisp prune --yes` asks about each: archive, remove or skip. It never forces a removal.
 
@@ -122,8 +124,9 @@ Other agents can record their own resume command with `wisp pane set-resume -- <
 `~/.config/wisp/config.toml`:
 
 ```toml
-worktree_dir = "~/worktrees"
-exec         = "mise exec --"        # in front of every setup command and hook
+worktree_dir     = "~/worktrees"
+default_base_ref = "main"            # what wisp add branches from (else the current HEAD)
+exec             = "mise exec --"    # in front of every setup command and hook
 
 [[windows]]
 name    = "claude"

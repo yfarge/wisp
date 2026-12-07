@@ -21,7 +21,8 @@ func IsWorktree(path string) bool {
 
 // Create creates a git worktree at path. If branchName already exists as a
 // branch, it checks it out. Otherwise, creates a new branch with -b.
-// baseRef is the starting point (empty string = HEAD).
+// baseRef is the starting point (empty string = HEAD); a branch with a
+// remote copy starts from the remote's, fetched first (see StartPoint).
 func Create(path string, branchName string, baseRef string) error {
 	return CreateIn("", path, branchName, baseRef)
 }
@@ -45,7 +46,9 @@ func CreateIn(repoDir, path, branchName, baseRef string) error {
 	if branchExists {
 		cmd = git("worktree", "add", path, branchName)
 	} else if baseRef != "" {
-		cmd = git("worktree", "add", "-b", branchName, path, baseRef)
+		// --no-track: a branch started from origin/main mustn't pull or
+		// push main.
+		cmd = git("worktree", "add", "--no-track", "-b", branchName, path, StartPoint(repoDir, baseRef))
 	} else {
 		cmd = git("worktree", "add", "-b", branchName, path)
 	}

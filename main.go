@@ -158,7 +158,7 @@ daily backup in backups/ beside it, the newest 7 kept.
 
 Examples:
   wisp add my-feature              # branch off HEAD (or config default)
-  wisp add my-feature main         # branch off main
+  wisp add my-feature main         # branch off main (origin's, fetched first)
   wisp remove my-feature           # tear down workspace
   wisp add ENG-1 --repos backend,frontend   # a task across two repos
   wisp rename ENG-1 ENG-2 --branch       # after wisp archive ENG-1

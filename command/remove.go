@@ -24,7 +24,8 @@ const removeUsage = "usage: wisp remove <name> [--force] [--delete-branch] [--ta
 // the session, runs the hooks, stops whatever listens in the workspace's
 // port block, removes the worktree and its folder, and deletes the record,
 // which frees the number. The branch stays unless --delete-branch, and
-// only if it's merged.
+// only if it's merged into the base branch (as the remote has it), its
+// upstream or the remote's default branch.
 func RunRemove(args []string) {
 	args, force := takeFlag(args, "--force")
 	args, deleteBranch := takeFlag(args, "--delete-branch")
@@ -226,9 +227,8 @@ func cleanup(name string, deleteBranch bool) {
 	}
 
 	if branch != "" && repoDir != "" {
-		if out, err := exec.Command("git", "-C", repoDir, "branch", "-d", branch).CombinedOutput(); err != nil {
-			msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-			fmt.Fprintf(os.Stderr, "wisp: kept branch %s: %s\n", branch, strings.TrimPrefix(msg, "error: "))
+		if err := worktree.DeleteMergedBranch(repoDir, branch, cfg.DefaultBaseRef); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: kept branch %s: %v\n", branch, err)
 		} else {
 			fmt.Printf("wisp: deleted branch %s\n", branch)
 		}
