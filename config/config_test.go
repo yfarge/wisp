@@ -180,3 +180,21 @@ setup = ["pnpm install", "pnpm setup:cert"]
 		t.Errorf("SetupFor(other) = %q, want only the global command", got)
 	}
 }
+
+func TestConfiguredWindowsReplaceTheDefaultsWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte("[[windows]]\nname = \"claude\"\n\n[[windows]]\nname = \"shell\"\n"), 0o644)
+
+	cfg, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Windows) != 2 {
+		t.Fatalf("windows = %+v, want 2", cfg.Windows)
+	}
+	for _, w := range cfg.Windows {
+		if w.Command != "" {
+			t.Errorf("window %q got command %q from the defaults", w.Name, w.Command)
+		}
+	}
+}

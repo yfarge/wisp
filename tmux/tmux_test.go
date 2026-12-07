@@ -98,3 +98,55 @@ func TestWindowExistsIsFalseForAnotherName(t *testing.T) {
 		t.Error("WindowExists = true for a window that was never made")
 	}
 }
+
+func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("backend/p", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	SetSessionOption("backend/p", "@ws_session", "sess1234")
+	panes, err := ListPanes()
+	if err != nil || len(panes) != 1 {
+		t.Fatalf("ListPanes = %+v, %v", panes, err)
+	}
+	p := panes[0]
+	if p.ID == "" || p.PID == 0 || p.Window == "" || p.Session != "backend/p" || p.WsSession != "sess1234" || p.WsPane != "" {
+		t.Errorf("listed pane = %+v", p)
+	}
+	if err := SetPaneOption(p.ID, "@ws_pane", "pane5678"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := PaneInfo(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.WsPane != "pane5678" || got.WsSession != "sess1234" || got.ID != p.ID || got.Window != p.Window {
+		t.Errorf("PaneInfo = %+v", got)
+	}
+	if got.Looking {
+		t.Error("Looking = true with no client attached")
+	}
+}
+
+func TestWindowOptionRoundTrip(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("backend/o", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	panes, _ := ListPanes()
+	w := panes[0].Window
+	if err := SetWindowOption(w, "@ws_icon", "!"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := command("show-options", "-wv", "-t", w, "@ws_icon").Output()
+	if strings.TrimSpace(string(out)) != "!" {
+		t.Errorf("@ws_icon = %q", out)
+	}
+	if err := SetWindowOption(w, "@ws_icon", ""); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = command("show-options", "-wv", "-t", w, "@ws_icon").Output()
+	if strings.TrimSpace(string(out)) != "" {
+		t.Errorf("@ws_icon after unset = %q", out)
+	}
+}

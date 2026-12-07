@@ -60,7 +60,7 @@ func Begin(st *store.Store, w *workspace.Workspace) (int64, error) {
 	logPath := filepath.Join(dir, fmt.Sprintf("setup-%s-%s-%s.log", name, now.Format("20060102-150405"), store.NewID()))
 	res, err := st.DB.Exec(
 		`INSERT INTO setup_runs (workspace_id, started_at, log_path) VALUES (?, ?, ?)`,
-		w.ID, now.UTC().Format(time.RFC3339Nano), logPath)
+		w.ID, store.Stamp(now), logPath)
 	if err != nil {
 		return 0, err
 	}

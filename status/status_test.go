@@ -1,0 +1,259 @@
+package status
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"ws/store"
+	"ws/workspace"
+)
+
+type fixture struct {
+	st *store.Store
+	ws *workspace.Workspace
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	w := &workspace.Workspace{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", WorktreePath: t.TempDir()}
+	if err := workspace.Create(st, w); err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{st: st, ws: w}
+}
+
+func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
+	t.Helper()
+	if err := Register(f.st, Pane{ID: id, SessionID: f.ws.SessionID, TmuxPane: tmuxPane, Window: window}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *fixture) set(t *testing.T, id string, s Status, reason string) bool {
+	t.Helper()
+	changed, err := Set(f.st, Change{PaneID: id, Status: s, Reason: reason, Agent: "claude", Source: SourceHook})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return changed
+}
+
+func (f *fixture) events(t *testing.T, id string) []Event {
+	t.Helper()
+	ev, err := Events(f.st, id, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ev
+}
+
+func TestSetRecordsAnEventOnlyWhenTheStatusChanges(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+
+	if !f.set(t, "p1", Working, "") {
+		t.Error("first status not reported as a change")
+	}
+	if f.set(t, "p1", Working, "") {
+		t.Error("the same status again reported as a change")
+	}
+	if !f.set(t, "p1", NeedsYou, ReasonApproval) {
+		t.Error("working → needs you not reported as a change")
+	}
+	if !f.set(t, "p1", NeedsYou, ReasonQuestion) {
+		t.Error("a new reason not reported as a change")
+	}
+
+	ev := f.events(t, "p1")
+	if len(ev) != 3 {
+		t.Fatalf("events = %d, want 3: %+v", len(ev), ev)
+	}
+	last := ev[0] // newest first
+	if last.From != NeedsYou || last.To != NeedsYou || last.Reason != ReasonQuestion || last.Source != SourceHook {
+		t.Errorf("newest event = %+v", last)
+	}
+}
+
+func TestSetRegistersAnUnknownPane(t *testing.T) {
+	f := newFixture(t)
+	_, err := Set(f.st, Change{PaneID: "p9", SessionID: f.ws.SessionID, TmuxPane: "%9", Window: "@2", Status: Working, Source: SourceHook})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Get(f.st, "p9")
+	if err != nil || p == nil {
+		t.Fatalf("Get = %v, %v", p, err)
+	}
+	if p.Status != Working || p.Window != "@2" || p.TmuxPane != "%9" {
+		t.Errorf("pane = %+v", p)
+	}
+}
+
+func TestDoneIsUnseenAndSeenMakesItIdle(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	f.set(t, "p1", Done, "")
+
+	changed, err := Seen(f.st, "p1")
+	if err != nil || !changed {
+		t.Fatalf("Seen = %v, %v", changed, err)
+	}
+	if p, _ := Get(f.st, "p1"); p.Status != Idle {
+		t.Errorf("status after seen = %q, want idle", p.Status)
+	}
+	if ev := f.events(t, "p1"); ev[0].Source != SourceFocus {
+		t.Errorf("seen event source = %q, want focus", ev[0].Source)
+	}
+
+	f.set(t, "p1", NeedsYou, ReasonApproval)
+	if changed, _ := Seen(f.st, "p1"); changed {
+		t.Error("looking at a pane cleared needs you; only answering should")
+	}
+}
+
+func TestClearRemovesTheStatus(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	f.set(t, "p1", Working, "")
+	if _, err := Set(f.st, Change{PaneID: "p1", Status: None, Source: SourceHook}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, "p1"); p.Status != None {
+		t.Errorf("status = %q, want none", p.Status)
+	}
+}
+
+func TestMostUrgentOrdersNeedsYouDoneWorkingIdle(t *testing.T) {
+	cases := []struct {
+		in   []Status
+		want Status
+	}{
+		{[]Status{Idle, Working}, Working},
+		{[]Status{Working, Done}, Done},
+		{[]Status{Done, NeedsYou, Working}, NeedsYou},
+		{[]Status{None, Idle}, Idle},
+		{nil, None},
+	}
+	for _, c := range cases {
+		if got := MostUrgent(c.in...); got != c.want {
+			t.Errorf("MostUrgent(%v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestWindowIconIsTheMostUrgentPanesIcon(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "a", "%1", "@1")
+	f.register(t, "b", "%2", "@1")
+	f.register(t, "c", "%3", "@2")
+	f.set(t, "a", Working, "")
+	f.set(t, "b", NeedsYou, ReasonQuestion)
+	f.set(t, "c", Idle, "")
+
+	if got, _ := WindowIcon(f.st, "@1"); got != Icon(NeedsYou, ReasonQuestion) {
+		t.Errorf("@1 icon = %q, want the question icon", got)
+	}
+	if got, _ := WindowIcon(f.st, "@2"); got != "" {
+		t.Errorf("idle window icon = %q, want none", got)
+	}
+}
+
+func TestIcons(t *testing.T) {
+	for _, c := range []struct {
+		s      Status
+		reason string
+		glyph  string
+	}{
+		{NeedsYou, ReasonApproval, "!"},
+		{NeedsYou, ReasonQuestion, "?"},
+		{NeedsYou, "failed: rate_limit", "✗"},
+		{NeedsYou, ReasonSetupFailed, "✗"},
+		{Done, "", "✓"},
+		{Working, "", "●"},
+		{Idle, "", ""},
+	} {
+		got := Glyph(c.s, c.reason)
+		if got != c.glyph {
+			t.Errorf("Glyph(%s, %q) = %q, want %q", c.s, c.reason, got, c.glyph)
+		}
+	}
+}
+
+func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
+	f := newFixture(t)
+	other := &workspace.Workspace{Name: "other", Repo: "github.com/acme/frontend", RepoName: "frontend", WorktreePath: t.TempDir()}
+	if err := workspace.Create(f.st, other); err != nil {
+		t.Fatal(err)
+	}
+	third := &workspace.Workspace{Name: "third", Repo: "github.com/acme/frontend", RepoName: "frontend", WorktreePath: t.TempDir()}
+	if err := workspace.Create(f.st, third); err != nil {
+		t.Fatal(err)
+	}
+	Register(f.st, Pane{ID: "o1", SessionID: other.SessionID, TmuxPane: "%5", Window: "@5"})
+	Register(f.st, Pane{ID: "t1", SessionID: third.SessionID, TmuxPane: "%6", Window: "@6"})
+	f.register(t, "a", "%1", "@1")
+	f.register(t, "b", "%2", "@1")
+
+	f.set(t, "o1", Done, "")
+	time.Sleep(5 * time.Millisecond)
+	f.set(t, "a", NeedsYou, ReasonApproval)
+	time.Sleep(5 * time.Millisecond)
+	f.set(t, "b", NeedsYou, ReasonQuestion)
+	f.set(t, "t1", Working, "")
+
+	q, err := Queue(f.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q) != 2 {
+		t.Fatalf("queue = %+v, want 2 sessions", q)
+	}
+	if q[0].Session != "backend/feat" || q[0].Status != NeedsYou || q[0].Count != 2 || q[0].TmuxPane != "%1" {
+		t.Errorf("first = %+v, want backend/feat needing you twice, oldest pane %%1", q[0])
+	}
+	if q[1].Session != "frontend/other" || q[1].Status != Done {
+		t.Errorf("second = %+v, want frontend/other done", q[1])
+	}
+}
+
+func TestPruneEventsKeepsTheLastSevenDays(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	f.set(t, "p1", Working, "")
+	f.st.DB.Exec(`UPDATE status_events SET at = ?`, time.Now().Add(-8*24*time.Hour).UTC().Format(time.RFC3339Nano))
+	f.set(t, "p1", Done, "")
+
+	if err := PruneEvents(f.st, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ev := f.events(t, "p1"); len(ev) != 1 || ev[0].To != Done {
+		t.Errorf("events after prune = %+v, want only the recent one", ev)
+	}
+}
+
+func TestSaveAgentKeepsWhatIsKnownAndFillsTheRest(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	at := time.Date(2026, 11, 19, 16, 10, 37, 0, time.UTC)
+	if err := SaveAgent(f.st, "p1", AgentInfo{SessionID: "s1", TranscriptPath: "/t.jsonl", Title: "Fix it", Recap: "Recap.", RecapAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	// A later report without a title or recap keeps the old ones.
+	if err := SaveAgent(f.st, "p1", AgentInfo{SessionID: "s1", LastPrompt: "why?", LastReply: "because"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetAgent(f.st, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := AgentInfo{SessionID: "s1", TranscriptPath: "/t.jsonl", Title: "Fix it", Recap: "Recap.", RecapAt: at, LastPrompt: "why?", LastReply: "because"}
+	if got != want {
+		t.Errorf("agent = %+v\nwant    %+v", got, want)
+	}
+}

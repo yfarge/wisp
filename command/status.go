@@ -1,0 +1,518 @@
+package command
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"ws/claude"
+	"ws/notify"
+	"ws/status"
+	"ws/store"
+	"ws/tmux"
+)
+
+// notifyDelay is how long a status must hold before it's notified.
+const notifyDelay = 2 * time.Second
+
+// settle is how old a status must be before the 5-second check corrects
+// it, so a hook and the check racing can't flip it.
+const settle = 3 * time.Second
+
+// quietStore opens ws.db for the commands tmux and Claude run many times a
+// minute: no import, no backup, and no output when it fails.
+func quietStore() (*store.Store, error) { return store.Open(store.DefaultPath()) }
+
+// RunPane handles `ws pane <register|status|seen>`, the agent-agnostic
+// status commands. Each finds its pane through --pane or $TMUX_PANE.
+//
+//	ws pane register [%N]
+//	ws pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
+//	ws pane seen [%N]
+func RunPane(args []string) {
+	usage := func() {
+		fmt.Fprintln(os.Stderr, "usage: ws pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       ws pane register [%N]\n       ws pane seen [%N]")
+		os.Exit(1)
+	}
+	if len(args) < 1 {
+		usage()
+	}
+	target := os.Getenv("TMUX_PANE")
+	switch args[0] {
+	case "register", "seen":
+		if len(args) > 2 {
+			usage()
+		}
+		if len(args) == 2 {
+			target = args[1]
+		}
+		if target == "" {
+			return
+		}
+		st, err := quietStore()
+		if err != nil {
+			return
+		}
+		defer st.Close()
+		if args[0] == "register" {
+			registerPane(st, target)
+		} else {
+			markSeen(st, target)
+		}
+	case "status":
+		if len(args) < 2 {
+			usage()
+		}
+		s := status.Status(args[1])
+		if s == "none" {
+			s = status.None
+		}
+		switch s {
+		case status.None, status.Working, status.NeedsYou, status.Done, status.Idle:
+		default:
+			usage()
+		}
+		reason, agent := "", ""
+		for i := 2; i < len(args); i++ {
+			if i+1 >= len(args) {
+				usage()
+			}
+			switch args[i] {
+			case "--reason":
+				reason = args[i+1]
+			case "--agent":
+				agent = args[i+1]
+			case "--pane":
+				target = args[i+1]
+			default:
+				usage()
+			}
+			i++
+		}
+		if target == "" {
+			fatal("not in a tmux pane (no $TMUX_PANE); pass --pane")
+		}
+		st, err := quietStore()
+		if err != nil {
+			fatal("%v", err)
+		}
+		defer st.Close()
+		if _, err := report(st, target, status.Change{Status: s, Reason: reason, Agent: agent, Source: status.SourceHook}, true); err != nil {
+			fatal("%v", err)
+		}
+	default:
+		usage()
+	}
+}
+
+// registerPane tags a pane in a ws session with @ws_pane and records it.
+// It returns the pane, with WsPane "" when it isn't in a ws session.
+func registerPane(st *store.Store, target string) (tmux.Pane, error) {
+	p, err := tmux.PaneInfo(target)
+	if err != nil || p.WsSession == "" {
+		return p, err
+	}
+	if p.WsPane == "" {
+		p.WsPane = store.NewID()
+		if err := tmux.SetPaneOption(p.ID, "@ws_pane", p.WsPane); err != nil {
+			return p, err
+		}
+	}
+	return p, status.Register(st, status.Pane{ID: p.WsPane, SessionID: p.WsSession, TmuxPane: p.ID, Window: p.Window})
+}
+
+// tagPanes registers every pane of a session ws just built.
+func tagPanes(st *store.Store, session string) {
+	panes, err := tmux.ListPanes()
+	if err != nil {
+		return
+	}
+	for _, p := range panes {
+		if p.Session == session {
+			registerPane(st, p.ID)
+		}
+	}
+}
+
+// report applies a status change to the pane target, updates the window's
+// icon, and, when asked, notifies after notifyDelay. Panes outside ws
+// sessions are left alone.
+func report(st *store.Store, target string, c status.Change, notifyChange bool) (bool, error) {
+	p, err := registerPane(st, target)
+	if err != nil || p.WsPane == "" {
+		return false, err
+	}
+	c.PaneID, c.SessionID, c.TmuxPane, c.Window = p.WsPane, p.WsSession, p.ID, p.Window
+	if c.Status == status.Done && p.Looking {
+		c.Status = status.Idle // you watched it finish
+	}
+	changed, err := status.Set(st, c)
+	if err != nil || !changed {
+		return changed, err
+	}
+	refreshIcon(st, p.Window)
+	if notifyChange && (c.Status == status.NeedsYou || c.Status == status.Done) {
+		if cur, err := status.Get(st, p.WsPane); err == nil && cur != nil {
+			spawnNotify(p.WsPane, cur.StatusSince)
+		}
+	}
+	return true, nil
+}
+
+func refreshIcon(st *store.Store, window string) {
+	if window == "" {
+		return
+	}
+	if icon, err := status.WindowIcon(st, window); err == nil {
+		tmux.SetWindowOption(window, "@ws_icon", icon)
+	}
+}
+
+func markSeen(st *store.Store, target string) {
+	p, err := tmux.PaneInfo(target)
+	if err != nil || p.WsPane == "" {
+		return
+	}
+	if changed, _ := status.Seen(st, p.WsPane); changed {
+		refreshIcon(st, p.Window)
+	}
+}
+
+// RunHook handles `ws hook claude <event>`, which Claude Code's hooks
+// call with the event's JSON on stdin. It never fails the hook: a status
+// problem must not get in the agent's way.
+func RunHook(args []string) {
+	if len(args) != 2 || args[0] != "claude" {
+		fmt.Fprintln(os.Stderr, "usage: ws hook claude <event>")
+		os.Exit(1)
+	}
+	event := args[1]
+	in, _ := claude.ParseInput(os.Stdin)
+	target := os.Getenv("TMUX_PANE")
+	if target == "" {
+		return
+	}
+	act := claude.Map(event, in)
+	if act.Kind == claude.Ignore {
+		return
+	}
+	st, err := quietStore()
+	if err != nil {
+		return
+	}
+	defer st.Close()
+
+	c := status.Change{Status: act.Status, Reason: act.Reason, Agent: "claude", Source: status.SourceHook}
+	if act.Kind == claude.Clear {
+		c.Status, c.Reason = status.None, ""
+	}
+	if _, err := report(st, target, c, true); err != nil {
+		fmt.Fprintf(os.Stderr, "ws: %v\n", err)
+		return
+	}
+
+	if event == "SessionStart" || act.Kind == claude.Stop {
+		p, err := tmux.PaneInfo(target)
+		if err != nil || p.WsPane == "" {
+			return
+		}
+		info := status.AgentInfo{SessionID: in.SessionID, TranscriptPath: in.TranscriptPath}
+		if act.Kind == claude.Stop && in.TranscriptPath != "" {
+			t := claude.ReadTranscript(in.TranscriptPath)
+			info.Title, info.Recap, info.RecapAt = t.Title, t.Recap, t.RecapAt
+			info.LastPrompt, info.LastReply = t.LastPrompt, t.LastReply
+		}
+		status.SaveAgent(st, p.WsPane, info)
+	}
+}
+
+// spawnNotify starts a detached `ws _notify`, which waits notifyDelay and
+// notifies if the status still holds.
+func spawnNotify(paneID string, since time.Time) {
+	cmd := exec.Command(exe(), "_notify", paneID, store.Stamp(since))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.Start() == nil {
+		cmd.Process.Release()
+	}
+}
+
+// RunNotify is `ws _notify <pane> <since>`.
+func RunNotify(args []string) {
+	if len(args) != 2 {
+		os.Exit(1)
+	}
+	time.Sleep(notifyDelay)
+	st, err := quietStore()
+	if err != nil {
+		return
+	}
+	defer st.Close()
+	p, err := status.Get(st, args[0])
+	if err != nil || p == nil || store.Stamp(p.StatusSince) != args[1] || p.TmuxPane == "" {
+		return // it changed since, or it's gone
+	}
+	if p.Status != status.NeedsYou && p.Status != status.Done {
+		return
+	}
+	info, err := tmux.PaneInfo(p.TmuxPane)
+	if err != nil || info.Looking {
+		return
+	}
+	msg := status.Describe(p.Status, p.Reason)
+	if a, err := status.GetAgent(st, p.ID); err == nil && a.Title != "" {
+		msg += " · " + a.Title
+	}
+	notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane})
+}
+
+// RunStatusLine is `ws status-line`, which tmux runs on every status-bar
+// redraw (every 5 s). It checks the statuses against Claude's own view,
+// then prints the sessions waiting on you.
+func RunStatusLine(args []string) {
+	st, err := quietStore()
+	if err != nil {
+		return
+	}
+	defer st.Close()
+	check(st, time.Now())
+	q, err := status.Queue(st)
+	if err != nil {
+		return
+	}
+	fmt.Print(queueLine(q))
+}
+
+// queueLine renders the queue for the status bar, at most five sessions.
+func queueLine(q []status.Entry) string {
+	if len(q) == 0 {
+		return ""
+	}
+	var parts []string
+	for i, e := range q {
+		if i == 5 {
+			parts = append(parts, fmt.Sprintf("#[dim]+%d#[default]", len(q)-5))
+			break
+		}
+		icon := status.Icon(e.Status, e.Reason)
+		if e.Count > 1 {
+			icon += fmt.Sprintf("#[fg=colour245]%d#[default]", e.Count)
+		}
+		parts = append(parts, icon+" "+e.Session)
+	}
+	return strings.Join(parts, "  ") + "  "
+}
+
+// check corrects pane statuses: panes that are gone lose their status, and
+// each Claude's status is checked against `claude agents --json`.
+func check(st *store.Store, now time.Time) {
+	panes, err := tmux.ListPanes()
+	if err != nil {
+		return
+	}
+	live := map[string]tmux.Pane{}
+	for _, p := range panes {
+		live[p.ID] = p
+	}
+
+	agents, agentsOK := claudeAgents()
+	byPane := map[string]claude.Agent{}
+	if agentsOK && len(agents) > 0 {
+		parents := processParents()
+		panePids := map[int]string{}
+		for _, p := range panes {
+			if p.WsSession != "" {
+				panePids[p.PID] = p.ID
+			}
+		}
+		for _, a := range agents {
+			if id := claude.PaneOf(a.PID, parents, panePids); id != "" {
+				byPane[id] = a
+			}
+		}
+	}
+
+	set := func(p tmux.Pane, s status.Status, reason string) {
+		if s == status.Done && p.Active && tmux.FocusedSessions()[p.Session] {
+			s = status.Idle
+		}
+		report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck}, false)
+	}
+
+	known, _ := status.Live(st)
+	seen := map[string]bool{}
+	for _, row := range known {
+		lp, ok := live[row.TmuxPane]
+		if !ok || lp.WsPane != row.ID {
+			status.Detach(st, row.ID, status.SourceCheck)
+			refreshIcon(st, row.Window)
+			continue
+		}
+		seen[lp.ID] = true
+		if row.Agent != "claude" || !agentsOK || now.Sub(row.StatusSince) < settle {
+			continue
+		}
+		a, ok := byPane[lp.ID]
+		if !ok { // Claude exited without SessionEnd
+			report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck}, false)
+			continue
+		}
+		if s, reason, change := claude.Correct(row.Status, row.Reason, a); change {
+			set(lp, s, reason)
+		}
+	}
+	// Claudes ws has no status for, like ones started before the hooks.
+	for id, a := range byPane {
+		if !seen[id] {
+			if s, reason, change := claude.Correct(status.None, "", a); change {
+				set(live[id], s, reason)
+			}
+		}
+	}
+	status.PruneEvents(st, now)
+}
+
+func claudeAgents() ([]claude.Agent, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "claude", "agents", "--json").Output()
+	if err != nil {
+		return nil, false
+	}
+	agents, err := claude.ParseAgents(out)
+	return agents, err == nil
+}
+
+func processParents() map[int]int {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	m := map[int]int{}
+	if err != nil {
+		return m
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 {
+			pid, _ := strconv.Atoi(f[0])
+			ppid, _ := strconv.Atoi(f[1])
+			m[pid] = ppid
+		}
+	}
+	return m
+}
+
+// RunJump is `ws jump` (prefix + N): switch to the pane waiting longest.
+func RunJump(args []string) {
+	st, err := quietStore()
+	if err != nil {
+		fatal("%v", err)
+	}
+	defer st.Close()
+	q, err := status.Queue(st)
+	if err != nil {
+		fatal("%v", err)
+	}
+	if len(q) == 0 {
+		tmux.Run("display-message", "ws: nothing is waiting on you")
+		return
+	}
+	if err := tmux.SwitchToPane(q[0].TmuxPane); err != nil {
+		fatal("%v", err)
+	}
+}
+
+// RunExplain is `ws explain <name | %N | pane id>`: a pane's recent status
+// events and where they came from, for a status that looks wrong.
+func RunExplain(args []string) {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "usage: ws explain <name | %N | pane id>")
+		os.Exit(1)
+	}
+	st := openStore()
+	defer st.Close()
+
+	var panes []*status.Pane
+	arg := args[0]
+	switch {
+	case strings.HasPrefix(arg, "%"):
+		if p, _ := status.ByTmuxPane(st, arg); p != nil {
+			panes = append(panes, p)
+		}
+	default:
+		if p, _ := status.Get(st, arg); p != nil {
+			panes = append(panes, p)
+		} else {
+			w := resolve(st, arg)
+			panes, _ = status.SessionPanes(st, w.SessionID)
+		}
+	}
+	if len(panes) == 0 {
+		fatal("no panes recorded for %s", arg)
+	}
+	for _, p := range panes {
+		where := p.TmuxPane
+		if where == "" {
+			where = "gone"
+		}
+		agent := p.Agent
+		if agent == "" {
+			agent = "no agent"
+		}
+		fmt.Printf("pane %s (%s, window %s, %s): %s", p.ID, where, p.Window, agent, status.Describe(p.Status, p.Reason))
+		if !p.StatusSince.IsZero() {
+			fmt.Printf(" since %s", p.StatusSince.Local().Format("Jan 2 15:04:05"))
+		}
+		fmt.Println()
+		events, _ := status.Events(st, p.ID, 15)
+		for _, e := range events {
+			fmt.Printf("  %s  %-6s %s → %s\n", e.At.Local().Format("Jan 2 15:04:05"), e.Source,
+				status.Describe(e.From, ""), status.Describe(e.To, e.Reason))
+		}
+	}
+}
+
+// RunTmuxInit is `ws tmux-init`, run from tmux.conf with
+// `run-shell "ws tmux-init"`. It sets up what status needs: pane ids for
+// windows and splits you add, focus tracking, the 5-second redraw, the
+// window icons, the queue on the right of the status bar, and prefix + N.
+// It's safe to run again.
+func RunTmuxInit(args []string) {
+	ws := shellQuote(exe())
+	cmds := [][]string{
+		{"set-option", "-g", "focus-events", "on"},
+		{"set-option", "-g", "status-interval", "5"},
+		{"set-hook", "-g", "after-new-window[90]", `run-shell -b "` + ws + ` pane register #{pane_id}"`},
+		{"set-hook", "-g", "after-split-window[90]", `run-shell -b "` + ws + ` pane register #{pane_id}"`},
+		{"set-hook", "-g", "pane-focus-in[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
+		{"set-hook", "-g", "client-session-changed[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
+		{"set-hook", "-g", "session-window-changed[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
+		{"bind-key", "N", "run-shell", "-b", ws + " jump"},
+	}
+	for _, c := range cmds {
+		if err := tmux.Run(c...); err != nil {
+			fatal("%v", err)
+		}
+	}
+	const icon = "#{?@ws_icon,#{@ws_icon} ,}"
+	for _, opt := range []string{"window-status-format", "window-status-current-format"} {
+		cur, _ := tmux.Output("show-options", "-gv", opt)
+		if !strings.Contains(cur, "@ws_icon") {
+			tmux.Run("set-option", "-g", opt, icon+cur)
+		}
+	}
+	right, _ := tmux.Output("show-options", "-gv", "status-right")
+	if !strings.Contains(right, "status-line") {
+		tmux.Run("set-option", "-g", "status-right", "#("+ws+" status-line)"+right)
+	}
+	if n, _ := tmux.Output("show-options", "-gv", "status-right-length"); atoi(n) < 120 {
+		tmux.Run("set-option", "-g", "status-right-length", "120")
+	}
+}
+
+func atoi(s string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(s))
+	return n
+}

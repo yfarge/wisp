@@ -75,7 +75,7 @@ func Create(st *store.Store, w *Workspace) error {
 		(id, session_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, sessionID, w.Repo, w.RepoName, w.Name, w.WorktreePath,
-		w.Archived, w.Adopted, w.Missing, w.CreatedAt.UTC().Format(time.RFC3339Nano)); err != nil {
+		w.Archived, w.Adopted, w.Missing, store.Stamp(w.CreatedAt)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

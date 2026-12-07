@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -204,4 +205,119 @@ func WindowExists(session, name string) bool {
 		}
 	}
 	return false
+}
+
+// Pane is a live tmux pane and the ws ids it carries.
+type Pane struct {
+	ID        string // %N
+	PID       int    // the pane's process, usually a shell
+	Window    string // @N
+	Session   string
+	WsPane    string // @ws_pane, "" until ws tags it
+	WsSession string // the session's @ws_session, "" outside ws sessions
+	Active    bool   // the active pane of the session's current window
+	Looking   bool   // Active, and a focused client shows the session
+}
+
+const paneFormat = "#{pane_id}\t#{pane_pid}\t#{window_id}\t#{session_name}\t#{@ws_pane}\t#{@ws_session}\t#{&&:#{pane_active},#{window_active}}"
+
+func parsePane(line string) (Pane, bool) {
+	f := strings.Split(line, "\t")
+	if len(f) != 7 {
+		return Pane{}, false
+	}
+	pid, _ := strconv.Atoi(f[1])
+	return Pane{ID: f[0], PID: pid, Window: f[2], Session: f[3], WsPane: f[4], WsSession: f[5], Active: f[6] == "1"}, true
+}
+
+// ListPanes lists every pane on the server.
+func ListPanes() ([]Pane, error) {
+	out, err := command("list-panes", "-a", "-F", paneFormat).Output()
+	if err != nil {
+		return nil, fmt.Errorf("tmux list-panes: %v", err)
+	}
+	var panes []Pane
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+		if p, ok := parsePane(line); ok {
+			panes = append(panes, p)
+		}
+	}
+	return panes, nil
+}
+
+// PaneInfo reads one pane, with whether you're looking at it.
+func PaneInfo(target string) (Pane, error) {
+	out, err := command("display-message", "-p", "-t", target, paneFormat).Output()
+	if err != nil {
+		return Pane{}, fmt.Errorf("tmux pane %s: %v", target, err)
+	}
+	p, ok := parsePane(strings.TrimRight(string(out), "\n"))
+	if !ok {
+		return Pane{}, fmt.Errorf("tmux pane %s: unexpected %q", target, out)
+	}
+	p.Looking = p.Active && FocusedSessions()[p.Session]
+	return p, nil
+}
+
+// FocusedSessions are the sessions a client shows while its terminal has
+// focus (tmux knows with focus-events on).
+func FocusedSessions() map[string]bool {
+	out, err := command("list-clients", "-F", "#{client_session}\t#{client_flags}").Output()
+	m := map[string]bool{}
+	if err != nil {
+		return m
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		s, flags, ok := strings.Cut(line, "\t")
+		if ok && strings.Contains(","+flags+",", ",focused,") {
+			m[s] = true
+		}
+	}
+	return m
+}
+
+// SetPaneOption sets a user option on a pane.
+func SetPaneOption(pane, key, value string) error {
+	out, err := command("set-option", "-p", "-t", pane, key, value).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tmux set-option %s on %s: %v: %s", key, pane, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// SetWindowOption sets a user option on a window; "" unsets it.
+func SetWindowOption(window, key, value string) error {
+	args := []string{"set-option", "-w", "-t", window, key, value}
+	if value == "" {
+		args = []string{"set-option", "-w", "-u", "-t", window, key}
+	}
+	out, err := command(args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tmux set-option %s on %s: %v: %s", key, window, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// Run runs a tmux command on ws's server.
+func Run(args ...string) error {
+	out, err := command(args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tmux %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// Output runs a tmux command and returns what it printed.
+func Output(args ...string) (string, error) {
+	out, err := command(args...).Output()
+	return strings.TrimRight(string(out), "\n"), err
+}
+
+// SwitchToPane switches the client to a pane's session, window and pane.
+func SwitchToPane(pane string) error {
+	if err := Run("switch-client", "-t", pane); err != nil {
+		return err
+	}
+	Run("select-window", "-t", pane)
+	return Run("select-pane", "-t", pane)
 }

@@ -44,9 +44,16 @@ func LoadFromPath(path string) (*Config, error) {
 	} else if statErr != nil {
 		return nil, statErr
 	} else {
+		// Decode onto no windows: the decoder fills an existing slice in
+		// place, so a window without a command would get a default's.
+		defaultWindows := cfg.Windows
+		cfg.Windows = nil
 		meta, err := toml.DecodeFile(path, cfg)
 		if err != nil {
 			return nil, err
+		}
+		if !meta.IsDefined("windows") {
+			cfg.Windows = defaultWindows
 		}
 		for _, key := range meta.Undecoded() {
 			fmt.Fprintf(os.Stderr, "ws: warning: unknown config key %q\n", key)

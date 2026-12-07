@@ -1,0 +1,207 @@
+package command
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// claudeHooks are the Claude Code events ws listens to, with their matchers.
+var claudeHooks = []struct{ event, matcher string }{
+	{"SessionStart", ""},
+	{"UserPromptSubmit", ""},
+	{"PreToolUse", "AskUserQuestion"},
+	{"PermissionRequest", ""},
+	{"PostToolUse", ""},
+	{"Notification", ""},
+	{"Stop", ""},
+	{"StopFailure", ""},
+	{"SessionEnd", ""},
+}
+
+// ourHook marks the hook commands ws installed.
+const ourHook = " hook claude "
+
+// RunInstallHooks handles `ws install-hooks [--remove]`: it adds ws's
+// status hooks to Claude Code's user settings, or takes them out.
+func RunInstallHooks(args []string) {
+	remove := false
+	for _, a := range args {
+		if a != "--remove" {
+			fmt.Fprintln(os.Stderr, "usage: ws install-hooks [--remove]")
+			os.Exit(1)
+		}
+		remove = true
+	}
+	path := claudeSettingsPath()
+	old, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		fatal("%v", err)
+	}
+	updated, err := installHooks(old, exe(), remove)
+	if err != nil {
+		fatal("%s: %v", path, err)
+	}
+	if bytes.Equal(old, updated) {
+		fmt.Printf("ws: %s already up to date\n", path)
+		return
+	}
+	if len(old) > 0 {
+		if err := os.WriteFile(path+".ws-bak", old, 0o600); err != nil {
+			fatal("backing up %s: %v", path, err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		fatal("%v", err)
+	}
+	tmp := path + ".ws-tmp"
+	if err := os.WriteFile(tmp, updated, 0o600); err != nil {
+		fatal("%v", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		fatal("%v", err)
+	}
+	if remove {
+		fmt.Printf("ws: removed the status hooks from %s\n", path)
+	} else {
+		fmt.Printf("ws: installed the status hooks in %s\n", path)
+	}
+	if len(old) > 0 {
+		fmt.Printf("ws: the previous file is kept in %s.ws-bak\n", path)
+	}
+}
+
+func claudeSettingsPath() string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return filepath.Join(d, "settings.json")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude", "settings.json")
+}
+
+// installHooks returns settings with ws's hooks in (or out, with remove).
+// Other hooks and settings stay, and so does the order of top-level keys.
+func installHooks(settings []byte, exePath string, remove bool) ([]byte, error) {
+	keys, values, err := orderedObject(settings)
+	if err != nil {
+		return nil, err
+	}
+	hooks := map[string][]map[string]any{}
+	if raw, ok := values["hooks"]; ok {
+		if err := json.Unmarshal(raw, &hooks); err != nil {
+			return nil, fmt.Errorf("hooks: %w", err)
+		}
+	}
+
+	// Take ours out wherever they are.
+	for event, groups := range hooks {
+		var kept []map[string]any
+		for _, g := range groups {
+			list, _ := g["hooks"].([]any)
+			var rest []any
+			for _, h := range list {
+				if m, ok := h.(map[string]any); ok {
+					if c, _ := m["command"].(string); strings.Contains(c, ourHook) {
+						continue
+					}
+				}
+				rest = append(rest, h)
+			}
+			if len(rest) > 0 {
+				g["hooks"] = rest
+				kept = append(kept, g)
+			}
+		}
+		if len(kept) > 0 {
+			hooks[event] = kept
+		} else {
+			delete(hooks, event)
+		}
+	}
+
+	if !remove {
+		for _, h := range claudeHooks {
+			g := map[string]any{"hooks": []any{map[string]any{
+				"type":    "command",
+				"command": shellQuote(exePath) + ourHook + h.event,
+				"timeout": 10,
+			}}}
+			if h.matcher != "" {
+				g["matcher"] = h.matcher
+			}
+			hooks[h.event] = append(hooks[h.event], g)
+		}
+	}
+
+	if len(hooks) == 0 {
+		delete(values, "hooks")
+	} else {
+		raw, err := json.Marshal(hooks)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := values["hooks"]; !ok {
+			keys = append(keys, "hooks")
+		}
+		values["hooks"] = raw
+	}
+
+	var compact bytes.Buffer
+	compact.WriteByte('{')
+	first := true
+	for _, k := range keys {
+		v, ok := values[k]
+		if !ok {
+			continue
+		}
+		if !first {
+			compact.WriteByte(',')
+		}
+		first = false
+		kb, _ := json.Marshal(k)
+		compact.Write(kb)
+		compact.WriteByte(':')
+		if err := json.Compact(&compact, v); err != nil {
+			return nil, err
+		}
+	}
+	compact.WriteByte('}')
+	var out bytes.Buffer
+	if err := json.Indent(&out, compact.Bytes(), "", "  "); err != nil {
+		return nil, err
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), nil
+}
+
+// orderedObject reads a JSON object's keys in order and their raw values.
+func orderedObject(data []byte) ([]string, map[string]json.RawMessage, error) {
+	values := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, values, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, nil, fmt.Errorf("not a JSON object")
+	}
+	var keys []string
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, nil, err
+		}
+		k, _ := t.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, nil, err
+		}
+		if _, dup := values[k]; !dup {
+			keys = append(keys, k)
+		}
+		values[k] = raw
+	}
+	return keys, values, nil
+}

@@ -91,6 +91,7 @@ func RunResume(args []string) {
 			fatal("%v", err)
 		}
 	}
+	tagPanes(st, sessionName)
 
 	// A running session whose last setup failed gets a fresh setup window,
 	// unless the failed one is still open with its retry key.

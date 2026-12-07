@@ -40,6 +40,22 @@ func main() {
 		command.RunList(filtered[1:])
 	case "setup":
 		command.RunSetup(filtered[1:])
+	case "pane":
+		command.RunPane(filtered[1:])
+	case "hook":
+		command.RunHook(filtered[1:])
+	case "_notify":
+		command.RunNotify(filtered[1:])
+	case "status-line":
+		command.RunStatusLine(filtered[1:])
+	case "jump":
+		command.RunJump(filtered[1:])
+	case "explain":
+		command.RunExplain(filtered[1:])
+	case "tmux-init":
+		command.RunTmuxInit(filtered[1:])
+	case "install-hooks":
+		command.RunInstallHooks(filtered[1:])
 	case "import":
 		command.RunImport(filtered[1:])
 	case "db":
@@ -64,6 +80,11 @@ Usage:
   ws resume <name>
   ws list [--json]
   ws setup [name]
+  ws jump
+  ws explain <name | %N>
+  ws pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
+  ws install-hooks [--remove]
+  ws tmux-init
   ws import [--dry-run]
   ws db restore [backup]
 
@@ -76,6 +97,11 @@ Commands:
   resume     Resume a workspace's tmux session
   list       List all workspaces
   setup      Run setup again (in the session's setup window when it's running)
+  jump       Switch to the agent waiting on you longest (prefix + N)
+  explain    Show a pane's recent status changes and where they came from
+  pane       Set a pane's status (what agents' hooks call)
+  install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
+  tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "ws tmux-init"
   import     Import the old JSON workspace records (every command does this once on its own)
   db restore Replace the state database with a backup (the newest by default)
 

@@ -141,6 +141,7 @@ func RunAdd(args []string) {
 	if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {
 		fatal("%v", err)
 	}
+	tagPanes(st, sessionName)
 	if runID != 0 {
 		if err := openSetupWindow(ws, runID); err != nil {
 			fatal("%v", err)

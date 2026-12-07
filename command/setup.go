@@ -12,6 +12,7 @@ import (
 	"ws/config"
 	"ws/hook"
 	"ws/setup"
+	"ws/status"
 	"ws/store"
 	"ws/tmux"
 	"ws/workspace"
@@ -114,7 +115,14 @@ func runInWindow(id int64, name string) {
 	env := setupEnv(cfg, w)
 
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Qualified())
+	pane := os.Getenv("TMUX_PANE")
+	setStatus := func(s status.Status, reason string) {
+		if pane != "" {
+			report(st, pane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup}, s == status.NeedsYou)
+		}
+	}
 	for {
+		setStatus(status.Working, "")
 		r, err := setup.Execute(st, id, cmds, env, os.Stdout)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ws: %v\n", err)
@@ -122,10 +130,13 @@ func runInWindow(id int64, name string) {
 			os.Exit(1)
 		}
 		if r.Succeeded() {
+			setStatus(status.None, "")
 			return
 		}
+		setStatus(status.NeedsYou, status.ReasonSetupFailed)
 		fmt.Printf("\nlog: %s\n", r.LogPath)
 		if waitKey("r retry · q close") != 'r' {
+			setStatus(status.None, "")
 			os.Exit(1)
 		}
 		if id, err = setup.Begin(st, w); err != nil {

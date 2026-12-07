@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testPath(t *testing.T) string {
@@ -180,5 +181,17 @@ func TestDefaultPathFollowsXDGStateHome(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", "/tmp/xdg-state")
 	if got, want := DefaultPath(), "/tmp/xdg-state/ws/ws.db"; got != want {
 		t.Errorf("DefaultPath() = %q, want %q", got, want)
+	}
+}
+
+func TestStampsSortAsText(t *testing.T) {
+	base := time.Date(2026, 12, 7, 13, 52, 53, 0, time.UTC)
+	a := Stamp(base.Add(100 * time.Millisecond)) // .1 would print as ".1Z" in RFC3339Nano
+	b := Stamp(base.Add(120 * time.Millisecond))
+	if !(a < b) {
+		t.Errorf("%s sorts after %s", a, b)
+	}
+	if got, err := time.Parse(time.RFC3339Nano, a); err != nil || !got.Equal(base.Add(100*time.Millisecond)) {
+		t.Errorf("Stamp doesn't parse back: %v, %v", got, err)
 	}
 }
