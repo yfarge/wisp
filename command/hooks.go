@@ -20,6 +20,7 @@ var claudeHooks = []struct{ event, matcher string }{
 	{"Stop", ""},
 	{"StopFailure", ""},
 	{"SessionEnd", ""},
+	{"CwdChanged", ""},
 }
 
 // ourHook marks the hook commands ws installed.

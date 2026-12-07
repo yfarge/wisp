@@ -168,3 +168,10 @@ func TestReadTranscriptDropsARecapOlderThanTheLastPrompt(t *testing.T) {
 		t.Errorf("exchange = %q / %q", info.LastPrompt, info.LastReply)
 	}
 }
+
+func TestParseInputReadsTheAgentTypeAndNewDirectory(t *testing.T) {
+	in, err := ParseInput(strings.NewReader(`{"session_id":"S","agent_type":"Explore","new_cwd":"/wt/api","cwd":"/wt"}`))
+	if err != nil || in.AgentType != "Explore" || in.NewCwd != "/wt/api" || in.Cwd != "/wt" {
+		t.Errorf("ParseInput = %+v, %v", in, err)
+	}
+}

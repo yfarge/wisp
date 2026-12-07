@@ -285,6 +285,21 @@ func SetPaneOption(pane, key, value string) error {
 	return nil
 }
 
+// ClaimPaneOption sets a pane option unless it's already set, and returns
+// the value it holds. tmux runs one command at a time, so when two callers
+// race, both get the first one's value.
+func ClaimPaneOption(pane, key, value string) (string, error) {
+	out, err := command("set-option", "-p", "-o", "-t", pane, key, value).CombinedOutput()
+	if err != nil && !strings.Contains(string(out), "already set") {
+		return "", fmt.Errorf("tmux set-option %s on %s: %v: %s", key, pane, err, strings.TrimSpace(string(out)))
+	}
+	got, err := Output("display-message", "-p", "-t", pane, "#{"+key+"}")
+	if err == nil && got == "" {
+		err = fmt.Errorf("tmux: %s on %s is empty after setting it", key, pane)
+	}
+	return got, err
+}
+
 // SetWindowOption sets a user option on a window; "" unsets it.
 func SetWindowOption(window, key, value string) error {
 	args := []string{"set-option", "-w", "-t", window, key, value}

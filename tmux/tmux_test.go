@@ -2,6 +2,7 @@
 package tmux
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -148,5 +149,33 @@ func TestWindowOptionRoundTrip(t *testing.T) {
 	out, _ = command("show-options", "-wv", "-t", w, "@ws_icon").Output()
 	if strings.TrimSpace(string(out)) != "" {
 		t.Errorf("@ws_icon after unset = %q", out)
+	}
+}
+
+func TestClaimPaneOptionKeepsTheFirstValue(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("backend/c", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	panes, _ := ListPanes()
+	pane := panes[0].ID
+	got := make(chan string, 8)
+	for i := 0; i < 8; i++ {
+		go func(i int) {
+			v, err := ClaimPaneOption(pane, "@ws_pane", fmt.Sprintf("id%d", i))
+			if err != nil {
+				t.Error(err)
+			}
+			got <- v
+		}(i)
+	}
+	first := <-got
+	for i := 1; i < 8; i++ {
+		if v := <-got; v != first {
+			t.Fatalf("claims disagree: %q and %q", first, v)
+		}
+	}
+	if info, _ := PaneInfo(pane); info.WsPane != first {
+		t.Errorf("@ws_pane = %q, want the claimed %q", info.WsPane, first)
 	}
 }

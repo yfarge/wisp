@@ -51,7 +51,7 @@ func TestInstallHooksAddsOursAndKeepsTheRest(t *testing.T) {
 	if pre := hookCommands(t, out, "PreToolUse"); len(pre) != 1 || pre[0] != "AskUserQuestion|'/bin/ws' hook claude PreToolUse" {
 		t.Errorf("PreToolUse hooks = %q", pre)
 	}
-	for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "PermissionRequest", "Notification", "StopFailure", "SessionStart", "SessionEnd"} {
+	for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "PermissionRequest", "Notification", "StopFailure", "SessionStart", "SessionEnd", "CwdChanged"} {
 		if len(hookCommands(t, out, ev)) != 1 {
 			t.Errorf("%s hooks = %q", ev, hookCommands(t, out, ev))
 		}

@@ -289,3 +289,59 @@ func TestSaveTranscriptReplacesTheExchangeAndRecap(t *testing.T) {
 		t.Errorf("agent = %+v", got)
 	}
 }
+
+func TestResumeRecordRoundTripAndClear(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	rec := Resume{Command: []string{"claude", "--resume", "S"}, Cwd: "/wt", OwnerPID: 42, OwnerStarted: "Mon Dec  7 09:00:00 2026"}
+	if err := SetResume(f.st, "p1", rec); err != nil {
+		t.Fatal(err)
+	}
+	MarkRestore(f.st, "p1", RestoreTried)
+	if err := SetResume(f.st, "p1", rec); err != nil { // re-recorded: the try succeeded
+		t.Fatal(err)
+	}
+	got, err := GetResume(f.st, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Command) != 3 || got.Cwd != "/wt" || got.OwnerPID != 42 || got.OwnerStarted != rec.OwnerStarted || got.RestoreState != "" {
+		t.Errorf("resume = %+v", got)
+	}
+	if err := SetResumeCwd(f.st, "p1", "/wt/sub"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := GetResume(f.st, "p1"); got.Cwd != "/wt/sub" {
+		t.Errorf("cwd = %q", got.Cwd)
+	}
+	if err := ClearResume(f.st, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := GetResume(f.st, "p1"); got.Command != nil {
+		t.Errorf("after clear = %+v", got)
+	}
+}
+
+func TestRecordedListsTheLivePanesWithAnOwner(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	f.register(t, "p2", "%2", "@1")
+	SetResume(f.st, "p1", Resume{Command: []string{"claude"}, OwnerPID: 7})
+	got, err := Recorded(f.st)
+	if err != nil || len(got) != 1 || got[0].PaneID != "p1" || got[0].TmuxPane != "%1" {
+		t.Errorf("Recorded = %+v, %v", got, err)
+	}
+}
+
+func TestMarkRestoreDropsTheDeadOwner(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	SetResume(f.st, "p1", Resume{Command: []string{"claude", "--resume", "S"}, OwnerPID: 42, OwnerStarted: "x"})
+	if err := MarkRestore(f.st, "p1", RestoreTried); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := GetResume(f.st, "p1")
+	if got.OwnerPID != 0 || got.OwnerStarted != "" || got.RestoreState != RestoreTried || len(got.Command) != 3 {
+		t.Errorf("after MarkRestore = %+v, want the command kept, tried and no owner", got)
+	}
+}

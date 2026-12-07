@@ -36,7 +36,7 @@ func quietStore() (*store.Store, error) { return store.Open(store.DefaultPath())
 //	ws pane seen [%N]
 func RunPane(args []string) {
 	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: ws pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       ws pane register [%N]\n       ws pane seen [%N]")
+		fmt.Fprintln(os.Stderr, "usage: ws pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       ws pane register [%N]\n       ws pane seen [%N]\n       ws pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       ws pane set-resume --clear")
 		os.Exit(1)
 	}
 	if len(args) < 1 {
@@ -44,6 +44,8 @@ func RunPane(args []string) {
 	}
 	target := os.Getenv("TMUX_PANE")
 	switch args[0] {
+	case "set-resume":
+		setResume(target, args[1:])
 	case "register", "seen":
 		if len(args) > 2 {
 			usage()
@@ -118,10 +120,13 @@ func registerPane(st *store.Store, target string) (tmux.Pane, error) {
 		return p, err
 	}
 	if p.WsPane == "" {
-		p.WsPane = store.NewID()
-		if err := tmux.SetPaneOption(p.ID, "@ws_pane", p.WsPane); err != nil {
+		// tmux hooks and ws itself may register a new pane at once: the
+		// first id set is the pane's.
+		id, err := tmux.ClaimPaneOption(p.ID, "@ws_pane", store.NewID())
+		if err != nil {
 			return p, err
 		}
+		p.WsPane = id
 	}
 	return p, status.Register(st, status.Pane{ID: p.WsPane, SessionID: p.WsSession, TmuxPane: p.ID, Window: p.Window})
 }
@@ -198,7 +203,8 @@ func RunHook(args []string) {
 		return
 	}
 	act := claude.Map(event, in)
-	if act.Kind == claude.Ignore {
+	resume := event == "SessionStart" || event == "CwdChanged"
+	if act.Kind == claude.Ignore && !resume {
 		return
 	}
 	st, err := quietStore()
@@ -206,6 +212,24 @@ func RunHook(args []string) {
 		return
 	}
 	defer st.Close()
+
+	// Resume records come first: a compaction's SessionStart changes no
+	// status but may change the conversation.
+	switch event {
+	case "SessionStart":
+		recordClaude(st, target, in)
+	case "CwdChanged":
+		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
+			cwd := in.NewCwd
+			if cwd == "" {
+				cwd = in.Cwd
+			}
+			status.SetResumeCwd(st, p.WsPane, cwd)
+		}
+	}
+	if act.Kind == claude.Ignore {
+		return
+	}
 
 	c := status.Change{Status: act.Status, Reason: act.Reason, Agent: "claude", Source: status.SourceHook}
 	if act.Kind == claude.Clear {
@@ -284,6 +308,7 @@ func RunStatusLine(args []string) {
 	}
 	defer st.Close()
 	check(st, time.Now())
+	keepRestore(st)
 	q, err := status.Queue(st)
 	if err != nil {
 		return
@@ -495,6 +520,11 @@ func RunTmuxInit(args []string) {
 		{"set-hook", "-g", "client-session-changed[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
 		{"set-hook", "-g", "session-window-changed[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
 		{"bind-key", "N", "run-shell", "-b", ws + " jump"},
+	}
+	// Snapshots are saved at once when windows and panes come, go or are
+	// renamed; the 5-second check catches the rest.
+	for _, h := range []string{"after-new-window", "after-split-window", "after-kill-pane", "pane-exited", "window-renamed", "window-unlinked", "after-select-layout"} {
+		cmds = append(cmds, []string{"set-hook", "-g", h + "[91]", `run-shell -b "` + ws + ` snapshot"`})
 	}
 	for _, c := range cmds {
 		if err := tmux.Run(c...); err != nil {

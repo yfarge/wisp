@@ -28,7 +28,8 @@ The first `ws` command moves the old JSON records (`~/.config/ws/workspaces/`) i
 
 ```
 ws add <name> [base-ref]     create a workspace from the repo you're in and switch to it
-ws resume <name>             switch to it, starting its session if it isn't running
+ws resume <name>             switch to it, rebuilding its session if it isn't running
+ws resume --all              after tmux restarts: bring back every session it lost
 ws remove <name>             remove the worktree and session (the branch stays)
 ws setup [name]              run setup again
 ws list [--json]             list workspaces
@@ -59,6 +60,24 @@ Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` f
 - **Where it comes from:** Claude Code's hooks call `ws hook claude <event>`. Every 5 s, `ws status-line` checks against `claude agents --json`, which catches an Esc interrupt or a Claude that exited.
 - **Other agents** can report too, with `ws pane status <working|needs_you|done|idle|none> [--reason …]`.
 
+### Restore after a restart
+
+`ws` keeps a **snapshot** of each session: its windows, splits and layouts, and each pane's directory and command. Each Claude pane also keeps a **resume command**, `claude --resume <conversation>` plus the flags that shape a session (`--model`, `--permission-mode` and so on).
+- **When they're saved:** the snapshot every 5 s when something changed, and at once when windows and panes come, go or are renamed. The resume command on Claude's `SessionStart` and `CwdChanged` hooks.
+- **What comes back:** `ws resume --all` rebuilds the sessions that were running when tmux died, most recently active first, and resumes their agents 4 at a time.
+  - Agents on `restore.allow` resume in their conversation.
+  - `[[windows]]` commands run again.
+  - Anything else, `pnpm dev` say, is typed at the prompt but not run, so nothing starts behind your back.
+- **What doesn't:** a session you stopped yourself while tmux ran stays stopped; `ws resume <name>` still rebuilds it. A Claude you quit isn't revived.
+- **When something's missing:**
+  - a worktree that's gone is skipped;
+  - a directory that's gone opens at the worktree root;
+  - a conversation whose transcript is gone gets a fresh agent;
+  - two panes on one conversation: only the more recent one resumes;
+  - a resume that fails starts a fresh agent once, and isn't tried again.
+
+Other agents can record their own resume command with `ws pane set-resume -- <command…>` (`--clear` forgets it).
+
 ## Configuration
 
 `~/.config/ws/config.toml`:
@@ -75,6 +94,9 @@ command = "claude"
 name           = "server"
 command        = "pnpm dev"
 wait_for_setup = true                # start once setup has succeeded
+
+[restore]
+allow = ["claude", "omp"]            # agents that resume on restore (the default)
 
 [repos."github.com/acme/backend"]
 setup = ["pnpm install", "pnpm run setup:cert"]
@@ -93,8 +115,8 @@ The lifecycle hooks still run, blocking, for quick steps. They get `WS_NAME`, `W
 
 Everything `ws` knows is in `~/.local/state/ws/ws.db` (SQLite):
 - workspaces;
-- sessions;
-- each pane's status and its history (7 days kept);
+- sessions, with their snapshots;
+- each pane's status and its history (7 days kept), and its resume command;
 - setup runs (the last 20 per workspace).
 
 `ws` writes a backup each day to `backups/` beside it and keeps 7. `ws db restore` puts the newest one back.

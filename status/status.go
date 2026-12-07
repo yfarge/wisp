@@ -5,6 +5,7 @@ package status
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -486,4 +487,96 @@ func SaveTranscript(st *store.Store, paneID string, a AgentInfo) error {
 		nullIfEmpty(a.SessionID), nullIfEmpty(a.TranscriptPath), nullIfEmpty(a.Title),
 		nullIfEmpty(a.Recap), recapAt, nullIfEmpty(a.LastPrompt), nullIfEmpty(a.LastReply), paneID)
 	return err
+}
+
+// Restore states of a resume record.
+const (
+	RestoreTried  = "tried"
+	RestoreFailed = "failed"
+)
+
+// Resume is a pane's resume command and its owner, the agent process.
+type Resume struct {
+	PaneID       string
+	SessionID    string // the ws session
+	TmuxPane     string
+	Command      []string
+	Cwd          string
+	OwnerPID     int
+	OwnerStarted string // the owner's start time, so a reused pid isn't mistaken for it
+	RestoreState string
+}
+
+// SetResume records a pane's resume command, which also clears any
+// earlier restore attempt: the agent came back.
+func SetResume(st *store.Store, paneID string, r Resume) error {
+	cmd, err := json.Marshal(r.Command)
+	if err != nil {
+		return err
+	}
+	_, err = st.DB.Exec(`UPDATE panes SET resume_command = ?, resume_cwd = ?, owner_pid = ?, owner_started = ?,
+		restore_state = NULL WHERE id = ?`, string(cmd), nullIfEmpty(r.Cwd), r.OwnerPID, nullIfEmpty(r.OwnerStarted), paneID)
+	return err
+}
+
+// SetResumeCwd keeps a recorded agent's directory current.
+func SetResumeCwd(st *store.Store, paneID, cwd string) error {
+	_, err := st.DB.Exec(`UPDATE panes SET resume_cwd = ? WHERE id = ? AND resume_command IS NOT NULL`, cwd, paneID)
+	return err
+}
+
+// ClearResume forgets a pane's resume command.
+func ClearResume(st *store.Store, paneID string) error {
+	_, err := st.DB.Exec(`UPDATE panes SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
+		owner_started = NULL, restore_state = NULL WHERE id = ?`, paneID)
+	return err
+}
+
+// MarkRestore records a restore attempt on a pane's resume command. The
+// agent that recorded it is gone, so its owner is dropped too: the agent
+// being started records itself on SessionStart.
+func MarkRestore(st *store.Store, paneID, state string) error {
+	_, err := st.DB.Exec(`UPDATE panes SET restore_state = ?, owner_pid = NULL, owner_started = NULL WHERE id = ?`, state, paneID)
+	return err
+}
+
+// GetResume reads a pane's resume record; Command is nil when it has none.
+func GetResume(st *store.Store, paneID string) (Resume, error) {
+	rs, err := resumes(st, `WHERE id = ?`, paneID)
+	if err != nil || len(rs) == 0 {
+		return Resume{PaneID: paneID}, err
+	}
+	return rs[0], nil
+}
+
+// Recorded lists the live panes with a resume command.
+func Recorded(st *store.Store) ([]Resume, error) {
+	return resumes(st, `WHERE resume_command IS NOT NULL AND tmux_pane IS NOT NULL`)
+}
+
+// SessionResumes lists a session's panes with a resume command.
+func SessionResumes(st *store.Store, sessionID string) ([]Resume, error) {
+	return resumes(st, `WHERE resume_command IS NOT NULL AND session_id = ?`, sessionID)
+}
+
+func resumes(st *store.Store, where string, args ...any) ([]Resume, error) {
+	rows, err := st.DB.Query(`SELECT id, session_id, COALESCE(tmux_pane, ''), resume_command, COALESCE(resume_cwd, ''),
+		COALESCE(owner_pid, 0), COALESCE(owner_started, ''), COALESCE(restore_state, '') FROM panes `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Resume
+	for rows.Next() {
+		var r Resume
+		var cmd sql.NullString
+		if err := rows.Scan(&r.PaneID, &r.SessionID, &r.TmuxPane, &cmd, &r.Cwd, &r.OwnerPID, &r.OwnerStarted, &r.RestoreState); err != nil {
+			return nil, err
+		}
+		if cmd.Valid {
+			json.Unmarshal([]byte(cmd.String), &r.Command)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

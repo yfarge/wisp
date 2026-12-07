@@ -198,3 +198,34 @@ func TestConfiguredWindowsReplaceTheDefaultsWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreAllowDefaultsToClaudeAndOmp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cfg.Restore.Allow, ",") != "claude,omp" {
+		t.Errorf("default allow = %q", cfg.Restore.Allow)
+	}
+	os.WriteFile(path, []byte("[restore]\nallow = [\"claude\", \"aider\"]\n"), 0o644)
+	cfg, _ = LoadFromPath(path)
+	if strings.Join(cfg.Restore.Allow, ",") != "claude,aider" {
+		t.Errorf("configured allow = %q", cfg.Restore.Allow)
+	}
+	os.WriteFile(path, []byte("[restore]\nallow = [\"aider\"]\n"), 0o644)
+	cfg, _ = LoadFromPath(path)
+	if strings.Join(cfg.Restore.Allow, ",") != "aider" {
+		t.Errorf("a shorter allow list = %q, want just aider", cfg.Restore.Allow)
+	}
+}
+
+func TestRepoHooksAreARepoOwnHooksOrNone(t *testing.T) {
+	cfg := &Config{Repos: map[string]RepoConfig{"github.com/acme/app": {Hooks: map[string][]string{"before-workspace-remove": {"./drop.sh"}}}}}
+	if got := cfg.RepoHooks("github.com/acme/app"); len(got["before-workspace-remove"]) != 1 {
+		t.Errorf("RepoHooks(app) = %v", got)
+	}
+	if got := cfg.RepoHooks("github.com/acme/other"); got != nil {
+		t.Errorf("RepoHooks(other) = %v, want none", got)
+	}
+}

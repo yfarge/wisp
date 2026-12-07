@@ -25,6 +25,8 @@ type Input struct {
 	NotificationType string `json:"notification_type"`
 	Source           string `json:"source"`
 	Error            any    `json:"error"`
+	AgentType        string `json:"agent_type"` // set in a subagent's hooks
+	NewCwd           string `json:"new_cwd"`    // CwdChanged
 }
 
 // ParseInput reads a hook's stdin. Empty input is fine.

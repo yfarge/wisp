@@ -22,6 +22,13 @@ type RepoConfig struct {
 	Hooks map[string][]string `toml:"hooks"`
 }
 
+// Restore says which resume commands run when a session is rebuilt.
+type Restore struct {
+	// Allow lists the programs whose recorded resume commands run; any
+	// other command is typed at the prompt without running.
+	Allow []string `toml:"allow"`
+}
+
 type Config struct {
 	WorktreeDir    string   `toml:"worktree_dir"`
 	DefaultBaseRef string   `toml:"default_base_ref"`
@@ -30,9 +37,10 @@ type Config struct {
 	// as "mise exec --", so each runs with its branch's tool versions.
 	Exec string `toml:"exec"`
 	// Setup runs in a window of its own, after the global commands.
-	Setup []string              `toml:"setup"`
-	Hooks map[string][]string   `toml:"hooks"`
-	Repos map[string]RepoConfig `toml:"repos"`
+	Setup   []string              `toml:"setup"`
+	Hooks   map[string][]string   `toml:"hooks"`
+	Repos   map[string]RepoConfig `toml:"repos"`
+	Restore Restore               `toml:"restore"`
 }
 
 func LoadFromPath(path string) (*Config, error) {
@@ -80,6 +88,7 @@ func Load() (*Config, error) {
 func defaults() *Config {
 	return &Config{
 		WorktreeDir:    "~/worktrees",
+		Restore:        Restore{Allow: []string{"claude", "omp"}},
 		DefaultBaseRef: "",
 		Windows: []Window{
 			{Name: "editor", Command: "nvim ."},
@@ -107,4 +116,12 @@ func (c *Config) SetupFor(repo string) []string {
 		cmds = append(cmds, rc.Setup...)
 	}
 	return cmds
+}
+
+// RepoHooks returns a repo's own lifecycle hooks, or nil.
+func (c *Config) RepoHooks(repo string) map[string][]string {
+	if rc, ok := c.Repos[repo]; ok && repo != "" {
+		return rc.Hooks
+	}
+	return nil
 }

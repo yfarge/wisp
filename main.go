@@ -56,6 +56,10 @@ func main() {
 		command.RunTmuxInit(filtered[1:])
 	case "install-hooks":
 		command.RunInstallHooks(filtered[1:])
+	case "snapshot":
+		command.RunSnapshot(filtered[1:])
+	case "_watch-agent":
+		command.RunWatchAgent(filtered[1:])
 	case "pick":
 		command.RunPick(filtered[1:])
 	case "info":
@@ -81,7 +85,7 @@ func printUsage() {
 Usage:
   ws add <name> [base-ref]
   ws remove <name>
-  ws resume <name>
+  ws resume <name> | --all
   ws list [--json]
   ws info <name>
   ws pick
@@ -89,6 +93,7 @@ Usage:
   ws jump
   ws explain <name | %N>
   ws pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
+  ws pane set-resume [--pid owner] [--cwd dir] -- <command…> | --clear
   ws install-hooks [--remove]
   ws tmux-init
   ws import [--dry-run]
@@ -100,14 +105,15 @@ Flags:
 Commands:
   add        Create a workspace (worktree + tmux session)
   remove     Remove a workspace and its resources
-  resume     Resume a workspace's tmux session
+  resume     Switch to a workspace, rebuilding its session from its snapshot if it
+             isn't running; --all restores every session tmux lost
   list       List all workspaces
   info       Show a workspace in full: path, branch, windows, agents, setup
   pick       The workspace picker (prefix + s runs it, always open, in session _ws)
   setup      Run setup again (in the session's setup window when it's running)
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
-  pane       Set a pane's status (what agents' hooks call)
+  pane       Set a pane's status or resume command (what agents' hooks call)
   install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "ws tmux-init"
   import     Import the old JSON workspace records (every command does this once on its own)
@@ -127,7 +133,8 @@ Examples:
   ws add my-feature              # branch off HEAD (or config default)
   ws add my-feature main         # branch off main
   ws remove my-feature           # tear down workspace
-  ws resume my-feature           # resume after reboot
+  ws resume my-feature           # switch to it, rebuilding it if needed
+  ws resume --all                # after a reboot: every session, each agent in its conversation
   ws list                        # show all workspaces
   ws list --json                 # JSON output
 `)
