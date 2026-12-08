@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -83,6 +84,7 @@ func LoadFromPath(path string) (*Config, error) {
 		for _, key := range meta.Undecoded() {
 			fmt.Fprintf(os.Stderr, "wisp: warning: unknown config key %q\n", key)
 		}
+		cfg.checkHooks(path)
 	}
 
 	home, err := os.UserHomeDir()
@@ -177,4 +179,64 @@ func MoveDir(oldDir, newDir, oldTilde, newTilde string) error {
 		return nil
 	}
 	return os.WriteFile(path, []byte(s), 0o644)
+}
+
+// hookNames are the lifecycle hooks wisp runs.
+var hookNames = map[string]bool{
+	"before-worktree-create": true, "after-worktree-create": true,
+	"before-session-create": true, "after-session-create": true, "after-worktree-ready": true,
+	"before-worktree-remove": true, "before-session-remove": true,
+	"after-session-remove": true, "after-worktree-remove": true,
+	"after-worktree-rename": true,
+}
+
+// oldHookNames are hook names from before worktrees were called that, and
+// the hooks that run at the same moment now.
+var oldHookNames = map[string]string{
+	"before-workspace-create": "before-worktree-create",
+	"after-workspace-create":  "after-worktree-ready",
+	"before-workspace-remove": "before-worktree-remove",
+	"after-workspace-remove":  "after-worktree-remove",
+	"after-workspace-rename":  "after-worktree-rename",
+}
+
+// checkHooks makes an old hook name work as its new one, and warns about
+// it once per name, and about any key wisp doesn't know, so a hook never
+// stops running silently. Where both names are set, the new one wins.
+func (c *Config) checkHooks(path string) {
+	warned := map[string]bool{}
+	fix := func(section string, hooks map[string][]string) {
+		keys := make([]string, 0, len(hooks))
+		for k := range hooks {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if now, old := oldHookNames[k]; old {
+				if _, both := hooks[now]; both {
+					if !warned[k] {
+						fmt.Fprintf(os.Stderr, "wisp: config: %s is now %s, and both are set in %s; %s is ignored\n", k, now, path, k)
+					}
+				} else {
+					hooks[now] = hooks[k]
+					if !warned[k] {
+						fmt.Fprintf(os.Stderr, "wisp: config: %s is now %s; rename it in %s\n", k, now, path)
+					}
+				}
+				warned[k] = true
+				delete(hooks, k)
+			} else if !hookNames[k] {
+				fmt.Fprintf(os.Stderr, "wisp: config: unknown hook %s in %s of %s; it never runs\n", k, section, path)
+			}
+		}
+	}
+	fix("[hooks]", c.Hooks)
+	repos := make([]string, 0, len(c.Repos))
+	for r := range c.Repos {
+		repos = append(repos, r)
+	}
+	sort.Strings(repos)
+	for _, r := range repos {
+		fix("[repos."+r+".hooks]", c.Repos[r].Hooks)
+	}
 }

@@ -347,3 +347,78 @@ func TestMoveDirMovesTheConfigAndItsOwnPaths(t *testing.T) {
 		t.Errorf("second call: %v", err)
 	}
 }
+
+func loadWarning(t *testing.T, content string) (*Config, string) {
+	t.Helper()
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(configPath, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	oldStderr := os.Stderr
+	r, w, _ := os.Pipe()
+	os.Stderr = w
+	cfg, err := LoadFromPath(configPath)
+	w.Close()
+	var buf bytes.Buffer
+	io.Copy(&buf, r)
+	os.Stderr = oldStderr
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg, buf.String() + "|" + configPath
+}
+
+func TestAnOldHookNameStillRunsItsHookAndWarnsOnce(t *testing.T) {
+	cfg, out := loadWarning(t, `
+[hooks]
+before-workspace-remove = ["echo global"]
+[repos."github.com/acme/app".hooks]
+before-workspace-remove = ["./drop.sh"]
+after-workspace-create = ["./up.sh"]
+after-workspace-remove = ["a"]
+before-workspace-create = ["b"]
+after-workspace-rename = ["c"]
+`)
+	h := cfg.RepoHooks("github.com/acme/app")
+	if len(h["before-worktree-remove"]) != 1 || h["before-worktree-remove"][0] != "./drop.sh" ||
+		h["after-worktree-ready"][0] != "./up.sh" || h["after-worktree-remove"][0] != "a" ||
+		h["before-worktree-create"][0] != "b" || h["after-worktree-rename"][0] != "c" {
+		t.Errorf("repo hooks = %v", h)
+	}
+	if len(cfg.Hooks["before-worktree-remove"]) != 1 {
+		t.Errorf("global hooks = %v", cfg.Hooks)
+	}
+	path := out[strings.LastIndex(out, "|")+1:]
+	want := "wisp: config: before-workspace-remove is now before-worktree-remove; rename it in " + path
+	if strings.Count(out, want) != 1 {
+		t.Errorf("want one %q in:\n%s", want, out)
+	}
+	if !strings.Contains(out, "after-workspace-create is now after-worktree-ready") {
+		t.Errorf("no warning for after-workspace-create:\n%s", out)
+	}
+}
+
+func TestANewHookNameWinsOverTheOldOne(t *testing.T) {
+	cfg, out := loadWarning(t, `
+[repos."github.com/acme/app".hooks]
+before-workspace-remove = ["old"]
+before-worktree-remove = ["new"]
+`)
+	h := cfg.RepoHooks("github.com/acme/app")["before-worktree-remove"]
+	if len(h) != 1 || h[0] != "new" {
+		t.Errorf("hooks = %v, want the new one only", h)
+	}
+	if !strings.Contains(out, "before-workspace-remove is ignored") {
+		t.Errorf("want a warning that the old one is ignored:\n%s", out)
+	}
+}
+
+func TestAnUnknownHookKeyWarns(t *testing.T) {
+	_, out := loadWarning(t, `
+[repos."github.com/acme/app".hooks]
+before-worktree-remvoe = ["x"]
+`)
+	if !strings.Contains(out, "unknown hook before-worktree-remvoe") {
+		t.Errorf("want a warning about the typo:\n%s", out)
+	}
+}

@@ -170,7 +170,17 @@ These run once for each repo's worktree:
 - `before-worktree-remove`, `before-session-remove`, `after-session-remove`, `after-worktree-remove`
 - `after-worktree-rename`, with `WISP_OLD_NAME` too
 
-A `config.toml` that still uses the old names (`before-`/`after-workspace-…`) needs them renamed: `after-workspace-create` is now `after-worktree-ready`, and the others swap `workspace` for `worktree`. An old name no longer runs.
+**Upgrading:** rename these keys in `config.toml`, in `[hooks]` and each `[repos."…".hooks]`:
+
+| Old | New |
+| --- | --- |
+| `before-workspace-create` | `before-worktree-create` |
+| `after-workspace-create` | `after-worktree-ready` |
+| `before-workspace-remove` | `before-worktree-remove` |
+| `after-workspace-remove` | `after-worktree-remove` |
+| `after-workspace-rename` | `after-worktree-rename` |
+
+An old name still runs its hook, with a warning on stderr (`wisp: config: <old> is now <new>; rename it in <path>`) each time the config loads; if both are set, the new one wins. A hook name wisp doesn't know is warned about too, so a typo doesn't drop a hook silently.
 
 ### Numbers, ports and databases
 
