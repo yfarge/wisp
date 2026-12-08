@@ -258,3 +258,38 @@ func TestRemoveSaysWhyItKeptTheBranchOfAWorktreeDeletedByHand(t *testing.T) {
 		t.Errorf("remove didn't say why it kept the branch:\n%s", out)
 	}
 }
+
+// The picker removes with --allow-unpushed once you've confirmed the
+// unpushed commits, which stay on the branch. remove still checks, at
+// that moment, for uncommitted changes (an agent may have written some
+// since the picker looked) and for commits on a detached HEAD, which no
+// branch keeps.
+func TestRemoveAllowingUnpushedCommitsStillRefusesToLoseWork(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	wt := s.path("worktrees/backend/feat")
+	s.run(wt, "git", "commit", "-q", "--allow-empty", "-m", "on the branch")
+
+	s.write("worktrees/backend/feat/new.txt", "an agent wrote this")
+	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "backend/feat"); err == nil || !strings.Contains(out, "uncommitted") {
+		t.Errorf("uncommitted changes: err %v, output %q; want a refusal", err, out)
+	}
+	os.Remove(filepath.Join(wt, "new.txt"))
+
+	s.run(wt, "git", "checkout", "-q", "--detach")
+	s.run(wt, "git", "commit", "-q", "--allow-empty", "-m", "on no branch")
+	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "backend/feat"); err == nil || !strings.Contains(out, "detached") {
+		t.Errorf("commits on a detached HEAD: err %v, output %q; want a refusal", err, out)
+	}
+
+	s.run(wt, "git", "checkout", "-q", "feat")
+	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "backend/feat"); err != nil {
+		t.Errorf("unpushed commits on the branch: %v\n%s", err, out)
+	}
+	if s.hasRecord(wt) {
+		t.Error("the workspace is still there")
+	}
+}

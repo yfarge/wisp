@@ -274,12 +274,14 @@ func (a *pickActions) Remove(it *pick.Item) error {
 }
 
 // removeArgs removes an item's whole session: a task takes --task, since
-// remove otherwise wants one repo's full name.
+// remove otherwise wants one repo's full name. --allow-unpushed, not
+// --force: remove checks again for uncommitted changes as it removes,
+// since an agent may have written some since you pressed x.
 func removeArgs(it *pick.Item) []string {
 	if len(it.Repos) > 0 && it.Repos[0].Workspace.InTask {
-		return []string{"remove", "--force", "--task", it.Key}
+		return []string{"remove", "--allow-unpushed", "--task", it.Key}
 	}
-	return []string{"remove", "--force", it.Key}
+	return []string{"remove", "--allow-unpushed", it.Key}
 }
 
 func (a *pickActions) Archive(it *pick.Item) error {
@@ -359,6 +361,10 @@ func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int, err error) {
 		d, u, err := gitUnsaved(r.Workspace.WorktreePath)
 		if err != nil {
 			return 0, 0, err
+		}
+		if u > 0 && !onBranch(r.Workspace.WorktreePath) {
+			// The confirm would say the branch keeps them; none does.
+			return 0, 0, pick.Refusal(fmt.Sprintf("has %d %s on a detached HEAD, which no branch keeps", u, plural(u, "commit", "commits")))
 		}
 		dirty, unpushed = dirty+d, unpushed+u
 	}

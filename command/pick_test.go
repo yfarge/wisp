@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,12 +25,12 @@ func taskItem() *pick.Item {
 }
 
 func TestThePickerRemovesATaskWhole(t *testing.T) {
-	if got, want := removeArgs(taskItem()), []string{"remove", "--force", "--task", "ENG-1"}; !slices.Equal(got, want) {
+	if got, want := removeArgs(taskItem()), []string{"remove", "--allow-unpushed", "--task", "ENG-1"}; !slices.Equal(got, want) {
 		t.Errorf("task: %q, want %q", got, want)
 	}
 	lone := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Workspace: taskMembers()[0]}}}
 	lone.Repos[0].Workspace.InTask = false
-	if got, want := removeArgs(lone), []string{"remove", "--force", "backend/feat"}; !slices.Equal(got, want) {
+	if got, want := removeArgs(lone), []string{"remove", "--allow-unpushed", "backend/feat"}; !slices.Equal(got, want) {
 		t.Errorf("lone workspace: %q, want %q", got, want)
 	}
 }
@@ -297,6 +298,23 @@ func TestThePickerNoticesTheDatabaseWasReplaced(t *testing.T) {
 	}
 	if !replacedSince(db, opened) {
 		t.Error("a restored database doesn't count as replaced")
+	}
+}
+
+// The picker's x refuses commits on a detached HEAD before asking, since
+// no branch keeps them once the worktree goes.
+func TestThePickerRefusesToRemoveCommitsOnADetachedHead(t *testing.T) {
+	s := newSandbox(t, "")
+	clone := s.repo("backend")
+	s.run(clone, "git", "checkout", "-q", "--detach")
+	s.run(clone, "git", "commit", "-q", "--allow-empty", "-m", "on no branch")
+	w := &workspace.Workspace{Name: "feat", RepoName: "backend", WorktreePath: clone}
+	it := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Workspace: w}}}
+
+	_, _, err := (&pickActions{}).Unsaved(it)
+	var why pick.Refusal
+	if !errors.As(err, &why) || !strings.Contains(string(why), "detached") {
+		t.Errorf("Unsaved: %v, want a refusal for the detached HEAD", err)
 	}
 }
 

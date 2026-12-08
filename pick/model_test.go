@@ -565,6 +565,18 @@ func TestAWorkspaceWhoseWorktreeIsGoneIsntOfferedToStart(t *testing.T) {
 	}
 }
 
+// Commits on a detached HEAD go with the worktree: no branch keeps them, so
+// x refuses and says why, rather than "the branch stays".
+func TestRemoveRefusesCommitsNoBranchKeeps(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	acts.checkErr = Refusal("has 2 commits on a detached HEAD, which no branch keeps")
+	press(m, "x")
+	line := bottomLine(m)
+	if !strings.Contains(line, "frontend/old-wait has 2 commits on a detached HEAD") || strings.Contains(line, "couldn't check") || strings.Contains(line, "?") {
+		t.Errorf("line = %q, want the refusal and why", line)
+	}
+}
+
 // A newer wisp replaces the picker's process, which would cut off a wisp
 // remove (or resume) it's running: the restart waits for it.
 func TestARestartWaitsForActionsInFlight(t *testing.T) {

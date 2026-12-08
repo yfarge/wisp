@@ -22,7 +22,7 @@ import (
 	"wisp/worktree"
 )
 
-const removeUsage = "usage: wisp remove <name> [--force] [--delete-branch] [--task]"
+const removeUsage = "usage: wisp remove <name> [--force | --allow-unpushed] [--delete-branch] [--task]"
 
 // RunRemove is `wisp remove <name> [--force] [--delete-branch]`: it stops
 // the session, runs the hooks, stops whatever listens in the workspace's
@@ -32,6 +32,9 @@ const removeUsage = "usage: wisp remove <name> [--force] [--delete-branch] [--ta
 // upstream or the remote's default branch.
 func RunRemove(args []string) {
 	args, force := takeFlag(args, "--force")
+	// The picker's: you confirmed the unpushed commits, which stay on the
+	// branch. Uncommitted changes are still checked for here, at removal.
+	args, allowUnpushed := takeFlag(args, "--allow-unpushed")
 	args, deleteBranch := takeFlag(args, "--delete-branch")
 	args, task := takeFlag(args, "--task")
 	if len(args) != 1 {
@@ -64,6 +67,13 @@ func RunRemove(args []string) {
 		}
 		if worktree.IsWorktree(w.WorktreePath) {
 			dirty, unpushed, checkErr := gitUnsaved(w.WorktreePath)
+			if allowUnpushed && !force && checkErr == nil && unpushed > 0 {
+				// Only a branch keeps them once the worktree goes.
+				if !onBranch(w.WorktreePath) {
+					fatal("%s has %d %s on a detached HEAD, which no branch keeps; check out a branch, or pass --force", w.Qualified(), unpushed, plural(unpushed, "commit", "commits"))
+				}
+				unpushed = 0
+			}
 			if err := refuseRemove(w.Qualified(), dirty, unpushed, checkErr, force); err != nil {
 				fatal("%v", err)
 			}
@@ -157,6 +167,11 @@ func gitUnsaved(path string) (dirty, unpushed int, err error) {
 		return 0, 0, fmt.Errorf("git rev-list: %v", err)
 	}
 	return dirty, unpushed, nil
+}
+
+// onBranch reports whether a worktree's HEAD is on a branch, not detached.
+func onBranch(path string) bool {
+	return exec.Command("git", "-C", path, "symbolic-ref", "-q", "HEAD").Run() == nil
 }
 
 // gitErr is git's own message when it gave one.

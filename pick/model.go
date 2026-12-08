@@ -1,6 +1,7 @@
 package pick
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -34,6 +35,13 @@ type Actions interface {
 	// git couldn't.
 	Unsaved(it *Item) (dirty, unpushed int, err error)
 }
+
+// Refusal is an Unsaved error that says why removing would lose work git
+// could count but no branch keeps, such as commits on a detached HEAD. It
+// reads after the item's name: "has 2 commits on a detached HEAD".
+type Refusal string
+
+func (r Refusal) Error() string { return string(r) }
 
 // SetupState is what the bottom line and detail need of a workspace's
 // setup. Failed covers a run that died without finishing.
@@ -607,7 +615,10 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		if it != nil {
 			// Remove deletes the worktree but keeps the branch, so only
 			// uncommitted changes would be lost.
-			if dirty, unpushed, err := m.opt.Actions.Unsaved(it); err != nil {
+			var why Refusal
+			if dirty, unpushed, err := m.opt.Actions.Unsaved(it); errors.As(err, &why) {
+				m.say(fmt.Sprintf("%s %s; not removing it", it.Key, why))
+			} else if err != nil {
 				m.say(fmt.Sprintf("couldn't check %s for unsaved work (%v); not removing it", it.Key, err))
 			} else if dirty > 0 {
 				m.say(fmt.Sprintf("%s has %d uncommitted %s; not removing it", it.Key, dirty, plural(dirty, "change", "changes")))
