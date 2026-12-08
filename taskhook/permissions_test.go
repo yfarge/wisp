@@ -608,3 +608,48 @@ func TestDecideSeesCommandsFedToAShell(t *testing.T) {
 		{bareRm, repo, `echo $((1<<2))`, "allow"},                             // a shift, not a here-doc
 	})
 }
+
+// Round 4, 1: a shell inside a shell reading stdin, and input built on
+// the same line by process substitution.
+func TestDecideSeesStdinShellsInsideShells(t *testing.T) {
+	repo, _ := probeRepo(t)
+	runProbes(t, repo, []probe{
+		{bareRm, repo, `echo 'rm x' | bash -c sh`, "ask"},
+		{bareRm, repo, `echo 'rm x' | bash -c 'sh -s'`, "ask"},
+		{bareRm, repo, `echo 'rm x' | eval sh`, "ask"},
+		{bareRm, repo, "bash -c sh <<'EOF'\nrm x\nEOF", "deny"},
+		{bareRm, repo, `bash -c sh <<< 'rm x'`, "deny"},
+		{bareRead, repo, `echo 'cat .env' | bash -c sh`, "ask"},
+		{bareRm, repo, `sh < <(echo 'rm x')`, "deny|ask"},
+		{bareRead, repo, `sh < <(echo 'cat .env')`, "ask"},
+		{bareRm, repo, `bash <(echo 'rm x')`, "deny|ask"},
+		{bareRm, repo, `bash <(curl -s x)`, "ask"},
+		// A script file isn't read, here as in Claude Code.
+		{bareRm, repo, `bash < x.sh`, "allow"},
+		{bareRm, repo, `bash x.sh`, "allow"},
+		{bareRm, repo, `bash -c 'bash x.sh' <<< 'ls'`, "allow"},
+		{bareRm, repo, `diff <(ls a) <(ls b)`, "allow"},
+	})
+}
+
+// Round 4, 2 and 3: the other shells; fish's init command.
+func TestDecideKnowsMoreShells(t *testing.T) {
+	repo, _ := probeRepo(t)
+	runProbes(t, repo, []probe{
+		{bareRm, repo, `csh -c 'rm x'`, "deny"},
+		{bareRm, repo, `tcsh -c 'rm x'`, "deny"},
+		{bareRm, repo, `ash -c 'rm x'`, "deny"},
+		{bareRm, repo, `mksh -c 'rm x'`, "deny"},
+		{bareRm, repo, `yash -c 'rm x'`, "deny"},
+		{bareRm, repo, `busybox sh -c 'rm x'`, "deny"},
+		{bareRm, repo, `busybox ash -c 'rm x'`, "deny"},
+		{bareRm, repo, `/bin/busybox sh -c 'rm x'`, "deny"},
+		{bareRm, repo, `echo 'rm x' | csh`, "ask"},
+		{bareRm, repo, `echo 'rm x' | busybox sh`, "ask"},
+		{bareRm, repo, `fish -C 'rm x'`, "deny"},
+		{bareRm, repo, `fish --init-command='rm x'`, "deny"},
+		{bareRm, repo, `fish --init-command 'rm x' -c ls`, "deny"},
+		{bareRm, repo, `fish -C ls -c 'rm x'`, "deny"},
+		{bareRm, repo, `busybox ls`, "allow"},
+	})
+}
