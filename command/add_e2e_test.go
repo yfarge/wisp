@@ -2,6 +2,7 @@ package command
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -43,6 +44,26 @@ func TestAddingARepoToAnArchivedTaskUnarchivesIt(t *testing.T) {
 		if e.Archived {
 			t.Errorf("%s is still archived, though its task runs", path)
 		}
+	}
+}
+
+// A folder already at the new worktree's path (a leftover, or a worktree
+// made by hand) is never recorded as the new workspace.
+func TestAddRefusesAFolderAlreadyAtTheWorktreePath(t *testing.T) {
+	s := newSandbox(t, "")
+	src := s.repo("backend")
+	wt := s.path("worktrees/backend/feat")
+	s.run(src, "git", "worktree", "add", "-q", "-b", "by-hand", wt)
+
+	out, err := s.wisp(src, "add", "feat", "--no-attach")
+	if err == nil || !strings.Contains(out, "exists") {
+		t.Errorf("wisp add feat: err = %v, want a refusal saying the folder exists\n%s", err, out)
+	}
+	if s.hasRecord(wt) {
+		t.Error("the folder already there was recorded as backend/feat")
+	}
+	if s.hasSession("backend/feat") {
+		t.Error("a session was opened on it")
 	}
 }
 

@@ -2,6 +2,7 @@
 package worktree
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,9 +45,12 @@ func Create(path string, branchName string, baseRef string) error {
 }
 
 // CreateIn is Create for the repo at repoDir ("" for the current folder).
+// It refuses a path that exists: what's there (a worktree on another
+// branch, a leftover folder) isn't the new worktree, and recording it as one
+// would run setup and hooks in it, and remove would later trash it.
 func CreateIn(repoDir, path, branchName, baseRef string) error {
 	if Exists(path) {
-		return nil
+		return fmt.Errorf("%s already exists; wisp makes a new worktree there and won't take over what's in it", path)
 	}
 	git := func(args ...string) *exec.Cmd {
 		if repoDir != "" {

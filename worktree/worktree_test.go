@@ -185,3 +185,22 @@ func TestCreateAgainAfterTheFolderWasDeletedByHand(t *testing.T) {
 		t.Errorf("forgot another missing worktree too:\n%s", list)
 	}
 }
+
+// Whatever is already at the path (a worktree made by hand on another
+// branch, or a plain folder) isn't a new worktree, so it isn't taken over.
+func TestCreateRefusesAPathThatExists(t *testing.T) {
+	dir, clone, _ := remoteRepos(t)
+	wt := filepath.Join(dir, "wt")
+	if err := CreateIn(clone, wt, "other-branch", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateIn(clone, wt, "feat", ""); err == nil {
+		t.Error("CreateIn took over the worktree already there")
+	}
+
+	plain := filepath.Join(dir, "plain")
+	os.MkdirAll(plain, 0o755)
+	if err := CreateIn(clone, plain, "feat", ""); err == nil {
+		t.Error("CreateIn took over a plain folder")
+	}
+}
