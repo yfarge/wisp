@@ -325,8 +325,19 @@ func (a *pickActions) Create(from *pick.Item, name string) error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("creating %s: %s", name, lastLine(string(out)))
 	}
-	key := from.Repos[0].Workspace.RepoName + "/" + name
+	key := createdSession(a.st, from.Repos[0].Workspace.RepoName, name)
 	return a.Switch(&pick.Item{Key: key, Live: true}, "")
+}
+
+// createdSession is the session of the workspace wisp add just made:
+// repo/name on its own, but the task's name when a task by that name
+// already existed and the workspace joined it.
+func createdSession(st *store.Store, repoName, name string) string {
+	qualified := repoName + "/" + name
+	if w, err := workspace.Resolve(st, qualified, ""); err == nil {
+		return w.SessionName()
+	}
+	return qualified
 }
 
 func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int, err error) {

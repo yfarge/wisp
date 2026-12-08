@@ -243,6 +243,33 @@ func TestEnterWorksForAClientThatAttachedToThePicker(t *testing.T) {
 	}
 }
 
+// c with the name of an existing task adds the repo to that task (wisp add
+// joins it), so the picker goes to the task's session, not repo/name.
+func TestCreateGoesToTheSessionTheWorkspaceJoined(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, repo := range []string{"backend", "tools"} {
+		w := &workspace.Workspace{Name: "ENG-1", Repo: "github.com/acme/" + repo, RepoName: repo, WorktreePath: "/wt/ENG-1/" + repo}
+		if err := workspace.CreateInTask(st, w, "/wt/ENG-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lone := &workspace.Workspace{Name: "feat", Repo: "github.com/acme/tools", RepoName: "tools", WorktreePath: "/wt/tools/feat"}
+	if err := workspace.Create(st, lone); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := createdSession(st, "tools", "ENG-1"); got != "ENG-1" {
+		t.Errorf("joined a task: session %q, want ENG-1", got)
+	}
+	if got := createdSession(st, "tools", "feat"); got != "tools/feat" {
+		t.Errorf("a lone workspace: session %q, want tools/feat", got)
+	}
+}
+
 // recordOpener sets what prefix + s records.
 func recordOpener(s *sandbox, o opener) {
 	s.tmux("set-option", "-g", "@ws_pick_client", o.client)
