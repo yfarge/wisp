@@ -44,14 +44,16 @@ func RunPick(args []string) {
 
 	self := exe()
 	built := modTime(self)
+	db, _ := os.Stat(st.Path)
 	acts := &pickActions{serve: serve, st: st, cache: map[string]setupCache{}}
 	m := pick.New(pick.Options{
 		Serve:      serve,
 		Actions:    acts,
 		Load:       func() ([]*pick.Item, error) { return pick.Load(st) },
 		SetupState: acts.setupState,
+		// A newer wisp, or a restored database: restarting opens it afresh.
 		Restart: func() bool {
-			return st.NewerSchema() || !modTime(self).Equal(built)
+			return st.NewerSchema() || !modTime(self).Equal(built) || replacedSince(st.Path, db)
 		},
 	})
 	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
@@ -64,6 +66,15 @@ func RunPick(args []string) {
 			fatal("restarting the picker: %v", err)
 		}
 	}
+}
+
+// replacedSince reports whether the file at path is no longer the one
+// stat'ed as was: wisp db restore moves the database aside and writes a
+// new one, which the picker's open connections would never see. With no
+// file there yet, the new one isn't written: not replaced, so far.
+func replacedSince(path string, was os.FileInfo) bool {
+	now, err := os.Stat(path)
+	return err == nil && was != nil && !os.SameFile(was, now)
 }
 
 func modTime(path string) time.Time {

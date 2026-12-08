@@ -2,6 +2,7 @@ package command
 
 import (
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -267,6 +268,35 @@ func TestCreateGoesToTheSessionTheWorkspaceJoined(t *testing.T) {
 	}
 	if got := createdSession(st, "tools", "feat"); got != "tools/feat" {
 		t.Errorf("a lone workspace: session %q, want tools/feat", got)
+	}
+}
+
+// wisp db restore moves the database aside and writes a new file; the
+// always-open picker notices and restarts, instead of reading the old one.
+func TestThePickerNoticesTheDatabaseWasReplaced(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "wisp.db")
+	if err := os.WriteFile(db, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := os.Stat(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replacedSince(db, opened) {
+		t.Error("the same file counts as replaced")
+	}
+	if err := os.Rename(db, db+".replaced"); err != nil {
+		t.Fatal(err)
+	}
+	if replacedSince(db, opened) {
+		t.Error("a database moved aside, with none in its place yet, counts as replaced")
+	}
+	if err := os.WriteFile(db, []byte("restored"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !replacedSince(db, opened) {
+		t.Error("a restored database doesn't count as replaced")
 	}
 }
 
