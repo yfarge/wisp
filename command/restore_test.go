@@ -1,7 +1,9 @@
 package command
 
 import (
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -247,5 +249,62 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	}
 	if !recs["p3"].Duplicate {
 		t.Error("p3 resumes a conversation p4 is running")
+	}
+}
+
+// tmux's hooks register every new pane. While wisp rebuilds a session they
+// mustn't give its panes ids of their own before wisp tags them with the
+// snapshot's: each pane is registered once, under its old id.
+func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("kill-session", "-t", "=backend/feat")
+	if out, err := s.wisp(s.home, "tmux-init"); err != nil {
+		t.Fatalf("wisp tmux-init: %v\n%s", err, out)
+	}
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w, err := workspace.Resolve(st, "backend/feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var panes []restore.Pane
+	want := map[string]bool{}
+	for i := 1; i <= 6; i++ {
+		id := fmt.Sprintf("p%d", i)
+		panes = append(panes, restore.Pane{ID: id, Dir: w.WorktreePath})
+		want[id] = true
+	}
+	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
+	if _, err := session.Save(st, w.SessionID, snap); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := s.wisp(s.home, "resume", "--no-attach", "backend/feat"); err != nil {
+		t.Fatalf("wisp resume: %v\n%s", err, out)
+	}
+	s.waitForDetached() // the hooks' wisp processes
+
+	live := map[string]bool{}
+	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=backend/feat", "-F", "#{pane_id}"), "\n") {
+		live[p] = true
+	}
+	rows, err := st.DB.Query("SELECT id, tmux_pane FROM panes WHERE session_id = ? AND tmux_pane IS NOT NULL", w.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, tp string
+		rows.Scan(&id, &tp)
+		if live[tp] && !want[id] {
+			t.Errorf("pane %s is also registered as %s", tp, id)
+		}
 	}
 }

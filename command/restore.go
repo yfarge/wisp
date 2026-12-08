@@ -394,6 +394,26 @@ func rebuild(st *store.Store, cfg *config.Config, members []*workspace.Workspace
 		waits[win.Name] = win.WaitForSetup
 	}
 	var starts []agentStart
+	// The session gets its @ws_session only once each pane has its old
+	// @ws_pane. Until then tmux's hooks skip it: they'd give the new panes
+	// ids of their own and save a snapshot of a half-built session.
+	// Commands are typed after that, so an agent a [[windows]] command
+	// starts finds its session tagged.
+	type paneCommand struct {
+		pane, text string
+		run        bool // press Enter
+	}
+	var commands []paneCommand
+	defer func() {
+		tmux.SetSessionOption(name, "@ws_session", w.SessionID)
+		for _, c := range commands {
+			if c.run {
+				runIn(c.pane, c.text)
+			} else {
+				tmux.TypeText(c.pane, c.text)
+			}
+		}
+	}()
 	activeWindow := ""
 	for wi, win := range snap.Windows {
 		if len(win.Panes) == 0 {
@@ -420,7 +440,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*workspace.Workspace
 			if wd, ht := restore.LayoutSize(win.Layout); wd > 0 && ht > 0 {
 				args = append(args, "-x", strconv.Itoa(wd), "-y", strconv.Itoa(ht))
 			}
-			out, err = tmux.Output(append(args, tmux.TagArgs(name, members[0].SessionID)...)...)
+			out, err = tmux.Output(args...)
 		} else {
 			out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-t", tmux.SessionTarget(name), "-n", win.Name, "-c", plans[0].Dir)
 		}
@@ -459,9 +479,9 @@ func rebuild(st *store.Store, cfg *config.Config, members []*workspace.Workspace
 				if owner != nil && hasSetup(owner) && waits[base] {
 					cmd = shellQuote(exe()) + " setup --wait " + shellQuote(owner.Qualified()) + " && " + cmd
 				}
-				runIn(tp, cmd)
+				commands = append(commands, paneCommand{pane: tp, text: cmd, run: true})
 			case restore.Type:
-				tmux.TypeText(tp, plan.Command)
+				commands = append(commands, paneCommand{pane: tp, text: plan.Command})
 			case restore.Resume, restore.Fresh:
 				s := agentStart{tmuxPane: tp, paneID: p.ID, plan: plan}
 				if rec := recs[p.ID]; rec != nil {
