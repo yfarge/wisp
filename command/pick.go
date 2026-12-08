@@ -26,7 +26,7 @@ import (
 const pickSession = "_wisp"
 
 // RunPick is `wisp pick [--serve]`. With --serve it runs for good in the
-// _ws session, shown by prefix + s; without, it runs once in the current
+// _wisp session, shown by prefix + s; without, it runs once in the current
 // tmux pane.
 func RunPick(args []string) {
 	args, serve := takeFlag(args, "--serve")
@@ -352,7 +352,7 @@ func pickBinding(ws string) string {
 `, pickSession, start)
 }
 
-// replaceForeignPicker stops a _ws session that isn't running wisp pick (the
+// replaceForeignPicker stops a _wisp session that isn't running wisp pick (the
 // prototype picker, say), so prefix + s starts the real one.
 func replaceForeignPicker() {
 	cmd, err := tmux.Output("display-message", "-p", "-t", "="+pickSession+":", "#{pane_start_command}")

@@ -433,3 +433,13 @@ func TestAPasteOutsideAFilterIsNoShortcut(t *testing.T) {
 		t.Errorf("a pasted x acted as a key: calls %q, line %q", acts.calls, bottomLine(m))
 	}
 }
+
+// The toast is one line: a second one would push the list's top row off
+// the screen.
+func TestAToastWithSeveralErrorsStaysOnOneLine(t *testing.T) {
+	m, _ := newModel(t, nil, nil)
+	m.say("setup backend: failed\nsetup frontend: failed")
+	if strings.Contains(m.toast, "\n") {
+		t.Errorf("toast %q spans two lines", m.toast)
+	}
+}

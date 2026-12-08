@@ -37,7 +37,7 @@ type SetupState struct{ Failed, Stale bool }
 
 // Options configure a picker.
 type Options struct {
-	// Serve keeps the picker running in the _ws session: leaving switches
+	// Serve keeps the picker running in the _wisp session: leaving switches
 	// the client back instead of quitting.
 	Serve      bool
 	Actions    Actions
@@ -131,7 +131,11 @@ func (m *Model) reset() {
 	m.fixSelection()
 }
 
-func (m *Model) say(s string) { m.toast, m.toastAt = s, m.opt.Now() }
+// say shows a message for a few seconds, on one line: errors joined by
+// newlines would push the list's top row off the screen.
+func (m *Model) say(s string) {
+	m.toast, m.toastAt = strings.ReplaceAll(strings.TrimSpace(s), "\n", "; "), m.opt.Now()
+}
 
 // row is a line of the list.
 type row struct {
@@ -386,7 +390,7 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			m.opt.Actions.Leave()
 			return m, nil
 		case "ctrl+c":
-			return m, nil // kill the _ws session to stop it
+			return m, nil // kill the _wisp session to stop it
 		}
 	} else if k == "ctrl+c" {
 		return m, tea.Quit
