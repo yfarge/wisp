@@ -85,7 +85,7 @@ func (m *Model) viewList(lw, h int) string {
 		lines = append(lines, dim.Render(" "+msg))
 	}
 	for i, r := range rows {
-		var line string
+		var line, second string
 		switch {
 		case r.header != "":
 			if i > 0 {
@@ -113,27 +113,37 @@ func (m *Model) viewList(lw, h int) string {
 			}
 			// The age is padded before it's styled, so colour codes can't
 			// shift its column.
-			if text, dimmed := aboutOrFallback(it); text != "" {
-				// The outcome is cut to what the name leaves, never wrapped.
-				if room := lw - 9 - lipgloss.Width(name) - 2; room >= 4 {
-					text = trunc(oneLine(text), room)
-					if dimmed {
-						text = dim.Render(text)
-					}
-					name += "  " + text
-				}
-			}
 			line = fmt.Sprintf(" %s %s %s", ico, pad(name, lw-9), dim.Render(fmt.Sprintf("%4s", when)))
+			// The outcome (or, with none, the first agent's title) is a
+			// second line under the name, so a long name doesn't crowd
+			// it out. A row with neither stays one line.
+			if text, dimmed := aboutOrFallback(it); text != "" {
+				text = trunc(oneLine(text), lw-4)
+				if dimmed {
+					text = dim.Render(text)
+				}
+				second = "   " + text
+			}
 		}
 		if i == sel {
-			cursor = len(lines)
+			hl := selBg
 			if m.inAgents {
-				line = softBg.Render(pad(line, lw))
-			} else {
-				line = selBg.Render(pad(line, lw))
+				hl = softBg
+			}
+			line = hl.Render(pad(line, lw))
+			if second != "" {
+				second = hl.Render(pad(second, lw))
+			}
+			// The cursor is the row's last line, so crop keeps both in view.
+			cursor = len(lines)
+			if second != "" {
+				cursor++
 			}
 		}
 		lines = append(lines, line)
+		if second != "" {
+			lines = append(lines, second)
+		}
 	}
 	return lipgloss.NewStyle().Width(lw).Render(crop(lines, cursor, h))
 }

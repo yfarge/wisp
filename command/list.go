@@ -23,6 +23,7 @@ type listTask struct {
 	Name     string     `json:"name"`
 	Folder   string     `json:"folder"`
 	About    string     `json:"about"` // the one-line outcome, "" when none
+	Title    string     `json:"-"`     // the first agent's title, shown when there's no outcome
 	Repos    []listRepo `json:"repos"`
 	Archived bool       `json:"archived"`
 	Live     bool       `json:"live"` // its tmux session is running
@@ -60,6 +61,12 @@ func RunList(args []string) {
 	abouts, _ := task.Abouts(st)
 	for i := range tasks {
 		tasks[i].About = abouts[tasks[i].id]
+	}
+	if items, err := pick.Load(st); err == nil {
+		titles := titlesByTask(items)
+		for i := range tasks {
+			tasks[i].Title = titles[tasks[i].Name]
+		}
 	}
 	tasks = visible(tasks, all)
 	if jsonOutput {
@@ -146,7 +153,7 @@ func printTable(out io.Writer, tasks []listTask) {
 		if t.old {
 			state += ", old layout"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, strings.Join(repos, ", "), aboutCell(t.About), state, t.Folder)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, strings.Join(repos, ", "), aboutCell(t), state, t.Folder)
 	}
 	w.Flush()
 }
@@ -157,10 +164,28 @@ func printJSON(tasks []listTask) {
 	enc.Encode(tasks)
 }
 
-// aboutCell is an outcome line cut to fit a table column, "-" when none.
-func aboutCell(about string) string {
+// titlesByTask is each task's first agent's conversation title, in the
+// order the picker lists agents; tasks with none are left out.
+func titlesByTask(items []*pick.Item) map[string]string {
+	out := map[string]string{}
+	for _, it := range items {
+		if len(it.Agents) > 0 && it.Agents[0].Title != "" {
+			out[it.Key] = it.Agents[0].Title
+		}
+	}
+	return out
+}
+
+// aboutCell is a task's outcome line cut to fit a table column; with none,
+// its first agent's title in brackets (the table can't dim), else "-".
+func aboutCell(t listTask) string {
 	const max = 50
-	about = oneLineText(about)
+	about := oneLineText(t.About)
+	if about == "" {
+		if about = oneLineText(t.Title); about != "" {
+			about = "(" + about + ")"
+		}
+	}
 	if about == "" {
 		return "-"
 	}

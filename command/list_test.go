@@ -119,3 +119,34 @@ func TestListShowsOneRowPerTaskWithItsRepos(t *testing.T) {
 		}
 	}
 }
+
+func TestListShowsTheFirstAgentsTitleWhenThereIsNoOutcome(t *testing.T) {
+	r := []listRepo{{Repo: "r"}}
+	var out bytes.Buffer
+	printTable(&out, []listTask{
+		{Name: "titled", Repos: r, Title: "Fix the flaky login test"},
+		{Name: "outcome", Repos: r, About: "Ship it", Title: "ignored"},
+	})
+	got := out.String()
+	if !strings.Contains(got, "(Fix the flaky login test)") || !strings.Contains(got, "Ship it") || strings.Contains(got, "ignored") {
+		t.Errorf("table:\n%s", got)
+	}
+}
+
+func TestListJSONKeepsOnlyTheStoredOutcome(t *testing.T) {
+	b, _ := json.Marshal(listTask{Name: "x", Title: "from an agent"})
+	if strings.Contains(string(b), "from an agent") || !strings.Contains(string(b), `"about":""`) {
+		t.Errorf("json = %s", b)
+	}
+}
+
+func TestListFindsTheFirstAgentsTitle(t *testing.T) {
+	items := []*pick.Item{
+		{Key: "feat", Agents: []*pick.Agent{{Title: "first"}, {Title: "second"}}},
+		{Key: "bare"},
+	}
+	got := titlesByTask(items)
+	if got["feat"] != "first" || got["bare"] != "" {
+		t.Errorf("titles = %v", got)
+	}
+}

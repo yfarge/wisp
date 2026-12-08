@@ -18,14 +18,22 @@ func rowWith(m *Model, text string) string {
 	return ""
 }
 
-func TestPickerRowShowsTheOutcomeAfterTheName(t *testing.T) {
+func TestPickerRowShowsTheOutcomeAfterTheName(t *testing.T) { // under it, on the row's second line
 	it := item("feat", true, agent("1", status.Working, time.Minute))
 	it.About = "Retire the exclusion"
 	m, _ := newModel(t, []*Item{it}, nil)
-	m.Update(tea.WindowSizeMsg{Width: 160, Height: 30}) // a list wide enough for the whole line
-	line := rowWith(m, "feat")
-	if !strings.Contains(line, "Retire the exclusion") || strings.Index(line, "feat") > strings.Index(line, "Retire") {
-		t.Errorf("row = %q, want the name then the outcome", line)
+	lines := listText(m)
+	name, outcome := -1, -1
+	for i, l := range lines {
+		if strings.Contains(l, "feat") && name < 0 {
+			name = i
+		}
+		if strings.Contains(l, "Retire the exclusion") {
+			outcome = i
+		}
+	}
+	if name < 0 || outcome != name+1 {
+		t.Errorf("want the outcome on the line under the name:\n%s", strings.Join(lines, "\n"))
 	}
 }
 
@@ -39,8 +47,8 @@ func TestPickerRowFallsBackToTheAgentTitleDimmed(t *testing.T) {
 		t.Errorf("with an outcome: %q, %v", text, dimmed)
 	}
 	m, _ := newModel(t, []*Item{item("feat", true, agent("1", status.Working, time.Minute))}, nil)
-	if line := rowWith(m, "feat"); !strings.Contains(line, "title 1") {
-		t.Errorf("row = %q, want the agent's title", line)
+	if rowWith(m, "title 1") == "" {
+		t.Errorf("want the first agent's title under the name:\n%s", strings.Join(listText(m), "\n"))
 	}
 }
 
@@ -65,5 +73,39 @@ func TestALongOutcomeIsTruncatedToTheRow(t *testing.T) {
 		if len([]rune(l)) > 46 {
 			t.Errorf("row %q is wider than the list", l)
 		}
+	}
+}
+
+func TestTheOutcomeIsReadableAtNormalWidthWithARealisticName(t *testing.T) {
+	it := item("ENG-3794-exclude", true, agent("1", status.Working, time.Minute))
+	it.About = "Retire the exclusion"
+	m, _ := newModel(t, []*Item{it}, nil) // 120 columns
+	if line := rowWith(m, "Retire the exclusion"); line == "" {
+		t.Errorf("the outcome isn't shown whole at 120 columns:\n%s", strings.Join(listText(m), "\n"))
+	}
+}
+
+func TestTheFallbackTitleShowsOnASecondLineToo(t *testing.T) {
+	it := item("ENG-3794-exclude", true, agent("1", status.Working, time.Minute))
+	m, _ := newModel(t, []*Item{it}, nil)
+	if rowWith(m, "title 1") == "" {
+		t.Errorf("the agent's title isn't shown:\n%s", strings.Join(listText(m), "\n"))
+	}
+}
+
+func TestTheSelectedTwoLineRowStaysInViewWhenScrolling(t *testing.T) {
+	var items []*Item
+	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		it := item("task-"+n, true, agent(n, status.Working, time.Minute))
+		it.About = "outcome of " + n
+		items = append(items, it)
+	}
+	m, _ := newModel(t, items, nil)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 9}) // room for about 4 rows of two lines
+	for i := 0; i < len(items)-1; i++ {
+		press(m, "j")
+	}
+	if rowWith(m, "task-h") == "" || rowWith(m, "outcome of h") == "" {
+		t.Errorf("the last row isn't fully in view:\n%s", strings.Join(listText(m), "\n"))
 	}
 }
