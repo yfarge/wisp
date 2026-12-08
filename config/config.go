@@ -31,14 +31,21 @@ type Restore struct {
 
 // Task configures task folders.
 type Task struct {
-	// ClaudeSettings is a hand-written Claude Code settings file linked
-	// into each task folder as .claude/settings.json, so the repos'
-	// guardrails apply to a Claude started there.
+	// Settings is a hand-written Claude Code settings file that task
+	// folders' settings are built on, so the repos' guardrails apply to a
+	// Claude started there.
+	Settings string `toml:"settings"`
+	// ClaudeSettings is the old name of Settings. It decodes only so
+	// Load can warn that it's ignored.
 	ClaudeSettings string `toml:"claude_settings"`
 }
 
 type Config struct {
-	WorktreeDir    string   `toml:"worktree_dir"`
+	// TasksDir is where every task's folder lives.
+	TasksDir string `toml:"tasks_dir"`
+	// OldRoot is the folder the old layout kept worktrees in, read from
+	// worktree_dir. It has no default: empty means there is none.
+	OldRoot        string   `toml:"worktree_dir"`
 	DefaultBaseRef string   `toml:"default_base_ref"`
 	Windows        []Window `toml:"windows"`
 	// Exec goes in front of every setup command and lifecycle hook, such
@@ -81,9 +88,13 @@ func LoadFromPath(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.WorktreeDir = expandTilde(cfg.WorktreeDir, home)
+	cfg.TasksDir = expandTilde(cfg.TasksDir, home)
+	cfg.OldRoot = expandTilde(cfg.OldRoot, home)
+	if cfg.Task.Settings != "" {
+		cfg.Task.Settings = expandTilde(cfg.Task.Settings, home)
+	}
 	if cfg.Task.ClaudeSettings != "" {
-		cfg.Task.ClaudeSettings = expandTilde(cfg.Task.ClaudeSettings, home)
+		fmt.Fprintln(os.Stderr, "wisp: warning: [task] claude_settings is ignored; use [task] settings")
 	}
 	return cfg, nil
 }
@@ -99,7 +110,7 @@ func Load() (*Config, error) {
 
 func defaults() *Config {
 	return &Config{
-		WorktreeDir:    "~/worktrees",
+		TasksDir:       "~/.wisp/tasks",
 		Restore:        Restore{Allow: []string{"claude", "omp"}},
 		DefaultBaseRef: "",
 		Windows: []Window{

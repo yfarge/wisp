@@ -20,9 +20,12 @@ func TestLoadDefaults(t *testing.T) {
 	}
 
 	home, _ := os.UserHomeDir()
-	wantDir := filepath.Join(home, "worktrees")
-	if cfg.WorktreeDir != wantDir {
-		t.Errorf("WorktreeDir = %q, want %q", cfg.WorktreeDir, wantDir)
+	wantDir := filepath.Join(home, ".wisp", "tasks")
+	if cfg.TasksDir != wantDir {
+		t.Errorf("TasksDir = %q, want %q", cfg.TasksDir, wantDir)
+	}
+	if cfg.OldRoot != "" {
+		t.Errorf("OldRoot = %q, want empty", cfg.OldRoot)
 	}
 	if cfg.DefaultBaseRef != "" {
 		t.Errorf("DefaultBaseRef = %q, want empty", cfg.DefaultBaseRef)
@@ -230,16 +233,89 @@ func TestRepoHooksAreARepoOwnHooksOrNone(t *testing.T) {
 	}
 }
 
-func TestTaskClaudeSettingsIsReadWithTheHomeExpanded(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte("[task]\nclaude_settings = \"~/work/.claude/settings.json\"\n"), 0o644)
+func TestTasksDirDefaultsUnderDotWisp(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg, err := LoadFromPath(filepath.Join(home, "none.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TasksDir != filepath.Join(home, ".wisp", "tasks") {
+		t.Errorf("TasksDir = %q", cfg.TasksDir)
+	}
+}
+
+func TestTasksDirIsRead(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, "config.toml")
+	os.WriteFile(path, []byte("tasks_dir = \"~/work\"\n"), 0o644)
 	cfg, err := LoadFromPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	home, _ := os.UserHomeDir()
-	if cfg.Task.ClaudeSettings != filepath.Join(home, "work/.claude/settings.json") {
-		t.Errorf("ClaudeSettings = %q", cfg.Task.ClaudeSettings)
+	if cfg.TasksDir != filepath.Join(home, "work") {
+		t.Errorf("TasksDir = %q", cfg.TasksDir)
+	}
+}
+
+func TestWorktreeDirIsOnlyTheOldRoot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, "config.toml")
+	os.WriteFile(path, []byte("worktree_dir = \"~/worktrees\"\n"), 0o644)
+	cfg, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OldRoot != filepath.Join(home, "worktrees") {
+		t.Errorf("OldRoot = %q", cfg.OldRoot)
+	}
+	if cfg.TasksDir != filepath.Join(home, ".wisp", "tasks") {
+		t.Errorf("TasksDir = %q, want the default", cfg.TasksDir)
+	}
+}
+
+func TestTaskSettingsIsReadWithTheHomeExpanded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, "config.toml")
+	os.WriteFile(path, []byte("[task]\nsettings = \"~/work/.claude/settings.json\"\n"), 0o644)
+	cfg, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Task.Settings != filepath.Join(home, "work/.claude/settings.json") {
+		t.Errorf("Settings = %q", cfg.Task.Settings)
+	}
+}
+
+func TestClaudeSettingsIsIgnoredWithAWarning(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, "config.toml")
+	os.WriteFile(path, []byte("[task]\nclaude_settings = \"~/work/.claude/settings.json\"\n"), 0o644)
+
+	old := os.Stderr
+	r, w, _ := os.Pipe()
+	os.Stderr = w
+	cfg, err := LoadFromPath(path)
+	w.Close()
+	os.Stderr = old
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	io.Copy(&buf, r)
+	out := buf.String()
+	if !strings.Contains(out, "claude_settings") || !strings.Contains(out, "[task] settings") {
+		t.Errorf("stderr = %q, want a warning naming claude_settings and [task] settings", out)
+	}
+	if strings.Contains(out, "unknown config key") {
+		t.Errorf("claude_settings still decodes, so it isn't unknown: %q", out)
+	}
+	if cfg.Task.Settings != "" {
+		t.Errorf("Settings = %q, want empty", cfg.Task.Settings)
 	}
 }
 

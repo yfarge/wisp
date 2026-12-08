@@ -153,7 +153,7 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 	if baseRef == "" {
 		baseRef = cfg.DefaultBaseRef
 	}
-	folder := filepath.Join(cfg.WorktreeDir, name)
+	folder := filepath.Join(cfg.TasksDir, name)
 	if err := refuseRepoName(st, name, repos); err != nil {
 		fatal("%v", err)
 	}
@@ -312,15 +312,15 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 	}
 }
 
-// linkClaudeSettings links the configured Claude settings into a task
+// linkClaudeSettings links the configured [task] settings into a task
 // folder, so a Claude started there keeps the repos' guardrails.
 func linkClaudeSettings(cfg *config.Config, folder string) {
-	target := cfg.Task.ClaudeSettings
+	target := cfg.Task.Settings
 	if target == "" {
 		return
 	}
 	if !exists(target) {
-		fmt.Fprintf(os.Stderr, "wisp: warning: [task] claude_settings %s doesn't exist; not linked\n", target)
+		fmt.Fprintf(os.Stderr, "wisp: warning: [task] settings %s doesn't exist; not linked\n", target)
 		return
 	}
 	link := filepath.Join(folder, ".claude", "settings.json")
@@ -335,7 +335,7 @@ func linkClaudeSettings(cfg *config.Config, folder string) {
 }
 
 // refuseRepoName keeps a task from being named like a repo: a repo's lone
-// workspaces live in worktree_dir/<repo>, which would be the task's folder
+// workspaces live in <tasks_dir>/<repo>, which would be the task's folder
 // too, and removing the task would take them with it.
 func refuseRepoName(st *store.Store, name string, repos []string) error {
 	taken := slices.Contains(repos, name)

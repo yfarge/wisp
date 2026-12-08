@@ -65,11 +65,14 @@ func printNames(label string, names []string) {
 	}
 }
 
-// adoptWorktrees records the worktrees under worktree_dir that have no
+// adoptWorktrees records the worktrees under worktree_dir (the old root) that have no
 // record, as archived.
 func adoptWorktrees(st *store.Store, dryRun bool) {
 	cfg := loadConfig()
-	rep, err := task.Adopt(st, cfg.WorktreeDir, worktree.IsLinked, repoOf, dryRun)
+	if cfg.OldRoot == "" {
+		return
+	}
+	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repoOf, dryRun)
 	if err != nil {
 		fatal("adopting worktrees: %v", err)
 	}
@@ -78,7 +81,7 @@ func adoptWorktrees(st *store.Store, dryRun bool) {
 		verb = "would adopt"
 	}
 	if len(rep.Adopted) > 0 {
-		fmt.Printf("wisp: %s %d %s under %s with no record, as archived:\n", verb, len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"), cfg.WorktreeDir)
+		fmt.Printf("wisp: %s %d %s under %s with no record, as archived:\n", verb, len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"), cfg.OldRoot)
 		for _, n := range rep.Adopted {
 			fmt.Printf("    %s\n", n)
 		}

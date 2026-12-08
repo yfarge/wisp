@@ -329,8 +329,8 @@ func cleanup(name string, deleteBranch bool) {
 	// the folder moves into the trash, which is instant, and _purge
 	// deletes it in the background.
 	trashed := false
-	if worktree.Exists(ws.Path) && insideDir(ws.Path, cfg.WorktreeDir) {
-		if _, err := worktree.Trash(ws.Path, trashDir(cfg), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
+	if worktree.Exists(ws.Path) && insideRoots(cfg, ws.Path) {
+		if _, err := worktree.Trash(ws.Path, trashDirFor(cfg, ws.Path), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", ws.Path, err)
 		} else {
 			trashed = true
@@ -345,12 +345,12 @@ func cleanup(name string, deleteBranch bool) {
 		// git leaves ignored files (node_modules, .cert) behind; the folder
 		// goes too, so no record points at an empty folder again.
 		if worktree.Exists(ws.Path) {
-			if insideDir(ws.Path, cfg.WorktreeDir) {
+			if insideRoots(cfg, ws.Path) {
 				if err := os.RemoveAll(ws.Path); err != nil {
 					fmt.Fprintf(os.Stderr, "wisp: warning: removing %s: %v\n", ws.Path, err)
 				}
 			} else {
-				fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", ws.Path, cfg.WorktreeDir)
+				fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", ws.Path, cfg.TasksDir)
 			}
 		}
 	}
@@ -383,7 +383,7 @@ func cleanup(name string, deleteBranch bool) {
 		fatal("failed to delete workspace record: %v", err)
 	}
 
-	if ws.InTask && others == 0 && insideDir(ws.Folder, cfg.WorktreeDir) {
+	if ws.InTask && others == 0 && insideRoots(cfg, ws.Folder) {
 		records, _ := task.List(st)
 		removeTaskFolder(ws.Folder, records)
 	}
@@ -403,6 +403,12 @@ func cleanup(name string, deleteBranch bool) {
 }
 
 // insideDir reports whether path is strictly inside root.
+// insideRoots reports whether path is inside the tasks folder or the old
+// root: the only places wisp deletes from.
+func insideRoots(cfg *config.Config, path string) bool {
+	return insideDir(path, cfg.TasksDir) || insideDir(path, cfg.OldRoot)
+}
+
 func insideDir(path, root string) bool {
 	if path == "" || root == "" {
 		return false

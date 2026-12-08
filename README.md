@@ -59,9 +59,9 @@ A name is `repo/name`, or just `name` when you're in that repo or it's the only 
 ### Tasks
 
 A task is work across several repos under one name. `wisp add ENG-1 --repos backend,frontend` makes:
-- **A task folder**, `~/worktrees/ENG-1/`, with a worktree of each repo in it (`backend/`, `frontend/`). Each is a workspace (`backend/ENG-1`) with its own setup, but they share one number.
+- **A task folder**, `~/.wisp/tasks/ENG-1/`, with a worktree of each repo in it (`backend/`, `frontend/`). Each is a workspace (`backend/ENG-1`) with its own setup, but they share one number.
 - **One session** named `ENG-1`. Each `[[windows]]` agent window opens once, at the task folder. Every other window opens once per repo, as `backend:server`, and each repo's setup runs in its own `backend:setup` window.
-- **A Claude settings link:** with `[task] claude_settings = "~/work/.claude/settings.json"`, the task folder's `.claude/settings.json` links to it, so an agent started there follows the repos' rules.
+- **A Claude settings link:** with `[task] settings = "~/work/.claude/settings.json"`, the task folder's `.claude/settings.json` links to it, so an agent started there follows the repos' rules. The old key, `claude_settings`, is ignored with a warning.
 
 `wisp add ENG-1` from another repo, such as `tools`, adds that repo to the task, and to its session if it's running. `wisp archive`, `wisp resume` and `wisp rename` take the task's name and act on the whole task; `wisp setup` and `wisp info` take one repo's full name, such as `backend/ENG-1`. In the picker, a task is one row: `a` and `x` act on the whole task, `s` reruns setup for its repos whose setup failed or is stale, and `c` makes a lone workspace in its first repo. `wisp remove` needs one repo's full name (`wisp remove frontend/ENG-1` closes only its windows), or `--task` to remove every repo and the folder.
 
@@ -98,11 +98,11 @@ Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` f
   - stops whatever still listens in the workspace's port block (a task's, only once its last repo goes);
   - removes the worktree and its folder, and frees the number.
 
-  It refuses uncommitted changes, or commits that no remote has, unless you pass `--force`. The branch stays; `--delete-branch` deletes it if it's merged into the base branch (as the remote has it), its own upstream or the remote's default branch. A squash-merged branch doesn't count: its commits aren't in main. The worktree is moved into `<worktree_dir>/.trash` and deleted in the background, so `wisp remove` returns in a few seconds; `~/.local/state/wisp/logs/purge.log` logs it, and the next `wisp add` or tmux start finishes a deletion that was interrupted. Run from a window that the removal closes, `wisp remove` finishes in the background; `~/.local/state/wisp/logs/cleanup.log` gets its output, and tmux shows a message if it fails. It also refuses if git can't tell what would be lost (`--force` overrides), and it never removes a repository's main checkout, even with `--force`.
+  It refuses uncommitted changes, or commits that no remote has, unless you pass `--force`. The branch stays; `--delete-branch` deletes it if it's merged into the base branch (as the remote has it), its own upstream or the remote's default branch. A squash-merged branch doesn't count: its commits aren't in main. The worktree is moved into `<tasks_dir>/.trash` and deleted in the background, so `wisp remove` returns in a few seconds; `~/.local/state/wisp/logs/purge.log` logs it, and the next `wisp add` or tmux start finishes a deletion that was interrupted. Run from a window that the removal closes, `wisp remove` finishes in the background; `~/.local/state/wisp/logs/cleanup.log` gets its output, and tmux shows a message if it fails. It also refuses if git can't tell what would be lost (`--force` overrides), and it never removes a repository's main checkout, even with `--force`.
 - **Dormant** (☾) means no session and no activity for 30 days. Activity is a status change, a focus, or a commit.
 - **Prune:** `wisp prune` lists dormant and long-untouched archived workspaces, and records whose worktree is gone. It shows their unsaved work and disk use. `wisp prune --yes` asks about each: archive, remove or skip. It never forces a removal.
 
-The first run also adopts the worktrees under `worktree_dir` that have no record, as archived, so they go through the same checks.
+The first run also adopts the worktrees under `worktree_dir` (the old root) that have no record, as archived, so they go through the same checks.
 
 ### Restore after a restart
 
@@ -127,7 +127,8 @@ Other agents can record their own resume command with `wisp pane set-resume -- <
 `~/.config/wisp/config.toml`:
 
 ```toml
-worktree_dir     = "~/worktrees"
+tasks_dir        = "~/.wisp/tasks"   # where every task's folder lives
+# worktree_dir   = "~/worktrees"     # the old root, only to adopt or migrate worktrees from; no default
 default_base_ref = "main"            # what wisp add branches from (else the current HEAD)
 exec             = "mise exec --"    # in front of every setup command and hook
 

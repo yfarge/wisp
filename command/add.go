@@ -86,7 +86,7 @@ func RunAdd(args []string) {
 	repo := repoOf(".")
 
 	// Compute worktree path
-	wtPath, err := filepath.Abs(filepath.Join(cfg.WorktreeDir, repoName, name))
+	wtPath, err := filepath.Abs(filepath.Join(cfg.TasksDir, repoName, name))
 	if err != nil {
 		fatal("failed to resolve worktree path: %v", err)
 	}

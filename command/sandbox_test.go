@@ -103,7 +103,7 @@ func newSandbox(t *testing.T, config string) *sandbox {
 	if config == "" {
 		config = "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"
 	}
-	s.write(".config/wisp/config.toml", fmt.Sprintf("worktree_dir = %q\n", filepath.Join(home, "worktrees"))+config)
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\n", filepath.Join(home, "worktrees"))+config)
 	s.run(home, "tmux", "-L", s.sock, "-f", "/dev/null", "new-session", "-d", "-s", "keep")
 	socket := s.tmux("display-message", "-p", "#{socket_path}")
 	t.Cleanup(func() {
