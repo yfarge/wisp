@@ -399,7 +399,7 @@ func stopListeners(number int) {
 
 // closeRepoWindows closes a repo's repo:window windows in a task's session.
 func closeRepoWindows(session, repo string) {
-	out, err := tmux.Output("list-windows", "-t", "="+session, "-F", "#{window_id}\t#{window_name}")
+	out, err := tmux.Output("list-windows", "-t", tmux.SessionTarget(session), "-F", "#{window_id}\t#{window_name}")
 	if err != nil {
 		return
 	}

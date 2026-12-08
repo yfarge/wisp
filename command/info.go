@@ -40,7 +40,7 @@ func RunInfo(args []string) {
 	}
 
 	if tmux.SessionExists(session) {
-		out, _ := tmux.Output("list-windows", "-t", session, "-F", "#{window_index}:#{window_name}")
+		out, _ := tmux.Output("list-windows", "-t", tmux.SessionTarget(session), "-F", "#{window_index}:#{window_name}")
 		row("session", session+" (running)")
 		row("windows", strings.ReplaceAll(out, "\n", "  "))
 	} else {

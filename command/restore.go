@@ -402,7 +402,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*workspace.Workspace
 			}
 			out, err = tmux.Output(append(args, tmux.TagArgs(name, members[0].SessionID)...)...)
 		} else {
-			out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-t", name+":", "-n", win.Name, "-c", plans[0].Dir)
+			out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-t", tmux.SessionTarget(name), "-n", win.Name, "-c", plans[0].Dir)
 		}
 		if err != nil {
 			return starts, fmt.Errorf("creating %s:%s: %v", name, win.Name, err)

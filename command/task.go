@@ -107,7 +107,7 @@ func openWindows(session, id string, env map[string]string, specs []winSpec) err
 			args = append(args, tmux.EnvArgs(env)...)
 			out, err = tmux.Output(append(args, tmux.TagArgs(session, id)...)...)
 		} else {
-			out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", session+":", "-n", s.name, "-c", s.dir)
+			out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", tmux.SessionTarget(session), "-n", s.name, "-c", s.dir)
 		}
 		if err != nil {
 			return fmt.Errorf("opening %s in %s: %v", s.name, session, err)

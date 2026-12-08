@@ -252,7 +252,8 @@ func (s *sandbox) hasRecord(path string) bool {
 }
 
 func (s *sandbox) hasSession(name string) bool {
-	_, err := s.try(s.home, "tmux", "-L", s.sock, "has-session", "-t", "="+name)
+	// The colon keeps a dot in the name (next.js/feat) from reading as a pane.
+	_, err := s.try(s.home, "tmux", "-L", s.sock, "has-session", "-t", "="+name+":")
 	return err == nil
 }
 

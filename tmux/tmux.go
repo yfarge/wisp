@@ -24,8 +24,16 @@ func socketArgs() []string {
 	return nil
 }
 
+// SessionTarget is a -t target naming exactly this session. The = stops
+// tmux taking ENG-1 for ENG-12, and the closing colon stops it reading
+// a dot in the name (a repo folder like next.js) as the window.pane
+// separator. Append a window name or index to target a window.
+func SessionTarget(name string) string {
+	return "=" + name + ":"
+}
+
 func SessionExists(name string) bool {
-	cmd := command("has-session", "-t", "="+name)
+	cmd := command("has-session", "-t", SessionTarget(name))
 	return cmd.Run() == nil
 }
 
@@ -40,7 +48,7 @@ func TagArgs(session, id string) []string {
 	if id == "" {
 		return nil
 	}
-	return []string{";", "set-option", "-t", session, "@ws_session", id}
+	return []string{";", "set-option", "-t", SessionTarget(session), "@ws_session", id}
 }
 
 // createSession starts a session whose environment carries env, which every
@@ -59,34 +67,34 @@ func createSession(name, workdir string, env map[string]string, id string) error
 }
 
 func RenameWindow(session string, name string) error {
-	cmd := command("rename-window", "-t", session+":0", name)
+	cmd := command("rename-window", "-t", SessionTarget(session)+"0", name)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
 }
 
 func CreateWindow(session string, name string, workdir string) error {
-	cmd := command("new-window", "-t", session, "-n", name, "-c", workdir)
+	cmd := command("new-window", "-t", SessionTarget(session), "-n", name, "-c", workdir)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
 }
 
 func SendCommand(session string, window string, keys string) error {
-	target := session + ":" + window
+	target := SessionTarget(session) + window
 	cmd := command("send-keys", "-t", target, keys, "Enter")
 	return cmd.Run()
 }
 
 func SelectWindow(session string, index int) error {
-	target := session + ":0"
+	target := SessionTarget(session) + "0"
 	cmd := command("select-window", "-t", target)
 	return cmd.Run()
 }
 
 // SetSessionOption sets a user option (@name) on a session.
 func SetSessionOption(session, key, value string) error {
-	out, err := command("set-option", "-t", session, key, value).CombinedOutput()
+	out, err := command("set-option", "-t", SessionTarget(session), key, value).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("tmux set-option %s on %s: %v: %s", key, session, err, strings.TrimSpace(string(out)))
 	}
@@ -95,7 +103,7 @@ func SetSessionOption(session, key, value string) error {
 
 // SessionOption reads a session's user option, or "" when it's unset.
 func SessionOption(session, key string) string {
-	out, err := command("show-options", "-v", "-t", session, key).Output()
+	out, err := command("show-options", "-v", "-t", SessionTarget(session), key).Output()
 	if err != nil {
 		return ""
 	}
@@ -106,7 +114,7 @@ func KillSession(name string) error {
 	if !SessionExists(name) {
 		return nil
 	}
-	cmd := command("kill-session", "-t", name)
+	cmd := command("kill-session", "-t", SessionTarget(name))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
@@ -139,7 +147,7 @@ func CurrentWindowName() string {
 
 func AttachOrSwitch(name string) error {
 	if os.Getenv("TMUX") != "" {
-		cmd := command("switch-client", "-t", name)
+		cmd := command("switch-client", "-t", SessionTarget(name))
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		return cmd.Run()
@@ -148,7 +156,7 @@ func AttachOrSwitch(name string) error {
 	if err != nil {
 		return err
 	}
-	return syscall.Exec(tmuxPath, append(append([]string{"tmux"}, socketArgs()...), "attach-session", "-t", name), os.Environ())
+	return syscall.Exec(tmuxPath, append(append([]string{"tmux"}, socketArgs()...), "attach-session", "-t", SessionTarget(name)), os.Environ())
 }
 
 func SwitchToLast() error {
@@ -209,7 +217,7 @@ func SetupSession(sessionName, workdir string, windows []WindowConfig, env map[s
 // so the window closes when the command exits. env is set in the window
 // (a new window takes the tmux server's environment, not the caller's).
 func RunInWindow(session, name, workdir, shellCmd string, env map[string]string) error {
-	args := []string{"new-window", "-d", "-t", session + ":", "-n", name, "-c", workdir}
+	args := []string{"new-window", "-d", "-t", SessionTarget(session), "-n", name, "-c", workdir}
 	args = append(args, EnvArgs(env)...)
 	args = append(args, shellCmd)
 	out, err := command(args...).CombinedOutput()
@@ -221,7 +229,7 @@ func RunInWindow(session, name, workdir, shellCmd string, env map[string]string)
 
 // WindowExists reports whether the session has a window with that name.
 func WindowExists(session, name string) bool {
-	out, err := command("list-windows", "-t", "="+session, "-F", "#{window_name}").Output()
+	out, err := command("list-windows", "-t", SessionTarget(session), "-F", "#{window_name}").Output()
 	if err != nil {
 		return false
 	}

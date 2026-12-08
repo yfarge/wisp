@@ -161,7 +161,7 @@ func switchFrom(o opener, target, targetSession string) error {
 	}
 	var args []string
 	if via != "" {
-		args = append(sw("="+via), ";")
+		args = append(sw(tmux.SessionTarget(via)), ";")
 	}
 	return tmux.Run(append(args, sw(exactTarget(target))...)...)
 }
@@ -190,7 +190,7 @@ func exactTarget(target string) string {
 	if strings.HasPrefix(target, "%") {
 		return target
 	}
-	return "=" + target
+	return tmux.SessionTarget(target)
 }
 
 func (a *pickActions) Switch(it *pick.Item, pane string) error {

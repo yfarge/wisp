@@ -26,6 +26,7 @@ func TestCurrentSessionOutsideTmux(t *testing.T) {
 }
 
 func TestSessionExistsNonexistent(t *testing.T) {
+	privateServer(t)
 	// A random session name should not exist
 	if SessionExists("ws-test-nonexistent-session-12345") {
 		t.Error("SessionExists() = true for nonexistent session")
@@ -226,5 +227,33 @@ func TestSessionExistsMatchesTheWholeName(t *testing.T) {
 	}
 	if !SessionExists("ENG-12") {
 		t.Error("ENG-12 doesn't exist")
+	}
+}
+
+// A repo's folder name can hold a dot (next.js), which tmux reads as the
+// window.pane separator in a target unless the session part ends with a colon.
+func TestASessionNamedAfterARepoWithADotIsFound(t *testing.T) {
+	privateServer(t)
+	name := "next.js/feat"
+	if err := SetupSession(name, t.TempDir(), []WindowConfig{{Name: "terminal"}, {Name: "server"}}, nil, "abcd2345"); err != nil {
+		t.Fatalf("SetupSession: %v", err)
+	}
+	if !SessionExists(name) {
+		t.Fatal("SessionExists is false for a running session")
+	}
+	if got := SessionOption(name, "@ws_session"); got != "abcd2345" {
+		t.Errorf("@ws_session = %q, want abcd2345", got)
+	}
+	if !WindowExists(name, "server") {
+		t.Error("WindowExists is false for its server window")
+	}
+	if err := RunInWindow(name, "setup", t.TempDir(), "sleep 5", nil); err != nil {
+		t.Errorf("RunInWindow: %v", err)
+	}
+	if err := KillSession(name); err != nil {
+		t.Fatalf("KillSession: %v", err)
+	}
+	if out, _ := Output("list-sessions", "-F", "#{session_name}"); strings.Contains(out, name) {
+		t.Errorf("the session is still running: %q", out)
 	}
 }
