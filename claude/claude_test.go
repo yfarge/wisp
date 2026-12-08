@@ -257,3 +257,20 @@ func TestReadTranscriptTellsSlashCommandsApart(t *testing.T) {
 		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)
 	}
 }
+
+// A `! git status` you run in Claude's bash mode is recorded as user
+// records too: the command and its output. Neither is a prompt, so they
+// mustn't replace the exchange or wipe the recap.
+func TestReadTranscriptSkipsBashModeRecords(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"why does it flake?"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"A race in setup."}]}}
+{"type":"user","message":{"role":"user","content":"<bash-input>git status</bash-input>"}}
+{"type":"user","message":{"role":"user","content":"<bash-stdout>On branch x</bash-stdout><bash-stderr></bash-stderr>"}}
+{"type":"user","message":{"role":"user","content":"<bash-stderr>fatal: oops</bash-stderr>"}}
+`), 0o644)
+	got := ReadTranscript(p)
+	if got.LastPrompt != "why does it flake?" || got.LastReply != "A race in setup." {
+		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)
+	}
+}

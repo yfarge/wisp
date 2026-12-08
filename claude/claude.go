@@ -224,7 +224,9 @@ func promptText(content json.RawMessage) (string, bool) {
 	switch {
 	case s == "", strings.HasPrefix(s, "[Request interrupted"),
 		// A command Claude Code runs itself (/copy, /model) and its output.
-		strings.HasPrefix(s, "<command-name>"), strings.HasPrefix(s, "<local-command-"):
+		strings.HasPrefix(s, "<command-name>"), strings.HasPrefix(s, "<local-command-"),
+		// A shell command you ran in bash mode (! git status) and its output.
+		strings.HasPrefix(s, "<bash-input>"), strings.HasPrefix(s, "<bash-stdout>"), strings.HasPrefix(s, "<bash-stderr>"):
 		return "", false
 	case strings.HasPrefix(s, "<command-message>"):
 		// A command that prompts the agent: shown as typed.
