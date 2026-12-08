@@ -76,8 +76,17 @@ func RunPrune(args []string) {
 	}
 	fmt.Println()
 	askEach(os.Stdin, os.Stdout, cands, func(verb string, c pruneCandidate) error {
-		return runWs(verb, c.w.Qualified())
+		return runWs(pruneArgs(verb, c.w)...)
 	})
+}
+
+// pruneArgs is the wisp command prune runs for an answer: a task is
+// archived whole, and one repo's worktree is removed.
+func pruneArgs(verb string, w *task.Worktree) []string {
+	if verb == "archive" {
+		return []string{"archive", w.SessionName()}
+	}
+	return []string{verb, w.Address()}
 }
 
 // pruneCandidates picks the workspaces with no session whose last activity
@@ -137,13 +146,13 @@ func measure(cands []pruneCandidate) {
 
 func printCandidates(out io.Writer, cands []pruneCandidate, now time.Time) {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "WORKSPACE\tSTATE\tIDLE\tWORK\tDISK")
+	fmt.Fprintln(w, "WORKTREE\tSTATE\tIDLE\tWORK\tDISK")
 	for _, c := range cands {
 		idle := "-"
 		if !c.idle.IsZero() {
 			idle = days(now.Sub(c.idle))
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", c.w.Qualified(), c.state, idle, workLine(c), aboutSize(c.sizeKB))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", c.w.Address(), c.state, idle, workLine(c), aboutSize(c.sizeKB))
 	}
 	w.Flush()
 	fmt.Fprintln(out, "Disk is what du counts; pnpm's shared files make it more than removing frees.")
@@ -172,7 +181,7 @@ func workLine(c pruneCandidate) string {
 func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb string, c pruneCandidate) error) {
 	r := bufio.NewReader(in)
 	for _, c := range cands {
-		name := c.w.Qualified()
+		name := c.w.Address()
 		for {
 			opts := "[a]rchive, [r]emove, [s]kip"
 			if c.w.Archived || c.state == "worktree gone" {

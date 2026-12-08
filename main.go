@@ -120,17 +120,17 @@ const usage = `wisp — Workspace Orchestrator
 
 Usage:
   wisp add <name> [base-ref] [--repos a,b] [--no-attach]
-  wisp remove <name> [--force] [--delete-branch] [--task]
-  wisp archive <name>
-  wisp rename <old> <new> [--branch]
+  wisp remove <task>[/<repo>] [--force] [--delete-branch]
+  wisp archive [<task>]
+  wisp rename <task> <new> [--branch]
   wisp prune [--yes] [--older-than <days>]
-  wisp resume <name> [--no-attach] | --all [--no-attach]
+  wisp resume <task> [--no-attach] | --all [--no-attach]
   wisp list [--all] [--json]
-  wisp info [name]
+  wisp info [<task>[/<repo>]]
   wisp pick
-  wisp setup [name]
+  wisp setup [<task>[/<repo>]]
   wisp jump
-  wisp explain <name | %N>
+  wisp explain <task | %N>
   wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
   wisp pane set-resume [--pid owner] [--cwd dir] -- <command…> | --clear
   wisp install-hooks [--remove]
@@ -145,9 +145,9 @@ Flags:
 Commands:
   add        Create a task: a worktree of the repo you're in (or of each --repos) in one
              tmux session; from another repo, add joins the task of that name
-  remove     Remove a workspace, its worktree and folder (refuses to lose work without --force;
-             the branch stays unless --delete-branch, and only if it's merged); a task's
-             workspace by its full name (backend/ENG-1), or all of them with --task
+  remove     Remove a task: its worktrees, folder and session; <task>/<repo> removes one repo's
+             worktree (refuses to lose work without --force; the branch stays unless
+             --delete-branch, and only if it's merged)
   archive    Stop a workspace's (or a task's) session and hide it, keeping everything;
              wisp resume brings it back
   rename     Rename a stopped workspace or task: its folder, session and records, and its
@@ -155,10 +155,11 @@ Commands:
   prune      List workspaces untouched for 30 days; --yes asks to archive or remove each
   resume     Switch to a workspace, rebuilding its session from its snapshot if it
              isn't running; --all restores every session tmux lost
-  list       List workspaces (--all includes archived ones); ☾ marks dormant ones
-  info       Show a workspace in full: path, branch, windows, agents, setup
+  list       List tasks, with their repos (--all includes archived ones); ☾ marks dormant ones
+  info       Show a task, or one repo's worktree, in full: paths, branches, windows, agents, setup
   pick       The workspace picker (prefix + s runs it, always open, in session _wisp)
-  setup      Run setup again (in the session's setup window when it's running)
+  setup      Run setup again, for each repo in the task or one (in its setup window when the
+             session is running)
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)
@@ -170,7 +171,9 @@ Commands:
 
 A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
 of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.
-A worktree's full name is <repo>/<task>: backend/ENG-1.
+A task is named ENG-1; one repo's worktree in it ENG-1/backend (or backend,
+inside the task). With no name, a command takes the task you're in. Records from
+the old layout still show; commands that change them say to run wisp migrate.
 
 State lives in ~/.local/state/wisp/wisp.db (or $XDG_STATE_HOME/wisp/wisp.db), with a
 daily backup in backups/ beside it, the newest 7 kept.
@@ -178,7 +181,7 @@ daily backup in backups/ beside it, the newest 7 kept.
 Examples:
   wisp add my-feature              # branch off HEAD (or config default)
   wisp add my-feature main         # branch off main (origin's, fetched first)
-  wisp remove my-feature           # tear down workspace
+  wisp remove my-feature           # tear down the task
   wisp add ENG-1 --repos backend,frontend   # a task across two repos
   wisp rename ENG-1 ENG-2 --branch       # after wisp archive ENG-1
   wisp resume my-feature           # switch to it, rebuilding it if needed

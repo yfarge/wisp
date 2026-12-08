@@ -53,7 +53,7 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 	if cwd != "/tmp/worktrees/ENG-2" {
 		t.Errorf("resume_cwd = %q", cwd)
 	}
-	if _, err := ResolveTask(st, "ENG-1", ""); err == nil {
+	if _, err := FindTask(st, "ENG-1"); err == nil {
 		t.Error("the old name still resolves")
 	}
 }

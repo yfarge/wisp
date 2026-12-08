@@ -542,11 +542,11 @@ func RunJump(args []string) {
 	}
 }
 
-// RunExplain is `wisp explain <name | %N | pane id>`: a pane's recent status
+// RunExplain is `wisp explain <task | %N | pane id>`: a pane's recent status
 // events and where they came from, for a status that looks wrong.
 func RunExplain(args []string) {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: wisp explain <name | %N | pane id>")
+		fmt.Fprintln(os.Stderr, "usage: wisp explain <task | %N | pane id>")
 		os.Exit(1)
 	}
 	st := openStore()
@@ -563,8 +563,8 @@ func RunExplain(args []string) {
 		if p, _ := status.Get(st, arg); p != nil {
 			panes = append(panes, p)
 		} else {
-			w := resolve(st, arg)
-			panes, _ = status.SessionPanes(st, w.TaskID)
+			t := mustTarget(st, loadConfig(), arg)
+			panes, _ = status.SessionPanes(st, t.Task.ID)
 		}
 	}
 	if len(panes) == 0 {

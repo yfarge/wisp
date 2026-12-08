@@ -15,32 +15,39 @@ import (
 	"wisp/worktree"
 )
 
-// RunInfo is `wisp info [name]`: what the picker leaves out.
+// RunInfo is `wisp info [<task>[/<repo>]]`: what the picker leaves out, for
+// a task, or one of its worktrees. It shows records from the old layout
+// too.
 func RunInfo(args []string) {
 	if len(args) > 1 {
-		fmt.Fprintln(os.Stderr, "usage: wisp info [name]")
+		fmt.Fprintln(os.Stderr, "usage: wisp info [<task>[/<repo>]]")
 		os.Exit(1)
 	}
 	st := openStore()
 	defer st.Close()
-	w := currentWorkspaceOr(st, args)
-	session := w.SessionName()
+	cfg := loadConfig()
+	name := ""
+	if len(args) == 1 {
+		name = args[0]
+	}
+	t := mustTarget(st, cfg, name)
+	session := t.Task.Name
 
 	row := func(k, v string) { fmt.Printf("%-10s %s\n", k, v) }
-	row("workspace", w.Qualified())
-	row("repo", w.Repo)
-	row("path", w.Path)
-	row("branch", pick.Branch(w.Path))
-	row("created", w.CreatedAt.Local().Format("Jan 2 2006 15:04"))
-	row("number", numberLine(w.Number))
-	// Missing is recorded only at import; a worktree deleted since is
-	// found on disk.
+	if t.Worktree != nil {
+		row("worktree", t.Worktree.Address())
+	}
+	row("task", t.Task.Name)
+	if t.Task.Folder != "" {
+		row("folder", t.Task.Folder)
+	}
+	row("number", numberLine(t.Task.Number))
 	var state []string
-	if w.Archived {
+	if allArchived(t.Members) {
 		state = append(state, "archived")
 	}
-	if w.Missing || !worktree.IsWorktree(w.Path) {
-		state = append(state, "worktree missing")
+	if refuseOldLayout(cfg, t) != nil {
+		state = append(state, "old layout (wisp migrate moves it)")
 	}
 	if len(state) > 0 {
 		row("state", strings.Join(state, ", "))
@@ -54,6 +61,43 @@ func RunInfo(args []string) {
 		row("session", session+" (not running)")
 	}
 
+	for _, w := range t.Worktrees() {
+		fmt.Println()
+		worktreeInfo(st, w, row)
+	}
+
+	var agents []string
+	panes, _ := status.SessionPanes(st, t.Task.ID)
+	for _, p := range panes {
+		if p.Status == status.None || p.TmuxPane == "" {
+			continue
+		}
+		a, _ := status.GetAgent(st, p.ID)
+		line := fmt.Sprintf("%s %s in %s", p.Agent, status.Describe(p.Status, p.Reason), p.TmuxPane)
+		if a.Title != "" {
+			line += ": " + a.Title
+		}
+		agents = append(agents, line)
+	}
+	if len(agents) > 0 {
+		fmt.Println()
+		for _, a := range agents {
+			row("agent", a)
+		}
+	}
+}
+
+// worktreeInfo shows one repo's worktree in a task.
+func worktreeInfo(st *store.Store, w *task.Worktree, row func(k, v string)) {
+	row("repo", w.RepoName+" ("+w.Repo+")")
+	row("path", w.Path)
+	row("branch", pick.Branch(w.Path))
+	row("created", w.CreatedAt.Local().Format("Jan 2 2006 15:04"))
+	// Missing is recorded only at import; a worktree deleted since is
+	// found on disk.
+	if w.Missing || !worktree.IsWorktree(w.Path) {
+		row("state", "worktree missing")
+	}
 	if state, r := setupStateOf(st, w); r == nil {
 		row("setup", "never run by wisp")
 	} else {
@@ -64,19 +108,16 @@ func RunInfo(args []string) {
 		row("setup", s)
 		row("setup log", r.LogPath)
 	}
+}
 
-	panes, _ := status.SessionPanes(st, w.TaskID)
-	for _, p := range panes {
-		if p.Status == status.None || p.TmuxPane == "" {
-			continue
+// allArchived reports whether a task is archived: every worktree is.
+func allArchived(members []*task.Worktree) bool {
+	for _, w := range members {
+		if !w.Archived {
+			return false
 		}
-		a, _ := status.GetAgent(st, p.ID)
-		line := fmt.Sprintf("%s %s in %s", p.Agent, status.Describe(p.Status, p.Reason), p.TmuxPane)
-		if a.Title != "" {
-			line += ": " + a.Title
-		}
-		row("agent", line)
 	}
+	return len(members) > 0
 }
 
 // setupLine describes a setup run in the state setupStateOf gives it.
@@ -94,14 +135,6 @@ func setupLine(state setup.State, r *setup.Run) string {
 		return fmt.Sprintf("ok in %s, %s", took, ended)
 	}
 	return fmt.Sprintf("failed (exit %d) after %s, %s", *r.ExitCode, took, ended)
-}
-
-// currentWorkspaceOr resolves the named workspace, or the current one.
-func currentWorkspaceOr(st *store.Store, args []string) *task.Worktree {
-	if len(args) == 1 {
-		return resolve(st, args[0])
-	}
-	return currentWorkspace(st)
 }
 
 // numberLine shows a workspace's number with the port block the setup

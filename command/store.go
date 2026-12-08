@@ -10,7 +10,6 @@ import (
 	"wisp/config"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 	"wisp/worktree"
 )
 
@@ -57,49 +56,6 @@ func openStore() *store.Store {
 func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
-}
-
-// currentRepoName is the repo you're in, for resolving bare names; "" outside one.
-func currentRepoName() string {
-	name, err := config.DetectRepoName()
-	if err != nil {
-		return ""
-	}
-	return name
-}
-
-// resolve finds a workspace by qualified or bare name, or exits.
-func resolve(st *store.Store, name string) *task.Worktree {
-	w, err := task.Resolve(st, name, currentRepoName())
-	if err != nil {
-		fatal("%v", err)
-	}
-	return w
-}
-
-// currentWorkspace is the workspace of the tmux session you're in, else the
-// one whose worktree holds the current folder; it exits when there's none.
-func currentWorkspace(st *store.Store) *task.Worktree {
-	all, err := task.List(st)
-	if err != nil {
-		fatal("%v", err)
-	}
-	if s := tmux.CurrentSession(); s != "" {
-		for _, w := range all {
-			if w.SessionName() == s {
-				return w
-			}
-		}
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		for _, w := range all {
-			if cwd == w.Path || strings.HasPrefix(cwd, w.Path+string(os.PathSeparator)) {
-				return w
-			}
-		}
-	}
-	fatal("not in a workspace; name one")
-	return nil
 }
 
 // repoOf is a worktree's repo: its origin remote, or with none, its main

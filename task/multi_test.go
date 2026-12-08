@@ -1,7 +1,6 @@
 package task
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -43,29 +42,6 @@ func TestALoneWorkspaceIsItsOwnSession(t *testing.T) {
 	got, _ := Resolve(st, "backend/solo", "")
 	if got.SessionName() != "backend/solo" || got.InTask || got.Folder != w.Path {
 		t.Errorf("lone workspace = %+v", got)
-	}
-}
-
-func TestResolveSessionFindsATaskByItsName(t *testing.T) {
-	st := testStore(t)
-	CreateInTask(st, taskWorkspace("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
-	CreateInTask(st, taskWorkspace("frontend", "ENG-1"), "/tmp/worktrees/ENG-1")
-	mustCreate(t, st, newWorkspace("backend", "solo"))
-
-	ws, err := ResolveTask(st, "ENG-1", "")
-	if err != nil || len(ws) != 2 {
-		t.Fatalf("task: %v, %v", ws, err)
-	}
-	ws, err = ResolveTask(st, "solo", "")
-	if err != nil || len(ws) != 1 || ws[0].Name != "solo" {
-		t.Fatalf("lone: %v, %v", ws, err)
-	}
-	ws, err = ResolveTask(st, "frontend/ENG-1", "")
-	if err != nil || len(ws) != 2 {
-		t.Errorf("a task's workspace resolves to its whole session: %v, %v", ws, err)
-	}
-	if _, err := ResolveTask(st, "nope", ""); err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Errorf("unknown: %v", err)
 	}
 }
 

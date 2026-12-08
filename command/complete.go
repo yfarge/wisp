@@ -13,8 +13,8 @@ import (
 var completeCommands = []string{"add", "archive", "completion", "db", "explain", "import", "info", "install-hooks",
 	"jump", "list", "pane", "pick", "prune", "remove", "rename", "resume", "setup", "tmux-init"}
 
-// nameArg is the argument, counted from 1, that takes a workspace or task
-// name.
+// nameArg is the argument, counted from 1, that takes a task, or a
+// <task>/<repo>.
 var nameArg = map[string]int{"archive": 1, "explain": 1, "info": 1, "remove": 1, "rename": 1, "resume": 1, "setup": 1}
 
 var completeFlags = map[string][]string{
@@ -23,7 +23,7 @@ var completeFlags = map[string][]string{
 	"install-hooks": {"--remove"},
 	"list":          {"--all", "--json"},
 	"prune":         {"--older-than", "--yes"},
-	"remove":        {"--delete-branch", "--force", "--task"},
+	"remove":        {"--delete-branch", "--force"},
 	"rename":        {"--branch"},
 	"resume":        {"--all", "--no-attach"},
 }
@@ -127,8 +127,8 @@ func parsePoint(s string, max int) (int, error) {
 	return p, nil
 }
 
-// completionNames are every workspace's qualified and bare names, and
-// every task's name.
+// completionNames are every task's name and each worktree's <task>/<repo>;
+// a record from the old layout by its old name, repo/name.
 func completionNames() []string {
 	st, err := quietStore()
 	if err != nil {
@@ -139,10 +139,14 @@ func completionNames() []string {
 	if err != nil {
 		return nil
 	}
+	return namesOf(all)
+}
+
+func namesOf(all []*task.Worktree) []string {
 	seen := map[string]bool{}
 	for _, w := range all {
-		seen[w.Qualified()] = true
-		seen[w.Name] = true
+		seen[w.SessionName()] = true
+		seen[w.Address()] = true
 	}
 	out := make([]string, 0, len(seen))
 	for n := range seen {

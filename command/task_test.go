@@ -31,7 +31,7 @@ func TestATaskHasOneAgentWindowAndEachRepos(t *testing.T) {
 	want := []winSpec{
 		{"claude", "/wt/ENG-1", "claude --permission-mode=auto"},
 		{"backend:editor", "/wt/ENG-1/backend", "nvim ."},
-		{"backend:server", "/wt/ENG-1/backend", "'/bin/ws' setup --wait 'backend/ENG-1' && pnpm dev"},
+		{"backend:server", "/wt/ENG-1/backend", "'/bin/ws' setup --wait 'ENG-1/backend' && pnpm dev"},
 		{"frontend:editor", "/wt/ENG-1/frontend", "nvim ."},
 		{"frontend:server", "/wt/ENG-1/frontend", "pnpm dev"},
 	}
@@ -97,7 +97,7 @@ func TestARepoWindowWaitsForSetupOnlyWhenThereIsSetup(t *testing.T) {
 
 	got := repoWindows(cfg, w, "/bin/ws", true)
 	want := []winSpec{
-		{"backend:server", w.Path, "'/bin/ws' setup --wait 'backend/ENG-1' && pnpm dev"},
+		{"backend:server", w.Path, "'/bin/ws' setup --wait 'ENG-1/backend' && pnpm dev"},
 		{"backend:shell", w.Path, ""},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {

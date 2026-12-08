@@ -43,27 +43,28 @@ wisp add <name> --repos a,b    create a task: a worktree of each repo, in one se
 wisp resume <name>             switch to it, rebuilding its session if it isn't running
 wisp resume --all              after tmux restarts: bring back every session it lost
 wisp archive <name>            stop its session and hide it; wisp resume brings it back
-wisp remove <name>             remove it for good: worktree, folder, session (the branch stays)
+wisp remove <task>[/<repo>]    remove it for good: worktrees, folder, session (the branch stays);
+                               <task>/<repo> removes one repo's worktree
 wisp rename <old> <new>        rename a stopped workspace or task; --branch renames the branch too
 wisp prune                     list workspaces untouched for 30 days, to archive or remove
-wisp setup [name]              run setup again
-wisp list [--all] [--json]     list workspaces; --all includes archived ones
-wisp info [name]               a workspace in full: path, branch, windows, agents, setup
+wisp setup [<task>[/<repo>]]   run setup again, for each repo or one
+wisp list [--all] [--json]     a row per task, with its repos; --all includes archived ones
+wisp info [<task>[/<repo>]]    a task, or one repo's worktree, in full: paths, branches, windows, agents, setup
 wisp explain <name | %N>       a pane's recent status changes, for a status that looks wrong
 wisp jump                      switch to the agent waiting on you longest (prefix + N)
 wisp pick                      the picker (prefix + s runs it, always open, in session _wisp)
 ```
 
-A name is `repo/name`, or just `name` when you're in that repo or it's the only one.
+A task is named by its name, `ENG-1`; one repo's worktree in it by `ENG-1/backend`, or just `backend` when you're inside the task. With no name, a command takes the task you're in. The old order, `backend/ENG-1`, is refused with the new form. A record from before tasks (the old layout, under `worktree_dir`) still shows in `wisp list`, `wisp info` and the picker; every command that changes it says to run `wisp migrate` first.
 
 ### Tasks
 
 A task is work under one name, in one repo or several. `wisp add ENG-1` makes one with the repo you're in; `wisp add ENG-1 --repos backend,frontend` makes:
-- **A task folder**, `~/.wisp/tasks/ENG-1/`, with a worktree of each repo in it (`backend/`, `frontend/`). Each is a workspace (`backend/ENG-1`) with its own setup, but they share one number.
+- **A task folder**, `~/.wisp/tasks/ENG-1/`, with a worktree of each repo in it (`backend/`, `frontend/`). Each worktree (`ENG-1/backend`) has its own setup, but they share one number.
 - **One session** named `ENG-1`. Each `[[windows]]` agent window opens once, at the task folder. Every other window opens once per repo, as `backend:server`, and each repo's setup runs in its own `backend:setup` window.
 - **A Claude settings link:** with `[task] settings = "~/work/.claude/settings.json"`, the task folder's `.claude/settings.json` links to it, so an agent started there follows the repos' rules. The old key, `claude_settings`, is ignored with a warning.
 
-`wisp add ENG-1` from another repo, such as `tools`, adds that repo to the task, and to its session if it's running. `wisp archive`, `wisp resume` and `wisp rename` take the task's name and act on the whole task; `wisp setup` and `wisp info` take one repo's full name, such as `backend/ENG-1`. In the picker, a task is one row: `a` and `x` act on the whole task, `s` reruns setup for its repos whose setup failed or is stale, and `c` makes a new task with its first repo. `wisp remove` needs one repo's full name (`wisp remove frontend/ENG-1` closes only its windows), or `--task` to remove every repo and the folder.
+`wisp add ENG-1` from another repo, such as `tools`, adds that repo to the task, and to its session if it's running. `wisp archive`, `wisp resume` and `wisp rename` take the task's name and act on the whole task; `wisp setup` and `wisp info` take the task, or one repo's worktree, such as `ENG-1/backend`. In the picker, a task is one row: `a` and `x` act on the whole task, `s` reruns setup for its repos whose setup failed or is stale, and `c` makes a new task with its first repo. `wisp remove ENG-1` removes every repo and the folder; `wisp remove ENG-1/frontend` removes one repo and closes only its windows, and removing the last repo removes the task.
 
 `wisp rename ENG-1 ENG-2` moves the task folder, or a lone workspace's worktree, and renames the session and the records. With `--branch`, it also renames each branch still called `ENG-1`. It checks every collision (names, folder, branches, sessions) before changing anything. The session must be stopped (`wisp archive` first) because its agents and servers hold the old paths. Agents resume in their conversations afterwards: `wisp` links Claude's conversation folder for the new path to the old one. The `after-workspace-rename` hook gets `WISP_OLD_NAME`, to rename what's named after the workspace.
 

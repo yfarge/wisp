@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -479,7 +480,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			case restore.Run:
 				cmd := plan.Command
 				if owner != nil && hasSetup(owner) && waits[base] {
-					cmd = shellQuote(exe()) + " setup --wait " + shellQuote(owner.Qualified()) + " && " + cmd
+					cmd = shellQuote(exe()) + " setup --wait " + shellQuote(owner.Address()) + " && " + cmd
 				}
 				commands = append(commands, paneCommand{pane: tp, text: cmd, run: true})
 			case restore.Type:
@@ -656,6 +657,17 @@ func resumeAll(noAttach bool) {
 	defer st.Close()
 	cfg := loadConfig()
 	snaps, ws, skipped := restorable(st)
+	// Records from the old layout come back once wisp migrate moves them.
+	var old []string
+	for sid, members := range ws {
+		if err := refuseOldLayout(cfg, target{Task: &task.Task{Name: members[0].SessionName()}, Members: members}); err != nil {
+			old = append(old, err.Error())
+			delete(snaps, sid)
+			delete(ws, sid)
+		}
+	}
+	sort.Strings(old)
+	skipped = append(skipped, old...)
 	sum := summary{skipped: skipped}
 	if len(snaps) == 0 {
 		fmt.Println("wisp: no sessions to restore")

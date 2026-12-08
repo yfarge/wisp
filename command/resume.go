@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"wisp/config"
 	"wisp/log"
 	"wisp/session"
 	"wisp/setup"
@@ -21,7 +20,7 @@ func RunResume(args []string) {
 		return
 	}
 	if len(args) != 1 || all {
-		fmt.Fprintln(os.Stderr, "usage: wisp resume <name> [--no-attach]\n       wisp resume --all [--no-attach]")
+		fmt.Fprintln(os.Stderr, "usage: wisp resume <task> [--no-attach]\n       wisp resume --all [--no-attach]")
 		os.Exit(1)
 	}
 
@@ -29,17 +28,12 @@ func RunResume(args []string) {
 
 	st := openStore()
 	defer st.Close()
-	members, err := task.ResolveTask(st, name, currentRepoName())
-	if err != nil {
-		fatal("%v", err)
-	}
+	cfg := loadConfig()
+	t := mustChange(st, cfg, name)
+	members := t.Members
 	ws := members[0]
 	if gone := goneWorktrees(members); gone != "" {
 		fatal("the worktree of %s no longer exists", gone)
-	}
-	cfg, err := config.Load()
-	if err != nil {
-		fatal("failed to load config: %v", err)
 	}
 	sessionName := ws.SessionName()
 	if renamed := tmux.SessionWithID(ws.TaskID); renamed != "" {

@@ -10,8 +10,8 @@ import (
 func TestUsageMatchesTheCommands(t *testing.T) {
 	for _, want := range []string{
 		"  wisp add <name> [base-ref] [--repos a,b] [--no-attach]\n",
-		"  wisp resume <name> [--no-attach] | --all [--no-attach]\n",
-		"  wisp info [name]\n",
+		"  wisp resume <task> [--no-attach] | --all [--no-attach]\n",
+		"  wisp info [<task>[/<repo>]]\n",
 		"  wisp completion <zsh|bash>\n",
 	} {
 		if !strings.Contains(usage, want) {

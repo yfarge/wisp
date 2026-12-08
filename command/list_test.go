@@ -2,6 +2,7 @@ package command
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "gone", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	if out, err := s.wisp(s.home, "archive", "backend/gone"); err != nil {
+	if out, err := s.wisp(s.home, "archive", "gone"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 	if err := os.RemoveAll(s.path("worktrees/gone/backend")); err != nil {
@@ -29,7 +30,7 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	if out, _ := s.wisp(s.home, "list", "--all"); !strings.Contains(out, "worktree gone") {
 		t.Errorf("wisp list --all doesn't say the worktree is gone:\n%s", out)
 	}
-	if out, _ := s.wisp(s.home, "info", "backend/gone"); !strings.Contains(out, "worktree missing") {
+	if out, _ := s.wisp(s.home, "info", "gone"); !strings.Contains(out, "worktree missing") {
 		t.Errorf("wisp info doesn't say the worktree is missing:\n%s", out)
 	}
 	st, err := store.Open(s.path("state/wisp/wisp.db"))
@@ -47,11 +48,12 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 }
 
 func TestListMarksStateAndHidesArchived(t *testing.T) {
-	entries := []listEntry{
-		{Name: "live", Repo: "r", Branch: "live", TmuxActive: true},
-		{Name: "quiet", Repo: "r", Branch: "quiet"},
-		{Name: "old", Repo: "r", Branch: "old", Dormant: true},
-		{Name: "away", Repo: "r", Branch: "away", Archived: true},
+	r := []listRepo{{Repo: "r"}}
+	entries := []listTask{
+		{Name: "live", Repos: r, Live: true},
+		{Name: "quiet", Repos: r},
+		{Name: "old", Repos: r, Dormant: true},
+		{Name: "away", Repos: r, Archived: true},
 	}
 	var out bytes.Buffer
 	printTable(&out, visible(entries, false))
@@ -62,11 +64,58 @@ func TestListMarksStateAndHidesArchived(t *testing.T) {
 		}
 	}
 	if strings.Contains(got, "away") {
-		t.Errorf("an archived workspace shows by default:\n%s", got)
+		t.Errorf("an archived task shows by default:\n%s", got)
 	}
 	out.Reset()
 	printTable(&out, visible(entries, true))
 	if !strings.Contains(out.String(), "archived") {
 		t.Errorf("--all hides the archived one:\n%s", out.String())
+	}
+}
+
+// wisp list has a row per task naming its repos; --json an object per task
+// with a repos array.
+func TestListShowsOneRowPerTaskWithItsRepos(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--repos", "backend,frontend", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+
+	out, err := s.wisp(s.home, "list")
+	if err != nil || !strings.Contains(out, "feat  backend, frontend") {
+		t.Errorf("wisp list: %v, want a row feat  backend, frontend\n%s", err, out)
+	}
+
+	out, err = s.wisp(s.home, "list", "--json")
+	if err != nil {
+		t.Fatalf("wisp list --json: %v\n%s", err, out)
+	}
+	var tasks []map[string]any
+	if err := json.Unmarshal([]byte(out), &tasks); err != nil {
+		t.Fatalf("wisp list --json: %v\n%s", err, out)
+	}
+	if len(tasks) != 1 {
+		t.Fatalf("%d objects, want one, for the task\n%s", len(tasks), out)
+	}
+	tk := tasks[0]
+	for _, k := range []string{"name", "folder", "repos", "archived", "live", "dormant"} {
+		if _, ok := tk[k]; !ok {
+			t.Errorf("no %q in %v", k, tk)
+		}
+	}
+	if tk["name"] != "feat" || tk["folder"] != s.path("worktrees/feat") || tk["live"] != true {
+		t.Errorf("task: %v", tk)
+	}
+	repos, _ := tk["repos"].([]any)
+	if len(repos) != 2 {
+		t.Fatalf("repos: %v", tk["repos"])
+	}
+	for i, name := range []string{"backend", "frontend"} {
+		r, _ := repos[i].(map[string]any)
+		if r["repo"] != name || r["path"] != s.path("worktrees/feat/"+name) || r["branch"] != "feat" || r["missing"] != false {
+			t.Errorf("repo %d: %v", i, r)
+		}
 	}
 }

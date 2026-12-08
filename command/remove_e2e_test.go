@@ -1,6 +1,7 @@
 package command
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +24,7 @@ func TestRemovingARepoFromItsOwnWindowInATaskFinishes(t *testing.T) {
 	s := taskSandbox(t, "")
 	wt := s.path("worktrees/ENG-1/backend")
 
-	s.typeIn(s.pane("ENG-1", "backend:terminal"), s.bin+" remove --force backend/ENG-1")
+	s.typeIn(s.pane("ENG-1", "backend:terminal"), s.bin+" remove --force backend") // the repo, from inside the task
 
 	s.waitFor("backend's record to go", func() bool { return !s.hasRecord(wt) })
 	s.waitFor("backend's worktree to go", func() bool { return !exists(wt) })
@@ -52,7 +53,7 @@ s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); time.sleep(60
 	exited := make(chan struct{})
 	go func() { server.Wait(); close(exited) }()
 
-	if out, err := s.wisp(s.home, "remove", "--force", "backend/ENG-1"); err != nil {
+	if out, err := s.wisp(s.home, "remove", "--force", "ENG-1/backend"); err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
 	select {
@@ -70,7 +71,7 @@ func TestAFailedRemoveFromInsideTheSessionIsLoggedAndShown(t *testing.T) {
 	}
 	s.attach("feat")
 
-	s.typeIn(s.pane("feat", "backend:terminal"), s.bin+" remove --force backend/feat")
+	s.typeIn(s.pane("feat", "backend:terminal"), s.bin+" remove --force feat")
 
 	log := s.path("state/wisp/logs/cleanup.log")
 	s.waitFor("the hook's output in cleanup.log", func() bool {
@@ -79,7 +80,7 @@ func TestAFailedRemoveFromInsideTheSessionIsLoggedAndShown(t *testing.T) {
 	})
 	s.waitFor("tmux to show the failure", func() bool {
 		out, _ := s.try(s.home, "tmux", "-L", s.sock, "show-messages")
-		return strings.Contains(out, "couldn't remove backend/feat")
+		return strings.Contains(out, "couldn't remove feat/backend")
 	})
 	if !s.hasRecord(s.path("worktrees/feat/backend")) {
 		t.Error("the record went, though the hook failed")
@@ -113,7 +114,7 @@ func TestRemoveRefusesAMainCheckout(t *testing.T) {
 	s.run(s.home, "git", "clone", "-q", s.path("origin/backend.git"), wt)
 	s.tmux("kill-session", "-t", "=old")
 
-	out, err := s.wisp(s.home, "remove", "--force", "backend/old")
+	out, err := s.wisp(s.home, "remove", "--force", "old")
 	if err == nil || !strings.Contains(out, "main checkout") {
 		t.Errorf("wisp remove: err = %v, want a refusal naming the main checkout\n%s", err, out)
 	}
@@ -200,7 +201,7 @@ func TestAfterRemoveHooksRunInAFolderThatStays(t *testing.T) {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	wt := s.path("worktrees/feat/backend")
-	if out, err := s.wisp(wt, "remove", "--force", "backend/feat"); err != nil {
+	if out, err := s.wisp(wt, "remove", "--force", "feat"); err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
 	b, err := os.ReadFile(s.path("after-pwd"))
@@ -232,7 +233,7 @@ func TestRemoveDeletesTheBranchOfAWorktreeDeletedByHand(t *testing.T) {
 	s := goneWorktree(t)
 	src := s.path("src/backend")
 
-	out, err := s.wisp(src, "remove", "--delete-branch", "backend/feat")
+	out, err := s.wisp(src, "remove", "--delete-branch", "feat")
 	if err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
@@ -249,7 +250,7 @@ func TestRemoveDeletesTheBranchOfAWorktreeDeletedByHand(t *testing.T) {
 func TestRemoveSaysWhyItKeptTheBranchOfAWorktreeDeletedByHand(t *testing.T) {
 	s := goneWorktree(t)
 
-	out, err := s.wisp(s.home, "remove", "--delete-branch", "backend/feat")
+	out, err := s.wisp(s.home, "remove", "--delete-branch", "feat")
 	if err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
@@ -273,19 +274,19 @@ func TestRemoveAllowingUnpushedCommitsStillRefusesToLoseWork(t *testing.T) {
 	s.run(wt, "git", "commit", "-q", "--allow-empty", "-m", "on the branch")
 
 	s.write("worktrees/feat/backend/new.txt", "an agent wrote this")
-	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "backend/feat"); err == nil || !strings.Contains(out, "uncommitted") {
+	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "feat/backend"); err == nil || !strings.Contains(out, "uncommitted") {
 		t.Errorf("uncommitted changes: err %v, output %q; want a refusal", err, out)
 	}
 	os.Remove(filepath.Join(wt, "new.txt"))
 
 	s.run(wt, "git", "checkout", "-q", "--detach")
 	s.run(wt, "git", "commit", "-q", "--allow-empty", "-m", "on no branch")
-	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "backend/feat"); err == nil || !strings.Contains(out, "detached") {
+	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "feat/backend"); err == nil || !strings.Contains(out, "detached") {
 		t.Errorf("commits on a detached HEAD: err %v, output %q; want a refusal", err, out)
 	}
 
 	s.run(wt, "git", "checkout", "-q", "feat")
-	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "backend/feat"); err != nil {
+	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "feat/backend"); err != nil {
 		t.Errorf("unpushed commits on the branch: %v\n%s", err, out)
 	}
 	if s.hasRecord(wt) {
@@ -310,13 +311,13 @@ func TestRemoveForceRemovesAWorktreeGitHasLostTrackOf(t *testing.T) {
 	s, wt := forgottenWorktree(t)
 	os.RemoveAll(s.path("src/backend/.git/worktrees/backend"))
 
-	if out, err := s.wisp(s.home, "remove", "backend/feat"); err == nil {
+	if out, err := s.wisp(s.home, "remove", "feat/backend"); err == nil {
 		t.Fatalf("removed without --force a worktree git can't check:\n%s", out)
 	}
 	if !s.hasRecord(wt) {
 		t.Fatal("the refused remove dropped the record")
 	}
-	out, err := s.wisp(s.home, "remove", "--force", "backend/feat")
+	out, err := s.wisp(s.home, "remove", "--force", "feat/backend")
 	if err != nil {
 		t.Fatalf("wisp remove --force: %v\n%s", err, out)
 	}
@@ -339,11 +340,137 @@ func TestRemoveForceFreesTheBranchOfAWorktreeThatLostItsRepo(t *testing.T) {
 	s.write("worktrees/feat/backend/.git", "gitdir: "+s.path("moved/backend/.git/worktrees/backend")+"\n")
 	src := s.path("src/backend")
 
-	if out, err := s.wisp(src, "remove", "--force", "backend/feat"); err != nil {
+	if out, err := s.wisp(src, "remove", "--force", "feat"); err != nil {
 		t.Fatalf("wisp remove --force: %v\n%s", err, out)
 	}
 	if list := s.run(src, "git", "worktree", "list"); strings.Contains(list, wt) {
 		t.Errorf("git still lists the worktree:\n%s", list)
 	}
 	s.run(src, "git", "branch", "-D", "feat") // git no longer thinks it's checked out
+}
+
+// wisp remove <task> removes the whole task: each worktree, the folder and
+// the session. --task, which it once needed, is still taken.
+func TestRemoveTaskRemovesEveryWorktreeAndTheFolder(t *testing.T) {
+	s := taskSandbox(t, "")
+	if out, err := s.wisp(s.path("src/backend"), "add", "ENG-2", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+
+	if out, err := s.wisp(s.home, "remove", "ENG-1"); err != nil {
+		t.Fatalf("wisp remove ENG-1: %v\n%s", err, out)
+	}
+	for _, repo := range []string{"backend", "frontend"} {
+		if s.hasRecord(s.path("worktrees/ENG-1/" + repo)) {
+			t.Errorf("%s's record is still there", repo)
+		}
+	}
+	if exists(s.path("worktrees/ENG-1")) {
+		t.Error("the task's folder is still there")
+	}
+	if s.hasSession("ENG-1") {
+		t.Error("the task's session is still running")
+	}
+
+	if out, err := s.wisp(s.home, "remove", "--task", "ENG-2"); err != nil {
+		t.Fatalf("wisp remove --task ENG-2: %v\n%s", err, out)
+	}
+	if s.hasRecord(s.path("worktrees/ENG-2/backend")) || exists(s.path("worktrees/ENG-2")) {
+		t.Error("wisp remove --task left the task")
+	}
+}
+
+// wisp remove <task>/<repo> removes that repo's worktree and windows; the
+// task, its folder, its other worktrees and its session stay.
+func TestRemoveOneWorktreeKeepsTheTask(t *testing.T) {
+	s := taskSandbox(t, "")
+
+	if out, err := s.wisp(s.home, "remove", "ENG-1/frontend"); err != nil {
+		t.Fatalf("wisp remove ENG-1/frontend: %v\n%s", err, out)
+	}
+	if s.hasRecord(s.path("worktrees/ENG-1/frontend")) || exists(s.path("worktrees/ENG-1/frontend")) {
+		t.Error("frontend's worktree is still there")
+	}
+	if !s.hasRecord(s.path("worktrees/ENG-1/backend")) || !exists(s.path("worktrees/ENG-1/backend")) {
+		t.Error("backend's worktree went too")
+	}
+	if !s.hasSession("ENG-1") {
+		t.Fatal("the task's session stopped")
+	}
+	s.pane("ENG-1", "backend:terminal")
+	if windows := s.tmux("list-windows", "-t", "=ENG-1:", "-F", "#{window_name}"); strings.Contains(windows, "frontend:") {
+		t.Errorf("frontend's windows are still open:\n%s", windows)
+	}
+}
+
+func TestRemovingTheLastWorktreeRemovesTheTask(t *testing.T) {
+	s := taskSandbox(t, "")
+
+	for _, name := range []string{"ENG-1/frontend", "ENG-1/backend"} {
+		if out, err := s.wisp(s.home, "remove", name); err != nil {
+			t.Fatalf("wisp remove %s: %v\n%s", name, err, out)
+		}
+	}
+	if out, _ := s.wisp(s.home, "list", "--all", "--json"); strings.TrimSpace(out) != "[]" {
+		t.Errorf("tasks are left:\n%s", out)
+	}
+	if exists(s.path("worktrees/ENG-1")) {
+		t.Error("the task's folder is still there")
+	}
+	if s.hasSession("ENG-1") {
+		t.Error("the task's session is still running")
+	}
+}
+
+// oldLayoutSandbox has backend/feat in the old layout: a worktree under
+// worktree_dir/<repo>/<name>, adopted by wisp import.
+func oldLayoutSandbox(t *testing.T) *sandbox {
+	s := newSandbox(t, "")
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nworktree_dir = %q\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n",
+		s.path("worktrees"), s.path("old")))
+	s.repo("backend")
+	s.run(s.path("src/backend"), "git", "worktree", "add", "-q", "-b", "feat", s.path("old/backend/feat"))
+	if out, err := s.wisp(s.home, "import"); err != nil {
+		t.Fatalf("wisp import: %v\n%s", err, out)
+	}
+	if !s.hasRecord(s.path("old/backend/feat")) {
+		t.Fatal("wisp import didn't adopt old/backend/feat")
+	}
+	return s
+}
+
+// A record in the old layout still shows, but the commands that change
+// things send you to wisp migrate.
+func TestCommandsOnAnOldLayoutWorktreeSayMigrate(t *testing.T) {
+	s := oldLayoutSandbox(t)
+	wt := s.path("old/backend/feat")
+
+	for _, args := range [][]string{
+		{"remove", "backend/feat"},
+		{"remove", "feat"},
+		{"remove", "--force", "--task", "feat"},
+		{"archive", "backend/feat"},
+		{"resume", "--no-attach", "backend/feat"},
+		{"setup", "backend/feat"},
+		{"rename", "backend/feat", "other"},
+	} {
+		out, err := s.wisp(s.home, args...)
+		if err == nil || !strings.Contains(out, "backend/feat is in the old layout: run wisp migrate first") {
+			t.Errorf("wisp %s: err %v, want it sent to wisp migrate\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach")
+	if err == nil || !strings.Contains(out, "run wisp migrate first") {
+		t.Errorf("wisp add feat in backend: err %v, want it sent to wisp migrate\n%s", err, out)
+	}
+
+	if !s.hasRecord(wt) || !exists(wt) {
+		t.Fatal("the old worktree or its record went")
+	}
+	if out, _ := s.wisp(s.home, "list", "--all"); !strings.Contains(out, "backend/feat") {
+		t.Errorf("wisp list --all doesn't show it:\n%s", out)
+	}
+	if out, err := s.wisp(s.home, "info", "backend/feat"); err != nil || !strings.Contains(out, wt) {
+		t.Errorf("wisp info backend/feat: %v\n%s", err, out)
+	}
 }

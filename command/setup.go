@@ -21,14 +21,15 @@ import (
 
 const setupWindow = "setup"
 
-// RunSetup handles `wisp setup [name]`, which reruns a workspace's setup, and
-// the two forms wisp uses inside the session:
+// RunSetup handles `wisp setup [<task>[/<repo>]]`, which reruns the setup of
+// one repo's worktree, or of every worktree in the task, and the two forms
+// wisp uses inside the session:
 //
-//	wisp setup --run <id> <name>   the setup window's process
-//	wisp setup --wait <name>       holds a wait_for_setup window until setup succeeds
+//	wisp setup --run <id> <task>/<repo>   the setup window's process
+//	wisp setup --wait <task>/<repo>       holds a wait_for_setup window until setup succeeds
 func RunSetup(args []string) {
 	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: wisp setup [name]")
+		fmt.Fprintln(os.Stderr, "usage: wisp setup [<task>[/<repo>]]")
 		os.Exit(1)
 	}
 	switch {
@@ -40,7 +41,7 @@ func RunSetup(args []string) {
 		runInWindow(id, args[2])
 	case len(args) == 2 && args[0] == "--wait":
 		st := openStore()
-		w := resolve(st, args[1])
+		w := mustWorktree(st, loadConfig(), args[1])
 		err := setup.Wait(st, w.ID, time.Second, os.Stdout)
 		st.Close()
 		if err != nil {
@@ -57,65 +58,74 @@ func RunSetup(args []string) {
 	}
 }
 
-// rerun is `wisp setup [name]`: in the session's setup window when the
-// session is running, otherwise right here.
+// rerun is `wisp setup [<task>[/<repo>]]`: each worktree's in its setup
+// window when the session is running, otherwise right here, one after
+// another. It goes on past one that can't start, and fails if any did.
 func rerun(name string) {
 	st := openStore()
 	defer st.Close()
-	var w *task.Worktree
-	if name == "" {
-		w = currentWorkspace(st)
-	} else {
-		w = resolve(st, name)
-	}
 	cfg := loadConfig()
+	t := mustChange(st, cfg, name)
+	failed := false
+	for _, w := range t.Worktrees() {
+		if err := rerunOne(st, cfg, w); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
+			failed = true
+		}
+	}
+	if failed {
+		os.Exit(1)
+	}
+}
+
+func rerunOne(st *store.Store, cfg *config.Config, w *task.Worktree) error {
 	cmds := cfg.SetupFor(w.Repo)
 	if len(cmds) == 0 {
-		fmt.Printf("wisp: no setup configured for %s (add setup = [...] to config.toml)\n", w.Qualified())
-		return
+		fmt.Printf("wisp: no setup configured for %s (add setup = [...] to config.toml)\n", w.Address())
+		return nil
 	}
 
 	session := w.SessionName()
 	if tmux.SessionExists(session) {
 		if tmux.WindowExists(session, setupWindowName(w)) {
-			fatal("the setup window is already open in %s:%s (press r there to retry)", session, setupWindowName(w))
+			return fmt.Errorf("the setup window is already open in %s:%s (press r there to retry)", session, setupWindowName(w))
 		}
 		if state, _ := setupStateOf(st, w); state == setup.Running {
-			fatal("setup is already running for %s (wisp setup in a terminal)", w.Qualified())
+			return fmt.Errorf("setup is already running for %s (wisp setup in a terminal)", w.Address())
 		}
 		id, err := setup.Begin(st, w)
 		if err != nil {
-			fatal("%v", err)
+			return err
 		}
 		if err := openSetupWindow(w, id); err != nil {
-			fatal("%v", err)
+			return err
 		}
 		fmt.Printf("wisp: setup started in %s:%s\n", session, setupWindowName(w))
-		return
+		return nil
 	}
 
 	// No session: it runs right here, holding the lock so that a second
 	// wisp setup can't run beside it and the picker shows it running.
 	release, err := setup.Lock(st, w.ID)
 	if errors.Is(err, setup.ErrRunning) {
-		fatal("setup is already running for %s", w.Qualified())
+		return fmt.Errorf("setup is already running for %s", w.Address())
 	}
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	defer release()
 	id, err := setup.Begin(st, w)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	r, err := setup.Execute(st, id, cmds, setupEnv(cfg, w), os.Stdout)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if !r.Succeeded() {
-		fmt.Fprintf(os.Stderr, "wisp: setup failed; log: %s\n", r.LogPath)
-		os.Exit(*r.ExitCode)
+		return fmt.Errorf("setup failed for %s (exit %d); log: %s", w.Address(), *r.ExitCode, r.LogPath)
 	}
+	return nil
 }
 
 // setupStateOf is where a workspace's latest setup stands, counting its
@@ -135,12 +145,12 @@ func setupFailed(s setup.State) bool { return s == setup.Failed || s == setup.Di
 func runInWindow(id int64, name string) {
 	st := openStore()
 	defer st.Close()
-	w := resolve(st, name)
 	cfg := loadConfig()
+	w := mustWorktree(st, cfg, name)
 	cmds := cfg.SetupFor(w.Repo)
 	env := setupEnv(cfg, w)
 
-	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Qualified())
+	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Address())
 	pane := os.Getenv("TMUX_PANE")
 	setStatus := func(s status.Status, reason string) {
 		if pane != "" {
@@ -216,7 +226,7 @@ func beginSetup(st *store.Store, cfg *config.Config, w *task.Worktree) int64 {
 }
 
 func openSetupWindow(w *task.Worktree, id int64) error {
-	cmd := strings.Join([]string{shellQuote(exe()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Qualified())}, " ")
+	cmd := strings.Join([]string{shellQuote(exe()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Address())}, " ")
 	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.Path, cmd, passThroughEnv())
 }
 

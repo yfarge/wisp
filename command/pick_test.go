@@ -25,23 +25,25 @@ func taskItem() *pick.Item {
 }
 
 func TestThePickerRemovesATaskWhole(t *testing.T) {
-	if got, want := removeArgs(taskItem()), []string{"remove", "--allow-unpushed", "--task", "ENG-1"}; !slices.Equal(got, want) {
+	if got, want := removeArgs(taskItem()), []string{"remove", "--allow-unpushed", "ENG-1"}; !slices.Equal(got, want) {
 		t.Errorf("task: %q, want %q", got, want)
 	}
-	lone := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Workspace: taskMembers()[0]}}}
-	lone.Repos[0].Workspace.InTask = false
-	if got, want := removeArgs(lone), []string{"remove", "--allow-unpushed", "backend/feat"}; !slices.Equal(got, want) {
-		t.Errorf("lone workspace: %q, want %q", got, want)
+	// A record from the old layout is its own task, named repo/name: remove
+	// finds it, and says to migrate it.
+	old := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Workspace: taskMembers()[0]}}}
+	old.Repos[0].Workspace.InTask = false
+	if got, want := removeArgs(old), []string{"remove", "--allow-unpushed", "backend/feat"}; !slices.Equal(got, want) {
+		t.Errorf("old layout: %q, want %q", got, want)
 	}
 }
 
 func TestThePickerRerunsSetupForTheReposThatNeedIt(t *testing.T) {
 	frontendOnly := func(w *task.Worktree) bool { return w.RepoName == "frontend" }
-	if got, want := setupNames(taskItem(), frontendOnly), []string{"frontend/ENG-1"}; !slices.Equal(got, want) {
+	if got, want := setupNames(taskItem(), frontendOnly), []string{"ENG-1/frontend"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
 	none := func(*task.Worktree) bool { return false }
-	if got, want := setupNames(taskItem(), none), []string{"backend/ENG-1", "frontend/ENG-1"}; !slices.Equal(got, want) {
+	if got, want := setupNames(taskItem(), none), []string{"ENG-1/backend", "ENG-1/frontend"}; !slices.Equal(got, want) {
 		t.Errorf("with none needing it: %q, want every repo, %q", got, want)
 	}
 }

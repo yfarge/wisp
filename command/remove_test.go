@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"wisp/task"
 )
 
 func TestRemovesOnlyFoldersInsideTheWorktreeDir(t *testing.T) {
@@ -39,20 +37,6 @@ func TestRemoveRefusesToLoseWorkWithoutForce(t *testing.T) {
 	}
 	if err := refuseRemove("backend/x", 0, 1, nil, false); err == nil || strings.Contains(err.Error(), "uncommitted") {
 		t.Errorf("unpushed only: %v", err)
-	}
-}
-
-func TestRemovingFromATaskNeedsTheQualifiedNameOrTask(t *testing.T) {
-	m := taskMembers()[0]
-	if err := taskGuard("ENG-1", m, false); err == nil || !strings.Contains(err.Error(), "backend/ENG-1") || !strings.Contains(err.Error(), "--task") {
-		t.Errorf("bare name: %v", err)
-	}
-	if err := taskGuard("backend/ENG-1", m, false); err != nil {
-		t.Errorf("qualified: %v", err)
-	}
-	lone := &task.Worktree{Name: "x", RepoName: "backend"}
-	if err := taskGuard("x", lone, false); err != nil {
-		t.Errorf("lone: %v", err)
 	}
 }
 

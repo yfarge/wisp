@@ -7,22 +7,18 @@ import (
 	"testing"
 )
 
-// listAll is `wisp list --all --json`, by worktree path.
-func (s *sandbox) listAll() map[string]listEntry {
+// listAll is `wisp list --all --json`: every task.
+func (s *sandbox) listAll() []listTask {
 	s.t.Helper()
 	out, err := s.wisp(s.home, "list", "--all", "--json")
 	if err != nil {
 		s.t.Fatalf("wisp list: %v\n%s", err, out)
 	}
-	var entries []listEntry
-	if err := json.Unmarshal([]byte(out), &entries); err != nil {
+	var tasks []listTask
+	if err := json.Unmarshal([]byte(out), &tasks); err != nil {
 		s.t.Fatalf("wisp list --json: %v\n%s", err, out)
 	}
-	byPath := map[string]listEntry{}
-	for _, e := range entries {
-		byPath[e.Path] = e
-	}
-	return byPath
+	return tasks
 }
 
 // Archiving applies to a whole task, so bringing one back by adding a repo
@@ -41,9 +37,9 @@ func TestAddingARepoToAnArchivedTaskUnarchivesIt(t *testing.T) {
 	if !s.hasSession("ENG-1") {
 		t.Fatal("the task's session isn't running")
 	}
-	for path, e := range s.listAll() {
-		if e.Archived {
-			t.Errorf("%s is still archived, though its task runs", path)
+	for _, tk := range s.listAll() {
+		if tk.Archived {
+			t.Errorf("%s is still archived, though it runs", tk.Name)
 		}
 	}
 }
@@ -121,18 +117,30 @@ func TestAnAddThatCantBeRecordedLeavesNoWorktree(t *testing.T) {
 
 // A repo folder named with a dot (next.js) gives windows like
 // next.js:terminal, which tmux would read as window js:terminal of session
-// next if they were addressed by name.
-func TestRemoveStopsTheTaskOfARepoWithADotInItsName(t *testing.T) {
+// next if they were addressed by name. Removing the repo closes its
+// windows and leaves the others; removing the task stops its session.
+func TestRemoveClosesTheWindowsOfARepoWithADotInItsName(t *testing.T) {
 	s := newSandbox(t, "")
 	s.repo("next.js")
-	if out, err := s.wisp(s.path("src/next.js"), "add", "feat", "--no-attach"); err != nil {
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/next.js"), "add", "feat", "--repos", "next.js,backend", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	if _, ok := s.windowsOf("feat")["next.js:terminal"]; !ok {
 		t.Fatalf("no window next.js:terminal in feat after add: %v", s.windowsOf("feat"))
 	}
-	if out, err := s.wisp(s.home, "remove", "--force", "next.js/feat"); err != nil {
-		t.Fatalf("wisp remove: %v\n%s", err, out)
+	if out, err := s.wisp(s.home, "remove", "--force", "feat/next.js"); err != nil {
+		t.Fatalf("wisp remove feat/next.js: %v\n%s", err, out)
+	}
+	windows := s.windowsOf("feat")
+	if _, ok := windows["next.js:terminal"]; ok {
+		t.Errorf("next.js:terminal is still open: %v", windows)
+	}
+	if _, ok := windows["backend:terminal"]; !ok {
+		t.Errorf("backend:terminal closed too: %v", windows)
+	}
+	if out, err := s.wisp(s.home, "remove", "--force", "feat"); err != nil {
+		t.Fatalf("wisp remove feat: %v\n%s", err, out)
 	}
 	if s.hasSession("feat") {
 		t.Error("remove left the session running")

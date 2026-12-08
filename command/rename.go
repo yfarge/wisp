@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 
-	"wisp/config"
 	"wisp/pick"
 	"wisp/store"
 	"wisp/task"
@@ -16,8 +15,8 @@ import (
 	"wisp/worktree"
 )
 
-// RunRename is `wisp rename <old> <new> [--branch]`: it moves a workspace's
-// folder (a task's whole folder) and renames its records and session, and
+// RunRename is `wisp rename <task> <new> [--branch]`: it moves a task's
+// folder and renames its records and session, and
 // with --branch its branch too. Every collision is checked before anything
 // changes. The session must be stopped: its agents and servers hold the
 // old paths. The after-workspace-rename hook gets WISP_OLD_NAME, to rename
@@ -35,18 +34,16 @@ func RunRename(args []string) {
 
 	st := openStore()
 	defer st.Close()
-	members, err := task.ResolveTask(st, oldName, currentRepoName())
-	if err != nil {
-		fatal("%v", err)
+	cfg := loadConfig()
+	t := mustChange(st, cfg, oldName)
+	if t.Worktree != nil {
+		fatal("a task is renamed whole; wisp rename %s <new> renames it", t.Task.Name)
 	}
+	members := t.Members
 	first := members[0]
 	oldName = first.Name
 	if newName == oldName {
 		fatal("%s is already called %s", first.SessionName(), newName)
-	}
-	cfg, err := config.Load()
-	if err != nil {
-		fatal("failed to load config: %v", err)
 	}
 
 	session := first.SessionName()

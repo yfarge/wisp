@@ -6,29 +6,39 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
+	"strings"
 	"text/tabwriter"
 	"time"
 
+	"wisp/config"
 	"wisp/pick"
 	"wisp/task"
 	"wisp/tmux"
 	"wisp/worktree"
 )
 
-type listEntry struct {
-	Name       string `json:"name"`
-	Repo       string `json:"repo"`
-	Branch     string `json:"branch"`
-	Path       string `json:"path"`
-	TmuxActive bool   `json:"tmux_active"`
-	Number     int    `json:"number,omitempty"`
-	Archived   bool   `json:"archived"`
-	Dormant    bool   `json:"dormant"`
-	Missing    bool   `json:"missing"` // its worktree folder is gone
+// listTask is a task as wisp list shows it, and wisp list --json prints it.
+type listTask struct {
+	Name     string     `json:"name"`
+	Folder   string     `json:"folder"`
+	Repos    []listRepo `json:"repos"`
+	Archived bool       `json:"archived"`
+	Live     bool       `json:"live"` // its tmux session is running
+	Dormant  bool       `json:"dormant"`
+	old      bool       // from the old layout
 }
 
-// RunList is `wisp list [--all] [--json]`. Archived workspaces show only
-// with --all.
+// listRepo is one repo's worktree in a task.
+type listRepo struct {
+	Repo    string `json:"repo"`
+	Path    string `json:"path"`
+	Branch  string `json:"branch"`
+	Missing bool   `json:"missing"` // its worktree folder is gone
+}
+
+// RunList is `wisp list [--all] [--json]`: a row per task. Archived tasks
+// show only with --all. Records from the old layout show too, marked.
 func RunList(args []string) {
 	args, jsonOutput := takeFlag(args, "--json")
 	args, all := takeFlag(args, "--all")
@@ -39,76 +49,104 @@ func RunList(args []string) {
 
 	st := openStore()
 	defer st.Close()
-	workspaces, err := task.List(st)
+	cfg := loadConfig()
+	worktrees, err := task.List(st)
 	if err != nil {
-		fatal("failed to list workspaces: %v", err)
+		fatal("failed to list tasks: %v", err)
 	}
-
-	now := time.Now()
-	entries := make([]listEntry, 0, len(workspaces))
-	for _, ws := range workspaces {
-		live := tmux.SessionExists(ws.SessionName())
-		var commit time.Time
-		if !live && !ws.Archived {
-			commit = pick.LastCommit(ws.Path)
-		}
-		entries = append(entries, listEntry{
-			Name:       ws.Name,
-			Repo:       ws.Repo,
-			Branch:     pick.Branch(ws.Path),
-			Path:       ws.Path,
-			TmuxActive: live,
-			Number:     ws.Number,
-			Archived:   ws.Archived,
-			Dormant:    !ws.Archived && task.Dormant(now, task.DormantAfter, live, ws.LastActivity, commit),
-			Missing:    !worktree.IsWorktree(ws.Path),
-		})
-	}
-	entries = visible(entries, all)
+	tasks := listTasks(cfg, worktrees, time.Now())
+	tasks = visible(tasks, all)
 	if jsonOutput {
-		printJSON(entries)
+		printJSON(tasks)
 	} else {
-		printTable(os.Stdout, entries)
+		printTable(os.Stdout, tasks)
 	}
 }
 
-// visible drops archived workspaces unless all.
-func visible(entries []listEntry, all bool) []listEntry {
-	out := []listEntry{}
-	for _, e := range entries {
-		if all || !e.Archived {
-			out = append(out, e)
+// listTasks gathers worktrees into their tasks, sorted by name.
+func listTasks(cfg *config.Config, worktrees []*task.Worktree, now time.Time) []listTask {
+	var out []listTask
+	byID := map[string]int{}
+	activity := map[string]time.Time{}
+	for _, w := range worktrees {
+		i, ok := byID[w.TaskID]
+		if !ok {
+			folder := w.Folder
+			if folder == "" {
+				folder = w.Path
+			}
+			out = append(out, listTask{Name: w.SessionName(), Folder: folder, Archived: true, Live: tmux.SessionExists(w.SessionName())})
+			i = len(out) - 1
+			byID[w.TaskID] = i
+		}
+		t := &out[i]
+		t.Repos = append(t.Repos, listRepo{Repo: w.RepoName, Path: w.Path, Branch: pick.Branch(w.Path), Missing: !worktree.IsWorktree(w.Path)})
+		t.Archived = t.Archived && w.Archived
+		t.old = t.old || isOldLayout(cfg, w)
+		latest := w.LastActivity
+		if !t.Live && !w.Archived {
+			if c := pick.LastCommit(w.Path); c.After(latest) {
+				latest = c
+			}
+		}
+		if latest.After(activity[w.TaskID]) {
+			activity[w.TaskID] = latest
+		}
+	}
+	for id, i := range byID {
+		t := &out[i]
+		t.Dormant = !t.Archived && task.Dormant(now, task.DormantAfter, t.Live, activity[id], time.Time{})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// visible drops archived tasks unless all.
+func visible(tasks []listTask, all bool) []listTask {
+	out := []listTask{}
+	for _, t := range tasks {
+		if all || !t.Archived {
+			out = append(out, t)
 		}
 	}
 	return out
 }
 
-func printTable(out io.Writer, entries []listEntry) {
-	if len(entries) == 0 {
-		fmt.Fprintln(out, "No workspaces found.")
+func printTable(out io.Writer, tasks []listTask) {
+	if len(tasks) == 0 {
+		fmt.Fprintln(out, "No tasks found.")
 		return
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tREPO\tBRANCH\tPATH\tSTATE")
-	for _, e := range entries {
+	fmt.Fprintln(w, "TASK\tREPOS\tSTATE\tFOLDER")
+	for _, t := range tasks {
+		var repos []string
+		missing := false
+		for _, r := range t.Repos {
+			repos = append(repos, r.Repo)
+			missing = missing || r.Missing
+		}
 		state := "no session"
 		switch {
-		case e.Missing:
+		case missing:
 			state = "worktree gone"
-		case e.Archived:
+		case t.Archived:
 			state = "archived"
-		case e.TmuxActive:
+		case t.Live:
 			state = "active"
-		case e.Dormant:
+		case t.Dormant:
 			state = "☾ dormant"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Repo, e.Branch, e.Path, state)
+		if t.old {
+			state += ", old layout"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", t.Name, strings.Join(repos, ", "), state, t.Folder)
 	}
 	w.Flush()
 }
 
-func printJSON(entries []listEntry) {
+func printJSON(tasks []listTask) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	enc.Encode(entries)
+	enc.Encode(tasks)
 }

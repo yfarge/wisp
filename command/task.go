@@ -50,7 +50,7 @@ func repoWindows(cfg *config.Config, w *task.Worktree, exePath string, hasSetup 
 // waitWrap holds a wait_for_setup window's command until setup succeeds.
 func waitWrap(win config.Window, w *task.Worktree, exePath string, hasSetup bool) string {
 	if hasSetup && win.WaitForSetup && win.Command != "" {
-		return shellQuote(exePath) + " setup --wait " + shellQuote(w.Qualified()) + " && " + win.Command
+		return shellQuote(exePath) + " setup --wait " + shellQuote(w.Address()) + " && " + win.Command
 	}
 	return win.Command
 }
@@ -160,8 +160,18 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 
 	var members []*task.Worktree
-	if ws, err := task.ResolveTask(st, name, ""); err == nil && ws[0].InTask && ws[0].TaskName == name {
-		members = ws
+	if t, err := findTask(st, name); err != nil {
+		fatal("%v", err)
+	} else if t != nil {
+		tg, err := taskTarget(st, t)
+		if err != nil {
+			fatal("%v", err)
+		}
+		// A task made in the old layout is joined once it's moved.
+		if err := refuseOldLayout(cfg, tg); err != nil {
+			fatal("%v", err)
+		}
+		members = tg.Members
 	} else if exists(folder) {
 		fatal("%s exists and isn't a task's folder", folder)
 	}
@@ -199,8 +209,10 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			Name: name, Repo: repoOf(dir), RepoName: repo, Path: filepath.Join(folder, repo),
 			CreatedAt: time.Now().UTC(), TaskName: name, Folder: folder, InTask: true,
 		}
+		// The repo's worktree of the same name from the old layout holds
+		// the branch; it joins the task when wisp migrate moves it.
 		if existing, _ := task.Resolve(st, w.Qualified(), ""); existing != nil {
-			fatal("%s already exists on its own; a task needs its own worktree of each repo", w.Qualified())
+			fatal("%s is in the old layout: run wisp migrate first", w.Qualified())
 		}
 		if exists(w.Path) {
 			fatal("%s already exists", w.Path)

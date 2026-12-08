@@ -8,22 +8,26 @@ import (
 	"wisp/tmux"
 )
 
-// RunArchive is `wisp archive <name>`: it saves the session's snapshot and
-// stops it, keeping the worktree, the record, the database and the number.
-// The workspace is hidden from the default list; wisp resume brings it back,
-// agents and all.
+// RunArchive is `wisp archive [<task>]`: it saves the session's snapshot
+// and stops it, keeping the worktrees, the records, the databases and the
+// number. The task is hidden from the default list; wisp resume brings it
+// back, agents and all.
 func RunArchive(args []string) {
-	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: wisp archive <name>")
+	if len(args) > 1 {
+		fmt.Fprintln(os.Stderr, "usage: wisp archive [<task>]")
 		os.Exit(1)
+	}
+	name := ""
+	if len(args) == 1 {
+		name = args[0]
 	}
 	st := openStore()
 	defer st.Close()
-	members, err := task.ResolveTask(st, args[0], currentRepoName())
-	if err != nil {
-		fatal("%v", err)
+	t := mustChange(st, loadConfig(), name)
+	if t.Worktree != nil {
+		fatal("a task is archived whole; wisp archive %s archives it", t.Task.Name)
 	}
-	w := members[0] // a task is archived whole: it has one session
+	w := t.Members[0]
 	session := w.SessionName()
 
 	if err := task.SetArchived(st, w.TaskID, true); err != nil {

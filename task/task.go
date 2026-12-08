@@ -44,6 +44,15 @@ func (w *Worktree) Qualified() string {
 	return w.RepoName + "/" + w.Name
 }
 
+// Address is how commands name this worktree: <task>/<repo>. A record
+// from the old layout is its own task, named repo/name.
+func (w *Worktree) Address() string {
+	if !w.InTask {
+		return w.Qualified()
+	}
+	return w.TaskName + "/" + w.RepoName
+}
+
 // SessionName returns the tmux session name for this worktree: its task's
 // name (repo/name for a record from the old layout, as it was made).
 func (w *Worktree) SessionName() string { return w.TaskName }
@@ -144,24 +153,6 @@ func CreateInTask(st *store.Store, w *Worktree, folder string) error {
 // worktree, each repo's for a task.
 func Members(st *store.Store, taskID string) ([]*Worktree, error) {
 	return query(st, "WHERE task_id = ?", taskID)
-}
-
-// ResolveTask finds a task's worktrees by a task's name, or by any
-// name Resolve takes, which brings the whole task its worktree is in.
-func ResolveTask(st *store.Store, name, currentRepo string) ([]*Worktree, error) {
-	var taskID string
-	err := st.DB.QueryRow("SELECT id FROM tasks WHERE tmux_name = ? AND is_task = 1", name).Scan(&taskID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if taskID == "" {
-		w, err := Resolve(st, name, currentRepo)
-		if err != nil {
-			return nil, err
-		}
-		taskID = w.TaskID
-	}
-	return Members(st, taskID)
 }
 
 const columns = `id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at,

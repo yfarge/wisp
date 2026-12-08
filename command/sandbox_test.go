@@ -232,20 +232,22 @@ func (s *sandbox) waitFor(what string, ok func() bool) {
 	}
 }
 
-// hasRecord reports whether a workspace record has this worktree path.
+// hasRecord reports whether a task records a worktree at this path.
 func (s *sandbox) hasRecord(path string) bool {
 	s.t.Helper()
 	out, err := s.wisp(s.home, "list", "--all", "--json")
 	if err != nil {
 		s.t.Fatalf("wisp list: %v\n%s", err, out)
 	}
-	var entries []listEntry
-	if err := json.Unmarshal([]byte(out), &entries); err != nil {
+	var tasks []listTask
+	if err := json.Unmarshal([]byte(out), &tasks); err != nil {
 		s.t.Fatalf("wisp list --json: %v\n%s", err, out)
 	}
-	for _, e := range entries {
-		if e.Path == path {
-			return true
+	for _, t := range tasks {
+		for _, r := range t.Repos {
+			if r.Path == path {
+				return true
+			}
 		}
 	}
 	return false

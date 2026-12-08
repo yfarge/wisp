@@ -277,14 +277,11 @@ func (a *pickActions) Remove(it *pick.Item) error {
 	return runWs(removeArgs(it)...)
 }
 
-// removeArgs removes an item's whole session: a task takes --task, since
-// remove otherwise wants one repo's full name. --allow-unpushed, not
-// --force: remove checks again for uncommitted changes as it removes,
+// removeArgs removes an item's whole task: wisp remove <task>, which for
+// a record from the old layout says to run wisp migrate. --allow-unpushed,
+// not --force: remove checks again for uncommitted changes as it removes,
 // since an agent may have written some since you pressed x.
 func removeArgs(it *pick.Item) []string {
-	if len(it.Repos) > 0 && it.Repos[0].Workspace.InTask {
-		return []string{"remove", "--allow-unpushed", "--task", it.Key}
-	}
 	return []string{"remove", "--allow-unpushed", it.Key}
 }
 
@@ -313,15 +310,14 @@ func (a *pickActions) Rerun(it *pick.Item) error {
 	return errors.Join(errs...)
 }
 
-// setupNames are the full names of the item's workspaces that need setup
-// again, or of all of them when none does: setup takes one workspace, and
-// a task's name means several.
+// setupNames are the addresses (<task>/<repo>) of the item's worktrees
+// that need setup again, or of all of them when none does.
 func setupNames(it *pick.Item, needs func(*task.Worktree) bool) []string {
 	var all, some []string
 	for _, r := range it.Repos {
-		all = append(all, r.Workspace.Qualified())
+		all = append(all, r.Workspace.Address())
 		if needs(r.Workspace) {
-			some = append(some, r.Workspace.Qualified())
+			some = append(some, r.Workspace.Address())
 		}
 	}
 	if len(some) > 0 {

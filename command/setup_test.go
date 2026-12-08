@@ -17,17 +17,17 @@ func TestSetupWithNoSessionRunsOnceAtATime(t *testing.T) {
 	}
 	s.tmux("kill-session", "-t", "=feat")
 
-	first := exec.Command(s.bin, "setup", "backend/feat")
+	first := exec.Command(s.bin, "setup", "feat/backend")
 	first.Env = s.env
 	if err := first.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer first.Wait()
 	s.waitFor("the first setup running", func() bool {
-		out, _ := s.wisp(s.home, "info", "backend/feat")
+		out, _ := s.wisp(s.home, "info", "feat/backend")
 		return strings.Contains(out, "running since")
 	})
-	out, err := s.wisp(s.home, "setup", "backend/feat")
+	out, err := s.wisp(s.home, "setup", "feat/backend")
 	if err == nil || !strings.Contains(out, "already running") {
 		t.Errorf("a second wisp setup: err %v, output %q; want it refused", err, out)
 	}
@@ -74,5 +74,29 @@ func TestTmuxInitRemovesTheOldWsPicker(t *testing.T) {
 	}
 	if exec.Command("tmux", "-L", "ws-test-oldpicker", "has-session", "-t", "=keep").Run() != nil {
 		t.Error("removed another session")
+	}
+}
+
+// wisp setup <task> reruns every worktree's setup; <task>/<repo> one.
+func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
+	s := taskSandbox(t, "setup = [\"echo set up in $PWD\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.tmux("kill-session", "-t", "=ENG-1")
+
+	out, err := s.wisp(s.home, "setup", "ENG-1")
+	if err != nil {
+		t.Fatalf("wisp setup ENG-1: %v\n%s", err, out)
+	}
+	for _, repo := range []string{"backend", "frontend"} {
+		if !strings.Contains(out, "set up in "+s.path("worktrees/ENG-1/"+repo)) {
+			t.Errorf("%s's setup didn't run:\n%s", repo, out)
+		}
+	}
+
+	out, err = s.wisp(s.home, "setup", "ENG-1/frontend")
+	if err != nil {
+		t.Fatalf("wisp setup ENG-1/frontend: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "worktrees/ENG-1/backend") || !strings.Contains(out, "worktrees/ENG-1/frontend") {
+		t.Errorf("wisp setup ENG-1/frontend ran other than frontend's:\n%s", out)
 	}
 }

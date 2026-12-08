@@ -22,45 +22,37 @@ import (
 	"wisp/worktree"
 )
 
-const removeUsage = "usage: wisp remove <name> [--force | --allow-unpushed] [--delete-branch] [--task]"
+const removeUsage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"
 
-// RunRemove is `wisp remove <name> [--force] [--delete-branch]`: it stops
-// the session, runs the hooks, stops whatever listens in the workspace's
-// port block, removes the worktree and its folder, and deletes the record,
-// which frees the number. The branch stays unless --delete-branch, and
-// only if it's merged into the base branch (as the remote has it), its
-// upstream or the remote's default branch.
+// RunRemove is `wisp remove <task>[/<repo>] [--force] [--delete-branch]`:
+// <task> removes the whole task, <task>/<repo> one repo's worktree (the
+// last one takes the task with it). For each worktree it stops the
+// session, or the repo's windows, runs the hooks, stops whatever listens
+// in the task's port block once the task goes, removes the worktree and
+// its folder, and deletes the record, which frees the number. The branch
+// stays unless --delete-branch, and only if it's merged into the base
+// branch (as the remote has it), its upstream or the remote's default
+// branch. --task, which removing a whole task once needed, is taken and
+// ignored.
 func RunRemove(args []string) {
 	args, force := takeFlag(args, "--force")
 	// The picker's: you confirmed the unpushed commits, which stay on the
 	// branch. Uncommitted changes are still checked for here, at removal.
 	args, allowUnpushed := takeFlag(args, "--allow-unpushed")
 	args, deleteBranch := takeFlag(args, "--delete-branch")
-	args, wholeTask := takeFlag(args, "--task")
+	args, _ = takeFlag(args, "--task")
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, removeUsage)
 		os.Exit(1)
 	}
 
 	st := openStore()
-	var targets []*task.Worktree
-	if wholeTask {
-		ws, err := task.ResolveTask(st, args[0], currentRepoName())
-		if err != nil {
-			fatal("%v", err)
-		}
-		targets = ws
-	} else {
-		w := resolve(st, args[0])
-		if err := taskGuard(args[0], w, wholeTask); err != nil {
-			fatal("%v", err)
-		}
-		targets = []*task.Worktree{w}
-	}
-	remaining, _ := task.Members(st, targets[0].TaskID)
+	cfg := loadConfig()
+	t := mustChange(st, cfg, args[0])
+	targets, remaining := t.Worktrees(), t.Members
 	st.Close()
 
-	// Checked here, for every workspace, before anything changes.
+	// Checked here, for every worktree, before anything changes.
 	for _, w := range targets {
 		if err := refuseMainCheckout(w); err != nil {
 			fatal("%v", err)
@@ -70,11 +62,11 @@ func RunRemove(args []string) {
 			if allowUnpushed && !force && checkErr == nil && unpushed > 0 {
 				// Only a branch keeps them once the worktree goes.
 				if !onBranch(w.Path) {
-					fatal("%s has %d %s on a detached HEAD, which no branch keeps; check out a branch, or pass --force", w.Qualified(), unpushed, plural(unpushed, "commit", "commits"))
+					fatal("%s has %d %s on a detached HEAD, which no branch keeps; check out a branch, or pass --force", w.Address(), unpushed, plural(unpushed, "commit", "commits"))
 				}
 				unpushed = 0
 			}
-			if err := refuseRemove(w.Qualified(), dirty, unpushed, checkErr, force); err != nil {
+			if err := refuseRemove(w.Address(), dirty, unpushed, checkErr, force); err != nil {
 				fatal("%v", err)
 			}
 		}
@@ -97,24 +89,15 @@ func RunRemove(args []string) {
 		}
 		var names []string
 		for _, w := range targets {
-			fmt.Printf("wisp: removing workspace '%s'\n", w.Qualified())
-			names = append(names, w.Qualified())
+			fmt.Printf("wisp: removing %s\n", w.Address())
+			names = append(names, w.Address())
 		}
 		spawnCleanup(names, flags) // one process, removing them in turn
 		return
 	}
 	for _, w := range targets {
-		cleanup(w.Qualified(), deleteBranch)
+		cleanup(w.Address(), deleteBranch)
 	}
-}
-
-// taskGuard keeps one command from removing a task's repos by accident:
-// a workspace in a task is removed by its qualified name, or with --task.
-func taskGuard(name string, w *task.Worktree, wholeTask bool) error {
-	if wholeTask || !w.InTask || strings.Contains(name, "/") {
-		return nil
-	}
-	return fmt.Errorf("%s is a task; remove one repo's workspace by its full name, such as %s, or all of them with --task", w.SessionName(), w.Qualified())
 }
 
 // refuseMainCheckout keeps remove from deleting a whole repository: a
@@ -124,7 +107,7 @@ func refuseMainCheckout(w *task.Worktree) error {
 	if !worktree.IsMainCheckout(w.Path) {
 		return nil
 	}
-	return fmt.Errorf("%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Qualified(), w.Path, w.Qualified())
+	return fmt.Errorf("%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Address(), w.Path, w.Address())
 }
 
 // refuseRemove is remove's guard: work that only the worktree holds isn't
@@ -244,14 +227,13 @@ func spawnCleanup(names []string, flags []string) {
 func cleanup(name string, deleteBranch bool) {
 	st := openStore()
 	defer st.Close()
-	ws := resolve(st, name)
-	if err := refuseMainCheckout(ws); err != nil {
+	cfg := loadConfig()
+	ws := mustWorktree(st, cfg, name)
+	if err := refuseOldLayout(cfg, target{Worktree: ws}); err != nil {
 		fatal("%v", err)
 	}
-
-	cfg, err := config.Load()
-	if err != nil {
-		fatal("failed to load config: %v", err)
+	if err := refuseMainCheckout(ws); err != nil {
+		fatal("%v", err)
 	}
 	sessionName := ws.SessionName()
 	log.Debug("cleaning up workspace", "name", name, "session", sessionName, "worktree", ws.Path)
@@ -399,7 +381,7 @@ func cleanup(name string, deleteBranch bool) {
 		startPurge(cfg)
 		fmt.Printf("wisp: deleting its files in the background (log: %s)\n", purgeLog())
 	}
-	fmt.Printf("wisp: removed workspace '%s'\n", name)
+	fmt.Printf("wisp: removed %s\n", name)
 }
 
 // insideDir reports whether path is strictly inside root.
