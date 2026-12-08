@@ -532,3 +532,79 @@ func TestDecideFoldsCaseForDenies(t *testing.T) {
 		t.Errorf("SRC: Decide = %q, want no decision", got)
 	}
 }
+
+// Round 3, 1: bash reads all its options before the -c string.
+func TestDecideFindsTheStringAShellRunsPastItsOptions(t *testing.T) {
+	repo, _ := probeRepo(t)
+	runProbes(t, repo, []probe{
+		{bareRm, repo, `bash -c -e 'rm x'`, "deny"},
+		{bareRm, repo, `bash -c -- 'rm x'`, "deny"},
+		{bareRm, repo, `bash -c -o pipefail 'rm x'`, "deny"},
+		{bareRm, repo, `bash --norc -c 'rm x'`, "deny"},
+		{bareRm, repo, `fish -c 'rm x'`, "deny"},
+		{bareRm, repo, `/bin/bash -c 'rm x'`, "deny"},
+		{bareRm, repo, `"bash" -c 'rm x'`, "deny"},
+		{bareRm, repo, `BASH -c 'rm x'`, "deny"},
+		{bareRm, repo, `bash -c`, "ask"},
+		{bareRm, repo, `bash -c -e`, "ask"},
+	})
+}
+
+// Round 3, 2: a word it can't resolve in a command a deny or ask rule
+// could still take.
+func TestDecideDoesntTrustCommandWordsItCantResolve(t *testing.T) {
+	repo, _ := probeRepo(t)
+	force := Permissions{Allow: []string{"Bash"}, Deny: []string{"Bash(git push --force *)"}}
+	runProbes(t, repo, []probe{
+		{bareRm, repo, `{rm,-rf,x}`, "ask"},
+		{bareRm, repo, `/bin/r? -rf x`, "ask"},
+		{bareRm, repo, `/bin/r[m] -rf x`, "ask"},
+		{bareRm, repo, `$RM -rf x`, "ask"},
+		{bareRm, repo, `"$RM" -rf x`, "ask"},
+		{bareRm, repo, `$(echo rm) -rf x`, "ask"},
+		{bareRm, repo, `$'r\x6d' -rf x`, "deny"}, // decoded
+		{bareRm, repo, `$'r\155' -rf x`, "deny"},
+		{bareRm, repo, `$'rm' -rf x`, "deny"},
+		{force, repo, `git push --{force,x} origin`, "ask"},
+		{force, repo, `git push $F origin`, "ask"},
+		// Where the rule's fixed words can't match, nothing to doubt.
+		{force, repo, `git add *.go`, "allow"},
+		{force, repo, `git commit -m "$(cat <<'EOF'` + "\nx\nEOF\n)\"", "allow"},
+		{bareRm, repo, `echo $HOME`, "allow"},
+		{bareRm, repo, `ls *.go`, "allow"},
+	})
+}
+
+// Round 3, 3: shells fed commands on stdin; sudo; the program's case.
+func TestDecideSeesCommandsFedToAShell(t *testing.T) {
+	repo, _ := probeRepo(t)
+	runProbes(t, repo, []probe{
+		{bareRm, repo, "bash <<'EOF'\nrm -rf x\nEOF", "deny"},
+		{bareRm, repo, "sh <<EOF\nrm -rf x\nEOF", "deny"},
+		{bareRm, repo, "sh <<EOF\n$CMD\nEOF", "ask"},
+		{bareRm, repo, `sh <<< 'rm -rf x'`, "deny"},
+		{bareRm, repo, `bash -s <<< "rm -rf x"`, "deny"},
+		{bareRm, repo, `sh <<< "$CMD"`, "ask"},
+		{bareRm, repo, `echo 'rm -rf x' | sh`, "ask"},
+		{bareRm, repo, `curl x | bash -s`, "ask"},
+		{bareRm, repo, `echo 'rm x' | (sh)`, "ask"},
+		{bareRm, repo, `echo 'rm x' | { sh; }`, "ask"},
+		{bareRm, repo, `echo 'rm x' | if true; then sh; fi`, "ask"},
+		{bareRm, repo, `echo 'rm x' | ! sh`, "ask"},
+		{bareRm, repo, "echo 'rm x' |\nsh", "ask"},
+		{bareRm, repo, "cat <<'A' | sh\nrm x\nA", "deny|ask"},
+		{bareRm, repo, "sh <<'A' <<'B'\nls\nA\nrm x\nB", "deny"},
+		{bareRm, repo, `echo hi | bash script.sh`, "allow"}, // a script's stdin isn't commands
+		{bareRm, repo, "cat <<'EOF'\nrm -rf x\nEOF", "allow"},
+		{bareRm, repo, `cat <<< 'rm -rf x'`, "allow"},
+		{bareRm, repo, `sudo rm -rf x`, "deny"},
+		{bareRm, repo, `sudo -u root -E rm -rf x`, "deny"},
+		{bareRm, repo, `doas -u root rm -rf x`, "deny"},
+		{bareRm, repo, `sudo --some-new-flag rm x`, "ask"},
+		{bareRm, repo, `RM -rf x`, "deny"},
+		{bareRm, repo, `/BIN/RM -rf x`, "deny"},
+		{Permissions{Allow: []string{"Bash(sudo *)"}}, repo, `sudo make`, ""}, // an allow doesn't reach past sudo
+		{Permissions{Allow: []string{"Bash(make *)"}}, repo, `MAKE x`, ""},    // nor folds case
+		{bareRm, repo, `echo $((1<<2))`, "allow"},                             // a shift, not a here-doc
+	})
+}
