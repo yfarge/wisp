@@ -49,12 +49,13 @@ func RunInstallHooks(args []string) {
 	if err != nil {
 		fatal("%s: %v", path, err)
 	}
-	home, _ := os.UserHomeDir()
-	if remove {
-		if err := removeSkill(home); err != nil {
+	if dir, err := claudeConfigDir(); err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: skipping the skill: %v\n", err)
+	} else if remove {
+		if err := removeSkill(dir); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: removing the skill: %v\n", err)
 		}
-	} else if err := installSkill(home); err != nil {
+	} else if err := installSkill(dir); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: installing the skill: %v\n", err)
 	}
 	if bytes.Equal(old, updated) {
@@ -86,12 +87,25 @@ func RunInstallHooks(args []string) {
 	}
 }
 
-func claudeSettingsPath() string {
+// claudeConfigDir is Claude Code's user config folder: CLAUDE_CONFIG_DIR, or
+// ~/.claude. Its settings and skills both live there.
+func claudeConfigDir() (string, error) {
 	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
-		return filepath.Join(d, "settings.json")
+		return d, nil
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "settings.json")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".claude"), nil
+}
+
+func claudeSettingsPath() string {
+	dir, err := claudeConfigDir()
+	if err != nil {
+		fatal("%v", err)
+	}
+	return filepath.Join(dir, "settings.json")
 }
 
 // installHooks returns settings with wisp's hooks in (or out, with remove).
@@ -218,30 +232,43 @@ func orderedObject(data []byte) ([]string, map[string]json.RawMessage, error) {
 	return keys, values, nil
 }
 
-func skillPath(home string) string {
-	return filepath.Join(home, ".claude", "skills", "wisp", "SKILL.md")
+func skillPath(configDir string) string {
+	return filepath.Join(configDir, "skills", "wisp", "SKILL.md")
 }
 
-// isOurSkill reports whether a skill file's frontmatter says wisp manages it.
+// isOurSkill reports whether a skill file's closed frontmatter (between
+// "---" lines) says wisp manages it.
 func isOurSkill(data []byte) bool {
-	text := strings.TrimPrefix(string(data), "---\n")
-	if text == string(data) {
+	lines := strings.Split(string(data), "\n")
+	if len(lines) == 0 || lines[0] != "---" {
 		return false
 	}
-	front, _, _ := strings.Cut(text, "\n---")
-	for _, line := range strings.Split(front, "\n") {
+	for _, line := range lines[1:] {
+		if line == "---" {
+			return false // closed without the marker
+		}
 		if strings.TrimSpace(line) == "managed-by: wisp" {
+			return closed(lines)
+		}
+	}
+	return false
+}
+
+// closed reports whether the frontmatter has a closing "---" line.
+func closed(lines []string) bool {
+	for _, l := range lines[1:] {
+		if l == "---" {
 			return true
 		}
 	}
 	return false
 }
 
-// installSkill writes the wisp skill for agents to ~/.claude/skills/wisp,
+// installSkill writes the wisp skill for agents to the Claude config folder's skills/wisp,
 // when it's absent or wisp's own; a skill someone else wrote stays, with a
 // warning.
-func installSkill(home string) error {
-	path := skillPath(home)
+func installSkill(configDir string) error {
+	path := skillPath(configDir)
 	old, err := os.ReadFile(path)
 	switch {
 	case err == nil && !isOurSkill(old):
@@ -259,8 +286,8 @@ func installSkill(home string) error {
 }
 
 // removeSkill takes out the skill wisp installed, and only that one.
-func removeSkill(home string) error {
-	path := skillPath(home)
+func removeSkill(configDir string) error {
+	path := skillPath(configDir)
 	old, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil

@@ -105,11 +105,11 @@ func TestQueueLine(t *testing.T) {
 }
 
 func TestInstallHooksInstallsTheSkill(t *testing.T) {
-	home := t.TempDir()
-	if err := installSkill(home); err != nil {
+	configDir := t.TempDir()
+	if err := installSkill(configDir); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".claude", "skills", "wisp", "SKILL.md")
+	path := filepath.Join(configDir, "skills", "wisp", "SKILL.md")
 	got, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(got, skill.Text) {
 		t.Fatalf("skill not installed: %v", err)
@@ -118,13 +118,13 @@ func TestInstallHooksInstallsTheSkill(t *testing.T) {
 	if err := os.WriteFile(path, []byte("---\nname: wisp\nmanaged-by: wisp\n---\nold"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := installSkill(home); err != nil {
+	if err := installSkill(configDir); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, skill.Text) {
 		t.Error("a wisp-managed skill was not updated")
 	}
-	if err := removeSkill(home); err != nil {
+	if err := removeSkill(configDir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -133,21 +133,52 @@ func TestInstallHooksInstallsTheSkill(t *testing.T) {
 }
 
 func TestInstallHooksLeavesASkillThatIsntWisps(t *testing.T) {
-	home := t.TempDir()
-	path := filepath.Join(home, ".claude", "skills", "wisp", "SKILL.md")
+	configDir := t.TempDir()
+	path := filepath.Join(configDir, "skills", "wisp", "SKILL.md")
 	os.MkdirAll(filepath.Dir(path), 0o755)
 	mine := []byte("---\nname: wisp\n---\nmy own notes\n")
 	os.WriteFile(path, mine, 0o644)
-	if err := installSkill(home); err != nil {
+	if err := installSkill(configDir); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, mine) {
 		t.Error("overwrote a skill that isn't wisp's")
 	}
-	if err := removeSkill(home); err != nil {
+	if err := removeSkill(configDir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Error("--remove took a skill that isn't wisp's")
+	}
+}
+
+func TestClaudeConfigDirFollowsTheEnv(t *testing.T) {
+	t.Setenv("HOME", "/h")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if got, _ := claudeConfigDir(); got != "/h/.claude" {
+		t.Errorf("default = %q", got)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "/elsewhere")
+	if got, _ := claudeConfigDir(); got != "/elsewhere" {
+		t.Errorf("with CLAUDE_CONFIG_DIR = %q", got)
+	}
+	if got := claudeSettingsPath(); got != "/elsewhere/settings.json" {
+		t.Errorf("settings = %q", got)
+	}
+}
+
+func TestSkillIsOursOnlyByClosedFrontmatter(t *testing.T) {
+	for name, text := range map[string]string{
+		"in the body":        "---\nname: wisp\n---\nmanaged-by: wisp\n",
+		"in the description": "---\nname: wisp\ndescription: says managed-by: wisp\n---\nx\n",
+		"never closed":       "---\nname: wisp\nmanaged-by: wisp\nmore text\n",
+		"no frontmatter":     "managed-by: wisp\n",
+	} {
+		if isOurSkill([]byte(text)) {
+			t.Errorf("%s: counted as wisp's", name)
+		}
+	}
+	if !isOurSkill(skill.Text) {
+		t.Error("the shipped skill isn't recognised as wisp's")
 	}
 }

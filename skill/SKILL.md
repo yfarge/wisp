@@ -26,7 +26,7 @@ One line: what done looks like, in your words, not the ticket's title. Run it ag
 2. `wisp setup --wait <repo>` blocks until setup succeeds. Rely on the worktree after that.
 3. Say in your reply what you added and why.
 
-Added by mistake: `wisp remove <task>/<repo>`. It works only for a worktree you added and one that has no unsaved work.
+Added by mistake: `wisp remove <task>/<repo>`. It works only for a worktree you added and one that has no unsaved work; wisp refuses removing the task's last worktree.
 
 ## Start a separate task
 
@@ -50,4 +50,6 @@ The user sees it in the picker. Finishing your turn marks you done; asking a que
 
 ## Ask the user
 
-wisp refuses these when you run them, and so do you: archive, remove, rename or resume a task; remove a whole task or its last worktree; open the picker; switch the user's terminal; kill sessions or windows you didn't open; touch another task's folder or outcome line. Name the need in your reply and let the user act.
+wisp refuses these for agents; ask the user instead: archive, rename or resume a task; remove a whole task, its last worktree, or use `--force`; open the picker; set another task's outcome line.
+
+Never, though wisp won't stop you: switch the user's terminal; kill sessions or windows you didn't open; touch another task's folder.
