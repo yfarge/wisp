@@ -30,7 +30,7 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
 	"_notify": true, "_watch-agent": true, "_purge": true, "_cleanup": true,
-	"_hook": true,
+	"_hook": true, "_migrate": true,
 }
 
 // isBackground reports whether wisp runs for a hook or for Tab completion
@@ -108,8 +108,12 @@ func main() {
 		command.RunCompletion(filtered[1:])
 	case "_purge":
 		command.RunPurge(filtered[1:])
+	case "migrate":
+		command.RunMigrate(filtered[1:])
 	case "_cleanup":
 		command.RunCleanup(filtered[1:])
+	case "_migrate":
+		command.RunMigrateTask(filtered[1:])
 	case "help", "--help", "-h":
 		printUsage()
 	default:
@@ -142,6 +146,7 @@ Usage:
   wisp install-hooks [--remove]
   wisp tmux-init
   wisp import [--dry-run]
+  wisp migrate [--yes]
   wisp db restore [backup]
   wisp completion <zsh|bash>
 
@@ -173,6 +178,8 @@ Commands:
   install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
   import     Import the old JSON workspace records (every command does this once on its own)
+  migrate    Move every lone worktree and task from the old layout (worktree_dir) into
+             tasks_dir; prints the plan, and --yes moves them. Safe to run again
   completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
 

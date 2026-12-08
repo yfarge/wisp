@@ -122,4 +122,12 @@ ALTER TABLE status_events ADD COLUMN task TEXT;
 -- A task's one-line outcome, set by its agent or the user.
 ALTER TABLE tasks ADD COLUMN about TEXT;
 `},
+	{5, "migrate-progress", `
+-- wisp migrate's progress on a task, so a run cut short is finished by the
+-- next. migrate_rebuild: migrate stopped its running session, which is
+-- built again once the task has moved. migrate_finish: its records moved;
+-- its settings and session are still to do.
+ALTER TABLE tasks ADD COLUMN migrate_rebuild INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN migrate_finish INTEGER NOT NULL DEFAULT 0;
+`},
 }

@@ -335,7 +335,7 @@ func AgentArgs(from, panePid int, procs []Proc) (owner int, args []string) {
 			return 0, nil
 		}
 		f := strings.Fields(p.Args)
-		if found == nil && isClaude(f) {
+		if found == nil && IsClaude(f) {
 			found = f
 		}
 		if pid == panePid || p.PPID == panePid {
@@ -363,7 +363,7 @@ func UnderPrintRun(from int, procs []Proc) bool {
 		if !ok {
 			return false
 		}
-		if f := strings.Fields(p.Args); isClaude(f) {
+		if f := strings.Fields(p.Args); IsClaude(f) {
 			return slices.Contains(f[1:], "-p") || slices.Contains(f[1:], "--print")
 		}
 		pid = p.PPID
@@ -371,7 +371,9 @@ func UnderPrintRun(from int, procs []Proc) bool {
 	return false
 }
 
-func isClaude(args []string) bool {
+// IsClaude reports whether a command line runs Claude Code: claude, or
+// claude after an interpreter.
+func IsClaude(args []string) bool {
 	for i := 0; i < len(args) && i < 2; i++ {
 		if filepath.Base(args[i]) == "claude" {
 			return true

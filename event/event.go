@@ -52,7 +52,17 @@ const (
 // Record adds an event to the log, stamped now when At is zero. Every
 // event needs a task but router_error, which can come before the router
 // knows one.
-func Record(st *store.Store, e Event) error {
+func Record(st *store.Store, e Event) error { return RecordIn(st.DB, e) }
+
+// Execer is what RecordIn writes through: the database, or a transaction
+// the event belongs to.
+type Execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// RecordIn is Record through db, so an event can be part of the
+// transaction that makes the change it records.
+func RecordIn(db Execer, e Event) error {
 	switch {
 	case e.Kind == "":
 		return errors.New("an event needs a kind")
@@ -73,7 +83,7 @@ func Record(st *store.Store, e Event) error {
 		}
 		detail = sql.NullString{String: string(b), Valid: true}
 	}
-	_, err := st.DB.Exec(`INSERT INTO events
+	_, err := db.Exec(`INSERT INTO events
 		(at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		store.Stamp(e.At), e.Kind, e.Task, nullIfEmpty(e.TaskID), nullIfEmpty(e.Repo),

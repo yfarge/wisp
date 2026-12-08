@@ -151,20 +151,7 @@ func RunRename(args []string) {
 		}
 	}
 
-	// Claude finds a conversation by the folder it started in: link the
-	// new folder's name to the old one's, so resume still finds it.
-	for _, t := range transcripts {
-		link, target, ok := claudeProjectLink(t, oldFolder, newFolder)
-		if !ok {
-			continue
-		}
-		if _, err := os.Lstat(link); err == nil {
-			continue
-		}
-		if err := os.Symlink(filepath.Base(target), link); err != nil {
-			fmt.Fprintf(os.Stderr, "wisp: warning: linking Claude's conversations in %s: %v\n", target, err)
-		}
-	}
+	linkClaudeProjects(transcripts, oldFolder, newFolder)
 
 	renamed, _ := task.Members(st, first.TaskID)
 	for _, w := range renamed {
@@ -207,6 +194,26 @@ func sessionTranscripts(st *store.Store, sessionID string) []string {
 		}
 	}
 	return out
+}
+
+// linkClaudeProjects links each conversation's project folder, for a
+// conversation started inside oldFolder, under the name Claude Code gives
+// the same place inside newFolder: Claude finds a conversation by the
+// folder it started in, so resume still finds it after the move. A link
+// already there is left as it is.
+func linkClaudeProjects(transcripts []string, oldFolder, newFolder string) {
+	for _, t := range transcripts {
+		link, target, ok := claudeProjectLink(t, oldFolder, newFolder)
+		if !ok {
+			continue
+		}
+		if _, err := os.Lstat(link); err == nil {
+			continue
+		}
+		if err := os.Symlink(filepath.Base(target), link); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: linking Claude's conversations in %s: %v\n", target, err)
+		}
+	}
 }
 
 // claudeFolderName is how Claude Code names a directory's project folder
