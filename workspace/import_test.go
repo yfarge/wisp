@@ -1,10 +1,14 @@
 package workspace
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"wisp/store"
 )
 
 // legacyDir writes old-style JSON records into a fresh "workspaces" folder.
@@ -150,6 +154,49 @@ func TestImportDerivesAMissingRepoNameFromThePath(t *testing.T) {
 	}
 	if _, err := Resolve(st, "tools/a", ""); err != nil {
 		t.Errorf("repo name not derived from the path: %v", err)
+	}
+}
+
+// On the first run two wisp processes (the picker and a command) may both
+// find the JSON folder: one imports it, the other waits and finds it gone,
+// and neither fails.
+func TestImportRunTwiceAtOnceImportsOnce(t *testing.T) {
+	for round := 0; round < 10; round++ {
+		path := filepath.Join(t.TempDir(), "wisp.db")
+		records := map[string]string{}
+		for i := 0; i < 20; i++ {
+			name := fmt.Sprintf("w%d", i)
+			records[name] = record(name, "backend", "/w/backend/"+name)
+		}
+		dir := legacyDir(t, records)
+
+		reps := make([]ImportReport, 2)
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i := range reps {
+			st, err := store.Open(path) // a process of its own
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				reps[i], errs[i] = Import(st, dir, existsIn(), false)
+			}()
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: import %d: %v", round, i, err)
+			}
+		}
+		if n := len(reps[0].Imported) + len(reps[1].Imported); n != 20 {
+			t.Fatalf("round %d: imported %d records in all, want 20", round, n)
+		}
+		if (reps[0].MovedTo == "") == (reps[1].MovedTo == "") {
+			t.Fatalf("round %d: moved aside by %q and %q, want by one", round, reps[0].MovedTo, reps[1].MovedTo)
+		}
 	}
 }
 

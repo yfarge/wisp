@@ -31,16 +31,20 @@ func openStore() *store.Store {
 		if err != nil {
 			fatal("importing workspace records from %s: %v", dir, err)
 		}
-		fmt.Fprintf(os.Stderr, "wisp: imported %d workspace records into %s", len(rep.Imported), st.Path)
-		if len(rep.Missing) > 0 {
-			fmt.Fprintf(os.Stderr, " (%d whose worktree is missing)", len(rep.Missing))
-		}
-		fmt.Fprintf(os.Stderr, "; the JSON records are kept in %s\n", rep.MovedTo)
-		if cfg, err := config.Load(); err == nil {
-			if rep, err := workspace.Adopt(st, cfg.WorktreeDir, worktree.IsLinked, repoOf, false); err != nil {
-				fmt.Fprintf(os.Stderr, "wisp: warning: adopting worktrees: %v\n", err)
-			} else if len(rep.Adopted) > 0 {
-				fmt.Fprintf(os.Stderr, "wisp: adopted %d %s with no record, as archived (wisp list --all shows them, wisp prune cleans up)\n", len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"))
+		// MovedTo is "" when another wisp imported them while this one
+		// waited; that one reports, and adopts.
+		if rep.MovedTo != "" {
+			fmt.Fprintf(os.Stderr, "wisp: imported %d workspace records into %s", len(rep.Imported), st.Path)
+			if len(rep.Missing) > 0 {
+				fmt.Fprintf(os.Stderr, " (%d whose worktree is missing)", len(rep.Missing))
+			}
+			fmt.Fprintf(os.Stderr, "; the JSON records are kept in %s\n", rep.MovedTo)
+			if cfg, err := config.Load(); err == nil {
+				if rep, err := workspace.Adopt(st, cfg.WorktreeDir, worktree.IsLinked, repoOf, false); err != nil {
+					fmt.Fprintf(os.Stderr, "wisp: warning: adopting worktrees: %v\n", err)
+				} else if len(rep.Adopted) > 0 {
+					fmt.Fprintf(os.Stderr, "wisp: adopted %d %s with no record, as archived (wisp list --all shows them, wisp prune cleans up)\n", len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"))
+				}
 			}
 		}
 	}

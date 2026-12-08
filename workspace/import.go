@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"wisp/store"
@@ -43,8 +44,26 @@ type ImportReport struct {
 // whose worktree is gone, then moves dir aside to dir.bak. It's safe to run
 // twice: records already in the database are skipped. A dry run reports
 // what it would do and changes nothing.
+//
+// On the first run several wisp processes may start at once: one imports,
+// and the others wait for it, then find dir moved aside and do nothing.
 func Import(st *store.Store, dir string, worktreeExists func(string) bool, dryRun bool) (ImportReport, error) {
 	var rep ImportReport
+	if !dryRun {
+		// The lock is on the folder itself, so it moves aside with it and
+		// leaves nothing behind.
+		lock, err := os.Open(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return rep, nil
+		}
+		if err != nil {
+			return rep, err
+		}
+		defer lock.Close() // and with it the lock
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+			return rep, err
+		}
+	}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return rep, nil
