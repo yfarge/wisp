@@ -111,6 +111,7 @@ const backendSettings = `{"hooks": {
 
 type ran struct {
 	command, dir string
+	args         []string
 	stdin        []byte
 	timeout      time.Duration
 }
@@ -136,8 +137,8 @@ func (f *fakeRepos) readSettings(dir string) ([]byte, error) {
 	return []byte(s), nil
 }
 
-func (f *fakeRepos) run(command, dir string, stdin []byte, timeout time.Duration) (int, []byte, []byte) {
-	f.runs = append(f.runs, ran{command, dir, stdin, timeout})
+func (f *fakeRepos) run(command string, args []string, dir string, stdin []byte, timeout time.Duration) (int, []byte, []byte) {
+	f.runs = append(f.runs, ran{command, dir, args, stdin, timeout})
 	r := f.results[command]
 	return r.exit, []byte(r.stdout), []byte(r.stderr)
 }
@@ -239,7 +240,7 @@ func TestRouteWithNoRepoReadsNothing(t *testing.T) {
 		t.Errorf("read the settings of %s", dir)
 		return nil, nil
 	}
-	noRun := func(command, dir string, _ []byte, _ time.Duration) (int, []byte, []byte) {
+	noRun := func(command string, _ []string, dir string, _ []byte, _ time.Duration) (int, []byte, []byte) {
 		t.Errorf("ran %s in %s", command, dir)
 		return 0, nil, nil
 	}
@@ -591,6 +592,53 @@ func TestRouteBlocksWhenAHookThatMustNotFailFails(t *testing.T) {
 			if want := []Block{{Repo: "backend", Hook: "guard", Target: "make"}}; !reflect.DeepEqual(res.Blocks, want) {
 				t.Errorf("Blocks = %+v, want %+v", res.Blocks, want)
 			}
+		}
+	}
+}
+
+// I5: a hook in exec form runs its command with its args, no shell.
+func TestRouteRunsAnExecFormHook(t *testing.T) {
+	f := &fakeRepos{settings: map[string]string{"/tasks/feat/backend": `{"hooks": {"PreToolUse": [{"matcher": "Bash",
+		"hooks": [{"type": "command", "command": "${CLAUDE_PROJECT_DIR}/bin/guard", "args": ["${CLAUDE_PROJECT_DIR}/check.js", "--it's $HOME"]},
+		          {"type": "command", "command": "plain.sh"},
+		          {"type": "command", "command": "noargs", "args": []}]}]}}`}}
+	in := input(t, call("Bash", map[string]any{"command": "make"}, "/tasks/feat/backend"))
+	Route("PreToolUse", in, featRepos, f.readSettings, f.run)
+	if len(f.runs) != 3 {
+		t.Fatalf("ran %+v, want three hooks", f.runs)
+	}
+	if r := f.runs[0]; r.command != "/tasks/feat/backend/bin/guard" || !reflect.DeepEqual(r.args, []string{"/tasks/feat/backend/check.js", "--it's $HOME"}) {
+		t.Errorf("exec form ran %q %q, want the placeholders filled and the rest as written", r.command, r.args)
+	}
+	if r := f.runs[1]; r.args != nil {
+		t.Errorf("shell form ran with args %q, want none (sh -c)", r.args)
+	}
+	if r := f.runs[2]; r.args == nil || len(r.args) != 0 {
+		t.Errorf("exec form with no args ran with %#v, want an empty argument list", r.args)
+	}
+}
+
+// I5: a hook the router can't run (http, mcp_tool, prompt, agent)
+// blocks the repo's calls it would have checked.
+func TestRouteBlocksOnAHookItCantRun(t *testing.T) {
+	for _, typ := range []string{"http", "mcp_tool", "prompt", "agent"} {
+		f := &fakeRepos{settings: map[string]string{"/tasks/feat/backend": `{"hooks": {"PreToolUse": [{"matcher": "Edit",
+			"hooks": [{"type": "` + typ + `", "url": "http://x", "prompt": "p"}]}]}}`}}
+		in := input(t, call("Edit", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, taskDir))
+		res := Route("PreToolUse", in, featRepos, f.readSettings, f.run)
+		if res.Exit != 2 || !strings.HasPrefix(string(res.Stderr), "backend: wisp can't run its "+typ+" hook") {
+			t.Errorf("%s: Exit = %d, Stderr = %q; want 2 naming backend's %s hook", typ, res.Exit, res.Stderr, typ)
+		}
+		if want := []Block{{Repo: "backend", Hook: typ + " hook", Target: "/tasks/feat/backend/a.go"}}; !reflect.DeepEqual(res.Blocks, want) {
+			t.Errorf("%s: Blocks = %+v, want %+v", typ, res.Blocks, want)
+		}
+		if len(res.Log) != 1 || !strings.Contains(res.Log[0], typ) {
+			t.Errorf("%s: Log = %q, want a line naming the hook", typ, res.Log)
+		}
+		// A call its matcher doesn't take isn't blocked.
+		in = input(t, call("Read", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, taskDir))
+		if res := Route("PreToolUse", in, featRepos, f.readSettings, f.run); res.Exit != 0 {
+			t.Errorf("%s: a Read: Exit = %d, want 0", typ, res.Exit)
 		}
 	}
 }

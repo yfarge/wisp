@@ -17,15 +17,17 @@ import (
 // RepoDir is a worktree of the task: its repo's name and its folder.
 type RepoDir struct{ Name, Dir string }
 
-// Runner runs one hook command in dir with stdin, within timeout: as
-// `sh -c command`, with CLAUDE_PROJECT_DIR set to dir.
-type Runner func(command, dir string, stdin []byte, timeout time.Duration) (exit int, stdout, stderr []byte)
+// Runner runs one hook command in dir with stdin, within timeout, with
+// CLAUDE_PROJECT_DIR set to dir: as `sh -c command` when args is nil (the
+// shell form), else command spawned directly with args (the exec form).
+type Runner func(command string, args []string, dir string, stdin []byte, timeout time.Duration) (exit int, stdout, stderr []byte)
 
 // Result is what the router answers Claude Code.
 type Result struct {
 	Exit           int    // 0 or 2
 	Stdout, Stderr []byte // Stdout: hookSpecificOutput JSON when there's a decision
 	Blocks         []Block
+	Log            []string // lines for the router's log: what it couldn't do
 }
 
 // Block is one hook that refused a call: by exiting 2, deciding to block,
@@ -42,10 +44,19 @@ const SettingsFile = ".claude/settings.json"
 // hookSpec and group are a settings file's hooks:
 // {"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "…", "timeout": 60}]}]}}
 type hookSpec struct {
-	Type      string  `json:"type"`
-	Command   string  `json:"command"`
-	Timeout   float64 `json:"timeout"`
-	OnFailure string  `json:"onFailure"` // "block": a failure blocks the call
+	Type      string   `json:"type"`
+	Command   string   `json:"command"`
+	Args      []string `json:"args"` // present: the exec form, no shell
+	Timeout   float64  `json:"timeout"`
+	OnFailure string   `json:"onFailure"` // "block": a failure blocks the call
+}
+
+// name is how a hook is named in a block's record: its command line.
+func (h hookSpec) name() string {
+	if h.Type != "command" && h.Type != "" {
+		return h.Type + " hook"
+	}
+	return strings.Join(append([]string{h.Command}, h.Args...), " ")
 }
 
 type group struct {
@@ -100,11 +111,28 @@ func Route(event string, input []byte, repos []RepoDir, settings func(dir string
 			continue
 		}
 		for _, h := range s.hooks(event, tool) {
+			if h.Type != "command" && h.Type != "" {
+				// Its check can't be made here, so the call can't pass it.
+				c.block(repo.Name, h.name(), what, fmt.Sprintf("wisp can't run its %s hook, so it can't check this call; "+
+					"move the hook to a command hook or to the task's settings", h.Type))
+				c.log = append(c.log, fmt.Sprintf("%s: can't run its %s hook (%s on %s); blocked the call", repo.Name, h.Type, event, tool))
+				if pre {
+					return c.result(event)
+				}
+				continue
+			}
 			timeout := DefaultTimeout
 			if h.Timeout > 0 {
 				timeout = time.Duration(h.Timeout * float64(time.Second))
 			}
-			exit, stdout, stderr := run(h.Command, repo.Dir, input, timeout)
+			command, args := placeholders(h.Command, repo.Dir), h.Args
+			if args != nil {
+				args = make([]string, len(h.Args))
+				for i, a := range h.Args {
+					args[i] = placeholders(a, repo.Dir)
+				}
+			}
+			exit, stdout, stderr := run(command, args, repo.Dir, input, timeout)
 			c.add(repo.Name, h, what, exit, stdout, stderr)
 			// A blocked call won't run: its other hooks needn't either.
 			if pre && len(c.blocked) > 0 {
@@ -143,7 +171,9 @@ func readRepoSettings(settings func(dir string) ([]byte, error), dir string) (re
 	return s, err
 }
 
-// hooks are the command hooks for event whose matcher takes tool.
+// hooks are the hooks for event whose matcher takes tool: command hooks
+// with a command, and hooks of the other types, which the router can't
+// run.
 func (s repoSettings) hooks(event, tool string) []hookSpec {
 	var out []hookSpec
 	for _, g := range s.Hooks[event] {
@@ -151,12 +181,18 @@ func (s repoSettings) hooks(event, tool string) []hookSpec {
 			continue
 		}
 		for _, h := range g.Hooks {
-			if (h.Type == "command" || h.Type == "") && strings.TrimSpace(h.Command) != "" {
+			if (h.Type != "command" && h.Type != "") || strings.TrimSpace(h.Command) != "" {
 				out = append(out, h)
 			}
 		}
 	}
 	return out
+}
+
+// placeholders fills in ${CLAUDE_PROJECT_DIR}, as Claude Code does in
+// both forms (in the exec form, no shell would).
+func placeholders(s, dir string) string {
+	return strings.ReplaceAll(s, "${CLAUDE_PROJECT_DIR}", dir)
 }
 
 // matches reports whether a hook matcher takes a tool, by Claude Code's
@@ -194,6 +230,7 @@ type combined struct {
 	reasons  []string // the reasons given for that decision
 	context  []string
 	blocks   []Block
+	log      []string
 }
 
 var strength = map[string]int{"allow": 1, "ask": 2, "deny": 3}
@@ -220,21 +257,21 @@ func (c *combined) add(repo string, h hookSpec, target string, exit int, stdout,
 	// only shows it in the transcript).
 	badJSON := exit == 0 && len(trimmed) > 0 && trimmed[0] == '{' && json.Unmarshal(trimmed, &out) != nil
 	if exit == 2 {
-		c.block(repo, h.Command, target, string(stderr))
+		c.block(repo, h.name(), target, string(stderr))
 		return
 	}
 	if exit != 0 || badJSON {
 		msg := strings.TrimSpace(string(stderr))
 		if h.OnFailure == "block" {
 			// As Claude Code does: the failure blocks as exit 2 would.
-			why := h.Command + ` failed; blocking because onFailure is "block"`
+			why := h.name() + ` failed; blocking because onFailure is "block"`
 			if badJSON {
-				why = h.Command + ` printed JSON that can't be read; blocking because onFailure is "block"`
+				why = h.name() + ` printed JSON that can't be read; blocking because onFailure is "block"`
 			}
 			if msg != "" {
 				why += ": " + msg
 			}
-			c.block(repo, h.Command, target, why)
+			c.block(repo, h.name(), target, why)
 			return
 		}
 		if msg != "" {
@@ -247,7 +284,7 @@ func (c *combined) add(repo string, h hookSpec, target string, exit int, stdout,
 	}
 	if out.Decision == "block" {
 		// The same as exiting 2 with the reason on stderr, on either event.
-		c.block(repo, h.Command, target, out.Reason)
+		c.block(repo, h.name(), target, out.Reason)
 		return
 	}
 	if ctx := strings.TrimSpace(out.Specific.Context); ctx != "" {
@@ -261,7 +298,7 @@ func (c *combined) add(repo string, h hookSpec, target string, exit int, stdout,
 		return
 	}
 	if d == "deny" {
-		c.blocks = append(c.blocks, Block{Repo: repo, Hook: h.Command, Target: target})
+		c.blocks = append(c.blocks, Block{Repo: repo, Hook: h.name(), Target: target})
 	}
 	c.decide(d, prefixed(reason))
 }
@@ -313,9 +350,9 @@ func (c *combined) addRules(rules []ruleDecision, targets int, target string) {
 
 func (c *combined) result(event string) Result {
 	if len(c.blocked) > 0 {
-		return Result{Exit: 2, Stderr: []byte(strings.Join(c.blocked, "\n")), Blocks: c.blocks}
+		return Result{Exit: 2, Stderr: []byte(strings.Join(c.blocked, "\n")), Blocks: c.blocks, Log: c.log}
 	}
-	res := Result{Blocks: c.blocks}
+	res := Result{Blocks: c.blocks, Log: c.log}
 	if len(c.errors) > 0 {
 		res.Stderr = []byte(strings.Join(c.errors, "\n"))
 	}

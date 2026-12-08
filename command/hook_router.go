@@ -35,11 +35,13 @@ type hookTask struct {
 	Repos    []taskhook.RepoDir
 }
 
-// lookupHookTask and hookSettings are where the router finds a call's
-// task and a worktree's settings; tests replace them.
+// lookupHookTask, hookSettings and hookRecord are where the router finds
+// a call's task and a worktree's settings, and records its events; tests
+// replace them.
 var (
 	lookupHookTask = taskOfCwd
 	hookSettings   = taskhook.ReadSettings
+	hookRecord     = recordHookEvents
 )
 
 // hookRouter routes one call and returns the exit code for Claude Code.
@@ -75,12 +77,31 @@ func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer) (exit 
 		routerFailed(hookEvent, t, err.Error(), "")
 		return 0
 	}
-	if len(res.Blocks) > 0 && t != nil {
-		recordBlocks(hookEvent, input, t, res.Blocks)
-	}
+	// The answer first: whatever happens while recording can't lose it.
 	stdout.Write(res.Stdout)
 	stderr.Write(res.Stderr)
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logHook(fmt.Sprintf("%s: recording failed: %v", hookEvent, r), string(debug.Stack()))
+			}
+		}()
+		for _, line := range res.Log {
+			logHook(hookEvent+taskSuffix(t)+": "+line, "")
+		}
+		if len(res.Blocks) > 0 && t != nil {
+			recordBlocks(hookEvent, input, t, res.Blocks)
+		}
+	}()
 	return res.Exit
+}
+
+// taskSuffix names the task in a log line, when it's known.
+func taskSuffix(t *hookTask) string {
+	if t == nil {
+		return ""
+	}
+	return " (" + t.Name + ")"
 }
 
 // routeHook routes one call. It runs on every tool call, so it looks up
@@ -162,16 +183,12 @@ func logHook(line, more string) {
 // event, under the task when it's known.
 func routerFailed(hookEvent string, t *hookTask, msg, more string) {
 	defer func() { recover() }() // reporting a failure mustn't be one
-	who := ""
-	if t != nil {
-		who = " (" + t.Name + ")"
-	}
-	logHook(fmt.Sprintf("%s%s: %s; let the call through", hookEvent, who, msg), more)
+	logHook(fmt.Sprintf("%s%s: %s; let the call through", hookEvent, taskSuffix(t), msg), more)
 	e := event.Event{Kind: event.RouterError, Detail: map[string]any{"event": hookEvent, "error": msg}}
 	if t != nil {
 		e.Task, e.TaskID = t.Name, t.ID
 	}
-	recordHookEvents(e)
+	hookRecord(e)
 }
 
 // recordBlocks records each block as a hook_blocked event.
@@ -185,7 +202,7 @@ func recordBlocks(hookEvent string, input []byte, t *hookTask, blocks []taskhook
 		es = append(es, event.Event{Kind: event.HookBlocked, Task: t.Name, TaskID: t.ID, Repo: b.Repo,
 			Detail: map[string]any{"event": hookEvent, "tool": in.Tool, "hook": b.Hook, "repo": b.Repo, "target": b.Target}})
 	}
-	recordHookEvents(es...)
+	hookRecord(es...)
 }
 
 // recordHookEvents adds the router's events to the log, by the task's
@@ -208,17 +225,21 @@ func recordHookEvents(es ...event.Event) {
 	}
 }
 
-// runRepoHook runs a repo's hook command as Claude Code would: with sh,
-// in the repo's folder, CLAUDE_PROJECT_DIR set to it and the call on
-// stdin. Past its timeout (600s when none is given) the hook and anything
-// it started are killed, and it fails without blocking.
-func runRepoHook(command, dir string, stdin []byte, timeout time.Duration) (int, []byte, []byte) {
+// runRepoHook runs a repo's hook command as Claude Code would: with sh
+// (or, in the exec form, given args, the command itself with them and no
+// shell), in the repo's folder, CLAUDE_PROJECT_DIR set to it and the call
+// on stdin. Past its timeout (600s when none is given) the hook and
+// anything it started are killed, and it fails without blocking.
+func runRepoHook(command string, args []string, dir string, stdin []byte, timeout time.Duration) (int, []byte, []byte) {
 	if timeout <= 0 {
 		timeout = taskhook.DefaultTimeout
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	if args != nil {
+		cmd = exec.CommandContext(ctx, command, args...)
+	}
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+dir)
 	cmd.Stdin = bytes.NewReader(stdin)

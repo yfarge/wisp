@@ -19,7 +19,7 @@ import (
 
 func TestARepoHookRunsInItsRepoWithItsProjectDir(t *testing.T) {
 	dir := t.TempDir()
-	exit, out, errOut := runRepoHook(`echo "$CLAUDE_PROJECT_DIR"; pwd; cat; echo oops >&2; exit 2`, dir, []byte("the input"), time.Minute)
+	exit, out, errOut := runRepoHook(`echo "$CLAUDE_PROJECT_DIR"; pwd; cat; echo oops >&2; exit 2`, nil, dir, []byte("the input"), time.Minute)
 	if exit != 2 {
 		t.Errorf("exit = %d, want 2", exit)
 	}
@@ -36,7 +36,7 @@ func TestARepoHookRunsInItsRepoWithItsProjectDir(t *testing.T) {
 func TestARepoHookIsStoppedAtItsTimeout(t *testing.T) {
 	start := time.Now()
 	// The child keeps the output open: stopping sh alone would wait for it.
-	exit, _, errOut := runRepoHook("sleep 30 & sleep 30", t.TempDir(), nil, 200*time.Millisecond)
+	exit, _, errOut := runRepoHook("sleep 30 & sleep 30", nil, t.TempDir(), nil, 200*time.Millisecond)
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("took %v, want it stopped at its timeout", took)
 	}
@@ -215,5 +215,74 @@ func TestBlocksAreRecorded(t *testing.T) {
 		if !reflect.DeepEqual(e.Detail, want[i]) {
 			t.Errorf("event %d detail = %v, want %v", i, e.Detail, want[i])
 		}
+	}
+}
+
+// I5: exec form spawns the command with its args: no shell.
+func TestARepoHookRunsInExecForm(t *testing.T) {
+	dir := t.TempDir()
+	exit, out, errOut := runRepoHook("printf", []string{"%s|", "a b", "$HOME", "it's"}, dir, nil, time.Minute)
+	if exit != 0 || string(out) != "a b|$HOME|it's|" {
+		t.Errorf("exit %d, stdout %q (%s); want each arg as written", exit, out, errOut)
+	}
+	// A command that isn't there fails without blocking.
+	if exit, _, errOut := runRepoHook("no-such-hook-wisp", []string{}, dir, nil, time.Minute); exit == 0 || exit == 2 || len(errOut) == 0 {
+		t.Errorf("missing command: exit %d, stderr %q; want a failure that says why", exit, errOut)
+	}
+}
+
+// M1: the answer goes out before anything is recorded, so a failure in
+// recording can't lose a block.
+func TestTheAnswerIsWrittenBeforeTheBlockIsRecorded(t *testing.T) {
+	stateDir(t)
+	backend := t.TempDir()
+	os.MkdirAll(filepath.Join(backend, ".claude"), 0o755)
+	os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(`{
+		"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "echo no >&2; exit 2"}]}]},
+		"permissions": {"deny": ["Bash(rm *)"]}}`), 0o644)
+	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
+	lookupHookTask = func(cwd string) (*hookTask, error) {
+		return &hookTask{Name: "ENG-1", ID: "t1", Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
+	}
+	defer func(old func(...event.Event)) { hookRecord = old }(hookRecord)
+	hookRecord = func(...event.Event) { panic("the store is gone") }
+
+	in, _ := json.Marshal(map[string]any{"tool_name": "Edit", "cwd": backend, "tool_input": map[string]any{"file_path": filepath.Join(backend, "a")}})
+	var out, errOut bytes.Buffer
+	if exit := hookRouter([]string{"PreToolUse"}, bytes.NewReader(in), &out, &errOut); exit != 2 || strings.TrimSpace(errOut.String()) != "backend: no" {
+		t.Errorf("exit %d, stderr %q; want 2 and backend's message", exit, errOut.String())
+	}
+	in, _ = json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "rm x"}})
+	out.Reset()
+	if exit := hookRouter([]string{"PreToolUse"}, bytes.NewReader(in), &out, &errOut); exit != 0 || !strings.Contains(out.String(), `"deny"`) {
+		t.Errorf("exit %d, stdout %q; want the deny", exit, out.String())
+	}
+	if log, _ := os.ReadFile(stateLog("hook.log")); !strings.Contains(string(log), "the store is gone") {
+		t.Errorf("hook.log = %q, want the recording's failure", log)
+	}
+}
+
+// I5: a hook the router can't run blocks, and says so in hook.log.
+func TestAHookTheRouterCantRunIsLoggedAndRecorded(t *testing.T) {
+	stateDir(t)
+	backend := t.TempDir()
+	os.MkdirAll(filepath.Join(backend, ".claude"), 0o755)
+	os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(`{
+		"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "http", "url": "http://localhost:1/check"}]}]}}`), 0o644)
+	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
+	lookupHookTask = func(cwd string) (*hookTask, error) {
+		return &hookTask{Name: "ENG-1", ID: "t1", Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
+	}
+	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "make"}})
+	var out, errOut bytes.Buffer
+	if exit := hookRouter([]string{"PreToolUse"}, bytes.NewReader(in), &out, &errOut); exit != 2 {
+		t.Errorf("exit %d (%s), want 2", exit, errOut.String())
+	}
+	if log, _ := os.ReadFile(stateLog("hook.log")); !strings.Contains(string(log), "http hook") || !strings.Contains(string(log), "ENG-1") {
+		t.Errorf("hook.log = %q, want a line naming the http hook and the task", log)
+	}
+	got := hookEvents(t, event.HookBlocked)
+	if len(got) != 1 || got[0].Detail["hook"] != "http hook" || got[0].Repo != "backend" {
+		t.Errorf("hook_blocked events = %+v, want backend's http hook", got)
 	}
 }
