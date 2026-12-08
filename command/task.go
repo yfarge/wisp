@@ -99,7 +99,8 @@ func windowOwner(name string, members []*task.Worktree) (*task.Worktree, string)
 
 // openWindows opens windows in a session, creating the session with the
 // first when it isn't running. Windows are addressed by id, since names
-// like backend:server read as targets.
+// like backend:server read as targets. None of them gets CLAUDECODE: what
+// runs in them isn't the agent that may have run wisp.
 func openWindows(session, id string, env map[string]string, specs []winSpec) error {
 	for i, s := range specs {
 		var out string
@@ -108,8 +109,16 @@ func openWindows(session, id string, env map[string]string, specs []winSpec) err
 			args := []string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-n", s.name, "-c", s.dir}
 			args = append(args, tmux.EnvArgs(env)...)
 			out, err = tmux.Output(append(args, tmux.TagArgs(session, id)...)...)
+			if err == nil {
+				err = keepAgentOut(session, out, s.dir)
+			}
 		} else {
-			out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", tmux.SessionTarget(session), "-n", s.name, "-c", s.dir)
+			if i == 0 {
+				_, err = tmux.KeepAgentOut(session)
+			}
+			if err == nil {
+				out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", tmux.SessionTarget(session), "-n", s.name, "-c", s.dir)
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("opening %s in %s: %v", s.name, session, err)
@@ -119,6 +128,17 @@ func openWindows(session, id string, env map[string]string, specs []winSpec) err
 		}
 	}
 	return nil
+}
+
+// keepAgentOut keeps CLAUDECODE out of a new session's windows; its first
+// pane, which started before that could be done, starts again in dir if
+// it got it.
+func keepAgentOut(session, firstPane, dir string) error {
+	had, err := tmux.KeepAgentOut(session)
+	if err != nil || !had {
+		return err
+	}
+	return tmux.RestartPane(firstPane, dir)
 }
 
 // findRepo finds a repo's main checkout from its short name: the repo
@@ -172,12 +192,21 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		fatal("%v", err)
 	}
 	actor := currentActor(st)
+	agent := isAgent()
+	if agent {
+		opt.NoAttach = true // an agent's add never takes over your screen
+	}
 
 	var members []*task.Worktree
 	newTask := false
 	if t, err := findTask(st, name); err != nil {
 		fatal("%v", err)
 	} else if t != nil {
+		// An agent adds to its own task or starts one: adding to another
+		// would change someone else's work, or resume it.
+		if agent && t.Name != actor.Task {
+			fatal("%s already exists; ask the user", name)
+		}
 		tg, err := taskTarget(st, t)
 		if err != nil {
 			fatal("%v", err)
@@ -358,11 +387,27 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			fatal("%v", err)
 		}
 	}
+	if agent {
+		tellAgent(added, runs)
+	}
 	if opt.NoAttach {
 		return
 	}
 	if err := tmux.AttachOrSwitch(name); err != nil {
 		fatal("failed to attach to tmux session: %v", err)
+	}
+}
+
+// tellAgent says what an agent needs of each worktree its add made: where
+// it is, and how to wait for its setup, which runs in its own window.
+func tellAgent(added []*task.Worktree, runs map[*task.Worktree]int64) {
+	for _, w := range added {
+		fmt.Printf("wisp: added %s\n  folder: %s\n", w.Address(), w.Path)
+		if runs[w] != 0 {
+			fmt.Printf("  setup: running in the %s window; wisp setup --wait %s waits for it to finish\n", setupWindowName(w), w.Address())
+		} else {
+			fmt.Printf("  setup: none\n")
+		}
 	}
 }
 

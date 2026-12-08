@@ -444,6 +444,10 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 				args = append(args, "-x", strconv.Itoa(wd), "-y", strconv.Itoa(ht))
 			}
 			out, err = tmux.Output(args...)
+			if err == nil {
+				_, firstPane, _ := strings.Cut(out, "\t")
+				err = keepAgentOut(name, firstPane, plans[0].Dir)
+			}
 		} else {
 			out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-t", tmux.SessionTarget(name), "-n", win.Name, "-c", plans[0].Dir)
 		}

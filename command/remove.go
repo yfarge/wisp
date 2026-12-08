@@ -50,6 +50,17 @@ func RunRemove(args []string) {
 	st := openStore()
 	cfg := loadConfig()
 	t := mustChange(st, cfg, args[0])
+	if isAgent() {
+		if force || allowUnpushed {
+			refuseAgent("force a remove")
+		}
+		if t.Worktree == nil {
+			refuseAgent("remove a whole task")
+		}
+		if err := agentMayRemove(st, currentActor(st), t); err != nil {
+			fatal("%v", err)
+		}
+	}
 	targets, remaining := t.Worktrees(), t.Members
 	st.Close()
 
@@ -99,6 +110,31 @@ func RunRemove(args []string) {
 	for _, w := range targets {
 		cleanup(w.Address(), deleteBranch)
 	}
+}
+
+// agentMayRemove lets an agent remove a worktree only from its own task,
+// and only one that task's agent added: the newest worktree_added event
+// for the repo in the task must be by an agent of that task.
+func agentMayRemove(st *store.Store, actor event.Actor, t target) error {
+	w := t.Worktree
+	if actor.Task != t.Task.Name {
+		return fmt.Errorf("agents can't remove another task's worktree; ask the user")
+	}
+	added, err := event.Find(st, event.WorktreeAdded, "", w.RepoName)
+	if err != nil {
+		return err
+	}
+	for _, e := range added {
+		if e.TaskID != t.Task.ID {
+			continue
+		}
+		// Its task's name then, whatever it's called now.
+		if e.Actor.Kind == event.Agent && e.Actor.Task == e.Task {
+			return nil
+		}
+		break
+	}
+	return fmt.Errorf("agents can't remove %s: its agent didn't add it; ask the user", w.Address())
 }
 
 // refuseMainCheckout keeps remove from deleting a whole repository: a

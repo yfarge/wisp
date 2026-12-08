@@ -13,6 +13,13 @@ import (
 // CLAUDECODE=1 in the commands it runs.
 func isAgent() bool { return os.Getenv("CLAUDECODE") == "1" }
 
+// refuseAgent stops a command an agent may not run: it's the user's call.
+func refuseAgent(what string) {
+	if isAgent() {
+		fatal("agents can't %s; ask the user", what)
+	}
+}
+
 // currentActor is who is running this command: the user or an agent, and
 // the task and pane it runs from when that's a wisp pane. For the user it
 // says where the command was typed.

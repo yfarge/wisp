@@ -13,8 +13,48 @@ import (
 
 // command runs tmux. WISP_TMUX_SOCKET points it at a private server
 // (tmux -L), which is how the tests avoid touching your real sessions.
+// CLAUDECODE is left out of its environment: a server it starts keeps the
+// environment it started with and hands it to every window.
 func command(args ...string) *exec.Cmd {
-	return exec.Command("tmux", append(socketArgs(), args...)...)
+	cmd := exec.Command("tmux", append(socketArgs(), args...)...)
+	cmd.Env = withoutAgent(os.Environ())
+	return cmd
+}
+
+// agentVar is what Claude Code sets in the shells it runs commands in. A
+// window wisp opens isn't one of them, even when an agent ran wisp.
+const agentVar = "CLAUDECODE"
+
+func withoutAgent(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, agentVar+"=") {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// KeepAgentOut stops a session handing CLAUDECODE to the windows opened in
+// it from now on, as it would from a server started under Claude Code. It
+// reports whether the session's windows so far got it.
+func KeepAgentOut(session string) (bool, error) {
+	had := false
+	if out, err := command("show-environment", "-t", SessionTarget(session), agentVar).Output(); err == nil {
+		had = strings.HasPrefix(string(out), agentVar+"=")
+	} else if out, err := command("show-environment", "-g", agentVar).Output(); err == nil {
+		had = strings.HasPrefix(string(out), agentVar+"=")
+	}
+	if err := Run("set-environment", "-t", SessionTarget(session), "-r", agentVar); err != nil {
+		return had, err
+	}
+	return had, nil
+}
+
+// RestartPane starts a pane's shell again, in dir, with its session's
+// environment as it is now.
+func RestartPane(pane, dir string) error {
+	return Run("respawn-pane", "-k", "-t", pane, "-c", dir)
 }
 
 func socketArgs() []string {

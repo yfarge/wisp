@@ -36,6 +36,12 @@ func RunPick(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp pick [--serve]")
 		os.Exit(1)
 	}
+	if serve {
+		// prefix + s starts it, for you, even in a tmux server started
+		// under Claude Code; what it runs (remove, archive) is yours.
+		os.Unsetenv("CLAUDECODE")
+	}
+	refuseAgent("use the picker")
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
 		fatal("wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
 	}

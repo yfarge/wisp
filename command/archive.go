@@ -18,6 +18,7 @@ func RunArchive(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp archive [<task>]")
 		os.Exit(1)
 	}
+	refuseAgent("archive a task")
 	name := ""
 	if len(args) == 1 {
 		name = args[0]

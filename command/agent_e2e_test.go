@@ -1,0 +1,209 @@
+package command
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// These run wisp as Claude Code would run it for an agent: with
+// CLAUDECODE=1 and, for an agent with a task of its own, the TMUX_PANE of
+// its pane.
+
+// asAgent runs wisp as an agent; pane is its tmux pane, "" for an agent
+// that isn't in a task's pane.
+func (s *sandbox) asAgent(pane, dir string, args ...string) (string, error) {
+	env := []string{"CLAUDECODE=1"}
+	if pane != "" {
+		env = append(env, "TMUX_PANE="+pane)
+	}
+	return s.wispWith(env, dir, args...)
+}
+
+func TestAnAgentsAddNeverSwitchesTheClient(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	s.attach("keep")
+	socket := s.tmux("display-message", "-p", "#{socket_path}")
+
+	// As from a shell inside tmux, where wisp add would switch the client.
+	out, err := s.wispWith([]string{"CLAUDECODE=1", "TMUX=" + socket + ",1,0"}, s.path("src/backend"), "add", "feat")
+	if err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	if !s.hasSession("feat") {
+		t.Fatal("feat's session isn't running")
+	}
+	if got := s.tmux("list-clients", "-F", "#{client_session}"); got != "keep" {
+		t.Errorf("the client is on %q, want keep: an agent's add switched it", got)
+	}
+}
+
+func TestAgentsCantArchiveRemoveRenameResumeOrPick(t *testing.T) {
+	s := taskSandbox(t, "")
+	for _, args := range [][]string{
+		{"archive", "ENG-1"},
+		{"remove", "ENG-1"},
+		{"rename", "ENG-1", "ENG-2"},
+		{"resume", "ENG-1", "--no-attach"},
+		{"resume", "--all", "--no-attach"},
+		{"pick"},
+	} {
+		out, err := s.asAgent("", s.home, args...)
+		if err == nil || !strings.Contains(out, "agents can't") || !strings.Contains(out, "ask the user") {
+			t.Errorf("an agent's wisp %v: err = %v, want a refusal saying agents can't\n%s", args, err, out)
+		}
+	}
+	if !s.hasSession("ENG-1") {
+		t.Error("ENG-1's session stopped")
+	}
+	if got := s.archivedByRepo("ENG-1"); len(got) != 2 || got["backend"] || got["frontend"] {
+		t.Errorf("ENG-1's worktrees: %v, want backend and frontend, not archived", got)
+	}
+}
+
+func TestAnAgentCanRemoveOnlyAWorktreeItAdded(t *testing.T) {
+	s := newSandbox(t, agentAndShell)
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	agent := s.pane("feat", "agent")
+	if out, err := s.asAgent(agent, s.path("src/frontend"), "add", "feat", "--repos", "frontend"); err != nil {
+		t.Fatalf("the agent's wisp add --repos frontend: %v\n%s", err, out)
+	}
+	backend, frontend := s.path("worktrees/feat/backend"), s.path("worktrees/feat/frontend")
+	if !s.hasRecord(frontend) {
+		t.Fatal("the agent's add didn't add frontend")
+	}
+
+	for _, c := range []struct {
+		name, pane string
+		args       []string
+	}{
+		{"the user's worktree", agent, []string{"remove", "feat/backend"}},
+		{"the user's worktree, forced", agent, []string{"remove", "--force", "feat/backend"}},
+		{"its own worktree, forced", agent, []string{"remove", "--force", "feat/frontend"}},
+		{"another agent's worktree", "", []string{"remove", "feat/frontend"}},
+	} {
+		if out, err := s.asAgent(c.pane, s.home, c.args...); err == nil {
+			t.Errorf("%s: an agent's wisp %v succeeded, want a refusal\n%s", c.name, c.args, out)
+		}
+	}
+	if !s.hasRecord(backend) || !s.hasRecord(frontend) {
+		t.Fatal("a refused remove removed a worktree")
+	}
+
+	if out, err := s.asAgent(agent, s.home, "remove", "feat/frontend"); err != nil {
+		t.Fatalf("the agent's wisp remove feat/frontend: %v\n%s", err, out)
+	}
+	if s.hasRecord(frontend) {
+		t.Error("frontend is still there")
+	}
+	if !s.hasRecord(backend) {
+		t.Error("backend went too")
+	}
+}
+
+func TestAnAgentCantAddIntoAnotherExistingTask(t *testing.T) {
+	s := newSandbox(t, agentAndShell)
+	s.repo("backend")
+	s.repo("frontend")
+	for _, args := range [][]string{
+		{"add", "ENG-5", "--no-attach"},
+		{"archive", "ENG-5"},
+		{"add", "other", "--no-attach"},
+	} {
+		if out, err := s.wisp(s.path("src/backend"), args...); err != nil {
+			t.Fatalf("wisp %v: %v\n%s", args, err, out)
+		}
+	}
+
+	for _, pane := range []string{"", s.pane("other", "agent")} {
+		out, err := s.asAgent(pane, s.path("src/frontend"), "add", "ENG-5", "--no-attach")
+		if err == nil || !strings.Contains(out, "ENG-5 already exists; ask the user") {
+			t.Errorf("an agent's wisp add ENG-5 (pane %q): err = %v, want ENG-5 already exists; ask the user\n%s", pane, err, out)
+		}
+	}
+	if s.hasSession("ENG-5") {
+		t.Error("ENG-5 was resumed")
+	}
+	if got := s.archivedByRepo("ENG-5"); len(got) != 1 || !got["backend"] {
+		t.Errorf("ENG-5's worktrees: %v, want backend alone, archived", got)
+	}
+}
+
+func TestAnAgentsAddSaysWhatToDoNext(t *testing.T) {
+	s := newSandbox(t, "setup = [\"true\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("frontend")
+	out, err := s.asAgent("", s.path("src/frontend"), "add", "feat")
+	if err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	for _, want := range []string{s.path("worktrees/feat/frontend"), "frontend:setup", "wisp setup --wait feat/frontend"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("an agent's wisp add says:\n%s\nwant it to say %q", out, want)
+		}
+	}
+}
+
+func TestWindowsOpenedByAnAgentDontCountAsTheAgent(t *testing.T) {
+	const twoShells = "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[[windows]]\nname = \"logs\"\ncommand = \"\"\n"
+	for _, c := range []struct {
+		name   string
+		server func(s *sandbox)
+	}{
+		// The agent's add starts tmux, which keeps the environment it
+		// started with.
+		{"a server the agent's add starts", func(s *sandbox) { s.tmux("kill-server") }},
+		{"a server started under Claude Code", func(s *sandbox) { s.tmux("set-environment", "-g", "CLAUDECODE", "1") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSandbox(t, twoShells)
+			s.repo("backend")
+			c.server(s)
+			if out, err := s.asAgent("", s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+				t.Fatalf("wisp add: %v\n%s", err, out)
+			}
+			// The session's first window and one opened in it after.
+			s.noClaudeCode("feat", "backend:terminal", "backend:logs")
+		})
+	}
+}
+
+// A session brought back is opened as wisp add opens one.
+func TestResumedWindowsDontCountAsAnAgent(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[[windows]]\nname = \"logs\"\ncommand = \"\"\n")
+	s.repo("backend")
+	for _, args := range [][]string{{"add", "feat", "--no-attach"}, {"archive", "feat"}} {
+		if out, err := s.wisp(s.path("src/backend"), args...); err != nil {
+			t.Fatalf("wisp %v: %v\n%s", args, err, out)
+		}
+	}
+	s.tmux("set-environment", "-g", "CLAUDECODE", "1")
+	if out, err := s.wisp(s.home, "resume", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp resume: %v\n%s", err, out)
+	}
+	s.noClaudeCode("feat", "backend:terminal", "backend:logs")
+}
+
+// noClaudeCode checks that the shells in a session's windows have no
+// CLAUDECODE.
+func (s *sandbox) noClaudeCode(session string, windows ...string) {
+	s.t.Helper()
+	for _, window := range windows {
+		file := s.path(session + "-" + strings.ReplaceAll(window, ":", "-") + ".env")
+		s.typeIn(s.pane(session, window), "env > "+file+".tmp && mv "+file+".tmp "+file)
+		s.waitFor(window+"'s environment", func() bool { return exists(file) })
+		b, err := os.ReadFile(file)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "CLAUDECODE=") {
+				s.t.Errorf("%s has %s", window, line)
+			}
+		}
+	}
+}
