@@ -66,32 +66,6 @@ func createSession(name, workdir string, env map[string]string, id string) error
 	return cmd.Run()
 }
 
-func RenameWindow(session string, name string) error {
-	cmd := command("rename-window", "-t", SessionTarget(session)+"0", name)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
-}
-
-func CreateWindow(session string, name string, workdir string) error {
-	cmd := command("new-window", "-t", SessionTarget(session), "-n", name, "-c", workdir)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
-}
-
-func SendCommand(session string, window string, keys string) error {
-	target := SessionTarget(session) + window
-	cmd := command("send-keys", "-t", target, keys, "Enter")
-	return cmd.Run()
-}
-
-func SelectWindow(session string, index int) error {
-	target := SessionTarget(session) + "0"
-	cmd := command("select-window", "-t", target)
-	return cmd.Run()
-}
-
 // SetSessionOption sets a user option (@name) on a session.
 func SetSessionOption(session, key, value string) error {
 	out, err := command("set-option", "-t", SessionTarget(session), key, value).CombinedOutput()
@@ -178,39 +152,58 @@ type WindowConfig struct {
 
 // SetupSession creates a tmux session with the given windows, tagged with
 // the session id. Idempotent — if the session already exists, does nothing.
+//
+// Windows and panes are addressed by the ids tmux prints as it makes them,
+// never by index (with base-index 1 there is no window 0) or by name.
 func SetupSession(sessionName, workdir string, windows []WindowConfig, env map[string]string, id string) error {
-	existed := SessionExists(sessionName)
-	if err := createSession(sessionName, workdir, env, id); err != nil {
-		return err
-	}
-
-	if existed || len(windows) == 0 {
+	if SessionExists(sessionName) {
 		return nil
+	}
+	if len(windows) == 0 {
+		return createSession(sessionName, workdir, env, id)
 	}
 
 	first := windows[0]
-	if err := RenameWindow(sessionName, first.Name); err != nil {
+	args := []string{"new-session", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-s", sessionName, "-n", first.Name, "-c", workdir}
+	args = append(args, EnvArgs(env)...)
+	args = append(args, TagArgs(sessionName, id)...)
+	out, err := outputOrError(args...)
+	if err != nil {
 		return err
 	}
+	firstWindow, firstPane, _ := strings.Cut(out, "\t")
 	if first.Command != "" {
-		if err := SendCommand(sessionName, first.Name, first.Command); err != nil {
+		if err := Run("send-keys", "-t", firstPane, first.Command, "Enter"); err != nil {
 			return err
 		}
 	}
 
 	for _, w := range windows[1:] {
-		if err := CreateWindow(sessionName, w.Name, workdir); err != nil {
+		pane, err := outputOrError("new-window", "-P", "-F", "#{pane_id}", "-t", sessionName+":", "-n", w.Name, "-c", workdir)
+		if err != nil {
 			return err
 		}
 		if w.Command != "" {
-			if err := SendCommand(sessionName, w.Name, w.Command); err != nil {
+			if err := Run("send-keys", "-t", pane, w.Command, "Enter"); err != nil {
 				return err
 			}
 		}
 	}
 
-	SelectWindow(sessionName, 0)
-	return nil
+	return Run("select-window", "-t", firstWindow)
+}
+
+// outputOrError is Output with tmux's complaint in the error.
+func outputOrError(args ...string) (string, error) {
+	out, err := command(args...).Output()
+	if err != nil {
+		msg := ""
+		if ee, ok := err.(*exec.ExitError); ok {
+			msg = strings.TrimSpace(string(ee.Stderr))
+		}
+		return "", fmt.Errorf("tmux %s: %v: %s", args[0], err, msg)
+	}
+	return strings.TrimRight(string(out), "\n"), nil
 }
 
 // RunInWindow opens a window in the background whose process is shellCmd,

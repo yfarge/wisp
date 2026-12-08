@@ -257,3 +257,36 @@ func TestASessionNamedAfterARepoWithADotIsFound(t *testing.T) {
 		t.Errorf("the session is still running: %q", out)
 	}
 }
+
+// With base-index 1 in tmux.conf there is no window 0; a session is still
+// set up with its windows named, its commands run and its first window
+// current.
+func TestSetupSessionWorksWithAnyBaseIndex(t *testing.T) {
+	privateServer(t)
+	if err := Run("new-session", "-d", "-s", "keep", ";", "set-option", "-g", "base-index", "1"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "ran")
+	windows := []WindowConfig{{Name: "a", Command: "touch " + mark}, {Name: "b"}}
+	if err := SetupSession("backend/b", dir, windows, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Output("list-windows", "-t", "=backend/b", "-F", "#{window_name}"); got != "a\nb" {
+		t.Errorf("windows = %q, want a and b", got)
+	}
+	if got, _ := Output("list-windows", "-t", "=backend/b", "-F", "#{window_name} #{window_active}"); got != "a 1\nb 0" {
+		t.Errorf("windows and which is current = %q, want a current", got)
+	}
+	for i := 0; i < 50 && !fileExists(mark); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !fileExists(mark) {
+		t.Error("the first window's command didn't run")
+	}
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
