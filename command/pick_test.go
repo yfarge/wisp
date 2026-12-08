@@ -2,6 +2,7 @@ package command
 
 import (
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,9 +33,14 @@ func TestThePickerRemovesATaskWhole(t *testing.T) {
 	}
 }
 
-func TestThePickerRerunsSetupForEachRepoOfATask(t *testing.T) {
-	if got, want := setupNames(taskItem()), []string{"backend/ENG-1", "frontend/ENG-1"}; !slices.Equal(got, want) {
+func TestThePickerRerunsSetupForTheReposThatNeedIt(t *testing.T) {
+	frontendOnly := func(w *workspace.Workspace) bool { return w.RepoName == "frontend" }
+	if got, want := setupNames(taskItem(), frontendOnly), []string{"frontend/ENG-1"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
+	}
+	none := func(*workspace.Workspace) bool { return false }
+	if got, want := setupNames(taskItem(), none), []string{"backend/ENG-1", "frontend/ENG-1"}; !slices.Equal(got, want) {
+		t.Errorf("with none needing it: %q, want every repo, %q", got, want)
 	}
 }
 
@@ -161,5 +167,43 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	}
 	if !failed() {
 		t.Error("a failed setup doesn't count as failed")
+	}
+}
+
+// wisp remove doesn't ask git about a worktree that's gone, and nor does
+// the picker.
+func TestThePickerCanRemoveAWorkspaceWhoseWorktreeIsGone(t *testing.T) {
+	gone := taskMembers()[0]
+	gone.WorktreePath = filepath.Join(t.TempDir(), "gone")
+	it := &pick.Item{Key: "backend/gone", Repos: []pick.Repo{{Workspace: gone}}}
+	if _, _, err := (&pickActions{}).Unsaved(it); err != nil {
+		t.Errorf("Unsaved: %v", err)
+	}
+}
+
+func TestEnterAfterRemovingTheSessionYouCameFromPassesThroughTheOneBefore(t *testing.T) {
+	s, client := pickerSandbox(t)
+	o := openPicker(s, client, "A") // B before it
+	s.tmux("kill-session", "-t", "=A")
+
+	if err := switchFrom(o, "A2", "A2"); err != nil {
+		t.Fatal(err)
+	}
+	if session, last := clientState(s, client); session != "A2" || last != "B" {
+		t.Errorf("client on %s, last %s; want A2, last B (never the picker)", session, last)
+	}
+}
+
+func TestEnterOnAPaneThatClosedStaysInThePicker(t *testing.T) {
+	s, client := pickerSandbox(t)
+	o := openPicker(s, client, "A")
+	pane := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=A2:")
+	s.tmux("kill-pane", "-t", pane)
+
+	if err := switchFrom(o, pane, "A2"); err == nil {
+		t.Error("no error for a pane that's gone")
+	}
+	if session, _ := clientState(s, client); session != pickSession {
+		t.Errorf("client is on %s, want the picker, which shows the error", session)
 	}
 }

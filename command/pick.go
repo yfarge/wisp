@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"wisp/store"
 	"wisp/tmux"
 	"wisp/workspace"
+	"wisp/worktree"
 )
 
 // pickSession is the hidden session the always-running picker lives in.
@@ -130,14 +132,19 @@ func pickOpener() opener {
 // targetSession. It passes through the session the picker was opened from,
 // in one tmux call, so the client's last session ends up as that one
 // (prefix + L goes back there) and never as the picker. Going back to that
-// session itself, it passes through the one before it.
+// session itself, or when it's gone, it passes through the one before it.
 func switchFrom(o opener, target, targetSession string) error {
-	via := o.prev
-	if targetSession == o.prev {
-		via = o.last
+	// Checked first: the pass-through would have run before a failed
+	// switch, leaving you there instead of in the picker with the error.
+	if !targetExists(target) {
+		return fmt.Errorf("%s is gone", target)
 	}
-	if via == targetSession || via == pickSession || !tmux.SessionExists(via) {
-		via = ""
+	via := ""
+	for _, s := range []string{o.prev, o.last} { // the one before, when prev went
+		if s != targetSession && s != pickSession && tmux.SessionExists(s) {
+			via = s
+			break
+		}
 	}
 	sw := func(t string) []string {
 		if o.client != "" {
@@ -150,6 +157,16 @@ func switchFrom(o opener, target, targetSession string) error {
 		args = append(sw("="+via), ";")
 	}
 	return tmux.Run(append(args, sw(exactTarget(target))...)...)
+}
+
+// targetExists reports whether a session, or a pane (%N), is still there.
+func targetExists(target string) bool {
+	if !strings.HasPrefix(target, "%") {
+		return tmux.SessionExists(target)
+	}
+	// tmux answers for a closed pane with nothing, not an error.
+	out, err := tmux.Output("display-message", "-p", "-t", target, "#{pane_id}")
+	return err == nil && out == target
 }
 
 // exactTarget makes a session name match only that session: tmux would
@@ -213,24 +230,38 @@ func (a *pickActions) Archive(it *pick.Item) error {
 	return runWs("archive", it.Key)
 }
 
-// Rerun runs setup again for each of the item's workspaces.
+// Rerun runs setup again for the item's workspaces that need it (failed
+// or stale), going on past one that errors, such as one whose failed
+// setup window is still open.
 func (a *pickActions) Rerun(it *pick.Item) error {
-	for _, name := range setupNames(it) {
+	needs := func(w *workspace.Workspace) bool {
+		stale, _ := setup.Stale(a.st, w)
+		return stale || setupFailed(a.st, it.Key, w)
+	}
+	var errs []error
+	for _, name := range setupNames(it, needs) {
 		if err := runWs("setup", name); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
-// setupNames are the full names of an item's workspaces: setup takes one
-// workspace, and a task's name means several.
-func setupNames(it *pick.Item) []string {
-	var names []string
+// setupNames are the full names of the item's workspaces that need setup
+// again, or of all of them when none does: setup takes one workspace, and
+// a task's name means several.
+func setupNames(it *pick.Item, needs func(*workspace.Workspace) bool) []string {
+	var all, some []string
 	for _, r := range it.Repos {
-		names = append(names, r.Workspace.Qualified())
+		all = append(all, r.Workspace.Qualified())
+		if needs(r.Workspace) {
+			some = append(some, r.Workspace.Qualified())
+		}
 	}
-	return names
+	if len(some) > 0 {
+		return some
+	}
+	return all
 }
 
 // Create runs wisp add from the repo's main checkout, then switches to it.
@@ -251,6 +282,9 @@ func (a *pickActions) Create(from *pick.Item, name string) error {
 
 func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int, err error) {
 	for _, r := range it.Repos {
+		if !worktree.IsWorktree(r.Workspace.WorktreePath) {
+			continue // gone: nothing to lose, as wisp remove sees it
+		}
 		d, u, err := gitUnsaved(r.Workspace.WorktreePath)
 		if err != nil {
 			return 0, 0, err
