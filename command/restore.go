@@ -501,10 +501,11 @@ func RunWatchAgent(args []string) {
 	if len(args) != 3 {
 		os.Exit(1)
 	}
-	time.Sleep(3 * time.Second)
-	cur, err := tmux.Output("display-message", "-p", "-t", args[1], "#{pane_current_command}")
-	if err != nil || !shells[cur] {
-		return // still running (or the pane is gone)
+	foreground := func() (string, error) {
+		return tmux.Output("display-message", "-p", "-t", args[1], "#{pane_current_command}")
+	}
+	if !resumeFailed(foreground, time.Now, time.Sleep) {
+		return
 	}
 	st, err := quietStore()
 	if err != nil {
@@ -518,6 +519,55 @@ func RunWatchAgent(args []string) {
 	if args[2] != "" {
 		runIn(args[1], args[2])
 	}
+}
+
+const (
+	// agentStartLimit is how long a resumed agent may take to start: on
+	// resume --all, dozens of shells start at once.
+	agentStartLimit = 30 * time.Second
+	// agentGrace: a resumed agent back at the shell this soon failed.
+	agentGrace = 2 * time.Second
+	watchEvery = 200 * time.Millisecond
+)
+
+// resumeFailed watches a pane whose agent's resume command was just typed.
+// The agent failed when it never leaves the shell within agentStartLimit,
+// or is back at the shell within agentGrace of starting; either way the
+// pane is at a shell then. foreground reads the pane's foreground command;
+// an error means the pane is gone.
+func resumeFailed(foreground func() (string, error), now func() time.Time, sleep func(time.Duration)) bool {
+	atShell := func() (shell, gone bool) {
+		cur, err := foreground()
+		return err == nil && shells[cur], err != nil
+	}
+
+	deadline := now().Add(agentStartLimit)
+	for {
+		shell, gone := atShell()
+		if gone {
+			return false
+		}
+		if !shell {
+			break // the agent started
+		}
+		if now().After(deadline) {
+			return true // it never started, or exited before it was seen
+		}
+		sleep(watchEvery)
+	}
+
+	deadline = now().Add(agentGrace)
+	for now().Before(deadline) {
+		sleep(watchEvery)
+		shell, gone := atShell()
+		if gone {
+			return false
+		}
+		if shell {
+			return true
+		}
+	}
+	return false
 }
 
 // restorable lists the sessions that were running when tmux died: they
