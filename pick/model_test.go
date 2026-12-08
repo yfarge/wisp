@@ -565,6 +565,29 @@ func TestAWorkspaceWhoseWorktreeIsGoneIsntOfferedToStart(t *testing.T) {
 	}
 }
 
+// Keys typed fast while the picker is busy arrive together, like an
+// unbracketed paste. j and k so arriving still move; anything else in
+// the burst makes it text, so a paste never fires a shortcut.
+func TestFastMovesArentDroppedAsAPaste(t *testing.T) {
+	m, acts := newModel(t, sample(), nil)
+	first := m.Selected().Key
+	paste(m, "jj", false)
+	press(m, "k", "k")
+	if got := m.Selected().Key; got != first {
+		t.Errorf("after jj then k k: %s selected, want %s again", got, first)
+	}
+	paste(m, "jj", false)
+	moved := m.Selected().Key
+	if moved == first {
+		t.Error("a burst of jj didn't move")
+	}
+	paste(m, "jj", true) // pasted, bracketed: text
+	paste(m, "jx", false)
+	if m.Selected().Key != moved || len(acts.calls) != 0 || strings.Contains(bottomLine(m), "remove") {
+		t.Errorf("a paste acted: selected %s (want %s), calls %q, line %q", m.Selected().Key, moved, acts.calls, bottomLine(m))
+	}
+}
+
 // Commits on a detached HEAD go with the worktree: no branch keeps them, so
 // x refuses and says why, rather than "the branch stays".
 func TestRemoveRefusesCommitsNoBranchKeeps(t *testing.T) {

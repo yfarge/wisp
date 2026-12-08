@@ -391,14 +391,37 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		// A paste comes as one event holding all its text: with bracketed
 		// paste it's marked, and its name is "[text]"; without, it's a
-		// burst of runes. Either way it's text, never a shortcut.
+		// burst of runes. Either way it's text, never a shortcut. But keys
+		// typed fast while the picker is busy arrive as a burst too: a
+		// burst of nothing but j and k, outside a text field, is those
+		// keys, which can't change anything but the selection.
 		if msg.Type == tea.KeyRunes && (msg.Paste || len(msg.Runes) > 1) {
+			if !msg.Paste && !m.typingText() && onlyMoves(msg.Runes) {
+				for _, r := range msg.Runes {
+					m.key(string(r))
+				}
+				return m, nil
+			}
 			m.paste(string(msg.Runes))
 			return m, nil
 		}
 		return m.key(msg.String())
 	}
 	return m, nil
+}
+
+// typingText reports whether keys go into a text field: a filter or a new
+// workspace's name.
+func (m *Model) typingText() bool { return m.creating != nil || m.typing || m.typingAgents }
+
+// onlyMoves reports whether every rune is j or k.
+func onlyMoves(runes []rune) bool {
+	for _, r := range runes {
+		if r != 'j' && r != 'k' {
+			return false
+		}
+	}
+	return true
 }
 
 // paste adds pasted text, newlines and other control characters left out,
