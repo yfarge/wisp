@@ -87,6 +87,8 @@ func main() {
 		command.RunArchive(filtered[1:])
 	case "rename":
 		command.RunRename(filtered[1:])
+	case "about":
+		command.RunAbout(filtered[1:])
 	case "snapshot":
 		command.RunSnapshot(filtered[1:])
 	case "_watch-agent":
@@ -119,7 +121,7 @@ func printUsage() { fmt.Print(usage) }
 const usage = `wisp — Workspace Orchestrator
 
 Usage:
-  wisp add <name> [base-ref] [--repos a,b] [--no-attach]
+  wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--no-attach]
   wisp remove <task>[/<repo>] [--force] [--delete-branch]
   wisp archive [<task>]
   wisp rename <task> <new> [--branch]
@@ -127,6 +129,7 @@ Usage:
   wisp resume <task> [--no-attach] | --all [--no-attach]
   wisp list [--all] [--json]
   wisp info [<task>[/<repo>]]
+  wisp about [<task>] "<outcome>" | --clear
   wisp pick
   wisp setup [<task>[/<repo>]]
   wisp jump
@@ -152,6 +155,7 @@ Commands:
              wisp resume brings it back
   rename     Rename a stopped workspace or task: its folder, session and records, and its
              branch with --branch; the after-workspace-rename hook gets WISP_OLD_NAME
+  about      Set a task's one-line outcome, shown in the picker, list and info; --clear removes it
   prune      List workspaces untouched for 30 days; --yes asks to archive or remove each
   resume     Switch to a workspace, rebuilding its session from its snapshot if it
              isn't running; --all restores every session tmux lost

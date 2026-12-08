@@ -54,6 +54,7 @@ type Item struct {
 	Repos     []Repo
 	Agents    []*Agent // most urgent first
 	Created   time.Time
+	About     string // the task's one-line outcome
 }
 
 // Status is the item's rolled-up status: None when it has no session or is
@@ -204,6 +205,10 @@ func Load(st *store.Store) ([]*Item, error) {
 		return nil, err
 	}
 	names := map[string]string{} // session id → tmux name
+	abouts, err := task.Abouts(st)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := st.DB.Query(`SELECT id, tmux_name FROM tasks`)
 	if err != nil {
 		return nil, err
@@ -239,7 +244,7 @@ func Load(st *store.Store) ([]*Item, error) {
 			if key == "" {
 				key = w.SessionName()
 			}
-			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt}
+			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt, About: abouts[w.TaskID]}
 			bySession[w.TaskID] = it
 			items = append(items, it)
 		}
@@ -302,4 +307,16 @@ func Branch(worktree string) string {
 		return h[:8] // detached
 	}
 	return h
+}
+
+// aboutOrFallback is the text the list shows after a task's name: its
+// outcome line, or with none the first agent's conversation title, dimmed.
+func aboutOrFallback(it *Item) (text string, dimmed bool) {
+	if it.About != "" {
+		return it.About, false
+	}
+	if len(it.Agents) > 0 && it.Agents[0].Title != "" {
+		return it.Agents[0].Title, true
+	}
+	return "", false
 }

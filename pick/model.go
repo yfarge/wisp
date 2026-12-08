@@ -198,7 +198,7 @@ func (m *Model) visible() []*Item {
 	q := strings.ToLower(m.filter)
 	var out []*Item
 	for _, it := range m.items {
-		hay := it.Key
+		hay := it.Key + " " + it.About
 		for _, r := range it.Repos {
 			hay += " " + r.Branch
 		}

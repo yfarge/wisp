@@ -113,6 +113,16 @@ func (m *Model) viewList(lw, h int) string {
 			}
 			// The age is padded before it's styled, so colour codes can't
 			// shift its column.
+			if text, dimmed := aboutOrFallback(it); text != "" {
+				// The outcome is cut to what the name leaves, never wrapped.
+				if room := lw - 9 - lipgloss.Width(name) - 2; room >= 4 {
+					text = trunc(oneLine(text), room)
+					if dimmed {
+						text = dim.Render(text)
+					}
+					name += "  " + text
+				}
+			}
 			line = fmt.Sprintf(" %s %s %s", ico, pad(name, lw-9), dim.Render(fmt.Sprintf("%4s", when)))
 		}
 		if i == sel {

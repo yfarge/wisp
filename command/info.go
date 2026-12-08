@@ -38,6 +38,9 @@ func RunInfo(args []string) {
 		row("worktree", t.Worktree.Address())
 	}
 	row("task", t.Task.Name)
+	if t.Task.About != "" {
+		row("about", t.Task.About)
+	}
 	if t.Task.Folder != "" {
 		row("folder", t.Task.Folder)
 	}

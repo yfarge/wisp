@@ -118,4 +118,8 @@ CREATE INDEX events_kind ON events(kind, at);
 -- Status events name their task, so they outlive it; kept 90 days now.
 ALTER TABLE status_events ADD COLUMN task TEXT;
 `},
+	{4, "task-about", `
+-- A task's one-line outcome, set by its agent or the user.
+ALTER TABLE tasks ADD COLUMN about TEXT;
+`},
 }

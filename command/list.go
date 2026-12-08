@@ -22,11 +22,13 @@ import (
 type listTask struct {
 	Name     string     `json:"name"`
 	Folder   string     `json:"folder"`
+	About    string     `json:"about"` // the one-line outcome, "" when none
 	Repos    []listRepo `json:"repos"`
 	Archived bool       `json:"archived"`
 	Live     bool       `json:"live"` // its tmux session is running
 	Dormant  bool       `json:"dormant"`
 	old      bool       // from the old layout
+	id       string
 }
 
 // listRepo is one repo's worktree in a task.
@@ -55,6 +57,10 @@ func RunList(args []string) {
 		fatal("failed to list tasks: %v", err)
 	}
 	tasks := listTasks(cfg, worktrees, time.Now())
+	abouts, _ := task.Abouts(st)
+	for i := range tasks {
+		tasks[i].About = abouts[tasks[i].id]
+	}
 	tasks = visible(tasks, all)
 	if jsonOutput {
 		printJSON(tasks)
@@ -75,7 +81,7 @@ func listTasks(cfg *config.Config, worktrees []*task.Worktree, now time.Time) []
 			if folder == "" {
 				folder = w.Path
 			}
-			out = append(out, listTask{Name: w.SessionName(), Folder: folder, Archived: true, Live: tmux.SessionExists(w.SessionName())})
+			out = append(out, listTask{id: w.TaskID, Name: w.SessionName(), Folder: folder, Archived: true, Live: tmux.SessionExists(w.SessionName())})
 			i = len(out) - 1
 			byID[w.TaskID] = i
 		}
@@ -118,7 +124,7 @@ func printTable(out io.Writer, tasks []listTask) {
 		return
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "TASK\tREPOS\tSTATE\tFOLDER")
+	fmt.Fprintln(w, "TASK\tREPOS\tOUTCOME\tSTATE\tFOLDER")
 	for _, t := range tasks {
 		var repos []string
 		missing := false
@@ -140,7 +146,7 @@ func printTable(out io.Writer, tasks []listTask) {
 		if t.old {
 			state += ", old layout"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", t.Name, strings.Join(repos, ", "), state, t.Folder)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, strings.Join(repos, ", "), aboutCell(t.About), state, t.Folder)
 	}
 	w.Flush()
 }
@@ -149,4 +155,17 @@ func printJSON(tasks []listTask) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	enc.Encode(tasks)
+}
+
+// aboutCell is an outcome line cut to fit a table column, "-" when none.
+func aboutCell(about string) string {
+	const max = 50
+	about = oneLineText(about)
+	if about == "" {
+		return "-"
+	}
+	if r := []rune(about); len(r) > max {
+		return string(r[:max-1]) + "…"
+	}
+	return about
 }

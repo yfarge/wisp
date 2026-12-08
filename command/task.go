@@ -309,6 +309,11 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		}
 		members = append(members, w)
 	}
+	if opt.About != "" && len(members) > 0 {
+		if err := setAbout(st, &task.Task{ID: members[0].TaskID, Name: name}, opt.About); err != nil {
+			fatal("%v", err)
+		}
+	}
 	if len(added) == 0 && tmux.SessionExists(name) {
 		return
 	}

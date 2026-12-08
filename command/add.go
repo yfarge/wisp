@@ -39,6 +39,12 @@ func RunAdd(args []string) {
 	args, opt.NoAttach = takeFlag(args, "--no-attach")
 	var repos []string
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--about" && i+1 < len(args) {
+			opt.About = oneLineText(args[i+1])
+			args = append(args[:i], args[i+2:]...)
+			i--
+			continue
+		}
 		if args[i] == "--repos" && i+1 < len(args) {
 			for _, r := range strings.Split(args[i+1], ",") {
 				if r = strings.TrimSpace(r); r != "" {
@@ -56,7 +62,7 @@ func RunAdd(args []string) {
 		}
 	}
 	if len(args) < 1 || len(args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: wisp add <task> [base-ref] [--repos a,b] [--no-attach]")
+		fmt.Fprintln(os.Stderr, "usage: wisp add <task> [base-ref] [--repos a,b] [--about \"<outcome>\"] [--no-attach]")
 		os.Exit(1)
 	}
 
