@@ -419,7 +419,22 @@ var writers = map[string]bool{"tee": true, "cp": true, "mv": true, "rm": true, "
 // its redirections' targets. A word that is a whole substitution is left
 // to the commands inside it, which are checked themselves. After a cd it
 // can't follow, a relative word is unsure.
-func fileUses(sh shell, cwd string) []fileUse {
+func fileUses(sh shell, cwd string) []fileUse { return pathUses(sh, cwd, false) }
+
+// namedPaths are the paths a command line names, to say which repos it
+// works in: the files fileUses finds, each command's program when it's a
+// path (./run.sh, ../backend/x), and where each cd or pushd could lead.
+func namedPaths(command, cwd string) []string {
+	var out []string
+	for _, u := range pathUses(parseShell(command), cwd, true) {
+		if u.path != "" {
+			out = append(out, u.path)
+		}
+	}
+	return out
+}
+
+func pathUses(sh shell, cwd string, routing bool) []fileUse {
 	var out []fileUse
 	dirs, lost := []string{cwd}, false
 	add := func(raw string, write bool) {
@@ -482,7 +497,15 @@ func fileUses(sh shell, cwd string) []fileUse {
 			targets, ok := cdTargets(prog, c.words[off+1:], dirs)
 			lost = lost || !ok
 			dirs = addDirs(dirs, targets)
+			if routing {
+				for _, d := range targets {
+					out = append(out, fileUse{path: d})
+				}
+			}
 			continue
+		}
+		if routing && len(words) > 0 && strings.Contains(words[0], "/") {
+			add(c.words[off], false)
 		}
 		write := writers[prog]
 		if prog == "sed" {

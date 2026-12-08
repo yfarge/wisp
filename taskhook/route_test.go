@@ -70,6 +70,29 @@ func TestTargetsBashByItsCwd(t *testing.T) {
 	}
 }
 
+// A command run in one repo that works in another runs both repos'
+// hooks: the repos it names as a path (from cwd, or after a cd) join
+// cwd's.
+func TestTargetsBashFromARepoAddsTheReposItNamesAsAPath(t *testing.T) {
+	cases := map[string][]string{
+		"cd ../backend && echo 'select 1' | ./scripts/db_shell.sh": {"frontend", "backend"},
+		"../backend/scripts/db_shell_write.sh":                     {"frontend", "backend"},
+		"/tasks/feat/backend/scripts/db_shell_write.sh":            {"frontend", "backend"},
+		"cat /tasks/feat/backend/go.mod":                                         {"frontend", "backend"},
+		"pushd .. && ls backend/lib":                                             {"frontend", "backend"},
+		"pnpm test":                                                              {"frontend"},
+		"echo ../backendish backend":                                             {"frontend"},
+		"ls ../backend2 /tasks/feat/backends/x":                                  {"frontend"},
+		"cat ~/work/backend/scripts/db_shell_write.sh":             {"frontend"},
+	}
+	for cmd, want := range cases {
+		got := names(Targets(call("Bash", map[string]any{"command": cmd}, "/tasks/feat/frontend"), featRepos))
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: Targets = %v, want %v", cmd, got, want)
+		}
+	}
+}
+
 func TestTargetsBashFromTheTaskFolderByNamedFolders(t *testing.T) {
 	cases := map[string][]string{
 		"git -C backend status && cd frontend":     {"backend", "frontend"},
@@ -79,6 +102,7 @@ func TestTargetsBashFromTheTaskFolderByNamedFolders(t *testing.T) {
 		"go test ./...;(cd backend; make)":         {"backend"},
 		"diff --from-file=backend/a frontend/a":    {"backend", "frontend"},
 		"cat /tasks/feat/frontend/package.json":    {"frontend"},
+		"cd backend && ./scripts/db_shell.sh":     {"backend"},
 		"ls":                                       nil,
 		"ls backend2 src/backend ../backend":       nil,
 		"echo hi > notes.txt && git -C . status":   nil,

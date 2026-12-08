@@ -411,9 +411,12 @@ var pathTools = map[string]string{
 // Targets says which repos a call is about:
 //   - a file tool: the repo whose folder holds its path (Glob and Grep
 //     search cwd when given none);
-//   - Bash: the repo whose folder holds cwd; from the task folder, the
-//     repos the command names as a path (backend/…, ./backend,
-//     git -C backend, cd frontend, an absolute path into one);
+//   - Bash: the repo whose folder holds cwd, and the repos the command
+//     names as a path, from cwd or after a cd (../backend/run.sh,
+//     cd ../backend, an absolute path into one); from the task folder,
+//     also any word starting with a repo's folder (backend/…, ./backend,
+//     git -C backend, cd frontend). A path into a repo's main checkout
+//     names none;
 //   - anything else (MCP, web, subagents), or no match: none.
 //
 // Paths are compared with symlinks resolved on both sides, so a task
@@ -465,8 +468,26 @@ func Targets(input map[string]any, repos []RepoDir) []RepoDir {
 	if cwd == "" {
 		return nil
 	}
+	command, _ := ti["command"].(string)
+	named := map[int]bool{}
+	// The repos it names as a path, from cwd or after a cd: a command run
+	// in one repo may work in another.
+	nameRepos := func() {
+		for _, p := range namedPaths(command, cwd) {
+			for _, r := range holding(p) {
+				named[slices.Index(repos, r)] = true
+			}
+		}
+	}
 	if in := holding(cwd); in != nil {
-		return in
+		nameRepos()
+		out := in
+		for i, r := range repos {
+			if named[i] && r != in[0] {
+				out = append(out, r)
+			}
+		}
+		return out
 	}
 	here := realPath(cwd)
 	inTaskFolder := false
@@ -478,8 +499,7 @@ func Targets(input map[string]any, repos []RepoDir) []RepoDir {
 	if !inTaskFolder {
 		return nil
 	}
-	command, _ := ti["command"].(string)
-	named := map[int]bool{}
+	nameRepos()
 	for _, w := range words(command) {
 		if _, v, ok := strings.Cut(w, "="); ok && strings.HasPrefix(w, "-") {
 			w = v // --file=backend/a
