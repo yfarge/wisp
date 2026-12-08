@@ -8,7 +8,7 @@ import (
 
 func TestGetAndFindTask(t *testing.T) {
 	st := testStore(t)
-	w := mustCreate(t, st, newWorkspace("backend", "feat"))
+	w := mustCreate(t, st, newWorktree("backend", "feat"))
 	if _, err := st.DB.Exec("UPDATE tasks SET number = 7 WHERE id = ?", w.TaskID); err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestGetAndFindTask(t *testing.T) {
 
 func TestTaskNumberIsZeroUntilSetup(t *testing.T) {
 	st := testStore(t)
-	w := mustCreate(t, st, newWorkspace("backend", "feat"))
+	w := mustCreate(t, st, newWorktree("backend", "feat"))
 	got, err := GetTask(st, w.TaskID)
 	if err != nil || got.Number != 0 {
 		t.Errorf("GetTask = %+v, %v; want number 0", got, err)

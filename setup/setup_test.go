@@ -133,7 +133,7 @@ func TestNotStaleWithoutASuccessfulRun(t *testing.T) {
 func TestNeedsRerunOnlyAfterAFailedOrUnfinishedRun(t *testing.T) {
 	f := newFixture(t)
 	if NeedsRerun(f.st, f.ws.ID) {
-		t.Error("needs rerun with no runs (imported workspaces were set up by the old hooks)")
+		t.Error("needs rerun with no runs (imported worktrees were set up by the old hooks)")
 	}
 	f.run(t, "", "false")
 	if !NeedsRerun(f.st, f.ws.ID) {
@@ -179,7 +179,7 @@ func TestStateTellsARunInProgressFromOneThatDied(t *testing.T) {
 	if s := state(noWindow); s != Died {
 		t.Errorf("unfinished with nothing running it: %v, want Died", s)
 	}
-	// wisp setup on a workspace with no session runs it right there, with
+	// wisp setup on a worktree with no session runs it right there, with
 	// no window: the lock it holds says it's still going.
 	release, err := Lock(f.st, f.ws.ID)
 	if err != nil {
@@ -210,7 +210,7 @@ func TestKeepsTheLastTwentyRunsAndTheirLogs(t *testing.T) {
 		}
 	}
 	var n int
-	f.st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs WHERE workspace_id = ?", f.ws.ID).Scan(&n)
+	f.st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs WHERE worktree_id = ?", f.ws.ID).Scan(&n)
 	if n != 20 {
 		t.Errorf("runs kept = %d, want 20", n)
 	}
@@ -295,6 +295,6 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 	third := add("third")
 	Begin(f.st, third)
 	if n := number(third); n != 1 {
-		t.Errorf("after remove: the next workspace got %d, want the freed 1", n)
+		t.Errorf("after remove: the next worktree got %d, want the freed 1", n)
 	}
 }

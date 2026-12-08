@@ -78,7 +78,7 @@ func (m *Model) viewList(lw, h int) string {
 		lines = append(lines, " "+accent.Render("/ "+m.filter), "")
 	}
 	if len(rows) == 0 {
-		msg := "No workspaces yet. c creates one."
+		msg := "No tasks yet. c creates one."
 		if m.filter != "" {
 			msg = "Nothing matches \"" + m.filter + "\"."
 		}
@@ -168,7 +168,7 @@ func (m *Model) viewDetail(rw, h int) string {
 	it := m.Selected()
 	switch {
 	case m.sel == moreRow:
-		r = append(r, dim.Render("Enter or . shows workspaces with no session, and archived ones."))
+		r = append(r, dim.Render("Enter or . shows tasks with no session, and archived ones."))
 	case it == nil:
 	default:
 		s := it.Status()
@@ -190,9 +190,9 @@ func (m *Model) viewDetail(rw, h int) string {
 		}
 		r = append(r, head)
 		for _, repo := range it.Repos {
-			line := dim.Render(pad(repo.Workspace.RepoName, 10)) + " " + trunc(repo.Branch, rw-26)
+			line := dim.Render(pad(repo.Worktree.RepoName, 10)) + " " + trunc(repo.Branch, rw-26)
 			// Each repo's own setup: a task's repos set up separately.
-			setup := m.opt.SetupState(repo.Workspace)
+			setup := m.opt.SetupState(repo.Worktree)
 			switch {
 			case repo.Gone:
 				line += "  " + statusStyle(status.NeedsYou).Render("worktree gone")
@@ -280,11 +280,11 @@ func (m *Model) bottomLine() string {
 		}
 		return trunc(warn.Render(" remove "+m.confirm.Key+"? its worktree and session go; "+branch+"  [y/N]"), m.w)
 	case m.creating != nil:
-		return trunc(dim.Render(" new workspace in "+m.creating.Repos[0].Workspace.RepoName+": ")+m.name+"█", m.w)
+		return trunc(dim.Render(" new task in "+m.creating.Repos[0].Worktree.RepoName+": ")+m.name+"█", m.w)
 	case m.typingAgents:
 		return trunc(dim.Render(" filter agents: ")+m.agentFilter+"█", m.w)
 	case m.typing:
-		return trunc(dim.Render(" filter workspaces: ")+m.filter+"█", m.w)
+		return trunc(dim.Render(" filter tasks: ")+m.filter+"█", m.w)
 	case m.toast != "" && m.opt.Now().Sub(m.toastAt) < 4*time.Second:
 		return trunc(" "+bold.Render(m.toast), m.w)
 	}
@@ -356,7 +356,7 @@ func (m *Model) bottomLine() string {
 // or went stale.
 func (m *Model) needsSetup(it *Item) bool {
 	for _, r := range it.Repos {
-		if s := m.opt.SetupState(r.Workspace); s.Failed || s.Stale {
+		if s := m.opt.SetupState(r.Worktree); s.Failed || s.Stale {
 			return true
 		}
 	}
@@ -368,19 +368,19 @@ func helpText() string {
 
   ` + bold.Render("In the list") + `
   enter         switch to the session · start one with no session · resume an archived one
-  → l tab       move into the selected workspace's agents
+  → l tab       move into the selected task's agents
   j k           move                 g G  top, bottom
-  n             the workspace that has needed you longest
-  /             filter workspaces    esc clears it
-  .             show workspaces with no session, and archived ones
+  n             the task that has needed you longest
+  /             filter tasks        esc clears it
+  .             show tasks with no session, and archived ones
 
   ` + bold.Render("In the agents") + `
   enter         switch to that agent's window
   j k           choose               /   filter these agents
   ← h tab esc   back to the list     (esc clears a filter first)
 
-  ` + bold.Render("On the selected workspace") + `
-  s             run setup again      c   create a workspace in its repo
+  ` + bold.Render("On the selected task") + `
+  s             run setup again      c   create a task in its repo
   a             archive: stop it, keep everything, hide it
   x             remove (refuses to lose work)
 

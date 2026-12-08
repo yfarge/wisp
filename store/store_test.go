@@ -305,7 +305,7 @@ func TestMigration2RenamesSessionsAndWorkspaces(t *testing.T) {
 		}
 	}
 	if !columnExists(st, "worktrees", "task_id") || !columnExists(st, "panes", "task_id") {
-		t.Error("task_id wasn't renamed to task_id")
+		t.Error("worktrees and panes should both have a task_id column")
 	}
 }
 
@@ -346,5 +346,57 @@ func TestMigration2KeepsTheRows(t *testing.T) {
 	}
 	if err := st.DB.QueryRow("SELECT task_id FROM panes WHERE id = 'p1'").Scan(&taskID); err != nil || taskID != "s1" {
 		t.Errorf("pane task_id = %q, %v", taskID, err)
+	}
+}
+
+func indexExists(st *Store, name string) bool {
+	var n int
+	st.DB.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?", name).Scan(&n)
+	return n > 0
+}
+
+func TestMigration6RenamesSetupRunsWorkspaceIDAndKeepsTheRows(t *testing.T) {
+	p := testPath(t)
+	all := migrations
+	migrations = all[:5]
+	st, err := Open(p)
+	if err != nil {
+		migrations = all
+		t.Fatal(err)
+	}
+	_, err1 := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder, number) VALUES ('t1', 'backend/a', '/wt/a', 7)")
+	_, err2 := st.DB.Exec(`INSERT INTO worktrees (id, task_id, repo, repo_name, name, path, created_at)
+		VALUES ('w1', 't1', 'github.com/x/backend', 'backend', 'a', '/wt/a', 'now')`)
+	_, err3 := st.DB.Exec(`INSERT INTO setup_runs (workspace_id, started_at, log_path, exit_code) VALUES ('w1', 'then', '/logs/1.log', 0), ('w1', 'now', '/logs/2.log', 1)`)
+	st.Close()
+	migrations = all
+	for _, err := range []error{err1, err2, err3} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	st, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if columnExists(st, "setup_runs", "workspace_id") || !columnExists(st, "setup_runs", "worktree_id") {
+		t.Error("setup_runs.workspace_id wasn't renamed to worktree_id")
+	}
+	if indexExists(st, "setup_runs_workspace") || !indexExists(st, "setup_runs_worktree") {
+		t.Error("the setup_runs index wasn't renamed to setup_runs_worktree")
+	}
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs WHERE worktree_id = 'w1'").Scan(&n); err != nil || n != 2 {
+		t.Errorf("setup runs of w1 = %d, %v; want both kept", n, err)
+	}
+	// The foreign key still follows the worktree: deleting it deletes its runs.
+	if _, err := st.DB.Exec("DELETE FROM worktrees WHERE id = 'w1'"); err != nil {
+		t.Fatal(err)
+	}
+	st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs").Scan(&n)
+	if n != 0 {
+		t.Errorf("%d setup runs left after their worktree was deleted", n)
 	}
 }

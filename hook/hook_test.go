@@ -162,8 +162,8 @@ func TestVarsCarryTheOldNameOnARename(t *testing.T) {
 	}
 }
 
-// wisp runs inside a workspace, so its own environment carries that
-// workspace's WISP_* variables. A hook for another workspace mustn't see them.
+// wisp runs inside a worktree, so its own environment carries that
+// worktree's WISP_* variables. A hook for another worktree mustn't see them.
 func TestCommandDropsInheritedWispVars(t *testing.T) {
 	t.Setenv("WISP_NUMBER", "3")
 	t.Setenv("WISP_OLD_NAME", "stale")

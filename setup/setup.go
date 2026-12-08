@@ -1,4 +1,4 @@
-// Package setup runs a workspace's setup commands (pnpm install and the
+// Package setup runs a worktree's setup commands (pnpm install and the
 // like), records each run in setup_runs with a log, and answers whether
 // setup needs rerunning or has gone stale.
 package setup
@@ -23,7 +23,7 @@ import (
 	"wisp/task"
 )
 
-// Keep is how many runs (and their logs) are kept per workspace.
+// Keep is how many runs (and their logs) are kept per worktree.
 const Keep = 20
 
 // Lockfiles are the files whose change makes setup stale.
@@ -32,7 +32,7 @@ var Lockfiles = []string{"pnpm-lock.yaml", "uv.lock"}
 // Run is one setup run.
 type Run struct {
 	ID             int64
-	WorkspaceID    string
+	WorktreeID     string
 	StartedAt      time.Time
 	FinishedAt     *time.Time
 	ExitCode       *int
@@ -64,7 +64,7 @@ func Begin(st *store.Store, w *task.Worktree) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	// The first setup gives the workspace the lowest free number, picked and
+	// The first setup gives the worktree the lowest free number, picked and
 	// taken in one transaction so two setups can't take the same one.
 	if _, err := tx.Exec(`UPDATE tasks SET number = (
 		  SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM tasks WHERE number IS NOT NULL)
@@ -76,7 +76,7 @@ func Begin(st *store.Store, w *task.Worktree) (int64, error) {
 		return 0, err
 	}
 	res, err := tx.Exec(
-		`INSERT INTO setup_runs (workspace_id, started_at, log_path) VALUES (?, ?, ?)`,
+		`INSERT INTO setup_runs (worktree_id, started_at, log_path) VALUES (?, ?, ?)`,
 		w.ID, store.Stamp(now), logPath)
 	if err != nil {
 		return 0, err
@@ -131,7 +131,7 @@ func Execute(st *store.Store, id int64, cmds []string, env hook.Env, out io.Writ
 		store.Now(), code, hashes, id); err != nil {
 		return nil, err
 	}
-	if err := prune(st, r.WorkspaceID); err != nil {
+	if err := prune(st, r.WorktreeID); err != nil {
 		fmt.Fprintf(out, "wisp: warning: pruning old setup runs: %v\n", err)
 	}
 	return get(st, id)
@@ -166,11 +166,11 @@ func LockfileHashes(dir string) map[string]string {
 	return h
 }
 
-// Latest is the workspace's most recent run, or nil.
-func Latest(st *store.Store, workspaceID string) (*Run, error) {
+// Latest is the worktree's most recent run, or nil.
+func Latest(st *store.Store, worktreeID string) (*Run, error) {
 	var id int64
 	err := st.DB.QueryRow(
-		`SELECT id FROM setup_runs WHERE workspace_id = ? ORDER BY id DESC LIMIT 1`, workspaceID).Scan(&id)
+		`SELECT id FROM setup_runs WHERE worktree_id = ? ORDER BY id DESC LIMIT 1`, worktreeID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -180,11 +180,11 @@ func Latest(st *store.Store, workspaceID string) (*Run, error) {
 	return get(st, id)
 }
 
-// LatestSuccess is the workspace's most recent successful run, or nil.
-func LatestSuccess(st *store.Store, workspaceID string) (*Run, error) {
+// LatestSuccess is the worktree's most recent successful run, or nil.
+func LatestSuccess(st *store.Store, worktreeID string) (*Run, error) {
 	var id int64
 	err := st.DB.QueryRow(
-		`SELECT id FROM setup_runs WHERE workspace_id = ? AND exit_code = 0 ORDER BY id DESC LIMIT 1`, workspaceID).Scan(&id)
+		`SELECT id FROM setup_runs WHERE worktree_id = ? AND exit_code = 0 ORDER BY id DESC LIMIT 1`, worktreeID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -194,11 +194,11 @@ func LatestSuccess(st *store.Store, workspaceID string) (*Run, error) {
 	return get(st, id)
 }
 
-// State is where a workspace's latest setup stands.
+// State is where a worktree's latest setup stands.
 type State int
 
 const (
-	NotRun    State = iota // wisp never ran it: imported workspaces were set up by the old hooks
+	NotRun    State = iota // wisp never ran it: imported worktrees were set up by the old hooks
 	Succeeded              // every command exited 0
 	Running                // in its setup window, or in a terminal by wisp setup
 	Failed                 // a command failed
@@ -209,14 +209,14 @@ func (s State) String() string {
 	return [...]string{"not run", "succeeded", "running", "failed", "died"}[s]
 }
 
-// StateOf is where a workspace's latest setup stands, and that run (nil
+// StateOf is where a worktree's latest setup stands, and that run (nil
 // when NotRun). A run that never finished is Running while something
 // still runs it: its setup window (windowOpen, which also covers the
 // moment before the window's process starts) or a process holding Lock.
 // Otherwise it Died, with tmux or the machine. This is the one place the
 // picker, wisp info and resume learn it from.
-func StateOf(st *store.Store, workspaceID string, windowOpen func() bool) (State, *Run) {
-	r, err := Latest(st, workspaceID)
+func StateOf(st *store.Store, worktreeID string, windowOpen func() bool) (State, *Run) {
+	r, err := Latest(st, worktreeID)
 	switch {
 	case err != nil || r == nil:
 		return NotRun, nil
@@ -224,32 +224,32 @@ func StateOf(st *store.Store, workspaceID string, windowOpen func() bool) (State
 		return Succeeded, r
 	case r.Finished():
 		return Failed, r
-	case running(st, workspaceID) || windowOpen():
+	case running(st, worktreeID) || windowOpen():
 		return Running, r
 	}
 	return Died, r
 }
 
 // NeedsRerun reports whether the latest run failed or died, leaving the
-// setup window to the caller. A workspace with no runs doesn't: imported
+// setup window to the caller. A worktree with no runs doesn't: imported
 // ones were set up by the old hooks.
-func NeedsRerun(st *store.Store, workspaceID string) bool {
-	s, _ := StateOf(st, workspaceID, func() bool { return false })
+func NeedsRerun(st *store.Store, worktreeID string) bool {
+	s, _ := StateOf(st, worktreeID, func() bool { return false })
 	return s == Failed || s == Died
 }
 
 // ErrRunning is Lock's answer when setup is already running.
 var ErrRunning = errors.New("setup is already running")
 
-// Lock marks a workspace's setup as running until release is called or
+// Lock marks a worktree's setup as running until release is called or
 // the process exits (the kernel drops the lock with it), so a second wisp
 // setup can't start beside it, and StateOf can tell a run still going
 // from one that died. Whoever runs the commands holds it.
-func Lock(st *store.Store, workspaceID string) (release func(), err error) {
+func Lock(st *store.Store, worktreeID string) (release func(), err error) {
 	if err := os.MkdirAll(LogDir(st), 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(lockPath(st, workspaceID), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(lockPath(st, worktreeID), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -263,9 +263,9 @@ func Lock(st *store.Store, workspaceID string) (release func(), err error) {
 	return func() { f.Close() }, nil
 }
 
-// running reports whether a process holds the workspace's setup lock.
-func running(st *store.Store, workspaceID string) bool {
-	release, err := Lock(st, workspaceID)
+// running reports whether a process holds the worktree's setup lock.
+func running(st *store.Store, worktreeID string) bool {
+	release, err := Lock(st, worktreeID)
 	if err != nil {
 		return errors.Is(err, ErrRunning)
 	}
@@ -273,8 +273,8 @@ func running(st *store.Store, workspaceID string) bool {
 	return false
 }
 
-func lockPath(st *store.Store, workspaceID string) string {
-	return filepath.Join(LogDir(st), "setup-"+workspaceID+".lock")
+func lockPath(st *store.Store, worktreeID string) string {
+	return filepath.Join(LogDir(st), "setup-"+worktreeID+".lock")
 }
 
 // Stale reports whether a lockfile changed since the last successful run.
@@ -295,12 +295,12 @@ func Stale(st *store.Store, w *task.Worktree) (bool, error) {
 	return false, nil
 }
 
-// Wait blocks until the workspace's latest run succeeds. With no runs it
+// Wait blocks until the worktree's latest run succeeds. With no runs it
 // returns at once. A failed run keeps it waiting for the retry.
-func Wait(st *store.Store, workspaceID string, poll time.Duration, out io.Writer) error {
+func Wait(st *store.Store, worktreeID string, poll time.Duration, out io.Writer) error {
 	said := ""
 	for {
-		r, err := Latest(st, workspaceID)
+		r, err := Latest(st, worktreeID)
 		if err != nil {
 			return err
 		}
@@ -327,9 +327,9 @@ func get(st *store.Store, id int64) (*Run, error) {
 		code             sql.NullInt64
 	)
 	err := st.DB.QueryRow(
-		`SELECT id, workspace_id, started_at, finished_at, exit_code, log_path, lockfile_hashes
+		`SELECT id, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes
 		 FROM setup_runs WHERE id = ?`, id).
-		Scan(&r.ID, &r.WorkspaceID, &started, &finished, &code, &r.LogPath, &hashes)
+		Scan(&r.ID, &r.WorktreeID, &started, &finished, &code, &r.LogPath, &hashes)
 	if err != nil {
 		return nil, fmt.Errorf("setup run %d: %w", id, err)
 	}
@@ -349,11 +349,11 @@ func get(st *store.Store, id int64) (*Run, error) {
 	return &r, nil
 }
 
-// prune keeps the last Keep runs of a workspace and deletes older logs.
-func prune(st *store.Store, workspaceID string) error {
+// prune keeps the last Keep runs of a worktree and deletes older logs.
+func prune(st *store.Store, worktreeID string) error {
 	rows, err := st.DB.Query(
-		`SELECT id, log_path FROM setup_runs WHERE workspace_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?`,
-		workspaceID, Keep)
+		`SELECT id, log_path FROM setup_runs WHERE worktree_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?`,
+		worktreeID, Keep)
 	if err != nil {
 		return err
 	}
@@ -380,10 +380,10 @@ func prune(st *store.Store, workspaceID string) error {
 	return nil
 }
 
-// RemoveLogs deletes the logs of all a workspace's runs, for wisp remove
-// (which deletes the rows with the workspace).
-func RemoveLogs(st *store.Store, workspaceID string) error {
-	rows, err := st.DB.Query(`SELECT log_path FROM setup_runs WHERE workspace_id = ?`, workspaceID)
+// RemoveLogs deletes the logs of all a worktree's runs, for wisp remove
+// (which deletes the rows with the worktree).
+func RemoveLogs(st *store.Store, worktreeID string) error {
+	rows, err := st.DB.Query(`SELECT log_path FROM setup_runs WHERE worktree_id = ?`, worktreeID)
 	if err != nil {
 		return err
 	}
@@ -400,6 +400,6 @@ func RemoveLogs(st *store.Store, workspaceID string) error {
 	for _, p := range paths {
 		os.Remove(p)
 	}
-	os.Remove(lockPath(st, workspaceID))
+	os.Remove(lockPath(st, worktreeID))
 	return nil
 }

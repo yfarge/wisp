@@ -2,6 +2,7 @@ package pick
 
 import (
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
 	"time"
@@ -107,5 +108,18 @@ func TestTheSelectedTwoLineRowStaysInViewWhenScrolling(t *testing.T) {
 	}
 	if rowWith(m, "task-h") == "" || rowWith(m, "outcome of h") == "" {
 		t.Errorf("the last row isn't fully in view:\n%s", strings.Join(listText(m), "\n"))
+	}
+}
+
+func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	for _, text := range []string{m.View(), helpText()} {
+		if strings.Contains(strings.ToLower(ansi.Strip(text)), "workspace") {
+			t.Errorf("the picker says workspace:\n%s", ansi.Strip(text))
+		}
+	}
+	empty, _ := newModel(t, nil, nil)
+	if strings.Contains(strings.ToLower(empty.View()), "workspace") {
+		t.Error("the empty picker says workspace")
 	}
 }

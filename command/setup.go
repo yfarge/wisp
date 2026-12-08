@@ -131,7 +131,7 @@ func rerunOne(st *store.Store, cfg *config.Config, w *task.Worktree) error {
 	return nil
 }
 
-// setupStateOf is where a workspace's latest setup stands, counting its
+// setupStateOf is where a worktree's latest setup stands, counting its
 // setup window: the picker, wisp info and wisp setup all ask this.
 func setupStateOf(st *store.Store, w *task.Worktree) (setup.State, *setup.Run) {
 	return setup.StateOf(st, w.ID, func() bool {
@@ -257,7 +257,7 @@ func setupEnv(cfg *config.Config, w *task.Worktree) hook.Env {
 }
 
 // sessionEnv is what a session carries in its environment. A task's
-// workspaces share its number.
+// worktrees share its number.
 func sessionEnv(members []*task.Worktree) map[string]string {
 	for _, w := range members {
 		if w.Number > 0 {

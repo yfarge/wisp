@@ -206,7 +206,7 @@ func gitErr(err error) string {
 	return err.Error()
 }
 
-// closesOwnWindow reports whether removing these workspaces from a task
+// closesOwnWindow reports whether removing these worktrees from a task
 // whose session stays closes the window wisp runs in.
 func closesOwnWindow(targets []*task.Worktree) bool {
 	own := tmux.CurrentWindowName()
@@ -259,7 +259,7 @@ func cleanup(name string, deleteBranch bool) {
 		fatal("%v", err)
 	}
 	sessionName := ws.SessionName()
-	log.Debug("cleaning up workspace", "name", name, "session", sessionName, "worktree", ws.Path)
+	log.Debug("cleaning up worktree", "name", name, "session", sessionName, "worktree", ws.Path)
 
 	hookEnv := setupEnv(cfg, ws)
 	repoHooks := cfg.RepoHooks(ws.Repo)
@@ -296,7 +296,7 @@ func cleanup(name string, deleteBranch bool) {
 		afterDir, _ = os.UserHomeDir()
 	}
 
-	if err := runHooks("before-workspace-remove", cfg, repoHooks, hookDir, hookEnv); err != nil {
+	if err := runHooks("before-worktree-remove", cfg, repoHooks, hookDir, hookEnv); err != nil {
 		fatal("%v", err)
 	}
 	// A task's session stays while other repos are in it; only this repo's
@@ -325,7 +325,7 @@ func cleanup(name string, deleteBranch bool) {
 
 	// Dev servers started outside the session (or that outlive it) would
 	// hold the block's ports. A task's number is shared, so its block is
-	// freed only with its last workspace.
+	// freed only with its last worktree.
 	if ws.Number > 0 && others == 0 {
 		stopListeners(ws.Number)
 	}
@@ -361,7 +361,7 @@ func cleanup(name string, deleteBranch bool) {
 	}
 
 	// git forgets a worktree deleted by hand, or one trashed while its .git
-	// file pointed elsewhere, so its branch is free and a workspace of the
+	// file pointed elsewhere, so its branch is free and a worktree of the
 	// same name can be made again.
 	if repoDir != "" {
 		worktree.ForgetMissing(repoDir, ws.Path)
@@ -385,7 +385,7 @@ func cleanup(name string, deleteBranch bool) {
 		fmt.Fprintf(os.Stderr, "wisp: warning: removing setup logs: %v\n", err)
 	}
 	if err := task.Delete(st, ws); err != nil {
-		fatal("failed to delete workspace record: %v", err)
+		fatal("failed to delete worktree record: %v", err)
 	}
 	recordEvent(st, actor, event.Event{Kind: event.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID, Repo: ws.RepoName})
 	if others == 0 {
@@ -401,7 +401,7 @@ func cleanup(name string, deleteBranch bool) {
 			fatal("%v", err)
 		}
 	}
-	if err := runHooks("after-workspace-remove", cfg, repoHooks, afterDir, hookEnv); err != nil {
+	if err := runHooks("after-worktree-remove", cfg, repoHooks, afterDir, hookEnv); err != nil {
 		fatal("%v", err)
 	}
 	if trashed {
@@ -426,9 +426,9 @@ func insideDir(path, root string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
-// findRepoOf finds the main checkout of a workspace whose worktree is gone:
+// findRepoOf finds the main checkout of a worktree whose folder is gone:
 // the folder a repo with no origin is keyed by, the repo you're in if it's
-// the workspace's, or the repo of another of its workspaces whose worktree
+// the worktree's, or the repo of another of its worktrees whose folder
 // is there. "" when none is.
 func findRepoOf(st *store.Store, ws *task.Worktree) string {
 	if ws.Repo == "" {
@@ -496,7 +496,7 @@ func isRepoWindow(window, repo string) bool {
 	return strings.HasPrefix(window, repo+":")
 }
 
-// removeTaskFolder deletes a task's folder once its last workspace went.
+// removeTaskFolder deletes a task's folder once its last worktree went.
 // Its worktrees are in the trash by then, so what's left is its .claude
 // settings and whatever was made at its top. But when it holds a worktree
 // that isn't the task's, or another record's path, only .claude and empty

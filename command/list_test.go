@@ -150,3 +150,12 @@ func TestListFindsTheFirstAgentsTitle(t *testing.T) {
 		t.Errorf("titles = %v", got)
 	}
 }
+
+func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
+	var b strings.Builder
+	printTable(&b, []listTask{{Name: "ENG-1", Repos: []listRepo{{Repo: "backend"}}}})
+	printTable(&b, nil)
+	if strings.Contains(strings.ToLower(b.String()), "workspace") {
+		t.Errorf("wisp list says workspace:\n%s", b.String())
+	}
+}

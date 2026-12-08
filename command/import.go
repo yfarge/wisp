@@ -10,7 +10,7 @@ import (
 	"wisp/worktree"
 )
 
-// RunImport imports the old JSON workspace records into wisp.db. Every other
+// RunImport imports the old JSON records into wisp.db. Every other
 // command does this on its own the first time; this one previews it.
 func RunImport(args []string) {
 	dryRun := false
@@ -86,5 +86,5 @@ func adoptWorktrees(st *store.Store, dryRun bool) {
 			fmt.Printf("    %s\n", n)
 		}
 	}
-	printNames("not adopted: the folder name can't be a workspace name", rep.BadName)
+	printNames("not adopted: the folder name can't be a task name", rep.BadName)
 }

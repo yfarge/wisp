@@ -135,7 +135,7 @@ func Import(st *store.Store, dir string, worktreeExists func(string) bool, dryRu
 // AdoptReport says what Adopt did, or would do on a dry run.
 type AdoptReport struct {
 	Adopted []string // qualified names
-	BadName []string // folders whose name can't be a workspace's
+	BadName []string // folders whose name can't be a task's
 }
 
 // Adopt records each worktree under root/<repo>/<name> that has no record

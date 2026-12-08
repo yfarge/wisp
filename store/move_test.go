@@ -87,7 +87,7 @@ func TestMoveStatePointsSetupRunsAtTheMovedLogsAndKeepsOtherFiles(t *testing.T) 
 		VALUES ('w1', 's1', 'r', 'backend', 'a', '/wt/a', 'now')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO setup_runs (workspace_id, started_at, log_path) VALUES ('w1', 'now', ?), ('w1', 'now', '/elsewhere/x.log')`,
+	if _, err := st.DB.Exec(`INSERT INTO setup_runs (worktree_id, started_at, log_path) VALUES ('w1', 'now', ?), ('w1', 'now', '/elsewhere/x.log')`,
 		filepath.Join(old, "logs", "setup.log")); err != nil {
 		t.Fatal(err)
 	}

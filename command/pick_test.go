@@ -19,7 +19,7 @@ import (
 func taskItem() *pick.Item {
 	it := &pick.Item{Key: "ENG-1"}
 	for _, w := range taskMembers() {
-		it.Repos = append(it.Repos, pick.Repo{Workspace: w})
+		it.Repos = append(it.Repos, pick.Repo{Worktree: w})
 	}
 	return it
 }
@@ -30,8 +30,8 @@ func TestThePickerRemovesATaskWhole(t *testing.T) {
 	}
 	// A record from the old layout is its own task, named repo/name: remove
 	// finds it, and says to migrate it.
-	old := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Workspace: taskMembers()[0]}}}
-	old.Repos[0].Workspace.InTask = false
+	old := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Worktree: taskMembers()[0]}}}
+	old.Repos[0].Worktree.InTask = false
 	if got, want := removeArgs(old), []string{"remove", "--allow-unpushed", "backend/feat"}; !slices.Equal(got, want) {
 		t.Errorf("old layout: %q, want %q", got, want)
 	}
@@ -167,7 +167,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	if !failed() {
 		t.Error("a setup whose window went without finishing doesn't count as failed")
 	}
-	// wisp setup on a workspace with no session runs in a terminal, with
+	// wisp setup on a worktree with no session runs in a terminal, with
 	// no window, holding the setup lock.
 	release, err := setup.Lock(st, w.ID)
 	if err != nil {
@@ -187,10 +187,10 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 
 // wisp remove doesn't ask git about a worktree that's gone, and nor does
 // the picker.
-func TestThePickerCanRemoveAWorkspaceWhoseWorktreeIsGone(t *testing.T) {
+func TestThePickerCanRemoveAWorktreeWhoseWorktreeIsGone(t *testing.T) {
 	gone := taskMembers()[0]
 	gone.Path = filepath.Join(t.TempDir(), "gone")
-	it := &pick.Item{Key: "backend/gone", Repos: []pick.Repo{{Workspace: gone}}}
+	it := &pick.Item{Key: "backend/gone", Repos: []pick.Repo{{Worktree: gone}}}
 	if _, _, err := (&pickActions{}).Unsaved(it); err != nil {
 		t.Errorf("Unsaved: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestThePickerRefusesToRemoveCommitsOnADetachedHead(t *testing.T) {
 	s.run(clone, "git", "checkout", "-q", "--detach")
 	s.run(clone, "git", "commit", "-q", "--allow-empty", "-m", "on no branch")
 	w := &task.Worktree{Name: "feat", RepoName: "backend", Path: clone}
-	it := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Workspace: w}}}
+	it := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Worktree: w}}}
 
 	_, _, err := (&pickActions{}).Unsaved(it)
 	var why pick.Refusal

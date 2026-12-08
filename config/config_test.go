@@ -224,8 +224,8 @@ func TestRestoreAllowDefaultsToClaudeAndOmp(t *testing.T) {
 }
 
 func TestRepoHooksAreARepoOwnHooksOrNone(t *testing.T) {
-	cfg := &Config{Repos: map[string]RepoConfig{"github.com/acme/app": {Hooks: map[string][]string{"before-workspace-remove": {"./drop.sh"}}}}}
-	if got := cfg.RepoHooks("github.com/acme/app"); len(got["before-workspace-remove"]) != 1 {
+	cfg := &Config{Repos: map[string]RepoConfig{"github.com/acme/app": {Hooks: map[string][]string{"before-worktree-remove": {"./drop.sh"}}}}}
+	if got := cfg.RepoHooks("github.com/acme/app"); len(got["before-worktree-remove"]) != 1 {
 		t.Errorf("RepoHooks(app) = %v", got)
 	}
 	if got := cfg.RepoHooks("github.com/acme/other"); got != nil {

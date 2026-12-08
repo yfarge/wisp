@@ -125,10 +125,10 @@ func main() {
 
 func printUsage() { fmt.Print(usage) }
 
-const usage = `wisp — Workspace Orchestrator
+const usage = `wisp — Task Orchestrator
 
 Usage:
-  wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--no-attach]
+  wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]
   wisp remove <task>[/<repo>] [--force] [--delete-branch]
   wisp archive [<task>]
   wisp rename <task> <new> [--branch]
@@ -155,21 +155,22 @@ Flags:
 
 Commands:
   add        Create a task: a worktree of the repo you're in (or of each --repos) in one
-             tmux session; from another repo, add joins the task of that name
+             tmux session; from another repo, add joins the task of that name. --about sets
+             its outcome; --brief starts its first agent on the file's text
   remove     Remove a task: its worktrees, folder and session; <task>/<repo> removes one repo's
              worktree (refuses to lose work without --force; the branch stays unless
              --delete-branch, and only if it's merged)
-  archive    Stop a workspace's (or a task's) session and hide it, keeping everything;
+  archive    Stop a task's session and hide it, keeping everything;
              wisp resume brings it back
-  rename     Rename a stopped workspace or task: its folder, session and records, and its
-             branch with --branch; the after-workspace-rename hook gets WISP_OLD_NAME
+  rename     Rename a stopped task: its folder, session and records, and its
+             branch with --branch; the after-worktree-rename hook gets WISP_OLD_NAME
   about      Set a task's one-line outcome, shown in the picker, list and info; --clear removes it
-  prune      List workspaces untouched for 30 days; --yes asks to archive or remove each
-  resume     Switch to a workspace, rebuilding its session from its snapshot if it
+  prune      List tasks untouched for 30 days; --yes asks to archive or remove each
+  resume     Switch to a task, rebuilding its session from its snapshot if it
              isn't running; --all restores every session tmux lost
   list       List tasks, with their repos (--all includes archived ones); ☾ marks dormant ones
   info       Show a task, or one repo's worktree, in full: paths, branches, windows, agents, setup
-  pick       The workspace picker (prefix + s runs it, always open, in session _wisp)
+  pick       The task picker (prefix + s runs it, always open, in session _wisp)
   setup      Run setup again, for each repo in the task or one (in its setup window when the
              session is running)
   jump       Switch to the agent waiting on you longest (prefix + N)
@@ -177,7 +178,7 @@ Commands:
   pane       Set a pane's status or resume command (what agents' hooks call)
   install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
-  import     Import the old JSON workspace records (every command does this once on its own)
+  import     Import the old JSON records (every command does this once on its own)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
              tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
              as the task y. Safe to run again
@@ -201,6 +202,6 @@ Examples:
   wisp rename ENG-1 ENG-2 --branch       # after wisp archive ENG-1
   wisp resume my-feature           # switch to it, rebuilding it if needed
   wisp resume --all                # after a reboot: every session, each agent in its conversation
-  wisp list                        # show all workspaces
+  wisp list                        # show all tasks
   wisp list --json                 # JSON output
 `

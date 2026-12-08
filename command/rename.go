@@ -20,8 +20,8 @@ import (
 // folder and renames its records and session, and
 // with --branch its branch too. Every collision is checked before anything
 // changes. The session must be stopped: its agents and servers hold the
-// old paths. The after-workspace-rename hook gets WISP_OLD_NAME, to rename
-// what's named after the workspace, such as its database.
+// old paths. The after-worktree-rename hook gets WISP_OLD_NAME, to rename
+// what's named after the task, such as its database.
 func RunRename(args []string) {
 	args, branch := takeFlag(args, "--branch")
 	if len(args) != 2 {
@@ -157,7 +157,7 @@ func RunRename(args []string) {
 	for _, w := range renamed {
 		env := setupEnv(cfg, w)
 		env.OldName = oldName
-		if err := runHooks("after-workspace-rename", cfg, cfg.RepoHooks(w.Repo), w.Path, env); err != nil {
+		if err := runHooks("after-worktree-rename", cfg, cfg.RepoHooks(w.Repo), w.Path, env); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: %s: %v\n", w.Qualified(), err)
 		}
 	}
@@ -165,7 +165,7 @@ func RunRename(args []string) {
 }
 
 // renamedFolder is the session's folder now and after the rename: the task
-// folder, or a lone workspace's worktree, beside where it is.
+// folder, or a lone worktree's folder, beside where it is.
 func renamedFolder(w *task.Worktree, newName string) (string, string) {
 	old := w.Folder
 	if old == "" {

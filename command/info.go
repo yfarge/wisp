@@ -140,7 +140,7 @@ func setupLine(state setup.State, r *setup.Run) string {
 	return fmt.Sprintf("failed (exit %d) after %s, %s", *r.ExitCode, took, ended)
 }
 
-// numberLine shows a workspace's number with the port block the setup
+// numberLine shows a worktree's number with the port block the setup
 // scripts give it: 10 ports at 20000 + 10 × number.
 func numberLine(n int) string {
 	if n == 0 {

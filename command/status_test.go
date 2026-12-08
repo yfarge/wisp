@@ -69,7 +69,7 @@ func TestAFailedTurnGetsTheFailedFace(t *testing.T) {
 	}
 }
 
-// agentInPane makes a workspace whose terminal pane runs a process that a
+// agentInPane makes a worktree whose terminal pane runs a process that a
 // fake `claude agents --json` reports as an interactive Claude with
 // agentJSON's fields. It returns the pane.
 func agentInPane(t *testing.T, agentJSON string) (*sandbox, string) {

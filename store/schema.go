@@ -133,4 +133,11 @@ ALTER TABLE tasks ADD COLUMN migrate_rebuild INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE tasks ADD COLUMN migrate_finish INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE tasks ADD COLUMN migrate_name TEXT;
 `},
+	{6, "setup-runs-worktree", `
+-- setup_runs belong to worktrees (the workspaces table became worktrees in
+-- migration 2): the column and its index say so too. RENAME keeps the rows.
+ALTER TABLE setup_runs RENAME COLUMN workspace_id TO worktree_id;
+DROP INDEX setup_runs_workspace;
+CREATE INDEX setup_runs_worktree ON setup_runs(worktree_id, started_at);
+`},
 }

@@ -61,7 +61,7 @@ var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func ValidateName(name string) error {
 	if !validName.MatchString(name) {
-		return fmt.Errorf("invalid workspace name '%s': must contain only alphanumeric characters, hyphens, and underscores", name)
+		return fmt.Errorf("invalid name '%s': must contain only alphanumeric characters, hyphens, and underscores", name)
 	}
 	return nil
 }
@@ -82,7 +82,7 @@ func Create(st *store.Store, w *Worktree) error {
 		return err
 	}
 	if n > 0 {
-		return fmt.Errorf("workspace '%s' already exists", w.Qualified())
+		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
 
 	taskID, id := store.NewID(), store.NewID()
@@ -118,7 +118,7 @@ func CreateInTask(st *store.Store, w *Worktree, folder string) error {
 		return err
 	}
 	if n > 0 {
-		return fmt.Errorf("workspace '%s' already exists", w.Qualified())
+		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
 	var taskID string
 	var isTask bool
@@ -174,7 +174,7 @@ func scan(row interface{ Scan(...any) error }) (*Worktree, error) {
 	}
 	t, err := time.Parse(time.RFC3339Nano, created)
 	if err != nil {
-		return nil, fmt.Errorf("workspace %s: bad created_at %q", w.ID, created)
+		return nil, fmt.Errorf("worktree %s: bad created_at %q", w.ID, created)
 	}
 	w.CreatedAt = t
 	return &w, nil
@@ -204,7 +204,7 @@ func Resolve(st *store.Store, name, currentRepo string) (*Worktree, error) {
 	if repoName, bare, ok := strings.Cut(name, "/"); ok {
 		w, err := scan(st.DB.QueryRow("SELECT "+columns+" FROM worktrees WHERE repo_name = ? AND name = ?", repoName, bare))
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("workspace '%s' not found", name)
+			return nil, fmt.Errorf("worktree '%s' not found", name)
 		}
 		return w, err
 	}
@@ -214,7 +214,7 @@ func Resolve(st *store.Store, name, currentRepo string) (*Worktree, error) {
 	}
 	switch len(matches) {
 	case 0:
-		return nil, fmt.Errorf("workspace '%s' not found", name)
+		return nil, fmt.Errorf("worktree '%s' not found", name)
 	case 1:
 		return matches[0], nil
 	}
@@ -239,7 +239,7 @@ func Delete(st *store.Store, w *Worktree) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("DELETE FROM setup_runs WHERE workspace_id = ?", w.ID); err != nil {
+	if _, err := tx.Exec("DELETE FROM setup_runs WHERE worktree_id = ?", w.ID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM worktrees WHERE id = ?", w.ID); err != nil {

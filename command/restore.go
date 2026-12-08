@@ -779,7 +779,7 @@ func runIn(pane, cmd string) error {
 	return tmux.SendLine(pane, cmd)
 }
 
-// goneWorktrees names the workspaces whose worktree is gone.
+// goneWorktrees names the worktrees whose folder is gone.
 func goneWorktrees(members []*task.Worktree) string {
 	var gone []string
 	for _, m := range members {

@@ -4,16 +4,16 @@ import (
 	"testing"
 )
 
-func taskWorkspace(repoName, task string) *Worktree {
-	w := newWorkspace(repoName, task)
+func taskWorktree(repoName, task string) *Worktree {
+	w := newWorktree(repoName, task)
 	w.Path = "/tmp/worktrees/" + task + "/" + repoName
 	return w
 }
 
-func TestATasksWorkspacesShareOneSession(t *testing.T) {
+func TestATasksWorktreesShareOneSession(t *testing.T) {
 	st := testStore(t)
-	b := taskWorkspace("backend", "ENG-1")
-	f := taskWorkspace("frontend", "ENG-1")
+	b := taskWorktree("backend", "ENG-1")
+	f := taskWorktree("frontend", "ENG-1")
 	if err := CreateInTask(st, b, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -31,23 +31,23 @@ func TestATasksWorkspacesShareOneSession(t *testing.T) {
 	if err != nil || len(members) != 2 || members[0].RepoName != "backend" || members[1].RepoName != "frontend" {
 		t.Errorf("Members = %v, %v", members, err)
 	}
-	if err := CreateInTask(st, taskWorkspace("backend", "ENG-1"), "/tmp/worktrees/ENG-1"); err == nil {
+	if err := CreateInTask(st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1"); err == nil {
 		t.Error("a repo went into a task twice")
 	}
 }
 
-func TestALoneWorkspaceIsItsOwnSession(t *testing.T) {
+func TestALoneWorktreeIsItsOwnSession(t *testing.T) {
 	st := testStore(t)
-	w := mustCreate(t, st, newWorkspace("backend", "solo"))
+	w := mustCreate(t, st, newWorktree("backend", "solo"))
 	got, _ := Resolve(st, "backend/solo", "")
 	if got.SessionName() != "backend/solo" || got.InTask || got.Folder != w.Path {
-		t.Errorf("lone workspace = %+v", got)
+		t.Errorf("lone worktree = %+v", got)
 	}
 }
 
-func TestDeletingATasksLastWorkspaceDeletesItsSession(t *testing.T) {
+func TestDeletingATasksLastWorktreeDeletesItsSession(t *testing.T) {
 	st := testStore(t)
-	b, f := taskWorkspace("backend", "ENG-1"), taskWorkspace("frontend", "ENG-1")
+	b, f := taskWorktree("backend", "ENG-1"), taskWorktree("frontend", "ENG-1")
 	CreateInTask(st, b, "/tmp/worktrees/ENG-1")
 	CreateInTask(st, f, "/tmp/worktrees/ENG-1")
 	Delete(st, b)

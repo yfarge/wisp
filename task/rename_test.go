@@ -25,8 +25,8 @@ func TestMovePathOnlyMovesWhatIsInsideTheFolder(t *testing.T) {
 
 func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 	st := testStore(t)
-	b := taskWorkspace("backend", "ENG-1")
-	f := taskWorkspace("frontend", "ENG-1")
+	b := taskWorktree("backend", "ENG-1")
+	f := taskWorktree("frontend", "ENG-1")
 	CreateInTask(st, b, "/tmp/worktrees/ENG-1")
 	CreateInTask(st, f, "/tmp/worktrees/ENG-1")
 	snap, _ := json.Marshal(restore.Snapshot{Windows: []restore.Window{{Name: "backend:editor", Panes: []restore.Pane{
@@ -58,9 +58,9 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 	}
 }
 
-func TestRenameALoneWorkspace(t *testing.T) {
+func TestRenameALoneWorktree(t *testing.T) {
 	st := testStore(t)
-	w := mustCreate(t, st, newWorkspace("backend", "a"))
+	w := mustCreate(t, st, newWorktree("backend", "a"))
 	if err := Rename(st, w.TaskID, "b", "backend/b", "/tmp/worktrees/backend/a", "/tmp/worktrees/backend/b"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,20 +72,20 @@ func TestRenameALoneWorkspace(t *testing.T) {
 
 func TestRenameConflictsListsEveryCollision(t *testing.T) {
 	st := testStore(t)
-	b := taskWorkspace("backend", "ENG-1")
-	f := taskWorkspace("frontend", "ENG-1")
+	b := taskWorktree("backend", "ENG-1")
+	f := taskWorktree("frontend", "ENG-1")
 	CreateInTask(st, b, "/tmp/worktrees/ENG-1")
 	CreateInTask(st, f, "/tmp/worktrees/ENG-1")
-	mustCreate(t, st, newWorkspace("frontend", "ENG-2"))
-	CreateInTask(st, taskWorkspace("tools", "ENG-3"), "/tmp/worktrees/ENG-3")
+	mustCreate(t, st, newWorktree("frontend", "ENG-2"))
+	CreateInTask(st, taskWorktree("tools", "ENG-3"), "/tmp/worktrees/ENG-3")
 
 	members := []*Worktree{b, f}
 	got := strings.Join(RenameConflicts(st, members, "ENG-2", "ENG-2"), "; ")
 	if !strings.Contains(got, "frontend/ENG-2") || strings.Contains(got, "backend/ENG-2") {
 		t.Errorf("conflicts for ENG-2 = %q", got)
 	}
-	// The short name collides too: backend/ENG-5 would mean two workspaces.
-	other := newWorkspace("backend", "ENG-5")
+	// The short name collides too: backend/ENG-5 would mean two worktrees.
+	other := newWorktree("backend", "ENG-5")
 	other.Repo = ""
 	mustCreate(t, st, other)
 	if got := RenameConflicts(st, members, "ENG-5", "ENG-5"); len(got) != 1 || !strings.Contains(got[0], "backend/ENG-5") {
@@ -94,8 +94,8 @@ func TestRenameConflictsListsEveryCollision(t *testing.T) {
 	if got := RenameConflicts(st, members, "ENG-4", "ENG-4"); len(got) != 0 {
 		t.Errorf("conflicts for a free name = %v", got)
 	}
-	// A lone workspace can't take a task's name: the bare name would mean the task.
-	lone := mustCreate(t, st, newWorkspace("backend", "x"))
+	// A lone worktree can't take a task's name: the bare name would mean the task.
+	lone := mustCreate(t, st, newWorktree("backend", "x"))
 	if got := RenameConflicts(st, []*Worktree{lone}, "ENG-3", "backend/ENG-3"); len(got) != 1 || !strings.Contains(got[0], "task") {
 		t.Errorf("conflicts for a task's name = %v", got)
 	}

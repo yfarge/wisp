@@ -26,7 +26,7 @@ type Actions interface {
 	// Leave goes back to where you were; err says there's nowhere to go.
 	Leave() error
 	Remove(it *Item) error
-	// Archive stops the session and hides the workspace; Enter resumes it.
+	// Archive stops the session and hides the task; Enter resumes it.
 	Archive(it *Item) error
 	Rerun(it *Item) error
 	// Create makes a task called name with from's repo, or adds the repo to it.
@@ -43,7 +43,7 @@ type Refusal string
 
 func (r Refusal) Error() string { return string(r) }
 
-// SetupState is what the bottom line and detail need of a workspace's
+// SetupState is what the bottom line and detail need of a worktree's
 // setup. Failed covers a run that died without finishing.
 type SetupState struct{ Failed, Stale, Running bool }
 
@@ -109,7 +109,7 @@ func New(opt Options) *Model {
 // Restart reports that the picker quit so a newer wisp can replace it.
 func (m *Model) Restart() bool { return m.restart }
 
-// SetItems replaces the items, keeping the selection on the same workspace.
+// SetItems replaces the items, keeping the selection on the same worktree.
 func (m *Model) SetItems(items []*Item) {
 	m.items = items
 	m.fixSelection()
@@ -260,7 +260,7 @@ func (m *Model) rows() []row {
 }
 
 // selIndex finds the selected row by identity, so the cursor follows the
-// workspace when rows reorder.
+// worktree when rows reorder.
 func (m *Model) selIndex(rows []row) int {
 	first := -1
 	for i, r := range rows {
@@ -417,7 +417,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // typingText reports whether keys go into a text field: a filter or a new
-// workspace's name.
+// worktree's name.
 func (m *Model) typingText() bool { return m.creating != nil || m.typing || m.typingAgents }
 
 // onlyMoves reports whether every rune is j or k.
@@ -431,7 +431,7 @@ func onlyMoves(runes []rune) bool {
 }
 
 // paste adds pasted text, newlines and other control characters left out,
-// to whatever is being typed: a filter or a new workspace's name.
+// to whatever is being typed: a filter or a new worktree's name.
 // Elsewhere it does nothing.
 func (m *Model) paste(text string) {
 	text = strings.Map(func(r rune) rune {

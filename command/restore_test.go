@@ -309,10 +309,10 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	}
 }
 
-// A session renamed in tmux (prefix + $) is still the workspace's: the
+// A session renamed in tmux (prefix + $) is still the worktree's: the
 // check doesn't mark it stopped, and wisp resume switches to it rather
 // than build a second one.
-func TestARenamedSessionIsStillTheWorkspaces(t *testing.T) {
+func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 	s := newSandbox(t, "")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {

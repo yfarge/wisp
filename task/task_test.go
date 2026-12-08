@@ -19,7 +19,7 @@ func testStore(t *testing.T) *store.Store {
 	return st
 }
 
-func newWorkspace(repoName, name string) *Worktree {
+func newWorktree(repoName, name string) *Worktree {
 	return &Worktree{
 		Name:      name,
 		Repo:      "github.com/acme/" + repoName,
@@ -39,7 +39,7 @@ func mustCreate(t *testing.T, st *store.Store, w *Worktree) *Worktree {
 
 func TestCreateGivesIdsAndASessionRow(t *testing.T) {
 	st := testStore(t)
-	w := mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+	w := mustCreate(t, st, newWorktree("backend", "ENG-1"))
 
 	if len(w.ID) != 8 || len(w.TaskID) != 8 {
 		t.Fatalf("ids = %q / %q, want 8 characters each", w.ID, w.TaskID)
@@ -56,8 +56,8 @@ func TestCreateGivesIdsAndASessionRow(t *testing.T) {
 
 func TestCreateRefusesTheSameNameTwiceInOneRepo(t *testing.T) {
 	st := testStore(t)
-	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
-	err := Create(st, newWorkspace("backend", "ENG-1"))
+	mustCreate(t, st, newWorktree("backend", "ENG-1"))
+	err := Create(st, newWorktree("backend", "ENG-1"))
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("second Create = %v, want an 'already exists' error", err)
 	}
@@ -65,16 +65,16 @@ func TestCreateRefusesTheSameNameTwiceInOneRepo(t *testing.T) {
 
 func TestCreateAllowsTheSameNameInAnotherRepo(t *testing.T) {
 	st := testStore(t)
-	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
-	if err := Create(st, newWorkspace("frontend", "ENG-1")); err != nil {
+	mustCreate(t, st, newWorktree("backend", "ENG-1"))
+	if err := Create(st, newWorktree("frontend", "ENG-1")); err != nil {
 		t.Errorf("Create in another repo: %v", err)
 	}
 }
 
 func TestResolveQualifiedName(t *testing.T) {
 	st := testStore(t)
-	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
-	want := mustCreate(t, st, newWorkspace("frontend", "ENG-1"))
+	mustCreate(t, st, newWorktree("backend", "ENG-1"))
+	want := mustCreate(t, st, newWorktree("frontend", "ENG-1"))
 
 	got, err := Resolve(st, "frontend/ENG-1", "backend")
 	if err != nil {
@@ -87,8 +87,8 @@ func TestResolveQualifiedName(t *testing.T) {
 
 func TestResolveBareNamePrefersTheCurrentRepo(t *testing.T) {
 	st := testStore(t)
-	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
-	want := mustCreate(t, st, newWorkspace("frontend", "ENG-1"))
+	mustCreate(t, st, newWorktree("backend", "ENG-1"))
+	want := mustCreate(t, st, newWorktree("frontend", "ENG-1"))
 
 	got, err := Resolve(st, "ENG-1", "frontend")
 	if err != nil {
@@ -101,7 +101,7 @@ func TestResolveBareNamePrefersTheCurrentRepo(t *testing.T) {
 
 func TestResolveBareNameFindsTheOnlyMatch(t *testing.T) {
 	st := testStore(t)
-	want := mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+	want := mustCreate(t, st, newWorktree("backend", "ENG-1"))
 
 	got, err := Resolve(st, "ENG-1", "frontend")
 	if err != nil {
@@ -114,8 +114,8 @@ func TestResolveBareNameFindsTheOnlyMatch(t *testing.T) {
 
 func TestResolveAmbiguousBareNameListsTheMatches(t *testing.T) {
 	st := testStore(t)
-	mustCreate(t, st, newWorkspace("backend", "ENG-1"))
-	mustCreate(t, st, newWorkspace("frontend", "ENG-1"))
+	mustCreate(t, st, newWorktree("backend", "ENG-1"))
+	mustCreate(t, st, newWorktree("frontend", "ENG-1"))
 
 	_, err := Resolve(st, "ENG-1", "")
 	if err == nil {
@@ -138,7 +138,7 @@ func TestResolveUnknownName(t *testing.T) {
 
 func TestResolveReturnsWhatWasCreated(t *testing.T) {
 	st := testStore(t)
-	w := newWorkspace("backend", "ENG-1")
+	w := newWorktree("backend", "ENG-1")
 	w.Archived, w.Adopted, w.Missing = true, true, true
 	mustCreate(t, st, w)
 
@@ -154,9 +154,9 @@ func TestResolveReturnsWhatWasCreated(t *testing.T) {
 
 func TestListIsSortedByQualifiedName(t *testing.T) {
 	st := testStore(t)
-	mustCreate(t, st, newWorkspace("frontend", "b"))
-	mustCreate(t, st, newWorkspace("backend", "z"))
-	mustCreate(t, st, newWorkspace("backend", "a"))
+	mustCreate(t, st, newWorktree("frontend", "b"))
+	mustCreate(t, st, newWorktree("backend", "z"))
+	mustCreate(t, st, newWorktree("backend", "a"))
 
 	all, err := List(st)
 	if err != nil {
@@ -171,15 +171,15 @@ func TestListIsSortedByQualifiedName(t *testing.T) {
 	}
 }
 
-func TestDeleteRemovesTheWorkspaceAndItsSession(t *testing.T) {
+func TestDeleteRemovesTheWorktreeAndItsSession(t *testing.T) {
 	st := testStore(t)
-	w := mustCreate(t, st, newWorkspace("backend", "ENG-1"))
+	w := mustCreate(t, st, newWorktree("backend", "ENG-1"))
 
 	if err := Delete(st, w); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Resolve(st, "backend/ENG-1", ""); err == nil {
-		t.Error("workspace still resolves after Delete")
+		t.Error("worktree still resolves after Delete")
 	}
 	var n int
 	st.DB.QueryRow("SELECT COUNT(*) FROM tasks").Scan(&n)
@@ -228,7 +228,7 @@ func TestSessionNameIsTheTasks(t *testing.T) {
 
 func TestArchiveHidesAndResumeBringsBack(t *testing.T) {
 	st := testStore(t)
-	w := mustCreate(t, st, newWorkspace("backend", "a"))
+	w := mustCreate(t, st, newWorktree("backend", "a"))
 	if err := SetArchived(st, w.TaskID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestArchiveHidesAndResumeBringsBack(t *testing.T) {
 
 func TestTouchKeepsTheLatestActivity(t *testing.T) {
 	st := testStore(t)
-	w := mustCreate(t, st, newWorkspace("backend", "a"))
+	w := mustCreate(t, st, newWorktree("backend", "a"))
 	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	Touch(st, w.TaskID, t1)
 	Touch(st, w.TaskID, t1.Add(-time.Hour)) // an older report changes nothing

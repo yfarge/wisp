@@ -289,7 +289,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	for _, w := range added {
 		dir := dirs[w]
 		env, hooks := setupEnv(cfg, w), cfg.RepoHooks(w.Repo)
-		if err := runHooks("before-workspace-create", cfg, hooks, dir, env); err != nil {
+		if err := runHooks("before-worktree-create", cfg, hooks, dir, env); err != nil {
 			fatal("%v", err)
 		}
 		// The record comes before the worktree: a record that can't be
@@ -412,7 +412,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 				fatal("%v", err)
 			}
 		}
-		if err := runHooks("after-workspace-create", cfg, hooks, w.Path, env); err != nil {
+		if err := runHooks("after-worktree-ready", cfg, hooks, w.Path, env); err != nil {
 			fatal("%v", err)
 		}
 	}

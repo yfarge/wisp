@@ -28,12 +28,12 @@ func openStore() *store.Store {
 	if dir := task.LegacyDir(); dirExists(dir) {
 		rep, err := task.Import(st, dir, worktree.IsWorktree, false)
 		if err != nil {
-			fatal("importing workspace records from %s: %v", dir, err)
+			fatal("importing old records from %s: %v", dir, err)
 		}
 		// MovedTo is "" when another wisp imported them while this one
 		// waited; that one reports, and adopts.
 		if rep.MovedTo != "" {
-			fmt.Fprintf(os.Stderr, "wisp: imported %d workspace records into %s", len(rep.Imported), st.Path)
+			fmt.Fprintf(os.Stderr, "wisp: imported %d old records into %s", len(rep.Imported), st.Path)
 			if len(rep.Missing) > 0 {
 				fmt.Fprintf(os.Stderr, " (%d whose worktree is missing)", len(rep.Missing))
 			}

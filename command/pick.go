@@ -104,7 +104,7 @@ type pickActions struct {
 	cache map[string]setupCache
 }
 
-// setupState is a workspace's setup as the picker shows it. It's asked on
+// setupState is a worktree's setup as the picker shows it. It's asked on
 // every redraw, so it's cached for a few seconds: working out staleness
 // reads the lockfiles.
 func (a *pickActions) setupState(w *task.Worktree) pick.SetupState {
@@ -295,7 +295,7 @@ func (a *pickActions) Archive(it *pick.Item) error {
 	return runWs("archive", it.Key)
 }
 
-// Rerun runs setup again for the item's workspaces that need it (failed
+// Rerun runs setup again for the item's worktrees that need it (failed
 // or stale), going on past one that errors, such as one whose failed
 // setup window is still open.
 func (a *pickActions) Rerun(it *pick.Item) error {
@@ -321,9 +321,9 @@ func (a *pickActions) Rerun(it *pick.Item) error {
 func setupNames(it *pick.Item, needs func(*task.Worktree) bool) []string {
 	var all, some []string
 	for _, r := range it.Repos {
-		all = append(all, r.Workspace.Address())
-		if needs(r.Workspace) {
-			some = append(some, r.Workspace.Address())
+		all = append(all, r.Worktree.Address())
+		if needs(r.Worktree) {
+			some = append(some, r.Worktree.Address())
 		}
 	}
 	if len(some) > 0 {
@@ -336,7 +336,7 @@ func setupNames(it *pick.Item, needs func(*task.Worktree) bool) []string {
 // first worktree (or adds it to the task of that name), running wisp add
 // from the repo's main checkout, then switches to the task.
 func (a *pickActions) Create(from *pick.Item, name string) error {
-	wt := from.Repos[0].Workspace.Path
+	wt := from.Repos[0].Worktree.Path
 	out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
 	if err != nil {
 		return fmt.Errorf("finding %s's repo: %v", from.Key, err)
@@ -351,14 +351,14 @@ func (a *pickActions) Create(from *pick.Item, name string) error {
 
 func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int, err error) {
 	for _, r := range it.Repos {
-		if !worktree.IsWorktree(r.Workspace.Path) {
+		if !worktree.IsWorktree(r.Worktree.Path) {
 			continue // gone: nothing to lose, as wisp remove sees it
 		}
-		d, u, err := gitUnsaved(r.Workspace.Path)
+		d, u, err := gitUnsaved(r.Worktree.Path)
 		if err != nil {
 			return 0, 0, err
 		}
-		if u > 0 && !onBranch(r.Workspace.Path) {
+		if u > 0 && !onBranch(r.Worktree.Path) {
 			// The confirm would say the branch keeps them; none does.
 			return 0, 0, pick.Refusal(fmt.Sprintf("has %d %s on a detached HEAD, which no branch keeps", u, plural(u, "commit", "commits")))
 		}

@@ -11,10 +11,10 @@ import (
 	"wisp/store"
 )
 
-// legacyDir writes old-style JSON records into a fresh "workspaces" folder.
+// legacyDir writes old-style JSON records into a fresh "worktrees" folder.
 func legacyDir(t *testing.T, records map[string]string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "workspaces")
+	dir := filepath.Join(t.TempDir(), "worktrees")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

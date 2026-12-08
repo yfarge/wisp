@@ -36,7 +36,7 @@ func TestRemovingARepoFromItsOwnWindowInATaskFinishes(t *testing.T) {
 
 func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
 	s := taskSandbox(t, "")
-	// Port 64002, well away from the blocks of real workspaces.
+	// Port 64002, well away from the blocks of real worktrees.
 	s.sql(`UPDATE tasks SET number = 4400 WHERE tmux_name = 'ENG-1'`)
 	server := exec.Command("python3", "-c", `import socket,time
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -64,7 +64,7 @@ s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); time.sleep(60
 }
 
 func TestAFailedRemoveFromInsideTheSessionIsLoggedAndShown(t *testing.T) {
-	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nbefore-workspace-remove = [\"echo boom-from-the-hook; exit 3\"]\n")
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nbefore-worktree-remove = [\"echo boom-from-the-hook; exit 3\"]\n")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
@@ -97,7 +97,7 @@ func TestAMainCheckoutInTheWorktreeDirIsNotAdopted(t *testing.T) {
 		t.Fatalf("wisp import: %v\n%s", err, out)
 	}
 	if s.hasRecord(clone) {
-		t.Error("wisp adopted a main checkout as a workspace")
+		t.Error("wisp adopted a main checkout as a worktree")
 	}
 }
 
@@ -154,7 +154,7 @@ func TestATaskCantBeNamedLikeARepoInAnotherTask(t *testing.T) {
 	}
 }
 
-// Removing a task's last workspace deletes its folder, but never a
+// Removing a task's last worktree deletes its folder, but never a
 // worktree in it that wisp didn't put there.
 func TestRemovingATaskFolderKeepsWorktreesThatArentItsOwn(t *testing.T) {
 	folder := t.TempDir()
@@ -192,10 +192,10 @@ func TestATaskCantBeRenamedLikeARepo(t *testing.T) {
 	}
 }
 
-// Typed in the workspace's own pane, remove runs in the worktree, which is
+// Typed in the worktree's own pane, remove runs in the worktree, which is
 // in the trash by the time the after-* hooks run.
 func TestAfterRemoveHooksRunInAFolderThatStays(t *testing.T) {
-	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nafter-workspace-remove = [\"pwd -P > $HOME/after-pwd\"]\n")
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nafter-worktree-remove = [\"pwd -P > $HOME/after-pwd\"]\n")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
@@ -209,7 +209,7 @@ func TestAfterRemoveHooksRunInAFolderThatStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(string(b)); got != s.path("src/backend") {
-		t.Errorf("after-workspace-remove ran in %s, want the repo, %s", got, s.path("src/backend"))
+		t.Errorf("after-worktree-remove ran in %s, want the repo, %s", got, s.path("src/backend"))
 	}
 }
 
@@ -245,7 +245,7 @@ func TestRemoveDeletesTheBranchOfAWorktreeDeletedByHand(t *testing.T) {
 	}
 }
 
-// Run from elsewhere, with no other workspace of the repo to find it by,
+// Run from elsewhere, with no other worktree of the repo to find it by,
 // remove can't reach the branch, and says so.
 func TestRemoveSaysWhyItKeptTheBranchOfAWorktreeDeletedByHand(t *testing.T) {
 	s := goneWorktree(t)
@@ -290,11 +290,11 @@ func TestRemoveAllowingUnpushedCommitsStillRefusesToLoseWork(t *testing.T) {
 		t.Errorf("unpushed commits on the branch: %v\n%s", err, out)
 	}
 	if s.hasRecord(wt) {
-		t.Error("the workspace is still there")
+		t.Error("the worktree is still there")
 	}
 }
 
-// forgottenWorktree is a workspace whose worktree git has lost track of:
+// forgottenWorktree is a worktree whose worktree git has lost track of:
 // its .git file points at an admin folder that isn't there.
 func forgottenWorktree(t *testing.T) (*sandbox, string) {
 	s := newSandbox(t, "")
@@ -322,7 +322,7 @@ func TestRemoveForceRemovesAWorktreeGitHasLostTrackOf(t *testing.T) {
 		t.Fatalf("wisp remove --force: %v\n%s", err, out)
 	}
 	if s.hasRecord(wt) {
-		t.Errorf("the workspace is still there\n%s", out)
+		t.Errorf("the worktree is still there\n%s", out)
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("%s is still there: %v", wt, err)

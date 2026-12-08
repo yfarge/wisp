@@ -44,7 +44,7 @@ var now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 func item(key string, live bool, agents ...*Agent) *Item {
 	repo, name, _ := strings.Cut(key, "/")
 	it := &Item{Key: key, Live: live, Created: now.Add(-48 * time.Hour),
-		Repos: []Repo{{Workspace: &task.Worktree{Name: name, RepoName: repo}, Branch: name}}}
+		Repos: []Repo{{Worktree: &task.Worktree{Name: name, RepoName: repo}, Branch: name}}}
 	it.Agents = agents
 	sortAgents(it.Agents)
 	return it
@@ -145,11 +145,11 @@ func TestSectionsInOrderWithCountsAndHiddenOnesCollapsed(t *testing.T) {
 		pos += i + len(want)
 	}
 	if strings.Contains(text, "backend/no-session") {
-		t.Error("a workspace with no session shows before . is pressed")
+		t.Error("a worktree with no session shows before . is pressed")
 	}
 	press(m, ".")
 	if !strings.Contains(strings.Join(listText(m), "\n"), "backend/no-session") {
-		t.Error(". didn't show the workspace with no session")
+		t.Error(". didn't show the worktree with no session")
 	}
 }
 
@@ -171,7 +171,7 @@ func TestAgesAlignInOneColumn(t *testing.T) {
 	}
 }
 
-func TestCursorFollowsTheWorkspaceWhenRowsReorder(t *testing.T) {
+func TestCursorFollowsTheWorktreeWhenRowsReorder(t *testing.T) {
 	m, _ := newModel(t, sample(), nil)
 	press(m, "j", "j") // old-wait → waiting → finished
 	if got := m.Selected().Key; got != "data/finished" {
@@ -216,7 +216,7 @@ func TestRightMovesIntoTheAgentsOnlyWhenThereAreSome(t *testing.T) {
 	}
 	press(m, "right")
 	if m.InAgents() {
-		t.Error("moved into the agents of a workspace with none")
+		t.Error("moved into the agents of a worktree with none")
 	}
 }
 
@@ -284,7 +284,7 @@ func TestBottomLineShowsTheKeysForWhereTheFocusIs(t *testing.T) {
 	}
 	press(m, "j")
 	if strings.Contains(bottomLine(m), "rerun setup") {
-		t.Error("s rerun setup shows for a workspace whose setup is fine")
+		t.Error("s rerun setup shows for a worktree whose setup is fine")
 	}
 	press(m, "right")
 	line = bottomLine(m)
@@ -349,7 +349,7 @@ func TestRemoveAsksFirst(t *testing.T) {
 func TestCreateAsksForANameInTheSelectedRepo(t *testing.T) {
 	m, acts := newModel(t, sample(), nil)
 	press(m, "c")
-	if !strings.Contains(bottomLine(m), "new workspace in frontend") {
+	if !strings.Contains(bottomLine(m), "new task in frontend") {
 		t.Fatalf("line = %q", bottomLine(m))
 	}
 	typed(m, "ENG-1")
@@ -385,7 +385,7 @@ func TestRemoveAllowsUnpushedCommitsSinceTheBranchStays(t *testing.T) {
 	}
 }
 
-func TestArchivePutsTheSelectedWorkspaceAway(t *testing.T) {
+func TestArchivePutsTheSelectedWorktreeAway(t *testing.T) {
 	m, acts := newModel(t, sample(), nil)
 	press(m, "a")
 	if len(acts.calls) != 1 || acts.calls[0] != "archive frontend/old-wait" {
@@ -422,7 +422,7 @@ func TestPastingIntoTheFilters(t *testing.T) {
 	}
 }
 
-func TestPastingANewWorkspaceName(t *testing.T) {
+func TestPastingANewWorktreeName(t *testing.T) {
 	m, acts := newModel(t, sample(), nil)
 	press(m, "c")
 	paste(m, "ENG-123", true)
@@ -475,9 +475,9 @@ func lineWith(lines []string, prefix string) string {
 func TestEachRepoOfATaskShowsItsOwnSetup(t *testing.T) {
 	tk := item("ENG-1", true)
 	tk.Repos = []Repo{
-		{Workspace: &task.Worktree{Name: "ENG-1", RepoName: "backend"}, Branch: "ENG-1"},
-		{Workspace: &task.Worktree{Name: "ENG-1", RepoName: "frontend"}, Branch: "ENG-1"},
-		{Workspace: &task.Worktree{Name: "ENG-1", RepoName: "data"}, Branch: "ENG-1"},
+		{Worktree: &task.Worktree{Name: "ENG-1", RepoName: "backend"}, Branch: "ENG-1"},
+		{Worktree: &task.Worktree{Name: "ENG-1", RepoName: "frontend"}, Branch: "ENG-1"},
+		{Worktree: &task.Worktree{Name: "ENG-1", RepoName: "data"}, Branch: "ENG-1"},
 	}
 	byRepo := func(w *task.Worktree) SetupState {
 		return SetupState{Failed: w.RepoName == "backend", Running: w.RepoName == "data"}
@@ -498,7 +498,7 @@ func TestEachRepoOfATaskShowsItsOwnSetup(t *testing.T) {
 	}
 }
 
-// Enter on a workspace with no session starts it, saying so meanwhile,
+// Enter on a worktree with no session starts it, saying so meanwhile,
 // then switches; but if you've moved on before it started, it stays put.
 func TestEnterStartsASessionThenSwitchesUnlessYouMovedOn(t *testing.T) {
 	newServing := func() (*Model, *fakeActions) {
@@ -544,9 +544,9 @@ func TestEscSaysWhenThereIsNowhereToGoBack(t *testing.T) {
 	}
 }
 
-// A workspace whose worktree is gone can't be started: the picker says
+// A worktree whose worktree is gone can't be started: the picker says
 // it's gone instead of offering Enter, which resume would refuse.
-func TestAWorkspaceWhoseWorktreeIsGoneIsntOfferedToStart(t *testing.T) {
+func TestAWorktreeWhoseWorktreeIsGoneIsntOfferedToStart(t *testing.T) {
 	gone := item("backend/gone", false)
 	gone.Archived = true
 	gone.Repos[0].Gone = true
@@ -629,7 +629,7 @@ func TestARestartWaitsForActionsInFlight(t *testing.T) {
 }
 
 // With no session, setup would run hidden inside the picker: s says to
-// start the workspace, whose session runs setup in its window.
+// start the worktree, whose session runs setup in its window.
 func TestRerunSetupNeedsARunningSession(t *testing.T) {
 	failed := func(*task.Worktree) SetupState { return SetupState{Failed: true} }
 	m, acts := newModel(t, []*Item{item("backend/no-session", false)}, failed)
@@ -646,7 +646,7 @@ func TestRerunSetupNeedsARunningSession(t *testing.T) {
 	}
 }
 
-// prefix + s (F12 to a serving picker) selects the workspace you opened
+// prefix + s (F12 to a serving picker) selects the worktree you opened
 // the picker from; from a session that isn't one, the first row.
 func TestOpeningThePickerSelectsWhereYouCameFrom(t *testing.T) {
 	from := "backend/waiting"
@@ -660,7 +660,7 @@ func TestOpeningThePickerSelectsWhereYouCameFrom(t *testing.T) {
 		t.Fatalf("selected %v, want %s", got, from)
 	}
 
-	from = "keep" // not a workspace's session
+	from = "keep" // not a worktree's session
 	press(m, "j", "f12")
 	var first string
 	for _, r := range m.rows() {

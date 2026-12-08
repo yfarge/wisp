@@ -1,4 +1,4 @@
-// Package pick is wisp pick, the workspace picker on prefix + s: workspaces
+// Package pick is wisp pick, the task picker on prefix + s: tasks
 // in status sections on the left, the selected one's agents on the right.
 package pick
 
@@ -19,7 +19,7 @@ import (
 	"wisp/worktree"
 )
 
-// Agent is an agent pane of a workspace's session.
+// Agent is an agent pane of a worktree's session.
 type Agent struct {
 	PaneID     string
 	TmuxPane   string
@@ -34,16 +34,16 @@ type Agent struct {
 	LastReply  string
 }
 
-// Repo is one workspace of an item: a lone workspace has one, a task one
+// Repo is one worktree of an item: a lone worktree has one, a task one
 // per repo.
 type Repo struct {
-	Workspace *task.Worktree
-	Branch    string
-	Gone      bool // its worktree folder is gone
+	Worktree *task.Worktree
+	Branch   string
+	Gone     bool // its worktree folder is gone
 }
 
-// Item is one row of the list: a session, holding a lone workspace or a
-// task's workspaces.
+// Item is one row of the list: a session, holding a lone worktree or a
+// task's worktrees.
 type Item struct {
 	Key       string // the tmux session name: repo/name, or the task name
 	SessionID string
@@ -81,7 +81,7 @@ func (it *Item) Gone() bool {
 }
 
 // Since is when the most urgent agent entered its status, or when the
-// workspace was created.
+// worktree was created.
 func (it *Item) Since() time.Time {
 	if len(it.Agents) > 0 && !it.Agents[0].Since.IsZero() {
 		return it.Agents[0].Since
@@ -98,11 +98,11 @@ func (it *Item) Since() time.Time {
 func rollUp(it *Item, now time.Time, lastCommit func(path string) time.Time) {
 	var activity, commit time.Time
 	for _, r := range it.Repos {
-		if r.Workspace.LastActivity.After(activity) {
-			activity = r.Workspace.LastActivity
+		if r.Worktree.LastActivity.After(activity) {
+			activity = r.Worktree.LastActivity
 		}
 		if !it.Live {
-			if c := lastCommit(r.Workspace.Path); c.After(commit) {
+			if c := lastCommit(r.Worktree.Path); c.After(commit) {
 				commit = c
 			}
 		}
@@ -248,7 +248,7 @@ func Load(st *store.Store) ([]*Item, error) {
 			bySession[w.TaskID] = it
 			items = append(items, it)
 		}
-		it.Repos = append(it.Repos, Repo{Workspace: w, Branch: Branch(w.Path), Gone: !worktree.IsWorktree(w.Path)})
+		it.Repos = append(it.Repos, Repo{Worktree: w, Branch: Branch(w.Path), Gone: !worktree.IsWorktree(w.Path)})
 		it.Archived = it.Archived && w.Archived
 		if w.CreatedAt.After(it.Created) {
 			it.Created = w.CreatedAt

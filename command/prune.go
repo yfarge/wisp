@@ -18,7 +18,7 @@ import (
 	"wisp/worktree"
 )
 
-// pruneCandidate is a workspace wisp prune offers to put away.
+// pruneCandidate is a worktree wisp prune offers to put away.
 type pruneCandidate struct {
 	w               *task.Worktree
 	state           string // dormant, archived, worktree gone
@@ -29,7 +29,7 @@ type pruneCandidate struct {
 }
 
 // RunPrune is `wisp prune [--yes] [--older-than <days>]`: it lists the
-// workspaces with no session untouched for 30 days, archived or not, and
+// worktrees with no session untouched for 30 days, archived or not, and
 // the records whose worktree is gone, with what removing each would lose.
 // With --yes it asks about each in turn: archive, remove or skip.
 func RunPrune(args []string) {
@@ -89,7 +89,7 @@ func pruneArgs(verb string, w *task.Worktree) []string {
 	return []string{verb, w.Address()}
 }
 
-// pruneCandidates picks the workspaces with no session whose last activity
+// pruneCandidates picks the worktrees with no session whose last activity
 // or commit is older than age, and those whose worktree is gone.
 func pruneCandidates(all []*task.Worktree, live map[string]bool, lastCommit func(string) time.Time, isWorktree func(string) bool, now time.Time, age time.Duration) []pruneCandidate {
 	var out []pruneCandidate
@@ -176,7 +176,7 @@ func workLine(c pruneCandidate) string {
 }
 
 // askEach asks about each candidate in turn. Removing goes through wisp
-// remove's checks: prune never forces, so a workspace with work on it can
+// remove's checks: prune never forces, so a worktree with work on it can
 // only be archived or skipped here.
 func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb string, c pruneCandidate) error) {
 	r := bufio.NewReader(in)
