@@ -88,7 +88,7 @@ func taskRepos(cwd string) ([]taskhook.RepoDir, error) {
 
 // runRepoHook runs a repo's hook command as Claude Code would: with sh,
 // in the repo's folder, CLAUDE_PROJECT_DIR set to it and the call on
-// stdin. Past its timeout (60s when none is given) the hook and anything
+// stdin. Past its timeout (600s when none is given) the hook and anything
 // it started are killed, and it fails without blocking.
 func runRepoHook(command, dir string, stdin []byte, timeout time.Duration) (int, []byte, []byte) {
 	if timeout <= 0 {

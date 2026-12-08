@@ -31,9 +31,9 @@ type Result struct {
 // or denying it.
 type Block struct{ Repo, Hook, Target string }
 
-// DefaultTimeout is a hook's timeout when its settings give none, as in
-// Claude Code.
-const DefaultTimeout = 60 * time.Second
+// DefaultTimeout is a hook's timeout when its settings give none: Claude
+// Code's default for command hooks.
+const DefaultTimeout = 600 * time.Second
 
 // SettingsFile is where a worktree keeps its Claude Code settings.
 const SettingsFile = ".claude/settings.json"
@@ -120,19 +120,32 @@ func repoHooks(settings func(dir string) ([]byte, error), dir, event, tool strin
 	return out
 }
 
-// matches reports whether a hook matcher takes a tool: "", "*" take every
-// tool; otherwise it's a regular expression that must match the whole
-// name (Edit|Write, mcp__linear__.*), or the name itself when it isn't one.
+// matches reports whether a hook matcher takes a tool, by Claude Code's
+// rules: "" and "*" take every tool; a matcher of only letters, digits,
+// _, -, spaces, commas and | is a list of exact names (Edit|Write,
+// "Edit, Write"); anything else is an unanchored regular expression
+// (Edit.* takes NotebookEdit, ^Notebook any Notebook tool). A matcher
+// that isn't a valid expression takes only the tool of that name.
 func matches(matcher, tool string) bool {
 	if matcher == "" || matcher == "*" {
 		return true
 	}
-	re, err := regexp.Compile("^(?:" + matcher + ")$")
+	if plainMatcher.MatchString(matcher) {
+		for _, name := range strings.FieldsFunc(matcher, func(r rune) bool { return r == '|' || r == ',' }) {
+			if strings.TrimSpace(name) == tool {
+				return true
+			}
+		}
+		return false
+	}
+	re, err := regexp.Compile(matcher)
 	if err != nil {
 		return matcher == tool
 	}
 	return re.MatchString(tool)
 }
+
+var plainMatcher = regexp.MustCompile(`^[A-Za-z0-9_\- ,|]+$`)
 
 // combined gathers the hooks' answers into one.
 type combined struct {

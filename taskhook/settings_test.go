@@ -59,7 +59,7 @@ func TestTaskSettingsHasOnlyTheBaseAndTheRouter(t *testing.T) {
 			t.Fatalf("%s router entries = %+v, want one", event, hooks[event])
 		}
 		r := routers[0]
-		if r.Matcher != "*" || len(r.Hooks) != 1 || r.Hooks[0].Type != "command" || r.Hooks[0].Command != quoted+" _hook "+event {
+		if r.Matcher != "*" || len(r.Hooks) != 1 || r.Hooks[0].Type != "command" || r.Hooks[0].Command != quoted+" _hook "+event || r.Hooks[0].Timeout != 1800 {
 			t.Errorf("%s router = %+v", event, r)
 		}
 	}

@@ -220,8 +220,8 @@ func TestRouteRunsHooksInTheirRepo(t *testing.T) {
 			t.Errorf("%s got stdin %s, want the call's input", r.command, r.stdin)
 		}
 	}
-	if f.runs[0].timeout != 60*time.Second || f.runs[1].timeout != 5*time.Second {
-		t.Errorf("timeouts = %v, %v; want the 60s default and the hook's 5s", f.runs[0].timeout, f.runs[1].timeout)
+	if f.runs[0].timeout != 600*time.Second || f.runs[1].timeout != 5*time.Second {
+		t.Errorf("timeouts = %v, %v; want Claude Code's 600s default and the hook's 5s", f.runs[0].timeout, f.runs[1].timeout)
 	}
 }
 
@@ -386,5 +386,39 @@ func TestRouteSkipsARepoWithNoSettings(t *testing.T) {
 	in := input(t, call("Edit", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, taskDir))
 	if res := Route("PreToolUse", in, featRepos, f.readSettings, f.run); res.Exit != 0 || len(res.Stdout) != 0 {
 		t.Errorf("Exit = %d, stdout %s; want 0 and nothing", res.Exit, res.Stdout)
+	}
+}
+
+func TestMatchersFollowClaudeCode(t *testing.T) {
+	cases := []struct {
+		matcher, tool string
+		want          bool
+	}{
+		{"Edit|Write", "Edit", true},
+		{"Edit|Write", "Write", true},
+		{"Edit|Write", "MultiEdit", false},
+		{"Edit, Write", "Edit", true},
+		{"Edit, Write", "Write", true},
+		{"Edit | Write", "Write", true},
+		{"Edit | Write", "Read", false},
+		{"Edit.*", "NotebookEdit", true},
+		{"Edit.*", "MultiEdit", true},
+		{"Edit.*", "Edit", true},
+		{"Edit.*", "Read", false},
+		{"^Notebook", "NotebookEdit", true},
+		{"^Notebook", "Read", false},
+		{"mcp__.*", "mcp__linear__save_issue", true},
+		{"mcp__.*", "Bash", false},
+		{"Bash", "Bash", true},
+		{"Bash", "BashOutput", false},
+		{"*", "Anything", true},
+		{"", "Anything", true},
+		{"Edit(", "Edit(", true}, // not a valid regex: the name itself
+		{"Edit(", "Edit", false},
+	}
+	for _, c := range cases {
+		if got := matches(c.matcher, c.tool); got != c.want {
+			t.Errorf("matches(%q, %q) = %v, want %v", c.matcher, c.tool, got, c.want)
+		}
 	}
 }

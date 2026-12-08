@@ -13,9 +13,10 @@ import (
 )
 
 // RouterTimeout is how long Claude Code gives the router, in seconds. The
-// router runs a repo's hooks one after another, each within its own
-// timeout, so it gets longer than any one of them.
-const RouterTimeout = 600
+// router runs the repos' hooks one after another, each within its own
+// timeout (600s by default), so it gets longer than any one of them:
+// Claude Code killing the router would let the call through unchecked.
+const RouterTimeout = 1800
 
 // ToolEvents are the events the router is registered for: the ones about
 // a tool call, which can be routed to a repo.
