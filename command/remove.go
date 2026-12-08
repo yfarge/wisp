@@ -274,6 +274,9 @@ func cleanup(name string, deleteBranch bool) {
 	branch, repoDir := "", ""
 	if isWorktree {
 		repoDir = mainCheckout(ws.WorktreePath)
+		if repoDir == "" {
+			repoDir = findRepoOf(st, ws) // git has lost track of the worktree
+		}
 		if deleteBranch {
 			branch = pick.Branch(ws.WorktreePath)
 		}
@@ -352,9 +355,10 @@ func cleanup(name string, deleteBranch bool) {
 		}
 	}
 
-	// git forgets a worktree deleted by hand, so its branch is free and a
-	// workspace of the same name can be made again.
-	if !isWorktree && repoDir != "" {
+	// git forgets a worktree deleted by hand, or one trashed while its .git
+	// file pointed elsewhere, so its branch is free and a workspace of the
+	// same name can be made again.
+	if repoDir != "" {
 		worktree.ForgetMissing(repoDir, ws.WorktreePath)
 	}
 

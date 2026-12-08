@@ -94,6 +94,27 @@ func TestTrashRefusesAWorktreeWhoseAdminFolderPointsElsewhere(t *testing.T) {
 	}
 }
 
+// A worktree whose admin folder is gone (deleted by hand, or git pruned
+// it) is one git no longer knows: Trash moves it like a plain folder.
+func TestTrashMovesAWorktreeGitHasForgotten(t *testing.T) {
+	_, clone, _ := remoteRepos(t)
+	dir := t.TempDir()
+	wt := filepath.Join(dir, "wt")
+	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
+	os.RemoveAll(filepath.Join(clone, ".git", "worktrees", "wt"))
+
+	got, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-feat", trashNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("%s is still there: %v", wt, err)
+	}
+	if _, err := os.Stat(filepath.Join(got, ".git")); err != nil {
+		t.Errorf("the folder didn't move: %v", err)
+	}
+}
+
 func TestTrashForgetsAWorktreeWithRelativePaths(t *testing.T) {
 	_, clone, _ := remoteRepos(t)
 	dir := t.TempDir()

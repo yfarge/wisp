@@ -50,8 +50,9 @@ func Trash(path, trashDir, label string, now time.Time) (string, error) {
 
 // adminDir is the worktree's folder in the repo's .git/worktrees, read
 // from its .git file before the worktree moves. It's "" for a folder that
-// isn't a git checkout, and an error for a main checkout, which holds the
-// whole repository. It's an error too when the admin folder doesn't
+// isn't a git checkout, or one git has lost track of (its admin folder is
+// gone), and an error for a main checkout, which holds the whole
+// repository. It's an error too when the admin folder doesn't
 // point back at this worktree, so a worktree git would still have
 // registered is never trashed, and another worktree's admin folder is
 // never deleted.
@@ -69,6 +70,9 @@ func adminDir(path string) (string, error) {
 	}
 	if !filepath.IsAbs(admin) {
 		admin = filepath.Join(path, admin)
+	}
+	if _, err := os.Stat(admin); errors.Is(err, fs.ErrNotExist) {
+		return "", nil // git has no record of it to keep or delete
 	}
 	back, err := os.ReadFile(filepath.Join(admin, "gitdir"))
 	if err != nil {

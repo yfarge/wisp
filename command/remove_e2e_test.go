@@ -293,3 +293,58 @@ func TestRemoveAllowingUnpushedCommitsStillRefusesToLoseWork(t *testing.T) {
 		t.Error("the workspace is still there")
 	}
 }
+
+// forgottenWorktree is a workspace whose worktree git has lost track of:
+// its .git file points at an admin folder that isn't there.
+func forgottenWorktree(t *testing.T) (*sandbox, string) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	return s, s.path("worktrees/backend/feat")
+}
+
+// git can't say what's unsaved in a worktree it has lost track of, so
+// remove refuses it without --force, and with --force removes it.
+func TestRemoveForceRemovesAWorktreeGitHasLostTrackOf(t *testing.T) {
+	s, wt := forgottenWorktree(t)
+	os.RemoveAll(s.path("src/backend/.git/worktrees/feat"))
+
+	if out, err := s.wisp(s.home, "remove", "backend/feat"); err == nil {
+		t.Fatalf("removed without --force a worktree git can't check:\n%s", out)
+	}
+	if !s.hasRecord(wt) {
+		t.Fatal("the refused remove dropped the record")
+	}
+	out, err := s.wisp(s.home, "remove", "--force", "backend/feat")
+	if err != nil {
+		t.Fatalf("wisp remove --force: %v\n%s", err, out)
+	}
+	if s.hasRecord(wt) {
+		t.Errorf("the workspace is still there\n%s", out)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("%s is still there: %v", wt, err)
+	}
+	if s.hasSession("backend/feat") {
+		t.Error("its session is still running")
+	}
+}
+
+// When the repo still records the worktree but the worktree's .git file
+// points elsewhere (the repo moved, say), remove makes git forget it, so
+// its branch is free again.
+func TestRemoveForceFreesTheBranchOfAWorktreeThatLostItsRepo(t *testing.T) {
+	s, wt := forgottenWorktree(t)
+	s.write("worktrees/backend/feat/.git", "gitdir: "+s.path("moved/backend/.git/worktrees/feat")+"\n")
+	src := s.path("src/backend")
+
+	if out, err := s.wisp(src, "remove", "--force", "feat"); err != nil {
+		t.Fatalf("wisp remove --force: %v\n%s", err, out)
+	}
+	if list := s.run(src, "git", "worktree", "list"); strings.Contains(list, wt) {
+		t.Errorf("git still lists the worktree:\n%s", list)
+	}
+	s.run(src, "git", "branch", "-D", "feat") // git no longer thinks it's checked out
+}
