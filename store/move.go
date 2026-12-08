@@ -106,7 +106,7 @@ func copyDatabase(oldDir, tmp, newDir string) (damaged bool, err error) {
 
 // moveLogPaths points the setup runs' logs in oldLogs at newLogs.
 func moveLogPaths(dbPath, oldLogs, newLogs string) error {
-	db, err := sql.Open("sqlite", "file:"+dbPath)
+	db, err := sql.Open("sqlite", fileURI(dbPath, ""))
 	if err != nil {
 		return err
 	}
@@ -190,7 +190,7 @@ func notMovedYet(name string) string {
 }
 
 func vacuumInto(from, to string) error {
-	db, err := sql.Open("sqlite", "file:"+from+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", fileURI(from, "_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return err
 	}

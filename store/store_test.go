@@ -37,6 +37,30 @@ func TestOpenCreatesPrivateFolderAndFile(t *testing.T) {
 	}
 }
 
+// The path goes into a file: URI; characters that mean something there
+// are still part of the path.
+func TestOpenUsesThePathAsItIs(t *testing.T) {
+	for _, dir := range []string{"hash#dir", "q?mark", "pct%20dir", "a space"} {
+		p := filepath.Join(t.TempDir(), dir, "wisp.db")
+		st, err := Open(p)
+		if err != nil {
+			t.Errorf("%s: %v", dir, err)
+			continue
+		}
+		if _, err := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+			t.Errorf("%s: %v", dir, err)
+		}
+		st.Close()
+		if fi, err := os.Stat(p); err != nil || fi.Size() == 0 {
+			t.Errorf("%s: nothing written to %s", dir, p)
+		}
+		entries, _ := os.ReadDir(filepath.Dir(filepath.Dir(p)))
+		if len(entries) != 1 {
+			t.Errorf("%s: files beside the state folder: %v", dir, entries)
+		}
+	}
+}
+
 func TestOpenAppliesSettings(t *testing.T) {
 	st, err := Open(testPath(t))
 	if err != nil {

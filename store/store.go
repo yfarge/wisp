@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,7 +100,14 @@ func dsn(path string) string {
 	for _, p := range pragmas {
 		q += "&_pragma=" + p
 	}
-	return "file:" + path + "?" + q
+	return fileURI(path, q)
+}
+
+// fileURI is a file: URI for the database at path, with query. The path is
+// escaped: a # or ? in it would end it, and a % would start an escape.
+func fileURI(path, query string) string {
+	u := url.URL{Scheme: "file", Path: path, RawQuery: query}
+	return u.String()
 }
 
 // isDamaged reports SQLITE_CORRUPT (11) and SQLITE_NOTADB (26).
