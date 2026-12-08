@@ -245,6 +245,11 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 	fresh := !tmux.SessionExists(name) && len(old) == 0
 	if !tmux.SessionExists(name) && len(old) > 0 {
 		// A stopped task comes back as it was before the new repo joins.
+		// Archiving applies to the whole task, so a task brought back is
+		// no longer archived, as wisp resume does.
+		if err := workspace.SetArchived(st, old[0].SessionID, false); err != nil {
+			fatal("%v", err)
+		}
 		row, _ := session.Get(st, old[0].SessionID)
 		starts, err := buildSession(st, cfg, old, row.Snapshot, loadRecords(st, []string{old[0].SessionID}))
 		if err != nil {
