@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"wisp/config"
 	"wisp/session"
+	"wisp/store"
 	"wisp/tmux"
 	"wisp/workspace"
 	"wisp/worktree"
@@ -152,6 +154,9 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 		baseRef = cfg.DefaultBaseRef
 	}
 	folder := filepath.Join(cfg.WorktreeDir, name)
+	if err := refuseRepoName(st, name, repos); err != nil {
+		fatal("%v", err)
+	}
 
 	var members []*workspace.Workspace
 	if ws, err := workspace.ResolveSession(st, name, ""); err == nil && ws[0].InTask && ws[0].Session == name {
@@ -322,4 +327,20 @@ func linkClaudeSettings(cfg *config.Config, folder string) {
 			fmt.Fprintf(os.Stderr, "wisp: warning: linking %s: %v\n", link, err)
 		}
 	}
+}
+
+// refuseRepoName keeps a task from being named like a repo: a repo's lone
+// workspaces live in worktree_dir/<repo>, which would be the task's folder
+// too, and removing the task would take them with it.
+func refuseRepoName(st *store.Store, name string, repos []string) error {
+	taken := slices.Contains(repos, name)
+	if all, err := workspace.List(st); err == nil {
+		for _, w := range all {
+			taken = taken || w.RepoName == name
+		}
+	}
+	if taken {
+		return fmt.Errorf("%s is a repo's name, and its workspaces' folder; name the task something else", name)
+	}
+	return nil
 }

@@ -63,6 +63,11 @@ func RunRename(args []string) {
 
 	// Every collision, before anything changes.
 	conflicts := workspace.RenameConflicts(st, members, newName, newSession)
+	if first.InTask {
+		if err := refuseRepoName(st, newName, nil); err != nil {
+			conflicts = append(conflicts, err.Error())
+		}
+	}
 	if _, err := os.Lstat(newFolder); err == nil {
 		conflicts = append(conflicts, newFolder+" already exists")
 	}

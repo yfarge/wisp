@@ -3,6 +3,7 @@ package command
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -249,11 +250,19 @@ func cleanup(name string, deleteBranch bool) {
 		hookDir, _ = os.Getwd()
 	}
 
-	// What --delete-branch needs, read while the worktree is there.
+	// Read while the worktree is there: the repo, where the after-* hooks
+	// run (remove is often run from inside the worktree, which goes to the
+	// trash), and the branch, for --delete-branch.
 	branch, repoDir := "", ""
+	if isWorktree {
+		repoDir = mainCheckout(ws.WorktreePath)
+	}
 	if deleteBranch && isWorktree {
 		branch = pick.Branch(ws.WorktreePath)
-		repoDir = mainCheckout(ws.WorktreePath)
+	}
+	afterDir := repoDir
+	if afterDir == "" {
+		afterDir, _ = os.UserHomeDir()
 	}
 
 	if err := runHooks("before-workspace-remove", cfg, repoHooks, hookDir, hookEnv); err != nil {
@@ -320,7 +329,7 @@ func cleanup(name string, deleteBranch bool) {
 		}
 	}
 
-	if branch != "" && repoDir != "" {
+	if deleteBranch && branch != "" && repoDir != "" {
 		if err := worktree.DeleteMergedBranch(repoDir, branch, cfg.DefaultBaseRef); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: kept branch %s: %v\n", branch, err)
 		} else {
@@ -336,21 +345,20 @@ func cleanup(name string, deleteBranch bool) {
 	}
 
 	if ws.InTask && others == 0 && insideDir(ws.Folder, cfg.WorktreeDir) {
-		os.RemoveAll(ws.Folder) // the task folder, with its .claude link
+		records, _ := workspace.List(st)
+		removeTaskFolder(ws.Folder, records)
+	}
+	if sessionEnded {
+		if err := runHooks("after-session-remove", cfg, repoHooks, afterDir, hookEnv); err != nil {
+			fatal("%v", err)
+		}
+	}
+	if err := runHooks("after-workspace-remove", cfg, repoHooks, afterDir, hookEnv); err != nil {
+		fatal("%v", err)
 	}
 	if trashed {
 		startPurge(cfg)
 		fmt.Printf("wisp: deleting its files in the background (log: %s)\n", purgeLog())
-	}
-	if sessionEnded {
-		cwd, _ := os.Getwd()
-		if err := runHooks("after-session-remove", cfg, repoHooks, cwd, hookEnv); err != nil {
-			fatal("%v", err)
-		}
-	}
-	cwd, _ := os.Getwd()
-	if err := runHooks("after-workspace-remove", cfg, repoHooks, cwd, hookEnv); err != nil {
-		fatal("%v", err)
 	}
 	fmt.Printf("wisp: removed workspace '%s'\n", name)
 }
@@ -407,4 +415,58 @@ func closeRepoWindows(session, repo string) {
 // its name is repo:window, such as backend:server.
 func isRepoWindow(window, repo string) bool {
 	return strings.HasPrefix(window, repo+":")
+}
+
+// removeTaskFolder deletes a task's folder once its last workspace went.
+// Its worktrees are in the trash by then, so what's left is its .claude
+// link and whatever was made at its top. But when it holds a worktree that
+// isn't the task's, or another record's path, only the .claude link and
+// empty folders go.
+func removeTaskFolder(folder string, records []*workspace.Workspace) {
+	if !holdsOtherWork(folder, records) {
+		os.RemoveAll(folder)
+		return
+	}
+	os.RemoveAll(filepath.Join(folder, ".claude"))
+	removeEmptyDirs(folder)
+	fmt.Fprintf(os.Stderr, "wisp: left %s: it holds a worktree that isn't the task's\n", folder)
+}
+
+// holdsOtherWork reports whether a record's worktree lies in folder, or a
+// git checkout does, two levels down at most.
+func holdsOtherWork(folder string, records []*workspace.Workspace) bool {
+	for _, w := range records {
+		if insideDir(w.WorktreePath, folder) {
+			return true
+		}
+	}
+	found := false
+	filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil
+		case d.Name() == ".git":
+			found = true
+			return filepath.SkipAll
+		case d.IsDir() && strings.Count(strings.TrimPrefix(p, folder), string(filepath.Separator)) >= 2:
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return found
+}
+
+// removeEmptyDirs removes the empty folders under dir, and dir if it ends
+// up empty.
+func removeEmptyDirs(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			removeEmptyDirs(filepath.Join(dir, e.Name()))
+		}
+	}
+	os.Remove(dir) // fails, as it should, unless it's empty
 }

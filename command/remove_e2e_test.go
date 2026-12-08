@@ -1,6 +1,7 @@
 package command
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -118,5 +119,76 @@ func TestRemoveRefusesAMainCheckout(t *testing.T) {
 	}
 	if !exists(filepath.Join(wt, ".git", "HEAD")) {
 		t.Error("the repository went")
+	}
+}
+
+// worktree_dir/<repo> holds a repo's lone workspaces: a task of that name
+// would share the folder.
+func TestATaskCantBeNamedLikeARepo(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	s.repo("frontend")
+	out, err := s.wisp(s.path("src/backend"), "add", "frontend", "--repos", "backend,frontend", "--no-attach")
+	if err == nil || !strings.Contains(out, "repo") {
+		t.Errorf("wisp add frontend --repos …: err = %v, want a refusal\n%s", err, out)
+	}
+}
+
+// Removing a task's last workspace deletes its folder, but never a
+// worktree in it that wisp didn't put there.
+func TestRemovingATaskFolderKeepsWorktreesThatArentItsOwn(t *testing.T) {
+	folder := t.TempDir()
+	os.MkdirAll(filepath.Join(folder, ".claude"), 0o755)
+	os.MkdirAll(filepath.Join(folder, "backend"), 0o755) // emptied by the trash
+	stray := filepath.Join(folder, "feat")
+	os.MkdirAll(stray, 0o755)
+	os.WriteFile(filepath.Join(stray, ".git"), []byte("gitdir: /elsewhere\n"), 0o644)
+	os.WriteFile(filepath.Join(stray, "work.txt"), []byte("unsaved"), 0o644)
+
+	removeTaskFolder(folder, nil)
+	if !exists(filepath.Join(stray, "work.txt")) {
+		t.Fatal("deleted another worktree in the task folder")
+	}
+	if exists(filepath.Join(folder, ".claude")) || exists(filepath.Join(folder, "backend")) {
+		t.Error("left the task's own .claude link or an empty folder")
+	}
+
+	plain := t.TempDir()
+	os.WriteFile(filepath.Join(plain, "notes.md"), []byte("an agent's notes"), 0o644)
+	removeTaskFolder(plain, nil)
+	if exists(plain) {
+		t.Error("a task folder holding no worktree stays")
+	}
+}
+
+func TestATaskCantBeRenamedLikeARepo(t *testing.T) {
+	s := taskSandbox(t, "")
+	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
+		t.Fatalf("wisp archive: %v\n%s", err, out)
+	}
+	out, err := s.wisp(s.home, "rename", "ENG-1", "backend")
+	if err == nil || !strings.Contains(out, "repo") {
+		t.Errorf("wisp rename ENG-1 backend: err = %v, want a refusal\n%s", err, out)
+	}
+}
+
+// Typed in the workspace's own pane, remove runs in the worktree, which is
+// in the trash by the time the after-* hooks run.
+func TestAfterRemoveHooksRunInAFolderThatStays(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nafter-workspace-remove = [\"pwd -P > $HOME/after-pwd\"]\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	wt := s.path("worktrees/backend/feat")
+	if out, err := s.wisp(wt, "remove", "--force", "feat"); err != nil {
+		t.Fatalf("wisp remove: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(s.path("after-pwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(b)); got != s.path("src/backend") {
+		t.Errorf("after-workspace-remove ran in %s, want the repo, %s", got, s.path("src/backend"))
 	}
 }
