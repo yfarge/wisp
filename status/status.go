@@ -392,6 +392,18 @@ func Events(st *store.Store, paneID string, limit int) ([]Event, error) {
 	return out, rows.Err()
 }
 
+// LastUsed is when a pane's agent last reported through a hook or you last
+// looked at the pane, from the events of the last Retention; zero when
+// neither happened. Unlike status_since it isn't moved by the check, which
+// clears every pane's status when tmux dies.
+func LastUsed(st *store.Store, paneID string) time.Time {
+	var at sql.NullString
+	st.DB.QueryRow(`SELECT MAX(at) FROM status_events WHERE pane_id = ? AND source IN (?, ?)`,
+		paneID, SourceHook, SourceFocus).Scan(&at)
+	t, _ := time.Parse(time.RFC3339Nano, at.String)
+	return t
+}
+
 // PruneEvents deletes events older than Retention.
 func PruneEvents(st *store.Store, now time.Time) error {
 	_, err := st.DB.Exec(`DELETE FROM status_events WHERE at < ?`, store.Stamp(now.Add(-Retention)))

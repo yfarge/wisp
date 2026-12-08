@@ -345,15 +345,35 @@ func loadRecords(st *store.Store, sessionIDs []string) map[string]*restore.Recor
 					rec.TranscriptGone = true
 				}
 			}
-			if p, _ := status.Get(st, r.PaneID); p != nil {
-				rec.Active = p.StatusSince
-			}
+			rec.Active = status.LastUsed(st, r.PaneID)
 			recs[r.PaneID] = rec
 			list = append(list, rec)
 		}
 	}
+	// Agents running now keep their conversations.
+	live, _ := tmux.ListPanes()
+	running, _ := status.Recorded(st)
+	for _, r := range running {
+		if recs[r.PaneID] != nil || !isLive(r, live) {
+			continue
+		}
+		if a, _ := status.GetAgent(st, r.PaneID); a.SessionID != "" {
+			list = append(list, &restore.Record{PaneID: r.PaneID, SessionID: a.SessionID, Live: true})
+		}
+	}
 	restore.Dedupe(list)
 	return recs
+}
+
+// isLive reports whether a recorded pane is one of tmux's panes now: the
+// same %N, carrying the same @ws_pane (a new tmux server reuses %N).
+func isLive(r status.Resume, panes []tmux.Pane) bool {
+	for _, p := range panes {
+		if p.ID == r.TmuxPane && p.WsPane == r.PaneID {
+			return true
+		}
+	}
+	return false
 }
 
 func exists(p string) bool {

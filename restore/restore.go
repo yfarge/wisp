@@ -51,8 +51,9 @@ type Record struct {
 	Cwd            string
 	Tried          bool // tried in an earlier restore and never re-recorded
 	TranscriptGone bool
-	Duplicate      bool // another pane resumes the same conversation
-	Active         time.Time
+	Duplicate      bool      // another pane resumes the same conversation
+	Active         time.Time // when the pane was last used
+	Live           bool      // the pane is running now, its agent in the conversation
 }
 
 // values is how many values a claude flag takes after it.
@@ -233,15 +234,17 @@ func allowed(program string, allow []string) bool {
 	return false
 }
 
-// Dedupe marks every pane but the most recently active one on each
-// conversation, so two panes never write to one conversation.
+// Dedupe marks every pane but one on each conversation, so two panes never
+// write to one conversation: a live pane keeps it, else the most recently
+// active one.
 func Dedupe(recs []*Record) {
 	latest := map[string]*Record{}
 	for _, r := range recs {
 		if r.SessionID == "" {
 			continue
 		}
-		if cur, ok := latest[r.SessionID]; !ok || r.Active.After(cur.Active) {
+		cur, ok := latest[r.SessionID]
+		if !ok || (r.Live && !cur.Live) || (r.Live == cur.Live && r.Active.After(cur.Active)) {
 			latest[r.SessionID] = r
 		}
 	}

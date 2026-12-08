@@ -197,3 +197,55 @@ func TestResumeFailedTellsASlowStartFromAnExit(t *testing.T) {
 		}
 	}
 }
+
+// Two panes on one conversation: the one you used last resumes it. After
+// tmux dies, every pane's status is cleared in whatever order; that order
+// mustn't decide. And a conversation a running pane is in stays there.
+func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"s1", "s2"} {
+		if _, err := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES (?, ?, '/w')", id, "backend/"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(pane, session, conversation string) {
+		status.Register(st, status.Pane{ID: pane, SessionID: session})
+		status.SetResume(st, pane, status.Resume{Command: []string{"claude", "--resume", conversation}})
+		status.SaveAgent(st, pane, status.AgentInfo{SessionID: conversation})
+	}
+	hook := func(pane string, s status.Status) {
+		if _, err := status.Set(st, status.Change{PaneID: pane, Status: s, Source: status.SourceHook}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// p1 and p2 share conversation c; you used p2 last. The check then
+	// cleared p2's status before p1's.
+	record("p1", "s1", "c")
+	record("p2", "s1", "c")
+	hook("p1", status.Working)
+	hook("p2", status.Working)
+	status.Detach(st, "p2", status.SourceCheck)
+	status.Detach(st, "p1", status.SourceCheck)
+	// p3 (being restored) and p4 (running now, in s2) share conversation d.
+	record("p3", "s1", "d")
+	record("p4", "s2", "d")
+	live := s.tmux("display-message", "-p", "-t", "keep", "#{pane_id}")
+	s.tmux("set-option", "-p", "-t", live, "@ws_pane", "p4")
+	if _, err := st.DB.Exec("UPDATE panes SET tmux_pane = ? WHERE id = 'p4'", live); err != nil {
+		t.Fatal(err)
+	}
+
+	recs := loadRecords(st, []string{"s1"})
+	if recs["p2"].Duplicate || !recs["p1"].Duplicate {
+		t.Errorf("p1 duplicate %v, p2 duplicate %v: want p2, used last, to resume", recs["p1"].Duplicate, recs["p2"].Duplicate)
+	}
+	if !recs["p3"].Duplicate {
+		t.Error("p3 resumes a conversation p4 is running")
+	}
+}
