@@ -118,7 +118,10 @@ func (a *pickActions) setupState(w *workspace.Workspace) pick.SetupState {
 }
 
 // opener is what prefix + s recorded: the client, the session it came
-// from, and that client's last session before it.
+// from, and that client's last session before it. There's one, for the
+// one picker: with two clients on the picker, Enter and Esc act for the
+// one that opened it last, since the picker can't tell which client a
+// key came from.
 type opener struct{ client, prev, last string }
 
 func pickOpener() opener {
