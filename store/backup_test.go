@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -102,6 +103,105 @@ func TestRestorePutsBackBackedUpRows(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("sessions after restore = %d, want 1", n)
+	}
+}
+
+// Hooks open the database all the time, wisp db restore included: the
+// restore still succeeds and leaves the backup's rows in place, never an
+// empty database.
+func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
+	for round := 0; round < 20; round++ {
+		p := testPath(t)
+		st, err := Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
+			t.Fatal(err)
+		}
+		backup, err := st.Backup(day(7))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.DB.Exec("DELETE FROM sessions")
+		st.Close()
+
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
+		for g := 0; g < 4; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if hook, err := Open(p); err == nil {
+						hook.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", NewID(), NewID())
+						hook.Close()
+					}
+				}
+			}()
+		}
+		time.Sleep(5 * time.Millisecond)
+		_, restoreErr := Restore(p, backup)
+		close(stop)
+		wg.Wait()
+		if restoreErr != nil {
+			t.Fatalf("round %d: Restore: %v", round, restoreErr)
+		}
+
+		st, err = Open(p)
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		var kept int
+		st.DB.QueryRow("SELECT COUNT(*) FROM sessions WHERE id = 'kept'").Scan(&kept)
+		st.Close()
+		if kept != 1 {
+			t.Fatalf("round %d: the backup's row isn't in the restored database", round)
+		}
+	}
+}
+
+// A damaged database can't be restored through SQLite; its file is
+// replaced, and kept.
+func TestRestoreReplacesADamagedDatabase(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := st.Backup(day(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	os.Remove(p + "-wal")
+	os.Remove(p + "-shm")
+	os.WriteFile(p, []byte("damaged"), 0o600)
+
+	replaced, err := Restore(p, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(replaced); string(b) != "damaged" {
+		t.Errorf("the replaced file holds %q", b)
+	}
+	st, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var kept int
+	st.DB.QueryRow("SELECT COUNT(*) FROM sessions WHERE id = 'kept'").Scan(&kept)
+	if kept != 1 {
+		t.Error("the backup's row isn't in the restored database")
 	}
 }
 

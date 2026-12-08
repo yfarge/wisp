@@ -26,7 +26,8 @@ func RunDB(args []string) {
 		backup = latest
 	}
 
-	// Never open the database here: it may be the damaged file.
+	// Not openStore: the database may be damaged, and its daily backup
+	// would become the newest backup, a copy of the database being replaced.
 	replaced, err := store.Restore(path, backup)
 	if err != nil {
 		fatal("restoring %s: %v", backup, err)
