@@ -1507,8 +1507,11 @@ func parseShell(command string) shell {
 				inWord = false
 			}
 			endWord()
+			// The operator ends before a < or > that opens a process
+			// substitution: >|>(sh) is >| then >(sh).
 			j := i + 1
-			for j < len(s) && strings.IndexByte("<>&|", s[j]) >= 0 && j-i < 3 {
+			for j < len(s) && strings.IndexByte("<>&|", s[j]) >= 0 && j-i < 3 &&
+				!((s[j] == '<' || s[j] == '>') && j+1 < len(s) && s[j+1] == '(') {
 				j++
 			}
 			op := s[i:j]
