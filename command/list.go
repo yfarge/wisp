@@ -12,6 +12,7 @@ import (
 	"wisp/pick"
 	"wisp/tmux"
 	"wisp/workspace"
+	"wisp/worktree"
 )
 
 type listEntry struct {
@@ -23,6 +24,7 @@ type listEntry struct {
 	Number     int    `json:"number,omitempty"`
 	Archived   bool   `json:"archived"`
 	Dormant    bool   `json:"dormant"`
+	Missing    bool   `json:"missing"` // its worktree folder is gone
 }
 
 // RunList is `wisp list [--all] [--json]`. Archived workspaces show only
@@ -59,6 +61,7 @@ func RunList(args []string) {
 			Number:     ws.Number,
 			Archived:   ws.Archived,
 			Dormant:    !ws.Archived && workspace.Dormant(now, workspace.DormantAfter, live, ws.LastActivity, commit),
+			Missing:    !worktree.IsWorktree(ws.WorktreePath),
 		})
 	}
 	entries = visible(entries, all)
@@ -90,6 +93,8 @@ func printTable(out io.Writer, entries []listEntry) {
 	for _, e := range entries {
 		state := "no session"
 		switch {
+		case e.Missing:
+			state = "worktree gone"
 		case e.Archived:
 			state = "archived"
 		case e.TmuxActive:

@@ -542,6 +542,29 @@ func TestEscSaysWhenThereIsNowhereToGoBack(t *testing.T) {
 	}
 }
 
+// A workspace whose worktree is gone can't be started: the picker says
+// it's gone instead of offering Enter, which resume would refuse.
+func TestAWorkspaceWhoseWorktreeIsGoneIsntOfferedToStart(t *testing.T) {
+	gone := item("backend/gone", false)
+	gone.Archived = true
+	gone.Repos[0].Gone = true
+	m, acts := newModel(t, []*Item{gone}, nil)
+	press(m, ".")
+	if l := lineWith(detailLines(m), "backend "); !strings.Contains(l, "worktree gone") {
+		t.Errorf("repo line %q doesn't say the worktree is gone", l)
+	}
+	if view := ansi.Strip(m.View()); strings.Contains(view, "Enter resumes it") {
+		t.Errorf("detail offers Enter for a gone worktree:\n%s", view)
+	}
+	if line := bottomLine(m); strings.Contains(line, "enter resume") {
+		t.Errorf("bottom line %q offers Enter", line)
+	}
+	press(m, "enter")
+	if len(acts.calls) != 0 || !strings.Contains(bottomLine(m), "x removes it") {
+		t.Errorf("enter: calls %q, line %q", acts.calls, bottomLine(m))
+	}
+}
+
 // With no session, setup would run hidden inside the picker: s says to
 // start the workspace, whose session runs setup in its window.
 func TestRerunSetupNeedsARunningSession(t *testing.T) {

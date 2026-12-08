@@ -12,6 +12,7 @@ import (
 	"wisp/store"
 	"wisp/tmux"
 	"wisp/workspace"
+	"wisp/worktree"
 )
 
 // RunInfo is `wisp info <name>`: what the picker leaves out.
@@ -32,11 +33,17 @@ func RunInfo(args []string) {
 	row("branch", pick.Branch(w.WorktreePath))
 	row("created", w.CreatedAt.Local().Format("Jan 2 2006 15:04"))
 	row("number", numberLine(w.Number))
-	switch {
-	case w.Archived:
-		row("state", "archived")
-	case w.Missing:
-		row("state", "worktree missing")
+	// Missing is recorded only at import; a worktree deleted since is
+	// found on disk.
+	var state []string
+	if w.Archived {
+		state = append(state, "archived")
+	}
+	if w.Missing || !worktree.IsWorktree(w.WorktreePath) {
+		state = append(state, "worktree missing")
+	}
+	if len(state) > 0 {
+		row("state", strings.Join(state, ", "))
 	}
 
 	if tmux.SessionExists(session) {

@@ -16,6 +16,7 @@ import (
 	"wisp/store"
 	"wisp/tmux"
 	"wisp/workspace"
+	"wisp/worktree"
 )
 
 // Agent is an agent pane of a workspace's session.
@@ -38,6 +39,7 @@ type Agent struct {
 type Repo struct {
 	Workspace *workspace.Workspace
 	Branch    string
+	Gone      bool // its worktree folder is gone
 }
 
 // Item is one row of the list: a session, holding a lone workspace or a
@@ -64,6 +66,17 @@ func (it *Item) Status() status.Status {
 		return status.Idle
 	}
 	return it.Agents[0].Status
+}
+
+// Gone reports whether one of the item's worktrees is gone, so its
+// session can't be started (resume refuses).
+func (it *Item) Gone() bool {
+	for _, r := range it.Repos {
+		if r.Gone {
+			return true
+		}
+	}
+	return false
 }
 
 // Since is when the most urgent agent entered its status, or when the
@@ -230,7 +243,7 @@ func Load(st *store.Store) ([]*Item, error) {
 			bySession[w.SessionID] = it
 			items = append(items, it)
 		}
-		it.Repos = append(it.Repos, Repo{Workspace: w, Branch: Branch(w.WorktreePath)})
+		it.Repos = append(it.Repos, Repo{Workspace: w, Branch: Branch(w.WorktreePath), Gone: !worktree.IsWorktree(w.WorktreePath)})
 		it.Archived = it.Archived && w.Archived
 		if w.CreatedAt.After(it.Created) {
 			it.Created = w.CreatedAt

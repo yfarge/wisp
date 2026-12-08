@@ -174,6 +174,8 @@ func (m *Model) viewDetail(rw, h int) string {
 			// Each repo's own setup: a task's repos set up separately.
 			setup := m.opt.SetupState(repo.Workspace)
 			switch {
+			case repo.Gone:
+				line += "  " + statusStyle(status.NeedsYou).Render("worktree gone")
 			case setup.Running:
 				line += "  " + dim.Render("setup running")
 			case setup.Failed:
@@ -190,6 +192,8 @@ func (m *Model) viewDetail(rw, h int) string {
 		switch {
 		case m.agentFilter != "" && len(as) == 0:
 			r = append(r, "", dim.Render("No agent here matches \""+m.agentFilter+"\"."))
+		case !it.canStart():
+			r = append(r, "", dim.Render("Its worktree is gone, so it can't start. x removes it."))
 		case it.Archived:
 			r = append(r, "", dim.Render("Archived. Enter resumes it."))
 		case !it.Live:
@@ -280,6 +284,8 @@ func (m *Model) bottomLine() string {
 		case m.sel == moreRow:
 			keys = append(keys, "enter show all")
 		case it == nil:
+		case !it.canStart():
+			keys = append(keys, "x remove")
 		case it.Archived:
 			keys = append(keys, "enter resume")
 		case !it.Live:

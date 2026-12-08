@@ -514,6 +514,10 @@ func (m *Model) run(doing string, f func() error, done string) tea.Cmd {
 // started first, which can take seconds (resume waits for its agents), so
 // it says so meanwhile, and switches only if you haven't moved on.
 func (m *Model) switchTo(it *Item, pane string) tea.Cmd {
+	if !it.canStart() {
+		m.say(it.Key + "'s worktree is gone, so it can't start; x removes it")
+		return nil
+	}
 	m.moves++
 	if it.Live && !it.Archived {
 		return m.switchCmd(it, pane)
@@ -621,6 +625,11 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// canStart reports whether Enter can go to the item: a running session
+// can, and one that isn't can be started unless a worktree is gone
+// (resume refuses then).
+func (it *Item) canStart() bool { return (it.Live && !it.Archived) || !it.Gone() }
 
 // canRerunSetup reports whether s may rerun the item's setup: only in a
 // running session, where it runs in the setup window. With no session it
