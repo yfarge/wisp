@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,6 +43,9 @@ func builtWisp(t *testing.T) string {
 			buildErr = err
 			return
 		}
+		// The path wisp's processes report (os.Executable resolves
+		// /var to /private/var), so waitForDetached can find them.
+		dir, _ = filepath.EvalSymlinks(dir)
 		wispBin = filepath.Join(dir, "wisp")
 		out, err := exec.Command("go", "build", "-o", wispBin, "wisp").CombinedOutput()
 		if err != nil {
@@ -105,9 +109,26 @@ func newSandbox(t *testing.T, config string) *sandbox {
 	t.Cleanup(func() {
 		exec.Command("tmux", "-L", s.sock, "kill-server").Run()
 		os.Remove(socket) // tmux leaves it
+		s.waitForDetached()
 		os.RemoveAll(home)
 	})
 	return s
+}
+
+// waitForDetached waits for the wisp processes a test left running
+// (_purge, _cleanup, _notify, _watch-agent), which would write into the sandbox
+// after it's gone, and stops those still running after a while. Tests
+// run one at a time, so every one running the binary is this sandbox's.
+func (s *sandbox) waitForDetached() {
+	pattern := "^" + regexp.QuoteMeta(s.bin) + " "
+	deadline := time.Now().Add(10 * time.Second)
+	for exec.Command("pgrep", "-f", pattern).Run() == nil {
+		if time.Now().After(deadline) {
+			exec.Command("pkill", "-f", pattern).Run()
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (s *sandbox) write(rel, content string) {
