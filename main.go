@@ -25,10 +25,26 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 	return rest, verbose
 }
 
+// background are the commands you don't type: Claude Code's and tmux's
+// hooks, the status line, and what wisp starts detached.
+var background = map[string]bool{
+	"hook": true, "pane": true, "status-line": true, "snapshot": true,
+	"_notify": true, "_watch-agent": true, "_purge": true, "_cleanup": true,
+}
+
+// isBackground reports whether wisp runs for a hook or for Tab completion
+// rather than for a command you typed.
+func isBackground(args []string) bool {
+	if _, completing := os.LookupEnv("COMP_LINE"); completing {
+		return true
+	}
+	return len(args) > 0 && background[args[0]]
+}
+
 func main() {
 	filtered, verbose := takeVerbose(os.Args[1:])
 	log.Init(verbose)
-	command.MoveFromWs()
+	command.MoveFromWs(isBackground(filtered))
 	if command.HandleComplete() {
 		return
 	}

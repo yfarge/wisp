@@ -3,12 +3,13 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestMoveStateCopiesTheDatabaseAndMovesLogsAndBackups(t *testing.T) {
-	base := t.TempDir()
-	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
+// oldState makes ws's state folder: ws.db with one session, a log and a backup.
+func oldState(t *testing.T, old string) {
+	t.Helper()
 	st, err := Open(filepath.Join(old, "ws.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -21,11 +22,17 @@ func TestMoveStateCopiesTheDatabaseAndMovesLogsAndBackups(t *testing.T) {
 	os.WriteFile(filepath.Join(old, "logs", "setup.log"), []byte("ok"), 0o600)
 	os.MkdirAll(filepath.Join(old, "backups"), 0o700)
 	os.WriteFile(filepath.Join(old, "backups", "ws-2026-12-01.db"), []byte("b"), 0o600)
+}
 
-	if err := MoveState(old, nw); err != nil {
-		t.Fatal(err)
+func TestMoveStateCopiesTheDatabaseAndMovesLogsAndBackups(t *testing.T) {
+	base := t.TempDir()
+	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
+	oldState(t, old)
+
+	if damaged, err := MoveState(old, nw); err != nil || damaged {
+		t.Fatalf("MoveState: damaged %v, %v", damaged, err)
 	}
-	st, err = Open(filepath.Join(nw, "wisp.db"))
+	st, err := Open(filepath.Join(nw, "wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +51,7 @@ func TestMoveStateCopiesTheDatabaseAndMovesLogsAndBackups(t *testing.T) {
 		t.Error("the old folder is still there")
 	}
 	// Done once: a second call changes nothing.
-	if err := MoveState(old, nw); err != nil {
+	if _, err := MoveState(old, nw); err != nil {
 		t.Error(err)
 	}
 }
@@ -55,13 +62,123 @@ func TestMoveStateLeavesAnExistingNewFolderAlone(t *testing.T) {
 	os.MkdirAll(old, 0o700)
 	os.WriteFile(filepath.Join(old, "ws.db"), []byte("old"), 0o600)
 	os.MkdirAll(nw, 0o700)
-	if err := MoveState(old, nw); err != nil {
+	if _, err := MoveState(old, nw); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(old, "ws.db")); err != nil {
 		t.Error("touched the old folder when the new one exists")
 	}
-	if err := MoveState(filepath.Join(base, "none"), filepath.Join(base, "new2")); err != nil {
+	if _, err := MoveState(filepath.Join(base, "none"), filepath.Join(base, "new2")); err != nil {
 		t.Errorf("nothing to move: %v", err)
+	}
+}
+
+// Setup runs record their log's full path; after the move it's the moved
+// log's, and files other than the database, logs and backups move too.
+func TestMoveStatePointsSetupRunsAtTheMovedLogsAndKeepsOtherFiles(t *testing.T) {
+	base := t.TempDir()
+	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
+	oldState(t, old)
+	st, err := Open(filepath.Join(old, "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO workspaces (id, session_id, repo, repo_name, name, path, created_at)
+		VALUES ('w1', 's1', 'r', 'backend', 'a', '/wt/a', 'now')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO setup_runs (workspace_id, started_at, log_path) VALUES ('w1', 'now', ?), ('w1', 'now', '/elsewhere/x.log')`,
+		filepath.Join(old, "logs", "setup.log")); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	os.WriteFile(filepath.Join(old, "ws.db.replaced-20261201-101010"), []byte("an older database"), 0o600)
+
+	if _, err := MoveState(old, nw); err != nil {
+		t.Fatal(err)
+	}
+	st, err = Open(filepath.Join(nw, "wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rows, err := st.DB.Query("SELECT log_path FROM setup_runs ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for rows.Next() {
+		var p string
+		rows.Scan(&p)
+		paths = append(paths, p)
+	}
+	rows.Close()
+	if want := filepath.Join(nw, "logs", "setup.log") + " /elsewhere/x.log"; strings.Join(paths, " ") != want {
+		t.Errorf("log paths = %q, want %q", paths, want)
+	}
+	if b, _ := os.ReadFile(filepath.Join(nw, "ws.db.replaced-20261201-101010")); string(b) != "an older database" {
+		t.Error("a database a restore replaced wasn't moved")
+	}
+}
+
+// A move that fails after the database was copied leaves no new folder, so
+// the next run tries again, and that run finishes the whole move.
+func TestMoveStateCarriesOnAfterAFailedMove(t *testing.T) {
+	base := t.TempDir()
+	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
+	oldState(t, old)
+	logs := filepath.Join(old, "logs")
+	os.Chmod(logs, 0o500) // its log can't be moved out of it
+	t.Cleanup(func() { os.Chmod(logs, 0o700) })
+
+	if _, err := MoveState(old, nw); err == nil {
+		t.Fatal("MoveState succeeded with a log it can't move")
+	}
+	if exists(nw) {
+		t.Fatal("the new folder exists after a failed move: the next run won't try again")
+	}
+
+	os.Chmod(logs, 0o700)
+	if _, err := MoveState(old, nw); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(nw, "logs", "setup.log")); string(b) != "ok" {
+		t.Error("the log wasn't moved by the second run")
+	}
+	if _, err := os.Stat(filepath.Join(nw, "backups", "wisp-2026-12-01.db")); err != nil {
+		t.Error("the backup wasn't moved by the second run")
+	}
+	if _, err := os.Stat(filepath.Join(nw, "wisp.db")); err != nil {
+		t.Error("the database wasn't moved")
+	}
+	if exists(old) || exists(nw+".moving") {
+		t.Error("the old or the in-progress folder is still there")
+	}
+}
+
+// A damaged ws.db can't be copied with VACUUM INTO. It moves as it is, with
+// the backups, so opening it gives the damaged-database steps and those
+// steps (wisp db restore) find the backups.
+func TestMoveStateMovesADamagedDatabaseAsItIs(t *testing.T) {
+	base := t.TempDir()
+	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
+	oldState(t, old)
+	os.WriteFile(filepath.Join(old, "ws.db"), []byte("not a database"), 0o600)
+
+	damaged, err := MoveState(old, nw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !damaged {
+		t.Error("MoveState didn't report the database damaged")
+	}
+	if b, _ := os.ReadFile(filepath.Join(nw, "wisp.db")); string(b) != "not a database" {
+		t.Errorf("wisp.db = %q, want the damaged file as it was", b)
+	}
+	if _, err := Open(filepath.Join(nw, "wisp.db")); err == nil || !strings.Contains(err.Error(), "wisp db restore") {
+		t.Errorf("opening the moved database: %v, want the damaged-database steps", err)
+	}
+	if latest, err := LatestBackup(filepath.Join(nw, "wisp.db")); err != nil || filepath.Base(latest) != "wisp-2026-12-01.db" {
+		t.Errorf("newest backup = %q, %v", latest, err)
 	}
 }
