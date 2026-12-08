@@ -183,6 +183,14 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	st := openStore()
 	defer st.Close()
 	cfg := loadConfig()
+	briefText := ""
+	if opt.Brief != "" {
+		b, err := os.ReadFile(opt.Brief)
+		if err != nil {
+			fatal("reading the brief: %v", err)
+		}
+		briefText = string(b)
+	}
 	startPurge(cfg) // finishes deletions a remove left unfinished
 	if baseRef == "" {
 		baseRef = cfg.DefaultBaseRef
@@ -206,6 +214,9 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// would change someone else's work, or resume it.
 		if agent && t.Name != actor.Task {
 			fatal("%s already exists; ask the user", name)
+		}
+		if opt.Brief != "" {
+			fatal("--brief is only for a new task")
 		}
 		tg, err := taskTarget(st, t)
 		if err != nil {
@@ -309,6 +320,14 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		}
 		members = append(members, w)
 	}
+	if opt.Brief != "" && len(added) > 0 {
+		if err := os.WriteFile(filepath.Join(folder, "BRIEF.md"), []byte(briefText), 0o644); err != nil {
+			fatal("%v", err)
+		}
+		if opt.About == "" {
+			opt.About = briefOutcome(briefText)
+		}
+	}
 	if opt.About != "" && len(members) > 0 {
 		if err := setAbout(st, &task.Task{ID: members[0].TaskID, Name: name}, opt.About); err != nil {
 			fatal("%v", err)
@@ -360,7 +379,11 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 	hasRun := func(w *task.Worktree) bool { return runs[w] != 0 }
 	if fresh {
-		if err := openWindows(name, members[0].TaskID, sessionEnv(members), taskWindows(cfg, members, exe(), hasRun)); err != nil {
+		specs := taskWindows(cfg, members, exe(), hasRun)
+		if opt.Brief != "" && !withBrief(specs, cfg.Restore.Allow, briefText) {
+			fmt.Println("wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
+		}
+		if err := openWindows(name, members[0].TaskID, sessionEnv(members), specs); err != nil {
 			fatal("%v", err)
 		}
 		if err := tmux.SetSessionOption(name, "@ws_session", members[0].TaskID); err != nil {

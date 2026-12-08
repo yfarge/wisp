@@ -45,6 +45,12 @@ func RunAdd(args []string) {
 			i--
 			continue
 		}
+		if args[i] == "--brief" && i+1 < len(args) {
+			opt.Brief = args[i+1]
+			args = append(args[:i], args[i+2:]...)
+			i--
+			continue
+		}
 		if args[i] == "--repos" && i+1 < len(args) {
 			for _, r := range strings.Split(args[i+1], ",") {
 				if r = strings.TrimSpace(r); r != "" {
@@ -62,7 +68,7 @@ func RunAdd(args []string) {
 		}
 	}
 	if len(args) < 1 || len(args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: wisp add <task> [base-ref] [--repos a,b] [--about \"<outcome>\"] [--no-attach]")
+		fmt.Fprintln(os.Stderr, "usage: wisp add <task> [base-ref] [--repos a,b] [--about \"<outcome>\"] [--brief <file>] [--no-attach]")
 		os.Exit(1)
 	}
 
@@ -79,4 +85,28 @@ func RunAdd(args []string) {
 		repos = []string{repoName}
 	}
 	addTask(name, repos, baseRef, opt)
+}
+
+// briefOutcome is a brief's outcome line: its first non-empty line, with
+// leading # characters and spaces stripped.
+func briefOutcome(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#")); line != "" {
+			return oneLineText(line)
+		}
+	}
+	return ""
+}
+
+// withBrief starts the first agent window's command on the brief: the
+// text follows the command as one shell-quoted argument. It reports
+// whether there was an agent window.
+func withBrief(specs []winSpec, allow []string, text string) bool {
+	for i, s := range specs {
+		if isAgentCommand(s.cmd, allow) {
+			specs[i].cmd = s.cmd + " " + shellQuote(text)
+			return true
+		}
+	}
+	return false
 }
