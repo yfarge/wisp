@@ -3,20 +3,20 @@ package command
 import (
 	"testing"
 
-	"wisp/workspace"
+	"wisp/task"
 )
 
 func TestRenamedFolderKeepsTheParent(t *testing.T) {
-	task := &workspace.Workspace{Name: "ENG-1", RepoName: "backend", WorktreePath: "/wt/ENG-1/backend", Folder: "/wt/ENG-1", InTask: true}
-	if old, nw := renamedFolder(task, "ENG-2"); old != "/wt/ENG-1" || nw != "/wt/ENG-2" {
+	tk := &task.Worktree{Name: "ENG-1", RepoName: "backend", Path: "/wt/ENG-1/backend", Folder: "/wt/ENG-1", InTask: true}
+	if old, nw := renamedFolder(tk, "ENG-2"); old != "/wt/ENG-1" || nw != "/wt/ENG-2" {
 		t.Errorf("task: %q → %q", old, nw)
 	}
-	lone := &workspace.Workspace{Name: "a", RepoName: "backend", WorktreePath: "/wt/backend/a", Folder: "/wt/backend/a"}
+	lone := &task.Worktree{Name: "a", RepoName: "backend", Path: "/wt/backend/a", Folder: "/wt/backend/a"}
 	if old, nw := renamedFolder(lone, "b"); old != "/wt/backend/a" || nw != "/wt/backend/b" {
 		t.Errorf("lone: %q → %q", old, nw)
 	}
 	// Records from before sessions had a folder use the worktree.
-	bare := &workspace.Workspace{Name: "a", RepoName: "backend", WorktreePath: "/wt/backend/a"}
+	bare := &task.Worktree{Name: "a", RepoName: "backend", Path: "/wt/backend/a"}
 	if old, nw := renamedFolder(bare, "b"); old != "/wt/backend/a" || nw != "/wt/backend/b" {
 		t.Errorf("no folder: %q → %q", old, nw)
 	}

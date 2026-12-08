@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"wisp/config"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 // With no session, wisp setup runs in the terminal. Meanwhile it shows as
@@ -44,7 +44,7 @@ func TestSessionWindowsHoldWaitForSetupWindowsUntilSetupSucceeds(t *testing.T) {
 			{Name: "shell", WaitForSetup: true},
 		},
 	}
-	w := &workspace.Workspace{Name: "feat", RepoName: "backend"}
+	w := &task.Worktree{Name: "feat", RepoName: "backend"}
 
 	got := sessionWindows(cfg, w, "/bin/ws", true)
 

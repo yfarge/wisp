@@ -5,13 +5,13 @@ import (
 	"testing"
 
 	"wisp/config"
-	"wisp/workspace"
+	"wisp/task"
 )
 
-func taskMembers() []*workspace.Workspace {
-	b := &workspace.Workspace{Name: "ENG-1", RepoName: "backend", Repo: "github.com/acme/backend", WorktreePath: "/wt/ENG-1/backend", Folder: "/wt/ENG-1", Session: "ENG-1", InTask: true}
-	f := &workspace.Workspace{Name: "ENG-1", RepoName: "frontend", Repo: "github.com/acme/frontend", WorktreePath: "/wt/ENG-1/frontend", Folder: "/wt/ENG-1", Session: "ENG-1", InTask: true}
-	return []*workspace.Workspace{b, f}
+func taskMembers() []*task.Worktree {
+	b := &task.Worktree{Name: "ENG-1", RepoName: "backend", Repo: "github.com/acme/backend", Path: "/wt/ENG-1/backend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
+	f := &task.Worktree{Name: "ENG-1", RepoName: "frontend", Repo: "github.com/acme/frontend", Path: "/wt/ENG-1/frontend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
+	return []*task.Worktree{b, f}
 }
 
 func TestATaskHasOneAgentWindowAndEachRepos(t *testing.T) {
@@ -23,7 +23,7 @@ func TestATaskHasOneAgentWindowAndEachRepos(t *testing.T) {
 		},
 		Restore: config.Restore{Allow: []string{"claude", "omp"}},
 	}
-	hasSetup := func(w *workspace.Workspace) bool { return w.RepoName == "backend" }
+	hasSetup := func(w *task.Worktree) bool { return w.RepoName == "backend" }
 	got := taskWindows(cfg, taskMembers(), "/bin/ws", hasSetup)
 	want := []winSpec{
 		{"claude", "/wt/ENG-1", "claude --permission-mode=auto"},
@@ -39,7 +39,7 @@ func TestATaskHasOneAgentWindowAndEachRepos(t *testing.T) {
 
 func TestSetupWindowNames(t *testing.T) {
 	m := taskMembers()
-	lone := &workspace.Workspace{Name: "x", RepoName: "backend"}
+	lone := &task.Worktree{Name: "x", RepoName: "backend"}
 	if setupWindowName(lone) != "setup" || setupWindowName(m[0]) != "backend:setup" {
 		t.Errorf("names: %q %q", setupWindowName(lone), setupWindowName(m[0]))
 	}

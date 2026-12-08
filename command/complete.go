@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"wisp/workspace"
+	"wisp/task"
 )
 
 // completeCommands are the commands Tab offers; internal ones are left out.
@@ -135,7 +135,7 @@ func completionNames() []string {
 		return nil
 	}
 	defer st.Close()
-	all, err := workspace.List(st)
+	all, err := task.List(st)
 	if err != nil {
 		return nil
 	}

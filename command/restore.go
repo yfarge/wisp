@@ -17,8 +17,8 @@ import (
 	"wisp/setup"
 	"wisp/status"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 )
 
 // agentBatch is how many agents start at once on restore; each takes a
@@ -384,7 +384,7 @@ func exists(p string) bool {
 // rebuild creates a session from its snapshot: its windows, splits and
 // layouts, each pane tagged with its old @ws_pane, [[windows]] commands
 // run, other commands typed but not run. Agents are returned to start.
-func rebuild(st *store.Store, cfg *config.Config, members []*workspace.Workspace, snap restore.Snapshot, recs map[string]*restore.Record, hasSetup func(*workspace.Workspace) bool) ([]agentStart, error) {
+func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap restore.Snapshot, recs map[string]*restore.Record, hasSetup func(*task.Worktree) bool) ([]agentStart, error) {
 	w := members[0]
 	name := w.SessionName()
 	cfgWindows := map[string]string{}
@@ -405,7 +405,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*workspace.Workspace
 	}
 	var commands []paneCommand
 	defer func() {
-		tmux.SetSessionOption(name, "@ws_session", w.SessionID)
+		tmux.SetSessionOption(name, "@ws_session", w.TaskID)
 		for _, c := range commands {
 			if c.run {
 				runIn(c.pane, c.text)
@@ -424,7 +424,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*workspace.Workspace
 		owner, base := windowOwner(win.Name, members)
 		root := w.Folder
 		if owner != nil {
-			root = owner.WorktreePath
+			root = owner.Path
 		} else if !w.InTask {
 			owner = w
 		}
@@ -472,7 +472,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*workspace.Workspace
 				status.ClearResume(st, p.ID)
 			}
 			tmux.SetPaneOption(tp, "@ws_pane", p.ID)
-			status.Register(st, status.Pane{ID: p.ID, SessionID: w.SessionID, TmuxPane: tp, Window: windowID})
+			status.Register(st, status.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID})
 			switch plan.Kind {
 			case restore.Run:
 				cmd := plan.Command
@@ -613,19 +613,19 @@ func resumeFailed(foreground func() (string, error), now func() time.Time, sleep
 // restorable lists the sessions that were running when tmux died: they
 // have a snapshot from the server that died last, weren't stopped or
 // archived, and aren't running now.
-func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*workspace.Workspace, []string) {
+func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*task.Worktree, []string) {
 	rows, _ := session.All(st)
 	current, _ := tmux.Output("display-message", "-p", "#{start_time}")
 	lastDead := session.LastDeadServer(rows, current)
-	all, _ := workspace.List(st)
-	bySession := map[string]*workspace.Workspace{}
+	all, _ := task.List(st)
+	bySession := map[string]*task.Worktree{}
 	for _, w := range all {
 		if !w.Archived {
-			bySession[w.SessionID] = w
+			bySession[w.TaskID] = w
 		}
 	}
 	snaps := map[string]restore.Snapshot{}
-	ws := map[string][]*workspace.Workspace{}
+	ws := map[string][]*task.Worktree{}
 	var skipped []string
 	for _, r := range rows {
 		w := bySession[r.ID]
@@ -635,7 +635,7 @@ func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*wor
 		if tmux.SessionExists(r.Name) || tmux.SessionWithID(r.ID) != "" {
 			continue // running, perhaps under a name you gave it in tmux
 		}
-		members, _ := workspace.SessionWorkspaces(st, r.ID)
+		members, _ := task.Members(st, r.ID)
 		if gone := goneWorktrees(members); gone != "" {
 			skipped = append(skipped, w.SessionName()+": worktree gone ("+gone+")")
 			continue
@@ -696,7 +696,7 @@ func resumeAll(noAttach bool) {
 
 // firstRestored is the most recently active session resume --all brought
 // back, "" when it brought none: one it skipped doesn't exist.
-func firstRestored(order []string, ws map[string][]*workspace.Workspace) string {
+func firstRestored(order []string, ws map[string][]*task.Worktree) string {
 	for _, sid := range order {
 		if name := ws[sid][0].SessionName(); tmux.SessionExists(name) {
 			return name
@@ -709,34 +709,34 @@ func firstRestored(order []string, ws map[string][]*workspace.Workspace) string 
 // (one, or a task's): from its snapshot when it has one, else from
 // [[windows]]. It runs each workspace's session hooks around it, tags it
 // and reruns failed setup. Agents are returned, not started.
-func buildSession(st *store.Store, cfg *config.Config, members []*workspace.Workspace, snap *restore.Snapshot, recs map[string]*restore.Record) ([]agentStart, error) {
+func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree, snap *restore.Snapshot, recs map[string]*restore.Record) ([]agentStart, error) {
 	w := members[0]
 	for _, m := range members {
-		if err := runHooks("before-session-create", cfg, cfg.RepoHooks(m.Repo), m.WorktreePath, setupEnv(cfg, m)); err != nil {
+		if err := runHooks("before-session-create", cfg, cfg.RepoHooks(m.Repo), m.Path, setupEnv(cfg, m)); err != nil {
 			return nil, err
 		}
 	}
-	runs := map[*workspace.Workspace]int64{}
+	runs := map[*task.Worktree]int64{}
 	for _, m := range members {
 		if setup.NeedsRerun(st, m.ID) {
 			runs[m] = beginSetup(st, cfg, m)
 		}
 	}
-	hasSetup := func(m *workspace.Workspace) bool { return len(cfg.SetupFor(m.Repo)) > 0 }
+	hasSetup := func(m *task.Worktree) bool { return len(cfg.SetupFor(m.Repo)) > 0 }
 	var starts []agentStart
 	var err error
 	switch {
 	case snap != nil && len(snap.Windows) > 0:
 		starts, err = rebuild(st, cfg, members, *snap, recs, hasSetup)
 	case w.InTask:
-		err = openWindows(w.SessionName(), w.SessionID, sessionEnv(members), taskWindows(cfg, members, exe(), hasSetup))
+		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(members), taskWindows(cfg, members, exe(), hasSetup))
 	default:
-		err = tmux.SetupSession(w.SessionName(), w.WorktreePath, sessionWindows(cfg, w, exe(), hasSetup(w)), sessionEnv(members), w.SessionID)
+		err = tmux.SetupSession(w.SessionName(), w.Path, sessionWindows(cfg, w, exe(), hasSetup(w)), sessionEnv(members), w.TaskID)
 	}
 	if err != nil {
 		return starts, err
 	}
-	if err := tmux.SetSessionOption(w.SessionName(), "@ws_session", w.SessionID); err != nil {
+	if err := tmux.SetSessionOption(w.SessionName(), "@ws_session", w.TaskID); err != nil {
 		return starts, err
 	}
 	for m, id := range runs {
@@ -747,7 +747,7 @@ func buildSession(st *store.Store, cfg *config.Config, members []*workspace.Work
 		}
 	}
 	for _, m := range members {
-		if err := runHooks("after-session-create", cfg, cfg.RepoHooks(m.Repo), m.WorktreePath, setupEnv(cfg, m)); err != nil {
+		if err := runHooks("after-session-create", cfg, cfg.RepoHooks(m.Repo), m.Path, setupEnv(cfg, m)); err != nil {
 			return starts, err
 		}
 	}
@@ -765,10 +765,10 @@ func runIn(pane, cmd string) error {
 }
 
 // goneWorktrees names the workspaces whose worktree is gone.
-func goneWorktrees(members []*workspace.Workspace) string {
+func goneWorktrees(members []*task.Worktree) string {
 	var gone []string
 	for _, m := range members {
-		if !exists(m.WorktreePath) {
+		if !exists(m.Path) {
 			gone = append(gone, m.Qualified())
 		}
 	}

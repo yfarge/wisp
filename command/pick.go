@@ -19,8 +19,8 @@ import (
 	"wisp/pick"
 	"wisp/setup"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
@@ -101,7 +101,7 @@ type pickActions struct {
 // setupState is a workspace's setup as the picker shows it. It's asked on
 // every redraw, so it's cached for a few seconds: working out staleness
 // reads the lockfiles.
-func (a *pickActions) setupState(w *workspace.Workspace) pick.SetupState {
+func (a *pickActions) setupState(w *task.Worktree) pick.SetupState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if c, ok := a.cache[w.ID]; ok && time.Since(c.at) < 3*time.Second {
@@ -296,7 +296,7 @@ func (a *pickActions) Archive(it *pick.Item) error {
 // or stale), going on past one that errors, such as one whose failed
 // setup window is still open.
 func (a *pickActions) Rerun(it *pick.Item) error {
-	needs := func(w *workspace.Workspace) bool {
+	needs := func(w *task.Worktree) bool {
 		state, _ := setupStateOf(a.st, w)
 		if state == setup.Running {
 			return false
@@ -316,7 +316,7 @@ func (a *pickActions) Rerun(it *pick.Item) error {
 // setupNames are the full names of the item's workspaces that need setup
 // again, or of all of them when none does: setup takes one workspace, and
 // a task's name means several.
-func setupNames(it *pick.Item, needs func(*workspace.Workspace) bool) []string {
+func setupNames(it *pick.Item, needs func(*task.Worktree) bool) []string {
 	var all, some []string
 	for _, r := range it.Repos {
 		all = append(all, r.Workspace.Qualified())
@@ -332,7 +332,7 @@ func setupNames(it *pick.Item, needs func(*workspace.Workspace) bool) []string {
 
 // Create runs wisp add from the repo's main checkout, then switches to it.
 func (a *pickActions) Create(from *pick.Item, name string) error {
-	wt := from.Repos[0].Workspace.WorktreePath
+	wt := from.Repos[0].Workspace.Path
 	out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
 	if err != nil {
 		return fmt.Errorf("finding %s's repo: %v", from.Key, err)
@@ -351,7 +351,7 @@ func (a *pickActions) Create(from *pick.Item, name string) error {
 // already existed and the workspace joined it.
 func createdSession(st *store.Store, repoName, name string) string {
 	qualified := repoName + "/" + name
-	if w, err := workspace.Resolve(st, qualified, ""); err == nil {
+	if w, err := task.Resolve(st, qualified, ""); err == nil {
 		return w.SessionName()
 	}
 	return qualified
@@ -359,14 +359,14 @@ func createdSession(st *store.Store, repoName, name string) string {
 
 func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int, err error) {
 	for _, r := range it.Repos {
-		if !worktree.IsWorktree(r.Workspace.WorktreePath) {
+		if !worktree.IsWorktree(r.Workspace.Path) {
 			continue // gone: nothing to lose, as wisp remove sees it
 		}
-		d, u, err := gitUnsaved(r.Workspace.WorktreePath)
+		d, u, err := gitUnsaved(r.Workspace.Path)
 		if err != nil {
 			return 0, 0, err
 		}
-		if u > 0 && !onBranch(r.Workspace.WorktreePath) {
+		if u > 0 && !onBranch(r.Workspace.Path) {
 			// The confirm would say the branch keeps them; none does.
 			return 0, 0, pick.Refusal(fmt.Sprintf("has %d %s on a detached HEAD, which no branch keeps", u, plural(u, "commit", "commits")))
 		}

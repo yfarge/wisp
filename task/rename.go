@@ -1,4 +1,4 @@
-package workspace
+package task
 
 import (
 	"encoding/json"
@@ -25,25 +25,25 @@ func MovePath(p, from, to string) string {
 	return p
 }
 
-// RenameConflicts lists what stops a session's workspaces taking a new
-// name: another workspace of the same repo with it, another session with
-// the new session name, or, for a lone workspace, a task with that name.
-func RenameConflicts(st *store.Store, members []*Workspace, newName, newSession string) []string {
+// RenameConflicts lists what stops a task's worktrees taking a new
+// name: another worktree of the same repo with it, another session with
+// the new tmux session name, or, for a lone worktree, a task with that name.
+func RenameConflicts(st *store.Store, members []*Worktree, newName, newSession string) []string {
 	var out []string
 	for _, m := range members {
 		var n int
-		st.DB.QueryRow("SELECT COUNT(*) FROM workspaces WHERE ((repo = ? AND repo != '') OR repo_name = ?) AND name = ? AND id != ?", m.Repo, m.RepoName, newName, m.ID).Scan(&n)
+		st.DB.QueryRow("SELECT COUNT(*) FROM worktrees WHERE ((repo = ? AND repo != '') OR repo_name = ?) AND name = ? AND id != ?", m.Repo, m.RepoName, newName, m.ID).Scan(&n)
 		if n > 0 {
 			out = append(out, fmt.Sprintf("%s/%s already exists", m.RepoName, newName))
 		}
 	}
 	var n int
-	st.DB.QueryRow("SELECT COUNT(*) FROM sessions WHERE tmux_name = ? AND id != ?", newSession, members[0].SessionID).Scan(&n)
+	st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE tmux_name = ? AND id != ?", newSession, members[0].TaskID).Scan(&n)
 	if n > 0 {
 		out = append(out, fmt.Sprintf("a session called %s already exists", newSession))
 	}
 	if !members[0].InTask {
-		st.DB.QueryRow("SELECT COUNT(*) FROM sessions WHERE tmux_name = ? AND is_task = 1", newName).Scan(&n)
+		st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE tmux_name = ? AND is_task = 1", newName).Scan(&n)
 		if n > 0 {
 			out = append(out, fmt.Sprintf("a task called %s exists, and the bare name would mean it", newName))
 		}
@@ -51,17 +51,17 @@ func RenameConflicts(st *store.Store, members []*Workspace, newName, newSession 
 	return out
 }
 
-// Rename gives a session's workspaces a new name and session name, and
+// Rename gives a task's worktrees a new name and session name, and
 // moves every path it records from the old folder to the new: worktrees,
 // the snapshot's pane directories and the resume directories.
-func Rename(st *store.Store, sessionID, newName, newSession, oldFolder, newFolder string) error {
+func Rename(st *store.Store, taskID, newName, newSession, oldFolder, newFolder string) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	rows, err := tx.Query("SELECT id, path FROM workspaces WHERE session_id = ?", sessionID)
+	rows, err := tx.Query("SELECT id, path FROM worktrees WHERE task_id = ?", taskID)
 	if err != nil {
 		return err
 	}
@@ -76,13 +76,13 @@ func Rename(st *store.Store, sessionID, newName, newSession, oldFolder, newFolde
 	}
 	rows.Close()
 	for id, p := range paths {
-		if _, err := tx.Exec("UPDATE workspaces SET name = ?, path = ? WHERE id = ?", newName, MovePath(p, oldFolder, newFolder), id); err != nil {
+		if _, err := tx.Exec("UPDATE worktrees SET name = ?, path = ? WHERE id = ?", newName, MovePath(p, oldFolder, newFolder), id); err != nil {
 			return err
 		}
 	}
 
 	var raw *string
-	if err := tx.QueryRow("SELECT snapshot FROM sessions WHERE id = ?", sessionID).Scan(&raw); err != nil {
+	if err := tx.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", taskID).Scan(&raw); err != nil {
 		return err
 	}
 	if raw != nil {
@@ -99,12 +99,12 @@ func Rename(st *store.Store, sessionID, newName, newSession, oldFolder, newFolde
 			raw = &s
 		}
 	}
-	if _, err := tx.Exec("UPDATE sessions SET tmux_name = ?, folder = ?, snapshot = ? WHERE id = ?",
-		newSession, newFolder, raw, sessionID); err != nil {
+	if _, err := tx.Exec("UPDATE tasks SET tmux_name = ?, folder = ?, snapshot = ? WHERE id = ?",
+		newSession, newFolder, raw, taskID); err != nil {
 		return err
 	}
 
-	rows, err = tx.Query("SELECT id, resume_cwd FROM panes WHERE session_id = ? AND resume_cwd IS NOT NULL", sessionID)
+	rows, err = tx.Query("SELECT id, resume_cwd FROM panes WHERE task_id = ? AND resume_cwd IS NOT NULL", taskID)
 	if err != nil {
 		return err
 	}

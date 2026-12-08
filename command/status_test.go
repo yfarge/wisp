@@ -12,7 +12,7 @@ import (
 	"wisp/notify"
 	"wisp/status"
 	"wisp/store"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 // paneStatus is a wisp pane's status, read with wisp info's sibling: the
@@ -147,15 +147,15 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	w := &workspace.Workspace{Name: "feat", Repo: "r", RepoName: "backend", WorktreePath: t.TempDir()}
-	if err := workspace.Create(st, w); err != nil {
+	w := &task.Worktree{Name: "feat", Repo: "r", RepoName: "backend", Path: t.TempDir()}
+	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
-	status.Register(st, status.Pane{ID: "p1", SessionID: w.SessionID})
+	status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID})
 	status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"})
 
 	noProc := func(int) ([]string, string) { return nil, "" }
-	learnAgent(st, "p1", claude.Agent{SessionID: "B", Cwd: w.WorktreePath}, t.TempDir(), noProc)
+	learnAgent(st, "p1", claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
 	if got, _ := status.GetAgent(st, "p1"); got != (status.AgentInfo{SessionID: "B"}) {
 		t.Errorf("agent = %+v, want only B's id", got)
 	}
@@ -245,9 +245,9 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 	}
 	pane := s.pane("backend/feat", "terminal")
 	s.wisp(s.home, "pane", "register", pane)
-	session := "(SELECT id FROM sessions WHERE tmux_name = 'backend/feat')"
-	s.sql("INSERT INTO panes (id, session_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
-	s.sql("INSERT INTO panes (id, session_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
+	session := "(SELECT id FROM tasks WHERE tmux_name = 'backend/feat')"
+	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
+	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
 
 	s.statusLine()
 	db := s.path("state/wisp/wisp.db")

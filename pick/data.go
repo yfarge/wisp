@@ -14,8 +14,8 @@ import (
 
 	"wisp/status"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
@@ -37,7 +37,7 @@ type Agent struct {
 // Repo is one workspace of an item: a lone workspace has one, a task one
 // per repo.
 type Repo struct {
-	Workspace *workspace.Workspace
+	Workspace *task.Worktree
 	Branch    string
 	Gone      bool // its worktree folder is gone
 }
@@ -101,7 +101,7 @@ func rollUp(it *Item, now time.Time, lastCommit func(path string) time.Time) {
 			activity = r.Workspace.LastActivity
 		}
 		if !it.Live {
-			if c := lastCommit(r.Workspace.WorktreePath); c.After(commit) {
+			if c := lastCommit(r.Workspace.Path); c.After(commit) {
 				commit = c
 			}
 		}
@@ -110,7 +110,7 @@ func rollUp(it *Item, now time.Time, lastCommit func(path string) time.Time) {
 	if commit.After(it.Active) {
 		it.Active = commit
 	}
-	it.Dormant = workspace.Dormant(now, workspace.DormantAfter, it.Live, activity, commit)
+	it.Dormant = task.Dormant(now, task.DormantAfter, it.Live, activity, commit)
 }
 
 // commitCache keeps worktrees' last commit times for a few minutes, since
@@ -199,12 +199,12 @@ func Sort(items []*Item) {
 
 // Load reads the items from wisp.db and tmux.
 func Load(st *store.Store) ([]*Item, error) {
-	all, err := workspace.List(st)
+	all, err := task.List(st)
 	if err != nil {
 		return nil, err
 	}
 	names := map[string]string{} // session id → tmux name
-	rows, err := st.DB.Query(`SELECT id, tmux_name FROM sessions`)
+	rows, err := st.DB.Query(`SELECT id, tmux_name FROM tasks`)
 	if err != nil {
 		return nil, err
 	}
@@ -233,17 +233,17 @@ func Load(st *store.Store) ([]*Item, error) {
 	bySession := map[string]*Item{}
 	var items []*Item
 	for _, w := range all {
-		it, ok := bySession[w.SessionID]
+		it, ok := bySession[w.TaskID]
 		if !ok {
-			key := names[w.SessionID]
+			key := names[w.TaskID]
 			if key == "" {
 				key = w.SessionName()
 			}
-			it = &Item{Key: key, SessionID: w.SessionID, Live: live[key], Archived: true, Created: w.CreatedAt}
-			bySession[w.SessionID] = it
+			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt}
+			bySession[w.TaskID] = it
 			items = append(items, it)
 		}
-		it.Repos = append(it.Repos, Repo{Workspace: w, Branch: Branch(w.WorktreePath), Gone: !worktree.IsWorktree(w.WorktreePath)})
+		it.Repos = append(it.Repos, Repo{Workspace: w, Branch: Branch(w.Path), Gone: !worktree.IsWorktree(w.Path)})
 		it.Archived = it.Archived && w.Archived
 		if w.CreatedAt.After(it.Created) {
 			it.Created = w.CreatedAt

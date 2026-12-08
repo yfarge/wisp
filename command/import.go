@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"wisp/store"
-	"wisp/workspace"
+	"wisp/task"
 	"wisp/worktree"
 )
 
@@ -31,8 +31,8 @@ func RunImport(args []string) {
 	}
 	defer st.Close()
 
-	dir := workspace.LegacyDir()
-	rep, err := workspace.Import(st, dir, worktree.IsWorktree, dryRun)
+	dir := task.LegacyDir()
+	rep, err := task.Import(st, dir, worktree.IsWorktree, dryRun)
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -69,7 +69,7 @@ func printNames(label string, names []string) {
 // record, as archived.
 func adoptWorktrees(st *store.Store, dryRun bool) {
 	cfg := loadConfig()
-	rep, err := workspace.Adopt(st, cfg.WorktreeDir, worktree.IsLinked, repoOf, dryRun)
+	rep, err := task.Adopt(st, cfg.WorktreeDir, worktree.IsLinked, repoOf, dryRun)
 	if err != nil {
 		fatal("adopting worktrees: %v", err)
 	}

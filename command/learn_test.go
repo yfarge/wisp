@@ -10,7 +10,7 @@ import (
 	"wisp/notify"
 	"wisp/status"
 	"wisp/store"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 // A Claude started before the hooks has said nothing to ws: the 5-second
@@ -21,11 +21,11 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	w := &workspace.Workspace{Name: "a", RepoName: "backend", Repo: "r", WorktreePath: "/wt/a"}
-	if err := workspace.Create(st, w); err != nil {
+	w := &task.Worktree{Name: "a", RepoName: "backend", Repo: "r", Path: "/wt/a"}
+	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
-	status.Register(st, status.Pane{ID: "p1", SessionID: w.SessionID, TmuxPane: "%1"})
+	status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"})
 
 	projects := t.TempDir()
 	tr := filepath.Join(projects, "-wt-a", "s1.jsonl")
@@ -71,9 +71,9 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	w := &workspace.Workspace{Name: "a", RepoName: "backend", Repo: "r", WorktreePath: "/wt/a"}
-	workspace.Create(st, w)
-	status.Register(st, status.Pane{ID: "p1", SessionID: w.SessionID, TmuxPane: "%1"})
+	w := &task.Worktree{Name: "a", RepoName: "backend", Repo: "r", Path: "/wt/a"}
+	task.Create(st, w)
+	status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"})
 	status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "s1", Title: "From the hooks"})
 
 	learnAgent(st, "p1", claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {

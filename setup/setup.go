@@ -20,7 +20,7 @@ import (
 
 	"wisp/hook"
 	"wisp/store"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 // Keep is how many runs (and their logs) are kept per workspace.
@@ -51,7 +51,7 @@ func LogDir(st *store.Store) string { return filepath.Join(filepath.Dir(st.Path)
 
 // Begin records a new run before it starts, so a run that dies half way
 // still shows as unfinished.
-func Begin(st *store.Store, w *workspace.Workspace) (int64, error) {
+func Begin(st *store.Store, w *task.Worktree) (int64, error) {
 	dir := LogDir(st)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
@@ -66,13 +66,13 @@ func Begin(st *store.Store, w *workspace.Workspace) (int64, error) {
 	defer tx.Rollback()
 	// The first setup gives the workspace the lowest free number, picked and
 	// taken in one transaction so two setups can't take the same one.
-	if _, err := tx.Exec(`UPDATE sessions SET number = (
-		  SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM sessions WHERE number IS NOT NULL)
-		  WHERE n NOT IN (SELECT number FROM sessions WHERE number IS NOT NULL))
-		WHERE id = ? AND number IS NULL`, w.SessionID); err != nil {
+	if _, err := tx.Exec(`UPDATE tasks SET number = (
+		  SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM tasks WHERE number IS NOT NULL)
+		  WHERE n NOT IN (SELECT number FROM tasks WHERE number IS NOT NULL))
+		WHERE id = ? AND number IS NULL`, w.TaskID); err != nil {
 		return 0, err
 	}
-	if err := tx.QueryRow(`SELECT COALESCE(number, 0) FROM sessions WHERE id = ?`, w.SessionID).Scan(&w.Number); err != nil {
+	if err := tx.QueryRow(`SELECT COALESCE(number, 0) FROM tasks WHERE id = ?`, w.TaskID).Scan(&w.Number); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(
@@ -278,12 +278,12 @@ func lockPath(st *store.Store, workspaceID string) string {
 }
 
 // Stale reports whether a lockfile changed since the last successful run.
-func Stale(st *store.Store, w *workspace.Workspace) (bool, error) {
+func Stale(st *store.Store, w *task.Worktree) (bool, error) {
 	r, err := LatestSuccess(st, w.ID)
 	if err != nil || r == nil {
 		return false, err
 	}
-	now := LockfileHashes(w.WorktreePath)
+	now := LockfileHashes(w.Path)
 	if len(now) != len(r.LockfileHashes) {
 		return true, nil
 	}

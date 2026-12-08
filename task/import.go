@@ -1,4 +1,4 @@
-package workspace
+package task
 
 import (
 	"encoding/json"
@@ -14,7 +14,7 @@ import (
 	"wisp/store"
 )
 
-// LegacyDir is where wisp kept one JSON file per workspace before wisp.db.
+// LegacyDir is where wisp kept one JSON file per worktree before wisp.db.
 // WISP_STATE_DIR overrides it, as it did for the JSON records.
 func LegacyDir() string {
 	if d := os.Getenv("WISP_STATE_DIR"); d != "" {
@@ -95,13 +95,13 @@ func Import(st *store.Store, dir string, worktreeExists func(string) bool, dryRu
 	})
 
 	for _, r := range records {
-		w := &Workspace{
-			Name:         r.Name,
-			Repo:         r.Repo,
-			RepoName:     r.RepoName,
-			WorktreePath: r.WorktreePath,
-			CreatedAt:    r.CreatedAt,
-			Missing:      !worktreeExists(r.WorktreePath),
+		w := &Worktree{
+			Name:      r.Name,
+			Repo:      r.Repo,
+			RepoName:  r.RepoName,
+			Path:      r.WorktreePath,
+			CreatedAt: r.CreatedAt,
+			Missing:   !worktreeExists(r.WorktreePath),
 		}
 		if existing, _ := Resolve(st, w.Qualified(), ""); existing != nil {
 			rep.Skipped = append(rep.Skipped, w.Qualified())
@@ -139,7 +139,7 @@ type AdoptReport struct {
 }
 
 // Adopt records each worktree under root/<repo>/<name> that has no record
-// as an archived workspace, with no session, setup or number, so cleanup
+// as an archived worktree, with no session, setup or number, so cleanup
 // sees it and goes through wisp prune's checks. Worktrees elsewhere are left
 // alone. It's safe to run again.
 func Adopt(st *store.Store, root string, isWorktree func(string) bool, repoOf func(string) string, dryRun bool) (AdoptReport, error) {
@@ -150,7 +150,7 @@ func Adopt(st *store.Store, root string, isWorktree func(string) bool, repoOf fu
 	}
 	recorded := map[string]bool{}
 	for _, w := range all {
-		recorded[filepath.Clean(w.WorktreePath)] = true
+		recorded[filepath.Clean(w.Path)] = true
 	}
 	repos, err := os.ReadDir(root)
 	if err != nil {
@@ -173,7 +173,7 @@ func Adopt(st *store.Store, root string, isWorktree func(string) bool, repoOf fu
 			if !n.IsDir() || recorded[path] || !isWorktree(path) {
 				continue
 			}
-			w := &Workspace{Name: n.Name(), Repo: repoOf(path), RepoName: r.Name(), WorktreePath: path, Archived: true, Adopted: true}
+			w := &Worktree{Name: n.Name(), Repo: repoOf(path), RepoName: r.Name(), Path: path, Archived: true, Adopted: true}
 			if ValidateName(w.Name) != nil {
 				rep.BadName = append(rep.BadName, w.Qualified())
 				continue

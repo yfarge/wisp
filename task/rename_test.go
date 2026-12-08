@@ -1,4 +1,4 @@
-package workspace
+package task
 
 import (
 	"encoding/json"
@@ -31,21 +31,21 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 	CreateInTask(st, f, "/tmp/worktrees/ENG-1")
 	snap, _ := json.Marshal(restore.Snapshot{Windows: []restore.Window{{Name: "backend:editor", Panes: []restore.Pane{
 		{ID: "p1", Dir: "/tmp/worktrees/ENG-1/backend/apps"}, {ID: "p2", Dir: "/tmp/other"}}}}})
-	st.DB.Exec("UPDATE sessions SET snapshot = ? WHERE id = ?", string(snap), b.SessionID)
-	st.DB.Exec(`INSERT INTO panes (id, session_id, resume_command, resume_cwd) VALUES ('p1', ?, '["claude"]', '/tmp/worktrees/ENG-1')`, b.SessionID)
+	st.DB.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", string(snap), b.TaskID)
+	st.DB.Exec(`INSERT INTO panes (id, task_id, resume_command, resume_cwd) VALUES ('p1', ?, '["claude"]', '/tmp/worktrees/ENG-1')`, b.TaskID)
 
-	if err := Rename(st, b.SessionID, "ENG-2", "ENG-2", "/tmp/worktrees/ENG-1", "/tmp/worktrees/ENG-2"); err != nil {
+	if err := Rename(st, b.TaskID, "ENG-2", "ENG-2", "/tmp/worktrees/ENG-1", "/tmp/worktrees/ENG-2"); err != nil {
 		t.Fatal(err)
 	}
-	members, _ := SessionWorkspaces(st, b.SessionID)
+	members, _ := Members(st, b.TaskID)
 	for _, m := range members {
 		if m.Name != "ENG-2" || m.SessionName() != "ENG-2" || m.Folder != "/tmp/worktrees/ENG-2" ||
-			m.WorktreePath != "/tmp/worktrees/ENG-2/"+m.RepoName {
+			m.Path != "/tmp/worktrees/ENG-2/"+m.RepoName {
 			t.Errorf("after rename: %+v", m)
 		}
 	}
 	var raw, cwd string
-	st.DB.QueryRow("SELECT snapshot FROM sessions WHERE id = ?", b.SessionID).Scan(&raw)
+	st.DB.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", b.TaskID).Scan(&raw)
 	if !strings.Contains(raw, `"/tmp/worktrees/ENG-2/backend/apps"`) || !strings.Contains(raw, `"/tmp/other"`) {
 		t.Errorf("snapshot = %s", raw)
 	}
@@ -53,7 +53,7 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 	if cwd != "/tmp/worktrees/ENG-2" {
 		t.Errorf("resume_cwd = %q", cwd)
 	}
-	if _, err := ResolveSession(st, "ENG-1", ""); err == nil {
+	if _, err := ResolveTask(st, "ENG-1", ""); err == nil {
 		t.Error("the old name still resolves")
 	}
 }
@@ -61,11 +61,11 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 func TestRenameALoneWorkspace(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorkspace("backend", "a"))
-	if err := Rename(st, w.SessionID, "b", "backend/b", "/tmp/worktrees/backend/a", "/tmp/worktrees/backend/b"); err != nil {
+	if err := Rename(st, w.TaskID, "b", "backend/b", "/tmp/worktrees/backend/a", "/tmp/worktrees/backend/b"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Resolve(st, "backend/b", "")
-	if err != nil || got.SessionName() != "backend/b" || got.WorktreePath != "/tmp/worktrees/backend/b" || got.Folder != got.WorktreePath {
+	if err != nil || got.SessionName() != "backend/b" || got.Path != "/tmp/worktrees/backend/b" || got.Folder != got.Path {
 		t.Errorf("Resolve = %+v, %v", got, err)
 	}
 }
@@ -79,7 +79,7 @@ func TestRenameConflictsListsEveryCollision(t *testing.T) {
 	mustCreate(t, st, newWorkspace("frontend", "ENG-2"))
 	CreateInTask(st, taskWorkspace("tools", "ENG-3"), "/tmp/worktrees/ENG-3")
 
-	members := []*Workspace{b, f}
+	members := []*Worktree{b, f}
 	got := strings.Join(RenameConflicts(st, members, "ENG-2", "ENG-2"), "; ")
 	if !strings.Contains(got, "frontend/ENG-2") || strings.Contains(got, "backend/ENG-2") {
 		t.Errorf("conflicts for ENG-2 = %q", got)
@@ -96,7 +96,7 @@ func TestRenameConflictsListsEveryCollision(t *testing.T) {
 	}
 	// A lone workspace can't take a task's name: the bare name would mean the task.
 	lone := mustCreate(t, st, newWorkspace("backend", "x"))
-	if got := RenameConflicts(st, []*Workspace{lone}, "ENG-3", "backend/ENG-3"); len(got) != 1 || !strings.Contains(got[0], "task") {
+	if got := RenameConflicts(st, []*Worktree{lone}, "ENG-3", "backend/ENG-3"); len(got) != 1 || !strings.Contains(got[0], "task") {
 		t.Errorf("conflicts for a task's name = %v", got)
 	}
 }

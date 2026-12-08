@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 )
 
 // RunArchive is `wisp archive <name>`: it saves the session's snapshot and
@@ -19,14 +19,14 @@ func RunArchive(args []string) {
 	}
 	st := openStore()
 	defer st.Close()
-	members, err := workspace.ResolveSession(st, args[0], currentRepoName())
+	members, err := task.ResolveTask(st, args[0], currentRepoName())
 	if err != nil {
 		fatal("%v", err)
 	}
 	w := members[0] // a task is archived whole: it has one session
 	session := w.SessionName()
 
-	if err := workspace.SetArchived(st, w.SessionID, true); err != nil {
+	if err := task.SetArchived(st, w.TaskID, true); err != nil {
 		fatal("%v", err)
 	}
 	if tmux.SessionExists(session) {

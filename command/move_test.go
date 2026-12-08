@@ -62,9 +62,9 @@ func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES ('s1', 'a', '/a')")
+	st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'a', '/a')")
 	for i := 0; i < 200; i++ {
-		st.DB.Exec("INSERT INTO panes (id, session_id, title) VALUES (?, 's1', ?)", store.NewID(), strings.Repeat("x", 500))
+		st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", store.NewID(), strings.Repeat("x", 500))
 	}
 	st.Close()
 	f, err := os.OpenFile(p, os.O_RDWR, 0)

@@ -11,8 +11,8 @@ import (
 	"wisp/config"
 	"wisp/hook"
 	"wisp/log"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
@@ -47,9 +47,9 @@ func RunAdd(args []string) {
 	// The repo you're in joins a task of this name, if there is one.
 	if repoName, err := config.DetectRepoName(); err == nil {
 		st := openStore()
-		ws, err := workspace.ResolveSession(st, name, "")
+		ws, err := task.ResolveTask(st, name, "")
 		st.Close()
-		if err == nil && ws[0].InTask && ws[0].Session == name {
+		if err == nil && ws[0].InTask && ws[0].TaskName == name {
 			addTask(name, []string{repoName}, baseRef, noAttach)
 			return
 		}
@@ -62,7 +62,7 @@ func RunAdd(args []string) {
 	}
 
 	// Validate workspace name
-	if err := workspace.ValidateName(name); err != nil {
+	if err := task.ValidateName(name); err != nil {
 		fatal("%v", err)
 	}
 
@@ -106,17 +106,17 @@ func RunAdd(args []string) {
 	}
 
 	// Build workspace record early — used for SessionName() and saved early for cleanup on failure
-	ws := &workspace.Workspace{
-		Name:         name,
-		Repo:         repo,
-		RepoName:     repoName,
-		WorktreePath: wtPath,
-		CreatedAt:    time.Now().UTC(),
+	ws := &task.Worktree{
+		Name:      name,
+		Repo:      repo,
+		RepoName:  repoName,
+		Path:      wtPath,
+		CreatedAt: time.Now().UTC(),
 	}
 	sessionName := ws.SessionName()
 
 	// Check if workspace already exists
-	if existing, _ := workspace.Resolve(st, ws.Qualified(), repoName); existing != nil {
+	if existing, _ := task.Resolve(st, ws.Qualified(), repoName); existing != nil {
 		fatal("workspace '%s' already exists, use 'wisp resume %s' to reconnect", ws.Qualified(), ws.Qualified())
 	}
 
@@ -140,15 +140,15 @@ func RunAdd(args []string) {
 	// then leaves no worktree or branch behind, and once both exist, wisp
 	// remove can clean up after any later step that fails. If the worktree
 	// can't be made, the record goes again, so none points at nothing.
-	if err := workspace.Create(st, ws); err != nil {
+	if err := task.Create(st, ws); err != nil {
 		fatal("failed to save workspace record: %v", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(wtPath), 0755); err != nil {
-		workspace.Delete(st, ws)
+		task.Delete(st, ws)
 		fatal("failed to create worktree parent: %v", err)
 	}
 	if err := worktree.Create(wtPath, name, baseRef); err != nil {
-		workspace.Delete(st, ws)
+		task.Delete(st, ws)
 		fatal("failed to create worktree: %v", err)
 	}
 
@@ -170,10 +170,10 @@ func RunAdd(args []string) {
 	runID := beginSetup(st, cfg, ws)
 	hookEnv.Number = ws.Number // taken by the first setup
 	windows := sessionWindows(cfg, ws, exe(), runID != 0)
-	if err := tmux.SetupSession(sessionName, wtPath, windows, sessionEnv([]*workspace.Workspace{ws}), ws.SessionID); err != nil {
+	if err := tmux.SetupSession(sessionName, wtPath, windows, sessionEnv([]*task.Worktree{ws}), ws.TaskID); err != nil {
 		fatal("failed to create tmux session: %v", err)
 	}
-	if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {
+	if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.TaskID); err != nil {
 		fatal("%v", err)
 	}
 	tagPanes(st, sessionName)

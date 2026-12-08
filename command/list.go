@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"wisp/pick"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
@@ -39,7 +39,7 @@ func RunList(args []string) {
 
 	st := openStore()
 	defer st.Close()
-	workspaces, err := workspace.List(st)
+	workspaces, err := task.List(st)
 	if err != nil {
 		fatal("failed to list workspaces: %v", err)
 	}
@@ -50,18 +50,18 @@ func RunList(args []string) {
 		live := tmux.SessionExists(ws.SessionName())
 		var commit time.Time
 		if !live && !ws.Archived {
-			commit = pick.LastCommit(ws.WorktreePath)
+			commit = pick.LastCommit(ws.Path)
 		}
 		entries = append(entries, listEntry{
 			Name:       ws.Name,
 			Repo:       ws.Repo,
-			Branch:     pick.Branch(ws.WorktreePath),
-			Path:       ws.WorktreePath,
+			Branch:     pick.Branch(ws.Path),
+			Path:       ws.Path,
 			TmuxActive: live,
 			Number:     ws.Number,
 			Archived:   ws.Archived,
-			Dormant:    !ws.Archived && workspace.Dormant(now, workspace.DormantAfter, live, ws.LastActivity, commit),
-			Missing:    !worktree.IsWorktree(ws.WorktreePath),
+			Dormant:    !ws.Archived && task.Dormant(now, task.DormantAfter, live, ws.LastActivity, commit),
+			Missing:    !worktree.IsWorktree(ws.Path),
 		})
 	}
 	entries = visible(entries, all)

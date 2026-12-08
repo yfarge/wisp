@@ -47,7 +47,7 @@ func TestOpenUsesThePathAsItIs(t *testing.T) {
 			t.Errorf("%s: %v", dir, err)
 			continue
 		}
-		if _, err := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
 			t.Errorf("%s: %v", dir, err)
 		}
 		st.Close()
@@ -116,7 +116,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	for _, table := range []string{"sessions", "workspaces", "panes", "status_events", "setup_runs"} {
+	for _, table := range []string{"tasks", "worktrees", "panes", "status_events", "setup_runs"} {
 		var name string
 		err := st.DB.QueryRow("SELECT name FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&name)
 		if err != nil {
@@ -195,11 +195,11 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO panes (id, session_id, title) VALUES (?, 's1', ?)", NewID(), strings.Repeat("x", 500)); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", NewID(), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -273,5 +273,78 @@ func TestNewerSchemaWhenAnotherBuildAddedAMigration(t *testing.T) {
 	st.DB.Exec(`INSERT INTO migrations (id, name, applied_at) VALUES (999, 'from a newer ws', ?)`, Now())
 	if !st.NewerSchema() {
 		t.Error("NewerSchema false after a newer build migrated")
+	}
+}
+
+func tableExists(st *Store, name string) bool {
+	var n int
+	st.DB.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?", name).Scan(&n)
+	return n > 0
+}
+
+func columnExists(st *Store, table, column string) bool {
+	var n int
+	st.DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?", table, column).Scan(&n)
+	return n > 0
+}
+
+func TestMigration2RenamesSessionsAndWorkspaces(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, table := range []string{"tasks", "worktrees"} {
+		if !tableExists(st, table) {
+			t.Errorf("no table %s", table)
+		}
+	}
+	for _, table := range []string{"sessions", "workspaces"} {
+		if tableExists(st, table) {
+			t.Errorf("table %s still there", table)
+		}
+	}
+	if !columnExists(st, "worktrees", "task_id") || !columnExists(st, "panes", "task_id") {
+		t.Error("task_id wasn't renamed to task_id")
+	}
+}
+
+func TestMigration2KeepsTheRows(t *testing.T) {
+	p := testPath(t)
+	all := migrations
+	migrations = all[:1]
+	st, err := Open(p)
+	if err != nil {
+		migrations = all
+		t.Fatal(err)
+	}
+	_, err1 := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder, number) VALUES ('s1', 'backend/a', '/wt/a', 7)")
+	_, err2 := st.DB.Exec(`INSERT INTO workspaces (id, session_id, repo, repo_name, name, path, created_at)
+		VALUES ('w1', 's1', 'github.com/x/backend', 'backend', 'a', '/wt/a', 'now')`)
+	_, err3 := st.DB.Exec("INSERT INTO panes (id, session_id, title) VALUES ('p1', 's1', 't')")
+	st.Close()
+	migrations = all
+	for _, err := range []error{err1, err2, err3} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	st, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var tmux string
+	var number int
+	if err := st.DB.QueryRow("SELECT tmux_name, number FROM tasks WHERE id = 's1'").Scan(&tmux, &number); err != nil || tmux != "backend/a" || number != 7 {
+		t.Errorf("task row = %q, %d, %v", tmux, number, err)
+	}
+	var taskID string
+	if err := st.DB.QueryRow("SELECT task_id FROM worktrees WHERE id = 'w1'").Scan(&taskID); err != nil || taskID != "s1" {
+		t.Errorf("worktree task_id = %q, %v", taskID, err)
+	}
+	if err := st.DB.QueryRow("SELECT task_id FROM panes WHERE id = 'p1'").Scan(&taskID); err != nil || taskID != "s1" {
+		t.Errorf("pane task_id = %q, %v", taskID, err)
 	}
 }

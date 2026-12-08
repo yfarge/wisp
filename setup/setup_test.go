@@ -11,12 +11,12 @@ import (
 
 	"wisp/hook"
 	"wisp/store"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 type fixture struct {
 	st  *store.Store
-	ws  *workspace.Workspace
+	ws  *task.Worktree
 	out *bytes.Buffer
 }
 
@@ -32,8 +32,8 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.MkdirAll(wt, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	w := &workspace.Workspace{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", WorktreePath: wt}
-	if err := workspace.Create(st, w); err != nil {
+	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: wt}
+	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st, ws: w, out: &bytes.Buffer{}}
@@ -45,7 +45,7 @@ func (f *fixture) run(t *testing.T, exec string, cmds ...string) *Run {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Execute(f.st, id, cmds, hook.Env{WorktreePath: f.ws.WorktreePath, Exec: exec}, f.out)
+	r, err := Execute(f.st, id, cmds, hook.Env{WorktreePath: f.ws.Path, Exec: exec}, f.out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func (f *fixture) run(t *testing.T, exec string, cmds ...string) *Run {
 
 func (f *fixture) write(t *testing.T, name, body string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(f.ws.WorktreePath, name), []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.ws.Path, name), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -227,7 +227,7 @@ func TestWaitReturnsOnceTheRunSucceeds(t *testing.T) {
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		Execute(f.st, id, []string{"true"}, hook.Env{WorktreePath: f.ws.WorktreePath}, &bytes.Buffer{})
+		Execute(f.st, id, []string{"true"}, hook.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{})
 	}()
 	done := make(chan error)
 	go func() { done <- Wait(f.st, f.ws.ID, 10*time.Millisecond, &bytes.Buffer{}) }()
@@ -265,15 +265,15 @@ func TestRemoveLogsDeletesEveryRunsLog(t *testing.T) {
 
 func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 	f := newFixture(t)
-	add := func(name string) *workspace.Workspace {
-		w := &workspace.Workspace{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", WorktreePath: t.TempDir()}
-		if err := workspace.Create(f.st, w); err != nil {
+	add := func(name string) *task.Worktree {
+		w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: t.TempDir()}
+		if err := task.Create(f.st, w); err != nil {
 			t.Fatal(err)
 		}
 		return w
 	}
-	number := func(w *workspace.Workspace) int {
-		got, err := workspace.Resolve(f.st, w.Qualified(), "")
+	number := func(w *task.Worktree) int {
+		got, err := task.Resolve(f.st, w.Qualified(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -289,7 +289,7 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 	if number(f.ws) != 1 || number(second) != 2 || f.ws.Number != 1 {
 		t.Fatalf("numbers = %d, %d, want 1 and 2 kept across reruns", number(f.ws), number(second))
 	}
-	if err := workspace.Delete(f.st, f.ws); err != nil {
+	if err := task.Delete(f.st, f.ws); err != nil {
 		t.Fatal(err)
 	}
 	third := add("third")

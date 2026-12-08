@@ -9,8 +9,8 @@ import (
 	"wisp/log"
 	"wisp/session"
 	"wisp/setup"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 )
 
 func RunResume(args []string) {
@@ -29,7 +29,7 @@ func RunResume(args []string) {
 
 	st := openStore()
 	defer st.Close()
-	members, err := workspace.ResolveSession(st, name, currentRepoName())
+	members, err := task.ResolveTask(st, name, currentRepoName())
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -42,11 +42,11 @@ func RunResume(args []string) {
 		fatal("failed to load config: %v", err)
 	}
 	sessionName := ws.SessionName()
-	if renamed := tmux.SessionWithID(ws.SessionID); renamed != "" {
+	if renamed := tmux.SessionWithID(ws.TaskID); renamed != "" {
 		sessionName = renamed // you renamed it in tmux: it's still this one
 	}
 	if ws.Archived {
-		if err := workspace.SetArchived(st, ws.SessionID, false); err != nil {
+		if err := task.SetArchived(st, ws.TaskID, false); err != nil {
 			fatal("%v", err)
 		}
 	}
@@ -56,8 +56,8 @@ func RunResume(args []string) {
 	// [[windows]] when it has none.
 	built := false
 	if !tmux.SessionExists(sessionName) {
-		row, _ := session.Get(st, ws.SessionID)
-		recs := loadRecords(st, []string{ws.SessionID})
+		row, _ := session.Get(st, ws.TaskID)
+		recs := loadRecords(st, []string{ws.TaskID})
 		starts, err := buildSession(st, cfg, members, row.Snapshot, recs)
 		// Started even when building failed partway: their records are
 		// marked tried, so the next resume would start them fresh.
@@ -70,8 +70,8 @@ func RunResume(args []string) {
 	}
 
 	// Tag sessions made before wisp.db, so they carry their id too.
-	if tmux.SessionOption(sessionName, "@ws_session") != ws.SessionID {
-		if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.SessionID); err != nil {
+	if tmux.SessionOption(sessionName, "@ws_session") != ws.TaskID {
+		if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.TaskID); err != nil {
 			fatal("%v", err)
 		}
 	}

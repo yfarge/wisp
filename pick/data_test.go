@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/workspace"
+	"wisp/task"
 )
 
 func TestActivityRollsUpFromStatusFocusAndCommits(t *testing.T) {
@@ -16,19 +16,19 @@ func TestActivityRollsUpFromStatusFocusAndCommits(t *testing.T) {
 	asked := 0
 	counting := func(p string) time.Time { asked++; return commit(p) }
 
-	sessionless := &Item{Created: old.AddDate(0, 0, -10), Repos: []Repo{{Workspace: &workspace.Workspace{WorktreePath: "/wt/a", LastActivity: old}}}}
+	sessionless := &Item{Created: old.AddDate(0, 0, -10), Repos: []Repo{{Workspace: &task.Worktree{Path: "/wt/a", LastActivity: old}}}}
 	rollUp(sessionless, now, commit)
 	if !sessionless.Dormant || !sessionless.Since().Equal(old) {
 		t.Errorf("untouched 40 days: dormant %v, since %v", sessionless.Dormant, sessionless.Since())
 	}
 
-	recentCommit := &Item{Repos: []Repo{{Workspace: &workspace.Workspace{WorktreePath: "/wt/b", LastActivity: old}}}}
+	recentCommit := &Item{Repos: []Repo{{Workspace: &task.Worktree{Path: "/wt/b", LastActivity: old}}}}
 	rollUp(recentCommit, now, commit)
 	if recentCommit.Dormant || !recentCommit.Since().Equal(commits["/wt/b"]) {
 		t.Errorf("a commit 2 days ago: dormant %v, since %v", recentCommit.Dormant, recentCommit.Since())
 	}
 
-	live := &Item{Live: true, Repos: []Repo{{Workspace: &workspace.Workspace{WorktreePath: "/wt/a", LastActivity: old}}}}
+	live := &Item{Live: true, Repos: []Repo{{Workspace: &task.Worktree{Path: "/wt/a", LastActivity: old}}}}
 	rollUp(live, now, counting)
 	if live.Dormant || asked != 0 {
 		t.Errorf("a running session: dormant %v, git asked %d times (want none)", live.Dormant, asked)

@@ -1,4 +1,4 @@
-package workspace
+package task
 
 import (
 	"fmt"
@@ -129,7 +129,7 @@ func TestImportDryRunChangesNothing(t *testing.T) {
 
 func TestImportSkipsRecordsAlreadyInTheDatabase(t *testing.T) {
 	st := testStore(t)
-	mustCreate(t, st, &Workspace{Name: "a", Repo: "github.com/acme/backend", RepoName: "backend", WorktreePath: "/w/backend/a"})
+	mustCreate(t, st, &Worktree{Name: "a", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/w/backend/a"})
 	dir := legacyDir(t, map[string]string{
 		"a": record("a", "backend", "/w/backend/a"),
 		"b": record("b", "backend", "/w/backend/b"),
@@ -229,7 +229,7 @@ func TestAdoptRecordsUnrecordedWorktreesAsArchived(t *testing.T) {
 	mk("backend/empty", false)
 	mk("backend/has.dot", true)
 	mk("frontend/x", true)
-	mustCreate(t, st, &Workspace{Name: "b", Repo: "github.com/acme/backend", RepoName: "backend", WorktreePath: recorded})
+	mustCreate(t, st, &Worktree{Name: "b", Repo: "github.com/acme/backend", RepoName: "backend", Path: recorded})
 	isWorktree := func(p string) bool { _, err := os.Stat(filepath.Join(p, ".git")); return err == nil }
 	repoOf := func(p string) string { return "github.com/acme/" + filepath.Base(filepath.Dir(p)) }
 

@@ -17,8 +17,8 @@ import (
 	"wisp/restore"
 	"wisp/status"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 )
 
 // notifyDelay is how long a status must hold before it's notified.
@@ -164,7 +164,7 @@ func report(st *store.Store, target string, c status.Change, notifyChange bool) 
 	if err != nil || !changed {
 		return changed, err
 	}
-	workspace.Touch(st, p.WsSession, time.Now())
+	task.Touch(st, p.WsSession, time.Now())
 	refreshIcon(st, p.Window)
 	if notifyChange && (c.Status == status.NeedsYou || c.Status == status.Done) {
 		if cur, err := status.Get(st, p.WsPane); err == nil && cur != nil {
@@ -191,7 +191,7 @@ func markSeen(st *store.Store, target string) {
 	if err != nil || p.WsPane == "" || !p.Looking {
 		return
 	}
-	workspace.Touch(st, p.WsSession, time.Now()) // a focus is activity
+	task.Touch(st, p.WsSession, time.Now()) // a focus is activity
 	if changed, _ := status.Seen(st, p.WsPane); changed {
 		refreshIcon(st, p.Window)
 	}
@@ -564,7 +564,7 @@ func RunExplain(args []string) {
 			panes = append(panes, p)
 		} else {
 			w := resolve(st, arg)
-			panes, _ = status.SessionPanes(st, w.SessionID)
+			panes, _ = status.SessionPanes(st, w.TaskID)
 		}
 	}
 	if len(panes) == 0 {

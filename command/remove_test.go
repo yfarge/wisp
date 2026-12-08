@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/workspace"
+	"wisp/task"
 )
 
 func TestRemovesOnlyFoldersInsideTheWorktreeDir(t *testing.T) {
@@ -50,7 +50,7 @@ func TestRemovingFromATaskNeedsTheQualifiedNameOrTask(t *testing.T) {
 	if err := taskGuard("backend/ENG-1", m, false); err != nil {
 		t.Errorf("qualified: %v", err)
 	}
-	lone := &workspace.Workspace{Name: "x", RepoName: "backend"}
+	lone := &task.Worktree{Name: "x", RepoName: "backend"}
 	if err := taskGuard("x", lone, false); err != nil {
 		t.Errorf("lone: %v", err)
 	}

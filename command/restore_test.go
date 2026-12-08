@@ -11,7 +11,7 @@ import (
 	"wisp/session"
 	"wisp/status"
 	"wisp/store"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
@@ -32,11 +32,11 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 	// The Mac restarted with a, b and c; you resumed only a, then it
 	// restarted again.
 	for name, server := range map[string]string{"a": "200", "b": "100", "c": "100"} {
-		w, err := workspace.Resolve(st, "backend/"+name, "")
+		w, err := task.Resolve(st, "backend/"+name, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := session.Save(st, w.SessionID, restore.Snapshot{Server: server, Windows: []restore.Window{{Name: "terminal"}}}); err != nil {
+		if _, err := session.Save(st, w.TaskID, restore.Snapshot{Server: server, Windows: []restore.Window{{Name: "terminal"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -71,16 +71,16 @@ func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := workspace.Resolve(st, "backend/feat", "")
+	w, err := task.Resolve(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "terminal", Panes: []restore.Pane{{ID: "p1", Dir: w.WorktreePath}}}}}
-	if _, err := session.Save(st, w.SessionID, snap); err != nil {
+	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "terminal", Panes: []restore.Pane{{ID: "p1", Dir: w.Path}}}}}
+	if _, err := session.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
-	status.Register(st, status.Pane{ID: "p1", SessionID: w.SessionID})
-	if err := status.SetResume(st, "p1", status.Resume{Command: []string{agent, "--resume", "abc"}, Cwd: w.WorktreePath}); err != nil {
+	status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID})
+	if err := status.SetResume(st, "p1", status.Resume{Command: []string{agent, "--resume", "abc"}, Cwd: w.Path}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -139,7 +139,7 @@ func TestResumeAllSwitchesToASessionItRestored(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
 	s.tmux("new-session", "-d", "-s", "backend/b")
-	ws := map[string][]*workspace.Workspace{
+	ws := map[string][]*task.Worktree{
 		"1": {{Name: "a", RepoName: "backend"}},
 		"2": {{Name: "b", RepoName: "backend"}},
 	}
@@ -212,7 +212,7 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	}
 	defer st.Close()
 	for _, id := range []string{"s1", "s2"} {
-		if _, err := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES (?, ?, '/w')", id, "backend/"+id); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/w')", id, "backend/"+id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -270,7 +270,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	w, err := workspace.Resolve(st, "backend/feat", "")
+	w, err := task.Resolve(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,11 +278,11 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	want := map[string]bool{}
 	for i := 1; i <= 6; i++ {
 		id := fmt.Sprintf("p%d", i)
-		panes = append(panes, restore.Pane{ID: id, Dir: w.WorktreePath})
+		panes = append(panes, restore.Pane{ID: id, Dir: w.Path})
 		want[id] = true
 	}
 	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
-	if _, err := session.Save(st, w.SessionID, snap); err != nil {
+	if _, err := session.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
 
@@ -295,7 +295,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=backend/feat", "-F", "#{pane_id}"), "\n") {
 		live[p] = true
 	}
-	rows, err := st.DB.Query("SELECT id, tmux_pane FROM panes WHERE session_id = ? AND tmux_pane IS NOT NULL", w.SessionID)
+	rows, err := st.DB.Query("SELECT id, tmux_pane FROM panes WHERE task_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,11 +326,11 @@ func TestARenamedSessionIsStillTheWorkspaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := workspace.Resolve(st, "backend/feat", "")
+	w, err := task.Resolve(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, _ := session.Get(st, w.SessionID)
+	row, _ := session.Get(st, w.TaskID)
 	st.Close()
 	if row.Stopped {
 		t.Error("the check marked the renamed session stopped")

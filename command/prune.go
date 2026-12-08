@@ -13,14 +13,14 @@ import (
 	"time"
 
 	"wisp/pick"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
 // pruneCandidate is a workspace wisp prune offers to put away.
 type pruneCandidate struct {
-	w               *workspace.Workspace
+	w               *task.Worktree
 	state           string // dormant, archived, worktree gone
 	idle            time.Time
 	dirty, unpushed int
@@ -34,7 +34,7 @@ type pruneCandidate struct {
 // With --yes it asks about each in turn: archive, remove or skip.
 func RunPrune(args []string) {
 	args, yes := takeFlag(args, "--yes")
-	age := workspace.DormantAfter
+	age := task.DormantAfter
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--older-than" && i+1 < len(args) {
 			d, err := parseAge(args[i+1])
@@ -52,7 +52,7 @@ func RunPrune(args []string) {
 	}
 
 	st := openStore()
-	all, err := workspace.List(st)
+	all, err := task.List(st)
 	st.Close()
 	if err != nil {
 		fatal("%v", err)
@@ -82,18 +82,18 @@ func RunPrune(args []string) {
 
 // pruneCandidates picks the workspaces with no session whose last activity
 // or commit is older than age, and those whose worktree is gone.
-func pruneCandidates(all []*workspace.Workspace, live map[string]bool, lastCommit func(string) time.Time, isWorktree func(string) bool, now time.Time, age time.Duration) []pruneCandidate {
+func pruneCandidates(all []*task.Worktree, live map[string]bool, lastCommit func(string) time.Time, isWorktree func(string) bool, now time.Time, age time.Duration) []pruneCandidate {
 	var out []pruneCandidate
 	for _, w := range all {
 		if live[w.SessionName()] {
 			continue
 		}
-		if !isWorktree(w.WorktreePath) {
+		if !isWorktree(w.Path) {
 			out = append(out, pruneCandidate{w: w, state: "worktree gone", idle: w.LastActivity})
 			continue
 		}
-		commit := lastCommit(w.WorktreePath)
-		if !workspace.Dormant(now, age, false, w.LastActivity, commit) {
+		commit := lastCommit(w.Path)
+		if !task.Dormant(now, age, false, w.LastActivity, commit) {
 			continue
 		}
 		idle := w.LastActivity
@@ -124,8 +124,8 @@ func measure(cands []pruneCandidate) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			c.dirty, c.unpushed, c.checkErr = gitUnsaved(c.w.WorktreePath)
-			if out, err := exec.Command("du", "-sk", c.w.WorktreePath).Output(); err == nil {
+			c.dirty, c.unpushed, c.checkErr = gitUnsaved(c.w.Path)
+			if out, err := exec.Command("du", "-sk", c.w.Path).Output(); err == nil {
 				if f := strings.Fields(string(out)); len(f) > 0 {
 					c.sizeKB, _ = strconv.ParseInt(f[0], 10, 64)
 				}

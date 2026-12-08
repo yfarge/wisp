@@ -7,16 +7,16 @@ import (
 	"testing"
 	"time"
 
-	"wisp/workspace"
+	"wisp/task"
 )
 
 func TestPruneCandidates(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	old, recent := now.AddDate(0, 0, -45), now.AddDate(0, 0, -5)
-	ws := func(name string, archived, missing bool, activity time.Time) *workspace.Workspace {
-		return &workspace.Workspace{Name: name, RepoName: "backend", WorktreePath: "/wt/" + name, Archived: archived, Missing: missing, LastActivity: activity}
+	ws := func(name string, archived, missing bool, activity time.Time) *task.Worktree {
+		return &task.Worktree{Name: name, RepoName: "backend", Path: "/wt/" + name, Archived: archived, Missing: missing, LastActivity: activity}
 	}
-	all := []*workspace.Workspace{
+	all := []*task.Worktree{
 		ws("dormant", false, false, old),
 		ws("busy", false, false, recent),
 		ws("running", false, false, old),
@@ -59,9 +59,9 @@ func TestAboutSize(t *testing.T) {
 
 func TestPruneAsksAboutEachAndNeverForces(t *testing.T) {
 	cands := []pruneCandidate{
-		{w: &workspace.Workspace{Name: "a", RepoName: "backend"}, state: "dormant"},
-		{w: &workspace.Workspace{Name: "b", RepoName: "backend"}, state: "dormant", dirty: 2},
-		{w: &workspace.Workspace{Name: "c", RepoName: "backend", Archived: true}, state: "archived"},
+		{w: &task.Worktree{Name: "a", RepoName: "backend"}, state: "dormant"},
+		{w: &task.Worktree{Name: "b", RepoName: "backend"}, state: "dormant", dirty: 2},
+		{w: &task.Worktree{Name: "c", RepoName: "backend", Archived: true}, state: "archived"},
 	}
 	var did []string
 	act := func(verb string, c pruneCandidate) error { did = append(did, verb+" "+c.w.Name); return nil }
@@ -78,7 +78,7 @@ func TestPruneAsksAboutEachAndNeverForces(t *testing.T) {
 
 func TestPruneWontRemoveWhatGitCouldntCheck(t *testing.T) {
 	cands := []pruneCandidate{
-		{w: &workspace.Workspace{Name: "a", RepoName: "backend"}, state: "dormant", checkErr: errors.New("index file corrupt")},
+		{w: &task.Worktree{Name: "a", RepoName: "backend"}, state: "dormant", checkErr: errors.New("index file corrupt")},
 	}
 	var did []string
 	act := func(verb string, c pruneCandidate) error { did = append(did, verb+" "+c.w.Name); return nil }

@@ -10,7 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"wisp/status"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 type fakeActions struct {
@@ -44,7 +44,7 @@ var now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 func item(key string, live bool, agents ...*Agent) *Item {
 	repo, name, _ := strings.Cut(key, "/")
 	it := &Item{Key: key, Live: live, Created: now.Add(-48 * time.Hour),
-		Repos: []Repo{{Workspace: &workspace.Workspace{Name: name, RepoName: repo}, Branch: name}}}
+		Repos: []Repo{{Workspace: &task.Worktree{Name: name, RepoName: repo}, Branch: name}}}
 	it.Agents = agents
 	sortAgents(it.Agents)
 	return it
@@ -67,7 +67,7 @@ func sample() []*Item {
 	return items
 }
 
-func newModel(t *testing.T, items []*Item, setup func(*workspace.Workspace) SetupState) (*Model, *fakeActions) {
+func newModel(t *testing.T, items []*Item, setup func(*task.Worktree) SetupState) (*Model, *fakeActions) {
 	t.Helper()
 	acts := &fakeActions{}
 	m := New(Options{Actions: acts, SetupState: setup, Now: func() time.Time { return now }})
@@ -272,7 +272,7 @@ func bottomLine(m *Model) string {
 }
 
 func TestBottomLineShowsTheKeysForWhereTheFocusIs(t *testing.T) {
-	stale := func(w *workspace.Workspace) SetupState {
+	stale := func(w *task.Worktree) SetupState {
 		return SetupState{Stale: w.Qualified() == "frontend/old-wait"}
 	}
 	m, _ := newModel(t, sample(), stale)
@@ -473,16 +473,16 @@ func lineWith(lines []string, prefix string) string {
 // A task's repos each have their own setup: one failing doesn't mark the
 // others.
 func TestEachRepoOfATaskShowsItsOwnSetup(t *testing.T) {
-	task := item("ENG-1", true)
-	task.Repos = []Repo{
-		{Workspace: &workspace.Workspace{Name: "ENG-1", RepoName: "backend"}, Branch: "ENG-1"},
-		{Workspace: &workspace.Workspace{Name: "ENG-1", RepoName: "frontend"}, Branch: "ENG-1"},
-		{Workspace: &workspace.Workspace{Name: "ENG-1", RepoName: "data"}, Branch: "ENG-1"},
+	tk := item("ENG-1", true)
+	tk.Repos = []Repo{
+		{Workspace: &task.Worktree{Name: "ENG-1", RepoName: "backend"}, Branch: "ENG-1"},
+		{Workspace: &task.Worktree{Name: "ENG-1", RepoName: "frontend"}, Branch: "ENG-1"},
+		{Workspace: &task.Worktree{Name: "ENG-1", RepoName: "data"}, Branch: "ENG-1"},
 	}
-	byRepo := func(w *workspace.Workspace) SetupState {
+	byRepo := func(w *task.Worktree) SetupState {
 		return SetupState{Failed: w.RepoName == "backend", Running: w.RepoName == "data"}
 	}
-	m, _ := newModel(t, []*Item{task}, byRepo)
+	m, _ := newModel(t, []*Item{tk}, byRepo)
 	lines := detailLines(m)
 	if l := lineWith(lines, "backend"); !strings.Contains(l, "setup failed") {
 		t.Errorf("backend line %q lacks its failed setup", l)
@@ -631,7 +631,7 @@ func TestARestartWaitsForActionsInFlight(t *testing.T) {
 // With no session, setup would run hidden inside the picker: s says to
 // start the workspace, whose session runs setup in its window.
 func TestRerunSetupNeedsARunningSession(t *testing.T) {
-	failed := func(*workspace.Workspace) SetupState { return SetupState{Failed: true} }
+	failed := func(*task.Worktree) SetupState { return SetupState{Failed: true} }
 	m, acts := newModel(t, []*Item{item("backend/no-session", false)}, failed)
 	press(m, ".")
 	if strings.Contains(bottomLine(m), "s rerun setup") {

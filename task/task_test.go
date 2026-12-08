@@ -1,4 +1,4 @@
-package workspace
+package task
 
 import (
 	"path/filepath"
@@ -19,17 +19,17 @@ func testStore(t *testing.T) *store.Store {
 	return st
 }
 
-func newWorkspace(repoName, name string) *Workspace {
-	return &Workspace{
-		Name:         name,
-		Repo:         "github.com/acme/" + repoName,
-		RepoName:     repoName,
-		WorktreePath: "/tmp/worktrees/" + repoName + "/" + name,
-		CreatedAt:    time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC),
+func newWorkspace(repoName, name string) *Worktree {
+	return &Worktree{
+		Name:      name,
+		Repo:      "github.com/acme/" + repoName,
+		RepoName:  repoName,
+		Path:      "/tmp/worktrees/" + repoName + "/" + name,
+		CreatedAt: time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC),
 	}
 }
 
-func mustCreate(t *testing.T, st *store.Store, w *Workspace) *Workspace {
+func mustCreate(t *testing.T, st *store.Store, w *Worktree) *Worktree {
 	t.Helper()
 	if err := Create(st, w); err != nil {
 		t.Fatalf("Create(%s): %v", w.Qualified(), err)
@@ -41,16 +41,16 @@ func TestCreateGivesIdsAndASessionRow(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorkspace("backend", "ENG-1"))
 
-	if len(w.ID) != 8 || len(w.SessionID) != 8 {
-		t.Fatalf("ids = %q / %q, want 8 characters each", w.ID, w.SessionID)
+	if len(w.ID) != 8 || len(w.TaskID) != 8 {
+		t.Fatalf("ids = %q / %q, want 8 characters each", w.ID, w.TaskID)
 	}
 	var tmuxName, folder string
-	err := st.DB.QueryRow("SELECT tmux_name, folder FROM sessions WHERE id = ?", w.SessionID).Scan(&tmuxName, &folder)
+	err := st.DB.QueryRow("SELECT tmux_name, folder FROM tasks WHERE id = ?", w.TaskID).Scan(&tmuxName, &folder)
 	if err != nil {
 		t.Fatalf("session row: %v", err)
 	}
-	if tmuxName != "backend/ENG-1" || folder != w.WorktreePath {
-		t.Errorf("session row = %q, %q; want backend/ENG-1, %q", tmuxName, folder, w.WorktreePath)
+	if tmuxName != "backend/ENG-1" || folder != w.Path {
+		t.Errorf("session row = %q, %q; want backend/ENG-1, %q", tmuxName, folder, w.Path)
 	}
 }
 
@@ -146,8 +146,8 @@ func TestResolveReturnsWhatWasCreated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Repo != w.Repo || got.RepoName != "backend" || got.WorktreePath != w.WorktreePath ||
-		!got.CreatedAt.Equal(w.CreatedAt) || !got.Archived || !got.Adopted || !got.Missing || got.SessionID != w.SessionID {
+	if got.Repo != w.Repo || got.RepoName != "backend" || got.Path != w.Path ||
+		!got.CreatedAt.Equal(w.CreatedAt) || !got.Archived || !got.Adopted || !got.Missing || got.TaskID != w.TaskID {
 		t.Errorf("Resolve = %+v, want %+v", got, w)
 	}
 }
@@ -182,7 +182,7 @@ func TestDeleteRemovesTheWorkspaceAndItsSession(t *testing.T) {
 		t.Error("workspace still resolves after Delete")
 	}
 	var n int
-	st.DB.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&n)
+	st.DB.QueryRow("SELECT COUNT(*) FROM tasks").Scan(&n)
 	if n != 0 {
 		t.Errorf("sessions left after Delete = %d, want 0", n)
 	}
@@ -220,14 +220,14 @@ func TestValidateName(t *testing.T) {
 }
 
 func TestSessionName(t *testing.T) {
-	w := &Workspace{Name: "my-feature", RepoName: "app"}
+	w := &Worktree{Name: "my-feature", RepoName: "app"}
 	if got := w.SessionName(); got != "app/my-feature" {
 		t.Errorf("SessionName() = %q, want %q", got, "app/my-feature")
 	}
 }
 
 func TestSessionNameNoRepo(t *testing.T) {
-	w := &Workspace{Name: "my-feature"}
+	w := &Worktree{Name: "my-feature"}
 	if got := w.SessionName(); got != "my-feature" {
 		t.Errorf("SessionName() = %q, want %q", got, "my-feature")
 	}
@@ -236,14 +236,14 @@ func TestSessionNameNoRepo(t *testing.T) {
 func TestArchiveHidesAndResumeBringsBack(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorkspace("backend", "a"))
-	if err := SetArchived(st, w.SessionID, true); err != nil {
+	if err := SetArchived(st, w.TaskID, true); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := Resolve(st, "backend/a", "")
 	if !got.Archived {
 		t.Fatal("not archived")
 	}
-	SetArchived(st, w.SessionID, false)
+	SetArchived(st, w.TaskID, false)
 	if got, _ := Resolve(st, "backend/a", ""); got.Archived {
 		t.Error("still archived after unarchiving")
 	}
@@ -253,8 +253,8 @@ func TestTouchKeepsTheLatestActivity(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorkspace("backend", "a"))
 	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	Touch(st, w.SessionID, t1)
-	Touch(st, w.SessionID, t1.Add(-time.Hour)) // an older report changes nothing
+	Touch(st, w.TaskID, t1)
+	Touch(st, w.TaskID, t1.Add(-time.Hour)) // an older report changes nothing
 	got, _ := Resolve(st, "backend/a", "")
 	if !got.LastActivity.Equal(t1) {
 		t.Errorf("LastActivity = %v, want %v", got.LastActivity, t1)

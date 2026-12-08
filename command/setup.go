@@ -15,8 +15,8 @@ import (
 	"wisp/setup"
 	"wisp/status"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 )
 
 const setupWindow = "setup"
@@ -62,7 +62,7 @@ func RunSetup(args []string) {
 func rerun(name string) {
 	st := openStore()
 	defer st.Close()
-	var w *workspace.Workspace
+	var w *task.Worktree
 	if name == "" {
 		w = currentWorkspace(st)
 	} else {
@@ -120,7 +120,7 @@ func rerun(name string) {
 
 // setupStateOf is where a workspace's latest setup stands, counting its
 // setup window: the picker, wisp info and wisp setup all ask this.
-func setupStateOf(st *store.Store, w *workspace.Workspace) (setup.State, *setup.Run) {
+func setupStateOf(st *store.Store, w *task.Worktree) (setup.State, *setup.Run) {
 	return setup.StateOf(st, w.ID, func() bool {
 		return tmux.WindowExists(w.SessionName(), setupWindowName(w))
 	})
@@ -204,7 +204,7 @@ func waitKey(keys string) byte {
 // beginSetup records a run before the session is built, for wisp add and wisp
 // resume (0 when no setup is configured). It comes before the session's
 // windows so wait_for_setup windows find the run and wait for it.
-func beginSetup(st *store.Store, cfg *config.Config, w *workspace.Workspace) int64 {
+func beginSetup(st *store.Store, cfg *config.Config, w *task.Worktree) int64 {
 	if len(cfg.SetupFor(w.Repo)) == 0 {
 		return 0
 	}
@@ -215,14 +215,14 @@ func beginSetup(st *store.Store, cfg *config.Config, w *workspace.Workspace) int
 	return id
 }
 
-func openSetupWindow(w *workspace.Workspace, id int64) error {
+func openSetupWindow(w *task.Worktree, id int64) error {
 	cmd := strings.Join([]string{shellQuote(exe()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Qualified())}, " ")
-	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.WorktreePath, cmd, passThroughEnv())
+	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.Path, cmd, passThroughEnv())
 }
 
 // sessionWindows is the session's windows from config, with each
 // wait_for_setup window held until setup succeeds.
-func sessionWindows(cfg *config.Config, w *workspace.Workspace, exePath string, hasSetup bool) []tmux.WindowConfig {
+func sessionWindows(cfg *config.Config, w *task.Worktree, exePath string, hasSetup bool) []tmux.WindowConfig {
 	out := make([]tmux.WindowConfig, len(cfg.Windows))
 	for i, win := range cfg.Windows {
 		out[i] = tmux.WindowConfig{Name: win.Name, Command: waitWrap(win, w, exePath, hasSetup)}
@@ -230,11 +230,11 @@ func sessionWindows(cfg *config.Config, w *workspace.Workspace, exePath string, 
 	return out
 }
 
-func setupEnv(cfg *config.Config, w *workspace.Workspace) hook.Env {
+func setupEnv(cfg *config.Config, w *task.Worktree) hook.Env {
 	return hook.Env{
 		Name:         w.Name,
 		Repo:         w.Repo,
-		WorktreePath: w.WorktreePath,
+		WorktreePath: w.Path,
 		SessionName:  w.SessionName(),
 		Exec:         cfg.Exec,
 		Number:       w.Number,
@@ -243,7 +243,7 @@ func setupEnv(cfg *config.Config, w *workspace.Workspace) hook.Env {
 
 // sessionEnv is what a session carries in its environment. A task's
 // workspaces share its number.
-func sessionEnv(members []*workspace.Workspace) map[string]string {
+func sessionEnv(members []*task.Worktree) map[string]string {
 	for _, w := range members {
 		if w.Number > 0 {
 			return map[string]string{"WISP_NUMBER": strconv.Itoa(w.Number)}

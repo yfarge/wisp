@@ -13,7 +13,7 @@ import (
 	"wisp/pick"
 	"wisp/setup"
 	"wisp/store"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 func taskItem() *pick.Item {
@@ -36,11 +36,11 @@ func TestThePickerRemovesATaskWhole(t *testing.T) {
 }
 
 func TestThePickerRerunsSetupForTheReposThatNeedIt(t *testing.T) {
-	frontendOnly := func(w *workspace.Workspace) bool { return w.RepoName == "frontend" }
+	frontendOnly := func(w *task.Worktree) bool { return w.RepoName == "frontend" }
 	if got, want := setupNames(taskItem(), frontendOnly), []string{"frontend/ENG-1"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
-	none := func(*workspace.Workspace) bool { return false }
+	none := func(*task.Worktree) bool { return false }
 	if got, want := setupNames(taskItem(), none), []string{"backend/ENG-1", "frontend/ENG-1"}; !slices.Equal(got, want) {
 		t.Errorf("with none needing it: %q, want every repo, %q", got, want)
 	}
@@ -143,7 +143,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	w, err := workspace.Resolve(st, "backend/feat", "")
+	w, err := task.Resolve(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 // the picker.
 func TestThePickerCanRemoveAWorkspaceWhoseWorktreeIsGone(t *testing.T) {
 	gone := taskMembers()[0]
-	gone.WorktreePath = filepath.Join(t.TempDir(), "gone")
+	gone.Path = filepath.Join(t.TempDir(), "gone")
 	it := &pick.Item{Key: "backend/gone", Repos: []pick.Repo{{Workspace: gone}}}
 	if _, _, err := (&pickActions{}).Unsaved(it); err != nil {
 		t.Errorf("Unsaved: %v", err)
@@ -254,13 +254,13 @@ func TestCreateGoesToTheSessionTheWorkspaceJoined(t *testing.T) {
 	}
 	defer st.Close()
 	for _, repo := range []string{"backend", "tools"} {
-		w := &workspace.Workspace{Name: "ENG-1", Repo: "github.com/acme/" + repo, RepoName: repo, WorktreePath: "/wt/ENG-1/" + repo}
-		if err := workspace.CreateInTask(st, w, "/wt/ENG-1"); err != nil {
+		w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/" + repo, RepoName: repo, Path: "/wt/ENG-1/" + repo}
+		if err := task.CreateInTask(st, w, "/wt/ENG-1"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	lone := &workspace.Workspace{Name: "feat", Repo: "github.com/acme/tools", RepoName: "tools", WorktreePath: "/wt/tools/feat"}
-	if err := workspace.Create(st, lone); err != nil {
+	lone := &task.Worktree{Name: "feat", Repo: "github.com/acme/tools", RepoName: "tools", Path: "/wt/tools/feat"}
+	if err := task.Create(st, lone); err != nil {
 		t.Fatal(err)
 	}
 
@@ -308,7 +308,7 @@ func TestThePickerRefusesToRemoveCommitsOnADetachedHead(t *testing.T) {
 	clone := s.repo("backend")
 	s.run(clone, "git", "checkout", "-q", "--detach")
 	s.run(clone, "git", "commit", "-q", "--allow-empty", "-m", "on no branch")
-	w := &workspace.Workspace{Name: "feat", RepoName: "backend", WorktreePath: clone}
+	w := &task.Worktree{Name: "feat", RepoName: "backend", Path: clone}
 	it := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Workspace: w}}}
 
 	_, _, err := (&pickActions{}).Unsaved(it)

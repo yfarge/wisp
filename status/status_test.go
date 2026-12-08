@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"wisp/store"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 type fixture struct {
 	st *store.Store
-	ws *workspace.Workspace
+	ws *task.Worktree
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -21,8 +21,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	w := &workspace.Workspace{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", WorktreePath: t.TempDir()}
-	if err := workspace.Create(st, w); err != nil {
+	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: t.TempDir()}
+	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st, ws: w}
@@ -30,7 +30,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if err := Register(f.st, Pane{ID: id, SessionID: f.ws.SessionID, TmuxPane: tmuxPane, Window: window}); err != nil {
+	if err := Register(f.st, Pane{ID: id, SessionID: f.ws.TaskID, TmuxPane: tmuxPane, Window: window}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -82,7 +82,7 @@ func TestSetRecordsAnEventOnlyWhenTheStatusChanges(t *testing.T) {
 
 func TestSetRegistersAnUnknownPane(t *testing.T) {
 	f := newFixture(t)
-	_, err := Set(f.st, Change{PaneID: "p9", SessionID: f.ws.SessionID, TmuxPane: "%9", Window: "@2", Status: Working, Source: SourceHook})
+	_, err := Set(f.st, Change{PaneID: "p9", SessionID: f.ws.TaskID, TmuxPane: "%9", Window: "@2", Status: Working, Source: SourceHook})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,16 +214,16 @@ func TestIcons(t *testing.T) {
 
 func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	f := newFixture(t)
-	other := &workspace.Workspace{Name: "other", Repo: "github.com/acme/frontend", RepoName: "frontend", WorktreePath: t.TempDir()}
-	if err := workspace.Create(f.st, other); err != nil {
+	other := &task.Worktree{Name: "other", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: t.TempDir()}
+	if err := task.Create(f.st, other); err != nil {
 		t.Fatal(err)
 	}
-	third := &workspace.Workspace{Name: "third", Repo: "github.com/acme/frontend", RepoName: "frontend", WorktreePath: t.TempDir()}
-	if err := workspace.Create(f.st, third); err != nil {
+	third := &task.Worktree{Name: "third", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: t.TempDir()}
+	if err := task.Create(f.st, third); err != nil {
 		t.Fatal(err)
 	}
-	Register(f.st, Pane{ID: "o1", SessionID: other.SessionID, TmuxPane: "%5", Window: "@5"})
-	Register(f.st, Pane{ID: "t1", SessionID: third.SessionID, TmuxPane: "%6", Window: "@6"})
+	Register(f.st, Pane{ID: "o1", SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"})
+	Register(f.st, Pane{ID: "t1", SessionID: third.TaskID, TmuxPane: "%6", Window: "@6"})
 	f.register(t, "a", "%1", "@1")
 	f.register(t, "b", "%2", "@1")
 
@@ -299,7 +299,7 @@ func TestAgentsListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].ID != "a" || got[0].Info.Title != "Fix it" || got[0].SessionID != f.ws.SessionID {
+	if len(got) != 1 || got[0].ID != "a" || got[0].Info.Title != "Fix it" || got[0].SessionID != f.ws.TaskID {
 		t.Errorf("Agents = %+v", got)
 	}
 }

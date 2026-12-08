@@ -9,8 +9,8 @@ import (
 
 	"wisp/config"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
@@ -26,8 +26,8 @@ func openStore() *store.Store {
 		st.Close()
 		fatal("%v", err)
 	}
-	if dir := workspace.LegacyDir(); dirExists(dir) {
-		rep, err := workspace.Import(st, dir, worktree.IsWorktree, false)
+	if dir := task.LegacyDir(); dirExists(dir) {
+		rep, err := task.Import(st, dir, worktree.IsWorktree, false)
 		if err != nil {
 			fatal("importing workspace records from %s: %v", dir, err)
 		}
@@ -40,7 +40,7 @@ func openStore() *store.Store {
 			}
 			fmt.Fprintf(os.Stderr, "; the JSON records are kept in %s\n", rep.MovedTo)
 			if cfg, err := config.Load(); err == nil {
-				if rep, err := workspace.Adopt(st, cfg.WorktreeDir, worktree.IsLinked, repoOf, false); err != nil {
+				if rep, err := task.Adopt(st, cfg.WorktreeDir, worktree.IsLinked, repoOf, false); err != nil {
 					fmt.Fprintf(os.Stderr, "wisp: warning: adopting worktrees: %v\n", err)
 				} else if len(rep.Adopted) > 0 {
 					fmt.Fprintf(os.Stderr, "wisp: adopted %d %s with no record, as archived (wisp list --all shows them, wisp prune cleans up)\n", len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"))
@@ -69,8 +69,8 @@ func currentRepoName() string {
 }
 
 // resolve finds a workspace by qualified or bare name, or exits.
-func resolve(st *store.Store, name string) *workspace.Workspace {
-	w, err := workspace.Resolve(st, name, currentRepoName())
+func resolve(st *store.Store, name string) *task.Worktree {
+	w, err := task.Resolve(st, name, currentRepoName())
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -79,8 +79,8 @@ func resolve(st *store.Store, name string) *workspace.Workspace {
 
 // currentWorkspace is the workspace of the tmux session you're in, else the
 // one whose worktree holds the current folder; it exits when there's none.
-func currentWorkspace(st *store.Store) *workspace.Workspace {
-	all, err := workspace.List(st)
+func currentWorkspace(st *store.Store) *task.Worktree {
+	all, err := task.List(st)
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -93,7 +93,7 @@ func currentWorkspace(st *store.Store) *workspace.Workspace {
 	}
 	if cwd, err := os.Getwd(); err == nil {
 		for _, w := range all {
-			if cwd == w.WorktreePath || strings.HasPrefix(cwd, w.WorktreePath+string(os.PathSeparator)) {
+			if cwd == w.Path || strings.HasPrefix(cwd, w.Path+string(os.PathSeparator)) {
 				return w
 			}
 		}

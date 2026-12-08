@@ -14,7 +14,7 @@ func oldState(t *testing.T, old string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES ('s1', 'backend/a', '/wt/a')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'backend/a', '/wt/a')"); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -38,7 +38,7 @@ func TestMoveStateCopiesTheDatabaseAndMovesLogsAndBackups(t *testing.T) {
 	}
 	defer st.Close()
 	var name string
-	if err := st.DB.QueryRow("SELECT tmux_name FROM sessions WHERE id = 's1'").Scan(&name); err != nil || name != "backend/a" {
+	if err := st.DB.QueryRow("SELECT tmux_name FROM tasks WHERE id = 's1'").Scan(&name); err != nil || name != "backend/a" {
 		t.Errorf("moved database: %q, %v", name, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(nw, "logs", "setup.log")); string(b) != "ok" {
@@ -83,7 +83,7 @@ func TestMoveStatePointsSetupRunsAtTheMovedLogsAndKeepsOtherFiles(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO workspaces (id, session_id, repo, repo_name, name, path, created_at)
+	if _, err := st.DB.Exec(`INSERT INTO worktrees (id, task_id, repo, repo_name, name, path, created_at)
 		VALUES ('w1', 's1', 'r', 'backend', 'a', '/wt/a', 'now')`); err != nil {
 		t.Fatal(err)
 	}

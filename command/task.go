@@ -11,8 +11,8 @@ import (
 	"wisp/config"
 	"wisp/session"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
@@ -22,7 +22,7 @@ type winSpec struct{ name, dir, cmd string }
 // taskWindows lays out a task's session: each agent window once, at the
 // task folder, so one Claude works across the repos; every other window
 // once per repo, named repo:window, in that repo's worktree.
-func taskWindows(cfg *config.Config, members []*workspace.Workspace, exePath string, hasSetup func(*workspace.Workspace) bool) []winSpec {
+func taskWindows(cfg *config.Config, members []*task.Worktree, exePath string, hasSetup func(*task.Worktree) bool) []winSpec {
 	var out []winSpec
 	for _, win := range cfg.Windows {
 		if isAgent(win.Command, cfg.Restore.Allow) {
@@ -36,19 +36,19 @@ func taskWindows(cfg *config.Config, members []*workspace.Workspace, exePath str
 }
 
 // repoWindows are one repo's windows in a task.
-func repoWindows(cfg *config.Config, w *workspace.Workspace, exePath string, hasSetup bool) []winSpec {
+func repoWindows(cfg *config.Config, w *task.Worktree, exePath string, hasSetup bool) []winSpec {
 	var out []winSpec
 	for _, win := range cfg.Windows {
 		if isAgent(win.Command, cfg.Restore.Allow) {
 			continue
 		}
-		out = append(out, winSpec{w.RepoName + ":" + win.Name, w.WorktreePath, waitWrap(win, w, exePath, hasSetup)})
+		out = append(out, winSpec{w.RepoName + ":" + win.Name, w.Path, waitWrap(win, w, exePath, hasSetup)})
 	}
 	return out
 }
 
 // waitWrap holds a wait_for_setup window's command until setup succeeds.
-func waitWrap(win config.Window, w *workspace.Workspace, exePath string, hasSetup bool) string {
+func waitWrap(win config.Window, w *task.Worktree, exePath string, hasSetup bool) string {
 	if hasSetup && win.WaitForSetup && win.Command != "" {
 		return shellQuote(exePath) + " setup --wait " + shellQuote(w.Qualified()) + " && " + win.Command
 	}
@@ -71,7 +71,7 @@ func isAgent(command string, allow []string) bool {
 
 // setupWindowName is the window a workspace's setup runs in: setup, or
 // repo:setup in a task, where each repo's runs side by side.
-func setupWindowName(w *workspace.Workspace) string {
+func setupWindowName(w *task.Worktree) string {
 	if w.InTask {
 		return w.RepoName + ":setup"
 	}
@@ -84,7 +84,7 @@ func isSetupWindow(name string) bool {
 
 // windowOwner finds the task member a repo:window belongs to, and the
 // window's name in the config; nil for the task's own windows.
-func windowOwner(name string, members []*workspace.Workspace) (*workspace.Workspace, string) {
+func windowOwner(name string, members []*task.Worktree) (*task.Worktree, string) {
 	if repo, base, ok := strings.Cut(name, ":"); ok {
 		for _, m := range members {
 			if m.RepoName == repo {
@@ -143,7 +143,7 @@ func findRepo(name, current string, known map[string]string, isRepo func(string)
 // Repos already in the task are skipped, so this also adds a repo to a
 // task, running or not.
 func addTask(name string, repos []string, baseRef string, noAttach bool) {
-	if err := workspace.ValidateName(name); err != nil {
+	if err := task.ValidateName(name); err != nil {
 		fatal("%v", err)
 	}
 	st := openStore()
@@ -158,8 +158,8 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 		fatal("%v", err)
 	}
 
-	var members []*workspace.Workspace
-	if ws, err := workspace.ResolveSession(st, name, ""); err == nil && ws[0].InTask && ws[0].Session == name {
+	var members []*task.Worktree
+	if ws, err := task.ResolveTask(st, name, ""); err == nil && ws[0].InTask && ws[0].TaskName == name {
 		members = ws
 	} else if exists(folder) {
 		fatal("%s exists and isn't a task's folder", folder)
@@ -171,10 +171,10 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 
 	current := mainCheckout(".")
 	known := map[string]string{}
-	if all, err := workspace.List(st); err == nil {
+	if all, err := task.List(st); err == nil {
 		for _, w := range all {
-			if _, ok := known[w.RepoName]; !ok && worktree.IsWorktree(w.WorktreePath) {
-				if dir := mainCheckout(w.WorktreePath); dir != "" {
+			if _, ok := known[w.RepoName]; !ok && worktree.IsWorktree(w.Path) {
+				if dir := mainCheckout(w.Path); dir != "" {
 					known[w.RepoName] = dir
 				}
 			}
@@ -182,8 +182,8 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 	}
 
 	// Every repo is found and checked before anything is made.
-	var added []*workspace.Workspace
-	dirs := map[*workspace.Workspace]string{}
+	var added []*task.Worktree
+	dirs := map[*task.Worktree]string{}
 	for _, repo := range repos {
 		if inTask[repo] {
 			fmt.Printf("wisp: %s is already in %s\n", repo, name)
@@ -194,15 +194,15 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 		if err != nil {
 			fatal("%v", err)
 		}
-		w := &workspace.Workspace{
-			Name: name, Repo: repoOf(dir), RepoName: repo, WorktreePath: filepath.Join(folder, repo),
-			CreatedAt: time.Now().UTC(), Session: name, Folder: folder, InTask: true,
+		w := &task.Worktree{
+			Name: name, Repo: repoOf(dir), RepoName: repo, Path: filepath.Join(folder, repo),
+			CreatedAt: time.Now().UTC(), TaskName: name, Folder: folder, InTask: true,
 		}
-		if existing, _ := workspace.Resolve(st, w.Qualified(), ""); existing != nil {
+		if existing, _ := task.Resolve(st, w.Qualified(), ""); existing != nil {
 			fatal("%s already exists on its own; a task needs its own worktree of each repo", w.Qualified())
 		}
-		if exists(w.WorktreePath) {
-			fatal("%s already exists", w.WorktreePath)
+		if exists(w.Path) {
+			fatal("%s already exists", w.Path)
 		}
 		added = append(added, w)
 		dirs[w] = dir
@@ -216,13 +216,13 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 		if err := os.MkdirAll(folder, 0o755); err != nil {
 			fatal("%v", err)
 		}
-		if err := worktree.CreateIn(dir, w.WorktreePath, name, baseRef); err != nil {
+		if err := worktree.CreateIn(dir, w.Path, name, baseRef); err != nil {
 			fatal("creating the %s worktree: %v", w.RepoName, err)
 		}
-		if err := workspace.CreateInTask(st, w, folder); err != nil {
+		if err := task.CreateInTask(st, w, folder); err != nil {
 			fatal("%v", err)
 		}
-		if err := runHooks("after-worktree-create", cfg, hooks, w.WorktreePath, env); err != nil {
+		if err := runHooks("after-worktree-create", cfg, hooks, w.Path, env); err != nil {
 			fatal("%v", err)
 		}
 		members = append(members, w)
@@ -232,11 +232,11 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 	}
 	linkClaudeSettings(cfg, folder)
 
-	isAdded := map[*workspace.Workspace]bool{}
+	isAdded := map[*task.Worktree]bool{}
 	for _, w := range added {
 		isAdded[w] = true
 	}
-	var old []*workspace.Workspace
+	var old []*task.Worktree
 	for _, m := range members {
 		if !isAdded[m] {
 			old = append(old, m)
@@ -247,11 +247,11 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 		// A stopped task comes back as it was before the new repo joins.
 		// Archiving applies to the whole task, so a task brought back is
 		// no longer archived, as wisp resume does.
-		if err := workspace.SetArchived(st, old[0].SessionID, false); err != nil {
+		if err := task.SetArchived(st, old[0].TaskID, false); err != nil {
 			fatal("%v", err)
 		}
-		row, _ := session.Get(st, old[0].SessionID)
-		starts, err := buildSession(st, cfg, old, row.Snapshot, loadRecords(st, []string{old[0].SessionID}))
+		row, _ := session.Get(st, old[0].TaskID)
+		starts, err := buildSession(st, cfg, old, row.Snapshot, loadRecords(st, []string{old[0].TaskID}))
 		if err != nil {
 			fatal("%v", err)
 		}
@@ -259,28 +259,28 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 	}
 	if fresh {
 		for _, w := range added {
-			if err := runHooks("before-session-create", cfg, cfg.RepoHooks(w.Repo), w.WorktreePath, setupEnv(cfg, w)); err != nil {
+			if err := runHooks("before-session-create", cfg, cfg.RepoHooks(w.Repo), w.Path, setupEnv(cfg, w)); err != nil {
 				fatal("%v", err)
 			}
 		}
 	}
 
 	// Setup begins before the windows, so wait_for_setup windows wait.
-	runs := map[*workspace.Workspace]int64{}
+	runs := map[*task.Worktree]int64{}
 	for _, w := range added {
 		runs[w] = beginSetup(st, cfg, w)
 	}
-	hasRun := func(w *workspace.Workspace) bool { return runs[w] != 0 }
+	hasRun := func(w *task.Worktree) bool { return runs[w] != 0 }
 	if fresh {
-		if err := openWindows(name, members[0].SessionID, sessionEnv(members), taskWindows(cfg, members, exe(), hasRun)); err != nil {
+		if err := openWindows(name, members[0].TaskID, sessionEnv(members), taskWindows(cfg, members, exe(), hasRun)); err != nil {
 			fatal("%v", err)
 		}
-		if err := tmux.SetSessionOption(name, "@ws_session", members[0].SessionID); err != nil {
+		if err := tmux.SetSessionOption(name, "@ws_session", members[0].TaskID); err != nil {
 			fatal("%v", err)
 		}
 	} else {
 		for _, w := range added {
-			if err := openWindows(name, w.SessionID, nil, repoWindows(cfg, w, exe(), hasRun(w))); err != nil {
+			if err := openWindows(name, w.TaskID, nil, repoWindows(cfg, w, exe(), hasRun(w))); err != nil {
 				fatal("%v", err)
 			}
 		}
@@ -296,11 +296,11 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 	for _, w := range added {
 		env, hooks := setupEnv(cfg, w), cfg.RepoHooks(w.Repo)
 		if fresh {
-			if err := runHooks("after-session-create", cfg, hooks, w.WorktreePath, env); err != nil {
+			if err := runHooks("after-session-create", cfg, hooks, w.Path, env); err != nil {
 				fatal("%v", err)
 			}
 		}
-		if err := runHooks("after-workspace-create", cfg, hooks, w.WorktreePath, env); err != nil {
+		if err := runHooks("after-workspace-create", cfg, hooks, w.Path, env); err != nil {
 			fatal("%v", err)
 		}
 	}
@@ -339,7 +339,7 @@ func linkClaudeSettings(cfg *config.Config, folder string) {
 // too, and removing the task would take them with it.
 func refuseRepoName(st *store.Store, name string, repos []string) error {
 	taken := slices.Contains(repos, name)
-	if all, err := workspace.List(st); err == nil {
+	if all, err := task.List(st); err == nil {
 		for _, w := range all {
 			taken = taken || w.RepoName == name
 		}
@@ -354,13 +354,13 @@ func refuseRepoName(st *store.Store, name string, repos []string) error {
 // workspace's repo folder mustn't be a task's folder, where its worktree
 // could land on (and adopt) a task member's.
 func refuseTaskFolder(st *store.Store, repoFolder string) error {
-	all, err := workspace.List(st)
+	all, err := task.List(st)
 	if err != nil {
 		return err
 	}
 	for _, w := range all {
 		if w.InTask && w.Folder == repoFolder {
-			return fmt.Errorf("%s is task %s's folder; a repo named %s can't keep workspaces there", repoFolder, w.Session, filepath.Base(repoFolder))
+			return fmt.Errorf("%s is task %s's folder; a repo named %s can't keep workspaces there", repoFolder, w.TaskName, filepath.Base(repoFolder))
 		}
 	}
 	return nil

@@ -10,8 +10,8 @@ import (
 	"wisp/setup"
 	"wisp/status"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
@@ -29,8 +29,8 @@ func RunInfo(args []string) {
 	row := func(k, v string) { fmt.Printf("%-10s %s\n", k, v) }
 	row("workspace", w.Qualified())
 	row("repo", w.Repo)
-	row("path", w.WorktreePath)
-	row("branch", pick.Branch(w.WorktreePath))
+	row("path", w.Path)
+	row("branch", pick.Branch(w.Path))
 	row("created", w.CreatedAt.Local().Format("Jan 2 2006 15:04"))
 	row("number", numberLine(w.Number))
 	// Missing is recorded only at import; a worktree deleted since is
@@ -39,7 +39,7 @@ func RunInfo(args []string) {
 	if w.Archived {
 		state = append(state, "archived")
 	}
-	if w.Missing || !worktree.IsWorktree(w.WorktreePath) {
+	if w.Missing || !worktree.IsWorktree(w.Path) {
 		state = append(state, "worktree missing")
 	}
 	if len(state) > 0 {
@@ -65,7 +65,7 @@ func RunInfo(args []string) {
 		row("setup log", r.LogPath)
 	}
 
-	panes, _ := status.SessionPanes(st, w.SessionID)
+	panes, _ := status.SessionPanes(st, w.TaskID)
 	for _, p := range panes {
 		if p.Status == status.None || p.TmuxPane == "" {
 			continue
@@ -97,7 +97,7 @@ func setupLine(state setup.State, r *setup.Run) string {
 }
 
 // currentWorkspaceOr resolves the named workspace, or the current one.
-func currentWorkspaceOr(st *store.Store, args []string) *workspace.Workspace {
+func currentWorkspaceOr(st *store.Store, args []string) *task.Worktree {
 	if len(args) == 1 {
 		return resolve(st, args[0])
 	}

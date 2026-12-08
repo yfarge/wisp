@@ -36,7 +36,7 @@ func TestRemovingARepoFromItsOwnWindowInATaskFinishes(t *testing.T) {
 func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
 	s := taskSandbox(t, "")
 	// Port 64002, well away from the blocks of real workspaces.
-	s.sql(`UPDATE sessions SET number = 4400 WHERE tmux_name = 'ENG-1'`)
+	s.sql(`UPDATE tasks SET number = 4400 WHERE tmux_name = 'ENG-1'`)
 	server := exec.Command("python3", "-c", `import socket,time
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); time.sleep(60)`)

@@ -82,4 +82,19 @@ CREATE TABLE setup_runs (                   -- last 20 per workspace
 );
 CREATE INDEX setup_runs_workspace ON setup_runs(workspace_id, started_at);
 `},
+	{2, "tasks-and-worktrees", `
+-- Everything is a task: the container (was sessions) holds worktrees (was
+-- workspaces). RENAME keeps the rows and rewrites the foreign keys.
+ALTER TABLE sessions RENAME TO tasks;
+ALTER TABLE workspaces RENAME TO worktrees;
+ALTER TABLE worktrees RENAME COLUMN session_id TO task_id;
+ALTER TABLE panes RENAME COLUMN session_id TO task_id;
+
+DROP INDEX workspaces_name;
+DROP INDEX workspaces_session;
+DROP INDEX panes_session;
+CREATE INDEX worktrees_name ON worktrees(name);
+CREATE INDEX worktrees_task ON worktrees(task_id);
+CREATE INDEX panes_task ON panes(task_id);
+`},
 }

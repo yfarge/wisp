@@ -12,7 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"wisp/status"
-	"wisp/workspace"
+	"wisp/task"
 )
 
 // Actions are what the picker does to the world. The real ones drive tmux
@@ -54,7 +54,7 @@ type Options struct {
 	Serve      bool
 	Actions    Actions
 	Load       func() ([]*Item, error)
-	SetupState func(*workspace.Workspace) SetupState
+	SetupState func(*task.Worktree) SetupState
 	// From is the session the picker was opened from (prefix + s records
 	// it), selected when the picker opens; nil or "" selects the first row.
 	From func() string
@@ -101,7 +101,7 @@ func New(opt Options) *Model {
 		opt.Now = time.Now
 	}
 	if opt.SetupState == nil {
-		opt.SetupState = func(*workspace.Workspace) SetupState { return SetupState{} }
+		opt.SetupState = func(*task.Worktree) SetupState { return SetupState{} }
 	}
 	return &Model{opt: opt}
 }

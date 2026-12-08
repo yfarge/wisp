@@ -35,7 +35,7 @@ func Save(st *store.Store, sessionID string, snap restore.Snapshot) (bool, error
 	}
 	if cur.Snapshot != nil && cur.Snapshot.Same(snap) && snap.Activity.Sub(cur.Snapshot.Activity) < activitySlack {
 		if cur.Stopped {
-			_, err := st.DB.Exec(`UPDATE sessions SET stopped = 0 WHERE id = ?`, sessionID)
+			_, err := st.DB.Exec(`UPDATE tasks SET stopped = 0 WHERE id = ?`, sessionID)
 			return false, err
 		}
 		return false, nil
@@ -44,7 +44,7 @@ func Save(st *store.Store, sessionID string, snap restore.Snapshot) (bool, error
 	if err != nil {
 		return false, err
 	}
-	_, err = st.DB.Exec(`UPDATE sessions SET snapshot = ?, snapshot_at = ?, stopped = 0 WHERE id = ?`,
+	_, err = st.DB.Exec(`UPDATE tasks SET snapshot = ?, snapshot_at = ?, stopped = 0 WHERE id = ?`,
 		string(data), store.Now(), sessionID)
 	return err == nil, err
 }
@@ -63,7 +63,7 @@ func MarkGone(st *store.Store, live map[string]bool, server string) error {
 		if r.Snapshot == nil || r.Stopped || live[r.ID] || r.Snapshot.Server != server {
 			continue
 		}
-		if _, err := st.DB.Exec(`UPDATE sessions SET stopped = 1 WHERE id = ?`, r.ID); err != nil {
+		if _, err := st.DB.Exec(`UPDATE tasks SET stopped = 1 WHERE id = ?`, r.ID); err != nil {
 			return err
 		}
 	}
@@ -83,7 +83,7 @@ func Get(st *store.Store, id string) (Row, error) {
 func All(st *store.Store) ([]Row, error) { return query(st, ``) }
 
 func query(st *store.Store, where string, args ...any) ([]Row, error) {
-	rs, err := st.DB.Query(`SELECT id, tmux_name, folder, snapshot, COALESCE(snapshot_at, ''), stopped FROM sessions `+where, args...)
+	rs, err := st.DB.Query(`SELECT id, tmux_name, folder, snapshot, COALESCE(snapshot_at, ''), stopped FROM tasks `+where, args...)
 	if err != nil {
 		return nil, err
 	}

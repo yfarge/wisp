@@ -11,8 +11,8 @@ import (
 	"wisp/config"
 	"wisp/pick"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
@@ -29,13 +29,13 @@ func RunRename(args []string) {
 		os.Exit(1)
 	}
 	oldName, newName := args[0], args[1]
-	if err := workspace.ValidateName(newName); err != nil {
+	if err := task.ValidateName(newName); err != nil {
 		fatal("%v", err)
 	}
 
 	st := openStore()
 	defer st.Close()
-	members, err := workspace.ResolveSession(st, oldName, currentRepoName())
+	members, err := task.ResolveTask(st, oldName, currentRepoName())
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -62,7 +62,7 @@ func RunRename(args []string) {
 	oldFolder, newFolder := renamedFolder(first, newName)
 
 	// Every collision, before anything changes.
-	conflicts := workspace.RenameConflicts(st, members, newName, newSession)
+	conflicts := task.RenameConflicts(st, members, newName, newSession)
 	if first.InTask {
 		if err := refuseRepoName(st, newName, nil); err != nil {
 			conflicts = append(conflicts, err.Error())
@@ -75,18 +75,18 @@ func RunRename(args []string) {
 		conflicts = append(conflicts, "a tmux session called "+newSession+" is running")
 	}
 	type move struct {
-		w            *workspace.Workspace
+		w            *task.Worktree
 		repoDir, to  string
 		renameBranch bool
 	}
 	var moves []move
 	for _, m := range members {
-		mv := move{w: m, to: workspace.MovePath(m.WorktreePath, oldFolder, newFolder)}
-		if worktree.IsWorktree(m.WorktreePath) {
-			mv.repoDir = mainCheckout(m.WorktreePath)
+		mv := move{w: m, to: task.MovePath(m.Path, oldFolder, newFolder)}
+		if worktree.IsWorktree(m.Path) {
+			mv.repoDir = mainCheckout(m.Path)
 		}
 		if branch && mv.repoDir != "" {
-			switch b := pick.Branch(m.WorktreePath); {
+			switch b := pick.Branch(m.Path); {
 			case b != oldName:
 				fmt.Fprintf(os.Stderr, "wisp: %s's branch is %s, not %s; it keeps it\n", m.Qualified(), b, oldName)
 			case gitRefExists(mv.repoDir, "refs/heads/"+newName):
@@ -116,7 +116,7 @@ func RunRename(args []string) {
 				os.Rename(newFolder, oldFolder)
 				for _, back := range moves {
 					if back.repoDir != "" {
-						exec.Command("git", "-C", back.repoDir, "worktree", "repair", back.w.WorktreePath).Run()
+						exec.Command("git", "-C", back.repoDir, "worktree", "repair", back.w.Path).Run()
 					}
 				}
 				fatal("git couldn't follow the move of %s, so it's back where it was: %s", mv.w.Qualified(), strings.TrimSpace(string(out)))
@@ -124,13 +124,13 @@ func RunRename(args []string) {
 		}
 	}
 
-	transcripts := sessionTranscripts(st, first.SessionID)
-	if err := workspace.Rename(st, first.SessionID, newName, newSession, oldFolder, newFolder); err != nil {
+	transcripts := sessionTranscripts(st, first.TaskID)
+	if err := task.Rename(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
 		if moved {
 			os.Rename(newFolder, oldFolder)
 			for _, mv := range moves {
 				if mv.repoDir != "" {
-					exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.w.WorktreePath).Run()
+					exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.w.Path).Run()
 				}
 			}
 		}
@@ -165,11 +165,11 @@ func RunRename(args []string) {
 		}
 	}
 
-	renamed, _ := workspace.SessionWorkspaces(st, first.SessionID)
+	renamed, _ := task.Members(st, first.TaskID)
 	for _, w := range renamed {
 		env := setupEnv(cfg, w)
 		env.OldName = oldName
-		if err := runHooks("after-workspace-rename", cfg, cfg.RepoHooks(w.Repo), w.WorktreePath, env); err != nil {
+		if err := runHooks("after-workspace-rename", cfg, cfg.RepoHooks(w.Repo), w.Path, env); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: %s: %v\n", w.Qualified(), err)
 		}
 	}
@@ -178,10 +178,10 @@ func RunRename(args []string) {
 
 // renamedFolder is the session's folder now and after the rename: the task
 // folder, or a lone workspace's worktree, beside where it is.
-func renamedFolder(w *workspace.Workspace, newName string) (string, string) {
+func renamedFolder(w *task.Worktree, newName string) (string, string) {
 	old := w.Folder
 	if old == "" {
-		old = w.WorktreePath
+		old = w.Path
 	}
 	return old, filepath.Join(filepath.Dir(old), newName)
 }
@@ -193,7 +193,7 @@ func gitRefExists(repoDir, ref string) bool {
 // sessionTranscripts lists the conversation files of the session's panes.
 func sessionTranscripts(st *store.Store, sessionID string) []string {
 	rows, err := st.DB.Query(`SELECT DISTINCT transcript_path FROM panes
-		WHERE session_id = ? AND COALESCE(transcript_path, '') != ''`, sessionID)
+		WHERE task_id = ? AND COALESCE(transcript_path, '') != ''`, sessionID)
 	if err != nil {
 		return nil
 	}

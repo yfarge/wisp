@@ -161,7 +161,7 @@ func Icon(s Status, reason string) string {
 // Register records a pane, or updates where it is.
 func Register(st *store.Store, p Pane) error {
 	_, err := st.DB.Exec(`
-		INSERT INTO panes (id, session_id, tmux_pane, window) VALUES (?, ?, ?, ?)
+		INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 		  tmux_pane = COALESCE(NULLIF(excluded.tmux_pane, ''), tmux_pane),
 		  window    = COALESCE(NULLIF(excluded.window, ''), window)`,
@@ -188,7 +188,7 @@ func Set(st *store.Store, c Change) (bool, error) {
 		if c.SessionID == "" {
 			return false, fmt.Errorf("pane %s isn't registered", c.PaneID)
 		}
-		if _, err := tx.Exec(`INSERT INTO panes (id, session_id, tmux_pane, window) VALUES (?, ?, ?, ?)`,
+		if _, err := tx.Exec(`INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)`,
 			c.PaneID, c.SessionID, nullIfEmpty(c.TmuxPane), nullIfEmpty(c.Window)); err != nil {
 			return false, err
 		}
@@ -265,7 +265,7 @@ func Placed(st *store.Store) ([]*Pane, error) {
 
 // SessionPanes lists a session's panes.
 func SessionPanes(st *store.Store, sessionID string) ([]*Pane, error) {
-	return query(st, `WHERE session_id = ?`, sessionID)
+	return query(st, `WHERE task_id = ?`, sessionID)
 }
 
 // Detach forgets a pane's tmux place (it's gone) and clears its status.
@@ -278,7 +278,7 @@ func Detach(st *store.Store, paneID, source string) error {
 }
 
 func query(st *store.Store, where string, args ...any) ([]*Pane, error) {
-	rows, err := st.DB.Query(`SELECT id, session_id, COALESCE(tmux_pane, ''), COALESCE(window, ''),
+	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), COALESCE(window, ''),
 		COALESCE(agent, ''), COALESCE(status, ''), COALESCE(reason, ''), COALESCE(status_since, ''), seen
 		FROM panes `+where, args...)
 	if err != nil {
@@ -327,7 +327,7 @@ type Entry struct {
 // each oldest first.
 func Queue(st *store.Store) ([]Entry, error) {
 	rows, err := st.DB.Query(`SELECT s.tmux_name, p.status, COALESCE(p.reason, ''), p.status_since, p.tmux_pane
-		FROM panes p JOIN sessions s ON s.id = p.session_id
+		FROM panes p JOIN tasks s ON s.id = p.task_id
 		WHERE p.status IN ('needs_you', 'done') AND p.tmux_pane IS NOT NULL
 		ORDER BY p.status_since`)
 	if err != nil {
@@ -499,7 +499,7 @@ type AgentPane struct {
 
 // Agents lists every live pane that has a status, with its agent's details.
 func Agents(st *store.Store) ([]AgentPane, error) {
-	rows, err := st.DB.Query(`SELECT id, session_id, tmux_pane, COALESCE(window, ''), COALESCE(agent, ''),
+	rows, err := st.DB.Query(`SELECT id, task_id, tmux_pane, COALESCE(window, ''), COALESCE(agent, ''),
 		status, COALESCE(reason, ''), COALESCE(status_since, ''), seen,
 		COALESCE(agent_session_id, ''), COALESCE(transcript_path, ''), COALESCE(title, ''),
 		COALESCE(recap, ''), COALESCE(recap_at, ''), COALESCE(last_prompt, ''), COALESCE(last_reply, '')
@@ -641,11 +641,11 @@ func Recorded(st *store.Store) ([]Resume, error) {
 
 // SessionResumes lists a session's panes with a resume command.
 func SessionResumes(st *store.Store, sessionID string) ([]Resume, error) {
-	return resumes(st, `WHERE resume_command IS NOT NULL AND session_id = ?`, sessionID)
+	return resumes(st, `WHERE resume_command IS NOT NULL AND task_id = ?`, sessionID)
 }
 
 func resumes(st *store.Store, where string, args ...any) ([]Resume, error) {
-	rows, err := st.DB.Query(`SELECT id, session_id, COALESCE(tmux_pane, ''), resume_command, COALESCE(resume_cwd, ''),
+	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), resume_command, COALESCE(resume_cwd, ''),
 		COALESCE(owner_pid, 0), COALESCE(owner_started, ''), COALESCE(restore_state, '') FROM panes `+where, args...)
 	if err != nil {
 		return nil, err

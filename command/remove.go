@@ -17,8 +17,8 @@ import (
 	"wisp/pick"
 	"wisp/setup"
 	"wisp/store"
+	"wisp/task"
 	"wisp/tmux"
-	"wisp/workspace"
 	"wisp/worktree"
 )
 
@@ -36,28 +36,28 @@ func RunRemove(args []string) {
 	// branch. Uncommitted changes are still checked for here, at removal.
 	args, allowUnpushed := takeFlag(args, "--allow-unpushed")
 	args, deleteBranch := takeFlag(args, "--delete-branch")
-	args, task := takeFlag(args, "--task")
+	args, wholeTask := takeFlag(args, "--task")
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, removeUsage)
 		os.Exit(1)
 	}
 
 	st := openStore()
-	var targets []*workspace.Workspace
-	if task {
-		ws, err := workspace.ResolveSession(st, args[0], currentRepoName())
+	var targets []*task.Worktree
+	if wholeTask {
+		ws, err := task.ResolveTask(st, args[0], currentRepoName())
 		if err != nil {
 			fatal("%v", err)
 		}
 		targets = ws
 	} else {
 		w := resolve(st, args[0])
-		if err := taskGuard(args[0], w, task); err != nil {
+		if err := taskGuard(args[0], w, wholeTask); err != nil {
 			fatal("%v", err)
 		}
-		targets = []*workspace.Workspace{w}
+		targets = []*task.Worktree{w}
 	}
-	remaining, _ := workspace.SessionWorkspaces(st, targets[0].SessionID)
+	remaining, _ := task.Members(st, targets[0].TaskID)
 	st.Close()
 
 	// Checked here, for every workspace, before anything changes.
@@ -65,11 +65,11 @@ func RunRemove(args []string) {
 		if err := refuseMainCheckout(w); err != nil {
 			fatal("%v", err)
 		}
-		if worktree.IsWorktree(w.WorktreePath) {
-			dirty, unpushed, checkErr := gitUnsaved(w.WorktreePath)
+		if worktree.IsWorktree(w.Path) {
+			dirty, unpushed, checkErr := gitUnsaved(w.Path)
 			if allowUnpushed && !force && checkErr == nil && unpushed > 0 {
 				// Only a branch keeps them once the worktree goes.
-				if !onBranch(w.WorktreePath) {
+				if !onBranch(w.Path) {
 					fatal("%s has %d %s on a detached HEAD, which no branch keeps; check out a branch, or pass --force", w.Qualified(), unpushed, plural(unpushed, "commit", "commits"))
 				}
 				unpushed = 0
@@ -110,8 +110,8 @@ func RunRemove(args []string) {
 
 // taskGuard keeps one command from removing a task's repos by accident:
 // a workspace in a task is removed by its qualified name, or with --task.
-func taskGuard(name string, w *workspace.Workspace, task bool) error {
-	if task || !w.InTask || strings.Contains(name, "/") {
+func taskGuard(name string, w *task.Worktree, wholeTask bool) error {
+	if wholeTask || !w.InTask || strings.Contains(name, "/") {
 		return nil
 	}
 	return fmt.Errorf("%s is a task; remove one repo's workspace by its full name, such as %s, or all of them with --task", w.SessionName(), w.Qualified())
@@ -120,11 +120,11 @@ func taskGuard(name string, w *workspace.Workspace, task bool) error {
 // refuseMainCheckout keeps remove from deleting a whole repository: a
 // record can point at a main checkout (wisp once adopted them), and even
 // --force doesn't delete one.
-func refuseMainCheckout(w *workspace.Workspace) error {
-	if !worktree.IsMainCheckout(w.WorktreePath) {
+func refuseMainCheckout(w *task.Worktree) error {
+	if !worktree.IsMainCheckout(w.Path) {
 		return nil
 	}
-	return fmt.Errorf("%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Qualified(), w.WorktreePath, w.Qualified())
+	return fmt.Errorf("%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Qualified(), w.Path, w.Qualified())
 }
 
 // refuseRemove is remove's guard: work that only the worktree holds isn't
@@ -187,7 +187,7 @@ func gitErr(err error) string {
 
 // closesOwnWindow reports whether removing these workspaces from a task
 // whose session stays closes the window wisp runs in.
-func closesOwnWindow(targets []*workspace.Workspace) bool {
+func closesOwnWindow(targets []*task.Worktree) bool {
 	own := tmux.CurrentWindowName()
 	for _, w := range targets {
 		if w.InTask && isRepoWindow(own, w.RepoName) {
@@ -254,15 +254,15 @@ func cleanup(name string, deleteBranch bool) {
 		fatal("failed to load config: %v", err)
 	}
 	sessionName := ws.SessionName()
-	log.Debug("cleaning up workspace", "name", name, "session", sessionName, "worktree", ws.WorktreePath)
+	log.Debug("cleaning up workspace", "name", name, "session", sessionName, "worktree", ws.Path)
 
 	hookEnv := setupEnv(cfg, ws)
 	repoHooks := cfg.RepoHooks(ws.Repo)
-	isWorktree := worktree.IsWorktree(ws.WorktreePath)
+	isWorktree := worktree.IsWorktree(ws.Path)
 
 	// Hooks run in the worktree while it's there, else here.
-	hookDir := ws.WorktreePath
-	if !worktree.Exists(ws.WorktreePath) {
+	hookDir := ws.Path
+	if !worktree.Exists(ws.Path) {
 		hookDir, _ = os.Getwd()
 	}
 
@@ -273,17 +273,17 @@ func cleanup(name string, deleteBranch bool) {
 	// the registration names its branch.
 	branch, repoDir := "", ""
 	if isWorktree {
-		repoDir = mainCheckout(ws.WorktreePath)
+		repoDir = mainCheckout(ws.Path)
 		if repoDir == "" {
 			repoDir = findRepoOf(st, ws) // git has lost track of the worktree
 		}
 		if deleteBranch {
-			branch = pick.Branch(ws.WorktreePath)
+			branch = pick.Branch(ws.Path)
 		}
 	} else {
 		repoDir = findRepoOf(st, ws)
 		if deleteBranch && repoDir != "" {
-			branch = worktree.MissingBranch(repoDir, ws.WorktreePath)
+			branch = worktree.MissingBranch(repoDir, ws.Path)
 		}
 	}
 	afterDir := repoDir
@@ -299,7 +299,7 @@ func cleanup(name string, deleteBranch bool) {
 	// moves.
 	others := 0
 	if ws.InTask {
-		if members, err := workspace.SessionWorkspaces(st, ws.SessionID); err == nil {
+		if members, err := task.Members(st, ws.TaskID); err == nil {
 			others = len(members) - 1
 		}
 	}
@@ -329,28 +329,28 @@ func cleanup(name string, deleteBranch bool) {
 	// the folder moves into the trash, which is instant, and _purge
 	// deletes it in the background.
 	trashed := false
-	if worktree.Exists(ws.WorktreePath) && insideDir(ws.WorktreePath, cfg.WorktreeDir) {
-		if _, err := worktree.Trash(ws.WorktreePath, trashDir(cfg), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
-			fmt.Fprintf(os.Stderr, "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", ws.WorktreePath, err)
+	if worktree.Exists(ws.Path) && insideDir(ws.Path, cfg.WorktreeDir) {
+		if _, err := worktree.Trash(ws.Path, trashDir(cfg), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", ws.Path, err)
 		} else {
 			trashed = true
 		}
 	}
 	if !trashed {
 		if isWorktree {
-			if err := worktree.Remove(ws.WorktreePath); err != nil {
+			if err := worktree.Remove(ws.Path); err != nil {
 				fatal("failed to remove worktree: %v", err)
 			}
 		}
 		// git leaves ignored files (node_modules, .cert) behind; the folder
 		// goes too, so no record points at an empty folder again.
-		if worktree.Exists(ws.WorktreePath) {
-			if insideDir(ws.WorktreePath, cfg.WorktreeDir) {
-				if err := os.RemoveAll(ws.WorktreePath); err != nil {
-					fmt.Fprintf(os.Stderr, "wisp: warning: removing %s: %v\n", ws.WorktreePath, err)
+		if worktree.Exists(ws.Path) {
+			if insideDir(ws.Path, cfg.WorktreeDir) {
+				if err := os.RemoveAll(ws.Path); err != nil {
+					fmt.Fprintf(os.Stderr, "wisp: warning: removing %s: %v\n", ws.Path, err)
 				}
 			} else {
-				fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", ws.WorktreePath, cfg.WorktreeDir)
+				fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", ws.Path, cfg.WorktreeDir)
 			}
 		}
 	}
@@ -359,7 +359,7 @@ func cleanup(name string, deleteBranch bool) {
 	// file pointed elsewhere, so its branch is free and a workspace of the
 	// same name can be made again.
 	if repoDir != "" {
-		worktree.ForgetMissing(repoDir, ws.WorktreePath)
+		worktree.ForgetMissing(repoDir, ws.Path)
 	}
 
 	switch {
@@ -379,12 +379,12 @@ func cleanup(name string, deleteBranch bool) {
 	if err := setup.RemoveLogs(st, ws.ID); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: removing setup logs: %v\n", err)
 	}
-	if err := workspace.Delete(st, ws); err != nil {
+	if err := task.Delete(st, ws); err != nil {
 		fatal("failed to delete workspace record: %v", err)
 	}
 
 	if ws.InTask && others == 0 && insideDir(ws.Folder, cfg.WorktreeDir) {
-		records, _ := workspace.List(st)
+		records, _ := task.List(st)
 		removeTaskFolder(ws.Folder, records)
 	}
 	if sessionEnded {
@@ -415,7 +415,7 @@ func insideDir(path, root string) bool {
 // the folder a repo with no origin is keyed by, the repo you're in if it's
 // the workspace's, or the repo of another of its workspaces whose worktree
 // is there. "" when none is.
-func findRepoOf(st *store.Store, ws *workspace.Workspace) string {
+func findRepoOf(st *store.Store, ws *task.Worktree) string {
 	if ws.Repo == "" {
 		return "" // a record from before repos with no origin were keyed by folder
 	}
@@ -425,10 +425,10 @@ func findRepoOf(st *store.Store, ws *workspace.Workspace) string {
 	if dir := mainCheckout("."); dir != "" && repoOf(dir) == ws.Repo {
 		return dir
 	}
-	all, _ := workspace.List(st)
+	all, _ := task.List(st)
 	for _, w := range all {
-		if w.ID != ws.ID && w.Repo == ws.Repo && worktree.IsWorktree(w.WorktreePath) {
-			if dir := mainCheckout(w.WorktreePath); dir != "" {
+		if w.ID != ws.ID && w.Repo == ws.Repo && worktree.IsWorktree(w.Path) {
+			if dir := mainCheckout(w.Path); dir != "" {
 				return dir
 			}
 		}
@@ -486,7 +486,7 @@ func isRepoWindow(window, repo string) bool {
 // link and whatever was made at its top. But when it holds a worktree that
 // isn't the task's, or another record's path, only the .claude link and
 // empty folders go.
-func removeTaskFolder(folder string, records []*workspace.Workspace) {
+func removeTaskFolder(folder string, records []*task.Worktree) {
 	if !holdsOtherWork(folder, records) {
 		os.RemoveAll(folder)
 		return
@@ -498,9 +498,9 @@ func removeTaskFolder(folder string, records []*workspace.Workspace) {
 
 // holdsOtherWork reports whether a record's worktree lies in folder, or a
 // git checkout does, two levels down at most.
-func holdsOtherWork(folder string, records []*workspace.Workspace) bool {
+func holdsOtherWork(folder string, records []*task.Worktree) bool {
 	for _, w := range records {
-		if insideDir(w.WorktreePath, folder) {
+		if insideDir(w.Path, folder) {
 			return true
 		}
 	}
