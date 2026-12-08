@@ -239,26 +239,9 @@ func RunCleanup(args []string) {
 func cleanupLog() string { return stateLog("cleanup.log") }
 
 func spawnCleanup(names []string, flags []string) {
-	exe, err := os.Executable()
-	if err != nil {
-		fatal("failed to resolve executable path: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(cleanupLog()), 0o700); err != nil {
-		fatal("%v", err)
-	}
-	logFile, err := os.OpenFile(cleanupLog(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		fatal("%v", err)
-	}
-	defer logFile.Close()
-	cmd := exec.Command(exe, append(append([]string{"_cleanup"}, names...), flags...)...)
-	cmd.Stdout, cmd.Stderr = logFile, logFile
-	// Start a new session so the process survives the tmux session kill.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	if err := spawnDetached(append(append([]string{"_cleanup"}, names...), flags...), cleanupLog()); err != nil {
 		fatal("failed to spawn cleanup: %v", err)
 	}
-	cmd.Process.Release()
 	fmt.Printf("wisp: finishing in the background (log: %s)\n", cleanupLog())
 }
 

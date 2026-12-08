@@ -146,7 +146,7 @@ Usage:
   wisp install-hooks [--remove]
   wisp tmux-init
   wisp import [--dry-run]
-  wisp migrate [--yes]
+  wisp migrate [--yes] [--name <old>=<new>]…
   wisp db restore [backup]
   wisp completion <zsh|bash>
 
@@ -179,7 +179,8 @@ Commands:
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
   import     Import the old JSON workspace records (every command does this once on its own)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
-             tasks_dir; prints the plan, and --yes moves them. Safe to run again
+             tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
+             as the task y. Safe to run again
   completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
 

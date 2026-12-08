@@ -140,6 +140,9 @@ func TestMigrateMovesALoneWorktreeIntoATask(t *testing.T) {
 	if !strings.Contains(out, "worktree_dir") {
 		t.Errorf("wisp migrate doesn't say to delete worktree_dir:\n%s", out)
 	}
+	if !strings.Contains(out, "mise trust") {
+		t.Errorf("wisp migrate doesn't say moved worktrees may need mise trust again:\n%s", out)
+	}
 	// It's a task now: commands that change tasks take it.
 	if out, err := s.wisp(s.home, "archive", "feat"); err != nil {
 		t.Errorf("wisp archive feat: %v\n%s", err, out)
@@ -358,7 +361,7 @@ func TestMigrateStopsOnTwoLoneWorktreesWithOneName(t *testing.T) {
 
 	out := s.migrate("--yes")
 
-	if !strings.Contains(out, "two worktrees called feat (in backend, frontend) would become one task: rename one first") {
+	if !strings.Contains(out, "two worktrees called feat (in backend, frontend) would become one task: rename one first; rerun with --name backend/feat=feat-backend") {
 		t.Errorf("wisp migrate doesn't say why it stopped:\n%s", out)
 	}
 	for _, p := range []string{b, f} {

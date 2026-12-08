@@ -93,7 +93,7 @@ func TestMigratePlanSkipsTwoLoneWorktreesWithOneName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "two worktrees called feat (in backend, frontend) would become one task: rename one first"
+	want := "two worktrees called feat (in backend, frontend) would become one task: rename one first; rerun with --name backend/feat=feat-backend"
 	n := 0
 	for _, s := range steps {
 		switch s.Task {

@@ -126,8 +126,11 @@ ALTER TABLE tasks ADD COLUMN about TEXT;
 -- wisp migrate's progress on a task, so a run cut short is finished by the
 -- next. migrate_rebuild: migrate stopped its running session, which is
 -- built again once the task has moved. migrate_finish: its records moved;
--- its settings and session are still to do.
+-- its settings and session are still to do. migrate_name: the name it's
+-- moving under, chosen before anything moved, so a run cut short finishes
+-- under it with or without --name.
 ALTER TABLE tasks ADD COLUMN migrate_rebuild INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE tasks ADD COLUMN migrate_finish INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN migrate_name TEXT;
 `},
 }

@@ -132,15 +132,24 @@ func idsAnd(rows interface {
 
 // MigrateState is wisp migrate's progress on a task.
 type MigrateState struct {
-	Rebuild bool // migrate stopped its session, to build it again once moved
-	Finish  bool // its records moved; its settings and session are still to do
+	Rebuild bool   // migrate stopped its session, to build it again once moved
+	Finish  bool   // its records moved; its settings and session are still to do
+	Name    string // the name it's moving under, once a move began
 }
 
 // GetMigrateState reads a task's migrate progress.
 func GetMigrateState(st *store.Store, taskID string) (MigrateState, error) {
 	var m MigrateState
-	err := st.DB.QueryRow("SELECT migrate_rebuild, migrate_finish FROM tasks WHERE id = ?", taskID).Scan(&m.Rebuild, &m.Finish)
+	err := st.DB.QueryRow("SELECT migrate_rebuild, migrate_finish, COALESCE(migrate_name, '') FROM tasks WHERE id = ?", taskID).
+		Scan(&m.Rebuild, &m.Finish, &m.Name)
 	return m, err
+}
+
+// SetMigrateName records the name a task is moving under, before anything
+// moves.
+func SetMigrateName(st *store.Store, taskID, name string) error {
+	_, err := st.DB.Exec("UPDATE tasks SET migrate_name = ? WHERE id = ?", name, taskID)
+	return err
 }
 
 // SetMigrateRebuild marks a task's session to be built again once the task
@@ -152,7 +161,7 @@ func SetMigrateRebuild(st *store.Store, taskID string) error {
 
 // FinishMigrate clears a task's migrate progress: its move is done.
 func FinishMigrate(st *store.Store, taskID string) error {
-	_, err := st.DB.Exec("UPDATE tasks SET migrate_rebuild = 0, migrate_finish = 0 WHERE id = ?", taskID)
+	_, err := st.DB.Exec("UPDATE tasks SET migrate_rebuild = 0, migrate_finish = 0, migrate_name = NULL WHERE id = ?", taskID)
 	return err
 }
 
