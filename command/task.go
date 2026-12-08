@@ -121,21 +121,33 @@ func openWindows(session, id string, env map[string]string, specs []winSpec) err
 }
 
 // findRepo finds a repo's main checkout from its short name: the repo
-// you're in, a folder of that name beside it, or the repo of a recorded
-// workspace. known maps short names to main checkouts from the records.
-func findRepo(name, current string, known map[string]string, isRepo func(string) bool) (string, error) {
-	if current != "" {
-		if filepath.Base(current) == name {
-			return current, nil
+// you're in, a folder of that name beside it, beside the main checkout of
+// each repo already in the task, or the repo of a recorded worktree.
+// known maps short names to main checkouts from the records.
+func findRepo(name, cwdRepo string, memberRepos []string, known map[string]string, isRepo func(string) bool) (string, error) {
+	if cwdRepo != "" && filepath.Base(cwdRepo) == name {
+		return cwdRepo, nil
+	}
+	var dirs []string
+	for _, repo := range append([]string{cwdRepo}, memberRepos...) {
+		if repo == "" {
+			continue
 		}
-		if p := filepath.Join(filepath.Dir(current), name); isRepo(p) {
+		dir := filepath.Dir(repo)
+		if p := filepath.Join(dir, name); isRepo(p) {
 			return p, nil
+		}
+		if !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
 		}
 	}
 	if p, ok := known[name]; ok && isRepo(p) {
 		return p, nil
 	}
-	return "", fmt.Errorf("can't find the %s repo: run wisp add from it or from a repo beside it", name)
+	if len(dirs) == 0 {
+		return "", fmt.Errorf("can't find the %s repo: run wisp add from it or from a repo beside it", name)
+	}
+	return "", fmt.Errorf("can't find the %s repo: looked beside %s", name, strings.Join(dirs, ", "))
 }
 
 // addTask is wisp add: a task folder holding a worktree of each repo, one
@@ -181,6 +193,14 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 
 	current := mainCheckout(".")
+	var memberRepos []string
+	for _, m := range members {
+		if worktree.IsWorktree(m.Path) {
+			if dir := mainCheckout(m.Path); dir != "" && !slices.Contains(memberRepos, dir) {
+				memberRepos = append(memberRepos, dir)
+			}
+		}
+	}
 	known := map[string]string{}
 	if all, err := task.List(st); err == nil {
 		for _, w := range all {
@@ -201,7 +221,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			continue
 		}
 		inTask[repo] = true
-		dir, err := findRepo(repo, current, known, worktree.IsWorktree)
+		dir, err := findRepo(repo, current, memberRepos, known, worktree.IsWorktree)
 		if err != nil {
 			fatal("%v", err)
 		}

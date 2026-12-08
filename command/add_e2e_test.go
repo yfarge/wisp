@@ -3,7 +3,9 @@ package command
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"wisp/store"
@@ -250,5 +252,112 @@ func TestAddFromAnotherRepoJoinsTheTask(t *testing.T) {
 	}
 	if got := s.windowsOf("feat"); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("windows %v, want %v", got, want)
+	}
+}
+
+func TestAddReposFromTheTaskFolderAddsToThatTask(t *testing.T) {
+	s := newSandbox(t, agentAndShell)
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+
+	if out, err := s.wisp(s.path("worktrees/feat"), "add", "--repos", "frontend", "--no-attach"); err != nil {
+		t.Fatalf("wisp add --repos in the task folder: %v\n%s", err, out)
+	}
+
+	front := s.path("worktrees/feat/frontend")
+	if !s.hasRecord(front) {
+		t.Fatalf("no record at %s: %v", front, s.listAll())
+	}
+	if b := s.run(front, "git", "branch", "--show-current"); b != "feat" {
+		t.Errorf("the frontend worktree is on %q, want feat", b)
+	}
+	if got := s.windowsOf("feat"); got["frontend:terminal"] != front {
+		t.Errorf("windows %v, want frontend:terminal at %s", got, front)
+	}
+}
+
+func TestAddReposWithNoTaskOutsideATaskStillNeedsAName(t *testing.T) {
+	s := newSandbox(t, agentAndShell)
+	s.repo("frontend")
+	out, err := s.wisp(s.home, "add", "--repos", "frontend", "--no-attach")
+	if err == nil || !strings.Contains(out, "usage: wisp add") {
+		t.Errorf("want the usage error, got %v\n%s", err, out)
+	}
+}
+
+// Two adds of one repo to one task race: the record is saved before git
+// is touched, and (repo, name) is unique, so the loser stops before
+// making a worktree, branch or folder, and leaves the winner's record.
+func TestTwoAddsToOneTaskLeaveOneWorktreeEach(t *testing.T) {
+	s := newSandbox(t, agentAndShell)
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+
+	type result struct {
+		out string
+		err error
+	}
+	results := make([]result, 2)
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out, err := s.wisp(s.path("worktrees/feat"), "add", "--repos", "frontend", "--no-attach")
+			results[i] = result{out, err}
+		}()
+	}
+	wg.Wait()
+
+	// Whichever got there second either found it in the task or lost the
+	// insert; both say so. At least one must have succeeded.
+	ok := 0
+	for _, r := range results {
+		if r.err == nil {
+			ok++
+			continue
+		}
+		if !strings.Contains(r.out, "already") {
+			t.Errorf("the losing add failed for another reason: %v\n%s", r.err, r.out)
+		}
+	}
+	if ok == 0 {
+		t.Fatalf("no add succeeded: %+v", results)
+	}
+
+	front := s.path("worktrees/feat/frontend")
+	if !s.hasRecord(front) {
+		t.Fatalf("the winner's record is gone: %v", s.listAll())
+	}
+	count := 0
+	for _, task := range s.listAll() {
+		for _, r := range task.Repos {
+			if r.Path == front {
+				count++
+			}
+		}
+	}
+	if count != 1 {
+		t.Errorf("%d records at %s, want 1", count, front)
+	}
+	if b := s.run(front, "git", "branch", "--show-current"); b != "feat" {
+		t.Errorf("the worktree is on %q, want feat", b)
+	}
+	if wts := s.run(s.path("src/frontend"), "git", "worktree", "list", "--porcelain"); strings.Count(wts, "worktree ") != 2 {
+		t.Errorf("want the main checkout and one worktree:\n%s", wts)
+	}
+	entries, _ := os.ReadDir(s.path("worktrees/feat"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if fmt.Sprint(names) != "[backend frontend]" {
+		t.Errorf("task folder holds %v", names)
 	}
 }
