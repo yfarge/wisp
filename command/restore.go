@@ -256,7 +256,9 @@ func setResume(target string, args []string) {
 		}
 	}
 	if target == "" {
-		fatal("not in a tmux pane (no $TMUX_PANE); pass --pane")
+		// No --pane here: without --pid the owner is found from the
+		// processes above this one, so set-resume runs inside the agent's pane.
+		fatal("not in a tmux pane (no $TMUX_PANE); run set-resume from the agent's pane")
 	}
 	if !clear && len(cmd) == 0 {
 		usage()

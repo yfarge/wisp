@@ -170,3 +170,15 @@ func TestSessionStartReadsTheResumedConversationsTitle(t *testing.T) {
 		t.Errorf("title = %q, want Older work", out)
 	}
 }
+
+// set-resume has no --pane: outside tmux it mustn't suggest one.
+func TestSetResumeOutsideTmuxDoesntSuggestAFlagItLacks(t *testing.T) {
+	s := newSandbox(t, "")
+	out, err := s.wisp(s.home, "pane", "set-resume", "--", "claude")
+	if err == nil {
+		t.Fatalf("set-resume outside tmux succeeded: %s", out)
+	}
+	if strings.Contains(out, "--pane") || !strings.Contains(out, "TMUX_PANE") {
+		t.Errorf("message = %q", out)
+	}
+}
