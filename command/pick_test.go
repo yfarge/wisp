@@ -207,3 +207,27 @@ func TestEnterOnAPaneThatClosedStaysInThePicker(t *testing.T) {
 		t.Errorf("client is on %s, want the picker, which shows the error", session)
 	}
 }
+
+// A client that came to the picker without prefix + s (tmux attach after
+// the one that opened it detached) still leaves it.
+func TestEnterWorksForAClientThatAttachedToThePicker(t *testing.T) {
+	s, first := pickerSandbox(t)
+	o := openPicker(s, first, "A")
+	s.tmux("detach-client", "-t", first)
+	s.waitFor("the first client gone", func() bool {
+		out, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients")
+		return out == ""
+	})
+	s.attach(pickSession)
+	second := s.tmux("list-clients", "-F", "#{client_name}")
+	if second == first {
+		o.client = "/dev/ttys-gone" // the new terminal got another tty
+	}
+
+	if err := switchFrom(o, "B", "B"); err != nil {
+		t.Fatal(err)
+	}
+	if session, _ := clientState(s, second); session != "B" {
+		t.Errorf("client is on %s, want B", session)
+	}
+}

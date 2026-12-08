@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -146,9 +147,15 @@ func switchFrom(o opener, target, targetSession string) error {
 			break
 		}
 	}
+	client := o.client
+	if client != "" && !onPicker(client) {
+		// Gone, or elsewhere: you came to the picker by tmux attach, not
+		// prefix + s. Without -c, tmux moves the client viewing the picker.
+		client = ""
+	}
 	sw := func(t string) []string {
-		if o.client != "" {
-			return []string{"switch-client", "-c", o.client, "-t", t}
+		if client != "" {
+			return []string{"switch-client", "-c", client, "-t", t}
 		}
 		return []string{"switch-client", "-t", t}
 	}
@@ -157,6 +164,14 @@ func switchFrom(o opener, target, targetSession string) error {
 		args = append(sw("="+via), ";")
 	}
 	return tmux.Run(append(args, sw(exactTarget(target))...)...)
+}
+
+// onPicker reports whether a client is there and viewing the picker.
+// display-message -c falls back to another client when that one is gone,
+// so this asks list-clients.
+func onPicker(client string) bool {
+	out, _ := tmux.Output("list-clients", "-F", "#{client_name}\t#{client_session}")
+	return slices.Contains(strings.Split(out, "\n"), client+"\t"+pickSession)
 }
 
 // targetExists reports whether a session, or a pane (%N), is still there.
