@@ -276,7 +276,7 @@ func setResume(target string, args []string) {
 		return // not a wisp session
 	}
 	if clear {
-		if err := status.ClearResume(st, p.WsPane); err != nil {
+		if err := status.DeclineResume(st, p.WsPane); err != nil {
 			fatal("%v", err)
 		}
 		return

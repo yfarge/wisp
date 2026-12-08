@@ -69,10 +69,10 @@ func TestAFailedTurnGetsTheFailedFace(t *testing.T) {
 	}
 }
 
-// checkSees runs the 5-second check once with a fake claude reporting
-// agentJSON's fields for an agent in a pane whose status is working, and
-// returns the pane and the notifier's log.
-func checkSees(t *testing.T, agentJSON string) (*sandbox, string, string) {
+// agentInPane makes a workspace whose terminal pane runs a process that a
+// fake `claude agents --json` reports as an interactive Claude with
+// agentJSON's fields. It returns the pane.
+func agentInPane(t *testing.T, agentJSON string) (*sandbox, string) {
 	s := newSandbox(t, "")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
@@ -85,19 +85,33 @@ func checkSees(t *testing.T, agentJSON string) (*sandbox, string, string) {
 	s.write("bin/claude", `#!/bin/sh
 echo "[{\"pid\": $(cat `+s.path("agent.pid")+`), \"kind\": \"interactive\", `+agentJSON+`}]"
 `)
-	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
-		t.Fatalf("wisp pane status: %v\n%s", err, out)
-	}
-	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE panes SET status_since = '2026-01-01T00:00:00Z'")
+	return s, pane
+}
 
+// statusLine runs the 5-second check once, with the fake claude if there
+// is one, and returns the notifier's log.
+func (s *sandbox) statusLine() string {
+	s.t.Helper()
 	log := s.path("notes.log")
 	check := exec.Command(s.bin, "status-line")
 	check.Dir = s.home
 	check.Env = append(append([]string{}, s.env...), "PATH="+s.path("bin")+":"+os.Getenv("PATH"), "WISP_NOTIFIER=log:"+log)
 	if out, err := check.CombinedOutput(); err != nil {
-		t.Fatalf("wisp status-line: %v\n%s", err, out)
+		s.t.Fatalf("wisp status-line: %v\n%s", err, out)
 	}
-	return s, pane, log
+	return log
+}
+
+// checkSees runs the 5-second check once with a fake claude reporting
+// agentJSON's fields for an agent in a pane whose status is working, and
+// returns the pane and the notifier's log.
+func checkSees(t *testing.T, agentJSON string) (*sandbox, string, string) {
+	s, pane := agentInPane(t, agentJSON)
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE panes SET status_since = '2026-01-01T00:00:00Z'")
+	return s, pane, s.statusLine()
 }
 
 // Claude blocked on a sandbox request fires no hook: only the 5-second
@@ -180,5 +194,38 @@ func TestSetResumeOutsideTmuxDoesntSuggestAFlagItLacks(t *testing.T) {
 	}
 	if strings.Contains(out, "--pane") || !strings.Contains(out, "TMUX_PANE") {
 		t.Errorf("message = %q", out)
+	}
+}
+
+// inPane runs wisp as a program in the pane would, with its $TMUX_PANE.
+func (s *sandbox) inPane(pane string, args ...string) {
+	s.t.Helper()
+	cmd := exec.Command(s.bin, args...)
+	cmd.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		s.t.Fatalf("wisp %v: %v\n%s", args, err, out)
+	}
+}
+
+// paneColumn reads a column of the pane's row in the database.
+func (s *sandbox) paneColumn(tmuxPane, column string) string {
+	s.t.Helper()
+	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE("+column+", '') FROM panes WHERE tmux_pane = '"+tmuxPane+"'")
+}
+
+// An agent that clears its own resume command (set-resume --clear) isn't
+// to be resumed: the 5-second check mustn't record it again.
+func TestSetResumeClearStaysCleared(t *testing.T) {
+	s, pane := agentInPane(t, `\"status\": \"idle\", \"sessionId\": \"s1\"`)
+	if out, err := s.wisp(s.home, "pane", "status", "idle", "--agent", "claude", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	s.sql("UPDATE panes SET agent_session_id = 's1' WHERE tmux_pane = ?", pane)
+	s.inPane(pane, "pane", "set-resume", "--", "claude", "--resume", "s1")
+	s.inPane(pane, "pane", "set-resume", "--clear")
+
+	s.statusLine()
+	if got := s.paneColumn(pane, "resume_command"); got != "" {
+		t.Errorf("resume command = %s, want none", got)
 	}
 }

@@ -507,6 +507,9 @@ func SaveTranscript(st *store.Store, paneID string, a AgentInfo) error {
 const (
 	RestoreTried  = "tried"
 	RestoreFailed = "failed"
+	// RestoreDeclined marks a pane whose agent cleared its own resume
+	// command (set-resume --clear); the pane has no command then.
+	RestoreDeclined = "declined"
 )
 
 // Resume is a pane's resume command and its owner, the agent process.
@@ -551,6 +554,25 @@ func ClearResume(st *store.Store, paneID string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
 		owner_started = NULL, restore_state = NULL WHERE id = ?`, paneID)
 	return err
+}
+
+// DeclineResume forgets a pane's resume command because its agent asked
+// not to be resumed, and remembers that it asked, so the 5-second check
+// doesn't record the same conversation again. The next resume command
+// recorded (a new conversation's) replaces the mark.
+func DeclineResume(st *store.Store, paneID string) error {
+	_, err := st.DB.Exec(`UPDATE panes SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
+		owner_started = NULL, restore_state = ? WHERE id = ?`, RestoreDeclined, paneID)
+	return err
+}
+
+// ResumeDeclined reports whether a pane's agent cleared its own resume
+// command.
+func ResumeDeclined(st *store.Store, paneID string) bool {
+	var n int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NULL AND restore_state = ?`,
+		paneID, RestoreDeclined).Scan(&n)
+	return n > 0
 }
 
 // MarkRestore records a restore attempt on a pane's resume command. The

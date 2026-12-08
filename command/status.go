@@ -636,7 +636,8 @@ func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir stri
 		return
 	}
 	if known.SessionID == a.SessionID {
-		if !status.HasResume(st, paneID) {
+		// No record yet, unless the agent cleared its own: that stays.
+		if !status.HasResume(st, paneID) && !status.ResumeDeclined(st, paneID) {
 			recordRunning(st, paneID, a, proc)
 		}
 		return
