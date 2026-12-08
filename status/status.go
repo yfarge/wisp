@@ -233,6 +233,11 @@ func Live(st *store.Store) ([]*Pane, error) {
 	return query(st, `WHERE status IS NOT NULL`)
 }
 
+// Placed lists the panes recorded at a tmux %N, with a status or not.
+func Placed(st *store.Store) ([]*Pane, error) {
+	return query(st, `WHERE tmux_pane IS NOT NULL`)
+}
+
 // SessionPanes lists a session's panes.
 func SessionPanes(st *store.Store, sessionID string) ([]*Pane, error) {
 	return query(st, `WHERE session_id = ?`, sessionID)

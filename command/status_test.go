@@ -229,3 +229,32 @@ func TestSetResumeClearStaysCleared(t *testing.T) {
 		t.Errorf("resume command = %s, want none", got)
 	}
 }
+
+// noClaude makes `claude agents` fail in the sandbox, so the check runs
+// without asking a real Claude.
+func (s *sandbox) noClaude() { s.write("bin/claude", "#!/bin/sh\nexit 1\n") }
+
+// tmux reuses %N after a restart: a gone pane's row, with or without a
+// status, mustn't keep a %N that now belongs to another pane.
+func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
+	s := newSandbox(t, "")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("backend/feat", "terminal")
+	s.wisp(s.home, "pane", "register", pane)
+	session := "(SELECT id FROM sessions WHERE tmux_name = 'backend/feat')"
+	s.sql("INSERT INTO panes (id, session_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
+	s.sql("INSERT INTO panes (id, session_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
+
+	s.statusLine()
+	db := s.path("state/wisp/wisp.db")
+	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM panes WHERE tmux_pane = '"+pane+"'"); got == "old" || strings.Contains(got, "\n") {
+		t.Errorf("rows at %s: %q, want only the live pane's", pane, got)
+	}
+	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM panes WHERE id = 'gone'"); got != "" {
+		t.Errorf("gone pane still at %s", got)
+	}
+}

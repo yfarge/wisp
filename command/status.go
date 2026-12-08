@@ -402,6 +402,17 @@ func check(st *store.Store, now time.Time) {
 		report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck}, notify)
 	}
 
+	// Panes that are gone lose their %N, which tmux hands out again after
+	// a restart, with or without a status: `wisp explain %N` must find the
+	// pane there now.
+	placed, _ := status.Placed(st)
+	for _, row := range placed {
+		if lp, ok := live[row.TmuxPane]; !ok || lp.WsPane != row.ID {
+			status.Detach(st, row.ID, status.SourceCheck)
+			refreshIcon(st, row.Window)
+		}
+	}
+
 	known, _ := status.Live(st)
 	seen := map[string]bool{}
 	for _, row := range known {
