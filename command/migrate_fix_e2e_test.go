@@ -243,3 +243,36 @@ func TestMigrateStartsAgainASessionAnEarlierRunStoppedWhenTheMoveFails(t *testin
 		t.Errorf("the session stopped by the earlier run isn't running again:\n%s", out)
 	}
 }
+
+// A --name for what an earlier run already moved is ignored with a
+// warning, and the rest still moves.
+func TestMigrateIgnoresANameForWhatsAlreadyMoved(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	s.repo("frontend")
+	s.oldLone("backend", "feat")
+	s.migrate("--yes", "--name", "backend/feat=feat-b")
+	if !exists(s.path("worktrees/feat-b/backend")) {
+		t.Fatal("the first run didn't move backend/feat")
+	}
+	s.oldLone("frontend", "other")
+
+	out := s.migrate("--yes", "--name", "backend/feat=feat-b", "--name", "nope=x", "--name", "gone/y=feat-b")
+	for _, want := range []string{
+		"backend/feat was already moved as feat-b; ignoring --name backend/feat=feat-b",
+		"nothing to migrate is called nope; ignoring --name nope=x",
+		"gone/y was already moved as feat-b; ignoring --name gone/y=feat-b",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output doesn't say %q:\n%s", want, out)
+		}
+	}
+	if wt := s.path("worktrees/other/frontend"); !exists(wt) || !s.hasRecord(wt) {
+		t.Errorf("frontend/other didn't move to %s:\n%s", wt, out)
+	}
+
+	// A key without the repo finds the move too.
+	if out := s.migrate("--yes", "--name", "feat=feat-b"); !strings.Contains(out, "feat was already moved as feat-b") {
+		t.Errorf("output doesn't say feat was moved:\n%s", out)
+	}
+}

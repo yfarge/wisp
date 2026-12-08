@@ -327,7 +327,7 @@ func migratePlanNamed(st *store.Store, cfg *config.Config, statusOf func(*task.W
 		s.Live = ms.Rebuild || runningSession(members[0]) != ""
 		steps = append(steps, s)
 	}
-	if err := applyNames(steps, names); err != nil {
+	if err := applyNames(st, steps, names); err != nil {
 		return nil, err
 	}
 	for i := range steps {
@@ -421,8 +421,10 @@ func rerunWith(s migrateStep) string {
 	return fmt.Sprintf("rerun with --name %s=%s", nameKey(w), suggested)
 }
 
-// applyNames gives the steps --name names their new task names.
-func applyNames(steps []migrateStep, names []string) error {
+// applyNames gives the steps --name names their new task names. A --name
+// that names nothing to migrate is ignored with a warning: a rerun with
+// the same flags must go on once an earlier run moved what it names.
+func applyNames(st *store.Store, steps []migrateStep, names []string) error {
 	for _, n := range names {
 		key, to, ok := strings.Cut(n, "=")
 		if !ok || key == "" || to == "" {
@@ -440,7 +442,11 @@ func applyNames(steps []migrateStep, names []string) error {
 		}
 		switch len(found) {
 		case 0:
-			return fmt.Errorf("--name %s: nothing to migrate is called %s", n, key)
+			if m := movedAs(st, key, to); m != "" {
+				fmt.Fprintf(os.Stderr, "wisp: warning: %s was already moved as %s; ignoring --name %s\n", key, m, n)
+			} else {
+				fmt.Fprintf(os.Stderr, "wisp: warning: nothing to migrate is called %s; ignoring --name %s\n", key, n)
+			}
 		case 1:
 			steps[found[0]].Task = to
 		default:
@@ -452,6 +458,24 @@ func applyNames(steps []migrateStep, names []string) error {
 		}
 	}
 	return nil
+}
+
+// movedAs is the task an earlier run moved what --name's key names into:
+// the newest migrated event from it, or else the task named to, when
+// there is one. "" when neither says it moved.
+func movedAs(st *store.Store, key, to string) string {
+	if evs, err := event.Find(st, event.Migrated, "", ""); err == nil {
+		for _, e := range evs {
+			from, _ := e.Detail["from"].(string)
+			if from == key || (!strings.Contains(key, "/") && strings.HasSuffix(from, "/"+key)) {
+				return e.Task
+			}
+		}
+	}
+	if t, err := task.FindTask(st, to); err == nil && t != nil {
+		return to
+	}
+	return ""
 }
 
 func count(n int) string {
