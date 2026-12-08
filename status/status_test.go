@@ -345,3 +345,25 @@ func TestMarkRestoreDropsTheDeadOwner(t *testing.T) {
 		t.Errorf("after MarkRestore = %+v, want the command kept, tried and no owner", got)
 	}
 }
+
+func TestANewConversationForgetsWhatWasKnownOfTheOldOne(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	SaveAgent(f.st, "p1", AgentInfo{SessionID: "A", Title: "Fix webhooks", Recap: "Recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"})
+
+	// SessionStart again for A (after compaction): nothing is lost.
+	if err := NewConversation(f.st, "p1", AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := GetAgent(f.st, "p1"); got.Title != "Fix webhooks" || got.LastPrompt != "a" {
+		t.Errorf("the same conversation lost its details: %+v", got)
+	}
+	// /clear, /resume or a new claude: B is another conversation.
+	if err := NewConversation(f.st, "p1", AgentInfo{SessionID: "B", TranscriptPath: "/b.jsonl"}); err != nil {
+		t.Fatal(err)
+	}
+	want := AgentInfo{SessionID: "B", TranscriptPath: "/b.jsonl"}
+	if got, _ := GetAgent(f.st, "p1"); got != want {
+		t.Errorf("agent = %+v\nwant    %+v", got, want)
+	}
+}

@@ -183,9 +183,12 @@ func refreshIcon(st *store.Store, window string) {
 	}
 }
 
+// markSeen marks a done pane idle once you look at it. The hooks that
+// call it also fire when the picker passes through a session on its way
+// elsewhere; by the time this runs, you aren't looking at that one.
 func markSeen(st *store.Store, target string) {
 	p, err := tmux.PaneInfo(target)
-	if err != nil || p.WsPane == "" {
+	if err != nil || p.WsPane == "" || !p.Looking {
 		return
 	}
 	workspace.Touch(st, p.WsSession, time.Now()) // a focus is activity
@@ -257,9 +260,12 @@ func RunHook(args []string) {
 			info.Title, info.Recap, info.RecapAt = t.Title, t.Recap, t.RecapAt
 			info.LastPrompt, info.LastReply = t.LastPrompt, t.LastReply
 		}
-		if act.Kind == claude.Stop && in.TranscriptPath != "" {
+		switch {
+		case event == "SessionStart":
+			status.NewConversation(st, p.WsPane, info)
+		case in.TranscriptPath != "":
 			status.SaveTranscript(st, p.WsPane, info)
-		} else {
+		default:
 			status.SaveAgent(st, p.WsPane, info)
 		}
 	}
@@ -309,7 +315,7 @@ func noteMood(s status.Status, reason string) string {
 	switch {
 	case s == status.Done:
 		return notify.MoodDone
-	case reason == status.ReasonFailed || reason == status.ReasonSetupFailed:
+	case strings.HasPrefix(reason, status.ReasonFailed) || reason == status.ReasonSetupFailed: // "failed: rate_limit"
 		return notify.MoodFailed
 	}
 	return notify.MoodNeedsYou
@@ -382,11 +388,14 @@ func check(st *store.Store, now time.Time) {
 		}
 	}
 
-	set := func(p tmux.Pane, s status.Status, reason string) {
+	// A correction notifies like a hook's report: some states only the
+	// check sees (a sandbox request). Not for the first status wisp sees
+	// of an agent, which may be long-standing.
+	set := func(p tmux.Pane, from, s status.Status, reason string) {
 		if s == status.Done && p.Active && tmux.FocusedSessions()[p.Session] {
 			s = status.Idle
 		}
-		report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck}, false)
+		report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck}, from != status.None)
 	}
 
 	known, _ := status.Live(st)
@@ -408,14 +417,14 @@ func check(st *store.Store, now time.Time) {
 			continue
 		}
 		if s, reason, change := claude.Correct(row.Status, row.Reason, a); change {
-			set(lp, s, reason)
+			set(lp, row.Status, s, reason)
 		}
 	}
 	// Claudes wisp has no status for, like ones started before the hooks.
 	for id, a := range byPane {
 		if !seen[id] {
 			if s, reason, change := claude.Correct(status.None, "", a); change {
-				set(live[id], s, reason)
+				set(live[id], status.None, s, reason)
 			}
 		}
 	}

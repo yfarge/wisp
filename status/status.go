@@ -421,6 +421,20 @@ func SaveAgent(st *store.Store, paneID string, a AgentInfo) error {
 	return err
 }
 
+// NewConversation records the conversation a pane's agent is in when it
+// starts one: a new agent, /clear or /resume. When it's another
+// conversation than the one known, that one's title, recap and exchange
+// go with it; a SessionStart in the same conversation (after compaction)
+// keeps them.
+func NewConversation(st *store.Store, paneID string, a AgentInfo) error {
+	if _, err := st.DB.Exec(`UPDATE panes SET title = NULL, recap = NULL, recap_at = NULL,
+		last_prompt = NULL, last_reply = NULL
+		WHERE id = ? AND ? != '' AND COALESCE(agent_session_id, '') != ?`, paneID, a.SessionID, a.SessionID); err != nil {
+		return err
+	}
+	return SaveAgent(st, paneID, a)
+}
+
 // GetAgent reads what wisp knows of a pane's agent.
 func GetAgent(st *store.Store, paneID string) (AgentInfo, error) {
 	var a AgentInfo
