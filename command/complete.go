@@ -18,12 +18,21 @@ var completeCommands = []string{"add", "archive", "completion", "db", "explain",
 var nameArg = map[string]int{"archive": 1, "explain": 1, "info": 1, "remove": 1, "rename": 1, "resume": 1, "setup": 1}
 
 var completeFlags = map[string][]string{
-	"add":    {"--no-attach", "--repos"},
-	"list":   {"--all", "--json"},
-	"prune":  {"--older-than", "--yes"},
-	"remove": {"--delete-branch", "--force", "--task"},
-	"rename": {"--branch"},
-	"resume": {"--all", "--no-attach"},
+	"add":           {"--no-attach", "--repos"},
+	"import":        {"--dry-run"},
+	"install-hooks": {"--remove"},
+	"list":          {"--all", "--json"},
+	"prune":         {"--older-than", "--yes"},
+	"remove":        {"--delete-branch", "--force", "--task"},
+	"rename":        {"--branch"},
+	"resume":        {"--all", "--no-attach"},
+}
+
+// subcommands are the words a command takes as its first argument.
+var subcommands = map[string][]string{
+	"completion": {"bash", "zsh"},
+	"db":         {"restore"},
+	"pane":       {"set-resume", "status"},
 }
 
 // complete gives what Tab offers for a command line typed so far.
@@ -57,6 +66,9 @@ func complete(line string, names []string) []string {
 	}
 	if nameArg[cmd] == pos {
 		return withPrefix(names, partial)
+	}
+	if pos == 1 {
+		return withPrefix(subcommands[cmd], partial)
 	}
 	return nil
 }

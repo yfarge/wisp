@@ -2,8 +2,23 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
+
+// The Usage block says what each command takes, as its own usage does.
+func TestUsageMatchesTheCommands(t *testing.T) {
+	for _, want := range []string{
+		"  wisp add <name> [base-ref] [--repos a,b] [--no-attach]\n",
+		"  wisp resume <name> [--no-attach] | --all [--no-attach]\n",
+		"  wisp info [name]\n",
+		"  wisp completion <zsh|bash>\n",
+	} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("usage lacks %q", want)
+		}
+	}
+}
 
 func TestVerboseIsWispsOnlyBeforeDashDash(t *testing.T) {
 	args, verbose := takeVerbose([]string{"pane", "set-resume", "-v", "--", "myagent", "-v", "--resume", "x"})

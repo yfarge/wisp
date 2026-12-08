@@ -20,6 +20,12 @@ func TestCompleteOffersCommandsThenNames(t *testing.T) {
 		{"wisp add ", nil},             // a new name
 		{"wisp remove bench --f", []string{"--force"}},
 		{"wisp list ", nil},
+		{"wisp import --", []string{"--dry-run"}},
+		{"wisp install-hooks --", []string{"--remove"}},
+		{"wisp db ", []string{"restore"}},
+		{"wisp db restore ", nil}, // a backup's file name
+		{"wisp completion ", []string{"bash", "zsh"}},
+		{"wisp pane s", []string{"set-resume", "status"}},
 	}
 	for _, c := range cases {
 		if got := complete(c.line, names); !reflect.DeepEqual(got, c.want) {

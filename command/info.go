@@ -15,7 +15,7 @@ import (
 	"wisp/worktree"
 )
 
-// RunInfo is `wisp info <name>`: what the picker leaves out.
+// RunInfo is `wisp info [name]`: what the picker leaves out.
 func RunInfo(args []string) {
 	if len(args) > 1 {
 		fmt.Fprintln(os.Stderr, "usage: wisp info [name]")

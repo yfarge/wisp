@@ -98,18 +98,19 @@ func main() {
 	}
 }
 
-func printUsage() {
-	fmt.Print(`wisp — Workspace Orchestrator
+func printUsage() { fmt.Print(usage) }
+
+const usage = `wisp — Workspace Orchestrator
 
 Usage:
-  wisp add <name> [base-ref] [--repos a,b]
+  wisp add <name> [base-ref] [--repos a,b] [--no-attach]
   wisp remove <name> [--force] [--delete-branch] [--task]
   wisp archive <name>
   wisp rename <old> <new> [--branch]
   wisp prune [--yes] [--older-than <days>]
-  wisp resume <name> | --all
+  wisp resume <name> [--no-attach] | --all [--no-attach]
   wisp list [--all] [--json]
-  wisp info <name>
+  wisp info [name]
   wisp pick
   wisp setup [name]
   wisp jump
@@ -120,6 +121,7 @@ Usage:
   wisp tmux-init
   wisp import [--dry-run]
   wisp db restore [backup]
+  wisp completion <zsh|bash>
 
 Flags:
   -v         Verbose output (debug logging)
@@ -173,5 +175,4 @@ Examples:
   wisp resume --all                # after a reboot: every session, each agent in its conversation
   wisp list                        # show all workspaces
   wisp list --json                 # JSON output
-`)
-}
+`
