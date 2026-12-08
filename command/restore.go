@@ -441,7 +441,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*workspace.Workspace
 				}
 				runIn(tp, cmd)
 			case restore.Type:
-				tmux.Run("send-keys", "-t", tp, "-l", plan.Command)
+				tmux.TypeText(tp, plan.Command)
 			case restore.Resume, restore.Fresh:
 				s := agentStart{tmuxPane: tp, paneID: p.ID, plan: plan}
 				if rec := recs[p.ID]; rec != nil {
@@ -668,7 +668,7 @@ func runHooks(event string, cfg *config.Config, repoHooks map[string][]string, d
 
 // runIn types a command into a pane and runs it.
 func runIn(pane, cmd string) error {
-	return tmux.Run("send-keys", "-t", pane, cmd, "Enter")
+	return tmux.SendLine(pane, cmd)
 }
 
 // goneWorktrees names the workspaces whose worktree is gone.

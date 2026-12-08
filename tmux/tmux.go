@@ -173,7 +173,7 @@ func SetupSession(sessionName, workdir string, windows []WindowConfig, env map[s
 	}
 	firstWindow, firstPane, _ := strings.Cut(out, "\t")
 	if first.Command != "" {
-		if err := Run("send-keys", "-t", firstPane, first.Command, "Enter"); err != nil {
+		if err := SendLine(firstPane, first.Command); err != nil {
 			return err
 		}
 	}
@@ -184,13 +184,32 @@ func SetupSession(sessionName, workdir string, windows []WindowConfig, env map[s
 			return err
 		}
 		if w.Command != "" {
-			if err := Run("send-keys", "-t", pane, w.Command, "Enter"); err != nil {
+			if err := SendLine(pane, w.Command); err != nil {
 				return err
 			}
 		}
 	}
 
 	return Run("select-window", "-t", firstWindow)
+}
+
+// TypeText types text into a pane as it is, without pressing Enter. It's
+// sent literally (-l), so words like Enter aren't read as keys; after --,
+// so a leading "-" isn't read as flags; and a trailing ";", which tmux
+// takes as the end of its command, is escaped as "\;".
+func TypeText(pane, text string) error {
+	if strings.HasSuffix(text, ";") {
+		text = strings.TrimSuffix(text, ";") + `\;`
+	}
+	return Run("send-keys", "-t", pane, "-l", "--", text)
+}
+
+// SendLine types a command into a pane and presses Enter.
+func SendLine(pane, text string) error {
+	if err := TypeText(pane, text); err != nil {
+		return err
+	}
+	return Run("send-keys", "-t", pane, "Enter")
 }
 
 // outputOrError is Output with tmux's complaint in the error.

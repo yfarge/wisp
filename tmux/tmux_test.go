@@ -286,6 +286,33 @@ func TestSetupSessionWorksWithAnyBaseIndex(t *testing.T) {
 	}
 }
 
+// tmux reads an argument starting with "-" as flags and one ending in ";"
+// as the end of its command; commands like these are still typed whole,
+// and Enter still pressed.
+func TestSendLineTypesTheTextAsItIs(t *testing.T) {
+	privateServer(t)
+	got := filepath.Join(t.TempDir(), "got")
+	pane, err := Output("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "typed", "cat > "+got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{"make watch;", "-zsh", `echo a\;`, ";", "Enter"}
+	for _, l := range lines {
+		if err := SendLine(pane, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := strings.Join(lines, "\n") + "\n"
+	var b []byte
+	for i := 0; i < 50; i++ {
+		if b, _ = os.ReadFile(got); string(b) == want {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Errorf("typed:\n%s\nwant:\n%s", b, want)
+}
+
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
