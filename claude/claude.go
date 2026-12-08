@@ -27,8 +27,9 @@ type Input struct {
 	NotificationType string `json:"notification_type"`
 	Source           string `json:"source"`
 	Error            any    `json:"error"`
-	AgentType        string `json:"agent_type"` // set in a subagent's hooks
-	NewCwd           string `json:"new_cwd"`    // CwdChanged
+	AgentType        string `json:"agent_type"`   // set in a subagent's hooks
+	NewCwd           string `json:"new_cwd"`      // CwdChanged
+	IsInterrupt      bool   `json:"is_interrupt"` // PostToolUseFailure: you pressed Esc
 }
 
 // ParseInput reads a hook's stdin. Empty input is fine.
@@ -64,6 +65,10 @@ func Map(event string, in Input) Action {
 	switch event {
 	case "UserPromptSubmit", "PostToolUse":
 		return set(status.Working, "")
+	case "PostToolUseFailure": // PostToolUse fires only for a tool that succeeded
+		if !in.IsInterrupt {
+			return set(status.Working, "")
+		}
 	case "PreToolUse":
 		if in.ToolName == "AskUserQuestion" {
 			return set(status.NeedsYou, status.ReasonQuestion)
@@ -74,8 +79,10 @@ func Map(event string, in Input) Action {
 		switch {
 		case in.NotificationType == "permission_prompt":
 			return set(status.NeedsYou, status.ReasonApproval)
-		case strings.HasPrefix(in.NotificationType, "elicitation"):
+		case in.NotificationType == "elicitation_dialog", in.NotificationType == "elicitation_url_dialog":
 			return set(status.NeedsYou, status.ReasonQuestion)
+		case in.NotificationType == "elicitation_response", in.NotificationType == "elicitation_complete":
+			return set(status.Working, "") // you answered; the tool runs on
 		}
 	case "Stop":
 		return Action{Kind: Stop, Status: status.Done}

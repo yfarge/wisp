@@ -22,6 +22,14 @@ func TestMapHookEvents(t *testing.T) {
 		{"PermissionRequest", `{"tool_name":"Bash"}`, Action{Kind: Set, Status: status.NeedsYou, Reason: status.ReasonApproval}},
 		{"Notification", `{"notification_type":"permission_prompt"}`, Action{Kind: Set, Status: status.NeedsYou, Reason: status.ReasonApproval}},
 		{"Notification", `{"notification_type":"elicitation_dialog"}`, Action{Kind: Set, Status: status.NeedsYou, Reason: status.ReasonQuestion}},
+		{"Notification", `{"notification_type":"elicitation_url_dialog"}`, Action{Kind: Set, Status: status.NeedsYou, Reason: status.ReasonQuestion}},
+		// Sent once you've answered; the MCP tool runs on.
+		{"Notification", `{"notification_type":"elicitation_response"}`, Action{Kind: Set, Status: status.Working}},
+		{"Notification", `{"notification_type":"elicitation_complete"}`, Action{Kind: Set, Status: status.Working}},
+		// A tool you approved that failed: PostToolUse fires only on success.
+		{"PostToolUseFailure", `{"tool_name":"Bash","error":"exit 1"}`, Action{Kind: Set, Status: status.Working}},
+		// Your Esc aborted it: the turn is over, not working.
+		{"PostToolUseFailure", `{"tool_name":"Bash","is_interrupt":true}`, Action{Kind: Ignore}},
 		{"Notification", `{"notification_type":"idle_prompt"}`, Action{Kind: Ignore}},
 		{"Notification", `{"notification_type":"auth_success"}`, Action{Kind: Ignore}},
 		{"Stop", `{}`, Action{Kind: Stop, Status: status.Done}},

@@ -16,6 +16,7 @@ var claudeHooks = []struct{ event, matcher string }{
 	{"PreToolUse", "AskUserQuestion"},
 	{"PermissionRequest", ""},
 	{"PostToolUse", ""},
+	{"PostToolUseFailure", ""},
 	{"Notification", ""},
 	{"Stop", ""},
 	{"StopFailure", ""},
