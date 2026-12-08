@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -168,10 +169,23 @@ func PlanPane(window string, p Pane, rec *Record, root string, windows map[strin
 	switch {
 	case p.Command == "":
 		return Plan{Kind: Shell, Dir: dir}
-	case windows[window] == p.Command:
-		return Plan{Kind: Run, Command: p.Command, Dir: dir}
+	case runs(p.Command, windows[window]):
+		return Plan{Kind: Run, Command: windows[window], Dir: dir}
 	}
 	return Plan{Kind: Type, Command: p.Command, Dir: dir}
+}
+
+// runs reports whether ps's line for a process is the configured command
+// running. ps shows what was exec'd: pnpm dev is node /…/bin/pnpm dev, a
+// script is its interpreter then its path, so the command's program may
+// come after an interpreter and as a full path; its arguments must match.
+func runs(psLine, command string) bool {
+	want, got := strings.Fields(command), strings.Fields(psLine)
+	if len(want) == 0 || len(got) < len(want) {
+		return false
+	}
+	at := len(got) - len(want) // where the program must be
+	return filepath.Base(got[at]) == filepath.Base(want[0]) && slices.Equal(got[at+1:], want[1:])
 }
 
 func allowed(program string, allow []string) bool {

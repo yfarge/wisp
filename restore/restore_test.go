@@ -61,7 +61,7 @@ func TestForegroundCommand(t *testing.T) {
 
 func TestPlanPane(t *testing.T) {
 	allow := []string{"claude", "omp"}
-	windows := map[string]string{"editor": "nvim .", "claude": "claude"}
+	windows := map[string]string{"editor": "nvim .", "claude": "claude", "server": "pnpm dev", "api": "bin/srv --port 3000"}
 	resume := &Record{Command: []string{"claude", "--resume", "S", "--model", "opus"}, Cwd: "/wt/sub"}
 	cases := []struct {
 		name   string
@@ -83,6 +83,12 @@ func TestPlanPane(t *testing.T) {
 			Plan{Kind: Type, Command: "aider", Dir: "/wt"}},
 		{"a [[windows]] command runs again", "editor", Pane{Dir: "/wt", Command: "nvim ."}, nil, all,
 			Plan{Kind: Run, Command: "nvim .", Dir: "/wt"}},
+		{"one started by node (pnpm) runs again, as configured", "server", Pane{Dir: "/wt", Command: "node /Users/u/.local/share/mise/installs/node/24.22.2/bin/pnpm dev"}, nil, all,
+			Plan{Kind: Run, Command: "pnpm dev", Dir: "/wt"}},
+		{"a script run by its shebang runs again", "api", Pane{Dir: "/wt", Command: "/bin/sh /wt/bin/srv --port 3000"}, nil, all,
+			Plan{Kind: Run, Command: "bin/srv --port 3000", Dir: "/wt"}},
+		{"the same program with other arguments is typed", "server", Pane{Dir: "/wt", Command: "node /x/bin/pnpm test"}, nil, all,
+			Plan{Kind: Type, Command: "node /x/bin/pnpm test", Dir: "/wt"}},
 		{"anything else is typed, not run", "shell", Pane{Dir: "/wt/api", Command: "pnpm dev"}, nil, all,
 			Plan{Kind: Type, Command: "pnpm dev", Dir: "/wt/api"}},
 		{"a shell stays a shell", "shell", Pane{Dir: "/wt", Command: ""}, nil, all,
