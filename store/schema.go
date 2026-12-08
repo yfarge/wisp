@@ -97,4 +97,25 @@ CREATE INDEX worktrees_name ON worktrees(name);
 CREATE INDEX worktrees_task ON worktrees(task_id);
 CREATE INDEX panes_task ON panes(task_id);
 `},
+	{3, "events", `
+-- What happened to each task and who did it. No foreign keys: remove
+-- deletes tasks, worktrees and panes, and the log outlives them.
+CREATE TABLE events (
+  id         INTEGER PRIMARY KEY,
+  at         TEXT NOT NULL,
+  kind       TEXT NOT NULL,                 -- task_created, worktree_added, ...
+  task       TEXT NOT NULL,                 -- the task's name at the time
+  task_id    TEXT,
+  repo       TEXT,                          -- backend: for one worktree's events
+  actor      TEXT NOT NULL,                 -- user | agent
+  actor_task TEXT,                          -- the task whose pane ran it
+  actor_pane TEXT,                          -- that pane's @ws_pane
+  detail     TEXT                           -- JSON
+);
+CREATE INDEX events_task ON events(task, at);
+CREATE INDEX events_kind ON events(kind, at);
+
+-- Status events name their task, so they outlive it; kept 90 days now.
+ALTER TABLE status_events ADD COLUMN task TEXT;
+`},
 }

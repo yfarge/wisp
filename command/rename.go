@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"wisp/event"
 	"wisp/pick"
 	"wisp/store"
 	"wisp/task"
@@ -133,6 +134,8 @@ func RunRename(args []string) {
 		}
 		fatal("renaming the records: %v", err)
 	}
+	recordEvent(st, currentActor(st), event.Event{Kind: event.TaskRenamed, Task: newSession, TaskID: first.TaskID,
+		Detail: map[string]any{"from": session, "to": newSession}})
 	fmt.Printf("wisp: renamed %s to %s\n", session, newSession)
 
 	for _, mv := range moves {

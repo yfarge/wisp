@@ -85,7 +85,9 @@ func newSandbox(t *testing.T, config string) *sandbox {
 	s := &sandbox{t: t, home: home, bin: builtWisp(t), sock: fmt.Sprintf("wisp-sb-%d-%d", os.Getpid(), sockSeq.Add(1))}
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if name == "HOME" || name == "TMUX" || name == "TMUX_PANE" || strings.HasPrefix(name, "WISP_") || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "GIT_") {
+		// CLAUDECODE too: the developer's shell may run under Claude Code,
+		// and wisp would record the sandbox's commands as an agent's.
+		if name == "HOME" || name == "TMUX" || name == "TMUX_PANE" || name == "CLAUDECODE" || strings.HasPrefix(name, "WISP_") || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "GIT_") {
 			continue
 		}
 		s.env = append(s.env, kv)

@@ -249,18 +249,35 @@ func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	}
 }
 
-func TestPruneEventsKeepsTheLastSevenDays(t *testing.T) {
+func TestStatusEventsAreKept90Days(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "p1", "%1", "@1")
+	now := time.Now()
 	f.set(t, "p1", Working, "")
-	f.st.DB.Exec(`UPDATE status_events SET at = ?`, time.Now().Add(-8*24*time.Hour).UTC().Format(time.RFC3339Nano))
+	f.st.DB.Exec(`UPDATE status_events SET at = ?`, store.Stamp(now.Add(-91*24*time.Hour)))
 	f.set(t, "p1", Done, "")
+	f.st.DB.Exec(`UPDATE status_events SET at = ? WHERE to_status = 'done'`, store.Stamp(now.Add(-89*24*time.Hour)))
 
-	if err := PruneEvents(f.st, time.Now()); err != nil {
+	if err := PruneEvents(f.st, now); err != nil {
 		t.Fatal(err)
 	}
 	if ev := f.events(t, "p1"); len(ev) != 1 || ev[0].To != Done {
-		t.Errorf("events after prune = %+v, want only the recent one", ev)
+		t.Errorf("events after prune = %+v, want only the one 89 days old", ev)
+	}
+}
+
+// A status event names its task, so it still means something once the
+// task and its panes are gone.
+func TestStatusEventsNameTheirTask(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	f.set(t, "p1", Working, "")
+	var name string
+	if err := f.st.DB.QueryRow(`SELECT COALESCE(task, '') FROM status_events WHERE pane_id = 'p1'`).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	if name != f.ws.TaskName {
+		t.Errorf("the event's task = %q, want %q", name, f.ws.TaskName)
 	}
 }
 

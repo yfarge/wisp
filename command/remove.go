@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/event"
 	"wisp/log"
 	"wisp/pick"
 	"wisp/setup"
@@ -229,6 +230,8 @@ func cleanup(name string, deleteBranch bool) {
 	defer st.Close()
 	cfg := loadConfig()
 	ws := mustWorktree(st, cfg, name)
+	// Before the session goes, and with it the pane this may run in.
+	actor := currentActor(st)
 	if err := refuseOldLayout(cfg, target{Worktree: ws}); err != nil {
 		fatal("%v", err)
 	}
@@ -363,6 +366,10 @@ func cleanup(name string, deleteBranch bool) {
 	}
 	if err := task.Delete(st, ws); err != nil {
 		fatal("failed to delete workspace record: %v", err)
+	}
+	recordEvent(st, actor, event.Event{Kind: event.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID, Repo: ws.RepoName})
+	if others == 0 {
+		recordEvent(st, actor, event.Event{Kind: event.TaskRemoved, Task: ws.TaskName, TaskID: ws.TaskID})
 	}
 
 	if ws.InTask && others == 0 && insideRoots(cfg, ws.Folder) {

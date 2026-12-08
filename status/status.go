@@ -42,8 +42,9 @@ const (
 	SourceSetup = "setup" // the setup window
 )
 
-// Retention is how long status events are kept.
-const Retention = 7 * 24 * time.Hour
+// Retention is how long status events are kept: long enough for the
+// metrics to look back a quarter.
+const Retention = 90 * 24 * time.Hour
 
 // Pane is a pane's row.
 type Pane struct {
@@ -216,9 +217,9 @@ func Set(st *store.Store, c Change) (bool, error) {
 		nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), now, seen, nullIfEmpty(c.Agent), c.PaneID); err != nil {
 		return false, err
 	}
-	if _, err := tx.Exec(`INSERT INTO status_events (pane_id, at, from_status, to_status, reason, source)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		c.PaneID, now, nullIfEmpty(string(from)), nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), c.Source); err != nil {
+	if _, err := tx.Exec(`INSERT INTO status_events (pane_id, at, from_status, to_status, reason, source, task)
+		VALUES (?, ?, ?, ?, ?, ?, (SELECT t.tmux_name FROM panes p JOIN tasks t ON t.id = p.task_id WHERE p.id = ?))`,
+		c.PaneID, now, nullIfEmpty(string(from)), nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), c.Source, c.PaneID); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

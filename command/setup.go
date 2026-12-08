@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/event"
 	"wisp/hook"
 	"wisp/setup"
 	"wisp/status"
@@ -118,10 +119,12 @@ func rerunOne(st *store.Store, cfg *config.Config, w *task.Worktree) error {
 	if err != nil {
 		return err
 	}
+	started := time.Now()
 	r, err := setup.Execute(st, id, cmds, setupEnv(cfg, w), os.Stdout)
 	if err != nil {
 		return err
 	}
+	recordSetup(st, w, r, time.Since(started))
 	if !r.Succeeded() {
 		return fmt.Errorf("setup failed for %s (exit %d); log: %s", w.Address(), *r.ExitCode, r.LogPath)
 	}
@@ -159,12 +162,14 @@ func runInWindow(id int64, name string) {
 	}
 	for {
 		setStatus(status.Working, "")
+		started := time.Now()
 		r, err := setup.Execute(st, id, cmds, env, os.Stdout)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 			waitKey("q close")
 			os.Exit(1)
 		}
+		recordSetup(st, w, r, time.Since(started))
 		if r.Succeeded() {
 			setStatus(status.None, "")
 			return
@@ -179,6 +184,16 @@ func runInWindow(id int64, name string) {
 			fatal("%v", err)
 		}
 	}
+}
+
+// recordSetup logs a finished setup run: its exit code and how long its
+// commands took.
+func recordSetup(st *store.Store, w *task.Worktree, r *setup.Run, took time.Duration) {
+	if r == nil || r.ExitCode == nil {
+		return
+	}
+	recordEvent(st, currentActor(st), event.Event{Kind: event.SetupFinished, Task: w.TaskName, TaskID: w.TaskID, Repo: w.RepoName,
+		Detail: map[string]any{"exit": *r.ExitCode, "seconds": took.Round(time.Millisecond).Seconds()}})
 }
 
 // waitKey shows the keys and reads one keypress, without needing Enter.

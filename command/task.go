@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/event"
 	"wisp/session"
 	"wisp/store"
 	"wisp/task"
@@ -25,7 +26,7 @@ type winSpec struct{ name, dir, cmd string }
 func taskWindows(cfg *config.Config, members []*task.Worktree, exePath string, hasSetup func(*task.Worktree) bool) []winSpec {
 	var out []winSpec
 	for _, win := range cfg.Windows {
-		if isAgent(win.Command, cfg.Restore.Allow) {
+		if isAgentCommand(win.Command, cfg.Restore.Allow) {
 			out = append(out, winSpec{win.Name, members[0].Folder, win.Command})
 		}
 	}
@@ -39,7 +40,7 @@ func taskWindows(cfg *config.Config, members []*task.Worktree, exePath string, h
 func repoWindows(cfg *config.Config, w *task.Worktree, exePath string, hasSetup bool) []winSpec {
 	var out []winSpec
 	for _, win := range cfg.Windows {
-		if isAgent(win.Command, cfg.Restore.Allow) {
+		if isAgentCommand(win.Command, cfg.Restore.Allow) {
 			continue
 		}
 		out = append(out, winSpec{w.RepoName + ":" + win.Name, w.Path, waitWrap(win, w, exePath, hasSetup)})
@@ -55,8 +56,8 @@ func waitWrap(win config.Window, w *task.Worktree, exePath string, hasSetup bool
 	return win.Command
 }
 
-// isAgent reports whether a window's command starts an agent.
-func isAgent(command string, allow []string) bool {
+// isAgentCommand reports whether a window's command starts an agent.
+func isAgentCommand(command string, allow []string) bool {
 	f := strings.Fields(command)
 	if len(f) == 0 {
 		return false
@@ -170,8 +171,10 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	if err := refuseRepoName(st, name, repos); err != nil {
 		fatal("%v", err)
 	}
+	actor := currentActor(st)
 
 	var members []*task.Worktree
+	newTask := false
 	if t, err := findTask(st, name); err != nil {
 		fatal("%v", err)
 	} else if t != nil {
@@ -186,6 +189,8 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		members = tg.Members
 	} else if exists(folder) {
 		fatal("%s exists and isn't a task's folder", folder)
+	} else {
+		newTask = true
 	}
 	inTask := map[string]bool{}
 	for _, m := range members {
@@ -263,6 +268,13 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			os.Remove(folder) // only when empty
 			fatal("creating the %s worktree: %v", w.RepoName, err)
 		}
+		// Recorded once the worktree is there: a failure before it
+		// leaves no task or worktree behind.
+		if newTask {
+			recordEvent(st, actor, event.Event{Kind: event.TaskCreated, Task: name, TaskID: w.TaskID})
+			newTask = false
+		}
+		recordEvent(st, actor, event.Event{Kind: event.WorktreeAdded, Task: name, TaskID: w.TaskID, Repo: w.RepoName})
 		if err := runHooks("after-worktree-create", cfg, hooks, w.Path, env); err != nil {
 			fatal("%v", err)
 		}
@@ -291,6 +303,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		if err := task.SetArchived(st, old[0].TaskID, false); err != nil {
 			fatal("%v", err)
 		}
+		recordEvent(st, actor, event.Event{Kind: event.TaskResumed, Task: name, TaskID: old[0].TaskID})
 		row, _ := session.Get(st, old[0].TaskID)
 		starts, err := buildSession(st, cfg, old, row.Snapshot, loadRecords(st, []string{old[0].TaskID}))
 		if err != nil {
