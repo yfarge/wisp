@@ -188,6 +188,9 @@ func isRepoName(st *store.Store, name string) bool {
 
 // currentTask is the task whose folder holds cwd, with symlinks resolved
 // on both sides; the innermost, should one folder hold another's.
+// errNotInTask is currentTask's answer for a folder outside every task.
+var errNotInTask = errors.New("you're not in a task; name one")
+
 func currentTask(st *store.Store, cfg *config.Config, cwd string) (*task.Task, error) {
 	all, err := task.List(st)
 	if err != nil {
@@ -208,7 +211,7 @@ func currentTask(st *store.Store, cfg *config.Config, cwd string) (*task.Task, e
 		}
 	}
 	if best == nil {
-		return nil, errors.New("you're not in a task; name one")
+		return nil, errNotInTask
 	}
 	return task.GetTask(st, best.TaskID)
 }

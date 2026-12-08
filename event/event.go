@@ -45,16 +45,19 @@ const (
 	SetupFinished   = "setup_finished" // detail: exit, seconds
 	AboutSet        = "about_set"      // the task's outcome line
 	HookBlocked     = "hook_blocked"   // a repo's hook blocked an agent's tool call
-	RouterError     = "router_error"   // the hook router failed and let a call through
+	RouterError     = "router_error"   // the hook router failed and let a call through; the task may be unknown
 	Migrated        = "migrated"       // wisp migrate moved it into tasks_dir
 )
 
-// Record adds an event to the log, stamped now when At is zero.
+// Record adds an event to the log, stamped now when At is zero. Every
+// event needs a task but router_error, which can come before the router
+// knows one.
 func Record(st *store.Store, e Event) error {
 	switch {
 	case e.Kind == "":
 		return errors.New("an event needs a kind")
-	case e.Task == "":
+	case e.Task == "" && e.Kind != RouterError:
+		// Only the hook router can fail before it knows the task.
 		return fmt.Errorf("a %s event needs a task", e.Kind)
 	case e.Actor.Kind == "":
 		return fmt.Errorf("a %s event needs an actor", e.Kind)

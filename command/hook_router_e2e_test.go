@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"wisp/event"
+	"wisp/store"
 )
 
 const routerConfig = "[task]\nsettings = \"~/task-settings.json\"\n\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"
@@ -109,6 +112,15 @@ func TestTheRouterRunsARepoHookOnlyForWorkInThatRepo(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(backend, "ran")); strings.TrimSpace(string(b)) != backend {
 		t.Errorf("CLAUDE_PROJECT_DIR = %q, want %s", b, backend)
+	}
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := event.Find(st, event.HookBlocked, "ENG-1", "backend")
+	st.Close()
+	if err != nil || len(blocked) != 1 || blocked[0].Detail["tool"] != "Edit" || blocked[0].Actor.Kind != event.Agent {
+		t.Errorf("hook_blocked events = %+v (%v), want backend's block of the edit, by the agent", blocked, err)
 	}
 
 	// Outside any task, the router lets everything through.

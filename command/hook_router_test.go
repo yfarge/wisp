@@ -1,13 +1,19 @@
 package command
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"wisp/config"
+	"wisp/event"
+	"wisp/store"
 	"wisp/taskhook"
 )
 
@@ -43,7 +49,7 @@ func TestARepoHookIsStoppedAtItsTimeout(t *testing.T) {
 }
 
 func TestTheRouterLooksUpNoTaskForACallNoRepoCanBeAbout(t *testing.T) {
-	lookup := func(cwd string) ([]taskhook.RepoDir, error) {
+	lookup := func(cwd string) (*hookTask, error) {
 		t.Errorf("looked up the task of %s", cwd)
 		return nil, nil
 	}
@@ -53,17 +59,23 @@ func TestTheRouterLooksUpNoTaskForACallNoRepoCanBeAbout(t *testing.T) {
 		"UserPromptSubmit": `{"prompt": "hi", "cwd": "/tasks/feat/backend"}`,
 		"Stop":             `not json`,
 	} {
-		if res := routeHook(event, []byte(in), lookup, taskhook.ReadSettings, runRepoHook); res.Exit != 0 {
+		if res, _ := routeHook(event, []byte(in), lookup, taskhook.ReadSettings, runRepoHook); res.Exit != 0 {
 			t.Errorf("%s: Exit = %d, want 0", event, res.Exit)
 		}
 	}
 }
 
 func TestTheRouterLetsACallThroughWhenItFindsNoTask(t *testing.T) {
-	lookup := func(cwd string) ([]taskhook.RepoDir, error) { return nil, os.ErrNotExist }
+	lookup := func(cwd string) (*hookTask, error) { return nil, errNotInTask }
 	in := `{"tool_name": "Edit", "cwd": "/somewhere", "tool_input": {"file_path": "/somewhere/a"}}`
-	if res := routeHook("PreToolUse", []byte(in), lookup, taskhook.ReadSettings, runRepoHook); res.Exit != 0 || len(res.Stderr) != 0 {
-		t.Errorf("Exit = %d, stderr %q; want 0 and nothing", res.Exit, res.Stderr)
+	res, err := routeHook("PreToolUse", []byte(in), lookup, taskhook.ReadSettings, runRepoHook)
+	if res.Exit != 0 || len(res.Stderr) != 0 || err != nil {
+		t.Errorf("Exit = %d, stderr %q, err %v; want 0, nothing and no router error", res.Exit, res.Stderr, err)
+	}
+	// A store it can't read is the router's own error; the call still goes through.
+	lookup = func(cwd string) (*hookTask, error) { return nil, os.ErrPermission }
+	if res, err := routeHook("PreToolUse", []byte(in), lookup, taskhook.ReadSettings, runRepoHook); res.Exit != 0 || err == nil {
+		t.Errorf("Exit = %d, err %v; want 0 and a router error", res.Exit, err)
 	}
 }
 
@@ -95,5 +107,113 @@ func TestTaskSettingsReplaceALinkAndLeaveItsTarget(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(old); string(b) != `{"old": true}` {
 		t.Errorf("the link's target changed: %s", b)
+	}
+}
+
+// stateDir points wisp's state (its store and logs) at a temp folder.
+func stateDir(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("WISP_STATE_DIR", "")
+	t.Setenv("TMUX_PANE", "") // no tmux lookups for the actor
+}
+
+func hookEvents(t *testing.T, kind string) []event.Event {
+	t.Helper()
+	st, err := store.Open(store.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	got, err := event.Find(st, kind, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestARouterErrorLetsTheCallThroughAndIsLogged(t *testing.T) {
+	stateDir(t)
+	var out, errOut bytes.Buffer
+	if exit := hookRouter([]string{"PreToolUse"}, strings.NewReader("not json"), &out, &errOut); exit != 0 || out.Len() != 0 {
+		t.Errorf("bad input: exit %d, stdout %q; want 0 and nothing", exit, out.String())
+	}
+	// A crash in the router, once it knows the task.
+	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
+	lookupHookTask = func(cwd string) (*hookTask, error) {
+		return &hookTask{Name: "ENG-1", ID: "t1", Repos: []taskhook.RepoDir{{Name: "backend", Dir: cwd}}}, nil
+	}
+	defer func(old func(string) ([]byte, error)) { hookSettings = old }(hookSettings)
+	hookSettings = func(string) ([]byte, error) { panic("boom") }
+	in := `{"tool_name": "Bash", "cwd": "/tasks/ENG-1/backend", "tool_input": {"command": "make"}}`
+	if exit := hookRouter([]string{"PreToolUse"}, strings.NewReader(in), &out, &errOut); exit != 0 || out.Len() != 0 {
+		t.Errorf("a crash: exit %d, stdout %q; want 0 and nothing", exit, out.String())
+	}
+
+	log, err := os.ReadFile(stateLog("hook.log"))
+	if err != nil {
+		t.Fatalf("no hook.log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(log)), "\n")
+	if len(lines) < 2 || !strings.Contains(lines[0], "PreToolUse") || !strings.Contains(string(log), "boom") {
+		t.Errorf("hook.log = %q, want a line for the bad input and one for the crash", log)
+	}
+	got := hookEvents(t, event.RouterError)
+	if len(got) != 2 {
+		t.Fatalf("router_error events = %+v, want 2", got)
+	}
+	if got[0].Task != "ENG-1" || got[0].Actor.Kind != event.Agent || !strings.Contains(fmt.Sprint(got[0].Detail["error"]), "boom") {
+		t.Errorf("the crash's event = %+v, want ENG-1's, by its agent, with the error", got[0])
+	}
+	if got[1].Task != "" || got[1].Detail["event"] != "PreToolUse" {
+		t.Errorf("the bad input's event = %+v, want no task and the hook event", got[1])
+	}
+}
+
+func TestBlocksAreRecorded(t *testing.T) {
+	stateDir(t)
+	backend := t.TempDir()
+	os.MkdirAll(filepath.Join(backend, ".claude"), 0o755)
+	os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(`{
+		"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "echo no casting >&2; exit 2"}]}]},
+		"permissions": {"deny": ["Bash(rm *)"]}}`), 0o644)
+	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
+	lookupHookTask = func(cwd string) (*hookTask, error) {
+		return &hookTask{Name: "ENG-1", ID: "t1", Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
+	}
+	run := func(call map[string]any) (int, string) {
+		t.Helper()
+		in, _ := json.Marshal(call)
+		var out, errOut bytes.Buffer
+		exit := hookRouter([]string{"PreToolUse"}, bytes.NewReader(in), &out, &errOut)
+		return exit, out.String() + errOut.String()
+	}
+
+	edit := filepath.Join(backend, "a.go")
+	if exit, out := run(map[string]any{"tool_name": "Edit", "cwd": backend, "tool_input": map[string]any{"file_path": edit}}); exit != 2 {
+		t.Errorf("the edit: exit %d (%s), want 2", exit, out)
+	}
+	if exit, out := run(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "rm -rf x"}}); exit != 0 || !strings.Contains(out, `"deny"`) {
+		t.Errorf("the rm: exit %d (%s), want 0 and a deny", exit, out)
+	}
+	if exit, _ := run(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "make"}}); exit != 0 {
+		t.Errorf("make: exit %d, want 0", exit)
+	}
+
+	got := hookEvents(t, event.HookBlocked)
+	if len(got) != 2 {
+		t.Fatalf("hook_blocked events = %+v, want the edit's and the rm's", got)
+	}
+	want := []map[string]any{
+		{"event": "PreToolUse", "tool": "Bash", "hook": "permissions.deny: Bash(rm *)", "repo": "backend", "target": "rm -rf x"},
+		{"event": "PreToolUse", "tool": "Edit", "hook": "echo no casting >&2; exit 2", "repo": "backend", "target": edit},
+	}
+	for i, e := range got {
+		if e.Task != "ENG-1" || e.TaskID != "t1" || e.Repo != "backend" || e.Actor.Kind != event.Agent {
+			t.Errorf("event %d = %+v, want ENG-1's backend, by its agent", i, e)
+		}
+		if !reflect.DeepEqual(e.Detail, want[i]) {
+			t.Errorf("event %d detail = %v, want %v", i, e.Detail, want[i])
+		}
 	}
 }

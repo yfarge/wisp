@@ -422,3 +422,175 @@ func TestMatchersFollowClaudeCode(t *testing.T) {
 		}
 	}
 }
+
+// decision reads the permissionDecision and its reason from a result.
+func decision(t *testing.T, res Result) (string, string) {
+	t.Helper()
+	if len(res.Stdout) == 0 {
+		return "", ""
+	}
+	var out struct {
+		H struct {
+			Decision string `json:"permissionDecision"`
+			Reason   string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(res.Stdout, &out); err != nil {
+		t.Fatalf("stdout isn't JSON: %v\n%s", err, res.Stdout)
+	}
+	return out.H.Decision, out.H.Reason
+}
+
+func TestRouteAllowsByTheTargetReposRules(t *testing.T) {
+	repos := []RepoDir{
+		{Name: "backend", Dir: "/tasks/feat/backend"},
+		{Name: "tools", Dir: "/tasks/feat/tools"},
+	}
+	f := &fakeRepos{settings: map[string]string{
+		"/tasks/feat/backend":    `{"permissions": {"allow": ["Bash(pnpm test:*)"], "deny": ["Bash(rm *)"]}}`,
+		"/tasks/feat/tools": `{"permissions": {"allow": ["Bash(sqlfluff lint:*)", "Bash(rm tmp/*)"]}}`,
+	}}
+	route := func(command, cwd string) Result {
+		t.Helper()
+		return Route("PreToolUse", input(t, call("Bash", map[string]any{"command": command}, cwd)), repos, f.readSettings, f.run)
+	}
+
+	res := route("sqlfluff lint x", "/tasks/feat/tools")
+	if d, reason := decision(t, res); d != "allow" || !strings.HasPrefix(reason, "tools: ") {
+		t.Errorf("in tools: decision %q (%q), want allow from tools", d, reason)
+	}
+	if res := route("sqlfluff lint x", "/tasks/feat/backend"); res.Exit != 0 || len(res.Stdout) != 0 {
+		t.Errorf("in backend: Exit %d, stdout %s; want no decision", res.Exit, res.Stdout)
+	}
+	// From the task folder, every repo it names must allow it.
+	if d, _ := decision(t, route("cd tools && sqlfluff lint x", "/tasks/feat")); d != "allow" {
+		t.Errorf("cd tools: decision %q, want allow", d)
+	}
+	if d, _ := decision(t, route("sqlfluff lint tools/x backend/y", "/tasks/feat")); d != "" {
+		t.Errorf("naming both: decision %q, want none", d)
+	}
+	// Any repo's deny denies it, and is a block.
+	res = route("rm tmp/a tools/tmp/b backend/x", "/tasks/feat")
+	if d, reason := decision(t, res); d != "deny" || !strings.Contains(reason, "backend: ") || !strings.Contains(reason, "Bash(rm *)") {
+		t.Errorf("rm: decision %q (%q), want backend's deny naming its rule", d, reason)
+	}
+	want := []Block{{Repo: "backend", Hook: "permissions.deny: Bash(rm *)", Target: "rm tmp/a tools/tmp/b backend/x"}}
+	if !reflect.DeepEqual(res.Blocks, want) {
+		t.Errorf("Blocks = %+v, want %+v", res.Blocks, want)
+	}
+	// Rules are for PreToolUse only.
+	in := input(t, call("Bash", map[string]any{"command": "sqlfluff lint x"}, "/tasks/feat/tools"))
+	if res := Route("PostToolUse", in, repos, f.readSettings, f.run); len(res.Stdout) != 0 {
+		t.Errorf("PostToolUse: stdout %s, want nothing", res.Stdout)
+	}
+}
+
+func TestRouteCombinesAHooksDecisionWithTheRules(t *testing.T) {
+	answer := func(d string) string {
+		return `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "` + d + `"}}`
+	}
+	cases := []struct {
+		hook, allow, deny, ask, want string
+	}{
+		{hook: "allow", deny: "Bash(make *)", want: "deny"}, // a rule's deny beats a hook's allow
+		{hook: "deny", allow: "Bash(make *)", want: "deny"},
+		{hook: "allow", ask: "Bash(make *)", want: "ask"},
+		{hook: "allow", want: "allow"},
+		{hook: "ask", allow: "Bash(make *)", want: "ask"},
+		{allow: "Bash(make *)", want: "allow"},
+	}
+	for _, c := range cases {
+		perms := map[string][]string{"allow": {}, "deny": {}, "ask": {}}
+		for k, r := range map[string]string{"allow": c.allow, "deny": c.deny, "ask": c.ask} {
+			if r != "" {
+				perms[k] = []string{r}
+			}
+		}
+		p, _ := json.Marshal(perms)
+		hooks := ""
+		if c.hook != "" {
+			hooks = `"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "decide"}]}]}, `
+		}
+		f := &fakeRepos{
+			settings: map[string]string{"/tasks/feat/backend": `{` + hooks + `"permissions": ` + string(p) + `}`},
+			results: map[string]struct {
+				exit           int
+				stdout, stderr string
+			}{"decide": {stdout: answer(c.hook)}},
+		}
+		in := input(t, call("Bash", map[string]any{"command": "make x"}, "/tasks/feat/backend"))
+		if d, _ := decision(t, Route("PreToolUse", in, featRepos, f.readSettings, f.run)); d != c.want {
+			t.Errorf("%+v: decision %q, want %q", c, d, c.want)
+		}
+	}
+}
+
+func TestUnreadableRepoSettingsBlockThatRepo(t *testing.T) {
+	f := &fakeRepos{settings: map[string]string{"/tasks/feat/backend": `{"hooks": {`}}
+	edit := func(path string) []byte {
+		return input(t, call("Edit", map[string]any{"file_path": path}, taskDir))
+	}
+	res := Route("PreToolUse", edit("/tasks/feat/backend/a.go"), featRepos, f.readSettings, f.run)
+	if res.Exit != 2 || !strings.HasPrefix(string(res.Stderr), "backend: can't read .claude/settings.json: ") {
+		t.Errorf("Exit = %d, Stderr = %q; want 2 naming backend's settings", res.Exit, res.Stderr)
+	}
+	want := []Block{{Repo: "backend", Hook: ".claude/settings.json", Target: "/tasks/feat/backend/a.go"}}
+	if !reflect.DeepEqual(res.Blocks, want) {
+		t.Errorf("Blocks = %+v, want %+v", res.Blocks, want)
+	}
+	if res := Route("PreToolUse", edit("/tasks/feat/frontend/a.ts"), featRepos, f.readSettings, f.run); res.Exit != 0 {
+		t.Errorf("frontend: Exit = %d (%s), want 0", res.Exit, res.Stderr)
+	}
+	// A file it can't read at all blocks too.
+	unreadable := func(dir string) ([]byte, error) { return nil, fs.ErrPermission }
+	if res := Route("PreToolUse", edit("/tasks/feat/backend/a.go"), featRepos, unreadable, f.run); res.Exit != 2 {
+		t.Errorf("unreadable: Exit = %d, want 2", res.Exit)
+	}
+	// An empty file is no settings.
+	f.settings["/tasks/feat/backend"] = " \n"
+	if res := Route("PreToolUse", edit("/tasks/feat/backend/a.go"), featRepos, f.readSettings, f.run); res.Exit != 0 {
+		t.Errorf("empty: Exit = %d (%s), want 0", res.Exit, res.Stderr)
+	}
+}
+
+func TestRouteBlocksWhenAHookThatMustNotFailFails(t *testing.T) {
+	settings := func(onFailure string) string {
+		return `{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "guard", "onFailure": "` + onFailure + `"}]}]}}`
+	}
+	for _, c := range []struct {
+		onFailure      string
+		exit           int
+		stdout, stderr string
+		blocks         bool
+	}{
+		{"block", 1, "", "guard.sh: not found", true},
+		{"block", 1, `{"hookSpecificOutput": {"permissionDecision": "allow"}}`, "", true}, // the exit counts, not the JSON
+		{"block", 0, `{"hookSpecificOutput": `, "", true},                                 // output that can't be parsed
+		{"block", 0, "plain text", "", false},
+		{"block", 0, "", "", false},
+		{"continue", 1, "", "oops", false},
+		{"", 1, "", "oops", false},
+	} {
+		f := &fakeRepos{
+			settings: map[string]string{"/tasks/feat/backend": settings(c.onFailure)},
+			results: map[string]struct {
+				exit           int
+				stdout, stderr string
+			}{"guard": {exit: c.exit, stdout: c.stdout, stderr: c.stderr}},
+		}
+		in := input(t, call("Bash", map[string]any{"command": "make"}, "/tasks/feat/backend"))
+		res := Route("PreToolUse", in, featRepos, f.readSettings, f.run)
+		if blocked := res.Exit == 2; blocked != c.blocks {
+			t.Errorf("%+v: Exit = %d (%q), want blocked %v", c, res.Exit, res.Stderr, c.blocks)
+			continue
+		}
+		if c.blocks {
+			if !strings.HasPrefix(string(res.Stderr), "backend: ") || !strings.Contains(string(res.Stderr), `onFailure is "block"`) || !strings.Contains(string(res.Stderr), c.stderr) {
+				t.Errorf("%+v: Stderr = %q, want backend's failure", c, res.Stderr)
+			}
+			if want := []Block{{Repo: "backend", Hook: "guard", Target: "make"}}; !reflect.DeepEqual(res.Blocks, want) {
+				t.Errorf("Blocks = %+v, want %+v", res.Blocks, want)
+			}
+		}
+	}
+}

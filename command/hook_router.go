@@ -9,61 +9,113 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
+	"wisp/event"
 	"wisp/store"
 	"wisp/task"
 	"wisp/taskhook"
 )
 
 // RunHookRouter handles `wisp _hook <PreToolUse|PostToolUse>`, the hook a
-// task folder's settings run on every tool call: it runs the hooks of the
-// repo the call is about (see taskhook.Route) and answers Claude Code with
-// their result. Its own failures let the call through: a router problem
-// mustn't stop all work.
+// task folder's settings run on every tool call: it runs the hooks and
+// applies the permission rules of the repo the call is about (see
+// taskhook.Route) and answers Claude Code with their result.
 func RunHookRouter(args []string) {
+	os.Exit(hookRouter(args, os.Stdin, os.Stdout, os.Stderr))
+}
+
+// hookTask is the task a call was made in: its name, id and worktrees.
+type hookTask struct {
+	Name, ID string
+	Repos    []taskhook.RepoDir
+}
+
+// lookupHookTask and hookSettings are where the router finds a call's
+// task and a worktree's settings; tests replace them.
+var (
+	lookupHookTask = taskOfCwd
+	hookSettings   = taskhook.ReadSettings
+)
+
+// hookRouter routes one call and returns the exit code for Claude Code.
+// Every block is recorded as a hook_blocked event. Its own failures (bad
+// input, a store it can't read, a crash) let the call through: they go
+// to hook.log and a router_error event, since a router problem mustn't
+// stop all work.
+func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer) (exit int) {
+	hookEvent := strings.Join(args, " ")
+	var t *hookTask
 	defer func() {
-		if recover() != nil {
-			os.Exit(0)
+		if r := recover(); r != nil {
+			routerFailed(hookEvent, t, fmt.Sprintf("panic: %v", r), string(debug.Stack()))
+			exit = 0
 		}
 	}()
 	if len(args) != 1 {
-		os.Exit(0)
+		routerFailed(hookEvent, nil, fmt.Sprintf("want one hook event, got %q", args), "")
+		return 0
 	}
-	input, err := io.ReadAll(os.Stdin)
+	input, err := io.ReadAll(stdin)
 	if err != nil {
-		os.Exit(0)
+		routerFailed(hookEvent, nil, "reading the call: "+err.Error(), "")
+		return 0
 	}
-	res := routeHook(args[0], input, taskRepos, taskhook.ReadSettings, runRepoHook)
-	os.Stdout.Write(res.Stdout)
-	os.Stderr.Write(res.Stderr)
-	os.Exit(res.Exit)
+	lookup := func(cwd string) (*hookTask, error) {
+		var err error
+		t, err = lookupHookTask(cwd)
+		return t, err
+	}
+	res, err := routeHook(hookEvent, input, lookup, hookSettings, runRepoHook)
+	if err != nil {
+		routerFailed(hookEvent, t, err.Error(), "")
+		return 0
+	}
+	if len(res.Blocks) > 0 && t != nil {
+		recordBlocks(hookEvent, input, t, res.Blocks)
+	}
+	stdout.Write(res.Stdout)
+	stderr.Write(res.Stderr)
+	return res.Exit
 }
 
 // routeHook routes one call. It runs on every tool call, so it looks up
-// the task (repos, from the call's cwd) only for a call that could be
-// about a repo; one it can't place goes through.
-func routeHook(event string, input []byte, repos func(cwd string) ([]taskhook.RepoDir, error), settings func(dir string) ([]byte, error), run taskhook.Runner) taskhook.Result {
+// the task (from the call's cwd) only for a call that could be about a
+// repo; one outside any task goes through. An error is the router's own:
+// input that isn't JSON, or a task it couldn't look up.
+func routeHook(event string, input []byte, lookup func(cwd string) (*hookTask, error), settings func(dir string) ([]byte, error), run taskhook.Runner) (taskhook.Result, error) {
+	if !json.Valid(input) {
+		return taskhook.Result{}, fmt.Errorf("the call isn't JSON: %.200q", input)
+	}
 	if !taskhook.MayTarget(event, input) {
-		return taskhook.Result{}
+		return taskhook.Result{}, nil
 	}
 	var in struct {
 		Cwd string `json:"cwd"`
 	}
 	if json.Unmarshal(input, &in) != nil || in.Cwd == "" {
-		return taskhook.Result{}
+		return taskhook.Result{}, nil
 	}
-	rs, err := repos(in.Cwd)
-	if err != nil || len(rs) == 0 {
-		return taskhook.Result{}
+	t, err := lookup(in.Cwd)
+	if errors.Is(err, errNotInTask) || (err == nil && t == nil) {
+		return taskhook.Result{}, nil
 	}
-	return taskhook.Route(event, input, rs, settings, run)
+	if err != nil {
+		return taskhook.Result{}, fmt.Errorf("finding the task of %s: %v", in.Cwd, err)
+	}
+	if len(t.Repos) == 0 {
+		return taskhook.Result{}, nil
+	}
+	return taskhook.Route(event, input, t.Repos, settings, run), nil
 }
 
-// taskRepos are the worktrees of the task whose folder holds cwd. It
+// taskOfCwd is the task whose folder holds cwd, with its worktrees. It
 // reads the store and nothing else: no config, no import of old records.
-func taskRepos(cwd string) ([]taskhook.RepoDir, error) {
+func taskOfCwd(cwd string) (*hookTask, error) {
 	st, err := store.Open(store.DefaultPath())
 	if err != nil {
 		return nil, err
@@ -77,13 +129,83 @@ func taskRepos(cwd string) ([]taskhook.RepoDir, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []taskhook.RepoDir
+	ht := &hookTask{Name: t.Name, ID: t.ID}
 	for _, m := range members {
 		if m.Path != "" {
-			out = append(out, taskhook.RepoDir{Name: m.RepoName, Dir: m.Path})
+			ht.Repos = append(ht.Repos, taskhook.RepoDir{Name: m.RepoName, Dir: m.Path})
 		}
 	}
-	return out, nil
+	return ht, nil
+}
+
+// hookLog is the router's log, in logs/ beside wisp.db.
+func hookLog() string { return stateLog("hook.log") }
+
+// logHook adds a line to hook.log, and more (a stack) under it. It
+// can't fail the call: a log it can't write is dropped.
+func logHook(line, more string) {
+	if os.MkdirAll(filepath.Dir(hookLog()), 0o700) != nil {
+		return
+	}
+	f, err := os.OpenFile(hookLog(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s %s\n", time.Now().Format(time.RFC3339), line)
+	if more = strings.TrimSpace(more); more != "" {
+		fmt.Fprintf(f, "%s\n", more)
+	}
+}
+
+// routerFailed logs a router error of its own and records a router_error
+// event, under the task when it's known.
+func routerFailed(hookEvent string, t *hookTask, msg, more string) {
+	defer func() { recover() }() // reporting a failure mustn't be one
+	who := ""
+	if t != nil {
+		who = " (" + t.Name + ")"
+	}
+	logHook(fmt.Sprintf("%s%s: %s; let the call through", hookEvent, who, msg), more)
+	e := event.Event{Kind: event.RouterError, Detail: map[string]any{"event": hookEvent, "error": msg}}
+	if t != nil {
+		e.Task, e.TaskID = t.Name, t.ID
+	}
+	recordHookEvents(e)
+}
+
+// recordBlocks records each block as a hook_blocked event.
+func recordBlocks(hookEvent string, input []byte, t *hookTask, blocks []taskhook.Block) {
+	var in struct {
+		Tool string `json:"tool_name"`
+	}
+	json.Unmarshal(input, &in)
+	var es []event.Event
+	for _, b := range blocks {
+		es = append(es, event.Event{Kind: event.HookBlocked, Task: t.Name, TaskID: t.ID, Repo: b.Repo,
+			Detail: map[string]any{"event": hookEvent, "tool": in.Tool, "hook": b.Hook, "repo": b.Repo, "target": b.Target}})
+	}
+	recordHookEvents(es...)
+}
+
+// recordHookEvents adds the router's events to the log, by the task's
+// agent. A failure goes to hook.log, never to Claude Code: the router's
+// stderr is its answer.
+func recordHookEvents(es ...event.Event) {
+	st, err := store.Open(store.DefaultPath())
+	if err != nil {
+		logHook("can't record "+es[0].Kind+": "+err.Error(), "")
+		return
+	}
+	defer st.Close()
+	actor := currentActor(st)
+	actor.Kind = event.Agent // a hook call is always an agent's
+	for _, e := range es {
+		e.Actor = actor
+		if err := event.Record(st, e); err != nil {
+			logHook("can't record "+e.Kind+": "+err.Error(), "")
+		}
+	}
 }
 
 // runRepoHook runs a repo's hook command as Claude Code would: with sh,

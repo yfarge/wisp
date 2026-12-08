@@ -1,0 +1,265 @@
+package taskhook
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// rules is a settings file with these permissions.
+func rules(allow, deny, ask []string) []byte {
+	b, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": allow, "deny": deny, "ask": ask}})
+	return b
+}
+
+func bash(command string) map[string]any { return map[string]any{"command": command} }
+
+func TestDecideAllowsAPrefixRule(t *testing.T) {
+	s := rules([]string{"Bash(pnpm --filter @acme/* run jest:*)"}, nil, nil)
+	if got := Decide(s, "Bash", bash("pnpm --filter @acme/core run jest x"), "/r"); got != "allow" {
+		t.Errorf("Decide = %q, want allow", got)
+	}
+	for _, cmd := range []string{
+		"pnpm --filter @acme/core run lint",
+		"npm run jest x",
+	} {
+		if got := Decide(s, "Bash", bash(cmd), "/r"); got != "" {
+			t.Errorf("%q: Decide = %q, want no decision", cmd, got)
+		}
+	}
+}
+
+func TestDecideBashRuleForms(t *testing.T) {
+	cases := []struct {
+		rule, command string
+		want          bool
+	}{
+		{"Bash(npm run build)", "npm run build", true},
+		{"Bash(npm run build)", "npm run build --watch", false},
+		{"Bash(npm run *)", "npm run test --watch", true},
+		{"Bash(npm run *)", "npm run", true}, // a lone trailing " *" takes the bare command
+		{"Bash(npm run *)", "npm install", false},
+		{"Bash(git log * main)", "git log --oneline main", true},
+		{"Bash(git log * main)", "git log main", false},
+		{"Bash(* --version)", "node --version", true},
+		{"Bash(ls *)", "ls", true},
+		{"Bash(ls *)", "lsof", false},
+		{"Bash(ls*)", "lsof", true},
+		{"Bash(* --help *)", "npm --help x", true},
+		{"Bash(* --help *)", "npm --help", false},
+		{"Bash(ls:*)", "ls -la", true},
+		{"Bash(ls:*)", "lsof", false},
+		{"Bash(git:* push)", "git push", false}, // :* only at the end
+		{"Bash", "anything at all", true},
+		{"Bash(*)", "anything at all", true},
+		{"Bash(npm test *)", "timeout 30 npm test", true}, // wrappers are stripped
+		{"Bash(npm test *)", "nice -n 5 npm test x", true},
+		{"Bash(grep *)", "xargs grep pattern", true},
+		{"Bash(grep *)", "xargs -n1 grep pattern", false},
+		{"Bash(npm test *)", "FOO=1 npm test", false}, // an allow doesn't reach past an assignment
+		{"Bash(find *)", "find . -name x", true},
+		{"Bash(find *)", "find . -name x -delete", false}, // a wildcard can't approve find's actions
+		{"Bash(find . -delete)", "find . -delete", true},
+		{"Bash(watch *)", "watch ls", false},
+		{"Bash(make test)", "make test 2>&1", true}, // a redirect to a descriptor isn't a file
+		{"Bash(make test)", "make test > out.log", false},
+		{"Bash(make test)", "make test >/dev/null", true},
+		{"Read(src/**)", "cat src/a", false}, // not a Bash rule
+		{"WebFetch", "curl x", false},
+		{"Bash(git commit -m *)", `git commit -m "fix: it; really"`, true},
+	}
+	for _, c := range cases {
+		got := Decide(rules([]string{c.rule}, nil, nil), "Bash", bash(c.command), "/r")
+		if (got == "allow") != c.want {
+			t.Errorf("allow %s, %q: Decide = %q, want allowed %v", c.rule, c.command, got, c.want)
+		}
+	}
+}
+
+func TestDecideDenyBeatsAllow(t *testing.T) {
+	s := rules([]string{"Bash(git *)"}, []string{"Bash(git push *)"}, nil)
+	if got := Decide(s, "Bash", bash("git push origin main"), "/r"); got != "deny" {
+		t.Errorf("git push: Decide = %q, want deny", got)
+	}
+	if got := Decide(s, "Bash", bash("git status"), "/r"); got != "allow" {
+		t.Errorf("git status: Decide = %q, want allow", got)
+	}
+	// ask sits between them.
+	s = rules([]string{"Bash(git *)"}, []string{"Bash(git push --force *)"}, []string{"Bash(git push *)"})
+	for cmd, want := range map[string]string{
+		"git push origin main":         "ask",
+		"git push --force origin main": "deny",
+		"git log":                      "allow",
+	} {
+		if got := Decide(s, "Bash", bash(cmd), "/r"); got != want {
+			t.Errorf("%q: Decide = %q, want %q", cmd, got, want)
+		}
+	}
+	// A deny reaches past assignments and wrappers.
+	s = rules([]string{"Bash"}, []string{"Bash(rm *)"}, nil)
+	for _, cmd := range []string{"FOO=bar rm -rf tmp/", "timeout 5 rm x", "nohup rm x"} {
+		if got := Decide(s, "Bash", bash(cmd), "/r"); got != "deny" {
+			t.Errorf("%q: Decide = %q, want deny", cmd, got)
+		}
+	}
+}
+
+func TestDecideCompoundCommands(t *testing.T) {
+	s := rules([]string{"Bash(make *)", "Bash(go test *)"}, []string{"Bash(rm *)"}, []string{"Bash(git clean *)"})
+	cases := map[string]string{
+		"make build && go test ./...":    "allow",
+		"make build; go test ./...":      "allow",
+		"make build || go test ./x":      "allow",
+		"make build | go test ./x":       "allow",
+		"make build && curl evil":        "", // every part must be allowed
+		"make build &":                   "allow",
+		"make build && rm -rf /":         "deny", // a deny on any part
+		"make build | rm x":              "deny",
+		"echo $(rm x)":                   "deny", // inside a substitution
+		"echo \"$(rm x)\"":               "deny",
+		"echo `rm x`":                    "deny",
+		"(cd x; rm y)":                   "deny", // inside a subshell
+		"for f in a; do rm $f; done":     "deny", // inside a loop
+		"cd /tmp && git clean -f":        "ask",
+		"make 'a && rm x'":               "allow", // quoted: one command
+		"make $(curl evil)":              "",      // a substitution can't be vouched for
+		"make build &&":                  "",      // dangling: unparseable
+		"make x\ncurl evil":              "",
+		"make x\ngo test ./...":          "allow",
+		"make x > /tmp/out && go test":   "", // writes a file
+		"make x <<EOF\nrm\nEOF":          "", // a here-doc
+		"make build |& go test ./x 2>&1": "allow",
+	}
+	for cmd, want := range cases {
+		if got := Decide(s, "Bash", bash(cmd), "/r"); got != want {
+			t.Errorf("%q: Decide = %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+func TestDecideCdWithinTheRepoNeedsNoRule(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "feat", "backend")
+	os.MkdirAll(filepath.Join(repo, "lib"), 0o755)
+	os.MkdirAll(filepath.Join(root, "feat", "frontend"), 0o755)
+	p := Permissions{Allow: []string{"Bash(make *)", "Bash(git status)"}}
+	cases := []struct {
+		cwd, command, want string
+	}{
+		{filepath.Join(root, "feat"), "cd backend && make test", "allow"},
+		{repo, "cd lib && make test", "allow"},
+		{repo, "cd ../frontend && make test", ""},
+		{filepath.Join(root, "feat"), "cd backend && make x && cd ../frontend && make y", ""},
+		{filepath.Join(root, "feat"), "cd backend && git status", ""}, // git in a folder it cd'd into
+		{repo, "git status", "allow"},
+		{repo, "cd . && git status", "allow"},
+	}
+	for _, c := range cases {
+		if got, _ := p.decide("Bash", bash(c.command), c.cwd, repo); got != c.want {
+			t.Errorf("from %s, %q: decide = %q, want %q", c.cwd, c.command, got, c.want)
+		}
+	}
+}
+
+func TestDecideEditRuleCoversWrite(t *testing.T) {
+	s := rules([]string{"Edit(src/**)"}, []string{"Edit(/migrations/**)"}, nil)
+	cases := []struct {
+		tool, key, path, want string
+	}{
+		{"Write", "file_path", "/r/src/a.ts", "allow"},
+		{"Edit", "file_path", "/r/src/deep/a.ts", "allow"},
+		{"MultiEdit", "file_path", "/r/src/a.ts", "allow"},
+		{"NotebookEdit", "notebook_path", "/r/src/a.ipynb", "allow"},
+		{"Write", "file_path", "/r/vendor/src/a.ts", ""}, // an allow's src/** is anchored
+		{"Write", "file_path", "/elsewhere/src/a.ts", ""},
+		{"MultiEdit", "file_path", "/r/migrations/1.sql", "deny"},
+		{"NotebookEdit", "notebook_path", "/r/migrations/a.ipynb", "deny"},
+		{"Read", "file_path", "/r/src/a.ts", ""}, // Edit rules don't cover reads
+	}
+	for _, c := range cases {
+		if got := Decide(s, c.tool, map[string]any{c.key: c.path}, "/r"); got != c.want {
+			t.Errorf("%s %s: Decide = %q, want %q", c.tool, c.path, got, c.want)
+		}
+	}
+}
+
+func TestDecidePathAnchors(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	cases := []struct {
+		rule, tool, path, want string
+	}{
+		{"Read(//etc/**)", "Read", "/etc/hosts", "deny"},
+		{"Read(~/.ssh/**)", "Read", filepath.Join(home, ".ssh/id_rsa"), "deny"},
+		{"Read(~/.zshrc)", "Read", filepath.Join(home, "x/.zshrc"), ""}, // anchored at home
+		{"Read(/secrets/**)", "Read", "/r/secrets/a", "deny"},
+		{"Read(/secrets/**)", "Read", "/secrets/a", ""}, // one slash is the repo, not the root
+		{"Read(./.env)", "Read", "/r/.env", "deny"},
+		{"Read(./.env)", "Read", "/r/sub/.env", ""},
+		{"Read(.env)", "Read", "/r/sub/.env", "deny"}, // a bare name, at any depth
+		{"Read(*.env)", "Grep", "/r/a/b.env", "deny"},
+		{"Read(secrets/**)", "Read", "/r/vendor/secrets/a", "deny"}, // one folder then /**: any depth, in a deny
+		{"Read(secrets)", "Read", "/r/secrets/a", "deny"},           // a folder takes what's in it
+		{"Read(.env)", "Edit", "/r/.env", "deny"},                   // a Read deny stops edits too
+		{"Read(.env)", "NotebookEdit", "/r/.env", ""},               // but not NotebookEdit
+		{"Read(src/[ab].go)", "Read", "/r/src/a.go", "deny"},
+		{"Read(src/*.go)", "Read", "/r/src/x/a.go", ""}, // * stays in its folder
+		{"Edit", "Write", "/anywhere/a", "deny"},        // a bare Edit takes every editing tool
+		{"Read", "Glob", "/anywhere", "deny"},
+		{"Write", "Edit", "/anywhere/a", ""},
+		{"Grep(docs/**)", "Grep", "/r/docs", ""}, // a Grep path rule matches nothing
+		{"Edit(!x)", "Edit", "/r/x", ""},
+	}
+	for _, c := range cases {
+		key := "file_path"
+		if c.tool == "Grep" || c.tool == "Glob" {
+			key = "path"
+		}
+		if c.tool == "NotebookEdit" {
+			key = "notebook_path"
+		}
+		if got := Decide(rules(nil, []string{c.rule}, nil), c.tool, map[string]any{key: c.path}, "/r"); got != c.want {
+			t.Errorf("deny %s, %s %s: Decide = %q, want %q", c.rule, c.tool, c.path, got, c.want)
+		}
+	}
+	// A carve-out from a deny, in the same list.
+	s := rules(nil, []string{"Read(*.env)", "Read(!sample.env)"}, nil)
+	if got := Decide(s, "Read", map[string]any{"file_path": "/r/a/sample.env"}, "/r"); got != "" {
+		t.Errorf("sample.env: Decide = %q, want no decision", got)
+	}
+	if got := Decide(s, "Read", map[string]any{"file_path": "/r/a/prod.env"}, "/r"); got != "deny" {
+		t.Errorf("prod.env: Decide = %q, want deny", got)
+	}
+}
+
+func TestDecideFollowsSymlinks(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	os.MkdirAll(filepath.Join(repo, "src"), 0o755)
+	os.MkdirAll(filepath.Join(root, "secret"), 0o755)
+	os.WriteFile(filepath.Join(root, "secret", "key"), []byte("k"), 0o600)
+	os.Symlink(filepath.Join(root, "secret", "key"), filepath.Join(repo, "src", "key"))
+	// The link is inside src, but what it reads isn't: no allow.
+	s := rules([]string{"Read(src/**)"}, nil, nil)
+	if got := Decide(s, "Read", map[string]any{"file_path": filepath.Join(repo, "src", "key")}, repo); got != "" {
+		t.Errorf("a link out of src: Decide = %q, want no decision", got)
+	}
+	// A deny on where it leads takes the link.
+	s = rules(nil, []string{"Read(//" + filepath.Join(root, "secret") + "/**)"}, nil)
+	if got := Decide(s, "Read", map[string]any{"file_path": filepath.Join(repo, "src", "key")}, repo); got != "deny" {
+		t.Errorf("a link to a denied file: Decide = %q, want deny", got)
+	}
+}
+
+func TestDecideIgnoresWhatItDoesntKnow(t *testing.T) {
+	for _, s := range [][]byte{
+		rules([]string{"WebFetch(domain:example.com)", "mcp__linear__*", "Bash(run_in_background:true)"}, nil, nil),
+		[]byte(`{"permissions": {"defaultMode": "plan"}}`),
+		[]byte(`{}`),
+		nil,
+	} {
+		if got := Decide(s, "Bash", bash("make"), "/r"); got != "" {
+			t.Errorf("%s: Decide = %q, want no decision", s, got)
+		}
+	}
+}

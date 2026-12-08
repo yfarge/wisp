@@ -98,3 +98,16 @@ func TestRecordRefusesAnEventWithNoKindTaskOrActor(t *testing.T) {
 		}
 	}
 }
+
+// The hook router can fail before it knows the task (bad input, a cwd
+// it can't place): its error is still worth a record.
+func TestRecordTakesARouterErrorWithNoTask(t *testing.T) {
+	st := openStore(t)
+	if err := Record(st, Event{Kind: RouterError, Actor: Actor{Kind: Agent}, Detail: map[string]any{"error": "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Find(st, RouterError, "", "")
+	if err != nil || len(got) != 1 || got[0].Task != "" {
+		t.Errorf("events = %+v (%v), want one with no task", got, err)
+	}
+}

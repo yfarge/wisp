@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -41,14 +42,21 @@ const SettingsFile = ".claude/settings.json"
 // hookSpec and group are a settings file's hooks:
 // {"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "…", "timeout": 60}]}]}}
 type hookSpec struct {
-	Type    string  `json:"type"`
-	Command string  `json:"command"`
-	Timeout float64 `json:"timeout"`
+	Type      string  `json:"type"`
+	Command   string  `json:"command"`
+	Timeout   float64 `json:"timeout"`
+	OnFailure string  `json:"onFailure"` // "block": a failure blocks the call
 }
 
 type group struct {
 	Matcher string     `json:"matcher"`
 	Hooks   []hookSpec `json:"hooks"`
+}
+
+// repoSettings is what the router reads of a worktree's settings.
+type repoSettings struct {
+	Hooks       map[string][]group `json:"hooks"`
+	Permissions Permissions        `json:"permissions"`
 }
 
 // Route decides one hook call. repos are the task's worktrees; settings
@@ -57,8 +65,11 @@ type group struct {
 // Only tool events are routed: a repo's hooks for other events (session
 // start, prompts, stop) don't carry over. Each repo the call is about has
 // its hooks for the event that match tool_name run in its own folder,
-// with the original input. Input that can't be read lets the call
-// through: a router problem mustn't stop all work.
+// with the original input; on PreToolUse, when no hook blocked, its
+// permission rules are applied too (see Decide). A repo whose settings
+// can't be read blocks the call: its guardrails can't be checked. Input
+// that can't be read lets the call through: a router problem mustn't
+// stop all work.
 func Route(event string, input []byte, repos []RepoDir, settings func(dir string) ([]byte, error), run Runner) Result {
 	if !slices.Contains(ToolEvents, event) {
 		return Result{}
@@ -72,40 +83,68 @@ func Route(event string, input []byte, repos []RepoDir, settings func(dir string
 		return Result{}
 	}
 	tool, _ := in["tool_name"].(string)
+	ti, _ := in["tool_input"].(map[string]any)
+	cwd, _ := in["cwd"].(string)
 	what := target(in)
+	pre := event == "PreToolUse"
 
 	var c combined
+	var rules []ruleDecision
 	for _, repo := range targets {
-		for _, h := range repoHooks(settings, repo.Dir, event, tool) {
+		s, err := readRepoSettings(settings, repo.Dir)
+		if err != nil {
+			c.block(repo.Name, SettingsFile, what, fmt.Sprintf("can't read %s: %v", SettingsFile, err))
+			if pre {
+				return c.result(event)
+			}
+			continue
+		}
+		for _, h := range s.hooks(event, tool) {
 			timeout := DefaultTimeout
 			if h.Timeout > 0 {
 				timeout = time.Duration(h.Timeout * float64(time.Second))
 			}
 			exit, stdout, stderr := run(h.Command, repo.Dir, input, timeout)
-			c.add(repo.Name, h.Command, what, exit, stdout, stderr)
+			c.add(repo.Name, h, what, exit, stdout, stderr)
 			// A blocked call won't run: its other hooks needn't either.
-			if event == "PreToolUse" && len(c.blocked) > 0 {
+			if pre && len(c.blocked) > 0 {
 				return c.result(event)
 			}
 		}
+		if pre {
+			d, rule := s.Permissions.decide(tool, ti, cwd, repo.Dir)
+			rules = append(rules, ruleDecision{repo.Name, d, rule})
+		}
+	}
+	if pre && len(c.blocked) == 0 {
+		c.addRules(rules, len(targets), what)
 	}
 	return c.result(event)
 }
 
-// repoHooks are the command hooks of a worktree's settings for event
-// whose matcher takes tool. A worktree with no settings has none.
-// TODO(task 11): settings that exist but can't be read block the repo.
-func repoHooks(settings func(dir string) ([]byte, error), dir, event, tool string) []hookSpec {
+// ruleDecision is what one repo's permission rules said, and by which.
+type ruleDecision struct{ repo, decision, rule string }
+
+// readRepoSettings reads and parses a worktree's settings; none (or an
+// empty file) is no hooks and no rules.
+func readRepoSettings(settings func(dir string) ([]byte, error), dir string) (repoSettings, error) {
+	var s repoSettings
 	data, err := settings(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
 	if err != nil {
-		return nil
+		return s, err
 	}
-	var s struct {
-		Hooks map[string][]group `json:"hooks"`
+	if len(bytes.TrimSpace(data)) == 0 {
+		return s, nil
 	}
-	if err := json.Unmarshal(data, &s); err != nil {
-		return nil
-	}
+	err = json.Unmarshal(data, &s)
+	return s, err
+}
+
+// hooks are the command hooks for event whose matcher takes tool.
+func (s repoSettings) hooks(event, tool string) []hookSpec {
 	var out []hookSpec
 	for _, g := range s.Hooks[event] {
 		if !matches(g.Matcher, tool) {
@@ -159,21 +198,14 @@ type combined struct {
 
 var strength = map[string]int{"allow": 1, "ask": 2, "deny": 3}
 
-func (c *combined) add(repo, hook, target string, exit int, stdout, stderr []byte) {
-	prefixed := func(msg string) string { return repo + ": " + strings.TrimSpace(msg) }
-	switch exit {
-	case 0:
-	case 2:
-		c.blocked = append(c.blocked, prefixed(string(stderr)))
-		c.blocks = append(c.blocks, Block{Repo: repo, Hook: hook, Target: target})
-		return
-	default:
-		if msg := strings.TrimSpace(string(stderr)); msg != "" {
-			c.errors = append(c.errors, prefixed(msg))
-		}
-		return
-	}
+// block records a refusal: "<repo>: <message>".
+func (c *combined) block(repo, hook, target, msg string) {
+	c.blocked = append(c.blocked, repo+": "+strings.TrimSpace(msg))
+	c.blocks = append(c.blocks, Block{Repo: repo, Hook: hook, Target: target})
+}
 
+func (c *combined) add(repo string, h hookSpec, target string, exit int, stdout, stderr []byte) {
+	prefixed := func(msg string) string { return repo + ": " + strings.TrimSpace(msg) }
 	var out struct {
 		Decision string `json:"decision"`
 		Reason   string `json:"reason"`
@@ -183,13 +215,39 @@ func (c *combined) add(repo, hook, target string, exit int, stdout, stderr []byt
 			Context  string `json:"additionalContext"`
 		} `json:"hookSpecificOutput"`
 	}
-	if len(bytes.TrimSpace(stdout)) == 0 || json.Unmarshal(stdout, &out) != nil {
-		return // plain output: Claude Code only shows it in the transcript
+	trimmed := bytes.TrimSpace(stdout)
+	// JSON that can't be read is a failure; plain text isn't (Claude Code
+	// only shows it in the transcript).
+	badJSON := exit == 0 && len(trimmed) > 0 && trimmed[0] == '{' && json.Unmarshal(trimmed, &out) != nil
+	if exit == 2 {
+		c.block(repo, h.Command, target, string(stderr))
+		return
+	}
+	if exit != 0 || badJSON {
+		msg := strings.TrimSpace(string(stderr))
+		if h.OnFailure == "block" {
+			// As Claude Code does: the failure blocks as exit 2 would.
+			why := h.Command + ` failed; blocking because onFailure is "block"`
+			if badJSON {
+				why = h.Command + ` printed JSON that can't be read; blocking because onFailure is "block"`
+			}
+			if msg != "" {
+				why += ": " + msg
+			}
+			c.block(repo, h.Command, target, why)
+			return
+		}
+		if msg != "" {
+			c.errors = append(c.errors, prefixed(msg))
+		}
+		return
+	}
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return
 	}
 	if out.Decision == "block" {
 		// The same as exiting 2 with the reason on stderr, on either event.
-		c.blocked = append(c.blocked, prefixed(out.Reason))
-		c.blocks = append(c.blocks, Block{Repo: repo, Hook: hook, Target: target})
+		c.block(repo, h.Command, target, out.Reason)
 		return
 	}
 	if ctx := strings.TrimSpace(out.Specific.Context); ctx != "" {
@@ -203,16 +261,53 @@ func (c *combined) add(repo, hook, target string, exit int, stdout, stderr []byt
 		return
 	}
 	if d == "deny" {
-		c.blocks = append(c.blocks, Block{Repo: repo, Hook: hook, Target: target})
+		c.blocks = append(c.blocks, Block{Repo: repo, Hook: h.Command, Target: target})
 	}
+	c.decide(d, prefixed(reason))
+}
+
+// decide merges one decision in: the strongest stands, with the reasons
+// given for it.
+func (c *combined) decide(d, reason string) {
 	switch {
 	case strength[d] > strength[c.decision]:
 		c.decision, c.reasons = d, nil
 	case strength[d] < strength[c.decision]:
 		return
 	}
-	if reason = strings.TrimSpace(reason); reason != "" {
-		c.reasons = append(c.reasons, prefixed(reason))
+	if _, r, _ := strings.Cut(reason, ": "); strings.TrimSpace(r) != "" {
+		c.reasons = append(c.reasons, reason)
+	}
+}
+
+// addRules merges the target repos' permission rules: any deny denies
+// (a block), else any ask asks, else the call is allowed only when every
+// target repo allows it. They combine with the hooks' decision the same
+// way: deny over ask over allow.
+func (c *combined) addRules(rules []ruleDecision, targets int, target string) {
+	count := map[string]int{}
+	for _, r := range rules {
+		count[r.decision]++
+	}
+	var want string
+	switch {
+	case count["deny"] > 0:
+		want = "deny"
+	case count["ask"] > 0:
+		want = "ask"
+	case count["allow"] == targets:
+		want = "allow"
+	default:
+		return
+	}
+	for _, r := range rules {
+		if r.decision != want {
+			continue
+		}
+		if want == "deny" {
+			c.blocks = append(c.blocks, Block{Repo: r.repo, Hook: r.rule, Target: target})
+		}
+		c.decide(want, r.repo+": "+r.rule)
 	}
 }
 
