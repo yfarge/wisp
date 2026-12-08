@@ -113,7 +113,8 @@ func query(st *store.Store, where string, args ...any) ([]Row, error) {
 func LastDeadServer(rows []Row, current string) string {
 	last := ""
 	for _, r := range rows {
-		if r.Snapshot == nil || r.Stopped || r.Snapshot.Server == current {
+		// A stopped session's snapshot counts: its server still ran.
+		if r.Snapshot == nil || r.Snapshot.Server == current {
 			continue
 		}
 		if newerServer(r.Snapshot.Server, last) {

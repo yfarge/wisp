@@ -116,3 +116,21 @@ func TestAStartTimeInLocalTimeStillMatches(t *testing.T) {
 		t.Error("the same UTC start time doesn't match")
 	}
 }
+
+// resume --all switches to the most recently active session it restored:
+// one it skipped doesn't exist.
+func TestResumeAllSwitchesToASessionItRestored(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	s.tmux("new-session", "-d", "-s", "backend/b")
+	ws := map[string][]*workspace.Workspace{
+		"1": {{Name: "a", RepoName: "backend"}},
+		"2": {{Name: "b", RepoName: "backend"}},
+	}
+	if got := firstRestored([]string{"1", "2"}, ws); got != "backend/b" {
+		t.Errorf("firstRestored = %q, want backend/b (backend/a was skipped)", got)
+	}
+	if got := firstRestored([]string{"1"}, ws); got != "" {
+		t.Errorf("firstRestored = %q with nothing restored, want none", got)
+	}
+}

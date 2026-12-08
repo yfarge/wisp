@@ -69,7 +69,7 @@ func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {
 	row := func(server string, stopped bool) Row {
 		return Row{Snapshot: &restore.Snapshot{Server: server}, Stopped: stopped}
 	}
-	rows := []Row{row("100", false), row("100", false), row("200", false), row("300", true), {}}
+	rows := []Row{row("100", false), row("100", false), row("200", false), {}}
 	if got := LastDeadServer(rows, "400"); got != "200" {
 		t.Errorf("LastDeadServer = %q, want 200", got)
 	}
@@ -80,5 +80,17 @@ func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {
 	// Start times compare as numbers.
 	if got := LastDeadServer([]Row{row("999", false), row("1000", false)}, ""); got != "1000" {
 		t.Errorf("LastDeadServer = %q, want 1000", got)
+	}
+}
+
+// A server whose sessions were all stopped (archived) before it died still
+// died last: an older crash's sessions stay lost.
+func TestLastDeadServerCountsAServerWhoseSessionsWereStopped(t *testing.T) {
+	rows := []Row{
+		{Snapshot: &restore.Snapshot{Server: "100"}},
+		{Snapshot: &restore.Snapshot{Server: "200"}, Stopped: true},
+	}
+	if got := LastDeadServer(rows, ""); got != "200" {
+		t.Errorf("LastDeadServer = %q, want 200", got)
 	}
 }

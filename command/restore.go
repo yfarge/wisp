@@ -586,10 +586,24 @@ func resumeAll(noAttach bool) {
 	if noAttach {
 		return
 	}
-	first := ws[order[0]][0].SessionName()
+	first := firstRestored(order, ws)
+	if first == "" {
+		return
+	}
 	if err := tmux.AttachOrSwitch(first); err != nil {
 		fatal("failed to attach to tmux session: %v", err)
 	}
+}
+
+// firstRestored is the most recently active session resume --all brought
+// back, "" when it brought none: one it skipped doesn't exist.
+func firstRestored(order []string, ws map[string][]*workspace.Workspace) string {
+	for _, sid := range order {
+		if name := ws[sid][0].SessionName(); tmux.SessionExists(name) {
+			return name
+		}
+	}
+	return ""
 }
 
 // buildSession creates a session that isn't running, for its workspaces
