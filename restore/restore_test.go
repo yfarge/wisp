@@ -177,6 +177,23 @@ func TestAgentArgsAreTheNearestClaudeAboveTheHook(t *testing.T) {
 	}
 }
 
+func TestUnderPrintRunLooksAtTheNearestClaude(t *testing.T) {
+	procs := []Proc{
+		{PID: 10, PPID: 1, Args: "-zsh"},
+		{PID: 50, PPID: 10, Args: "claude --model opus"},
+		{PID: 60, PPID: 50, Args: "/bin/sh -c ws hook claude Stop"},
+		{PID: 70, PPID: 50, Args: "bash -c claude -p summarise"},
+		{PID: 80, PPID: 70, Args: "node /opt/homebrew/bin/claude -p summarise"},
+		{PID: 90, PPID: 80, Args: "/bin/sh -c ws hook claude Stop"},
+		{PID: 100, PPID: 10, Args: "claude --print hi"},
+	}
+	for from, want := range map[int]bool{60: false, 90: true, 100: true, 10: false, 999: false} {
+		if got := UnderPrintRun(from, procs); got != want {
+			t.Errorf("UnderPrintRun(%d) = %v, want %v", from, got, want)
+		}
+	}
+}
+
 // Claudes started before the hooks: the 5-second check builds their resume
 // command from the running process's command line.
 func TestClaudeResumeFromARunningClaudesCommandLine(t *testing.T) {

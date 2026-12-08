@@ -289,3 +289,41 @@ func TestAWindowIconFollowsAMovedPane(t *testing.T) {
 		t.Errorf("window %s it moved to shows no icon", to)
 	}
 }
+
+// A `claude -p` run inside an agent's pane (the agent ran it, or a script
+// did) has the pane's $TMUX_PANE, so its hooks reach wisp too. They aren't
+// the pane's agent: they mustn't change its status or conversation.
+func TestAPrintRunInsideAPaneLeavesItsStatusAlone(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("backend/feat", "terminal")
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	// A claude whose turn ends at once: its Stop hook runs under it, as
+	// Claude Code runs hooks.
+	s.write("bin/claude", "#!/bin/sh\necho '{\"session_id\":\"inner\"}' | "+s.bin+" hook claude Stop\n")
+	claudeRun := func(args ...string) {
+		cmd := exec.Command(s.path("bin/claude"), args...)
+		cmd.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("claude %v: %v\n%s", args, err, out)
+		}
+	}
+
+	claudeRun("-p", "summarise the diff")
+	if got := s.paneStatus(pane); got != "working" {
+		t.Errorf("after a -p run, status = %q, want working", got)
+	}
+	if got := s.paneColumn(pane, "agent_session_id"); got != "" {
+		t.Errorf("after a -p run, conversation = %q, want none", got)
+	}
+
+	claudeRun() // the pane's own agent ending its turn does count
+	if got := s.paneStatus(pane); got != "done" {
+		t.Errorf("after the agent's Stop, status = %q, want done", got)
+	}
+}

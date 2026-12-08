@@ -311,6 +311,28 @@ func AgentArgs(from, panePid int, procs []Proc) (owner int, args []string) {
 	return 0, nil
 }
 
+// UnderPrintRun reports whether the nearest Claude above a hook (from is
+// the hook's parent) is a -p (--print) run. Such a run, started by the
+// pane's agent or by a script, inherits the pane's $TMUX_PANE, but it
+// isn't the pane's agent.
+func UnderPrintRun(from int, procs []Proc) bool {
+	byPID := map[int]Proc{}
+	for _, p := range procs {
+		byPID[p.PID] = p
+	}
+	for pid, i := from, 0; pid > 1 && i < 64; i++ {
+		p, ok := byPID[pid]
+		if !ok {
+			return false
+		}
+		if f := strings.Fields(p.Args); isClaude(f) {
+			return slices.Contains(f[1:], "-p") || slices.Contains(f[1:], "--print")
+		}
+		pid = p.PPID
+	}
+	return false
+}
+
 func isClaude(args []string) bool {
 	for i := 0; i < len(args) && i < 2; i++ {
 		if filepath.Base(args[i]) == "claude" {

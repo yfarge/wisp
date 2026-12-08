@@ -216,6 +216,12 @@ func RunHook(args []string) {
 	if act.Kind == claude.Ignore && !resume {
 		return
 	}
+	// A `claude -p` run in the pane, started by its agent or a script, has
+	// the pane's $TMUX_PANE, so its hooks come here too. It isn't the pane's
+	// agent: its status and conversation aren't the pane's.
+	if restore.UnderPrintRun(os.Getppid(), processes()) {
+		return
+	}
 	st, err := quietStore()
 	if err != nil {
 		return
