@@ -1,0 +1,443 @@
+package taskhook
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// RepoDir is a worktree of the task: its repo's name and its folder.
+type RepoDir struct{ Name, Dir string }
+
+// Runner runs one hook command in dir with stdin, within timeout: as
+// `sh -c command`, with CLAUDE_PROJECT_DIR set to dir.
+type Runner func(command, dir string, stdin []byte, timeout time.Duration) (exit int, stdout, stderr []byte)
+
+// Result is what the router answers Claude Code.
+type Result struct {
+	Exit           int    // 0 or 2
+	Stdout, Stderr []byte // Stdout: hookSpecificOutput JSON when there's a decision
+	Blocks         []Block
+}
+
+// Block is one hook that refused a call: by exiting 2, deciding to block,
+// or denying it.
+type Block struct{ Repo, Hook, Target string }
+
+// DefaultTimeout is a hook's timeout when its settings give none, as in
+// Claude Code.
+const DefaultTimeout = 60 * time.Second
+
+// SettingsFile is where a worktree keeps its Claude Code settings.
+const SettingsFile = ".claude/settings.json"
+
+// hookSpec and group are a settings file's hooks:
+// {"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "…", "timeout": 60}]}]}}
+type hookSpec struct {
+	Type    string  `json:"type"`
+	Command string  `json:"command"`
+	Timeout float64 `json:"timeout"`
+}
+
+type group struct {
+	Matcher string     `json:"matcher"`
+	Hooks   []hookSpec `json:"hooks"`
+}
+
+// Route decides one hook call. repos are the task's worktrees; settings
+// reads a worktree's .claude/settings.json.
+//
+// Only tool events are routed: a repo's hooks for other events (session
+// start, prompts, stop) don't carry over. Each repo the call is about has
+// its hooks for the event that match tool_name run in its own folder,
+// with the original input. Input that can't be read lets the call
+// through: a router problem mustn't stop all work.
+func Route(event string, input []byte, repos []RepoDir, settings func(dir string) ([]byte, error), run Runner) Result {
+	if !slices.Contains(ToolEvents, event) {
+		return Result{}
+	}
+	var in map[string]any
+	if err := json.Unmarshal(input, &in); err != nil {
+		return Result{}
+	}
+	targets := Targets(in, repos)
+	if len(targets) == 0 {
+		return Result{}
+	}
+	tool, _ := in["tool_name"].(string)
+	what := target(in)
+
+	var c combined
+	for _, repo := range targets {
+		for _, h := range repoHooks(settings, repo.Dir, event, tool) {
+			timeout := DefaultTimeout
+			if h.Timeout > 0 {
+				timeout = time.Duration(h.Timeout * float64(time.Second))
+			}
+			exit, stdout, stderr := run(h.Command, repo.Dir, input, timeout)
+			c.add(repo.Name, h.Command, what, exit, stdout, stderr)
+			// A blocked call won't run: its other hooks needn't either.
+			if event == "PreToolUse" && len(c.blocked) > 0 {
+				return c.result(event)
+			}
+		}
+	}
+	return c.result(event)
+}
+
+// repoHooks are the command hooks of a worktree's settings for event
+// whose matcher takes tool. A worktree with no settings has none.
+// TODO(task 11): settings that exist but can't be read block the repo.
+func repoHooks(settings func(dir string) ([]byte, error), dir, event, tool string) []hookSpec {
+	data, err := settings(dir)
+	if err != nil {
+		return nil
+	}
+	var s struct {
+		Hooks map[string][]group `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil
+	}
+	var out []hookSpec
+	for _, g := range s.Hooks[event] {
+		if !matches(g.Matcher, tool) {
+			continue
+		}
+		for _, h := range g.Hooks {
+			if (h.Type == "command" || h.Type == "") && strings.TrimSpace(h.Command) != "" {
+				out = append(out, h)
+			}
+		}
+	}
+	return out
+}
+
+// matches reports whether a hook matcher takes a tool: "", "*" take every
+// tool; otherwise it's a regular expression that must match the whole
+// name (Edit|Write, mcp__linear__.*), or the name itself when it isn't one.
+func matches(matcher, tool string) bool {
+	if matcher == "" || matcher == "*" {
+		return true
+	}
+	re, err := regexp.Compile("^(?:" + matcher + ")$")
+	if err != nil {
+		return matcher == tool
+	}
+	return re.MatchString(tool)
+}
+
+// combined gathers the hooks' answers into one.
+type combined struct {
+	blocked  []string // exit 2 or decision block: "<repo>: <message>"
+	errors   []string // other failures, which don't stop the call
+	decision string   // the strongest permissionDecision so far
+	reasons  []string // the reasons given for that decision
+	context  []string
+	blocks   []Block
+}
+
+var strength = map[string]int{"allow": 1, "ask": 2, "deny": 3}
+
+func (c *combined) add(repo, hook, target string, exit int, stdout, stderr []byte) {
+	prefixed := func(msg string) string { return repo + ": " + strings.TrimSpace(msg) }
+	switch exit {
+	case 0:
+	case 2:
+		c.blocked = append(c.blocked, prefixed(string(stderr)))
+		c.blocks = append(c.blocks, Block{Repo: repo, Hook: hook, Target: target})
+		return
+	default:
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			c.errors = append(c.errors, prefixed(msg))
+		}
+		return
+	}
+
+	var out struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+		Specific struct {
+			Decision string `json:"permissionDecision"`
+			Reason   string `json:"permissionDecisionReason"`
+			Context  string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if len(bytes.TrimSpace(stdout)) == 0 || json.Unmarshal(stdout, &out) != nil {
+		return // plain output: Claude Code only shows it in the transcript
+	}
+	if out.Decision == "block" {
+		// The same as exiting 2 with the reason on stderr, on either event.
+		c.blocked = append(c.blocked, prefixed(out.Reason))
+		c.blocks = append(c.blocks, Block{Repo: repo, Hook: hook, Target: target})
+		return
+	}
+	if ctx := strings.TrimSpace(out.Specific.Context); ctx != "" {
+		c.context = append(c.context, ctx)
+	}
+	d, reason := out.Specific.Decision, out.Specific.Reason
+	if d == "" && out.Decision == "approve" { // the older form
+		d, reason = "allow", out.Reason
+	}
+	if strength[d] == 0 {
+		return
+	}
+	if d == "deny" {
+		c.blocks = append(c.blocks, Block{Repo: repo, Hook: hook, Target: target})
+	}
+	switch {
+	case strength[d] > strength[c.decision]:
+		c.decision, c.reasons = d, nil
+	case strength[d] < strength[c.decision]:
+		return
+	}
+	if reason = strings.TrimSpace(reason); reason != "" {
+		c.reasons = append(c.reasons, prefixed(reason))
+	}
+}
+
+func (c *combined) result(event string) Result {
+	if len(c.blocked) > 0 {
+		return Result{Exit: 2, Stderr: []byte(strings.Join(c.blocked, "\n")), Blocks: c.blocks}
+	}
+	res := Result{Blocks: c.blocks}
+	if len(c.errors) > 0 {
+		res.Stderr = []byte(strings.Join(c.errors, "\n"))
+	}
+	specific := map[string]any{"hookEventName": event}
+	if c.decision != "" && event == "PreToolUse" {
+		specific["permissionDecision"] = c.decision
+		if len(c.reasons) > 0 {
+			specific["permissionDecisionReason"] = strings.Join(c.reasons, "\n")
+		}
+	}
+	if len(c.context) > 0 {
+		specific["additionalContext"] = strings.Join(c.context, "\n")
+	}
+	if len(specific) > 1 {
+		res.Stdout, _ = json.Marshal(map[string]any{"hookSpecificOutput": specific})
+	}
+	return res
+}
+
+// target is what a call works on, for a block's record: the file or
+// folder, else the command.
+func target(in map[string]any) string {
+	ti, _ := in["tool_input"].(map[string]any)
+	for _, k := range []string{"file_path", "notebook_path", "path", "command"} {
+		if s, _ := ti[k].(string); s != "" {
+			return s
+		}
+	}
+	cwd, _ := in["cwd"].(string)
+	return cwd
+}
+
+// MayTarget reports whether a call could be about a repo at all, from the
+// call alone: a tool event, for a file tool or Bash. The router answers
+// the rest without looking up the task.
+func MayTarget(event string, input []byte) bool {
+	if !slices.Contains(ToolEvents, event) {
+		return false
+	}
+	var in struct {
+		Tool string `json:"tool_name"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return false
+	}
+	return in.Tool == "Bash" || pathTools[in.Tool] != ""
+}
+
+// pathTools are the file tools and the key of the path each works on.
+var pathTools = map[string]string{
+	"Read": "file_path", "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
+	"NotebookEdit": "notebook_path", "NotebookRead": "notebook_path",
+	"Glob": "path", "Grep": "path", "LS": "path",
+}
+
+// Targets says which repos a call is about:
+//   - a file tool: the repo whose folder holds its path (Glob and Grep
+//     search cwd when given none);
+//   - Bash: the repo whose folder holds cwd; from the task folder, the
+//     repos the command names as a path (backend/…, ./backend,
+//     git -C backend, cd frontend, an absolute path into one);
+//   - anything else (MCP, web, subagents), or no match: none.
+//
+// Paths are compared with symlinks resolved on both sides, so a task
+// reached through a link is still found; a path that doesn't exist yet
+// (a Write's new file) is judged by its deepest folder that does.
+func Targets(input map[string]any, repos []RepoDir) []RepoDir {
+	tool, _ := input["tool_name"].(string)
+	ti, _ := input["tool_input"].(map[string]any)
+	cwd, _ := input["cwd"].(string)
+	if tool != "Bash" && pathTools[tool] == "" {
+		return nil
+	}
+	dirs := make([]string, len(repos))
+	for i, r := range repos {
+		dirs[i] = realPath(r.Dir)
+	}
+	holding := func(p string) []RepoDir {
+		if !filepath.IsAbs(p) {
+			if cwd == "" {
+				return nil
+			}
+			p = filepath.Join(cwd, p)
+		}
+		p = realPath(p)
+		best := -1
+		for i, d := range dirs {
+			if within(p, d) && (best < 0 || len(d) > len(dirs[best])) {
+				best = i
+			}
+		}
+		if best < 0 {
+			return nil
+		}
+		return []RepoDir{repos[best]}
+	}
+
+	if key := pathTools[tool]; key != "" {
+		p, _ := ti[key].(string)
+		if p == "" && (tool == "Glob" || tool == "Grep" || tool == "LS") {
+			p = cwd
+		}
+		if p == "" {
+			return nil
+		}
+		return holding(p)
+	}
+
+	// Bash.
+	if cwd == "" {
+		return nil
+	}
+	if in := holding(cwd); in != nil {
+		return in
+	}
+	here := realPath(cwd)
+	inTaskFolder := false
+	for _, d := range dirs {
+		if filepath.Dir(d) == here {
+			inTaskFolder = true
+		}
+	}
+	if !inTaskFolder {
+		return nil
+	}
+	command, _ := ti["command"].(string)
+	named := map[int]bool{}
+	for _, w := range words(command) {
+		if _, v, ok := strings.Cut(w, "="); ok && strings.HasPrefix(w, "-") {
+			w = v // --file=backend/a
+		}
+		if filepath.IsAbs(w) {
+			for _, r := range holding(w) {
+				named[slices.Index(repos, r)] = true
+			}
+			continue
+		}
+		for strings.HasPrefix(w, "./") {
+			w = strings.TrimLeft(w[2:], "/")
+		}
+		first, _, _ := strings.Cut(w, "/")
+		for i, d := range dirs {
+			if first != "" && first == filepath.Base(d) {
+				named[i] = true
+			}
+		}
+	}
+	var out []RepoDir
+	for i, r := range repos {
+		if named[i] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// words splits a shell command into its words, roughly: at spaces and at
+// ; & | ( ) < > and backquotes, with quotes and backslashes taken out. It
+// doesn't expand anything; it's enough to see which folders a command
+// names.
+func words(command string) []string {
+	var out []string
+	var cur strings.Builder
+	inWord := false
+	flush := func() {
+		if inWord {
+			out = append(out, cur.String())
+		}
+		cur.Reset()
+		inWord = false
+	}
+	for i := 0; i < len(command); i++ {
+		ch := command[i]
+		switch {
+		case ch == '\'':
+			inWord = true
+			j := strings.IndexByte(command[i+1:], '\'')
+			if j < 0 {
+				j = len(command) - i - 1
+			}
+			cur.WriteString(command[i+1 : i+1+j])
+			i += j + 1
+		case ch == '"':
+			inWord = true
+			for i++; i < len(command) && command[i] != '"'; i++ {
+				if command[i] == '\\' && i+1 < len(command) {
+					i++
+				}
+				cur.WriteByte(command[i])
+			}
+		case ch == '\\' && i+1 < len(command):
+			inWord = true
+			i++
+			cur.WriteByte(command[i])
+		case strings.IndexByte(" \t\n;&|()<>`", ch) >= 0:
+			flush()
+		default:
+			inWord = true
+			cur.WriteByte(ch)
+		}
+	}
+	flush()
+	return out
+}
+
+// within reports whether p is dir or inside it.
+func within(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
+}
+
+// realPath is p with symlinks resolved, as far as it exists: a path that
+// doesn't exist yet is judged by the deepest folder above it that does.
+func realPath(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(realPath(parent), filepath.Base(p))
+}
+
+// ReadSettings reads a worktree's settings file. A worktree without one
+// has no hooks to run.
+func ReadSettings(dir string) ([]byte, error) {
+	data, err := os.ReadFile(filepath.Join(dir, SettingsFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}

@@ -515,9 +515,9 @@ func isRepoWindow(window, repo string) bool {
 
 // removeTaskFolder deletes a task's folder once its last workspace went.
 // Its worktrees are in the trash by then, so what's left is its .claude
-// link and whatever was made at its top. But when it holds a worktree that
-// isn't the task's, or another record's path, only the .claude link and
-// empty folders go.
+// settings and whatever was made at its top. But when it holds a worktree
+// that isn't the task's, or another record's path, only .claude and empty
+// folders go.
 func removeTaskFolder(folder string, records []*task.Worktree) {
 	if !holdsOtherWork(folder, records) {
 		os.RemoveAll(folder)

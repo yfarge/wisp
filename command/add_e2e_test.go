@@ -355,7 +355,9 @@ func TestTwoAddsToOneTaskLeaveOneWorktreeEach(t *testing.T) {
 	entries, _ := os.ReadDir(s.path("worktrees/feat"))
 	var names []string
 	for _, e := range entries {
-		names = append(names, e.Name())
+		if e.Name() != ".claude" { // the task's settings
+			names = append(names, e.Name())
+		}
 	}
 	if fmt.Sprint(names) != "[backend frontend]" {
 		t.Errorf("task folder holds %v", names)

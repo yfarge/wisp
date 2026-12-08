@@ -37,6 +37,11 @@ func RunResume(args []string) {
 	if gone := goneWorktrees(members); gone != "" {
 		fatal("the worktree of %s no longer exists", gone)
 	}
+	// Written again on every resume, so a change to [task] settings (or
+	// to wisp's path) reaches the task before its agent starts.
+	if ws.Folder != "" {
+		writeTaskSettings(cfg, ws.Folder)
+	}
 	sessionName := ws.SessionName()
 	if renamed := tmux.SessionWithID(ws.TaskID); renamed != "" {
 		sessionName = renamed // you renamed it in tmux: it's still this one

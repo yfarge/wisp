@@ -31,9 +31,10 @@ type Restore struct {
 
 // Task configures task folders.
 type Task struct {
-	// Settings is a hand-written Claude Code settings file that task
-	// folders' settings are built on, so the repos' guardrails apply to a
-	// Claude started there.
+	// Settings is a hand-written Claude Code settings file applied to
+	// every task, whatever repos it holds: each task folder's
+	// settings.json is this plus the hook router, which brings each
+	// repo's own hooks to work in that repo.
 	Settings string `toml:"settings"`
 	// ClaudeSettings is the old name of Settings. It decodes only so
 	// Load can warn that it's ignored.

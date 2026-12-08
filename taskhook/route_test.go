@@ -1,0 +1,390 @@
+package taskhook
+
+import (
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A task folder tasks/feat with backend and frontend worktrees, as the
+// paths Route is given; nothing on disk.
+const taskDir = "/tasks/feat"
+
+var featRepos = []RepoDir{
+	{Name: "backend", Dir: "/tasks/feat/backend"},
+	{Name: "frontend", Dir: "/tasks/feat/frontend"},
+}
+
+func names(rs []RepoDir) []string {
+	var out []string
+	for _, r := range rs {
+		out = append(out, r.Name)
+	}
+	return out
+}
+
+func call(tool string, input map[string]any, cwd string) map[string]any {
+	return map[string]any{"tool_name": tool, "tool_input": input, "cwd": cwd, "hook_event_name": "PreToolUse"}
+}
+
+func TestTargetsAFileToolByItsPath(t *testing.T) {
+	got := Targets(call("Edit", map[string]any{"file_path": "/tasks/feat/frontend/src/a.ts"}, taskDir), featRepos)
+	if want := []string{"frontend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("Targets = %v, want %v", names(got), want)
+	}
+	got = Targets(call("NotebookEdit", map[string]any{"notebook_path": "/tasks/feat/backend/nb.ipynb"}, taskDir), featRepos)
+	if want := []string{"backend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("NotebookEdit: Targets = %v, want %v", names(got), want)
+	}
+	got = Targets(call("Grep", map[string]any{"pattern": "x", "path": "backend/lib"}, taskDir), featRepos)
+	if want := []string{"backend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("Grep with a relative path: Targets = %v, want %v", names(got), want)
+	}
+	// Grep searches cwd when it's given no path.
+	got = Targets(call("Grep", map[string]any{"pattern": "x"}, "/tasks/feat/frontend"), featRepos)
+	if want := []string{"frontend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("Grep without a path: Targets = %v, want %v", names(got), want)
+	}
+	if got := Targets(call("Grep", map[string]any{"pattern": "x"}, taskDir), featRepos); len(got) != 0 {
+		t.Errorf("Grep over the task folder: Targets = %v, want none", names(got))
+	}
+	if got := Targets(call("Read", map[string]any{"file_path": "/tasks/feat/BRIEF.md"}, taskDir), featRepos); len(got) != 0 {
+		t.Errorf("a file in the task folder: Targets = %v, want none", names(got))
+	}
+	// backend2 isn't inside backend.
+	if got := Targets(call("Read", map[string]any{"file_path": "/tasks/feat/backend2/a"}, taskDir), featRepos); len(got) != 0 {
+		t.Errorf("a sibling folder: Targets = %v, want none", names(got))
+	}
+}
+
+func TestTargetsBashByItsCwd(t *testing.T) {
+	// The command names frontend, but cwd says where it runs.
+	got := Targets(call("Bash", map[string]any{"command": "ls ../frontend"}, "/tasks/feat/backend/lib"), featRepos)
+	if want := []string{"backend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("Targets = %v, want %v", names(got), want)
+	}
+}
+
+func TestTargetsBashFromTheTaskFolderByNamedFolders(t *testing.T) {
+	cases := map[string][]string{
+		"git -C backend status && cd frontend":     {"backend", "frontend"},
+		"cd frontend && pnpm test":                 {"frontend"},
+		"cat ./backend/go.mod":                     {"backend"},
+		`grep -r "x" 'frontend/src'`:               {"frontend"},
+		"go test ./...;(cd backend; make)":         {"backend"},
+		"diff --from-file=backend/a frontend/a":    {"backend", "frontend"},
+		"cat /tasks/feat/frontend/package.json":    {"frontend"},
+		"ls":                                       nil,
+		"ls backend2 src/backend ../backend":       nil,
+		"echo hi > notes.txt && git -C . status":   nil,
+		"cd /elsewhere/backend && cat backendless": nil,
+	}
+	for cmd, want := range cases {
+		got := names(Targets(call("Bash", map[string]any{"command": cmd}, taskDir), featRepos))
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: Targets = %v, want %v", cmd, got, want)
+		}
+	}
+}
+
+func TestTargetsNothingForAnMCPTool(t *testing.T) {
+	in := call("mcp__files__read", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, "/tasks/feat/backend")
+	if got := Targets(in, featRepos); len(got) != 0 {
+		t.Errorf("Targets = %v, want none", names(got))
+	}
+	in = call("WebFetch", map[string]any{"url": "https://example.com"}, "/tasks/feat/backend")
+	if got := Targets(in, featRepos); len(got) != 0 {
+		t.Errorf("WebFetch: Targets = %v, want none", names(got))
+	}
+}
+
+// backendSettings is a repo whose Edit and Write hook refuses the call.
+const backendSettings = `{"hooks": {
+  "PreToolUse": [{"matcher": "Write|Edit", "hooks": [{"type": "command", "command": "no-casting.sh", "timeout": 5}]}],
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "prompt-hook.sh"}]}]
+}}`
+
+type ran struct {
+	command, dir string
+	stdin        []byte
+	timeout      time.Duration
+}
+
+// fakeRepos reads settings from a map by dir and records each hook run;
+// a hook's result comes from results by command (exit 0 by default).
+type fakeRepos struct {
+	settings map[string]string
+	results  map[string]struct {
+		exit           int
+		stdout, stderr string
+	}
+	read []string
+	runs []ran
+}
+
+func (f *fakeRepos) readSettings(dir string) ([]byte, error) {
+	f.read = append(f.read, dir)
+	s, ok := f.settings[dir]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return []byte(s), nil
+}
+
+func (f *fakeRepos) run(command, dir string, stdin []byte, timeout time.Duration) (int, []byte, []byte) {
+	f.runs = append(f.runs, ran{command, dir, stdin, timeout})
+	r := f.results[command]
+	return r.exit, []byte(r.stdout), []byte(r.stderr)
+}
+
+func blockingBackend() *fakeRepos {
+	return &fakeRepos{
+		settings: map[string]string{"/tasks/feat/backend": backendSettings},
+		results: map[string]struct {
+			exit           int
+			stdout, stderr string
+		}{"no-casting.sh": {exit: 2, stderr: "no casting\n"}},
+	}
+}
+
+func input(t *testing.T, m map[string]any) []byte {
+	t.Helper()
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestRouteRunsOnlyTheTargetReposHooks(t *testing.T) {
+	f := blockingBackend()
+	in := input(t, call("Edit", map[string]any{"file_path": "/tasks/feat/frontend/a.ts"}, taskDir))
+	res := Route("PreToolUse", in, featRepos, f.readSettings, f.run)
+	if res.Exit != 0 {
+		t.Errorf("Exit = %d, stderr %q; want 0", res.Exit, res.Stderr)
+	}
+	for _, r := range f.runs {
+		if r.dir == "/tasks/feat/backend" {
+			t.Errorf("ran backend's hook %q for an edit in frontend", r.command)
+		}
+	}
+	for _, d := range f.read {
+		if d == "/tasks/feat/backend" {
+			t.Error("read backend's settings for an edit in frontend")
+		}
+	}
+}
+
+func TestRouteBlocksWithTheReposMessage(t *testing.T) {
+	f := blockingBackend()
+	in := input(t, call("Edit", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, taskDir))
+	res := Route("PreToolUse", in, featRepos, f.readSettings, f.run)
+	if res.Exit != 2 {
+		t.Fatalf("Exit = %d, want 2", res.Exit)
+	}
+	if string(res.Stderr) != "backend: no casting" {
+		t.Errorf("Stderr = %q, want %q", res.Stderr, "backend: no casting")
+	}
+	want := []Block{{Repo: "backend", Hook: "no-casting.sh", Target: "/tasks/feat/backend/a.go"}}
+	if !reflect.DeepEqual(res.Blocks, want) {
+		t.Errorf("Blocks = %+v, want %+v", res.Blocks, want)
+	}
+	// A matcher is a whole tool name: Read isn't Edit.
+	f = blockingBackend()
+	in = input(t, call("Read", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, taskDir))
+	if res := Route("PreToolUse", in, featRepos, f.readSettings, f.run); res.Exit != 0 || len(f.runs) != 0 {
+		t.Errorf("Read: Exit = %d, ran %v; want 0 and nothing run", res.Exit, f.runs)
+	}
+}
+
+func TestRouteRunsHooksInTheirRepo(t *testing.T) {
+	f := &fakeRepos{settings: map[string]string{"/tasks/feat/backend": `{"hooks": {"PostToolUse": [
+		{"matcher": "*", "hooks": [{"type": "command", "command": "fmt.sh"}]},
+		{"hooks": [{"type": "command", "command": "lint.sh", "timeout": 5}]}
+	]}}`}}
+	in := input(t, call("Bash", map[string]any{"command": "go build"}, "/tasks/feat/backend"))
+	Route("PostToolUse", in, featRepos, f.readSettings, f.run)
+	if len(f.runs) != 2 {
+		t.Fatalf("ran %+v, want fmt.sh and lint.sh", f.runs)
+	}
+	for _, r := range f.runs {
+		if r.dir != "/tasks/feat/backend" {
+			t.Errorf("%s ran in %s, want backend's folder", r.command, r.dir)
+		}
+		if string(r.stdin) != string(in) {
+			t.Errorf("%s got stdin %s, want the call's input", r.command, r.stdin)
+		}
+	}
+	if f.runs[0].timeout != 60*time.Second || f.runs[1].timeout != 5*time.Second {
+		t.Errorf("timeouts = %v, %v; want the 60s default and the hook's 5s", f.runs[0].timeout, f.runs[1].timeout)
+	}
+}
+
+func TestRouteDropsSessionLevelHooks(t *testing.T) {
+	f := blockingBackend()
+	in := input(t, map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": "/tasks/feat/backend"})
+	res := Route("UserPromptSubmit", in, featRepos, f.readSettings, f.run)
+	if res.Exit != 0 || len(f.runs) != 0 || len(f.read) != 0 {
+		t.Errorf("Exit = %d, ran %v, read %v; want 0 and nothing", res.Exit, f.runs, f.read)
+	}
+}
+
+func TestRouteWithNoRepoReadsNothing(t *testing.T) {
+	never := func(dir string) ([]byte, error) {
+		t.Errorf("read the settings of %s", dir)
+		return nil, nil
+	}
+	noRun := func(command, dir string, _ []byte, _ time.Duration) (int, []byte, []byte) {
+		t.Errorf("ran %s in %s", command, dir)
+		return 0, nil, nil
+	}
+	for _, in := range []map[string]any{
+		call("Bash", map[string]any{"command": "ls"}, taskDir),
+		call("mcp__linear__save_issue", map[string]any{"title": "x"}, "/tasks/feat/backend"),
+		call("Read", map[string]any{"file_path": "/tasks/feat/BRIEF.md"}, taskDir),
+	} {
+		if res := Route("PreToolUse", input(t, in), featRepos, never, noRun); res.Exit != 0 || len(res.Stdout) != 0 {
+			t.Errorf("%v: Exit = %d, stdout %s; want 0 and nothing", in["tool_name"], res.Exit, res.Stdout)
+		}
+	}
+	if res := Route("PreToolUse", []byte("not json"), featRepos, never, noRun); res.Exit != 0 {
+		t.Errorf("bad input: Exit = %d, want 0", res.Exit)
+	}
+}
+
+func TestRouteMatchesAPathThroughASymlinkedTasksDir(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	for _, d := range []string{"feat/backend/lib", "feat/frontend"} {
+		if err := os.MkdirAll(filepath.Join(real, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "tasks")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	// wisp recorded the worktrees through the link; Claude Code reports
+	// real paths, and a Write names a file that isn't there yet.
+	repos := []RepoDir{
+		{Name: "backend", Dir: filepath.Join(link, "feat/backend")},
+		{Name: "frontend", Dir: filepath.Join(link, "feat/frontend")},
+	}
+	f := &fakeRepos{
+		settings: map[string]string{repos[0].Dir: backendSettings},
+		results: map[string]struct {
+			exit           int
+			stdout, stderr string
+		}{"no-casting.sh": {exit: 2, stderr: "no casting"}},
+	}
+	in := input(t, call("Write", map[string]any{"file_path": filepath.Join(real, "feat/backend/lib/new/a.go")}, filepath.Join(real, "feat")))
+	if res := Route("PreToolUse", in, repos, f.readSettings, f.run); res.Exit != 2 {
+		t.Errorf("Write through the real path: Exit = %d, want 2", res.Exit)
+	}
+	// And the other way round: recorded by the real path, called through the link.
+	repos[0].Dir, repos[1].Dir = filepath.Join(real, "feat/backend"), filepath.Join(real, "feat/frontend")
+	got := Targets(call("Bash", map[string]any{"command": "make"}, filepath.Join(link, "feat/backend/lib")), repos)
+	if want := []string{"backend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("Bash through the link: Targets = %v, want %v", names(got), want)
+	}
+	got = Targets(call("Bash", map[string]any{"command": "git -C frontend status"}, filepath.Join(link, "feat")), repos)
+	if want := []string{"frontend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("Bash from the task folder through the link: Targets = %v, want %v", names(got), want)
+	}
+}
+
+func TestRouteCombinesDecisionsAcrossRepos(t *testing.T) {
+	decide := func(decision, reason, context string) string {
+		b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+			"hookEventName": "PreToolUse", "permissionDecision": decision,
+			"permissionDecisionReason": reason, "additionalContext": context,
+		}})
+		return string(b)
+	}
+	f := &fakeRepos{
+		settings: map[string]string{
+			"/tasks/feat/backend":  `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "b-allow"}, {"type": "command", "command": "b-ask"}]}]}}`,
+			"/tasks/feat/frontend": `{"hooks": {"PreToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": "f-deny"}, {"type": "command", "command": "f-fails"}]}]}}`,
+		},
+		results: map[string]struct {
+			exit           int
+			stdout, stderr string
+		}{
+			"b-allow": {stdout: decide("allow", "fine", "backend uses go")},
+			"b-ask":   {stdout: decide("ask", "check", "")},
+			"f-deny":  {stdout: decide("deny", "not here", "frontend uses pnpm")},
+			"f-fails": {exit: 1, stderr: "oops"},
+		},
+	}
+	in := input(t, call("Bash", map[string]any{"command": "make -C backend && cd frontend"}, taskDir))
+	res := Route("PreToolUse", in, featRepos, f.readSettings, f.run)
+	if res.Exit != 0 {
+		t.Fatalf("Exit = %d, want 0 (a JSON deny)", res.Exit)
+	}
+	var out struct {
+		H struct {
+			Event    string `json:"hookEventName"`
+			Decision string `json:"permissionDecision"`
+			Reason   string `json:"permissionDecisionReason"`
+			Context  string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(res.Stdout, &out); err != nil {
+		t.Fatalf("stdout isn't JSON: %v\n%s", err, res.Stdout)
+	}
+	if out.H.Event != "PreToolUse" || out.H.Decision != "deny" || out.H.Reason != "frontend: not here" {
+		t.Errorf("hookSpecificOutput = %+v, want frontend's deny", out.H)
+	}
+	if out.H.Context != "backend uses go\nfrontend uses pnpm" {
+		t.Errorf("additionalContext = %q", out.H.Context)
+	}
+	if want := []Block{{Repo: "frontend", Hook: "f-deny", Target: "make -C backend && cd frontend"}}; !reflect.DeepEqual(res.Blocks, want) {
+		t.Errorf("Blocks = %+v, want %+v", res.Blocks, want)
+	}
+}
+
+func TestRouteFirstBlockWinsAndStopsPreToolUse(t *testing.T) {
+	f := &fakeRepos{
+		settings: map[string]string{
+			"/tasks/feat/backend":  `{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "b-block"}]}]}}`,
+			"/tasks/feat/frontend": `{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "f-block"}]}]}}`,
+		},
+		results: map[string]struct {
+			exit           int
+			stdout, stderr string
+		}{"b-block": {exit: 2, stderr: "backend says no"}, "f-block": {exit: 2, stderr: "frontend says no"}},
+	}
+	in := input(t, call("Bash", map[string]any{"command": "ls backend frontend"}, taskDir))
+	res := Route("PreToolUse", in, featRepos, f.readSettings, f.run)
+	if res.Exit != 2 || string(res.Stderr) != "backend: backend says no" || len(f.runs) != 1 {
+		t.Errorf("Exit = %d, Stderr = %q, ran %d; want 2, backend's message, one hook", res.Exit, res.Stderr, len(f.runs))
+	}
+}
+
+func TestRouteTreatsADecisionToBlockAsABlock(t *testing.T) {
+	f := &fakeRepos{
+		settings: map[string]string{"/tasks/feat/backend": `{"hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": "lint"}]}]}}`},
+		results: map[string]struct {
+			exit           int
+			stdout, stderr string
+		}{"lint": {stdout: `{"decision": "block", "reason": "lint failed"}`}},
+	}
+	in := input(t, call("Edit", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, taskDir))
+	res := Route("PostToolUse", in, featRepos, f.readSettings, f.run)
+	if res.Exit != 2 || !strings.Contains(string(res.Stderr), "backend: lint failed") {
+		t.Errorf("Exit = %d, Stderr = %q; want 2 and backend's reason", res.Exit, res.Stderr)
+	}
+}
+
+func TestRouteSkipsARepoWithNoSettings(t *testing.T) {
+	f := &fakeRepos{}
+	in := input(t, call("Edit", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, taskDir))
+	if res := Route("PreToolUse", in, featRepos, f.readSettings, f.run); res.Exit != 0 || len(res.Stdout) != 0 {
+		t.Errorf("Exit = %d, stdout %s; want 0 and nothing", res.Exit, res.Stdout)
+	}
+}

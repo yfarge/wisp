@@ -30,6 +30,7 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
 	"_notify": true, "_watch-agent": true, "_purge": true, "_cleanup": true,
+	"_hook": true,
 }
 
 // isBackground reports whether wisp runs for a hook or for Tab completion
@@ -71,6 +72,8 @@ func main() {
 		command.RunHook(filtered[1:])
 	case "_notify":
 		command.RunNotify(filtered[1:])
+	case "_hook":
+		command.RunHookRouter(filtered[1:])
 	case "status-line":
 		command.RunStatusLine(filtered[1:])
 	case "jump":

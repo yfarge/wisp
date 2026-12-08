@@ -13,6 +13,7 @@ import (
 	"wisp/session"
 	"wisp/store"
 	"wisp/task"
+	"wisp/taskhook"
 	"wisp/tmux"
 	"wisp/worktree"
 )
@@ -336,7 +337,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	if len(added) == 0 && tmux.SessionExists(name) {
 		return
 	}
-	linkClaudeSettings(cfg, folder)
+	writeTaskSettings(cfg, folder)
 
 	isAdded := map[*task.Worktree]bool{}
 	for _, w := range added {
@@ -439,25 +440,43 @@ func tellAgent(added []*task.Worktree, runs map[*task.Worktree]int64) {
 	}
 }
 
-// linkClaudeSettings links the configured [task] settings into a task
-// folder, so a Claude started there keeps the repos' guardrails.
-func linkClaudeSettings(cfg *config.Config, folder string) {
-	target := cfg.Task.Settings
-	if target == "" {
-		return
-	}
-	if !exists(target) {
-		fmt.Fprintf(os.Stderr, "wisp: warning: [task] settings %s doesn't exist; not linked\n", target)
-		return
-	}
-	link := filepath.Join(folder, ".claude", "settings.json")
-	if _, err := os.Lstat(link); err == nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err == nil {
-		if err := os.Symlink(target, link); err != nil {
-			fmt.Fprintf(os.Stderr, "wisp: warning: linking %s: %v\n", link, err)
+// writeTaskSettings writes the task folder's .claude/settings.json: the
+// [task] settings, applied to every task, and the router that runs each
+// repo's hooks for work in that repo. It replaces what's there, a link
+// from an older wisp included (the link goes, not what it points at).
+func writeTaskSettings(cfg *config.Config, folder string) {
+	var base []byte
+	if p := cfg.Task.Settings; p != "" {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: [task] settings: %v; the task's settings have only the hook router\n", err)
 		}
+		base = b
+	}
+	data, err := taskhook.TaskSettings(base, exe())
+	if err != nil && base != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: [task] settings %s: %v; the task's settings have only the hook router\n", cfg.Task.Settings, err)
+		data, err = taskhook.TaskSettings(nil, exe())
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: the task's settings: %v\n", err)
+		return
+	}
+	path := filepath.Join(folder, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: writing %s: %v\n", path, err)
+		return
+	}
+	// Written beside it and renamed over it: a rename replaces a link
+	// itself, and Claude Code never reads half a file.
+	tmp := path + ".wisp-tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: writing %s: %v\n", path, err)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		fmt.Fprintf(os.Stderr, "wisp: warning: writing %s: %v\n", path, err)
 	}
 }
 
