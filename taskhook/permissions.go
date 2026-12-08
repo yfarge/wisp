@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -31,9 +32,18 @@ type Permissions struct{ Allow, Ask, Deny []string }
 //     folder its rules were written for). Edit covers Write, MultiEdit
 //     and NotebookEdit; Read covers Grep, Glob and LS, and a Read deny
 //     stops Edit, Write and MultiEdit on the path too.
-//   - a bare tool name takes every call of that tool.
+//   - a bare tool name takes every call of that tool; in deny and ask, a
+//     tool-name glob (*, mcp__*) too.
+//   - in deny and ask, Tool(param:value) takes a call whose top-level
+//     field param is value (* for any text); one that leaves it out
+//     never matches.
+//   - Read and Edit deny and ask rules also reach the files a Bash
+//     command names: its arguments, as paths, and its redirections.
 //
-// Relative paths in the call resolve against repoDir.
+// A deny or ask rule it can't fully check against the call (a form it
+// doesn't know, a command it can't fully parse, a word it can't read as
+// a path) makes it ask rather than allow. Relative paths in the call
+// resolve against repoDir.
 func Decide(settings []byte, toolName string, input map[string]any, repoDir string) string {
 	p, err := parsePermissions(settings)
 	if err != nil {
@@ -55,15 +65,26 @@ func parsePermissions(settings []byte) (Permissions, error) {
 }
 
 // decide is Decide for a call made from cwd. It also says which rule
-// decided: "permissions.deny: Bash(rm *)".
+// decided: "permissions.deny: Bash(rm *)". A deny or ask rule it can't
+// fully check against the call (a form it doesn't know, a command it
+// can't fully parse, a word it can't read as a path) means it never
+// allows the call: it asks, naming the rule.
 func (p Permissions) decide(tool string, ti map[string]any, cwd, repoDir string) (string, string) {
+	unsure := ""
 	for _, l := range []struct {
 		kind  string
 		rules []string
 	}{{"deny", p.Deny}, {"ask", p.Ask}} {
-		if r := strictMatch(l.rules, l.kind == "deny", tool, ti, cwd, repoDir); r != "" {
+		r, u := strictMatch(l.rules, l.kind == "deny", tool, ti, cwd, repoDir)
+		if r != "" {
 			return l.kind, "permissions." + l.kind + ": " + r
 		}
+		if u != "" && unsure == "" {
+			unsure = "can't check permissions." + l.kind + ": " + u
+		}
+	}
+	if unsure != "" {
+		return "ask", unsure
 	}
 	if r := allowMatch(p.Allow, tool, ti, cwd, repoDir); r != "" {
 		return "allow", "permissions.allow: " + r
@@ -72,17 +93,19 @@ func (p Permissions) decide(tool string, ti map[string]any, cwd, repoDir string)
 }
 
 // rule is one permission rule taken apart: Bash(npm run *) is Bash with
-// the specifier "npm run *"; a bare Bash has none.
+// the specifier "npm run *"; a bare Bash has none. A tool name with a *
+// in it (mcp__*, *) is a glob over tool names.
 type rule struct {
 	text, tool, spec string
-	bare             bool
+	bare, glob       bool
 }
 
 func parseRule(text string) (rule, bool) {
 	t := strings.TrimSpace(text)
 	open := strings.IndexByte(t, '(')
 	if open < 0 {
-		return rule{text: t, tool: t, bare: true}, validToolName.MatchString(t)
+		r := rule{text: t, tool: t, bare: true, glob: strings.Contains(t, "*")}
+		return r, validToolName.MatchString(t)
 	}
 	if !strings.HasSuffix(t, ")") {
 		return rule{}, false
@@ -91,13 +114,35 @@ func parseRule(text string) (rule, bool) {
 	if !validToolName.MatchString(r.tool) {
 		return rule{}, false
 	}
+	r.glob = strings.Contains(r.tool, "*")
 	if r.spec == "*" && r.tool == "Bash" {
 		r.bare, r.spec = true, ""
 	}
 	return r, true
 }
 
-var validToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+var validToolName = regexp.MustCompile(`^[A-Za-z*][A-Za-z0-9_*]*$`)
+
+// namesTool reports whether a rule's tool name, a glob or not, takes
+// tool.
+func namesTool(r rule, tool string) bool {
+	if r.glob {
+		return wildcard(r.tool, tool)
+	}
+	return covers(r.tool, tool)
+}
+
+// mayNameTool reports whether rule text it can't parse could be about
+// tool: its name, as far as it reads, takes it.
+func mayNameTool(text, tool string) bool {
+	name, _, _ := strings.Cut(strings.TrimSpace(text), "(")
+	name = strings.TrimSpace(name)
+	if strings.Contains(name, "*") {
+		return wildcard(name, tool)
+	}
+	return covers(name, tool) || (name == "Read" && slices.Contains(editTools, tool)) ||
+		(tool == "Bash" && (name == "Read" || name == "Edit"))
+}
 
 var (
 	editTools = []string{"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -118,31 +163,85 @@ func covers(ruleTool, tool string) bool {
 	return false
 }
 
-// strictMatch is the deny or ask rule that takes the call, if any.
-func strictMatch(list []string, deny bool, tool string, ti map[string]any, cwd, repoDir string) string {
-	if tool == "Bash" {
-		command, _ := ti["command"].(string)
-		cmds := parseShell(command).cmds
-		for _, text := range list {
-			r, ok := parseRule(text)
-			if !ok || r.tool != "Bash" {
-				continue
+// strictMatch is the deny or ask rule in list that takes the call, if
+// any; else unsure is a rule it couldn't fully check against the call.
+func strictMatch(list []string, deny bool, tool string, ti map[string]any, cwd, repoDir string) (match, unsure string) {
+	if tool != "Bash" {
+		return strictPath(list, deny, tool, ti, toolPath(tool, ti, cwd), repoDir, true)
+	}
+	command, _ := ti["command"].(string)
+	sh := parseShell(command)
+	pathRule := "" // the first Read or Edit path rule: Bash's files reach them
+	for _, text := range list {
+		r, ok := parseRule(text)
+		if !ok {
+			if mayNameTool(text, tool) && unsure == "" {
+				unsure = text
 			}
-			if r.bare {
-				return r.text
+			continue
+		}
+		if (r.tool == "Read" || r.tool == "Edit") && !r.bare {
+			if pathRule == "" {
+				pathRule = r.text
 			}
-			for _, c := range cmds {
-				for _, words := range [][]string{c.words, unwrap(c.words, true)} {
-					if bashMatches(r.spec, strings.Join(words, " ")) {
-						return r.text
-					}
+			continue
+		}
+		if !namesTool(r, tool) {
+			continue
+		}
+		if r.bare {
+			return r.text, ""
+		}
+		if r.glob {
+			if unsure == "" {
+				unsure = r.text
+			}
+			continue
+		}
+		if paramMatches(r.spec, ti) {
+			return r.text, ""
+		}
+		for _, c := range sh.cmds {
+			for _, words := range [][]string{c.words, unwrap(c.words, true)} {
+				if bashMatches(r.spec, strings.Join(words, " ")) {
+					return r.text, ""
 				}
 			}
 		}
-		return ""
+		if sh.uncertain && unsure == "" {
+			unsure = r.text
+		}
 	}
+	if pathRule == "" {
+		return "", unsure
+	}
+	// The files the command names, read or written, against the Read
+	// and Edit rules, as Claude Code checks cat, tee and redirections.
+	for _, f := range fileUses(sh, cwd) {
+		if f.unsure {
+			if unsure == "" {
+				unsure = pathRule
+			}
+			continue
+		}
+		as := "Read"
+		if f.write {
+			as = "Write"
+		}
+		if m, _ := strictPath(list, deny, as, nil, f.path, repoDir, false); m != "" {
+			return m, ""
+		}
+	}
+	if sh.uncertain && unsure == "" {
+		unsure = pathRule
+	}
+	return "", unsure
+}
 
-	path := toolPath(tool, ti, cwd)
+// strictPath is strictMatch for a file tool working on path. Bare rules
+// count only when bare is set: a Bash command's files are checked
+// against path rules alone.
+func strictPath(list []string, deny bool, tool string, ti map[string]any, path, repoDir string, bare bool) (match, unsure string) {
 	// Path rules relative to the folder can be carved out of by a later
 	// !pattern in the same list; anchored ones can't.
 	var relRule string
@@ -150,15 +249,30 @@ func strictMatch(list []string, deny bool, tool string, ti map[string]any, cwd, 
 	for _, text := range list {
 		r, ok := parseRule(text)
 		if !ok {
+			if bare && mayNameTool(text, tool) && unsure == "" {
+				unsure = text
+			}
 			continue
 		}
-		applies := covers(r.tool, tool) ||
+		applies := namesTool(r, tool) ||
 			(deny && r.tool == "Read" && slices.Contains([]string{"Edit", "Write", "MultiEdit"}, tool))
 		if !applies {
 			continue
 		}
 		if r.bare {
-			return r.text
+			if bare {
+				return r.text, ""
+			}
+			continue
+		}
+		if r.glob {
+			if bare && unsure == "" {
+				unsure = r.text
+			}
+			continue
+		}
+		if paramMatches(r.spec, ti) {
+			return r.text, ""
 		}
 		if path == "" || !pathRuleTool(r) {
 			continue
@@ -177,11 +291,143 @@ func strictMatch(list []string, deny bool, tool string, ti map[string]any, cwd, 
 			continue
 		}
 		if anchored(r.spec) {
-			return r.text
+			return r.text, ""
 		}
 		relRule, relViaDir = r.text, via
 	}
-	return relRule
+	return relRule, unsure
+}
+
+// paramMatches reports whether a Tool(param:value) rule takes the call:
+// a top-level scalar input field set to value (* for any text). A field
+// the call leaves out never matches; a tool's primary field (command,
+// file_path, …) can't be matched this way.
+func paramMatches(spec string, ti map[string]any) bool {
+	m := paramRule.FindStringSubmatch(spec)
+	if m == nil || primaryFields[m[1]] {
+		return false
+	}
+	var v string
+	switch x := ti[m[1]].(type) {
+	case string:
+		v = x
+	case bool:
+		v = strconv.FormatBool(x)
+	case float64:
+		v = strconv.FormatFloat(x, 'f', -1, 64)
+	case json.Number:
+		v = x.String()
+	default:
+		return false
+	}
+	return wildcard(strings.TrimSpace(m[2]), v)
+}
+
+var paramRule = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$`)
+
+var primaryFields = map[string]bool{"command": true, "file_path": true, "path": true, "notebook_path": true, "url": true}
+
+// wildcard matches text against a pattern whose * stands for any text.
+func wildcard(pattern, text string) bool {
+	parts := strings.Split(pattern, "*")
+	for i, p := range parts {
+		parts[i] = regexp.QuoteMeta(p)
+	}
+	re, err := regexp.Compile(`(?s)^` + strings.Join(parts, ".*") + `$`)
+	return err == nil && re.MatchString(text)
+}
+
+// fileUse is a file a Bash command names, absolute, and whether it
+// writes it; unsure when a word can't be read as a path (it has $ or
+// quotes the shell would change).
+type fileUse struct {
+	path          string
+	write, unsure bool
+}
+
+// writers are the commands whose file arguments are written.
+var writers = map[string]bool{"tee": true, "cp": true, "mv": true, "rm": true, "touch": true, "mkdir": true,
+	"rmdir": true, "ln": true, "chmod": true, "chown": true, "truncate": true, "install": true}
+
+// fileUses are the files a command line names: each command's words
+// after the program (and --flag=value values), taken as paths from where
+// its cds lead, with globs expanded as the shell would; and its
+// redirections' targets. A word that is a whole substitution is left to
+// the commands inside it, which are checked themselves.
+func fileUses(sh shell, cwd string) []fileUse {
+	var out []fileUse
+	dir := cwd
+	add := func(w string, write bool) {
+		if strings.HasPrefix(w, "$(") || strings.HasPrefix(w, `"$(`) || strings.HasPrefix(w, "`") || strings.HasPrefix(w, "\"`") {
+			return
+		}
+		u, ok := plainWord(w)
+		if !ok {
+			out = append(out, fileUse{unsure: true})
+			return
+		}
+		switch {
+		case u == "":
+			return
+		case u == "~" || strings.HasPrefix(u, "~/"):
+			home, err := os.UserHomeDir()
+			if err != nil {
+				out = append(out, fileUse{unsure: true})
+				return
+			}
+			u = filepath.Join(home, strings.TrimPrefix(u, "~"))
+		case strings.HasPrefix(u, "~"):
+			out = append(out, fileUse{unsure: true})
+			return
+		}
+		p := u
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		if strings.ContainsAny(u, "*?[") {
+			if matches, _ := filepath.Glob(p); len(matches) > 0 {
+				for _, m := range matches {
+					out = append(out, fileUse{path: m, write: write})
+				}
+				return
+			}
+		}
+		out = append(out, fileUse{path: filepath.Clean(p), write: write})
+	}
+	for _, c := range sh.cmds {
+		words := unwrap(c.words, true)
+		if len(words) > 0 && words[0] == "cd" {
+			if to, ok := cdTarget(words, dir); ok {
+				dir = to
+			}
+			continue
+		}
+		write := len(words) > 0 && writers[words[0]]
+		if len(words) > 0 && words[0] == "sed" {
+			for _, w := range words[1:] {
+				if strings.HasPrefix(w, "-i") || strings.HasPrefix(w, "--in-place") {
+					write = true
+				}
+			}
+		}
+		for i, w := range words {
+			if i == 0 {
+				continue
+			}
+			if strings.HasPrefix(w, "-") {
+				_, v, ok := strings.Cut(w, "=")
+				if !ok {
+					continue
+				}
+				w = v
+			}
+			add(w, write)
+		}
+		for _, r := range c.redirs {
+			add(r.target, r.out)
+		}
+	}
+	return out
 }
 
 // allowMatch is the allow rule that takes the call, if any; for a
@@ -255,7 +501,10 @@ func allowBash(rs []rule, command, cwd, repoDir string) string {
 			if strings.Contains(r.spec, "*") && runsOtherCommands(words) {
 				continue // a wildcard can't approve what it would run
 			}
-			if bashMatches(r.spec, strings.Join(c.words, " ")) || bashMatches(r.spec, strings.Join(words, " ")) {
+			// What the wrappers run is what the rule must approve; an
+			// exact rule may still name the wrapper.
+			if bashMatches(r.spec, strings.Join(words, " ")) ||
+				(!strings.Contains(r.spec, "*") && bashMatches(r.spec, strings.Join(c.words, " "))) {
 				used = r.text
 				break
 			}
@@ -580,15 +829,25 @@ func globRegexp(glob string) (*regexp.Regexp, error) {
 // shellCmd is one simple command of a shell command line: its words as
 // written (quotes kept), and the files its redirections name.
 type shellCmd struct {
-	words, redirs []string
+	words  []string
+	redirs []redir
+}
+
+// redir is a file a command's redirection names, and whether it writes
+// it (>, >>, &>) or reads it (<).
+type redir struct {
+	target string
+	out    bool
 }
 
 // shell is a command line taken apart. complex marks parts no rule can
 // vouch for: subshells, substitutions, here-docs, control flow, an
-// unclosed quote, an operator with nothing after it.
+// unclosed quote, an operator with nothing after it. uncertain marks a
+// line whose commands it may not all have found: an unclosed quote or
+// substitution, unbalanced parentheses.
 type shell struct {
-	cmds    []shellCmd
-	complex bool
+	cmds               []shellCmd
+	complex, uncertain bool
 }
 
 // parseShell splits a command line into its simple commands, at &&, ||,
@@ -625,7 +884,7 @@ func parseShell(command string) shell {
 		if redirect != "" {
 			dup := strings.HasSuffix(redirect, "&") && (w == "-" || allDigits(w))
 			if !dup && w != "/dev/null" {
-				cur.redirs = append(cur.redirs, w)
+				cur.redirs = append(cur.redirs, redir{w, strings.Contains(redirect, ">")})
 			}
 			redirect = ""
 			return
@@ -650,11 +909,13 @@ func parseShell(command string) shell {
 			lastOp = op
 		}
 	}
-	nested := func(inner string) {
+	nested := func(inner string, closed bool) {
 		sh.complex = true
 		in := parseShell(inner)
 		sh.cmds = append(sh.cmds, in.cmds...)
+		sh.uncertain = sh.uncertain || in.uncertain || !closed
 	}
+	depth := 0 // of ( and )
 
 	s := command
 	for i := 0; i < len(s); {
@@ -673,7 +934,7 @@ func parseShell(command string) shell {
 			j := strings.IndexByte(s[i+1:], '\'')
 			end := len(s)
 			if j < 0 {
-				sh.complex = true
+				sh.complex, sh.uncertain = true, true
 			} else {
 				end = i + 1 + j + 1
 			}
@@ -688,34 +949,34 @@ func parseShell(command string) shell {
 					j += 2
 					continue
 				case s[j] == '`':
-					inner, end := backquoted(s, j)
-					nested(inner)
+					end, closed := backquoteEnd(s, j)
+					nested(inside(s, j+1, end, closed), closed)
 					j = end
 					continue
 				case s[j] == '$' && j+1 < len(s) && s[j+1] == '(':
-					inner, end := substitution(s, j)
-					nested(inner)
+					end, closed := substitutionEnd(s, j)
+					nested(inside(s, j+2, end, closed), closed)
 					j = end
 					continue
 				}
 				j++
 			}
 			if j >= len(s) {
-				sh.complex = true
+				sh.complex, sh.uncertain = true, true
 				j = len(s) - 1
 			}
 			word.WriteString(s[i : j+1])
 			inWord = true
 			i = j + 1
 		case c == '$' && i+1 < len(s) && s[i+1] == '(':
-			inner, end := substitution(s, i)
-			nested(inner)
+			end, closed := substitutionEnd(s, i)
+			nested(inside(s, i+2, end, closed), closed)
 			word.WriteString(s[i:end])
 			inWord = true
 			i = end
 		case c == '`':
-			inner, end := backquoted(s, i)
-			nested(inner)
+			end, closed := backquoteEnd(s, i)
+			nested(inside(s, i+1, end, closed), closed)
 			word.WriteString(s[i:end])
 			inWord = true
 			i = end
@@ -767,6 +1028,11 @@ func parseShell(command string) shell {
 		case c == '(' || c == ')':
 			endCmd(string(c))
 			sh.complex = true
+			if c == '(' {
+				depth++
+			} else if depth--; depth < 0 {
+				sh.uncertain = true
+			}
 			i++
 		case c == '>' || c == '<':
 			if inWord && allDigits(word.String()) {
@@ -791,6 +1057,9 @@ func parseShell(command string) shell {
 		}
 	}
 	endCmd("")
+	if depth != 0 {
+		sh.uncertain = true
+	}
 	return sh
 }
 
@@ -830,34 +1099,135 @@ func allDigits(s string) bool {
 	return true
 }
 
-// substitution is the text inside the $( at i, and where it ends.
-func substitution(s string, i int) (string, int) {
-	depth := 0
-	for j := i + 1; j < len(s); j++ {
-		switch s[j] {
-		case '\\':
-			j++
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return s[i+2 : j], j + 1
+// substitutionEnd is where the $( at i ends, just past its ), and
+// whether it does. Quotes, nested substitutions, backquotes and here-doc
+// bodies inside it are skipped whole, so a quoted ) doesn't end it.
+func substitutionEnd(s string, i int) (int, bool) {
+	depth := 1
+	var heredocs []string // delimiters of here-docs whose bodies come next
+	for j := i + 2; j < len(s); {
+		switch c := s[j]; {
+		case c == '\\':
+			j += 2
+		case strings.HasPrefix(s[j:], "<<") && !strings.HasPrefix(s[j:], "<<<"):
+			k := j + 2
+			if k < len(s) && s[k] == '-' {
+				k++
 			}
+			for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
+				k++
+			}
+			from := k
+			for k < len(s) && strings.IndexByte(" \t\n;&|()<>", s[k]) < 0 {
+				k++
+			}
+			if d := strings.TrimPrefix(strings.Trim(s[from:k], `'"`), "\\"); d != "" {
+				heredocs = append(heredocs, d)
+			}
+			j = k
+		case c == '\n' && len(heredocs) > 0:
+			j++
+			for _, d := range heredocs {
+				for {
+					if j >= len(s) {
+						return len(s), false
+					}
+					line, _, _ := strings.Cut(s[j:], "\n")
+					j += len(line) + 1
+					if strings.TrimLeft(line, "\t") == d {
+						break
+					}
+				}
+			}
+			j = min(j, len(s))
+			heredocs = nil
+		case c == '\'':
+			k := strings.IndexByte(s[j+1:], '\'')
+			if k < 0 {
+				return len(s), false
+			}
+			j += k + 2
+		case c == '"':
+			end, ok := doubleQuoteEnd(s, j)
+			if !ok {
+				return len(s), false
+			}
+			j = end
+		case c == '`':
+			end, ok := backquoteEnd(s, j)
+			if !ok {
+				return len(s), false
+			}
+			j = end
+		case c == '$' && j+1 < len(s) && s[j+1] == '(':
+			end, ok := substitutionEnd(s, j)
+			if !ok {
+				return len(s), false
+			}
+			j = end
+		case c == '(':
+			depth++
+			j++
+		case c == ')':
+			depth--
+			j++
+			if depth == 0 {
+				return j, true
+			}
+		default:
+			j++
 		}
 	}
-	return s[i+2:], len(s)
+	return len(s), false
 }
 
-// backquoted is the text inside the backquote at i, and where it ends.
-func backquoted(s string, i int) (string, int) {
+// inside is the text of a substitution or backquote from from to its
+// closing character at end-1; all the rest when it isn't closed.
+func inside(s string, from, end int, closed bool) string {
+	if !closed {
+		return s[from:]
+	}
+	return s[from : end-1]
+}
+
+// doubleQuoteEnd is where the " at i ends, just past its closing ", and
+// whether it does.
+func doubleQuoteEnd(s string, i int) (int, bool) {
+	for j := i + 1; j < len(s); {
+		switch c := s[j]; {
+		case c == '\\':
+			j += 2
+		case c == '"':
+			return j + 1, true
+		case c == '`':
+			end, ok := backquoteEnd(s, j)
+			if !ok {
+				return len(s), false
+			}
+			j = end
+		case c == '$' && j+1 < len(s) && s[j+1] == '(':
+			end, ok := substitutionEnd(s, j)
+			if !ok {
+				return len(s), false
+			}
+			j = end
+		default:
+			j++
+		}
+	}
+	return len(s), false
+}
+
+// backquoteEnd is where the backquote at i ends, just past the closing
+// one, and whether it does. Inside, only \` escapes it.
+func backquoteEnd(s string, i int) (int, bool) {
 	for j := i + 1; j < len(s); j++ {
 		switch s[j] {
 		case '\\':
 			j++
 		case '`':
-			return s[i+1 : j], j + 1
+			return j + 1, true
 		}
 	}
-	return s[i+1:], len(s)
+	return len(s), false
 }

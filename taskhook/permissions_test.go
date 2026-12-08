@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -261,5 +262,139 @@ func TestDecideIgnoresWhatItDoesntKnow(t *testing.T) {
 		if got := Decide(s, "Bash", bash("make"), "/r"); got != "" {
 			t.Errorf("%s: Decide = %q, want no decision", s, got)
 		}
+	}
+}
+
+// I1: a Read or Edit deny reaches the files a Bash command names.
+func TestDecideAppliesPathRulesToTheFilesABashCommandNames(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "backend")
+	os.MkdirAll(filepath.Join(repo, "migrations"), 0o755)
+	os.WriteFile(filepath.Join(repo, "prod.env"), []byte("x"), 0o600)
+	p := Permissions{
+		Allow: []string{"Bash(cat *)", "Bash(make *)", "Bash(tee *)", "Bash(pnpm --filter @acme/* run jest:*)", "Bash(git *)", "Bash(echo *)"},
+		Deny:  []string{"Read(.env)", "Read(*.env)", "Edit(/migrations/**)"},
+		Ask:   []string{"Read(secrets/**)"},
+	}
+	cases := []struct {
+		cwd, command, want string
+	}{
+		{repo, "cat .env", "deny"}, // the reviewer's probe
+		{repo, "cat sub/.env", "deny"},
+		{root, "cd backend && cat .env", "deny"}, // relative to where cd went
+		{repo, "cat *.env", "deny"},              // a glob, as the shell would expand it
+		{repo, "make > migrations/1.sql", "deny"},
+		{repo, "echo x | tee migrations/1.sql", "deny"},
+		{repo, "cat migrations/1.sql", "allow"}, // an Edit rule is for writes
+		{repo, "cat secrets/key", "ask"},
+		{repo, "cat --file=.env", "deny"},
+		{repo, "cat $F", "ask"}, // a word it can't read
+		{repo, "cat README.md", "allow"},
+		{repo, "pnpm --filter @acme/core run jest x", "allow"},
+		{repo, `git commit -m "fix it"`, "allow"},
+	}
+	for _, c := range cases {
+		if got, _ := p.decide("Bash", bash(c.command), c.cwd, repo); got != c.want {
+			t.Errorf("%q: decide = %q, want %q", c.command, got, c.want)
+		}
+	}
+}
+
+// I2: parameter rules, in deny and ask.
+func TestDecideMatchesParameterRules(t *testing.T) {
+	call := func(extra map[string]any) map[string]any {
+		m := bash("make x")
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	cases := []struct {
+		allow, deny, ask []string
+		tool             string
+		input            map[string]any
+		want             string
+	}{
+		{[]string{"Bash(make *)"}, []string{"Bash(dangerouslyDisableSandbox:true)"}, nil, "Bash", call(map[string]any{"dangerouslyDisableSandbox": true}), "deny"},
+		{[]string{"Bash(make *)"}, []string{"Bash(dangerouslyDisableSandbox:true)"}, nil, "Bash", call(map[string]any{"dangerouslyDisableSandbox": false}), "allow"},
+		{[]string{"Bash(make *)"}, []string{"Bash(dangerouslyDisableSandbox:true)"}, nil, "Bash", call(nil), "allow"}, // omitted never matches
+		{[]string{"Bash(make *)"}, []string{"Bash(run_in_background : true)"}, nil, "Bash", call(map[string]any{"run_in_background": true}), "deny"},
+		{[]string{"Bash(make *)"}, nil, []string{"Bash(run_in_background:true)"}, "Bash", call(map[string]any{"run_in_background": true}), "ask"},
+		{[]string{"Bash(make *)"}, []string{"Bash(description:*deploy*)"}, nil, "Bash", call(map[string]any{"description": "deploy it"}), "deny"},
+		{[]string{"Bash(make *)"}, []string{"Bash(timeout:*)"}, nil, "Bash", call(map[string]any{"timeout": 5000.0}), "deny"},
+		{[]string{"Edit(src/**)"}, []string{"Edit(replace_all:true)"}, nil, "Edit", map[string]any{"file_path": "/r/src/a.go", "replace_all": true}, "deny"},
+		{[]string{"Edit(src/**)"}, []string{"Edit(replace_all:true)"}, nil, "Edit", map[string]any{"file_path": "/r/src/a.go"}, "allow"},
+		// Rules it can't read: no allow, an ask naming the rule.
+		{[]string{"Bash(make *)"}, []string{"Bash(make"}, nil, "Bash", call(nil), "ask"},
+		{[]string{"Bash"}, nil, []string{"Bash(make)x"}, "Bash", call(nil), "ask"},
+		// Tool-name globs in deny and ask.
+		{[]string{"Bash(make *)"}, []string{"*"}, nil, "Bash", call(nil), "deny"},
+		{[]string{"Bash(make *)"}, nil, []string{"B*"}, "Bash", call(nil), "ask"},
+		{[]string{"Bash(make *)"}, []string{"mcp__*"}, nil, "Bash", call(nil), "allow"},
+	}
+	for _, c := range cases {
+		s := rules(c.allow, c.deny, c.ask)
+		if got := Decide(s, c.tool, c.input, "/r"); got != c.want {
+			t.Errorf("allow %v deny %v ask %v, %s %v: Decide = %q, want %q", c.allow, c.deny, c.ask, c.tool, c.input, got, c.want)
+		}
+	}
+	p := Permissions{Allow: []string{"Bash(make *)"}, Deny: []string{"Bash(make"}}
+	if d, why := p.decide("Bash", bash("make x"), "/r", "/r"); d != "ask" || !strings.Contains(why, "Bash(make") {
+		t.Errorf("decide = %q (%q), want ask naming the rule", d, why)
+	}
+}
+
+// I3: an allow for a wrapper doesn't approve what it wraps.
+func TestDecideAWrapperAllowDoesntApproveItsCommand(t *testing.T) {
+	cases := []struct{ rule, command, want string }{
+		{"Bash(timeout *)", "timeout 5 rm -rf x", ""},
+		{"Bash(xargs *)", "xargs rm -rf", ""},
+		{"Bash(nohup *)", "nohup rm x", ""},
+		{"Bash(timeout 5 make)", "timeout 5 make", "allow"}, // an exact rule still matches as written
+	}
+	for _, c := range cases {
+		if got := Decide(rules([]string{c.rule}, nil, nil), "Bash", bash(c.command), "/r"); got != c.want {
+			t.Errorf("allow %s, %q: Decide = %q, want %q", c.rule, c.command, got, c.want)
+		}
+	}
+}
+
+// I4: quotes inside a substitution can't hide a command, and a command
+// it can't parse is never allowed past a deny it might match.
+func TestDecideSeesThroughQuotesInSubstitutions(t *testing.T) {
+	s := rules([]string{"Bash"}, []string{"Bash(rm *)"}, nil)
+	cases := map[string]string{
+		`echo $(echo ")"; rm x)`:           "deny", // the reviewer's probe
+		`echo $(echo ')'; rm x)`:           "deny",
+		`echo "$(echo ")"; rm x)"`:         "deny",
+		"echo `echo ')'; rm x`":            "deny",
+		`echo $(echo "$(echo ")")"; rm x)`: "deny",
+		`echo "x; rm y`:                    "ask", // an unclosed quote
+		`echo $(rm x`:                      "deny",
+		`echo $(echo x`:                    "ask",
+		"echo `echo x":                     "ask",
+		`echo ")"`:                         "allow",
+	}
+	for cmd, want := range cases {
+		if got := Decide(s, "Bash", bash(cmd), "/r"); got != want {
+			t.Errorf("%q: Decide = %q, want %q", cmd, got, want)
+		}
+	}
+	// With no Bash deny or ask, there's nothing to hide from.
+	if got := Decide(rules([]string{"Bash"}, nil, nil), "Bash", bash(`echo "x; rm y`), "/r"); got != "allow" {
+		t.Errorf("no deny: Decide = %q, want allow", got)
+	}
+}
+
+// The way Claude commits: a here-doc inside a substitution, whose body
+// is text, apostrophes and parentheses included.
+func TestDecideReadsAHereDocInsideASubstitutionAsText(t *testing.T) {
+	s := rules([]string{"Bash(git commit *)"}, []string{"Bash(rm *)", "Read(.env)"}, nil)
+	msg := "git commit -m \"$(cat <<'EOF'\nfix: don't (ever) rm x\n\nCo-Authored-By: C <c@x>\nEOF\n)\""
+	if got := Decide(s, "Bash", bash(msg), "/r"); got != "" {
+		t.Errorf("Decide = %q, want no decision (complex, but nothing denied or unsure)", got)
+	}
+	if got := Decide(s, "Bash", bash(msg+" && rm y"), "/r"); got != "deny" {
+		t.Errorf("then rm: Decide = %q, want deny", got)
 	}
 }
