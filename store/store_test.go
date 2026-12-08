@@ -187,6 +187,47 @@ func TestOpenExplainsDamagedDatabase(t *testing.T) {
 	}
 }
 
+// Damage away from the pages opening reads (here, the panes table's) is
+// found by Check, with the same recovery steps.
+func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 200; i++ {
+		if _, err := st.DB.Exec("INSERT INTO panes (id, session_id, title) VALUES (?, 's1', ?)", NewID(), strings.Repeat("x", 500)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close() // checkpoints the WAL into the file
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := f.Stat()
+	f.WriteAt([]byte(strings.Repeat("\xff", 4096)), fi.Size()-3*4096) // a page near the end: panes
+	f.Close()
+
+	st, err = Open(p)
+	if err != nil {
+		t.Fatalf("Open saw the damage already (the test needs damage it doesn't read): %v", err)
+	}
+	defer st.Close()
+	err = st.Check()
+	if err == nil {
+		t.Fatal("Check found nothing wrong")
+	}
+	for _, want := range []string{"damaged", "wisp db restore"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+}
+
 func TestNewIDIsShortAndUnique(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 1000; i++ {

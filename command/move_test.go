@@ -53,6 +53,34 @@ func TestAFailedMoveFromWsKeepsHooksQuiet(t *testing.T) {
 	}
 }
 
+// Damage the database doesn't show when it's opened still gets the
+// recovery steps, not a bare SQLite error from whatever ran into it.
+func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
+	s := newSandbox(t, "")
+	p := s.path("state/wisp/wisp.db")
+	st, err := store.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.DB.Exec("INSERT INTO sessions (id, tmux_name, folder) VALUES ('s1', 'a', '/a')")
+	for i := 0; i < 200; i++ {
+		st.DB.Exec("INSERT INTO panes (id, session_id, title) VALUES (?, 's1', ?)", store.NewID(), strings.Repeat("x", 500))
+	}
+	st.Close()
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := f.Stat()
+	f.WriteAt([]byte(strings.Repeat("\xff", 4096)), fi.Size()-3*4096) // a page of panes
+	f.Close()
+
+	out, err := s.wisp(s.home, "info", "a")
+	if err == nil || !strings.Contains(out, "wisp db restore") {
+		t.Errorf("wisp info on a damaged database: %v\n%s", err, out)
+	}
+}
+
 // A damaged ws.db moves as it is, with its backups, so the damaged-database
 // steps work: wisp db restore puts back the newest backup.
 func TestADamagedWsDatabaseCanBeRestoredFromItsBackups(t *testing.T) {

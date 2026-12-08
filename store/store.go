@@ -78,6 +78,25 @@ func Open(path string) (*Store, error) {
 	return st, nil
 }
 
+// Check reads the whole database (PRAGMA quick_check) and reports damage
+// with the recovery steps. Open reads only a few pages; damage elsewhere
+// would surface later as a bare SQLite error from whatever ran into it.
+func (s *Store) Check() error {
+	// quick_check reports damage in rows, or fails outright on a page it
+	// can't read at all.
+	var first string
+	err := s.DB.QueryRow("PRAGMA quick_check(1)").Scan(&first)
+	switch {
+	case err != nil && isDamaged(err):
+		return damagedError(s.Path)
+	case err != nil:
+		return err
+	case first != "ok":
+		return damagedError(s.Path)
+	}
+	return nil
+}
+
 // Close closes the database.
 func (s *Store) Close() error { return s.DB.Close() }
 

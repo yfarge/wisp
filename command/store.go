@@ -14,11 +14,16 @@ import (
 	"wisp/worktree"
 )
 
-// openStore opens wisp.db for a command. The first time, it imports the old
-// JSON records and moves them aside; once a day it writes a backup.
+// openStore opens wisp.db for a command, and stops with the recovery steps
+// when it's damaged. The first time, it imports the old JSON records and
+// moves them aside; once a day it writes a backup.
 func openStore() *store.Store {
 	st, err := store.Open(store.DefaultPath())
 	if err != nil {
+		fatal("%v", err)
+	}
+	if err := st.Check(); err != nil {
+		st.Close()
 		fatal("%v", err)
 	}
 	if dir := workspace.LegacyDir(); dirExists(dir) {
