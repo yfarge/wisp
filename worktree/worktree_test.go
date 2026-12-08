@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -157,5 +158,30 @@ func TestIsWorktreeNeedsAGitEntry(t *testing.T) {
 	}
 	if !IsWorktree(wt) {
 		t.Errorf("IsWorktree(folder with .git) = false, want true")
+	}
+}
+
+// A worktree folder deleted by hand stays registered in git; making it
+// again forgets that registration, and no other.
+func TestCreateAgainAfterTheFolderWasDeletedByHand(t *testing.T) {
+	dir, clone, _ := remoteRepos(t)
+	wt, other := filepath.Join(dir, "wt"), filepath.Join(dir, "other")
+	if err := CreateIn(clone, wt, "feat", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateIn(clone, other, "elsewhere", ""); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(wt)
+	os.RemoveAll(other) // say, on a drive that isn't plugged in
+
+	if err := CreateIn(clone, wt, "feat", ""); err != nil {
+		t.Fatalf("CreateIn after the folder was deleted: %v", err)
+	}
+	if !IsWorktree(wt) {
+		t.Fatal("no worktree")
+	}
+	if list := gitIn(t, clone, "worktree", "list"); !strings.Contains(list, "other") {
+		t.Errorf("forgot another missing worktree too:\n%s", list)
 	}
 }

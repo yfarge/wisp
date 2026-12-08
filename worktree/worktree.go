@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 func Exists(path string) bool {
@@ -54,6 +55,8 @@ func CreateIn(repoDir, path, branchName, baseRef string) error {
 		return exec.Command("git", args...)
 	}
 
+	forgetMissing(repoDir, path)
+
 	// Check if a local branch with this name already exists
 	branchExists := git("rev-parse", "--verify", "refs/heads/"+branchName).Run() == nil
 
@@ -75,6 +78,39 @@ func CreateIn(repoDir, path, branchName, baseRef string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+// forgetMissing deletes git's registration of a worktree at path whose
+// folder is gone (deleted by hand), so a worktree can be made there again.
+// Narrower than git worktree prune, which forgets every missing one, such
+// as one on a drive that isn't plugged in. A locked one stays.
+func forgetMissing(repoDir, path string) {
+	args := []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}
+	if repoDir != "" {
+		args = append([]string{"-C", repoDir}, args...)
+	}
+	out, err := exec.Command("git", args...).Output()
+	if err != nil {
+		return
+	}
+	want := map[string]bool{filepath.Join(path, ".git"): true}
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		want[filepath.Join(parent, filepath.Base(path), ".git")] = true // git records real paths
+	}
+	admins, _ := filepath.Glob(filepath.Join(strings.TrimSpace(string(out)), "worktrees", "*"))
+	for _, admin := range admins {
+		b, err := os.ReadFile(filepath.Join(admin, "gitdir"))
+		if err != nil || Exists(filepath.Join(admin, "locked")) {
+			continue
+		}
+		recorded := strings.TrimSpace(string(b))
+		if !filepath.IsAbs(recorded) {
+			recorded = filepath.Join(admin, recorded)
+		}
+		if want[filepath.Clean(recorded)] && !Exists(recorded) {
+			os.RemoveAll(admin)
+		}
+	}
 }
 
 // Remove removes a git worktree. Uses -C to operate from the worktree path
