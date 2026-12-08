@@ -42,7 +42,12 @@ type Permissions struct{ Allow, Ask, Deny []string }
 //
 // A deny or ask rule it can't fully check against the call (a form it
 // doesn't know, a command it can't fully parse, a word it can't read as
-// a path) makes it ask rather than allow. Relative paths in the call
+// a path) makes it ask rather than allow. It isn't a full shell: what it
+// models it models over-wide (a cd may not run, so words are checked
+// from every folder the line could be in; a deny sees a program however
+// it's quoted or pathed, and the commands inside sh -c and eval), and
+// what it doesn't model (cd -, brace words, dynamic strings) makes it
+// unsure. Deny and ask path rules fold case. Relative paths in the call
 // resolve against repoDir.
 func Decide(settings []byte, toolName string, input map[string]any, repoDir string) string {
 	p, err := parsePermissions(settings)
@@ -202,7 +207,7 @@ func strictMatch(list []string, deny bool, tool string, ti map[string]any, cwd, 
 			return r.text, ""
 		}
 		for _, c := range sh.cmds {
-			for _, words := range [][]string{c.words, unwrap(c.words, true)} {
+			for _, words := range programForms(c.words) {
 				if bashMatches(r.spec, strings.Join(words, " ")) {
 					return r.text, ""
 				}
@@ -236,6 +241,19 @@ func strictMatch(list []string, deny bool, tool string, ti map[string]any, cwd, 
 		unsure = pathRule
 	}
 	return "", unsure
+}
+
+// programForms are the ways a deny or ask rule may see a command: as
+// written; past wrappers and assignments; with quotes and escapes taken
+// out ("rm", \rm, r”m); and with a program given by its path by its name
+// (/bin/rm).
+func programForms(raw []string) [][]string {
+	static := unwrap(staticWords(raw), true)
+	forms := [][]string{raw, unwrap(raw, true), static}
+	if len(static) > 0 && strings.Contains(static[0], "/") {
+		forms = append(forms, append([]string{filepath.Base(static[0])}, static[1:]...))
+	}
+	return forms
 }
 
 // strictPath is strictMatch for a file tool working on path. Bare rules
@@ -350,22 +368,25 @@ var writers = map[string]bool{"tee": true, "cp": true, "mv": true, "rm": true, "
 	"rmdir": true, "ln": true, "chmod": true, "chown": true, "truncate": true, "install": true}
 
 // fileUses are the files a command line names: each command's words
-// after the program (and --flag=value values), taken as paths from where
-// its cds lead, with globs expanded as the shell would; and its
-// redirections' targets. A word that is a whole substitution is left to
-// the commands inside it, which are checked themselves.
+// after the program (and --flag=value values), as the shell passes them,
+// taken as paths from every folder the line could be in by then (a cd
+// may not run, or not last), with globs expanded as the shell would; and
+// its redirections' targets. A word that is a whole substitution is left
+// to the commands inside it, which are checked themselves. After a cd it
+// can't follow, a relative word is unsure.
 func fileUses(sh shell, cwd string) []fileUse {
 	var out []fileUse
-	dir := cwd
-	add := func(w string, write bool) {
-		if strings.HasPrefix(w, "$(") || strings.HasPrefix(w, `"$(`) || strings.HasPrefix(w, "`") || strings.HasPrefix(w, "\"`") {
+	dirs, lost := []string{cwd}, false
+	add := func(raw string, write bool) {
+		if strings.HasPrefix(raw, "$(") || strings.HasPrefix(raw, `"$(`) || strings.HasPrefix(raw, "`") || strings.HasPrefix(raw, "\"`") {
 			return
 		}
-		u, ok := plainWord(w)
-		if !ok {
+		v := shellWord(raw)
+		if v.dynamic || v.brace {
 			out = append(out, fileUse{unsure: true})
 			return
 		}
+		u := v.text
 		switch {
 		case u == "":
 			return
@@ -380,52 +401,76 @@ func fileUses(sh shell, cwd string) []fileUse {
 			out = append(out, fileUse{unsure: true})
 			return
 		}
-		p := u
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(dir, p)
-		}
-		if strings.ContainsAny(u, "*?[") {
-			if matches, _ := filepath.Glob(p); len(matches) > 0 {
-				for _, m := range matches {
-					out = append(out, fileUse{path: m, write: write})
-				}
-				return
+		var paths []string
+		switch {
+		case filepath.IsAbs(u):
+			paths = []string{u}
+		case lost:
+			out = append(out, fileUse{unsure: true})
+			return
+		default:
+			for _, d := range dirs {
+				paths = append(paths, filepath.Join(d, u))
 			}
 		}
-		out = append(out, fileUse{path: filepath.Clean(p), write: write})
+		for _, p := range paths {
+			if v.glob {
+				if matches, _ := filepath.Glob(p); len(matches) > 0 {
+					for _, m := range matches {
+						out = append(out, fileUse{path: m, write: write})
+					}
+					continue
+				}
+			}
+			out = append(out, fileUse{path: filepath.Clean(p), write: write})
+		}
 	}
 	for _, c := range sh.cmds {
-		words := unwrap(c.words, true)
-		if len(words) > 0 && words[0] == "cd" {
-			if to, ok := cdTarget(words, dir); ok {
-				dir = to
-			}
+		words := unwrap(staticWords(c.words), true)
+		off := len(c.words) - len(words)
+		prog := ""
+		if len(words) > 0 {
+			prog = filepath.Base(words[0])
+		}
+		switch prog {
+		case "cd", "pushd", "popd":
+			targets, ok := cdTargets(prog, c.words[off+1:], dirs)
+			lost = lost || !ok
+			dirs = addDirs(dirs, targets)
 			continue
 		}
-		write := len(words) > 0 && writers[words[0]]
-		if len(words) > 0 && words[0] == "sed" {
+		write := writers[prog]
+		if prog == "sed" {
 			for _, w := range words[1:] {
 				if strings.HasPrefix(w, "-i") || strings.HasPrefix(w, "--in-place") {
 					write = true
 				}
 			}
 		}
-		for i, w := range words {
-			if i == 0 {
-				continue
-			}
-			if strings.HasPrefix(w, "-") {
-				_, v, ok := strings.Cut(w, "=")
+		for k := 1; k < len(words); k++ {
+			raw := c.words[off+k]
+			if strings.HasPrefix(words[k], "-") {
+				_, v, ok := strings.Cut(raw, "=")
 				if !ok {
 					continue
 				}
-				w = v
+				raw = v
 			}
-			add(w, write)
+			add(raw, write)
 		}
 		for _, r := range c.redirs {
 			add(r.target, r.out)
 		}
+	}
+	return out
+}
+
+// staticWords are words as the shell passes them where it can tell
+// (quotes and escapes out), else as written.
+func staticWords(words []string) []string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = shellWord(w).text
 	}
 	return out
 }
@@ -478,22 +523,27 @@ func pathRuleTool(r rule) bool {
 
 // allowBash is the first Bash allow rule in rs used to approve a command, when
 // every part of it is approved: by a rule, or as a cd that stays in the
-// repo. A command with parts no rule can vouch for (subshells,
-// substitutions, here-docs, loops, a file it writes or reads by a
-// redirect) isn't approved.
+// repo from every folder the line could be in. A command with parts no
+// rule can vouch for (subshells, substitutions, here-docs, loops, a file
+// it writes or reads by a redirect) isn't approved.
 func allowBash(rs []rule, command, cwd, repoDir string) string {
 	sh := parseShell(command)
 	if sh.complex || len(sh.cmds) == 0 {
 		return ""
 	}
 	first := ""
-	dir, moved, git := cwd, false, false
+	home := realPath(cwd)
+	dirs, moved, git := []string{home}, false, false
 	for _, c := range sh.cmds {
 		if len(c.redirs) > 0 {
 			return ""
 		}
 		words := unwrap(c.words, false)
-		if len(words) > 0 && words[0] == "git" {
+		prog := ""
+		if len(words) > 0 {
+			prog = shellWord(words[0]).text
+		}
+		if prog == "git" {
 			git = true
 		}
 		used := ""
@@ -509,16 +559,18 @@ func allowBash(rs []rule, command, cwd, repoDir string) string {
 				break
 			}
 		}
-		if len(words) > 0 && words[0] == "cd" {
-			to, ok := cdTarget(words, dir)
-			if !ok {
-				return ""
+		if prog == "cd" || prog == "pushd" || prog == "popd" {
+			targets, ok := cdTargets(prog, words[1:], dirs)
+			stays := ok
+			for _, to := range targets {
+				moved = moved || to != home
+				stays = stays && within(to, realPath(repoDir))
 			}
-			if to != realPath(dir) {
+			if !ok {
 				moved = true
 			}
-			dir = to
-			if used == "" && within(to, realPath(repoDir)) {
+			dirs = addDirs(dirs, targets)
+			if used == "" && stays {
 				continue // a cd that stays in the repo needs no rule
 			}
 		}
@@ -535,35 +587,132 @@ func allowBash(rs []rule, command, cwd, repoDir string) string {
 	return first
 }
 
-// cdTarget is where `cd <dir>` goes from dir, symlinks resolved; not ok
-// for a cd whose target it can't know.
-func cdTarget(words []string, dir string) (string, bool) {
-	if len(words) != 2 {
-		return "", false
+// cdTargets are the folders a cd, pushd or popd with these arguments
+// could lead to from any of dirs, symlinks resolved; not ok when it can't
+// tell (cd -, popd, a target the shell would expand).
+func cdTargets(prog string, args []string, dirs []string) ([]string, bool) {
+	if prog == "popd" {
+		return nil, false
 	}
-	to, ok := plainWord(words[1])
-	if !ok || to == "" || to == "-" || strings.ContainsAny(to, "~$*?[") {
-		return "", false
+	for len(args) > 0 && (args[0] == "-L" || args[0] == "-P" || args[0] == "-e" || args[0] == "-@" || args[0] == "--") {
+		args = args[1:]
 	}
-	if !filepath.IsAbs(to) {
-		to = filepath.Join(dir, to)
+	var to string
+	switch {
+	case len(args) == 0 && prog == "cd":
+		to = "~"
+	case len(args) != 1:
+		return nil, false
+	default:
+		v := shellWord(args[0])
+		if v.dynamic || v.glob || v.brace || v.text == "" || v.text == "-" ||
+			(prog == "pushd" && (strings.HasPrefix(v.text, "+") || strings.HasPrefix(v.text, "-"))) {
+			return nil, false
+		}
+		to = v.text
 	}
-	return realPath(to), true
+	if to == "~" || strings.HasPrefix(to, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, false
+		}
+		to = filepath.Join(home, strings.TrimPrefix(to, "~"))
+	} else if strings.HasPrefix(to, "~") {
+		return nil, false
+	}
+	if filepath.IsAbs(to) {
+		return []string{realPath(to)}, true
+	}
+	var out []string
+	for _, d := range dirs {
+		out = append(out, realPath(filepath.Join(d, to)))
+	}
+	return out, true
 }
 
-// plainWord is a word with its quotes taken out, when it has nothing for
-// the shell to expand.
-func plainWord(w string) (string, bool) {
-	if len(w) >= 2 && w[0] == '\'' && w[len(w)-1] == '\'' && !strings.Contains(w[1:len(w)-1], "'") {
-		return w[1 : len(w)-1], true
+// addDirs adds folders to a set of them.
+func addDirs(dirs, more []string) []string {
+	for _, d := range more {
+		if !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
 	}
-	if len(w) >= 2 && w[0] == '"' && w[len(w)-1] == '"' {
-		w = w[1 : len(w)-1]
+	return dirs
+}
+
+// word is what the shell makes of one word when it can tell: quotes and
+// escapes taken out. dynamic: it has $ or ` the shell would expand (text
+// is then the word as written); glob: an unquoted * ? or [; brace: an
+// unquoted {…,…} or {a..b}.
+type word struct {
+	text                 string
+	dynamic, glob, brace bool
+}
+
+func shellWord(w string) word {
+	var b strings.Builder
+	var out word
+	dynamic := word{text: w, dynamic: true}
+	for i := 0; i < len(w); {
+		c := w[i]
+		switch {
+		case c == '\\':
+			if i+1 < len(w) {
+				b.WriteByte(w[i+1])
+			}
+			i += 2
+		case c == '\'':
+			j := strings.IndexByte(w[i+1:], '\'')
+			if j < 0 {
+				return dynamic
+			}
+			b.WriteString(w[i+1 : i+1+j])
+			i += j + 2
+		case c == '$' && i+1 < len(w) && w[i+1] == '\'':
+			j := strings.IndexByte(w[i+2:], '\'')
+			if j < 0 || strings.Contains(w[i+2:i+2+j], `\`) {
+				return dynamic // $'…' with escapes isn't worked out here
+			}
+			b.WriteString(w[i+2 : i+2+j])
+			i += j + 3
+		case c == '"':
+			i++
+			for i < len(w) && w[i] != '"' {
+				if w[i] == '\\' && i+1 < len(w) && strings.IndexByte("$`\"\\\n", w[i+1]) >= 0 {
+					b.WriteByte(w[i+1])
+					i += 2
+					continue
+				}
+				if w[i] == '$' || w[i] == '`' {
+					return dynamic
+				}
+				b.WriteByte(w[i])
+				i++
+			}
+			if i >= len(w) {
+				return dynamic
+			}
+			i++
+		case c == '$' || c == '`':
+			return dynamic
+		case c == '*' || c == '?' || c == '[':
+			out.glob = true
+			b.WriteByte(c)
+			i++
+		case c == '{':
+			rest := w[i+1:]
+			if end := strings.IndexByte(rest, '}'); end > 0 && (strings.Contains(rest[:end], ",") || strings.Contains(rest[:end], "..")) {
+				out.brace = true
+			}
+			b.WriteByte(c)
+			i++
+		default:
+			b.WriteByte(c)
+			i++
+		}
 	}
-	if strings.ContainsAny(w, "'\"\\$`") {
-		return "", false
-	}
-	return w, true
+	out.text = b.String()
+	return out
 }
 
 // bashMatches reports whether a Bash rule's specifier takes one command:
@@ -589,8 +738,8 @@ func bashMatches(spec, command string) bool {
 
 // unwrap strips what Claude Code strips before matching a Bash rule: the
 // wrappers timeout, time, nice, nohup, stdbuf, command, builtin, noglob
-// and a bare xargs; with assignments, leading VAR=value too (a deny
-// matches past any assignment; an allow past none, here).
+// and a bare xargs; with assignments (for a deny or ask, which match past
+// any), leading VAR=value too, and exec and env with what they set.
 func unwrap(words []string, assignments bool) []string {
 	for len(words) > 0 {
 		w := words[0]
@@ -621,6 +770,31 @@ func unwrap(words []string, assignments bool) []string {
 		case "xargs":
 			if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
 				return words
+			}
+		case "exec":
+			if !assignments {
+				return words
+			}
+			rest = skipFlags(rest, []string{"-a"})
+		case "env":
+			if !assignments {
+				return words
+			}
+		envArgs:
+			for len(rest) > 0 {
+				switch f := rest[0]; {
+				case f == "-i" || f == "-" || f == "-0" || f == "-v" || f == "--" ||
+					f == "--ignore-environment" || f == "--null" || f == "--debug" || strings.HasPrefix(f, "--unset="):
+					rest = rest[1:]
+				case f == "-u" && len(rest) > 1:
+					rest = rest[2:]
+				case strings.HasPrefix(f, "-"):
+					return words // -S, -C and the like: not followed
+				case assignment.MatchString(f):
+					rest = rest[1:]
+				default:
+					break envArgs
+				}
 			}
 		default:
 			return words
@@ -653,9 +827,15 @@ func runsOtherCommands(words []string) bool {
 	if len(words) == 0 {
 		return false
 	}
-	switch words[0] {
-	case "watch", "setsid", "ionice", "flock":
+	switch filepath.Base(shellWord(words[0]).text) {
+	case "watch", "setsid", "ionice", "flock", "env", "xargs", "exec", "eval", "source", ".", "sudo":
 		return true
+	case "bash", "sh", "zsh", "dash", "ksh":
+		for _, w := range words[1:] {
+			if strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.Contains(w, "c") {
+				return true
+			}
+		}
 	case "find":
 		for _, w := range words[1:] {
 			switch w {
@@ -746,11 +926,18 @@ func pathMatches(spec, path, repoDir string, strict bool) (match, viaDir bool) {
 		fixed++
 	}
 	dir := filepath.Join(append([]string{base}, segs[:fixed]...)...)
-	re, err := globRegexp(strings.Join(segs[fixed:], "/"))
+	re, err := globRegexp(strings.Join(segs[fixed:], "/"), strict)
 	if err != nil {
 		return false, false
 	}
+	if strict {
+		// A deny or ask folds case: macOS's disks usually do.
+		path = strings.ToLower(path)
+	}
 	for _, d := range uniq(dir, realPath(dir)) {
+		if strict {
+			d = strings.ToLower(d)
+		}
 		rel, err := filepath.Rel(d, path)
 		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
 			continue
@@ -776,9 +963,13 @@ func uniq(a, b string) []string {
 }
 
 // globRegexp turns a gitignore glob into an expression over a slash path:
-// * and ? stay within a folder, ** crosses folders, [..] is a class.
-func globRegexp(glob string) (*regexp.Regexp, error) {
+// * and ? stay within a folder, ** crosses folders, [..] is a class;
+// with foldCase, case is ignored.
+func globRegexp(glob string, foldCase bool) (*regexp.Regexp, error) {
 	var b strings.Builder
+	if foldCase {
+		b.WriteString("(?i)")
+	}
 	b.WriteString("^")
 	segs := strings.Split(glob, "/")
 	for i, s := range segs {
@@ -860,7 +1051,7 @@ func parseShell(command string) shell {
 	var word strings.Builder
 	inWord, redirect := false, ""
 	lastOp := ""
-	var heredocs []string // delimiters of here-docs whose bodies come next
+	var heredocs []heredoc // here-docs whose bodies come next
 
 	endWord := func() {
 		if !inWord {
@@ -870,14 +1061,9 @@ func parseShell(command string) shell {
 		word.Reset()
 		inWord = false
 		if redirect == "<<" {
-			// A here-doc: its body, from the next line, is text.
-			d := strings.TrimPrefix(w, "-")
-			if u, ok := plainWord(d); ok {
-				d = u
-			} else {
-				d = strings.Trim(d, `'"`)
-			}
-			heredocs = append(heredocs, d)
+			// A here-doc: its body comes from the next line.
+			dash := strings.HasPrefix(w, "-")
+			heredocs = append(heredocs, hereDelimiter(strings.TrimPrefix(w, "-"), dash))
 			redirect = ""
 			return
 		}
@@ -993,16 +1179,30 @@ func parseShell(command string) shell {
 			endCmd(string(c))
 			i++
 			if c == '\n' {
-				for _, d := range heredocs {
-					for i < len(s) {
-						line, _, _ := strings.Cut(s[i:], "\n")
-						i += len(line) + 1
-						if strings.TrimLeft(line, "\t") == d {
-							break
+				for _, h := range heredocs {
+					body, end, found := hereBody(s, i, h)
+					i = end
+					if !found {
+						sh.uncertain = true // it swallows the rest
+					}
+					if !h.quoted {
+						// An unquoted body runs its substitutions.
+						for k := 0; k < len(body); k++ {
+							switch {
+							case body[k] == '\\':
+								k++
+							case body[k] == '$' && k+1 < len(body) && body[k+1] == '(':
+								e, ok := substitutionEnd(body, k)
+								nested(inside(body, k+2, e, ok), ok)
+								k = e - 1
+							case body[k] == '`':
+								e, ok := backquoteEnd(body, k)
+								nested(inside(body, k+1, e, ok), ok)
+								k = e - 1
+							}
 						}
 					}
 				}
-				i = min(i, len(s))
 				heredocs = nil
 			}
 		case c == '&' && i+1 < len(s) && s[i+1] == '&':
@@ -1063,6 +1263,41 @@ func parseShell(command string) shell {
 	return sh
 }
 
+// heredoc is a here-doc's delimiter as the shell reads it (quotes out),
+// whether its body is text (a quoted delimiter) and whether leading tabs
+// are dropped (<<-).
+type heredoc struct {
+	delim        string
+	quoted, dash bool
+}
+
+func hereDelimiter(w string, dash bool) heredoc {
+	return heredoc{
+		delim:  strings.NewReplacer(`'`, "", `"`, "", `\`, "").Replace(w),
+		quoted: strings.ContainsAny(w, `'"\`),
+		dash:   dash,
+	}
+}
+
+// hereBody is the body of a here-doc that starts at i, where the text
+// after it starts, and whether its delimiter line was found.
+func hereBody(s string, i int, h heredoc) (body string, end int, found bool) {
+	start := i
+	for i < len(s) {
+		line, _, _ := strings.Cut(s[i:], "\n")
+		lineStart := i
+		i = min(i+len(line)+1, len(s))
+		l := line
+		if h.dash {
+			l = strings.TrimLeft(l, "\t")
+		}
+		if l == h.delim {
+			return s[start:lineStart], i, true
+		}
+	}
+	return s[start:], len(s), false
+}
+
 // addCmd adds a simple command, taking off the shell's keywords: a loop
 // or a condition can't be vouched for, but the commands in it are still
 // seen.
@@ -1082,7 +1317,80 @@ keywords:
 	}
 	if len(c.words) > 0 || len(c.redirs) > 0 {
 		sh.cmds = append(sh.cmds, c)
+		sh.innerCommands(c)
 	}
+}
+
+// innerCommands adds the command lines a command runs from its arguments
+// (sh -c '…', eval …), and marks the line uncertain where it can't see
+// into what runs (a dynamic string, source of a dynamic file, env -S).
+func (sh *shell) innerCommands(c shellCmd) {
+	static := staticWords(c.words)
+	words := unwrap(static, true)
+	off := len(static) - len(words)
+	if len(words) == 0 {
+		return
+	}
+	arg := func(k int) word { return shellWord(c.words[off+k]) }
+	switch filepath.Base(words[0]) {
+	case "bash", "sh", "zsh", "dash", "ksh":
+		for k := 1; k < len(words); k++ {
+			w := words[k]
+			switch {
+			case w == "-o" || w == "+o" || w == "-O" || w == "+O" || w == "--rcfile" || w == "--init-file":
+				k++
+			case strings.HasPrefix(w, "--"):
+				if w == "--" {
+					return
+				}
+			case strings.HasPrefix(w, "-") || strings.HasPrefix(w, "+"):
+				if strings.Contains(w[1:], "c") {
+					sh.complex = true
+					if k+1 >= len(words) {
+						sh.uncertain = true
+						return
+					}
+					sh.nest(arg(k + 1))
+					return
+				}
+			default:
+				return // a script: what's in it isn't seen (nor by Claude Code)
+			}
+		}
+	case "eval":
+		sh.complex = true
+		var parts []string
+		for k := 1; k < len(words); k++ {
+			v := arg(k)
+			if v.dynamic {
+				sh.uncertain = true
+				return
+			}
+			parts = append(parts, v.text)
+		}
+		sh.nest(word{text: strings.Join(parts, " ")})
+	case "source", ".":
+		sh.complex = true
+		if len(words) < 2 || arg(1).dynamic {
+			sh.uncertain = true
+		}
+	case "env":
+		// unwrap leaves env only before what it can't follow: -S, -C.
+		if len(words) > 1 {
+			sh.complex, sh.uncertain = true, true
+		}
+	}
+}
+
+// nest adds the commands of a command line given as one word.
+func (sh *shell) nest(v word) {
+	if v.dynamic {
+		sh.uncertain = true
+		return
+	}
+	in := parseShell(v.text)
+	sh.cmds = append(sh.cmds, in.cmds...)
+	sh.uncertain = sh.uncertain || in.uncertain
 }
 
 func binaryOp(op string) bool { return op == "&&" || op == "||" || op == "|" || op == "|&" }
@@ -1104,14 +1412,15 @@ func allDigits(s string) bool {
 // bodies inside it are skipped whole, so a quoted ) doesn't end it.
 func substitutionEnd(s string, i int) (int, bool) {
 	depth := 1
-	var heredocs []string // delimiters of here-docs whose bodies come next
+	var heredocs []heredoc // here-docs whose bodies come next
 	for j := i + 2; j < len(s); {
 		switch c := s[j]; {
 		case c == '\\':
 			j += 2
 		case strings.HasPrefix(s[j:], "<<") && !strings.HasPrefix(s[j:], "<<<"):
 			k := j + 2
-			if k < len(s) && s[k] == '-' {
+			dash := k < len(s) && s[k] == '-'
+			if dash {
 				k++
 			}
 			for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
@@ -1121,25 +1430,19 @@ func substitutionEnd(s string, i int) (int, bool) {
 			for k < len(s) && strings.IndexByte(" \t\n;&|()<>", s[k]) < 0 {
 				k++
 			}
-			if d := strings.TrimPrefix(strings.Trim(s[from:k], `'"`), "\\"); d != "" {
-				heredocs = append(heredocs, d)
+			if h := hereDelimiter(s[from:k], dash); h.delim != "" {
+				heredocs = append(heredocs, h)
 			}
 			j = k
 		case c == '\n' && len(heredocs) > 0:
 			j++
-			for _, d := range heredocs {
-				for {
-					if j >= len(s) {
-						return len(s), false
-					}
-					line, _, _ := strings.Cut(s[j:], "\n")
-					j += len(line) + 1
-					if strings.TrimLeft(line, "\t") == d {
-						break
-					}
+			for _, h := range heredocs {
+				_, end, found := hereBody(s, j, h)
+				if !found {
+					return len(s), false
 				}
+				j = end
 			}
-			j = min(j, len(s))
 			heredocs = nil
 		case c == '\'':
 			k := strings.IndexByte(s[j+1:], '\'')

@@ -398,3 +398,137 @@ func TestDecideReadsAHereDocInsideASubstitutionAsText(t *testing.T) {
 		t.Errorf("then rm: Decide = %q, want deny", got)
 	}
 }
+
+// Round 2: every way the reviewer found past a deny. want is "deny",
+// "ask", "allow", "" or "deny|ask" (either, but never allow).
+type probe struct {
+	p        Permissions
+	cwd, cmd string
+	want     string
+}
+
+func runProbes(t *testing.T, repo string, cases []probe) {
+	t.Helper()
+	for _, c := range cases {
+		got, why := c.p.decide("Bash", bash(c.cmd), c.cwd, repo)
+		if got != c.want && !(c.want == "deny|ask" && (got == "deny" || got == "ask")) {
+			t.Errorf("allow %v deny %v, from %s, %q: decide = %q (%s), want %s", c.p.Allow, c.p.Deny, c.cwd, c.cmd, got, why, c.want)
+		}
+	}
+}
+
+func probeRepo(t *testing.T) (repo, other string) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	repo = filepath.Join(root, "backend")
+	os.MkdirAll(filepath.Join(repo, "sub"), 0o755)
+	os.WriteFile(filepath.Join(repo, ".env"), []byte("x"), 0o600)
+	other = filepath.Join(root, "other")
+	os.MkdirAll(other, 0o755)
+	return repo, other
+}
+
+var (
+	bareRead  = Permissions{Allow: []string{"Bash"}, Deny: []string{"Read(.env)"}}
+	rulesRead = Permissions{Allow: []string{"Bash(cat *)", "Bash(cd *)", "Bash(false)", "Bash(true)", "Bash(echo *)",
+		"Bash(xargs *)", "Bash(env *)", "Bash(bash *)", "Bash(head *)"}, Deny: []string{"Read(.env)"}}
+	bareRm = Permissions{Allow: []string{"Bash"}, Deny: []string{"Bash(rm *)"}}
+)
+
+// 1: a cd may not run, or not last; one it can't follow loses the folder.
+func TestDecideChecksWordsInEveryFolderACdCouldLeave(t *testing.T) {
+	repo, other := probeRepo(t)
+	sub := filepath.Join(repo, "sub")
+	anchored := Permissions{Allow: []string{"Bash"}, Deny: []string{"Read(/.env)"}}
+	runProbes(t, repo, []probe{
+		{rulesRead, repo, "false && cd " + other + "; cat .env", "deny"},
+		{rulesRead, repo, "cd " + other + " | true; cat .env", "deny"},
+		{rulesRead, repo, "cd " + other + " & cat .env", "deny"},
+		{rulesRead, repo, "cd /nonexistent-xyz; cat .env", "deny"},
+		{bareRead, repo, "(cd " + other + "); cat .env", "deny"},
+		{bareRead, repo, "echo $(cd " + other + "); cat .env", "deny"},
+		{anchored, sub, `cd "$(git rev-parse --show-toplevel)" && cat .env`, "ask"},
+		{anchored, sub, "cd - && cat .env", "ask"},
+		{anchored, sub, "pushd .. && cat .env", "deny"},
+		{anchored, sub, "popd && cat .env", "ask"},
+		{anchored, sub, "cd $X; cat .env", "ask"},
+		{bareRead, repo, "cd .. && cat backend/.env", "deny"},
+		{rulesRead, repo, "cd sub && cat x", "allow"},
+		{anchored, sub, "cd /abs/path && cat " + filepath.Join(repo, "x"), "allow"}, // absolute words don't depend on the folder
+	})
+}
+
+// 2: brace expansion.
+func TestDecideDoesntTrustBraceWords(t *testing.T) {
+	repo, _ := probeRepo(t)
+	runProbes(t, repo, []probe{
+		{rulesRead, repo, "cat {.env,x}", "deny|ask"},
+		{rulesRead, repo, "cat .e{n,}v", "deny|ask"},
+		{rulesRead, repo, "cat {a..c}", "deny|ask"},
+	})
+}
+
+// 3: here-docs: an unquoted body runs its substitutions; a body whose end
+// isn't found swallows what follows.
+func TestDecideReadsHereDocBodiesAsTheShellDoes(t *testing.T) {
+	repo, _ := probeRepo(t)
+	runProbes(t, repo, []probe{
+		{bareRm, repo, "echo \"$(cat <<EOF\n$(rm x)\nEOF\n)\"", "deny|ask"},
+		{bareRm, repo, "cat <<EOF\n$(rm x)\nEOF", "deny|ask"},
+		{bareRm, repo, "cat <<EOF\n`rm x`\nEOF", "deny|ask"},
+		{bareRm, repo, "cat <<E\"O\"F\nx\nEOF\nrm y", "deny"},
+		{bareRm, repo, "cat <<EOF\nx\nrm y", "deny|ask"},     // no end
+		{bareRm, repo, "cat <<'EOF'\n$(rm x)\nEOF", "allow"}, // a quoted delimiter: the body is text
+		{bareRm, repo, "cat <<\\EOF\n$(rm x)\nEOF", "allow"},
+		{bareRm, repo, "cat <<-EOF\n\tx\n\tEOF\nrm y", "deny"},
+		{bareRm, repo, "cat <<A <<B\nx\nA\ny\nB\nrm z", "deny"},
+	})
+}
+
+// 4: the program however it's written, and commands inside strings.
+func TestDecideFindsTheProgramHoweverItsWritten(t *testing.T) {
+	repo, _ := probeRepo(t)
+	runProbes(t, repo, []probe{
+		{bareRm, repo, `"rm" -rf x`, "deny"},
+		{bareRm, repo, `'rm' -rf x`, "deny"},
+		{bareRm, repo, `\rm -rf x`, "deny"},
+		{bareRm, repo, `r''m -rf x`, "deny"},
+		{bareRm, repo, `$'rm' -rf x`, "deny"},
+		{bareRm, repo, `/bin/rm -rf x`, "deny"},
+		{bareRm, repo, `bash -c 'rm -rf x'`, "deny"},
+		{bareRm, repo, `sh -c "rm -rf x"`, "deny"},
+		{bareRm, repo, `bash -lc 'cd /tmp && rm -rf x'`, "deny"},
+		{bareRm, repo, `eval "rm -rf x"`, "deny"},
+		{bareRm, repo, `exec rm -rf x`, "deny"},
+		{bareRm, repo, `env rm -rf x`, "deny"},
+		{bareRm, repo, `env -i FOO=1 rm -rf x`, "deny"},
+		{bareRm, repo, `bash -c "$CMD"`, "ask"},
+		{bareRm, repo, `eval $CMD`, "ask"},
+		{bareRm, repo, `source $F`, "ask"},
+		{bareRm, repo, `env -S 'rm x'`, "ask"},
+		{bareRead, repo, `bash -c 'cat .env'`, "deny"},
+		{rulesRead, repo, `bash -c 'cat .env'`, "deny"},
+		{rulesRead, repo, `cat .ENV`, "deny"}, // macOS folds case
+		{rulesRead, repo, `cat ".e"nv`, "deny"},
+		{rulesRead, repo, `cat $'.env'`, "deny"},
+		// A wildcard allow can't approve what these run.
+		{rulesRead, repo, `bash -c 'echo hi'`, ""},
+		{rulesRead, repo, `env X=1 make`, ""},
+		{rulesRead, repo, `xargs -n1 make`, ""},
+		{rulesRead, repo, `bash script.sh`, "allow"},
+	})
+}
+
+func TestDecideFoldsCaseForDenies(t *testing.T) {
+	s := rules([]string{"Read"}, []string{"Read(.env)", "Edit(/Migrations/**)"}, nil)
+	if got := Decide(s, "Read", map[string]any{"file_path": "/r/sub/.ENV"}, "/r"); got != "deny" {
+		t.Errorf(".ENV: Decide = %q, want deny", got)
+	}
+	if got := Decide(s, "Write", map[string]any{"file_path": "/r/migrations/1.sql"}, "/r"); got != "deny" {
+		t.Errorf("migrations: Decide = %q, want deny", got)
+	}
+	// An allow stays exact.
+	s = rules([]string{"Edit(src/**)"}, nil, nil)
+	if got := Decide(s, "Edit", map[string]any{"file_path": "/r/SRC/a.go"}, "/r"); got != "" {
+		t.Errorf("SRC: Decide = %q, want no decision", got)
+	}
+}
