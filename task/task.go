@@ -32,8 +32,8 @@ type Worktree struct {
 	Number       int       // WISP_NUMBER, given at first setup; 0 until then
 	LastActivity time.Time // the last status change or focus in its session
 	TaskName     string    // its task's tmux session name
-	Folder       string    // its session's folder: the worktree, or the task folder
-	InTask       bool      // it shares a task's session with other repos
+	Folder       string    // its task's folder (the worktree itself in the old layout)
+	InTask       bool      // false only for a record from the old layout, its own session
 }
 
 // Qualified is the name that always works: repo/name.
@@ -44,14 +44,9 @@ func (w *Worktree) Qualified() string {
 	return w.RepoName + "/" + w.Name
 }
 
-// SessionName returns the tmux session name for this worktree: repo/name
-// on its own, the task's name in a task.
-func (w *Worktree) SessionName() string {
-	if w.TaskName != "" {
-		return w.TaskName
-	}
-	return w.Qualified()
-}
+// SessionName returns the tmux session name for this worktree: its task's
+// name (repo/name for a record from the old layout, as it was made).
+func (w *Worktree) SessionName() string { return w.TaskName }
 
 var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
@@ -62,8 +57,10 @@ func ValidateName(name string) error {
 	return nil
 }
 
-// Create inserts the worktree and its task row in one transaction,
-// filling in ID and SessionID.
+// Create records a worktree in the old layout, as its own session named
+// repo/name with the worktree as its folder, filling in ID and TaskID. Only
+// records brought in from before tasks are made this way (Import, Adopt),
+// for wisp migrate to move; wisp add makes tasks, through CreateInTask.
 func Create(st *store.Store, w *Worktree) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
@@ -81,7 +78,7 @@ func Create(st *store.Store, w *Worktree) error {
 
 	taskID, id := store.NewID(), store.NewID()
 	if _, err := tx.Exec("INSERT INTO tasks (id, tmux_name, folder, stopped) VALUES (?, ?, ?, ?)",
-		taskID, w.SessionName(), w.Path, w.Archived); err != nil {
+		taskID, w.Qualified(), w.Path, w.Archived); err != nil {
 		return fmt.Errorf("session for '%s': %w", w.Qualified(), err)
 	}
 	if _, err := tx.Exec(`INSERT INTO worktrees
@@ -94,7 +91,7 @@ func Create(st *store.Store, w *Worktree) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	w.ID, w.TaskID, w.TaskName, w.Folder = id, taskID, w.SessionName(), w.Path
+	w.ID, w.TaskID, w.TaskName, w.Folder = id, taskID, w.Qualified(), w.Path
 	return nil
 }
 

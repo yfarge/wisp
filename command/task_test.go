@@ -2,6 +2,9 @@ package command
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"wisp/config"
@@ -37,6 +40,8 @@ func TestATaskHasOneAgentWindowAndEachRepos(t *testing.T) {
 	}
 }
 
+// A task's repo sets up in repo:setup; a record from the old layout, whose
+// session may still be running, keeps its setup window.
 func TestSetupWindowNames(t *testing.T) {
 	m := taskMembers()
 	lone := &task.Worktree{Name: "x", RepoName: "backend"}
@@ -77,4 +82,78 @@ func TestFindRepoTriesHereThenBesideItThenRecords(t *testing.T) {
 	if got, _ := findRepo("tools", "", known, isRepo); got != "/other/tools" {
 		t.Errorf("outside a repo: %q", got)
 	}
+}
+
+// A wait_for_setup window waits for setup only when the repo has setup,
+// and a window with no command stays a plain shell.
+func TestARepoWindowWaitsForSetupOnlyWhenThereIsSetup(t *testing.T) {
+	cfg := &config.Config{
+		Windows: []config.Window{
+			{Name: "server", Command: "pnpm dev", WaitForSetup: true},
+			{Name: "shell", WaitForSetup: true},
+		},
+	}
+	w := taskMembers()[0]
+
+	got := repoWindows(cfg, w, "/bin/ws", true)
+	want := []winSpec{
+		{"backend:server", w.Path, "'/bin/ws' setup --wait 'backend/ENG-1' && pnpm dev"},
+		{"backend:shell", w.Path, ""},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("with setup: got %v\nwant %v", got, want)
+	}
+	if plain := repoWindows(cfg, w, "/bin/ws", false); plain[0].cmd != "pnpm dev" {
+		t.Errorf("with no setup configured, server window = %q, want pnpm dev", plain[0].cmd)
+	}
+}
+
+// openSandboxWindows opens windows in a new session on the sandbox's
+// tmux server.
+func openSandboxWindows(t *testing.T, s *sandbox, session, id string, env map[string]string, specs []winSpec) {
+	t.Helper()
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	if err := openWindows(session, id, env, specs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenWindowsSetsTheSessionEnvironment(t *testing.T) {
+	s := newSandbox(t, "")
+	dir := t.TempDir()
+	openSandboxWindows(t, s, "feat", "", map[string]string{"WISP_NUMBER": "3"}, []winSpec{{"a", dir, ""}, {"b", dir, ""}})
+	if got := s.tmux("show-environment", "-t", "=feat", "WISP_NUMBER"); got != "WISP_NUMBER=3" {
+		t.Errorf("session environment = %q, want WISP_NUMBER=3", got)
+	}
+}
+
+// An agent's hook reads @ws_session as soon as the agent starts, so the
+// session has it before any window's command runs.
+func TestOpenWindowsTagsTheSessionBeforeCommandsRun(t *testing.T) {
+	s := newSandbox(t, "")
+	dir := t.TempDir()
+	out := filepath.Join(dir, "seen")
+	read := fmt.Sprintf("tmux -L %s show-options -v -t =feat: @ws_session > %s", s.sock, out)
+	openSandboxWindows(t, s, "feat", "abcd2345", nil, []winSpec{{"a", dir, read}})
+	s.waitFor("the window's command to run", func() bool {
+		got, _ := os.ReadFile(out)
+		return len(got) > 0
+	})
+	if got, _ := os.ReadFile(out); strings.TrimSpace(string(got)) != "abcd2345" {
+		t.Errorf("the window's command saw @ws_session = %q", got)
+	}
+}
+
+// With base-index 1 in tmux.conf there is no window 0; a session still
+// gets its windows named, its commands run and its first window current.
+func TestOpenWindowsWorksWithAnyBaseIndex(t *testing.T) {
+	s := newSandbox(t, "")
+	s.tmux("set-option", "-g", "base-index", "1")
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "ran")
+	openSandboxWindows(t, s, "feat", "", nil, []winSpec{{"a", dir, "touch " + mark}, {"backend:b", dir, ""}})
+	if got := s.tmux("list-windows", "-t", "=feat:", "-F", "#{window_name} #{window_active}"); got != "a 1\nbackend:b 0" {
+		t.Errorf("windows and which is current = %q, want a (current) and backend:b", got)
+	}
+	s.waitFor("the first window's command to run", func() bool { return exists(mark) })
 }

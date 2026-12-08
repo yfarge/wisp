@@ -14,7 +14,7 @@ func TestPruneCandidates(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	old, recent := now.AddDate(0, 0, -45), now.AddDate(0, 0, -5)
 	ws := func(name string, archived, missing bool, activity time.Time) *task.Worktree {
-		return &task.Worktree{Name: name, RepoName: "backend", Path: "/wt/" + name, Archived: archived, Missing: missing, LastActivity: activity}
+		return &task.Worktree{Name: name, RepoName: "backend", TaskName: name, Path: "/wt/" + name, Archived: archived, Missing: missing, LastActivity: activity}
 	}
 	all := []*task.Worktree{
 		ws("dormant", false, false, old),
@@ -23,7 +23,7 @@ func TestPruneCandidates(t *testing.T) {
 		ws("adopted", true, false, time.Time{}),
 		ws("gone", false, true, time.Time{}),
 	}
-	live := map[string]bool{"backend/running": true}
+	live := map[string]bool{"running": true}
 	commits := map[string]time.Time{"/wt/adopted": old, "/wt/busy": old, "/wt/dormant": old}
 	isWorktree := func(p string) bool { return p != "/wt/gone" }
 	got := pruneCandidates(all, live, func(p string) time.Time { return commits[p] }, isWorktree, now, 30*24*time.Hour)

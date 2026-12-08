@@ -69,8 +69,9 @@ func isAgent(command string, allow []string) bool {
 	return false
 }
 
-// setupWindowName is the window a workspace's setup runs in: setup, or
-// repo:setup in a task, where each repo's runs side by side.
+// setupWindowName is the window a worktree's setup runs in: repo:setup,
+// so each repo's runs side by side. A record from the old layout, whose
+// session may still be running from before migrate, keeps its setup.
 func setupWindowName(w *task.Worktree) string {
 	if w.InTask {
 		return w.RepoName + ":setup"
@@ -137,12 +138,12 @@ func findRepo(name, current string, known map[string]string, isRepo func(string)
 	return "", fmt.Errorf("can't find the %s repo: run wisp add from it or from a repo beside it", name)
 }
 
-// addTask is `wisp add <name> --repos a,b`: a task folder holding a worktree
-// of each repo, one session with the agent at the task folder and each
+// addTask is wisp add: a task folder holding a worktree of each repo, one
+// session named after the task with the agent at the task folder and each
 // repo's windows, and each repo's setup in its own window, side by side.
 // Repos already in the task are skipped, so this also adds a repo to a
 // task, running or not.
-func addTask(name string, repos []string, baseRef string, noAttach bool) {
+func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	if err := task.ValidateName(name); err != nil {
 		fatal("%v", err)
 	}
@@ -213,14 +214,22 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 		if err := runHooks("before-workspace-create", cfg, hooks, dir, env); err != nil {
 			fatal("%v", err)
 		}
+		// The record comes before the worktree: a record that can't be
+		// saved then leaves no worktree or branch behind, and once both
+		// exist, wisp remove can clean up after any later step that fails.
+		// If the worktree can't be made, the record goes again, so none
+		// points at nothing, and so does a task folder left empty.
+		if err := task.CreateInTask(st, w, folder); err != nil {
+			fatal("%v", err)
+		}
 		if err := os.MkdirAll(folder, 0o755); err != nil {
+			task.Delete(st, w)
 			fatal("%v", err)
 		}
 		if err := worktree.CreateIn(dir, w.Path, name, baseRef); err != nil {
+			task.Delete(st, w)
+			os.Remove(folder) // only when empty
 			fatal("creating the %s worktree: %v", w.RepoName, err)
-		}
-		if err := task.CreateInTask(st, w, folder); err != nil {
-			fatal("%v", err)
 		}
 		if err := runHooks("after-worktree-create", cfg, hooks, w.Path, env); err != nil {
 			fatal("%v", err)
@@ -304,7 +313,7 @@ func addTask(name string, repos []string, baseRef string, noAttach bool) {
 			fatal("%v", err)
 		}
 	}
-	if noAttach {
+	if opt.NoAttach {
 		return
 	}
 	if err := tmux.AttachOrSwitch(name); err != nil {
@@ -334,9 +343,9 @@ func linkClaudeSettings(cfg *config.Config, folder string) {
 	}
 }
 
-// refuseRepoName keeps a task from being named like a repo: a repo's lone
-// workspaces live in <tasks_dir>/<repo>, which would be the task's folder
-// too, and removing the task would take them with it.
+// refuseRepoName keeps a task from being named like a repo, which would
+// make <task>/<repo> read either way round; in the old layout a repo's
+// worktrees also live in a folder named after it.
 func refuseRepoName(st *store.Store, name string, repos []string) error {
 	taken := slices.Contains(repos, name)
 	if all, err := task.List(st); err == nil {
@@ -345,23 +354,7 @@ func refuseRepoName(st *store.Store, name string, repos []string) error {
 		}
 	}
 	if taken {
-		return fmt.Errorf("%s is a repo's name, and its workspaces' folder; name the task something else", name)
-	}
-	return nil
-}
-
-// refuseTaskFolder is refuseRepoName the other way round: a lone
-// workspace's repo folder mustn't be a task's folder, where its worktree
-// could land on (and adopt) a task member's.
-func refuseTaskFolder(st *store.Store, repoFolder string) error {
-	all, err := task.List(st)
-	if err != nil {
-		return err
-	}
-	for _, w := range all {
-		if w.InTask && w.Folder == repoFolder {
-			return fmt.Errorf("%s is task %s's folder; a repo named %s can't keep workspaces there", repoFolder, w.TaskName, filepath.Base(repoFolder))
-		}
+		return fmt.Errorf("%s is a repo's name; name the task something else", name)
 	}
 	return nil
 }

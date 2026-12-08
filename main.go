@@ -143,8 +143,8 @@ Flags:
   -v         Verbose output (debug logging)
 
 Commands:
-  add        Create a workspace (worktree + tmux session); --repos makes a task, one
-             session over a worktree of each repo, and add inside a task's repo joins it
+  add        Create a task: a worktree of the repo you're in (or of each --repos) in one
+             tmux session; from another repo, add joins the task of that name
   remove     Remove a workspace, its worktree and folder (refuses to lose work without --force;
              the branch stays unless --delete-branch, and only if it's merged); a task's
              workspace by its full name (backend/ENG-1), or all of them with --task
@@ -168,15 +168,9 @@ Commands:
   completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
 
-Workspaces are organized by repository:
-  ~/worktrees/<repo-name>/<workspace-name>/
-
-Sessions are named <repo>/<workspace> for cross-repo isolation. A bare
-name means the workspace in the current repo, else the only one with that
-name; backend/my-feature always works.
-
-A task (wisp add ENG-1 --repos backend,frontend) keeps a worktree of each
-repo in ~/worktrees/ENG-1/<repo>/, in one session named ENG-1.
+A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
+of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.
+A worktree's full name is <repo>/<task>: backend/ENG-1.
 
 State lives in ~/.local/state/wisp/wisp.db (or $XDG_STATE_HOME/wisp/wisp.db), with a
 daily backup in backups/ beside it, the newest 7 kept.

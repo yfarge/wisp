@@ -22,7 +22,7 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	if out, err := s.wisp(s.home, "archive", "backend/gone"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	if err := os.RemoveAll(s.path("worktrees/backend/gone")); err != nil {
+	if err := os.RemoveAll(s.path("worktrees/gone/backend")); err != nil {
 		t.Fatal(err)
 	}
 

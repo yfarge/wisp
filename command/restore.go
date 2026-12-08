@@ -419,8 +419,10 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 		if len(win.Panes) == 0 {
 			continue
 		}
-		// In a task, repo:window belongs to that repo: its worktree is the
-		// fallback folder, its config window and setup apply.
+		// repo:window belongs to that repo: its worktree is the fallback
+		// folder, its config window and setup apply. A snapshot from the old
+		// layout, made before migrate, names its windows without the repo:
+		// they're all its one worktree's.
 		owner, base := windowOwner(win.Name, members)
 		root := w.Folder
 		if owner != nil {
@@ -705,9 +707,9 @@ func firstRestored(order []string, ws map[string][]*task.Worktree) string {
 	return ""
 }
 
-// buildSession creates a session that isn't running, for its workspaces
-// (one, or a task's): from its snapshot when it has one, else from
-// [[windows]]. It runs each workspace's session hooks around it, tags it
+// buildSession creates a task's session that isn't running: from its
+// snapshot when it has one, else from [[windows]], laid out as taskWindows
+// lays out a task. It runs each worktree's session hooks around it, tags it
 // and reruns failed setup. Agents are returned, not started.
 func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree, snap *restore.Snapshot, recs map[string]*restore.Record) ([]agentStart, error) {
 	w := members[0]
@@ -725,13 +727,10 @@ func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree,
 	hasSetup := func(m *task.Worktree) bool { return len(cfg.SetupFor(m.Repo)) > 0 }
 	var starts []agentStart
 	var err error
-	switch {
-	case snap != nil && len(snap.Windows) > 0:
+	if snap != nil && len(snap.Windows) > 0 {
 		starts, err = rebuild(st, cfg, members, *snap, recs, hasSetup)
-	case w.InTask:
+	} else {
 		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(members), taskWindows(cfg, members, exe(), hasSetup))
-	default:
-		err = tmux.SetupSession(w.SessionName(), w.Path, sessionWindows(cfg, w, exe(), hasSetup(w)), sessionEnv(members), w.TaskID)
 	}
 	if err != nil {
 		return starts, err

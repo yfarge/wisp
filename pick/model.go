@@ -29,7 +29,7 @@ type Actions interface {
 	// Archive stops the session and hides the workspace; Enter resumes it.
 	Archive(it *Item) error
 	Rerun(it *Item) error
-	// Create makes a workspace called name in from's repo.
+	// Create makes a task called name with from's repo, or adds the repo to it.
 	Create(from *Item, name string) error
 	// Unsaved counts uncommitted changes and unpushed commits; err says
 	// git couldn't.

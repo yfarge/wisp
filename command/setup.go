@@ -220,16 +220,6 @@ func openSetupWindow(w *task.Worktree, id int64) error {
 	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.Path, cmd, passThroughEnv())
 }
 
-// sessionWindows is the session's windows from config, with each
-// wait_for_setup window held until setup succeeds.
-func sessionWindows(cfg *config.Config, w *task.Worktree, exePath string, hasSetup bool) []tmux.WindowConfig {
-	out := make([]tmux.WindowConfig, len(cfg.Windows))
-	for i, win := range cfg.Windows {
-		out[i] = tmux.WindowConfig{Name: win.Name, Command: waitWrap(win, w, exePath, hasSetup)}
-	}
-	return out
-}
-
 func setupEnv(cfg *config.Config, w *task.Worktree) hook.Env {
 	return hook.Env{
 		Name:         w.Name,

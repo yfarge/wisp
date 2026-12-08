@@ -22,7 +22,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
 			t.Fatalf("wisp add: %v\n%s", err, out)
 		}
-		s.tmux("kill-session", "-t", "=backend/"+name)
+		s.tmux("kill-session", "-t", "="+name)
 	}
 	st, err := store.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
@@ -36,7 +36,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := session.Save(st, w.TaskID, restore.Snapshot{Server: server, Windows: []restore.Window{{Name: "terminal"}}}); err != nil {
+		if _, err := session.Save(st, w.TaskID, restore.Snapshot{Server: server, Windows: []restore.Window{{Name: "backend:terminal"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,7 +61,7 @@ func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("kill-session", "-t", "=backend/feat")
+	s.tmux("kill-session", "-t", "=feat")
 	s.write("fail-hooks", "")
 	marker := s.path("agent-started")
 	agent := s.path("bin/agentx")
@@ -75,7 +75,7 @@ func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "terminal", Panes: []restore.Pane{{ID: "p1", Dir: w.Path}}}}}
+	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "backend:terminal", Panes: []restore.Pane{{ID: "p1", Dir: w.Path}}}}}
 	if _, err := session.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
 	}
 	st.Close()
 
-	out, err := s.wisp(s.home, "resume", "--no-attach", "backend/feat")
+	out, err := s.wisp(s.home, "resume", "--no-attach", "feat")
 	if err == nil {
 		t.Fatalf("the failing hook went unreported:\n%s", out)
 	}
@@ -138,13 +138,13 @@ func TestAStartTimeInLocalTimeStillMatches(t *testing.T) {
 func TestResumeAllSwitchesToASessionItRestored(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.tmux("new-session", "-d", "-s", "backend/b")
+	s.tmux("new-session", "-d", "-s", "b")
 	ws := map[string][]*task.Worktree{
-		"1": {{Name: "a", RepoName: "backend"}},
-		"2": {{Name: "b", RepoName: "backend"}},
+		"1": {{Name: "a", RepoName: "backend", TaskName: "a"}},
+		"2": {{Name: "b", RepoName: "backend", TaskName: "b"}},
 	}
-	if got := firstRestored([]string{"1", "2"}, ws); got != "backend/b" {
-		t.Errorf("firstRestored = %q, want backend/b (backend/a was skipped)", got)
+	if got := firstRestored([]string{"1", "2"}, ws); got != "b" {
+		t.Errorf("firstRestored = %q, want b (a was skipped)", got)
 	}
 	if got := firstRestored([]string{"1"}, ws); got != "" {
 		t.Errorf("firstRestored = %q with nothing restored, want none", got)
@@ -261,7 +261,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("kill-session", "-t", "=backend/feat")
+	s.tmux("kill-session", "-t", "=feat")
 	if out, err := s.wisp(s.home, "tmux-init"); err != nil {
 		t.Fatalf("wisp tmux-init: %v\n%s", err, out)
 	}
@@ -281,18 +281,18 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 		panes = append(panes, restore.Pane{ID: id, Dir: w.Path})
 		want[id] = true
 	}
-	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
+	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "backend:terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
 	if _, err := session.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
 
-	if out, err := s.wisp(s.home, "resume", "--no-attach", "backend/feat"); err != nil {
+	if out, err := s.wisp(s.home, "resume", "--no-attach", "feat"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
 	s.waitForDetached() // the hooks' wisp processes
 
 	live := map[string]bool{}
-	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=backend/feat", "-F", "#{pane_id}"), "\n") {
+	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id}"), "\n") {
 		live[p] = true
 	}
 	rows, err := st.DB.Query("SELECT id, tmux_pane FROM panes WHERE task_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
@@ -318,7 +318,7 @@ func TestARenamedSessionIsStillTheWorkspaces(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("rename-session", "-t", "=backend/feat", "mine")
+	s.tmux("rename-session", "-t", "=feat", "mine")
 	if out, err := s.wisp(s.home, "status-line"); err != nil {
 		t.Fatalf("wisp status-line: %v\n%s", err, out)
 	}
@@ -336,10 +336,10 @@ func TestARenamedSessionIsStillTheWorkspaces(t *testing.T) {
 		t.Error("the check marked the renamed session stopped")
 	}
 
-	if out, err := s.wisp(s.home, "resume", "--no-attach", "backend/feat"); err != nil {
+	if out, err := s.wisp(s.home, "resume", "--no-attach", "feat"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	if s.hasSession("backend/feat") {
+	if s.hasSession("feat") {
 		t.Error("wisp resume built a second session beside the renamed one")
 	}
 }

@@ -157,11 +157,11 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.tmux("new-window", "-d", "-t", "="+w.SessionName()+":", "-n", setupWindow)
+	s.tmux("new-window", "-d", "-t", "="+w.SessionName()+":", "-n", setupWindowName(w))
 	if failed() || !state().Running {
 		t.Errorf("a setup still running in its window: %+v, want running", state())
 	}
-	s.tmux("kill-window", "-t", "="+w.SessionName()+":"+setupWindow)
+	s.tmux("kill-window", "-t", "="+w.SessionName()+":"+setupWindowName(w))
 	if !failed() {
 		t.Error("a setup whose window went without finishing doesn't count as failed")
 	}
@@ -242,33 +242,6 @@ func TestEnterWorksForAClientThatAttachedToThePicker(t *testing.T) {
 	}
 	if session, _ := clientState(s, second); session != "B" {
 		t.Errorf("client is on %s, want B", session)
-	}
-}
-
-// c with the name of an existing task adds the repo to that task (wisp add
-// joins it), so the picker goes to the task's session, not repo/name.
-func TestCreateGoesToTheSessionTheWorkspaceJoined(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	for _, repo := range []string{"backend", "tools"} {
-		w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/" + repo, RepoName: repo, Path: "/wt/ENG-1/" + repo}
-		if err := task.CreateInTask(st, w, "/wt/ENG-1"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	lone := &task.Worktree{Name: "feat", Repo: "github.com/acme/tools", RepoName: "tools", Path: "/wt/tools/feat"}
-	if err := task.Create(st, lone); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := createdSession(st, "tools", "ENG-1"); got != "ENG-1" {
-		t.Errorf("joined a task: session %q, want ENG-1", got)
-	}
-	if got := createdSession(st, "tools", "feat"); got != "tools/feat" {
-		t.Errorf("a lone workspace: session %q, want tools/feat", got)
 	}
 }
 

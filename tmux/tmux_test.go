@@ -182,39 +182,6 @@ func TestClaimPaneOptionKeepsTheFirstValue(t *testing.T) {
 	}
 }
 
-func TestSetupSessionSetsTheSessionEnvironment(t *testing.T) {
-	privateServer(t)
-	dir := t.TempDir()
-	if err := SetupSession("backend/e", dir, []WindowConfig{{Name: "a"}, {Name: "b"}}, map[string]string{"WISP_NUMBER": "3"}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := Output("show-environment", "-t", "backend/e", "WISP_NUMBER"); got != "WISP_NUMBER=3" {
-		t.Errorf("session environment = %q, want WISP_NUMBER=3", got)
-	}
-}
-
-// An agent's hook reads @ws_session as soon as the agent starts, so the
-// session has it before any window's command runs.
-func TestSetupSessionTagsTheSessionBeforeCommandsRun(t *testing.T) {
-	privateServer(t)
-	dir := t.TempDir()
-	out := filepath.Join(dir, "seen")
-	read := fmt.Sprintf("tmux -L %s show-options -v -t backend/z @ws_session > %s", os.Getenv("WISP_TMUX_SOCKET"), out)
-	if err := SetupSession("backend/z", dir, []WindowConfig{{Name: "a", Command: read}}, nil, "abcd2345"); err != nil {
-		t.Fatal(err)
-	}
-	var got []byte
-	for i := 0; i < 50; i++ {
-		if got, _ = os.ReadFile(out); len(got) > 0 {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if strings.TrimSpace(string(got)) != "abcd2345" {
-		t.Errorf("the window's command saw @ws_session = %q", got)
-	}
-}
-
 // tmux matches a session name by prefix; ENG-1 isn't running because
 // ENG-12 is.
 func TestSessionExistsMatchesTheWholeName(t *testing.T) {
@@ -235,8 +202,11 @@ func TestSessionExistsMatchesTheWholeName(t *testing.T) {
 func TestASessionNamedAfterARepoWithADotIsFound(t *testing.T) {
 	privateServer(t)
 	name := "next.js/feat"
-	if err := SetupSession(name, t.TempDir(), []WindowConfig{{Name: "terminal"}, {Name: "server"}}, nil, "abcd2345"); err != nil {
-		t.Fatalf("SetupSession: %v", err)
+	if err := createSession(name, t.TempDir(), nil, "abcd2345"); err != nil {
+		t.Fatalf("createSession: %v", err)
+	}
+	if err := Run("new-window", "-d", "-t", SessionTarget(name), "-n", "server"); err != nil {
+		t.Fatalf("new-window: %v", err)
 	}
 	if !SessionExists(name) {
 		t.Fatal("SessionExists is false for a running session")
@@ -255,34 +225,6 @@ func TestASessionNamedAfterARepoWithADotIsFound(t *testing.T) {
 	}
 	if out, _ := Output("list-sessions", "-F", "#{session_name}"); strings.Contains(out, name) {
 		t.Errorf("the session is still running: %q", out)
-	}
-}
-
-// With base-index 1 in tmux.conf there is no window 0; a session is still
-// set up with its windows named, its commands run and its first window
-// current.
-func TestSetupSessionWorksWithAnyBaseIndex(t *testing.T) {
-	privateServer(t)
-	if err := Run("new-session", "-d", "-s", "keep", ";", "set-option", "-g", "base-index", "1"); err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	mark := filepath.Join(dir, "ran")
-	windows := []WindowConfig{{Name: "a", Command: "touch " + mark}, {Name: "b"}}
-	if err := SetupSession("backend/b", dir, windows, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := Output("list-windows", "-t", "=backend/b", "-F", "#{window_name}"); got != "a\nb" {
-		t.Errorf("windows = %q, want a and b", got)
-	}
-	if got, _ := Output("list-windows", "-t", "=backend/b", "-F", "#{window_name} #{window_active}"); got != "a 1\nb 0" {
-		t.Errorf("windows and which is current = %q, want a current", got)
-	}
-	for i := 0; i < 50 && !fileExists(mark); i++ {
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !fileExists(mark) {
-		t.Error("the first window's command didn't run")
 	}
 }
 

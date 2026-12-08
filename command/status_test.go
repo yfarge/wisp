@@ -36,8 +36,8 @@ func TestADonePaneIsSeenOnlyWhenYouLookAtIt(t *testing.T) {
 			t.Fatalf("wisp add: %v\n%s", err, out)
 		}
 	}
-	s.attach("backend/a")
-	pane := s.pane("backend/l", "terminal")
+	s.attach("a")
+	pane := s.pane("l", "backend:terminal")
 	if out, err := s.wisp(s.home, "pane", "status", "done", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
@@ -49,7 +49,7 @@ func TestADonePaneIsSeenOnlyWhenYouLookAtIt(t *testing.T) {
 	}
 
 	client := s.tmux("list-clients", "-F", "#{client_name}")
-	s.tmux("switch-client", "-c", client, "-t", "=backend/l")
+	s.tmux("switch-client", "-c", client, "-t", "=l")
 	s.wisp(s.home, "pane", "seen", pane)
 	if got := s.paneStatus(pane); got != "idle" {
 		t.Errorf("after looking, status = %q, want idle", got)
@@ -78,7 +78,7 @@ func agentInPane(t *testing.T, agentJSON string) (*sandbox, string) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("backend/feat", "terminal")
+	pane := s.pane("feat", "backend:terminal")
 	// Something running in the pane, for Claude's process.
 	s.typeIn(pane, "sleep 600 & echo $! > "+s.path("agent.pid"))
 	s.waitFor("the agent process", func() bool { return exists(s.path("agent.pid")) })
@@ -169,9 +169,9 @@ func TestSessionStartReadsTheResumedConversationsTitle(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("backend/feat", "terminal")
+	pane := s.pane("feat", "backend:terminal")
 	s.write("b.jsonl", `{"type":"ai-title","aiTitle":"Older work"}`+"\n")
-	in := `{"session_id":"B","transcript_path":"` + s.path("b.jsonl") + `","source":"resume","cwd":"` + s.path("worktrees/backend/feat") + `"}`
+	in := `{"session_id":"B","transcript_path":"` + s.path("b.jsonl") + `","source":"resume","cwd":"` + s.path("worktrees/feat/backend") + `"}`
 
 	hook := exec.Command(s.bin, "hook", "claude", "SessionStart")
 	hook.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
@@ -243,9 +243,9 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("backend/feat", "terminal")
+	pane := s.pane("feat", "backend:terminal")
 	s.wisp(s.home, "pane", "register", pane)
-	session := "(SELECT id FROM tasks WHERE tmux_name = 'backend/feat')"
+	session := "(SELECT id FROM tasks WHERE tmux_name = 'feat')"
 	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
 	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
 
@@ -268,7 +268,7 @@ func TestAWindowIconFollowsAMovedPane(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	terminal := s.pane("backend/feat", "terminal")
+	terminal := s.pane("feat", "backend:terminal")
 	agent := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", terminal)
 	if out, err := s.wisp(s.home, "pane", "status", "working", "--pane", agent); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
@@ -299,7 +299,7 @@ func TestAPrintRunInsideAPaneLeavesItsStatusAlone(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("backend/feat", "terminal")
+	pane := s.pane("feat", "backend:terminal")
 	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}

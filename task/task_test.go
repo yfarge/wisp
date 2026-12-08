@@ -219,15 +219,8 @@ func TestValidateName(t *testing.T) {
 	}
 }
 
-func TestSessionName(t *testing.T) {
-	w := &Worktree{Name: "my-feature", RepoName: "app"}
-	if got := w.SessionName(); got != "app/my-feature" {
-		t.Errorf("SessionName() = %q, want %q", got, "app/my-feature")
-	}
-}
-
-func TestSessionNameNoRepo(t *testing.T) {
-	w := &Worktree{Name: "my-feature"}
+func TestSessionNameIsTheTasks(t *testing.T) {
+	w := &Worktree{Name: "my-feature", RepoName: "app", TaskName: "my-feature"}
 	if got := w.SessionName(); got != "my-feature" {
 		t.Errorf("SessionName() = %q, want %q", got, "my-feature")
 	}

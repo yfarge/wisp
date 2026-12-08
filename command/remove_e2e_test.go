@@ -68,9 +68,9 @@ func TestAFailedRemoveFromInsideTheSessionIsLoggedAndShown(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.attach("backend/feat")
+	s.attach("feat")
 
-	s.typeIn(s.pane("backend/feat", "terminal"), s.bin+" remove --force feat")
+	s.typeIn(s.pane("feat", "backend:terminal"), s.bin+" remove --force backend/feat")
 
 	log := s.path("state/wisp/logs/cleanup.log")
 	s.waitFor("the hook's output in cleanup.log", func() bool {
@@ -81,7 +81,7 @@ func TestAFailedRemoveFromInsideTheSessionIsLoggedAndShown(t *testing.T) {
 		out, _ := s.try(s.home, "tmux", "-L", s.sock, "show-messages")
 		return strings.Contains(out, "couldn't remove backend/feat")
 	})
-	if !s.hasRecord(s.path("worktrees/backend/feat")) {
+	if !s.hasRecord(s.path("worktrees/feat/backend")) {
 		t.Error("the record went, though the hook failed")
 	}
 }
@@ -108,10 +108,10 @@ func TestRemoveRefusesAMainCheckout(t *testing.T) {
 	}
 	// A record from before wisp stopped adopting main checkouts: its
 	// folder now holds a whole repository.
-	wt := s.path("worktrees/backend/old")
+	wt := s.path("worktrees/old/backend")
 	s.run(s.path("src/backend"), "git", "worktree", "remove", "--force", wt)
 	s.run(s.home, "git", "clone", "-q", s.path("origin/backend.git"), wt)
-	s.tmux("kill-session", "-t", "=backend/old")
+	s.tmux("kill-session", "-t", "=old")
 
 	out, err := s.wisp(s.home, "remove", "--force", "backend/old")
 	if err == nil || !strings.Contains(out, "main checkout") {
@@ -122,8 +122,7 @@ func TestRemoveRefusesAMainCheckout(t *testing.T) {
 	}
 }
 
-// worktree_dir/<repo> holds a repo's lone workspaces: a task of that name
-// would share the folder.
+// A task named like a repo would make <task>/<repo> read either way round.
 func TestATaskCantBeNamedLikeARepo(t *testing.T) {
 	s := newSandbox(t, "")
 	s.repo("backend")
@@ -134,9 +133,9 @@ func TestATaskCantBeNamedLikeARepo(t *testing.T) {
 	}
 }
 
-// The other way round: a repo named like a task would put its workspaces
-// in the task's folder, where one may already be another repo's worktree.
-func TestARepoNamedLikeATaskCantAddIntoItsFolder(t *testing.T) {
+// A repo already in some task counts too, though it isn't one of the repos
+// being added: here backend, added from repo web.
+func TestATaskCantBeNamedLikeARepoInAnotherTask(t *testing.T) {
 	s := newSandbox(t, "")
 	s.repo("backend")
 	s.repo("frontend")
@@ -200,8 +199,8 @@ func TestAfterRemoveHooksRunInAFolderThatStays(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	wt := s.path("worktrees/backend/feat")
-	if out, err := s.wisp(wt, "remove", "--force", "feat"); err != nil {
+	wt := s.path("worktrees/feat/backend")
+	if out, err := s.wisp(wt, "remove", "--force", "backend/feat"); err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
 	b, err := os.ReadFile(s.path("after-pwd"))
@@ -222,8 +221,8 @@ func goneWorktree(t *testing.T) *sandbox {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("kill-session", "-t", "=backend/feat:")
-	os.RemoveAll(s.path("worktrees/backend/feat"))
+	s.tmux("kill-session", "-t", "=feat:")
+	os.RemoveAll(s.path("worktrees/feat/backend"))
 	return s
 }
 
@@ -233,7 +232,7 @@ func TestRemoveDeletesTheBranchOfAWorktreeDeletedByHand(t *testing.T) {
 	s := goneWorktree(t)
 	src := s.path("src/backend")
 
-	out, err := s.wisp(src, "remove", "--delete-branch", "feat")
+	out, err := s.wisp(src, "remove", "--delete-branch", "backend/feat")
 	if err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
@@ -270,10 +269,10 @@ func TestRemoveAllowingUnpushedCommitsStillRefusesToLoseWork(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	wt := s.path("worktrees/backend/feat")
+	wt := s.path("worktrees/feat/backend")
 	s.run(wt, "git", "commit", "-q", "--allow-empty", "-m", "on the branch")
 
-	s.write("worktrees/backend/feat/new.txt", "an agent wrote this")
+	s.write("worktrees/feat/backend/new.txt", "an agent wrote this")
 	if out, err := s.wisp(s.home, "remove", "--allow-unpushed", "backend/feat"); err == nil || !strings.Contains(out, "uncommitted") {
 		t.Errorf("uncommitted changes: err %v, output %q; want a refusal", err, out)
 	}
@@ -302,14 +301,14 @@ func forgottenWorktree(t *testing.T) (*sandbox, string) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	return s, s.path("worktrees/backend/feat")
+	return s, s.path("worktrees/feat/backend")
 }
 
 // git can't say what's unsaved in a worktree it has lost track of, so
 // remove refuses it without --force, and with --force removes it.
 func TestRemoveForceRemovesAWorktreeGitHasLostTrackOf(t *testing.T) {
 	s, wt := forgottenWorktree(t)
-	os.RemoveAll(s.path("src/backend/.git/worktrees/feat"))
+	os.RemoveAll(s.path("src/backend/.git/worktrees/backend"))
 
 	if out, err := s.wisp(s.home, "remove", "backend/feat"); err == nil {
 		t.Fatalf("removed without --force a worktree git can't check:\n%s", out)
@@ -327,7 +326,7 @@ func TestRemoveForceRemovesAWorktreeGitHasLostTrackOf(t *testing.T) {
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("%s is still there: %v", wt, err)
 	}
-	if s.hasSession("backend/feat") {
+	if s.hasSession("feat") {
 		t.Error("its session is still running")
 	}
 }
@@ -337,10 +336,10 @@ func TestRemoveForceRemovesAWorktreeGitHasLostTrackOf(t *testing.T) {
 // its branch is free again.
 func TestRemoveForceFreesTheBranchOfAWorktreeThatLostItsRepo(t *testing.T) {
 	s, wt := forgottenWorktree(t)
-	s.write("worktrees/backend/feat/.git", "gitdir: "+s.path("moved/backend/.git/worktrees/feat")+"\n")
+	s.write("worktrees/feat/backend/.git", "gitdir: "+s.path("moved/backend/.git/worktrees/backend")+"\n")
 	src := s.path("src/backend")
 
-	if out, err := s.wisp(src, "remove", "--force", "feat"); err != nil {
+	if out, err := s.wisp(src, "remove", "--force", "backend/feat"); err != nil {
 		t.Fatalf("wisp remove --force: %v\n%s", err, out)
 	}
 	if list := s.run(src, "git", "worktree", "list"); strings.Contains(list, wt) {

@@ -4,9 +4,6 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-
-	"wisp/config"
-	"wisp/task"
 )
 
 // With no session, wisp setup runs in the terminal. Meanwhile it shows as
@@ -18,7 +15,7 @@ func TestSetupWithNoSessionRunsOnceAtATime(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("kill-session", "-t", "=backend/feat")
+	s.tmux("kill-session", "-t", "=feat")
 
 	first := exec.Command(s.bin, "setup", "backend/feat")
 	first.Env = s.env
@@ -33,35 +30,6 @@ func TestSetupWithNoSessionRunsOnceAtATime(t *testing.T) {
 	out, err := s.wisp(s.home, "setup", "backend/feat")
 	if err == nil || !strings.Contains(out, "already running") {
 		t.Errorf("a second wisp setup: err %v, output %q; want it refused", err, out)
-	}
-}
-
-func TestSessionWindowsHoldWaitForSetupWindowsUntilSetupSucceeds(t *testing.T) {
-	cfg := &config.Config{
-		Windows: []config.Window{
-			{Name: "claude", Command: "claude"},
-			{Name: "server", Command: "pnpm dev", WaitForSetup: true},
-			{Name: "shell", WaitForSetup: true},
-		},
-	}
-	w := &task.Worktree{Name: "feat", RepoName: "backend"}
-
-	got := sessionWindows(cfg, w, "/bin/ws", true)
-
-	if got[0].Command != "claude" {
-		t.Errorf("claude window = %q, want it to start at once", got[0].Command)
-	}
-	want := "'/bin/ws' setup --wait 'backend/feat' && pnpm dev"
-	if got[1].Command != want {
-		t.Errorf("server window = %q, want %q", got[1].Command, want)
-	}
-	if got[2].Command != "" {
-		t.Errorf("a window with no command got %q", got[2].Command)
-	}
-
-	plain := sessionWindows(cfg, w, "/bin/ws", false)
-	if plain[1].Command != "pnpm dev" {
-		t.Errorf("with no setup configured, server window = %q, want pnpm dev", plain[1].Command)
 	}
 }
 

@@ -160,55 +160,6 @@ func SwitchToLast() error {
 	return fmt.Errorf("no other tmux session to switch to")
 }
 
-// WindowConfig describes a tmux window to create.
-type WindowConfig struct {
-	Name    string
-	Command string
-}
-
-// SetupSession creates a tmux session with the given windows, tagged with
-// the session id. Idempotent — if the session already exists, does nothing.
-//
-// Windows and panes are addressed by the ids tmux prints as it makes them,
-// never by index (with base-index 1 there is no window 0) or by name.
-func SetupSession(sessionName, workdir string, windows []WindowConfig, env map[string]string, id string) error {
-	if SessionExists(sessionName) {
-		return nil
-	}
-	if len(windows) == 0 {
-		return createSession(sessionName, workdir, env, id)
-	}
-
-	first := windows[0]
-	args := []string{"new-session", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-s", sessionName, "-n", first.Name, "-c", workdir}
-	args = append(args, EnvArgs(env)...)
-	args = append(args, TagArgs(sessionName, id)...)
-	out, err := outputOrError(args...)
-	if err != nil {
-		return err
-	}
-	firstWindow, firstPane, _ := strings.Cut(out, "\t")
-	if first.Command != "" {
-		if err := SendLine(firstPane, first.Command); err != nil {
-			return err
-		}
-	}
-
-	for _, w := range windows[1:] {
-		pane, err := outputOrError("new-window", "-P", "-F", "#{pane_id}", "-t", sessionName+":", "-n", w.Name, "-c", workdir)
-		if err != nil {
-			return err
-		}
-		if w.Command != "" {
-			if err := SendLine(pane, w.Command); err != nil {
-				return err
-			}
-		}
-	}
-
-	return Run("select-window", "-t", firstWindow)
-}
-
 // TypeText types text into a pane as it is, without pressing Enter. It's
 // sent literally (-l), so words like Enter aren't read as keys; after --,
 // so a leading "-" isn't read as flags; and a trailing ";", which tmux

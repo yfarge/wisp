@@ -330,7 +330,9 @@ func setupNames(it *pick.Item, needs func(*task.Worktree) bool) []string {
 	return all
 }
 
-// Create runs wisp add from the repo's main checkout, then switches to it.
+// Create makes a task called name with the repo of the selected item's
+// first worktree (or adds it to the task of that name), running wisp add
+// from the repo's main checkout, then switches to the task.
 func (a *pickActions) Create(from *pick.Item, name string) error {
 	wt := from.Repos[0].Workspace.Path
 	out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
@@ -342,19 +344,7 @@ func (a *pickActions) Create(from *pick.Item, name string) error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("creating %s: %s", name, lastLine(string(out)))
 	}
-	key := createdSession(a.st, from.Repos[0].Workspace.RepoName, name)
-	return a.Switch(&pick.Item{Key: key, Live: true}, "")
-}
-
-// createdSession is the session of the workspace wisp add just made:
-// repo/name on its own, but the task's name when a task by that name
-// already existed and the workspace joined it.
-func createdSession(st *store.Store, repoName, name string) string {
-	qualified := repoName + "/" + name
-	if w, err := task.Resolve(st, qualified, ""); err == nil {
-		return w.SessionName()
-	}
-	return qualified
+	return a.Switch(&pick.Item{Key: name, Live: true}, "")
 }
 
 func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int, err error) {
