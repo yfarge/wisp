@@ -81,9 +81,9 @@ func RunAdd(args []string) {
 		baseRef = cfg.DefaultBaseRef
 	}
 
-	// Detect remote URL for per-repo hooks
-	remoteURL := config.DetectRemoteURL()
-	repo := config.NormalizeRemoteURL(remoteURL)
+	// The repo's key, as tasks and the import make it: its origin, or with
+	// none, its main checkout's folder. It also picks the per-repo hooks.
+	repo := repoOf(".")
 
 	// Compute worktree path
 	wtPath, err := filepath.Abs(filepath.Join(cfg.WorktreeDir, repoName, name))
@@ -136,22 +136,23 @@ func RunAdd(args []string) {
 		fatal("%v", err)
 	}
 
-	// Create worktree directory parent
+	// The record comes before the worktree: a record that can't be saved
+	// then leaves no worktree or branch behind, and once both exist, wisp
+	// remove can clean up after any later step that fails. If the worktree
+	// can't be made, the record goes again, so none points at nothing.
+	if err := workspace.Create(st, ws); err != nil {
+		fatal("failed to save workspace record: %v", err)
+	}
 	if err := os.MkdirAll(filepath.Dir(wtPath), 0755); err != nil {
+		workspace.Delete(st, ws)
 		fatal("failed to create worktree parent: %v", err)
 	}
-
-	// Create git worktree
 	if err := worktree.Create(wtPath, name, baseRef); err != nil {
+		workspace.Delete(st, ws)
 		fatal("failed to create worktree: %v", err)
 	}
 
 	log.Debug("worktree created", "path", wtPath)
-
-	// Save workspace record (early, so wisp remove can clean up if a later hook fails)
-	if err := workspace.Create(st, ws); err != nil {
-		fatal("failed to save workspace record: %v", err)
-	}
 
 	// Fire after-worktree-create
 	globalCmds, repoCmds = hook.Resolve("after-worktree-create", cfg.Hooks, repoHooks)

@@ -1,19 +1,6 @@
 package config
 
-import (
-	"os/exec"
-	"strings"
-)
-
-// DetectRemoteURL returns the origin remote URL for the git repo in the
-// current directory. Returns empty string if no remote is configured.
-func DetectRemoteURL() string {
-	out, err := exec.Command("git", "remote", "get-url", "origin").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
+import "strings"
 
 // NormalizeRemoteURL converts a git remote URL (https, ssh, git@ formats)
 // into a normalized form like "github.com/acme/app" for use as config keys.
