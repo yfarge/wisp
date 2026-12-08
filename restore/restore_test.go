@@ -35,6 +35,27 @@ func TestClaudeResumeKeepsOnlySessionShapingFlags(t *testing.T) {
 	}
 }
 
+// -r and --resume take a value only when one follows (with none, claude
+// shows its conversation picker), and --add-dir and --mcp-config take
+// every value up to the next flag.
+func TestClaudeResumeReadsOptionalAndRepeatedValues(t *testing.T) {
+	cases := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"claude", "-r", "--model", "opus"}, []string{"claude", "--resume", "S", "--model", "opus"}},
+		{[]string{"claude", "--resume", "--dangerously-skip-permissions"}, []string{"claude", "--resume", "S", "--dangerously-skip-permissions"}},
+		{[]string{"claude", "-r", "OLD", "--model", "opus"}, []string{"claude", "--resume", "S", "--model", "opus"}},
+		{[]string{"claude", "--add-dir", "/a", "/b", "--model", "opus"}, []string{"claude", "--resume", "S", "--add-dir", "/a", "/b", "--model", "opus"}},
+		{[]string{"claude", "--mcp-config", "a.json", "b.json"}, []string{"claude", "--resume", "S", "--mcp-config", "a.json", "b.json"}},
+	}
+	for _, c := range cases {
+		if got, _ := ClaudeResume(c.args, "S"); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("ClaudeResume(%q) = %q; want %q", c.args, got, c.want)
+		}
+	}
+}
+
 func TestWithoutResumeDropsTheResume(t *testing.T) {
 	got := WithoutResume([]string{"claude", "--resume", "S", "--model", "opus"})
 	if !reflect.DeepEqual(got, []string{"claude", "--model", "opus"}) {
