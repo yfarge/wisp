@@ -9,6 +9,33 @@ import (
 	"wisp/workspace"
 )
 
+// With no session, wisp setup runs in the terminal. Meanwhile it shows as
+// running, and a second wisp setup (the picker's s, say) doesn't start
+// another run in the same worktree.
+func TestSetupWithNoSessionRunsOnceAtATime(t *testing.T) {
+	s := newSandbox(t, "setup = [\"sleep 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("kill-session", "-t", "=backend/feat")
+
+	first := exec.Command(s.bin, "setup", "backend/feat")
+	first.Env = s.env
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer first.Wait()
+	s.waitFor("the first setup running", func() bool {
+		out, _ := s.wisp(s.home, "info", "backend/feat")
+		return strings.Contains(out, "running since")
+	})
+	out, err := s.wisp(s.home, "setup", "backend/feat")
+	if err == nil || !strings.Contains(out, "already running") {
+		t.Errorf("a second wisp setup: err %v, output %q; want it refused", err, out)
+	}
+}
+
 func TestSessionWindowsHoldWaitForSetupWindowsUntilSetupSucceeds(t *testing.T) {
 	cfg := &config.Config{
 		Windows: []config.Window{

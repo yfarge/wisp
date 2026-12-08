@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -79,6 +80,9 @@ func rerun(name string) {
 		if tmux.WindowExists(session, setupWindowName(w)) {
 			fatal("the setup window is already open in %s:%s (press r there to retry)", session, setupWindowName(w))
 		}
+		if state, _ := setupStateOf(st, w); state == setup.Running {
+			fatal("setup is already running for %s (wisp setup in a terminal)", w.Qualified())
+		}
 		id, err := setup.Begin(st, w)
 		if err != nil {
 			fatal("%v", err)
@@ -90,6 +94,16 @@ func rerun(name string) {
 		return
 	}
 
+	// No session: it runs right here, holding the lock so that a second
+	// wisp setup can't run beside it and the picker shows it running.
+	release, err := setup.Lock(st, w.ID)
+	if errors.Is(err, setup.ErrRunning) {
+		fatal("setup is already running for %s", w.Qualified())
+	}
+	if err != nil {
+		fatal("%v", err)
+	}
+	defer release()
 	id, err := setup.Begin(st, w)
 	if err != nil {
 		fatal("%v", err)
@@ -103,6 +117,18 @@ func rerun(name string) {
 		os.Exit(*r.ExitCode)
 	}
 }
+
+// setupStateOf is where a workspace's latest setup stands, counting its
+// setup window: the picker, wisp info and wisp setup all ask this.
+func setupStateOf(st *store.Store, w *workspace.Workspace) (setup.State, *setup.Run) {
+	return setup.StateOf(st, w.ID, func() bool {
+		return tmux.WindowExists(w.SessionName(), setupWindowName(w))
+	})
+}
+
+// setupFailed reports whether setup needs you: a command failed, or the
+// run ended without finishing.
+func setupFailed(s setup.State) bool { return s == setup.Failed || s == setup.Died }
 
 // runInWindow is the setup window's process. On success it exits and the
 // window closes; on failure it waits for r (retry) or q (close).

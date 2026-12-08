@@ -65,7 +65,7 @@ func sample() []*Item {
 	return items
 }
 
-func newModel(t *testing.T, items []*Item, setup func(*Item) SetupState) (*Model, *fakeActions) {
+func newModel(t *testing.T, items []*Item, setup func(*workspace.Workspace) SetupState) (*Model, *fakeActions) {
 	t.Helper()
 	acts := &fakeActions{}
 	m := New(Options{Actions: acts, SetupState: setup, Now: func() time.Time { return now }})
@@ -268,7 +268,9 @@ func bottomLine(m *Model) string {
 }
 
 func TestBottomLineShowsTheKeysForWhereTheFocusIs(t *testing.T) {
-	stale := func(it *Item) SetupState { return SetupState{Stale: it.Key == "frontend/old-wait"} }
+	stale := func(w *workspace.Workspace) SetupState {
+		return SetupState{Stale: w.Qualified() == "frontend/old-wait"}
+	}
 	m, _ := newModel(t, sample(), stale)
 	line := bottomLine(m)
 	for _, want := range []string{"enter switch", "s rerun setup", "→ agents", "n next waiting", "/ filter", "? keys", "esc back"} {
@@ -441,5 +443,71 @@ func TestAToastWithSeveralErrorsStaysOnOneLine(t *testing.T) {
 	m.say("setup backend: failed\nsetup frontend: failed")
 	if strings.Contains(m.toast, "\n") {
 		t.Errorf("toast %q spans two lines", m.toast)
+	}
+}
+
+// detailLines is the right-hand pane of the view, one string per line.
+func detailLines(m *Model) []string {
+	var out []string
+	for _, line := range strings.Split(ansi.Strip(m.View()), "\n") {
+		if _, right, ok := strings.Cut(line, "│"); ok {
+			out = append(out, strings.TrimSpace(right))
+		}
+	}
+	return out
+}
+
+func lineWith(lines []string, prefix string) string {
+	for _, l := range lines {
+		if strings.HasPrefix(l, prefix) {
+			return l
+		}
+	}
+	return ""
+}
+
+// A task's repos each have their own setup: one failing doesn't mark the
+// others.
+func TestEachRepoOfATaskShowsItsOwnSetup(t *testing.T) {
+	task := item("ENG-1", true)
+	task.Repos = []Repo{
+		{Workspace: &workspace.Workspace{Name: "ENG-1", RepoName: "backend"}, Branch: "ENG-1"},
+		{Workspace: &workspace.Workspace{Name: "ENG-1", RepoName: "frontend"}, Branch: "ENG-1"},
+		{Workspace: &workspace.Workspace{Name: "ENG-1", RepoName: "data"}, Branch: "ENG-1"},
+	}
+	byRepo := func(w *workspace.Workspace) SetupState {
+		return SetupState{Failed: w.RepoName == "backend", Running: w.RepoName == "data"}
+	}
+	m, _ := newModel(t, []*Item{task}, byRepo)
+	lines := detailLines(m)
+	if l := lineWith(lines, "backend"); !strings.Contains(l, "setup failed") {
+		t.Errorf("backend line %q lacks its failed setup", l)
+	}
+	if l := lineWith(lines, "frontend"); strings.Contains(l, "setup") {
+		t.Errorf("frontend line %q shows a setup badge, but its setup is fine", l)
+	}
+	if l := lineWith(lines, "data"); !strings.Contains(l, "setup running") {
+		t.Errorf("data line %q doesn't say its setup is running", l)
+	}
+	if !strings.Contains(bottomLine(m), "s rerun setup") {
+		t.Errorf("bottom line %q doesn't offer s for the failed repo", bottomLine(m))
+	}
+}
+
+// With no session, setup would run hidden inside the picker: s says to
+// start the workspace, whose session runs setup in its window.
+func TestRerunSetupNeedsARunningSession(t *testing.T) {
+	failed := func(*workspace.Workspace) SetupState { return SetupState{Failed: true} }
+	m, acts := newModel(t, []*Item{item("backend/no-session", false)}, failed)
+	press(m, ".")
+	if strings.Contains(bottomLine(m), "s rerun setup") {
+		t.Errorf("bottom line %q offers s with no session", bottomLine(m))
+	}
+	press(m, "s")
+	if len(acts.calls) != 0 {
+		t.Errorf("s ran %q with no session", acts.calls)
+	}
+	if !strings.Contains(bottomLine(m), "enter starts it") {
+		t.Errorf("bottom line %q doesn't say how to rerun setup", bottomLine(m))
 	}
 }

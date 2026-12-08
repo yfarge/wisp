@@ -169,10 +169,13 @@ func (m *Model) viewDetail(rw, h int) string {
 			head += dim.Render("  ☾ dormant")
 		}
 		r = append(r, head)
-		setup := m.opt.SetupState(it)
 		for _, repo := range it.Repos {
 			line := dim.Render(pad(repo.Workspace.RepoName, 10)) + " " + trunc(repo.Branch, rw-26)
+			// Each repo's own setup: a task's repos set up separately.
+			setup := m.opt.SetupState(repo.Workspace)
 			switch {
+			case setup.Running:
+				line += "  " + dim.Render("setup running")
 			case setup.Failed:
 				line += "  " + statusStyle(status.NeedsYou).Render("setup failed")
 			case setup.Stale:
@@ -285,7 +288,7 @@ func (m *Model) bottomLine() string {
 			keys = append(keys, "enter switch")
 		}
 		if it != nil {
-			if s := m.opt.SetupState(it); s.Failed || s.Stale {
+			if it.canRerunSetup() && m.needsSetup(it) {
 				keys = append(keys, "s rerun setup")
 			}
 			if len(it.Agents) > 0 {
@@ -321,6 +324,17 @@ func (m *Model) bottomLine() string {
 	}
 	gap := max(2, m.w-lipgloss.Width(left)-lipgloss.Width(right)-2)
 	return trunc(" "+left+strings.Repeat(" ", gap)+right, m.w)
+}
+
+// needsSetup reports whether any of the item's repos has setup that failed
+// or went stale.
+func (m *Model) needsSetup(it *Item) bool {
+	for _, r := range it.Repos {
+		if s := m.opt.SetupState(r.Workspace); s.Failed || s.Stale {
+			return true
+		}
+	}
+	return false
 }
 
 func helpText() string {

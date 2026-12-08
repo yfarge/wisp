@@ -2,6 +2,7 @@ package setup
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,6 +148,55 @@ func TestNeedsRerunOnlyAfterAFailedOrUnfinishedRun(t *testing.T) {
 	}
 	if !NeedsRerun(f.st, f.ws.ID) {
 		t.Error("no rerun after an unfinished run")
+	}
+}
+
+func TestStateTellsARunInProgressFromOneThatDied(t *testing.T) {
+	f := newFixture(t)
+	noWindow := func() bool { return false }
+	state := func(windowOpen func() bool) State {
+		s, _ := StateOf(f.st, f.ws.ID, windowOpen)
+		return s
+	}
+	if s := state(noWindow); s != NotRun {
+		t.Errorf("with no runs: %v, want NotRun", s)
+	}
+	f.run(t, "", "false")
+	if s := state(noWindow); s != Failed {
+		t.Errorf("after a failed run: %v, want Failed", s)
+	}
+	f.run(t, "", "true")
+	if s := state(noWindow); s != Succeeded {
+		t.Errorf("after a successful run: %v, want Succeeded", s)
+	}
+
+	if _, err := Begin(f.st, f.ws); err != nil { // started, not finished
+		t.Fatal(err)
+	}
+	if s := state(func() bool { return true }); s != Running {
+		t.Errorf("unfinished with its setup window open: %v, want Running", s)
+	}
+	if s := state(noWindow); s != Died {
+		t.Errorf("unfinished with nothing running it: %v, want Died", s)
+	}
+	// wisp setup on a workspace with no session runs it right there, with
+	// no window: the lock it holds says it's still going.
+	release, err := Lock(f.st, f.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := state(noWindow); s != Running {
+		t.Errorf("unfinished while wisp setup holds the lock: %v, want Running", s)
+	}
+	if NeedsRerun(f.st, f.ws.ID) {
+		t.Error("a run in progress needs rerunning")
+	}
+	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, ErrRunning) {
+		t.Errorf("a second Lock: %v, want ErrRunning", err)
+	}
+	release()
+	if s := state(noWindow); s != Died {
+		t.Errorf("unfinished once the lock is released: %v, want Died", s)
 	}
 }
 

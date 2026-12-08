@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"wisp/status"
+	"wisp/workspace"
 )
 
 // Actions are what the picker does to the world. The real ones drive tmux
@@ -32,8 +33,9 @@ type Actions interface {
 	Unsaved(it *Item) (dirty, unpushed int, err error)
 }
 
-// SetupState is what the bottom line and detail need of an item's setup.
-type SetupState struct{ Failed, Stale bool }
+// SetupState is what the bottom line and detail need of a workspace's
+// setup. Failed covers a run that died without finishing.
+type SetupState struct{ Failed, Stale, Running bool }
 
 // Options configure a picker.
 type Options struct {
@@ -42,7 +44,7 @@ type Options struct {
 	Serve      bool
 	Actions    Actions
 	Load       func() ([]*Item, error)
-	SetupState func(*Item) SetupState
+	SetupState func(*workspace.Workspace) SetupState
 	// Restart reports that a newer wisp is installed, checked on each reload.
 	Restart func() bool
 	Now     func() time.Time
@@ -79,7 +81,7 @@ func New(opt Options) *Model {
 		opt.Now = time.Now
 	}
 	if opt.SetupState == nil {
-		opt.SetupState = func(*Item) SetupState { return SetupState{} }
+		opt.SetupState = func(*workspace.Workspace) SetupState { return SetupState{} }
 	}
 	return &Model{opt: opt}
 }
@@ -534,7 +536,11 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		m.showAll = !m.showAll
 		m.fixSelection()
 	case "s":
-		if it != nil {
+		switch {
+		case it == nil:
+		case !it.canRerunSetup():
+			m.say("setup runs in " + it.Key + "'s session: enter starts it, and reruns setup that failed")
+		default:
 			return m, m.run("starting setup for "+it.Key, func() error { return m.opt.Actions.Rerun(it) }, "setup started for "+it.Key)
 		}
 	case "x":
@@ -569,6 +575,11 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// canRerunSetup reports whether s may rerun the item's setup: only in a
+// running session, where it runs in the setup window. With no session it
+// would run hidden inside the picker for minutes.
+func (it *Item) canRerunSetup() bool { return it.Live && !it.Archived }
 
 func plural(n int, one, many string) string {
 	if n == 1 {

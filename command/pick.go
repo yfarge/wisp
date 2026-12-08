@@ -84,36 +84,24 @@ type pickActions struct {
 	cache map[string]setupCache
 }
 
-// setupState is asked on every redraw, so it's cached for a few seconds:
-// working out staleness reads the lockfiles.
-func (a *pickActions) setupState(it *pick.Item) pick.SetupState {
+// setupState is a workspace's setup as the picker shows it. It's asked on
+// every redraw, so it's cached for a few seconds: working out staleness
+// reads the lockfiles.
+func (a *pickActions) setupState(w *workspace.Workspace) pick.SetupState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if c, ok := a.cache[it.Key]; ok && time.Since(c.at) < 3*time.Second {
+	if c, ok := a.cache[w.ID]; ok && time.Since(c.at) < 3*time.Second {
 		return c.state
 	}
-	var s pick.SetupState
-	for _, r := range it.Repos {
-		if setupFailed(a.st, it.Key, r.Workspace) {
-			s.Failed = true
-		}
-		if stale, _ := setup.Stale(a.st, r.Workspace); stale {
-			s.Stale = true
-		}
+	state, _ := setupStateOf(a.st, w)
+	stale, _ := setup.Stale(a.st, w)
+	s := pick.SetupState{
+		Running: state == setup.Running,
+		Failed:  setupFailed(state),
+		Stale:   stale,
 	}
-	a.cache[it.Key] = setupCache{s, time.Now()}
+	a.cache[w.ID] = setupCache{s, time.Now()}
 	return s
-}
-
-// setupFailed reports whether a workspace's latest setup failed, or ended
-// without finishing: it never finished and no setup window is running it.
-// One still running hasn't failed.
-func setupFailed(st *store.Store, session string, w *workspace.Workspace) bool {
-	run, err := setup.Latest(st, w.ID)
-	if err != nil || run == nil || run.Succeeded() {
-		return false
-	}
-	return run.Finished() || !tmux.WindowExists(session, setupWindowName(w))
 }
 
 // opener is what prefix + s recorded: the client, the session it came
@@ -250,8 +238,12 @@ func (a *pickActions) Archive(it *pick.Item) error {
 // setup window is still open.
 func (a *pickActions) Rerun(it *pick.Item) error {
 	needs := func(w *workspace.Workspace) bool {
+		state, _ := setupStateOf(a.st, w)
+		if state == setup.Running {
+			return false
+		}
 		stale, _ := setup.Stale(a.st, w)
-		return stale || setupFailed(a.st, it.Key, w)
+		return stale || setupFailed(state)
 	}
 	var errs []error
 	for _, name := range setupNames(it, needs) {

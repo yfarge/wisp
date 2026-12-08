@@ -144,24 +144,34 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	it := &pick.Item{Key: w.SessionName(), Repos: []pick.Repo{{Workspace: w}}}
-	failed := func() bool {
+	state := func() pick.SetupState {
 		a := &pickActions{st: st, cache: map[string]setupCache{}}
-		return a.setupState(it).Failed
+		return a.setupState(w)
 	}
+	failed := func() bool { return state().Failed }
 
 	id, err := setup.Begin(st, w)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.tmux("new-window", "-d", "-t", "="+it.Key+":", "-n", setupWindow)
-	if failed() {
-		t.Error("a setup still running counts as failed")
+	s.tmux("new-window", "-d", "-t", "="+w.SessionName()+":", "-n", setupWindow)
+	if failed() || !state().Running {
+		t.Errorf("a setup still running in its window: %+v, want running", state())
 	}
-	s.tmux("kill-window", "-t", "="+it.Key+":"+setupWindow)
+	s.tmux("kill-window", "-t", "="+w.SessionName()+":"+setupWindow)
 	if !failed() {
 		t.Error("a setup whose window went without finishing doesn't count as failed")
 	}
+	// wisp setup on a workspace with no session runs in a terminal, with
+	// no window, holding the setup lock.
+	release, err := setup.Lock(st, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed() || !state().Running {
+		t.Errorf("a setup running in a terminal: %+v, want running", state())
+	}
+	release()
 	if _, err := setup.Execute(st, id, []string{"exit 3"}, hook.Env{}, io.Discard); err != nil {
 		t.Fatal(err)
 	}

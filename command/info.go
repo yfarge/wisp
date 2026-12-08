@@ -47,18 +47,10 @@ func RunInfo(args []string) {
 		row("session", session+" (not running)")
 	}
 
-	if r, _ := setup.Latest(st, w.ID); r == nil {
+	if state, r := setupStateOf(st, w); r == nil {
 		row("setup", "never run by wisp")
 	} else {
-		s := "running since " + r.StartedAt.Local().Format("15:04:05")
-		if r.Finished() {
-			took := r.FinishedAt.Sub(r.StartedAt).Round(time.Second)
-			if r.Succeeded() {
-				s = fmt.Sprintf("ok in %s, %s", took, r.FinishedAt.Local().Format("Jan 2 15:04"))
-			} else {
-				s = fmt.Sprintf("failed (exit %d) after %s, %s", *r.ExitCode, took, r.FinishedAt.Local().Format("Jan 2 15:04"))
-			}
-		}
+		s := setupLine(state, r)
 		if stale, _ := setup.Stale(st, w); stale {
 			s += "; stale (a lockfile changed since)"
 		}
@@ -78,6 +70,23 @@ func RunInfo(args []string) {
 		}
 		row("agent", line)
 	}
+}
+
+// setupLine describes a setup run in the state setupStateOf gives it.
+func setupLine(state setup.State, r *setup.Run) string {
+	started := r.StartedAt.Local().Format("Jan 2 15:04:05")
+	switch state {
+	case setup.Running:
+		return "running since " + started
+	case setup.Died:
+		return "ended without finishing (started " + started + ")"
+	}
+	took := r.FinishedAt.Sub(r.StartedAt).Round(time.Second)
+	ended := r.FinishedAt.Local().Format("Jan 2 15:04")
+	if state == setup.Succeeded {
+		return fmt.Sprintf("ok in %s, %s", took, ended)
+	}
+	return fmt.Sprintf("failed (exit %d) after %s, %s", *r.ExitCode, took, ended)
 }
 
 // currentWorkspaceOr resolves the named workspace, or the current one.

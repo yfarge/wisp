@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"wisp/hook"
@@ -193,11 +194,87 @@ func LatestSuccess(st *store.Store, workspaceID string) (*Run, error) {
 	return get(st, id)
 }
 
-// NeedsRerun reports whether the latest run failed or never finished. A
-// workspace with no runs doesn't: imported ones were set up by the old hooks.
-func NeedsRerun(st *store.Store, workspaceID string) bool {
+// State is where a workspace's latest setup stands.
+type State int
+
+const (
+	NotRun    State = iota // wisp never ran it: imported workspaces were set up by the old hooks
+	Succeeded              // every command exited 0
+	Running                // in its setup window, or in a terminal by wisp setup
+	Failed                 // a command failed
+	Died                   // it never finished, and nothing is running it any more
+)
+
+func (s State) String() string {
+	return [...]string{"not run", "succeeded", "running", "failed", "died"}[s]
+}
+
+// StateOf is where a workspace's latest setup stands, and that run (nil
+// when NotRun). A run that never finished is Running while something
+// still runs it: its setup window (windowOpen, which also covers the
+// moment before the window's process starts) or a process holding Lock.
+// Otherwise it Died, with tmux or the machine. This is the one place the
+// picker, wisp info and resume learn it from.
+func StateOf(st *store.Store, workspaceID string, windowOpen func() bool) (State, *Run) {
 	r, err := Latest(st, workspaceID)
-	return err == nil && r != nil && !r.Succeeded()
+	switch {
+	case err != nil || r == nil:
+		return NotRun, nil
+	case r.Succeeded():
+		return Succeeded, r
+	case r.Finished():
+		return Failed, r
+	case running(st, workspaceID) || windowOpen():
+		return Running, r
+	}
+	return Died, r
+}
+
+// NeedsRerun reports whether the latest run failed or died, leaving the
+// setup window to the caller. A workspace with no runs doesn't: imported
+// ones were set up by the old hooks.
+func NeedsRerun(st *store.Store, workspaceID string) bool {
+	s, _ := StateOf(st, workspaceID, func() bool { return false })
+	return s == Failed || s == Died
+}
+
+// ErrRunning is Lock's answer when setup is already running.
+var ErrRunning = errors.New("setup is already running")
+
+// Lock marks a workspace's setup as running until release is called or
+// the process exits (the kernel drops the lock with it), so a second wisp
+// setup can't start beside it, and StateOf can tell a run still going
+// from one that died. Whoever runs the commands holds it.
+func Lock(st *store.Store, workspaceID string) (release func(), err error) {
+	if err := os.MkdirAll(LogDir(st), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(lockPath(st, workspaceID), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, ErrRunning
+		}
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
+// running reports whether a process holds the workspace's setup lock.
+func running(st *store.Store, workspaceID string) bool {
+	release, err := Lock(st, workspaceID)
+	if err != nil {
+		return errors.Is(err, ErrRunning)
+	}
+	release()
+	return false
+}
+
+func lockPath(st *store.Store, workspaceID string) string {
+	return filepath.Join(LogDir(st), "setup-"+workspaceID+".lock")
 }
 
 // Stale reports whether a lockfile changed since the last successful run.
@@ -323,5 +400,6 @@ func RemoveLogs(st *store.Store, workspaceID string) error {
 	for _, p := range paths {
 		os.Remove(p)
 	}
+	os.Remove(lockPath(st, workspaceID))
 	return nil
 }
