@@ -537,7 +537,7 @@ func RunJump(args []string) {
 		tmux.Run("display-message", "wisp: nothing is waiting on you")
 		return
 	}
-	if err := tmux.SwitchToPane(q[0].TmuxPane); err != nil {
+	if err := goToPane(q[0].TmuxPane); err != nil {
 		fatal("%v", err)
 	}
 }

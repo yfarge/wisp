@@ -436,3 +436,21 @@ func removeOldPicker() {
 		tmux.Run("kill-session", "-t", "=_ws")
 	}
 }
+
+// goToPane switches to an agent's pane, as wisp jump does. On the picker
+// it leaves the way Enter does, passing through the session the picker was
+// opened from, so prefix + L never lands on the picker.
+func goToPane(pane string) error {
+	out, _ := tmux.Output("display-message", "-p", "#{client_name}\t#{client_session}")
+	client, session, _ := strings.Cut(out, "\t")
+	if session != pickSession {
+		return tmux.SwitchToPane(pane)
+	}
+	paneSession, err := tmux.Output("display-message", "-p", "-t", pane, "#{session_name}")
+	if err != nil || paneSession == "" {
+		return fmt.Errorf("%s is gone", pane)
+	}
+	o := pickOpener()
+	o.client = client // the one on the picker now, which pressed the key
+	return switchFrom(o, pane, paneSession)
+}

@@ -364,3 +364,36 @@ func TestEscWithBothSessionsBeforeGoneGoesToAnother(t *testing.T) {
 		t.Error("Esc with no other session: no error to show")
 	}
 }
+
+// wisp jump (prefix + N) pressed while you're on the picker leaves it the
+// way Enter does, so prefix + L goes back to where you opened the picker
+// from, never to the picker.
+func TestJumpFromThePickerKeepsThePickerOutOfLast(t *testing.T) {
+	s, client := pickerSandbox(t)
+	o := openPicker(s, client, "B")
+	// What prefix + s records.
+	s.tmux("set-option", "-g", "@ws_pick_client", o.client)
+	s.tmux("set-option", "-g", "@ws_pick_prev", o.prev)
+	s.tmux("set-option", "-g", "@ws_pick_last", o.last)
+	pane := s.tmux("display-message", "-p", "-t", "=A:", "#{pane_id}")
+
+	if err := goToPane(pane); err != nil {
+		t.Fatal(err)
+	}
+	if session, last := clientState(s, client); session != "A" || last != "B" {
+		t.Errorf("client on %s, last %s; want A, last B (never the picker)", session, last)
+	}
+}
+
+// Off the picker, jump is a plain switch.
+func TestJumpElsewhereSwitchesToThePane(t *testing.T) {
+	s, client := pickerSandbox(t) // the client is on B
+	pane := s.tmux("display-message", "-p", "-t", "=A:", "#{pane_id}")
+
+	if err := goToPane(pane); err != nil {
+		t.Fatal(err)
+	}
+	if session, last := clientState(s, client); session != "A" || last != "B" {
+		t.Errorf("client on %s, last %s; want A, last B", session, last)
+	}
+}
