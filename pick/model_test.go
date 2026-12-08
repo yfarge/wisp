@@ -18,13 +18,15 @@ type fakeActions struct {
 	dirty    int
 	unpushed int
 	checkErr error
+	leaveErr error
 }
 
 func (f *fakeActions) Switch(it *Item, pane string) error {
 	f.calls = append(f.calls, "switch "+it.Key+" "+pane)
 	return nil
 }
-func (f *fakeActions) Leave()                { f.calls = append(f.calls, "leave") }
+func (f *fakeActions) Start(it *Item) error  { f.calls = append(f.calls, "start "+it.Key); return nil }
+func (f *fakeActions) Leave() error          { f.calls = append(f.calls, "leave"); return f.leaveErr }
 func (f *fakeActions) Remove(it *Item) error { f.calls = append(f.calls, "remove "+it.Key); return nil }
 func (f *fakeActions) Rerun(it *Item) error  { f.calls = append(f.calls, "setup "+it.Key); return nil }
 func (f *fakeActions) Archive(it *Item) error {
@@ -491,6 +493,52 @@ func TestEachRepoOfATaskShowsItsOwnSetup(t *testing.T) {
 	}
 	if !strings.Contains(bottomLine(m), "s rerun setup") {
 		t.Errorf("bottom line %q doesn't offer s for the failed repo", bottomLine(m))
+	}
+}
+
+// Enter on a workspace with no session starts it, saying so meanwhile,
+// then switches; but if you've moved on before it started, it stays put.
+func TestEnterStartsASessionThenSwitchesUnlessYouMovedOn(t *testing.T) {
+	newServing := func() (*Model, *fakeActions) {
+		acts := &fakeActions{}
+		m := New(Options{Serve: true, Actions: acts, Now: func() time.Time { return now }})
+		m.SetItems([]*Item{item("backend/live", true), item("backend/stopped", false)})
+		m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+		press(m, ".", "j") // backend/stopped
+		return m, acts
+	}
+
+	m, acts := newServing()
+	press(m, "enter")
+	if want := "start backend/stopped|switch backend/stopped "; strings.Join(acts.calls, "|") != want {
+		t.Errorf("calls = %q, want %q", acts.calls, want)
+	}
+
+	m, acts = newServing()
+	_, start := m.Update(key("enter")) // resume takes a while
+	if !strings.Contains(bottomLine(m), "starting backend/stopped") {
+		t.Errorf("line = %q while it starts", bottomLine(m))
+	}
+	press(m, "esc") // meanwhile, back where you were
+	_, then := m.Update(start())
+	if then != nil {
+		if msg := then(); msg != nil {
+			m.Update(msg)
+		}
+	}
+	if want := "leave|start backend/stopped"; strings.Join(acts.calls, "|") != want {
+		t.Errorf("calls = %q, want %q: no switch once you've left", acts.calls, want)
+	}
+}
+
+func TestEscSaysWhenThereIsNowhereToGoBack(t *testing.T) {
+	acts := &fakeActions{leaveErr: errors.New("no other session to go back to")}
+	m := New(Options{Serve: true, Actions: acts, Now: func() time.Time { return now }})
+	m.SetItems(sample())
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	press(m, "esc")
+	if !strings.Contains(bottomLine(m), "no other session") {
+		t.Errorf("line = %q", bottomLine(m))
 	}
 }
 

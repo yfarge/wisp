@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -117,11 +119,47 @@ func pickOpener() opener {
 	return opener{f[0], f[1], f[2]}
 }
 
+// sessionsToTry are where leaving the picker can go, or pass through, in
+// order: the session it was opened from, the one before that, then the
+// other sessions, the most recently attached first. Some may be gone.
+func sessionsToTry(o opener) []string {
+	return append([]string{o.prev, o.last}, recentSessions()...)
+}
+
+// recentSessions are the running sessions, the most recently attached
+// first.
+func recentSessions() []string {
+	out, err := tmux.Output("list-sessions", "-F", "#{session_last_attached}\t#{session_name}")
+	if err != nil {
+		return nil
+	}
+	type session struct {
+		attached int64 // unix time; 0 when never attached
+		name     string
+	}
+	var all []session
+	for _, line := range strings.Split(out, "\n") {
+		at, name, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		n, _ := strconv.ParseInt(at, 10, 64)
+		all = append(all, session{n, name})
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].attached > all[j].attached })
+	names := make([]string, len(all))
+	for i, s := range all {
+		names[i] = s.name
+	}
+	return names
+}
+
 // switchFrom leaves the picker for target, a session or a pane in
-// targetSession. It passes through the session the picker was opened from,
-// in one tmux call, so the client's last session ends up as that one
-// (prefix + L goes back there) and never as the picker. Going back to that
-// session itself, or when it's gone, it passes through the one before it.
+// targetSession. It passes through another session first, in one tmux
+// call, so the client's last session ends up as that one (prefix + L goes
+// back there) and never as the picker: the session the picker was opened
+// from, or when that's the target or gone, the one before it, or failing
+// both, the most recently attached other session.
 func switchFrom(o opener, target, targetSession string) error {
 	// Checked first: the pass-through would have run before a failed
 	// switch, leaving you there instead of in the picker with the error.
@@ -129,8 +167,8 @@ func switchFrom(o opener, target, targetSession string) error {
 		return fmt.Errorf("%s is gone", target)
 	}
 	via := ""
-	for _, s := range []string{o.prev, o.last} { // the one before, when prev went
-		if s != targetSession && s != pickSession && tmux.SessionExists(s) {
+	for _, s := range sessionsToTry(o) {
+		if s != "" && s != targetSession && s != pickSession && tmux.SessionExists(s) {
 			via = s
 			break
 		}
@@ -181,12 +219,14 @@ func exactTarget(target string) string {
 	return tmux.SessionTarget(target)
 }
 
-func (a *pickActions) Switch(it *pick.Item, pane string) error {
-	if !it.Live || it.Archived {
-		if out, err := exec.Command(exe(), "resume", "--no-attach", it.Key).CombinedOutput(); err != nil {
-			return fmt.Errorf("starting %s: %s", it.Key, strings.TrimSpace(string(out)))
-		}
+func (a *pickActions) Start(it *pick.Item) error {
+	if out, err := exec.Command(exe(), "resume", "--no-attach", it.Key).CombinedOutput(); err != nil {
+		return fmt.Errorf("starting %s: %s", it.Key, strings.TrimSpace(string(out)))
 	}
+	return nil
+}
+
+func (a *pickActions) Switch(it *pick.Item, pane string) error {
 	target := it.Key
 	if pane != "" {
 		tmux.Run("select-window", "-t", pane)
@@ -200,18 +240,20 @@ func (a *pickActions) Switch(it *pick.Item, pane string) error {
 	return switchFrom(o, target, it.Key)
 }
 
-func (a *pickActions) Leave() {
+// Leave goes back to the session the picker was opened from, or when you
+// removed or archived it there, to the one before; failing both, to the
+// session used most recently.
+func (a *pickActions) Leave() error {
 	if !a.serve {
-		return
+		return nil
 	}
 	o := pickOpener()
-	if o.client != "" && o.prev != "" {
-		back := o.prev
-		if !tmux.SessionExists(back) {
-			back = o.last // you removed or archived it in the picker
+	for _, back := range sessionsToTry(o) {
+		if back != "" && back != pickSession && tmux.SessionExists(back) {
+			return switchFrom(o, back, back)
 		}
-		switchFrom(o, back, back)
 	}
+	return errors.New("no other session to go back to")
 }
 
 // Remove runs once the picker has checked for uncommitted changes and you

@@ -17,11 +17,13 @@ import (
 // Actions are what the picker does to the world. The real ones drive tmux
 // and run wisp; tests record the calls.
 type Actions interface {
-	// Switch goes to the item's session, or to one of its panes, starting
-	// the session first when it isn't running.
+	// Start starts the item's session when it isn't running, resuming it
+	// when archived, without going there.
+	Start(it *Item) error
+	// Switch goes to the item's running session, or to one of its panes.
 	Switch(it *Item, tmuxPane string) error
-	// Leave goes back to where you were.
-	Leave()
+	// Leave goes back to where you were; err says there's nowhere to go.
+	Leave() error
 	Remove(it *Item) error
 	// Archive stops the session and hides the workspace; Enter resumes it.
 	Archive(it *Item) error
@@ -71,6 +73,10 @@ type Model struct {
 	toastAt              time.Time
 	w, h                 int
 	restart              bool
+	// moves counts where you've asked to go (Enter, Esc, prefix + s), so
+	// a session that finishes starting after you've moved on doesn't pull
+	// you into it.
+	moves int
 }
 
 const moreRow = "\x00more"
@@ -102,6 +108,15 @@ type doneMsg struct {
 	quit bool // a switch in a picker that isn't serving
 }
 
+// startedMsg is a session started by Enter, to switch to now unless you
+// moved on meanwhile (moves changed).
+type startedMsg struct {
+	it    *Item
+	pane  string
+	moves int
+	err   error
+}
+
 func reloadSoon() tea.Cmd {
 	return tea.Tick(time.Second, func(time.Time) tea.Msg { return reloadMsg{} })
 }
@@ -124,6 +139,7 @@ func (m *Model) reload() {
 
 // reset puts a serving picker back to a fresh list, as prefix + s opens it.
 func (m *Model) reset() {
+	m.moves++
 	m.sel, m.showAll = "", false
 	m.filter, m.agentFilter, m.typing, m.typingAgents = "", "", false, false
 	m.inAgents, m.agentSel, m.help, m.confirm, m.creating, m.toast = false, 0, false, nil, nil, ""
@@ -345,6 +361,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.opt.Load != nil {
 			m.reload()
 		}
+	case startedMsg:
+		switch {
+		case msg.err != nil:
+			m.say(msg.err.Error())
+		case msg.moves != m.moves:
+			m.say("started " + msg.it.Key) // you've gone elsewhere since
+		default:
+			return m, m.switchCmd(msg.it, msg.pane)
+		}
+		if m.opt.Load != nil {
+			m.reload()
+		}
 	case tea.KeyMsg:
 		// A paste comes as one event holding all its text: with bracketed
 		// paste it's marked, and its name is "[text]"; without, it's a
@@ -389,8 +417,7 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 			m.reset()
 			return m, nil
 		case "f11":
-			m.opt.Actions.Leave()
-			return m, nil
+			return m.leave()
 		case "ctrl+c":
 			return m, nil // kill the _wisp session to stop it
 		}
@@ -483,7 +510,22 @@ func (m *Model) run(doing string, f func() error, done string) tea.Cmd {
 	return func() tea.Msg { return doneMsg{text: done, err: f()} }
 }
 
+// switchTo goes to an item, or one of its panes. One with no session is
+// started first, which can take seconds (resume waits for its agents), so
+// it says so meanwhile, and switches only if you haven't moved on.
 func (m *Model) switchTo(it *Item, pane string) tea.Cmd {
+	m.moves++
+	if it.Live && !it.Archived {
+		return m.switchCmd(it, pane)
+	}
+	m.say("starting " + it.Key + "…")
+	moves := m.moves
+	return func() tea.Msg {
+		return startedMsg{it: it, pane: pane, moves: moves, err: m.opt.Actions.Start(it)}
+	}
+}
+
+func (m *Model) switchCmd(it *Item, pane string) tea.Cmd {
 	serve := m.opt.Serve
 	return func() tea.Msg {
 		err := m.opt.Actions.Switch(it, pane)
@@ -492,8 +534,12 @@ func (m *Model) switchTo(it *Item, pane string) tea.Cmd {
 }
 
 func (m *Model) leave() (tea.Model, tea.Cmd) {
-	m.opt.Actions.Leave()
+	m.moves++
+	err := m.opt.Actions.Leave()
 	if m.opt.Serve {
+		if err != nil {
+			m.say(err.Error())
+		}
 		return m, nil
 	}
 	return m, tea.Quit

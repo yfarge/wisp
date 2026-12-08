@@ -73,7 +73,8 @@ func openPicker(s *sandbox, client, from string) opener {
 
 func TestEnterStillSwitchesAfterTheSessionYouCameFromIsGone(t *testing.T) {
 	s, client := pickerSandbox(t)
-	o := openPicker(s, client, "A")
+	s.tmux("switch-client", "-c", client, "-t", "=keep")
+	o := openPicker(s, client, "A")    // keep before it
 	s.tmux("kill-session", "-t", "=A") // removed or archived in the picker
 
 	if err := switchFrom(o, "B", "B"); err != nil {
@@ -83,8 +84,8 @@ func TestEnterStillSwitchesAfterTheSessionYouCameFromIsGone(t *testing.T) {
 	if session != "B" {
 		t.Errorf("client is on %s, want B", session)
 	}
-	if last == "A2" {
-		t.Error("went via A2, taking it for A")
+	if last != "keep" {
+		t.Errorf("went via %s, want keep, the one before A (A2 would be taking it for A)", last)
 	}
 }
 
@@ -239,5 +240,52 @@ func TestEnterWorksForAClientThatAttachedToThePicker(t *testing.T) {
 	}
 	if session, _ := clientState(s, second); session != "B" {
 		t.Errorf("client is on %s, want B", session)
+	}
+}
+
+// recordOpener sets what prefix + s records.
+func recordOpener(s *sandbox, o opener) {
+	s.tmux("set-option", "-g", "@ws_pick_client", o.client)
+	s.tmux("set-option", "-g", "@ws_pick_prev", o.prev)
+	s.tmux("set-option", "-g", "@ws_pick_last", o.last)
+}
+
+// With the session you came from and the one before it both gone, Enter
+// passes through another session, so prefix + L never lands on the picker.
+func TestEnterWithBothSessionsBeforeGoneStillKeepsThePickerOutOfLast(t *testing.T) {
+	s, client := pickerSandbox(t)
+	o := openPicker(s, client, "A") // B before it
+	s.tmux("kill-session", "-t", "=A")
+	s.tmux("kill-session", "-t", "=B")
+
+	if err := switchFrom(o, "A2", "A2"); err != nil {
+		t.Fatal(err)
+	}
+	if session, last := clientState(s, client); session != "A2" || last == pickSession {
+		t.Errorf("client on %s, last %s; want A2, and never the picker as last", session, last)
+	}
+}
+
+// Esc with the session you came from and the one before it both gone
+// goes to another session, and says so when there's none.
+func TestEscWithBothSessionsBeforeGoneGoesToAnother(t *testing.T) {
+	s, client := pickerSandbox(t)
+	o := openPicker(s, client, "A") // B before it
+	recordOpener(s, o)
+	s.tmux("kill-session", "-t", "=A")
+	s.tmux("kill-session", "-t", "=B")
+
+	if err := (&pickActions{serve: true}).Leave(); err != nil {
+		t.Fatal(err)
+	}
+	if session, _ := clientState(s, client); session == pickSession {
+		t.Error("Esc left the client in the picker")
+	}
+
+	s.tmux("switch-client", "-c", client, "-t", "="+pickSession)
+	s.tmux("kill-session", "-t", "=A2")
+	s.tmux("kill-session", "-t", "=keep")
+	if err := (&pickActions{serve: true}).Leave(); err == nil {
+		t.Error("Esc with no other session: no error to show")
 	}
 }
