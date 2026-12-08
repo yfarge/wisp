@@ -207,3 +207,36 @@ func (s *sandbox) noClaudeCode(session string, windows ...string) {
 		}
 	}
 }
+
+// Removing a task's last worktree removes the task, which is the user's
+// call, even when the agent added that worktree.
+func TestAnAgentCantRemoveItsTasksLastWorktree(t *testing.T) {
+	s := newSandbox(t, agentAndShell)
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	agent := s.pane("feat", "agent")
+	if out, err := s.asAgent(agent, s.path("src/frontend"), "add", "feat", "--repos", "frontend"); err != nil {
+		t.Fatalf("the agent's wisp add --repos frontend: %v\n%s", err, out)
+	}
+	if out, err := s.wisp(s.home, "remove", "feat/backend"); err != nil {
+		t.Fatalf("wisp remove feat/backend: %v\n%s", err, out)
+	}
+	frontend := s.path("worktrees/feat/frontend")
+
+	out, err := s.asAgent(agent, s.home, "remove", "feat/frontend")
+	if err == nil || !strings.Contains(out, "agents can't") {
+		t.Errorf("an agent's wisp remove feat/frontend: err = %v, want a refusal saying agents can't\n%s", err, out)
+	}
+	if !s.hasSession("feat") {
+		t.Error("feat's session stopped")
+	}
+	if !s.hasRecord(frontend) {
+		t.Error("frontend's record went")
+	}
+	if !exists(frontend) {
+		t.Error("frontend's folder went")
+	}
+}
