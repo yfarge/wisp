@@ -351,7 +351,7 @@ func TestANewConversationForgetsWhatWasKnownOfTheOldOne(t *testing.T) {
 	f.register(t, "p1", "%1", "@1")
 	SaveAgent(f.st, "p1", AgentInfo{SessionID: "A", Title: "Fix webhooks", Recap: "Recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"})
 
-	// SessionStart again for A (after compaction): nothing is lost.
+	// SessionStart again for A (claude --resume A): nothing is lost.
 	if err := NewConversation(f.st, "p1", AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl"}); err != nil {
 		t.Fatal(err)
 	}
@@ -365,5 +365,15 @@ func TestANewConversationForgetsWhatWasKnownOfTheOldOne(t *testing.T) {
 	want := AgentInfo{SessionID: "B", TranscriptPath: "/b.jsonl"}
 	if got, _ := GetAgent(f.st, "p1"); got != want {
 		t.Errorf("agent = %+v\nwant    %+v", got, want)
+	}
+}
+
+func TestANewConversationWithNoTranscriptYetForgetsTheOldPath(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	SaveAgent(f.st, "p1", AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"})
+	NewConversation(f.st, "p1", AgentInfo{SessionID: "B"})
+	if got, _ := GetAgent(f.st, "p1"); got != (AgentInfo{SessionID: "B"}) {
+		t.Errorf("agent = %+v, want only B's id", got)
 	}
 }

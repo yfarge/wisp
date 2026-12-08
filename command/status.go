@@ -255,7 +255,8 @@ func RunHook(args []string) {
 			return
 		}
 		info := status.AgentInfo{SessionID: in.SessionID, TranscriptPath: in.TranscriptPath}
-		if act.Kind == claude.Stop && in.TranscriptPath != "" {
+		// At SessionStart too: a resumed conversation has its title already.
+		if in.TranscriptPath != "" {
 			t := claude.ReadTranscript(in.TranscriptPath)
 			info.Title, info.Recap, info.RecapAt = t.Title, t.Recap, t.RecapAt
 			info.LastPrompt, info.LastReply = t.LastPrompt, t.LastReply
@@ -388,14 +389,17 @@ func check(st *store.Store, now time.Time) {
 		}
 	}
 
-	// A correction notifies like a hook's report: some states only the
-	// check sees (a sandbox request). Not for the first status wisp sees
-	// of an agent, which may be long-standing.
+	// A correction into needs you notifies, as a hook's report does: some
+	// waits only the check sees (a sandbox request). Not for the first
+	// status wisp sees of an agent, which may be long-standing, and not into
+	// done: the check's done is an Esc you pressed; a turn that ends on its
+	// own reports done through the Stop hook.
 	set := func(p tmux.Pane, from, s status.Status, reason string) {
 		if s == status.Done && p.Active && tmux.FocusedSessions()[p.Session] {
 			s = status.Idle
 		}
-		report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck}, from != status.None)
+		notify := from != status.None && s == status.NeedsYou
+		report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck}, notify)
 	}
 
 	known, _ := status.Live(st)
@@ -644,7 +648,7 @@ func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir stri
 		info.Title, info.Recap, info.RecapAt = t.Title, t.Recap, t.RecapAt
 		info.LastPrompt, info.LastReply = t.LastPrompt, t.LastReply
 	}
-	status.SaveTranscript(st, paneID, info)
+	status.NewConversation(st, paneID, info)
 	recordRunning(st, paneID, a, proc)
 }
 

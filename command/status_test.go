@@ -3,11 +3,16 @@ package command
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"wisp/claude"
 	"wisp/notify"
 	"wisp/status"
+	"wisp/store"
+	"wisp/workspace"
 )
 
 // paneStatus is a wisp pane's status, read with wisp info's sibling: the
@@ -64,9 +69,10 @@ func TestAFailedTurnGetsTheFailedFace(t *testing.T) {
 	}
 }
 
-// Claude blocked on a sandbox request fires no hook: only the 5-second
-// check sees it, and you should still hear about it.
-func TestTheCheckNotifiesWhenAnAgentStartsNeedingYou(t *testing.T) {
+// checkSees runs the 5-second check once with a fake claude reporting
+// agentJSON's fields for an agent in a pane whose status is working, and
+// returns the pane and the notifier's log.
+func checkSees(t *testing.T, agentJSON string) (*sandbox, string, string) {
 	s := newSandbox(t, "")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
@@ -77,7 +83,7 @@ func TestTheCheckNotifiesWhenAnAgentStartsNeedingYou(t *testing.T) {
 	s.typeIn(pane, "sleep 600 & echo $! > "+s.path("agent.pid"))
 	s.waitFor("the agent process", func() bool { return exists(s.path("agent.pid")) })
 	s.write("bin/claude", `#!/bin/sh
-echo "[{\"pid\": $(cat `+s.path("agent.pid")+`), \"kind\": \"interactive\", \"status\": \"busy\", \"waitingFor\": \"sandbox request\"}]"
+echo "[{\"pid\": $(cat `+s.path("agent.pid")+`), \"kind\": \"interactive\", `+agentJSON+`}]"
 `)
 	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
@@ -91,6 +97,13 @@ echo "[{\"pid\": $(cat `+s.path("agent.pid")+`), \"kind\": \"interactive\", \"st
 	if out, err := check.CombinedOutput(); err != nil {
 		t.Fatalf("wisp status-line: %v\n%s", err, out)
 	}
+	return s, pane, log
+}
+
+// Claude blocked on a sandbox request fires no hook: only the 5-second
+// check sees it, and you should still hear about it.
+func TestTheCheckNotifiesWhenAnAgentStartsNeedingYou(t *testing.T) {
+	s, pane, log := checkSees(t, `\"status\": \"busy\", \"waitingFor\": \"sandbox request\"`)
 	if got := s.paneStatus(pane); got != "needs_you" {
 		t.Fatalf("status = %q, want needs_you", got)
 	}
@@ -98,4 +111,62 @@ echo "[{\"pid\": $(cat `+s.path("agent.pid")+`), \"kind\": \"interactive\", \"st
 		b, _ := os.ReadFile(log)
 		return strings.Contains(string(b), "needs you")
 	})
+}
+
+// The check's working → done is an Esc you pressed: no notification.
+func TestTheCheckDoesntNotifyForAnInterruptedTurn(t *testing.T) {
+	s, pane, log := checkSees(t, `\"status\": \"idle\"`)
+	if got := s.paneStatus(pane); got != "done" {
+		t.Fatalf("status = %q, want done", got)
+	}
+	time.Sleep(notifyDelay + time.Second)
+	if b, _ := os.ReadFile(log); len(b) > 0 {
+		t.Errorf("notified: %s", b)
+	}
+}
+
+// The 5-second check learns of a conversation it hasn't seen (an agent
+// started before install-hooks, after /clear): the old one's title goes.
+func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w := &workspace.Workspace{Name: "feat", Repo: "r", RepoName: "backend", WorktreePath: t.TempDir()}
+	if err := workspace.Create(st, w); err != nil {
+		t.Fatal(err)
+	}
+	status.Register(st, status.Pane{ID: "p1", SessionID: w.SessionID})
+	status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"})
+
+	noProc := func(int) ([]string, string) { return nil, "" }
+	learnAgent(st, "p1", claude.Agent{SessionID: "B", Cwd: w.WorktreePath}, t.TempDir(), noProc)
+	if got, _ := status.GetAgent(st, "p1"); got != (status.AgentInfo{SessionID: "B"}) {
+		t.Errorf("agent = %+v, want only B's id", got)
+	}
+}
+
+// /resume of an older conversation: its title shows at once, not after
+// its next turn.
+func TestSessionStartReadsTheResumedConversationsTitle(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("backend/feat", "terminal")
+	s.write("b.jsonl", `{"type":"ai-title","aiTitle":"Older work"}`+"\n")
+	in := `{"session_id":"B","transcript_path":"` + s.path("b.jsonl") + `","source":"resume","cwd":"` + s.path("worktrees/backend/feat") + `"}`
+
+	hook := exec.Command(s.bin, "hook", "claude", "SessionStart")
+	hook.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
+	hook.Stdin = strings.NewReader(in)
+	if out, err := hook.CombinedOutput(); err != nil {
+		t.Fatalf("wisp hook: %v\n%s", err, out)
+	}
+	out := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(title, '') FROM panes WHERE tmux_pane = '"+pane+"'")
+	if out != "Older work" {
+		t.Errorf("title = %q, want Older work", out)
+	}
 }
