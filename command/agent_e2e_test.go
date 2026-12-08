@@ -1,6 +1,7 @@
 package command
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -238,5 +239,42 @@ func TestAnAgentCantRemoveItsTasksLastWorktree(t *testing.T) {
 	}
 	if !exists(frontend) {
 		t.Error("frontend's folder went")
+	}
+}
+
+// The user archives a task while its agent's add is still running (here,
+// from the new worktree's after-worktree-create hook): the add keeps the
+// worktree, archived with the task, and doesn't bring the task back.
+func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
+	s := newSandbox(t, "")
+	hookCmd := "test -e $HOME/archive-now && rm $HOME/archive-now && env -u CLAUDECODE -u TMUX_PANE " + s.bin + " archive feat; true"
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\n", s.path("worktrees"))+agentAndShell+
+		fmt.Sprintf("[hooks]\nafter-worktree-create = [%q]\n", hookCmd))
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("feat", "agent")
+	s.write("archive-now", "")
+
+	out, err := s.asAgent(pane, s.path("worktrees/feat"), "add", "--repos", "frontend")
+	if err != nil {
+		t.Fatalf("the agent's add: %v\n%s", err, out)
+	}
+	if exists(s.path("archive-now")) {
+		t.Fatal("the hook didn't archive the task")
+	}
+	if s.hasSession("feat") {
+		t.Error("the agent's add brought the archived task back")
+	}
+	if got := s.archivedByRepo("feat"); len(got) != 2 || !got["backend"] || !got["frontend"] {
+		t.Errorf("feat's worktrees: %v, want backend and frontend, both archived", got)
+	}
+	if !exists(s.path("worktrees/feat/frontend")) {
+		t.Error("the new worktree is gone")
+	}
+	if !strings.Contains(out, "archived") {
+		t.Errorf("the add doesn't say the task was archived:\n%s", out)
 	}
 }

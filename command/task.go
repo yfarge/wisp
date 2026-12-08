@@ -349,6 +349,30 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			old = append(old, m)
 		}
 	}
+	if agent && len(old) > 0 && !tmux.SessionExists(name) {
+		// The agent's session stopped while this ran, as when the user
+		// archives the task. An agent's add doesn't bring it back; the new
+		// worktree is kept, archived when the task is.
+		archived := false
+		if all, err := task.List(st); err == nil {
+			for _, w := range all {
+				if w.ID == old[0].ID {
+					archived = w.Archived
+				}
+			}
+		}
+		what := "its session stopped meanwhile"
+		if archived {
+			if err := task.SetArchived(st, old[0].TaskID, true); err != nil {
+				fatal("%v", err)
+			}
+			what = "it was archived meanwhile, and the new worktree is archived with it"
+		}
+		for _, w := range added {
+			fmt.Printf("wisp: added %s, but %s; the user's wisp resume %s brings the task back\n", w.Address(), what, name)
+		}
+		return
+	}
 	fresh := !tmux.SessionExists(name) && len(old) == 0
 	if !tmux.SessionExists(name) && len(old) > 0 {
 		// A stopped task comes back as it was before the new repo joins.
