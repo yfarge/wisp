@@ -117,6 +117,33 @@ func TestDoneIsUnseenAndSeenMakesItIdle(t *testing.T) {
 	}
 }
 
+// The 5-second check decides from a row it read earlier. A hook writing
+// in between (you submitted a prompt) wins over the check's correction.
+func TestAChangeDecidedFromAnOlderStatusDoesntApply(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	f.set(t, "p1", Working, "")
+	read, _ := Get(f.st, "p1")
+
+	f.set(t, "p1", Idle, "")    // Esc
+	f.set(t, "p1", Working, "") // a new prompt, while the check decides
+	changed, err := Set(f.st, Change{PaneID: "p1", Status: Done, Source: SourceCheck,
+		Expect: &Expect{Status: read.Status, Since: read.StatusSince}})
+	if err != nil || changed {
+		t.Errorf("Set = %v, %v; want no change", changed, err)
+	}
+	if p, _ := Get(f.st, "p1"); p.Status != Working {
+		t.Errorf("status = %q, want working", p.Status)
+	}
+
+	// Decided from the current status, it applies.
+	read, _ = Get(f.st, "p1")
+	if changed, _ := Set(f.st, Change{PaneID: "p1", Status: Done, Source: SourceCheck,
+		Expect: &Expect{Status: read.Status, Since: read.StatusSince}}); !changed {
+		t.Error("a change decided from the current status didn't apply")
+	}
+}
+
 func TestClearRemovesTheStatus(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "p1", "%1", "@1")

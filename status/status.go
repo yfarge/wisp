@@ -69,6 +69,27 @@ type Change struct {
 	Status    Status
 	Reason    string
 	Source    string
+	// Expect, when set, is the status the change was decided from. The
+	// change applies only while the pane still has it: the 5-second check
+	// and focus decide from a row read earlier, and a hook that wrote in
+	// between wins.
+	Expect *Expect
+}
+
+// Expect is a pane's status as read before deciding a change.
+type Expect struct {
+	Status Status
+	Since  time.Time // zero matches any time
+}
+
+// matches reports whether a pane's stored status and status_since are
+// still the ones expected.
+func (e Expect) matches(cur Status, since string) bool {
+	if cur != e.Status {
+		return false
+	}
+	at, _ := time.Parse(time.RFC3339Nano, since)
+	return e.Since.IsZero() || at.Equal(e.Since)
 }
 
 // Event is one status change.
@@ -157,8 +178,11 @@ func Set(st *store.Store, c Change) (bool, error) {
 	}
 	defer tx.Rollback()
 
-	var cur, reason sql.NullString
-	err = tx.QueryRow(`SELECT status, reason FROM panes WHERE id = ?`, c.PaneID).Scan(&cur, &reason)
+	var cur, reason, since sql.NullString
+	err = tx.QueryRow(`SELECT status, reason, status_since FROM panes WHERE id = ?`, c.PaneID).Scan(&cur, &reason, &since)
+	if c.Expect != nil && !c.Expect.matches(Status(cur.String), since.String) {
+		return false, nil // changed since it was read
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if c.SessionID == "" {
@@ -207,7 +231,8 @@ func Seen(st *store.Store, paneID string) (bool, error) {
 	if err != nil || p == nil || p.Status != Done {
 		return false, err
 	}
-	return Set(st, Change{PaneID: paneID, Status: Idle, Source: SourceFocus})
+	return Set(st, Change{PaneID: paneID, Status: Idle, Source: SourceFocus,
+		Expect: &Expect{Status: Done, Since: p.StatusSince}})
 }
 
 // Get reads a pane, or nil when it isn't registered.

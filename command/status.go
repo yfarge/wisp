@@ -400,12 +400,14 @@ func check(st *store.Store, now time.Time) {
 	// status wisp sees of an agent, which may be long-standing, and not into
 	// done: the check's done is an Esc you pressed; a turn that ends on its
 	// own reports done through the Stop hook.
-	set := func(p tmux.Pane, from, s status.Status, reason string) {
+	// from is the status the correction was decided from: a hook that
+	// wrote since wins.
+	set := func(p tmux.Pane, from status.Expect, s status.Status, reason string) {
 		if s == status.Done && p.Active && tmux.FocusedSessions()[p.Session] {
 			s = status.Idle
 		}
-		notify := from != status.None && s == status.NeedsYou
-		report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck}, notify)
+		notify := from.Status != status.None && s == status.NeedsYou
+		report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck, Expect: &from}, notify)
 	}
 
 	// Panes that are gone lose their %N, which tmux hands out again after
@@ -439,20 +441,21 @@ func check(st *store.Store, now time.Time) {
 		if row.Agent != "claude" || !agentsOK || now.Sub(row.StatusSince) < settle {
 			continue
 		}
+		read := status.Expect{Status: row.Status, Since: row.StatusSince}
 		a, ok := byPane[lp.ID]
 		if !ok { // Claude exited without SessionEnd
-			report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck}, false)
+			report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
 			continue
 		}
 		if s, reason, change := claude.Correct(row.Status, row.Reason, a); change {
-			set(lp, row.Status, s, reason)
+			set(lp, read, s, reason)
 		}
 	}
 	// Claudes wisp has no status for, like ones started before the hooks.
 	for id, a := range byPane {
 		if !seen[id] {
 			if s, reason, change := claude.Correct(status.None, "", a); change {
-				set(live[id], status.None, s, reason)
+				set(live[id], status.Expect{Status: status.None}, s, reason)
 			}
 		}
 	}
