@@ -77,6 +77,9 @@ type Model struct {
 	// a session that finishes starting after you've moved on doesn't pull
 	// you into it.
 	moves int
+	// inFlight counts the actions running in the background (each ends
+	// with a doneMsg or startedMsg); a restart waits for them.
+	inFlight int
 }
 
 const moreRow = "\x00more"
@@ -343,13 +346,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case reloadMsg:
-		if m.opt.Restart != nil && m.opt.Restart() {
+		// The restart replaces this process, which would cut off the wisp
+		// commands an action is running, so it waits until there are none.
+		if m.inFlight == 0 && m.opt.Restart != nil && m.opt.Restart() {
 			m.restart = true
 			return m, tea.Quit
 		}
 		m.reload()
 		return m, reloadSoon()
 	case doneMsg:
+		m.inFlight--
 		if msg.err != nil {
 			m.say(msg.err.Error())
 		} else if msg.text != "" {
@@ -362,6 +368,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.reload()
 		}
 	case startedMsg:
+		m.inFlight--
 		switch {
 		case msg.err != nil:
 			m.say(msg.err.Error())
@@ -507,6 +514,7 @@ func (m *Model) typeName(k string) (tea.Model, tea.Cmd) {
 // run does an action in the background with a message meanwhile.
 func (m *Model) run(doing string, f func() error, done string) tea.Cmd {
 	m.say(doing + "…")
+	m.inFlight++
 	return func() tea.Msg { return doneMsg{text: done, err: f()} }
 }
 
@@ -524,6 +532,7 @@ func (m *Model) switchTo(it *Item, pane string) tea.Cmd {
 	}
 	m.say("starting " + it.Key + "…")
 	moves := m.moves
+	m.inFlight++
 	return func() tea.Msg {
 		return startedMsg{it: it, pane: pane, moves: moves, err: m.opt.Actions.Start(it)}
 	}
@@ -531,6 +540,7 @@ func (m *Model) switchTo(it *Item, pane string) tea.Cmd {
 
 func (m *Model) switchCmd(it *Item, pane string) tea.Cmd {
 	serve := m.opt.Serve
+	m.inFlight++
 	return func() tea.Msg {
 		err := m.opt.Actions.Switch(it, pane)
 		return doneMsg{err: err, quit: err == nil && !serve}

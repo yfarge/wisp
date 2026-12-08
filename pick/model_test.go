@@ -565,6 +565,32 @@ func TestAWorkspaceWhoseWorktreeIsGoneIsntOfferedToStart(t *testing.T) {
 	}
 }
 
+// A newer wisp replaces the picker's process, which would cut off a wisp
+// remove (or resume) it's running: the restart waits for it.
+func TestARestartWaitsForActionsInFlight(t *testing.T) {
+	acts := &fakeActions{}
+	m := New(Options{Serve: true, Actions: acts, Now: func() time.Time { return now },
+		Load: func() ([]*Item, error) { return sample(), nil }, Restart: func() bool { return true }})
+	m.Init()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	quits := func(cmd tea.Cmd) bool {
+		if cmd == nil {
+			return false
+		}
+		_, ok := cmd().(tea.QuitMsg)
+		return ok
+	}
+
+	_, archive := m.Update(key("a")) // in flight until its command returns
+	if _, cmd := m.Update(reloadMsg{}); quits(cmd) || m.Restart() {
+		t.Error("restarted with an archive in flight")
+	}
+	m.Update(archive())
+	if _, cmd := m.Update(reloadMsg{}); !quits(cmd) || !m.Restart() {
+		t.Error("didn't restart once the archive finished")
+	}
+}
+
 // With no session, setup would run hidden inside the picker: s says to
 // start the workspace, whose session runs setup in its window.
 func TestRerunSetupNeedsARunningSession(t *testing.T) {
