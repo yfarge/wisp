@@ -76,7 +76,7 @@ A task is work across several repos under one name. `wisp add ENG-1 --repos back
 - `n` jumps to the longest wait.
 - `/` filters the side you're on.
 - `.` shows workspaces with no session.
-- `s` reruns setup, `c` creates a workspace in the same repo, `a` archives one, and `x` removes one. Remove refuses when there are uncommitted changes.
+- `s` reruns setup in the session's setup window (start a workspace with no session first: `enter` starts it, and reruns setup that failed), `c` creates a workspace in the same repo, `a` archives one, and `x` removes one. Remove refuses when there are uncommitted changes. A workspace whose worktree folder is gone can't start, so `x` is what's left.
 - `?` lists every key, and `esc` goes back to where you were.
 
 ### Status
