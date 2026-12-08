@@ -1465,9 +1465,16 @@ func parseShell(command string) shell {
 			i++
 		case (c == '<' || c == '>') && i+1 < len(s) && s[i+1] == '(' && !inWord:
 			// Process substitution: its commands run, and it names a
-			// file that's made here.
+			// file that's made here. A shell in >(…) reads what the
+			// command writes, as through a pipe: unseen.
 			end, closed := substitutionEnd(s, i)
+			outer := sh.stdinShell
+			sh.stdinShell = false
 			nested(inside(s, i+2, end, closed), closed)
+			if c == '>' && sh.stdinShell {
+				sh.uncertain = true
+			}
+			sh.stdinShell = sh.stdinShell || outer
 			word.WriteString(s[i:end])
 			inWord = true
 			i = end
@@ -1673,6 +1680,29 @@ options:
 	return o
 }
 
+// fishLongOptions are fish's long options; it takes any unique prefix.
+var fishLongOptions = []string{"command", "init-command", "debug", "debug-output", "debug-stack-frames",
+	"features", "profile", "profile-startup", "interactive", "login", "no-config", "no-execute",
+	"print-rusage-self", "print-debug-categories", "private", "help", "version"}
+
+// fishLongOption is the long option a word names, by its whole name or a
+// unique prefix; not ok for one it doesn't know or can't tell.
+func fishLongOption(given string) (string, bool) {
+	found := ""
+	for _, name := range fishLongOptions {
+		if name == given {
+			return name, true
+		}
+		if strings.HasPrefix(name, given) {
+			if found != "" {
+				return "", false
+			}
+			found = name
+		}
+	}
+	return found, found != ""
+}
+
 // fishOptions reads fish's arguments as its getopt does: options may come
 // after the script, and -c, -C (--command, --init-command) each take a
 // value, all of which run.
@@ -1702,7 +1732,12 @@ func fishOptions(words []string, arg func(int) word) shellOpts {
 			script = script || k+1 < len(words)
 			k = len(words)
 		case strings.HasPrefix(w, "--"):
-			name, v, has := strings.Cut(w[2:], "=")
+			given, v, has := strings.Cut(w[2:], "=")
+			name, ok := fishLongOption(given)
+			if !ok {
+				o.unsure = true
+				return o
+			}
 			runs := name == "command" || name == "init-command"
 			command = command || name == "command"
 			switch name {

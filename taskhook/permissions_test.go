@@ -653,3 +653,26 @@ func TestDecideKnowsMoreShells(t *testing.T) {
 		{bareRm, repo, `busybox ls`, "allow"},
 	})
 }
+
+// Round 5: a shell in >(…) reads the command's output, as through a
+// pipe; fish takes a long option's unique prefix.
+func TestDecideSeesShellsFedByProcessSubstitution(t *testing.T) {
+	repo, _ := probeRepo(t)
+	runProbes(t, repo, []probe{
+		{bareRm, repo, `echo 'rm x' > >(sh)`, "ask"},
+		{bareRm, repo, `echo 'rm x' | tee >(bash -s)`, "ask"},
+		{bareRm, repo, `tee >(sh) < x`, "ask"},
+		{bareRm, repo, `echo hi > >(cat)`, "allow"},
+		{bareRm, repo, `diff <(ls a) <(ls b)`, "allow"},
+		{bareRm, repo, `fish --init='rm x'`, "deny"},
+		{bareRm, repo, `fish --init-com='rm x'`, "deny"},
+		{bareRm, repo, `fish --comm 'rm x'`, "deny"},
+		{bareRm, repo, `fish --c 'rm x'`, "deny"}, // only --command starts with c
+		{bareRm, repo, `fish --debug 'rm x'`, "allow"},
+		{bareRm, repo, `fish --d x 'rm x'`, "ask"},   // debug, debug-output, …
+		{bareRm, repo, `fish --pro x 'rm x'`, "ask"}, // profile, profile-startup
+		{bareRm, repo, `fish --bogus 'rm x'`, "ask"},
+		{bareRm, repo, `fish --no-config -c 'rm x'`, "deny"},
+		{bareRm, repo, `fish --login x.fish`, "allow"},
+	})
+}
