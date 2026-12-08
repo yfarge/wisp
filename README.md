@@ -9,6 +9,13 @@ go build -o ~/.local/bin/wisp .
 ln -sf wisp ~/.local/bin/ws     # the short name still works
 ```
 
+Upgrading from a wisp without tasks, before you install it: back up the state database, and check that it holds only the first schema migration, since this build's migrations 2 to 6 must run from scratch:
+
+```bash
+cp ~/.local/state/wisp/wisp.db ~/.local/state/wisp/wisp.db.before-tasks
+sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migrations"   # prints 1, and nothing else
+```
+
 wisp was called ws. Its first run moves `~/.config/ws` to `~/.config/wisp` (pointing `config.toml`'s paths into it at the new folder) and the state in `~/.local/state/ws` to `~/.local/state/wisp`. Setup commands and hooks get `WISP_*` variables (`WISP_NAME`, `WISP_NUMBER` …) in place of `WS_*`.
 
 Then, once:
@@ -17,7 +24,19 @@ Then, once:
 wisp install-hooks              # Claude Code reports its status to wisp (~/.claude/settings.json)
 ```
 
-and add to `~/.tmux.conf`:
+After installing, when you're upgrading:
+
+- **Rename the old hook names** in `config.toml` (the current config has two). Each run warns `wisp: config: <old> is now <new>; rename it in <path>` for every one still there (the **Upgrading** table beside the lifecycle hooks, below, lists all five).
+- **Save open editors, then move the old layout into tasks:** `wisp migrate` prints the plan; `wisp migrate --yes` moves it. It stops each task's session the way `wisp archive` does, then builds it again at the new path, so anything unsaved in its panes is lost. A worktree named like a repo needs a new task name, given as `--name <old>=<new>`; this repo's own worktree `ws/ws` is one, since `ws` is a repo's name:
+
+  ```bash
+  wisp migrate --yes --name ws/ws=wisp
+  ```
+
+  A rerun with the same `--name` once that worktree has moved warns and ignores it.
+- **Put guards that must apply everywhere in `[task] settings`**, such as backend's hook that stops writes to the production database. The router runs a repo's hooks only for work in that repo's worktree in the task: a command run from the task folder that names only a repo's main checkout (`~/work/backend/…`) targets no repo, so none of its hooks run.
+
+Add to `~/.tmux.conf`:
 
 ```tmux
 run-shell "wisp tmux-init"
@@ -44,7 +63,9 @@ wisp add <name> --repos a,b    create a task: a worktree of each repo, in one se
                                its first agent on the file's text (copied to <task>/BRIEF.md)
 wisp add <task> --repos <repo> add a repo to a task (from inside it, `wisp add --repos <repo>`)
 wisp about [<task>] "<outcome>" set a task's one-line outcome (--clear removes it)
-wisp migrate [--yes]           move every lone worktree and task from the old layout into tasks_dir
+wisp migrate [--yes] [--name <old>=<new>]
+                               move every lone worktree and task from the old layout into tasks_dir;
+                               --name moves one under a new task name (ws/ws=wisp: ws is a repo's name)
 wisp resume <name>             switch to it, rebuilding its session if it isn't running
 wisp resume --all              after tmux restarts: bring back every session it lost
 wisp archive <name>            stop its session and hide it; wisp resume brings it back
