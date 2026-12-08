@@ -52,13 +52,15 @@ func Save(st *store.Store, sessionID string, snap restore.Snapshot) (bool, error
 // MarkGone marks stopped the sessions that the same tmux server (server is
 // its start time) had and no longer has: they were stopped on purpose. A
 // session last seen by another server died with it and stays restorable.
+// live holds the running sessions' ids (@ws_session), not their names: a
+// session renamed in tmux still runs.
 func MarkGone(st *store.Store, live map[string]bool, server string) error {
 	rows, err := All(st)
 	if err != nil {
 		return err
 	}
 	for _, r := range rows {
-		if r.Snapshot == nil || r.Stopped || live[r.Name] || r.Snapshot.Server != server {
+		if r.Snapshot == nil || r.Stopped || live[r.ID] || r.Snapshot.Server != server {
 			continue
 		}
 		if _, err := st.DB.Exec(`UPDATE sessions SET stopped = 1 WHERE id = ?`, r.ID); err != nil {

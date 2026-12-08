@@ -42,6 +42,9 @@ func RunResume(args []string) {
 		fatal("failed to load config: %v", err)
 	}
 	sessionName := ws.SessionName()
+	if renamed := tmux.SessionWithID(ws.SessionID); renamed != "" {
+		sessionName = renamed // you renamed it in tmux: it's still this one
+	}
 	if ws.Archived {
 		if err := workspace.SetArchived(st, ws.SessionID, false); err != nil {
 			fatal("%v", err)

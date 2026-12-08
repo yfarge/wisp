@@ -63,6 +63,17 @@ func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 	}
 }
 
+// A session you renamed in tmux (prefix + $) still runs: it's found by its
+// @ws_session, not by the name wisp gave it.
+func TestARenamedSessionIsntStopped(t *testing.T) {
+	st, w := setup(t)
+	Save(st, w.SessionID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}})
+	MarkGone(st, map[string]bool{w.SessionID: true}, "100")
+	if got, _ := Get(st, w.SessionID); got.Stopped {
+		t.Error("marked stopped while it runs under another name")
+	}
+}
+
 // Sessions lost in an earlier crash that you didn't restore are no longer
 // "the sessions running when tmux died" after the next one.
 func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {

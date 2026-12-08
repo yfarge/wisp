@@ -308,3 +308,38 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 		}
 	}
 }
+
+// A session renamed in tmux (prefix + $) is still the workspace's: the
+// check doesn't mark it stopped, and wisp resume switches to it rather
+// than build a second one.
+func TestARenamedSessionIsStillTheWorkspaces(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("rename-session", "-t", "=backend/feat", "mine")
+	if out, err := s.wisp(s.home, "status-line"); err != nil {
+		t.Fatalf("wisp status-line: %v\n%s", err, out)
+	}
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := workspace.Resolve(st, "backend/feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, _ := session.Get(st, w.SessionID)
+	st.Close()
+	if row.Stopped {
+		t.Error("the check marked the renamed session stopped")
+	}
+
+	if out, err := s.wisp(s.home, "resume", "--no-attach", "backend/feat"); err != nil {
+		t.Fatalf("wisp resume: %v\n%s", err, out)
+	}
+	if s.hasSession("backend/feat") {
+		t.Error("wisp resume built a second session beside the renamed one")
+	}
+}

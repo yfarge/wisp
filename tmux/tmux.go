@@ -37,6 +37,22 @@ func SessionExists(name string) bool {
 	return cmd.Run() == nil
 }
 
+// SessionWithID is the name of the running session tagged with this
+// @ws_session, "" when none is: the session wisp made, under whatever name
+// you gave it in tmux since.
+func SessionWithID(id string) string {
+	out, err := command("list-sessions", "-F", "#{@ws_session}\t#{session_name}").Output()
+	if err != nil || id == "" {
+		return ""
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if tag, name, ok := strings.Cut(line, "\t"); ok && tag == id {
+			return name
+		}
+	}
+	return ""
+}
+
 func CreateSession(name string, workdir string) error {
 	return createSession(name, workdir, nil, "")
 }

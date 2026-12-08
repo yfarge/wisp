@@ -89,15 +89,15 @@ func captureSnapshots(st *store.Store, procs []restore.Proc) {
 	}
 	snaps := map[string]*restore.Snapshot{} // by wisp session id
 	lastWindow := map[string]string{}       // the tmux window each session's last snapshot window came from
-	live := map[string]bool{}
+	live := map[string]bool{}               // running sessions by id, so one renamed in tmux still runs
 	var order []string
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) != 12 {
 			continue
 		}
-		live[f[0]] = true
 		sid, winID, winName, wsPane := f[1], f[2], f[3], f[7]
+		live[sid] = true
 		if sid == "" || isSetupWindow(winName) {
 			continue
 		}
@@ -629,8 +629,11 @@ func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*wor
 	var skipped []string
 	for _, r := range rows {
 		w := bySession[r.ID]
-		if r.Snapshot == nil || r.Stopped || r.Snapshot.Server != lastDead || w == nil || tmux.SessionExists(r.Name) {
+		if r.Snapshot == nil || r.Stopped || r.Snapshot.Server != lastDead || w == nil {
 			continue
+		}
+		if tmux.SessionExists(r.Name) || tmux.SessionWithID(r.ID) != "" {
+			continue // running, perhaps under a name you gave it in tmux
 		}
 		members, _ := workspace.SessionWorkspaces(st, r.ID)
 		if gone := goneWorktrees(members); gone != "" {
