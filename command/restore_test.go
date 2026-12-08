@@ -102,6 +102,19 @@ func TestStartTimesDontDependOnTheTimeZone(t *testing.T) {
 	}
 }
 
+// ps formats start times by the locale too, and a hook and the check can
+// run with different ones.
+func TestStartTimesDontDependOnTheLocale(t *testing.T) {
+	pid := os.Getpid()
+	t.Setenv("LC_ALL", "en_US.UTF-8")
+	us := startTimes([]int{pid})[pid]
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	de := startTimes([]int{pid})[pid]
+	if us == "" || us != de {
+		t.Errorf("start time %q in en_US, %q in de_DE", us, de)
+	}
+}
+
 // Records written before start times were zone-independent hold local
 // time: they still match the agent that wrote them.
 func TestAStartTimeInLocalTimeStillMatches(t *testing.T) {

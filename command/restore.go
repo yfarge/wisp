@@ -47,9 +47,9 @@ func processes() []restore.Proc {
 	return procs
 }
 
-// startTimes reads when each process started, in UTC, so a reused pid
-// isn't mistaken for the agent that had it, and a change of time zone
-// doesn't make every agent look like another process.
+// startTimes reads when each process started, in UTC and the C locale, so
+// a reused pid isn't mistaken for the agent that had it, and a change of
+// time zone or language doesn't make every agent look like another process.
 func startTimes(pids []int) map[int]string {
 	m := map[int]string{}
 	if len(pids) == 0 {
@@ -60,7 +60,7 @@ func startTimes(pids []int) map[int]string {
 		ids[i] = strconv.Itoa(p)
 	}
 	cmd := exec.Command("ps", "-o", "pid=,lstart=", "-p", strings.Join(ids, ","))
-	cmd.Env = append(os.Environ(), "TZ=UTC")
+	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
 	out, _ := cmd.Output()
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
@@ -152,7 +152,11 @@ func clearExitedOwners(st *store.Store, procs []restore.Proc, live map[string]tm
 		if !ok || lp.WsPane != r.PaneID || r.OwnerPID == 0 {
 			continue // the pane isn't live: tmux may have died with it
 		}
-		if !alive[r.OwnerPID] || (r.OwnerStarted != "" && !sameStart(r.OwnerStarted, started[r.OwnerPID])) {
+		now, read := started[r.OwnerPID]
+		if !read && alive[r.OwnerPID] {
+			continue // it exited after ps -A, perhaps with its pane: the next check tells
+		}
+		if !alive[r.OwnerPID] || (r.OwnerStarted != "" && !sameStart(r.OwnerStarted, now)) {
 			status.ClearResume(st, r.PaneID)
 		}
 	}
