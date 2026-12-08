@@ -134,6 +134,26 @@ func TestATaskCantBeNamedLikeARepo(t *testing.T) {
 	}
 }
 
+// The other way round: a repo named like a task would put its workspaces
+// in the task's folder, where one may already be another repo's worktree.
+func TestARepoNamedLikeATaskCantAddIntoItsFolder(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "web", "--repos", "backend,frontend", "--no-attach"); err != nil {
+		t.Fatalf("wisp add web --repos: %v\n%s", err, out)
+	}
+	s.repo("web")
+	out, err := s.wisp(s.path("src/web"), "add", "backend", "--no-attach")
+	if err == nil || !strings.Contains(out, "task") {
+		t.Errorf("wisp add backend in repo web: err = %v, want a refusal\n%s", err, out)
+	}
+	list, _ := s.wisp(s.home, "list", "--all", "--json")
+	if n := strings.Count(list, `"`+s.path("worktrees/web/backend")+`"`); n != 1 {
+		t.Errorf("worktrees/web/backend has %d records, want 1 (the task's)\n%s", n, list)
+	}
+}
+
 // Removing a task's last workspace deletes its folder, but never a
 // worktree in it that wisp didn't put there.
 func TestRemovingATaskFolderKeepsWorktreesThatArentItsOwn(t *testing.T) {

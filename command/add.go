@@ -91,6 +91,10 @@ func RunAdd(args []string) {
 		fatal("failed to resolve worktree path: %v", err)
 	}
 
+	if err := refuseTaskFolder(st, filepath.Dir(wtPath)); err != nil {
+		fatal("%v", err)
+	}
+
 	log.Debug("creating workspace", "name", name, "repo", repo, "worktree", wtPath)
 
 	// Resolve per-repo hooks

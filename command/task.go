@@ -344,3 +344,19 @@ func refuseRepoName(st *store.Store, name string, repos []string) error {
 	}
 	return nil
 }
+
+// refuseTaskFolder is refuseRepoName the other way round: a lone
+// workspace's repo folder mustn't be a task's folder, where its worktree
+// could land on (and adopt) a task member's.
+func refuseTaskFolder(st *store.Store, repoFolder string) error {
+	all, err := workspace.List(st)
+	if err != nil {
+		return err
+	}
+	for _, w := range all {
+		if w.InTask && w.Folder == repoFolder {
+			return fmt.Errorf("%s is task %s's folder; a repo named %s can't keep workspaces there", repoFolder, w.Session, filepath.Base(repoFolder))
+		}
+	}
+	return nil
+}
