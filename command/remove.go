@@ -16,6 +16,7 @@ import (
 	"wisp/log"
 	"wisp/pick"
 	"wisp/setup"
+	"wisp/store"
 	"wisp/tmux"
 	"wisp/workspace"
 	"wisp/worktree"
@@ -252,13 +253,20 @@ func cleanup(name string, deleteBranch bool) {
 
 	// Read while the worktree is there: the repo, where the after-* hooks
 	// run (remove is often run from inside the worktree, which goes to the
-	// trash), and the branch, for --delete-branch.
+	// trash), and the branch, for --delete-branch. A worktree deleted by
+	// hand is still registered in its repo, if the repo can be found, and
+	// the registration names its branch.
 	branch, repoDir := "", ""
 	if isWorktree {
 		repoDir = mainCheckout(ws.WorktreePath)
-	}
-	if deleteBranch && isWorktree {
-		branch = pick.Branch(ws.WorktreePath)
+		if deleteBranch {
+			branch = pick.Branch(ws.WorktreePath)
+		}
+	} else {
+		repoDir = findRepoOf(st, ws)
+		if deleteBranch && repoDir != "" {
+			branch = worktree.MissingBranch(repoDir, ws.WorktreePath)
+		}
 	}
 	afterDir := repoDir
 	if afterDir == "" {
@@ -329,12 +337,24 @@ func cleanup(name string, deleteBranch bool) {
 		}
 	}
 
-	if deleteBranch && branch != "" && repoDir != "" {
+	// git forgets a worktree deleted by hand, so its branch is free and a
+	// workspace of the same name can be made again.
+	if !isWorktree && repoDir != "" {
+		worktree.ForgetMissing(repoDir, ws.WorktreePath)
+	}
+
+	switch {
+	case !deleteBranch:
+	case branch != "" && repoDir != "":
 		if err := worktree.DeleteMergedBranch(repoDir, branch, cfg.DefaultBaseRef); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: kept branch %s: %v\n", branch, err)
 		} else {
 			fmt.Printf("wisp: deleted branch %s\n", branch)
 		}
+	case !isWorktree && repoDir == "":
+		fmt.Fprintf(os.Stderr, "wisp: kept branch: the worktree is gone, and wisp couldn't find the %s repo to delete it from; in that repo, git worktree prune frees it for git branch -d\n", ws.RepoName)
+	case !isWorktree:
+		fmt.Fprintf(os.Stderr, "wisp: kept branch: the worktree is gone, and git no longer records which branch it had\n")
 	}
 
 	if err := setup.RemoveLogs(st, ws.ID); err != nil {
@@ -370,6 +390,31 @@ func insideDir(path, root string) bool {
 	}
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+// findRepoOf finds the main checkout of a workspace whose worktree is gone:
+// the folder a repo with no origin is keyed by, the repo you're in if it's
+// the workspace's, or the repo of another of its workspaces whose worktree
+// is there. "" when none is.
+func findRepoOf(st *store.Store, ws *workspace.Workspace) string {
+	if ws.Repo == "" {
+		return "" // a record from before repos with no origin were keyed by folder
+	}
+	if filepath.IsAbs(ws.Repo) && worktree.IsMainCheckout(ws.Repo) {
+		return ws.Repo
+	}
+	if dir := mainCheckout("."); dir != "" && repoOf(dir) == ws.Repo {
+		return dir
+	}
+	all, _ := workspace.List(st)
+	for _, w := range all {
+		if w.ID != ws.ID && w.Repo == ws.Repo && worktree.IsWorktree(w.WorktreePath) {
+			if dir := mainCheckout(w.WorktreePath); dir != "" {
+				return dir
+			}
+		}
+	}
+	return ""
 }
 
 // mainCheckout is the repo a worktree belongs to.

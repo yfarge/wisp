@@ -212,3 +212,49 @@ func TestAfterRemoveHooksRunInAFolderThatStays(t *testing.T) {
 		t.Errorf("after-workspace-remove ran in %s, want the repo, %s", got, s.path("src/backend"))
 	}
 }
+
+// goneWorktree makes backend/feat and then deletes its worktree folder by
+// hand, as prune's "worktree gone" finds it.
+func goneWorktree(t *testing.T) *sandbox {
+	// The base, so remove can tell the branch is merged.
+	s := newSandbox(t, "default_base_ref = \"main\"\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("kill-session", "-t", "=backend/feat:")
+	os.RemoveAll(s.path("worktrees/backend/feat"))
+	return s
+}
+
+// Run from the repo, remove finds it though the worktree is gone: git
+// forgets the worktree and the merged branch is deleted.
+func TestRemoveDeletesTheBranchOfAWorktreeDeletedByHand(t *testing.T) {
+	s := goneWorktree(t)
+	src := s.path("src/backend")
+
+	out, err := s.wisp(src, "remove", "--delete-branch", "feat")
+	if err != nil {
+		t.Fatalf("wisp remove: %v\n%s", err, out)
+	}
+	if b := s.run(src, "git", "branch", "--list", "feat"); b != "" {
+		t.Errorf("kept branch feat, though it's merged\n%s", out)
+	}
+	if list := s.run(src, "git", "worktree", "list"); strings.Contains(list, "feat") {
+		t.Errorf("git still lists the gone worktree:\n%s", list)
+	}
+}
+
+// Run from elsewhere, with no other workspace of the repo to find it by,
+// remove can't reach the branch, and says so.
+func TestRemoveSaysWhyItKeptTheBranchOfAWorktreeDeletedByHand(t *testing.T) {
+	s := goneWorktree(t)
+
+	out, err := s.wisp(s.home, "remove", "--delete-branch", "backend/feat")
+	if err != nil {
+		t.Fatalf("wisp remove: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "kept branch") || !strings.Contains(out, "backend") {
+		t.Errorf("remove didn't say why it kept the branch:\n%s", out)
+	}
+}

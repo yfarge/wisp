@@ -59,7 +59,7 @@ func CreateIn(repoDir, path, branchName, baseRef string) error {
 		return exec.Command("git", args...)
 	}
 
-	forgetMissing(repoDir, path)
+	ForgetMissing(repoDir, path)
 
 	// Check if a local branch with this name already exists
 	branchExists := git("rev-parse", "--verify", "refs/heads/"+branchName).Run() == nil
@@ -84,18 +84,46 @@ func CreateIn(repoDir, path, branchName, baseRef string) error {
 	return cmd.Run()
 }
 
-// forgetMissing deletes git's registration of a worktree at path whose
-// folder is gone (deleted by hand), so a worktree can be made there again.
-// Narrower than git worktree prune, which forgets every missing one, such
-// as one on a drive that isn't plugged in. A locked one stays.
-func forgetMissing(repoDir, path string) {
+// ForgetMissing deletes git's registration of a worktree at path whose
+// folder is gone (deleted by hand), so a worktree can be made there again
+// and its branch is free. Narrower than git worktree prune, which forgets
+// every missing one, such as one on a drive that isn't plugged in.
+func ForgetMissing(repoDir, path string) {
+	if admin := missingRegistration(repoDir, path); admin != "" {
+		os.RemoveAll(admin)
+	}
+}
+
+// MissingBranch is the branch git recorded for a worktree at path whose
+// folder is gone: "" when git no longer records the worktree, or it was on
+// no branch. Read it before ForgetMissing.
+func MissingBranch(repoDir, path string) string {
+	admin := missingRegistration(repoDir, path)
+	if admin == "" {
+		return ""
+	}
+	head, err := os.ReadFile(filepath.Join(admin, "HEAD"))
+	if err != nil {
+		return ""
+	}
+	branch, onBranch := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: refs/heads/")
+	if !onBranch {
+		return "" // detached
+	}
+	return branch
+}
+
+// missingRegistration is the repo's admin folder (.git/worktrees/<id>) for
+// a worktree at path whose .git is gone, or "". A locked one is left out:
+// git keeps it on purpose.
+func missingRegistration(repoDir, path string) string {
 	args := []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}
 	if repoDir != "" {
 		args = append([]string{"-C", repoDir}, args...)
 	}
 	out, err := exec.Command("git", args...).Output()
 	if err != nil {
-		return
+		return ""
 	}
 	want := map[string]bool{filepath.Join(path, ".git"): true}
 	if parent, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
@@ -112,9 +140,10 @@ func forgetMissing(repoDir, path string) {
 			recorded = filepath.Join(admin, recorded)
 		}
 		if want[filepath.Clean(recorded)] && !Exists(recorded) {
-			os.RemoveAll(admin)
+			return admin
 		}
 	}
+	return ""
 }
 
 // Remove removes a git worktree. Uses -C to operate from the worktree path
