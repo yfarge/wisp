@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"wisp/skill"
 )
 
 // claudeHooks are the Claude Code events wisp listens to, with their matchers.
@@ -46,6 +48,14 @@ func RunInstallHooks(args []string) {
 	updated, err := installHooks(old, exe(), remove)
 	if err != nil {
 		fatal("%s: %v", path, err)
+	}
+	home, _ := os.UserHomeDir()
+	if remove {
+		if err := removeSkill(home); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: removing the skill: %v\n", err)
+		}
+	} else if err := installSkill(home); err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: installing the skill: %v\n", err)
 	}
 	if bytes.Equal(old, updated) {
 		fmt.Printf("wisp: %s already up to date\n", path)
@@ -206,4 +216,64 @@ func orderedObject(data []byte) ([]string, map[string]json.RawMessage, error) {
 		values[k] = raw
 	}
 	return keys, values, nil
+}
+
+func skillPath(home string) string {
+	return filepath.Join(home, ".claude", "skills", "wisp", "SKILL.md")
+}
+
+// isOurSkill reports whether a skill file's frontmatter says wisp manages it.
+func isOurSkill(data []byte) bool {
+	text := strings.TrimPrefix(string(data), "---\n")
+	if text == string(data) {
+		return false
+	}
+	front, _, _ := strings.Cut(text, "\n---")
+	for _, line := range strings.Split(front, "\n") {
+		if strings.TrimSpace(line) == "managed-by: wisp" {
+			return true
+		}
+	}
+	return false
+}
+
+// installSkill writes the wisp skill for agents to ~/.claude/skills/wisp,
+// when it's absent or wisp's own; a skill someone else wrote stays, with a
+// warning.
+func installSkill(home string) error {
+	path := skillPath(home)
+	old, err := os.ReadFile(path)
+	switch {
+	case err == nil && !isOurSkill(old):
+		fmt.Fprintf(os.Stderr, "wisp: warning: %s isn't wisp's (no managed-by: wisp); left as it is\n", path)
+		return nil
+	case err == nil && bytes.Equal(old, skill.Text):
+		return nil
+	case err != nil && !os.IsNotExist(err):
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, skill.Text, 0o644)
+}
+
+// removeSkill takes out the skill wisp installed, and only that one.
+func removeSkill(home string) error {
+	path := skillPath(home)
+	old, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !isOurSkill(old) {
+		return nil
+	}
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	os.Remove(filepath.Dir(path)) // only if empty
+	return nil
 }

@@ -1,9 +1,14 @@
 package command
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"wisp/skill"
 )
 
 const existingSettings = `{
@@ -96,5 +101,53 @@ func TestInstallHooksIntoEmptySettings(t *testing.T) {
 func TestQueueLine(t *testing.T) {
 	if got := queueLine(nil); got != "" {
 		t.Errorf("empty queue = %q", got)
+	}
+}
+
+func TestInstallHooksInstallsTheSkill(t *testing.T) {
+	home := t.TempDir()
+	if err := installSkill(home); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".claude", "skills", "wisp", "SKILL.md")
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, skill.Text) {
+		t.Fatalf("skill not installed: %v", err)
+	}
+	// Ours is updated in place.
+	if err := os.WriteFile(path, []byte("---\nname: wisp\nmanaged-by: wisp\n---\nold"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := installSkill(home); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, skill.Text) {
+		t.Error("a wisp-managed skill was not updated")
+	}
+	if err := removeSkill(home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("--remove left the skill")
+	}
+}
+
+func TestInstallHooksLeavesASkillThatIsntWisps(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".claude", "skills", "wisp", "SKILL.md")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	mine := []byte("---\nname: wisp\n---\nmy own notes\n")
+	os.WriteFile(path, mine, 0o644)
+	if err := installSkill(home); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, mine) {
+		t.Error("overwrote a skill that isn't wisp's")
+	}
+	if err := removeSkill(home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Error("--remove took a skill that isn't wisp's")
 	}
 }
