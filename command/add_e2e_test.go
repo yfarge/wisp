@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"wisp/store"
 )
 
 // listAll is `wisp list --all --json`: every task.
@@ -37,11 +39,43 @@ func TestAddingARepoToAnArchivedTaskUnarchivesIt(t *testing.T) {
 	if !s.hasSession("ENG-1") {
 		t.Fatal("the task's session isn't running")
 	}
-	for _, tk := range s.listAll() {
-		if tk.Archived {
-			t.Errorf("%s is still archived, though it runs", tk.Name)
+	// Archived is kept per worktree: each record is checked, since the
+	// task reads archived only when all of them are.
+	got := s.archivedByRepo("ENG-1")
+	if len(got) != 3 {
+		t.Fatalf("ENG-1's worktrees: %v, want backend, frontend and tools", got)
+	}
+	for repo, archived := range got {
+		if archived {
+			t.Errorf("%s's worktree is still archived, though its task runs", repo)
 		}
 	}
+}
+
+// archivedByRepo reads each worktree record of a task: repo → archived.
+func (s *sandbox) archivedByRepo(taskName string) map[string]bool {
+	s.t.Helper()
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer st.Close()
+	rows, err := st.DB.Query(`SELECT repo_name, archived FROM worktrees
+		WHERE task_id = (SELECT id FROM tasks WHERE tmux_name = ?)`, taskName)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var repo string
+		var archived bool
+		if err := rows.Scan(&repo, &archived); err != nil {
+			s.t.Fatal(err)
+		}
+		out[repo] = archived
+	}
+	return out
 }
 
 // A folder already at the new worktree's path (a leftover, or a worktree
