@@ -95,6 +95,20 @@ func adminDir(path string) (string, error) {
 // deletes nothing, it waits retryDelay and tries once more. err is the
 // first failure of the last round.
 func Purge(trashDir string, log io.Writer) (busy bool, err error) {
+	for {
+		busy, err = purgeLocked(trashDir, log)
+		if busy || err != nil || len(trashEntries(trashDir)) == 0 {
+			return busy, err
+		}
+		// An entry landed after the last round found the trash empty but
+		// before the lock was let go: the purge started for it found this
+		// one busy and left it here, so this one goes again.
+	}
+}
+
+// purgeLocked is Purge's work under the lock, which it lets go as it
+// returns.
+func purgeLocked(trashDir string, log io.Writer) (busy bool, err error) {
 	lock, err := os.OpenFile(filepath.Join(trashDir, ".lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil // no trash
@@ -113,6 +127,7 @@ func Purge(trashDir string, log io.Writer) (busy bool, err error) {
 	for {
 		pending := trashEntries(trashDir)
 		if len(pending) == 0 {
+			finishing()
 			return false, nil
 		}
 		deleted := 0
@@ -187,3 +202,7 @@ func removeTree(p string) error {
 // retryDelay is how long Purge waits before trying again the entries that
 // failed, such as one a stopping dev server was still writing into.
 var retryDelay = 5 * time.Second
+
+// finishing runs when a purge has found the trash empty and still holds
+// the lock; a test lands a removal there.
+var finishing = func() {}

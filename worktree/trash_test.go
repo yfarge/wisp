@@ -228,6 +228,32 @@ func TestPurgeIsBusyWhileAnotherHoldsTheLock(t *testing.T) {
 	}
 }
 
+// A removal can land after a purge finds the trash empty but before it lets
+// go of the lock: the purge started for it finds that one busy and leaves
+// the entry to it.
+func TestPurgeDeletesAnEntryThatArrivesAsItFinishes(t *testing.T) {
+	trash := t.TempDir()
+	trashEntry(t, trash, "backend-a-1", "f")
+	var late string
+	finishing = func() {
+		if late != "" {
+			return
+		}
+		late = trashEntry(t, trash, "backend-late-1", "f")
+		if busy, _ := Purge(trash, &strings.Builder{}); !busy {
+			t.Error("the purge started for the late entry wasn't busy")
+		}
+	}
+	t.Cleanup(func() { finishing = func() {} })
+
+	if busy, err := Purge(trash, &strings.Builder{}); busy || err != nil {
+		t.Fatalf("busy %v, err %v", busy, err)
+	}
+	if _, err := os.Lstat(late); !os.IsNotExist(err) {
+		t.Errorf("the entry that arrived as the purge finished is still there: %v", err)
+	}
+}
+
 func TestPurgeRetriesAnEntryThatFailsOnce(t *testing.T) {
 	retryDelay = 300 * time.Millisecond
 	t.Cleanup(func() { retryDelay = 5 * time.Second })
