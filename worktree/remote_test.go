@@ -127,3 +127,44 @@ func TestDeleteMergedBranchKeepsUnmergedWork(t *testing.T) {
 	}
 	gitIn(t, clone, "rev-parse", "--verify", "-q", "refs/heads/feat")
 }
+
+func TestCreateChecksOutABranchThatOnlyTheRemoteHas(t *testing.T) {
+	dir, clone, teammate := remoteRepos(t)
+	gitIn(t, teammate, "checkout", "-q", "-b", "review-me")
+	gitIn(t, teammate, "commit", "-q", "--allow-empty", "-m", "theirs")
+	gitIn(t, teammate, "push", "-q", "origin", "review-me")
+	theirs := gitIn(t, teammate, "rev-parse", "HEAD")
+
+	for _, base := range []string{"main", ""} {
+		wt := filepath.Join(dir, "wt-"+base)
+		if err := CreateIn(clone, wt, "review-me", base); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitIn(t, wt, "rev-parse", "HEAD"); got != theirs {
+			t.Errorf("base %q: review-me is at %s, want origin's %s", base, got, theirs)
+		}
+		if got := gitIn(t, clone, "config", "branch.review-me.merge"); got != "refs/heads/review-me" {
+			t.Errorf("base %q: review-me tracks %q, want origin's review-me", base, got)
+		}
+		gitIn(t, clone, "worktree", "remove", "--force", wt)
+		gitIn(t, clone, "branch", "-q", "-D", "review-me")
+	}
+}
+
+func TestCreateMakesANewBranchWhenTheRemoteDeletedItsCopy(t *testing.T) {
+	dir, clone, teammate := remoteRepos(t)
+	gitIn(t, teammate, "checkout", "-q", "-b", "old")
+	gitIn(t, teammate, "commit", "-q", "--allow-empty", "-m", "merged long ago")
+	gitIn(t, teammate, "push", "-q", "origin", "old")
+	gitIn(t, clone, "fetch", "-q", "origin") // clone remembers origin/old
+	gitIn(t, teammate, "push", "-q", "origin", "--delete", "old")
+	main := gitIn(t, clone, "rev-parse", "origin/main")
+
+	wt := filepath.Join(dir, "wt")
+	if err := CreateIn(clone, wt, "old", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, wt, "rev-parse", "HEAD"); got != main {
+		t.Errorf("old is at %s, want a new branch from main %s", got, main)
+	}
+}

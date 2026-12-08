@@ -76,6 +76,28 @@ func StartPoint(repoDir, ref string) string {
 	return tracking
 }
 
+// remoteBranch is origin/<name> when origin has a branch of that name,
+// fetched first, else "". When the fetch fails for another reason (no
+// network), the copy from the last fetch stands; when origin says the
+// branch is gone, a leftover copy doesn't.
+func remoteBranch(repoDir, name string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+	defer cancel()
+	args := []string{"fetch", "--quiet", "origin", name}
+	if repoDir != "" {
+		args = append([]string{"-C", repoDir}, args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil && strings.Contains(string(out), "couldn't find remote ref") {
+		return ""
+	}
+	if !refExists(repoDir, "refs/remotes/origin/"+name) {
+		return ""
+	}
+	return "origin/" + name
+}
+
 // DeleteMergedBranch deletes a branch whose commits are all in base (as
 // the remote has it or locally), in the branch's own upstream, or in the
 // remote's default branch. Unlike git branch -d, it doesn't judge by

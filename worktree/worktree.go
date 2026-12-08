@@ -34,7 +34,8 @@ func IsMainCheckout(path string) bool {
 }
 
 // Create creates a git worktree at path. If branchName already exists as a
-// branch, it checks it out. Otherwise, creates a new branch with -b.
+// branch, it checks it out; if only origin has it, it checks out origin's,
+// tracking it. Otherwise, creates a new branch with -b.
 // baseRef is the starting point (empty string = HEAD); a branch with a
 // remote copy starts from the remote's, fetched first (see StartPoint).
 func Create(path string, branchName string, baseRef string) error {
@@ -59,6 +60,10 @@ func CreateIn(repoDir, path, branchName, baseRef string) error {
 	var cmd *exec.Cmd
 	if branchExists {
 		cmd = git("worktree", "add", path, branchName)
+	} else if theirs := remoteBranch(repoDir, branchName); theirs != "" {
+		// Someone else's branch, or yours from another machine: check it
+		// out, not a new branch of the same name that push would reject.
+		cmd = git("worktree", "add", "--track", "-b", branchName, path, theirs)
 	} else if baseRef != "" {
 		// --no-track: a branch started from origin/main mustn't pull or
 		// push main.
