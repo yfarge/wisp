@@ -43,7 +43,8 @@ func TestABriefStartsTheAgentOnIt(t *testing.T) {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	s.waitFor("the agent to receive the brief", func() bool { return s.argv() != "" })
-	if got, want := s.argv(), sampleBrief+"\n--\n"; got != want {
+	// The shell drops the trailing newline.
+	if got, want := s.argv(), strings.TrimSuffix(sampleBrief, "\n")+"\n--\n"; got != want {
 		t.Errorf("agent argv = %q, want %q", got, want)
 	}
 	if b, err := os.ReadFile(s.path("worktrees/feat/BRIEF.md")); err != nil || string(b) != sampleBrief {
@@ -141,5 +142,25 @@ func TestBriefOutcome(t *testing.T) {
 		if got := briefOutcome(in); got != want {
 			t.Errorf("briefOutcome(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A brief is typed into a shell that may not be reading yet: a tab in it
+// would be taken by completion, and a line over the terminal's 1 KB limit
+// would never run. The agent gets it whole all the same.
+func TestABriefWithATabAndALongLineArrivesWhole(t *testing.T) {
+	s := fakeAgentSandbox(t)
+	brief := "# Tabs\tand a long line\n\n" + strings.Repeat("word\tand more ", 200) + "end"
+	if len(strings.Split(brief, "\n")[2]) < 2048 {
+		t.Fatal("the long line is too short")
+	}
+	s.write("brief.md", brief)
+
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--brief", s.path("brief.md"), "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.waitFor("the agent to receive the brief", func() bool { return s.argv() != "" })
+	if got, want := s.argv(), brief+"\n--\n"; got != want {
+		t.Errorf("agent argv (%d bytes) = %.200q…, want the brief (%d bytes)", len(got), got, len(want))
 	}
 }

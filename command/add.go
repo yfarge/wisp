@@ -98,13 +98,15 @@ func briefOutcome(text string) string {
 	return ""
 }
 
-// withBrief starts the first agent window's command on the brief: the
-// text follows the command as one shell-quoted argument. It reports
-// whether there was an agent window.
-func withBrief(specs []winSpec, allow []string, text string) bool {
+// withBrief starts the first agent window's command on the brief saved at
+// path: the shell reads the file into one argument, so what's typed into
+// the pane is short and has no tabs, which a shell that isn't reading yet
+// could cut off or take for completion. The shell drops the brief's
+// trailing newlines. It reports whether there was an agent window.
+func withBrief(specs []winSpec, allow []string, path string) bool {
 	for i, s := range specs {
 		if isAgentCommand(s.cmd, allow) {
-			specs[i].cmd = s.cmd + " " + shellQuote(text)
+			specs[i].cmd = s.cmd + ` "$(cat ` + shellQuote(path) + `)"`
 			return true
 		}
 	}

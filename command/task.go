@@ -381,7 +381,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	hasRun := func(w *task.Worktree) bool { return runs[w] != 0 }
 	if fresh {
 		specs := taskWindows(cfg, members, exe(), hasRun)
-		if opt.Brief != "" && !withBrief(specs, cfg.Restore.Allow, briefText) {
+		if opt.Brief != "" && !withBrief(specs, cfg.Restore.Allow, filepath.Join(folder, "BRIEF.md")) {
 			fmt.Println("wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
 		}
 		if err := openWindows(name, members[0].TaskID, sessionEnv(members), specs); err != nil {
