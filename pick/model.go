@@ -55,6 +55,9 @@ type Options struct {
 	Actions    Actions
 	Load       func() ([]*Item, error)
 	SetupState func(*workspace.Workspace) SetupState
+	// From is the session the picker was opened from (prefix + s records
+	// it), selected when the picker opens; nil or "" selects the first row.
+	From func() string
 	// Restart reports that a newer wisp is installed, checked on each reload.
 	Restart func() bool
 	Now     func() time.Time
@@ -152,6 +155,9 @@ func (m *Model) reload() {
 func (m *Model) reset() {
 	m.moves++
 	m.sel, m.showAll = "", false
+	if m.opt.From != nil {
+		m.sel = m.opt.From() // kept if it's a row, else the first row
+	}
 	m.filter, m.agentFilter, m.typing, m.typingAgents = "", "", false, false
 	m.inAgents, m.agentSel, m.help, m.confirm, m.creating, m.toast = false, 0, false, nil, nil, ""
 	if m.opt.Load != nil {

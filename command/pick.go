@@ -51,6 +51,7 @@ func RunPick(args []string) {
 		Actions:    acts,
 		Load:       func() ([]*pick.Item, error) { return pick.Load(st) },
 		SetupState: acts.setupState,
+		From:       func() string { return pickOpener().prev },
 		// A newer wisp, or a restored database: restarting opens it afresh.
 		Restart: func() bool {
 			return st.NewerSchema() || !modTime(self).Equal(built) || replacedSince(st.Path, db)

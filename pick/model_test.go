@@ -90,6 +90,8 @@ func key(k string) tea.KeyMsg {
 		return tea.KeyMsg{Type: tea.KeyTab}
 	case "backspace":
 		return tea.KeyMsg{Type: tea.KeyBackspace}
+	case "f12":
+		return tea.KeyMsg{Type: tea.KeyF12}
 	}
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 }
@@ -641,5 +643,33 @@ func TestRerunSetupNeedsARunningSession(t *testing.T) {
 	}
 	if !strings.Contains(bottomLine(m), "enter starts it") {
 		t.Errorf("bottom line %q doesn't say how to rerun setup", bottomLine(m))
+	}
+}
+
+// prefix + s (F12 to a serving picker) selects the workspace you opened
+// the picker from; from a session that isn't one, the first row.
+func TestOpeningThePickerSelectsWhereYouCameFrom(t *testing.T) {
+	from := "backend/waiting"
+	m := New(Options{Serve: true, Actions: &fakeActions{}, Now: func() time.Time { return now },
+		Load: func() ([]*Item, error) { return sample(), nil },
+		From: func() string { return from }})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+
+	press(m, "f12")
+	if got := m.Selected(); got == nil || got.Key != from {
+		t.Fatalf("selected %v, want %s", got, from)
+	}
+
+	from = "keep" // not a workspace's session
+	press(m, "j", "f12")
+	var first string
+	for _, r := range m.rows() {
+		if r.it != nil {
+			first = r.it.Key
+			break
+		}
+	}
+	if got := m.Selected(); got == nil || got.Key != first {
+		t.Errorf("selected %v, want the first row, %s", got, first)
 	}
 }
