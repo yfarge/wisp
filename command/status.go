@@ -423,6 +423,13 @@ func check(st *store.Store, now time.Time) {
 			continue
 		}
 		seen[lp.ID] = true
+		if lp.Window != row.Window {
+			// Moved to another window (break-pane, join-pane), which fires no
+			// hook wisp listens to: its icon goes along.
+			status.Register(st, status.Pane{ID: row.ID, SessionID: row.SessionID, TmuxPane: lp.ID, Window: lp.Window})
+			refreshIcon(st, row.Window)
+			refreshIcon(st, lp.Window)
+		}
 		if row.Agent != "claude" || !agentsOK || now.Sub(row.StatusSince) < settle {
 			continue
 		}

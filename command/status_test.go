@@ -258,3 +258,34 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 		t.Errorf("gone pane still at %s", got)
 	}
 }
+
+// An agent's pane moved to another window (break-pane, join-pane) takes
+// its icon along: the window it left doesn't keep it.
+func TestAWindowIconFollowsAMovedPane(t *testing.T) {
+	s := newSandbox(t, "")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	terminal := s.pane("backend/feat", "terminal")
+	agent := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", terminal)
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--pane", agent); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	from := s.tmux("display-message", "-p", "-t", agent, "#{window_id}")
+	icon := func(window string) string { return s.tmux("show-options", "-wqv", "-t", window, "@ws_icon") }
+	if icon(from) == "" {
+		t.Fatal("no icon before the move")
+	}
+
+	s.tmux("break-pane", "-d", "-s", agent)
+	to := s.tmux("display-message", "-p", "-t", agent, "#{window_id}")
+	s.statusLine()
+	if got := icon(from); got != "" {
+		t.Errorf("window %s it left shows %q", from, got)
+	}
+	if got := icon(to); got == "" {
+		t.Errorf("window %s it moved to shows no icon", to)
+	}
+}
