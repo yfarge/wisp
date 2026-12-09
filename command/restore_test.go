@@ -123,7 +123,15 @@ func TestStartTimesDontDependOnTheLocale(t *testing.T) {
 // Records written before start times were zone-independent hold local
 // time: they still match the agent that wrote them.
 func TestAStartTimeInLocalTimeStillMatches(t *testing.T) {
-	t.Setenv("TZ", "America/Chicago")
+	// Go reads TZ once, at start, so setting it here would change nothing:
+	// set time.Local itself.
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = old })
 	if !sameStart("Mon Dec 7 10:13:28 2026", "Mon Dec 7 16:13:28 2026") {
 		t.Error("a local-time record doesn't match its UTC start time")
 	}
