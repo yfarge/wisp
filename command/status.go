@@ -259,7 +259,7 @@ func RunHook(args []string) {
 
 	if event == "UserPromptSubmit" {
 		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
-			applyTitle(st, p.WsPane, in.TranscriptPath, os.Stdout)
+			applyTitle(st, p.WsPane, os.Stdout)
 		}
 	}
 

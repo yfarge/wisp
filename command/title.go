@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 
-	"wisp/claude"
 	"wisp/status"
 	"wisp/store"
 )
@@ -14,8 +13,8 @@ import (
 // RunTitle handles `wisp title "<name>"`: an agent names its own
 // conversation, which the picker and notifications show. Claude Code lets
 // a hook name a conversation only as a prompt arrives, so wisp's
-// UserPromptSubmit hook sets it on the user's next message. A name the
-// user gave with /rename stays.
+// UserPromptSubmit hook sets it on the user's next message. The agent keeps
+// the name current, so it replaces any earlier one, a /rename's included.
 func RunTitle(args []string) {
 	if len(args) != 1 || oneLineText(args[0]) == "" {
 		fmt.Fprintln(os.Stderr, `usage: wisp title "<name>"`)
@@ -31,55 +30,55 @@ func RunTitle(args []string) {
 	if pane == "" {
 		fatal("wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
 	}
-	a, err := status.GetAgent(st, pane)
-	if err != nil {
-		fatal("reading the pane's agent: %v", err)
-	}
-	ts, err := status.GetTitles(st, pane)
-	if err != nil {
-		fatal("reading the pane's agent: %v", err)
-	}
-	if named := usersName(a.TranscriptPath, ts.Set); named != "" {
-		fmt.Printf("wisp: the user named this conversation %q; their name stays\n", named)
-		return
-	}
 	if err := status.AskTitle(st, pane, title); err != nil {
 		fatal("%v", err)
 	}
 	fmt.Printf("wisp: this conversation is named %q from the user's next message\n", title)
 }
 
-// usersName is the name the user gave the conversation since wisp last
-// named it, with /rename: "" when they haven't.
-func usersName(transcriptPath, set string) string {
-	if transcriptPath == "" {
-		return ""
+// titleReminder is what wisp tells an agent, with the user's message, so it
+// keeps its conversation's name current: shown is the name now, and goal
+// the task's goal when it changed since the last reminder, else "".
+func titleReminder(shown, goal string) string {
+	msg := "wisp: "
+	if goal != "" {
+		msg += fmt.Sprintf("your task's goal is now %q. ", goal)
 	}
-	if named := claude.ReadTranscript(transcriptPath).Named; named != set {
-		return named
+	if shown != "" {
+		msg += fmt.Sprintf("Your conversation is named %q. ", shown)
 	}
-	return ""
+	return msg + `If that doesn't say what this conversation is doing now, name it with wisp title "<name>" (at most 30 characters), once you know.`
 }
 
 // applyTitle, in the UserPromptSubmit hook, names the conversation as its
 // agent asked: the hook's answer to Claude Code sets it, as /rename would.
-// An ask the user's own rename came after is dropped.
-func applyTitle(st *store.Store, paneID, transcriptPath string, w io.Writer) {
+// With no name asked for, it reminds the agent to name it with the first
+// message of a conversation and the first after the task's goal changes.
+func applyTitle(st *store.Store, paneID string, w io.Writer) {
 	ts, err := status.GetTitles(st, paneID)
-	if err != nil || ts.Pending == "" {
+	if err != nil {
 		return
 	}
-	if usersName(transcriptPath, ts.Set) != "" {
-		logErr("dropping the agent's title", status.DropTitle(st, paneID))
+	out := map[string]string{"hookEventName": "UserPromptSubmit"}
+	switch {
+	case ts.Pending != "":
+		out["sessionTitle"] = ts.Pending
+	case !ts.Checked:
+		out["additionalContext"] = titleReminder(ts.Shown, "")
+	case ts.Goal != ts.CheckedGoal:
+		out["additionalContext"] = titleReminder(ts.Shown, ts.Goal)
+	default:
 		return
 	}
-	answer, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
-		"hookEventName": "UserPromptSubmit", "sessionTitle": ts.Pending}})
+	answer, err := json.Marshal(map[string]any{"hookSpecificOutput": out})
 	if err != nil {
 		return
 	}
 	if _, err := fmt.Fprintln(w, string(answer)); err != nil {
 		return
 	}
-	logErr("recording the conversation's title", status.TitleSet(st, paneID, ts.Pending))
+	if ts.Pending != "" {
+		logErr("recording the conversation's title", status.TitleSet(st, paneID, ts.Pending))
+	}
+	logErr("recording the title reminder", status.TitleChecked(st, paneID, ts.Goal))
 }

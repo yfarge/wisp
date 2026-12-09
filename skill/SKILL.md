@@ -52,9 +52,10 @@ wisp title "<name>"
 ```
 
 - **What it says**: what this conversation is doing, in at most 30 characters, such as `Notification layout` or `Review the add race`. Not the task's goal: the outcome line says that.
-- **When**: when the name no longer fits what you're doing, such as the user moving you to new work. Not every turn.
+- **When**: in your first turn, once you know what the conversation is for, and whenever that changes, such as the user moving you to new work or the task's goal changing. Not every turn.
+- **wisp reminds you** with the user's first message, and again after the task's goal changes, with the name it has now. Rename if it doesn't fit; leave it if it does.
 - **It shows from the user's next message**, since Claude Code lets wisp name it only as a prompt arrives.
-- **A name the user gave with `/rename` stays.** If `wisp title` says the user named it, leave the name alone.
+- **Your name replaces any earlier one**, Claude Code's or a `/rename`'s: keeping it current is your job.
 
 ## Add a repo, or start a separate task?
 
