@@ -146,11 +146,13 @@ func ReadTranscript(path string) TranscriptInfo {
 	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	named := ""
 	for sc.Scan() {
 		var e struct {
 			Type       string          `json:"type"`
 			Subtype    string          `json:"subtype"`
 			AITitle    string          `json:"aiTitle"`
+			Custom     string          `json:"customTitle"`
 			LastPrompt string          `json:"lastPrompt"`
 			Content    json.RawMessage `json:"content"`
 			Timestamp  string          `json:"timestamp"`
@@ -171,6 +173,8 @@ func ReadTranscript(path string) TranscriptInfo {
 		switch {
 		case e.Type == "ai-title" && e.AITitle != "":
 			info.Title = e.AITitle
+		case e.Type == "custom-title" && e.Custom != "":
+			named = e.Custom
 		case e.Type == "system" && e.Subtype == "away_summary":
 			var s string
 			if json.Unmarshal(e.Content, &s) == nil && s != "" {
@@ -195,6 +199,11 @@ func ReadTranscript(path string) TranscriptInfo {
 				info.LastReply = t
 			}
 		}
+	}
+	// A name the user gave with /rename wins: Claude keeps appending its own
+	// title after it.
+	if named != "" {
+		info.Title = named
 	}
 	return info
 }
