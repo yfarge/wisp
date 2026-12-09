@@ -337,3 +337,36 @@ func TestAPrintRunInsideAPaneLeavesItsStatusAlone(t *testing.T) {
 		t.Errorf("after the agent's Stop, status = %q, want done", got)
 	}
 }
+
+// A notification's subtitle is its task's outcome line, so it says what the
+// work is for; the message says what happened, and in which conversation.
+func TestANotificationCarriesTheTasksOutcome(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w := &task.Worktree{Name: "feat", Repo: "r", RepoName: "backend", Path: t.TempDir()}
+	if err := task.Create(st, w); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%7"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "A", Title: "Host function for entity notes"}); err != nil {
+		t.Fatal(err)
+	}
+	p := &status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%7", Status: status.Done}
+
+	n := noteFor(st, p, "ENG-3768")
+	if n.Title != "ENG-3768" || n.Subtitle != "" || n.Message != "done · Host function for entity notes" {
+		t.Errorf("with no outcome: %+v", n)
+	}
+	if err := task.SetAbout(st, w.TaskID, "Ship the batch RFC · draft in review"); err != nil {
+		t.Fatal(err)
+	}
+	n = noteFor(st, p, "ENG-3768")
+	if n.Subtitle != "Ship the batch RFC · draft in review" || n.Message != "done · Host function for entity notes" || n.Pane != "%7" || n.Mood != notify.MoodDone {
+		t.Errorf("with an outcome: %+v", n)
+	}
+}

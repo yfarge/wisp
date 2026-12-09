@@ -312,11 +312,22 @@ func RunNotify(args []string) {
 	if err != nil || info.Looking {
 		return
 	}
+	logErr("notifying", notify.FromEnv().Notify(noteFor(st, p, info.Session)))
+}
+
+// noteFor is pane p's notification: its session's name, the task's outcome
+// line under it (what the work is for), then what happened and in which
+// conversation, which tells a task's agents apart.
+func noteFor(st *store.Store, p *status.Pane, session string) notify.Note {
 	msg := status.Describe(p.Status, p.Reason)
 	if a, err := status.GetAgent(st, p.ID); err == nil && a.Title != "" {
 		msg += " · " + a.Title
 	}
-	logErr("notifying", notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)}))
+	n := notify.Note{Title: session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)}
+	if t, err := task.GetTask(st, p.SessionID); err == nil {
+		n.Subtitle = t.About
+	}
+	return n
 }
 
 // noteMood picks Wisp's face for a notification.
