@@ -1,0 +1,125 @@
+package pick
+
+import (
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"strings"
+	"testing"
+	"time"
+
+	"wisp/status"
+)
+
+func rowWith(m *Model, text string) string {
+	for _, l := range listText(m) {
+		if strings.Contains(l, text) {
+			return l
+		}
+	}
+	return ""
+}
+
+func TestPickerRowShowsTheOutcomeAfterTheName(t *testing.T) { // under it, on the row's second line
+	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it.About = "Retire the exclusion"
+	m, _ := newModel(t, []*Item{it}, nil)
+	lines := listText(m)
+	name, outcome := -1, -1
+	for i, l := range lines {
+		if strings.Contains(l, "feat") && name < 0 {
+			name = i
+		}
+		if strings.Contains(l, "Retire the exclusion") {
+			outcome = i
+		}
+	}
+	if name < 0 || outcome != name+1 {
+		t.Errorf("want the outcome on the line under the name:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestPickerRowFallsBackToTheAgentTitleDimmed(t *testing.T) {
+	it := item("feat", true, agent("1", status.Working, time.Minute))
+	if text, dimmed := aboutOrFallback(it); text != "title 1" || !dimmed {
+		t.Errorf("fallback = %q, %v, want the first agent's title, dimmed", text, dimmed)
+	}
+	it.About = "Mine"
+	if text, dimmed := aboutOrFallback(it); text != "Mine" || dimmed {
+		t.Errorf("with an outcome: %q, %v", text, dimmed)
+	}
+	m, _ := newModel(t, []*Item{item("feat", true, agent("1", status.Working, time.Minute))}, nil)
+	if rowWith(m, "title 1") == "" {
+		t.Errorf("want the first agent's title under the name:\n%s", strings.Join(listText(m), "\n"))
+	}
+}
+
+func TestPickerSearchMatchesTheOutcome(t *testing.T) {
+	a := item("feat", true)
+	a.About = "Retire the exclusion"
+	b := item("other", true)
+	m, _ := newModel(t, []*Item{a, b}, nil)
+	press(m, "/")
+	typed(m, "exclusion")
+	if rowWith(m, "feat") == "" || rowWith(m, "other") != "" {
+		t.Errorf("filter by outcome:\n%s", strings.Join(listText(m), "\n"))
+	}
+}
+
+func TestALongOutcomeIsTruncatedToTheRow(t *testing.T) {
+	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it.About = strings.Repeat("long ", 40)
+	m, _ := newModel(t, []*Item{it}, nil)
+	lines := listText(m)
+	for _, l := range lines[:len(lines)-1] { // not the bottom line
+		if len([]rune(l)) > 46 {
+			t.Errorf("row %q is wider than the list", l)
+		}
+	}
+}
+
+func TestTheOutcomeIsReadableAtNormalWidthWithARealisticName(t *testing.T) {
+	it := item("ENG-3794-exclude", true, agent("1", status.Working, time.Minute))
+	it.About = "Retire the exclusion"
+	m, _ := newModel(t, []*Item{it}, nil) // 120 columns
+	if line := rowWith(m, "Retire the exclusion"); line == "" {
+		t.Errorf("the outcome isn't shown whole at 120 columns:\n%s", strings.Join(listText(m), "\n"))
+	}
+}
+
+func TestTheFallbackTitleShowsOnASecondLineToo(t *testing.T) {
+	it := item("ENG-3794-exclude", true, agent("1", status.Working, time.Minute))
+	m, _ := newModel(t, []*Item{it}, nil)
+	if rowWith(m, "title 1") == "" {
+		t.Errorf("the agent's title isn't shown:\n%s", strings.Join(listText(m), "\n"))
+	}
+}
+
+func TestTheSelectedTwoLineRowStaysInViewWhenScrolling(t *testing.T) {
+	var items []*Item
+	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		it := item("task-"+n, true, agent(n, status.Working, time.Minute))
+		it.About = "outcome of " + n
+		items = append(items, it)
+	}
+	m, _ := newModel(t, items, nil)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 9}) // room for about 4 rows of two lines
+	for i := 0; i < len(items)-1; i++ {
+		press(m, "j")
+	}
+	if rowWith(m, "task-h") == "" || rowWith(m, "outcome of h") == "" {
+		t.Errorf("the last row isn't fully in view:\n%s", strings.Join(listText(m), "\n"))
+	}
+}
+
+func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
+	m, _ := newModel(t, sample(), nil)
+	for _, text := range []string{m.View(), helpText()} {
+		if strings.Contains(strings.ToLower(ansi.Strip(text)), "workspace") {
+			t.Errorf("the picker says workspace:\n%s", ansi.Strip(text))
+		}
+	}
+	empty, _ := newModel(t, nil, nil)
+	if strings.Contains(strings.ToLower(empty.View()), "workspace") {
+		t.Error("the empty picker says workspace")
+	}
+}

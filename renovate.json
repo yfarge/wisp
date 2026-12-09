@@ -1,0 +1,69 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "github-actions",
+    "custom.regex",
+    "gomod"
+  ],
+  "timezone": "America/Chicago",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "customManagers": [
+    {
+      "description": "Versions in workflows marked with a `# renovate:` comment on the line above, such as golangci-lint's",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\S+:\\s*[\"']?(?<currentValue>[^\\s\"']+)"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Everything CI runs on, in one pull request a week",
+      "matchManagers": [
+        "github-actions",
+        "custom.regex"
+      ],
+      "groupName": "CI",
+      "semanticCommitType": "ci"
+    },
+    {
+      "description": "Go modules in go.mod, in one pull request a week, tidied so CI's tidy check passes",
+      "matchManagers": [
+        "gomod"
+      ],
+      "groupName": "Go modules",
+      "semanticCommitType": "chore"
+    },
+    {
+      "description": "Merge minor and patch updates once CI passes",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "A minor bump below 1.0 can break things: leave it for review",
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchCurrentVersion": "/^v?0\\./",
+      "automerge": false
+    }
+  ],
+  "postUpdateOptions": [
+    "gomodTidy",
+    "gomodUpdateImportPaths"
+  ],
+  "platformAutomerge": false
+}

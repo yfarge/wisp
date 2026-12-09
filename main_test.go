@@ -1,0 +1,39 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The Usage block says what each command takes, as its own usage does.
+func TestUsageMatchesTheCommands(t *testing.T) {
+	for _, want := range []string{
+		"  wisp add <name> [base-ref] [--repos a,b] [--about \"<outcome>\"] [--brief <file>] [--no-attach]\n",
+		"  wisp about [<task>] \"<outcome>\" | --clear\n",
+		"  wisp resume <task> [--no-attach] | --all [--no-attach]\n",
+		"  wisp info [<task>[/<repo>]]\n",
+		"  wisp completion <zsh|bash>\n",
+	} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("usage lacks %q", want)
+		}
+	}
+}
+
+func TestVerboseIsWispsOnlyBeforeDashDash(t *testing.T) {
+	args, verbose := takeVerbose([]string{"pane", "set-resume", "-v", "--", "myagent", "-v", "--resume", "x"})
+	if !verbose {
+		t.Error("-v before -- isn't taken")
+	}
+	if want := []string{"pane", "set-resume", "--", "myagent", "-v", "--resume", "x"}; !slices.Equal(args, want) {
+		t.Errorf("args = %q, want %q", args, want)
+	}
+}
+
+// The word "workspace" is retired: a task holds worktrees of repos.
+func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
+	if strings.Contains(strings.ToLower(usage), "workspace") {
+		t.Error("wisp's help says workspace")
+	}
+}

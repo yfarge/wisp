@@ -1,0 +1,70 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"wisp/event"
+	"wisp/store"
+	"wisp/task"
+)
+
+// RunAbout is `wisp about [<task>] "<outcome>"` and `wisp about [<task>]
+// --clear`: a task's one-line outcome, shown in the picker, wisp list and
+// wisp info. With one argument it's the outcome of the task you're in. An
+// agent sets only its own task's.
+func RunAbout(args []string) {
+	args, clear := takeFlag(args, "--clear")
+	usage := func() {
+		fmt.Fprintln(os.Stderr, "usage: wisp about [<task>] \"<outcome>\" | wisp about [<task>] --clear")
+		os.Exit(1)
+	}
+	var arg, text string
+	switch {
+	case clear && len(args) <= 1:
+		if len(args) == 1 {
+			arg = args[0]
+		}
+	case !clear && len(args) == 1:
+		text = args[0]
+	case !clear && len(args) == 2:
+		arg, text = args[0], args[1]
+	default:
+		usage()
+	}
+	text = oneLineText(text)
+	if !clear && text == "" {
+		usage()
+	}
+
+	st := openStore()
+	defer st.Close()
+	cfg := loadConfig()
+	t := mustChange(st, cfg, arg)
+	if isAgent() && currentActor(st).Task != t.Task.Name {
+		fatal("agents can't set another task's outcome; ask the user")
+	}
+	if err := setAbout(st, t.Task, text); err != nil {
+		fatal("%v", err)
+	}
+	if text == "" {
+		fmt.Printf("wisp: %s has no outcome line now\n", t.Task.Name)
+	} else {
+		fmt.Printf("wisp: %s: %s\n", t.Task.Name, text)
+	}
+}
+
+// setAbout sets a task's outcome line, empty to clear, and records it.
+func setAbout(st *store.Store, t *task.Task, text string) error {
+	if err := task.SetAbout(st, t.ID, text); err != nil {
+		return err
+	}
+	recordEvent(st, currentActor(st), event.Event{Kind: event.AboutSet, Task: t.Name, TaskID: t.ID,
+		Detail: map[string]any{"about": text}})
+	return nil
+}
+
+// oneLineText is s on one line: it's a line, so newlines and runs of
+// spaces become one space.
+func oneLineText(s string) string { return strings.Join(strings.Fields(s), " ") }

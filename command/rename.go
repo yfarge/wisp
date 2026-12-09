@@ -1,0 +1,252 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"wisp/event"
+	"wisp/pick"
+	"wisp/store"
+	"wisp/task"
+	"wisp/tmux"
+	"wisp/worktree"
+)
+
+// RunRename is `wisp rename <task> <new> [--branch]`: it moves a task's
+// folder and renames its records and session, and
+// with --branch its branch too. Every collision is checked before anything
+// changes. The session must be stopped: its agents and servers hold the
+// old paths. The after-worktree-rename hook gets WISP_OLD_NAME, to rename
+// what's named after the task, such as its database.
+func RunRename(args []string) {
+	args, branch := takeFlag(args, "--branch")
+	if len(args) != 2 {
+		fmt.Fprintln(os.Stderr, "usage: wisp rename <old> <new> [--branch]")
+		os.Exit(1)
+	}
+	refuseAgent("rename a task")
+	oldName, newName := args[0], args[1]
+	if err := task.ValidateName(newName); err != nil {
+		fatal("%v", err)
+	}
+
+	st := openStore()
+	defer st.Close()
+	cfg := loadConfig()
+	t := mustChange(st, cfg, oldName)
+	if t.Worktree != nil {
+		fatal("a task is renamed whole; wisp rename %s <new> renames it", t.Task.Name)
+	}
+	members := t.Members
+	first := members[0]
+	oldName = first.Name
+	if newName == oldName {
+		fatal("%s is already called %s", first.SessionName(), newName)
+	}
+
+	session := first.SessionName()
+	if tmux.SessionExists(session) {
+		fatal("%s is running, and its agents and servers hold the old paths. Stop it first with wisp archive %s; wisp resume %s brings it back after the rename",
+			session, oldName, newName)
+	}
+
+	newSession := newName
+	if !first.InTask {
+		newSession = first.RepoName + "/" + newName
+	}
+	oldFolder, newFolder := renamedFolder(first, newName)
+
+	// Every collision, before anything changes.
+	conflicts := task.RenameConflicts(st, members, newName, newSession)
+	if first.InTask {
+		if err := refuseRepoName(st, newName, nil); err != nil {
+			conflicts = append(conflicts, err.Error())
+		}
+	}
+	if _, err := os.Lstat(newFolder); err == nil {
+		conflicts = append(conflicts, newFolder+" already exists")
+	}
+	if tmux.SessionExists(newSession) {
+		conflicts = append(conflicts, "a tmux session called "+newSession+" is running")
+	}
+	type move struct {
+		w            *task.Worktree
+		repoDir, to  string
+		renameBranch bool
+	}
+	var moves []move
+	for _, m := range members {
+		mv := move{w: m, to: task.MovePath(m.Path, oldFolder, newFolder)}
+		if worktree.IsWorktree(m.Path) {
+			mv.repoDir = mainCheckout(m.Path)
+		}
+		if branch && mv.repoDir != "" {
+			switch b := pick.Branch(m.Path); {
+			case b != oldName:
+				fmt.Fprintf(os.Stderr, "wisp: %s's branch is %s, not %s; it keeps it\n", m.Qualified(), b, oldName)
+			case gitRefExists(mv.repoDir, "refs/heads/"+newName):
+				conflicts = append(conflicts, fmt.Sprintf("%s already has a branch %s", m.RepoName, newName))
+			default:
+				mv.renameBranch = true
+			}
+		}
+		moves = append(moves, mv)
+	}
+	if len(conflicts) > 0 {
+		fatal("can't rename %s to %s:\n  %s", session, newName, strings.Join(conflicts, "\n  "))
+	}
+
+	// Move the folder, then tell git where each worktree went.
+	moved := false
+	if _, err := os.Stat(oldFolder); err == nil {
+		if err := os.Rename(oldFolder, newFolder); err != nil {
+			fatal("moving %s: %v", oldFolder, err)
+		}
+		moved = true
+		for _, mv := range moves {
+			if mv.repoDir == "" {
+				continue
+			}
+			if out, err := exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.to).CombinedOutput(); err != nil {
+				stuck := moveFolderBack(newFolder, oldFolder)
+				for _, back := range moves {
+					if back.repoDir != "" {
+						_ = exec.Command("git", "-C", back.repoDir, "worktree", "repair", back.w.Path).Run() // best-effort: the fatal below is the error that matters
+					}
+				}
+				if stuck != "" {
+					fatal("git couldn't follow the move of %s: %s; %s", mv.w.Qualified(), strings.TrimSpace(string(out)), stuck)
+				}
+				fatal("git couldn't follow the move of %s, so it's back where it was: %s", mv.w.Qualified(), strings.TrimSpace(string(out)))
+			}
+		}
+	}
+
+	transcripts := sessionTranscripts(st, first.TaskID)
+	if err := task.Rename(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
+		if moved {
+			stuck := moveFolderBack(newFolder, oldFolder)
+			for _, mv := range moves {
+				if mv.repoDir != "" {
+					_ = exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.w.Path).Run() // best-effort: the fatal below is the error that matters
+				}
+			}
+			if stuck != "" {
+				fatal("renaming the records: %v; %s", err, stuck)
+			}
+		}
+		fatal("renaming the records: %v", err)
+	}
+	recordEvent(st, currentActor(st), event.Event{Kind: event.TaskRenamed, Task: newSession, TaskID: first.TaskID,
+		Detail: map[string]any{"from": session, "to": newSession}})
+	fmt.Printf("wisp: renamed %s to %s\n", session, newSession)
+
+	for _, mv := range moves {
+		if !mv.renameBranch {
+			continue
+		}
+		if out, err := exec.Command("git", "-C", mv.to, "branch", "-m", oldName, newName).CombinedOutput(); err != nil {
+			msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+			fmt.Fprintf(os.Stderr, "wisp: kept %s's branch %s: %s\n", mv.w.RepoName, oldName, msg)
+		} else {
+			fmt.Printf("wisp: renamed %s's branch to %s\n", mv.w.RepoName, newName)
+		}
+	}
+
+	linkClaudeProjects(transcripts, oldFolder, newFolder)
+
+	renamed, _ := task.Members(st, first.TaskID)
+	for _, w := range renamed {
+		env := setupEnv(cfg, w)
+		env.OldName = oldName
+		if err := runHooks("after-worktree-rename", cfg, cfg.RepoHooks(w.Repo), w.Path, env); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: %s: %v\n", w.Qualified(), err)
+		}
+	}
+	fmt.Printf("wisp: bring it back with wisp resume %s\n", newName)
+}
+
+// renamedFolder is the session's folder now and after the rename: the task
+// folder, or a lone worktree's folder, beside where it is.
+func renamedFolder(w *task.Worktree, newName string) (string, string) {
+	old := w.Folder
+	if old == "" {
+		old = w.Path
+	}
+	return old, filepath.Join(filepath.Dir(old), newName)
+}
+
+func gitRefExists(repoDir, ref string) bool {
+	return exec.Command("git", "-C", repoDir, "show-ref", "--verify", "--quiet", ref).Run() == nil
+}
+
+// sessionTranscripts lists the conversation files of the session's panes.
+func sessionTranscripts(st *store.Store, sessionID string) []string {
+	rows, err := st.DB.Query(`SELECT DISTINCT transcript_path FROM panes
+		WHERE task_id = ? AND COALESCE(transcript_path, '') != ''`, sessionID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if rows.Scan(&p) == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// linkClaudeProjects links each conversation's project folder, for a
+// conversation started inside oldFolder, under the name Claude Code gives
+// the same place inside newFolder: Claude finds a conversation by the
+// folder it started in, so resume still finds it after the move. A link
+// already there is left as it is.
+func linkClaudeProjects(transcripts []string, oldFolder, newFolder string) {
+	for _, t := range transcripts {
+		link, target, ok := claudeProjectLink(t, oldFolder, newFolder)
+		if !ok {
+			continue
+		}
+		if _, err := os.Lstat(link); err == nil {
+			continue
+		}
+		if err := os.Symlink(filepath.Base(target), link); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: linking Claude's conversations in %s: %v\n", target, err)
+		}
+	}
+}
+
+// claudeFolderName is how Claude Code names a directory's project folder
+// under ~/.claude/projects: anything but a letter or digit becomes -.
+var notAlnum = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+func claudeFolderName(dir string) string { return notAlnum.ReplaceAllString(dir, "-") }
+
+// claudeProjectLink is the project folder a conversation started inside
+// oldFolder needs after the move (link), and the folder it points to
+// (target). ok is false for a conversation started elsewhere.
+func claudeProjectLink(transcriptPath, oldFolder, newFolder string) (link, target string, ok bool) {
+	target = filepath.Dir(transcriptPath)
+	name, prefix := filepath.Base(target), claudeFolderName(oldFolder)
+	rest, found := strings.CutPrefix(name, prefix)
+	if !found || (rest != "" && !strings.HasPrefix(rest, "-")) {
+		return "", "", false
+	}
+	return filepath.Join(filepath.Dir(target), claudeFolderName(newFolder)+rest), target, true
+}
+
+// moveFolderBack undoes a folder move after a later step failed. It
+// returns "" when the folder is back, else what to tell the user: the
+// folder is still at newFolder and the records say oldFolder.
+func moveFolderBack(newFolder, oldFolder string) string {
+	if err := os.Rename(newFolder, oldFolder); err != nil {
+		return fmt.Sprintf("it couldn't be moved back either (%v): the folder is still at %s, move it to %s by hand", err, newFolder, oldFolder)
+	}
+	return ""
+}

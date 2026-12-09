@@ -21,7 +21,11 @@ func TestDetectRepoName(t *testing.T) {
 	}
 
 	origDir, _ := os.Getwd()
-	defer os.Chdir(origDir)
+	defer func() {
+		if err := os.Chdir(origDir); err != nil {
+			t.Error(err)
+		}
+	}()
 
 	if err := os.Chdir(repoDir); err != nil {
 		t.Fatal(err)
@@ -63,7 +67,11 @@ func TestDetectRepoNameFromWorktree(t *testing.T) {
 	}
 
 	origDir, _ := os.Getwd()
-	defer os.Chdir(origDir)
+	defer func() {
+		if err := os.Chdir(origDir); err != nil {
+			t.Error(err)
+		}
+	}()
 
 	if err := os.Chdir(wtDir); err != nil {
 		t.Fatal(err)
@@ -82,7 +90,11 @@ func TestDetectRepoNameNotGitRepo(t *testing.T) {
 	dir := t.TempDir()
 
 	origDir, _ := os.Getwd()
-	defer os.Chdir(origDir)
+	defer func() {
+		if err := os.Chdir(origDir); err != nil {
+			t.Error(err)
+		}
+	}()
 
 	if err := os.Chdir(dir); err != nil {
 		t.Fatal(err)

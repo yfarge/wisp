@@ -122,7 +122,7 @@ func testDir(t *testing.T) string {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("WS_STATE_DIR", dir)
+	t.Setenv("WISP_STATE_DIR", dir)
 	return dir
 }
 
@@ -343,9 +343,9 @@ func ValidateName(name string) error {
 }
 
 // stateDir returns the directory where workspace records are stored.
-// Uses WS_STATE_DIR env var for testing, otherwise ~/.config/ws/workspaces.
+// Uses WISP_STATE_DIR env var for testing, otherwise ~/.config/ws/workspaces.
 func stateDir() (string, error) {
-	if d := os.Getenv("WS_STATE_DIR"); d != "" {
+	if d := os.Getenv("WISP_STATE_DIR"); d != "" {
 		return d, nil
 	}
 	home, err := os.UserHomeDir()
@@ -1505,7 +1505,7 @@ func TestRunSetsEnvVars(t *testing.T) {
 	outFile := filepath.Join(dir, "env.txt")
 
 	global := []string{
-		"echo $WS_NAME $WS_REPO > " + outFile,
+		"echo $WISP_NAME $WISP_REPO > " + outFile,
 	}
 
 	env := Env{
@@ -1605,10 +1605,10 @@ func runOne(cmdStr, workdir string, env Env) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Env = append(os.Environ(),
-		"WS_NAME="+env.Name,
-		"WS_REPO="+env.Repo,
-		"WS_WORKTREE_PATH="+env.WorktreePath,
-		"WS_SESSION_NAME="+env.SessionName,
+		"WISP_NAME="+env.Name,
+		"WISP_REPO="+env.Repo,
+		"WISP_WORKTREE_PATH="+env.WorktreePath,
+		"WISP_SESSION_NAME="+env.SessionName,
 	)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("hook command failed (%s): %w", cmdStr, err)

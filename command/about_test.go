@@ -1,0 +1,126 @@
+package command
+
+import (
+	"strings"
+	"testing"
+
+	"wisp/event"
+	"wisp/pick"
+	"wisp/store"
+)
+
+// aboutOf reads a task's outcome line from the sandbox's database.
+func (s *sandbox) aboutOf(name string) string {
+	s.t.Helper()
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer st.Close()
+	var about *string
+	if err := st.DB.QueryRow("SELECT about FROM tasks WHERE tmux_name = ?", name).Scan(&about); err != nil {
+		s.t.Fatal(err)
+	}
+	if about == nil {
+		return ""
+	}
+	return *about
+}
+
+func TestAboutSetsTheOutcomeAndRecordsIt(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+
+	if out, err := s.wisp(s.home, "about", "feat", "Retire the exclusion"); err != nil {
+		t.Fatalf("wisp about: %v\n%s", err, out)
+	}
+	if got := s.aboutOf("feat"); got != "Retire the exclusion" {
+		t.Errorf("about = %q", got)
+	}
+	got := s.events(event.AboutSet, "feat", "")
+	if len(got) != 1 || got[0].Detail["about"] != "Retire the exclusion" || got[0].Actor.Kind != event.User {
+		t.Errorf("about_set events = %+v, want one by the user with the text", got)
+	}
+
+	// With one argument, it's the task you're in.
+	if out, err := s.wisp(s.path("worktrees/feat/backend"), "about", "Second wording"); err != nil {
+		t.Fatalf("wisp about from inside: %v\n%s", err, out)
+	}
+	if got := s.aboutOf("feat"); got != "Second wording" {
+		t.Errorf("about = %q after setting from inside the task", got)
+	}
+
+	if out, err := s.wisp(s.home, "about", "feat", "--clear"); err != nil {
+		t.Fatalf("wisp about --clear: %v\n%s", err, out)
+	}
+	if got := s.aboutOf("feat"); got != "" {
+		t.Errorf("about = %q after --clear", got)
+	}
+	evs := s.events(event.AboutSet, "feat", "")
+	if len(evs) != 3 || evs[0].Detail["about"] != "" {
+		t.Errorf("about_set events = %+v, want 3, the newest with an empty text", evs)
+	}
+
+	out, _ := s.wisp(s.home, "list", "--json")
+	if !strings.Contains(out, `"about"`) {
+		t.Errorf("wisp list --json has no about field:\n%s", out)
+	}
+	if out, err := s.wisp(s.path("src/backend"), "add", "other", "--about", "Do the thing", "--no-attach"); err != nil {
+		t.Fatalf("wisp add --about: %v\n%s", err, out)
+	}
+	if got := s.aboutOf("other"); got != "Do the thing" {
+		t.Errorf("wisp add --about set %q", got)
+	}
+	if out, _ := s.wisp(s.home, "list"); !strings.Contains(out, "Do the thing") {
+		t.Errorf("wisp list doesn't show the outcome:\n%s", out)
+	}
+	if out, _ := s.wisp(s.home, "info", "other"); !strings.Contains(out, "Do the thing") {
+		t.Errorf("wisp info doesn't show the outcome:\n%s", out)
+	}
+	st, _ := store.Open(s.path("state/wisp/wisp.db"))
+	defer st.Close()
+	items, err := pick.Load(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, it := range items {
+		if it.Key == "other" && it.About == "Do the thing" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the picker's item lacks the outcome")
+	}
+}
+
+func TestAnAgentCanSetOnlyItsOwnTasksOutcome(t *testing.T) {
+	s := newSandbox(t, agentAndShell)
+	s.repo("backend")
+	for _, n := range []string{"feat", "other"} {
+		if out, err := s.wisp(s.path("src/backend"), "add", n, "--no-attach"); err != nil {
+			t.Fatalf("wisp add %s: %v\n%s", n, err, out)
+		}
+	}
+	agent := s.pane("feat", "agent")
+
+	if out, err := s.asAgent(agent, s.home, "about", "feat", "Mine"); err != nil {
+		t.Fatalf("the agent's wisp about on its own task: %v\n%s", err, out)
+	}
+	if got := s.aboutOf("feat"); got != "Mine" {
+		t.Errorf("feat's about = %q, want Mine", got)
+	}
+	if got := s.events(event.AboutSet, "feat", ""); len(got) != 1 || got[0].Actor.Kind != event.Agent {
+		t.Errorf("about_set events = %+v, want one by the agent", got)
+	}
+	out, err := s.asAgent(agent, s.home, "about", "other", "Not mine")
+	if err == nil || !strings.Contains(out, "agents can't") || !strings.Contains(out, "ask the user") {
+		t.Errorf("an agent's wisp about on another task: err = %v, want a refusal\n%s", err, out)
+	}
+	if got := s.aboutOf("other"); got != "" {
+		t.Errorf("other's about = %q, want unchanged", got)
+	}
+}

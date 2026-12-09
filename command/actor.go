@@ -1,0 +1,65 @@
+package command
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+
+	"wisp/event"
+	"wisp/store"
+	"wisp/tmux"
+)
+
+// isAgent reports whether this wisp runs under an agent: Claude Code sets
+// CLAUDECODE=1 in the commands it runs.
+func isAgent() bool { return os.Getenv("CLAUDECODE") == "1" }
+
+// refuseAgent stops a command an agent may not run: it's the user's call.
+func refuseAgent(what string) {
+	if isAgent() {
+		fatal("agents can't %s; ask the user", what)
+	}
+}
+
+// currentActor is who is running this command: the user or an agent, and
+// the task and pane it runs from when that's a wisp pane. For the user it
+// says where the command was typed.
+func currentActor(st *store.Store) event.Actor {
+	a := event.Actor{Kind: event.User}
+	if isAgent() {
+		a.Kind = event.Agent
+	}
+	tp := os.Getenv("TMUX_PANE")
+	if tp == "" {
+		return a
+	}
+	a.Pane = wsPaneOf(tp)
+	if a.Pane == "" {
+		return a
+	}
+	err := st.DB.QueryRow(`SELECT t.tmux_name FROM panes p JOIN tasks t ON t.id = p.task_id
+		WHERE p.id = ?`, a.Pane).Scan(&a.Task)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		logErr("reading the acting pane's task", err) // the event records without a task
+	}
+	return a
+}
+
+// wsPaneOf reads a tmux pane's @ws_pane: "" outside wisp's panes or tmux.
+var wsPaneOf = func(tmuxPane string) string {
+	out, err := tmux.Output("display-message", "-p", "-t", tmuxPane, "#{@ws_pane}")
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+// recordEvent adds an event to the log, by actor. Failing to record never
+// fails the command that changed the task: it warns and carries on.
+func recordEvent(st *store.Store, actor event.Actor, e event.Event) {
+	e.Actor = actor
+	if err := event.Record(st, e); err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: recording %s for %s: %v\n", e.Kind, e.Task, err)
+	}
+}

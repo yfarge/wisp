@@ -1,0 +1,529 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"wisp/config"
+	"wisp/event"
+	"wisp/session"
+	"wisp/store"
+	"wisp/task"
+	"wisp/taskhook"
+	"wisp/tmux"
+	"wisp/worktree"
+)
+
+// winSpec is one window to open: its name, folder and command.
+type winSpec struct{ name, dir, cmd string }
+
+// taskWindows lays out a task's session: each agent window once, at the
+// task folder, so one Claude works across the repos; every other window
+// once per repo, named repo:window, in that repo's worktree.
+func taskWindows(cfg *config.Config, members []*task.Worktree, exePath string, hasSetup func(*task.Worktree) bool) []winSpec {
+	var out []winSpec
+	for _, win := range cfg.Windows {
+		if isAgentCommand(win.Command, cfg.Restore.Allow) {
+			out = append(out, winSpec{win.Name, members[0].Folder, win.Command})
+		}
+	}
+	for _, w := range members {
+		out = append(out, repoWindows(cfg, w, exePath, hasSetup(w))...)
+	}
+	return out
+}
+
+// repoWindows are one repo's windows in a task.
+func repoWindows(cfg *config.Config, w *task.Worktree, exePath string, hasSetup bool) []winSpec {
+	var out []winSpec
+	for _, win := range cfg.Windows {
+		if isAgentCommand(win.Command, cfg.Restore.Allow) {
+			continue
+		}
+		out = append(out, winSpec{w.RepoName + ":" + win.Name, w.Path, waitWrap(win, w, exePath, hasSetup)})
+	}
+	return out
+}
+
+// waitWrap holds a wait_for_setup window's command until setup succeeds.
+func waitWrap(win config.Window, w *task.Worktree, exePath string, hasSetup bool) string {
+	if hasSetup && win.WaitForSetup && win.Command != "" {
+		return shellQuote(exePath) + " setup --wait " + shellQuote(w.Address()) + " && " + win.Command
+	}
+	return win.Command
+}
+
+// isAgentCommand reports whether a window's command starts an agent.
+func isAgentCommand(command string, allow []string) bool {
+	f := strings.Fields(command)
+	if len(f) == 0 {
+		return false
+	}
+	for _, a := range allow {
+		if filepath.Base(f[0]) == a {
+			return true
+		}
+	}
+	return false
+}
+
+// setupWindowName is the window a worktree's setup runs in: repo:setup,
+// so each repo's runs side by side. A record from the old layout, whose
+// session may still be running from before migrate, keeps its setup.
+func setupWindowName(w *task.Worktree) string {
+	if w.InTask {
+		return w.RepoName + ":setup"
+	}
+	return setupWindow
+}
+
+func isSetupWindow(name string) bool {
+	return name == setupWindow || strings.HasSuffix(name, ":"+setupWindow)
+}
+
+// windowOwner finds the task member a repo:window belongs to, and the
+// window's name in the config; nil for the task's own windows.
+func windowOwner(name string, members []*task.Worktree) (*task.Worktree, string) {
+	if repo, base, ok := strings.Cut(name, ":"); ok {
+		for _, m := range members {
+			if m.RepoName == repo {
+				return m, base
+			}
+		}
+	}
+	return nil, name
+}
+
+// openWindows opens windows in a session, creating the session with the
+// first when it isn't running. Windows are addressed by id, since names
+// like backend:server read as targets. None of them gets CLAUDECODE: what
+// runs in them isn't the agent that may have run wisp.
+func openWindows(session, id string, env map[string]string, specs []winSpec) error {
+	for i, s := range specs {
+		var out string
+		var err error
+		if i == 0 && !tmux.SessionExists(session) {
+			args := []string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-n", s.name, "-c", s.dir}
+			args = append(args, tmux.EnvArgs(env)...)
+			out, err = tmux.Output(append(args, tmux.TagArgs(session, id)...)...)
+			if err == nil {
+				err = keepAgentOut(session, out, s.dir)
+			}
+		} else {
+			if i == 0 {
+				_, err = tmux.KeepAgentOut(session)
+			}
+			if err == nil {
+				out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", tmux.SessionTarget(session), "-n", s.name, "-c", s.dir)
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("opening %s in %s: %v", s.name, session, err)
+		}
+		if s.cmd != "" {
+			if err := runIn(out, s.cmd); err != nil {
+				return fmt.Errorf("running %s in %s: %v", s.name, session, err)
+			}
+		}
+	}
+	return nil
+}
+
+// keepAgentOut keeps CLAUDECODE out of a new session's windows; its first
+// pane, which started before that could be done, starts again in dir if
+// it got it.
+func keepAgentOut(session, firstPane, dir string) error {
+	had, err := tmux.KeepAgentOut(session)
+	if err != nil || !had {
+		return err
+	}
+	return tmux.RestartPane(firstPane, dir)
+}
+
+// findRepo finds a repo's main checkout from its short name: the repo
+// you're in, a folder of that name beside it, beside the main checkout of
+// each repo already in the task, or the repo of a recorded worktree.
+// known maps short names to main checkouts from the records.
+func findRepo(name, cwdRepo string, memberRepos []string, known map[string]string, isRepo func(string) bool) (string, error) {
+	if cwdRepo != "" && filepath.Base(cwdRepo) == name {
+		return cwdRepo, nil
+	}
+	var dirs []string
+	for _, repo := range append([]string{cwdRepo}, memberRepos...) {
+		if repo == "" {
+			continue
+		}
+		dir := filepath.Dir(repo)
+		if p := filepath.Join(dir, name); isRepo(p) {
+			return p, nil
+		}
+		if !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	if p, ok := known[name]; ok && isRepo(p) {
+		return p, nil
+	}
+	if len(dirs) == 0 {
+		return "", fmt.Errorf("can't find the %s repo: run wisp add from it or from a repo beside it", name)
+	}
+	return "", fmt.Errorf("can't find the %s repo: looked beside %s", name, strings.Join(dirs, ", "))
+}
+
+// addTask is wisp add: a task folder holding a worktree of each repo, one
+// session named after the task with the agent at the task folder and each
+// repo's windows, and each repo's setup in its own window, side by side.
+// Repos already in the task are skipped, so this also adds a repo to a
+// task, running or not.
+func addTask(name string, repos []string, baseRef string, opt addOptions) {
+	if err := task.ValidateName(name); err != nil {
+		fatal("%v", err)
+	}
+	st := openStore()
+	defer st.Close()
+	cfg := loadConfig()
+	briefText := ""
+	if opt.Brief != "" {
+		b, err := os.ReadFile(opt.Brief)
+		if err != nil {
+			fatal("reading the brief: %v", err)
+		}
+		briefText = string(b)
+	}
+	startPurge(cfg) // finishes deletions a remove left unfinished
+	if baseRef == "" {
+		baseRef = cfg.DefaultBaseRef
+	}
+	folder := filepath.Join(cfg.TasksDir, name)
+	if err := refuseRepoName(st, name, repos); err != nil {
+		fatal("%v", err)
+	}
+	actor := currentActor(st)
+	agent := isAgent()
+	if agent {
+		opt.NoAttach = true // an agent's add never takes over your screen
+	}
+
+	var members []*task.Worktree
+	newTask := false
+	if t, err := findTask(st, name); err != nil {
+		fatal("%v", err)
+	} else if t != nil {
+		// An agent adds to its own task or starts one: adding to another
+		// would change someone else's work, or resume it.
+		if agent && t.Name != actor.Task {
+			fatal("%s already exists; ask the user", name)
+		}
+		if opt.Brief != "" {
+			fatal("--brief is only for a new task")
+		}
+		tg, err := taskTarget(st, t)
+		if err != nil {
+			fatal("%v", err)
+		}
+		// A task made in the old layout is joined once it's moved.
+		if err := refuseOldLayout(cfg, tg); err != nil {
+			fatal("%v", err)
+		}
+		members = tg.Members
+	} else if exists(folder) {
+		fatal("%s exists and isn't a task's folder", folder)
+	} else {
+		newTask = true
+	}
+	inTask := map[string]bool{}
+	for _, m := range members {
+		inTask[m.RepoName] = true
+	}
+
+	current := mainCheckout(".")
+	var memberRepos []string
+	for _, m := range members {
+		if worktree.IsWorktree(m.Path) {
+			if dir := mainCheckout(m.Path); dir != "" && !slices.Contains(memberRepos, dir) {
+				memberRepos = append(memberRepos, dir)
+			}
+		}
+	}
+	known := map[string]string{}
+	if all, err := task.List(st); err == nil {
+		for _, w := range all {
+			if _, ok := known[w.RepoName]; !ok && worktree.IsWorktree(w.Path) {
+				if dir := mainCheckout(w.Path); dir != "" {
+					known[w.RepoName] = dir
+				}
+			}
+		}
+	}
+
+	// Every repo is found and checked before anything is made.
+	var added []*task.Worktree
+	dirs := map[*task.Worktree]string{}
+	for _, repo := range repos {
+		if inTask[repo] {
+			fmt.Printf("wisp: %s is already in %s\n", repo, name)
+			continue
+		}
+		inTask[repo] = true
+		dir, err := findRepo(repo, current, memberRepos, known, worktree.IsWorktree)
+		if err != nil {
+			fatal("%v", err)
+		}
+		w := &task.Worktree{
+			Name: name, Repo: repoOf(dir), RepoName: repo, Path: filepath.Join(folder, repo),
+			CreatedAt: time.Now().UTC(), TaskName: name, Folder: folder, InTask: true,
+		}
+		// The repo's worktree of the same name from the old layout holds
+		// the branch; it joins the task when wisp migrate moves it.
+		if existing, _ := task.Resolve(st, w.Qualified(), ""); existing != nil {
+			fatal("%s is in the old layout: run wisp migrate first", w.Qualified())
+		}
+		if exists(w.Path) {
+			fatal("%s already exists", w.Path)
+		}
+		added = append(added, w)
+		dirs[w] = dir
+	}
+	for _, w := range added {
+		dir := dirs[w]
+		env, hooks := setupEnv(cfg, w), cfg.RepoHooks(w.Repo)
+		if err := runHooks("before-worktree-create", cfg, hooks, dir, env); err != nil {
+			fatal("%v", err)
+		}
+		// The record comes before the worktree: a record that can't be
+		// saved then leaves no worktree or branch behind, and once both
+		// exist, wisp remove can clean up after any later step that fails.
+		// If the worktree can't be made, the record goes again, so none
+		// points at nothing, and so does a task folder left empty.
+		if err := task.CreateInTask(st, w, folder); err != nil {
+			fatal("%v", err)
+		}
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			if derr := task.Delete(st, w); derr != nil {
+				fatal("%v (and removing its record failed: %v)", err, derr)
+			}
+			fatal("%v", err)
+		}
+		if err := worktree.CreateIn(dir, w.Path, name, baseRef); err != nil {
+			if derr := task.Delete(st, w); derr != nil {
+				fatal("creating the %s worktree: %v (and removing its record failed: %v)", w.RepoName, err, derr)
+			}
+			_ = os.Remove(folder) // only when empty
+			fatal("creating the %s worktree: %v", w.RepoName, err)
+		}
+		// Recorded once the worktree is there: a failure before it
+		// leaves no task or worktree behind.
+		if newTask {
+			recordEvent(st, actor, event.Event{Kind: event.TaskCreated, Task: name, TaskID: w.TaskID})
+			newTask = false
+		}
+		recordEvent(st, actor, event.Event{Kind: event.WorktreeAdded, Task: name, TaskID: w.TaskID, Repo: w.RepoName})
+		if err := runHooks("after-worktree-create", cfg, hooks, w.Path, env); err != nil {
+			fatal("%v", err)
+		}
+		members = append(members, w)
+	}
+	if opt.Brief != "" && len(added) > 0 {
+		if err := os.WriteFile(filepath.Join(folder, "BRIEF.md"), []byte(briefText), 0o644); err != nil {
+			fatal("%v", err)
+		}
+		if opt.About == "" {
+			opt.About = briefOutcome(briefText)
+		}
+	}
+	if opt.About != "" && len(members) > 0 {
+		if err := setAbout(st, &task.Task{ID: members[0].TaskID, Name: name}, opt.About); err != nil {
+			fatal("%v", err)
+		}
+	}
+	if len(added) == 0 && tmux.SessionExists(name) {
+		return
+	}
+	writeTaskSettings(cfg, folder)
+
+	isAdded := map[*task.Worktree]bool{}
+	for _, w := range added {
+		isAdded[w] = true
+	}
+	var old []*task.Worktree
+	for _, m := range members {
+		if !isAdded[m] {
+			old = append(old, m)
+		}
+	}
+	if agent && len(old) > 0 && !tmux.SessionExists(name) {
+		// The agent's session stopped while this ran, as when the user
+		// archives the task. An agent's add doesn't bring it back; the new
+		// worktree is kept, archived when the task is.
+		archived := false
+		if all, err := task.List(st); err == nil {
+			for _, w := range all {
+				if w.ID == old[0].ID {
+					archived = w.Archived
+				}
+			}
+		}
+		what := "its session stopped meanwhile"
+		if archived {
+			if err := task.SetArchived(st, old[0].TaskID, true); err != nil {
+				fatal("%v", err)
+			}
+			what = "it was archived meanwhile, and the new worktree is archived with it"
+		}
+		for _, w := range added {
+			// Record a setup that never ran, so resume sets it up.
+			beginSetup(st, cfg, w)
+			fmt.Printf("wisp: added %s, but %s; the user's wisp resume %s brings the task back\n", w.Address(), what, name)
+		}
+		return
+	}
+	fresh := !tmux.SessionExists(name) && len(old) == 0
+	if !tmux.SessionExists(name) && len(old) > 0 {
+		// A stopped task comes back as it was before the new repo joins.
+		// Archiving applies to the whole task, so a task brought back is
+		// no longer archived, as wisp resume does.
+		if err := task.SetArchived(st, old[0].TaskID, false); err != nil {
+			fatal("%v", err)
+		}
+		recordEvent(st, actor, event.Event{Kind: event.TaskResumed, Task: name, TaskID: old[0].TaskID})
+		row, _ := session.Get(st, old[0].TaskID)
+		starts, err := buildSession(st, cfg, old, row.Snapshot, loadRecords(st, []string{old[0].TaskID}))
+		if err != nil {
+			fatal("%v", err)
+		}
+		startAgents(st, starts, &summary{})
+	}
+	if fresh {
+		for _, w := range added {
+			if err := runHooks("before-session-create", cfg, cfg.RepoHooks(w.Repo), w.Path, setupEnv(cfg, w)); err != nil {
+				fatal("%v", err)
+			}
+		}
+	}
+
+	// Setup begins before the windows, so wait_for_setup windows wait.
+	runs := map[*task.Worktree]int64{}
+	for _, w := range added {
+		runs[w] = beginSetup(st, cfg, w)
+	}
+	hasRun := func(w *task.Worktree) bool { return runs[w] != 0 }
+	if fresh {
+		specs := taskWindows(cfg, members, exe(), hasRun)
+		if opt.Brief != "" && !withBrief(specs, cfg.Restore.Allow, filepath.Join(folder, "BRIEF.md")) {
+			fmt.Println("wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
+		}
+		if err := openWindows(name, members[0].TaskID, sessionEnv(members), specs); err != nil {
+			fatal("%v", err)
+		}
+		if err := tmux.SetSessionOption(name, "@ws_session", members[0].TaskID); err != nil {
+			fatal("%v", err)
+		}
+	} else {
+		for _, w := range added {
+			if err := openWindows(name, w.TaskID, nil, repoWindows(cfg, w, exe(), hasRun(w))); err != nil {
+				fatal("%v", err)
+			}
+		}
+	}
+	tagPanes(st, name)
+	for _, w := range added {
+		if runs[w] != 0 {
+			if err := openSetupWindow(w, runs[w]); err != nil {
+				fatal("%v", err)
+			}
+		}
+	}
+	for _, w := range added {
+		env, hooks := setupEnv(cfg, w), cfg.RepoHooks(w.Repo)
+		if fresh {
+			if err := runHooks("after-session-create", cfg, hooks, w.Path, env); err != nil {
+				fatal("%v", err)
+			}
+		}
+		if err := runHooks("after-worktree-ready", cfg, hooks, w.Path, env); err != nil {
+			fatal("%v", err)
+		}
+	}
+	if agent {
+		tellAgent(added, runs)
+	}
+	if opt.NoAttach {
+		return
+	}
+	if err := tmux.AttachOrSwitch(name); err != nil {
+		fatal("failed to attach to tmux session: %v", err)
+	}
+}
+
+// tellAgent says what an agent needs of each worktree its add made: where
+// it is, and how to wait for its setup, which runs in its own window.
+func tellAgent(added []*task.Worktree, runs map[*task.Worktree]int64) {
+	for _, w := range added {
+		fmt.Printf("wisp: added %s\n  folder: %s\n", w.Address(), w.Path)
+		if runs[w] != 0 {
+			fmt.Printf("  setup: running in the %s window; wisp setup --wait %s waits for it to finish\n", setupWindowName(w), w.Address())
+		} else {
+			fmt.Printf("  setup: none\n")
+		}
+	}
+}
+
+// writeTaskSettings writes the task folder's .claude/settings.json: the
+// [task] settings, applied to every task, and the router that runs each
+// repo's hooks for work in that repo. It replaces what's there, a link
+// from an older wisp included (the link goes, not what it points at).
+func writeTaskSettings(cfg *config.Config, folder string) {
+	var base []byte
+	if p := cfg.Task.Settings; p != "" {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: [task] settings: %v; the task's settings have only the hook router\n", err)
+		}
+		base = b
+	}
+	data, err := taskhook.TaskSettings(base, exe())
+	if err != nil && base != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: [task] settings %s: %v; the task's settings have only the hook router\n", cfg.Task.Settings, err)
+		data, err = taskhook.TaskSettings(nil, exe())
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: the task's settings: %v\n", err)
+		return
+	}
+	path := filepath.Join(folder, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: writing %s: %v\n", path, err)
+		return
+	}
+	// Written beside it and renamed over it: a rename replaces a link
+	// itself, and Claude Code never reads half a file.
+	tmp := path + ".wisp-tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: writing %s: %v\n", path, err)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		fmt.Fprintf(os.Stderr, "wisp: warning: writing %s: %v\n", path, err)
+	}
+}
+
+// refuseRepoName keeps a task from being named like a repo, which would
+// make <task>/<repo> read either way round; in the old layout a repo's
+// worktrees also live in a folder named after it.
+func refuseRepoName(st *store.Store, name string, repos []string) error {
+	taken := slices.Contains(repos, name)
+	if all, err := task.List(st); err == nil {
+		for _, w := range all {
+			taken = taken || w.RepoName == name
+		}
+	}
+	if taken {
+		return fmt.Errorf("%s is a repo's name; name the task something else", name)
+	}
+	return nil
+}

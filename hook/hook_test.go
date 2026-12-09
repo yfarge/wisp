@@ -4,6 +4,7 @@ package hook
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -73,7 +74,7 @@ func TestRunSetsEnvVars(t *testing.T) {
 	outFile := filepath.Join(dir, "env.txt")
 
 	global := []string{
-		"echo $WS_NAME $WS_REPO > " + outFile,
+		"echo $WISP_NAME $WISP_REPO > " + outFile,
 	}
 
 	env := Env{
@@ -115,5 +116,63 @@ func TestResolve(t *testing.T) {
 	g2, r2 := Resolve("nonexistent", global, repo)
 	if g2 != nil || r2 != nil {
 		t.Errorf("nonexistent event: global=%v, repo=%v", g2, r2)
+	}
+}
+
+func TestRunWrapsEachCommandWithExec(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "wrapped")
+	// "env HOOK_WRAPPED=1" stands in for "mise exec --": a prefix that
+	// changes the environment the command runs in.
+	err := Run([]string{`test "$HOOK_WRAPPED" = 1 && touch ` + marker}, nil, dir, Env{Exec: "env HOOK_WRAPPED=1"})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Error("the command didn't run inside the exec prefix")
+	}
+}
+
+func TestVarsCarryTheNumberOnceThereIsOne(t *testing.T) {
+	has := func(e Env, v string) bool {
+		for _, x := range e.Vars() {
+			if x == v {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(Env{Number: 4}, "WISP_NUMBER=4") {
+		t.Error("WISP_NUMBER=4 missing")
+	}
+	for _, v := range (Env{}).Vars() {
+		if strings.HasPrefix(v, "WISP_NUMBER=") {
+			t.Errorf("no number yet, but %s", v)
+		}
+	}
+}
+
+func TestVarsCarryTheOldNameOnARename(t *testing.T) {
+	vars := strings.Join(Env{Name: "b", OldName: "a"}.Vars(), " ")
+	if !strings.Contains(vars, "WISP_OLD_NAME=a") {
+		t.Errorf("vars = %s", vars)
+	}
+	if strings.Contains(strings.Join(Env{Name: "b"}.Vars(), " "), "WISP_OLD_NAME") {
+		t.Error("WISP_OLD_NAME set outside a rename")
+	}
+}
+
+// wisp runs inside a worktree, so its own environment carries that
+// worktree's WISP_* variables. A hook for another worktree mustn't see them.
+func TestCommandDropsInheritedWispVars(t *testing.T) {
+	t.Setenv("WISP_NUMBER", "3")
+	t.Setenv("WISP_OLD_NAME", "stale")
+	t.Setenv("WISP_TMUX_SOCKET", "sock") // a setting, which hooks keep
+	out, err := Command(`echo "[$WISP_NUMBER][$WISP_OLD_NAME][$WISP_NAME][$WISP_TMUX_SOCKET]"`, t.TempDir(), Env{Name: "new"}).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "[][][new][sock]" {
+		t.Errorf("hook saw %s, want [][][new][sock]", got)
 	}
 }

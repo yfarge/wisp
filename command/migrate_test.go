@@ -1,0 +1,163 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"wisp/config"
+	"wisp/store"
+	"wisp/task"
+)
+
+// migrateFixture is a database and config with an old root and a tasks
+// folder in a temporary folder, and tmux pointed at a server that isn't
+// running, so nothing looks live.
+func migrateFixture(t *testing.T) (*store.Store, *config.Config) {
+	t.Helper()
+	t.Setenv("WISP_TMUX_SOCKET", fmt.Sprintf("wisp-none-%d", os.Getpid()))
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(root, "wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st, &config.Config{TasksDir: filepath.Join(root, "tasks"), OldRoot: filepath.Join(root, "old")}
+}
+
+// oldLoneRecord records a lone worktree at old/<repo>/<name>, its folder
+// made.
+func oldLoneRecord(t *testing.T, st *store.Store, cfg *config.Config, repo, name string) *task.Worktree {
+	t.Helper()
+	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo,
+		Path: filepath.Join(cfg.OldRoot, repo, name), CreatedAt: time.Now().UTC()}
+	if err := task.Create(st, w); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(w.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func TestMigratePlanSkipsTasksWithAgentsWorkingOrWaiting(t *testing.T) {
+	st, cfg := migrateFixture(t)
+	working := oldLoneRecord(t, st, cfg, "backend", "busy")
+	waiting := oldLoneRecord(t, st, cfg, "backend", "asking")
+	quiet := oldLoneRecord(t, st, cfg, "backend", "quiet")
+	statuses := map[string][]string{
+		working.TaskID: {"idle", "working"},
+		waiting.TaskID: {"needs_you"},
+		quiet.TaskID:   {"done", "idle"},
+	}
+
+	steps, err := migratePlan(st, cfg, func(w *task.Worktree) []string { return statuses[w.TaskID] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTask := map[string]migrateStep{}
+	for _, s := range steps {
+		byTask[s.Task] = s
+	}
+	if len(byTask) != 3 {
+		t.Fatalf("steps = %+v, want one for each of busy, asking and quiet", steps)
+	}
+	if skip := byTask["busy"].Skip; !strings.Contains(skip, "working") {
+		t.Errorf("busy's skip = %q, want it skipped for its working agent", skip)
+	}
+	if skip := byTask["asking"].Skip; !strings.Contains(skip, "waiting on you") {
+		t.Errorf("asking's skip = %q, want it skipped for its agent waiting on you", skip)
+	}
+	q := byTask["quiet"]
+	if q.Skip != "" {
+		t.Errorf("quiet is skipped: %s", q.Skip)
+	}
+	if want := filepath.Join(cfg.TasksDir, "quiet", "backend"); q.From != quiet.Path || q.To != want {
+		t.Errorf("quiet moves %s → %s, want %s → %s", q.From, q.To, quiet.Path, want)
+	}
+}
+
+func TestMigratePlanSkipsTwoLoneWorktreesWithOneName(t *testing.T) {
+	st, cfg := migrateFixture(t)
+	oldLoneRecord(t, st, cfg, "backend", "feat")
+	oldLoneRecord(t, st, cfg, "frontend", "feat")
+	oldLoneRecord(t, st, cfg, "frontend", "other")
+
+	steps, err := migratePlan(st, cfg, func(*task.Worktree) []string { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "two worktrees called feat (in backend, frontend) would become one task: rename one first; rerun with --name backend/feat=feat-backend"
+	n := 0
+	for _, s := range steps {
+		switch s.Task {
+		case "feat":
+			n++
+			if s.Skip != want {
+				t.Errorf("%s's skip = %q, want %q", s.From, s.Skip, want)
+			}
+		case "other":
+			if s.Skip != "" {
+				t.Errorf("other is skipped: %s", s.Skip)
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("steps = %+v, want both feats", steps)
+	}
+}
+
+// What's already at the destination is never overwritten or merged into.
+func TestMigratePlanSkipsADestinationThatsTaken(t *testing.T) {
+	st, cfg := migrateFixture(t)
+	w := oldLoneRecord(t, st, cfg, "backend", "feat")
+	taken := filepath.Join(cfg.TasksDir, "feat", "backend")
+	if err := os.MkdirAll(taken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	steps, err := migratePlan(st, cfg, func(*task.Worktree) []string { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steps) != 1 || !strings.Contains(steps[0].Skip, taken+" already exists") {
+		t.Fatalf("steps = %+v, want %s skipped because %s exists", steps, w.Path, taken)
+	}
+}
+
+func TestAMovePutsAgentsAtTheTaskFolderAndNamesWindowsByRepo(t *testing.T) {
+	m := task.Move{Name: "feat", From: "/old/backend/feat", To: "/t/feat/backend", Folder: "/t/feat", Repo: "backend",
+		AgentWindow: func(name string) bool { return name == "claude" }}
+	for _, c := range []struct {
+		path  string
+		agent bool
+		want  string
+	}{
+		{"/old/backend/feat", true, "/t/feat"},
+		{"/old/backend/feat", false, "/t/feat/backend"},
+		{"/old/backend/feat/lib", true, "/t/feat/backend/lib"},
+		{"/elsewhere", true, "/elsewhere"},
+	} {
+		if got := m.Path(c.path, c.agent); got != c.want {
+			t.Errorf("Path(%s, agent %v) = %s, want %s", c.path, c.agent, got, c.want)
+		}
+	}
+	for name, want := range map[string]string{"claude": "claude", "terminal": "backend:terminal", "backend:server": "backend:server"} {
+		if got := m.Window(name); got != want {
+			t.Errorf("Window(%s) = %s, want %s", name, got, want)
+		}
+	}
+	task := task.Move{Name: "T", From: "/old/T", To: "/t/T", Folder: "/t/T"}
+	if got := task.Window("backend:terminal"); got != "backend:terminal" {
+		t.Errorf("a task's window %s is renamed %s", "backend:terminal", got)
+	}
+	if got := task.Path("/old/T", true); got != "/t/T" {
+		t.Errorf("a task's agent at its folder goes to %s, want /t/T", got)
+	}
+}

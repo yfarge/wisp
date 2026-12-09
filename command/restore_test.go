@@ -1,0 +1,367 @@
+package command
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"wisp/restore"
+	"wisp/session"
+	"wisp/status"
+	"wisp/store"
+	"wisp/task"
+)
+
+func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	s.repo("backend")
+	for _, name := range []string{"a", "b", "c"} {
+		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+			t.Fatalf("wisp add: %v\n%s", err, out)
+		}
+		s.tmux("kill-session", "-t", "="+name)
+	}
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// The Mac restarted with a, b and c; you resumed only a, then it
+	// restarted again.
+	for name, server := range map[string]string{"a": "200", "b": "100", "c": "100"} {
+		w, err := task.Resolve(st, "backend/"+name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := session.Save(st, w.TaskID, restore.Snapshot{Server: server, Windows: []restore.Window{{Name: "backend:terminal"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	snaps, ws, _ := restorable(st)
+	var got []string
+	for id := range snaps {
+		got = append(got, ws[id][0].Name)
+	}
+	if len(got) != 1 || got[0] != "a" {
+		t.Errorf("restorable = %v, want only a", got)
+	}
+}
+
+// When building the session fails after its agents were planned (here,
+// a failing after-session-create hook), resume still starts them: their
+// records are already marked tried, so a second resume would start them
+// fresh, without their conversations.
+func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n[hooks]\nafter-session-create = [\"test ! -e $HOME/fail-hooks || exit 4\"]\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("kill-session", "-t", "=feat")
+	s.write("fail-hooks", "")
+	marker := s.path("agent-started")
+	agent := s.path("bin/agentx")
+	s.write("bin/agentx", "#!/bin/sh\ntouch "+marker+"\n")
+
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := task.Resolve(st, "backend/feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "backend:terminal", Panes: []restore.Pane{{ID: "p1", Dir: w.Path}}}}}
+	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.SetResume(st, "p1", status.Resume{Command: []string{agent, "--resume", "abc"}, Cwd: w.Path}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	out, err := s.wisp(s.home, "resume", "--no-attach", "feat")
+	if err == nil {
+		t.Fatalf("the failing hook went unreported:\n%s", out)
+	}
+	s.waitFor("the agent to start", func() bool { return exists(marker) })
+}
+
+// ps prints start times in the local time zone: a recorded agent mustn't
+// look like a different process after the Mac changes zone.
+func TestStartTimesDontDependOnTheTimeZone(t *testing.T) {
+	pid := os.Getpid()
+	t.Setenv("TZ", "America/Chicago")
+	chicago := startTimes([]int{pid})[pid]
+	t.Setenv("TZ", "Asia/Tokyo")
+	tokyo := startTimes([]int{pid})[pid]
+	if chicago == "" || chicago != tokyo {
+		t.Errorf("start time %q in Chicago, %q in Tokyo", chicago, tokyo)
+	}
+}
+
+// ps formats start times by the locale too, and a hook and the check can
+// run with different ones.
+func TestStartTimesDontDependOnTheLocale(t *testing.T) {
+	pid := os.Getpid()
+	t.Setenv("LC_ALL", "en_US.UTF-8")
+	us := startTimes([]int{pid})[pid]
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	de := startTimes([]int{pid})[pid]
+	if us == "" || us != de {
+		t.Errorf("start time %q in en_US, %q in de_DE", us, de)
+	}
+}
+
+// Records written before start times were zone-independent hold local
+// time: they still match the agent that wrote them.
+func TestAStartTimeInLocalTimeStillMatches(t *testing.T) {
+	// Go reads TZ once, at start, so setting it here would change nothing:
+	// set time.Local itself.
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = old })
+	if !sameStart("Mon Dec 7 10:13:28 2026", "Mon Dec 7 16:13:28 2026") {
+		t.Error("a local-time record doesn't match its UTC start time")
+	}
+	if sameStart("Mon Dec 7 10:13:29 2026", "Mon Dec 7 16:13:28 2026") {
+		t.Error("another process's start time matches")
+	}
+	if !sameStart("Mon Dec 7 16:13:28 2026", "Mon Dec 7 16:13:28 2026") {
+		t.Error("the same UTC start time doesn't match")
+	}
+}
+
+// resume --all switches to the most recently active session it restored:
+// one it skipped doesn't exist.
+func TestResumeAllSwitchesToASessionItRestored(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	s.tmux("new-session", "-d", "-s", "b")
+	ws := map[string][]*task.Worktree{
+		"1": {{Name: "a", RepoName: "backend", TaskName: "a"}},
+		"2": {{Name: "b", RepoName: "backend", TaskName: "b"}},
+	}
+	if got := firstRestored([]string{"1", "2"}, ws); got != "b" {
+		t.Errorf("firstRestored = %q, want b (a was skipped)", got)
+	}
+	if got := firstRestored([]string{"1"}, ws); got != "" {
+		t.Errorf("firstRestored = %q with nothing restored, want none", got)
+	}
+}
+
+// A resumed agent failed when it's back at the shell soon after it
+// started, or never starts; a shell slow to start (many at once on
+// resume --all) isn't a failure, and neither is an agent quit later.
+func TestResumeFailedTellsASlowStartFromAnExit(t *testing.T) {
+	sec := func(f float64) time.Duration { return time.Duration(f * float64(time.Second)) }
+	// pane gives the pane's foreground command at each moment.
+	cases := []struct {
+		name   string
+		pane   func(at time.Duration) string
+		failed bool
+	}{
+		{"the shell takes 4 s to start, then the agent runs", func(at time.Duration) string {
+			if at < sec(4) {
+				return "zsh"
+			}
+			return "claude"
+		}, false},
+		{"the agent exits a second after it started", func(at time.Duration) string {
+			if at >= sec(0.5) && at < sec(1.5) {
+				return "claude"
+			}
+			return "zsh"
+		}, true},
+		{"the agent never starts", func(time.Duration) string { return "zsh" }, true},
+		{"you quit the agent after 10 s", func(at time.Duration) string {
+			if at >= sec(0.5) && at < sec(10) {
+				return "claude"
+			}
+			return "-zsh"
+		}, false},
+		{"the pane is gone", func(time.Duration) string { return "" }, false},
+	}
+	for _, c := range cases {
+		var at time.Duration
+		start := time.Unix(0, 0)
+		foreground := func() (string, error) {
+			if cmd := c.pane(at); cmd != "" {
+				return cmd, nil
+			}
+			return "", os.ErrNotExist
+		}
+		now := func() time.Time { return start.Add(at) }
+		sleep := func(d time.Duration) { at += d }
+		if got := resumeFailed(foreground, now, sleep); got != c.failed {
+			t.Errorf("%s: failed = %v, want %v", c.name, got, c.failed)
+		}
+	}
+}
+
+// Two panes on one conversation: the one you used last resumes it. After
+// tmux dies, every pane's status is cleared in whatever order; that order
+// mustn't decide. And a conversation a running pane is in stays there.
+func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"s1", "s2"} {
+		if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/w')", id, "backend/"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(pane, session, conversation string) {
+		if err := status.Register(st, status.Pane{ID: pane, SessionID: session}); err != nil {
+			t.Fatal(err)
+		}
+		if err := status.SetResume(st, pane, status.Resume{Command: []string{"claude", "--resume", conversation}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := status.SaveAgent(st, pane, status.AgentInfo{SessionID: conversation}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook := func(pane string, s status.Status) {
+		if _, err := status.Set(st, status.Change{PaneID: pane, Status: s, Source: status.SourceHook}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// p1 and p2 share conversation c; you used p2 last. The check then
+	// cleared p2's status before p1's.
+	record("p1", "s1", "c")
+	record("p2", "s1", "c")
+	hook("p1", status.Working)
+	hook("p2", status.Working)
+	if err := status.Detach(st, "p2", status.SourceCheck); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.Detach(st, "p1", status.SourceCheck); err != nil {
+		t.Fatal(err)
+	}
+	// p3 (being restored) and p4 (running now, in s2) share conversation d.
+	record("p3", "s1", "d")
+	record("p4", "s2", "d")
+	live := s.tmux("display-message", "-p", "-t", "keep", "#{pane_id}")
+	s.tmux("set-option", "-p", "-t", live, "@ws_pane", "p4")
+	if _, err := st.DB.Exec("UPDATE panes SET tmux_pane = ? WHERE id = 'p4'", live); err != nil {
+		t.Fatal(err)
+	}
+
+	recs := loadRecords(st, []string{"s1"})
+	if recs["p2"].Duplicate || !recs["p1"].Duplicate {
+		t.Errorf("p1 duplicate %v, p2 duplicate %v: want p2, used last, to resume", recs["p1"].Duplicate, recs["p2"].Duplicate)
+	}
+	if !recs["p3"].Duplicate {
+		t.Error("p3 resumes a conversation p4 is running")
+	}
+}
+
+// tmux's hooks register every new pane. While wisp rebuilds a session they
+// mustn't give its panes ids of their own before wisp tags them with the
+// snapshot's: each pane is registered once, under its old id.
+func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("kill-session", "-t", "=feat")
+	if out, err := s.wisp(s.home, "tmux-init"); err != nil {
+		t.Fatalf("wisp tmux-init: %v\n%s", err, out)
+	}
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w, err := task.Resolve(st, "backend/feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var panes []restore.Pane
+	want := map[string]bool{}
+	for i := 1; i <= 6; i++ {
+		id := fmt.Sprintf("p%d", i)
+		panes = append(panes, restore.Pane{ID: id, Dir: w.Path})
+		want[id] = true
+	}
+	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "backend:terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
+	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := s.wisp(s.home, "resume", "--no-attach", "feat"); err != nil {
+		t.Fatalf("wisp resume: %v\n%s", err, out)
+	}
+	s.waitForDetached() // the hooks' wisp processes
+
+	live := map[string]bool{}
+	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id}"), "\n") {
+		live[p] = true
+	}
+	rows, err := st.DB.Query("SELECT id, tmux_pane FROM panes WHERE task_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, tp string
+		if err := rows.Scan(&id, &tp); err != nil {
+			t.Fatal(err)
+		}
+		if live[tp] && !want[id] {
+			t.Errorf("pane %s is also registered as %s", tp, id)
+		}
+	}
+}
+
+// A session renamed in tmux (prefix + $) is still the worktree's: the
+// check doesn't mark it stopped, and wisp resume switches to it rather
+// than build a second one.
+func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("rename-session", "-t", "=feat", "mine")
+	if out, err := s.wisp(s.home, "status-line"); err != nil {
+		t.Fatalf("wisp status-line: %v\n%s", err, out)
+	}
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := task.Resolve(st, "backend/feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, _ := session.Get(st, w.TaskID)
+	st.Close()
+	if row.Stopped {
+		t.Error("the check marked the renamed session stopped")
+	}
+
+	if out, err := s.wisp(s.home, "resume", "--no-attach", "feat"); err != nil {
+		t.Fatalf("wisp resume: %v\n%s", err, out)
+	}
+	if s.hasSession("feat") {
+		t.Error("wisp resume built a second session beside the renamed one")
+	}
+}

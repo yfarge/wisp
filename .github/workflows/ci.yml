@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    # Linting doesn't need macOS: GOOS=darwin type-checks the darwin-only
+    # code on a cheaper Linux runner.
+    runs-on: ubuntu-latest
+    env:
+      GOOS: darwin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: go.mod and go.sum are tidy
+        run: go mod tidy -diff
+      - name: golangci-lint (gofmt, govet, errcheck, staticcheck, unused, ineffassign)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          # renovate: datasource=github-releases depName=golangci/golangci-lint
+          version: v2.15.0
+      - name: shellcheck
+        run: find scripts notifier -name '*.sh' -print0 | xargs -0 shellcheck -x -P SCRIPTDIR
+
+  test:
+    # wisp is a macOS tool (the notifier, lsof, BSD file flags), so the
+    # tests run where it runs. They drive a private tmux server.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install tmux
+        run: brew install tmux
+      - name: go test
+        run: go test ./... -count=1
+      - name: Build the notifier app
+        run: bash notifier/install.sh "$RUNNER_TEMP/apps"

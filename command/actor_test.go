@@ -1,0 +1,213 @@
+package command
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"wisp/event"
+	"wisp/status"
+	"wisp/store"
+	"wisp/task"
+)
+
+// actorStore is a store holding task other, with pane p1 (tmux %5) in it.
+func actorStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	folder := filepath.Join(t.TempDir(), "other")
+	w := &task.Worktree{Name: "other", Repo: "github.com/acme/backend", RepoName: "backend",
+		Path: filepath.Join(folder, "backend"), CreatedAt: time.Now()}
+	if err := task.CreateInTask(st, w, folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%5"}); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// fakePaneTags stands in for tmux: tmux pane → its @ws_pane.
+func fakePaneTags(t *testing.T, tags map[string]string) {
+	t.Helper()
+	old := wsPaneOf
+	wsPaneOf = func(tmuxPane string) string { return tags[tmuxPane] }
+	t.Cleanup(func() { wsPaneOf = old })
+}
+
+func TestCurrentActor(t *testing.T) {
+	st := actorStore(t)
+	fakePaneTags(t, map[string]string{"%5": "p1", "%6": "unrecorded"})
+	for _, c := range []struct {
+		name, claudeCode, tmuxPane string
+		want                       event.Actor
+	}{
+		{"an agent in a wisp pane", "1", "%5", event.Actor{Kind: "agent", Task: "other", Pane: "p1"}},
+		{"you in a wisp pane", "", "%5", event.Actor{Kind: "user", Task: "other", Pane: "p1"}},
+		{"an agent outside tmux", "1", "", event.Actor{Kind: "agent"}},
+		{"you outside tmux", "", "", event.Actor{Kind: "user"}},
+		{"a pane outside wisp", "", "%9", event.Actor{Kind: "user"}},
+		{"a tagged pane with no record", "1", "%6", event.Actor{Kind: "agent", Pane: "unrecorded"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("CLAUDECODE", c.claudeCode)
+			t.Setenv("TMUX_PANE", c.tmuxPane)
+			if got := currentActor(st); got != c.want {
+				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestIsAgent(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	if !isAgent() {
+		t.Error("CLAUDECODE=1: isAgent() = false")
+	}
+	t.Setenv("CLAUDECODE", "")
+	if isAgent() {
+		t.Error("no CLAUDECODE: isAgent() = true")
+	}
+}
+
+// events reads the sandbox's event log.
+func (s *sandbox) events(kind, taskName, repo string) []event.Event {
+	s.t.Helper()
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer st.Close()
+	got, err := event.Find(st, kind, taskName, repo)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return got
+}
+
+// wispWith runs wisp with extra environment variables.
+func (s *sandbox) wispWith(env []string, dir string, args ...string) (string, error) {
+	saved := s.env
+	s.env = append(append([]string{}, saved...), env...)
+	defer func() { s.env = saved }()
+	return s.wisp(dir, args...)
+}
+
+func TestEventsOutliveTheTask(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	if out, err := s.wisp(s.home, "remove", "feat"); err != nil {
+		t.Fatalf("wisp remove: %v\n%s", err, out)
+	}
+
+	created := s.events(event.TaskCreated, "feat", "")
+	if len(created) != 1 {
+		t.Fatalf("task_created events for feat = %+v, want 1", created)
+	}
+	if want := (event.Actor{Kind: "user"}); created[0].Actor != want {
+		t.Errorf("actor = %+v, want %+v", created[0].Actor, want)
+	}
+	if created[0].TaskID == "" {
+		t.Error("the event doesn't carry the task's id")
+	}
+	for _, kind := range []string{event.WorktreeAdded, event.WorktreeRemoved} {
+		if got := s.events(kind, "feat", "backend"); len(got) != 1 {
+			t.Errorf("%s events for feat's backend = %+v, want 1", kind, got)
+		}
+	}
+	if got := s.events(event.TaskRemoved, "feat", ""); len(got) != 1 {
+		t.Errorf("task_removed events for feat = %+v, want 1", got)
+	}
+}
+
+func TestAnAgentsAddIsRecordedAsTheAgents(t *testing.T) {
+	s := newSandbox(t, agentAndShell)
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "other", "--no-attach"); err != nil {
+		t.Fatalf("wisp add other: %v\n%s", err, out)
+	}
+	pane := s.pane("other", "agent")
+	wsPane := s.tmux("show-options", "-p", "-v", "-t", pane, "@ws_pane")
+	if wsPane == "" {
+		t.Fatal("other's agent pane isn't tagged")
+	}
+
+	// As other's agent would run it from its pane.
+	if out, err := s.wispWith([]string{"CLAUDECODE=1", "TMUX_PANE=" + pane}, s.path("src/frontend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add feat: %v\n%s", err, out)
+	}
+
+	want := event.Actor{Kind: "agent", Task: "other", Pane: wsPane}
+	for _, kind := range []string{event.TaskCreated, event.WorktreeAdded} {
+		got := s.events(kind, "feat", "")
+		if len(got) != 1 || got[0].Actor != want {
+			t.Errorf("%s events for feat = %+v, want one by %+v", kind, got, want)
+		}
+	}
+}
+
+func TestSetupFinishedRecordsExitAndDuration(t *testing.T) {
+	s := newSandbox(t, "setup = [\"sleep 1; exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+
+	var got []event.Event
+	s.waitFor("setup to finish", func() bool {
+		got = s.events(event.SetupFinished, "feat", "backend")
+		return len(got) > 0
+	})
+	if len(got) != 1 {
+		t.Fatalf("setup_finished events = %+v, want 1", got)
+	}
+	d := got[0].Detail
+	if d["exit"] != float64(3) {
+		t.Errorf("exit = %v, want 3", d["exit"])
+	}
+	if secs, ok := d["seconds"].(float64); !ok || secs < 1 || secs > 30 {
+		t.Errorf("seconds = %v, want about 1", d["seconds"])
+	}
+}
+
+func TestArchiveRenameAndResumeAreRecorded(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	for _, args := range [][]string{
+		{"add", "feat", "--no-attach"},
+		{"archive", "feat"},
+		{"rename", "feat", "feat2"},
+		{"resume", "feat2", "--no-attach"},
+	} {
+		if out, err := s.wisp(s.path("src/backend"), args...); err != nil {
+			t.Fatalf("wisp %v: %v\n%s", args, err, out)
+		}
+	}
+
+	created := s.events(event.TaskCreated, "feat", "")
+	if len(created) != 1 {
+		t.Fatalf("task_created events = %+v, want 1", created)
+	}
+	id := created[0].TaskID
+	for _, c := range []struct{ kind, task string }{
+		{event.TaskArchived, "feat"},
+		{event.TaskRenamed, "feat2"},
+		{event.TaskResumed, "feat2"},
+	} {
+		got := s.events(c.kind, c.task, "")
+		if len(got) != 1 || got[0].TaskID != id {
+			t.Errorf("%s events for %s = %+v, want one for task %s", c.kind, c.task, got, id)
+		}
+	}
+	if got := s.events(event.TaskRenamed, "", ""); len(got) == 1 && (got[0].Detail["from"] != "feat" || got[0].Detail["to"] != "feat2") {
+		t.Errorf("rename detail = %v, want from feat to feat2", got[0].Detail)
+	}
+}
