@@ -82,7 +82,7 @@ func startPurge(cfg *config.Config) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err == nil {
-		cmd.Process.Release()
+		_ = cmd.Process.Release() // only errors if already released; the child runs on
 	}
 }
 

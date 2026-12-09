@@ -42,7 +42,9 @@ func TestRemoveRefusesToLoseWorkWithoutForce(t *testing.T) {
 
 func TestRemoveRefusesWhenGitCantSayWhatWouldBeLost(t *testing.T) {
 	broken := t.TempDir()
-	os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	_, _, err := gitUnsaved(broken)
 	if err == nil {
 		t.Fatal("gitUnsaved on a broken worktree: no error")

@@ -222,8 +222,12 @@ func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	if err := task.Create(f.st, third); err != nil {
 		t.Fatal(err)
 	}
-	Register(f.st, Pane{ID: "o1", SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"})
-	Register(f.st, Pane{ID: "t1", SessionID: third.TaskID, TmuxPane: "%6", Window: "@6"})
+	if err := Register(f.st, Pane{ID: "o1", SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Register(f.st, Pane{ID: "t1", SessionID: third.TaskID, TmuxPane: "%6", Window: "@6"}); err != nil {
+		t.Fatal(err)
+	}
 	f.register(t, "a", "%1", "@1")
 	f.register(t, "b", "%2", "@1")
 
@@ -254,9 +258,13 @@ func TestStatusEventsAreKept90Days(t *testing.T) {
 	f.register(t, "p1", "%1", "@1")
 	now := time.Now()
 	f.set(t, "p1", Working, "")
-	f.st.DB.Exec(`UPDATE status_events SET at = ?`, store.Stamp(now.Add(-91*24*time.Hour)))
+	if _, err := f.st.DB.Exec(`UPDATE status_events SET at = ?`, store.Stamp(now.Add(-91*24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
 	f.set(t, "p1", Done, "")
-	f.st.DB.Exec(`UPDATE status_events SET at = ? WHERE to_status = 'done'`, store.Stamp(now.Add(-89*24*time.Hour)))
+	if _, err := f.st.DB.Exec(`UPDATE status_events SET at = ? WHERE to_status = 'done'`, store.Stamp(now.Add(-89*24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := PruneEvents(f.st, now); err != nil {
 		t.Fatal(err)
@@ -309,8 +317,12 @@ func TestAgentsListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 	f.register(t, "gone", "%3", "@1")
 	f.set(t, "a", Working, "")
 	f.set(t, "gone", Done, "")
-	Detach(f.st, "gone", SourceCheck)
-	SaveAgent(f.st, "a", AgentInfo{Title: "Fix it"})
+	if err := Detach(f.st, "gone", SourceCheck); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveAgent(f.st, "a", AgentInfo{Title: "Fix it"}); err != nil {
+		t.Fatal(err)
+	}
 
 	got, err := Agents(f.st)
 	if err != nil {
@@ -324,7 +336,9 @@ func TestAgentsListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 func TestSaveTranscriptReplacesTheExchangeAndRecap(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "p1", "%1", "@1")
-	SaveAgent(f.st, "p1", AgentInfo{Title: "Fix it", Recap: "Old recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"})
+	if err := SaveAgent(f.st, "p1", AgentInfo{Title: "Fix it", Recap: "Old recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := SaveTranscript(f.st, "p1", AgentInfo{LastPrompt: "c", LastReply: "d"}); err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +355,9 @@ func TestResumeRecordRoundTripAndClear(t *testing.T) {
 	if err := SetResume(f.st, "p1", rec); err != nil {
 		t.Fatal(err)
 	}
-	MarkRestore(f.st, "p1", RestoreTried)
+	if err := MarkRestore(f.st, "p1", RestoreTried); err != nil {
+		t.Fatal(err)
+	}
 	if err := SetResume(f.st, "p1", rec); err != nil { // re-recorded: the try succeeded
 		t.Fatal(err)
 	}
@@ -370,7 +386,9 @@ func TestRecordedListsTheLivePanesWithAnOwner(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "p1", "%1", "@1")
 	f.register(t, "p2", "%2", "@1")
-	SetResume(f.st, "p1", Resume{Command: []string{"claude"}, OwnerPID: 7})
+	if err := SetResume(f.st, "p1", Resume{Command: []string{"claude"}, OwnerPID: 7}); err != nil {
+		t.Fatal(err)
+	}
 	got, err := Recorded(f.st)
 	if err != nil || len(got) != 1 || got[0].PaneID != "p1" || got[0].TmuxPane != "%1" {
 		t.Errorf("Recorded = %+v, %v", got, err)
@@ -380,7 +398,9 @@ func TestRecordedListsTheLivePanesWithAnOwner(t *testing.T) {
 func TestMarkRestoreDropsTheDeadOwner(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "p1", "%1", "@1")
-	SetResume(f.st, "p1", Resume{Command: []string{"claude", "--resume", "S"}, OwnerPID: 42, OwnerStarted: "x"})
+	if err := SetResume(f.st, "p1", Resume{Command: []string{"claude", "--resume", "S"}, OwnerPID: 42, OwnerStarted: "x"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := MarkRestore(f.st, "p1", RestoreTried); err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +413,9 @@ func TestMarkRestoreDropsTheDeadOwner(t *testing.T) {
 func TestANewConversationForgetsWhatWasKnownOfTheOldOne(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "p1", "%1", "@1")
-	SaveAgent(f.st, "p1", AgentInfo{SessionID: "A", Title: "Fix webhooks", Recap: "Recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"})
+	if err := SaveAgent(f.st, "p1", AgentInfo{SessionID: "A", Title: "Fix webhooks", Recap: "Recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"}); err != nil {
+		t.Fatal(err)
+	}
 
 	// SessionStart again for A (claude --resume A): nothing is lost.
 	if err := NewConversation(f.st, "p1", AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl"}); err != nil {
@@ -415,8 +437,12 @@ func TestANewConversationForgetsWhatWasKnownOfTheOldOne(t *testing.T) {
 func TestANewConversationWithNoTranscriptYetForgetsTheOldPath(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "p1", "%1", "@1")
-	SaveAgent(f.st, "p1", AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"})
-	NewConversation(f.st, "p1", AgentInfo{SessionID: "B"})
+	if err := SaveAgent(f.st, "p1", AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewConversation(f.st, "p1", AgentInfo{SessionID: "B"}); err != nil {
+		t.Fatal(err)
+	}
 	if got, _ := GetAgent(f.st, "p1"); got != (AgentInfo{SessionID: "B"}) {
 		t.Errorf("agent = %+v, want only B's id", got)
 	}

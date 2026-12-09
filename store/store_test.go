@@ -209,7 +209,9 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, _ := f.Stat()
-	f.WriteAt([]byte(strings.Repeat("\xff", 4096)), fi.Size()-3*4096) // a page near the end: panes
+	if _, err := f.WriteAt([]byte(strings.Repeat("\xff", 4096)), fi.Size()-3*4096); err != nil { // a page near the end: panes
+		t.Fatal(err)
+	}
 	f.Close()
 
 	st, err = Open(p)
@@ -270,7 +272,9 @@ func TestNewerSchemaWhenAnotherBuildAddedAMigration(t *testing.T) {
 	if st.NewerSchema() {
 		t.Error("NewerSchema on a database this build wrote")
 	}
-	st.DB.Exec(`INSERT INTO migrations (id, name, applied_at) VALUES (999, 'from a newer ws', ?)`, Now())
+	if _, err := st.DB.Exec(`INSERT INTO migrations (id, name, applied_at) VALUES (999, 'from a newer ws', ?)`, Now()); err != nil {
+		t.Fatal(err)
+	}
 	if !st.NewerSchema() {
 		t.Error("NewerSchema false after a newer build migrated")
 	}
@@ -278,13 +282,17 @@ func TestNewerSchemaWhenAnotherBuildAddedAMigration(t *testing.T) {
 
 func tableExists(st *Store, name string) bool {
 	var n int
-	st.DB.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?", name).Scan(&n)
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?", name).Scan(&n); err != nil {
+		panic(err)
+	}
 	return n > 0
 }
 
 func columnExists(st *Store, table, column string) bool {
 	var n int
-	st.DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?", table, column).Scan(&n)
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?", table, column).Scan(&n); err != nil {
+		panic(err)
+	}
 	return n > 0
 }
 
@@ -351,7 +359,9 @@ func TestMigration2KeepsTheRows(t *testing.T) {
 
 func indexExists(st *Store, name string) bool {
 	var n int
-	st.DB.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?", name).Scan(&n)
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?", name).Scan(&n); err != nil {
+		panic(err)
+	}
 	return n > 0
 }
 
@@ -395,7 +405,9 @@ func TestMigration6RenamesSetupRunsWorkspaceIDAndKeepsTheRows(t *testing.T) {
 	if _, err := st.DB.Exec("DELETE FROM worktrees WHERE id = 'w1'"); err != nil {
 		t.Fatal(err)
 	}
-	st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs").Scan(&n)
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Errorf("%d setup runs left after their worktree was deleted", n)
 	}

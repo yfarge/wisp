@@ -182,7 +182,9 @@ func TestDeleteRemovesTheWorktreeAndItsSession(t *testing.T) {
 		t.Error("worktree still resolves after Delete")
 	}
 	var n int
-	st.DB.QueryRow("SELECT COUNT(*) FROM tasks").Scan(&n)
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Errorf("sessions left after Delete = %d, want 0", n)
 	}
@@ -236,7 +238,9 @@ func TestArchiveHidesAndResumeBringsBack(t *testing.T) {
 	if !got.Archived {
 		t.Fatal("not archived")
 	}
-	SetArchived(st, w.TaskID, false)
+	if err := SetArchived(st, w.TaskID, false); err != nil {
+		t.Fatal(err)
+	}
 	if got, _ := Resolve(st, "backend/a", ""); got.Archived {
 		t.Error("still archived after unarchiving")
 	}
@@ -246,8 +250,12 @@ func TestTouchKeepsTheLatestActivity(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorktree("backend", "a"))
 	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	Touch(st, w.TaskID, t1)
-	Touch(st, w.TaskID, t1.Add(-time.Hour)) // an older report changes nothing
+	if err := Touch(st, w.TaskID, t1); err != nil {
+		t.Fatal(err)
+	}
+	if err := Touch(st, w.TaskID, t1.Add(-time.Hour)); err != nil { // an older report changes nothing
+		t.Fatal(err)
+	}
 	got, _ := Resolve(st, "backend/a", "")
 	if !got.LastActivity.Equal(t1) {
 		t.Errorf("LastActivity = %v, want %v", got.LastActivity, t1)

@@ -33,7 +33,7 @@ func TestTaskSettingsHasOnlyTheBaseAndTheRouter(t *testing.T) {
 		t.Errorf("permissions = %s", got["permissions"])
 	}
 	// Key order is kept: the file stays readable next to the base.
-	if p, h, m := strings.Index(string(out), `"permissions"`), strings.Index(string(out), `"hooks"`), strings.Index(string(out), `"model"`); !(p < h && h < m) {
+	if p, h, m := strings.Index(string(out), `"permissions"`), strings.Index(string(out), `"hooks"`), strings.Index(string(out), `"model"`); p >= h || h >= m {
 		t.Errorf("keys out of order:\n%s", out)
 	}
 

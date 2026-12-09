@@ -294,7 +294,7 @@ func doubtful(spec string, raw []string) bool {
 		if i == 0 {
 			sw, cw = strings.ToLower(sw), strings.ToLower(filepath.Base(cw))
 		}
-		if cw != sw && !(partial && i == len(specWords)-1 && strings.HasPrefix(cw, sw)) {
+		if cw != sw && (!partial || i != len(specWords)-1 || !strings.HasPrefix(cw, sw)) {
 			return false
 		}
 	}
@@ -1511,7 +1511,7 @@ func parseShell(command string) shell {
 			// substitution: >|>(sh) is >| then >(sh).
 			j := i + 1
 			for j < len(s) && strings.IndexByte("<>&|", s[j]) >= 0 && j-i < 3 &&
-				!((s[j] == '<' || s[j] == '>') && j+1 < len(s) && s[j+1] == '(') {
+				(s[j] != '<' && s[j] != '>' || j+1 >= len(s) || s[j+1] != '(') {
 				j++
 			}
 			op := s[i:j]

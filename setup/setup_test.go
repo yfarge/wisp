@@ -210,7 +210,9 @@ func TestKeepsTheLastTwentyRunsAndTheirLogs(t *testing.T) {
 		}
 	}
 	var n int
-	f.st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs WHERE worktree_id = ?", f.ws.ID).Scan(&n)
+	if err := f.st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs WHERE worktree_id = ?", f.ws.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 20 {
 		t.Errorf("runs kept = %d, want 20", n)
 	}
@@ -227,7 +229,9 @@ func TestWaitReturnsOnceTheRunSucceeds(t *testing.T) {
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		Execute(f.st, id, []string{"true"}, hook.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{})
+		if _, err := Execute(f.st, id, []string{"true"}, hook.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{}); err != nil {
+			t.Error(err)
+		}
 	}()
 	done := make(chan error)
 	go func() { done <- Wait(f.st, f.ws.ID, 10*time.Millisecond, &bytes.Buffer{}) }()
@@ -282,10 +286,16 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 	if n := number(f.ws); n != 0 {
 		t.Fatalf("before setup: number %d, want none", n)
 	}
-	Begin(f.st, f.ws)
-	Begin(f.st, f.ws)
+	if _, err := Begin(f.st, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Begin(f.st, f.ws); err != nil {
+		t.Fatal(err)
+	}
 	second := add("second")
-	Begin(f.st, second)
+	if _, err := Begin(f.st, second); err != nil {
+		t.Fatal(err)
+	}
 	if number(f.ws) != 1 || number(second) != 2 || f.ws.Number != 1 {
 		t.Fatalf("numbers = %d, %d, want 1 and 2 kept across reruns", number(f.ws), number(second))
 	}
@@ -293,7 +303,9 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	third := add("third")
-	Begin(f.st, third)
+	if _, err := Begin(f.st, third); err != nil {
+		t.Fatal(err)
+	}
 	if n := number(third); n != 1 {
 		t.Errorf("after remove: the next worktree got %d, want the freed 1", n)
 	}

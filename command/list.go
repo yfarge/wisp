@@ -161,7 +161,9 @@ func printTable(out io.Writer, tasks []listTask) {
 func printJSON(tasks []listTask) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	enc.Encode(tasks)
+	if err := enc.Encode(tasks); err != nil {
+		fatal("%v", err)
+	}
 }
 
 // titlesByTask is each task's first agent's conversation title, in the

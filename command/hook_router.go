@@ -162,6 +162,14 @@ func taskOfCwd(cwd string) (*hookTask, error) {
 // hookLog is the router's log, in logs/ beside wisp.db.
 func hookLog() string { return stateLog("hook.log") }
 
+// logErr records an error that work with nobody to tell (a hook, the
+// 5-second check) can't return or print.
+func logErr(what string, err error) {
+	if err != nil {
+		logHook(what+": "+err.Error(), "")
+	}
+}
+
 // logHook adds a line to hook.log, and more (a stack) under it. It
 // can't fail the call: a log it can't write is dropped.
 func logHook(line, more string) {
@@ -182,7 +190,7 @@ func logHook(line, more string) {
 // routerFailed logs a router error of its own and records a router_error
 // event, under the task when it's known.
 func routerFailed(hookEvent string, t *hookTask, msg, more string) {
-	defer func() { recover() }() // reporting a failure mustn't be one
+	defer func() { _ = recover() }() // reporting a failure mustn't be one
 	logHook(fmt.Sprintf("%s%s: %s; let the call through", hookEvent, taskSuffix(t), msg), more)
 	e := event.Event{Kind: event.RouterError, Detail: map[string]any{"event": hookEvent, "error": msg}}
 	if t != nil {
@@ -196,7 +204,9 @@ func recordBlocks(hookEvent string, input []byte, t *hookTask, blocks []taskhook
 	var in struct {
 		Tool string `json:"tool_name"`
 	}
-	json.Unmarshal(input, &in)
+	if err := json.Unmarshal(input, &in); err != nil {
+		logErr("reading the blocked call", err) // the events still record, without the tool
+	}
 	var es []event.Event
 	for _, b := range blocks {
 		es = append(es, event.Event{Kind: event.HookBlocked, Task: t.Name, TaskID: t.ID, Repo: b.Repo,

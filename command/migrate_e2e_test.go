@@ -210,7 +210,9 @@ func TestMigrateMovesATaskFolder(t *testing.T) {
 // Claude: it appends its folder and arguments to <home>/argv, and waits.
 func (s *sandbox) fakeClaude() string {
 	s.write("bin/fakeagent", "#!/bin/sh\nprintf '%s %s\\n' \"$PWD\" \"$*\" >> "+s.path("argv")+"\nsleep 600\n")
-	os.Chmod(s.path("bin/fakeagent"), 0o755)
+	if err := os.Chmod(s.path("bin/fakeagent"), 0o755); err != nil {
+		s.t.Fatal(err)
+	}
 	return "[restore]\nallow = [\"fakeagent\"]\n" +
 		"[[windows]]\nname = \"agent\"\ncommand = " + `"` + s.path("bin/fakeagent") + `"` + "\n" +
 		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"
@@ -232,7 +234,9 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	s.tmux("set-option", "-p", "-t", pane, "@ws_pane", "p1")
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
-	status.Register(st, status.Pane{ID: "p1", SessionID: tk.ID, TmuxPane: pane})
+	if err := status.Register(st, status.Pane{ID: "p1", SessionID: tk.ID, TmuxPane: pane}); err != nil {
+		t.Fatal(err)
+	}
 	if err := status.SetResume(st, "p1", status.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +327,9 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	s.sql(`UPDATE tasks SET migrate_rebuild = 1 WHERE tmux_name = 'backend/feat'`)
 	s.tmux("kill-session", "-t", "=backend/feat:")
 	folder, wt := s.path("worktrees/feat"), s.path("worktrees/feat/backend")
-	os.MkdirAll(folder, 0o755)
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(old, wt); err != nil {
 		t.Fatal(err)
 	}

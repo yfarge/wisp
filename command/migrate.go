@@ -808,7 +808,9 @@ func moveBack(s migrateStep, repoDirs map[string]string) bool {
 	}
 	for _, w := range s.Worktrees {
 		if repoDirs[w.ID] != "" && worktree.IsLinked(w.Path) {
-			exec.Command("git", "-C", repoDirs[w.ID], "worktree", "repair", w.Path).Run()
+			// Best-effort: the folder is back either way; a stale git link
+			// is what `git worktree repair` fixes later.
+			_ = exec.Command("git", "-C", repoDirs[w.ID], "worktree", "repair", w.Path).Run()
 		}
 	}
 	if s.Folder != s.To {
@@ -877,7 +879,9 @@ func restartSession(st *store.Store, cfg *config.Config, taskID string, clients 
 	}
 	if tmux.SessionExists(name) {
 		for _, c := range clients {
-			tmux.Run("switch-client", "-c", c, "-t", tmux.SessionTarget(name))
+			if err := tmux.Run("switch-client", "-c", c, "-t", tmux.SessionTarget(name)); err != nil {
+				fmt.Printf("wisp: couldn't switch %s to %s: %v\n", c, name, err)
+			}
 		}
 	}
 	return task.FinishMigrate(st, taskID)
@@ -950,7 +954,7 @@ func clientsOn(session string) []string {
 // next, so stopping the session doesn't detach it.
 func switchAway(client string) {
 	if tmux.Run("switch-client", "-c", client, "-l") != nil {
-		tmux.Run("switch-client", "-c", client, "-n")
+		_ = tmux.Run("switch-client", "-c", client, "-n") // last resort: no other session means nowhere to go
 	}
 }
 
@@ -1045,7 +1049,7 @@ func spawnMigrate(s migrateStep) {
 	}
 	if err := spawnDetached(args, migrateLog()); err != nil {
 		if client != "" && session != "" {
-			tmux.Run("switch-client", "-c", client, "-t", tmux.SessionTarget(session))
+			_ = tmux.Run("switch-client", "-c", client, "-t", tmux.SessionTarget(session)) // the fatal below is the error that matters
 		}
 		fatal("starting the move of %s: %v", s.name(), err)
 	}
@@ -1099,7 +1103,9 @@ func RunMigrateTask(args []string) {
 		}
 		if name := runningSession(w[0]); name != "" {
 			for _, c := range clients {
-				tmux.Run("switch-client", "-c", c, "-t", tmux.SessionTarget(name))
+				if err := tmux.Run("switch-client", "-c", c, "-t", tmux.SessionTarget(name)); err != nil {
+					fmt.Printf("wisp: couldn't switch %s to %s: %v\n", c, name, err)
+				}
 			}
 		}
 	}
@@ -1107,10 +1113,10 @@ func RunMigrateTask(args []string) {
 		back()
 		text := fmt.Sprintf("wisp: couldn't migrate: %s (log: %s)", msg, migrateLog())
 		if len(clients) == 0 {
-			tmux.Run("display-message", "-d", "0", text)
+			_ = tmux.Run("display-message", "-d", "0", text) // the failure is in the log too
 		}
 		for _, c := range clients {
-			tmux.Run("display-message", "-c", c, "-d", "0", text)
+			_ = tmux.Run("display-message", "-c", c, "-d", "0", text) // the failure is in the log too
 		}
 	}
 	steps, err := migratePlan(st, cfg, liveAgentStatuses(st))

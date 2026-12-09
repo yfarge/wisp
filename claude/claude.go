@@ -141,7 +141,8 @@ func ReadTranscript(path string) TranscriptInfo {
 	}
 	defer f.Close()
 	if fi, err := f.Stat(); err == nil && fi.Size() > tailBytes {
-		f.Seek(fi.Size()-tailBytes, io.SeekStart)
+		// Best-effort: if the seek fails the whole file is read instead.
+		_, _ = f.Seek(fi.Size()-tailBytes, io.SeekStart)
 	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
@@ -254,7 +255,9 @@ func text(content json.RawMessage) string {
 	}
 	if json.Unmarshal(content, &blocks) != nil {
 		var s string
-		json.Unmarshal(content, &s)
+		if json.Unmarshal(content, &s) != nil {
+			return "" // neither blocks nor a string
+		}
 		return strings.TrimSpace(s)
 	}
 	var parts []string

@@ -63,7 +63,7 @@ func Begin(st *store.Store, w *task.Worktree) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	// The first setup gives the worktree the lowest free number, picked and
 	// taken in one transaction so two setups can't take the same one.
 	if _, err := tx.Exec(`UPDATE tasks SET number = (

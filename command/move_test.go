@@ -16,7 +16,7 @@ func unreadableWsState(s *sandbox) {
 	if err := os.Chmod(s.path("state/ws/ws.db"), 0); err != nil {
 		s.t.Fatal(err)
 	}
-	s.t.Cleanup(func() { os.Chmod(s.path("state/ws/ws.db"), 0o600) })
+	s.t.Cleanup(func() { _ = os.Chmod(s.path("state/ws/ws.db"), 0o600) }) // best-effort: lets TempDir cleanup run
 }
 
 // A move from ws's state folder that fails must not leave wisp running
@@ -62,9 +62,13 @@ func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'a', '/a')")
+	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 200; i++ {
-		st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", store.NewID(), strings.Repeat("x", 500))
+		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", store.NewID(), strings.Repeat("x", 500)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	st.Close()
 	f, err := os.OpenFile(p, os.O_RDWR, 0)
@@ -72,7 +76,9 @@ func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, _ := f.Stat()
-	f.WriteAt([]byte(strings.Repeat("\xff", 4096)), fi.Size()-3*4096) // a page of panes
+	if _, err := f.WriteAt([]byte(strings.Repeat("\xff", 4096)), fi.Size()-3*4096); err != nil { // a page of panes
+		t.Fatal(err)
+	}
 	f.Close()
 
 	out, err := s.wisp(s.home, "info", "a")

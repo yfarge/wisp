@@ -49,8 +49,12 @@ func TestPurgeEmptiesTheOldTrashToo(t *testing.T) {
 	var entries []string
 	for _, d := range trashDirs(cfg) {
 		e := filepath.Join(d, "20260101-x")
-		os.MkdirAll(filepath.Join(e, "sub"), 0o755)
-		os.WriteFile(filepath.Join(e, "sub", "f"), []byte("x"), 0o644)
+		if err := os.MkdirAll(filepath.Join(e, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(e, "sub", "f"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		entries = append(entries, e)
 	}
 	if err := purgeAll(cfg, io.Discard); err != nil {

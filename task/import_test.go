@@ -220,7 +220,9 @@ func TestAdoptRecordsUnrecordedWorktreesAsArchived(t *testing.T) {
 			t.Fatal(err)
 		}
 		if git {
-			os.WriteFile(filepath.Join(p, ".git"), []byte("gitdir: /x\n"), 0o644)
+			if err := os.WriteFile(filepath.Join(p, ".git"), []byte("gitdir: /x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return p
 	}
@@ -264,7 +266,9 @@ func TestAdoptSkipsDotFolders(t *testing.T) {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		os.WriteFile(filepath.Join(p, ".git"), []byte("gitdir: /x\n"), 0o644)
+		if err := os.WriteFile(filepath.Join(p, ".git"), []byte("gitdir: /x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	isWorktree := func(p string) bool { _, err := os.Stat(filepath.Join(p, ".git")); return err == nil }
 	repoOf := func(p string) string { return "github.com/acme/" + filepath.Base(filepath.Dir(p)) }

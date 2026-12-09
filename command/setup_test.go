@@ -22,7 +22,7 @@ func TestSetupWithNoSessionRunsOnceAtATime(t *testing.T) {
 	if err := first.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer first.Wait()
+	defer func() { _ = first.Wait() }() // it was killed; its exit status is irrelevant
 	s.waitFor("the first setup running", func() bool {
 		out, _ := s.wisp(s.home, "info", "feat/backend")
 		return strings.Contains(out, "running since")
@@ -50,7 +50,7 @@ func TestShellQuoteSurvivesTheShell(t *testing.T) {
 
 func TestTmuxInitReplacesAPickerSessionNotRunningWispPick(t *testing.T) {
 	t.Setenv("WISP_TMUX_SOCKET", "ws-test-pickinit")
-	t.Cleanup(func() { exec.Command("tmux", "-L", "ws-test-pickinit", "kill-server").Run() })
+	t.Cleanup(func() { _ = exec.Command("tmux", "-L", "ws-test-pickinit", "kill-server").Run() }) // the server may be gone already
 	if err := exec.Command("tmux", "-L", "ws-test-pickinit", "new-session", "-d", "-s", "_wisp", "sleep 60").Run(); err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +63,10 @@ func TestTmuxInitReplacesAPickerSessionNotRunningWispPick(t *testing.T) {
 // ws's picker, from before the rename, goes: prefix + s opens _wisp now.
 func TestTmuxInitRemovesTheOldWsPicker(t *testing.T) {
 	t.Setenv("WISP_TMUX_SOCKET", "ws-test-oldpicker")
-	t.Cleanup(func() { exec.Command("tmux", "-L", "ws-test-oldpicker", "kill-server").Run() })
-	exec.Command("tmux", "-L", "ws-test-oldpicker", "new-session", "-d", "-s", "keep", "sleep 60").Run()
+	t.Cleanup(func() { _ = exec.Command("tmux", "-L", "ws-test-oldpicker", "kill-server").Run() }) // the server may be gone already
+	if err := exec.Command("tmux", "-L", "ws-test-oldpicker", "new-session", "-d", "-s", "keep", "sleep 60").Run(); err != nil {
+		t.Fatal(err)
+	}
 	if err := exec.Command("tmux", "-L", "ws-test-oldpicker", "new-session", "-d", "-s", "_ws", "sleep 60 # ws pick --serve").Run(); err != nil {
 		t.Fatal(err)
 	}

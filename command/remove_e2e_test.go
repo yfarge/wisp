@@ -45,13 +45,13 @@ s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); time.sleep(60
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { server.Process.Kill(); server.Wait() })
+	t.Cleanup(func() { _ = server.Process.Kill(); _ = server.Wait() }) // teardown: it may be gone already
 	buf := make([]byte, 3)
 	if _, err := stdout.Read(buf); err != nil {
 		t.Fatalf("the test server didn't start: %v", err)
 	}
 	exited := make(chan struct{})
-	go func() { server.Wait(); close(exited) }()
+	go func() { _ = server.Wait(); close(exited) }() // the exit status is irrelevant: it was killed
 
 	if out, err := s.wisp(s.home, "remove", "--force", "ENG-1/backend"); err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
@@ -158,12 +158,22 @@ func TestATaskCantBeNamedLikeARepoInAnotherTask(t *testing.T) {
 // worktree in it that wisp didn't put there.
 func TestRemovingATaskFolderKeepsWorktreesThatArentItsOwn(t *testing.T) {
 	folder := t.TempDir()
-	os.MkdirAll(filepath.Join(folder, ".claude"), 0o755)
-	os.MkdirAll(filepath.Join(folder, "backend"), 0o755) // emptied by the trash
+	if err := os.MkdirAll(filepath.Join(folder, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(folder, "backend"), 0o755); err != nil { // emptied by the trash
+		t.Fatal(err)
+	}
 	stray := filepath.Join(folder, "feat")
-	os.MkdirAll(stray, 0o755)
-	os.WriteFile(filepath.Join(stray, ".git"), []byte("gitdir: /elsewhere\n"), 0o644)
-	os.WriteFile(filepath.Join(stray, "work.txt"), []byte("unsaved"), 0o644)
+	if err := os.MkdirAll(stray, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stray, ".git"), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stray, "work.txt"), []byte("unsaved"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	removeTaskFolder(folder, nil)
 	if !exists(filepath.Join(stray, "work.txt")) {
@@ -174,7 +184,9 @@ func TestRemovingATaskFolderKeepsWorktreesThatArentItsOwn(t *testing.T) {
 	}
 
 	plain := t.TempDir()
-	os.WriteFile(filepath.Join(plain, "notes.md"), []byte("an agent's notes"), 0o644)
+	if err := os.WriteFile(filepath.Join(plain, "notes.md"), []byte("an agent's notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	removeTaskFolder(plain, nil)
 	if exists(plain) {
 		t.Error("a task folder holding no worktree stays")

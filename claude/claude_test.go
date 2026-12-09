@@ -81,7 +81,9 @@ func TestReadTranscriptTakesTheLatestTitleRecapPromptAndReply(t *testing.T) {
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Because the path is empty."}]}}`,
 		`not json`,
 	}
-	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	info := ReadTranscript(path)
 
@@ -167,7 +169,9 @@ func TestReadTranscriptDropsARecapOlderThanTheLastPrompt(t *testing.T) {
 		`{"type":"user","message":{"role":"user","content":"next question"}}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"next answer"}]}}`,
 	}
-	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	info := ReadTranscript(path)
 	if info.Recap != "" || !info.RecapAt.IsZero() {
 		t.Errorf("recap = %q, want none: you've prompted since", info.Recap)
@@ -188,8 +192,12 @@ func TestFindTranscriptLooksInTheCwdsFolderThenEverywhere(t *testing.T) {
 	dir := t.TempDir()
 	write := func(rel string) string {
 		p := filepath.Join(dir, rel)
-		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte("{}\n"), 0o644)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		return p
 	}
 	here := write("-Users-y-worktrees-backend-a/s1.jsonl")
@@ -213,13 +221,15 @@ func TestFindTranscriptLooksInTheCwdsFolderThenEverywhere(t *testing.T) {
 // records too, but not prompts: they don't replace the exchange.
 func TestReadTranscriptSkipsUserRecordsThatArentPrompts(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.jsonl")
-	os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"why does it flake?"}}
+	if err := os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"why does it flake?"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"A race in setup."}]}}
 {"type":"user","message":{"role":"user","content":"<task-notification>done</task-notification>"},"origin":{"kind":"task-notification"}}
 {"type":"user","message":{"role":"user","content":"This session is being continued"},"isCompactSummary":true}
 {"type":"user","message":{"role":"user","content":"<system-reminder>x</system-reminder>"},"isMeta":true}
 {"type":"user","message":{"role":"user","content":"[Request interrupted by user]"}}
-`), 0o644)
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	got := ReadTranscript(p)
 	if got.LastPrompt != "why does it flake?" || got.LastReply != "A race in setup." {
 		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)
@@ -229,12 +239,14 @@ func TestReadTranscriptSkipsUserRecordsThatArentPrompts(t *testing.T) {
 // A prompt with an image or a long paste comes as text blocks.
 func TestReadTranscriptReadsAPromptGivenAsBlocks(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.jsonl")
-	os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"first"}}
+	if err := os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"first"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}
 {"type":"user","message":{"role":"user","content":[{"type":"image"},{"type":"text","text":"what's wrong here?"}]}}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"x"}]}}
 {"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
-`), 0o644)
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	got := ReadTranscript(p)
 	if got.LastPrompt != "what's wrong here?" || got.LastReply != "" {
 		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)
@@ -245,13 +257,15 @@ func TestReadTranscriptReadsAPromptGivenAsBlocks(t *testing.T) {
 // prompts the agent (a skill) is, shown as you typed it.
 func TestReadTranscriptTellsSlashCommandsApart(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.jsonl")
-	os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"<command-message>grilling</command-message>\n<command-name>/grilling</command-name>\n<command-args>the rename plan</command-args>"},"origin":{"kind":"human"}}
+	if err := os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"<command-message>grilling</command-message>\n<command-name>/grilling</command-name>\n<command-args>the rename plan</command-args>"},"origin":{"kind":"human"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Q1: ..."}]}}
 {"type":"user","message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"},"isMeta":true}
 {"type":"user","message":{"role":"user","content":"<command-name>/copy</command-name>\n<command-message>copy</command-message>-"}}
 {"type":"user","message":{"role":"user","content":"<command-name>/model</command-name>\n<command-args>opus</command-args>"}}
 {"type":"user","message":{"role":"user","content":"<local-command-stdout>Copied to clipboard</local-command-stdout>"}}
-`), 0o644)
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	got := ReadTranscript(p)
 	if got.LastPrompt != "/grilling the rename plan" || got.LastReply != "Q1: ..." {
 		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)
@@ -263,12 +277,14 @@ func TestReadTranscriptTellsSlashCommandsApart(t *testing.T) {
 // mustn't replace the exchange or wipe the recap.
 func TestReadTranscriptSkipsBashModeRecords(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.jsonl")
-	os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"why does it flake?"}}
+	if err := os.WriteFile(p, []byte(`{"type":"user","message":{"role":"user","content":"why does it flake?"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"A race in setup."}]}}
 {"type":"user","message":{"role":"user","content":"<bash-input>git status</bash-input>"}}
 {"type":"user","message":{"role":"user","content":"<bash-stdout>On branch x</bash-stdout><bash-stderr></bash-stderr>"}}
 {"type":"user","message":{"role":"user","content":"<bash-stderr>fatal: oops</bash-stderr>"}}
-`), 0o644)
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	got := ReadTranscript(p)
 	if got.LastPrompt != "why does it flake?" || got.LastReply != "A race in setup." {
 		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)

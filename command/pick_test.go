@@ -127,7 +127,9 @@ func TestEscAfterRemovingTheSessionYouCameFromGoesToTheOneBefore(t *testing.T) {
 	s.tmux("set-option", "-g", "@ws_pick_prev", o.prev)
 	s.tmux("set-option", "-g", "@ws_pick_last", o.last)
 
-	(&pickActions{serve: true}).Leave()
+	if err := (&pickActions{serve: true}).Leave(); err != nil {
+		t.Fatal(err)
+	}
 	if session, _ := clientState(s, client); session != "B" {
 		t.Errorf("client is on %s, want B", session)
 	}

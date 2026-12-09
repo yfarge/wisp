@@ -42,7 +42,9 @@ func TestSaveWritesOnlyWhenTheSnapshotChanged(t *testing.T) {
 
 func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 	st, w := setup(t)
-	Save(st, w.TaskID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}})
+	if _, err := Save(st, w.TaskID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}}); err != nil {
+		t.Fatal(err)
+	}
 
 	// A new tmux server: the session died with the old one, not stopped.
 	if err := MarkGone(st, map[string]bool{}, "200"); err != nil {
@@ -52,12 +54,16 @@ func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 		t.Error("marked stopped after tmux restarted")
 	}
 	// The same server, session gone: stopped on purpose.
-	MarkGone(st, map[string]bool{}, "100")
+	if err := MarkGone(st, map[string]bool{}, "100"); err != nil {
+		t.Fatal(err)
+	}
 	if got, _ := Get(st, w.TaskID); !got.Stopped {
 		t.Error("not marked stopped though the same server lost it")
 	}
 	// Running again clears it.
-	Save(st, w.TaskID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}})
+	if _, err := Save(st, w.TaskID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}}); err != nil {
+		t.Fatal(err)
+	}
 	if got, _ := Get(st, w.TaskID); got.Stopped {
 		t.Error("still stopped after it ran again")
 	}
@@ -67,8 +73,12 @@ func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 // @ws_session, not by the name wisp gave it.
 func TestARenamedSessionIsntStopped(t *testing.T) {
 	st, w := setup(t)
-	Save(st, w.TaskID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}})
-	MarkGone(st, map[string]bool{w.TaskID: true}, "100")
+	if _, err := Save(st, w.TaskID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkGone(st, map[string]bool{w.TaskID: true}, "100"); err != nil {
+		t.Fatal(err)
+	}
 	if got, _ := Get(st, w.TaskID); got.Stopped {
 		t.Error("marked stopped while it runs under another name")
 	}

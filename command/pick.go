@@ -250,8 +250,9 @@ func (a *pickActions) Start(it *pick.Item) error {
 func (a *pickActions) Switch(it *pick.Item, pane string) error {
 	target := it.Key
 	if pane != "" {
-		tmux.Run("select-window", "-t", pane)
-		tmux.Run("select-pane", "-t", pane)
+		// Best-effort: switchFrom below fails if the pane is gone.
+		_ = tmux.Run("select-window", "-t", pane)
+		_ = tmux.Run("select-pane", "-t", pane)
 		target = pane
 	}
 	if !a.serve {
@@ -418,7 +419,7 @@ func replaceForeignPicker() {
 		return // no _wisp session
 	}
 	if !strings.Contains(cmd, " pick --serve") || strings.Contains(cmd, "wspick") {
-		tmux.Run("kill-session", "-t", "="+pickSession)
+		_ = tmux.Run("kill-session", "-t", "="+pickSession) // a stale picker left running is replaced next time
 	}
 }
 
@@ -426,7 +427,7 @@ func replaceForeignPicker() {
 func removeOldPicker() {
 	cmd, err := tmux.Output("display-message", "-p", "-t", "=_ws:", "#{pane_start_command}")
 	if err == nil && strings.Contains(cmd, " pick --serve") {
-		tmux.Run("kill-session", "-t", "=_ws")
+		_ = tmux.Run("kill-session", "-t", "=_ws") // the old picker is harmless if it stays
 	}
 }
 

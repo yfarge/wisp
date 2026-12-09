@@ -59,9 +59,13 @@ func TestMigrateStartsTheSessionAgainWhenItsMoveFails(t *testing.T) {
 	old := s.oldLone("backend", "feat")
 	s.oldSession("backend/feat", old)
 	tasks := s.path("worktrees")
-	os.MkdirAll(tasks, 0o755)
-	os.Chmod(tasks, 0o555) // the move can't make the task's folder
-	t.Cleanup(func() { os.Chmod(tasks, 0o755) })
+	if err := os.MkdirAll(tasks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(tasks, 0o555); err != nil { // the move can't make the task's folder
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(tasks, 0o755) }) // best-effort: lets TempDir cleanup run
 
 	out, err := s.wisp(s.home, "migrate", "--yes")
 
@@ -108,7 +112,9 @@ func TestMigrateRefusesToRunTwiceAtOnce(t *testing.T) {
 	s := migrateSandbox(t, "")
 	s.repo("backend")
 	old := s.oldLone("backend", "feat")
-	os.MkdirAll(s.path("state/wisp"), 0o700)
+	if err := os.MkdirAll(s.path("state/wisp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	f, err := os.OpenFile(s.path("state/wisp/migrate.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +190,9 @@ func TestMigrateFinishesARenamedMoveCutShortWithoutTheName(t *testing.T) {
 	old := s.oldLone("backend", "feat")
 	s.sql(`UPDATE tasks SET migrate_name = 'feat-b' WHERE tmux_name = 'backend/feat'`)
 	wt := s.path("worktrees/feat-b/backend")
-	os.MkdirAll(filepath.Dir(wt), 0o755)
+	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(old, wt); err != nil {
 		t.Fatal(err)
 	}
@@ -205,13 +213,15 @@ func TestMigrateSaysToRestartAClaudeStartedByHand(t *testing.T) {
 	s.repo("backend")
 	old := s.oldLone("backend", "feat")
 	s.write("bin/claude", "#!/bin/sh\nsleep 600\n")
-	os.Chmod(s.path("bin/claude"), 0o755)
+	if err := os.Chmod(s.path("bin/claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(s.path("bin/claude"))
 	cmd.Dir = old
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }) // teardown: the process may be gone already
 
 	out := s.migrate("--yes")
 

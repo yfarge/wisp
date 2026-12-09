@@ -18,10 +18,18 @@ func oldState(t *testing.T, old string) {
 		t.Fatal(err)
 	}
 	st.Close()
-	os.MkdirAll(filepath.Join(old, "logs"), 0o700)
-	os.WriteFile(filepath.Join(old, "logs", "setup.log"), []byte("ok"), 0o600)
-	os.MkdirAll(filepath.Join(old, "backups"), 0o700)
-	os.WriteFile(filepath.Join(old, "backups", "ws-2026-12-01.db"), []byte("b"), 0o600)
+	if err := os.MkdirAll(filepath.Join(old, "logs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "logs", "setup.log"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(old, "backups"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "backups", "ws-2026-12-01.db"), []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMoveStateCopiesTheDatabaseAndMovesLogsAndBackups(t *testing.T) {
@@ -59,9 +67,15 @@ func TestMoveStateCopiesTheDatabaseAndMovesLogsAndBackups(t *testing.T) {
 func TestMoveStateLeavesAnExistingNewFolderAlone(t *testing.T) {
 	base := t.TempDir()
 	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
-	os.MkdirAll(old, 0o700)
-	os.WriteFile(filepath.Join(old, "ws.db"), []byte("old"), 0o600)
-	os.MkdirAll(nw, 0o700)
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "ws.db"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(nw, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := MoveState(old, nw); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +106,9 @@ func TestMoveStatePointsSetupRunsAtTheMovedLogsAndKeepsOtherFiles(t *testing.T) 
 		t.Fatal(err)
 	}
 	st.Close()
-	os.WriteFile(filepath.Join(old, "ws.db.replaced-20261201-101010"), []byte("an older database"), 0o600)
+	if err := os.WriteFile(filepath.Join(old, "ws.db.replaced-20261201-101010"), []byte("an older database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := MoveState(old, nw); err != nil {
 		t.Fatal(err)
@@ -109,7 +125,9 @@ func TestMoveStatePointsSetupRunsAtTheMovedLogsAndKeepsOtherFiles(t *testing.T) 
 	var paths []string
 	for rows.Next() {
 		var p string
-		rows.Scan(&p)
+		if err := rows.Scan(&p); err != nil {
+			t.Fatal(err)
+		}
 		paths = append(paths, p)
 	}
 	rows.Close()
@@ -128,8 +146,10 @@ func TestMoveStateCarriesOnAfterAFailedMove(t *testing.T) {
 	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
 	oldState(t, old)
 	logs := filepath.Join(old, "logs")
-	os.Chmod(logs, 0o500) // its log can't be moved out of it
-	t.Cleanup(func() { os.Chmod(logs, 0o700) })
+	if err := os.Chmod(logs, 0o500); err != nil { // its log can't be moved out of it
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(logs, 0o700) }) // best-effort: lets TempDir cleanup run
 
 	if _, err := MoveState(old, nw); err == nil {
 		t.Fatal("MoveState succeeded with a log it can't move")
@@ -138,7 +158,9 @@ func TestMoveStateCarriesOnAfterAFailedMove(t *testing.T) {
 		t.Fatal("the new folder exists after a failed move: the next run won't try again")
 	}
 
-	os.Chmod(logs, 0o700)
+	if err := os.Chmod(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := MoveState(old, nw); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +185,9 @@ func TestMoveStateMovesADamagedDatabaseAsItIs(t *testing.T) {
 	base := t.TempDir()
 	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
 	oldState(t, old)
-	os.WriteFile(filepath.Join(old, "ws.db"), []byte("not a database"), 0o600)
+	if err := os.WriteFile(filepath.Join(old, "ws.db"), []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	damaged, err := MoveState(old, nw)
 	if err != nil {

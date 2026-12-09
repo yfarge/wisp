@@ -230,7 +230,7 @@ func RunCleanup(args []string) {
 	for _, name := range args {
 		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), name)
 		onFatal = func(msg string) {
-			tmux.Run("display-message", "-d", "0", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
+			_ = tmux.Run("display-message", "-d", "0", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
 		}
 		cleanup(name, deleteBranch)
 	}
@@ -485,7 +485,9 @@ func closeRepoWindows(session, repo string) {
 	for _, line := range strings.Split(out, "\n") {
 		id, name, _ := strings.Cut(line, "\t")
 		if isRepoWindow(name, repo) {
-			tmux.Run("kill-window", "-t", id)
+			if err := tmux.Run("kill-window", "-t", id); err != nil {
+				fmt.Printf("wisp: couldn't close window %s: %v\n", name, err)
+			}
 		}
 	}
 }
@@ -520,7 +522,7 @@ func holdsOtherWork(folder string, records []*task.Worktree) bool {
 		}
 	}
 	found := false
-	filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return nil

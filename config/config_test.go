@@ -328,7 +328,9 @@ func TestClaudeSettingsIsIgnoredWithAWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	io.Copy(&buf, r)
+	if _, err := io.Copy(&buf, r); err != nil {
+		t.Fatal(err)
+	}
 	out := buf.String()
 	if !strings.Contains(out, "claude_settings") || !strings.Contains(out, "[task] settings") {
 		t.Errorf("stderr = %q, want a warning naming claude_settings and [task] settings", out)
@@ -350,8 +352,10 @@ func TestMoveDirMovesTheConfigAndItsOwnPaths(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(old, "scripts", "backend.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(old, "config.toml"), []byte(
-		"setup = [\"~/.config/ws/scripts/backend.sh\", \""+old+"/scripts/x.sh\", \"~/.config/wsx/y\"]\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(old, "config.toml"), []byte(
+		"setup = [\"~/.config/ws/scripts/backend.sh\", \""+old+"/scripts/x.sh\", \"~/.config/wsx/y\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := MoveDir(old, nw, "~/.config/ws", "~/.config/wisp"); err != nil {
 		t.Fatal(err)
 	}

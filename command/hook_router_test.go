@@ -82,11 +82,17 @@ func TestTheRouterLetsACallThroughWhenItFindsNoTask(t *testing.T) {
 func TestTaskSettingsReplaceALinkAndLeaveItsTarget(t *testing.T) {
 	home := t.TempDir()
 	base := filepath.Join(home, "task.json")
-	os.WriteFile(base, []byte(`{"model": "opus"}`), 0o644)
+	if err := os.WriteFile(base, []byte(`{"model": "opus"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	folder := filepath.Join(home, "ENG-1")
-	os.MkdirAll(filepath.Join(folder, ".claude"), 0o755)
+	if err := os.MkdirAll(filepath.Join(folder, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	old := filepath.Join(home, "old.json")
-	os.WriteFile(old, []byte(`{"old": true}`), 0o644)
+	if err := os.WriteFile(old, []byte(`{"old": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(folder, ".claude", "settings.json")
 	if err := os.Symlink(old, link); err != nil {
 		t.Fatal(err)
@@ -173,10 +179,14 @@ func TestARouterErrorLetsTheCallThroughAndIsLogged(t *testing.T) {
 func TestBlocksAreRecorded(t *testing.T) {
 	stateDir(t)
 	backend := t.TempDir()
-	os.MkdirAll(filepath.Join(backend, ".claude"), 0o755)
-	os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(`{
+	if err := os.MkdirAll(filepath.Join(backend, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(`{
 		"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "echo no casting >&2; exit 2"}]}]},
-		"permissions": {"deny": ["Bash(rm *)"]}}`), 0o644)
+		"permissions": {"deny": ["Bash(rm *)"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
 	lookupHookTask = func(cwd string) (*hookTask, error) {
 		return &hookTask{Name: "ENG-1", ID: "t1", Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
@@ -236,10 +246,14 @@ func TestARepoHookRunsInExecForm(t *testing.T) {
 func TestTheAnswerIsWrittenBeforeTheBlockIsRecorded(t *testing.T) {
 	stateDir(t)
 	backend := t.TempDir()
-	os.MkdirAll(filepath.Join(backend, ".claude"), 0o755)
-	os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(`{
+	if err := os.MkdirAll(filepath.Join(backend, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(`{
 		"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "echo no >&2; exit 2"}]}]},
-		"permissions": {"deny": ["Bash(rm *)"]}}`), 0o644)
+		"permissions": {"deny": ["Bash(rm *)"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
 	lookupHookTask = func(cwd string) (*hookTask, error) {
 		return &hookTask{Name: "ENG-1", ID: "t1", Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
@@ -266,9 +280,13 @@ func TestTheAnswerIsWrittenBeforeTheBlockIsRecorded(t *testing.T) {
 func TestAHookTheRouterCantRunIsLoggedAndRecorded(t *testing.T) {
 	stateDir(t)
 	backend := t.TempDir()
-	os.MkdirAll(filepath.Join(backend, ".claude"), 0o755)
-	os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(`{
-		"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "http", "url": "http://localhost:1/check"}]}]}}`), 0o644)
+	if err := os.MkdirAll(filepath.Join(backend, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(`{
+		"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "http", "url": "http://localhost:1/check"}]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
 	lookupHookTask = func(cwd string) (*hookTask, error) {
 		return &hookTask{Name: "ENG-1", ID: "t1", Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil

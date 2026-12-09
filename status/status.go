@@ -177,7 +177,7 @@ func Set(st *store.Store, c Change) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
 	var cur, reason, since sql.NullString
 	err = tx.QueryRow(`SELECT status, reason, status_since FROM panes WHERE id = ?`, c.PaneID).Scan(&cur, &reason, &since)
@@ -399,8 +399,10 @@ func Events(st *store.Store, paneID string, limit int) ([]Event, error) {
 // clears every pane's status when tmux dies.
 func LastUsed(st *store.Store, paneID string) time.Time {
 	var at sql.NullString
-	st.DB.QueryRow(`SELECT MAX(at) FROM status_events WHERE pane_id = ? AND source IN (?, ?)`,
-		paneID, SourceHook, SourceFocus).Scan(&at)
+	if err := st.DB.QueryRow(`SELECT MAX(at) FROM status_events WHERE pane_id = ? AND source IN (?, ?)`,
+		paneID, SourceHook, SourceFocus).Scan(&at); err != nil {
+		return time.Time{} // unreadable counts as never used
+	}
 	t, _ := time.Parse(time.RFC3339Nano, at.String)
 	return t
 }
@@ -582,7 +584,9 @@ func SetResume(st *store.Store, paneID string, r Resume) error {
 // HasResume reports whether a pane has a resume command recorded.
 func HasResume(st *store.Store, paneID string) bool {
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NOT NULL`, paneID).Scan(&n)
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NOT NULL`, paneID).Scan(&n); err != nil {
+		return false // unreadable counts as none recorded
+	}
 	return n > 0
 }
 
@@ -613,8 +617,10 @@ func DeclineResume(st *store.Store, paneID string) error {
 // command.
 func ResumeDeclined(st *store.Store, paneID string) bool {
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NULL AND restore_state = ?`,
-		paneID, RestoreDeclined).Scan(&n)
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NULL AND restore_state = ?`,
+		paneID, RestoreDeclined).Scan(&n); err != nil {
+		return false // unreadable counts as not declined
+	}
 	return n > 0
 }
 
@@ -660,7 +666,9 @@ func resumes(st *store.Store, where string, args ...any) ([]Resume, error) {
 			return nil, err
 		}
 		if cmd.Valid {
-			json.Unmarshal([]byte(cmd.String), &r.Command)
+			if err := json.Unmarshal([]byte(cmd.String), &r.Command); err != nil {
+				r.Command = nil // an unreadable command is no command
+			}
 		}
 		out = append(out, r)
 	}

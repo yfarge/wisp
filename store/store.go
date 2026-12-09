@@ -242,7 +242,7 @@ func (s *Store) apply(m migration) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	var done int
 	if err := tx.QueryRow("SELECT COUNT(*) FROM migrations WHERE id = ?", m.id).Scan(&done); err != nil {
 		return err

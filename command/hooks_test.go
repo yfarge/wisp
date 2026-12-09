@@ -135,9 +135,13 @@ func TestInstallHooksInstallsTheSkill(t *testing.T) {
 func TestInstallHooksLeavesASkillThatIsntWisps(t *testing.T) {
 	configDir := t.TempDir()
 	path := filepath.Join(configDir, "skills", "wisp", "SKILL.md")
-	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	mine := []byte("---\nname: wisp\n---\nmy own notes\n")
-	os.WriteFile(path, mine, 0o644)
+	if err := os.WriteFile(path, mine, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := installSkill(configDir); err != nil {
 		t.Fatal(err)
 	}

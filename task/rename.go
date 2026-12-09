@@ -32,18 +32,25 @@ func RenameConflicts(st *store.Store, members []*Worktree, newName, newSession s
 	var out []string
 	for _, m := range members {
 		var n int
-		st.DB.QueryRow("SELECT COUNT(*) FROM worktrees WHERE ((repo = ? AND repo != '') OR repo_name = ?) AND name = ? AND id != ?", m.Repo, m.RepoName, newName, m.ID).Scan(&n)
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM worktrees WHERE ((repo = ? AND repo != '') OR repo_name = ?) AND name = ? AND id != ?", m.Repo, m.RepoName, newName, m.ID).Scan(&n); err != nil {
+			// Can't tell, so refuse rather than risk a clash.
+			return append(out, fmt.Sprintf("couldn't check %s/%s for a clash: %v", m.RepoName, newName, err))
+		}
 		if n > 0 {
 			out = append(out, fmt.Sprintf("%s/%s already exists", m.RepoName, newName))
 		}
 	}
 	var n int
-	st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE tmux_name = ? AND id != ?", newSession, members[0].TaskID).Scan(&n)
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE tmux_name = ? AND id != ?", newSession, members[0].TaskID).Scan(&n); err != nil {
+		return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newSession, err))
+	}
 	if n > 0 {
 		out = append(out, fmt.Sprintf("a session called %s already exists", newSession))
 	}
 	if !members[0].InTask {
-		st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE tmux_name = ? AND is_task = 1", newName).Scan(&n)
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE tmux_name = ? AND is_task = 1", newName).Scan(&n); err != nil {
+			return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newName, err))
+		}
 		if n > 0 {
 			out = append(out, fmt.Sprintf("a task called %s exists, and the bare name would mean it", newName))
 		}
@@ -59,7 +66,7 @@ func Rename(st *store.Store, taskID, newName, newSession, oldFolder, newFolder s
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
 	rows, err := tx.Query("SELECT id, path FROM worktrees WHERE task_id = ?", taskID)
 	if err != nil {

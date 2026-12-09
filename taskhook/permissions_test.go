@@ -427,7 +427,7 @@ func runProbes(t *testing.T, repo string, cases []probe) {
 	t.Helper()
 	for _, c := range cases {
 		got, why := c.p.decide("Bash", bash(c.cmd), c.cwd, repo)
-		if got != c.want && !(c.want == "deny|ask" && (got == "deny" || got == "ask")) {
+		if got != c.want && (c.want != "deny|ask" || got != "deny" && got != "ask") {
 			t.Errorf("allow %v deny %v, from %s, %q: decide = %q (%s), want %s", c.p.Allow, c.p.Deny, c.cwd, c.cmd, got, why, c.want)
 		}
 	}

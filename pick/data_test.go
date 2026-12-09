@@ -39,11 +39,19 @@ func TestActivityRollsUpFromStatusFocusAndCommits(t *testing.T) {
 func TestBranchReadsAWorktreeWithARelativeGitdir(t *testing.T) {
 	dir := t.TempDir()
 	admin := filepath.Join(dir, "repo", ".git", "worktrees", "wt")
-	os.MkdirAll(admin, 0o755)
-	os.WriteFile(filepath.Join(admin, "HEAD"), []byte("ref: refs/heads/feat\n"), 0o644)
+	if err := os.MkdirAll(admin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(admin, "HEAD"), []byte("ref: refs/heads/feat\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	wt := filepath.Join(dir, "wt")
-	os.MkdirAll(wt, 0o755)
-	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: ../repo/.git/worktrees/wt\n"), 0o644)
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: ../repo/.git/worktrees/wt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	if got := Branch(wt); got != "feat" {
 		t.Errorf("Branch = %q, want feat", got)

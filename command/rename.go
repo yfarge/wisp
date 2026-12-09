@@ -112,11 +112,14 @@ func RunRename(args []string) {
 				continue
 			}
 			if out, err := exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.to).CombinedOutput(); err != nil {
-				os.Rename(newFolder, oldFolder)
+				stuck := moveFolderBack(newFolder, oldFolder)
 				for _, back := range moves {
 					if back.repoDir != "" {
-						exec.Command("git", "-C", back.repoDir, "worktree", "repair", back.w.Path).Run()
+						_ = exec.Command("git", "-C", back.repoDir, "worktree", "repair", back.w.Path).Run() // best-effort: the fatal below is the error that matters
 					}
+				}
+				if stuck != "" {
+					fatal("git couldn't follow the move of %s: %s; %s", mv.w.Qualified(), strings.TrimSpace(string(out)), stuck)
 				}
 				fatal("git couldn't follow the move of %s, so it's back where it was: %s", mv.w.Qualified(), strings.TrimSpace(string(out)))
 			}
@@ -126,11 +129,14 @@ func RunRename(args []string) {
 	transcripts := sessionTranscripts(st, first.TaskID)
 	if err := task.Rename(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
 		if moved {
-			os.Rename(newFolder, oldFolder)
+			stuck := moveFolderBack(newFolder, oldFolder)
 			for _, mv := range moves {
 				if mv.repoDir != "" {
-					exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.w.Path).Run()
+					_ = exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.w.Path).Run() // best-effort: the fatal below is the error that matters
 				}
+			}
+			if stuck != "" {
+				fatal("renaming the records: %v; %s", err, stuck)
 			}
 		}
 		fatal("renaming the records: %v", err)
@@ -233,4 +239,14 @@ func claudeProjectLink(transcriptPath, oldFolder, newFolder string) (link, targe
 		return "", "", false
 	}
 	return filepath.Join(filepath.Dir(target), claudeFolderName(newFolder)+rest), target, true
+}
+
+// moveFolderBack undoes a folder move after a later step failed. It
+// returns "" when the folder is back, else what to tell the user: the
+// folder is still at newFolder and the records say oldFolder.
+func moveFolderBack(newFolder, oldFolder string) string {
+	if err := os.Rename(newFolder, oldFolder); err != nil {
+		return fmt.Sprintf("it couldn't be moved back either (%v): the folder is still at %s, move it to %s by hand", err, newFolder, oldFolder)
+	}
+	return ""
 }

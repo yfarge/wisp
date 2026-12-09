@@ -125,7 +125,9 @@ func openWindows(session, id string, env map[string]string, specs []winSpec) err
 			return fmt.Errorf("opening %s in %s: %v", s.name, session, err)
 		}
 		if s.cmd != "" {
-			runIn(out, s.cmd)
+			if err := runIn(out, s.cmd); err != nil {
+				return fmt.Errorf("running %s in %s: %v", s.name, session, err)
+			}
 		}
 	}
 	return nil
@@ -301,12 +303,16 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			fatal("%v", err)
 		}
 		if err := os.MkdirAll(folder, 0o755); err != nil {
-			task.Delete(st, w)
+			if derr := task.Delete(st, w); derr != nil {
+				fatal("%v (and removing its record failed: %v)", err, derr)
+			}
 			fatal("%v", err)
 		}
 		if err := worktree.CreateIn(dir, w.Path, name, baseRef); err != nil {
-			task.Delete(st, w)
-			os.Remove(folder) // only when empty
+			if derr := task.Delete(st, w); derr != nil {
+				fatal("creating the %s worktree: %v (and removing its record failed: %v)", w.RepoName, err, derr)
+			}
+			_ = os.Remove(folder) // only when empty
 			fatal("creating the %s worktree: %v", w.RepoName, err)
 		}
 		// Recorded once the worktree is there: a failure before it

@@ -109,7 +109,9 @@ func newSandbox(t *testing.T, config string) *sandbox {
 	s.run(home, "tmux", "-L", s.sock, "-f", "/dev/null", "new-session", "-d", "-s", "keep")
 	socket := s.tmux("display-message", "-p", "#{socket_path}")
 	t.Cleanup(func() {
-		exec.Command("tmux", "-L", s.sock, "kill-server").Run()
+		if err := exec.Command("tmux", "-L", s.sock, "kill-server").Run(); err != nil {
+			t.Fatal(err)
+		}
 		os.Remove(socket) // tmux leaves it
 		s.waitForDetached()
 		os.RemoveAll(home)
@@ -126,7 +128,9 @@ func (s *sandbox) waitForDetached() {
 	deadline := time.Now().Add(10 * time.Second)
 	for exec.Command("pgrep", "-f", pattern).Run() == nil {
 		if time.Now().After(deadline) {
-			exec.Command("pkill", "-f", pattern).Run()
+			if err := exec.Command("pkill", "-f", pattern).Run(); err != nil {
+				panic(err)
+			}
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -197,7 +201,7 @@ func (s *sandbox) attach(session string) {
 	if err := cmd.Start(); err != nil {
 		s.t.Fatal(err)
 	}
-	s.t.Cleanup(func() { stdin.Close(); cmd.Process.Kill(); cmd.Wait() })
+	s.t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() }) // teardown: the process may be gone already
 	s.waitFor("a client attached", func() bool {
 		out, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients")
 		return out != ""

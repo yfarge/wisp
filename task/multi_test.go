@@ -48,16 +48,28 @@ func TestALoneWorktreeIsItsOwnSession(t *testing.T) {
 func TestDeletingATasksLastWorktreeDeletesItsSession(t *testing.T) {
 	st := testStore(t)
 	b, f := taskWorktree("backend", "ENG-1"), taskWorktree("frontend", "ENG-1")
-	CreateInTask(st, b, "/tmp/worktrees/ENG-1")
-	CreateInTask(st, f, "/tmp/worktrees/ENG-1")
-	Delete(st, b)
+	if err := CreateInTask(st, b, "/tmp/worktrees/ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateInTask(st, f, "/tmp/worktrees/ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Delete(st, b); err != nil {
+		t.Fatal(err)
+	}
 	var n int
-	st.DB.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&n)
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 1 {
 		t.Fatalf("sessions after removing one = %d, want the task's kept", n)
 	}
-	Delete(st, f)
-	st.DB.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&n)
+	if err := Delete(st, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Errorf("sessions after removing both = %d", n)
 	}

@@ -52,7 +52,7 @@ func Migrate(st *store.Store, taskID string, m Move, e event.Event) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
 	paths, err := idsAnd(tx.Query("SELECT id, path FROM worktrees WHERE task_id = ?", taskID))
 	if err != nil {

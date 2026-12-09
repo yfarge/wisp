@@ -129,7 +129,9 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st.DB.Exec("DELETE FROM tasks")
+		if _, err := st.DB.Exec("DELETE FROM tasks"); err != nil {
+			t.Fatal(err)
+		}
 		st.Close()
 
 		stop := make(chan struct{})
@@ -145,7 +147,9 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 					default:
 					}
 					if hook, err := Open(p); err == nil {
-						hook.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", NewID(), NewID())
+						if _, err := hook.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", NewID(), NewID()); err != nil {
+							t.Error(err)
+						}
 						hook.Close()
 					}
 				}
@@ -164,7 +168,9 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 			t.Fatalf("round %d: %v", round, err)
 		}
 		var kept int
-		st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE id = 'kept'").Scan(&kept)
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE id = 'kept'").Scan(&kept); err != nil {
+			t.Fatal(err)
+		}
 		st.Close()
 		if kept != 1 {
 			t.Fatalf("round %d: the backup's row isn't in the restored database", round)
@@ -207,7 +213,9 @@ func TestRestoreReplacesADamagedDatabase(t *testing.T) {
 	}
 	defer st.Close()
 	var kept int
-	st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE id = 'kept'").Scan(&kept)
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE id = 'kept'").Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
 	if kept != 1 {
 		t.Error("the backup's row isn't in the restored database")
 	}

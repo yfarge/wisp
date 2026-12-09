@@ -79,7 +79,9 @@ func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
 	if _, err := session.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
-	status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID})
+	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+		t.Fatal(err)
+	}
 	if err := status.SetResume(st, "p1", status.Resume{Command: []string{agent, "--resume", "abc"}, Cwd: w.Path}); err != nil {
 		t.Fatal(err)
 	}
@@ -217,9 +219,15 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 		}
 	}
 	record := func(pane, session, conversation string) {
-		status.Register(st, status.Pane{ID: pane, SessionID: session})
-		status.SetResume(st, pane, status.Resume{Command: []string{"claude", "--resume", conversation}})
-		status.SaveAgent(st, pane, status.AgentInfo{SessionID: conversation})
+		if err := status.Register(st, status.Pane{ID: pane, SessionID: session}); err != nil {
+			t.Fatal(err)
+		}
+		if err := status.SetResume(st, pane, status.Resume{Command: []string{"claude", "--resume", conversation}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := status.SaveAgent(st, pane, status.AgentInfo{SessionID: conversation}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	hook := func(pane string, s status.Status) {
 		if _, err := status.Set(st, status.Change{PaneID: pane, Status: s, Source: status.SourceHook}); err != nil {
@@ -232,8 +240,12 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	record("p2", "s1", "c")
 	hook("p1", status.Working)
 	hook("p2", status.Working)
-	status.Detach(st, "p2", status.SourceCheck)
-	status.Detach(st, "p1", status.SourceCheck)
+	if err := status.Detach(st, "p2", status.SourceCheck); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.Detach(st, "p1", status.SourceCheck); err != nil {
+		t.Fatal(err)
+	}
 	// p3 (being restored) and p4 (running now, in s2) share conversation d.
 	record("p3", "s1", "d")
 	record("p4", "s2", "d")
@@ -302,7 +314,9 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	defer rows.Close()
 	for rows.Next() {
 		var id, tp string
-		rows.Scan(&id, &tp)
+		if err := rows.Scan(&id, &tp); err != nil {
+			t.Fatal(err)
+		}
 		if live[tp] && !want[id] {
 			t.Errorf("pane %s is also registered as %s", tp, id)
 		}

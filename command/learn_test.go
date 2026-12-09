@@ -25,15 +25,21 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
-	status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"})
+	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
+		t.Fatal(err)
+	}
 
 	projects := t.TempDir()
 	tr := filepath.Join(projects, "-wt-a", "s1.jsonl")
-	os.MkdirAll(filepath.Dir(tr), 0o755)
-	os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Fix the flaky test"}
+	if err := os.MkdirAll(filepath.Dir(tr), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Fix the flaky test"}
 {"type":"user","message":{"role":"user","content":"why does it flake?"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"A race in setup."}]}}
-`), 0o644)
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	a := claude.Agent{PID: 42, SessionID: "s1", Cwd: "/wt/a"}
 	learnAgent(st, "p1", a, projects, func(int) ([]string, string) {
@@ -47,13 +53,17 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	}
 	var cmd, cwd string
 	var owner int
-	st.DB.QueryRow("SELECT resume_command, resume_cwd, owner_pid FROM panes WHERE id = 'p1'").Scan(&cmd, &cwd, &owner)
+	if err := st.DB.QueryRow("SELECT resume_command, resume_cwd, owner_pid FROM panes WHERE id = 'p1'").Scan(&cmd, &cwd, &owner); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(cmd, `"--resume","s1"`) || cwd != "/wt/a" || owner != 42 {
 		t.Errorf("resume = %s in %s, owner %d", cmd, cwd, owner)
 	}
 
 	// Known already (the hooks told ws): nothing is read or changed.
-	os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Something else"}`+"\n"), 0o644)
+	if err := os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Something else"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	learnAgent(st, "p1", a, projects, func(int) ([]string, string) {
 		t.Error("looked up the process of an agent ws knows")
 		return nil, ""
@@ -72,15 +82,23 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	}
 	defer st.Close()
 	w := &task.Worktree{Name: "a", RepoName: "backend", Repo: "r", Path: "/wt/a"}
-	task.Create(st, w)
-	status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"})
-	status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "s1", Title: "From the hooks"})
+	if err := task.Create(st, w); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "s1", Title: "From the hooks"}); err != nil {
+		t.Fatal(err)
+	}
 
 	learnAgent(st, "p1", claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {
 		return []string{"claude"}, "t0"
 	})
 	var cmd string
-	st.DB.QueryRow("SELECT COALESCE(resume_command, '') FROM panes WHERE id = 'p1'").Scan(&cmd)
+	if err := st.DB.QueryRow("SELECT COALESCE(resume_command, '') FROM panes WHERE id = 'p1'").Scan(&cmd); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(cmd, `"--resume","s1"`) {
 		t.Errorf("resume = %q", cmd)
 	}

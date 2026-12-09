@@ -66,7 +66,8 @@ func RunPane(args []string) {
 		}
 		defer st.Close()
 		if args[0] == "register" {
-			registerPane(st, target)
+			_, err := registerPane(st, target)
+			logErr("registering pane "+target, err)
 		} else {
 			markSeen(st, target)
 		}
@@ -143,7 +144,8 @@ func tagPanes(st *store.Store, session string) {
 	}
 	for _, p := range panes {
 		if p.Session == session {
-			registerPane(st, p.ID)
+			_, err := registerPane(st, p.ID)
+			logErr("registering pane "+p.ID, err)
 		}
 	}
 }
@@ -164,7 +166,7 @@ func report(st *store.Store, target string, c status.Change, notifyChange bool) 
 	if err != nil || !changed {
 		return changed, err
 	}
-	task.Touch(st, p.WsSession, time.Now())
+	logErr("touching task "+p.WsSession, task.Touch(st, p.WsSession, time.Now()))
 	refreshIcon(st, p.Window)
 	if notifyChange && (c.Status == status.NeedsYou || c.Status == status.Done) {
 		if cur, err := status.Get(st, p.WsPane); err == nil && cur != nil {
@@ -179,7 +181,7 @@ func refreshIcon(st *store.Store, window string) {
 		return
 	}
 	if icon, err := status.WindowIcon(st, window); err == nil {
-		tmux.SetWindowOption(window, "@ws_icon", icon)
+		_ = tmux.SetWindowOption(window, "@ws_icon", icon) // cosmetic: the next check redraws it
 	}
 }
 
@@ -191,7 +193,7 @@ func markSeen(st *store.Store, target string) {
 	if err != nil || p.WsPane == "" || !p.Looking {
 		return
 	}
-	task.Touch(st, p.WsSession, time.Now()) // a focus is activity
+	logErr("touching task "+p.WsSession, task.Touch(st, p.WsSession, time.Now())) // a focus is activity
 	if changed, _ := status.Seen(st, p.WsPane); changed {
 		refreshIcon(st, p.Window)
 	}
@@ -239,7 +241,7 @@ func RunHook(args []string) {
 			if cwd == "" {
 				cwd = in.Cwd
 			}
-			status.SetResumeCwd(st, p.WsPane, cwd)
+			logErr("recording the working folder", status.SetResumeCwd(st, p.WsPane, cwd))
 		}
 	}
 	if act.Kind == claude.Ignore {
@@ -269,11 +271,11 @@ func RunHook(args []string) {
 		}
 		switch {
 		case event == "SessionStart":
-			status.NewConversation(st, p.WsPane, info)
+			logErr("recording the conversation", status.NewConversation(st, p.WsPane, info))
 		case in.TranscriptPath != "":
-			status.SaveTranscript(st, p.WsPane, info)
+			logErr("saving the transcript", status.SaveTranscript(st, p.WsPane, info))
 		default:
-			status.SaveAgent(st, p.WsPane, info)
+			logErr("saving the agent", status.SaveAgent(st, p.WsPane, info))
 		}
 	}
 }
@@ -284,7 +286,7 @@ func spawnNotify(paneID string, since time.Time) {
 	cmd := exec.Command(exe(), "_notify", paneID, store.Stamp(since))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if cmd.Start() == nil {
-		cmd.Process.Release()
+		_ = cmd.Process.Release() // only errors if already released; the child runs on
 	}
 }
 
@@ -314,7 +316,7 @@ func RunNotify(args []string) {
 	if a, err := status.GetAgent(st, p.ID); err == nil && a.Title != "" {
 		msg += " · " + a.Title
 	}
-	notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)})
+	logErr("notifying", notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)}))
 }
 
 // noteMood picks Wisp's face for a notification.
@@ -407,7 +409,8 @@ func check(st *store.Store, now time.Time) {
 			s = status.Idle
 		}
 		notify := from.Status != status.None && s == status.NeedsYou
-		report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck, Expect: &from}, notify)
+		_, err := report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck, Expect: &from}, notify)
+		logErr("correcting pane "+p.ID, err)
 	}
 
 	// Panes that are gone lose their %N, which tmux hands out again after
@@ -416,7 +419,7 @@ func check(st *store.Store, now time.Time) {
 	placed, _ := status.Placed(st)
 	for _, row := range placed {
 		if lp, ok := live[row.TmuxPane]; !ok || lp.WsPane != row.ID {
-			status.Detach(st, row.ID, status.SourceCheck)
+			logErr("detaching pane "+row.ID, status.Detach(st, row.ID, status.SourceCheck))
 			refreshIcon(st, row.Window)
 		}
 	}
@@ -426,7 +429,7 @@ func check(st *store.Store, now time.Time) {
 	for _, row := range known {
 		lp, ok := live[row.TmuxPane]
 		if !ok || lp.WsPane != row.ID {
-			status.Detach(st, row.ID, status.SourceCheck)
+			logErr("detaching pane "+row.ID, status.Detach(st, row.ID, status.SourceCheck))
 			refreshIcon(st, row.Window)
 			continue
 		}
@@ -434,7 +437,7 @@ func check(st *store.Store, now time.Time) {
 		if lp.Window != row.Window {
 			// Moved to another window (break-pane, join-pane), which fires no
 			// hook wisp listens to: its icon goes along.
-			status.Register(st, status.Pane{ID: row.ID, SessionID: row.SessionID, TmuxPane: lp.ID, Window: lp.Window})
+			logErr("moving pane "+row.ID, status.Register(st, status.Pane{ID: row.ID, SessionID: row.SessionID, TmuxPane: lp.ID, Window: lp.Window}))
 			refreshIcon(st, row.Window)
 			refreshIcon(st, lp.Window)
 		}
@@ -444,7 +447,8 @@ func check(st *store.Store, now time.Time) {
 		read := status.Expect{Status: row.Status, Since: row.StatusSince}
 		a, ok := byPane[lp.ID]
 		if !ok { // Claude exited without SessionEnd
-			report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
+			_, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
+			logErr("clearing pane "+lp.ID, err)
 			continue
 		}
 		if s, reason, change := claude.Correct(row.Status, row.Reason, a); change {
@@ -482,7 +486,7 @@ func check(st *store.Store, now time.Time) {
 			}
 		}
 	}
-	status.PruneEvents(st, now)
+	logErr("pruning events", status.PruneEvents(st, now))
 }
 
 // claudeProjectsDir is where Claude Code keeps conversations.
@@ -534,7 +538,7 @@ func RunJump(args []string) {
 		fatal("%v", err)
 	}
 	if len(q) == 0 {
-		tmux.Run("display-message", "wisp: nothing is waiting on you")
+		_ = tmux.Run("display-message", "wisp: nothing is waiting on you") // cosmetic
 		return
 	}
 	if err := goToPane(q[0].TmuxPane); err != nil {
@@ -627,15 +631,21 @@ func RunTmuxInit(args []string) {
 	for _, opt := range []string{"window-status-format", "window-status-current-format"} {
 		cur, _ := tmux.Output("show-options", "-gv", opt)
 		if !strings.Contains(cur, "@ws_icon") {
-			tmux.Run("set-option", "-g", opt, icon+cur)
+			if err := tmux.Run("set-option", "-g", opt, icon+cur); err != nil {
+				fatal("%v", err)
+			}
 		}
 	}
 	right, _ := tmux.Output("show-options", "-gv", "status-right")
 	if !strings.Contains(right, "status-line") {
-		tmux.Run("set-option", "-g", "status-right", "#("+ws+" status-line)"+right)
+		if err := tmux.Run("set-option", "-g", "status-right", "#("+ws+" status-line)"+right); err != nil {
+			fatal("%v", err)
+		}
 	}
 	if n, _ := tmux.Output("show-options", "-gv", "status-right-length"); atoi(n) < 120 {
-		tmux.Run("set-option", "-g", "status-right-length", "120")
+		if err := tmux.Run("set-option", "-g", "status-right-length", "120"); err != nil {
+			fatal("%v", err)
+		}
 	}
 	replaceForeignPicker()
 	removeOldPicker()
@@ -676,7 +686,7 @@ func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir stri
 		info.Title, info.Recap, info.RecapAt = t.Title, t.Recap, t.RecapAt
 		info.LastPrompt, info.LastReply = t.LastPrompt, t.LastReply
 	}
-	status.NewConversation(st, paneID, info)
+	logErr("recording the conversation", status.NewConversation(st, paneID, info))
 	recordRunning(st, paneID, a, proc)
 }
 
@@ -685,6 +695,6 @@ func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir stri
 func recordRunning(st *store.Store, paneID string, a claude.Agent, proc func(pid int) ([]string, string)) {
 	args, started := proc(a.PID)
 	if cmd, ok := restore.ClaudeResume(args, a.SessionID); ok && len(args) > 0 {
-		status.SetResume(st, paneID, status.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started})
+		logErr("recording the resume command", status.SetResume(st, paneID, status.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started}))
 	}
 }

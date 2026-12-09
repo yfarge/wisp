@@ -75,7 +75,7 @@ func Create(st *store.Store, w *Worktree) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
 	var n int
 	if err := tx.QueryRow("SELECT COUNT(*) FROM worktrees WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
@@ -112,7 +112,7 @@ func CreateInTask(st *store.Store, w *Worktree, folder string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	var n int
 	if err := tx.QueryRow("SELECT COUNT(*) FROM worktrees WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
 		return err
@@ -238,7 +238,7 @@ func Delete(st *store.Store, w *Worktree) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	if _, err := tx.Exec("DELETE FROM setup_runs WHERE worktree_id = ?", w.ID); err != nil {
 		return err
 	}

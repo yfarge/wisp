@@ -43,14 +43,18 @@ func TestADonePaneIsSeenOnlyWhenYouLookAtIt(t *testing.T) {
 	}
 
 	// What the hook does once the picker passed through l to a.
-	s.wisp(s.home, "pane", "seen", pane)
+	if _, err := s.wisp(s.home, "pane", "seen", pane); err != nil {
+		t.Fatal(err)
+	}
 	if got := s.paneStatus(pane); got != "done" {
 		t.Errorf("after passing through, status = %q, want done", got)
 	}
 
 	client := s.tmux("list-clients", "-F", "#{client_name}")
 	s.tmux("switch-client", "-c", client, "-t", "=l")
-	s.wisp(s.home, "pane", "seen", pane)
+	if _, err := s.wisp(s.home, "pane", "seen", pane); err != nil {
+		t.Fatal(err)
+	}
 	if got := s.paneStatus(pane); got != "idle" {
 		t.Errorf("after looking, status = %q, want idle", got)
 	}
@@ -151,8 +155,12 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
-	status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID})
-	status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"})
+	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
+		t.Fatal(err)
+	}
 
 	noProc := func(int) ([]string, string) { return nil, "" }
 	learnAgent(st, "p1", claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
@@ -244,7 +252,9 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	pane := s.pane("feat", "backend:terminal")
-	s.wisp(s.home, "pane", "register", pane)
+	if _, err := s.wisp(s.home, "pane", "register", pane); err != nil {
+		t.Fatal(err)
+	}
 	session := "(SELECT id FROM tasks WHERE tmux_name = 'feat')"
 	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
 	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")

@@ -125,9 +125,10 @@ func captureSnapshots(st *store.Store, procs []restore.Proc) {
 		w.Panes = append(w.Panes, restore.Pane{ID: wsPane, Dir: f[8], Command: restore.ForegroundCommand(pid, procs), Active: f[10] == "1"})
 	}
 	for _, sid := range order {
-		session.Save(st, sid, *snaps[sid])
+		_, err := session.Save(st, sid, *snaps[sid])
+		logErr("saving the snapshot of "+sid, err)
 	}
-	session.MarkGone(st, live, server)
+	logErr("marking sessions gone", session.MarkGone(st, live, server))
 }
 
 // clearExitedOwners forgets the resume command of each live pane whose
@@ -158,7 +159,7 @@ func clearExitedOwners(st *store.Store, procs []restore.Proc, live map[string]tm
 			continue // it exited after ps -A, perhaps with its pane: the next check tells
 		}
 		if !alive[r.OwnerPID] || (r.OwnerStarted != "" && !sameStart(r.OwnerStarted, now)) {
-			status.ClearResume(st, r.PaneID)
+			logErr("clearing the resume of "+r.PaneID, status.ClearResume(st, r.PaneID))
 		}
 	}
 }
@@ -214,9 +215,9 @@ func recordClaude(st *store.Store, target string, in claude.Input) {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	status.SetResume(st, p.WsPane, status.Resume{
+	logErr("recording the resume command", status.SetResume(st, p.WsPane, status.Resume{
 		Command: cmd, Cwd: cwd, OwnerPID: owner, OwnerStarted: startTimes([]int{owner})[owner],
-	})
+	}))
 }
 
 // setResume is `wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>`
@@ -385,7 +386,7 @@ func exists(p string) bool {
 // rebuild creates a session from its snapshot: its windows, splits and
 // layouts, each pane tagged with its old @ws_pane, [[windows]] commands
 // run, other commands typed but not run. Agents are returned to start.
-func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap restore.Snapshot, recs map[string]*restore.Record, hasSetup func(*task.Worktree) bool) ([]agentStart, error) {
+func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap restore.Snapshot, recs map[string]*restore.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
 	w := members[0]
 	name := w.SessionName()
 	cfgWindows := map[string]string{}
@@ -394,7 +395,6 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 		cfgWindows[win.Name] = win.Command
 		waits[win.Name] = win.WaitForSetup
 	}
-	var starts []agentStart
 	// The session gets its @ws_session only once each pane has its old
 	// @ws_pane. Until then tmux's hooks skip it: they'd give the new panes
 	// ids of their own and save a snapshot of a half-built session.
@@ -406,12 +406,23 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 	}
 	var commands []paneCommand
 	defer func() {
-		tmux.SetSessionOption(name, "@ws_session", w.TaskID)
+		fail := func(err error) {
+			if retErr == nil {
+				retErr = err
+			}
+		}
+		if err := tmux.SetSessionOption(name, "@ws_session", w.TaskID); err != nil {
+			fail(fmt.Errorf("tagging %s: %v", name, err))
+		}
 		for _, c := range commands {
+			var err error
 			if c.run {
-				runIn(c.pane, c.text)
+				err = runIn(c.pane, c.text)
 			} else {
-				tmux.TypeText(c.pane, c.text)
+				err = tmux.TypeText(c.pane, c.text)
+			}
+			if err != nil {
+				fail(fmt.Errorf("typing in %s: %v", c.pane, err))
 			}
 		}
 	}()
@@ -464,7 +475,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			tmuxPanes = append(tmuxPanes, id)
 		}
 		if len(tmuxPanes) > 1 {
-			tmux.Run("select-layout", "-t", windowID, win.Layout)
+			_ = tmux.Run("select-layout", "-t", windowID, win.Layout) // cosmetic: panes keep their default layout
 		}
 		activePane := ""
 		for i, p := range win.Panes {
@@ -474,12 +485,20 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			// again, so the 5-second check doesn't clear it as exited.
 			switch plan.Kind {
 			case restore.Resume:
-				status.MarkRestore(st, p.ID, status.RestoreTried)
+				if err := status.MarkRestore(st, p.ID, status.RestoreTried); err != nil {
+					return starts, fmt.Errorf("marking %s restored: %v", p.ID, err)
+				}
 			case restore.Fresh:
-				status.ClearResume(st, p.ID)
+				if err := status.ClearResume(st, p.ID); err != nil {
+					return starts, fmt.Errorf("clearing the resume of %s: %v", p.ID, err)
+				}
 			}
-			tmux.SetPaneOption(tp, "@ws_pane", p.ID)
-			status.Register(st, status.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID})
+			if err := tmux.SetPaneOption(tp, "@ws_pane", p.ID); err != nil {
+				return starts, fmt.Errorf("tagging pane %s: %v", tp, err)
+			}
+			if err := status.Register(st, status.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}); err != nil {
+				return starts, fmt.Errorf("registering %s: %v", p.ID, err)
+			}
 			switch plan.Kind {
 			case restore.Run:
 				cmd := plan.Command
@@ -509,14 +528,14 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			}
 		}
 		if activePane != "" {
-			tmux.Run("select-pane", "-t", activePane)
+			_ = tmux.Run("select-pane", "-t", activePane) // cosmetic: focus
 		}
 		if win.Active {
 			activeWindow = windowID
 		}
 	}
 	if activeWindow != "" {
-		tmux.Run("select-window", "-t", activeWindow)
+		_ = tmux.Run("select-window", "-t", activeWindow) // cosmetic: focus
 	}
 	return starts, nil
 }
@@ -529,13 +548,16 @@ func startAgents(st *store.Store, starts []agentStart, sum *summary) {
 		if i > 0 && i%agentBatch == 0 {
 			time.Sleep(2 * time.Second)
 		}
-		runIn(s.tmuxPane, s.plan.Command)
+		if err := runIn(s.tmuxPane, s.plan.Command); err != nil {
+			sum.problems = append(sum.problems, fmt.Sprintf("starting the agent in %s: %v", s.tmuxPane, err))
+			continue
+		}
 		if s.plan.Kind == restore.Resume {
 			sum.resumed++
 			cmd := exec.Command(exe(), "_watch-agent", s.paneID, s.tmuxPane, s.fresh)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			if cmd.Start() == nil {
-				cmd.Process.Release()
+				_ = cmd.Process.Release() // only errors if already released; the child runs on
 			}
 		} else {
 			sum.fresh = append(sum.fresh, s.reason)
@@ -562,9 +584,9 @@ func RunWatchAgent(args []string) {
 	if r, _ := status.GetResume(st, args[0]); r.RestoreState != status.RestoreTried {
 		return // re-recorded since: the resume worked
 	}
-	status.MarkRestore(st, args[0], status.RestoreFailed)
+	logErr("marking the restore failed", status.MarkRestore(st, args[0], status.RestoreFailed))
 	if args[2] != "" {
-		runIn(args[1], args[2])
+		logErr("starting a fresh agent", runIn(args[1], args[2]))
 	}
 }
 

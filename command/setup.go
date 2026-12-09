@@ -157,7 +157,8 @@ func runInWindow(id int64, name string) {
 	pane := os.Getenv("TMUX_PANE")
 	setStatus := func(s status.Status, reason string) {
 		if pane != "" {
-			report(st, pane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup}, s == status.NeedsYou)
+			_, err := report(st, pane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup}, s == status.NeedsYou)
+			logErr("reporting setup status", err)
 		}
 	}
 	for {
@@ -207,7 +208,7 @@ func waitKey(keys string) byte {
 	}
 	if saved, err := stty("-g"); err == nil {
 		if _, err := stty("-icanon", "-echo", "min", "1"); err == nil {
-			defer stty(saved)
+			defer func() { _, _ = stty(saved) }() // best-effort terminal restore; nowhere to report it
 		}
 	}
 	b := make([]byte, 1)

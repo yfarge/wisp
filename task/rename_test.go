@@ -27,12 +27,20 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 	st := testStore(t)
 	b := taskWorktree("backend", "ENG-1")
 	f := taskWorktree("frontend", "ENG-1")
-	CreateInTask(st, b, "/tmp/worktrees/ENG-1")
-	CreateInTask(st, f, "/tmp/worktrees/ENG-1")
+	if err := CreateInTask(st, b, "/tmp/worktrees/ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateInTask(st, f, "/tmp/worktrees/ENG-1"); err != nil {
+		t.Fatal(err)
+	}
 	snap, _ := json.Marshal(restore.Snapshot{Windows: []restore.Window{{Name: "backend:editor", Panes: []restore.Pane{
 		{ID: "p1", Dir: "/tmp/worktrees/ENG-1/backend/apps"}, {ID: "p2", Dir: "/tmp/other"}}}}})
-	st.DB.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", string(snap), b.TaskID)
-	st.DB.Exec(`INSERT INTO panes (id, task_id, resume_command, resume_cwd) VALUES ('p1', ?, '["claude"]', '/tmp/worktrees/ENG-1')`, b.TaskID)
+	if _, err := st.DB.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", string(snap), b.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO panes (id, task_id, resume_command, resume_cwd) VALUES ('p1', ?, '["claude"]', '/tmp/worktrees/ENG-1')`, b.TaskID); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := Rename(st, b.TaskID, "ENG-2", "ENG-2", "/tmp/worktrees/ENG-1", "/tmp/worktrees/ENG-2"); err != nil {
 		t.Fatal(err)
@@ -45,11 +53,15 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 		}
 	}
 	var raw, cwd string
-	st.DB.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", b.TaskID).Scan(&raw)
+	if err := st.DB.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", b.TaskID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(raw, `"/tmp/worktrees/ENG-2/backend/apps"`) || !strings.Contains(raw, `"/tmp/other"`) {
 		t.Errorf("snapshot = %s", raw)
 	}
-	st.DB.QueryRow("SELECT resume_cwd FROM panes WHERE id = 'p1'").Scan(&cwd)
+	if err := st.DB.QueryRow("SELECT resume_cwd FROM panes WHERE id = 'p1'").Scan(&cwd); err != nil {
+		t.Fatal(err)
+	}
 	if cwd != "/tmp/worktrees/ENG-2" {
 		t.Errorf("resume_cwd = %q", cwd)
 	}
@@ -74,10 +86,16 @@ func TestRenameConflictsListsEveryCollision(t *testing.T) {
 	st := testStore(t)
 	b := taskWorktree("backend", "ENG-1")
 	f := taskWorktree("frontend", "ENG-1")
-	CreateInTask(st, b, "/tmp/worktrees/ENG-1")
-	CreateInTask(st, f, "/tmp/worktrees/ENG-1")
+	if err := CreateInTask(st, b, "/tmp/worktrees/ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateInTask(st, f, "/tmp/worktrees/ENG-1"); err != nil {
+		t.Fatal(err)
+	}
 	mustCreate(t, st, newWorktree("frontend", "ENG-2"))
-	CreateInTask(st, taskWorktree("tools", "ENG-3"), "/tmp/worktrees/ENG-3")
+	if err := CreateInTask(st, taskWorktree("tools", "ENG-3"), "/tmp/worktrees/ENG-3"); err != nil {
+		t.Fatal(err)
+	}
 
 	members := []*Worktree{b, f}
 	got := strings.Join(RenameConflicts(st, members, "ENG-2", "ENG-2"), "; ")
