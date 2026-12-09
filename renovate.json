@@ -41,10 +41,29 @@
       ],
       "groupName": "Go modules",
       "semanticCommitType": "chore"
+    },
+    {
+      "description": "Merge minor and patch updates once CI passes",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "A minor bump below 1.0 can break things: leave it for review",
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchCurrentVersion": "/^v?0\\./",
+      "automerge": false
     }
   ],
   "postUpdateOptions": [
     "gomodTidy",
     "gomodUpdateImportPaths"
-  ]
+  ],
+  "platformAutomerge": false
 }
