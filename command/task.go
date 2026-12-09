@@ -278,8 +278,14 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			CreatedAt: time.Now().UTC(), TaskName: name, Folder: folder, InTask: true,
 		}
 		// The repo's worktree of the same name from the old layout holds
-		// the branch; it joins the task when wisp migrate moves it.
+		// the branch; it joins the task when wisp migrate moves it. A record
+		// already in this task is another add's that got there first, after
+		// the task's repos were read: the repo is in the task.
 		if existing, _ := task.Resolve(st, w.Qualified(), ""); existing != nil {
+			if existing.InTask && existing.Folder == folder {
+				fmt.Printf("wisp: %s is already in %s\n", repo, name)
+				continue
+			}
 			fatal("%s is in the old layout: run wisp migrate first", w.Qualified())
 		}
 		if exists(w.Path) {
