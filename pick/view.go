@@ -130,9 +130,9 @@ func (m *Model) viewList(lw, h int) string {
 			if m.inAgents {
 				hl = softBg
 			}
-			line = hl.Render(pad(line, lw))
+			line = highlight(hl, line, lw)
 			if second != "" {
-				second = hl.Render(pad(second, lw))
+				second = highlight(hl, second, lw)
 			}
 			// The cursor is the row's last line, so crop keeps both in view.
 			cursor = len(lines)
@@ -242,7 +242,7 @@ func (m *Model) viewDetail(rw, h int) string {
 			line := marker + icon(a.Status, a.Reason) + " " + bold.Render(trunc(title, rw-len(when)-len(window)-8)) + dim.Render(window)
 			line += strings.Repeat(" ", max(1, rw-lipgloss.Width(line)-len(when))) + statusStyle(a.Status).Render(when)
 			if chosen {
-				line = selBg.Render(pad(line, rw))
+				line = highlight(selBg, line, rw)
 			}
 			r = append(r, line)
 			if a.Status == status.NeedsYou && a.Reason != "" {
@@ -387,6 +387,18 @@ func helpText() string {
   ` + bold.Render("Anywhere") + `
   ?             close this           esc q   back to where you were
 `
+}
+
+// highlight pads s to w and lights it with bg's background. Each coloured
+// part of s ends in a reset, which ends the background too, so the
+// background is set again after every one.
+func highlight(bg lipgloss.Style, s string, w int) string {
+	on, _, _ := strings.Cut(bg.Render("x"), "x") // no colour, no code
+	s = pad(s, w)
+	if on != "" {
+		s = strings.ReplaceAll(s, "\x1b[0m", "\x1b[0m"+on)
+	}
+	return bg.Render(s)
 }
 
 // crop keeps the cursor line in view.
