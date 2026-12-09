@@ -148,4 +148,11 @@ CREATE INDEX setup_runs_worktree ON setup_runs(worktree_id, started_at);
 ALTER TABLE panes ADD COLUMN title_pending TEXT;
 ALTER TABLE panes ADD COLUMN title_set TEXT;
 `},
+	{8, "conversation-title-reminders", `
+-- title_goal: the task's goal when wisp last reminded the pane's agent to
+-- name its conversation, or the agent named it; NULL until then. A new goal
+-- brings a new reminder. title_set no longer keeps a /rename: an agent's
+-- name always replaces it.
+ALTER TABLE panes ADD COLUMN title_goal TEXT;
+`},
 }

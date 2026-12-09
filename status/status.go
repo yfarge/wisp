@@ -473,23 +473,43 @@ func SaveAgent(st *store.Store, paneID string, a AgentInfo) error {
 // the same conversation keeps them.
 func NewConversation(st *store.Store, paneID string, a AgentInfo) error {
 	if _, err := st.DB.Exec(`UPDATE panes SET transcript_path = NULL, title = NULL, recap = NULL,
-		recap_at = NULL, last_prompt = NULL, last_reply = NULL, title_pending = NULL, title_set = NULL
+		recap_at = NULL, last_prompt = NULL, last_reply = NULL, title_pending = NULL, title_set = NULL,
+		title_goal = NULL
 		WHERE id = ? AND ? != '' AND COALESCE(agent_session_id, '') != ?`, paneID, a.SessionID, a.SessionID); err != nil {
 		return err
 	}
 	return SaveAgent(st, paneID, a)
 }
 
-// Titles is wisp's part in naming a pane's conversation: the name its
-// agent asked for, not set yet, and the last name wisp set.
-type Titles struct{ Pending, Set string }
+// Titles is wisp's part in naming a pane's conversation.
+type Titles struct {
+	Pending string // the name its agent asked for, not set yet
+	Shown   string // the name the picker shows now
+	Goal    string // the task's goal: its outcome line before " · "
+	// Checked is whether the agent was reminded of, or set, the name since
+	// the conversation began, and CheckedGoal the task's goal then.
+	Checked     bool
+	CheckedGoal string
+}
 
 // GetTitles reads a pane's Titles.
 func GetTitles(st *store.Store, paneID string) (Titles, error) {
 	var t Titles
-	err := st.DB.QueryRow(`SELECT COALESCE(title_pending, ''), COALESCE(title_set, '')
-		FROM panes WHERE id = ?`, paneID).Scan(&t.Pending, &t.Set)
+	var about string
+	err := st.DB.QueryRow(`SELECT COALESCE(p.title_pending, ''), COALESCE(p.title, ''),
+		COALESCE(t.about, ''), p.title_goal IS NOT NULL, COALESCE(p.title_goal, '')
+		FROM panes p JOIN tasks t ON t.id = p.task_id WHERE p.id = ?`, paneID).
+		Scan(&t.Pending, &t.Shown, &about, &t.Checked, &t.CheckedGoal)
+	goal, _, _ := strings.Cut(about, " · ")
+	t.Goal = strings.TrimSpace(goal)
 	return t, err
+}
+
+// TitleChecked records that the pane's agent was reminded to name its
+// conversation while the task's goal was goal.
+func TitleChecked(st *store.Store, paneID, goal string) error {
+	_, err := st.DB.Exec(`UPDATE panes SET title_goal = ? WHERE id = ?`, goal, paneID)
+	return err
 }
 
 // AskTitle records the name a pane's agent asked for.
@@ -503,12 +523,6 @@ func AskTitle(st *store.Store, paneID, title string) error {
 func TitleSet(st *store.Store, paneID, title string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET title = ?, title_set = ?, title_pending = NULL WHERE id = ?`,
 		title, title, paneID)
-	return err
-}
-
-// DropTitle forgets an ask that won't be set.
-func DropTitle(st *store.Store, paneID string) error {
-	_, err := st.DB.Exec(`UPDATE panes SET title_pending = NULL WHERE id = ?`, paneID)
 	return err
 }
 

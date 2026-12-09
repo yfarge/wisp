@@ -77,33 +77,66 @@ func TestAnAgentNamesItsConversationOnTheUsersNextMessage(t *testing.T) {
 	}
 }
 
-// A name the user gives with /rename stays: wisp tells it from its own by
-// the last name it set.
-func TestTheUsersRenameWinsOverTheAgentsName(t *testing.T) {
-	s, pane := titleSandbox(t, "")
-	if out, err := s.asAgent(pane, s.home, "title", "Notification layout"); err != nil {
+// The agent keeps its conversation's name current, so its name replaces any
+// earlier one, a /rename's included.
+func TestAnAgentsNameReplacesARename(t *testing.T) {
+	s, pane := titleSandbox(t, `{"type":"custom-title","customTitle":"fix-redis-flag-server-setup"}`+"\n")
+	s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`) // the first message's reminder
+
+	out, err := s.asAgent(pane, s.home, "title", "Notification layout")
+	if err != nil || !strings.Contains(out, "next message") {
 		t.Fatalf("wisp title: %v\n%s", err, out)
 	}
-	s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`)
-	// Claude Code records the hook's name, as it records /rename's.
-	s.write("c.jsonl", `{"type":"custom-title","customTitle":"Notification layout"}`+"\n")
+	if got := sessionTitle(t, s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`)); got != "Notification layout" {
+		t.Errorf("the next message's hook set %q", got)
+	}
+}
 
-	// wisp's own name may be changed.
-	if out, err := s.asAgent(pane, s.home, "title", "Title hook"); err != nil || !strings.Contains(out, "next message") {
-		t.Fatalf("renaming wisp's name: %v\n%s", err, out)
+// reminder is the context a hook's answer adds for the agent, "" for none.
+func reminder(t *testing.T, answer string) string {
+	t.Helper()
+	if answer == "" {
+		return ""
 	}
-	// The user renames before their next message: theirs stays.
-	s.write("c.jsonl", `{"type":"custom-title","customTitle":"Notification layout"}`+"\n"+
-		`{"type":"custom-title","customTitle":"Mine"}`+"\n")
-	if answer := s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`); answer != "" {
-		t.Errorf("the hook renamed the user's conversation: %s", answer)
+	var a struct {
+		Specific struct {
+			Event   string `json:"hookEventName"`
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
 	}
-	out, err := s.asAgent(pane, s.home, "title", "Another")
-	if err != nil || !strings.Contains(out, `"Mine"`) {
-		t.Errorf("an agent naming a conversation the user named: %v\n%s", err, out)
+	if err := json.Unmarshal([]byte(answer), &a); err != nil || a.Specific.Event != "UserPromptSubmit" {
+		t.Fatalf("the hook answered %q", answer)
 	}
-	if answer := s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`); answer != "" {
-		t.Errorf("the hook renamed the user's conversation: %s", answer)
+	return a.Specific.Context
+}
+
+// Agents forget to rename, so wisp reminds one with the user's message: the
+// first it sees in a conversation, and the first after the task's goal
+// changes. A change of state alone doesn't need a new name.
+func TestWispRemindsTheAgentToNameItsConversation(t *testing.T) {
+	s, pane := titleSandbox(t, `{"type":"ai-title","aiTitle":"Wayfinder map"}`+"\n")
+
+	first := reminder(t, s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`))
+	if !strings.Contains(first, `"Wayfinder map"`) || !strings.Contains(first, "wisp title") {
+		t.Errorf("the first message's reminder: %q", first)
+	}
+	if again := s.claudeHook(pane, "UserPromptSubmit", `"prompt":"and again"`); again != "" {
+		t.Errorf("reminded twice: %s", again)
+	}
+
+	if out, err := s.asAgent(pane, s.home, "about", "feat", "Fix export timeouts · exploring"); err != nil {
+		t.Fatalf("wisp about: %v\n%s", err, out)
+	}
+	changed := reminder(t, s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`))
+	if !strings.Contains(changed, `"Fix export timeouts"`) || !strings.Contains(changed, "wisp title") {
+		t.Errorf("the reminder after the goal changed: %q", changed)
+	}
+
+	if out, err := s.asAgent(pane, s.home, "about", "feat", "Fix export timeouts · PR open"); err != nil {
+		t.Fatalf("wisp about: %v\n%s", err, out)
+	}
+	if again := s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`); again != "" {
+		t.Errorf("reminded after only the state changed: %s", again)
 	}
 }
 
