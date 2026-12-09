@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # Keep the actions in .github/workflows current; one pull request a week
+  # for all of them.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
