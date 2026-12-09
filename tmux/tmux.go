@@ -219,19 +219,6 @@ func SendLine(pane, text string) error {
 	return Run("send-keys", "-t", pane, "Enter")
 }
 
-// outputOrError is Output with tmux's complaint in the error.
-func outputOrError(args ...string) (string, error) {
-	out, err := command(args...).Output()
-	if err != nil {
-		msg := ""
-		if ee, ok := err.(*exec.ExitError); ok {
-			msg = strings.TrimSpace(string(ee.Stderr))
-		}
-		return "", fmt.Errorf("tmux %s: %v: %s", args[0], err, msg)
-	}
-	return strings.TrimRight(string(out), "\n"), nil
-}
-
 // RunInWindow opens a window in the background whose process is shellCmd,
 // so the window closes when the command exits. env is set in the window
 // (a new window takes the tmux server's environment, not the caller's).
@@ -386,7 +373,7 @@ func SwitchToPane(pane string) error {
 	if err := Run("switch-client", "-t", pane); err != nil {
 		return err
 	}
-	Run("select-window", "-t", pane)
+	_ = Run("select-window", "-t", pane) // best-effort: the select-pane below is what's reported
 	return Run("select-pane", "-t", pane)
 }
 

@@ -157,12 +157,12 @@ var (
 // covers reports whether a rule's tool name takes tool: its own name, and
 // Edit and Read for their families.
 func covers(ruleTool, tool string) bool {
-	switch {
-	case ruleTool == tool:
+	switch ruleTool {
+	case tool:
 		return true
-	case ruleTool == "Edit":
+	case "Edit":
 		return slices.Contains(editTools, tool)
-	case ruleTool == "Read":
+	case "Read":
 		return slices.Contains(readTools, tool)
 	}
 	return false

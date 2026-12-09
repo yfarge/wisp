@@ -97,15 +97,18 @@ func LatestBackup(dbPath string) (string, error) {
 // pages are written under SQLite's locks, and every process that has it
 // open sees the backup from its next read. One that won't open (damaged,
 // or written by another wisp build) is replaced as a file.
-func Restore(dbPath, backup string) (string, error) {
+func Restore(dbPath, backup string) (replaced string, err error) {
 	stamp := time.Now().Format("20060102-150405")
 	existed := exists(dbPath)
 	st, err := Open(dbPath)
 	if err != nil {
 		return replaceFile(dbPath, backup, stamp)
 	}
-	defer st.Close()
-	replaced := ""
+	defer func() {
+		if cerr := st.Close(); cerr != nil && err == nil {
+			err = fmt.Errorf("closing the restored database: %w", cerr)
+		}
+	}()
 	if existed {
 		replaced = dbPath + ".replaced-" + stamp
 		if _, err := st.DB.Exec("VACUUM INTO ?", replaced); err != nil {
@@ -119,12 +122,16 @@ func Restore(dbPath, backup string) (string, error) {
 }
 
 // restoreFrom overwrites the database with backup's pages.
-func (s *Store) restoreFrom(backup string) error {
+func (s *Store) restoreFrom(backup string) (err error) {
 	conn, err := s.DB.Conn(context.Background())
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() {
+		if cerr := conn.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 	return conn.Raw(func(driverConn any) error {
 		restorer, ok := driverConn.(interface {
 			NewRestore(string) (*sqlite.Backup, error)
@@ -137,7 +144,7 @@ func (s *Store) restoreFrom(backup string) error {
 			return err
 		}
 		if _, err := b.Step(-1); err != nil {
-			b.Finish()
+			_ = b.Finish() // the Step error is the one worth returning
 			return err
 		}
 		return b.Finish()
@@ -152,7 +159,7 @@ func (s *Store) restoreFrom(backup string) error {
 func replaceFile(dbPath, backup, stamp string) (string, error) {
 	incoming := dbPath + ".restoring-" + stamp
 	if err := copySynced(backup, incoming); err != nil {
-		os.Remove(incoming)
+		_ = os.Remove(incoming) // best-effort: the copy error is the one returned
 		return "", err
 	}
 
@@ -162,17 +169,17 @@ func replaceFile(dbPath, backup, stamp string) (string, error) {
 	if err := os.Link(dbPath, replaced); errors.Is(err, os.ErrNotExist) {
 		replaced = ""
 	} else if err != nil {
-		os.Remove(incoming)
+		_ = os.Remove(incoming) // best-effort cleanup on an error path
 		return "", err
 	}
 	for _, suffix := range []string{"-wal", "-shm"} {
 		if err := os.Rename(dbPath+suffix, dbPath+".replaced-"+stamp+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			os.Remove(incoming)
+			_ = os.Remove(incoming) // best-effort cleanup on an error path
 			return "", err
 		}
 	}
 	if err := os.Rename(incoming, dbPath); err != nil {
-		os.Remove(incoming)
+		_ = os.Remove(incoming) // best-effort cleanup on an error path
 		return "", err
 	}
 	return replaced, nil
@@ -184,17 +191,17 @@ func copySynced(from, to string) error {
 	if err != nil {
 		return err
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }() // read-only: nothing to lose on close
 	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
+		_ = dst.Close() // the copy error is the one returned
 		return err
 	}
 	if err := dst.Sync(); err != nil {
-		dst.Close()
+		_ = dst.Close() // the sync error is the one returned
 		return err
 	}
 	return dst.Close()

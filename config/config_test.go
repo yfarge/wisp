@@ -93,9 +93,13 @@ unknown_key = true
 
 	_, err := LoadFromPath(configPath)
 
-	w.Close()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
-	io.Copy(&buf, r)
+	if _, err := io.Copy(&buf, r); err != nil {
+		t.Fatal(err)
+	}
 	os.Stderr = oldStderr
 
 	if err != nil {
@@ -135,9 +139,13 @@ after-worktree-create = ["npm install"]
 
 	_, err := LoadFromPath(configPath)
 
-	w.Close()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
-	io.Copy(&buf, r)
+	if _, err := io.Copy(&buf, r); err != nil {
+		t.Fatal(err)
+	}
 	os.Stderr = oldStderr
 
 	if err != nil {
@@ -186,7 +194,9 @@ setup = ["pnpm install", "pnpm setup:cert"]
 
 func TestConfiguredWindowsReplaceTheDefaultsWhole(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte("[[windows]]\nname = \"claude\"\n\n[[windows]]\nname = \"shell\"\n"), 0o644)
+	if err := os.WriteFile(path, []byte("[[windows]]\nname = \"claude\"\n\n[[windows]]\nname = \"shell\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg, err := LoadFromPath(path)
 	if err != nil {
@@ -211,12 +221,16 @@ func TestRestoreAllowDefaultsToClaudeAndOmp(t *testing.T) {
 	if strings.Join(cfg.Restore.Allow, ",") != "claude,omp" {
 		t.Errorf("default allow = %q", cfg.Restore.Allow)
 	}
-	os.WriteFile(path, []byte("[restore]\nallow = [\"claude\", \"aider\"]\n"), 0o644)
+	if err := os.WriteFile(path, []byte("[restore]\nallow = [\"claude\", \"aider\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfg, _ = LoadFromPath(path)
 	if strings.Join(cfg.Restore.Allow, ",") != "claude,aider" {
 		t.Errorf("configured allow = %q", cfg.Restore.Allow)
 	}
-	os.WriteFile(path, []byte("[restore]\nallow = [\"aider\"]\n"), 0o644)
+	if err := os.WriteFile(path, []byte("[restore]\nallow = [\"aider\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfg, _ = LoadFromPath(path)
 	if strings.Join(cfg.Restore.Allow, ",") != "aider" {
 		t.Errorf("a shorter allow list = %q, want just aider", cfg.Restore.Allow)
@@ -249,7 +263,9 @@ func TestTasksDirIsRead(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	path := filepath.Join(home, "config.toml")
-	os.WriteFile(path, []byte("tasks_dir = \"~/work\"\n"), 0o644)
+	if err := os.WriteFile(path, []byte("tasks_dir = \"~/work\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := LoadFromPath(path)
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +279,9 @@ func TestWorktreeDirIsOnlyTheOldRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	path := filepath.Join(home, "config.toml")
-	os.WriteFile(path, []byte("worktree_dir = \"~/worktrees\"\n"), 0o644)
+	if err := os.WriteFile(path, []byte("worktree_dir = \"~/worktrees\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := LoadFromPath(path)
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +298,9 @@ func TestTaskSettingsIsReadWithTheHomeExpanded(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	path := filepath.Join(home, "config.toml")
-	os.WriteFile(path, []byte("[task]\nsettings = \"~/work/.claude/settings.json\"\n"), 0o644)
+	if err := os.WriteFile(path, []byte("[task]\nsettings = \"~/work/.claude/settings.json\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := LoadFromPath(path)
 	if err != nil {
 		t.Fatal(err)
@@ -294,7 +314,9 @@ func TestClaudeSettingsIsIgnoredWithAWarning(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	path := filepath.Join(home, "config.toml")
-	os.WriteFile(path, []byte("[task]\nclaude_settings = \"~/work/.claude/settings.json\"\n"), 0o644)
+	if err := os.WriteFile(path, []byte("[task]\nclaude_settings = \"~/work/.claude/settings.json\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	old := os.Stderr
 	r, w, _ := os.Pipe()
@@ -322,8 +344,12 @@ func TestClaudeSettingsIsIgnoredWithAWarning(t *testing.T) {
 func TestMoveDirMovesTheConfigAndItsOwnPaths(t *testing.T) {
 	base := t.TempDir()
 	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
-	os.MkdirAll(filepath.Join(old, "scripts"), 0o755)
-	os.WriteFile(filepath.Join(old, "scripts", "backend.sh"), []byte("#!/bin/sh\n"), 0o755)
+	if err := os.MkdirAll(filepath.Join(old, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "scripts", "backend.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	os.WriteFile(filepath.Join(old, "config.toml"), []byte(
 		"setup = [\"~/.config/ws/scripts/backend.sh\", \""+old+"/scripts/x.sh\", \"~/.config/wsx/y\"]\n"), 0o644)
 	if err := MoveDir(old, nw, "~/.config/ws", "~/.config/wisp"); err != nil {
@@ -358,9 +384,13 @@ func loadWarning(t *testing.T, content string) (*Config, string) {
 	r, w, _ := os.Pipe()
 	os.Stderr = w
 	cfg, err := LoadFromPath(configPath)
-	w.Close()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
-	io.Copy(&buf, r)
+	if _, err := io.Copy(&buf, r); err != nil {
+		t.Fatal(err)
+	}
 	os.Stderr = oldStderr
 	if err != nil {
 		t.Fatal(err)

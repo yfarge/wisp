@@ -120,7 +120,7 @@ func purgeLocked(trashDir string, log io.Writer) (busy bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }() // only holds the flock; nothing written
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return true, nil
@@ -138,14 +138,14 @@ func purgeLocked(trashDir string, log io.Writer) (busy bool, err error) {
 		var first error
 		for _, p := range pending {
 			if e := removeTree(p); e != nil {
-				fmt.Fprintf(log, "%s %s: %v\n", time.Now().Format(time.RFC3339), p, e)
+				_, _ = fmt.Fprintf(log, "%s %s: %v\n", time.Now().Format(time.RFC3339), p, e) // the log is best-effort; e is returned via first
 				if first == nil {
 					first = e
 				}
 				continue
 			}
 			deleted++
-			fmt.Fprintf(log, "%s %s: deleted\n", time.Now().Format(time.RFC3339), p)
+			_, _ = fmt.Fprintf(log, "%s %s: deleted\n", time.Now().Format(time.RFC3339), p) // best-effort log
 		}
 		if deleted > 0 {
 			continue // round again: what's left, and what arrived meanwhile
@@ -192,10 +192,12 @@ func trashEntries(trashDir string) []string {
 // links. os.RemoveAll then deletes relative to open folders, never
 // through a link, even if the tree changes while it works.
 func removeTree(p string) error {
-	filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
+	// The walk callback never returns an error, and a failed chmod is
+	// best-effort: RemoveAll below reports whatever it leaves undeletable.
+	_ = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			if fi, err := d.Info(); err == nil && fi.Mode().Perm()&0o700 != 0o700 {
-				os.Chmod(path, fi.Mode().Perm()|0o700)
+				_ = os.Chmod(path, fi.Mode().Perm()|0o700)
 			}
 		}
 		return nil

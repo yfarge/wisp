@@ -142,8 +142,12 @@ func TestDecideCompoundCommands(t *testing.T) {
 func TestDecideCdWithinTheRepoNeedsNoRule(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "feat", "backend")
-	os.MkdirAll(filepath.Join(repo, "lib"), 0o755)
-	os.MkdirAll(filepath.Join(root, "feat", "frontend"), 0o755)
+	if err := os.MkdirAll(filepath.Join(repo, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "feat", "frontend"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	p := Permissions{Allow: []string{"Bash(make *)", "Bash(git status)"}}
 	cases := []struct {
 		cwd, command, want string
@@ -236,10 +240,18 @@ func TestDecidePathAnchors(t *testing.T) {
 func TestDecideFollowsSymlinks(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
-	os.MkdirAll(filepath.Join(repo, "src"), 0o755)
-	os.MkdirAll(filepath.Join(root, "secret"), 0o755)
-	os.WriteFile(filepath.Join(root, "secret", "key"), []byte("k"), 0o600)
-	os.Symlink(filepath.Join(root, "secret", "key"), filepath.Join(repo, "src", "key"))
+	if err := os.MkdirAll(filepath.Join(repo, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "secret"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "secret", "key"), []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "secret", "key"), filepath.Join(repo, "src", "key")); err != nil {
+		t.Fatal(err)
+	}
 	// The link is inside src, but what it reads isn't: no allow.
 	s := rules([]string{"Read(src/**)"}, nil, nil)
 	if got := Decide(s, "Read", map[string]any{"file_path": filepath.Join(repo, "src", "key")}, repo); got != "" {
@@ -269,8 +281,12 @@ func TestDecideIgnoresWhatItDoesntKnow(t *testing.T) {
 func TestDecideAppliesPathRulesToTheFilesABashCommandNames(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "backend")
-	os.MkdirAll(filepath.Join(repo, "migrations"), 0o755)
-	os.WriteFile(filepath.Join(repo, "prod.env"), []byte("x"), 0o600)
+	if err := os.MkdirAll(filepath.Join(repo, "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "prod.env"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	p := Permissions{
 		Allow: []string{"Bash(cat *)", "Bash(make *)", "Bash(tee *)", "Bash(pnpm --filter @acme/* run jest:*)", "Bash(git *)", "Bash(echo *)"},
 		Deny:  []string{"Read(.env)", "Read(*.env)", "Edit(/migrations/**)"},
@@ -420,10 +436,16 @@ func runProbes(t *testing.T, repo string, cases []probe) {
 func probeRepo(t *testing.T) (repo, other string) {
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	repo = filepath.Join(root, "backend")
-	os.MkdirAll(filepath.Join(repo, "sub"), 0o755)
-	os.WriteFile(filepath.Join(repo, ".env"), []byte("x"), 0o600)
+	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	other = filepath.Join(root, "other")
-	os.MkdirAll(other, 0o755)
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return repo, other
 }
 

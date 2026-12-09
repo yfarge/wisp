@@ -76,12 +76,12 @@ func Map(event string, in Input) Action {
 	case "PermissionRequest":
 		return set(status.NeedsYou, status.ReasonApproval)
 	case "Notification":
-		switch {
-		case in.NotificationType == "permission_prompt":
+		switch in.NotificationType {
+		case "permission_prompt":
 			return set(status.NeedsYou, status.ReasonApproval)
-		case in.NotificationType == "elicitation_dialog", in.NotificationType == "elicitation_url_dialog":
+		case "elicitation_dialog", "elicitation_url_dialog":
 			return set(status.NeedsYou, status.ReasonQuestion)
-		case in.NotificationType == "elicitation_response", in.NotificationType == "elicitation_complete":
+		case "elicitation_response", "elicitation_complete":
 			return set(status.Working, "") // you answered; the tool runs on
 		}
 	case "Stop":

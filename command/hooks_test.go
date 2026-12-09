@@ -62,7 +62,7 @@ func TestInstallHooksAddsOursAndKeepsTheRest(t *testing.T) {
 		}
 	}
 	s := string(out)
-	if !(strings.Index(s, `"model"`) < strings.Index(s, `"hooks"`) && strings.Index(s, `"hooks"`) < strings.Index(s, `"cleanupPeriodDays"`)) {
+	if strings.Index(s, `"model"`) >= strings.Index(s, `"hooks"`) || strings.Index(s, `"hooks"`) >= strings.Index(s, `"cleanupPeriodDays"`) {
 		t.Errorf("top-level key order changed:\n%s", s)
 	}
 

@@ -90,7 +90,7 @@ func CreateIn(repoDir, path, branchName, baseRef string) error {
 // every missing one, such as one on a drive that isn't plugged in.
 func ForgetMissing(repoDir, path string) {
 	if admin := missingRegistration(repoDir, path); admin != "" {
-		os.RemoveAll(admin)
+		_ = os.RemoveAll(admin) // best-effort: ForgetMissing has no error to return
 	}
 }
 

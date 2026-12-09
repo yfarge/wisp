@@ -15,7 +15,11 @@ func TestBackupWritesOneCopyPerDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	first, err := st.Backup(day(7))
 	if err != nil {
@@ -36,7 +40,9 @@ func TestBackupWritesOneCopyPerDay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the backup doesn't open as a ws database: %v", err)
 	}
-	copy.Close()
+	if err := copy.Close(); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestBackupKeepsTheNewestSeven(t *testing.T) {
@@ -184,7 +190,9 @@ func TestRestoreReplacesADamagedDatabase(t *testing.T) {
 	st.Close()
 	os.Remove(p + "-wal")
 	os.Remove(p + "-shm")
-	os.WriteFile(p, []byte("damaged"), 0o600)
+	if err := os.WriteFile(p, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	replaced, err := Restore(p, backup)
 	if err != nil {

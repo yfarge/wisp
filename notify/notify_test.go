@@ -67,7 +67,9 @@ func TestNotifierAppIsUsedWhenInstalled(t *testing.T) {
 	if notifierApp() != "" {
 		t.Error("found an app that isn't there")
 	}
-	os.WriteFile(app, []byte("#!/bin/sh\n"), 0o755)
+	if err := os.WriteFile(app, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if notifierApp() != app {
 		t.Errorf("notifierApp = %q", notifierApp())
 	}

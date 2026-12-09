@@ -47,8 +47,14 @@ func TestCreateAndRemove(t *testing.T) {
 	wtPath := filepath.Join(dir, "wt-test")
 
 	origDir, _ := os.Getwd()
-	defer os.Chdir(origDir)
-	os.Chdir(repoDir)
+	defer func() {
+		if err := os.Chdir(origDir); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := os.Chdir(repoDir); err != nil {
+		t.Fatal(err)
+	}
 
 	// Create worktree with new branch
 	if err := Create(wtPath, "test-branch", ""); err != nil {
@@ -91,8 +97,14 @@ func TestCreateWithExistingBranch(t *testing.T) {
 	wtPath := filepath.Join(dir, "wt-existing")
 
 	origDir, _ := os.Getwd()
-	defer os.Chdir(origDir)
-	os.Chdir(repoDir)
+	defer func() {
+		if err := os.Chdir(origDir); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := os.Chdir(repoDir); err != nil {
+		t.Fatal(err)
+	}
 
 	// Create worktree checking out existing branch
 	if err := Create(wtPath, "existing-branch", ""); err != nil {
@@ -104,7 +116,9 @@ func TestCreateWithExistingBranch(t *testing.T) {
 	}
 
 	// Cleanup
-	Remove(wtPath)
+	if err := Remove(wtPath); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestCreateWithBaseRef(t *testing.T) {
@@ -128,8 +142,14 @@ func TestCreateWithBaseRef(t *testing.T) {
 	wtPath := filepath.Join(dir, "wt-baseref")
 
 	origDir, _ := os.Getwd()
-	defer os.Chdir(origDir)
-	os.Chdir(repoDir)
+	defer func() {
+		if err := os.Chdir(origDir); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := os.Chdir(repoDir); err != nil {
+		t.Fatal(err)
+	}
 
 	// Create worktree with explicit base ref
 	if err := Create(wtPath, "new-from-head", "HEAD"); err != nil {
@@ -141,7 +161,9 @@ func TestCreateWithBaseRef(t *testing.T) {
 	}
 
 	// Cleanup
-	Remove(wtPath)
+	if err := Remove(wtPath); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestIsWorktreeNeedsAGitEntry(t *testing.T) {
@@ -172,8 +194,12 @@ func TestCreateAgainAfterTheFolderWasDeletedByHand(t *testing.T) {
 	if err := CreateIn(clone, other, "elsewhere", ""); err != nil {
 		t.Fatal(err)
 	}
-	os.RemoveAll(wt)
-	os.RemoveAll(other) // say, on a drive that isn't plugged in
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(other); err != nil { // say, on a drive that isn't plugged in
+		t.Fatal(err)
+	}
 
 	if err := CreateIn(clone, wt, "feat", ""); err != nil {
 		t.Fatalf("CreateIn after the folder was deleted: %v", err)
@@ -199,7 +225,9 @@ func TestCreateRefusesAPathThatExists(t *testing.T) {
 	}
 
 	plain := filepath.Join(dir, "plain")
-	os.MkdirAll(plain, 0o755)
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := CreateIn(clone, plain, "feat", ""); err == nil {
 		t.Error("CreateIn took over a plain folder")
 	}

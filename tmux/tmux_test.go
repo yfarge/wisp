@@ -12,10 +12,14 @@ import (
 
 func TestCurrentSessionOutsideTmux(t *testing.T) {
 	orig := os.Getenv("TMUX")
-	os.Unsetenv("TMUX")
+	if err := os.Unsetenv("TMUX"); err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		if orig != "" {
-			os.Setenv("TMUX", orig)
+			if err := os.Setenv("TMUX", orig); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}()
 
@@ -39,7 +43,7 @@ func privateServer(t *testing.T) {
 	t.Helper()
 	sock := "ws-test-" + t.Name()
 	t.Setenv("WISP_TMUX_SOCKET", sock)
-	t.Cleanup(func() { command("kill-server").Run() })
+	t.Cleanup(func() { _ = command("kill-server").Run() }) // the server may already be gone
 }
 
 func TestSessionOptionRoundTrip(t *testing.T) {
@@ -107,7 +111,9 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 	if err := CreateSession("backend/p", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	SetSessionOption("backend/p", "@ws_session", "sess1234")
+	if err := SetSessionOption("backend/p", "@ws_session", "sess1234"); err != nil {
+		t.Fatal(err)
+	}
 	panes, err := ListPanes()
 	if err != nil || len(panes) != 1 {
 		t.Fatalf("ListPanes = %+v, %v", panes, err)
@@ -253,9 +259,4 @@ func TestSendLineTypesTheTextAsItIs(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Errorf("typed:\n%s\nwant:\n%s", b, want)
-}
-
-func fileExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
 }

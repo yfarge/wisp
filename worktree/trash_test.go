@@ -16,7 +16,9 @@ func TestTrashMovesTheWorktreeAndGitForgetsIt(t *testing.T) {
 	dir := t.TempDir()
 	wt := filepath.Join(dir, "wt")
 	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
-	os.WriteFile(filepath.Join(wt, "file.txt"), []byte("x"), 0o644)
+	if err := os.WriteFile(filepath.Join(wt, "file.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	trash := filepath.Join(dir, ".trash")
 
 	got, err := Trash(wt, trash, "backend-feat", trashNow)
@@ -44,8 +46,12 @@ func TestTrashGivesTheSameNameInOneSecondItsOwnEntry(t *testing.T) {
 	var got []string
 	for _, n := range []string{"a", "b"} {
 		p := filepath.Join(dir, n)
-		os.MkdirAll(p, 0o755)
-		os.WriteFile(filepath.Join(p, n+".txt"), []byte(n), 0o644)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, n+".txt"), []byte(n), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		moved, err := Trash(p, trash, "backend-x", trashNow)
 		if err != nil {
 			t.Fatal(err)
@@ -65,7 +71,9 @@ func TestTrashGivesTheSameNameInOneSecondItsOwnEntry(t *testing.T) {
 func TestTrashMovesAPlainFolder(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "plain")
-	os.MkdirAll(p, 0o755)
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	got, err := Trash(p, filepath.Join(dir, ".trash"), "backend-plain", trashNow)
 	if err != nil {
 		t.Fatal(err)
@@ -78,10 +86,18 @@ func TestTrashMovesAPlainFolder(t *testing.T) {
 func TestTrashRefusesAWorktreeWhoseAdminFolderPointsElsewhere(t *testing.T) {
 	dir := t.TempDir()
 	wt, admin := filepath.Join(dir, "wt"), filepath.Join(dir, "repo", ".git", "worktrees", "wt")
-	os.MkdirAll(wt, 0o755)
-	os.MkdirAll(admin, 0o755)
-	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+admin+"\n"), 0o644)
-	os.WriteFile(filepath.Join(admin, "gitdir"), []byte(filepath.Join(dir, "other", ".git")+"\n"), 0o644)
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(admin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+admin+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(admin, "gitdir"), []byte(filepath.Join(dir, "other", ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-wt", trashNow); err == nil {
 		t.Error("trashed a worktree git would still have registered")
@@ -101,7 +117,9 @@ func TestTrashMovesAWorktreeGitHasForgotten(t *testing.T) {
 	dir := t.TempDir()
 	wt := filepath.Join(dir, "wt")
 	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
-	os.RemoveAll(filepath.Join(clone, ".git", "worktrees", "wt"))
+	if err := os.RemoveAll(filepath.Join(clone, ".git", "worktrees", "wt")); err != nil {
+		t.Fatal(err)
+	}
 
 	got, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-feat", trashNow)
 	if err != nil {
@@ -133,7 +151,9 @@ func TestTrashForgetsAWorktreeWithRelativePaths(t *testing.T) {
 func TestTrashFailsRatherThanHangingOnANameTooLong(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "x")
-	os.MkdirAll(p, 0o755)
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		_, err := Trash(p, filepath.Join(dir, ".trash"), strings.Repeat("a", 300), trashNow)
@@ -159,7 +179,9 @@ func trashEntry(t *testing.T, trash, name string, files ...string) string {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(p, f)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		os.WriteFile(filepath.Join(p, f), []byte(f), 0o644)
+		if err := os.WriteFile(filepath.Join(p, f), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return p
 }
@@ -197,8 +219,10 @@ func TestPurgeEmptiesTheTrash(t *testing.T) {
 func TestPurgeDeletesReadOnlyFolders(t *testing.T) {
 	trash := t.TempDir()
 	p := trashEntry(t, trash, "backend-ro-1", "a/b/file")
-	os.Chmod(filepath.Join(p, "a", "b"), 0o555)
-	t.Cleanup(func() { os.Chmod(filepath.Join(p, "a", "b"), 0o755) })
+	if err := os.Chmod(filepath.Join(p, "a", "b"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(p, "a", "b"), 0o755) }) // best-effort: lets TempDir cleanup remove it
 
 	if _, err := Purge(trash, &strings.Builder{}); err != nil {
 		t.Fatal(err)
@@ -211,11 +235,19 @@ func TestPurgeDeletesReadOnlyFolders(t *testing.T) {
 func TestPurgeNeverFollowsSymlinks(t *testing.T) {
 	dir := t.TempDir()
 	trash, outside := filepath.Join(dir, ".trash"), filepath.Join(dir, "outside")
-	os.MkdirAll(outside, 0o755)
-	os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("keep"), 0o644)
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	p := trashEntry(t, trash, "backend-links-1", "node_modules/real.js")
-	os.Symlink(outside, filepath.Join(p, "node_modules", "linked"))
-	os.Symlink(outside, filepath.Join(trash, "a-link-entry"))
+	if err := os.Symlink(outside, filepath.Join(p, "node_modules", "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(trash, "a-link-entry")); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := Purge(trash, &strings.Builder{}); err != nil {
 		t.Fatal(err)
@@ -235,7 +267,7 @@ func TestPurgeIsBusyWhileAnotherHoldsTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // only holds the flock
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
@@ -286,8 +318,8 @@ func TestPurgeRetriesAnEntryThatFailsOnce(t *testing.T) {
 	if err := syscall.Chflags(locked, 0x2); err != nil { // UF_IMMUTABLE
 		t.Skip("chflags:", err)
 	}
-	t.Cleanup(func() { syscall.Chflags(locked, 0) })
-	go func() { time.Sleep(100 * time.Millisecond); syscall.Chflags(locked, 0) }()
+	t.Cleanup(func() { _ = syscall.Chflags(locked, 0) })                               // best-effort: the purge normally cleared it already
+	go func() { time.Sleep(100 * time.Millisecond); _ = syscall.Chflags(locked, 0) }() // a failure shows up as the purge failing
 
 	if _, err := Purge(trash, &strings.Builder{}); err != nil {
 		t.Fatal(err)

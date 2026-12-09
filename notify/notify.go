@@ -55,12 +55,16 @@ func (off) Notify(Note) error { return nil }
 
 type logFile string
 
-func (l logFile) Notify(n Note) error {
+func (l logFile) Notify(n Note) (err error) {
 	f, err := os.OpenFile(string(l), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if cerr := f.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 	_, err = fmt.Fprintf(f, "%s\t%s\t%s\t%s\n", time.Now().Format(time.RFC3339), n.Title, n.Message, n.Pane)
 	return err
 }
