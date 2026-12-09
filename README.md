@@ -85,6 +85,7 @@ wisp add <name> --repos a,b    create a task: a worktree of each repo, in one se
                                its first agent on the file's text (copied to <task>/BRIEF.md)
 wisp add <task> --repos <repo> add a repo to a task (from inside it, `wisp add --repos <repo>`)
 wisp about [<task>] "<outcome>" set a task's one-line outcome (--clear removes it)
+wisp title "<name>"             an agent names its own conversation, from your next message
 wisp migrate [--yes] [--name <old>=<new>]
                                move every lone worktree and task from the old layout into tasks_dir;
                                --name moves one under a new task name (ws/ws=wisp: ws is a repo's name)
@@ -262,7 +263,7 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 
 ## For agents
 
-`wisp install-hooks` also installs a skill for agents, `~/.claude/skills/wisp/SKILL.md` (and updates it; it leaves a file that isn't wisp's alone). It tells an agent working in a task how to set the task's outcome line (`wisp about`), add a repo (`wisp add --repos`), start a separate task, and read wisp's setup, ports and database. `wisp install-hooks --remove` takes it out with the hooks.
+`wisp install-hooks` also installs a skill for agents, `~/.claude/skills/wisp/SKILL.md` (and updates it; it leaves a file that isn't wisp's alone). It tells an agent working in a task how to set the task's outcome line (`wisp about`), name its own conversation (`wisp title`, which wisp's UserPromptSubmit hook applies on your next message; a name you gave with `/rename` stays), add a repo (`wisp add --repos`), start a separate task, and read wisp's setup, ports and database. `wisp install-hooks --remove` takes it out with the hooks.
 
 ## For contributors
 

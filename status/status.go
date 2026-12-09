@@ -473,11 +473,43 @@ func SaveAgent(st *store.Store, paneID string, a AgentInfo) error {
 // the same conversation keeps them.
 func NewConversation(st *store.Store, paneID string, a AgentInfo) error {
 	if _, err := st.DB.Exec(`UPDATE panes SET transcript_path = NULL, title = NULL, recap = NULL,
-		recap_at = NULL, last_prompt = NULL, last_reply = NULL
+		recap_at = NULL, last_prompt = NULL, last_reply = NULL, title_pending = NULL, title_set = NULL
 		WHERE id = ? AND ? != '' AND COALESCE(agent_session_id, '') != ?`, paneID, a.SessionID, a.SessionID); err != nil {
 		return err
 	}
 	return SaveAgent(st, paneID, a)
+}
+
+// Titles is wisp's part in naming a pane's conversation: the name its
+// agent asked for, not set yet, and the last name wisp set.
+type Titles struct{ Pending, Set string }
+
+// GetTitles reads a pane's Titles.
+func GetTitles(st *store.Store, paneID string) (Titles, error) {
+	var t Titles
+	err := st.DB.QueryRow(`SELECT COALESCE(title_pending, ''), COALESCE(title_set, '')
+		FROM panes WHERE id = ?`, paneID).Scan(&t.Pending, &t.Set)
+	return t, err
+}
+
+// AskTitle records the name a pane's agent asked for.
+func AskTitle(st *store.Store, paneID, title string) error {
+	_, err := st.DB.Exec(`UPDATE panes SET title_pending = ? WHERE id = ?`, title, paneID)
+	return err
+}
+
+// TitleSet records that wisp set the conversation's name to title: the
+// picker shows it at once, and the ask is done.
+func TitleSet(st *store.Store, paneID, title string) error {
+	_, err := st.DB.Exec(`UPDATE panes SET title = ?, title_set = ?, title_pending = NULL WHERE id = ?`,
+		title, title, paneID)
+	return err
+}
+
+// DropTitle forgets an ask that won't be set.
+func DropTitle(st *store.Store, paneID string) error {
+	_, err := st.DB.Exec(`UPDATE panes SET title_pending = NULL WHERE id = ?`, paneID)
+	return err
 }
 
 // GetAgent reads what wisp knows of a pane's agent.

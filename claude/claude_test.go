@@ -304,7 +304,8 @@ func TestReadTranscriptPrefersTheUsersNameOverClaudesTitle(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := ReadTranscript(path).Title; got != "wisp tasks, CI and outcomes" {
-		t.Errorf("title = %q, want the latest /rename name", got)
+	info := ReadTranscript(path)
+	if info.Title != "wisp tasks, CI and outcomes" || info.Named != "wisp tasks, CI and outcomes" {
+		t.Errorf("title = %q, named = %q, want the latest /rename name for both", info.Title, info.Named)
 	}
 }

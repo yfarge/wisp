@@ -121,6 +121,7 @@ func errorText(v any) string {
 // TranscriptInfo is what the picker shows of an agent.
 type TranscriptInfo struct {
 	Title      string
+	Named      string // the latest name given with /rename or by a hook; "" for none
 	Recap      string
 	RecapAt    time.Time
 	LastPrompt string
@@ -203,7 +204,7 @@ func ReadTranscript(path string) TranscriptInfo {
 	// A name the user gave with /rename wins: Claude keeps appending its own
 	// title after it.
 	if named != "" {
-		info.Title = named
+		info.Title, info.Named = named, named
 	}
 	return info
 }

@@ -257,6 +257,12 @@ func RunHook(args []string) {
 		return
 	}
 
+	if event == "UserPromptSubmit" {
+		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
+			applyTitle(st, p.WsPane, in.TranscriptPath, os.Stdout)
+		}
+	}
+
 	if event == "SessionStart" || act.Kind == claude.Stop {
 		p, err := tmux.PaneInfo(target)
 		if err != nil || p.WsPane == "" {

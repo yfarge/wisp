@@ -1,6 +1,6 @@
 ---
 name: wisp
-description: Use at the start of every session whose working folder is under ~/.wisp/tasks, and again whenever the work's goal or state changes there, to set the task's outcome line (`wisp about`). Also use to add a repo to your task, start a separate task, find your ports or database, read or fix a failed setup, or understand what wisp lets an agent do.
+description: Use at the start of every session whose working folder is under ~/.wisp/tasks, and again whenever the work's goal or state changes there, to set the task's outcome line (`wisp about`) and keep your conversation's name current (`wisp title`). Also use to add a repo to your task, start a separate task, find your ports or database, read or fix a failed setup, or understand what wisp lets an agent do.
 managed-by: wisp
 ---
 
@@ -42,6 +42,19 @@ wisp about "<goal> · <state>"
 ```
 
 You may set only your own task's line; `wisp about --clear` removes it.
+
+## Your conversation's name
+
+The picker and every notification name your conversation, which tells the task's agents apart. Claude Code names it once, from the first prompt, so it goes stale when the work moves on. Name it yourself:
+
+```
+wisp title "<name>"
+```
+
+- **What it says**: what this conversation is doing, in at most 30 characters, such as `Notification layout` or `Review the add race`. Not the task's goal: the outcome line says that.
+- **When**: when the name no longer fits what you're doing, such as the user moving you to new work. Not every turn.
+- **It shows from the user's next message**, since Claude Code lets wisp name it only as a prompt arrives.
+- **A name the user gave with `/rename` stays.** If `wisp title` says the user named it, leave the name alone.
 
 ## Add a repo, or start a separate task?
 
