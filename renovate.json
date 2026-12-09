@@ -1,0 +1,25 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "enabledManagers": ["github-actions", "custom.regex"],
+  "timezone": "America/Chicago",
+  "schedule": ["before 6am on monday"],
+  "customManagers": [
+    {
+      "description": "Versions in workflows marked with a `# renovate:` comment on the line above, such as golangci-lint's",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.ya?ml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\S+:\\s*[\"']?(?<currentValue>[^\\s\"']+)"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Everything CI runs on, in one pull request a week",
+      "matchManagers": ["github-actions", "custom.regex"],
+      "groupName": "CI",
+      "semanticCommitType": "ci"
+    }
+  ]
+}

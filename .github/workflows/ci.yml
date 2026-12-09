@@ -29,6 +29,7 @@ jobs:
       - name: golangci-lint (gofmt, govet, errcheck, staticcheck, unused, ineffassign)
         uses: golangci/golangci-lint-action@v9
         with:
+          # renovate: datasource=github-releases depName=golangci/golangci-lint
           version: v2.15.0
       - name: shellcheck
         run: find scripts notifier -name '*.sh' -print0 | xargs -0 shellcheck -x -P SCRIPTDIR
