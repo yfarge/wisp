@@ -1,4 +1,24 @@
-# wisp
+<p align="center">
+  <img src="notifier/art/wisp.svg" width="160" alt="Wisp, the wisp mascot: a small teal flame with a face">
+</p>
+
+<h1 align="center">wisp</h1>
+
+<p align="center">
+  <b>Tasks for Claude Code across your repos.</b><br>
+  A git worktree per repo, one tmux session per task, and a wisp that tells you which agent needs you.
+</p>
+
+<p align="center">
+  <a href="https://github.com/yfarge/wisp/actions/workflows/ci.yml"><img src="https://github.com/yfarge/wisp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+</p>
+
+<p align="center">
+  <img src="notifier/art/wisp-needs-you.svg" width="64" alt="Wisp, alert"> &nbsp;
+  <img src="notifier/art/wisp-done.svg" width="64" alt="Wisp, happy"> &nbsp;
+  <img src="notifier/art/wisp-failed.svg" width="64" alt="Wisp, worried"><br>
+  <sub><i>needs you</i> · <i>done</i> · <i>failed</i></sub>
+</p>
 
 A **task** is work under one name, in one repo or several: a folder holding a git **worktree** of each **repo**, with one tmux session. `wisp` creates one in a second, runs each repo's setup in a window of its own, shows which Claude needs you, and gets you there with one key.
 
