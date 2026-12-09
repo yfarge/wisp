@@ -485,20 +485,14 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			// again, so the 5-second check doesn't clear it as exited.
 			switch plan.Kind {
 			case restore.Resume:
-				if err := status.MarkRestore(st, p.ID, status.RestoreTried); err != nil {
-					return starts, fmt.Errorf("marking %s restored: %v", p.ID, err)
-				}
+				// Bookkeeping: a failed write is logged, and the rest of the
+				// session is still rebuilt, as before.
+				logErr("marking "+p.ID+" restored", status.MarkRestore(st, p.ID, status.RestoreTried))
 			case restore.Fresh:
-				if err := status.ClearResume(st, p.ID); err != nil {
-					return starts, fmt.Errorf("clearing the resume of %s: %v", p.ID, err)
-				}
+				logErr("clearing the resume of "+p.ID, status.ClearResume(st, p.ID))
 			}
-			if err := tmux.SetPaneOption(tp, "@ws_pane", p.ID); err != nil {
-				return starts, fmt.Errorf("tagging pane %s: %v", tp, err)
-			}
-			if err := status.Register(st, status.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}); err != nil {
-				return starts, fmt.Errorf("registering %s: %v", p.ID, err)
-			}
+			logErr("tagging pane "+tp, tmux.SetPaneOption(tp, "@ws_pane", p.ID))
+			logErr("registering "+p.ID, status.Register(st, status.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}))
 			switch plan.Kind {
 			case restore.Run:
 				cmd := plan.Command
