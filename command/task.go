@@ -369,6 +369,8 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			what = "it was archived meanwhile, and the new worktree is archived with it"
 		}
 		for _, w := range added {
+			// Record a setup that never ran, so resume sets it up.
+			beginSetup(st, cfg, w)
 			fmt.Printf("wisp: added %s, but %s; the user's wisp resume %s brings the task back\n", w.Address(), what, name)
 		}
 		return

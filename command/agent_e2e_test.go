@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"wisp/store"
 )
 
 // These run wisp as Claude Code would run it for an agent: with
@@ -248,7 +250,7 @@ func TestAnAgentCantRemoveItsTasksLastWorktree(t *testing.T) {
 func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
 	s := newSandbox(t, "")
 	hookCmd := "test -e $HOME/archive-now && rm $HOME/archive-now && env -u CLAUDECODE -u TMUX_PANE " + s.bin + " archive feat; true"
-	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\n", s.path("worktrees"))+agentAndShell+
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+agentAndShell+
 		fmt.Sprintf("[hooks]\nafter-worktree-create = [%q]\n", hookCmd))
 	s.repo("backend")
 	s.repo("frontend")
@@ -277,4 +279,33 @@ func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
 	if !strings.Contains(out, "archived") {
 		t.Errorf("the add doesn't say the task was archived:\n%s", out)
 	}
+
+	// The kept worktree was never set up; the user's resume sets it up.
+	if out, err := s.wisp(s.path("src/backend"), "resume", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp resume: %v\n%s", err, out)
+	}
+	if out, err := s.wisp(s.path("src/backend"), "setup", "--wait", "feat/frontend"); err != nil {
+		t.Fatalf("wisp setup --wait: %v\n%s", err, out)
+	}
+	if n := s.succeededSetups("feat", "frontend"); n == 0 {
+		t.Error("resume didn't set up the worktree the agent added while the task was archived")
+	}
+}
+
+// succeededSetups counts a worktree's setup runs that exited 0.
+func (s *sandbox) succeededSetups(taskName, repo string) int {
+	s.t.Helper()
+	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer st.Close()
+	var n int
+	err = st.DB.QueryRow(`SELECT COUNT(*) FROM setup_runs WHERE exit_code = 0 AND worktree_id =
+		(SELECT id FROM worktrees WHERE repo_name = ? AND task_id = (SELECT id FROM tasks WHERE tmux_name = ?))`,
+		repo, taskName).Scan(&n)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return n
 }
