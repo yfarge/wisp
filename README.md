@@ -4,16 +4,18 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 
 ## Install
 
+Upgrading from a wisp without tasks: **before you build**, back up the state database and check that it holds only the first schema migration. Once the new binary is in place, any running agent's status hook opens the database and applies this build's migrations 2 to 6 within seconds. Use sqlite's `.backup`, not `cp`: the database is in WAL mode, so a plain copy can miss recent writes.
+
+```bash
+sqlite3 ~/.local/state/wisp/wisp.db ".backup '$HOME/.local/state/wisp/wisp.db.before-tasks'"
+sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migrations"   # prints 1, and nothing else
+```
+
+Then build:
+
 ```bash
 go build -o ~/.local/bin/wisp .
 ln -sf wisp ~/.local/bin/ws     # the short name still works
-```
-
-Upgrading from a wisp without tasks, before you install it: back up the state database, and check that it holds only the first schema migration, since this build's migrations 2 to 6 must run from scratch:
-
-```bash
-cp ~/.local/state/wisp/wisp.db ~/.local/state/wisp/wisp.db.before-tasks
-sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migrations"   # prints 1, and nothing else
 ```
 
 wisp was called ws. Its first run moves `~/.config/ws` to `~/.config/wisp` (pointing `config.toml`'s paths into it at the new folder) and the state in `~/.local/state/ws` to `~/.local/state/wisp`. Setup commands and hooks get `WISP_*` variables (`WISP_NAME`, `WISP_NUMBER` …) in place of `WS_*`.
@@ -26,7 +28,7 @@ wisp install-hooks              # Claude Code reports its status to wisp (~/.cla
 
 After installing, when you're upgrading:
 
-- **Rename the old hook names** in `config.toml` (the current config has two). Each run warns `wisp: config: <old> is now <new>; rename it in <path>` for every one still there (the **Upgrading** table beside the lifecycle hooks, below, lists all five).
+- **Rename the old hook names** in `config.toml`: a config written before tasks may use them. Each run warns `wisp: config: <old> is now <new>; rename it in <path>` for every one still there (the **Upgrading** table beside the lifecycle hooks, below, lists all five).
 - **Save open editors, then move the old layout into tasks:** `wisp migrate` prints the plan; `wisp migrate --yes` moves it. It stops each task's session the way `wisp archive` does, then builds it again at the new path, so anything unsaved in its panes is lost. A worktree named like a repo needs a new task name, given as `--name <old>=<new>`; this repo's own worktree `ws/ws` is one, since `ws` is a repo's name:
 
   ```bash
