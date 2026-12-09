@@ -15,11 +15,10 @@ import (
 
 // Note is one notification. Pane is the tmux pane (%N) a click jumps to.
 type Note struct {
-	Title    string
-	Subtitle string // the task's outcome line; empty shows none
-	Message  string
-	Pane     string
-	Mood     string // which Wisp the notification shows: MoodNeedsYou, MoodDone or MoodFailed
+	Title   string
+	Message string
+	Pane    string
+	Mood    string // which Wisp the notification shows: MoodNeedsYou, MoodDone or MoodFailed
 }
 
 // Moods of a note, each a picture of Wisp, the wisp mascot.
@@ -66,7 +65,7 @@ func (l logFile) Notify(n Note) (err error) {
 			err = cerr
 		}
 	}()
-	_, err = fmt.Fprintf(f, "%s\t%s\t%s\t%s\t%s\n", time.Now().Format(time.RFC3339), n.Title, n.Message, n.Pane, n.Subtitle)
+	_, err = fmt.Fprintf(f, "%s\t%s\t%s\t%s\n", time.Now().Format(time.RFC3339), n.Title, n.Message, n.Pane)
 	return err
 }
 
@@ -115,9 +114,6 @@ func notifierApp() string {
 // forward.
 func notifierAppArgs(n Note, tmuxPath string, sock []string, terminalApp string) []string {
 	args := []string{"--title", n.Title, "--message", n.Message}
-	if n.Subtitle != "" {
-		args = append(args, "--subtitle", n.Subtitle)
-	}
 	if n.Mood != "" {
 		args = append(args, "--mood", n.Mood)
 	}
@@ -145,9 +141,6 @@ func terminalNotifierArgs(n Note, tmuxPath string, sock []string, terminalApp st
 		"-title", n.Title, "-message", n.Message, "-group", "wisp-" + n.Pane,
 		"-execute", strings.Join(jump, " "),
 	}
-	if n.Subtitle != "" {
-		args = append(args, "-subtitle", n.Subtitle)
-	}
 	if terminalApp != "" {
 		args = append(args, "-activate", terminalApp)
 	}
@@ -158,11 +151,7 @@ func appleScript(n Note) string {
 	esc := func(s string) string {
 		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 	}
-	s := "display notification " + esc(n.Message) + " with title " + esc(n.Title)
-	if n.Subtitle != "" {
-		s += " subtitle " + esc(n.Subtitle)
-	}
-	return s
+	return "display notification " + esc(n.Message) + " with title " + esc(n.Title)
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

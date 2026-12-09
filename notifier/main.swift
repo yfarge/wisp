@@ -2,7 +2,7 @@
 // icon, and on a click runs the command they carry (tmux switch-client to
 // the agent's pane) and brings the terminal forward.
 //
-//   wisp-notifier --title T --message M [--subtitle S] [--mood needs-you|done|failed]
+//   wisp-notifier --title T --message M [--mood needs-you|done|failed]
 //               [--group G] [--activate <bundle id>] [--run <command…>]
 //
 // Launched by macOS when a notification is clicked, it gets the click
@@ -11,7 +11,7 @@ import AppKit
 import UserNotifications
 
 struct Post {
-    var title = "", subtitle = "", message = "", mood = "", group = "", activate = ""
+    var title = "", message = "", mood = "", group = "", activate = ""
     var run: [String] = []
 }
 
@@ -29,7 +29,6 @@ func parse(_ args: [String]) -> Post? {
         let v = args[i + 1]
         switch a {
         case "--title": p.title = v
-        case "--subtitle": p.subtitle = v
         case "--message": p.message = v
         case "--mood": p.mood = v
         case "--group": p.group = v
@@ -72,7 +71,6 @@ final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             }
             let c = UNMutableNotificationContent()
             c.title = p.title
-            c.subtitle = p.subtitle
             c.body = p.message
             c.threadIdentifier = "wisp"
             c.userInfo = ["run": p.run, "activate": p.activate]
