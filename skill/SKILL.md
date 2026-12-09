@@ -20,7 +20,7 @@ The outcome line is how the user follows your work without opening your window. 
 <goal> · <state>
 ```
 
-- **Goal first, 35 characters at most**: what done looks like, in plain words, starting with a verb. The picker cuts the line after about 35 characters, so count them: a longer goal loses its end. Shorten by dropping detail, not meaning: `Move stored session tokens off the legacy auth service` (54) becomes `Move tokens off legacy auth service` (35); `Add pagination to the audit log page in the admin dashboard` (59) becomes `Paginate the audit log for admins` (33).
+- **Goal first, 35 characters at most**: what done looks like, in plain words, starting with a verb. The picker widens to fit the whole line on a wide screen, but a narrow one shows only about 35 characters, so count them: a longer goal loses its end there. Shorten by dropping detail, not meaning: `Move stored session tokens off the legacy auth service` (54) becomes `Move tokens off legacy auth service` (35); `Add pagination to the audit log page in the admin dashboard` (59) becomes `Paginate the audit log for admins` (33).
 - **State after a ` · `**: where the work stands now, in two to five words: `exploring`, `plan agreed`, `fixing tests`, `PR #412 in review`, `blocked on design`, `merged`.
 - One line, under about 80 characters in all. No ticket ID (the task's name already shows it) and not the ticket's title copied: say what done means in your words.
 
@@ -28,7 +28,7 @@ The outcome line is how the user follows your work without opening your window. 
 | --- | --- |
 | `Retry webhook deliveries on timeout · PR #412 in review` (goal: 35) | `ENG-3901: Webhook deliveries fail silently after a gateway timeout`: the ticket's title, with the ID wasted at the start |
 | `Lock audit log rows at export time · fixing tests` (goal: 34) | `Working on the audit log row lock`: no goal, no state |
-| `Sort ~/work/docs into ERDs and RFCs · moving files` (goal: 35) | `The legacyWebhookQueue cleanup stack (#412..#437) is green and its manual-replay delivery write is fixed`: the picker cuts it at "cleanup stack (#4" |
+| `Sort ~/work/docs into ERDs and RFCs · moving files` (goal: 35) | `The legacyWebhookQueue cleanup stack (#412..#437) is green and its manual-replay delivery write is fixed`: too long for the picker on any screen, and no state |
 
 ### When to set it
 
