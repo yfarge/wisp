@@ -106,8 +106,11 @@ func TestQueueLine(t *testing.T) {
 
 func TestInstallHooksInstallsTheSkill(t *testing.T) {
 	configDir := t.TempDir()
-	if err := installSkill(configDir); err != nil {
-		t.Fatal(err)
+	if did, err := installSkill(configDir); err != nil || did != "installed" {
+		t.Fatalf("first install: %q, %v", did, err)
+	}
+	if did, err := installSkill(configDir); err != nil || did != "" {
+		t.Errorf("installing it again: %q, %v; want nothing done", did, err)
 	}
 	path := filepath.Join(configDir, "skills", "wisp", "SKILL.md")
 	got, err := os.ReadFile(path)
@@ -118,14 +121,14 @@ func TestInstallHooksInstallsTheSkill(t *testing.T) {
 	if err := os.WriteFile(path, []byte("---\nname: wisp\nmanaged-by: wisp\n---\nold"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := installSkill(configDir); err != nil {
-		t.Fatal(err)
+	if did, err := installSkill(configDir); err != nil || did != "updated" {
+		t.Errorf("updating it: %q, %v", did, err)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, skill.Text) {
 		t.Error("a wisp-managed skill was not updated")
 	}
-	if err := removeSkill(configDir); err != nil {
-		t.Fatal(err)
+	if removed, err := removeSkill(configDir); err != nil || !removed {
+		t.Fatalf("removing it: %v, %v", removed, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Error("--remove left the skill")
@@ -142,14 +145,14 @@ func TestInstallHooksLeavesASkillThatIsntWisps(t *testing.T) {
 	if err := os.WriteFile(path, mine, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := installSkill(configDir); err != nil {
-		t.Fatal(err)
+	if did, err := installSkill(configDir); err != nil || did != "" {
+		t.Fatalf("installing over another's skill: %q, %v; want nothing done", did, err)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, mine) {
 		t.Error("overwrote a skill that isn't wisp's")
 	}
-	if err := removeSkill(configDir); err != nil {
-		t.Fatal(err)
+	if removed, err := removeSkill(configDir); err != nil || removed {
+		t.Fatalf("removing another's skill: %v, %v", removed, err)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Error("--remove took a skill that isn't wisp's")
@@ -184,5 +187,29 @@ func TestSkillIsOursOnlyByClosedFrontmatter(t *testing.T) {
 	}
 	if !isOurSkill(skill.Text) {
 		t.Error("the shipped skill isn't recognised as wisp's")
+	}
+}
+
+// install-hooks says what it did to the skill, even when the settings
+// were already up to date.
+func TestInstallHooksSaysWhenItUpdatesTheSkill(t *testing.T) {
+	s := newSandbox(t, "")
+	config := s.path("claude")
+	env := []string{"CLAUDE_CONFIG_DIR=" + config}
+	out, err := s.wispWith(env, s.home, "install-hooks")
+	if err != nil || !strings.Contains(out, "installed the skill") {
+		t.Fatalf("first install: %v\n%s", err, out)
+	}
+	if out, _ := s.wispWith(env, s.home, "install-hooks"); strings.Contains(out, "skill") {
+		t.Errorf("nothing changed, yet it said:\n%s", out)
+	}
+	s.write("claude/skills/wisp/SKILL.md", "---\nname: wisp\nmanaged-by: wisp\n---\nold\n")
+	out, err = s.wispWith(env, s.home, "install-hooks")
+	if err != nil || !strings.Contains(out, "already up to date") || !strings.Contains(out, "updated the skill") {
+		t.Errorf("an old skill with current settings: %v\n%s", err, out)
+	}
+	out, err = s.wispWith(env, s.home, "install-hooks", "--remove")
+	if err != nil || !strings.Contains(out, "removed the skill") {
+		t.Errorf("--remove: %v\n%s", err, out)
 	}
 }

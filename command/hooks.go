@@ -49,15 +49,26 @@ func RunInstallHooks(args []string) {
 	if err != nil {
 		fatal("%s: %v", path, err)
 	}
+	// What happened to the skill, said after the settings' lines.
+	skillLine := ""
 	if dir, err := claudeConfigDir(); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: skipping the skill: %v\n", err)
 	} else if remove {
-		if err := removeSkill(dir); err != nil {
+		if removed, err := removeSkill(dir); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: removing the skill: %v\n", err)
+		} else if removed {
+			skillLine = "wisp: removed the skill from " + skillPath(dir)
 		}
-	} else if err := installSkill(dir); err != nil {
+	} else if did, err := installSkill(dir); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: installing the skill: %v\n", err)
+	} else if did != "" {
+		skillLine = "wisp: " + did + " the skill in " + skillPath(dir)
 	}
+	defer func() {
+		if skillLine != "" {
+			fmt.Println(skillLine)
+		}
+	}()
 	if bytes.Equal(old, updated) {
 		fmt.Printf("wisp: %s already up to date\n", path)
 		return
@@ -266,41 +277,49 @@ func closed(lines []string) bool {
 
 // installSkill writes the wisp skill for agents to the Claude config folder's skills/wisp,
 // when it's absent or wisp's own; a skill someone else wrote stays, with a
-// warning.
-func installSkill(configDir string) error {
+// warning. did is what it did: "installed", "updated", or "" for nothing.
+func installSkill(configDir string) (did string, err error) {
 	path := skillPath(configDir)
 	old, err := os.ReadFile(path)
 	switch {
 	case err == nil && !isOurSkill(old):
 		fmt.Fprintf(os.Stderr, "wisp: warning: %s isn't wisp's (no managed-by: wisp); left as it is\n", path)
-		return nil
+		return "", nil
 	case err == nil && bytes.Equal(old, skill.Text):
-		return nil
-	case err != nil && !os.IsNotExist(err):
-		return err
+		return "", nil
+	case err == nil:
+		did = "updated"
+	case os.IsNotExist(err):
+		did = "installed"
+	default:
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+		return "", err
 	}
-	return os.WriteFile(path, skill.Text, 0o644)
+	if err := os.WriteFile(path, skill.Text, 0o644); err != nil {
+		return "", err
+	}
+	return did, nil
 }
 
-// removeSkill takes out the skill wisp installed, and only that one.
-func removeSkill(configDir string) error {
+// removeSkill takes out the skill wisp installed, and only that one;
+// removed says whether there was one.
+func removeSkill(configDir string) (removed bool, err error) {
 	path := skillPath(configDir)
 	old, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !isOurSkill(old) {
-		return nil
+		return false, nil
 	}
 	if err := os.Remove(path); err != nil {
-		return err
+		return false, err
 	}
 	os.Remove(filepath.Dir(path)) // only if empty
-	return nil
+	return true, nil
 }
