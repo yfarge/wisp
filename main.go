@@ -92,6 +92,8 @@ func main() {
 		command.RunRename(filtered[1:])
 	case "about":
 		command.RunAbout(filtered[1:])
+	case "title":
+		command.RunTitle(filtered[1:])
 	case "snapshot":
 		command.RunSnapshot(filtered[1:])
 	case "_watch-agent":
@@ -137,6 +139,7 @@ Usage:
   wisp list [--all] [--json]
   wisp info [<task>[/<repo>]]
   wisp about [<task>] "<outcome>" | --clear
+  wisp title "<name>"
   wisp pick
   wisp setup [<task>[/<repo>]]
   wisp jump
@@ -165,6 +168,7 @@ Commands:
   rename     Rename a stopped task: its folder, session and records, and its
              branch with --branch; the after-worktree-rename hook gets WISP_OLD_NAME
   about      Set a task's one-line outcome, shown in the picker, list and info; --clear removes it
+  title      For an agent: name its own conversation, from the user's next message; a /rename stays
   prune      List tasks untouched for 30 days; --yes asks to archive or remove each
   resume     Switch to a task, rebuilding its session from its snapshot if it
              isn't running; --all restores every session tmux lost

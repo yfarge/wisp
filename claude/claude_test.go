@@ -290,3 +290,22 @@ func TestReadTranscriptSkipsBashModeRecords(t *testing.T) {
 		t.Errorf("prompt %q, reply %q", got.LastPrompt, got.LastReply)
 	}
 }
+
+// A name the user gave with /rename wins over Claude's own title, even when
+// Claude appends its title again after the rename, as it does.
+func TestReadTranscriptPrefersTheUsersNameOverClaudesTitle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	lines := []string{
+		`{"type":"ai-title","aiTitle":"Wayfinder worktree harness map"}`,
+		`{"type":"custom-title","customTitle":"Old name","sessionId":"s"}`,
+		`{"type":"custom-title","customTitle":"wisp tasks, CI and outcomes","sessionId":"s"}`,
+		`{"type":"ai-title","aiTitle":"Wayfinder worktree harness map","sessionId":"s"}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info := ReadTranscript(path)
+	if info.Title != "wisp tasks, CI and outcomes" || info.Named != "wisp tasks, CI and outcomes" {
+		t.Errorf("title = %q, named = %q, want the latest /rename name for both", info.Title, info.Named)
+	}
+}

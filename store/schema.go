@@ -140,4 +140,12 @@ ALTER TABLE setup_runs RENAME COLUMN workspace_id TO worktree_id;
 DROP INDEX setup_runs_workspace;
 CREATE INDEX setup_runs_worktree ON setup_runs(worktree_id, started_at);
 `},
+	{7, "conversation-titles", `
+-- Naming a pane's conversation (wisp title). title_pending: the name its
+-- agent asked for, which Claude Code's UserPromptSubmit hook sets on the
+-- user's next message. title_set: the last name wisp set, so a later
+-- /rename of the user's is told apart, and kept.
+ALTER TABLE panes ADD COLUMN title_pending TEXT;
+ALTER TABLE panes ADD COLUMN title_set TEXT;
+`},
 }

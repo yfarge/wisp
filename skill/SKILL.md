@@ -1,55 +1,93 @@
 ---
 name: wisp
-description: Use when your working folder is under ~/.wisp/tasks, or when you need to add a repo to your task, start a separate task, set the task's outcome line, or understand wisp's setup, ports and database.
+description: Use at the start of every session whose working folder is under ~/.wisp/tasks, and again whenever the work's goal or state changes there, to set the task's outcome line (`wisp about`) and keep your conversation's name current (`wisp title`). Also use to add a repo to your task, start a separate task, find your ports or database, read or fix a failed setup, or understand what wisp lets an agent do.
 managed-by: wisp
 ---
 
 # wisp
 
-You run inside a wisp **task**: a folder under `~/.wisp/tasks/<task>` holding one **worktree** per **repo**, each on a branch named after the task. You are at the task folder. Run git inside a worktree folder (`<task>/backend`), never at the task folder. Address a task as `<task>` and one of its worktrees as `<task>/<repo>`; inside your task a bare `<repo>` works.
+You run inside a wisp **task**: a folder under `~/.wisp/tasks/<task>` holding one **worktree** per **repo**, each on a branch named after the task, with one tmux session. Your working folder is the task folder. Run git inside a worktree folder (`<task>/backend`), never at the task folder. Address a task as `<task>` and one of its worktrees as `<task>/<repo>`; inside your task a bare `<repo>` works.
 
-If a tool call is blocked or asks, the reason names the repo whose `.claude/settings.json` rule applied. wisp enforces each repo's rules for work in that repo.
+If a tool call is blocked or asks, the reason names the repo whose `.claude/settings.json` rule applied: wisp enforces each repo's rules for work in that repo.
 
-## Set the outcome line
+## The outcome line
 
-Once you understand the goal (usually after reading the ticket), run:
+The outcome line is how the user follows your work without opening your window. It shows under the task's name in the picker (`prefix + s`), and as the subtitle of every notification you trigger: "done", "needs you". A missing line leaves the user guessing; a stale one misleads them. Keeping it true is part of the job, as much as the code.
+
+### Its shape
 
 ```
-wisp about "<outcome>"
+<goal> · <state>
 ```
 
-One line: what done looks like, in your words, not the ticket's title. Run it again when the goal changes. The user sees it in the picker. You may set only your own task's.
+- **Goal first, 35 characters at most**: what done looks like, in plain words, starting with a verb. The picker cuts the line after about 35 characters, so count them: a longer goal loses its end. Shorten by dropping detail, not meaning: `Move stored session tokens off the legacy auth service` (54) becomes `Move tokens off legacy auth service` (35); `Add pagination to the audit log page in the admin dashboard` (59) becomes `Paginate the audit log for admins` (33).
+- **State after a ` · `**: where the work stands now, in two to five words: `exploring`, `plan agreed`, `fixing tests`, `PR #412 in review`, `blocked on design`, `merged`.
+- One line, under about 80 characters in all. No ticket ID (the task's name already shows it) and not the ticket's title copied: say what done means in your words.
 
-## Add a repo
+| Good | Why not the other |
+| --- | --- |
+| `Retry webhook deliveries on timeout · PR #412 in review` (goal: 35) | `ENG-3901: Webhook deliveries fail silently after a gateway timeout`: the ticket's title, with the ID wasted at the start |
+| `Lock audit log rows at export time · fixing tests` (goal: 34) | `Working on the audit log row lock`: no goal, no state |
+| `Sort ~/work/docs into ERDs and RFCs · moving files` (goal: 35) | `The legacyWebhookQueue cleanup stack (#412..#437) is green and its manual-replay delivery write is fixed`: the picker cuts it at "cleanup stack (#4" |
 
-1. `wisp add --repos <repo>` adds that repo's worktree to your task. It prints the worktree's folder and its setup window.
-2. `wisp setup --wait <repo>` blocks until setup succeeds. Rely on the worktree after that.
-3. Say in your reply what you added and why.
+### When to set it
 
-Added by mistake: `wisp remove <task>/<repo>`. It works only for a worktree you added and one that has no unsaved work; wisp refuses removing the task's last worktree.
+- **In your first turn.** Run `wisp info` and read its `about` row. If there's none, set the line as soon as you know the goal, before the long part of the work, not at the end. If there's one and it describes your work, keep it, and fix the state if it's wrong.
+- **When you were moved or resumed into a task** whose line describes other work, ask the user in one line whether to replace it, and with what. Someone else's line may still matter to them. Keep working on what they asked meanwhile: the question is about the line, not a reason to stop.
+- **Whenever the goal or the state changes**, in the same turn and before your reply: the user redirects you, the scope grows or shrinks, you open or merge a PR, you get blocked or unblocked, you finish. If the line would read differently now, update it.
+- **Once per change, not at every step.** The user reads the line between turns, so the steps inside one turn (`checking`, `reading the code`) don't need their own update. In a turn, set it when you first know the goal, then at most once more just before you reply, if the state it should show has changed by then.
 
-## Start a separate task
+```
+wisp about "<goal> · <state>"
+```
 
-For work you discover that belongs apart from this task:
+You may set only your own task's line; `wisp about --clear` removes it.
 
-1. Name it after the Linear ticket if there is one, else a short slug. The name must not be an existing task's or a repo's.
-2. Write a brief to a file: what you found, where, what done looks like. Its first line becomes the outcome line.
+## Your conversation's name
+
+The picker and every notification name your conversation, which tells the task's agents apart. Claude Code names it once, from the first prompt, so it goes stale when the work moves on. Name it yourself:
+
+```
+wisp title "<name>"
+```
+
+- **What it says**: what this conversation is doing, in at most 30 characters, such as `Notification layout` or `Review the add race`. Not the task's goal: the outcome line says that.
+- **When**: when the name no longer fits what you're doing, such as the user moving you to new work. Not every turn.
+- **It shows from the user's next message**, since Claude Code lets wisp name it only as a prompt arrives.
+- **A name the user gave with `/rename` stays.** If `wisp title` says the user named it, leave the name alone.
+
+## Add a repo, or start a separate task?
+
+**Add a repo** when this task's outcome can't ship without a change there: the frontend that calls the endpoint you're changing, the shared package your fix needs.
+
+1. `wisp add --repos <repo>` adds its worktree to your task and prints its folder and its setup window.
+2. `wisp setup --wait <repo>` blocks until setup succeeds. Rely on the worktree only after that.
+3. Update the outcome line if the goal grew, and say in your reply what you added and why.
+
+Added by mistake: `wisp remove <task>/<repo>`. It works only for a worktree you added that has no unsaved work, and never for the task's last worktree.
+
+**Start a separate task** when the work has its own definition of done and could merge on its own: a bug you found on the way, a refactor the fix doesn't need, a follow-up ticket. Putting it in this task would tangle its branches and its outcome line.
+
+1. Name it after the Linear ticket if there is one, else a short slug. It can't be an existing task's name or a repo's.
+2. Write a brief to a file: what you found, where, what done looks like. Its first line becomes the new task's outcome line, so write it in the shape above.
 3. `wisp add <name> --repos <repo> --brief <file>`. The new task's agent starts on the brief, saved as `BRIEF.md` in its folder.
-4. Say in your reply that you started it.
+4. Say in your reply that you started it, and why it's separate.
+
+If you can't tell which it is, ask the user.
 
 ## Your resources
 
-- `wisp info` shows your task: worktrees, windows, agents, setup.
-- Each repo's database is per task (backend's is `appdb_<task>`).
-- Your ports come from the `WISP_NUMBER` environment variable (set once setup has run).
-- Setup output is in the tmux window `<repo>:setup`. When setup fails, read that window, fix the cause, then run `wisp setup <repo>`.
+- **`wisp info`** shows your task: its outcome line, number and port range, each worktree's path, branch and setup state with its log's path, and the agents running.
+- **Ports**: each task gets a number at its first setup (`WISP_NUMBER`) and a block of 10 ports from it, which `wisp info` prints as a range. Per-repo setup scripts write the exact ports to the worktree's untracked `mise.local.toml`; read them there, never guess or use a repo's default port, which the main checkout is using. Acme's scripts use `20000 + 10 × number`: API +0, consumer +1, Vite +2, Storybook +3.
+- **Database**: each repo's database is per task. Backend's is `appdb_<task>`, cloned from `appdb_template` at setup. Never use the main checkout's `appdb`.
+- **Setup**: its output is in the tmux window `<repo>:setup` and in the log `wisp info` names. When setup fails, read the log, fix the cause, then run `wisp setup <repo>` and `wisp setup --wait <repo>`.
 
 ## Your status
 
-The user sees it in the picker. Finishing your turn marks you done; asking a question marks you as needing them.
+The user sees it in the picker and gets notifications from it. Finishing your turn marks you done; asking a question marks you as needing them. Either way, check the outcome line's state is still true before you finish.
 
 ## Ask the user
 
-wisp refuses these for agents; ask the user instead: archive, rename or resume a task; remove a whole task, its last worktree, or use `--force`; open the picker; set another task's outcome line.
+wisp refuses these for agents; ask the user instead: archive, rename or resume a task; remove a whole task, its last worktree, or use `--force`; migrate; open the picker; set another task's outcome line.
 
 Never, though wisp won't stop you: switch the user's terminal; kill sessions or windows you didn't open; touch another task's folder.
