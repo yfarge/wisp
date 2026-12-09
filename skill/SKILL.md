@@ -12,7 +12,7 @@ If a tool call is blocked or asks, the reason names the repo whose `.claude/sett
 
 ## The outcome line
 
-The outcome line is how the user follows your work without opening your window. It shows under the task's name in the picker (`prefix + s`), and as the subtitle of every notification you trigger: "done", "needs you". A missing line leaves the user guessing; a stale one misleads them. Keeping it true is part of the job, as much as the code.
+The outcome line is how the user follows your work without opening your window. It shows under the task's name in the picker (`prefix + s`), and in `wisp list` and `wisp info`. A missing line leaves the user guessing; a stale one misleads them. Keeping it true is part of the job, as much as the code.
 
 ### Its shape
 
