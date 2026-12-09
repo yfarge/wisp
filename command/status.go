@@ -315,17 +315,19 @@ func RunNotify(args []string) {
 	logErr("notifying", notify.FromEnv().Notify(noteFor(st, p, info.Session)))
 }
 
-// noteFor is pane p's notification: its session's name, the task's outcome
-// line under it (what the work is for), then what happened and in which
-// conversation, which tells a task's agents apart.
+// noteFor is pane p's notification: its session's name, then what happened
+// and in which conversation (which tells a task's agents apart), then the
+// task's outcome line. macOS cuts a subtitle at about 33 characters but
+// wraps the body, so with an outcome line what happened is the subtitle,
+// led by "done" or "needs you", and the outcome the body.
 func noteFor(st *store.Store, p *status.Pane, session string) notify.Note {
 	msg := status.Describe(p.Status, p.Reason)
 	if a, err := status.GetAgent(st, p.ID); err == nil && a.Title != "" {
 		msg += " · " + a.Title
 	}
 	n := notify.Note{Title: session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)}
-	if t, err := task.GetTask(st, p.SessionID); err == nil {
-		n.Subtitle = t.About
+	if t, err := task.GetTask(st, p.SessionID); err == nil && t.About != "" {
+		n.Subtitle, n.Message = msg, t.About
 	}
 	return n
 }

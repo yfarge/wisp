@@ -338,8 +338,10 @@ func TestAPrintRunInsideAPaneLeavesItsStatusAlone(t *testing.T) {
 	}
 }
 
-// A notification's subtitle is its task's outcome line, so it says what the
-// work is for; the message says what happened, and in which conversation.
+// A notification says what happened, and in which conversation, in its
+// subtitle, and the task's outcome line in its body. macOS cuts a subtitle
+// at about 33 characters but wraps the body, so the outcome goes where it
+// fits; "done" or "needs you" leads the subtitle, so a cut keeps it.
 func TestANotificationCarriesTheTasksOutcome(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
 	if err != nil {
@@ -366,7 +368,7 @@ func TestANotificationCarriesTheTasksOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	n = noteFor(st, p, "ENG-3768")
-	if n.Subtitle != "Ship the batch RFC · draft in review" || n.Message != "done · Host function for entity notes" || n.Pane != "%7" || n.Mood != notify.MoodDone {
+	if n.Subtitle != "done · Host function for entity notes" || n.Message != "Ship the batch RFC · draft in review" || n.Pane != "%7" || n.Mood != notify.MoodDone {
 		t.Errorf("with an outcome: %+v", n)
 	}
 }

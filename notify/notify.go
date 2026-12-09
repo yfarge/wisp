@@ -16,7 +16,7 @@ import (
 // Note is one notification. Pane is the tmux pane (%N) a click jumps to.
 type Note struct {
 	Title    string
-	Subtitle string // the task's outcome line; empty shows none
+	Subtitle string // a line between the title and the message; empty shows none
 	Message  string
 	Pane     string
 	Mood     string // which Wisp the notification shows: MoodNeedsYou, MoodDone or MoodFailed
