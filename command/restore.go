@@ -737,15 +737,10 @@ func firstRestored(order []string, ws map[string][]*task.Worktree) string {
 
 // buildSession creates a task's session that isn't running: from its
 // snapshot when it has one, else from [[windows]], laid out as taskWindows
-// lays out a task. It runs each worktree's session hooks around it, tags it
-// and reruns failed setup. Agents are returned, not started.
+// lays out a task. It tags it and reruns failed setup. Agents are returned,
+// not started.
 func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, snap *snapshot.Snapshot, recs map[string]*agent.Record) ([]agentStart, error) {
 	w := members[0]
-	for _, m := range members {
-		if err := runHooks("before-session-create", cfg, cfg.RepoHooks(m.Repo), m.Path, setupEnv(cfg, m)); err != nil {
-			return nil, err
-		}
-	}
 	runs := map[*task.Worktree]int64{}
 	for _, m := range members {
 		if setupruns.NeedsRerun(st, m.ID) {
@@ -771,11 +766,6 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 			if err := openSetupWindow(m, id); err != nil {
 				return starts, err
 			}
-		}
-	}
-	for _, m := range members {
-		if err := runHooks("after-session-create", cfg, cfg.RepoHooks(m.Repo), m.Path, setupEnv(cfg, m)); err != nil {
-			return starts, err
 		}
 	}
 	return starts, nil

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -64,7 +65,7 @@ s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); time.sleep(60
 }
 
 func TestAFailedRemoveFromInsideTheSessionIsLoggedAndShown(t *testing.T) {
-	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nbefore-worktree-remove = [\"echo boom-from-the-hook; exit 3\"]\n")
+	s := newSandbox(t, "teardown = [\"echo boom-from-the-hook; exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
@@ -204,24 +205,112 @@ func TestATaskCantBeRenamedLikeARepo(t *testing.T) {
 	}
 }
 
-// Typed in the worktree's own pane, remove runs in the worktree, which is
-// in the trash by the time the after-* hooks run.
-func TestAfterRemoveHooksRunInAFolderThatStays(t *testing.T) {
-	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nafter-worktree-remove = [\"pwd -P > $HOME/after-pwd\"]\n")
+// The owner's config shape: a repo's before-worktree-remove hook and
+// nothing else. It still runs, as teardown, with the task's display id and
+// not one inherited from where wisp runs, and the remove warns.
+func TestAnOldRemoveHookRunsAsTeardown(t *testing.T) {
+	s := newSandbox(t, "")
 	s.repo("backend")
+	config := s.path(".config/wisp/config.toml")
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[repos.%q.hooks]\nbefore-worktree-remove = [\"echo $WISP_TASK_DISPLAY_ID > $HOME/torn-down\"]\n",
+		s.path("worktrees"), s.path("origin/backend")))
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	st := s.store()
+	var id string
+	if err := st.DB.QueryRow(`SELECT id FROM tasks WHERE tmux_name = 'feat'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	cmd := exec.Command(s.bin, "remove", "--force", "feat")
+	cmd.Dir = s.home
+	cmd.Env = append(append([]string{}, s.env...), "WISP_TASK_DISPLAY_ID=another-task")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("wisp remove: %v\n%s", err, stderr.String())
+	}
+	b, err := os.ReadFile(s.path("torn-down"))
+	if err != nil {
+		t.Fatalf("the old remove hook didn't run: %v", err)
+	}
+	if got := strings.TrimSpace(string(b)); got != id {
+		t.Errorf("teardown saw WISP_TASK_DISPLAY_ID=%q, want the task's id %q", got, id)
+	}
+	want := "wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in " + config + "\n"
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr doesn't warn with %q:\n%s", want, stderr.String())
+	}
+}
+
+// With the owner's config shape, wisp rename still runs a repo's
+// after-worktree-rename hook, with WISP_OLD_NAME, and doesn't warn about it.
+func TestTheRenameHookStillRuns(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[repos.%q.hooks]\nbefore-worktree-remove = [\"true\"]\nafter-worktree-rename = [\"echo $WISP_OLD_NAME $WISP_NAME > $HOME/renamed\"]\n",
+		s.path("worktrees"), s.path("origin/backend")))
+	for _, args := range [][]string{{"add", "feat", "--no-attach"}, {"archive", "feat"}} {
+		if out, err := s.wisp(s.path("src/backend"), args...); err != nil {
+			t.Fatalf("wisp %v: %v\n%s", args, err, out)
+		}
+	}
+
+	out, err := s.wisp(s.home, "rename", "feat", "feat2")
+	if err != nil {
+		t.Fatalf("wisp rename: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(s.path("renamed"))
+	if err != nil {
+		t.Fatalf("after-worktree-rename didn't run: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(b)); got != "feat feat2" {
+		t.Errorf("after-worktree-rename saw %q, want WISP_OLD_NAME feat and WISP_NAME feat2", got)
+	}
+	if strings.Contains(out, "after-worktree-rename") {
+		t.Errorf("rename warns about after-worktree-rename:\n%s", out)
+	}
+}
+
+// A failed teardown stops the remove: the worktree and its record stay.
+func TestAFailedTeardownKeepsTheWorktree(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[repos.%q]\nteardown = [\"false\"]\n",
+		s.path("worktrees"), s.path("origin/backend")))
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	wt := s.path("worktrees/feat/backend")
-	if out, err := s.wisp(wt, "remove", "--force", "feat"); err != nil {
-		t.Fatalf("wisp remove: %v\n%s", err, out)
+
+	if out, err := s.wisp(s.home, "remove", "--force", "feat"); err == nil {
+		t.Fatalf("wisp remove succeeded, though teardown failed:\n%s", out)
 	}
-	b, err := os.ReadFile(s.path("after-pwd"))
+	if !exists(wt) {
+		t.Error("the worktree went, though teardown failed")
+	}
+	if !s.hasRecord(wt) {
+		t.Error("the record went, though teardown failed")
+	}
+}
+
+// Removing a task runs each repo's teardown once, in its worktree.
+func TestRemovingATaskRunsEachTeardownOnce(t *testing.T) {
+	s := taskSandbox(t, "teardown = [\"basename $PWD >> $HOME/torn-down\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+
+	if out, err := s.wisp(s.home, "remove", "--force", "ENG-1"); err != nil {
+		t.Fatalf("wisp remove ENG-1: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(s.path("torn-down"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.TrimSpace(string(b)); got != s.path("src/backend") {
-		t.Errorf("after-worktree-remove ran in %s, want the repo, %s", got, s.path("src/backend"))
+	lines := strings.Fields(string(b))
+	sort.Strings(lines)
+	if got := strings.Join(lines, " "); got != "backend frontend" {
+		t.Errorf("teardown ran in %q, want backend and frontend once each", got)
 	}
 }
 

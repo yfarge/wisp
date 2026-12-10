@@ -32,11 +32,16 @@ type Config struct {
 	OldRoot        string
 	DefaultBaseRef string
 	Windows        []Window
-	// Exec goes in front of every setup command and lifecycle hook, such
+	// Exec goes in front of every setup, teardown and hook command, such
 	// as "mise exec --", so each runs with its branch's tool versions.
 	Exec string
 	// Setup runs in a window of its own, after the global commands.
-	Setup   []string
+	Setup []string
+	// Teardown runs before a worktree is removed, after the global
+	// commands.
+	Teardown []string
+	// Hooks holds after-worktree-rename, and the old remove hooks'
+	// commands, which TeardownFor runs.
 	Hooks   map[string][]string
 	Repos   map[string]RepoConfig
 	Restore Restore
@@ -91,6 +96,7 @@ func LoadFromPath(path string) (*Config, error) {
 		Windows:        session.Windows,
 		Exec:           setup.Exec,
 		Setup:          repo.Setup,
+		Teardown:       repo.Teardown,
 		Hooks:          repo.Hooks,
 		Repos:          repo.Repos,
 		Restore:        agent.Restore,
@@ -113,7 +119,14 @@ func (c *Config) SetupFor(repo string) []string {
 	return repoconfig.Section{Setup: c.Setup, Repos: c.Repos}.SetupFor(repo)
 }
 
-// RepoHooks returns a repo's own lifecycle hooks, or nil.
+// TeardownFor returns the teardown commands for a repo: the global ones,
+// then the repo's own, then the old remove hooks' commands, global then
+// the repo's.
+func (c *Config) TeardownFor(repo string) []string {
+	return repoconfig.Section{Teardown: c.Teardown, Hooks: c.Hooks, Repos: c.Repos}.TeardownFor(repo)
+}
+
+// RepoHooks returns a repo's own hooks, or nil.
 func (c *Config) RepoHooks(repo string) map[string][]string {
 	return repoconfig.Section{Repos: c.Repos}.RepoHooks(repo)
 }

@@ -1,5 +1,5 @@
-// Package scripts builds and runs the commands wisp starts for hooks and
-// setup: global and repo hook commands, setup scripts, and the repo hook
+// Package scripts builds and runs the commands wisp starts for setup,
+// teardown and hooks: global and repo commands, and the repo hook
 // commands that Claude Code events route to.
 package scripts
 

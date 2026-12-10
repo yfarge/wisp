@@ -1,24 +1,31 @@
 // Package config reads the repo domain's part of config.toml: the global
-// setup commands and hooks, and each repo's own.
+// setup and teardown commands and hooks, and each repo's own.
 package config
 
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 
 	pconfig "wisp/domain-platform-config/config"
 )
 
 type RepoConfig struct {
-	Setup []string            `toml:"setup"`
-	Hooks map[string][]string `toml:"hooks"`
+	Setup    []string            `toml:"setup"`
+	Teardown []string            `toml:"teardown"`
+	Hooks    map[string][]string `toml:"hooks"`
 }
 
-// Section is the repo domain's keys: setup, [hooks] and [repos].
+// Section is the repo domain's keys: setup, teardown, [hooks] and [repos].
 type Section struct {
 	// Setup runs in a window of its own, after the global commands.
 	Setup []string
+	// Teardown runs before a worktree is removed, after the global
+	// commands. A failure stops the remove.
+	Teardown []string
+	// Hooks holds after-worktree-rename, and the old remove hooks'
+	// commands under before-worktree-remove, which TeardownFor runs.
 	Hooks map[string][]string
 	Repos map[string]RepoConfig
 
@@ -26,34 +33,29 @@ type Section struct {
 	notes []func(path string) string
 }
 
-// hookNames are the lifecycle hooks wisp runs.
-var hookNames = map[string]bool{
-	"before-worktree-create": true, "after-worktree-create": true,
-	"before-session-create": true, "after-session-create": true, "after-worktree-ready": true,
-	"before-worktree-remove": true, "before-session-remove": true,
-	"after-session-remove": true, "after-worktree-remove": true,
-	"after-worktree-rename": true,
-}
+// renameHook is the one hook wisp still runs.
+const renameHook = "after-worktree-rename"
+
+// oldRemoveHooks are the hooks that ran where teardown runs now. Their
+// commands run as teardown, after it, under the first name.
+var oldRemoveHooks = []string{"before-worktree-remove", "before-workspace-remove"}
 
 // oldHookNames are hook names from before worktrees were called that, and
 // the hooks that run at the same moment now.
 var oldHookNames = map[string]string{
-	"before-workspace-create": "before-worktree-create",
-	"after-workspace-create":  "after-worktree-ready",
-	"before-workspace-remove": "before-worktree-remove",
-	"after-workspace-remove":  "after-worktree-remove",
-	"after-workspace-rename":  "after-worktree-rename",
+	"after-workspace-rename": renameHook,
 }
 
-// Decode reads the section from f. An old hook name works as its new one;
-// where both are set, the new one wins. Warn reports each rename and each
-// hook name wisp doesn't know, so a hook never stops running silently.
+// Decode reads the section from f. The old remove hooks run as teardown,
+// and after-workspace-rename as after-worktree-rename. Every other hook no
+// longer runs. Warn reports each of these, so a hook never stops running
+// silently.
 func Decode(f *pconfig.File, home string) (Section, error) {
 	var s Section
 	for _, d := range []struct {
 		key string
 		to  any
-	}{{"setup", &s.Setup}, {"hooks", &s.Hooks}, {"repos", &s.Repos}} {
+	}{{"setup", &s.Setup}, {"teardown", &s.Teardown}, {"hooks", &s.Hooks}, {"repos", &s.Repos}} {
 		if _, err := f.Decode(d.key, d.to); err != nil {
 			return Section{}, err
 		}
@@ -66,8 +68,16 @@ func Decode(f *pconfig.File, home string) (Section, error) {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		var teardown []string
+		for _, k := range oldRemoveHooks {
+			teardown = append(teardown, hooks[k]...)
+		}
 		for _, k := range keys {
-			if now, old := oldHookNames[k]; old {
+			now, renamed := oldHookNames[k]
+			switch {
+			case k == renameHook:
+				// It runs as it is.
+			case renamed:
 				if _, both := hooks[now]; both {
 					if !warned[k] {
 						s.notes = append(s.notes, func(path string) string {
@@ -84,11 +94,23 @@ func Decode(f *pconfig.File, home string) (Section, error) {
 				}
 				warned[k] = true
 				delete(hooks, k)
-			} else if !hookNames[k] {
+			case slices.Contains(oldRemoveHooks, k):
+				if !warned[k] {
+					s.notes = append(s.notes, func(path string) string {
+						return fmt.Sprintf("wisp: config: %s is now teardown; move it to teardown = [...] in %s\n", k, path)
+					})
+				}
+				warned[k] = true
+				delete(hooks, k)
+			default:
 				s.notes = append(s.notes, func(path string) string {
-					return fmt.Sprintf("wisp: config: unknown hook %s in %s of %s; it never runs\n", k, section, path)
+					return fmt.Sprintf("wisp: config: hook %s in %s of %s no longer runs; wisp runs only setup, teardown and after-worktree-rename\n", k, section, path)
 				})
+				delete(hooks, k)
 			}
+		}
+		if len(teardown) > 0 {
+			hooks[oldRemoveHooks[0]] = teardown
 		}
 	}
 	fix("[hooks]", s.Hooks)
@@ -121,7 +143,18 @@ func (s Section) SetupFor(repo string) []string {
 	return cmds
 }
 
-// RepoHooks returns a repo's own lifecycle hooks, or nil.
+// TeardownFor returns the teardown commands for a repo: the global ones,
+// then the repo's own, then the old remove hooks' commands, global then
+// the repo's.
+func (s Section) TeardownFor(repo string) []string {
+	cmds := append([]string{}, s.Teardown...)
+	rc := s.Repos[repo]
+	cmds = append(cmds, rc.Teardown...)
+	cmds = append(cmds, s.Hooks[oldRemoveHooks[0]]...)
+	return append(cmds, rc.Hooks[oldRemoveHooks[0]]...)
+}
+
+// RepoHooks returns a repo's own hooks, or nil.
 func (s Section) RepoHooks(repo string) map[string][]string {
 	if rc, ok := s.Repos[repo]; ok && repo != "" {
 		return rc.Hooks

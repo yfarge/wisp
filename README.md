@@ -180,7 +180,7 @@ Other agents can record their own resume command with `wisp pane set-resume -- <
 tasks_dir        = "~/.wisp/tasks"   # where every task's folder lives
 # worktree_dir   = "~/worktrees"     # the old root, only to adopt or migrate worktrees from; no default
 default_base_ref = "main"            # what wisp add branches from (else the current HEAD)
-exec             = "mise exec --"    # in front of every setup command and hook
+exec             = "mise exec --"    # in front of every setup, teardown and hook command
 
 [[windows]]
 name    = "claude"
@@ -198,52 +198,56 @@ settings = "~/work/.claude/settings.json"   # Claude settings every task gets, w
 allow = ["claude", "omp"]            # agents that resume on restore (the default)
 
 [repos."github.com/acme/backend"]
-setup = ["pnpm install", "pnpm run setup:cert"]
-
-[repos."github.com/acme/backend".hooks]
-before-worktree-remove = ["./scripts/drop-db.sh"]
+setup    = ["pnpm install", "pnpm run setup:cert"]
+teardown = ["./scripts/drop-db.sh"]
 ```
 
 `[task] settings` is a Claude settings file applied to every task. wisp writes each task folder's `.claude/settings.json` from it, plus a router entry (`wisp _hook PreToolUse` and `PostToolUse`, which you don't run yourself) that applies each repo's own hooks and permission rules only to work in that repo, whatever folder the agent started in. The old `[task] claude_settings` is ignored with a warning.
 
 Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/wisp/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `wisp resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`.
 
-The lifecycle hooks still run, blocking, for quick steps. They get `WISP_NAME`, `WISP_REPO`, `WISP_WORKTREE_PATH`, `WISP_SESSION_NAME` and, once setup has run, `WISP_NUMBER`:
-These run once for each repo's worktree:
-- `before-worktree-create`, `after-worktree-create`, `before-session-create`, `after-session-create`, `after-worktree-ready`
-- `before-worktree-remove`, `before-session-remove`, `after-session-remove`, `after-worktree-remove`
-- `after-worktree-rename`, with `WISP_OLD_NAME` too
+Teardown runs before `wisp remove` removes a worktree, blocking, in the worktree. A command that fails stops the remove and leaves the worktree. `setup` and `teardown` can be set at the top level and in each `[repos."…"]`; the top-level commands run first, then the repo's.
 
-**Upgrading:** rename these keys in `config.toml`, in `[hooks]` and each `[repos."…".hooks]`:
+Each setup and teardown command gets:
+- `WISP_NAME`, the task's name;
+- `WISP_REPO`, the repo, as in `[repos."…"]`;
+- `WISP_WORKTREE_PATH` and `WISP_SESSION_NAME`;
+- `WISP_TASK_DISPLAY_ID`, the task's id, which a rename doesn't change;
+- `WISP_NUMBER`, once setup has run.
+
+One hook is left: `after-worktree-rename`, in `[hooks]` or `[repos."…".hooks]`. It runs after `wisp rename`, blocking, in each worktree, and gets `WISP_OLD_NAME` too. It stays until database names switch from the task's name to `WISP_TASK_DISPLAY_ID`.
+
+**Upgrading:** change these keys in `config.toml`, in `[hooks]` and each `[repos."…".hooks]`:
 
 | Old | New |
 | --- | --- |
-| `before-workspace-create` | `before-worktree-create` |
-| `after-workspace-create` | `after-worktree-ready` |
-| `before-workspace-remove` | `before-worktree-remove` |
-| `after-workspace-remove` | `after-worktree-remove` |
+| `before-worktree-remove`, `before-workspace-remove` | `teardown = [...]`, beside `setup` |
 | `after-workspace-rename` | `after-worktree-rename` |
+| `before-worktree-create`, `after-worktree-create`, `before-session-create`, `after-session-create`, `after-worktree-ready`, `before-session-remove`, `after-session-remove`, `after-worktree-remove`, `before-workspace-create`, `after-workspace-create`, `after-workspace-remove` | no longer run: move what they do to `setup` or `teardown` |
 
-An old name still runs its hook, with a warning on stderr (`wisp: config: <old> is now <new>; rename it in <path>`) each time the config loads; if both are set, the new one wins. A hook name wisp doesn't know is warned about too, so a typo doesn't drop a hook silently.
+Until you do, each time the config loads, wisp warns on stderr:
+- an old remove hook still runs, as teardown, after `teardown` itself: `wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in <path>`;
+- `after-workspace-rename` still runs as `after-worktree-rename`: `wisp: config: after-workspace-rename is now after-worktree-rename; rename it in <path>`. If both are set, `after-worktree-rename` wins;
+- every other hook, including a name wisp doesn't know, doesn't run: `wisp: config: hook <name> in <section> of <path> no longer runs; wisp runs only setup, teardown and after-worktree-rename`.
 
 ### Numbers, ports and databases
 
-Each worktree gets a **number** at its first setup: the lowest one free, kept until `wisp remove`. `wisp` passes it as `WISP_NUMBER` to setup, the hooks and the tmux session, and `wisp info` shows it. Nothing else about ports or databases is built into `wisp`: per-repo setup scripts turn the number into them.
+Each worktree gets a **number** at its first setup: the lowest one free, kept until `wisp remove`. `wisp` passes it as `WISP_NUMBER` to setup, teardown, the rename hook and the tmux session, and `wisp info` shows it. Nothing else about ports or databases is built into `wisp`: per-repo setup scripts turn the number into them.
 
 `scripts/setup/` has Acme's, to copy to `~/.config/wisp/scripts/`. They give each worktree a block of 10 ports at `20000 + 10 × number` (API +0, consumer +1, Vite +2, Storybook +3), written to its untracked `mise.local.toml`:
 - `backend.sh` clones the worktree's database `appdb_<name>` from `appdb_template`, migrates it to the branch, and sets `APP_DEV_NO_ASYNC=true` so only the main checkout runs background work.
-- `backend-remove.sh` drops that database, as a `before-worktree-remove` hook.
+- `backend-remove.sh` drops that database, as teardown.
 - `backend-rename.sh` renames it to the new name and runs `backend.sh` again, as an `after-worktree-rename` hook.
 - `frontend.sh` sets the Vite and Storybook ports and the backend URL in the same block. Start Vite with `pnpm exec vite --port $WISP_VITE_PORT --strictPort`.
 - `refresh-template.sh` copies `appdb` to `appdb_template`. Run it by hand, with the main checkout's backend stopped.
 
 ```toml
 [repos."github.com/acme/backend"]
-setup = ["pnpm install", "pnpm --filter @acme/backend run setup:cert", "~/.config/wisp/scripts/backend.sh"]
+setup    = ["pnpm install", "pnpm --filter @acme/backend run setup:cert", "~/.config/wisp/scripts/backend.sh"]
+teardown = ["~/.config/wisp/scripts/backend-remove.sh"]
 
 [repos."github.com/acme/backend".hooks]
-before-worktree-remove = ["~/.config/wisp/scripts/backend-remove.sh"]
-after-worktree-rename  = ["~/.config/wisp/scripts/backend-rename.sh"]
+after-worktree-rename = ["~/.config/wisp/scripts/backend-rename.sh"]
 ```
 
 Two backends at once also need the backend to take its port from `APP_PORT`, and the frontend its API URL from `VITE_APP_DEV_API_URL`; until then a worktree's frontend runs against the main checkout's backend.

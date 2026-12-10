@@ -51,49 +51,6 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 	}
 }
 
-// When building the session fails after its agents were planned (here,
-// a failing after-session-create hook), resume still starts them: their
-// records are already marked tried, so a second resume would start them
-// fresh, without their conversations.
-func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
-	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n[hooks]\nafter-session-create = [\"test ! -e $HOME/fail-hooks || exit 4\"]\n")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
-		t.Fatalf("wisp add: %v\n%s", err, out)
-	}
-	s.tmux("kill-session", "-t", "=feat")
-	s.write("fail-hooks", "")
-	marker := s.path("agent-started")
-	agent := s.path("bin/agentx")
-	s.write("bin/agentx", "#!/bin/sh\ntouch "+marker+"\n")
-
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	w, err := task.Resolve(st, "backend/feat", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}
-	if _, err := session.Save(st, w.TaskID, snap); err != nil {
-		t.Fatal(err)
-	}
-	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := status.SetResume(st, "p1", status.Resume{Command: []string{agent, "--resume", "abc"}, Cwd: w.Path}); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-
-	out, err := s.wisp(s.home, "resume", "--no-attach", "feat")
-	if err == nil {
-		t.Fatalf("the failing hook went unreported:\n%s", out)
-	}
-	s.waitFor("the agent to start", func() bool { return exists(marker) })
-}
-
 // ps prints start times in the local time zone: a recorded agent mustn't
 // look like a different process after the Mac changes zone.
 func TestStartTimesDontDependOnTheTimeZone(t *testing.T) {

@@ -43,10 +43,10 @@ func TestLoadWithHooks(t *testing.T) {
 worktree_dir = "~/worktrees"
 
 [hooks]
-after-worktree-create = ["git config user.email 'work@me.com'"]
+after-worktree-rename = ["./global-rename.sh"]
 
 [repos."github.com/acme/app".hooks]
-after-worktree-create = ["npm install", "cp .env.example .env"]
+after-worktree-rename = ["./rename-db.sh", "./rename-cache.sh"]
 `
 	if err := os.WriteFile(configPath, []byte(content), 0644); err != nil {
 		t.Fatal(err)
@@ -60,8 +60,8 @@ after-worktree-create = ["npm install", "cp .env.example .env"]
 	if len(cfg.Hooks) == 0 {
 		t.Fatal("expected global hooks")
 	}
-	cmds := cfg.Hooks["after-worktree-create"]
-	if len(cmds) != 1 || cmds[0] != "git config user.email 'work@me.com'" {
+	cmds := cfg.Hooks["after-worktree-rename"]
+	if len(cmds) != 1 || cmds[0] != "./global-rename.sh" {
 		t.Errorf("global hooks = %v", cmds)
 	}
 
@@ -69,8 +69,8 @@ after-worktree-create = ["npm install", "cp .env.example .env"]
 	if !ok {
 		t.Fatal("missing repo config")
 	}
-	repoCmds := repo.Hooks["after-worktree-create"]
-	if len(repoCmds) != 2 || repoCmds[0] != "npm install" {
+	repoCmds := repo.Hooks["after-worktree-rename"]
+	if len(repoCmds) != 2 || repoCmds[0] != "./rename-db.sh" {
 		t.Errorf("repo hooks = %v", repoCmds)
 	}
 }
@@ -119,15 +119,20 @@ func TestLoadNoWarningsOnValidConfig(t *testing.T) {
 worktree_dir = "~/worktrees"
 default_base_ref = "main"
 
+teardown = ["echo bye"]
+
 [[windows]]
 name = "editor"
 command = "nvim"
 
 [hooks]
-after-worktree-create = ["echo hello"]
+after-worktree-rename = ["echo hello"]
+
+[repos."github.com/acme/app"]
+teardown = ["./drop-db.sh"]
 
 [repos."github.com/acme/app".hooks]
-after-worktree-create = ["npm install"]
+after-worktree-rename = ["./rename-db.sh"]
 `
 	if err := os.WriteFile(configPath, []byte(content), 0644); err != nil {
 		t.Fatal(err)
@@ -189,6 +194,37 @@ setup = ["pnpm install", "pnpm setup:cert"]
 	}
 	if got := strings.Join(cfg.SetupFor("github.com/acme/other"), "|"); got != "echo global" {
 		t.Errorf("SetupFor(other) = %q, want only the global command", got)
+	}
+}
+
+// Teardown comes through Config as setup does, with the old remove hooks
+// after it.
+func TestLoadTeardown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	content := `
+teardown = ["echo global"]
+
+[hooks]
+before-worktree-remove = ["global-old"]
+
+[repos."github.com/acme/app"]
+teardown = ["./drop-db.sh"]
+
+[repos."github.com/acme/app".hooks]
+before-worktree-remove = ["repo-old"]
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.TeardownFor("github.com/acme/app"), "|"); got != "echo global|./drop-db.sh|global-old|repo-old" {
+		t.Errorf("TeardownFor(app) = %q, want teardown, then the old hooks, each global then repo", got)
+	}
+	if got := strings.Join(cfg.TeardownFor("github.com/acme/other"), "|"); got != "echo global|global-old" {
+		t.Errorf("TeardownFor(other) = %q, want only the global commands", got)
 	}
 }
 
@@ -271,9 +307,9 @@ after-workspace-create = ["z"]
 	got := strings.ReplaceAll(out[:i], path, "<path>")
 	want := `wisp: warning: unknown config key "bogus"
 wisp: warning: unknown config key "repos.\"github.com/acme/app\".stup"
-wisp: config: before-workspace-remove is now before-worktree-remove; rename it in <path>
-wisp: config: unknown hook nonsense in [hooks] of <path>; it never runs
-wisp: config: after-workspace-create is now after-worktree-ready; rename it in <path>
+wisp: config: before-workspace-remove is now teardown; move it to teardown = [...] in <path>
+wisp: config: hook nonsense in [hooks] of <path> no longer runs; wisp runs only setup, teardown and after-worktree-rename
+wisp: config: hook after-workspace-create in [repos.github.com/acme/app.hooks] of <path> no longer runs; wisp runs only setup, teardown and after-worktree-rename
 wisp: warning: [task] claude_settings is ignored; use [task] settings
 `
 	if got != want {

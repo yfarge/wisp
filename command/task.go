@@ -296,10 +296,6 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 	for _, w := range added {
 		dir := dirs[w]
-		env, hooks := setupEnv(cfg, w), cfg.RepoHooks(w.Repo)
-		if err := runHooks("before-worktree-create", cfg, hooks, dir, env); err != nil {
-			fatal("%v", err)
-		}
 		// The record comes before the worktree: a record that can't be
 		// saved then leaves no worktree or branch behind, and once both
 		// exist, wisp remove can clean up after any later step that fails.
@@ -328,9 +324,6 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			newTask = false
 		}
 		recordEvent(st, actor, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: w.TaskID, Repo: w.RepoName})
-		if err := runHooks("after-worktree-create", cfg, hooks, w.Path, env); err != nil {
-			fatal("%v", err)
-		}
 		members = append(members, w)
 	}
 	if opt.Brief != "" && len(added) > 0 {
@@ -403,14 +396,6 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		}
 		startAgents(st, starts, &summary{})
 	}
-	if fresh {
-		for _, w := range added {
-			if err := runHooks("before-session-create", cfg, cfg.RepoHooks(w.Repo), w.Path, setupEnv(cfg, w)); err != nil {
-				fatal("%v", err)
-			}
-		}
-	}
-
 	// Setup begins before the windows, so wait_for_setup windows wait.
 	runs := map[*task.Worktree]int64{}
 	for _, w := range added {
@@ -441,17 +426,6 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			if err := openSetupWindow(w, runs[w]); err != nil {
 				fatal("%v", err)
 			}
-		}
-	}
-	for _, w := range added {
-		env, hooks := setupEnv(cfg, w), cfg.RepoHooks(w.Repo)
-		if fresh {
-			if err := runHooks("after-session-create", cfg, hooks, w.Path, env); err != nil {
-				fatal("%v", err)
-			}
-		}
-		if err := runHooks("after-worktree-ready", cfg, hooks, w.Path, env); err != nil {
-			fatal("%v", err)
 		}
 	}
 	if agent {

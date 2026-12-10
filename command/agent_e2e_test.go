@@ -245,15 +245,18 @@ func TestAnAgentCantRemoveItsTasksLastWorktree(t *testing.T) {
 }
 
 // The user archives a task while its agent's add is still running (here,
-// from the new worktree's after-worktree-create hook): the add keeps the
-// worktree, archived with the task, and doesn't bring the task back.
+// from git's post-checkout hook as the add makes the new worktree): the add
+// keeps the worktree, archived with the task, and doesn't bring the task
+// back.
 func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
 	s := newSandbox(t, "")
-	hookCmd := "test -e $HOME/archive-now && rm $HOME/archive-now && env -u CLAUDECODE -u TMUX_PANE " + s.bin + " archive feat; true"
-	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+agentAndShell+
-		fmt.Sprintf("[hooks]\nafter-worktree-create = [%q]\n", hookCmd))
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+agentAndShell)
 	s.repo("backend")
 	s.repo("frontend")
+	s.write("src/frontend/.git/hooks/post-checkout", "#!/bin/sh\ntest -e $HOME/archive-now && rm $HOME/archive-now && env -u CLAUDECODE -u TMUX_PANE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE "+s.bin+" archive feat; true\n")
+	if err := os.Chmod(s.path("src/frontend/.git/hooks/post-checkout"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}

@@ -20,6 +20,7 @@ import (
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
 	"wisp/gateway/process"
+	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/log"
@@ -261,21 +262,18 @@ func cleanup(name string, deleteBranch bool) {
 	sessionName := ws.SessionName()
 	log.Debug("cleaning up worktree", "name", name, "session", sessionName, "worktree", ws.Path)
 
-	hookEnv := setupEnv(cfg, ws)
-	repoHooks := cfg.RepoHooks(ws.Repo)
 	isWorktree := worktree.IsWorktree(ws.Path)
 
-	// Hooks run in the worktree while it's there, else here.
-	hookDir := ws.Path
+	// Teardown runs in the worktree while it's there, else here.
+	teardownDir := ws.Path
 	if !worktree.Exists(ws.Path) {
-		hookDir, _ = os.Getwd()
+		teardownDir, _ = os.Getwd()
 	}
 
-	// Read while the worktree is there: the repo, where the after-* hooks
-	// run (remove is often run from inside the worktree, which goes to the
-	// trash), and the branch, for --delete-branch. A worktree deleted by
-	// hand is still registered in its repo, if the repo can be found, and
-	// the registration names its branch.
+	// Read while the worktree is there: the repo, which git forgets the
+	// worktree in, and the branch, for --delete-branch. A worktree deleted
+	// by hand is still registered in its repo, if the repo can be found,
+	// and the registration names its branch.
 	branch, repoDir := "", ""
 	if isWorktree {
 		repoDir = repo.MainCheckout(ws.Path)
@@ -291,12 +289,7 @@ func cleanup(name string, deleteBranch bool) {
 			branch = worktree.MissingBranch(repoDir, ws.Path)
 		}
 	}
-	afterDir := repoDir
-	if afterDir == "" {
-		afterDir, _ = os.UserHomeDir()
-	}
-
-	if err := runHooks("before-worktree-remove", cfg, repoHooks, hookDir, hookEnv); err != nil {
+	if err := scripts.Run(cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws)); err != nil {
 		fatal("%v", err)
 	}
 	// A task's session stays while other repos are in it; only this repo's
@@ -308,18 +301,11 @@ func cleanup(name string, deleteBranch bool) {
 			others = len(members) - 1
 		}
 	}
-	sessionEnded := false
 	if tmux.SessionExists(sessionName) {
 		if others > 0 {
 			closeRepoWindows(sessionName, ws.RepoName)
-		} else {
-			if err := runHooks("before-session-remove", cfg, repoHooks, hookDir, hookEnv); err != nil {
-				fatal("%v", err)
-			}
-			if err := tmux.KillSession(sessionName); err != nil {
-				fatal("failed to kill tmux session: %v", err)
-			}
-			sessionEnded = true
+		} else if err := tmux.KillSession(sessionName); err != nil {
+			fatal("failed to kill tmux session: %v", err)
 		}
 	}
 
@@ -395,14 +381,6 @@ func cleanup(name string, deleteBranch bool) {
 	if ws.InTask && others == 0 && insideRoots(cfg, ws.Folder) {
 		records, _ := task.List(st)
 		removeTaskFolder(ws.Folder, records)
-	}
-	if sessionEnded {
-		if err := runHooks("after-session-remove", cfg, repoHooks, afterDir, hookEnv); err != nil {
-			fatal("%v", err)
-		}
-	}
-	if err := runHooks("after-worktree-remove", cfg, repoHooks, afterDir, hookEnv); err != nil {
-		fatal("%v", err)
 	}
 	if trashed {
 		startPurge(cfg)
