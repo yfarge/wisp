@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/domain-agent/agent"
 	"wisp/domain-session/pane"
 	"wisp/gateway/sqlite"
 )
@@ -260,14 +261,13 @@ func Detach(st *sqlite.Store, paneID, source string) error {
 }
 
 // query reads panes and their statuses. A pane's Agent is its agent's
-// harness: the open agent's, else the one that started in the pane last.
-// status reads agent's table by a join for it until status is keyed to the
-// agent. A setup window has no agent; the setup events it reports name it.
+// harness: the open agent's, else the one that left the pane last. status
+// reads agent's table by a join for it until status is keyed to the agent.
+// A setup window has no agent; the setup events it reports name it.
 func query(st *sqlite.Store, where string, args ...any) ([]*Pane, error) {
 	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), COALESCE(window, ''),
 		COALESCE(
-			(SELECT a.harness FROM agent a WHERE a.pane_id = pane.id
-				ORDER BY a.ended_at IS NULL DESC, a.started_at DESC, a.rowid DESC LIMIT 1),
+			(SELECT harness FROM agent WHERE id = `+agent.LatestOf("pane.id")+`),
 			(SELECT 'setup' FROM status_events e WHERE e.pane_id = pane.id AND e.source = ? LIMIT 1),
 			''),
 		COALESCE(status, ''), COALESCE(reason, ''), COALESCE(status_since, ''), seen

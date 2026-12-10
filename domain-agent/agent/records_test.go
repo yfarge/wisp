@@ -412,14 +412,20 @@ func TestMoveResumeDirsMovesEachAgentsFolder(t *testing.T) {
 func TestEndEndsTheOpenAgentAndKeepsItsResume(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "p1", "%1", "@1")
-	if err := End(f.st, "p1"); err != nil { // no agent: nothing to end
+	if err := End(f.st, "p1", time.Now()); err != nil { // no agent: nothing to end
 		t.Fatal(err)
 	}
 	id := f.start(t, "p1", SourceStartup, "S")
 	if err := SetResume(f.st, "p1", Resume{Command: []string{"claude", "--resume", "S"}, Cwd: "/wt"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := End(f.st, "p1"); err != nil {
+	if err := End(f.st, "p1", time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.current(t, "p1"); got != id {
+		t.Errorf("End for a status older than the agent ended it")
+	}
+	if err := End(f.st, "p1", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.current(t, "p1"); got != "" {
@@ -430,5 +436,59 @@ func TestEndEndsTheOpenAgentAndKeepsItsResume(t *testing.T) {
 	}
 	if r, _ := GetResume(f.st, "p1"); len(r.Command) != 3 || r.Cwd != "/wt" {
 		t.Errorf("after End, the resume record = %+v, want it kept", r)
+	}
+}
+
+// A hook naming a harness keeps the pane's open agent, and starts one in a
+// pane with none.
+func TestStartFromAHookKeepsTheOpenAgent(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	id := f.start(t, "p1", SourceHook, "")
+	if id == "" || f.current(t, "p1") != id {
+		t.Fatalf("a hook in a pane with no agent: agent %q, current %q", id, f.current(t, "p1"))
+	}
+	if got := f.start(t, "p1", SourceHook, ""); got != id {
+		t.Errorf("a second hook gave agent %s, want %s kept", got, id)
+	}
+}
+
+// An agent reopened in a pane keeps its old started_at: the pane's last
+// agent is the one that left it last, not the one that started last.
+func TestTheLatestAgentIsTheOneThatLeftThePaneLast(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p", "%1", "@1")
+	f.register(t, "q", "", "@1")
+	a := f.start(t, "p", SourceStartup, "S") // 09:00 in P
+	f.converse(t, a, "S", "")
+	if err := SetResume(f.st, "p", Resume{Command: []string{"claude", "--resume", "S"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := End(f.st, "p", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	b := f.start(t, "q", SourceStartup, "T") // 10:00 in Q
+	if err := SetResume(f.st, "q", Resume{Command: []string{"claude", "--resume", "T"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := End(f.st, "q", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.start(t, "q", SourceResume, "S"); got != a { // A reopened in Q
+		t.Fatalf("resuming S gave agent %s, want %s", got, a)
+	}
+	if err := End(f.st, "q", time.Now()); err != nil { // and ends after B
+		t.Fatal(err)
+	}
+
+	rs, err := SessionResumes(f.st, f.taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 1 || rs[0].PaneID != "q" || rs[0].Command[2] != "S" {
+		t.Errorf("SessionResumes = %+v, want Q's record from A, the agent that left it last", rs)
+	}
+	if got := f.start(t, "q", SourceRestore, ""); got != a {
+		t.Errorf("restore reopened %s in Q, want A (%s), not B (%s)", got, a, b)
 	}
 }

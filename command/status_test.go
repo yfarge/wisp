@@ -296,6 +296,18 @@ func TestSessionEndEndsTheAgentButClearDoesNot(t *testing.T) {
 	}
 }
 
+// /resume inside Claude ends its session and starts another: the same
+// agent goes on, even in a conversation wisp doesn't know.
+func TestSessionEndForAResumeKeepsTheAgent(t *testing.T) {
+	s, pane := titleSandbox(t, "")
+	id := s.agentColumn(pane, "id")
+	s.claudeHook(pane, "SessionEnd", `"reason":"resume"`)
+	s.claudeHook(pane, "SessionStart", `"source":"resume","session_id":"unknown"`)
+	if got := s.agentColumn(pane, "id"); got != id {
+		t.Errorf("after /resume, the pane's agent = %q, want %s", got, id)
+	}
+}
+
 // You quit Claude in one pane and resume its conversation in another: it's
 // the same agent, now in the other pane, with its history.
 func TestResumeInAnotherPaneReopensTheQuitAgent(t *testing.T) {
@@ -340,6 +352,14 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	id := s.agentColumn(pane, "id")
+	s.sql("UPDATE agent SET started_at = '2025-01-01T00:00:00.000000000Z' WHERE id = ?", id)
+	// An agent started after the status the check reads isn't the one
+	// that exited.
+	later := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", pane)
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", later); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	laterID := s.agentColumn(later, "id")
 	session := "(SELECT id FROM task WHERE tmux_name = 'feat')"
 	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window, status) VALUES ('gone', " + session + ", '%999', '@0', 'working')")
 	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('gone', " + session + ", 'gone', 'claude', '2026-01-01T00:00:00.000000000Z')")
@@ -353,6 +373,9 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 	wsPane := s.tmux("display-message", "-p", "-t", pane, "#{@ws_pane}")
 	if got := s.openAgents(wsPane); got != "0" {
 		t.Errorf("the pane has %s open agents after the check, want none", got)
+	}
+	if got := s.agentRow(laterID, "ended_at IS NULL"); got != "1" {
+		t.Errorf("an agent started after the status the check read ended")
 	}
 	if got := s.agentRow("gone", "ended_at IS NULL"); got != "1" {
 		t.Errorf("the gone pane's agent ended; restore needs it open")

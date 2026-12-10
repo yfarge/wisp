@@ -350,6 +350,14 @@ func TestAPanesAgentIsItsAgentsHarness(t *testing.T) {
 	if p, _ := Get(f.st, "p1"); p.Agent != "omp" {
 		t.Errorf("with an ended agent, p1's agent = %q, want omp", p.Agent)
 	}
+	// An agent that started earlier but left the pane later is its last.
+	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at, ended_at)
+		VALUES ('a0', ?, 'p1', 'claude', '2020-01-01T00:00:00.000000000Z', '2099-01-01T00:00:00.000000000Z')`, f.ws.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, "p1"); p.Agent != "claude" {
+		t.Errorf("p1's agent = %q, want claude, the agent that left it last", p.Agent)
+	}
 
 	f.register(t, "s1", "%2", "@2")
 	if _, err := Set(f.st, Change{PaneID: "s1", Status: Working, Agent: "setup", Source: SourceSetup}); err != nil {

@@ -166,10 +166,8 @@ func report(st *sqlite.Store, target string, c status.Change, notifyChange bool)
 	}
 	// A setup window isn't an agent, and clearing a status starts none.
 	if c.Agent != "" && c.Source != status.SourceSetup && c.Status != status.None {
-		if _, open, err := agent.Current(st, p.WsPane); err == nil && !open {
-			_, err := agent.Start(st, p.WsPane, p.WsSession, c.Agent, agent.SourceStartup, "")
-			logErr("starting the agent of "+p.WsPane, err)
-		}
+		_, err := agent.Start(st, p.WsPane, p.WsSession, c.Agent, agent.SourceHook, "")
+		logErr("starting the agent of "+p.WsPane, err)
 	}
 	c.PaneID, c.SessionID, c.TmuxPane, c.Window = p.WsPane, p.WsSession, p.ID, p.Window
 	if c.Status == status.Done && p.Looking {
@@ -271,11 +269,11 @@ func RunHook(args []string) {
 		return
 	}
 
-	// Claude quit: its agent ends. /clear ends a session too, but the same
-	// agent goes on in a new conversation.
-	if event == "SessionEnd" && in.Reason != "clear" && in.AgentType == "" {
+	// Claude quit: its agent ends. /clear and /resume end a session too,
+	// but the same agent goes on in another conversation.
+	if event == "SessionEnd" && in.Reason != "clear" && in.Reason != "resume" && in.AgentType == "" {
 		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
-			logErr("ending the agent of "+p.WsPane, agent.End(st, p.WsPane))
+			logErr("ending the agent of "+p.WsPane, agent.End(st, p.WsPane, time.Now()))
 		}
 	}
 
@@ -489,11 +487,12 @@ func check(st *sqlite.Store, now time.Time) {
 		if !ok { // Claude exited without SessionEnd
 			// Its pane is still here, so this isn't tmux dying (those panes
 			// are detached above, keeping their agents for restore): Claude
-			// quit, and its agent ends. A hook that wrote since wins.
+			// quit, and its agent ends: the one that had the status read, not
+			// one started since. A hook that wrote since wins.
 			changed, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
 			logErr("clearing pane "+lp.ID, err)
 			if changed {
-				logErr("ending the agent of "+row.ID, agent.End(st, row.ID))
+				logErr("ending the agent of "+row.ID, agent.End(st, row.ID, read.Since))
 			}
 			continue
 		}
@@ -708,6 +707,7 @@ func learnAgent(st *sqlite.Store, paneID, taskID string, a claude.Agent, project
 	}
 	_, open, err := agent.Current(st, paneID)
 	if err != nil {
+		logErr("reading the agent of "+paneID, err)
 		return
 	}
 	if !open {

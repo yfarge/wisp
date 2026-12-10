@@ -26,15 +26,20 @@ const (
 	SourceClear   = "clear"
 	SourceCompact = "compact"
 	SourceRestore = "restore"
+	// SourceHook is wisp's own: a hook or a harness reporting by hand
+	// named the pane's harness. It keeps the pane's open agent.
+	SourceHook = "hook"
 )
 
-// latestOf is, as SQL, the agent of the pane whose id is paneID (an SQL
-// expression): its open agent, or when it has none (its task is stopped),
-// the agent that started in it last. Restore and the resume record work on
-// it, so a stopped task's records are still found.
-func latestOf(paneID string) string {
+// LatestOf is, as SQL, the id of the agent of the pane whose id is paneID
+// (an SQL expression): its open agent, or when it has none (its task is
+// stopped, or its harness quit), the agent that left the pane last. An
+// agent reopened in a pane keeps its old started_at, so it's ordered by
+// when it ended. Restore and the resume record work on it, so a stopped
+// task's records are still found; status reads the pane's harness by it.
+func LatestOf(paneID string) string {
 	return `(SELECT id FROM agent WHERE pane_id = ` + paneID + `
-		ORDER BY ended_at IS NULL DESC, started_at DESC, rowid DESC LIMIT 1)`
+		ORDER BY ended_at IS NULL DESC, ended_at DESC, started_at DESC, rowid DESC LIMIT 1)`
 }
 
 // Current returns the pane's open agent: the one whose ended_at is NULL.
@@ -54,7 +59,8 @@ func current(q sqlite.Tx, paneID string) (string, bool, error) {
 // Start records that a harness started, or started again, in a pane, and
 // returns the pane's agent after it. It follows the design's rules for
 // what counts as the same agent:
-//   - /clear, compaction and wisp's restore keep the pane's agent. Restore
+//   - /clear, compaction, a hook naming the harness and wisp's restore keep
+//     the pane's agent. Restore
 //     reopens the pane's last agent when its task was stopped.
 //   - resuming a conversation whose agent has ended reopens that agent in
 //     this pane. Resuming a conversation of the pane's own agent, or one
@@ -74,7 +80,7 @@ func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) 
 		return "", err
 	}
 	switch source {
-	case SourceClear, SourceCompact:
+	case SourceClear, SourceCompact, SourceHook:
 		if open {
 			return cur, nil
 		}
@@ -83,7 +89,7 @@ func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) 
 			return cur, nil
 		}
 		var last string
-		err := tx.QueryRow(`SELECT id FROM agent WHERE id = `+latestOf("?"), paneID).Scan(&last)
+		err := tx.QueryRow(`SELECT id FROM agent WHERE id = `+LatestOf("?"), paneID).Scan(&last)
 		switch {
 		case err == nil:
 			return last, reopen(tx, last, paneID, taskID)
@@ -108,6 +114,8 @@ func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) 
 		}
 	}
 
+	// Any other source is a fresh start: startup, and fork on purpose, since
+	// a forked conversation is new work beside the one it came from.
 	if open {
 		if err := end(tx, cur); err != nil {
 			return "", err
@@ -121,10 +129,13 @@ func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) 
 	return id, tx.Commit()
 }
 
-// End ends the pane's open agent: its harness quit. Its resume record
-// stays as it is. A pane with no open agent is left alone.
-func End(st *sqlite.Store, paneID string) error {
-	_, err := st.DB.Exec(`UPDATE agent SET ended_at = ? WHERE pane_id = ? AND ended_at IS NULL`, sqlite.Now(), paneID)
+// End ends the pane's open agent: its harness quit. Only an agent that
+// started by startedBy ends, so one started since the quit was seen is
+// left alone. Its resume record stays as it is. A pane with no open agent
+// is left alone.
+func End(st *sqlite.Store, paneID string, startedBy time.Time) error {
+	_, err := st.DB.Exec(`UPDATE agent SET ended_at = ? WHERE pane_id = ? AND ended_at IS NULL AND started_at <= ?`,
+		sqlite.Now(), paneID, sqlite.Stamp(startedBy))
 	return err
 }
 
@@ -178,7 +189,7 @@ func Get(st *sqlite.Store, paneID string) (Info, error) {
 	var recapAt string
 	err := st.DB.QueryRow(`SELECT session_id, COALESCE(transcript_path, ''), COALESCE(name, ''), COALESCE(recap, ''),
 		COALESCE(recap_at, ''), COALESCE(last_prompt, ''), COALESCE(last_reply, '')
-		FROM conversation WHERE agent_id = `+latestOf("?")+`
+		FROM conversation WHERE agent_id = `+LatestOf("?")+`
 		ORDER BY started_at DESC, rowid DESC LIMIT 1`, paneID).
 		Scan(&a.SessionID, &a.TranscriptPath, &a.Title, &a.Recap, &recapAt, &a.LastPrompt, &a.LastReply)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -214,7 +225,7 @@ func List(st *sqlite.Store) ([]Listed, error) {
 		COALESCE(c.session_id, ''), COALESCE(c.transcript_path, ''), COALESCE(c.name, ''),
 		COALESCE(c.recap, ''), COALESCE(c.recap_at, ''), COALESCE(c.last_prompt, ''), COALESCE(c.last_reply, '')
 		FROM pane p
-		LEFT JOIN agent a ON a.id = ` + latestOf("p.id") + `
+		LEFT JOIN agent a ON a.id = ` + LatestOf("p.id") + `
 		LEFT JOIN conversation c ON c.rowid = (SELECT rowid FROM conversation WHERE agent_id = a.id
 			ORDER BY started_at DESC, rowid DESC LIMIT 1)
 		WHERE p.status IS NOT NULL AND p.tmux_pane IS NOT NULL`)
@@ -284,7 +295,7 @@ func SetResume(st *sqlite.Store, paneID string, r Resume) error {
 // HasResume reports whether a pane's agent has a resume command recorded.
 func HasResume(st *sqlite.Store, paneID string) bool {
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM agent WHERE id = `+latestOf("?")+` AND resume_command IS NOT NULL`,
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM agent WHERE id = `+LatestOf("?")+` AND resume_command IS NOT NULL`,
 		paneID).Scan(&n); err != nil {
 		return false // unreadable counts as none recorded
 	}
@@ -334,7 +345,7 @@ func MoveResumeDirs(tx sqlite.Tx, sessionID string, move func(cwd string, paneID
 // ClearResume forgets a pane's agent's resume command.
 func ClearResume(st *sqlite.Store, paneID string) error {
 	_, err := st.DB.Exec(`UPDATE agent SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
-		owner_started = NULL, restore_state = NULL WHERE id = `+latestOf("?"), paneID)
+		owner_started = NULL, restore_state = NULL WHERE id = `+LatestOf("?"), paneID)
 	return err
 }
 
@@ -344,7 +355,7 @@ func ClearResume(st *sqlite.Store, paneID string) error {
 // recorded (a new conversation's) replaces the mark.
 func DeclineResume(st *sqlite.Store, paneID string) error {
 	_, err := st.DB.Exec(`UPDATE agent SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
-		owner_started = NULL, restore_state = ? WHERE id = `+latestOf("?"), RestoreDeclined, paneID)
+		owner_started = NULL, restore_state = ? WHERE id = `+LatestOf("?"), RestoreDeclined, paneID)
 	return err
 }
 
@@ -352,7 +363,7 @@ func DeclineResume(st *sqlite.Store, paneID string) error {
 // command.
 func ResumeDeclined(st *sqlite.Store, paneID string) bool {
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM agent WHERE id = `+latestOf("?")+`
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM agent WHERE id = `+LatestOf("?")+`
 		AND resume_command IS NULL AND restore_state = ?`, paneID, RestoreDeclined).Scan(&n); err != nil {
 		return false // unreadable counts as not declined
 	}
@@ -364,7 +375,7 @@ func ResumeDeclined(st *sqlite.Store, paneID string) bool {
 // one being started records itself on SessionStart.
 func MarkRestore(st *sqlite.Store, paneID, state string) error {
 	_, err := st.DB.Exec(`UPDATE agent SET restore_state = ?, owner_pid = NULL, owner_started = NULL
-		WHERE id = `+latestOf("?"), state, paneID)
+		WHERE id = `+LatestOf("?"), state, paneID)
 	return err
 }
 
@@ -394,7 +405,7 @@ func SessionResumes(st *sqlite.Store, sessionID string) ([]Resume, error) {
 func resumes(st *sqlite.Store, where string, args ...any) ([]Resume, error) {
 	rows, err := st.DB.Query(`SELECT p.id, p.task_id, COALESCE(p.tmux_pane, ''), a.resume_command, COALESCE(a.resume_cwd, ''),
 		COALESCE(a.owner_pid, 0), COALESCE(a.owner_started, ''), COALESCE(a.restore_state, '')
-		FROM pane p LEFT JOIN agent a ON a.id = `+latestOf("p.id")+` `+where, args...)
+		FROM pane p LEFT JOIN agent a ON a.id = `+LatestOf("p.id")+` `+where, args...)
 	if err != nil {
 		return nil, err
 	}
