@@ -164,8 +164,8 @@ func report(st *sqlite.Store, target string, c status.Change, notifyChange bool)
 	if err != nil || p.WsPane == "" {
 		return false, err
 	}
-	// A setup window isn't an agent.
-	if c.Agent != "" && c.Source != status.SourceSetup {
+	// A setup window isn't an agent, and clearing a status starts none.
+	if c.Agent != "" && c.Source != status.SourceSetup && c.Status != status.None {
 		if _, open, err := agent.Current(st, p.WsPane); err == nil && !open {
 			_, err := agent.Start(st, p.WsPane, p.WsSession, c.Agent, agent.SourceStartup, "")
 			logErr("starting the agent of "+p.WsPane, err)
@@ -269,6 +269,14 @@ func RunHook(args []string) {
 	if _, err := report(st, target, c, true); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 		return
+	}
+
+	// Claude quit: its agent ends. /clear ends a session too, but the same
+	// agent goes on in a new conversation.
+	if event == "SessionEnd" && in.Reason != "clear" && in.AgentType == "" {
+		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
+			logErr("ending the agent of "+p.WsPane, agent.End(st, p.WsPane))
+		}
 	}
 
 	if event == "UserPromptSubmit" {
@@ -479,8 +487,14 @@ func check(st *sqlite.Store, now time.Time) {
 		read := status.Expect{Status: row.Status, Since: row.StatusSince}
 		a, ok := byPane[lp.ID]
 		if !ok { // Claude exited without SessionEnd
-			_, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
+			// Its pane is still here, so this isn't tmux dying (those panes
+			// are detached above, keeping their agents for restore): Claude
+			// quit, and its agent ends. A hook that wrote since wins.
+			changed, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
 			logErr("clearing pane "+lp.ID, err)
+			if changed {
+				logErr("ending the agent of "+row.ID, agent.End(st, row.ID))
+			}
 			continue
 		}
 		if s, reason, change := status.Correct(row.Status, row.Reason, a); change {

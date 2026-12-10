@@ -121,6 +121,13 @@ func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) 
 	return id, tx.Commit()
 }
 
+// End ends the pane's open agent: its harness quit. Its resume record
+// stays as it is. A pane with no open agent is left alone.
+func End(st *sqlite.Store, paneID string) error {
+	_, err := st.DB.Exec(`UPDATE agent SET ended_at = ? WHERE pane_id = ? AND ended_at IS NULL`, sqlite.Now(), paneID)
+	return err
+}
+
 // conversationAgent finds the agent that was last in the conversation
 // sessionID, and whether it has ended. agent reads conversation's table
 // here until the composer exists (stage 5): conversation sits above agent.

@@ -406,3 +406,29 @@ func TestMoveResumeDirsMovesEachAgentsFolder(t *testing.T) {
 		t.Errorf("p2's resume folder = %q, want none", r.Cwd)
 	}
 }
+
+// An agent that quits ends; its resume record stays as it was, and the
+// pane has no open agent until the next start.
+func TestEndEndsTheOpenAgentAndKeepsItsResume(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	if err := End(f.st, "p1"); err != nil { // no agent: nothing to end
+		t.Fatal(err)
+	}
+	id := f.start(t, "p1", SourceStartup, "S")
+	if err := SetResume(f.st, "p1", Resume{Command: []string{"claude", "--resume", "S"}, Cwd: "/wt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := End(f.st, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.current(t, "p1"); got != "" {
+		t.Errorf("after End, the pane's agent = %q, want none", got)
+	}
+	if at, paneID := f.ended(t, id); at == "" || paneID != "p1" {
+		t.Errorf("the ended agent: ended_at %q, pane %q", at, paneID)
+	}
+	if r, _ := GetResume(f.st, "p1"); len(r.Command) != 3 || r.Cwd != "/wt" {
+		t.Errorf("after End, the resume record = %+v, want it kept", r)
+	}
+}

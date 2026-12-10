@@ -261,6 +261,104 @@ func TestSessionStartKeepsOrReplacesThePanesAgent(t *testing.T) {
 	}
 }
 
+// openAgents counts a pane's open agents.
+func (s *sandbox) openAgents(paneID string) string {
+	s.t.Helper()
+	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"),
+		"SELECT COUNT(*) FROM agent WHERE ended_at IS NULL AND pane_id = '"+paneID+"'")
+}
+
+// agentRow reads columns of an agent by its id.
+func (s *sandbox) agentRow(id, columns string) string {
+	s.t.Helper()
+	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT "+columns+" FROM agent WHERE id = '"+id+"'")
+}
+
+// Quitting Claude ends its agent, keeping its resume record; /clear's
+// SessionEnd doesn't, since the same agent goes on.
+func TestSessionEndEndsTheAgentButClearDoesNot(t *testing.T) {
+	s, pane := titleSandbox(t, "")
+	id := s.agentColumn(pane, "id")
+	wsPane := s.agentColumn(pane, "pane_id")
+	s.sql(`UPDATE agent SET resume_command = '["claude","--resume","C"]' WHERE id = ?`, id)
+
+	s.claudeHook(pane, "SessionEnd", `"reason":"clear"`)
+	if got := s.agentColumn(pane, "id"); got != id {
+		t.Fatalf("after /clear's SessionEnd, the pane's agent = %q, want %s open", got, id)
+	}
+
+	s.claudeHook(pane, "SessionEnd", `"reason":"prompt_input_exit"`)
+	if got := s.openAgents(wsPane); got != "0" {
+		t.Errorf("after quitting, the pane has %s open agents, want none", got)
+	}
+	if got := s.agentRow(id, "ended_at IS NOT NULL, resume_command"); got != `1|["claude","--resume","C"]` {
+		t.Errorf("the quit agent: %q, want it ended with its resume record", got)
+	}
+}
+
+// You quit Claude in one pane and resume its conversation in another: it's
+// the same agent, now in the other pane, with its history.
+func TestResumeInAnotherPaneReopensTheQuitAgent(t *testing.T) {
+	s, p := titleSandbox(t, "")
+	id := s.agentColumn(p, "id")
+	started := s.agentRow(id, "started_at")
+	s.sql(`INSERT INTO status_history (agent_id, at, to_status, origin) VALUES (?, ?, 'working', 'hook')`, id, sqlite.Now())
+	s.claudeHook(p, "UserPromptSubmit", `"prompt":"go on"`) // a status event in p
+	s.claudeHook(p, "SessionEnd", `"reason":"prompt_input_exit"`)
+
+	q := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", p)
+	s.claudeHook(q, "SessionStart", `"source":"resume"`)
+
+	if got := s.agentColumn(q, "id"); got != id {
+		t.Fatalf("after resuming in another pane, its agent = %q, want %s", got, id)
+	}
+	qID := s.tmux("display-message", "-p", "-t", q, "#{@ws_pane}")
+	if got := s.agentRow(id, "pane_id || ' ' || started_at || ' ' || (ended_at IS NULL)"); got != qID+" "+started+" 1" {
+		t.Errorf("the agent: %q, want open in %s since %s", got, qID, started)
+	}
+	db := s.path("state/wisp/wisp.db")
+	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM status_history WHERE agent_id = '"+id+"'"); got != "1" {
+		t.Errorf("the agent's status history has %s rows, want its 1", got)
+	}
+	pID := s.tmux("display-message", "-p", "-t", p, "#{@ws_pane}")
+	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) > 0 FROM status_events WHERE pane_id = '"+pID+"'"); got != "1" {
+		t.Errorf("the status events of the pane it left are gone")
+	}
+}
+
+// The 5-second check finds a Claude that exited without SessionEnd and
+// ends its agent. A pane that's gone, as when tmux dies, keeps its agent
+// for restore.
+func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("feat", "backend:terminal")
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	id := s.agentColumn(pane, "id")
+	session := "(SELECT id FROM task WHERE tmux_name = 'feat')"
+	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window, status) VALUES ('gone', " + session + ", '%999', '@0', 'working')")
+	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('gone', " + session + ", 'gone', 'claude', '2026-01-01T00:00:00.000000000Z')")
+	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE pane SET status_since = '2026-01-01T00:00:00Z'")
+	s.write("bin/claude", "#!/bin/sh\necho '[]'\n") // no Claude runs
+
+	s.statusLine()
+	if got := s.agentRow(id, "ended_at IS NOT NULL"); got != "1" {
+		t.Errorf("the exited Claude's agent ended: %s, want 1", got)
+	}
+	wsPane := s.tmux("display-message", "-p", "-t", pane, "#{@ws_pane}")
+	if got := s.openAgents(wsPane); got != "0" {
+		t.Errorf("the pane has %s open agents after the check, want none", got)
+	}
+	if got := s.agentRow("gone", "ended_at IS NULL"); got != "1" {
+		t.Errorf("the gone pane's agent ended; restore needs it open")
+	}
+}
+
 // A harness that reports by hand gets an agent in its pane, named by it.
 func TestAHarnessReportingByHandGetsAnAgent(t *testing.T) {
 	s := newSandbox(t, "")
