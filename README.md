@@ -24,11 +24,16 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 
 ## Install
 
-Upgrading from a wisp without tasks: **before you build**, back up the state database and check that it holds only the first schema migration. Once the new binary is in place, any running agent's status hook opens the database and applies this build's migrations 2 to 6 within seconds. Use sqlite's `.backup`, not `cp`: the database is in WAL mode, so a plain copy can miss recent writes.
+Upgrading: the new binary migrates the state database the first time it opens it, and any running agent's status hook opens it within seconds. Before it applies a migration, `wisp` copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
 
 ```bash
-sqlite3 ~/.local/state/wisp/wisp.db ".backup '$HOME/.local/state/wisp/wisp.db.before-tasks'"
-sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migrations"   # prints 1, and nothing else; a database this build has opened keeps its history in `migration` (and a `migrations` tripwire for older wisps), so read `migration` there
+wisp db restore ~/.local/state/wisp/backups/wisp-before-11.db
+```
+
+To see which migrations a database has, read `migration` (a database no wisp has migrated past 8 keeps them in `migrations`):
+
+```bash
+sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migration"
 ```
 
 Then build:
@@ -259,10 +264,10 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 - worktrees, with their numbers;
 - tasks, with their session snapshots;
 - the event log: who did what to each task, and every hook block;
-- each pane's status and its history (7 days kept), and its resume command;
-- setup runs (the last 20 per worktree).
+- each agent's conversations, status, status history (90 days kept) and resume command;
+- setup runs (the last 20 per worktree), and each setup window's status.
 
-`wisp` writes a backup each day to `backups/` beside it and keeps 7. `wisp db restore` puts the newest one back.
+`wisp` writes a backup each day to `backups/` beside it and keeps 7. Before it migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open.
 
 `XDG_STATE_HOME` moves the state folder. `WISP_TMUX_SOCKET` points `wisp` at another tmux server (`tmux -L`), which is how the tests stay off your real sessions. `WISP_NOTIFIER=off` turns notifications off.
 
