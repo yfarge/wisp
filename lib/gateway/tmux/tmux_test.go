@@ -2,11 +2,11 @@
 package tmux
 
 import (
-	"runtime"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
