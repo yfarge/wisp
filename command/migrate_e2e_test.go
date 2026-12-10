@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/common/actor"
+	"wisp/domain-agent/agent"
 	eventlog "wisp/domain-platform-events/log"
 	repopkg "wisp/domain-repo/repo"
 	"wisp/domain-status/status"
@@ -239,10 +240,10 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	if err := status.Register(st, status.Pane{ID: "p1", SessionID: tk.ID, TmuxPane: pane}); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.SetResume(st, "p1", status.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
+	if err := agent.SetResume(st, "p1", agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "abc", TranscriptPath: transcript}); err != nil {
+	if err := agent.Save(st, "p1", agent.Info{SessionID: "abc", TranscriptPath: transcript}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

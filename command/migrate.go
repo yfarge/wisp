@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/domain-agent/agent"
 	"wisp/domain-agent/harness/claude"
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-repo/repo"
@@ -638,7 +639,7 @@ func liveAgentStatuses(st *sqlite.Store) func(*task.Worktree) []string {
 		panes, _ := status.SessionPanes(st, w.TaskID)
 		var out []string
 		for _, p := range panes {
-			if p.Status != status.None && isLive(status.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}, live) {
+			if p.Status != status.None && isLive(agent.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}, live) {
 				out = append(out, string(p.Status))
 			}
 		}

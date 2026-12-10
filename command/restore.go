@@ -132,7 +132,7 @@ func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
 // clearExitedOwners forgets the resume command of each live pane whose
 // agent has exited while tmux runs, so a Claude you quit isn't revived.
 func clearExitedOwners(st *sqlite.Store, procs []snapshot.Proc, live map[string]tmux.Pane) {
-	recs, err := status.Recorded(st)
+	recs, err := agent.Recorded(st)
 	if err != nil {
 		return
 	}
@@ -157,7 +157,7 @@ func clearExitedOwners(st *sqlite.Store, procs []snapshot.Proc, live map[string]
 			continue // it exited after ps -A, perhaps with its pane: the next check tells
 		}
 		if !alive[r.OwnerPID] || (r.OwnerStarted != "" && !sameStart(r.OwnerStarted, now)) {
-			logErr("clearing the resume of "+r.PaneID, status.ClearResume(st, r.PaneID))
+			logErr("clearing the resume of "+r.PaneID, agent.ClearResume(st, r.PaneID))
 		}
 	}
 }
@@ -213,7 +213,7 @@ func recordClaude(st *sqlite.Store, target string, in claude.Input) {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	logErr("recording the resume command", status.SetResume(st, p.WsPane, status.Resume{
+	logErr("recording the resume command", agent.SetResume(st, p.WsPane, agent.Resume{
 		Command: cmd, Cwd: cwd, OwnerPID: owner, OwnerStarted: startTimes([]int{owner})[owner],
 	}))
 }
@@ -276,7 +276,7 @@ func setResume(target string, args []string) {
 		return // not a wisp session
 	}
 	if clear {
-		if err := status.DeclineResume(st, p.WsPane); err != nil {
+		if err := agent.DeclineResume(st, p.WsPane); err != nil {
 			fatal("%v", err)
 		}
 		return
@@ -284,7 +284,7 @@ func setResume(target string, args []string) {
 	if owner == 0 {
 		owner, _ = claudeh.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
 	}
-	if err := status.SetResume(st, p.WsPane, status.Resume{
+	if err := agent.SetResume(st, p.WsPane, agent.Resume{
 		Command: cmd, Cwd: cwd, OwnerPID: owner, OwnerStarted: startTimes([]int{owner})[owner],
 	}); err != nil {
 		fatal("%v", err)
@@ -335,9 +335,9 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 	recs := map[string]*agent.Record{}
 	var list []*agent.Record
 	for _, sid := range sessionIDs {
-		rs, _ := status.SessionResumes(st, sid)
+		rs, _ := agent.SessionResumes(st, sid)
 		for _, r := range rs {
-			a, _ := status.GetAgent(st, r.PaneID)
+			a, _ := agent.Get(st, r.PaneID)
 			rec := &agent.Record{PaneID: r.PaneID, SessionID: a.SessionID, Command: r.Command, Cwd: r.Cwd,
 				Tried: r.RestoreState != ""}
 			if a.TranscriptPath != "" {
@@ -352,12 +352,12 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 	}
 	// Agents running now keep their conversations.
 	live, _ := tmux.ListPanes()
-	running, _ := status.Recorded(st)
+	running, _ := agent.Recorded(st)
 	for _, r := range running {
 		if recs[r.PaneID] != nil || !isLive(r, live) {
 			continue
 		}
-		if a, _ := status.GetAgent(st, r.PaneID); a.SessionID != "" {
+		if a, _ := agent.Get(st, r.PaneID); a.SessionID != "" {
 			list = append(list, &agent.Record{PaneID: r.PaneID, SessionID: a.SessionID, Live: true})
 		}
 	}
@@ -367,7 +367,7 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 
 // isLive reports whether a recorded pane is one of tmux's panes now: the
 // same %N, carrying the same @ws_pane (a new tmux server reuses %N).
-func isLive(r status.Resume, panes []tmux.Pane) bool {
+func isLive(r agent.Resume, panes []tmux.Pane) bool {
 	for _, p := range panes {
 		if p.ID == r.TmuxPane && p.WsPane == r.PaneID {
 			return true
@@ -486,9 +486,9 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 			case snapshot.Resume:
 				// Bookkeeping: a failed write is logged, and the rest of the
 				// session is still rebuilt, as before.
-				logErr("marking "+p.ID+" restored", status.MarkRestore(st, p.ID, status.RestoreTried))
+				logErr("marking "+p.ID+" restored", agent.MarkRestore(st, p.ID, agent.RestoreTried))
 			case snapshot.Fresh:
-				logErr("clearing the resume of "+p.ID, status.ClearResume(st, p.ID))
+				logErr("clearing the resume of "+p.ID, agent.ClearResume(st, p.ID))
 			}
 			logErr("tagging pane "+tp, tmux.SetPaneOption(tp, "@ws_pane", p.ID))
 			logErr("registering "+p.ID, status.Register(st, status.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}))
@@ -570,10 +570,10 @@ func RunWatchAgent(args []string) {
 		return
 	}
 	defer st.Close()
-	if r, _ := status.GetResume(st, args[0]); r.RestoreState != status.RestoreTried {
+	if r, _ := agent.GetResume(st, args[0]); r.RestoreState != agent.RestoreTried {
 		return // re-recorded since: the resume worked
 	}
-	logErr("marking the restore failed", status.MarkRestore(st, args[0], status.RestoreFailed))
+	logErr("marking the restore failed", agent.MarkRestore(st, args[0], agent.RestoreFailed))
 	if args[2] != "" {
 		logErr("starting a fresh agent", runIn(args[1], args[2]))
 	}

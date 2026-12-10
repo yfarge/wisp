@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/domain-agent/agent"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/gateway/claude"
@@ -46,7 +47,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 		return []string{"claude", "--permission-mode=auto"}, "Mon Dec 7 10:00:00 2026"
 	})
 
-	info, _ := status.GetAgent(st, "p1")
+	info, _ := agent.Get(st, "p1")
 	if info.SessionID != "s1" || info.TranscriptPath != tr || info.Title != "Fix the flaky test" ||
 		info.LastPrompt != "why does it flake?" || info.LastReply != "A race in setup." {
 		t.Errorf("agent = %+v", info)
@@ -68,7 +69,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 		t.Error("looked up the process of an agent ws knows")
 		return nil, ""
 	})
-	if info, _ := status.GetAgent(st, "p1"); info.Title != "Fix the flaky test" {
+	if info, _ := agent.Get(st, "p1"); info.Title != "Fix the flaky test" {
 		t.Errorf("read again: %q", info.Title)
 	}
 }
@@ -88,7 +89,7 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "s1", Title: "From the hooks"}); err != nil {
+	if err := agent.Save(st, "p1", agent.Info{SessionID: "s1", Title: "From the hooks"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -102,7 +103,7 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	if !strings.Contains(cmd, `"--resume","s1"`) {
 		t.Errorf("resume = %q", cmd)
 	}
-	if info, _ := status.GetAgent(st, "p1"); info.Title != "From the hooks" {
+	if info, _ := agent.Get(st, "p1"); info.Title != "From the hooks" {
 		t.Errorf("re-read a known conversation: %q", info.Title)
 	}
 }

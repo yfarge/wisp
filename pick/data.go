@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	domainagent "wisp/domain-agent/agent"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/domain-worktree/worktree"
@@ -255,7 +256,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 		}
 	}
 
-	agents, err := status.Agents(st)
+	agents, err := domainagent.List(st)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +270,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			name = a.Window
 		}
 		it.Agents = append(it.Agents, &Agent{
-			PaneID: a.ID, TmuxPane: a.TmuxPane, Window: name, Status: a.Status, Reason: a.Reason,
+			PaneID: a.ID, TmuxPane: a.TmuxPane, Window: name, Status: status.Status(a.Status), Reason: a.Reason,
 			Since: a.StatusSince, Title: a.Info.Title, Recap: a.Info.Recap, RecapAt: a.Info.RecapAt,
 			LastPrompt: a.Info.LastPrompt, LastReply: a.Info.LastReply,
 		})

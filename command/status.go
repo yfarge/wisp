@@ -11,6 +11,8 @@ import (
 
 	"wisp/common/qid"
 	"wisp/config"
+	"wisp/domain-agent/agent"
+	"wisp/domain-agent/conversation"
 	claudeh "wisp/domain-agent/harness/claude"
 	"wisp/domain-session/snapshot"
 	"wisp/domain-status/status"
@@ -242,7 +244,7 @@ func RunHook(args []string) {
 			if cwd == "" {
 				cwd = in.Cwd
 			}
-			logErr("recording the working folder", status.SetResumeCwd(st, p.WsPane, cwd))
+			logErr("recording the working folder", agent.SetResumeCwd(st, p.WsPane, cwd))
 		}
 	}
 	if act.Kind == status.KindIgnore {
@@ -269,7 +271,7 @@ func RunHook(args []string) {
 		if err != nil || p.WsPane == "" {
 			return
 		}
-		info := status.AgentInfo{SessionID: in.SessionID, TranscriptPath: in.TranscriptPath}
+		info := agent.Info{SessionID: in.SessionID, TranscriptPath: in.TranscriptPath}
 		// At SessionStart too: a resumed conversation has its title already.
 		if in.TranscriptPath != "" {
 			t := claude.ReadTranscript(in.TranscriptPath)
@@ -278,11 +280,11 @@ func RunHook(args []string) {
 		}
 		switch {
 		case event == "SessionStart":
-			logErr("recording the conversation", status.NewConversation(st, p.WsPane, info))
+			logErr("recording the conversation", conversation.New(st, p.WsPane, info))
 		case in.TranscriptPath != "":
-			logErr("saving the transcript", status.SaveTranscript(st, p.WsPane, info))
+			logErr("saving the transcript", conversation.SaveTranscript(st, p.WsPane, info))
 		default:
-			logErr("saving the agent", status.SaveAgent(st, p.WsPane, info))
+			logErr("saving the agent", agent.Save(st, p.WsPane, info))
 		}
 	}
 }
@@ -316,7 +318,7 @@ func RunNotify(args []string) {
 		return
 	}
 	msg := status.Describe(p.Status, p.Reason)
-	if a, err := status.GetAgent(st, p.ID); err == nil && a.Title != "" {
+	if a, err := agent.Get(st, p.ID); err == nil && a.Title != "" {
 		msg += " · " + a.Title
 	}
 	logErr("notifying", notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)}))
@@ -663,25 +665,25 @@ func learnAgent(st *sqlite.Store, paneID string, a claude.Agent, projectsDir str
 	if a.SessionID == "" {
 		return
 	}
-	known, err := status.GetAgent(st, paneID)
+	known, err := agent.Get(st, paneID)
 	if err != nil {
 		return
 	}
 	if known.SessionID == a.SessionID {
 		// No record yet, unless the agent cleared its own: that stays.
-		if !status.HasResume(st, paneID) && !status.ResumeDeclined(st, paneID) {
+		if !agent.HasResume(st, paneID) && !agent.ResumeDeclined(st, paneID) {
 			recordRunning(st, paneID, a, proc)
 		}
 		return
 	}
-	info := status.AgentInfo{SessionID: a.SessionID}
+	info := agent.Info{SessionID: a.SessionID}
 	if path := claude.FindTranscript(projectsDir, a.SessionID, a.Cwd); path != "" {
 		t := claude.ReadTranscript(path)
 		info.TranscriptPath = path
 		info.Title, info.Recap, info.RecapAt = t.Title, t.Recap, t.RecapAt
 		info.LastPrompt, info.LastReply = t.LastPrompt, t.LastReply
 	}
-	logErr("recording the conversation", status.NewConversation(st, paneID, info))
+	logErr("recording the conversation", conversation.New(st, paneID, info))
 	recordRunning(st, paneID, a, proc)
 }
 
@@ -690,6 +692,6 @@ func learnAgent(st *sqlite.Store, paneID string, a claude.Agent, projectsDir str
 func recordRunning(st *sqlite.Store, paneID string, a claude.Agent, proc func(pid int) ([]string, string)) {
 	args, started := proc(a.PID)
 	if cmd, ok := claudeh.ClaudeResume(args, a.SessionID); ok && len(args) > 0 {
-		logErr("recording the resume command", status.SetResume(st, paneID, status.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started}))
+		logErr("recording the resume command", agent.SetResume(st, paneID, agent.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started}))
 	}
 }

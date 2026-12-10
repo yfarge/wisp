@@ -1,2 +1,4 @@
-// Package agent owns an agent's resume record and the decision to resume it or start it fresh on restore. It will also own the agent's pid, pane id and token hash.
+// Package agent owns an agent's record in a pane: what wisp knows of its conversation (id, transcript, title, recap, last exchange), its resume command and restore state, and the decision to resume it or start it fresh on restore. It will also own the agent's pid, pane id and token hash.
+//
+// The record is still columns of panes. records.go reads and writes them; agent.go holds the restore rules.
 package agent

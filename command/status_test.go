@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/domain-agent/agent"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/gateway/claude"
@@ -158,13 +159,13 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
+	if err := agent.Save(st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
 		t.Fatal(err)
 	}
 
 	noProc := func(int) ([]string, string) { return nil, "" }
 	learnAgent(st, "p1", claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
-	if got, _ := status.GetAgent(st, "p1"); got != (status.AgentInfo{SessionID: "B"}) {
+	if got, _ := agent.Get(st, "p1"); got != (agent.Info{SessionID: "B"}) {
 		t.Errorf("agent = %+v, want only B's id", got)
 	}
 }

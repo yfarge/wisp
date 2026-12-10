@@ -116,6 +116,7 @@ graph TD
   log
   main --> command
   main --> log
+  pick --> domain-agent
   pick --> domain-status
   pick --> domain-task
   pick --> domain-worktree

@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"wisp/domain-status/status"
+	"wisp/domain-agent/conversation"
 	"wisp/gateway/sqlite"
 )
 
@@ -30,7 +30,7 @@ func RunTitle(args []string) {
 	if pane == "" {
 		fatal("wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
 	}
-	if err := status.AskTitle(st, pane, title); err != nil {
+	if err := conversation.AskTitle(st, pane, title); err != nil {
 		fatal("%v", err)
 	}
 	fmt.Printf("wisp: this conversation is named %q from the user's next message\n", title)
@@ -55,7 +55,7 @@ func titleReminder(shown, goal string) string {
 // With no name asked for, it reminds the agent to name it with the first
 // message of a conversation and the first after the task's goal changes.
 func applyTitle(st *sqlite.Store, paneID string, w io.Writer) {
-	ts, err := status.GetTitles(st, paneID)
+	ts, err := conversation.GetTitles(st, paneID)
 	if err != nil {
 		return
 	}
@@ -78,7 +78,7 @@ func applyTitle(st *sqlite.Store, paneID string, w io.Writer) {
 		return
 	}
 	if ts.Pending != "" {
-		logErr("recording the conversation's title", status.TitleSet(st, paneID, ts.Pending))
+		logErr("recording the conversation's title", conversation.TitleSet(st, paneID, ts.Pending))
 	}
-	logErr("recording the title reminder", status.TitleChecked(st, paneID, ts.Goal))
+	logErr("recording the title reminder", conversation.TitleChecked(st, paneID, ts.Goal))
 }

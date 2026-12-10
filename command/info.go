@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/domain-agent/agent"
 	setupruns "wisp/domain-setup/runs"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
@@ -75,7 +76,7 @@ func RunInfo(args []string) {
 		if p.Status == status.None || p.TmuxPane == "" {
 			continue
 		}
-		a, _ := status.GetAgent(st, p.ID)
+		a, _ := agent.Get(st, p.ID)
 		line := fmt.Sprintf("%s %s in %s", p.Agent, status.Describe(p.Status, p.Reason), p.TmuxPane)
 		if a.Title != "" {
 			line += ": " + a.Title
