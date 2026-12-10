@@ -74,6 +74,10 @@ func TestListListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 	if _, err := f.st.DB.Exec(`UPDATE panes SET tmux_pane = NULL WHERE id = 'gone'`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.st.DB.Exec(`UPDATE panes SET reason = 'question', seen = 1, agent = 'claude',
+		status_since = ? WHERE id = 'a'`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
 	if err := Save(f.st, "a", Info{Title: "Fix it"}); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +87,12 @@ func TestListListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].ID != "a" || got[0].Info.Title != "Fix it" || got[0].SessionID != f.taskID {
-		t.Errorf("List = %+v", got)
+		t.Fatalf("List = %+v", got)
+	}
+	a := got[0]
+	if a.Status != "working" || a.Reason != "question" || a.StatusSince.IsZero() || !a.Seen ||
+		a.Window != "@1" || a.TmuxPane != "%1" || a.Agent != "claude" {
+		t.Errorf("List[0] = %+v, want the pane's status, reason, since, seen, window, tmux pane and agent", a)
 	}
 }
 

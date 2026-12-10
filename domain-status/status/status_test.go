@@ -290,20 +290,45 @@ func TestStatusEventsNameTheirTask(t *testing.T) {
 	}
 }
 
-func TestSetRegistersAnUnknownPaneThroughPane(t *testing.T) {
+// Register on a known pane moves it and keeps the window it had when
+// given an empty one.
+func TestRegisterKeepsTheWindowWhenGivenAnEmptyOne(t *testing.T) {
 	f := newFixture(t)
-	if _, err := Set(f.st, Change{PaneID: "n1", SessionID: f.ws.TaskID, TmuxPane: "%9", Window: "@9", Status: Working, Source: SourceHook}); err != nil {
-		t.Fatal(err)
-	}
-	p, err := Get(f.st, "n1")
-	if err != nil || p == nil || p.TmuxPane != "%9" || p.Window != "@9" || p.SessionID != f.ws.TaskID {
-		t.Fatalf("Get(n1) = %+v, %v; want the row Set registered", p, err)
-	}
-
 	f.register(t, "r1", "%1", "@1")
 	f.register(t, "r1", "%2", "")
-	p, _ = Get(f.st, "r1")
+	p, err := Get(f.st, "r1")
+	if err != nil || p == nil {
+		t.Fatalf("Get(r1) = %+v, %v", p, err)
+	}
 	if p.TmuxPane != "%2" || p.Window != "@1" {
 		t.Errorf("r1 = %s %s, want %%2 @1 (an empty window keeps the old one)", p.TmuxPane, p.Window)
+	}
+}
+
+// Detach clears the status and forgets the pane's place in tmux.
+func TestDetachClearsTheStatusAndForgetsThePlace(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	f.set(t, "p1", Working, "")
+
+	if err := Detach(f.st, "p1", SourceHook); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := Get(f.st, "p1")
+	if err != nil || p == nil {
+		t.Fatalf("Get(p1) = %+v, %v", p, err)
+	}
+	if p.TmuxPane != "" || p.Status != None {
+		t.Errorf("after Detach: tmux pane %q, status %q; want both empty", p.TmuxPane, p.Status)
+	}
+	live, err := Live(f.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range live {
+		if l.ID == "p1" {
+			t.Errorf("Live still lists p1: %+v", l)
+		}
 	}
 }
