@@ -6,8 +6,8 @@ import (
 	"io"
 	"os"
 
+	"wisp/domain-status/status"
 	"wisp/gateway/sqlite"
-	"wisp/status"
 )
 
 // RunTitle handles `wisp title "<name>"`: an agent names its own

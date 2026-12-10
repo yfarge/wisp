@@ -14,13 +14,13 @@ import (
 	"wisp/domain-session/session"
 	"wisp/domain-session/snapshot"
 	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/gateway/claude"
 	"wisp/gateway/process"
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
-	"wisp/status"
 )
 
 // agentBatch is how many agents start at once on restore; each takes a

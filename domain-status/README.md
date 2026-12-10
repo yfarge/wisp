@@ -7,6 +7,8 @@ Owns each agent's status, reason, since and seen, the ranking, the history of st
 `notify` waits 2 seconds after a change to needs you or done, drops it if a newer status or pane focus arrives, then raises `notification.requested`.
 It does not deliver notifications and does not own turns or agents.
 
+Today `status` still holds pane registration, agent info, conversation titles and resume records, all as columns of `panes`. They move to `domain-session/pane`, `domain-agent/agent` and `domain-agent/conversation` with the schema split that keys status to the agent.
+
 ## Dependency diagram
 
 ```mermaid

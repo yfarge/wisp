@@ -29,6 +29,7 @@ graph TD
   command --> domain-repo
   command --> domain-session
   command --> domain-setup
+  command --> domain-status
   command --> domain-task
   command --> domain-worktree
   command --> gateway/claude
@@ -41,7 +42,6 @@ graph TD
   command --> log
   command --> pick
   command --> skill
-  command --> status
   command --> taskhook
   common/*
   config --> domain-agent
@@ -116,17 +116,14 @@ graph TD
   log
   main --> command
   main --> log
+  pick --> domain-status
   pick --> domain-task
   pick --> domain-worktree
   pick --> gateway/git
   pick --> gateway/sqlite
   pick --> gateway/tmux
-  pick --> status
   scripts
   skill
-  status --> domain-task
-  status --> gateway/claude
-  status --> gateway/sqlite
   taskhook
   tools/deplint
   wire --> common/*

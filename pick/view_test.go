@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/status"
+	"wisp/domain-status/status"
 )
 
 func rowWith(m *Model, text string) string {

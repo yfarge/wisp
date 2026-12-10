@@ -7,12 +7,12 @@ import (
 	"time"
 
 	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/pick"
-	"wisp/status"
 )
 
 // RunInfo is `wisp info [<task>[/<repo>]]`: what the picker leaves out, for

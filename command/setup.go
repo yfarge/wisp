@@ -11,12 +11,12 @@ import (
 	"wisp/config"
 	eventlog "wisp/domain-platform-events/log"
 	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/gateway/process"
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
-	"wisp/status"
 )
 
 const setupWindow = "setup"

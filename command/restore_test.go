@@ -9,9 +9,9 @@ import (
 
 	"wisp/domain-session/session"
 	"wisp/domain-session/snapshot"
+	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
-	"wisp/status"
 )
 
 func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {

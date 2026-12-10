@@ -11,9 +11,9 @@ import (
 	"wisp/common/actor"
 	eventlog "wisp/domain-platform-events/log"
 	repopkg "wisp/domain-repo/repo"
+	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
-	"wisp/status"
 )
 
 // migrateSandbox is a sandbox whose config has an old root, old/, beside

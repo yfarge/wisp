@@ -1,6 +1,3 @@
-// Package status keeps each pane's status (working, needs you, done, idle)
-// in wisp.db, with a status_events row for every change, and derives what
-// tmux shows from it: window icons and the queue of sessions waiting on you.
 package status
 
 import (
