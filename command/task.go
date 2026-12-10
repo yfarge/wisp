@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/config"
+	repopkg "wisp/domain-repo/repo"
 	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/process"
@@ -239,11 +240,11 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		inTask[m.RepoName] = true
 	}
 
-	current := mainCheckout(".")
+	current := repopkg.MainCheckout(".")
 	var memberRepos []string
 	for _, m := range members {
 		if worktree.IsWorktree(m.Path) {
-			if dir := mainCheckout(m.Path); dir != "" && !slices.Contains(memberRepos, dir) {
+			if dir := repopkg.MainCheckout(m.Path); dir != "" && !slices.Contains(memberRepos, dir) {
 				memberRepos = append(memberRepos, dir)
 			}
 		}
@@ -252,7 +253,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	if all, err := task.List(st); err == nil {
 		for _, w := range all {
 			if _, ok := known[w.RepoName]; !ok && worktree.IsWorktree(w.Path) {
-				if dir := mainCheckout(w.Path); dir != "" {
+				if dir := repopkg.MainCheckout(w.Path); dir != "" {
 					known[w.RepoName] = dir
 				}
 			}
@@ -273,7 +274,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			fatal("%v", err)
 		}
 		w := &task.Worktree{
-			Name: name, Repo: repoOf(dir), RepoName: repo, Path: filepath.Join(folder, repo),
+			Name: name, Repo: repopkg.Of(dir), RepoName: repo, Path: filepath.Join(folder, repo),
 			CreatedAt: time.Now().UTC(), TaskName: name, Folder: folder, InTask: true,
 		}
 		// The repo's worktree of the same name from the old layout holds

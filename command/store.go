@@ -3,13 +3,11 @@ package command
 import (
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"wisp/config"
 	"wisp/domain-repo/repo"
 	"wisp/domain-worktree/worktree"
-	"wisp/gateway/git"
 	"wisp/store"
 	"wisp/task"
 )
@@ -40,7 +38,7 @@ func openStore() *store.Store {
 			}
 			fmt.Fprintf(os.Stderr, "; the JSON records are kept in %s\n", rep.MovedTo)
 			if cfg, err := config.Load(); err == nil && cfg.OldRoot != "" {
-				if rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repoOf, false); err != nil {
+				if rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repo.Of, false); err != nil {
 					fmt.Fprintf(os.Stderr, "wisp: warning: adopting worktrees: %v\n", err)
 				} else if len(rep.Adopted) > 0 {
 					fmt.Fprintf(os.Stderr, "wisp: adopted %d %s with no record, as archived (wisp list --all shows them, wisp prune cleans up)\n", len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"))
@@ -57,14 +55,4 @@ func openStore() *store.Store {
 func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
-}
-
-// repoOf is a worktree's repo: its origin remote, or with none, its main
-// checkout's folder, so two local repos never look like one.
-func repoOf(path string) string {
-	out, err := git.RemoteURL(path)
-	if err != nil || strings.TrimSpace(string(out)) == "" {
-		return mainCheckout(path)
-	}
-	return repo.NormalizeRemoteURL(strings.TrimSpace(string(out)))
 }

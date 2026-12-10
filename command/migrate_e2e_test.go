@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	repopkg "wisp/domain-repo/repo"
 	"wisp/event"
 	"wisp/status"
 	"wisp/store"
@@ -44,7 +45,7 @@ func (s *sandbox) oldLone(repo, name string) string {
 	s.run(s.path("src/"+repo), "git", "worktree", "add", "-q", "-b", name, path)
 	st := s.store()
 	defer st.Close()
-	w := &task.Worktree{Name: name, Repo: repoOf(path), RepoName: repo, Path: path, CreatedAt: time.Now().UTC()}
+	w := &task.Worktree{Name: name, Repo: repopkg.Of(path), RepoName: repo, Path: path, CreatedAt: time.Now().UTC()}
 	if err := task.Create(st, w); err != nil {
 		s.t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func (s *sandbox) oldTask(name string, repos ...string) string {
 	for _, r := range repos {
 		path := filepath.Join(folder, r)
 		s.run(s.path("src/"+r), "git", "worktree", "add", "-q", "-b", name, path)
-		w := &task.Worktree{Name: name, Repo: repoOf(path), RepoName: r, Path: path, CreatedAt: time.Now().UTC()}
+		w := &task.Worktree{Name: name, Repo: repopkg.Of(path), RepoName: r, Path: path, CreatedAt: time.Now().UTC()}
 		if err := task.CreateInTask(st, w, folder); err != nil {
 			s.t.Fatal(err)
 		}

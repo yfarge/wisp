@@ -13,6 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/domain-agent/harness/claude"
+	"wisp/domain-repo/repo"
 	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/git"
@@ -915,7 +916,7 @@ func moveFolder(from, to string) (moved bool, err error) {
 func migrateRepoDir(st *store.Store, w *task.Worktree, s migrateStep) string {
 	for _, p := range []string{w.Path, s.newPath(w)} {
 		if worktree.IsLinked(p) {
-			if dir := mainCheckout(p); dir != "" {
+			if dir := repo.MainCheckout(p); dir != "" {
 				return dir
 			}
 		}

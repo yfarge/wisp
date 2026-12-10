@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"wisp/domain-repo/repo"
 	"wisp/domain-worktree/worktree"
 	"wisp/store"
 	"wisp/task"
@@ -72,7 +73,7 @@ func adoptWorktrees(st *store.Store, dryRun bool) {
 	if cfg.OldRoot == "" {
 		return
 	}
-	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repoOf, dryRun)
+	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repo.Of, dryRun)
 	if err != nil {
 		fatal("adopting worktrees: %v", err)
 	}

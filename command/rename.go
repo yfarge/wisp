@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"wisp/domain-repo/repo"
 	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/git"
@@ -82,7 +83,7 @@ func RunRename(args []string) {
 	for _, m := range members {
 		mv := move{w: m, to: task.MovePath(m.Path, oldFolder, newFolder)}
 		if worktree.IsWorktree(m.Path) {
-			mv.repoDir = mainCheckout(m.Path)
+			mv.repoDir = repo.MainCheckout(m.Path)
 		}
 		if branch && mv.repoDir != "" {
 			switch b := pick.Branch(m.Path); {

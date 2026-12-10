@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -14,8 +13,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"wisp/domain-repo/repo"
 	"wisp/domain-worktree/worktree"
-	"wisp/gateway/git"
 	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/pick"
@@ -331,11 +330,11 @@ func setupNames(it *pick.Item, needs func(*task.Worktree) bool) []string {
 // from the repo's main checkout, then switches to the task.
 func (a *pickActions) Create(from *pick.Item, name string) error {
 	wt := from.Repos[0].Worktree.Path
-	out, err := git.CommonDir(wt)
+	dir, err := repo.FindMainCheckout(wt)
 	if err != nil {
 		return fmt.Errorf("finding %s's repo: %v", from.Key, err)
 	}
-	if out, err := process.RunSelfIn(filepath.Dir(strings.TrimSpace(string(out))), "add", "--no-attach", name); err != nil {
+	if out, err := process.RunSelfIn(dir, "add", "--no-attach", name); err != nil {
 		return fmt.Errorf("creating %s: %s", name, lastLine(string(out)))
 	}
 	return a.Switch(&pick.Item{Key: name, Live: true}, "")

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/domain-repo/repo"
 	"wisp/domain-worktree/trash"
 	"wisp/domain-worktree/worktree"
 	"wisp/event"
@@ -276,7 +277,7 @@ func cleanup(name string, deleteBranch bool) {
 	// the registration names its branch.
 	branch, repoDir := "", ""
 	if isWorktree {
-		repoDir = mainCheckout(ws.Path)
+		repoDir = repo.MainCheckout(ws.Path)
 		if repoDir == "" {
 			repoDir = findRepoOf(st, ws) // git has lost track of the worktree
 		}
@@ -435,27 +436,18 @@ func findRepoOf(st *store.Store, ws *task.Worktree) string {
 	if filepath.IsAbs(ws.Repo) && worktree.IsMainCheckout(ws.Repo) {
 		return ws.Repo
 	}
-	if dir := mainCheckout("."); dir != "" && repoOf(dir) == ws.Repo {
+	if dir := repo.MainCheckout("."); dir != "" && repo.Of(dir) == ws.Repo {
 		return dir
 	}
 	all, _ := task.List(st)
 	for _, w := range all {
 		if w.ID != ws.ID && w.Repo == ws.Repo && worktree.IsWorktree(w.Path) {
-			if dir := mainCheckout(w.Path); dir != "" {
+			if dir := repo.MainCheckout(w.Path); dir != "" {
 				return dir
 			}
 		}
 	}
 	return ""
-}
-
-// mainCheckout is the repo a worktree belongs to.
-func mainCheckout(wt string) string {
-	out, err := git.CommonDir(wt)
-	if err != nil {
-		return ""
-	}
-	return filepath.Dir(strings.TrimSpace(string(out)))
 }
 
 // stopListeners stops the processes listening in a number's port block.
