@@ -274,3 +274,18 @@ func TestAttachUsesPrivateSocket(t *testing.T) {
 		t.Errorf("attachArgv = %q, want %q", got, want)
 	}
 }
+
+// A new tmux server reads the user's tmux.conf. TestMain points HOME and
+// XDG_CONFIG_HOME at a folder whose tmux.conf sets @wisp_test_conf, so a
+// private server must report it. If it doesn't, the server read the real
+// config, which runs wisp's hooks against the real state.
+func TestPrivateServerReadsTheTestConfig(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("backend/conf", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	out, err := command("show-options", "-gv", "@wisp_test_conf").Output()
+	if got := strings.TrimSpace(string(out)); err != nil || got != "1" {
+		t.Errorf("@wisp_test_conf = %q, %v; want 1 (the server did not read the test tmux.conf)", got, err)
+	}
+}

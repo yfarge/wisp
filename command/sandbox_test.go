@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/testenv"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -29,7 +30,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := testenv.Run(m)
 	if wispBin != "" {
 		os.RemoveAll(filepath.Dir(wispBin))
 	}

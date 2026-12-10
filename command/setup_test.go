@@ -1,6 +1,7 @@
 package command
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,7 +102,7 @@ func TestShellQuoteSurvivesTheShell(t *testing.T) {
 func TestTmuxInitReplacesAPickerSessionNotRunningWispPick(t *testing.T) {
 	t.Setenv("WISP_TMUX_SOCKET", "ws-test-pickinit")
 	t.Cleanup(func() { _ = exec.Command("tmux", "-L", "ws-test-pickinit", "kill-server").Run() }) // the server may be gone already
-	if err := exec.Command("tmux", "-L", "ws-test-pickinit", "new-session", "-d", "-s", "_wisp", "sleep 60").Run(); err != nil {
+	if err := exec.Command("tmux", "-L", "ws-test-pickinit", "-f", "/dev/null", "new-session", "-d", "-s", "_wisp", "sleep 60").Run(); err != nil {
 		t.Fatal(err)
 	}
 	replaceForeignPicker()
@@ -114,10 +115,10 @@ func TestTmuxInitReplacesAPickerSessionNotRunningWispPick(t *testing.T) {
 func TestTmuxInitRemovesTheOldWsPicker(t *testing.T) {
 	t.Setenv("WISP_TMUX_SOCKET", "ws-test-oldpicker")
 	t.Cleanup(func() { _ = exec.Command("tmux", "-L", "ws-test-oldpicker", "kill-server").Run() }) // the server may be gone already
-	if err := exec.Command("tmux", "-L", "ws-test-oldpicker", "new-session", "-d", "-s", "keep", "sleep 60").Run(); err != nil {
+	if err := exec.Command("tmux", "-L", "ws-test-oldpicker", "-f", "/dev/null", "new-session", "-d", "-s", "keep", "sleep 60").Run(); err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("tmux", "-L", "ws-test-oldpicker", "new-session", "-d", "-s", "_ws", "sleep 60 # ws pick --serve").Run(); err != nil {
+	if err := exec.Command("tmux", "-L", "ws-test-oldpicker", "-f", "/dev/null", "new-session", "-d", "-s", "_ws", "sleep 60 # ws pick --serve").Run(); err != nil {
 		t.Fatal(err)
 	}
 	removeOldPicker()
@@ -196,5 +197,24 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	out, err := s.wisp(s.home, "explain", "feat")
 	if err != nil || !strings.Contains(out, "setup): needs you (setup failed)") || !strings.Contains(out, "working → needs you (setup failed)") {
 		t.Errorf("wisp explain feat = %v\n%s\nwant the setup window and its run's history", err, out)
+	}
+}
+
+// A new tmux server reads the user's tmux.conf. TestMain points HOME and
+// XDG_CONFIG_HOME at a folder whose tmux.conf sets @wisp_test_conf, so a
+// private server started without -f must report it. If it doesn't, the
+// server read the real config, which runs wisp's hooks against the real state.
+func TestPrivateTmuxServerReadsTheTestConfig(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux")
+	}
+	sock := fmt.Sprintf("ws-test-conf-%d", os.Getpid())
+	t.Cleanup(func() { _ = exec.Command("tmux", "-L", sock, "kill-server").Run() }) // the server may be gone already
+	if err := exec.Command("tmux", "-L", sock, "new-session", "-d", "-s", "keep", "sleep 60").Run(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("tmux", "-L", sock, "show-options", "-gv", "@wisp_test_conf").Output()
+	if got := strings.TrimSpace(string(out)); err != nil || got != "1" {
+		t.Errorf("@wisp_test_conf = %q, %v; want 1 (the server did not read the test tmux.conf)", got, err)
 	}
 }
