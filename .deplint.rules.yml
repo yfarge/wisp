@@ -29,13 +29,12 @@ allow:
 
   # legacy: today's packages, as they are; each stage shortens this list
   main: [command, log]
-  command: [domain-agent, domain-session, domain-platform-policy, domain-repo, config, event, log, pick, session, setup, skill, status, task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux]
+  command: [domain-agent, domain-session, domain-platform-policy, domain-repo, config, event, log, pick, setup, skill, status, task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux]
   config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree]
   event: [domain-platform-events, gateway/sqlite, common/*]
   log: ['-']
   pick: [status, task, domain-worktree, gateway/git, gateway/sqlite, gateway/tmux]
   scripts: ['-']
-  session: [domain-session, gateway/sqlite, task] # task: a test imports it
   setup: [gateway/sqlite, task, gateway/scripts]
   skill: ['-']
   status: [gateway/sqlite, task, gateway/claude] # task: a test imports it

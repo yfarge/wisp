@@ -13,7 +13,7 @@ graph TD
   subgraph " "
   config
   pane --> session
-  session
-  snapshot --> session
+  session --> snapshot
+  snapshot
   end
 ```

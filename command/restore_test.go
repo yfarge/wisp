@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"wisp/domain-session/session"
 	"wisp/domain-session/snapshot"
 	"wisp/gateway/sqlite"
-	"wisp/session"
 	"wisp/status"
 	"wisp/task"
 )

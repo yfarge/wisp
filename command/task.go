@@ -10,12 +10,12 @@ import (
 
 	"wisp/config"
 	repopkg "wisp/domain-repo/repo"
+	"wisp/domain-session/session"
 	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/process"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
-	"wisp/session"
 	"wisp/task"
 	"wisp/taskhook"
 )

@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 
+	"wisp/domain-session/session"
 	"wisp/event"
 	"wisp/gateway/tmux"
 	"wisp/log"
-	"wisp/session"
 	"wisp/setup"
 	"wisp/task"
 )

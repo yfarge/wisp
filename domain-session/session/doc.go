@@ -1,2 +1,2 @@
-// Package session will own a tmux session per key: its tmux tag, tmux name, stopped state and last window.
+// Package session keeps what wisp knows of each tmux session between restarts: its last snapshot, and whether it was stopped on purpose.
 package session

@@ -7,42 +7,43 @@ import (
 
 	"wisp/domain-session/snapshot"
 	"wisp/gateway/sqlite"
-	"wisp/task"
 )
 
-func setup(t *testing.T) (*sqlite.Store, *task.Worktree) {
+// setup opens a store holding one task row, and returns the store and that
+// task's id.
+func setup(t *testing.T) (*sqlite.Store, string) {
 	t.Helper()
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	w := &task.Worktree{Name: "feat", Repo: "r", RepoName: "backend", Path: t.TempDir()}
-	if err := task.Create(st, w); err != nil {
+	id := sqlite.NewID()
+	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, ?)", id, "backend/feat", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	return st, w
+	return st, id
 }
 
 func TestSaveWritesOnlyWhenTheSnapshotChanged(t *testing.T) {
-	st, w := setup(t)
+	st, taskID := setup(t)
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "claude", Layout: "l", Panes: []snapshot.Pane{{ID: "p", Dir: "/d"}}}}, Activity: time.Unix(5, 0)}
-	if changed, err := Save(st, w.TaskID, snap); err != nil || !changed {
+	if changed, err := Save(st, taskID, snap); err != nil || !changed {
 		t.Fatalf("first save = %v, %v", changed, err)
 	}
 	snap.Activity = time.Unix(9, 0)
-	if changed, _ := Save(st, w.TaskID, snap); changed {
+	if changed, _ := Save(st, taskID, snap); changed {
 		t.Error("an activity-only change rewrote the snapshot")
 	}
-	got, err := Get(st, w.TaskID)
+	got, err := Get(st, taskID)
 	if err != nil || got.Snapshot == nil || got.Snapshot.Windows[0].Name != "claude" || got.Stopped {
 		t.Errorf("Get = %+v, %v", got, err)
 	}
 }
 
 func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
-	st, w := setup(t)
-	if _, err := Save(st, w.TaskID, snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "w"}}}); err != nil {
+	st, taskID := setup(t)
+	if _, err := Save(st, taskID, snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "w"}}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -50,21 +51,21 @@ func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 	if err := MarkGone(st, map[string]bool{}, "200"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := Get(st, w.TaskID); got.Stopped {
+	if got, _ := Get(st, taskID); got.Stopped {
 		t.Error("marked stopped after tmux restarted")
 	}
 	// The same server, session gone: stopped on purpose.
 	if err := MarkGone(st, map[string]bool{}, "100"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := Get(st, w.TaskID); !got.Stopped {
+	if got, _ := Get(st, taskID); !got.Stopped {
 		t.Error("not marked stopped though the same server lost it")
 	}
 	// Running again clears it.
-	if _, err := Save(st, w.TaskID, snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "w"}}}); err != nil {
+	if _, err := Save(st, taskID, snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "w"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := Get(st, w.TaskID); got.Stopped {
+	if got, _ := Get(st, taskID); got.Stopped {
 		t.Error("still stopped after it ran again")
 	}
 }
@@ -72,14 +73,14 @@ func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 // A session you renamed in tmux (prefix + $) still runs: it's found by its
 // @ws_session, not by the name wisp gave it.
 func TestARenamedSessionIsntStopped(t *testing.T) {
-	st, w := setup(t)
-	if _, err := Save(st, w.TaskID, snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "w"}}}); err != nil {
+	st, taskID := setup(t)
+	if _, err := Save(st, taskID, snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "w"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := MarkGone(st, map[string]bool{w.TaskID: true}, "100"); err != nil {
+	if err := MarkGone(st, map[string]bool{taskID: true}, "100"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := Get(st, w.TaskID); got.Stopped {
+	if got, _ := Get(st, taskID); got.Stopped {
 		t.Error("marked stopped while it runs under another name")
 	}
 }

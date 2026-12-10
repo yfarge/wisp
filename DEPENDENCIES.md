@@ -37,7 +37,6 @@ graph TD
   command --> gateway/tmux
   command --> log
   command --> pick
-  command --> session
   command --> setup
   command --> skill
   command --> status
@@ -126,9 +125,6 @@ graph TD
   pick --> status
   pick --> task
   scripts
-  session --> domain-session
-  session --> gateway/sqlite
-  session --> task
   setup --> gateway/scripts
   setup --> gateway/sqlite
   setup --> task
