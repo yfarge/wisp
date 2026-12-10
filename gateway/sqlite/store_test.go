@@ -854,6 +854,13 @@ func TestMigration11LeavesPanesWithItsOwnColumns(t *testing.T) {
 	}
 	fk.Close()
 
+	// A pane deleted on its own leaves its agent with no pane.
+	execAll(t, st, "DELETE FROM pane WHERE id = 'zlive'")
+	var paneID *string
+	if err := st.DB.QueryRow("SELECT pane_id FROM agent WHERE id = 'zlive'").Scan(&paneID); err != nil || paneID != nil {
+		t.Errorf("the deleted pane's agent has pane %v, %v; want none", paneID, err)
+	}
+
 	// The task still takes its panes with it.
 	execAll(t, st, "DELETE FROM worktree WHERE id = 'w1'", "DELETE FROM task WHERE id = 't1'")
 	if got := count(t, st, "pane"); got != 0 {

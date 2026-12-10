@@ -585,10 +585,14 @@ func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
 	if p, _ := Get(f.st, "old"); p == nil || p.Status != None || p.SetupRunID != 0 {
 		t.Errorf("the old window = %+v, want no run and no status", p)
 	}
-	for _, e := range f.events(t, "old") {
+	old := f.events(t, "old")
+	for _, e := range old {
 		if e.PaneID != "old" {
 			t.Errorf("the old window's events include %+v, from another window", e)
 		}
+	}
+	if len(old) != 2 {
+		t.Errorf("the old window's events = %+v, want its own two", old)
 	}
 	if p, _ := Get(f.st, "new"); p == nil || p.Status != Working || p.SetupRunID != reused {
 		t.Errorf("the new window = %+v, want run %d working", p, reused)
