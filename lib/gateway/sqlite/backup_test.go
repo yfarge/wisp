@@ -289,6 +289,12 @@ func openAtPath(path string, n int) (*Store, error) {
 	return Open(path)
 }
 
+// preMigrationBackup is where Open keeps the database at p as it was before
+// migrating it to this build's latest migration.
+func preMigrationBackup(p string) string {
+	return filepath.Join(BackupDir(p), fmt.Sprintf("wisp-before-%d.db", migrations[len(migrations)-1].id))
+}
+
 // Opening a database with pending migrations first copies it as it is, at
 // its old schema, beside the daily backups.
 func TestOpenBacksUpBeforeMigrating(t *testing.T) {
@@ -303,7 +309,7 @@ func TestOpenBacksUpBeforeMigrating(t *testing.T) {
 	}
 	st.Close()
 
-	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	before := preMigrationBackup(p)
 	fi, err := os.Stat(before)
 	if err != nil {
 		t.Fatalf("no pre-migration backup: %v", err)
@@ -346,7 +352,7 @@ func TestThePreMigrationBackupKeepsTheOldRunnerTable(t *testing.T) {
 	}
 	st.Close()
 
-	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	before := preMigrationBackup(p)
 	if n, table := schemaOf(t, before); n != 8 || table != "migrations" {
 		t.Errorf("the backup is at %d in %q, want 8 in migrations", n, table)
 	}
@@ -371,7 +377,7 @@ func TestOpenLeavesAPreMigrationBackupThatExists(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 8)
 	st.Close()
-	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	before := preMigrationBackup(p)
 	if err := os.MkdirAll(BackupDir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +425,7 @@ func TestOpensAtOnceLeaveOneWholePreMigrationBackup(t *testing.T) {
 			t.Fatalf("Open = %v", err)
 		}
 	}
-	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	before := preMigrationBackup(p)
 	if n, _ := schemaOf(t, before); n != 8 {
 		t.Errorf("the backup is at migration %d, want 8", n)
 	}
@@ -444,7 +450,7 @@ func TestPreMigrationBackupsAreKeptAndNotTheLatest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(BackupDir(p), "wisp-before-11.db")); err != nil {
+	if _, err := os.Stat(preMigrationBackup(p)); err != nil {
 		t.Errorf("the pre-migration backup was pruned: %v", err)
 	}
 	entries, _ := os.ReadDir(BackupDir(p))

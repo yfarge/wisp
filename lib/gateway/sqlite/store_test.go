@@ -769,7 +769,8 @@ func TestMigration11LeavesPanesWithItsOwnColumns(t *testing.T) {
 	}
 	st.Close()
 
-	st, err := Open(p)
+	// Stop at 11: migration 12 adds pane columns of its own.
+	st, err := openAtPath(p, 11)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1038,5 +1039,188 @@ func TestAMigrationIsNotBlamedForAnOlderBrokenReference(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "of pane referring to a missing task row") ||
 		!strings.Contains(err.Error(), "already had 1 broken reference") {
 		t.Fatalf("Open = %v, want the new broken reference refused, and the older one told apart", err)
+	}
+}
+
+// columnsOf lists table's columns in order.
+func columnsOf(t *testing.T, st *Store, table string) []string {
+	t.Helper()
+	rows, err := st.DB.Query("SELECT name FROM pragma_table_info(?) ORDER BY cid", table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		cols = append(cols, c)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return cols
+}
+
+func TestMigration12CopiesSessionsSnapshotsAndPortBlocks(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 11)
+	// The layout has spacing and characters a JSON round trip would change:
+	// it must be copied as it is.
+	layout := `{"windows": [ {"name":"é é","layout":"b25d,80x24,0,0,1"} ],  "x":1.50}`
+	execAll(t, st,
+		fmt.Sprintf(`INSERT INTO task (id, tmux_name, folder, is_task, number, stopped, last_window, snapshot, snapshot_at)
+			VALUES ('a', 'ENG-1', '/t/a', 1, 3, 1, '@2', '%s', '2026-12-09T10:00:00.000000000Z')`, layout),
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('b', 'backend/b', '/wt/b')",
+		"INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('p1', 'a', NULL, '@1'), ('p2', 'a', NULL, '@2'), ('p3', 'b', '%3', '@1')",
+	)
+	taskCols := columnsOf(t, st, "task")
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	type session struct {
+		id, key, tmuxName string
+		stopped           int
+		lastWindow        sql.NullString
+	}
+	rows, err := st.DB.Query("SELECT id, key, tmux_name, stopped, last_window FROM session ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessions []session
+	for rows.Next() {
+		var s session
+		if err := rows.Scan(&s.id, &s.key, &s.tmuxName, &s.stopped, &s.lastWindow); err != nil {
+			t.Fatal(err)
+		}
+		sessions = append(sessions, s)
+	}
+	rows.Close()
+	want := []session{
+		{"a", "a", "ENG-1", 1, sql.NullString{String: "@2", Valid: true}},
+		{"b", "b", "backend/b", 0, sql.NullString{}},
+	}
+	if fmt.Sprint(sessions) != fmt.Sprint(want) {
+		t.Errorf("sessions = %v, want %v", sessions, want)
+	}
+
+	if got := count(t, st, "snapshot"); got != 1 {
+		t.Errorf("snapshots = %d, want 1", got)
+	}
+	var gotLayout, takenAt string
+	if err := st.DB.QueryRow("SELECT layout, taken_at FROM snapshot WHERE session_id = 'a'").Scan(&gotLayout, &takenAt); err != nil {
+		t.Fatal(err)
+	}
+	if gotLayout != layout {
+		t.Errorf("snapshot layout = %q, want %q", gotLayout, layout)
+	}
+	var same int
+	if err := st.DB.QueryRow("SELECT s.layout = t.snapshot FROM snapshot s JOIN task t ON t.id = s.session_id").Scan(&same); err != nil || same != 1 {
+		t.Errorf("layout equals task.snapshot = %d, %v; want byte for byte", same, err)
+	}
+	if takenAt != "2026-12-09T10:00:00.000000000Z" {
+		t.Errorf("snapshot taken_at = %q, want the task's snapshot_at", takenAt)
+	}
+
+	var blockTask, assignedAt string
+	var number int
+	if err := st.DB.QueryRow("SELECT task_id, number, assigned_at FROM port_block").Scan(&blockTask, &number, &assignedAt); err != nil {
+		t.Fatal(err)
+	}
+	if blockTask != "a" || number != 3 || assignedAt == "" {
+		t.Errorf("port block = (%s, %d, %q), want (a, 3) with a time", blockTask, number, assignedAt)
+	}
+	if got := count(t, st, "port_block"); got != 1 {
+		t.Errorf("port blocks = %d, want 1", got)
+	}
+
+	var mismatched, undated int
+	if err := st.DB.QueryRow(`SELECT COALESCE(SUM(session_id IS NOT task_id), 0), COALESCE(SUM(created_at IS NULL), 0) FROM pane`).Scan(&mismatched, &undated); err != nil {
+		t.Fatal(err)
+	}
+	if mismatched != 0 || undated != 0 {
+		t.Errorf("panes whose session isn't their task = %d, with no created_at = %d; want 0, 0", mismatched, undated)
+	}
+	if !indexExists(st, "pane_session") {
+		t.Error("no index pane_session")
+	}
+
+	if got := columnsOf(t, st, "task"); strings.Join(got, ",") != strings.Join(taskCols, ",") {
+		t.Errorf("task's columns = %v, want them kept: %v", got, taskCols)
+	}
+	fk, err := st.DB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fk.Next() {
+		t.Error("foreign_key_check reports a violation after migration 12")
+	}
+	fk.Close()
+
+	// A session takes its snapshot with it.
+	execAll(t, st, "DELETE FROM session WHERE id = 'a'")
+	if got := count(t, st, "snapshot"); got != 0 {
+		t.Errorf("%d snapshots left after their session was deleted", got)
+	}
+}
+
+func TestMigration12DatesASnapshotWithoutATimeByTheMigration(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 11)
+	execAll(t, st, `INSERT INTO task (id, tmux_name, folder, snapshot) VALUES ('a', 'backend/a', '/wt/a', '{}')`)
+	st.Close()
+
+	before := time.Now()
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	after := time.Now()
+	var takenAt string
+	if err := st.DB.QueryRow("SELECT taken_at FROM snapshot WHERE session_id = 'a'").Scan(&takenAt); err != nil {
+		t.Fatal(err)
+	}
+	at, err := time.Parse(time.RFC3339Nano, takenAt)
+	if err != nil || len(takenAt) != len(Stamp(before)) {
+		t.Fatalf("taken_at = %q, want a time written as Stamp writes it (%v)", takenAt, err)
+	}
+	// SQLite's clock counts milliseconds.
+	if at.Before(before.Add(-time.Second)) || at.After(after.Add(time.Second)) {
+		t.Errorf("taken_at = %s, want the migration's time, between %s and %s", takenAt, Stamp(before), Stamp(after))
+	}
+}
+
+func TestSessionKeyAndTmuxNameAreUnique(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	execAll(t, st, "INSERT INTO session (id, key, tmux_name) VALUES ('s1', 'k1', 'n1')")
+	if _, err := st.DB.Exec("INSERT INTO session (id, key, tmux_name) VALUES ('s2', 'k1', 'n2')"); err == nil {
+		t.Error("a second session with the same key was inserted")
+	}
+	if _, err := st.DB.Exec("INSERT INTO session (id, key, tmux_name) VALUES ('s3', 'k3', 'n1')"); err == nil {
+		t.Error("a second session with the same tmux name was inserted")
+	}
+}
+
+func TestPortBlockNumbersAreUnique(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	execAll(t, st, "INSERT INTO port_block (task_id, number, assigned_at) VALUES ('t1', 3, 'now')")
+	if _, err := st.DB.Exec("INSERT INTO port_block (task_id, number, assigned_at) VALUES ('t2', 3, 'now')"); err == nil {
+		t.Error("a second port block with the same number was inserted")
 	}
 }

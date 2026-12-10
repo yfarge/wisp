@@ -287,4 +287,54 @@ CREATE INDEX status_history_pane ON status_history(pane_id, at);
 CREATE INDEX agent_pane ON agent(pane_id, ended_at);
 CREATE INDEX conversation_session ON conversation(session_id);
 `},
+	{12, "session-snapshot-port-block", `
+-- A task's tmux session, its layout snapshot and its port block move out of
+-- task into tables of their own. task and pane keep their columns until
+-- migration 13; no code reads the new tables yet.
+--
+-- session.key and port_block.task_id hold a task's id with no foreign key:
+-- session and port_block belong to lower domains, which store a higher
+-- domain's id without interpreting it.
+CREATE TABLE session (
+  id          TEXT PRIMARY KEY,               -- tmux option @ws_session
+  key         TEXT NOT NULL UNIQUE,           -- the owning task's id; no foreign key
+  tmux_name   TEXT NOT NULL UNIQUE,
+  stopped     INTEGER NOT NULL DEFAULT 0,     -- ended while tmux was running
+  last_window TEXT);
+CREATE TABLE snapshot (
+  session_id TEXT PRIMARY KEY REFERENCES session(id) ON DELETE CASCADE,
+  layout     TEXT NOT NULL,                   -- JSON: windows, layouts, panes
+  taken_at   TEXT NOT NULL);
+CREATE TABLE port_block (
+  task_id     TEXT PRIMARY KEY,               -- no foreign key
+  number      INTEGER NOT NULL UNIQUE,        -- WISP_NUMBER
+  assigned_at TEXT NOT NULL);
+ALTER TABLE pane ADD COLUMN session_id TEXT;  -- its foreign key comes with migration 13
+ALTER TABLE pane ADD COLUMN created_at TEXT;
+CREATE INDEX pane_session ON pane(session_id);
+
+-- The copy. The migration's time is written the way Stamp writes times,
+-- as in migration 10.
+--
+-- One session per task. Its id is its key, the task's id, so the
+-- @ws_session tags on running sessions still name it.
+INSERT INTO session (id, key, tmux_name, stopped, last_window)
+SELECT id, id, tmux_name, stopped, last_window FROM task;
+
+-- One snapshot per task that has one, its layout copied as it is. A
+-- snapshot with no snapshot_at is dated by the migration.
+INSERT INTO snapshot (session_id, layout, taken_at)
+SELECT id, snapshot, COALESCE(snapshot_at, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z')
+FROM task WHERE snapshot IS NOT NULL;
+
+-- One port block per task with a number. wisp never recorded when a number
+-- was given, so it's dated by the migration.
+INSERT INTO port_block (task_id, number, assigned_at)
+SELECT id, number, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'
+FROM task WHERE number IS NOT NULL;
+
+-- Each pane belongs to its task's session.
+UPDATE pane SET session_id = task_id,
+  created_at = strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z';
+`},
 }
