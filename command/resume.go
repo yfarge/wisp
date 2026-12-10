@@ -77,8 +77,10 @@ func RunResume(args []string) {
 	}
 
 	// Tag sessions made before wisp.db, so they carry their id too.
-	if tmux.SessionOption(sessionName, "@ws_session") != ws.TaskID {
-		if err := tmux.SetSessionOption(sessionName, "@ws_session", ws.TaskID); err != nil {
+	// A tag set before migration 16 holds the task's display id: it's left
+	// as it is.
+	if !tagNames(sessionTagOf(sessionName), ws.TaskID) {
+		if err := setSessionTag(sessionName, ws.TaskID); err != nil {
 			fatal("%v", err)
 		}
 	}

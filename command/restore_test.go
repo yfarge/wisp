@@ -343,7 +343,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	var panes []snapshot.Pane
 	want := map[string]bool{}
 	for i := 1; i <= 6; i++ {
-		id := fmt.Sprintf("p%d", i)
+		id := fakePane(uint64(i))
 		panes = append(panes, snapshot.Pane{ID: id, Dir: w.Path})
 		want[id] = true
 	}
@@ -479,5 +479,66 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 		if got := s.agentRow(id, "ended_at IS NULL AND pane_id = '"+p+"'"); got != "1" {
 			t.Errorf("%s's agent %s wasn't reopened in it", p, id)
 		}
+	}
+}
+
+// The status check's snapshot of a session tagged before migration 16 is
+// saved under its task, with its pane's qid, and the session isn't marked
+// stopped: the check finds it running.
+func TestCaptureSnapshotsKeepsSessionsTaggedBefore16Running(t *testing.T) {
+	b := newBefore16(t, "", true, func(b *before16) []string {
+		server := b.tmux("display-message", "-p", "#{start_time}")
+		return []string{`INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('k7wq2m3x',
+			'{"server":"` + server + `","windows":[{"name":"closed","layout":"","panes":[{"id":"77777777","dir":"/"}]}]}',
+			'2026-11-01T09:00:03.000000000Z')`}
+	})
+	t.Setenv("WISP_TMUX_SOCKET", b.sock)
+	st, err := sqlite.Open(b.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	captureSnapshots(st, processes())
+	if got := b.read("SELECT stopped FROM session WHERE id = '" + b.taskQid + "'"); got != "0" {
+		t.Errorf("session.stopped = %s, want 0", got)
+	}
+	snap, err := snapshot.Get(st, b.taskQid)
+	if err != nil || snap == nil || len(snap.Windows) != 1 || len(snap.Windows[0].Panes) != 1 {
+		t.Fatalf("the snapshot of %s = %+v, %v; want one window with one pane", b.taskQid, snap, err)
+	}
+	if w := snap.Windows[0]; w.Name != "backend:terminal" || w.Panes[0].ID != b.paneQid {
+		t.Errorf("the snapshot's window %q holds pane %q; want backend:terminal with %s", w.Name, w.Panes[0].ID, b.paneQid)
+	}
+}
+
+// After a reboot, a snapshot taken before migration 16 rebuilds its pane
+// tagged with the pane's qid, and its agent resumes in it.
+func TestRestoreFromASnapshotTakenBefore16(t *testing.T) {
+	b := newBefore16(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n", false, func(b *before16) []string {
+		path := b.path("worktrees/feat/backend")
+		return []string{
+			`INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('k7wq2m3x',
+				'{"server":"100","windows":[{"name":"backend:terminal","layout":"","panes":[{"id":"77777777","dir":"` + path + `"}]}]}',
+				'2026-11-01T09:00:03.000000000Z')`,
+			`UPDATE agent SET resume_command = '["` + b.path("bin/agentx") + `","--resume","c"]', resume_cwd = '` + path + `',
+				ended_at = '2026-11-01T10:00:00.000000000Z'`,
+			`INSERT INTO conversation (agent_id, session_id, started_at) VALUES ('a3a3a3a3', 'c', '2026-11-01T09:00:02.000000000Z')`,
+		}
+	})
+	b.write("bin/agentx", "#!/bin/sh\nexec sleep 600\n") // runs until tmux goes
+
+	resume := exec.Command(b.bin, "resume", "--no-attach", "feat")
+	resume.Dir = b.home
+	resume.Env = append(append([]string{}, b.env...), "PATH="+b.path("bin")+":"+os.Getenv("PATH"))
+	if out, err := resume.CombinedOutput(); err != nil {
+		t.Fatalf("wisp resume: %v\n%s", err, out)
+	}
+	tp := b.pane("feat", "backend:terminal")
+	if got := b.tmux("show-options", "-pqv", "-t", tp, "@ws_pane"); got != b.paneQid {
+		t.Errorf("the rebuilt pane's @ws_pane = %q, want %s", got, b.paneQid)
+	}
+	if got := b.read("SELECT pane_id || ' ' || restore_state || ' ' || (ended_at IS NULL) FROM agent WHERE id = '" + b.agentQid + "'"); got != b.paneQid+" tried 1" {
+		t.Errorf("the agent: %q, want open in %s with its restore tried", got, b.paneQid)
 	}
 }

@@ -100,3 +100,13 @@ func exists(q sqlite.Tx, where string, args ...any) (bool, error) {
 	err := q.QueryRow("SELECT EXISTS (SELECT 1 FROM worktree WHERE "+where+")", args...).Scan(&found)
 	return found, err
 }
+
+// ByDisplayID is the id of the worktree with this display id, "" when none
+// has it.
+func ByDisplayID(q sqlite.Tx, displayID string) (id string, err error) {
+	err = q.QueryRow("SELECT id FROM worktree WHERE display_id = ?", displayID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}

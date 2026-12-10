@@ -293,3 +293,21 @@ func TestPrivateServerReadsTheTestConfig(t *testing.T) {
 		t.Errorf("@wisp_test_conf = %q, %v; want 1 (the server did not read the test tmux.conf)", got, err)
 	}
 }
+
+// A session tagged before migration 16 holds its task's display id: the
+// task's qid still finds it.
+func TestSessionWithIDFindsATagFromBefore16(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("old", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSessionOption("old", "@ws_session", "aaaaaaab"); err != nil {
+		t.Fatal(err)
+	}
+	if got := SessionWithID("qid::task:00000000-0000-7000-8000-000000000001"); got != "old" {
+		t.Errorf("SessionWithID = %q, want old", got)
+	}
+	if got := SessionWithID("qid::task:00000000-0000-7000-8000-000000000002"); got != "" {
+		t.Errorf("SessionWithID of another task = %q, want none", got)
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"wisp/lib/common/qid"
 )
 
 // command runs tmux. WISP_TMUX_SOCKET points it at a private server
@@ -79,14 +81,16 @@ func SessionExists(name string) bool {
 
 // SessionWithID is the name of the running session tagged with this
 // @ws_session, "" when none is: the session wisp made, under whatever name
-// you gave it in tmux since.
+// you gave it in tmux since. A session tagged before migration 16 holds the
+// id's display id, which matches too.
 func SessionWithID(id string) string {
 	out, err := command("list-sessions", "-F", "#{@ws_session}\t#{session_name}").Output()
 	if err != nil || id == "" {
 		return ""
 	}
+	display := qid.Qid(id).DisplayID()
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if tag, name, ok := strings.Cut(line, "\t"); ok && tag == id {
+		if tag, name, ok := strings.Cut(line, "\t"); ok && (tag == id || display != "" && tag == display) {
 			return name
 		}
 	}

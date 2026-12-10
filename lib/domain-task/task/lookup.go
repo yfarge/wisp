@@ -73,3 +73,13 @@ func Abouts(st *sqlite.Store) (map[string]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// ByDisplayID is the id of the task with this display id, "" when none has
+// it. A tmux tag set before migration 16 holds a display id.
+func ByDisplayID(q sqlite.Tx, displayID string) (id string, err error) {
+	err = q.QueryRow("SELECT id FROM task WHERE display_id = ?", displayID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}

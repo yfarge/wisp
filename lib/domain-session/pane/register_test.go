@@ -169,3 +169,19 @@ func TestTwoRegistrationsOfOnePaneAtOnceLeaveOneRow(t *testing.T) {
 		t.Errorf("%d panes, want %d", seen, rounds)
 	}
 }
+
+// A tmux tag set before migration 16 holds a pane's display id.
+func TestByDisplayIDFindsThePane(t *testing.T) {
+	st := open(t, filepath.Join(t.TempDir(), "wisp.db"))
+	newSession(t, st, task1, "feat")
+	if err := Register(st, Pane{ID: paneP1, SessionID: task1}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ByDisplayID(st.DB, qid.Qid(paneP1).DisplayID())
+	if err != nil || got != paneP1 {
+		t.Errorf("ByDisplayID = %q, %v; want %s", got, err, paneP1)
+	}
+	if got, err := ByDisplayID(st.DB, "zzzzzzzz"); err != nil || got != "" {
+		t.Errorf("ByDisplayID of no pane = %q, %v; want none", got, err)
+	}
+}

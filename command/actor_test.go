@@ -55,7 +55,7 @@ func fakePaneTags(t *testing.T, tags map[string]string) {
 
 func TestCurrentActor(t *testing.T) {
 	st := actorStore(t)
-	fakePaneTags(t, map[string]string{"%5": fakePane(1), "%6": fakePane(2)})
+	fakePaneTags(t, map[string]string{"%5": fakePane(1), "%6": fakePane(2), "%7": displayOf(fakePane(1))})
 	for _, c := range []struct {
 		name, claudeCode, tmuxPane string
 		want                       actor.Actor
@@ -66,6 +66,7 @@ func TestCurrentActor(t *testing.T) {
 		{"you outside tmux", "", "", actor.Actor{Kind: "user"}},
 		{"a pane outside wisp", "", "%9", actor.Actor{Kind: "user"}},
 		{"a tagged pane with no record", "1", "%6", actor.Actor{Kind: "agent", Pane: fakePane(2)}},
+		{"a pane tagged before migration 16", "", "%7", actor.Actor{Kind: "user", Task: "other", Pane: fakePane(1)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("CLAUDECODE", c.claudeCode)

@@ -692,3 +692,84 @@ func TestRegisterPaneTagsANewPaneWithAPaneQid(t *testing.T) {
 		t.Errorf("the pane's display_id = %q, want %q", got, qid.Qid(tag).DisplayID())
 	}
 }
+
+// agentStatus is the status of a before16 sandbox's agent: status and seen,
+// "" when it has none.
+func (b *before16) agentStatus() string {
+	b.t.Helper()
+	return b.read("SELECT status || '|' || seen FROM status WHERE agent_id = '" + b.agentQid + "'")
+}
+
+// A hook in a pane tagged before migration 16 reaches the pane's agent
+// through the tags' display ids.
+func TestHookInAPaneTaggedBefore16RecordsItsStatus(t *testing.T) {
+	b := newBefore16(t, "", true, nil)
+	if out, err := b.wisp(b.home, "pane", "status", "working", "--pane", b.tmuxPane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	if got := b.agentStatus(); got != "working|1" {
+		t.Errorf("the agent's status = %q, want working", got)
+	}
+	if got := b.read("SELECT task_id || ' ' || pane_id || ' ' || (ended_at IS NULL) FROM agent"); got != b.taskQid+" "+b.paneQid+" 1" {
+		t.Errorf("agents: %q, want only the open agent of %s in %s", got, b.taskQid, b.paneQid)
+	}
+	if session, pane := b.tags(); session != "k7wq2m3x" || pane != "77777777" {
+		t.Errorf("tmux tags: @ws_session %q, @ws_pane %q; want them unchanged", session, pane)
+	}
+}
+
+// Looking at a done pane tagged before migration 16 marks its agent's
+// status seen.
+func TestFocusInAPaneTaggedBefore16MarksItSeen(t *testing.T) {
+	b := newBefore16(t, "", true, func(*before16) []string {
+		return []string{`INSERT INTO status (agent_id, status, since, seen) VALUES ('a3a3a3a3', 'done', '2026-11-01T09:00:03Z', 0)`}
+	})
+	b.attach("feat")
+	if out, err := b.wisp(b.home, "pane", "seen", b.tmuxPane); err != nil {
+		t.Fatalf("wisp pane seen: %v\n%s", err, out)
+	}
+	if got := b.agentStatus(); got != "idle|1" {
+		t.Errorf("after looking, the agent's status = %q, want idle and seen", got)
+	}
+}
+
+// Claude quitting in a pane tagged before migration 16 ends the pane's
+// agent: its conversation isn't left open to be resumed twice.
+func TestSessionEndInAPaneTaggedBefore16EndsItsAgent(t *testing.T) {
+	b := newBefore16(t, "", true, func(*before16) []string {
+		return []string{`INSERT INTO status (agent_id, status, since) VALUES ('a3a3a3a3', 'working', '2026-11-01T09:00:03Z')`}
+	})
+	b.claudeHook(b.tmuxPane, "SessionEnd", `"reason":"prompt_input_exit"`)
+	if got := b.read("SELECT COUNT(*) || ' ' || SUM(ended_at IS NOT NULL) FROM agent"); got != "1 1" {
+		t.Errorf("agents, ended: %q; want the pane's one agent, ended", got)
+	}
+	if got := b.agentStatus(); got != "" {
+		t.Errorf("the ended agent's status = %q, want none", got)
+	}
+}
+
+// The 5-second check finds a pane tagged before migration 16 where its row
+// says: its agent is live, not gone.
+func TestTheCheckKeepsTheAgentOfAPaneTaggedBefore16(t *testing.T) {
+	b := newBefore16(t, "", true, func(*before16) []string {
+		return []string{`INSERT INTO status (agent_id, status, since) VALUES ('a3a3a3a3', 'working', '2026-11-01T09:00:03Z')`}
+	})
+	b.statusLine()
+	if got := b.read("SELECT (ended_at IS NULL) || ' ' || COALESCE(p.tmux_pane, '') FROM agent a JOIN pane p ON p.id = a.pane_id"); got != "1 "+b.tmuxPane {
+		t.Errorf("open, pane: %q; want the agent open in %s", got, b.tmuxPane)
+	}
+	if got := b.agentStatus(); got != "working|1" {
+		t.Errorf("the agent's status = %q, want working", got)
+	}
+}
+
+// wisp explain takes a pane's display id or qid, and shows the display id.
+func TestExplainShowsTheDisplayID(t *testing.T) {
+	b := newBefore16(t, "", true, nil)
+	for _, arg := range []string{"77777777", b.paneQid, b.tmuxPane} {
+		out, err := b.wisp(b.home, "explain", arg)
+		if err != nil || !strings.HasPrefix(out, "pane 77777777 (") {
+			t.Errorf("wisp explain %s = %v\n%s\nwant a line starting \"pane 77777777 (\"", arg, err, out)
+		}
+	}
+}

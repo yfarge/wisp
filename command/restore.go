@@ -74,9 +74,6 @@ func startTimes(pids []int) map[int]string {
 	return m
 }
 
-const snapshotFormat = "#{session_name}\t#{@ws_session}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{window_active}\t" +
-	"#{pane_id}\t#{@ws_pane}\t#{pane_current_path}\t#{pane_pid}\t#{pane_active}\t#{session_activity}"
-
 // captureSnapshots saves each running wisp session's snapshot when it
 // changed, and marks stopped the sessions this tmux server lost.
 func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
@@ -97,7 +94,13 @@ func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
 		if len(f) != 12 {
 			continue
 		}
-		sid, winID, winName, wsPane := f[1], f[2], f[3], f[7]
+		// A session whose tag can't be read would be marked stopped.
+		p, err := resolveTags(st, tmux.Pane{ID: f[6], WsSession: f[1], WsPane: f[7]})
+		if err != nil {
+			logErr("reading the tags of pane "+f[6], err)
+			return
+		}
+		sid, winID, winName, wsPane := p.WsSession, f[2], f[3], p.WsPane
 		live[sid] = true
 		if sid == "" || isSetupWindow(winName) {
 			continue
@@ -169,7 +172,7 @@ func clearExitedOwners(st *sqlite.Store, procs []snapshot.Proc, live map[string]
 func keepRestore(st *sqlite.Store) {
 	procs := processes()
 	captureSnapshots(st, procs)
-	panes, err := tmux.ListPanes()
+	panes, err := livePanes(st)
 	if err != nil {
 		return
 	}
@@ -357,7 +360,8 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 		}
 	}
 	// Agents running now keep their conversations.
-	live, _ := tmux.ListPanes()
+	live, err := livePanes(st)
+	logErr("listing tmux's panes", err)
 	running, _ := agent.Recorded(st)
 	for _, r := range running {
 		if recs[r.PaneID] != nil || !isLive(r, live) {
@@ -415,7 +419,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 				retErr = err
 			}
 		}
-		if err := tmux.SetSessionOption(name, "@ws_session", w.TaskID); err != nil {
+		if err := setSessionTag(name, w.TaskID); err != nil {
 			fail(fmt.Errorf("tagging %s: %v", name, err))
 		}
 		for _, c := range commands {
@@ -503,7 +507,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 			case snapshot.Fresh:
 				logErr("clearing the resume of "+p.ID, agent.ClearResume(st, p.ID))
 			}
-			logErr("tagging pane "+tp, tmux.SetPaneOption(tp, "@ws_pane", p.ID))
+			logErr("tagging pane "+tp, setPaneTag(tp, p.ID))
 			logErr("registering "+p.ID, pane.Register(st, pane.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}))
 			switch plan.Kind {
 			case snapshot.Run:
@@ -772,7 +776,7 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 	if err != nil {
 		return starts, err
 	}
-	if err := tmux.SetSessionOption(w.SessionName(), "@ws_session", w.TaskID); err != nil {
+	if err := setSessionTag(w.SessionName(), w.TaskID); err != nil {
 		return starts, err
 	}
 	for m, id := range runs {

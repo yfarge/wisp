@@ -10,7 +10,6 @@ import (
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/sqlite"
-	"wisp/lib/gateway/tmux"
 )
 
 // isAgent reports whether this wisp runs under an agent: Claude Code sets
@@ -41,28 +40,23 @@ func currentActor(st *sqlite.Store) actor.Actor {
 	if tp == "" {
 		return a
 	}
-	a.Pane = wsPaneOf(tp)
+	pane, err := resolvePaneTag(st, tp, wsPaneOf(tp))
+	if err != nil {
+		logErr("reading the acting pane", err) // the event records without a pane
+	}
+	a.Pane = pane
 	if a.Pane == "" {
 		return a
 	}
 	// The acting task is named by the pane's session's tmux name. command
 	// joins pane's and session's tables, which domain-session owns, in SQL
 	// until the composer exists (stage 5).
-	err := st.DB.QueryRow(`SELECT s.tmux_name FROM pane p JOIN session s ON s.id = p.session_id
+	err = st.DB.QueryRow(`SELECT s.tmux_name FROM pane p JOIN session s ON s.id = p.session_id
 		WHERE p.id = ?`, a.Pane).Scan(&a.Task)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		logErr("reading the acting pane's task", err) // the event records without a task
 	}
 	return a
-}
-
-// wsPaneOf reads a tmux pane's @ws_pane: "" outside wisp's panes or tmux.
-var wsPaneOf = func(tmuxPane string) string {
-	out, err := tmux.DisplayMessage(tmuxPane, "#{@ws_pane}")
-	if err != nil {
-		return ""
-	}
-	return out
 }
 
 // recordEvent adds an event to the log, by the given actor. Failing to record never

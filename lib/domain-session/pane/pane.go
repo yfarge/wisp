@@ -1,6 +1,8 @@
 package pane
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"wisp/lib/common/qid"
@@ -55,6 +57,16 @@ func displayIDOf(id string) (string, error) {
 		return "", fmt.Errorf("pane id %q is not a qid", id)
 	}
 	return q.DisplayID(), nil
+}
+
+// ByDisplayID is the id of the pane with this display id, "" when none has
+// it. A tmux tag set before migration 16 holds a display id.
+func ByDisplayID(q sqlite.Tx, displayID string) (id string, err error) {
+	err = q.QueryRow("SELECT id FROM pane WHERE display_id = ?", displayID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
 
 // Place updates where a pane is, inside the caller's transaction. An empty

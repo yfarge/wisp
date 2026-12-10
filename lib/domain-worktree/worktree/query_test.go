@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -215,5 +216,17 @@ func TestInRepo(t *testing.T) {
 		if got != want {
 			t.Errorf("InRepo(%s) = %v, want %v", repoName, got, want)
 		}
+	}
+}
+
+func TestByDisplayIDFindsTheWorktree(t *testing.T) {
+	st := testStore(t)
+	w := mustInsert(t, st, newWorktree("backend", "feat"))
+	got, err := ByDisplayID(st.DB, qid.Qid(w.ID).DisplayID())
+	if err != nil || got != w.ID {
+		t.Errorf("ByDisplayID = %q, %v; want %s", got, err, w.ID)
+	}
+	if got, err := ByDisplayID(st.DB, "zzzzzzzz"); err != nil || got != "" {
+		t.Errorf("ByDisplayID of no worktree = %q, %v; want none", got, err)
 	}
 }

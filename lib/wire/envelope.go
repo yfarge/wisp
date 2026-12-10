@@ -12,6 +12,8 @@ const EnvelopeFormat = 1
 
 // HookEnvelope is one hook call, as sent to wispd or left in the spool.
 // It only gains optional fields; an incompatible change is a new format.
+// Its ID stays a bare UUIDv7, not a qid: once the event log takes the
+// envelope's shape, an event made from a hook gets qid::event:<ID>.
 type HookEnvelope struct {
 	Format  int             `json:"format"`
 	ID      string          `json:"id"`      // UUIDv7: the idempotency key and the spool file's name
