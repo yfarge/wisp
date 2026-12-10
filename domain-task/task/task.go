@@ -1,10 +1,3 @@
-// Package task is wisp's model of work in wisp.db. A task is the container: a
-// name, a folder, one tmux session and a port number (the tasks table). It
-// holds worktrees, one git worktree per repo (the worktrees table).
-//
-// A worktree is identified by repo plus name (backend/ENG-3794), with a
-// stable id behind it, and points at the row of the task it belongs to, which
-// holds what the task's tmux session is built from.
 package task
 
 import (

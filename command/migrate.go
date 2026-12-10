@@ -16,13 +16,13 @@ import (
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-repo/repo"
 	"wisp/domain-session/session"
+	"wisp/domain-task/task"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
 	"wisp/gateway/process"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/status"
-	"wisp/task"
 )
 
 // migrateStep is one task wisp migrate moves: a lone worktree or a task

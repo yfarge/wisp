@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-task/task"
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 	"wisp/pick"
-	"wisp/task"
 )
 
 func taskItem() *pick.Item {

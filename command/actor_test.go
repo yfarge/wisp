@@ -7,9 +7,9 @@ import (
 
 	"wisp/common/actor"
 	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
 	"wisp/status"
-	"wisp/task"
 )
 
 // actorStore is a store holding task other, with pane p1 (tmux %5) in it.

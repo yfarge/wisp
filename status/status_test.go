@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
-	"wisp/task"
 )
 
 type fixture struct {

@@ -3,7 +3,7 @@ package command
 import (
 	"testing"
 
-	"wisp/task"
+	"wisp/domain-task/task"
 )
 
 func TestRenamedFolderKeepsTheParent(t *testing.T) {

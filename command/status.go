@@ -13,13 +13,13 @@ import (
 	"wisp/config"
 	claudeh "wisp/domain-agent/harness/claude"
 	"wisp/domain-session/snapshot"
+	"wisp/domain-task/task"
 	"wisp/gateway/claude"
 	"wisp/gateway/notify"
 	"wisp/gateway/process"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/status"
-	"wisp/task"
 )
 
 // notifyDelay is how long a status must hold before it's notified.

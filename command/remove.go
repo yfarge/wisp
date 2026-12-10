@@ -15,6 +15,7 @@ import (
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-repo/repo"
 	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-task/task"
 	"wisp/domain-worktree/trash"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
@@ -23,7 +24,6 @@ import (
 	"wisp/gateway/tmux"
 	"wisp/log"
 	"wisp/pick"
-	"wisp/task"
 )
 
 const removeUsage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"

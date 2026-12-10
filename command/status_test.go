@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"wisp/domain-task/task"
 	"wisp/gateway/claude"
 	"wisp/gateway/notify"
 	"wisp/gateway/sqlite"
 	"wisp/status"
-	"wisp/task"
 )
 
 // paneStatus is a wisp pane's status, read with wisp info's sibling: the

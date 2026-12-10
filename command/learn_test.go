@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/domain-task/task"
 	"wisp/gateway/claude"
 	"wisp/gateway/notify"
 	"wisp/gateway/sqlite"
 	"wisp/status"
-	"wisp/task"
 )
 
 // A Claude started before the hooks has said nothing to ws: the 5-second

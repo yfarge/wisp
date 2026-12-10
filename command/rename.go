@@ -9,12 +9,12 @@ import (
 
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-repo/repo"
+	"wisp/domain-task/task"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/pick"
-	"wisp/task"
 )
 
 // RunRename is `wisp rename <task> <new> [--branch]`: it moves a task's

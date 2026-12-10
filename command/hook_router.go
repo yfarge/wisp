@@ -13,9 +13,9 @@ import (
 
 	wactor "wisp/common/actor"
 	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-task/task"
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
-	"wisp/task"
 	"wisp/taskhook"
 )
 

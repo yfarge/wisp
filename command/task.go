@@ -12,11 +12,11 @@ import (
 	eventlog "wisp/domain-platform-events/log"
 	repopkg "wisp/domain-repo/repo"
 	"wisp/domain-session/session"
+	"wisp/domain-task/task"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/process"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
-	"wisp/task"
 	"wisp/taskhook"
 )
 

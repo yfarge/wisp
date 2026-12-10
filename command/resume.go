@@ -8,9 +8,9 @@ import (
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-session/session"
 	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-task/task"
 	"wisp/gateway/tmux"
 	"wisp/log"
-	"wisp/task"
 )
 
 func RunResume(args []string) {

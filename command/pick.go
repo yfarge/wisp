@@ -15,12 +15,12 @@ import (
 
 	"wisp/domain-repo/repo"
 	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-task/task"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/process"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/pick"
-	"wisp/task"
 )
 
 // pickSession is the hidden session the always-running picker lives in.

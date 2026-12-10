@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"wisp/domain-repo/repo"
+	"wisp/domain-task/task"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/sqlite"
-	"wisp/task"
 )
 
 // RunImport imports the old JSON records into wisp.db. Every other

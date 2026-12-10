@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
-	"wisp/task"
 )
 
 // migrateFixture is a database and config with an old root and a tasks
