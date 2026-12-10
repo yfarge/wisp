@@ -56,15 +56,22 @@ func Lint(root Rules, domains map[string]Rules, pkgs []Package) []Violation {
 	reported := map[string]bool{}
 	for _, p := range pkgs {
 		unit, folder := UnitOf(p.ImportPath)
-		if _, found := root.allowedFor(unit); !found && !reported[unit] {
+		_, found := root.allowedFor(unit)
+		if !found && !reported[unit] {
 			reported[unit] = true
 			vs = append(vs, Violation{From: unit, Why: "no rules for this unit"})
+		}
+		_, hasRulesFile := domains[unit]
+		missingFile := strings.HasPrefix(unit, "domain-") && !hasRulesFile
+		if missingFile && !reported["file:"+unit] {
+			reported["file:"+unit] = true
+			vs = append(vs, Violation{From: unit, Why: "no rules file"})
 		}
 		for _, imp := range p.Imports {
 			if imp == "os/exec" && !anyMatch(root.Exec, unit) {
 				vs = append(vs, Violation{p.ImportPath, imp, "only gateways run commands"})
 			}
-			if !isWisp(imp) {
+			if !isWisp(imp) || !found || missingFile {
 				continue
 			}
 			if why := importProblem(root, domains, unit, folder, imp); why != "" {

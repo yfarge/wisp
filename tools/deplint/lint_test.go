@@ -86,7 +86,8 @@ func TestGlobKeys(t *testing.T) {
 		pkg("wisp/domain-task/x", "wisp/domain-platform-events/log"),
 		pkg("wisp/domain-platform-events/log"),
 	}
-	vs := Lint(root, nil, pkgs)
+	domains := map[string]Rules{"domain-task": {}, "domain-platform-events": {}}
+	vs := Lint(root, domains, pkgs)
 	// tmux gets the union of both keys; git only gets common/*.
 	if len(vs) != 1 || vs[0].From != "wisp/gateway/git" || vs[0].To != "wisp/command" {
 		t.Fatalf("got %+v", vs)
@@ -186,7 +187,7 @@ func TestOnlyWispdImportsDomains(t *testing.T) {
 		pkg("wisp/apps/wispd", "wisp/domain-task/x"),
 		pkg("wisp/domain-task/x"),
 	}
-	vs := Lint(root, nil, pkgs)
+	vs := Lint(root, map[string]Rules{"domain-task": {}}, pkgs)
 	if len(vs) != 1 || vs[0].From != "wisp/apps/cli" || vs[0].Why != "only wispd imports domains" {
 		t.Fatalf("got %+v", vs)
 	}
@@ -231,4 +232,25 @@ func TestLoadPackagesSeesDarwin(t *testing.T) {
 		}
 	}
 	t.Fatal("wisp/command not found")
+}
+
+func TestUnknownUnitReportedOnce(t *testing.T) {
+	root := allow(map[string][]string{"a": {"-"}})
+	pkgs := []Package{pkg("wisp/b", "wisp/a", "wisp/c"), pkg("wisp/a")}
+	vs := Lint(root, nil, pkgs)
+	if len(vs) != 1 || vs[0].From != "b" || vs[0].Why != "no rules for this unit" {
+		t.Fatalf("got %+v", vs)
+	}
+}
+
+func TestDomainWithoutRulesFile(t *testing.T) {
+	root := allow(map[string][]string{"domain-x": {"-"}})
+	pkgs := []Package{
+		pkg("wisp/domain-x/a", "wisp/domain-x/b"),
+		pkg("wisp/domain-x/b", "wisp/domain-x/a"),
+	}
+	vs := Lint(root, nil, pkgs)
+	if len(vs) != 1 || vs[0].From != "domain-x" || vs[0].To != "" || vs[0].Why != "no rules file" {
+		t.Fatalf("got %+v", vs)
+	}
 }

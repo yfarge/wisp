@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -55,7 +58,9 @@ func loadRules(file string) (Rules, error) {
 	if err != nil {
 		return r, err
 	}
-	if err := yaml.Unmarshal(data, &r); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&r); err != nil && !errors.Is(err, io.EOF) {
 		return r, fmt.Errorf("%s: %w", file, err)
 	}
 	return r, nil
