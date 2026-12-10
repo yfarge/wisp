@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -276,5 +277,39 @@ func TestNoKindSendsNoClientHeader(t *testing.T) {
 	}
 	if _, ok := got[wire.HeaderClient]; ok {
 		t.Errorf("%s is set with no kind", wire.HeaderClient)
+	}
+}
+
+func TestSkewErrorSaysWhatEndsTheSkew(t *testing.T) {
+	for _, e := range []*client.SkewError{
+		{ClientBuild: "mine", DaemonBuild: "theirs", ClientAPI: 1, DaemonMinAPI: 1, DaemonAPI: 1},
+		{ClientBuild: "mine", DaemonBuild: "theirs", ClientAPI: 1, DaemonMinAPI: 2, DaemonAPI: 2},
+	} {
+		msg := e.Error()
+		if strings.Contains(msg, "daemon restart") {
+			t.Errorf("%q names wisp daemon restart, which doesn't exist", msg)
+		}
+		if !strings.Contains(msg, "theirs") || !strings.Contains(msg, "mine") {
+			t.Errorf("%q doesn't name both builds", msg)
+		}
+		if !strings.HasSuffix(msg, client.SkewAdvice("", "")) {
+			t.Errorf("%q doesn't end with the advice for an unknown launchd program", msg)
+		}
+	}
+}
+
+func TestSkewAdviceDependsOnWhatLaunchdRuns(t *testing.T) {
+	same := client.SkewAdvice("/bin/wisp", "/bin/wisp")
+	if !strings.Contains(same, "by itself") || !strings.Contains(same, "20 s") || strings.Contains(same, "install") {
+		t.Errorf("launchd runs this wisp: %q", same)
+	}
+	other := client.SkewAdvice("/old/wisp", "/bin/wisp")
+	for _, want := range []string{"/old/wisp", "/bin/wisp", "wisp daemon install"} {
+		if !strings.Contains(other, want) {
+			t.Errorf("launchd runs another wisp: %q lacks %q", other, want)
+		}
+	}
+	if unknown := client.SkewAdvice("", "/bin/wisp"); !strings.Contains(unknown, "by itself") || !strings.Contains(unknown, "wisp daemon install") {
+		t.Errorf("launchd's program unknown: %q", unknown)
 	}
 }

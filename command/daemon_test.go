@@ -361,6 +361,79 @@ func TestDaemonStatusWarnsWhenLaunchdRunsAnotherProgram(t *testing.T) {
 	}
 }
 
+// skewed answers as a daemon of another build, with a *SkewError.
+func skewed(api int) func(context.Context, client.Paths) (wire.Version, error) {
+	return func(context.Context, client.Paths) (wire.Version, error) {
+		v := wire.Version{Build: "oldbuild", API: api, MinAPI: api, PID: 4242, Started: time.Now().Add(-time.Minute)}
+		return v, &client.SkewError{ClientBuild: wire.ThisBuild(), DaemonBuild: v.Build, ClientAPI: wire.API, DaemonMinAPI: v.MinAPI, DaemonAPI: v.API}
+	}
+}
+
+func TestDaemonStatusReportsASkewedDaemon(t *testing.T) {
+	t.Run("launchd runs this wisp", func(t *testing.T) {
+		f := newDaemonFixture(t, skewed(wire.API))
+		f.writePlist(t)
+		f.loaded(f.self, 4242)
+		code, out, errOut := f.run(t, "status")
+		if code != 0 {
+			t.Fatalf("exit %d: %s\n%s", code, errOut, out)
+		}
+		for _, want := range []string{"build oldbuild, pid 4242", "warning: wispd is build oldbuild, this wisp is build " + wire.ThisBuild(), "restarts on this wisp's build by itself within about 20 s"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("status lacks %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "install") || strings.Contains(out, "restart`") {
+			t.Errorf("status advises a command when the daemon restarts by itself:\n%s", out)
+		}
+	})
+	t.Run("launchd runs another wisp", func(t *testing.T) {
+		f := newDaemonFixture(t, skewed(wire.API))
+		f.writePlist(t)
+		f.loaded("/old/wisp", 4242)
+		_, out, _ := f.run(t, "status")
+		want := "warning: wispd is build oldbuild, this wisp is build " + wire.ThisBuild() + "; launchd runs /old/wisp, not this wisp (" + f.self + "); wisp daemon install would point launchd at this wisp"
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+		if n := strings.Count(out, "warning"); n != 1 {
+			t.Errorf("status warns %d times, want once:\n%s", n, out)
+		}
+	})
+	t.Run("an API this wisp doesn't speak", func(t *testing.T) {
+		f := newDaemonFixture(t, skewed(wire.API+1))
+		f.loaded(f.self, 4242)
+		_, out, _ := f.run(t, "status")
+		if want := fmt.Sprintf("warning: wispd (build oldbuild) serves API %d to %d", wire.API+1, wire.API+1); !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	})
+}
+
+func TestDaemonInstallTakesACompatibleSkewAsUp(t *testing.T) {
+	f := newDaemonFixture(t, skewed(wire.API))
+	code, out, errOut := f.run(t, "install")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{"running build oldbuild (pid 4242)", "warning: wispd is build oldbuild", "by itself"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("install's output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDaemonInstallReportsAnIncompatibleSkew(t *testing.T) {
+	f := newDaemonFixture(t, skewed(wire.API+1))
+	code, _, errOut := f.run(t, "install")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if strings.Contains(errOut, "didn't answer") || !strings.Contains(errOut, "serves API") {
+		t.Errorf("install doesn't report the skew:\n%s", errOut)
+	}
+}
+
 func TestDaemonStatusAgainstARealDaemon(t *testing.T) {
 	builtWisp(t) // before HOME moves: go build keeps its caches under HOME
 	f := newDaemonFixture(t, nil)
@@ -373,6 +446,12 @@ func TestDaemonStatusAgainstARealDaemon(t *testing.T) {
 	}
 	if want := fmt.Sprintf("pid %d", d.cmd.Process.Pid); !strings.Contains(out, want) {
 		t.Errorf("status lacks %q:\n%s", want, out)
+	}
+	// go build stamps the daemon with its commit; this test binary is "devel".
+	for _, want := range []string{"warning: wispd is build ", ", this wisp is build " + wire.ThisBuild() + "; ", client.SkewAdvice("", f.self)} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks the skew line %q:\n%s", want, out)
+		}
 	}
 
 	d.signal(t, syscall.SIGTERM)

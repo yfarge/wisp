@@ -171,23 +171,34 @@ func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer)
 	fmt.Fprintf(stdout, "wisp: installed wispd's launch agent at %s\n", s.plist)
 
 	v, err := waitUp(ctx, s.paths)
-	if err != nil {
+	var skew *client.SkewError
+	switch {
+	case errors.As(err, &skew) && !skew.Compatible():
+		fmt.Fprintf(stderr, "wisp: wispd answers, but can't serve this wisp: %s; %s\n", skew.Summary(), client.SkewAdvice(selfPath(), selfPath()))
+		return 1
+	case err != nil && skew == nil:
 		fmt.Fprintf(stderr, "wisp: wispd didn't answer within %s: %v\n", installWait, err)
 		printLogTail(stderr, s.paths.Log, installLogTail)
 		return 1
 	}
 	fmt.Fprintf(stdout, "wisp: wispd is running build %s (pid %d) on %s\n", v.Build, v.PID, s.paths.Socket)
+	if skew != nil {
+		fmt.Fprintf(stdout, "wisp: warning: %s; %s\n", skew.Summary(), client.SkewAdvice(selfPath(), selfPath()))
+	}
 	return 0
 }
 
-// waitUp asks daemonUp until it answers or installWait passes, and returns its last error.
+// waitUp asks daemonUp until it answers or installWait passes, and returns its
+// last error. A daemon of another build whose API this wisp speaks is up: it
+// returns at once with its *SkewError.
 func waitUp(ctx context.Context, p client.Paths) (wire.Version, error) {
 	ctx, cancel := context.WithTimeout(ctx, installWait)
 	defer cancel()
 	for {
 		v, err := daemonUp(ctx, p)
-		if err == nil {
-			return v, nil
+		var skew *client.SkewError
+		if err == nil || errors.As(err, &skew) && skew.Compatible() {
+			return v, err
 		}
 		select {
 		case <-ctx.Done():
@@ -236,10 +247,15 @@ func daemonStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		fmt.Fprintf(stdout, "plist:   %s (not installed)\n", s.plist)
 	}
 
-	st, err := launchd.Status(s.uid, launchd.Label)
+	self := selfPath()
+	st, stErr := launchd.Status(s.uid, launchd.Label)
+	v, upErr := daemonUp(ctx, s.paths)
+	var skew *client.SkewError
+	errors.As(upErr, &skew)
+
 	switch {
-	case err != nil:
-		fmt.Fprintf(stdout, "launchd: %v\n", err)
+	case stErr != nil:
+		fmt.Fprintf(stdout, "launchd: %v\n", stErr)
 	case !st.Loaded:
 		fmt.Fprintln(stdout, "launchd: not loaded")
 	default:
@@ -248,28 +264,24 @@ func daemonStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 			state = fmt.Sprintf("running, pid %d", st.PID)
 		}
 		fmt.Fprintf(stdout, "launchd: %s; last exit %s\n", state, st.LastExit)
-		if self := selfPath(); st.Program != "" && st.Program != self {
-			fmt.Fprintf(stdout, "warning: launchd runs %s, not this wisp (%s); run wisp daemon install again\n", st.Program, self)
+		// A skewed daemon's warning below says this too.
+		if st.Program != "" && st.Program != self && skew == nil {
+			fmt.Fprintf(stdout, "warning: %s\n", client.SkewAdvice(st.Program, self))
 		}
 	}
 
-	answered := false
-	v, err := daemonUp(ctx, s.paths)
-	var skew *client.SkewError
-	switch {
-	case err == nil || errors.As(err, &skew):
-		answered = true
+	answered := upErr == nil || skew != nil
+	if answered {
 		up := "?"
 		if !v.Started.IsZero() {
 			up = time.Since(v.Started).Round(time.Second).String()
 		}
 		fmt.Fprintf(stdout, "wispd:   build %s, pid %d, up %s, socket %s\n", v.Build, v.PID, up, s.paths.Socket)
 		if skew != nil {
-			fmt.Fprintf(stdout, "warning: wispd is build %s (API %d to %d), this wisp is build %s (API %d); run wisp daemon install again\n",
-				skew.DaemonBuild, skew.DaemonMinAPI, skew.DaemonAPI, skew.ClientBuild, skew.ClientAPI)
+			fmt.Fprintf(stdout, "warning: %s; %s\n", skew.Summary(), client.SkewAdvice(st.Program, self))
 		}
-	default:
-		fmt.Fprintf(stdout, "wispd:   %v\n", err)
+	} else {
+		fmt.Fprintf(stdout, "wispd:   %v\n", upErr)
 	}
 
 	if c, ok, err := spoolCounts(s.paths.Spool); err != nil {

@@ -179,17 +179,21 @@ func (c *Client) http() *http.Client {
 	}}
 }
 
-// classify turns a transport error into ErrDown or ErrTimeout when it is one.
-// The caller's own cancellation stays as it is.
+// classify turns a transport error into ErrDown, ErrTimeout or ErrUnavailable
+// when it is one. The caller's own cancellation stays as it is, and so do
+// errors like EACCES and ENOTDIR, which mean the socket's path is wrong.
 func classify(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("%w (%v)", ErrTimeout, err)
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ECONNREFUSED),
-		// The daemon went away after we connected: it died or restarted mid-call.
+		// The daemon went away while we connected or after: it died or restarted.
 		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF),
 		errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
 		return fmt.Errorf("%w (%v)", ErrDown, err)
+	case errors.Is(err, syscall.EAGAIN):
+		// The daemon's listen backlog is full: it's there, but can't take the call now.
+		return fmt.Errorf("%w (%v)", ErrUnavailable, err)
 	}
 	return err
 }
