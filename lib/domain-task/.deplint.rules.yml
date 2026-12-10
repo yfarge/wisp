@@ -1,5 +1,5 @@
 allow:
-  task: ['-']
-  members: [task]
+  task: [members]
+  members: ['-']
   subtasks: [task]
   config: ['-']

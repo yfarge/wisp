@@ -1,6 +1,7 @@
 package command
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -606,5 +607,64 @@ func TestTheCheckReopensTheEndedAgentOfTheConversationItSees(t *testing.T) {
 	s.statusLine()
 	if got := s.agentColumn(pane, "id"); got != id {
 		t.Errorf("after the check, the pane's agent = %q, want %s reopened", got, id)
+	}
+}
+
+// lastActivity reads each worktree's last_activity_at, by qualified name;
+// "" when none.
+func lastActivity(t *testing.T, st *sqlite.Store) map[string]string {
+	t.Helper()
+	all, err := task.List(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, w := range all {
+		out[w.Qualified()] = ""
+		if !w.LastActivity.IsZero() {
+			out[w.Qualified()] = sqlite.Stamp(w.LastActivity)
+		}
+	}
+	return out
+}
+
+func TestTouchTaskTouchesOnlyItsMembers(t *testing.T) {
+	st := openTestStore(t)
+	a := addTaskWorktree(t, st, "backend", "ENG-1")
+	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(a.Folder, "frontend")}
+	if err := addRecords(st, b, a.Folder); err != nil {
+		t.Fatal(err)
+	}
+	addTaskWorktree(t, st, "backend", "ENG-2")
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+	if err := touchTask(st, a.TaskID, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := touchTask(st, a.TaskID, at.Add(-time.Hour)); err != nil { // an older report changes nothing
+		t.Fatal(err)
+	}
+	want := map[string]string{"backend/ENG-1": sqlite.Stamp(at), "frontend/ENG-1": sqlite.Stamp(at), "backend/ENG-2": ""}
+	if got := lastActivity(t, st); !maps.Equal(got, want) {
+		t.Errorf("last activity = %v, want %v", got, want)
+	}
+}
+
+// A pane's session id that names no task, as for a session wisp didn't
+// make, touches nothing and isn't an error.
+func TestTouchTaskWithNoMembersChangesNothing(t *testing.T) {
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if err := touchTask(st, w.TaskID, at); err != nil {
+		t.Fatal(err)
+	}
+	before := lastActivity(t, st)
+
+	if err := touchTask(st, "no-such-session", at.Add(time.Hour)); err != nil {
+		t.Errorf("touchTask of an unknown session = %v, want nil", err)
+	}
+	if after := lastActivity(t, st); !maps.Equal(after, before) {
+		t.Errorf("last activity = %v, want it unchanged: %v", after, before)
 	}
 }

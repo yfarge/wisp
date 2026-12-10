@@ -13,6 +13,7 @@ import (
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
+	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git"
@@ -177,10 +178,10 @@ func RunRename(args []string) {
 }
 
 // renameRecords renames a task's records in one transaction: its
-// worktrees, name and folder (task), its session's tmux name (session),
-// its snapshot's pane folders (snapshot) and its agents' resume folders
-// (agent). The task and its session both take newTaskName. A failure in
-// any part leaves them all as they were.
+// worktrees' names and paths (worktree), its name and folder (task), its
+// session's tmux name (session), its snapshot's pane folders (snapshot)
+// and its agents' resume folders (agent). The task and its session both
+// take newTaskName. A failure in any part leaves them all as they were.
 func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, newFolder string) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
@@ -188,7 +189,12 @@ func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, ne
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
-	if err := task.Rename(tx, taskID, newName, newTaskName, oldFolder, newFolder); err != nil {
+	if err := moveMembers(tx, taskID, func(w worktree.Worktree) (string, string) {
+		return newName, task.MovePath(w.Path, oldFolder, newFolder)
+	}); err != nil {
+		return err
+	}
+	if err := task.Rename(tx, taskID, newTaskName, newFolder); err != nil {
 		return err
 	}
 	if err := session.Rename(tx, taskID, newTaskName); err != nil {
@@ -202,6 +208,26 @@ func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, ne
 		return err
 	}
 	return tx.Commit()
+}
+
+// moveMembers gives each of a task's worktrees the name and path to says,
+// in the caller's transaction.
+func moveMembers(tx sqlite.Tx, taskID string, to func(worktree.Worktree) (name, path string)) error {
+	ids, err := taskmembers.WorktreesOf(tx, taskID)
+	if err != nil {
+		return err
+	}
+	rows, err := worktree.ForIDs(tx, ids)
+	if err != nil {
+		return err
+	}
+	for _, w := range rows {
+		name, path := to(w)
+		if err := worktree.SetPlace(tx, w.ID, name, path); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // renamedFolder is the session's folder now and after the rename: the task

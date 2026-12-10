@@ -805,12 +805,12 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 }
 
 // migrateRecords moves a task's records into the new layout in one
-// transaction: its worktrees, name and folder and the migrated event
-// (task), its session's tmux name (session), its snapshot's windows and
-// pane folders (snapshot) and its agents' resume folders (agent). An
-// agent's folder moves as its pane's window says: the snapshot tells which
-// panes are in agent windows. A failure in any part leaves them all as
-// they were.
+// transaction: its worktrees' paths (worktree), its name and folder and
+// the migrated event (task), its session's tmux name (session), its
+// snapshot's windows and pane folders (snapshot) and its agents' resume
+// folders (agent). An agent's folder moves as its pane's window says: the
+// snapshot tells which panes are in agent windows. A failure in any part
+// leaves them all as they were.
 func migrateRecords(st *sqlite.Store, taskID string, m task.Move, e eventlog.Event) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
@@ -818,6 +818,11 @@ func migrateRecords(st *sqlite.Store, taskID string, m task.Move, e eventlog.Eve
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
+	if err := moveMembers(tx, taskID, func(w worktree.Worktree) (string, string) {
+		return w.Name, m.Path(w.Path, false)
+	}); err != nil {
+		return err
+	}
 	if err := task.Migrate(tx, taskID, m, e); err != nil {
 		return err
 	}

@@ -17,7 +17,8 @@ import (
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/status"
-	"wisp/lib/domain-task/task"
+	taskmembers "wisp/lib/domain-task/members"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/notify"
 	"wisp/lib/gateway/process"
@@ -188,7 +189,7 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 	if err != nil || !changed {
 		return changed, err
 	}
-	logErr("touching task "+p.WsSession, task.Touch(st, p.WsSession, time.Now()))
+	logErr("touching task "+p.WsSession, touchTask(st, p.WsSession, time.Now()))
 	refreshIcon(st, p.Window)
 	if notifyChange && (c.Status == status.NeedsYou || c.Status == status.Done) {
 		if cur, err := status.Get(st, p.WsPane); err == nil && cur != nil {
@@ -196,6 +197,25 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 		}
 	}
 	return true, nil
+}
+
+// touchTask records activity in a task's worktrees, in one transaction; an
+// older time than the one recorded changes nothing. A session id that names
+// no task touches nothing.
+func touchTask(st *sqlite.Store, taskID string, at time.Time) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	ids, err := taskmembers.WorktreesOf(tx, taskID)
+	if err != nil {
+		return err
+	}
+	if err := worktree.Touch(tx, ids, at); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func refreshIcon(st *sqlite.Store, window string) {
@@ -215,7 +235,7 @@ func markSeen(st *sqlite.Store, target string) {
 	if err != nil || p.WsPane == "" || !p.Looking {
 		return
 	}
-	logErr("touching task "+p.WsSession, task.Touch(st, p.WsSession, time.Now())) // a focus is activity
+	logErr("touching task "+p.WsSession, touchTask(st, p.WsSession, time.Now())) // a focus is activity
 	if changed, _ := status.Seen(st, p.WsPane); changed {
 		refreshIcon(st, p.Window)
 	}

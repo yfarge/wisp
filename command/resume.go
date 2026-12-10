@@ -8,7 +8,6 @@ import (
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/tmux"
 	"wisp/log"
 )
@@ -49,7 +48,7 @@ func RunResume(args []string) {
 	actor := currentActor(st)
 	wasArchived := ws.Archived
 	if ws.Archived {
-		if err := task.SetArchived(st, ws.TaskID, false); err != nil {
+		if err := setTaskArchived(st, ws.TaskID, false); err != nil {
 			fatal("%v", err)
 		}
 	}

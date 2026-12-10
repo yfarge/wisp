@@ -1,10 +1,13 @@
 package task
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -26,66 +29,57 @@ func MovePath(p, from, to string) string {
 // RenameConflicts lists what stops a task's worktrees taking a new
 // name: another worktree of the same repo with it, another task with the
 // task's new name, or, for a lone worktree, a task with that name.
-func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newTaskName string) []string {
+func RenameConflicts(st *sqlite.Store, ws []*Worktree, newName, newTaskName string) []string {
 	var out []string
-	for _, m := range members {
-		var n int
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM worktree WHERE ((repo = ? AND repo != '') OR repo_name = ?) AND name = ? AND id != ?", m.Repo, m.RepoName, newName, m.ID).Scan(&n); err != nil {
+	for _, w := range ws {
+		taken, err := worktree.NameTaken(st.DB, w.Repo, w.RepoName, newName, w.ID)
+		if err != nil {
 			// Can't tell, so refuse rather than risk a clash.
-			return append(out, fmt.Sprintf("couldn't check %s/%s for a clash: %v", m.RepoName, newName, err))
+			return append(out, fmt.Sprintf("couldn't check %s/%s for a clash: %v", w.RepoName, newName, err))
 		}
-		if n > 0 {
-			out = append(out, fmt.Sprintf("%s/%s already exists", m.RepoName, newName))
+		if taken {
+			out = append(out, fmt.Sprintf("%s/%s already exists", w.RepoName, newName))
 		}
 	}
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE name = ? AND id != ?", newTaskName, members[0].TaskID).Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE name = ? AND id != ?", newTaskName, ws[0].TaskID).Scan(&n); err != nil {
 		return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newTaskName, err))
 	}
 	if n > 0 {
 		out = append(out, fmt.Sprintf("a session called %s already exists", newTaskName))
 	}
-	if !members[0].InTask {
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE name = ? AND "+taskHasWorktreeOutsideFolder, newName).Scan(&n); err != nil {
+	if !ws[0].InTask {
+		named, err := taskCalled(st, newName)
+		if err != nil {
 			return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newName, err))
 		}
-		if n > 0 {
+		if named {
 			out = append(out, fmt.Sprintf("a task called %s exists, and the bare name would mean it", newName))
 		}
 	}
 	return out
 }
 
-// Rename gives a task's worktrees a new name and moves their paths from
-// the old folder to the new, and records the task's new name (newTaskName)
-// and folder, in the caller's transaction. The caller renames the session
-// to the same name (session.Rename) and moves the snapshot's pane folders
-// (snapshot.MoveDirs) and the resume folders (agent.MoveResumeDirs) in the
-// same transaction.
-func Rename(tx sqlite.Tx, taskID, newName, newTaskName, oldFolder, newFolder string) error {
-	rows, err := tx.Query("SELECT id, path FROM worktree WHERE task_id = ?", taskID)
+// taskCalled reports whether a task, not a record from the old layout, is
+// called name.
+func taskCalled(st *sqlite.Store, name string) (bool, error) {
+	var id, folder string
+	err := st.DB.QueryRow("SELECT id, folder FROM task WHERE name = ?", name).Scan(&id, &folder)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	paths := map[string]string{}
-	for rows.Next() {
-		var id, p string
-		if err := rows.Scan(&id, &p); err != nil {
-			rows.Close()
-			return err
-		}
-		paths[id] = p
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for id, p := range paths {
-		if _, err := tx.Exec("UPDATE worktree SET name = ?, path = ? WHERE id = ?", newName, MovePath(p, oldFolder, newFolder), id); err != nil {
-			return err
-		}
-	}
-	_, err = tx.Exec("UPDATE task SET name = ?, folder = ? WHERE id = ?", newTaskName, newFolder, taskID)
+	return isTask(st.DB, id, folder)
+}
+
+// Rename records a task's new name and folder, in the caller's
+// transaction. The caller moves its worktrees (worktree.SetPlace), renames
+// the session to the same name (session.Rename) and moves the snapshot's
+// pane folders (snapshot.MoveDirs) and the resume folders
+// (agent.MoveResumeDirs) in the same transaction.
+func Rename(tx sqlite.Execer, taskID, newTaskName, newFolder string) error {
+	_, err := tx.Exec("UPDATE task SET name = ?, folder = ? WHERE id = ?", newTaskName, newFolder, taskID)
 	return err
 }

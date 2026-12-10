@@ -84,7 +84,7 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
 // resume folders fails after the worktrees and the snapshot have moved.
 func failResumeMoves(t *testing.T, st *sqlite.Store) {
 	t.Helper()
-	if _, err := st.DB.Exec(`CREATE TRIGGER fail_agent_update BEFORE UPDATE ON agent BEGIN SELECT RAISE(ABORT, 'test'); END`); err != nil {
+	if _, err := st.DB.Exec(`CREATE TRIGGER fail_agent_update BEFORE UPDATE ON agent BEGIN SELECT RAISE(ABORT, 'wisp-test-abort'); END`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -103,7 +103,7 @@ func recordsOf(t *testing.T, st *sqlite.Store, taskID string) string {
 	for _, q := range []string{
 		"SELECT 'session ' || tmux_name || ' ' || stopped FROM session WHERE id = ?",
 		"SELECT 'snapshot ' || layout || ' ' || taken_at FROM snapshot WHERE session_id = ?",
-		"SELECT name || ' ' || path FROM worktree WHERE task_id = ? ORDER BY id",
+		"SELECT w.name || ' ' || w.path FROM worktree w JOIN task_member m ON m.worktree_id = w.id WHERE m.task_id = ? ORDER BY w.id",
 		"SELECT id || ' ' || resume_cwd FROM agent WHERE task_id = ? ORDER BY id",
 	} {
 		rows, err := st.DB.Query(q, taskID)
@@ -136,7 +136,7 @@ func TestRenameRollsBackWhenAPartFails(t *testing.T) {
 
 	err := renameRecords(st, id, "ENG-2", "ENG-2", folder, filepath.Join(filepath.Dir(folder), "ENG-2"))
 
-	if err == nil || !strings.Contains(err.Error(), "test") {
+	if err == nil || !strings.Contains(err.Error(), "wisp-test-abort") {
 		t.Fatalf("renameRecords = %v, want the resume folders' failure", err)
 	}
 	if after := recordsOf(t, st, id); after != before {

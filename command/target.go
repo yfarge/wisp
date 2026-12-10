@@ -10,6 +10,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -181,11 +182,11 @@ func memberIn(members []*task.Worktree, repo string) *task.Worktree {
 
 // isRepoName reports whether a recorded worktree is of a repo by this name.
 func isRepoName(st *sqlite.Store, name string) bool {
-	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM worktree WHERE repo_name = ?", name).Scan(&n); err != nil {
+	found, err := worktree.InRepo(st.DB, name)
+	if err != nil {
 		fatal("%v", err)
 	}
-	return n > 0
+	return found
 }
 
 // currentTask is the task whose folder holds cwd, with symlinks resolved

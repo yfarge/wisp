@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"wisp/config"
 	"wisp/lib/domain-session/session"
@@ -197,5 +199,128 @@ func TestAddingASecondRepoKeepsTheTasksOneSession(t *testing.T) {
 	}
 	if s := all[0]; s.ID != members[0].TaskID || s.Key != members[0].TaskID || s.Name != "ENG-1" || members[1].TaskID != s.ID {
 		t.Errorf("session = %+v, want the task's %s, named ENG-1", s, members[0].TaskID)
+	}
+}
+
+// countRows counts the rows a query matches.
+func countRows(t *testing.T, st *sqlite.Store, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := st.DB.QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestAddRecordsWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
+	st := openTestStore(t)
+	w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/ENG-1/backend", CreatedAt: time.Now().UTC()}
+	if err := addRecords(st, w, "/wt/ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.ID) != 8 || w.TaskName != "ENG-1" || w.Folder != "/wt/ENG-1" || !w.InTask {
+		t.Errorf("filled in: %+v, want an 8-character id, task ENG-1 at /wt/ENG-1, in a task", w)
+	}
+	if n := countRows(t, st, "SELECT COUNT(*) FROM task_member"); n != 1 {
+		t.Errorf("%d task_member rows, want 1", n)
+	}
+	if n := countRows(t, st, "SELECT COUNT(*) FROM task_member WHERE worktree_id = ? AND task_id = ?", w.ID, w.TaskID); n != 1 {
+		t.Errorf("no task_member row (%s, %s)", w.ID, w.TaskID)
+	}
+	// Written until migration 15 drops the column.
+	if n := countRows(t, st, "SELECT COUNT(*) FROM worktree WHERE id = ? AND task_id = ?", w.ID, w.TaskID); n != 1 {
+		t.Errorf("worktree.task_id isn't %s", w.TaskID)
+	}
+	if tk, err := task.GetTask(st, w.TaskID); err != nil || tk.Name != "ENG-1" || tk.Folder != "/wt/ENG-1" {
+		t.Errorf("task = %+v, %v; want ENG-1 at /wt/ENG-1", tk, err)
+	}
+}
+
+// Two wisp adds into one new task, from two processes, make one task with
+// one session and both worktrees.
+func TestTwoAddsIntoANewTaskAtOnceMakeOneTask(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wisp.db")
+	stores := make([]*sqlite.Store, 2)
+	for i := range stores {
+		st, err := sqlite.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		stores[i] = st
+	}
+	repos := []string{"backend", "frontend"}
+	for round := range 20 {
+		name := fmt.Sprintf("ENG-%d", round)
+		folder := filepath.Join("/wt", name)
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i, repo := range repos {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(folder, repo), CreatedAt: time.Now().UTC()}
+				<-start
+				errs[i] = addRecords(stores[i], w, folder)
+			}()
+		}
+		close(start)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d, %s: %v", round, repos[i], err)
+			}
+		}
+		st := stores[0]
+		if n := countRows(t, st, "SELECT COUNT(*) FROM task WHERE name = ?", name); n != 1 {
+			t.Errorf("round %d: %d tasks, want 1", round, n)
+		}
+		if n := countRows(t, st, "SELECT COUNT(*) FROM session WHERE tmux_name = ?", name); n != 1 {
+			t.Errorf("round %d: %d sessions, want 1", round, n)
+		}
+		if n := countRows(t, st, "SELECT COUNT(*) FROM task_member WHERE task_id = (SELECT id FROM task WHERE name = ?)", name); n != 2 {
+			t.Errorf("round %d: %d member rows in the task, want 2", round, n)
+		}
+	}
+	if n := countRows(t, stores[0], "SELECT COUNT(*) FROM task_member"); n != 40 {
+		t.Errorf("%d member rows in all, want 2 in each of 20 tasks", n)
+	}
+}
+
+func TestSetTaskArchivedSetsEveryMemberAndNoOther(t *testing.T) {
+	st := openTestStore(t)
+	a := addTaskWorktree(t, st, "backend", "ENG-1")
+	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(a.Folder, "frontend")}
+	if err := addRecords(st, b, a.Folder); err != nil {
+		t.Fatal(err)
+	}
+	other := addTaskWorktree(t, st, "backend", "ENG-2")
+	archived := func() string {
+		t.Helper()
+		all, err := task.List(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, w := range all {
+			if w.Archived {
+				out = append(out, w.Address())
+			}
+		}
+		return strings.Join(out, " ")
+	}
+
+	if err := setTaskArchived(st, a.TaskID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := archived(); got != "ENG-1/backend ENG-1/frontend" {
+		t.Errorf("archived: %q, want both of ENG-1's worktrees and not %s", got, other.Address())
+	}
+	if err := setTaskArchived(st, a.TaskID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := archived(); got != "" {
+		t.Errorf("archived after bringing it back: %q, want none", got)
 	}
 }
