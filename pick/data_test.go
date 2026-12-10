@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 func TestActivityRollsUpFromStatusFocusAndCommits(t *testing.T) {
@@ -55,5 +56,24 @@ func TestBranchReadsAWorktreeWithARelativeGitdir(t *testing.T) {
 
 	if got := Branch(wt); got != "feat" {
 		t.Errorf("Branch = %q, want feat", got)
+	}
+}
+
+func TestLoadNamesSessionsByTheirTmuxName(t *testing.T) {
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	w := &task.Worktree{Name: "a", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/a", CreatedAt: now}
+	if err := task.Create(st.DB, w); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'the-session')`, w.TaskID, w.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	items, err := Load(st)
+	if err != nil || len(items) != 1 || items[0].Key != "the-session" {
+		t.Errorf("Load = %+v, %v; want key the-session (task.tmux_name is backend/a)", items, err)
 	}
 }

@@ -130,3 +130,20 @@ func TestRenameConflictsListsEveryCollision(t *testing.T) {
 		t.Errorf("conflicts for a task's name = %v", got)
 	}
 }
+
+func TestRenameConflictsSeesATaskNamedLikeTheBareName(t *testing.T) {
+	st := testStore(t)
+	b := taskWorktree("backend", "ENG-3")
+	if _, err := CreateInTask(st.DB, b, "/tmp/worktrees/ENG-3"); err != nil {
+		t.Fatal(err)
+	}
+	// is_task says no; the folder isn't the worktree's, so it is a task.
+	if _, err := st.DB.Exec("UPDATE task SET is_task = 0 WHERE id = ?", b.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	lone := mustCreate(t, st, newWorktree("frontend", "x"))
+	got := RenameConflicts(st, []*Worktree{lone}, "ENG-3", "frontend/ENG-3")
+	if len(got) != 1 || !strings.Contains(got[0], "a task called ENG-3 exists") {
+		t.Errorf("conflicts = %v", got)
+	}
+}

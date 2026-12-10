@@ -210,7 +210,10 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := st.DB.Query(`SELECT id, tmux_name FROM task`)
+	// Read from session's table directly: pick may not import domain-session
+	// (root rules). The names match live tmux sessions, so the session's own
+	// name is the one wanted.
+	rows, err := st.DB.Query(`SELECT id, tmux_name FROM session`)
 	if err != nil {
 		return nil, err
 	}

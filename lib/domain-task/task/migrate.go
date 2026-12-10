@@ -120,22 +120,3 @@ func FinishMigrate(st *sqlite.Store, taskID string) error {
 	_, err := st.DB.Exec("UPDATE task SET migrate_rebuild = 0, migrate_finish = 0, migrate_name = NULL WHERE id = ?", taskID)
 	return err
 }
-
-// MigrateUnfinished lists the tasks whose records moved and whose move
-// isn't finished.
-func MigrateUnfinished(st *sqlite.Store) ([]string, error) {
-	rows, err := st.DB.Query("SELECT id FROM task WHERE migrate_finish = 1 ORDER BY tmux_name")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}

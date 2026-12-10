@@ -46,7 +46,7 @@ func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newSession 
 		out = append(out, fmt.Sprintf("a session called %s already exists", newSession))
 	}
 	if !members[0].InTask {
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE tmux_name = ? AND is_task = 1", newName).Scan(&n); err != nil {
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE tmux_name = ? AND "+taskHasWorktreeOutsideFolder, newName).Scan(&n); err != nil {
 			return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newName, err))
 		}
 		if n > 0 {

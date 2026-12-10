@@ -105,7 +105,7 @@ func CreateInTask(tx sqlite.Tx, w *Worktree, folder string) (newTask bool, err e
 	}
 	var taskID string
 	var isTask bool
-	err = tx.QueryRow("SELECT id, is_task FROM task WHERE tmux_name = ?", w.Name).Scan(&taskID, &isTask)
+	err = tx.QueryRow("SELECT id, "+taskHasWorktreeOutsideFolder+" FROM task WHERE tmux_name = ?", w.Name).Scan(&taskID, &isTask)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		taskID, newTask = qid.NewDisplayID(), true
@@ -135,6 +135,12 @@ func Members(st *sqlite.Store, taskID string) ([]*Worktree, error) {
 	return query(st, "WHERE task_id = ?", taskID)
 }
 
+// taskHasWorktreeOutsideFolder is an SQL expression over a task row: true
+// when one of its worktrees isn't at the task's folder. A record in the old
+// layout has its one worktree at its folder; a task's worktrees sit inside
+// it.
+const taskHasWorktreeOutsideFolder = `EXISTS (SELECT 1 FROM worktree WHERE worktree.task_id = task.id AND worktree.path <> task.folder)`
+
 // The number is read from ports' table, port_block, until the composer
 // (stage 5).
 const columns = `id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at,
@@ -142,7 +148,7 @@ const columns = `id, task_id, repo, repo_name, name, path, archived, adopted, mi
 	COALESCE(last_activity_at, ''),
 	(SELECT tmux_name FROM task WHERE task.id = worktree.task_id),
 	(SELECT folder FROM task WHERE task.id = worktree.task_id),
-	(SELECT is_task FROM task WHERE task.id = worktree.task_id)`
+	(SELECT task.folder <> worktree.path FROM task WHERE task.id = worktree.task_id)`
 
 func scan(row interface{ Scan(...any) error }) (*Worktree, error) {
 	var w Worktree
