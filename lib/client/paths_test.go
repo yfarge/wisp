@@ -10,7 +10,10 @@ func TestDefaultPathsFollowXDGStateHome(t *testing.T) {
 	home, state := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_STATE_HOME", state)
-	p := DefaultPaths()
+	p, err := DefaultPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(state, "wisp")
 	want := Paths{
 		Dir:    dir,
@@ -29,8 +32,20 @@ func TestDefaultPathsFallBackToLocalState(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_STATE_HOME", "")
 	want := filepath.Join(home, ".local", "state", "wisp")
-	if got := DefaultPaths().Dir; got != want {
-		t.Errorf("Dir = %q, want %q", got, want)
+	p, err := DefaultPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Dir != want {
+		t.Errorf("Dir = %q, want %q", p.Dir, want)
+	}
+}
+
+func TestDefaultPathsFailWithoutAHomeFolder(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	if _, err := DefaultPaths(); err == nil {
+		t.Error("DefaultPaths succeeded with no HOME and no XDG_STATE_HOME")
 	}
 }
 

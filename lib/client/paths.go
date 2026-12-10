@@ -13,15 +13,16 @@ const MaxSocketPath = 103
 type Paths struct{ Dir, Socket, Lock, Spool, Log string }
 
 // DefaultPaths puts them in $XDG_STATE_HOME/wisp, or ~/.local/state/wisp when that is unset.
-func DefaultPaths() Paths {
+// It fails when neither is set and the home folder can't be found.
+func DefaultPaths() (Paths, error) {
 	if state := os.Getenv("XDG_STATE_HOME"); state != "" {
-		return PathsIn(filepath.Join(state, "wisp"))
+		return PathsIn(filepath.Join(state, "wisp")), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		home = "."
+		return Paths{}, fmt.Errorf("find wispd's state folder: %w", err)
 	}
-	return PathsIn(filepath.Join(home, ".local", "state", "wisp"))
+	return PathsIn(filepath.Join(home, ".local", "state", "wisp")), nil
 }
 
 // PathsIn puts them in dir.

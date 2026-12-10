@@ -250,3 +250,31 @@ func TestStubSocketIsInTheTestsFolder(t *testing.T) {
 		t.Errorf("socket = %q", p.Socket)
 	}
 }
+
+func TestADaemonThatDiesMidCallIsDown(t *testing.T) {
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}))
+	_, err := client.New(p.Socket).Health(context.Background(), time.Second)
+	if !errors.Is(err, client.ErrDown) || !errors.Is(err, client.ErrUnavailable) {
+		t.Errorf("err = %v, want ErrDown and ErrUnavailable", err)
+	}
+}
+
+func TestNoKindSendsNoClientHeader(t *testing.T) {
+	var got http.Header
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		_ = json.NewEncoder(w).Encode(wire.Health{OK: true})
+	}))
+	if _, err := client.New(p.Socket).Health(context.Background(), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got[wire.HeaderClient]; ok {
+		t.Errorf("%s is set with no kind", wire.HeaderClient)
+	}
+}
