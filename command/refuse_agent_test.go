@@ -82,7 +82,7 @@ func TestRefuseAgentRefusesAgentsOnly(t *testing.T) {
 		return ""
 	}
 	t.Setenv("CLAUDECODE", "1")
-	if got := refused(); got != "agents can't archive a task; ask the user" {
+	if got := refused(); got != "agents can't archive a task: it stops every agent in the task; ask the user" {
 		t.Errorf("agent: got %q", got)
 	}
 	t.Setenv("CLAUDECODE", "")

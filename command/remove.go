@@ -123,7 +123,7 @@ func RunRemove(args []string) {
 func agentMayRemove(st *sqlite.Store, by actor.Actor, t target) error {
 	w := t.Worktree
 	if by.Task != t.Task.Name {
-		return fmt.Errorf("agents can't remove another task's worktree; ask the user")
+		return fmt.Errorf("agents can't remove another task's worktree: it's outside their task; ask the user")
 	}
 	added, err := eventlog.Find(st.DB, eventlog.WorktreeAdded, "", w.RepoName)
 	if err != nil {

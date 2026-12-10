@@ -43,7 +43,7 @@ func RunAbout(args []string) {
 	cfg := loadConfig()
 	t := mustChange(st, cfg, arg)
 	if isAgent() && currentActor(st).Task != t.Task.Name {
-		fatal("agents can't set another task's outcome; ask the user")
+		fatal("agents can't set another task's outcome line: it belongs to that task's agents; ask the user")
 	}
 	if err := setAbout(st, t.Task, text); err != nil {
 		fatal("%v", err)

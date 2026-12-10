@@ -14,11 +14,13 @@ import (
 //go:embed policy.yaml
 var file []byte
 
-// Rule refuses an action to the actor kinds in Deny. What finishes the
-// refusal: "agents can't <What>; ask the user".
+// Rule refuses an action to the actor kinds in Deny. What names the action
+// and Reason says why it's refused: "agents can't <What>: <Reason>; ask the
+// user".
 type Rule struct {
-	Deny []string `yaml:"deny"`
-	What string   `yaml:"what"`
+	Deny   []string `yaml:"deny"`
+	What   string   `yaml:"what"`
+	Reason string   `yaml:"reason"`
 }
 
 // Policy maps "resource/action" to its rule.
@@ -35,8 +37,8 @@ func parse(b []byte) (Policy, error) {
 		return nil, fmt.Errorf("policy file: %w", err)
 	}
 	for key, r := range p {
-		if len(r.Deny) == 0 || r.What == "" {
-			return nil, fmt.Errorf("policy file: %s needs deny and what", key)
+		if len(r.Deny) == 0 || r.What == "" || r.Reason == "" {
+			return nil, fmt.Errorf("policy file: %s needs deny, what and reason", key)
 		}
 		for _, kind := range r.Deny {
 			if kind != actor.User && kind != actor.Agent {
