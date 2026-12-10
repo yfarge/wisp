@@ -6,11 +6,11 @@ import (
 	"os"
 
 	"wisp/event"
+	"wisp/gateway/tmux"
 	"wisp/log"
 	"wisp/session"
 	"wisp/setup"
 	"wisp/task"
-	"wisp/tmux"
 )
 
 func RunResume(args []string) {

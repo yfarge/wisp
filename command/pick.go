@@ -16,11 +16,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/setup"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 	"wisp/worktree"
 )
 
@@ -132,7 +132,7 @@ func (a *pickActions) setupState(w *task.Worktree) pick.SetupState {
 type opener struct{ client, prev, last string }
 
 func pickOpener() opener {
-	out, _ := tmux.Output("display-message", "-p", "#{@ws_pick_client}\t#{@ws_pick_prev}\t#{@ws_pick_last}")
+	out, _ := tmux.DisplayMessage("", "#{@ws_pick_client}\t#{@ws_pick_prev}\t#{@ws_pick_last}")
 	f := strings.Split(out, "\t")
 	for len(f) < 3 {
 		f = append(f, "")
@@ -150,7 +150,7 @@ func sessionsToTry(o opener) []string {
 // recentSessions are the running sessions, the most recently attached
 // first.
 func recentSessions() []string {
-	out, err := tmux.Output("list-sessions", "-F", "#{session_last_attached}\t#{session_name}")
+	out, err := tmux.ListSessions("#{session_last_attached}\t#{session_name}")
 	if err != nil {
 		return nil
 	}
@@ -200,24 +200,17 @@ func switchFrom(o opener, target, targetSession string) error {
 		// prefix + s. Without -c, tmux moves the client viewing the picker.
 		client = ""
 	}
-	sw := func(t string) []string {
-		if client != "" {
-			return []string{"switch-client", "-c", client, "-t", t}
-		}
-		return []string{"switch-client", "-t", t}
-	}
-	var args []string
 	if via != "" {
-		args = append(sw(tmux.SessionTarget(via)), ";")
+		return tmux.SwitchClient(client, tmux.SessionTarget(via), exactTarget(target))
 	}
-	return tmux.Run(append(args, sw(exactTarget(target))...)...)
+	return tmux.SwitchClient(client, exactTarget(target))
 }
 
 // onPicker reports whether a client is there and viewing the picker.
 // display-message -c falls back to another client when that one is gone,
 // so this asks list-clients.
 func onPicker(client string) bool {
-	out, _ := tmux.Output("list-clients", "-F", "#{client_name}\t#{client_session}")
+	out, _ := tmux.ListClients("", "#{client_name}\t#{client_session}")
 	return slices.Contains(strings.Split(out, "\n"), client+"\t"+pickSession)
 }
 
@@ -227,7 +220,7 @@ func targetExists(target string) bool {
 		return tmux.SessionExists(target)
 	}
 	// tmux answers for a closed pane with nothing, not an error.
-	out, err := tmux.Output("display-message", "-p", "-t", target, "#{pane_id}")
+	out, err := tmux.DisplayMessage(target, "#{pane_id}")
 	return err == nil && out == target
 }
 
@@ -251,8 +244,8 @@ func (a *pickActions) Switch(it *pick.Item, pane string) error {
 	target := it.Key
 	if pane != "" {
 		// Best-effort: switchFrom below fails if the pane is gone.
-		_ = tmux.Run("select-window", "-t", pane)
-		_ = tmux.Run("select-pane", "-t", pane)
+		_ = tmux.SelectWindow(pane)
+		_ = tmux.SelectPane(pane)
 		target = pane
 	}
 	if !a.serve {
@@ -414,20 +407,20 @@ func pickBinding(ws string) string {
 // replaceForeignPicker stops a _wisp session that isn't running wisp pick (the
 // prototype picker, say), so prefix + s starts the real one.
 func replaceForeignPicker() {
-	cmd, err := tmux.Output("display-message", "-p", "-t", "="+pickSession+":", "#{pane_start_command}")
+	cmd, err := tmux.DisplayMessage(tmux.SessionTarget(pickSession), "#{pane_start_command}")
 	if err != nil {
 		return // no _wisp session
 	}
 	if !strings.Contains(cmd, " pick --serve") || strings.Contains(cmd, "wspick") {
-		_ = tmux.Run("kill-session", "-t", "="+pickSession) // a stale picker left running is replaced next time
+		_ = tmux.KillSessionTarget("=" + pickSession) // a stale picker left running is replaced next time
 	}
 }
 
 // removeOldPicker stops wisp's picker session from before the rename, _ws.
 func removeOldPicker() {
-	cmd, err := tmux.Output("display-message", "-p", "-t", "=_ws:", "#{pane_start_command}")
+	cmd, err := tmux.DisplayMessage(tmux.SessionTarget("_ws"), "#{pane_start_command}")
 	if err == nil && strings.Contains(cmd, " pick --serve") {
-		_ = tmux.Run("kill-session", "-t", "=_ws") // the old picker is harmless if it stays
+		_ = tmux.KillSessionTarget("=_ws") // the old picker is harmless if it stays
 	}
 }
 
@@ -435,12 +428,12 @@ func removeOldPicker() {
 // it leaves the way Enter does, passing through the session the picker was
 // opened from, so prefix + L never lands on the picker.
 func goToPane(pane string) error {
-	out, _ := tmux.Output("display-message", "-p", "#{client_name}\t#{client_session}")
+	out, _ := tmux.DisplayMessage("", "#{client_name}\t#{client_session}")
 	client, session, _ := strings.Cut(out, "\t")
 	if session != pickSession {
 		return tmux.SwitchToPane(pane)
 	}
-	paneSession, err := tmux.Output("display-message", "-p", "-t", pane, "#{session_name}")
+	paneSession, err := tmux.DisplayMessage(pane, "#{session_name}")
 	if err != nil || paneSession == "" {
 		return fmt.Errorf("%s is gone", pane)
 	}

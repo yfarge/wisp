@@ -1,10 +1,15 @@
-// tmux/tmux_test.go
+// gateway/tmux/tmux_test.go
 package tmux
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -211,7 +216,7 @@ func TestASessionNamedAfterARepoWithADotIsFound(t *testing.T) {
 	if err := createSession(name, t.TempDir(), nil, "abcd2345"); err != nil {
 		t.Fatalf("createSession: %v", err)
 	}
-	if err := Run("new-window", "-d", "-t", SessionTarget(name), "-n", "server"); err != nil {
+	if err := run("new-window", "-d", "-t", SessionTarget(name), "-n", "server"); err != nil {
 		t.Fatalf("new-window: %v", err)
 	}
 	if !SessionExists(name) {
@@ -229,7 +234,7 @@ func TestASessionNamedAfterARepoWithADotIsFound(t *testing.T) {
 	if err := KillSession(name); err != nil {
 		t.Fatalf("KillSession: %v", err)
 	}
-	if out, _ := Output("list-sessions", "-F", "#{session_name}"); strings.Contains(out, name) {
+	if out, _ := output("list-sessions", "-F", "#{session_name}"); strings.Contains(out, name) {
 		t.Errorf("the session is still running: %q", out)
 	}
 }
@@ -240,7 +245,7 @@ func TestASessionNamedAfterARepoWithADotIsFound(t *testing.T) {
 func TestSendLineTypesTheTextAsItIs(t *testing.T) {
 	privateServer(t)
 	got := filepath.Join(t.TempDir(), "got")
-	pane, err := Output("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "typed", "cat > "+got)
+	pane, err := output("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "typed", "cat > "+got)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,4 +264,53 @@ func TestSendLineTypesTheTextAsItIs(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Errorf("typed:\n%s\nwant:\n%s", b, want)
+}
+
+func TestAttachUsesPrivateSocket(t *testing.T) {
+	t.Setenv("WISP_TMUX_SOCKET", "/x/y")
+	got := attachArgv("a.b")
+	want := []string{"tmux", "-L", "/x/y", "attach-session", "-t", "=a.b:"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("attachArgv = %q, want %q", got, want)
+	}
+}
+
+// Only this package may hand tmux raw arguments: everything else calls a
+// named function.
+func TestNoRawTmuxOutsideGateway(t *testing.T) {
+	root := filepath.Join("..", "..")
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		if d.IsDir() {
+			if rel == "gateway" || rel == "prototype" || strings.HasPrefix(d.Name(), ".") && rel != "." {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "tmux" && (sel.Sel.Name == "Run" || sel.Sel.Name == "Output") {
+				t.Errorf("%s: raw tmux.%s outside gateway/tmux", fset.Position(sel.Pos()), sel.Sel.Name)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

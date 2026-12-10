@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
+	"wisp/gateway/tmux"
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 	"wisp/worktree"
 )
 
@@ -225,7 +225,7 @@ func Load(st *store.Store) ([]*Item, error) {
 
 	live := map[string]bool{}
 	windows := map[string]string{} // window id → name
-	if out, err := tmux.Output("list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}"); err == nil {
+	if out, err := tmux.ListAllWindows("#{session_name}\t#{window_id}\t#{window_name}"); err == nil {
 		for _, line := range strings.Split(out, "\n") {
 			f := strings.SplitN(line, "\t", 3)
 			if len(f) == 3 {

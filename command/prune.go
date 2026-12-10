@@ -12,9 +12,9 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/task"
-	"wisp/tmux"
 	"wisp/worktree"
 )
 
@@ -58,7 +58,7 @@ func RunPrune(args []string) {
 		fatal("%v", err)
 	}
 	live := map[string]bool{}
-	if out, err := tmux.Output("list-sessions", "-F", "#{session_name}"); err == nil {
+	if out, err := tmux.ListSessions("#{session_name}"); err == nil {
 		for _, s := range strings.Split(out, "\n") {
 			live[s] = true
 		}

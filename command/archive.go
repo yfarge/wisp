@@ -5,8 +5,8 @@ import (
 	"os"
 
 	"wisp/event"
+	"wisp/gateway/tmux"
 	"wisp/task"
-	"wisp/tmux"
 )
 
 // RunArchive is `wisp archive [<task>]`: it saves the session's snapshot
@@ -39,7 +39,7 @@ func RunArchive(args []string) {
 	if tmux.SessionExists(session) {
 		captureSnapshots(st, processes())
 		if tmux.CurrentSession() == session {
-			if err := tmux.SwitchToLast(); err != nil {
+			if err := tmux.SwitchToLast(""); err != nil {
 				fatal("archived, but couldn't switch away to stop the session: %v", err)
 			}
 		}

@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/setup"
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 	"wisp/worktree"
 )
 
@@ -57,7 +57,7 @@ func RunInfo(args []string) {
 	}
 
 	if tmux.SessionExists(session) {
-		out, _ := tmux.Output("list-windows", "-t", tmux.SessionTarget(session), "-F", "#{window_index}:#{window_name}")
+		out, _ := tmux.ListWindows(session, "#{window_index}:#{window_name}")
 		row("session", session+" (running)")
 		row("windows", strings.ReplaceAll(out, "\n", "  "))
 	} else {

@@ -25,6 +25,7 @@ graph TD
   command --> claude
   command --> config
   command --> event
+  command --> gateway/tmux
   command --> hook
   command --> log
   command --> notify
@@ -37,7 +38,6 @@ graph TD
   command --> store
   command --> task
   command --> taskhook
-  command --> tmux
   command --> worktree
   common/*
   config
@@ -108,10 +108,10 @@ graph TD
   main --> command
   main --> log
   notify
+  pick --> gateway/tmux
   pick --> status
   pick --> store
   pick --> task
-  pick --> tmux
   pick --> worktree
   restore
   scripts
@@ -127,7 +127,6 @@ graph TD
   task --> restore
   task --> store
   taskhook
-  tmux
   tools/deplint
   wire --> common/*
   worktree

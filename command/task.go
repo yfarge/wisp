@@ -10,11 +10,11 @@ import (
 
 	"wisp/config"
 	"wisp/event"
+	"wisp/gateway/tmux"
 	"wisp/session"
 	"wisp/store"
 	"wisp/task"
 	"wisp/taskhook"
-	"wisp/tmux"
 	"wisp/worktree"
 )
 
@@ -107,9 +107,7 @@ func openWindows(session, id string, env map[string]string, specs []winSpec) err
 		var out string
 		var err error
 		if i == 0 && !tmux.SessionExists(session) {
-			args := []string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-n", s.name, "-c", s.dir}
-			args = append(args, tmux.EnvArgs(env)...)
-			out, err = tmux.Output(append(args, tmux.TagArgs(session, id)...)...)
+			out, err = tmux.NewSession(tmux.NewSessionOptions{Name: session, Window: s.name, Dir: s.dir, Format: "#{pane_id}", Env: env, ID: id})
 			if err == nil {
 				err = keepAgentOut(session, out, s.dir)
 			}
@@ -118,7 +116,7 @@ func openWindows(session, id string, env map[string]string, specs []winSpec) err
 				_, err = tmux.KeepAgentOut(session)
 			}
 			if err == nil {
-				out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", tmux.SessionTarget(session), "-n", s.name, "-c", s.dir)
+				out, err = tmux.NewWindow(session, s.name, s.dir, "#{pane_id}")
 			}
 		}
 		if err != nil {

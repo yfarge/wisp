@@ -14,12 +14,12 @@ import (
 
 	"wisp/config"
 	"wisp/event"
+	"wisp/gateway/tmux"
 	"wisp/restore"
 	"wisp/session"
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 	"wisp/worktree"
 )
 
@@ -879,7 +879,7 @@ func restartSession(st *store.Store, cfg *config.Config, taskID string, clients 
 	}
 	if tmux.SessionExists(name) {
 		for _, c := range clients {
-			if err := tmux.Run("switch-client", "-c", c, "-t", tmux.SessionTarget(name)); err != nil {
+			if err := tmux.SwitchClient(c, tmux.SessionTarget(name)); err != nil {
 				fmt.Printf("wisp: couldn't switch %s to %s: %v\n", c, name, err)
 			}
 		}
@@ -937,7 +937,7 @@ func agentWindow(cfg *config.Config) func(string) bool {
 
 // clientsOn lists the terminals showing a session.
 func clientsOn(session string) []string {
-	out, err := tmux.Output("list-clients", "-t", tmux.SessionTarget(session), "-F", "#{client_name}")
+	out, err := tmux.ListClients(session, "#{client_name}")
 	if err != nil {
 		return nil
 	}
@@ -953,9 +953,7 @@ func clientsOn(session string) []string {
 // switchAway moves a terminal off its session, to its last session or the
 // next, so stopping the session doesn't detach it.
 func switchAway(client string) {
-	if tmux.Run("switch-client", "-c", client, "-l") != nil {
-		_ = tmux.Run("switch-client", "-c", client, "-n") // last resort: no other session means nowhere to go
-	}
+	_ = tmux.SwitchToLast(client) // no other session means nowhere to go
 }
 
 // handStartedClaudes lists the Claude Codes running in dir or below that
@@ -965,7 +963,7 @@ var handStartedClaudes = func(dir, session string) []int {
 	procs := processes()
 	panes := map[int]bool{}
 	if session != "" {
-		out, _ := tmux.Output("list-panes", "-s", "-t", tmux.SessionTarget(session), "-F", "#{pane_pid}")
+		out, _ := tmux.ListSessionPanes(session, "#{pane_pid}")
 		for _, f := range strings.Fields(out) {
 			if pid, err := strconv.Atoi(f); err == nil {
 				panes[pid] = true
@@ -1037,19 +1035,19 @@ func migrateLog() string { return stateLog("migrate.log") }
 func spawnMigrate(s migrateStep) {
 	session := runningSession(s.Worktrees[0])
 	args := []string{"_migrate", s.Worktrees[0].TaskID}
-	client, err := tmux.Output("display-message", "-p", "#{client_name}")
+	client, err := tmux.DisplayMessage("", "#{client_name}")
 	if err != nil {
 		client = ""
 	}
 	if client != "" {
-		if err := tmux.SwitchToLast(); err != nil {
+		if err := tmux.SwitchToLast(""); err != nil {
 			fatal("couldn't switch away from %s to move it (%v); run wisp migrate from outside it", s.name(), err)
 		}
 		args = append(args, client)
 	}
 	if err := spawnDetached(args, migrateLog()); err != nil {
 		if client != "" && session != "" {
-			_ = tmux.Run("switch-client", "-c", client, "-t", tmux.SessionTarget(session)) // the fatal below is the error that matters
+			_ = tmux.SwitchClient(client, tmux.SessionTarget(session)) // the fatal below is the error that matters
 		}
 		fatal("starting the move of %s: %v", s.name(), err)
 	}
@@ -1103,7 +1101,7 @@ func RunMigrateTask(args []string) {
 		}
 		if name := runningSession(w[0]); name != "" {
 			for _, c := range clients {
-				if err := tmux.Run("switch-client", "-c", c, "-t", tmux.SessionTarget(name)); err != nil {
+				if err := tmux.SwitchClient(c, tmux.SessionTarget(name)); err != nil {
 					fmt.Printf("wisp: couldn't switch %s to %s: %v\n", c, name, err)
 				}
 			}
@@ -1113,10 +1111,10 @@ func RunMigrateTask(args []string) {
 		back()
 		text := fmt.Sprintf("wisp: couldn't migrate: %s (log: %s)", msg, migrateLog())
 		if len(clients) == 0 {
-			_ = tmux.Run("display-message", "-d", "0", text) // the failure is in the log too
+			_ = tmux.ShowMessageUntilKey("", text) // the failure is in the log too
 		}
 		for _, c := range clients {
-			_ = tmux.Run("display-message", "-c", c, "-d", "0", text) // the failure is in the log too
+			_ = tmux.ShowMessageUntilKey(c, text) // the failure is in the log too
 		}
 	}
 	steps, err := migratePlan(st, cfg, liveAgentStatuses(st))

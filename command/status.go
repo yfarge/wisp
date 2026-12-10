@@ -13,12 +13,12 @@ import (
 
 	"wisp/claude"
 	"wisp/config"
+	"wisp/gateway/tmux"
 	"wisp/notify"
 	"wisp/restore"
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 )
 
 // notifyDelay is how long a status must hold before it's notified.
@@ -544,7 +544,7 @@ func RunJump(args []string) {
 		fatal("%v", err)
 	}
 	if len(q) == 0 {
-		_ = tmux.Run("display-message", "wisp: nothing is waiting on you") // cosmetic
+		_ = tmux.ShowMessage("wisp: nothing is waiting on you") // cosmetic
 		return
 	}
 	if err := goToPane(q[0].TmuxPane); err != nil {
@@ -613,45 +613,37 @@ func RunTmuxInit(args []string) {
 		startPurge(cfg) // finishes deletions a remove left unfinished
 	}
 	ws := shellQuote(exe())
-	cmds := [][]string{
-		{"set-option", "-g", "focus-events", "on"},
-		{"set-option", "-g", "status-interval", "5"},
-		{"set-hook", "-g", "after-new-window[90]", `run-shell -b "` + ws + ` pane register #{pane_id}"`},
-		{"set-hook", "-g", "after-split-window[90]", `run-shell -b "` + ws + ` pane register #{pane_id}"`},
-		{"set-hook", "-g", "pane-focus-in[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
-		{"set-hook", "-g", "client-session-changed[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
-		{"set-hook", "-g", "session-window-changed[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
-		{"bind-key", "N", "run-shell", "-b", ws + " jump"},
+	must := func(err error) {
+		if err != nil {
+			fatal("%v", err)
+		}
 	}
+	must(tmux.SetGlobalOption("focus-events", "on"))
+	must(tmux.SetGlobalOption("status-interval", "5"))
+	must(tmux.SetGlobalHook("after-new-window[90]", `run-shell -b "`+ws+` pane register #{pane_id}"`))
+	must(tmux.SetGlobalHook("after-split-window[90]", `run-shell -b "`+ws+` pane register #{pane_id}"`))
+	must(tmux.SetGlobalHook("pane-focus-in[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
+	must(tmux.SetGlobalHook("client-session-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
+	must(tmux.SetGlobalHook("session-window-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
+	must(tmux.BindRunShell("N", ws+" jump"))
 	// Snapshots are saved at once when windows and panes come, go or are
 	// renamed; the 5-second check catches the rest.
 	for _, h := range []string{"after-new-window", "after-split-window", "after-kill-pane", "pane-exited", "window-renamed", "window-unlinked", "after-select-layout"} {
-		cmds = append(cmds, []string{"set-hook", "-g", h + "[91]", `run-shell -b "` + ws + ` snapshot"`})
-	}
-	for _, c := range cmds {
-		if err := tmux.Run(c...); err != nil {
-			fatal("%v", err)
-		}
+		must(tmux.SetGlobalHook(h+"[91]", `run-shell -b "`+ws+` snapshot"`))
 	}
 	const icon = "#{?@ws_icon,#{@ws_icon} ,}"
 	for _, opt := range []string{"window-status-format", "window-status-current-format"} {
-		cur, _ := tmux.Output("show-options", "-gv", opt)
+		cur, _ := tmux.ShowGlobalOption(opt)
 		if !strings.Contains(cur, "@ws_icon") {
-			if err := tmux.Run("set-option", "-g", opt, icon+cur); err != nil {
-				fatal("%v", err)
-			}
+			must(tmux.SetGlobalOption(opt, icon+cur))
 		}
 	}
-	right, _ := tmux.Output("show-options", "-gv", "status-right")
+	right, _ := tmux.ShowGlobalOption("status-right")
 	if !strings.Contains(right, "status-line") {
-		if err := tmux.Run("set-option", "-g", "status-right", "#("+ws+" status-line)"+right); err != nil {
-			fatal("%v", err)
-		}
+		must(tmux.SetGlobalOption("status-right", "#("+ws+" status-line)"+right))
 	}
-	if n, _ := tmux.Output("show-options", "-gv", "status-right-length"); atoi(n) < 120 {
-		if err := tmux.Run("set-option", "-g", "status-right-length", "120"); err != nil {
-			fatal("%v", err)
-		}
+	if n, _ := tmux.ShowGlobalOption("status-right-length"); atoi(n) < 120 {
+		must(tmux.SetGlobalOption("status-right-length", "120"))
 	}
 	replaceForeignPicker()
 	removeOldPicker()

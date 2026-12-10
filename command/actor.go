@@ -7,8 +7,8 @@ import (
 	"os"
 
 	"wisp/event"
+	"wisp/gateway/tmux"
 	"wisp/store"
-	"wisp/tmux"
 )
 
 // isAgent reports whether this wisp runs under an agent: Claude Code sets
@@ -48,7 +48,7 @@ func currentActor(st *store.Store) event.Actor {
 
 // wsPaneOf reads a tmux pane's @ws_pane: "" outside wisp's panes or tmux.
 var wsPaneOf = func(tmuxPane string) string {
-	out, err := tmux.Output("display-message", "-p", "-t", tmuxPane, "#{@ws_pane}")
+	out, err := tmux.DisplayMessage(tmuxPane, "#{@ws_pane}")
 	if err != nil {
 		return ""
 	}

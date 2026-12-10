@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"wisp/config"
+	"wisp/gateway/tmux"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 )
 
 // target is what a command's argument names: a whole task, or one

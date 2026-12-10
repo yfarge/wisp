@@ -9,10 +9,10 @@ import (
 	"strings"
 
 	"wisp/event"
+	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 	"wisp/worktree"
 )
 

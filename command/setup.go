@@ -12,12 +12,12 @@ import (
 
 	"wisp/config"
 	"wisp/event"
+	"wisp/gateway/tmux"
 	"wisp/hook"
 	"wisp/setup"
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 )
 
 const setupWindow = "setup"

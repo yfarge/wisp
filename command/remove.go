@@ -14,12 +14,12 @@ import (
 
 	"wisp/config"
 	"wisp/event"
+	"wisp/gateway/tmux"
 	"wisp/log"
 	"wisp/pick"
 	"wisp/setup"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 	"wisp/worktree"
 )
 
@@ -96,7 +96,7 @@ func RunRemove(args []string) {
 	sessionGoes := len(targets) >= len(remaining)
 	if tmux.CurrentSession() == sessionName && (sessionGoes || closesOwnWindow(targets)) {
 		if sessionGoes {
-			if err := tmux.SwitchToLast(); err != nil {
+			if err := tmux.SwitchToLast(""); err != nil {
 				fatal("failed to switch away from session: %v", err)
 			}
 		}
@@ -230,7 +230,7 @@ func RunCleanup(args []string) {
 	for _, name := range args {
 		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), name)
 		onFatal = func(msg string) {
-			_ = tmux.Run("display-message", "-d", "0", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
+			_ = tmux.ShowMessageUntilKey("", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
 		}
 		cleanup(name, deleteBranch)
 	}
@@ -478,14 +478,14 @@ func stopListeners(number int) {
 
 // closeRepoWindows closes a repo's repo:window windows in a task's session.
 func closeRepoWindows(session, repo string) {
-	out, err := tmux.Output("list-windows", "-t", tmux.SessionTarget(session), "-F", "#{window_id}\t#{window_name}")
+	out, err := tmux.ListWindows(session, "#{window_id}\t#{window_name}")
 	if err != nil {
 		return
 	}
 	for _, line := range strings.Split(out, "\n") {
 		id, name, _ := strings.Cut(line, "\t")
 		if isRepoWindow(name, repo) {
-			if err := tmux.Run("kill-window", "-t", id); err != nil {
+			if err := tmux.KillWindow(id); err != nil {
 				fmt.Printf("wisp: couldn't close window %s: %v\n", name, err)
 			}
 		}

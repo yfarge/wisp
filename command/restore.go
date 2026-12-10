@@ -12,6 +12,7 @@ import (
 
 	"wisp/claude"
 	"wisp/config"
+	"wisp/gateway/tmux"
 	"wisp/hook"
 	"wisp/restore"
 	"wisp/session"
@@ -19,7 +20,6 @@ import (
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"
-	"wisp/tmux"
 )
 
 // agentBatch is how many agents start at once on restore; each takes a
@@ -80,11 +80,11 @@ const snapshotFormat = "#{session_name}\t#{@ws_session}\t#{window_id}\t#{window_
 // captureSnapshots saves each running wisp session's snapshot when it
 // changed, and marks stopped the sessions this tmux server lost.
 func captureSnapshots(st *store.Store, procs []restore.Proc) {
-	server, err := tmux.Output("display-message", "-p", "#{start_time}")
+	server, err := tmux.DisplayMessage("", "#{start_time}")
 	if err != nil || server == "" {
 		return // tmux isn't running: the last snapshot stands
 	}
-	out, err := tmux.Output("list-panes", "-a", "-F", snapshotFormat)
+	out, err := tmux.ListAllPanes(snapshotFormat)
 	if err != nil {
 		return
 	}
@@ -449,18 +449,17 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 		var out string
 		var err error
 		if wi == 0 {
-			args := []string{"new-session", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-s", name, "-n", win.Name, "-c", plans[0].Dir}
-			args = append(args, tmux.EnvArgs(sessionEnv(members))...)
+			opts := tmux.NewSessionOptions{Name: name, Window: win.Name, Dir: plans[0].Dir, Format: "#{window_id}\t#{pane_id}", Env: sessionEnv(members)}
 			if wd, ht := restore.LayoutSize(win.Layout); wd > 0 && ht > 0 {
-				args = append(args, "-x", strconv.Itoa(wd), "-y", strconv.Itoa(ht))
+				opts.Width, opts.Height = wd, ht
 			}
-			out, err = tmux.Output(args...)
+			out, err = tmux.NewSession(opts)
 			if err == nil {
 				_, firstPane, _ := strings.Cut(out, "\t")
 				err = keepAgentOut(name, firstPane, plans[0].Dir)
 			}
 		} else {
-			out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-t", tmux.SessionTarget(name), "-n", win.Name, "-c", plans[0].Dir)
+			out, err = tmux.NewWindow(name, win.Name, plans[0].Dir, "#{window_id}\t#{pane_id}")
 		}
 		if err != nil {
 			return starts, fmt.Errorf("creating %s:%s: %v", name, win.Name, err)
@@ -468,14 +467,14 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 		windowID, firstPane, _ := strings.Cut(out, "\t")
 		tmuxPanes := []string{firstPane}
 		for _, plan := range plans[1:] {
-			id, err := tmux.Output("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", windowID, "-c", plan.Dir)
+			id, err := tmux.SplitWindow(windowID, plan.Dir)
 			if err != nil {
 				return starts, fmt.Errorf("splitting %s:%s: %v", name, win.Name, err)
 			}
 			tmuxPanes = append(tmuxPanes, id)
 		}
 		if len(tmuxPanes) > 1 {
-			_ = tmux.Run("select-layout", "-t", windowID, win.Layout) // cosmetic: panes keep their default layout
+			_ = tmux.SelectLayout(windowID, win.Layout) // cosmetic: panes keep their default layout
 		}
 		activePane := ""
 		for i, p := range win.Panes {
@@ -522,14 +521,14 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			}
 		}
 		if activePane != "" {
-			_ = tmux.Run("select-pane", "-t", activePane) // cosmetic: focus
+			_ = tmux.SelectPane(activePane) // cosmetic: focus
 		}
 		if win.Active {
 			activeWindow = windowID
 		}
 	}
 	if activeWindow != "" {
-		_ = tmux.Run("select-window", "-t", activeWindow) // cosmetic: focus
+		_ = tmux.SelectWindow(activeWindow) // cosmetic: focus
 	}
 	return starts, nil
 }
@@ -565,7 +564,7 @@ func RunWatchAgent(args []string) {
 		os.Exit(1)
 	}
 	foreground := func() (string, error) {
-		return tmux.Output("display-message", "-p", "-t", args[1], "#{pane_current_command}")
+		return tmux.DisplayMessage(args[1], "#{pane_current_command}")
 	}
 	if !resumeFailed(foreground, time.Now, time.Sleep) {
 		return
@@ -638,7 +637,7 @@ func resumeFailed(foreground func() (string, error), now func() time.Time, sleep
 // archived, and aren't running now.
 func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*task.Worktree, []string) {
 	rows, _ := session.All(st)
-	current, _ := tmux.Output("display-message", "-p", "#{start_time}")
+	current, _ := tmux.DisplayMessage("", "#{start_time}")
 	lastDead := session.LastDeadServer(rows, current)
 	all, _ := task.List(st)
 	bySession := map[string]*task.Worktree{}
