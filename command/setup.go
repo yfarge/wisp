@@ -11,8 +11,8 @@ import (
 	"wisp/config"
 	"wisp/event"
 	"wisp/gateway/process"
+	"wisp/gateway/scripts"
 	"wisp/gateway/tmux"
-	"wisp/hook"
 	"wisp/setup"
 	"wisp/status"
 	"wisp/store"
@@ -240,8 +240,8 @@ func openSetupWindow(w *task.Worktree, id int64) error {
 	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.Path, cmd, passThroughEnv())
 }
 
-func setupEnv(cfg *config.Config, w *task.Worktree) hook.Env {
-	return hook.Env{
+func setupEnv(cfg *config.Config, w *task.Worktree) scripts.Env {
+	return scripts.Env{
 		Name:         w.Name,
 		Repo:         w.Repo,
 		WorktreePath: w.Path,

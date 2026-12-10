@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"wisp/event"
+	"wisp/gateway/scripts"
 	"wisp/store"
 	"wisp/task"
 	"wisp/taskhook"
@@ -246,10 +246,7 @@ func runRepoHook(command string, args []string, dir string, stdin []byte, timeou
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	if args != nil {
-		cmd = exec.CommandContext(ctx, command, args...)
-	}
+	cmd := scripts.HookCommand(ctx, command, args)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+dir)
 	cmd.Stdin = bytes.NewReader(stdin)
@@ -264,12 +261,12 @@ func runRepoHook(command string, args []string, dir string, stdin []byte, timeou
 		fmt.Fprintf(&stderr, "timed out after %v", timeout)
 		return 1, stdout.Bytes(), stderr.Bytes()
 	}
-	var ee *exec.ExitError
+	code, isExit := scripts.ExitCode(err)
 	switch {
 	case err == nil:
 		return 0, stdout.Bytes(), stderr.Bytes()
-	case errors.As(err, &ee) && ee.ExitCode() >= 0:
-		return ee.ExitCode(), stdout.Bytes(), stderr.Bytes()
+	case isExit && code >= 0:
+		return code, stdout.Bytes(), stderr.Bytes()
 	}
 	fmt.Fprintf(&stderr, "%v", err)
 	return 1, stdout.Bytes(), stderr.Bytes()

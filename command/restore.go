@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"wisp/claude"
 	"wisp/config"
+	"wisp/gateway/claude"
 	"wisp/gateway/process"
+	"wisp/gateway/scripts"
 	"wisp/gateway/tmux"
-	"wisp/hook"
 	"wisp/restore"
 	"wisp/session"
 	"wisp/setup"
@@ -777,9 +777,9 @@ func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree,
 	return starts, nil
 }
 
-func runHooks(event string, cfg *config.Config, repoHooks map[string][]string, dir string, env hook.Env) error {
-	global, repo := hook.Resolve(event, cfg.Hooks, repoHooks)
-	return hook.Run(global, repo, dir, env)
+func runHooks(event string, cfg *config.Config, repoHooks map[string][]string, dir string, env scripts.Env) error {
+	global, repo := scripts.Resolve(event, cfg.Hooks, repoHooks)
+	return scripts.Run(global, repo, dir, env)
 }
 
 // runIn types a command into a pane and runs it.

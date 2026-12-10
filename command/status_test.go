@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"wisp/claude"
-	"wisp/notify"
+	"wisp/gateway/claude"
+	"wisp/gateway/notify"
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"

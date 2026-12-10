@@ -1,21 +1,20 @@
-// Package claude knows Claude Code: what its hook events mean for a pane's
-// status, what its transcripts hold, and what `claude agents --json` says.
-// Nothing here touches tmux or the database.
+// Package claude knows Claude Code in its own terms: the input a hook gets,
+// what its transcripts hold, and what `claude agents --json` says. It runs
+// the claude command; it knows nothing of wisp's statuses.
 package claude
 
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
-
-	"wisp/status"
 )
 
 // Input is the JSON a hook gets on stdin; only the fields wisp reads.
@@ -40,82 +39,6 @@ func ParseInput(r io.Reader) (Input, error) {
 		return in, err
 	}
 	return in, json.Unmarshal(data, &in)
-}
-
-// Kind is what a hook event does to the pane.
-type Kind int
-
-const (
-	Ignore Kind = iota
-	Set         // set Status and Reason
-	Stop        // a turn finished: done, or idle if you're looking at the pane
-	Clear       // the session ended: no status
-)
-
-// Action is what to do for a hook event.
-type Action struct {
-	Kind   Kind
-	Status status.Status
-	Reason string
-}
-
-// Map turns a hook event into an action on the pane's status.
-func Map(event string, in Input) Action {
-	set := func(s status.Status, reason string) Action { return Action{Kind: Set, Status: s, Reason: reason} }
-	switch event {
-	case "UserPromptSubmit", "PostToolUse":
-		return set(status.Working, "")
-	case "PostToolUseFailure": // PostToolUse fires only for a tool that succeeded
-		if !in.IsInterrupt {
-			return set(status.Working, "")
-		}
-	case "PreToolUse":
-		if in.ToolName == "AskUserQuestion" {
-			return set(status.NeedsYou, status.ReasonQuestion)
-		}
-	case "PermissionRequest":
-		return set(status.NeedsYou, status.ReasonApproval)
-	case "Notification":
-		switch in.NotificationType {
-		case "permission_prompt":
-			return set(status.NeedsYou, status.ReasonApproval)
-		case "elicitation_dialog", "elicitation_url_dialog":
-			return set(status.NeedsYou, status.ReasonQuestion)
-		case "elicitation_response", "elicitation_complete":
-			return set(status.Working, "") // you answered; the tool runs on
-		}
-	case "Stop":
-		return Action{Kind: Stop, Status: status.Done}
-	case "StopFailure":
-		reason := status.ReasonFailed
-		if e := errorText(in.Error); e != "" {
-			reason += ": " + e
-		}
-		return set(status.NeedsYou, reason)
-	case "SessionStart":
-		if in.Source != "compact" { // compaction happens mid-turn
-			return set(status.Idle, "")
-		}
-	case "SessionEnd":
-		return Action{Kind: Clear}
-	}
-	return Action{Kind: Ignore}
-}
-
-func errorText(v any) string {
-	switch e := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return e
-	case map[string]any:
-		for _, k := range []string{"type", "code", "message"} {
-			if s, ok := e[k].(string); ok && s != "" {
-				return s
-			}
-		}
-	}
-	return strings.Trim(fmt.Sprint(v), "{}[]")
 }
 
 // TranscriptInfo is what the picker shows of an agent.
@@ -290,6 +213,11 @@ type Agent struct {
 	Name       string `json:"name"`
 }
 
+// ListAgents runs `claude agents --json` and returns its output.
+func ListAgents(ctx context.Context) ([]byte, error) {
+	return exec.CommandContext(ctx, "claude", "agents", "--json").Output()
+}
+
 // ParseAgents keeps the interactive agents, the ones with a process.
 func ParseAgents(data []byte) ([]Agent, error) {
 	var all []Agent
@@ -303,55 +231,6 @@ func ParseAgents(data []byte) ([]Agent, error) {
 		}
 	}
 	return out, nil
-}
-
-// Correct checks a pane's status against what Claude itself reports, and
-// returns the corrected status and whether it changed. It catches what
-// fires no hook, like an Esc interrupt or a dismissed dialog.
-func Correct(cur status.Status, curReason string, a Agent) (status.Status, string, bool) {
-	keep := func() (status.Status, string, bool) { return cur, curReason, false }
-	to := func(s status.Status, reason string) (status.Status, string, bool) { return s, reason, true }
-
-	if a.WaitingFor != "" {
-		if cur == status.NeedsYou {
-			return keep()
-		}
-		switch a.WaitingFor {
-		case "input needed", "dialog open":
-			return to(status.NeedsYou, status.ReasonQuestion)
-		}
-		return to(status.NeedsYou, status.ReasonApproval)
-	}
-	switch a.Status {
-	case "busy":
-		if cur == status.NeedsYou || cur == status.Working {
-			return keep()
-		}
-		return to(status.Working, "")
-	case "idle":
-		switch {
-		case cur == status.Working:
-			return to(status.Done, "")
-		case cur == status.NeedsYou && (curReason == status.ReasonApproval || curReason == status.ReasonQuestion):
-			return to(status.Idle, "")
-		case cur == status.None:
-			return to(status.Idle, "")
-		}
-	}
-	return keep()
-}
-
-// PaneOf finds the tmux pane a process runs in by following its parents
-// up to a pane's shell. parents maps pid to parent pid; panePids maps each
-// pane's shell pid to its %N.
-func PaneOf(pid int, parents map[int]int, panePids map[int]string) string {
-	for i := 0; i < 64 && pid > 1; i++ {
-		if p, ok := panePids[pid]; ok {
-			return p
-		}
-		pid = parents[pid]
-	}
-	return ""
 }
 
 // notAlnum is what Claude Code turns into - when naming a directory's

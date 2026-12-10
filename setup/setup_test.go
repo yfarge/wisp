@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/hook"
+	"wisp/gateway/scripts"
 	"wisp/store"
 	"wisp/task"
 )
@@ -45,7 +45,7 @@ func (f *fixture) run(t *testing.T, exec string, cmds ...string) *Run {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Execute(f.st, id, cmds, hook.Env{WorktreePath: f.ws.Path, Exec: exec}, f.out)
+	r, err := Execute(f.st, id, cmds, scripts.Env{WorktreePath: f.ws.Path, Exec: exec}, f.out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestWaitReturnsOnceTheRunSucceeds(t *testing.T) {
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		if _, err := Execute(f.st, id, []string{"true"}, hook.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{}); err != nil {
+		if _, err := Execute(f.st, id, []string{"true"}, scripts.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{}); err != nil {
 			t.Error(err)
 		}
 	}()

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/hook"
+	"wisp/gateway/scripts"
 	"wisp/pick"
 	"wisp/setup"
 	"wisp/store"
@@ -179,7 +179,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		t.Errorf("a setup running in a terminal: %+v, want running", state())
 	}
 	release()
-	if _, err := setup.Execute(st, id, []string{"exit 3"}, hook.Env{}, io.Discard); err != nil {
+	if _, err := setup.Execute(st, id, []string{"exit 3"}, scripts.Env{}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !failed() {

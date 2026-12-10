@@ -4,17 +4,16 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"wisp/claude"
 	"wisp/config"
+	"wisp/gateway/claude"
+	"wisp/gateway/notify"
 	"wisp/gateway/process"
 	"wisp/gateway/tmux"
-	"wisp/notify"
 	"wisp/restore"
 	"wisp/status"
 	"wisp/store"
@@ -213,9 +212,9 @@ func RunHook(args []string) {
 	if target == "" {
 		return
 	}
-	act := claude.Map(event, in)
+	act := status.Map(event, in)
 	resume := event == "SessionStart" || event == "CwdChanged"
-	if act.Kind == claude.Ignore && !resume {
+	if act.Kind == status.KindIgnore && !resume {
 		return
 	}
 	// A `claude -p` run in the pane, started by its agent or a script, has
@@ -244,12 +243,12 @@ func RunHook(args []string) {
 			logErr("recording the working folder", status.SetResumeCwd(st, p.WsPane, cwd))
 		}
 	}
-	if act.Kind == claude.Ignore {
+	if act.Kind == status.KindIgnore {
 		return
 	}
 
 	c := status.Change{Status: act.Status, Reason: act.Reason, Agent: "claude", Source: status.SourceHook}
-	if act.Kind == claude.Clear {
+	if act.Kind == status.KindClear {
 		c.Status, c.Reason = status.None, ""
 	}
 	if _, err := report(st, target, c, true); err != nil {
@@ -263,7 +262,7 @@ func RunHook(args []string) {
 		}
 	}
 
-	if event == "SessionStart" || act.Kind == claude.Stop {
+	if event == "SessionStart" || act.Kind == status.KindStop {
 		p, err := tmux.PaneInfo(target)
 		if err != nil || p.WsPane == "" {
 			return
@@ -393,7 +392,7 @@ func check(st *store.Store, now time.Time) {
 			}
 		}
 		for _, a := range agents {
-			if id := claude.PaneOf(a.PID, parents, panePids); id != "" {
+			if id := status.PaneOf(a.PID, parents, panePids); id != "" {
 				byPane[id] = a
 			}
 		}
@@ -453,14 +452,14 @@ func check(st *store.Store, now time.Time) {
 			logErr("clearing pane "+lp.ID, err)
 			continue
 		}
-		if s, reason, change := claude.Correct(row.Status, row.Reason, a); change {
+		if s, reason, change := status.Correct(row.Status, row.Reason, a); change {
 			set(lp, read, s, reason)
 		}
 	}
 	// Claudes wisp has no status for, like ones started before the hooks.
 	for id, a := range byPane {
 		if !seen[id] {
-			if s, reason, change := claude.Correct(status.None, "", a); change {
+			if s, reason, change := status.Correct(status.None, "", a); change {
 				set(live[id], status.Expect{Status: status.None}, s, reason)
 			}
 		}
@@ -503,7 +502,7 @@ func claudeProjectsDir() string {
 func claudeAgents() ([]claude.Agent, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "claude", "agents", "--json").Output()
+	out, err := claude.ListAgents(ctx)
 	if err != nil {
 		return nil, false
 	}

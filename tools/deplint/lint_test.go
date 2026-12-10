@@ -224,14 +224,14 @@ func TestLoadPackagesSeesDarwin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range pkgs {
-		if p.ImportPath == "wisp/command" {
+		if p.ImportPath == "wisp/gateway/process" {
 			if !slices.Contains(p.Imports, "os/exec") {
-				t.Fatalf("wisp/command imports %v, want os/exec", p.Imports)
+				t.Fatalf("wisp/gateway/process imports %v, want os/exec", p.Imports)
 			}
 			return
 		}
 	}
-	t.Fatal("wisp/command not found")
+	t.Fatal("wisp/gateway/process not found")
 }
 
 func TestUnknownUnitReportedOnce(t *testing.T) {

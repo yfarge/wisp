@@ -12,13 +12,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
-	"wisp/hook"
+	"wisp/gateway/scripts"
 	"wisp/store"
 	"wisp/task"
 )
@@ -92,7 +91,7 @@ func Begin(st *store.Store, w *task.Worktree) (int64, error) {
 // writing to out and to the run's log. It stops at the first failure. On
 // success it records the lockfile hashes. The returned error is for wisp's
 // own failures; a failing command shows in the run's exit code.
-func Execute(st *store.Store, id int64, cmds []string, env hook.Env, out io.Writer) (*Run, error) {
+func Execute(st *store.Store, id int64, cmds []string, env scripts.Env, out io.Writer) (*Run, error) {
 	r, err := get(st, id)
 	if err != nil {
 		return nil, err
@@ -108,7 +107,7 @@ func Execute(st *store.Store, id int64, cmds []string, env hook.Env, out io.Writ
 	started := time.Now()
 	for _, c := range cmds {
 		fmt.Fprintf(w, "\n\033[1m▶ %s\033[0m\n", c)
-		cmd := hook.Command(c, env.WorktreePath, env)
+		cmd := scripts.Command(c, env.WorktreePath, env)
 		cmd.Stdout, cmd.Stderr = w, w
 		cmd.Stdin = nil
 		code = exitCode(cmd.Run(), w)
@@ -141,9 +140,8 @@ func exitCode(err error, w io.Writer) int {
 	if err == nil {
 		return 0
 	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		if c := ee.ExitCode(); c > 0 {
+	if c, ok := scripts.ExitCode(err); ok {
+		if c > 0 {
 			return c
 		}
 		return 1 // killed by a signal

@@ -1,7 +1,11 @@
-// hook/hook.go
-package hook
+// Package scripts builds and runs the commands wisp starts for hooks and
+// setup: global and repo hook commands, setup scripts, and the repo hook
+// commands that Claude Code events route to.
+package scripts
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -98,4 +102,26 @@ func runOne(cmdStr, workdir string, env Env) error {
 		return fmt.Errorf("hook command failed (%s): %w", cmdStr, err)
 	}
 	return nil
+}
+
+// HookCommand builds the process for a repo's hook command as Claude Code
+// would run it: through sh -c when args is nil, else the command itself
+// with args and no shell. The caller sets its directory, environment and
+// pipes.
+func HookCommand(ctx context.Context, command string, args []string) *exec.Cmd {
+	if args != nil {
+		return exec.CommandContext(ctx, command, args...)
+	}
+	return exec.CommandContext(ctx, "sh", "-c", command)
+}
+
+// ExitCode is the exit code of a command that ran and failed. ok is false
+// when err isn't an exit failure (it didn't start, or is nil). The code is
+// -1 when a signal ended the command.
+func ExitCode(err error) (code int, ok bool) {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), true
+	}
+	return 0, false
 }

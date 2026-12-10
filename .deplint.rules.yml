@@ -29,20 +29,17 @@ allow:
 
   # legacy: today's packages, as they are; each stage shortens this list
   main: [command, log]
-  claude: [status]
-  command: [claude, config, event, hook, log, notify, pick, restore, session, setup, skill, status, store, task, taskhook, worktree, gateway/git, gateway/process, gateway/tmux]
+  command: [config, event, log, pick, restore, session, setup, skill, status, store, task, taskhook, worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/tmux]
   config: [gateway/git]
   event: [store]
-  hook: ['-']
   log: ['-']
-  notify: ['-']
   pick: [status, store, task, worktree, gateway/git, gateway/tmux]
   restore: ['-']
   scripts: ['-']
   session: [restore, store]
-  setup: [hook, store, task]
+  setup: [store, task, gateway/scripts]
   skill: ['-']
-  status: [store]
+  status: [store, gateway/claude]
   store: ['-']
   task: [event, restore, store]
   taskhook: ['-']
@@ -51,8 +48,3 @@ allow:
 exec:
   - gateway/*
   - tools/*
-  # legacy
-  - command
-  - hook
-  - notify
-  - setup

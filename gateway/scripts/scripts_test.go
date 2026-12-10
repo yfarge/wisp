@@ -1,9 +1,13 @@
-// hook/hook_test.go
-package hook
+// scripts/scripts_test.go
+package scripts
 
 import (
+	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -174,5 +178,62 @@ func TestCommandDropsInheritedWispVars(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(out)); got != "[][][new][sock]" {
 		t.Errorf("hook saw %s, want [][][new][sock]", got)
+	}
+}
+
+func TestHookEnvUnchanged(t *testing.T) {
+	t.Setenv("WISP_NUMBER", "9")
+	t.Setenv("WISP_NAME", "stale")
+	t.Setenv("WISP_TMUX_SOCKET", "sock")
+	t.Setenv("KEEP_ME", "yes")
+	env := Env{Name: "n", Repo: "r", WorktreePath: "/w", SessionName: "s", Number: 2, OldName: "o"}
+	wantVars := []string{"WISP_NAME=n", "WISP_REPO=r", "WISP_WORKTREE_PATH=/w", "WISP_SESSION_NAME=s", "WISP_NUMBER=2", "WISP_OLD_NAME=o"}
+	if got := env.Vars(); !slices.Equal(got, wantVars) {
+		t.Errorf("Vars() = %v, want %v", got, wantVars)
+	}
+
+	cmd := Command("true", t.TempDir(), env)
+	if n := len(cmd.Env); n < len(wantVars) || !slices.Equal(cmd.Env[n-len(wantVars):], wantVars) {
+		t.Fatalf("Command env doesn't end with the WISP_* variables: %v", cmd.Env)
+	}
+	inherited := cmd.Env[:len(cmd.Env)-len(wantVars)]
+	for _, kv := range inherited {
+		for _, v := range worktreeVars {
+			if strings.HasPrefix(kv, v+"=") {
+				t.Errorf("inherited environment kept %s", kv)
+			}
+		}
+	}
+	for _, want := range []string{"KEEP_ME=yes", "WISP_TMUX_SOCKET=sock"} {
+		if !slices.Contains(inherited, want) {
+			t.Errorf("inherited environment lost %s", want)
+		}
+	}
+}
+
+func TestHookCommandShellAndArgv(t *testing.T) {
+	ctx := context.Background()
+	if got := HookCommand(ctx, "echo $0 a", nil).Args; !slices.Equal(got, []string{"sh", "-c", "echo $0 a"}) {
+		t.Errorf("a command without args ran as %v, want sh -c", got)
+	}
+	if got := HookCommand(ctx, "echo", []string{"a", "b"}).Args; !slices.Equal(got, []string{"echo", "a", "b"}) {
+		t.Errorf("a command with args ran as %v, want it run directly", got)
+	}
+	// An empty, non-nil args is still the argv form.
+	if got := HookCommand(ctx, "true", []string{}).Args; !slices.Equal(got, []string{"true"}) {
+		t.Errorf("empty args ran as %v, want it run directly", got)
+	}
+}
+
+func TestExitCode(t *testing.T) {
+	err := exec.Command("sh", "-c", "exit 3").Run()
+	if c, ok := ExitCode(err); !ok || c != 3 {
+		t.Errorf("ExitCode = %d, %v, want 3, true", c, ok)
+	}
+	if _, ok := ExitCode(errors.New("x")); ok {
+		t.Error("a plain error has no exit code")
+	}
+	if _, ok := ExitCode(nil); ok {
+		t.Error("nil has no exit code")
 	}
 }

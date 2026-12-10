@@ -19,18 +19,17 @@ graph TD
   apps/wispd --> domain-*
   apps/wispd --> gateway/*
   apps/wispd --> wire
-  claude --> status
   client --> common/*
   client --> wire
-  command --> claude
   command --> config
   command --> event
+  command --> gateway/claude
   command --> gateway/git
+  command --> gateway/notify
   command --> gateway/process
+  command --> gateway/scripts
   command --> gateway/tmux
-  command --> hook
   command --> log
-  command --> notify
   command --> pick
   command --> restore
   command --> session
@@ -105,11 +104,9 @@ graph TD
   domain-worktree --> domain-repo
   event --> store
   gateway/* --> common/*
-  hook
   log
   main --> command
   main --> log
-  notify
   pick --> gateway/git
   pick --> gateway/tmux
   pick --> status
@@ -120,10 +117,11 @@ graph TD
   scripts
   session --> restore
   session --> store
-  setup --> hook
+  setup --> gateway/scripts
   setup --> store
   setup --> task
   skill
+  status --> gateway/claude
   status --> store
   store
   task --> event
