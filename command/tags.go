@@ -46,7 +46,9 @@ func resolveSessionTag(st *sqlite.Store, tag string) (string, error) {
 }
 
 // resolvePaneTag is the id of the pane a tmux pane's @ws_pane tag names. A
-// tag that names no row is replaced by a new pane qid.
+// tag that names no row is replaced by a new pane qid. When tmux won't take
+// the new tag, the pane is left with no id, as an untagged one is: no row
+// names it, so nothing recorded depends on it.
 func resolvePaneTag(st *sqlite.Store, tmuxPane, tag string) (string, error) {
 	if tag == "" {
 		return "", nil
@@ -59,8 +61,9 @@ func resolvePaneTag(st *sqlite.Store, tmuxPane, tag string) (string, error) {
 		return id, err
 	}
 	id = string(qid.NewOf[qid.Pane](time.Now()))
-	if err := tmux.SetPaneOption(tmuxPane, paneTag, id); err != nil {
-		return "", err
+	if err := setPaneOption(tmuxPane, paneTag, id); err != nil {
+		logErr("tagging pane "+tmuxPane, err)
+		return "", nil
 	}
 	return id, nil
 }
@@ -75,10 +78,11 @@ func paneInfo(st *sqlite.Store, target string) (tmux.Pane, error) {
 }
 
 // livePanes lists every pane on the server, with its tags as qids. It
-// fails when any pane's tags can't be read: a pane whose id isn't known
-// would look gone, and its agent with it.
+// fails when tmux can't list them or a tag can't be looked up, rather than
+// leave a pane whose id isn't known: it would look gone, and its agent
+// with it.
 func livePanes(st *sqlite.Store) ([]tmux.Pane, error) {
-	panes, err := tmux.ListPanes()
+	panes, err := listPanes()
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +101,13 @@ func claimPaneTag(tmuxPane, id string) (string, error) {
 }
 
 // setPaneTag tags a pane with its id.
-func setPaneTag(tmuxPane, id string) error { return tmux.SetPaneOption(tmuxPane, paneTag, id) }
+func setPaneTag(tmuxPane, id string) error { return setPaneOption(tmuxPane, paneTag, id) }
+
+// listPanes and setPaneOption are tmux's, and tests stand in for them.
+var (
+	listPanes     = tmux.ListPanes
+	setPaneOption = tmux.SetPaneOption
+)
 
 // setSessionTag tags a session with its task's id.
 func setSessionTag(session, taskID string) error {

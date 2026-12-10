@@ -635,12 +635,12 @@ func runningSession(w *task.Worktree) string {
 // liveAgentStatuses gives the statuses of a task's agents in panes tmux
 // has now: a status left on a pane that's gone means nothing.
 func liveAgentStatuses(st *sqlite.Store) func(*task.Worktree) []string {
-	live, _ := livePanes(st)
+	isLive := liveTest(st)
 	return func(w *task.Worktree) []string {
 		panes, _ := status.SessionPanes(st, w.TaskID)
 		var out []string
 		for _, p := range panes {
-			if p.Status != status.None && isLive(agent.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}, live) {
+			if p.Status != status.None && isLive(agent.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}) {
 				out = append(out, string(p.Status))
 			}
 		}

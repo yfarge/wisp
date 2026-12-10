@@ -2,6 +2,7 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -284,10 +285,27 @@ func parsePane(line string) (Pane, bool) {
 	return Pane{ID: f[0], PID: pid, Window: f[2], Session: f[3], WsPane: f[4], WsSession: f[5], Active: f[6] == "1"}, true
 }
 
+// ErrNoServer is ListPanes failing because no tmux server is running.
+var ErrNoServer = errors.New("no tmux server running")
+
+// noServer reports whether a tmux command failed because no server runs:
+// tmux finds no socket, or nothing listening on it.
+func noServer(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return false
+	}
+	msg := string(exit.Stderr)
+	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to")
+}
+
 // ListPanes lists every pane on the server.
 func ListPanes() ([]Pane, error) {
 	out, err := ListAllPanes(paneFormat)
 	if err != nil {
+		if noServer(err) {
+			return nil, fmt.Errorf("tmux list-panes: %w", ErrNoServer)
+		}
 		return nil, fmt.Errorf("tmux list-panes: %v", err)
 	}
 	var panes []Pane

@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -360,11 +361,10 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 		}
 	}
 	// Agents running now keep their conversations.
-	live, err := livePanes(st)
-	logErr("listing tmux's panes", err)
+	isLive := liveTest(st)
 	running, _ := agent.Recorded(st)
 	for _, r := range running {
-		if recs[r.PaneID] != nil || !isLive(r, live) {
+		if recs[r.PaneID] != nil || !isLive(r) {
 			continue
 		}
 		if a, _ := agent.Get(st, r.PaneID); a.SessionID != "" {
@@ -375,15 +375,29 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 	return recs
 }
 
-// isLive reports whether a recorded pane is one of tmux's panes now: the
-// same %N, carrying the same @ws_pane (a new tmux server reuses %N).
-func isLive(r agent.Resume, panes []tmux.Pane) bool {
-	for _, p := range panes {
-		if p.ID == r.TmuxPane && p.WsPane == r.PaneID {
-			return true
-		}
+// liveTest lists tmux's panes once, and returns whether a recorded pane is
+// one of them now: the same %N, carrying the same @ws_pane (a new tmux
+// server reuses %N). With no tmux server, none is. When tmux runs but its
+// panes can't be listed, every pane recorded at a %N counts as live: an
+// agent taken for gone could have its conversation resumed twice, or its
+// worktree moved under it.
+func liveTest(st *sqlite.Store) func(agent.Resume) bool {
+	panes, err := livePanes(st)
+	switch {
+	case errors.Is(err, tmux.ErrNoServer):
+		return func(agent.Resume) bool { return false }
+	case err != nil:
+		logErr("listing tmux's panes", err)
+		return func(r agent.Resume) bool { return r.TmuxPane != "" }
 	}
-	return false
+	return func(r agent.Resume) bool {
+		for _, p := range panes {
+			if p.ID == r.TmuxPane && p.WsPane == r.PaneID {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func exists(p string) bool {

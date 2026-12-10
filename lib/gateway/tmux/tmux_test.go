@@ -2,6 +2,7 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -309,5 +310,14 @@ func TestSessionWithIDFindsATagFromBefore16(t *testing.T) {
 	}
 	if got := SessionWithID("qid::task:00000000-0000-7000-8000-000000000002"); got != "" {
 		t.Errorf("SessionWithID of another task = %q, want none", got)
+	}
+}
+
+// With no tmux server, listing panes says so: no pane runs, which isn't
+// the same as tmux failing.
+func TestListPanesWithNoServerIsErrNoServer(t *testing.T) {
+	privateServer(t) // nothing starts it
+	if _, err := ListPanes(); !errors.Is(err, ErrNoServer) {
+		t.Errorf("ListPanes with no server = %v, want ErrNoServer", err)
 	}
 }
