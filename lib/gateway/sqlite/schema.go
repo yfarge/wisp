@@ -434,4 +434,20 @@ DROP TABLE pane;
 ALTER TABLE pane_new RENAME TO pane;
 CREATE INDEX pane_session ON pane(session_id);
 `},
+	{14, "task-member", `
+-- task_member records which task each worktree is in. A worktree is in one
+-- task, so its id is the key. It is filled from worktree.task_id, which
+-- stays until a later migration drops it.
+--
+-- Neither key cascades. A task with members can't be deleted, as
+-- worktree.task_id's NO ACTION already ensures, and neither can a worktree
+-- with a member row: a remove that forgets to unlink a worktree fails
+-- instead of leaving a row that names a worktree or task that's gone.
+CREATE TABLE task_member (
+  worktree_id TEXT PRIMARY KEY REFERENCES worktree(id),  -- a worktree is in one task
+  task_id     TEXT NOT NULL REFERENCES task(id)
+);
+CREATE INDEX task_member_task ON task_member(task_id);
+INSERT INTO task_member (worktree_id, task_id) SELECT id, task_id FROM worktree;
+`},
 }

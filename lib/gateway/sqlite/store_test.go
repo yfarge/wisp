@@ -395,9 +395,7 @@ func TestMigration6RenamesSetupRunsWorkspaceIDAndKeepsTheRows(t *testing.T) {
 		t.Errorf("setup runs of w1 = %d, %v; want both kept", n, err)
 	}
 	// The foreign key still follows the worktree: deleting it deletes its runs.
-	if _, err := st.DB.Exec("DELETE FROM worktree WHERE id = 'w1'"); err != nil {
-		t.Fatal(err)
-	}
+	execAll(t, st, "DELETE FROM task_member WHERE worktree_id = 'w1'", "DELETE FROM worktree WHERE id = 'w1'")
 	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_run").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -1556,5 +1554,101 @@ func TestMigration13DeletesSessionsAndPortBlocksWhoseTaskIsGone(t *testing.T) {
 	if err := st.DB.QueryRow("SELECT pane_id FROM agent WHERE id = 'g1'").Scan(&paneID); err != nil || paneID.Valid {
 		t.Errorf("g1's pane = %v, %v; want none, its pane went with its session", paneID, err)
 	}
+	noViolations(t, st)
+}
+
+func TestMigration14RecordsEachWorktreesTask(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 13)
+	execAll(t, st,
+		`INSERT INTO task (id, name, folder, created_at) VALUES
+			('a', 'ENG-1', '/t/a', '2026-12-01T09:00:00.000000000Z'),
+			('b', 'ENG-2', '/t/b', '2026-12-01T09:00:00.000000000Z')`,
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
+			('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-01T09:00:00.000000000Z'),
+			('w2', 'a', 'github.com/x/frontend', 'frontend', 'ENG-1', '/t/a/frontend', '2026-12-01T09:00:00.000000000Z'),
+			('w3', 'b', 'github.com/x/backend', 'backend', 'ENG-2', '/t/b/backend', '2026-12-01T09:00:00.000000000Z')`)
+	st.Close()
+
+	st, err := openAtPath(p, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	pairs := func(query string) string {
+		t.Helper()
+		rows, err := st.DB.Query(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var worktree, task string
+			if err := rows.Scan(&worktree, &task); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, "("+worktree+","+task+")")
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(got, " ")
+	}
+	want := "(w1,a) (w2,a) (w3,b)"
+	if got := pairs("SELECT worktree_id, task_id FROM task_member ORDER BY worktree_id"); got != want {
+		t.Errorf("task_member = %s, want %s", got, want)
+	}
+	if got := pairs("SELECT id, task_id FROM worktree ORDER BY id"); got != want {
+		t.Errorf("worktree.task_id = %s, want it unchanged, %s", got, want)
+	}
+	noViolations(t, st)
+}
+
+func TestTaskMemberReferences(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 14)
+	defer st.Close()
+
+	for _, ref := range []struct{ from, parent string }{
+		{"worktree_id", "worktree"},
+		{"task_id", "task"},
+	} {
+		var parent, onDelete string
+		if err := st.DB.QueryRow(`SELECT "table", on_delete FROM pragma_foreign_key_list('task_member') WHERE "from" = ?`, ref.from).
+			Scan(&parent, &onDelete); err != nil || parent != ref.parent || onDelete != "NO ACTION" {
+			t.Errorf("task_member.%s references %q on delete %q, %v; want %s, NO ACTION", ref.from, parent, onDelete, err, ref.parent)
+		}
+	}
+
+	// w1's own task_id names b, so only task_member refers to a, and only
+	// task_member refers to w1: each failed delete is task_member's doing.
+	execAll(t, st,
+		`INSERT INTO task (id, name, folder, created_at) VALUES
+			('a', 'ENG-1', '/t/a', '2026-12-01T09:00:00.000000000Z'),
+			('b', 'ENG-2', '/t/b', '2026-12-01T09:00:00.000000000Z')`,
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
+			VALUES ('w1', 'b', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-01T09:00:00.000000000Z')`,
+		"INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'a')")
+
+	if _, err := st.DB.Exec("DELETE FROM task WHERE id = 'a'"); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Errorf("deleting a task with a member = %v, want a foreign key failure", err)
+	}
+	if _, err := st.DB.Exec("DELETE FROM worktree WHERE id = 'w1'"); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Errorf("deleting a worktree with a member row = %v, want a foreign key failure", err)
+	}
+	if _, err := st.DB.Exec("INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'b')"); err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed: task_member.worktree_id") {
+		t.Errorf("a second member row for w1 = %v, want the primary key to refuse it", err)
+	}
+	if !indexExists(st, "task_member_task") {
+		t.Error("no index task_member_task")
+	}
+
+	// With the member row gone, nothing holds them.
+	execAll(t, st,
+		"DELETE FROM task_member WHERE worktree_id = 'w1'",
+		"DELETE FROM task WHERE id = 'a'",
+		"DELETE FROM worktree WHERE id = 'w1'")
 	noViolations(t, st)
 }

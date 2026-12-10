@@ -530,7 +530,7 @@ func TestOpeningAt11BacksUpBefore13(t *testing.T) {
 	execAll(t, st, "INSERT INTO task (id, tmux_name, folder, number) VALUES ('t1', 'ENG-1', '/t/a', 3)")
 	st.Close()
 
-	st, err := Open(p)
+	st, err := openAtPath(p, 13)
 	if err != nil {
 		t.Fatal(err)
 	}
