@@ -3,23 +3,24 @@ package command
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"wisp/claude"
 	"wisp/config"
-	"wisp/hook"
-	"wisp/restore"
-	"wisp/session"
-	"wisp/setup"
-	"wisp/status"
-	"wisp/store"
-	"wisp/task"
-	"wisp/tmux"
+	"wisp/domain-agent/agent"
+	claudeh "wisp/domain-agent/harness/claude"
+	"wisp/domain-session/pane"
+	"wisp/domain-session/session"
+	"wisp/domain-session/snapshot"
+	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-status/status"
+	"wisp/domain-task/task"
+	"wisp/gateway/claude"
+	"wisp/gateway/process"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 )
 
 // agentBatch is how many agents start at once on restore; each takes a
@@ -30,12 +31,12 @@ const agentBatch = 4
 var shells = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true, "-zsh": true, "-bash": true}
 
 // processes lists every process with its parent, state and arguments.
-func processes() []restore.Proc {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=,args=").Output()
+func processes() []snapshot.Proc {
+	out, err := process.TableWithArgs()
 	if err != nil {
 		return nil
 	}
-	var procs []restore.Proc
+	var procs []snapshot.Proc
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 4 {
@@ -43,7 +44,7 @@ func processes() []restore.Proc {
 		}
 		pid, _ := strconv.Atoi(f[0])
 		ppid, _ := strconv.Atoi(f[1])
-		procs = append(procs, restore.Proc{PID: pid, PPID: ppid, Stat: f[2], Args: strings.Join(f[3:], " ")})
+		procs = append(procs, snapshot.Proc{PID: pid, PPID: ppid, Stat: f[2], Args: strings.Join(f[3:], " ")})
 	}
 	return procs
 }
@@ -60,9 +61,7 @@ func startTimes(pids []int) map[int]string {
 	for i, p := range pids {
 		ids[i] = strconv.Itoa(p)
 	}
-	cmd := exec.Command("ps", "-o", "pid=,lstart=", "-p", strings.Join(ids, ","))
-	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
-	out, _ := cmd.Output()
+	out, _ := process.StartTimes(ids)
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 2 {
@@ -79,18 +78,18 @@ const snapshotFormat = "#{session_name}\t#{@ws_session}\t#{window_id}\t#{window_
 
 // captureSnapshots saves each running wisp session's snapshot when it
 // changed, and marks stopped the sessions this tmux server lost.
-func captureSnapshots(st *store.Store, procs []restore.Proc) {
-	server, err := tmux.Output("display-message", "-p", "#{start_time}")
+func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
+	server, err := tmux.DisplayMessage("", "#{start_time}")
 	if err != nil || server == "" {
 		return // tmux isn't running: the last snapshot stands
 	}
-	out, err := tmux.Output("list-panes", "-a", "-F", snapshotFormat)
+	out, err := tmux.ListAllPanes(snapshotFormat)
 	if err != nil {
 		return
 	}
-	snaps := map[string]*restore.Snapshot{} // by wisp session id
-	lastWindow := map[string]string{}       // the tmux window each session's last snapshot window came from
-	live := map[string]bool{}               // running sessions by id, so one renamed in tmux still runs
+	snaps := map[string]*snapshot.Snapshot{} // by wisp session id
+	lastWindow := map[string]string{}        // the tmux window each session's last snapshot window came from
+	live := map[string]bool{}                // running sessions by id, so one renamed in tmux still runs
 	var order []string
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
@@ -112,17 +111,17 @@ func captureSnapshots(st *store.Store, procs []restore.Proc) {
 		snap, ok := snaps[sid]
 		if !ok {
 			act, _ := strconv.ParseInt(f[11], 10, 64)
-			snap = &restore.Snapshot{Server: server, Activity: time.Unix(act, 0).UTC()}
+			snap = &snapshot.Snapshot{Server: server, Activity: time.Unix(act, 0).UTC()}
 			snaps[sid] = snap
 			order = append(order, sid)
 		}
 		if lastWindow[sid] != winID {
-			snap.Windows = append(snap.Windows, restore.Window{Name: winName, Layout: f[4], Active: f[5] == "1"})
+			snap.Windows = append(snap.Windows, snapshot.Window{Name: winName, Layout: f[4], Active: f[5] == "1"})
 			lastWindow[sid] = winID
 		}
 		pid, _ := strconv.Atoi(f[9])
 		w := &snap.Windows[len(snap.Windows)-1]
-		w.Panes = append(w.Panes, restore.Pane{ID: wsPane, Dir: f[8], Command: restore.ForegroundCommand(pid, procs), Active: f[10] == "1"})
+		w.Panes = append(w.Panes, snapshot.Pane{ID: wsPane, Dir: f[8], Command: snapshot.ForegroundCommand(pid, procs), Active: f[10] == "1"})
 	}
 	for _, sid := range order {
 		_, err := session.Save(st, sid, *snaps[sid])
@@ -133,8 +132,8 @@ func captureSnapshots(st *store.Store, procs []restore.Proc) {
 
 // clearExitedOwners forgets the resume command of each live pane whose
 // agent has exited while tmux runs, so a Claude you quit isn't revived.
-func clearExitedOwners(st *store.Store, procs []restore.Proc, live map[string]tmux.Pane) {
-	recs, err := status.Recorded(st)
+func clearExitedOwners(st *sqlite.Store, procs []snapshot.Proc, live map[string]tmux.Pane) {
+	recs, err := agent.Recorded(st)
 	if err != nil {
 		return
 	}
@@ -159,14 +158,14 @@ func clearExitedOwners(st *store.Store, procs []restore.Proc, live map[string]tm
 			continue // it exited after ps -A, perhaps with its pane: the next check tells
 		}
 		if !alive[r.OwnerPID] || (r.OwnerStarted != "" && !sameStart(r.OwnerStarted, now)) {
-			logErr("clearing the resume of "+r.PaneID, status.ClearResume(st, r.PaneID))
+			logErr("clearing the resume of "+r.PaneID, agent.ClearResume(st, r.PaneID))
 		}
 	}
 }
 
 // keepRestore is the status check's part in restore: it saves snapshots
 // and forgets the resume commands of agents that exited.
-func keepRestore(st *store.Store) {
+func keepRestore(st *sqlite.Store) {
 	procs := processes()
 	captureSnapshots(st, procs)
 	panes, err := tmux.ListPanes()
@@ -193,7 +192,7 @@ func RunSnapshot(args []string) {
 
 // recordClaude records `claude --resume <id>` for the pane on SessionStart.
 // Subagents and -p runs aren't recorded.
-func recordClaude(st *store.Store, target string, in claude.Input) {
+func recordClaude(st *sqlite.Store, target string, in claude.Input) {
 	if in.AgentType != "" || in.SessionID == "" {
 		return
 	}
@@ -203,11 +202,11 @@ func recordClaude(st *store.Store, target string, in claude.Input) {
 	}
 	// ps gives a command line, not argv: an argument with a space in it
 	// comes back split.
-	owner, args := restore.AgentArgs(os.Getppid(), p.PID, processes())
+	owner, args := claudeh.AgentArgs(os.Getppid(), p.PID, processes())
 	if owner == 0 {
 		return
 	}
-	cmd, ok := restore.ClaudeResume(args, in.SessionID)
+	cmd, ok := claudeh.ClaudeResume(args, in.SessionID)
 	if !ok {
 		return
 	}
@@ -215,7 +214,7 @@ func recordClaude(st *store.Store, target string, in claude.Input) {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	logErr("recording the resume command", status.SetResume(st, p.WsPane, status.Resume{
+	logErr("recording the resume command", agent.SetResume(st, p.WsPane, agent.Resume{
 		Command: cmd, Cwd: cwd, OwnerPID: owner, OwnerStarted: startTimes([]int{owner})[owner],
 	}))
 }
@@ -278,15 +277,15 @@ func setResume(target string, args []string) {
 		return // not a wisp session
 	}
 	if clear {
-		if err := status.DeclineResume(st, p.WsPane); err != nil {
+		if err := agent.DeclineResume(st, p.WsPane); err != nil {
 			fatal("%v", err)
 		}
 		return
 	}
 	if owner == 0 {
-		owner, _ = restore.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
+		owner, _ = claudeh.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
 	}
-	if err := status.SetResume(st, p.WsPane, status.Resume{
+	if err := agent.SetResume(st, p.WsPane, agent.Resume{
 		Command: cmd, Cwd: cwd, OwnerPID: owner, OwnerStarted: startTimes([]int{owner})[owner],
 	}); err != nil {
 		fatal("%v", err)
@@ -297,7 +296,7 @@ func setResume(target string, args []string) {
 type agentStart struct {
 	tmuxPane string
 	paneID   string
-	plan     restore.Plan
+	plan     snapshot.Plan
 	fresh    string // the command to start fresh if a resume fails
 	reason   string // why it starts fresh, for the summary
 }
@@ -333,14 +332,14 @@ func plural(n int, one, many string) string {
 
 // loadRecords reads every resume record of the given sessions, marking
 // gone transcripts and the duplicates of a conversation.
-func loadRecords(st *store.Store, sessionIDs []string) map[string]*restore.Record {
-	recs := map[string]*restore.Record{}
-	var list []*restore.Record
+func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record {
+	recs := map[string]*agent.Record{}
+	var list []*agent.Record
 	for _, sid := range sessionIDs {
-		rs, _ := status.SessionResumes(st, sid)
+		rs, _ := agent.SessionResumes(st, sid)
 		for _, r := range rs {
-			a, _ := status.GetAgent(st, r.PaneID)
-			rec := &restore.Record{PaneID: r.PaneID, SessionID: a.SessionID, Command: r.Command, Cwd: r.Cwd,
+			a, _ := agent.Get(st, r.PaneID)
+			rec := &agent.Record{PaneID: r.PaneID, SessionID: a.SessionID, Command: r.Command, Cwd: r.Cwd,
 				Tried: r.RestoreState != ""}
 			if a.TranscriptPath != "" {
 				if _, err := os.Stat(a.TranscriptPath); err != nil {
@@ -354,22 +353,22 @@ func loadRecords(st *store.Store, sessionIDs []string) map[string]*restore.Recor
 	}
 	// Agents running now keep their conversations.
 	live, _ := tmux.ListPanes()
-	running, _ := status.Recorded(st)
+	running, _ := agent.Recorded(st)
 	for _, r := range running {
 		if recs[r.PaneID] != nil || !isLive(r, live) {
 			continue
 		}
-		if a, _ := status.GetAgent(st, r.PaneID); a.SessionID != "" {
-			list = append(list, &restore.Record{PaneID: r.PaneID, SessionID: a.SessionID, Live: true})
+		if a, _ := agent.Get(st, r.PaneID); a.SessionID != "" {
+			list = append(list, &agent.Record{PaneID: r.PaneID, SessionID: a.SessionID, Live: true})
 		}
 	}
-	restore.Dedupe(list)
+	agent.Dedupe(list)
 	return recs
 }
 
 // isLive reports whether a recorded pane is one of tmux's panes now: the
 // same %N, carrying the same @ws_pane (a new tmux server reuses %N).
-func isLive(r status.Resume, panes []tmux.Pane) bool {
+func isLive(r agent.Resume, panes []tmux.Pane) bool {
 	for _, p := range panes {
 		if p.ID == r.TmuxPane && p.WsPane == r.PaneID {
 			return true
@@ -386,7 +385,7 @@ func exists(p string) bool {
 // rebuild creates a session from its snapshot: its windows, splits and
 // layouts, each pane tagged with its old @ws_pane, [[windows]] commands
 // run, other commands typed but not run. Agents are returned to start.
-func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap restore.Snapshot, recs map[string]*restore.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
+func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, snap snapshot.Snapshot, recs map[string]*agent.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
 	w := members[0]
 	name := w.SessionName()
 	cfgWindows := map[string]string{}
@@ -442,25 +441,26 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 		} else if !w.InTask {
 			owner = w
 		}
-		plans := make([]restore.Plan, len(win.Panes))
+		plans := make([]snapshot.Plan, len(win.Panes))
 		for i, p := range win.Panes {
-			plans[i] = restore.PlanPane(base, p, recs[p.ID], root, cfgWindows, cfg.Restore.Allow, exists)
+			// omp has no adapter yet, so it gets Claude's WithoutResume.
+			start := agent.Start(recs[p.ID], cfg.Restore.Allow, claudeh.WithoutResume)
+			plans[i] = snapshot.PlanPane(base, p, start, root, cfgWindows, exists)
 		}
 		var out string
 		var err error
 		if wi == 0 {
-			args := []string{"new-session", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-s", name, "-n", win.Name, "-c", plans[0].Dir}
-			args = append(args, tmux.EnvArgs(sessionEnv(members))...)
-			if wd, ht := restore.LayoutSize(win.Layout); wd > 0 && ht > 0 {
-				args = append(args, "-x", strconv.Itoa(wd), "-y", strconv.Itoa(ht))
+			opts := tmux.NewSessionOptions{Name: name, Window: win.Name, Dir: plans[0].Dir, Format: "#{window_id}\t#{pane_id}", Env: sessionEnv(members)}
+			if wd, ht := snapshot.LayoutSize(win.Layout); wd > 0 && ht > 0 {
+				opts.Width, opts.Height = wd, ht
 			}
-			out, err = tmux.Output(args...)
+			out, err = tmux.NewSession(opts)
 			if err == nil {
 				_, firstPane, _ := strings.Cut(out, "\t")
 				err = keepAgentOut(name, firstPane, plans[0].Dir)
 			}
 		} else {
-			out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{window_id}\t#{pane_id}", "-t", tmux.SessionTarget(name), "-n", win.Name, "-c", plans[0].Dir)
+			out, err = tmux.NewWindow(name, win.Name, plans[0].Dir, "#{window_id}\t#{pane_id}")
 		}
 		if err != nil {
 			return starts, fmt.Errorf("creating %s:%s: %v", name, win.Name, err)
@@ -468,14 +468,14 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 		windowID, firstPane, _ := strings.Cut(out, "\t")
 		tmuxPanes := []string{firstPane}
 		for _, plan := range plans[1:] {
-			id, err := tmux.Output("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", windowID, "-c", plan.Dir)
+			id, err := tmux.SplitWindow(windowID, plan.Dir)
 			if err != nil {
 				return starts, fmt.Errorf("splitting %s:%s: %v", name, win.Name, err)
 			}
 			tmuxPanes = append(tmuxPanes, id)
 		}
 		if len(tmuxPanes) > 1 {
-			_ = tmux.Run("select-layout", "-t", windowID, win.Layout) // cosmetic: panes keep their default layout
+			_ = tmux.SelectLayout(windowID, win.Layout) // cosmetic: panes keep their default layout
 		}
 		activePane := ""
 		for i, p := range win.Panes {
@@ -484,28 +484,28 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			// The old agent is gone: mark the record before the pane is live
 			// again, so the 5-second check doesn't clear it as exited.
 			switch plan.Kind {
-			case restore.Resume:
+			case snapshot.Resume:
 				// Bookkeeping: a failed write is logged, and the rest of the
 				// session is still rebuilt, as before.
-				logErr("marking "+p.ID+" restored", status.MarkRestore(st, p.ID, status.RestoreTried))
-			case restore.Fresh:
-				logErr("clearing the resume of "+p.ID, status.ClearResume(st, p.ID))
+				logErr("marking "+p.ID+" restored", agent.MarkRestore(st, p.ID, agent.RestoreTried))
+			case snapshot.Fresh:
+				logErr("clearing the resume of "+p.ID, agent.ClearResume(st, p.ID))
 			}
 			logErr("tagging pane "+tp, tmux.SetPaneOption(tp, "@ws_pane", p.ID))
-			logErr("registering "+p.ID, status.Register(st, status.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}))
+			logErr("registering "+p.ID, pane.Register(st, pane.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}))
 			switch plan.Kind {
-			case restore.Run:
+			case snapshot.Run:
 				cmd := plan.Command
 				if owner != nil && hasSetup(owner) && waits[base] {
-					cmd = shellQuote(exe()) + " setup --wait " + shellQuote(owner.Address()) + " && " + cmd
+					cmd = shellQuote(process.Self()) + " setup --wait " + shellQuote(owner.Address()) + " && " + cmd
 				}
 				commands = append(commands, paneCommand{pane: tp, text: cmd, run: true})
-			case restore.Type:
+			case snapshot.Type:
 				commands = append(commands, paneCommand{pane: tp, text: plan.Command})
-			case restore.Resume, restore.Fresh:
+			case snapshot.Resume, snapshot.Fresh:
 				s := agentStart{tmuxPane: tp, paneID: p.ID, plan: plan}
 				if rec := recs[p.ID]; rec != nil {
-					s.fresh = restore.Join(restore.WithoutResume(rec.Command))
+					s.fresh = snapshot.Join(claudeh.WithoutResume(rec.Command))
 					switch {
 					case rec.Duplicate:
 						s.reason = "another pane has its conversation"
@@ -522,14 +522,14 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			}
 		}
 		if activePane != "" {
-			_ = tmux.Run("select-pane", "-t", activePane) // cosmetic: focus
+			_ = tmux.SelectPane(activePane) // cosmetic: focus
 		}
 		if win.Active {
 			activeWindow = windowID
 		}
 	}
 	if activeWindow != "" {
-		_ = tmux.Run("select-window", "-t", activeWindow) // cosmetic: focus
+		_ = tmux.SelectWindow(activeWindow) // cosmetic: focus
 	}
 	return starts, nil
 }
@@ -537,7 +537,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 // startAgents starts agents agentBatch at a time. Each resumed one (marked
 // tried by rebuild) is watched: if it exits within a few seconds, the pane gets
 // a fresh agent and the record is marked failed, so a crash never loops.
-func startAgents(st *store.Store, starts []agentStart, sum *summary) {
+func startAgents(st *sqlite.Store, starts []agentStart, sum *summary) {
 	for i, s := range starts {
 		if i > 0 && i%agentBatch == 0 {
 			time.Sleep(2 * time.Second)
@@ -546,13 +546,9 @@ func startAgents(st *store.Store, starts []agentStart, sum *summary) {
 			sum.problems = append(sum.problems, fmt.Sprintf("starting the agent in %s: %v", s.tmuxPane, err))
 			continue
 		}
-		if s.plan.Kind == restore.Resume {
+		if s.plan.Kind == snapshot.Resume {
 			sum.resumed++
-			cmd := exec.Command(exe(), "_watch-agent", s.paneID, s.tmuxPane, s.fresh)
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-			if cmd.Start() == nil {
-				_ = cmd.Process.Release() // only errors if already released; the child runs on
-			}
+			_ = process.SpawnDetached([]string{process.Self(), "_watch-agent", s.paneID, s.tmuxPane, s.fresh}) // best effort
 		} else {
 			sum.fresh = append(sum.fresh, s.reason)
 		}
@@ -565,7 +561,7 @@ func RunWatchAgent(args []string) {
 		os.Exit(1)
 	}
 	foreground := func() (string, error) {
-		return tmux.Output("display-message", "-p", "-t", args[1], "#{pane_current_command}")
+		return tmux.DisplayMessage(args[1], "#{pane_current_command}")
 	}
 	if !resumeFailed(foreground, time.Now, time.Sleep) {
 		return
@@ -575,10 +571,10 @@ func RunWatchAgent(args []string) {
 		return
 	}
 	defer st.Close()
-	if r, _ := status.GetResume(st, args[0]); r.RestoreState != status.RestoreTried {
+	if r, _ := agent.GetResume(st, args[0]); r.RestoreState != agent.RestoreTried {
 		return // re-recorded since: the resume worked
 	}
-	logErr("marking the restore failed", status.MarkRestore(st, args[0], status.RestoreFailed))
+	logErr("marking the restore failed", agent.MarkRestore(st, args[0], agent.RestoreFailed))
 	if args[2] != "" {
 		logErr("starting a fresh agent", runIn(args[1], args[2]))
 	}
@@ -636,9 +632,9 @@ func resumeFailed(foreground func() (string, error), now func() time.Time, sleep
 // restorable lists the sessions that were running when tmux died: they
 // have a snapshot from the server that died last, weren't stopped or
 // archived, and aren't running now.
-func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*task.Worktree, []string) {
+func restorable(st *sqlite.Store) (map[string]snapshot.Snapshot, map[string][]*task.Worktree, []string) {
 	rows, _ := session.All(st)
-	current, _ := tmux.Output("display-message", "-p", "#{start_time}")
+	current, _ := tmux.DisplayMessage("", "#{start_time}")
 	lastDead := session.LastDeadServer(rows, current)
 	all, _ := task.List(st)
 	bySession := map[string]*task.Worktree{}
@@ -647,7 +643,7 @@ func restorable(st *store.Store) (map[string]restore.Snapshot, map[string][]*tas
 			bySession[w.TaskID] = w
 		}
 	}
-	snaps := map[string]restore.Snapshot{}
+	snaps := map[string]snapshot.Snapshot{}
 	ws := map[string][]*task.Worktree{}
 	var skipped []string
 	for _, r := range rows {
@@ -696,7 +692,7 @@ func resumeAll(noAttach bool) {
 		}
 		return
 	}
-	order := restore.Order(snaps)
+	order := snapshot.Order(snaps)
 	recs := loadRecords(st, order)
 	var starts []agentStart
 	for _, sid := range order {
@@ -741,18 +737,13 @@ func firstRestored(order []string, ws map[string][]*task.Worktree) string {
 
 // buildSession creates a task's session that isn't running: from its
 // snapshot when it has one, else from [[windows]], laid out as taskWindows
-// lays out a task. It runs each worktree's session hooks around it, tags it
-// and reruns failed setup. Agents are returned, not started.
-func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree, snap *restore.Snapshot, recs map[string]*restore.Record) ([]agentStart, error) {
+// lays out a task. It tags it and reruns failed setup. Agents are returned,
+// not started.
+func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, snap *snapshot.Snapshot, recs map[string]*agent.Record) ([]agentStart, error) {
 	w := members[0]
-	for _, m := range members {
-		if err := runHooks("before-session-create", cfg, cfg.RepoHooks(m.Repo), m.Path, setupEnv(cfg, m)); err != nil {
-			return nil, err
-		}
-	}
 	runs := map[*task.Worktree]int64{}
 	for _, m := range members {
-		if setup.NeedsRerun(st, m.ID) {
+		if setupruns.NeedsRerun(st, m.ID) {
 			runs[m] = beginSetup(st, cfg, m)
 		}
 	}
@@ -762,7 +753,7 @@ func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree,
 	if snap != nil && len(snap.Windows) > 0 {
 		starts, err = rebuild(st, cfg, members, *snap, recs, hasSetup)
 	} else {
-		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(members), taskWindows(cfg, members, exe(), hasSetup))
+		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(members), taskWindows(cfg, members, process.Self(), hasSetup))
 	}
 	if err != nil {
 		return starts, err
@@ -777,17 +768,7 @@ func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree,
 			}
 		}
 	}
-	for _, m := range members {
-		if err := runHooks("after-session-create", cfg, cfg.RepoHooks(m.Repo), m.Path, setupEnv(cfg, m)); err != nil {
-			return starts, err
-		}
-	}
 	return starts, nil
-}
-
-func runHooks(event string, cfg *config.Config, repoHooks map[string][]string, dir string, env hook.Env) error {
-	global, repo := hook.Resolve(event, cfg.Hooks, repoHooks)
-	return hook.Run(global, repo, dir, env)
 }
 
 // runIn types a command into a pane and runs it.

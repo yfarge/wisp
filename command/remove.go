@@ -1,36 +1,40 @@
 package command
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"wisp/common/actor"
 	"wisp/config"
-	"wisp/event"
+	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-repo/repo"
+	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-task/task"
+	"wisp/domain-worktree/trash"
+	"wisp/domain-worktree/worktree"
+	"wisp/gateway/git"
+	"wisp/gateway/process"
+	"wisp/gateway/scripts"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 	"wisp/log"
 	"wisp/pick"
-	"wisp/setup"
-	"wisp/store"
-	"wisp/task"
-	"wisp/tmux"
-	"wisp/worktree"
 )
 
 const removeUsage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"
 
 // RunRemove is `wisp remove <task>[/<repo>] [--force] [--delete-branch]`:
 // <task> removes the whole task, <task>/<repo> one repo's worktree (the
-// last one takes the task with it). For each worktree it stops the
-// session, or the repo's windows, runs the hooks, stops whatever listens
-// in the task's port block once the task goes, removes the worktree and
-// its folder, and deletes the record, which frees the number. The branch
+// last one takes the task with it). For each worktree it runs teardown,
+// stops the session, or the repo's windows, stops whatever listens in the
+// task's port block once the task goes, removes the worktree and its
+// folder, and deletes the record, which frees the number. The branch
 // stays unless --delete-branch, and only if it's merged into the base
 // branch (as the remote has it), its upstream or the remote's default
 // branch. --task, which removing a whole task once needed, is taken and
@@ -52,11 +56,11 @@ func RunRemove(args []string) {
 	t := mustChange(st, cfg, args[0])
 	if isAgent() {
 		if force || allowUnpushed {
-			refuseAgent("force a remove")
+			refuseAgent("worktree", "force-remove")
 		}
 		// The last worktree takes the task with it.
 		if t.Worktree == nil || len(t.Members) <= 1 {
-			refuseAgent("remove a whole task, or its last worktree")
+			refuseAgent("task", "remove")
 		}
 		if err := agentMayRemove(st, currentActor(st), t); err != nil {
 			fatal("%v", err)
@@ -96,7 +100,7 @@ func RunRemove(args []string) {
 	sessionGoes := len(targets) >= len(remaining)
 	if tmux.CurrentSession() == sessionName && (sessionGoes || closesOwnWindow(targets)) {
 		if sessionGoes {
-			if err := tmux.SwitchToLast(); err != nil {
+			if err := tmux.SwitchToLast(""); err != nil {
 				fatal("failed to switch away from session: %v", err)
 			}
 		}
@@ -109,19 +113,19 @@ func RunRemove(args []string) {
 		return
 	}
 	for _, w := range targets {
-		cleanup(w.Address(), deleteBranch)
+		cleanup(cfg, w.Address(), deleteBranch)
 	}
 }
 
 // agentMayRemove lets an agent remove a worktree only from its own task,
 // and only one that task's agent added: the newest worktree_added event
 // for the repo in the task must be by an agent of that task.
-func agentMayRemove(st *store.Store, actor event.Actor, t target) error {
+func agentMayRemove(st *sqlite.Store, by actor.Actor, t target) error {
 	w := t.Worktree
-	if actor.Task != t.Task.Name {
-		return fmt.Errorf("agents can't remove another task's worktree; ask the user")
+	if by.Task != t.Task.Name {
+		return fmt.Errorf("agents can't remove another task's worktree: it's outside their task; ask the user")
 	}
-	added, err := event.Find(st, event.WorktreeAdded, "", w.RepoName)
+	added, err := eventlog.Find(st.DB, eventlog.WorktreeAdded, "", w.RepoName)
 	if err != nil {
 		return err
 	}
@@ -130,7 +134,7 @@ func agentMayRemove(st *store.Store, actor event.Actor, t target) error {
 			continue
 		}
 		// Its task's name then, whatever it's called now.
-		if e.Actor.Kind == event.Agent && e.Actor.Task == e.Task {
+		if e.Actor.Kind == actor.Agent && e.Actor.Task == e.Task {
 			return nil
 		}
 		break
@@ -175,12 +179,12 @@ func refuseRemove(name string, dirty, unpushed int, checkErr error, force bool) 
 // no remote has. err says git couldn't tell, which is no reason to think
 // nothing would be lost.
 func gitUnsaved(path string) (dirty, unpushed int, err error) {
-	out, err := exec.Command("git", "-C", path, "status", "--porcelain").Output()
+	out, err := git.StatusPorcelain(path)
 	if err != nil {
 		return 0, 0, fmt.Errorf("git status: %v", gitErr(err))
 	}
 	dirty = countLines(string(out))
-	out, err = exec.Command("git", "-C", path, "rev-list", "--count", "HEAD", "--not", "--remotes").Output()
+	out, err = git.UnpushedCount(path)
 	if err != nil {
 		return 0, 0, fmt.Errorf("git rev-list: %v", gitErr(err))
 	}
@@ -192,16 +196,13 @@ func gitUnsaved(path string) (dirty, unpushed int, err error) {
 
 // onBranch reports whether a worktree's HEAD is on a branch, not detached.
 func onBranch(path string) bool {
-	return exec.Command("git", "-C", path, "symbolic-ref", "-q", "HEAD").Run() == nil
+	return git.OnBranch(path)
 }
 
 // gitErr is git's own message when it gave one.
 func gitErr(err error) string {
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		if msg := lastLine(strings.TrimSpace(string(exit.Stderr))); msg != "" {
-			return msg
-		}
+	if msg := lastLine(git.Stderr(err)); msg != "" {
+		return msg
 	}
 	return err.Error()
 }
@@ -227,12 +228,13 @@ func RunCleanup(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp _cleanup <name>… [--delete-branch]")
 		os.Exit(1)
 	}
+	cfg := loadConfig()
 	for _, name := range args {
 		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), name)
 		onFatal = func(msg string) {
-			_ = tmux.Run("display-message", "-d", "0", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
+			_ = tmux.ShowMessageUntilKey("", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
 		}
-		cleanup(name, deleteBranch)
+		cleanup(cfg, name, deleteBranch)
 	}
 }
 
@@ -245,13 +247,12 @@ func spawnCleanup(names []string, flags []string) {
 	fmt.Printf("wisp: finishing in the background (log: %s)\n", cleanupLog())
 }
 
-func cleanup(name string, deleteBranch bool) {
+func cleanup(cfg *config.Config, name string, deleteBranch bool) {
 	st := openStore()
 	defer st.Close()
-	cfg := loadConfig()
 	ws := mustWorktree(st, cfg, name)
 	// Before the session goes, and with it the pane this may run in.
-	actor := currentActor(st)
+	by := currentActor(st)
 	if err := refuseOldLayout(cfg, target{Worktree: ws}); err != nil {
 		fatal("%v", err)
 	}
@@ -261,24 +262,21 @@ func cleanup(name string, deleteBranch bool) {
 	sessionName := ws.SessionName()
 	log.Debug("cleaning up worktree", "name", name, "session", sessionName, "worktree", ws.Path)
 
-	hookEnv := setupEnv(cfg, ws)
-	repoHooks := cfg.RepoHooks(ws.Repo)
 	isWorktree := worktree.IsWorktree(ws.Path)
 
-	// Hooks run in the worktree while it's there, else here.
-	hookDir := ws.Path
+	// Teardown runs in the worktree while it's there, else here.
+	teardownDir := ws.Path
 	if !worktree.Exists(ws.Path) {
-		hookDir, _ = os.Getwd()
+		teardownDir, _ = os.Getwd()
 	}
 
-	// Read while the worktree is there: the repo, where the after-* hooks
-	// run (remove is often run from inside the worktree, which goes to the
-	// trash), and the branch, for --delete-branch. A worktree deleted by
-	// hand is still registered in its repo, if the repo can be found, and
-	// the registration names its branch.
+	// Read while the worktree is there: the repo, which git forgets the
+	// worktree in, and the branch, for --delete-branch. A worktree deleted
+	// by hand is still registered in its repo, if the repo can be found,
+	// and the registration names its branch.
 	branch, repoDir := "", ""
 	if isWorktree {
-		repoDir = mainCheckout(ws.Path)
+		repoDir = repo.MainCheckout(ws.Path)
 		if repoDir == "" {
 			repoDir = findRepoOf(st, ws) // git has lost track of the worktree
 		}
@@ -291,12 +289,7 @@ func cleanup(name string, deleteBranch bool) {
 			branch = worktree.MissingBranch(repoDir, ws.Path)
 		}
 	}
-	afterDir := repoDir
-	if afterDir == "" {
-		afterDir, _ = os.UserHomeDir()
-	}
-
-	if err := runHooks("before-worktree-remove", cfg, repoHooks, hookDir, hookEnv); err != nil {
+	if err := scripts.Run("teardown", cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws)); err != nil {
 		fatal("%v", err)
 	}
 	// A task's session stays while other repos are in it; only this repo's
@@ -308,18 +301,11 @@ func cleanup(name string, deleteBranch bool) {
 			others = len(members) - 1
 		}
 	}
-	sessionEnded := false
 	if tmux.SessionExists(sessionName) {
 		if others > 0 {
 			closeRepoWindows(sessionName, ws.RepoName)
-		} else {
-			if err := runHooks("before-session-remove", cfg, repoHooks, hookDir, hookEnv); err != nil {
-				fatal("%v", err)
-			}
-			if err := tmux.KillSession(sessionName); err != nil {
-				fatal("failed to kill tmux session: %v", err)
-			}
-			sessionEnded = true
+		} else if err := tmux.KillSession(sessionName); err != nil {
+			fatal("failed to kill tmux session: %v", err)
 		}
 	}
 
@@ -335,7 +321,7 @@ func cleanup(name string, deleteBranch bool) {
 	// deletes it in the background.
 	trashed := false
 	if worktree.Exists(ws.Path) && insideRoots(cfg, ws.Path) {
-		if _, err := worktree.Trash(ws.Path, trashDirFor(cfg, ws.Path), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
+		if _, err := trash.Trash(ws.Path, trashDirFor(cfg, ws.Path), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", ws.Path, err)
 		} else {
 			trashed = true
@@ -381,28 +367,20 @@ func cleanup(name string, deleteBranch bool) {
 		fmt.Fprintf(os.Stderr, "wisp: kept branch: the worktree is gone, and git no longer records which branch it had\n")
 	}
 
-	if err := setup.RemoveLogs(st, ws.ID); err != nil {
+	if err := setupruns.RemoveLogs(st, ws.ID); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: removing setup logs: %v\n", err)
 	}
 	if err := task.Delete(st, ws); err != nil {
 		fatal("failed to delete worktree record: %v", err)
 	}
-	recordEvent(st, actor, event.Event{Kind: event.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID, Repo: ws.RepoName})
+	recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID, Repo: ws.RepoName})
 	if others == 0 {
-		recordEvent(st, actor, event.Event{Kind: event.TaskRemoved, Task: ws.TaskName, TaskID: ws.TaskID})
+		recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskRemoved, Task: ws.TaskName, TaskID: ws.TaskID})
 	}
 
 	if ws.InTask && others == 0 && insideRoots(cfg, ws.Folder) {
 		records, _ := task.List(st)
 		removeTaskFolder(ws.Folder, records)
-	}
-	if sessionEnded {
-		if err := runHooks("after-session-remove", cfg, repoHooks, afterDir, hookEnv); err != nil {
-			fatal("%v", err)
-		}
-	}
-	if err := runHooks("after-worktree-remove", cfg, repoHooks, afterDir, hookEnv); err != nil {
-		fatal("%v", err)
 	}
 	if trashed {
 		startPurge(cfg)
@@ -430,20 +408,20 @@ func insideDir(path, root string) bool {
 // the folder a repo with no origin is keyed by, the repo you're in if it's
 // the worktree's, or the repo of another of its worktrees whose folder
 // is there. "" when none is.
-func findRepoOf(st *store.Store, ws *task.Worktree) string {
+func findRepoOf(st *sqlite.Store, ws *task.Worktree) string {
 	if ws.Repo == "" {
 		return "" // a record from before repos with no origin were keyed by folder
 	}
 	if filepath.IsAbs(ws.Repo) && worktree.IsMainCheckout(ws.Repo) {
 		return ws.Repo
 	}
-	if dir := mainCheckout("."); dir != "" && repoOf(dir) == ws.Repo {
+	if dir := repo.MainCheckout("."); dir != "" && repo.Of(dir) == ws.Repo {
 		return dir
 	}
 	all, _ := task.List(st)
 	for _, w := range all {
 		if w.ID != ws.ID && w.Repo == ws.Repo && worktree.IsWorktree(w.Path) {
-			if dir := mainCheckout(w.Path); dir != "" {
+			if dir := repo.MainCheckout(w.Path); dir != "" {
 				return dir
 			}
 		}
@@ -451,19 +429,10 @@ func findRepoOf(st *store.Store, ws *task.Worktree) string {
 	return ""
 }
 
-// mainCheckout is the repo a worktree belongs to.
-func mainCheckout(wt string) string {
-	out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
-	if err != nil {
-		return ""
-	}
-	return filepath.Dir(strings.TrimSpace(string(out)))
-}
-
 // stopListeners stops the processes listening in a number's port block.
 func stopListeners(number int) {
 	base := 20000 + 10*number
-	out, err := exec.Command("lsof", "-nP", "-t", fmt.Sprintf("-iTCP:%d-%d", base, base+9), "-sTCP:LISTEN").Output()
+	out, err := process.Listening(base)
 	if err != nil {
 		return // nothing listens
 	}
@@ -478,14 +447,14 @@ func stopListeners(number int) {
 
 // closeRepoWindows closes a repo's repo:window windows in a task's session.
 func closeRepoWindows(session, repo string) {
-	out, err := tmux.Output("list-windows", "-t", tmux.SessionTarget(session), "-F", "#{window_id}\t#{window_name}")
+	out, err := tmux.ListWindows(session, "#{window_id}\t#{window_name}")
 	if err != nil {
 		return
 	}
 	for _, line := range strings.Split(out, "\n") {
 		id, name, _ := strings.Cut(line, "\t")
 		if isRepoWindow(name, repo) {
-			if err := tmux.Run("kill-window", "-t", id); err != nil {
+			if err := tmux.KillWindow(id); err != nil {
 				fmt.Printf("wisp: couldn't close window %s: %v\n", name, err)
 			}
 		}

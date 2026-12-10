@@ -4,20 +4,19 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"wisp/config"
-	"wisp/event"
-	"wisp/hook"
-	"wisp/setup"
-	"wisp/status"
-	"wisp/store"
-	"wisp/task"
-	"wisp/tmux"
+	eventlog "wisp/domain-platform-events/log"
+	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-status/status"
+	"wisp/domain-task/task"
+	"wisp/gateway/process"
+	"wisp/gateway/scripts"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 )
 
 const setupWindow = "setup"
@@ -43,7 +42,7 @@ func RunSetup(args []string) {
 	case len(args) == 2 && args[0] == "--wait":
 		st := openStore()
 		w := mustWorktree(st, loadConfig(), args[1])
-		err := setup.Wait(st, w.ID, time.Second, os.Stdout)
+		err := setupruns.Wait(st, w.ID, time.Second, os.Stdout)
 		st.Close()
 		if err != nil {
 			fatal("%v", err)
@@ -79,7 +78,7 @@ func rerun(name string) {
 	}
 }
 
-func rerunOne(st *store.Store, cfg *config.Config, w *task.Worktree) error {
+func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 	cmds := cfg.SetupFor(w.Repo)
 	if len(cmds) == 0 {
 		fmt.Printf("wisp: no setup configured for %s (add setup = [...] to config.toml)\n", w.Address())
@@ -91,10 +90,10 @@ func rerunOne(st *store.Store, cfg *config.Config, w *task.Worktree) error {
 		if tmux.WindowExists(session, setupWindowName(w)) {
 			return fmt.Errorf("the setup window is already open in %s:%s (press r there to retry)", session, setupWindowName(w))
 		}
-		if state, _ := setupStateOf(st, w); state == setup.Running {
+		if state, _ := setupStateOf(st, w); state == setupruns.Running {
 			return fmt.Errorf("setup is already running for %s (wisp setup in a terminal)", w.Address())
 		}
-		id, err := setup.Begin(st, w)
+		id, err := beginSetupRun(st, w)
 		if err != nil {
 			return err
 		}
@@ -107,20 +106,20 @@ func rerunOne(st *store.Store, cfg *config.Config, w *task.Worktree) error {
 
 	// No session: it runs right here, holding the lock so that a second
 	// wisp setup can't run beside it and the picker shows it running.
-	release, err := setup.Lock(st, w.ID)
-	if errors.Is(err, setup.ErrRunning) {
+	release, err := setupruns.Lock(st, w.ID)
+	if errors.Is(err, setupruns.ErrRunning) {
 		return fmt.Errorf("setup is already running for %s", w.Address())
 	}
 	if err != nil {
 		return err
 	}
 	defer release()
-	id, err := setup.Begin(st, w)
+	id, err := beginSetupRun(st, w)
 	if err != nil {
 		return err
 	}
 	started := time.Now()
-	r, err := setup.Execute(st, id, cmds, setupEnv(cfg, w), os.Stdout)
+	r, err := setupruns.Execute(st, id, cmds, setupEnv(cfg, w), os.Stdout)
 	if err != nil {
 		return err
 	}
@@ -133,15 +132,15 @@ func rerunOne(st *store.Store, cfg *config.Config, w *task.Worktree) error {
 
 // setupStateOf is where a worktree's latest setup stands, counting its
 // setup window: the picker, wisp info and wisp setup all ask this.
-func setupStateOf(st *store.Store, w *task.Worktree) (setup.State, *setup.Run) {
-	return setup.StateOf(st, w.ID, func() bool {
+func setupStateOf(st *sqlite.Store, w *task.Worktree) (setupruns.State, *setupruns.Run) {
+	return setupruns.StateOf(st, w.ID, func() bool {
 		return tmux.WindowExists(w.SessionName(), setupWindowName(w))
 	})
 }
 
 // setupFailed reports whether setup needs you: a command failed, or the
 // run ended without finishing.
-func setupFailed(s setup.State) bool { return s == setup.Failed || s == setup.Died }
+func setupFailed(s setupruns.State) bool { return s == setupruns.Failed || s == setupruns.Died }
 
 // runInWindow is the setup window's process. On success it exits and the
 // window closes; on failure it waits for r (retry) or q (close).
@@ -164,7 +163,7 @@ func runInWindow(id int64, name string) {
 	for {
 		setStatus(status.Working, "")
 		started := time.Now()
-		r, err := setup.Execute(st, id, cmds, env, os.Stdout)
+		r, err := setupruns.Execute(st, id, cmds, env, os.Stdout)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 			waitKey("q close")
@@ -181,7 +180,7 @@ func runInWindow(id int64, name string) {
 			setStatus(status.None, "")
 			os.Exit(1)
 		}
-		if id, err = setup.Begin(st, w); err != nil {
+		if id, err = beginSetupRun(st, w); err != nil {
 			fatal("%v", err)
 		}
 	}
@@ -189,23 +188,18 @@ func runInWindow(id int64, name string) {
 
 // recordSetup logs a finished setup run: its exit code and how long its
 // commands took.
-func recordSetup(st *store.Store, w *task.Worktree, r *setup.Run, took time.Duration) {
+func recordSetup(st *sqlite.Store, w *task.Worktree, r *setupruns.Run, took time.Duration) {
 	if r == nil || r.ExitCode == nil {
 		return
 	}
-	recordEvent(st, currentActor(st), event.Event{Kind: event.SetupFinished, Task: w.TaskName, TaskID: w.TaskID, Repo: w.RepoName,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.SetupFinished, Task: w.TaskName, TaskID: w.TaskID, Repo: w.RepoName,
 		Detail: map[string]any{"exit": *r.ExitCode, "seconds": took.Round(time.Millisecond).Seconds()}})
 }
 
 // waitKey shows the keys and reads one keypress, without needing Enter.
 func waitKey(keys string) byte {
 	fmt.Printf("\033[7m %s \033[0m ", keys)
-	stty := func(args ...string) (string, error) {
-		cmd := exec.Command("stty", args...)
-		cmd.Stdin = os.Stdin
-		out, err := cmd.Output()
-		return strings.TrimSpace(string(out)), err
-	}
+	stty := process.Stty
 	if saved, err := stty("-g"); err == nil {
 		if _, err := stty("-icanon", "-echo", "min", "1"); err == nil {
 			defer func() { _, _ = stty(saved) }() // best-effort terminal restore; nowhere to report it
@@ -230,30 +224,48 @@ func waitKey(keys string) byte {
 // beginSetup records a run before the session is built, for wisp add and wisp
 // resume (0 when no setup is configured). It comes before the session's
 // windows so wait_for_setup windows find the run and wait for it.
-func beginSetup(st *store.Store, cfg *config.Config, w *task.Worktree) int64 {
+func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) int64 {
 	if len(cfg.SetupFor(w.Repo)) == 0 {
 		return 0
 	}
-	id, err := setup.Begin(st, w)
+	id, err := beginSetupRun(st, w)
 	if err != nil {
 		fatal("%v", err)
 	}
 	return id
 }
 
+// setupTarget is the worktree as the setup runs see it.
+func setupTarget(w *task.Worktree) *setupruns.Target {
+	return &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path, Number: w.Number}
+}
+
+// beginSetupRun records a setup run for w. It copies the number the run
+// assigned back to w, which setupEnv reads for WISP_NUMBER.
+func beginSetupRun(st *sqlite.Store, w *task.Worktree) (int64, error) {
+	t := setupTarget(w)
+	id, err := setupruns.Begin(st, t)
+	if err != nil {
+		return 0, err
+	}
+	w.Number = t.Number
+	return id, nil
+}
+
 func openSetupWindow(w *task.Worktree, id int64) error {
-	cmd := strings.Join([]string{shellQuote(exe()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Address())}, " ")
+	cmd := strings.Join([]string{shellQuote(process.Self()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Address())}, " ")
 	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.Path, cmd, passThroughEnv())
 }
 
-func setupEnv(cfg *config.Config, w *task.Worktree) hook.Env {
-	return hook.Env{
-		Name:         w.Name,
-		Repo:         w.Repo,
-		WorktreePath: w.Path,
-		SessionName:  w.SessionName(),
-		Exec:         cfg.Exec,
-		Number:       w.Number,
+func setupEnv(cfg *config.Config, w *task.Worktree) scripts.Env {
+	return scripts.Env{
+		Name:          w.Name,
+		Repo:          w.Repo,
+		WorktreePath:  w.Path,
+		SessionName:   w.SessionName(),
+		Exec:          cfg.Exec,
+		Number:        w.Number,
+		TaskDisplayID: w.TaskID,
 	}
 }
 
@@ -278,18 +290,6 @@ func passThroughEnv() map[string]string {
 		}
 	}
 	return env
-}
-
-// exe is this wisp binary, so windows run the same build.
-func exe() string {
-	p, err := os.Executable()
-	if err != nil {
-		return "wisp"
-	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
 }
 
 func shellQuote(s string) string {

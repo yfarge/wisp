@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // RunDB handles `wisp db <subcommand>`.
@@ -14,12 +14,12 @@ func RunDB(args []string) {
 		os.Exit(1)
 	}
 
-	path := store.DefaultPath()
+	path := sqlite.DefaultPath()
 	backup := ""
 	if len(args) == 2 {
 		backup = args[1]
 	} else {
-		latest, err := store.LatestBackup(path)
+		latest, err := sqlite.LatestBackup(path)
 		if err != nil {
 			fatal("%v", err)
 		}
@@ -28,7 +28,7 @@ func RunDB(args []string) {
 
 	// Not openStore: the database may be damaged, and its daily backup
 	// would become the newest backup, a copy of the database being replaced.
-	replaced, err := store.Restore(path, backup)
+	replaced, err := sqlite.Restore(path, backup)
 	if err != nil {
 		fatal("restoring %s: %v", backup, err)
 	}

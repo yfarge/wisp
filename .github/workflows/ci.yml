@@ -31,6 +31,16 @@ jobs:
         with:
           # renovate: datasource=github-releases depName=golangci/golangci-lint
           version: v2.15.0
+      - name: deplint (imports follow the rules, diagrams are current)
+        # The job sets GOOS=darwin so golangci-lint checks darwin code. deplint
+        # lists packages as darwin itself, so this step builds for the runner.
+        env:
+          GOOS: ""
+        run: |
+          go run ./tools/deplint lint
+          go run ./tools/deplint diagram
+          git diff --exit-code -- DEPENDENCIES.md '*.deplint.rules.yml' '*/README.md'
+          test -z "$(git status --porcelain -- DEPENDENCIES.md '*/README.md')" || { git status --porcelain -- DEPENDENCIES.md '*/README.md'; exit 1; }
       - name: shellcheck
         run: find scripts notifier -name '*.sh' -print0 | xargs -0 shellcheck -x -P SCRIPTDIR
 

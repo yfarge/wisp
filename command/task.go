@@ -9,13 +9,15 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/event"
-	"wisp/session"
-	"wisp/store"
-	"wisp/task"
+	eventlog "wisp/domain-platform-events/log"
+	repopkg "wisp/domain-repo/repo"
+	"wisp/domain-session/session"
+	"wisp/domain-task/task"
+	"wisp/domain-worktree/worktree"
+	"wisp/gateway/process"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 	"wisp/taskhook"
-	"wisp/tmux"
-	"wisp/worktree"
 )
 
 // winSpec is one window to open: its name, folder and command.
@@ -107,9 +109,7 @@ func openWindows(session, id string, env map[string]string, specs []winSpec) err
 		var out string
 		var err error
 		if i == 0 && !tmux.SessionExists(session) {
-			args := []string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-n", s.name, "-c", s.dir}
-			args = append(args, tmux.EnvArgs(env)...)
-			out, err = tmux.Output(append(args, tmux.TagArgs(session, id)...)...)
+			out, err = tmux.NewSession(tmux.NewSessionOptions{Name: session, Window: s.name, Dir: s.dir, Format: "#{pane_id}", Env: env, ID: id})
 			if err == nil {
 				err = keepAgentOut(session, out, s.dir)
 			}
@@ -118,7 +118,7 @@ func openWindows(session, id string, env map[string]string, specs []winSpec) err
 				_, err = tmux.KeepAgentOut(session)
 			}
 			if err == nil {
-				out, err = tmux.Output("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", tmux.SessionTarget(session), "-n", s.name, "-c", s.dir)
+				out, err = tmux.NewWindow(session, s.name, s.dir, "#{pane_id}")
 			}
 		}
 		if err != nil {
@@ -240,11 +240,11 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		inTask[m.RepoName] = true
 	}
 
-	current := mainCheckout(".")
+	current := repopkg.MainCheckout(".")
 	var memberRepos []string
 	for _, m := range members {
 		if worktree.IsWorktree(m.Path) {
-			if dir := mainCheckout(m.Path); dir != "" && !slices.Contains(memberRepos, dir) {
+			if dir := repopkg.MainCheckout(m.Path); dir != "" && !slices.Contains(memberRepos, dir) {
 				memberRepos = append(memberRepos, dir)
 			}
 		}
@@ -253,7 +253,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	if all, err := task.List(st); err == nil {
 		for _, w := range all {
 			if _, ok := known[w.RepoName]; !ok && worktree.IsWorktree(w.Path) {
-				if dir := mainCheckout(w.Path); dir != "" {
+				if dir := repopkg.MainCheckout(w.Path); dir != "" {
 					known[w.RepoName] = dir
 				}
 			}
@@ -274,7 +274,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			fatal("%v", err)
 		}
 		w := &task.Worktree{
-			Name: name, Repo: repoOf(dir), RepoName: repo, Path: filepath.Join(folder, repo),
+			Name: name, Repo: repopkg.Of(dir), RepoName: repo, Path: filepath.Join(folder, repo),
 			CreatedAt: time.Now().UTC(), TaskName: name, Folder: folder, InTask: true,
 		}
 		// The repo's worktree of the same name from the old layout holds
@@ -296,10 +296,6 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 	for _, w := range added {
 		dir := dirs[w]
-		env, hooks := setupEnv(cfg, w), cfg.RepoHooks(w.Repo)
-		if err := runHooks("before-worktree-create", cfg, hooks, dir, env); err != nil {
-			fatal("%v", err)
-		}
 		// The record comes before the worktree: a record that can't be
 		// saved then leaves no worktree or branch behind, and once both
 		// exist, wisp remove can clean up after any later step that fails.
@@ -324,13 +320,10 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// Recorded once the worktree is there: a failure before it
 		// leaves no task or worktree behind.
 		if newTask {
-			recordEvent(st, actor, event.Event{Kind: event.TaskCreated, Task: name, TaskID: w.TaskID})
+			recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskCreated, Task: name, TaskID: w.TaskID})
 			newTask = false
 		}
-		recordEvent(st, actor, event.Event{Kind: event.WorktreeAdded, Task: name, TaskID: w.TaskID, Repo: w.RepoName})
-		if err := runHooks("after-worktree-create", cfg, hooks, w.Path, env); err != nil {
-			fatal("%v", err)
-		}
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: w.TaskID, Repo: w.RepoName})
 		members = append(members, w)
 	}
 	if opt.Brief != "" && len(added) > 0 {
@@ -395,7 +388,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		if err := task.SetArchived(st, old[0].TaskID, false); err != nil {
 			fatal("%v", err)
 		}
-		recordEvent(st, actor, event.Event{Kind: event.TaskResumed, Task: name, TaskID: old[0].TaskID})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID})
 		row, _ := session.Get(st, old[0].TaskID)
 		starts, err := buildSession(st, cfg, old, row.Snapshot, loadRecords(st, []string{old[0].TaskID}))
 		if err != nil {
@@ -403,14 +396,6 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		}
 		startAgents(st, starts, &summary{})
 	}
-	if fresh {
-		for _, w := range added {
-			if err := runHooks("before-session-create", cfg, cfg.RepoHooks(w.Repo), w.Path, setupEnv(cfg, w)); err != nil {
-				fatal("%v", err)
-			}
-		}
-	}
-
 	// Setup begins before the windows, so wait_for_setup windows wait.
 	runs := map[*task.Worktree]int64{}
 	for _, w := range added {
@@ -418,7 +403,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 	hasRun := func(w *task.Worktree) bool { return runs[w] != 0 }
 	if fresh {
-		specs := taskWindows(cfg, members, exe(), hasRun)
+		specs := taskWindows(cfg, members, process.Self(), hasRun)
 		if opt.Brief != "" && !withBrief(specs, cfg.Restore.Allow, filepath.Join(folder, "BRIEF.md")) {
 			fmt.Println("wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
 		}
@@ -430,7 +415,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		}
 	} else {
 		for _, w := range added {
-			if err := openWindows(name, w.TaskID, nil, repoWindows(cfg, w, exe(), hasRun(w))); err != nil {
+			if err := openWindows(name, w.TaskID, nil, repoWindows(cfg, w, process.Self(), hasRun(w))); err != nil {
 				fatal("%v", err)
 			}
 		}
@@ -441,17 +426,6 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			if err := openSetupWindow(w, runs[w]); err != nil {
 				fatal("%v", err)
 			}
-		}
-	}
-	for _, w := range added {
-		env, hooks := setupEnv(cfg, w), cfg.RepoHooks(w.Repo)
-		if fresh {
-			if err := runHooks("after-session-create", cfg, hooks, w.Path, env); err != nil {
-				fatal("%v", err)
-			}
-		}
-		if err := runHooks("after-worktree-ready", cfg, hooks, w.Path, env); err != nil {
-			fatal("%v", err)
 		}
 	}
 	if agent {
@@ -491,10 +465,10 @@ func writeTaskSettings(cfg *config.Config, folder string) {
 		}
 		base = b
 	}
-	data, err := taskhook.TaskSettings(base, exe())
+	data, err := taskhook.TaskSettings(base, process.Self())
 	if err != nil && base != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: [task] settings %s: %v; the task's settings have only the hook router\n", cfg.Task.Settings, err)
-		data, err = taskhook.TaskSettings(nil, exe())
+		data, err = taskhook.TaskSettings(nil, process.Self())
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: the task's settings: %v\n", err)
@@ -521,7 +495,7 @@ func writeTaskSettings(cfg *config.Config, folder string) {
 // refuseRepoName keeps a task from being named like a repo, which would
 // make <task>/<repo> read either way round; in the old layout a repo's
 // worktrees also live in a folder named after it.
-func refuseRepoName(st *store.Store, name string, repos []string) error {
+func refuseRepoName(st *sqlite.Store, name string, repos []string) error {
 	taken := slices.Contains(repos, name)
 	if all, err := task.List(st); err == nil {
 		for _, w := range all {

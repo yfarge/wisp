@@ -3,15 +3,18 @@ package command
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
-	"wisp/restore"
-	"wisp/session"
-	"wisp/status"
-	"wisp/store"
-	"wisp/task"
+	"wisp/domain-agent/agent"
+	"wisp/domain-session/pane"
+	"wisp/domain-session/session"
+	"wisp/domain-session/snapshot"
+	"wisp/domain-status/status"
+	"wisp/domain-task/task"
+	"wisp/gateway/sqlite"
 )
 
 func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
@@ -24,7 +27,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		}
 		s.tmux("kill-session", "-t", "="+name)
 	}
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +39,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := session.Save(st, w.TaskID, restore.Snapshot{Server: server, Windows: []restore.Window{{Name: "backend:terminal"}}}); err != nil {
+		if _, err := session.Save(st, w.TaskID, snapshot.Snapshot{Server: server, Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -52,22 +55,47 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 }
 
 // When building the session fails after its agents were planned (here,
-// a failing after-session-create hook), resume still starts them: their
-// records are already marked tried, so a second resume would start them
-// fresh, without their conversations.
-func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
-	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n[hooks]\nafter-session-create = [\"test ! -e $HOME/fail-hooks || exit 4\"]\n")
+// tmux refuses to tag the rebuilt session), resume still starts them:
+// their records are already marked tried, so a second resume would start
+// them fresh, without their conversations.
+func TestResumeStartsTheAgentsEvenWhenBuildingFails(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n")
+	realTmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every call goes to the real tmux on the sandbox's server, except
+	// tagging a session once $HOME/fail-tmux exists.
+	s.write("bin/tmux", `#!/bin/sh
+if [ -e "$HOME/fail-tmux" ]; then
+	set=; tag=
+	for a in "$@"; do
+		case "$a" in
+		set-option) set=1 ;;
+		@ws_session) tag=1 ;;
+		esac
+	done
+	if [ -n "$set" ] && [ -n "$tag" ]; then
+		echo "tmux shim: refusing to tag the session" >&2
+		exit 1
+	fi
+fi
+exec `+realTmux+` "$@"
+`)
+	if err := os.Chmod(s.path("bin/tmux"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	s.tmux("kill-session", "-t", "=feat")
-	s.write("fail-hooks", "")
+	s.write("fail-tmux", "")
 	marker := s.path("agent-started")
-	agent := s.path("bin/agentx")
+	agentBin := s.path("bin/agentx")
 	s.write("bin/agentx", "#!/bin/sh\ntouch "+marker+"\n")
 
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,21 +103,27 @@ func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "backend:terminal", Panes: []restore.Pane{{ID: "p1", Dir: w.Path}}}}}
+	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}
 	if _, err := session.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.SetResume(st, "p1", status.Resume{Command: []string{agent, "--resume", "abc"}, Cwd: w.Path}); err != nil {
+	if err := agent.SetResume(st, "p1", agent.Resume{Command: []string{agentBin, "--resume", "abc"}, Cwd: w.Path}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
 
-	out, err := s.wisp(s.home, "resume", "--no-attach", "feat")
+	resume := exec.Command(s.bin, "resume", "--no-attach", "feat")
+	resume.Dir = s.home
+	resume.Env = append(append([]string{}, s.env...), "PATH="+s.path("bin")+":"+os.Getenv("PATH"))
+	out, err := resume.CombinedOutput()
 	if err == nil {
-		t.Fatalf("the failing hook went unreported:\n%s", out)
+		t.Fatalf("the failed build went unreported:\n%s", out)
+	}
+	if !strings.Contains(string(out), "refusing to tag") {
+		t.Fatalf("resume failed, but not where the shim fails it:\n%s", out)
 	}
 	s.waitFor("the agent to start", func() bool { return exists(marker) })
 }
@@ -216,7 +250,7 @@ func TestResumeFailedTellsASlowStartFromAnExit(t *testing.T) {
 func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,14 +260,14 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	record := func(pane, session, conversation string) {
-		if err := status.Register(st, status.Pane{ID: pane, SessionID: session}); err != nil {
+	record := func(paneID, session, conversation string) {
+		if err := pane.Register(st, pane.Pane{ID: paneID, SessionID: session}); err != nil {
 			t.Fatal(err)
 		}
-		if err := status.SetResume(st, pane, status.Resume{Command: []string{"claude", "--resume", conversation}}); err != nil {
+		if err := agent.SetResume(st, paneID, agent.Resume{Command: []string{"claude", "--resume", conversation}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := status.SaveAgent(st, pane, status.AgentInfo{SessionID: conversation}); err != nil {
+		if err := agent.Save(st, paneID, agent.Info{SessionID: conversation}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -285,7 +319,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	if out, err := s.wisp(s.home, "tmux-init"); err != nil {
 		t.Fatalf("wisp tmux-init: %v\n%s", err, out)
 	}
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,14 +328,14 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var panes []restore.Pane
+	var panes []snapshot.Pane
 	want := map[string]bool{}
 	for i := 1; i <= 6; i++ {
 		id := fmt.Sprintf("p%d", i)
-		panes = append(panes, restore.Pane{ID: id, Dir: w.Path})
+		panes = append(panes, snapshot.Pane{ID: id, Dir: w.Path})
 		want[id] = true
 	}
-	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "backend:terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
+	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
 	if _, err := session.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +378,7 @@ func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 	if out, err := s.wisp(s.home, "status-line"); err != nil {
 		t.Fatalf("wisp status-line: %v\n%s", err, out)
 	}
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/store"
+	"wisp/common/qid"
+	"wisp/gateway/sqlite"
 )
 
 // unreadableWsState makes ws's state folder with a ws.db wisp can't copy.
@@ -58,7 +59,7 @@ func TestAFailedMoveFromWsKeepsHooksQuiet(t *testing.T) {
 func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
 	s := newSandbox(t, "")
 	p := s.path("state/wisp/wisp.db")
-	st, err := store.Open(p)
+	st, err := sqlite.Open(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", store.NewID(), strings.Repeat("x", 500)); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,7 +92,7 @@ func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
 // steps work: wisp db restore puts back the newest backup.
 func TestADamagedWsDatabaseCanBeRestoredFromItsBackups(t *testing.T) {
 	s := newSandbox(t, "")
-	backup, err := store.Open(s.path("state/ws/backups/ws-2026-12-01.db"))
+	backup, err := sqlite.Open(s.path("state/ws/backups/ws-2026-12-01.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

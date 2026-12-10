@@ -1,0 +1,3 @@
+allow:
+  channel: ['-']
+  desktop: [channel]

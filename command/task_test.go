@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"wisp/config"
-	"wisp/task"
+	"wisp/domain-task/task"
 )
 
 func taskMembers() []*task.Worktree {

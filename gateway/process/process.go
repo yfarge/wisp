@@ -1,0 +1,129 @@
+// gateway/process/process.go
+package process
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// Table is every process's pid and parent pid, one per line.
+func Table() ([]byte, error) {
+	return exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+}
+
+// TableWithArgs is every process's pid, parent pid, state and arguments.
+func TableWithArgs() ([]byte, error) {
+	return exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=,args=").Output()
+}
+
+// StartTimes is the pid and start time of each pid, in UTC and the C locale,
+// so the text doesn't change with the time zone or language. pids are
+// decimal strings.
+func StartTimes(pids []string) ([]byte, error) {
+	cmd := exec.Command("ps", "-o", "pid=,lstart=", "-p", strings.Join(pids, ","))
+	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
+	return cmd.Output()
+}
+
+// Listening is the pids listening on TCP ports base to base+9, one per
+// line. It fails when nothing listens.
+func Listening(base int) ([]byte, error) {
+	return exec.Command("lsof", "-nP", "-t", fmt.Sprintf("-iTCP:%d-%d", base, base+9), "-sTCP:LISTEN").Output()
+}
+
+// Cwds is each pid's working folder, in lsof's -F format. It fails if any
+// pid has exited, and still lists the rest. pids are decimal strings.
+func Cwds(pids []string) ([]byte, error) {
+	return exec.Command("lsof", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
+}
+
+// DiskKB is the disk use of path in kilobytes, as du prints it.
+func DiskKB(path string) ([]byte, error) {
+	return exec.Command("du", "-sk", path).Output()
+}
+
+// Stty runs stty on wisp's own terminal and returns its trimmed output.
+func Stty(args ...string) (string, error) {
+	cmd := exec.Command("stty", args...)
+	cmd.Stdin = os.Stdin
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// LookPath is the path of a program on PATH.
+func LookPath(file string) (string, error) {
+	return exec.LookPath(file)
+}
+
+// Self is this wisp binary, so windows and spawned commands run the same
+// build.
+func Self() string {
+	p, err := os.Executable()
+	if err != nil {
+		return "wisp"
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+// RunSelf runs wisp itself with args and returns its combined output.
+func RunSelf(args ...string) ([]byte, error) {
+	return exec.Command(Self(), args...).CombinedOutput()
+}
+
+// RunSelfIn runs wisp itself with args in dir and returns its combined
+// output.
+func RunSelfIn(dir string, args ...string) ([]byte, error) {
+	cmd := exec.Command(Self(), args...)
+	cmd.Dir = dir
+	return cmd.CombinedOutput()
+}
+
+// ReplaceSelf runs this wisp binary again in this process's place, with the
+// same arguments and environment. It returns only if that fails.
+func ReplaceSelf() error {
+	return syscall.Exec(Self(), os.Args, os.Environ())
+}
+
+// detachedCmd is argv in a session of its own, so it survives the
+// terminal closing.
+func detachedCmd(argv []string) *exec.Cmd {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd
+}
+
+// SpawnDetached starts argv in a session of its own and lets it go: wisp
+// doesn't wait for it.
+func SpawnDetached(argv []string) error {
+	cmd := detachedCmd(argv)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release() // only errors if already released; the child runs on
+}
+
+// selfDetachedCmd is wisp itself with args in a session of its own, its
+// output going to log.
+func selfDetachedCmd(args []string, log *os.File) *exec.Cmd {
+	cmd := detachedCmd(append([]string{Self()}, args...))
+	cmd.Stdout, cmd.Stderr = log, log
+	return cmd
+}
+
+// SpawnSelfDetached starts wisp itself with args in a session of its own,
+// its output going to log, and lets it go. The caller may close log once
+// this returns.
+func SpawnSelfDetached(args []string, log *os.File) error {
+	cmd := selfDetachedCmd(args, log)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}

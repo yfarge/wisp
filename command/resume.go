@@ -5,18 +5,18 @@ import (
 	"fmt"
 	"os"
 
-	"wisp/event"
+	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-session/session"
+	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-task/task"
+	"wisp/gateway/tmux"
 	"wisp/log"
-	"wisp/session"
-	"wisp/setup"
-	"wisp/task"
-	"wisp/tmux"
 )
 
 func RunResume(args []string) {
 	args, noAttach := takeFlag(args, "--no-attach")
 	args, all := takeFlag(args, "--all")
-	refuseAgent("resume a task")
+	refuseAgent("task", "resume")
 	if all && len(args) == 0 {
 		resumeAll(noAttach)
 		return
@@ -74,7 +74,7 @@ func RunResume(args []string) {
 	// Resumed when it was archived or stopped; attaching to a running,
 	// unarchived task changes nothing.
 	if wasArchived || built {
-		recordEvent(st, actor, event.Event{Kind: event.TaskResumed, Task: ws.TaskName, TaskID: ws.TaskID})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: ws.TaskName, TaskID: ws.TaskID})
 	}
 
 	// Tag sessions made before wisp.db, so they carry their id too.
@@ -88,7 +88,7 @@ func RunResume(args []string) {
 	// A running session whose last setup failed gets a fresh setup window,
 	// unless the failed one is still open with its retry key.
 	for _, m := range members {
-		if !built && setup.NeedsRerun(st, m.ID) && !tmux.WindowExists(sessionName, setupWindowName(m)) {
+		if !built && setupruns.NeedsRerun(st, m.ID) && !tmux.WindowExists(sessionName, setupWindowName(m)) {
 			if id := beginSetup(st, cfg, m); id != 0 {
 				if err := openSetupWindow(m, id); err != nil {
 					fatal("%v", err)

@@ -5,17 +5,17 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"text/tabwriter"
 	"time"
 
+	"wisp/domain-task/task"
+	"wisp/domain-worktree/worktree"
+	"wisp/gateway/process"
+	"wisp/gateway/tmux"
 	"wisp/pick"
-	"wisp/task"
-	"wisp/tmux"
-	"wisp/worktree"
 )
 
 // pruneCandidate is a worktree wisp prune offers to put away.
@@ -58,7 +58,7 @@ func RunPrune(args []string) {
 		fatal("%v", err)
 	}
 	live := map[string]bool{}
-	if out, err := tmux.Output("list-sessions", "-F", "#{session_name}"); err == nil {
+	if out, err := tmux.ListSessions("#{session_name}"); err == nil {
 		for _, s := range strings.Split(out, "\n") {
 			live[s] = true
 		}
@@ -134,7 +134,7 @@ func measure(cands []pruneCandidate) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			c.dirty, c.unpushed, c.checkErr = gitUnsaved(c.w.Path)
-			if out, err := exec.Command("du", "-sk", c.w.Path).Output(); err == nil {
+			if out, err := process.DiskKB(c.w.Path); err == nil {
 				if f := strings.Fields(string(out)); len(f) > 0 {
 					c.sizeKB, _ = strconv.ParseInt(f[0], 10, 64)
 				}

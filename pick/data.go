@@ -4,7 +4,6 @@ package pick
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -12,11 +11,13 @@ import (
 	"sync"
 	"time"
 
-	"wisp/status"
-	"wisp/store"
-	"wisp/task"
-	"wisp/tmux"
-	"wisp/worktree"
+	domainagent "wisp/domain-agent/agent"
+	"wisp/domain-status/status"
+	"wisp/domain-task/task"
+	"wisp/domain-worktree/worktree"
+	"wisp/gateway/git"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 )
 
 // Agent is an agent pane of a worktree's session.
@@ -134,7 +135,7 @@ func LastCommit(path string) time.Time {
 		return c.at
 	}
 	var at time.Time
-	if out, err := exec.Command("git", "-C", path, "log", "-1", "--format=%ct").Output(); err == nil {
+	if out, err := git.LastCommitUnix(path); err == nil {
 		if n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil {
 			at = time.Unix(n, 0)
 		}
@@ -199,7 +200,7 @@ func Sort(items []*Item) {
 }
 
 // Load reads the items from wisp.db and tmux.
-func Load(st *store.Store) ([]*Item, error) {
+func Load(st *sqlite.Store) ([]*Item, error) {
 	all, err := task.List(st)
 	if err != nil {
 		return nil, err
@@ -225,7 +226,7 @@ func Load(st *store.Store) ([]*Item, error) {
 
 	live := map[string]bool{}
 	windows := map[string]string{} // window id → name
-	if out, err := tmux.Output("list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}"); err == nil {
+	if out, err := tmux.ListAllWindows("#{session_name}\t#{window_id}\t#{window_name}"); err == nil {
 		for _, line := range strings.Split(out, "\n") {
 			f := strings.SplitN(line, "\t", 3)
 			if len(f) == 3 {
@@ -255,7 +256,7 @@ func Load(st *store.Store) ([]*Item, error) {
 		}
 	}
 
-	agents, err := status.Agents(st)
+	agents, err := domainagent.List(st)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +270,7 @@ func Load(st *store.Store) ([]*Item, error) {
 			name = a.Window
 		}
 		it.Agents = append(it.Agents, &Agent{
-			PaneID: a.ID, TmuxPane: a.TmuxPane, Window: name, Status: a.Status, Reason: a.Reason,
+			PaneID: a.ID, TmuxPane: a.TmuxPane, Window: name, Status: status.Status(a.Status), Reason: a.Reason,
 			Since: a.StatusSince, Title: a.Info.Title, Recap: a.Info.Recap, RecapAt: a.Info.RecapAt,
 			LastPrompt: a.Info.LastPrompt, LastReply: a.Info.LastReply,
 		})

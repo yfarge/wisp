@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/event"
+	eventlog "wisp/domain-platform-events/log"
 )
 
 // fakeAgentConfig is a config whose agent window runs a script that
@@ -63,7 +63,7 @@ func TestABriefsFirstLineBecomesTheOutcome(t *testing.T) {
 	if got := s.aboutOf("feat"); got != "Retire the exclusion" {
 		t.Errorf("about = %q", got)
 	}
-	if got := s.events(event.AboutSet, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.AboutSet, "feat", ""); len(got) != 1 {
 		t.Errorf("about_set events = %+v, want one", got)
 	}
 

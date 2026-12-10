@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/task"
+	"wisp/domain-task/task"
 )
 
 func TestActivityRollsUpFromStatusFocusAndCommits(t *testing.T) {

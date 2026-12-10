@@ -1,0 +1,208 @@
+package sqlite
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"modernc.org/sqlite"
+)
+
+const keepBackups = 7
+
+// BackupDir is the backups folder beside the database.
+func BackupDir(dbPath string) string { return filepath.Join(filepath.Dir(dbPath), "backups") }
+
+func backupName(t time.Time) string { return "wisp-" + t.Format("2006-01-02") + ".db" }
+
+// Backup writes today's copy of the database with VACUUM INTO, unless one
+// exists already, and keeps only the newest seven. It returns the path it
+// wrote, or "" when today's backup was already there.
+func (s *Store) Backup(now time.Time) (string, error) {
+	dir := BackupDir(s.Path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	target := filepath.Join(dir, backupName(now))
+	if _, err := os.Stat(target); err == nil {
+		return "", nil
+	}
+	// VACUUM INTO writes a clean, consistent copy while others keep writing.
+	if _, err := s.DB.Exec("VACUUM INTO ?", target); err != nil {
+		return "", fmt.Errorf("backup to %s: %w", target, err)
+	}
+	if err := os.Chmod(target, 0o600); err != nil {
+		return "", err
+	}
+	return target, prune(dir)
+}
+
+func backups(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), "wisp-") && strings.HasSuffix(e.Name(), ".db") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names) // wisp-YYYY-MM-DD.db sorts by date
+	return names, nil
+}
+
+func prune(dir string) error {
+	names, err := backups(dir)
+	if err != nil {
+		return err
+	}
+	for len(names) > keepBackups {
+		if err := os.Remove(filepath.Join(dir, names[0])); err != nil {
+			return err
+		}
+		names = names[1:]
+	}
+	return nil
+}
+
+// LatestBackup returns the newest backup of the database at dbPath.
+func LatestBackup(dbPath string) (string, error) {
+	dir := BackupDir(dbPath)
+	names, err := backups(dir)
+	if err != nil {
+		return "", err
+	}
+	if len(names) == 0 {
+		return "", fmt.Errorf("no backups in %s", dir)
+	}
+	return filepath.Join(dir, names[len(names)-1]), nil
+}
+
+// Restore replaces the database at dbPath with backup. The database it
+// replaces is kept beside it under a ".replaced-<time>" suffix, whose path
+// is returned ("" when there was none).
+//
+// Hooks open and write the database at any moment, so a database that
+// opens is restored through SQLite (its online backup API): the backup's
+// pages are written under SQLite's locks, and every process that has it
+// open sees the backup from its next read. One that won't open (damaged,
+// or written by another wisp build) is replaced as a file.
+func Restore(dbPath, backup string) (replaced string, err error) {
+	stamp := time.Now().Format("20060102-150405")
+	existed := exists(dbPath)
+	st, err := Open(dbPath)
+	if err != nil {
+		return replaceFile(dbPath, backup, stamp)
+	}
+	defer func() {
+		if cerr := st.Close(); cerr != nil && err == nil {
+			err = fmt.Errorf("closing the restored database: %w", cerr)
+		}
+	}()
+	if existed {
+		replaced = dbPath + ".replaced-" + stamp
+		if _, err := st.DB.Exec("VACUUM INTO ?", replaced); err != nil {
+			return "", fmt.Errorf("keeping the database it replaces: %w", err)
+		}
+	}
+	if err := st.restoreFrom(backup); err != nil {
+		return "", err
+	}
+	return replaced, nil
+}
+
+// restoreFrom overwrites the database with backup's pages.
+func (s *Store) restoreFrom(backup string) (err error) {
+	conn, err := s.DB.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := conn.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
+	return conn.Raw(func(driverConn any) error {
+		restorer, ok := driverConn.(interface {
+			NewRestore(string) (*sqlite.Backup, error)
+		})
+		if !ok {
+			return fmt.Errorf("the SQLite driver can't restore a backup")
+		}
+		b, err := restorer.NewRestore(fileURI(backup, "mode=ro"))
+		if err != nil {
+			return err
+		}
+		if _, err := b.Step(-1); err != nil {
+			_ = b.Finish() // the Step error is the one worth returning
+			return err
+		}
+		return b.Finish()
+	})
+}
+
+// replaceFile puts backup in place of a database file nothing can use.
+// Opening creates the database when it's missing, so the backup is copied
+// in full beside it first and then renamed over it in one step: dbPath
+// never goes missing or holds half a copy. The old file's -wal and -shm
+// are moved aside, so the backup isn't read with them.
+func replaceFile(dbPath, backup, stamp string) (string, error) {
+	incoming := dbPath + ".restoring-" + stamp
+	if err := copySynced(backup, incoming); err != nil {
+		_ = os.Remove(incoming) // best-effort: the copy error is the one returned
+		return "", err
+	}
+
+	replaced := dbPath + ".replaced-" + stamp
+	// A second name for the old database keeps it once the rename below
+	// takes dbPath, while dbPath itself never goes missing.
+	if err := os.Link(dbPath, replaced); errors.Is(err, os.ErrNotExist) {
+		replaced = ""
+	} else if err != nil {
+		_ = os.Remove(incoming) // best-effort cleanup on an error path
+		return "", err
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Rename(dbPath+suffix, dbPath+".replaced-"+stamp+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(incoming) // best-effort cleanup on an error path
+			return "", err
+		}
+	}
+	if err := os.Rename(incoming, dbPath); err != nil {
+		_ = os.Remove(incoming) // best-effort cleanup on an error path
+		return "", err
+	}
+	return replaced, nil
+}
+
+// copySynced copies from to a new file to, and flushes it to disk.
+func copySynced(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }() // read-only: nothing to lose on close
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close() // the copy error is the one returned
+		return err
+	}
+	if err := dst.Sync(); err != nil {
+		_ = dst.Close() // the sync error is the one returned
+		return err
+	}
+	return dst.Close()
+}

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"wisp/config"
-	"wisp/status"
-	"wisp/task"
+	"wisp/domain-status/status"
+	"wisp/domain-task/task"
 )
 
 // An agent idle when the plan was made can start a turn while earlier

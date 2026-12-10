@@ -3,17 +3,22 @@ package command
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 
-	"wisp/event"
+	"wisp/config"
+	"wisp/domain-agent/agent"
+	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-repo/repo"
+	"wisp/domain-session/session"
+	"wisp/domain-task/task"
+	"wisp/domain-worktree/worktree"
+	"wisp/gateway/git"
+	"wisp/gateway/scripts"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 	"wisp/pick"
-	"wisp/store"
-	"wisp/task"
-	"wisp/tmux"
-	"wisp/worktree"
 )
 
 // RunRename is `wisp rename <task> <new> [--branch]`: it moves a task's
@@ -28,7 +33,7 @@ func RunRename(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp rename <old> <new> [--branch]")
 		os.Exit(1)
 	}
-	refuseAgent("rename a task")
+	refuseAgent("task", "rename")
 	oldName, newName := args[0], args[1]
 	if err := task.ValidateName(newName); err != nil {
 		fatal("%v", err)
@@ -82,7 +87,7 @@ func RunRename(args []string) {
 	for _, m := range members {
 		mv := move{w: m, to: task.MovePath(m.Path, oldFolder, newFolder)}
 		if worktree.IsWorktree(m.Path) {
-			mv.repoDir = mainCheckout(m.Path)
+			mv.repoDir = repo.MainCheckout(m.Path)
 		}
 		if branch && mv.repoDir != "" {
 			switch b := pick.Branch(m.Path); {
@@ -111,11 +116,11 @@ func RunRename(args []string) {
 			if mv.repoDir == "" {
 				continue
 			}
-			if out, err := exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.to).CombinedOutput(); err != nil {
+			if out, err := git.WorktreeRepair(mv.repoDir, mv.to); err != nil {
 				stuck := moveFolderBack(newFolder, oldFolder)
 				for _, back := range moves {
 					if back.repoDir != "" {
-						_ = exec.Command("git", "-C", back.repoDir, "worktree", "repair", back.w.Path).Run() // best-effort: the fatal below is the error that matters
+						_, _ = git.WorktreeRepair(back.repoDir, back.w.Path) // best-effort: the fatal below is the error that matters
 					}
 				}
 				if stuck != "" {
@@ -127,12 +132,12 @@ func RunRename(args []string) {
 	}
 
 	transcripts := sessionTranscripts(st, first.TaskID)
-	if err := task.Rename(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
+	if err := renameRecords(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
 		if moved {
 			stuck := moveFolderBack(newFolder, oldFolder)
 			for _, mv := range moves {
 				if mv.repoDir != "" {
-					_ = exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.w.Path).Run() // best-effort: the fatal below is the error that matters
+					_, _ = git.WorktreeRepair(mv.repoDir, mv.w.Path) // best-effort: the fatal below is the error that matters
 				}
 			}
 			if stuck != "" {
@@ -141,7 +146,7 @@ func RunRename(args []string) {
 		}
 		fatal("renaming the records: %v", err)
 	}
-	recordEvent(st, currentActor(st), event.Event{Kind: event.TaskRenamed, Task: newSession, TaskID: first.TaskID,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskRenamed, Task: newSession, TaskID: first.TaskID,
 		Detail: map[string]any{"from": session, "to": newSession}})
 	fmt.Printf("wisp: renamed %s to %s\n", session, newSession)
 
@@ -149,7 +154,7 @@ func RunRename(args []string) {
 		if !mv.renameBranch {
 			continue
 		}
-		if out, err := exec.Command("git", "-C", mv.to, "branch", "-m", oldName, newName).CombinedOutput(); err != nil {
+		if out, err := git.RenameBranch(mv.to, oldName, newName); err != nil {
 			msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 			fmt.Fprintf(os.Stderr, "wisp: kept %s's branch %s: %s\n", mv.w.RepoName, oldName, msg)
 		} else {
@@ -170,6 +175,30 @@ func RunRename(args []string) {
 	fmt.Printf("wisp: bring it back with wisp resume %s\n", newName)
 }
 
+// renameRecords renames a task's records in one transaction: its
+// worktrees, name and folder (task), its snapshot's pane folders (session)
+// and its agents' resume folders (agent). A failure in any part leaves
+// them all as they were.
+func renameRecords(st *sqlite.Store, taskID, newName, newSession, oldFolder, newFolder string) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+
+	if err := task.Rename(tx, taskID, newName, newSession, oldFolder, newFolder); err != nil {
+		return err
+	}
+	move := func(p string) string { return task.MovePath(p, oldFolder, newFolder) }
+	if _, err := session.MoveSnapshotDirs(tx, taskID, func(dir string, _ bool) string { return move(dir) }, nil, nil); err != nil {
+		return err
+	}
+	if err := agent.MoveResumeDirs(tx, taskID, func(cwd, _ string) string { return move(cwd) }); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // renamedFolder is the session's folder now and after the rename: the task
 // folder, or a lone worktree's folder, beside where it is.
 func renamedFolder(w *task.Worktree, newName string) (string, string) {
@@ -181,11 +210,11 @@ func renamedFolder(w *task.Worktree, newName string) (string, string) {
 }
 
 func gitRefExists(repoDir, ref string) bool {
-	return exec.Command("git", "-C", repoDir, "show-ref", "--verify", "--quiet", ref).Run() == nil
+	return git.ShowRefExists(repoDir, ref)
 }
 
 // sessionTranscripts lists the conversation files of the session's panes.
-func sessionTranscripts(st *store.Store, sessionID string) []string {
+func sessionTranscripts(st *sqlite.Store, sessionID string) []string {
 	rows, err := st.DB.Query(`SELECT DISTINCT transcript_path FROM panes
 		WHERE task_id = ? AND COALESCE(transcript_path, '') != ''`, sessionID)
 	if err != nil {
@@ -249,4 +278,9 @@ func moveFolderBack(newFolder, oldFolder string) string {
 		return fmt.Sprintf("it couldn't be moved back either (%v): the folder is still at %s, move it to %s by hand", err, newFolder, oldFolder)
 	}
 	return ""
+}
+
+func runHooks(event string, cfg *config.Config, repoHooks map[string][]string, dir string, env scripts.Env) error {
+	global, repo := scripts.Resolve(event, cfg.Hooks, repoHooks)
+	return scripts.Run(event, global, repo, dir, env)
 }

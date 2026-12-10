@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/hook"
+	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-task/task"
+	"wisp/gateway/scripts"
+	"wisp/gateway/sqlite"
 	"wisp/pick"
-	"wisp/setup"
-	"wisp/store"
-	"wisp/task"
 )
 
 func taskItem() *pick.Item {
@@ -142,7 +142,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	}
 	failed := func() bool { return state().Failed }
 
-	id, err := setup.Begin(st, w)
+	id, err := beginSetupRun(st, w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	}
 	// wisp setup on a worktree with no session runs in a terminal, with
 	// no window, holding the setup lock.
-	release, err := setup.Lock(st, w.ID)
+	release, err := setupruns.Lock(st, w.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		t.Errorf("a setup running in a terminal: %+v, want running", state())
 	}
 	release()
-	if _, err := setup.Execute(st, id, []string{"exit 3"}, hook.Env{}, io.Discard); err != nil {
+	if _, err := setupruns.Execute(st, id, []string{"exit 3"}, scripts.Env{}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !failed() {

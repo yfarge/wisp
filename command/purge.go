@@ -3,13 +3,12 @@ package command
 import (
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"syscall"
 
 	"wisp/config"
-	"wisp/store"
-	"wisp/worktree"
+	"wisp/domain-worktree/trash"
+	"wisp/gateway/process"
+	"wisp/gateway/sqlite"
 )
 
 // trashDir is where remove moves worktrees, for _purge to delete. It's
@@ -39,7 +38,7 @@ func trashDirFor(cfg *config.Config, path string) string {
 func purgeAll(cfg *config.Config, log io.Writer) error {
 	var first error
 	for _, d := range trashDirs(cfg) {
-		if _, err := worktree.Purge(d, log); err != nil && first == nil {
+		if _, err := trash.Purge(d, log); err != nil && first == nil {
 			first = err
 		}
 	}
@@ -51,7 +50,7 @@ func purgeLog() string { return stateLog("purge.log") }
 
 // stateLog is a log file in wisp's state folder.
 func stateLog(name string) string {
-	return filepath.Join(filepath.Dir(store.DefaultPath()), "logs", name)
+	return filepath.Join(filepath.Dir(sqlite.DefaultPath()), "logs", name)
 }
 
 // purgeCommand runs _purge at background priority (taskpolicy -b, on
@@ -78,12 +77,7 @@ func startPurge(cfg *config.Config) {
 	if !pending {
 		return
 	}
-	argv := purgeCommand(exe(), exec.LookPath)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err == nil {
-		_ = cmd.Process.Release() // only errors if already released; the child runs on
-	}
+	_ = process.SpawnDetached(purgeCommand(process.Self(), process.LookPath)) // best effort; the next remove tries again
 }
 
 // RunPurge is the internal _purge: it empties the trash, logging to

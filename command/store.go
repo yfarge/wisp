@@ -3,21 +3,20 @@ package command
 import (
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 	"time"
 
 	"wisp/config"
-	"wisp/store"
-	"wisp/task"
-	"wisp/worktree"
+	"wisp/domain-repo/repo"
+	"wisp/domain-task/task"
+	"wisp/domain-worktree/worktree"
+	"wisp/gateway/sqlite"
 )
 
 // openStore opens wisp.db for a command, and stops with the recovery steps
 // when it's damaged. The first time, it imports the old JSON records and
 // moves them aside; once a day it writes a backup.
-func openStore() *store.Store {
-	st, err := store.Open(store.DefaultPath())
+func openStore() *sqlite.Store {
+	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -39,7 +38,7 @@ func openStore() *store.Store {
 			}
 			fmt.Fprintf(os.Stderr, "; the JSON records are kept in %s\n", rep.MovedTo)
 			if cfg, err := config.Load(); err == nil && cfg.OldRoot != "" {
-				if rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repoOf, false); err != nil {
+				if rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repo.Of, false); err != nil {
 					fmt.Fprintf(os.Stderr, "wisp: warning: adopting worktrees: %v\n", err)
 				} else if len(rep.Adopted) > 0 {
 					fmt.Fprintf(os.Stderr, "wisp: adopted %d %s with no record, as archived (wisp list --all shows them, wisp prune cleans up)\n", len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"))
@@ -56,14 +55,4 @@ func openStore() *store.Store {
 func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
-}
-
-// repoOf is a worktree's repo: its origin remote, or with none, its main
-// checkout's folder, so two local repos never look like one.
-func repoOf(path string) string {
-	out, err := exec.Command("git", "-C", path, "config", "--get", "remote.origin.url").Output()
-	if err != nil || strings.TrimSpace(string(out)) == "" {
-		return mainCheckout(path)
-	}
-	return config.NormalizeRemoteURL(strings.TrimSpace(string(out)))
 }

@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"wisp/config"
-	"wisp/store"
-	"wisp/task"
-	"wisp/tmux"
+	"wisp/domain-task/task"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 )
 
 // target is what a command's argument names: a whole task, or one
@@ -44,7 +44,7 @@ func (t target) Worktrees() []*task.Worktree {
 // <repo>/<task>, is refused with the new form; a record from the old
 // layout is still found by its old name (repo/name) or its bare name, for
 // the commands that show it.
-func resolveTarget(st *store.Store, cfg *config.Config, arg, cwd string) (target, error) {
+func resolveTarget(st *sqlite.Store, cfg *config.Config, arg, cwd string) (target, error) {
 	if arg == "" {
 		t, err := currentTask(st, cfg, cwd)
 		if err != nil {
@@ -85,7 +85,7 @@ func resolveTarget(st *store.Store, cfg *config.Config, arg, cwd string) (target
 
 // resolveSlashed reads <task>/<repo>, and a record from the old layout by
 // its old name, repo/name.
-func resolveSlashed(st *store.Store, arg, first, rest string) (target, error) {
+func resolveSlashed(st *sqlite.Store, arg, first, rest string) (target, error) {
 	t, err := findTask(st, first)
 	if err != nil {
 		return target{}, err
@@ -124,7 +124,7 @@ func resolveSlashed(st *store.Store, arg, first, rest string) (target, error) {
 
 // oldLayoutByName finds the record from the old layout with this bare
 // name, when there's one.
-func oldLayoutByName(st *store.Store, name string) (target, bool, error) {
+func oldLayoutByName(st *sqlite.Store, name string) (target, bool, error) {
 	all, err := task.List(st)
 	if err != nil {
 		return target{}, false, err
@@ -154,7 +154,7 @@ func oldLayoutByName(st *store.Store, name string) (target, bool, error) {
 }
 
 // findTask is the task of this name, or nil when there's none.
-func findTask(st *store.Store, name string) (*task.Task, error) {
+func findTask(st *sqlite.Store, name string) (*task.Task, error) {
 	t, err := task.FindTask(st, name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -162,7 +162,7 @@ func findTask(st *store.Store, name string) (*task.Task, error) {
 	return t, err
 }
 
-func taskTarget(st *store.Store, t *task.Task) (target, error) {
+func taskTarget(st *sqlite.Store, t *task.Task) (target, error) {
 	members, err := task.Members(st, t.ID)
 	if err != nil {
 		return target{}, err
@@ -180,7 +180,7 @@ func memberIn(members []*task.Worktree, repo string) *task.Worktree {
 }
 
 // isRepoName reports whether a recorded worktree is of a repo by this name.
-func isRepoName(st *store.Store, name string) bool {
+func isRepoName(st *sqlite.Store, name string) bool {
 	var n int
 	if err := st.DB.QueryRow("SELECT COUNT(*) FROM worktrees WHERE repo_name = ?", name).Scan(&n); err != nil {
 		fatal("%v", err)
@@ -193,7 +193,7 @@ func isRepoName(st *store.Store, name string) bool {
 // errNotInTask is currentTask's answer for a folder outside every task.
 var errNotInTask = errors.New("you're not in a task; name one")
 
-func currentTask(st *store.Store, cfg *config.Config, cwd string) (*task.Task, error) {
+func currentTask(st *sqlite.Store, cfg *config.Config, cwd string) (*task.Task, error) {
 	all, err := task.List(st)
 	if err != nil {
 		return nil, err
@@ -255,7 +255,7 @@ func realPath(p string) string {
 // mustTarget resolves a command's argument, or exits. With none, it's the
 // task you're in: by the current folder, else by the tmux session you're
 // in.
-func mustTarget(st *store.Store, cfg *config.Config, arg string) target {
+func mustTarget(st *sqlite.Store, cfg *config.Config, arg string) target {
 	cwd, _ := os.Getwd()
 	t, err := resolveTarget(st, cfg, arg, cwd)
 	if err != nil && arg == "" {
@@ -273,7 +273,7 @@ func mustTarget(st *store.Store, cfg *config.Config, arg string) target {
 
 // mustChange is mustTarget for a command that changes things: a record
 // from the old layout is refused.
-func mustChange(st *store.Store, cfg *config.Config, arg string) target {
+func mustChange(st *sqlite.Store, cfg *config.Config, arg string) target {
 	t := mustTarget(st, cfg, arg)
 	if err := refuseOldLayout(cfg, t); err != nil {
 		fatal("%v", err)
@@ -284,7 +284,7 @@ func mustChange(st *store.Store, cfg *config.Config, arg string) target {
 // mustWorktree resolves an argument that names one worktree, as wisp's
 // own commands pass it (setup --wait, setup --run, _cleanup); a task with
 // one worktree names it too.
-func mustWorktree(st *store.Store, cfg *config.Config, arg string) *task.Worktree {
+func mustWorktree(st *sqlite.Store, cfg *config.Config, arg string) *task.Worktree {
 	t := mustTarget(st, cfg, arg)
 	switch {
 	case t.Worktree != nil:

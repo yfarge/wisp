@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"wisp/config"
+	"wisp/domain-repo/repo"
 )
 
 // addOptions are wisp add's flags beyond the task, repos and base ref.
@@ -78,7 +78,7 @@ func RunAdd(args []string) {
 		baseRef = args[1]
 	}
 	if len(repos) == 0 {
-		repoName, err := config.DetectRepoName()
+		repoName, err := repo.DetectRepoName()
 		if err != nil {
 			fatal("wisp add must be run from within a git repository, or name repos with --repos")
 		}

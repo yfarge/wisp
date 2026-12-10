@@ -7,15 +7,15 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/store"
-	"wisp/task"
+	"wisp/domain-task/task"
+	"wisp/gateway/sqlite"
 )
 
 // targetFixture is a database with tasks in a tasks folder whose worktree
 // folders exist (each with a lib folder), and a record from the old layout
 // under the old root.
 type targetFixture struct {
-	st   *store.Store
+	st   *sqlite.Store
 	cfg  *config.Config
 	root string
 }
@@ -26,7 +26,7 @@ func newTargetFixture(t *testing.T, tasks map[string][]string) *targetFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(root, "wisp.db"))
+	st, err := sqlite.Open(filepath.Join(root, "wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

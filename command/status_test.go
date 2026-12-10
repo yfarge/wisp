@@ -8,11 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"wisp/claude"
-	"wisp/notify"
-	"wisp/status"
-	"wisp/store"
-	"wisp/task"
+	"wisp/domain-agent/agent"
+	"wisp/domain-session/pane"
+	"wisp/domain-status/status"
+	"wisp/domain-task/task"
+	"wisp/gateway/claude"
+	"wisp/gateway/notify"
+	"wisp/gateway/sqlite"
 )
 
 // paneStatus is a wisp pane's status, read with wisp info's sibling: the
@@ -146,7 +148,7 @@ func TestTheCheckDoesntNotifyForAnInterruptedTurn(t *testing.T) {
 // The 5-second check learns of a conversation it hasn't seen (an agent
 // started before install-hooks, after /clear): the old one's title goes.
 func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,16 +157,16 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
+	if err := agent.Save(st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
 		t.Fatal(err)
 	}
 
 	noProc := func(int) ([]string, string) { return nil, "" }
 	learnAgent(st, "p1", claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
-	if got, _ := status.GetAgent(st, "p1"); got != (status.AgentInfo{SessionID: "B"}) {
+	if got, _ := agent.Get(st, "p1"); got != (agent.Info{SessionID: "B"}) {
 		t.Errorf("agent = %+v, want only B's id", got)
 	}
 }

@@ -6,13 +6,14 @@ import (
 	"strings"
 	"time"
 
+	"wisp/domain-agent/agent"
+	setupruns "wisp/domain-setup/runs"
+	"wisp/domain-status/status"
+	"wisp/domain-task/task"
+	"wisp/domain-worktree/worktree"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 	"wisp/pick"
-	"wisp/setup"
-	"wisp/status"
-	"wisp/store"
-	"wisp/task"
-	"wisp/tmux"
-	"wisp/worktree"
 )
 
 // RunInfo is `wisp info [<task>[/<repo>]]`: what the picker leaves out, for
@@ -57,7 +58,7 @@ func RunInfo(args []string) {
 	}
 
 	if tmux.SessionExists(session) {
-		out, _ := tmux.Output("list-windows", "-t", tmux.SessionTarget(session), "-F", "#{window_index}:#{window_name}")
+		out, _ := tmux.ListWindows(session, "#{window_index}:#{window_name}")
 		row("session", session+" (running)")
 		row("windows", strings.ReplaceAll(out, "\n", "  "))
 	} else {
@@ -75,7 +76,7 @@ func RunInfo(args []string) {
 		if p.Status == status.None || p.TmuxPane == "" {
 			continue
 		}
-		a, _ := status.GetAgent(st, p.ID)
+		a, _ := agent.Get(st, p.ID)
 		line := fmt.Sprintf("%s %s in %s", p.Agent, status.Describe(p.Status, p.Reason), p.TmuxPane)
 		if a.Title != "" {
 			line += ": " + a.Title
@@ -91,7 +92,7 @@ func RunInfo(args []string) {
 }
 
 // worktreeInfo shows one repo's worktree in a task.
-func worktreeInfo(st *store.Store, w *task.Worktree, row func(k, v string)) {
+func worktreeInfo(st *sqlite.Store, w *task.Worktree, row func(k, v string)) {
 	row("repo", w.RepoName+" ("+w.Repo+")")
 	row("path", w.Path)
 	row("branch", pick.Branch(w.Path))
@@ -105,7 +106,7 @@ func worktreeInfo(st *store.Store, w *task.Worktree, row func(k, v string)) {
 		row("setup", "never run by wisp")
 	} else {
 		s := setupLine(state, r)
-		if stale, _ := setup.Stale(st, w); stale {
+		if stale, _ := setupruns.Stale(st, setupTarget(w)); stale {
 			s += "; stale (a lockfile changed since)"
 		}
 		row("setup", s)
@@ -124,17 +125,17 @@ func allArchived(members []*task.Worktree) bool {
 }
 
 // setupLine describes a setup run in the state setupStateOf gives it.
-func setupLine(state setup.State, r *setup.Run) string {
+func setupLine(state setupruns.State, r *setupruns.Run) string {
 	started := r.StartedAt.Local().Format("Jan 2 15:04:05")
 	switch state {
-	case setup.Running:
+	case setupruns.Running:
 		return "running since " + started
-	case setup.Died:
+	case setupruns.Died:
 		return "ended without finishing (started " + started + ")"
 	}
 	took := r.FinishedAt.Sub(r.StartedAt).Round(time.Second)
 	ended := r.FinishedAt.Local().Format("Jan 2 15:04")
-	if state == setup.Succeeded {
+	if state == setupruns.Succeeded {
 		return fmt.Sprintf("ok in %s, %s", took, ended)
 	}
 	return fmt.Sprintf("failed (exit %d) after %s, %s", *r.ExitCode, took, ended)

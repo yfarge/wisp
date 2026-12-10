@@ -1,23 +1,21 @@
 package command
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"syscall"
 	"time"
 
-	"wisp/event"
-	"wisp/store"
-	"wisp/task"
+	"wisp/common/actor"
+	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-task/task"
+	"wisp/gateway/scripts"
+	"wisp/gateway/sqlite"
 	"wisp/taskhook"
 )
 
@@ -137,7 +135,7 @@ func routeHook(event string, input []byte, lookup func(cwd string) (*hookTask, e
 // taskOfCwd is the task whose folder holds cwd, with its worktrees. It
 // reads the store and nothing else: no config, no import of old records.
 func taskOfCwd(cwd string) (*hookTask, error) {
-	st, err := store.Open(store.DefaultPath())
+	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +190,7 @@ func logHook(line, more string) {
 func routerFailed(hookEvent string, t *hookTask, msg, more string) {
 	defer func() { _ = recover() }() // reporting a failure mustn't be one
 	logHook(fmt.Sprintf("%s%s: %s; let the call through", hookEvent, taskSuffix(t), msg), more)
-	e := event.Event{Kind: event.RouterError, Detail: map[string]any{"event": hookEvent, "error": msg}}
+	e := eventlog.Event{Kind: eventlog.RouterError, Detail: map[string]any{"event": hookEvent, "error": msg}}
 	if t != nil {
 		e.Task, e.TaskID = t.Name, t.ID
 	}
@@ -207,9 +205,9 @@ func recordBlocks(hookEvent string, input []byte, t *hookTask, blocks []taskhook
 	if err := json.Unmarshal(input, &in); err != nil {
 		logErr("reading the blocked call", err) // the events still record, without the tool
 	}
-	var es []event.Event
+	var es []eventlog.Event
 	for _, b := range blocks {
-		es = append(es, event.Event{Kind: event.HookBlocked, Task: t.Name, TaskID: t.ID, Repo: b.Repo,
+		es = append(es, eventlog.Event{Kind: eventlog.HookBlocked, Task: t.Name, TaskID: t.ID, Repo: b.Repo,
 			Detail: map[string]any{"event": hookEvent, "tool": in.Tool, "hook": b.Hook, "repo": b.Repo, "target": b.Target}})
 	}
 	hookRecord(es...)
@@ -218,18 +216,18 @@ func recordBlocks(hookEvent string, input []byte, t *hookTask, blocks []taskhook
 // recordHookEvents adds the router's events to the log, by the task's
 // agent. A failure goes to hook.log, never to Claude Code: the router's
 // stderr is its answer.
-func recordHookEvents(es ...event.Event) {
-	st, err := store.Open(store.DefaultPath())
+func recordHookEvents(es ...eventlog.Event) {
+	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		logHook("can't record "+es[0].Kind+": "+err.Error(), "")
 		return
 	}
 	defer st.Close()
-	actor := currentActor(st)
-	actor.Kind = event.Agent // a hook call is always an agent's
+	by := currentActor(st)
+	by.Kind = actor.Agent // a hook call is always an agent's
 	for _, e := range es {
-		e.Actor = actor
-		if err := event.Record(st, e); err != nil {
+		e.Actor = by
+		if err := eventlog.Record(st.DB, e); err != nil {
 			logHook("can't record "+e.Kind+": "+err.Error(), "")
 		}
 	}
@@ -244,33 +242,5 @@ func runRepoHook(command string, args []string, dir string, stdin []byte, timeou
 	if timeout <= 0 {
 		timeout = taskhook.DefaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	if args != nil {
-		cmd = exec.CommandContext(ctx, command, args...)
-	}
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+dir)
-	cmd.Stdin = bytes.NewReader(stdin)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	// Its own process group, so a timeout stops what it started too.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
-	err := cmd.Run()
-	if ctx.Err() == context.DeadlineExceeded {
-		fmt.Fprintf(&stderr, "timed out after %v", timeout)
-		return 1, stdout.Bytes(), stderr.Bytes()
-	}
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
-		return 0, stdout.Bytes(), stderr.Bytes()
-	case errors.As(err, &ee) && ee.ExitCode() >= 0:
-		return ee.ExitCode(), stdout.Bytes(), stderr.Bytes()
-	}
-	fmt.Fprintf(&stderr, "%v", err)
-	return 1, stdout.Bytes(), stderr.Bytes()
+	return scripts.RunHook(scripts.Hook{Command: command, Args: args, Dir: dir, Stdin: stdin, Timeout: timeout})
 }

@@ -6,7 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"wisp/task"
+	"wisp/domain-task/task"
+	"wisp/gateway/process"
 )
 
 // completeCommands are the commands Tab offers; internal ones are left out.
@@ -101,7 +102,7 @@ func RunCompletion(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp completion <zsh|bash>")
 		os.Exit(1)
 	}
-	fmt.Print(completionScript(args[0], exe()))
+	fmt.Print(completionScript(args[0], process.Self()))
 }
 
 // HandleComplete answers the shell when it runs wisp to complete a word

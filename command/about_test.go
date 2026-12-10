@@ -4,15 +4,16 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/event"
+	"wisp/common/actor"
+	eventlog "wisp/domain-platform-events/log"
+	"wisp/gateway/sqlite"
 	"wisp/pick"
-	"wisp/store"
 )
 
 // aboutOf reads a task's outcome line from the sandbox's database.
 func (s *sandbox) aboutOf(name string) string {
 	s.t.Helper()
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -40,8 +41,8 @@ func TestAboutSetsTheOutcomeAndRecordsIt(t *testing.T) {
 	if got := s.aboutOf("feat"); got != "Retire the exclusion" {
 		t.Errorf("about = %q", got)
 	}
-	got := s.events(event.AboutSet, "feat", "")
-	if len(got) != 1 || got[0].Detail["about"] != "Retire the exclusion" || got[0].Actor.Kind != event.User {
+	got := s.events(eventlog.AboutSet, "feat", "")
+	if len(got) != 1 || got[0].Detail["about"] != "Retire the exclusion" || got[0].Actor.Kind != actor.User {
 		t.Errorf("about_set events = %+v, want one by the user with the text", got)
 	}
 
@@ -59,7 +60,7 @@ func TestAboutSetsTheOutcomeAndRecordsIt(t *testing.T) {
 	if got := s.aboutOf("feat"); got != "" {
 		t.Errorf("about = %q after --clear", got)
 	}
-	evs := s.events(event.AboutSet, "feat", "")
+	evs := s.events(eventlog.AboutSet, "feat", "")
 	if len(evs) != 3 || evs[0].Detail["about"] != "" {
 		t.Errorf("about_set events = %+v, want 3, the newest with an empty text", evs)
 	}
@@ -80,7 +81,7 @@ func TestAboutSetsTheOutcomeAndRecordsIt(t *testing.T) {
 	if out, _ := s.wisp(s.home, "info", "other"); !strings.Contains(out, "Do the thing") {
 		t.Errorf("wisp info doesn't show the outcome:\n%s", out)
 	}
-	st, _ := store.Open(s.path("state/wisp/wisp.db"))
+	st, _ := sqlite.Open(s.path("state/wisp/wisp.db"))
 	defer st.Close()
 	items, err := pick.Load(st)
 	if err != nil {
@@ -113,7 +114,7 @@ func TestAnAgentCanSetOnlyItsOwnTasksOutcome(t *testing.T) {
 	if got := s.aboutOf("feat"); got != "Mine" {
 		t.Errorf("feat's about = %q, want Mine", got)
 	}
-	if got := s.events(event.AboutSet, "feat", ""); len(got) != 1 || got[0].Actor.Kind != event.Agent {
+	if got := s.events(eventlog.AboutSet, "feat", ""); len(got) != 1 || got[0].Actor.Kind != actor.Agent {
 		t.Errorf("about_set events = %+v, want one by the agent", got)
 	}
 	out, err := s.asAgent(agent, s.home, "about", "other", "Not mine")

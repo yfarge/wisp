@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 
 	"wisp/config"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // MoveFromWs moves ws's folders to wisp's, once, on wisp's first run:
@@ -33,11 +33,11 @@ func MoveFromWs(background bool) {
 			warn("moving %s to %s: %v", oldCfg, newCfg, err)
 		}
 	}
-	oldState, newState := store.LegacyDir(), filepath.Dir(store.DefaultPath())
+	oldState, newState := sqlite.LegacyDir(), filepath.Dir(sqlite.DefaultPath())
 	if _, err := os.Stat(oldState); err != nil {
 		return
 	}
-	damaged, err := store.MoveState(oldState, newState)
+	damaged, err := sqlite.MoveState(oldState, newState)
 	switch {
 	case err != nil && exists(newState):
 		warn("moved ws's state to %s, but couldn't delete %s, which holds only ws's old database: %v", newState, oldState, err)
@@ -46,6 +46,6 @@ func MoveFromWs(background bool) {
 	case err != nil:
 		fatal("couldn't move ws's state from %s to %s: %v\nNothing was deleted; what has moved so far is in %s.moving. Fix that and run wisp again: it carries on with the move.", oldState, newState, err, newState)
 	case damaged:
-		warn("ws's database was damaged; it was moved as it is to %s", store.DefaultPath())
+		warn("ws's database was damaged; it was moved as it is to %s", sqlite.DefaultPath())
 	}
 }

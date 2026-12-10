@@ -1,6 +1,7 @@
 package command
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,22 +9,25 @@ import (
 	"testing"
 	"time"
 
+	"wisp/common/actor"
 	"wisp/config"
-	"wisp/store"
-	"wisp/task"
+	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-session/snapshot"
+	"wisp/domain-task/task"
+	"wisp/gateway/sqlite"
 )
 
 // migrateFixture is a database and config with an old root and a tasks
 // folder in a temporary folder, and tmux pointed at a server that isn't
 // running, so nothing looks live.
-func migrateFixture(t *testing.T) (*store.Store, *config.Config) {
+func migrateFixture(t *testing.T) (*sqlite.Store, *config.Config) {
 	t.Helper()
 	t.Setenv("WISP_TMUX_SOCKET", fmt.Sprintf("wisp-none-%d", os.Getpid()))
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(root, "wisp.db"))
+	st, err := sqlite.Open(filepath.Join(root, "wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +37,7 @@ func migrateFixture(t *testing.T) (*store.Store, *config.Config) {
 
 // oldLoneRecord records a lone worktree at old/<repo>/<name>, its folder
 // made.
-func oldLoneRecord(t *testing.T, st *store.Store, cfg *config.Config, repo, name string) *task.Worktree {
+func oldLoneRecord(t *testing.T, st *sqlite.Store, cfg *config.Config, repo, name string) *task.Worktree {
 	t.Helper()
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo,
 		Path: filepath.Join(cfg.OldRoot, repo, name), CreatedAt: time.Now().UTC()}
@@ -159,5 +163,62 @@ func TestAMovePutsAgentsAtTheTaskFolderAndNamesWindowsByRepo(t *testing.T) {
 	}
 	if got := task.Path("/old/T", true); got != "/t/T" {
 		t.Errorf("a task's agent at its folder goes to %s, want /t/T", got)
+	}
+}
+
+// A failure moving the resume folders leaves the worktrees, the task's
+// name and folder and the snapshot as they were, and records no move.
+func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
+	st, id, folder := movingTask(t)
+	before := recordsOf(t, st, id)
+	failResumeMoves(t, st)
+	to := filepath.Join(filepath.Dir(folder), "ENG-2")
+	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
+
+	err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id, Actor: actor.Actor{Kind: actor.User}})
+
+	if err == nil || !strings.Contains(err.Error(), "test") {
+		t.Fatalf("migrateRecords = %v, want the resume folders' failure", err)
+	}
+	if after := recordsOf(t, st, id); after != before {
+		t.Errorf("records after a failed migrate:\n%s\nwant them as they were:\n%s", after, before)
+	}
+	if evs, err := eventlog.Find(st.DB, eventlog.Migrated, "", ""); err != nil || len(evs) != 0 {
+		t.Errorf("migrated events = %+v (%v), want none", evs, err)
+	}
+	var unfinished bool
+	if err := st.DB.QueryRow("SELECT migrate_finish FROM tasks WHERE id = ?", id).Scan(&unfinished); err != nil || unfinished {
+		t.Errorf("the task is marked moved (%v)", err)
+	}
+}
+
+// Migrate moves the snapshot's pane folders and the agents' resume
+// folders with the task.
+func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
+	st, id, folder := movingTask(t)
+	to := filepath.Join(filepath.Dir(folder), "ENG-2")
+	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
+
+	if err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id, Actor: actor.Actor{Kind: actor.User}}); err != nil {
+		t.Fatal(err)
+	}
+
+	var raw, cwd string
+	if err := st.DB.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", id).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var snap snapshot.Snapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(to, "backend")
+	if got := snap.Windows[0].Panes[0].Dir; got != want {
+		t.Errorf("snapshot pane folder = %q, want %q", got, want)
+	}
+	if err := st.DB.QueryRow("SELECT resume_cwd FROM panes WHERE id = 'p1'").Scan(&cwd); err != nil {
+		t.Fatal(err)
+	}
+	if cwd != want {
+		t.Errorf("resume folder = %q, want %q", cwd, want)
 	}
 }

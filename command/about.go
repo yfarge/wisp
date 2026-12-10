@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
-	"wisp/event"
-	"wisp/store"
-	"wisp/task"
+	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-task/task"
+	"wisp/gateway/sqlite"
 )
 
 // RunAbout is `wisp about [<task>] "<outcome>"` and `wisp about [<task>]
@@ -43,7 +43,7 @@ func RunAbout(args []string) {
 	cfg := loadConfig()
 	t := mustChange(st, cfg, arg)
 	if isAgent() && currentActor(st).Task != t.Task.Name {
-		fatal("agents can't set another task's outcome; ask the user")
+		fatal("agents can't set another task's outcome line: it belongs to that task's agents; ask the user")
 	}
 	if err := setAbout(st, t.Task, text); err != nil {
 		fatal("%v", err)
@@ -56,11 +56,11 @@ func RunAbout(args []string) {
 }
 
 // setAbout sets a task's outcome line, empty to clear, and records it.
-func setAbout(st *store.Store, t *task.Task, text string) error {
+func setAbout(st *sqlite.Store, t *task.Task, text string) error {
 	if err := task.SetAbout(st, t.ID, text); err != nil {
 		return err
 	}
-	recordEvent(st, currentActor(st), event.Event{Kind: event.AboutSet, Task: t.Name, TaskID: t.ID,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.AboutSet, Task: t.Name, TaskID: t.ID,
 		Detail: map[string]any{"about": text}})
 	return nil
 }

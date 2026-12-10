@@ -1,0 +1,417 @@
+package status
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"wisp/domain-session/pane"
+	"wisp/gateway/sqlite"
+)
+
+// Status is a pane's status. None means the pane has no agent reporting.
+type Status string
+
+const (
+	None     Status = ""
+	Working  Status = "working"
+	NeedsYou Status = "needs_you"
+	Done     Status = "done"
+	Idle     Status = "idle"
+)
+
+// Reasons a pane needs you. A failed turn's reason is "failed: <error>".
+const (
+	ReasonApproval    = "approval"
+	ReasonQuestion    = "question"
+	ReasonFailed      = "failed"
+	ReasonSetupFailed = "setup failed"
+)
+
+// Where a change came from, recorded on each status event.
+const (
+	SourceHook  = "hook"  // an agent's hook
+	SourceCheck = "check" // the 5-second check against claude agents
+	SourceFocus = "focus" // you looked at the pane
+	SourceSetup = "setup" // the setup window
+)
+
+// Retention is how long status events are kept: long enough for the
+// metrics to look back a quarter.
+const Retention = 90 * 24 * time.Hour
+
+// Pane is a pane's row.
+type Pane struct {
+	ID          string // tmux @ws_pane
+	SessionID   string
+	TmuxPane    string // %N while live
+	Window      string // tmux window id, @N
+	Agent       string
+	Status      Status
+	Reason      string
+	StatusSince time.Time
+	Seen        bool
+}
+
+// Change is a status report for one pane. SessionID, TmuxPane and Window
+// register the pane if it's new and keep its place current.
+type Change struct {
+	PaneID    string
+	SessionID string
+	TmuxPane  string
+	Window    string
+	Agent     string
+	Status    Status
+	Reason    string
+	Source    string
+	// Expect, when set, is the status the change was decided from. The
+	// change applies only while the pane still has it: the 5-second check
+	// and focus decide from a row read earlier, and a hook that wrote in
+	// between wins.
+	Expect *Expect
+}
+
+// Expect is a pane's status as read before deciding a change.
+type Expect struct {
+	Status Status
+	Since  time.Time // zero matches any time
+}
+
+// matches reports whether a pane's stored status and status_since are
+// still the ones expected.
+func (e Expect) matches(cur Status, since string) bool {
+	if cur != e.Status {
+		return false
+	}
+	at, _ := time.Parse(time.RFC3339Nano, since)
+	return e.Since.IsZero() || at.Equal(e.Since)
+}
+
+// Event is one status change.
+type Event struct {
+	PaneID string
+	At     time.Time
+	From   Status
+	To     Status
+	Reason string
+	Source string
+}
+
+func rank(s Status) int {
+	switch s {
+	case NeedsYou:
+		return 0
+	case Done:
+		return 1
+	case Working:
+		return 2
+	case Idle:
+		return 3
+	}
+	return 4
+}
+
+// MostUrgent rolls statuses up: needs you, then done, working, idle.
+func MostUrgent(ss ...Status) Status {
+	best := None
+	for _, s := range ss {
+		if rank(s) < rank(best) {
+			best = s
+		}
+	}
+	return best
+}
+
+// Glyph is the plain icon for a status: ! approval, ? question, ✗ failed,
+// ✓ done, ● working, nothing for idle.
+func Glyph(s Status, reason string) string {
+	switch s {
+	case NeedsYou:
+		switch reason {
+		case ReasonApproval:
+			return "!"
+		case ReasonQuestion:
+			return "?"
+		}
+		return "✗"
+	case Done:
+		return "✓"
+	case Working:
+		return "●"
+	}
+	return ""
+}
+
+// Icon is the glyph coloured with tmux style markup, for window names and
+// the status bar.
+func Icon(s Status, reason string) string {
+	g := Glyph(s, reason)
+	if g == "" {
+		return ""
+	}
+	colour := map[Status]string{NeedsYou: "red", Done: "green", Working: "yellow"}[s]
+	return "#[fg=" + colour + ",bold]" + g + "#[default]"
+}
+
+// Set applies a status report. It writes only when the status or reason
+// changed, and reports whether it did.
+func Set(st *sqlite.Store, c Change) (bool, error) {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+
+	var cur, reason, since sql.NullString
+	err = tx.QueryRow(`SELECT status, reason, status_since FROM panes WHERE id = ?`, c.PaneID).Scan(&cur, &reason, &since)
+	if c.Expect != nil && !c.Expect.matches(Status(cur.String), since.String) {
+		return false, nil // changed since it was read
+	}
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if c.SessionID == "" {
+			return false, fmt.Errorf("pane %s isn't registered", c.PaneID)
+		}
+		if err := pane.Insert(tx, pane.Pane{ID: c.PaneID, SessionID: c.SessionID, TmuxPane: c.TmuxPane, Window: c.Window}); err != nil {
+			return false, err
+		}
+	case err != nil:
+		return false, err
+	}
+
+	if c.TmuxPane != "" || c.Window != "" {
+		if err := pane.Place(tx, c.PaneID, c.TmuxPane, c.Window); err != nil {
+			return false, err
+		}
+	}
+
+	from := Status(cur.String)
+	if from == c.Status && reason.String == c.Reason {
+		return false, tx.Commit()
+	}
+
+	now := sqlite.Now()
+	seen := c.Status != Done
+	if _, err := tx.Exec(`UPDATE panes SET status = ?, reason = ?, status_since = ?, seen = ?,
+		agent = COALESCE(?, agent) WHERE id = ?`,
+		nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), now, seen, nullIfEmpty(c.Agent), c.PaneID); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`INSERT INTO status_events (pane_id, at, from_status, to_status, reason, source, task)
+		VALUES (?, ?, ?, ?, ?, ?, (SELECT t.tmux_name FROM panes p JOIN tasks t ON t.id = p.task_id WHERE p.id = ?))`,
+		c.PaneID, now, nullIfEmpty(string(from)), nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), c.Source, c.PaneID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// Seen marks a done pane idle once you've looked at it. needs you stays:
+// only answering clears it.
+func Seen(st *sqlite.Store, paneID string) (bool, error) {
+	p, err := Get(st, paneID)
+	if err != nil || p == nil || p.Status != Done {
+		return false, err
+	}
+	return Set(st, Change{PaneID: paneID, Status: Idle, Source: SourceFocus,
+		Expect: &Expect{Status: Done, Since: p.StatusSince}})
+}
+
+// Get reads a pane, or nil when it isn't registered.
+func Get(st *sqlite.Store, paneID string) (*Pane, error) {
+	ps, err := query(st, `WHERE id = ?`, paneID)
+	if err != nil || len(ps) == 0 {
+		return nil, err
+	}
+	return ps[0], nil
+}
+
+// ByTmuxPane finds the live pane with tmux id %N, or nil.
+func ByTmuxPane(st *sqlite.Store, tmuxPane string) (*Pane, error) {
+	ps, err := query(st, `WHERE tmux_pane = ?`, tmuxPane)
+	if err != nil || len(ps) == 0 {
+		return nil, err
+	}
+	return ps[0], nil
+}
+
+// Live lists the panes that have a status.
+func Live(st *sqlite.Store) ([]*Pane, error) {
+	return query(st, `WHERE status IS NOT NULL`)
+}
+
+// Placed lists the panes recorded at a tmux %N, with a status or not.
+func Placed(st *sqlite.Store) ([]*Pane, error) {
+	return query(st, `WHERE tmux_pane IS NOT NULL`)
+}
+
+// SessionPanes lists a session's panes.
+func SessionPanes(st *sqlite.Store, sessionID string) ([]*Pane, error) {
+	return query(st, `WHERE task_id = ?`, sessionID)
+}
+
+// Detach forgets a pane's tmux place (it's gone) and clears its status.
+func Detach(st *sqlite.Store, paneID, source string) error {
+	if _, err := Set(st, Change{PaneID: paneID, Status: None, Source: source}); err != nil {
+		return err
+	}
+	return pane.Forget(st, paneID)
+}
+
+func query(st *sqlite.Store, where string, args ...any) ([]*Pane, error) {
+	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), COALESCE(window, ''),
+		COALESCE(agent, ''), COALESCE(status, ''), COALESCE(reason, ''), COALESCE(status_since, ''), seen
+		FROM panes `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Pane
+	for rows.Next() {
+		var p Pane
+		var since string
+		if err := rows.Scan(&p.ID, &p.SessionID, &p.TmuxPane, &p.Window, &p.Agent, &p.Status, &p.Reason, &since, &p.Seen); err != nil {
+			return nil, err
+		}
+		p.StatusSince, _ = time.Parse(time.RFC3339Nano, since)
+		out = append(out, &p)
+	}
+	return out, rows.Err()
+}
+
+// WindowIcon is the icon of a window's most urgent pane.
+func WindowIcon(st *sqlite.Store, window string) (string, error) {
+	ps, err := query(st, `WHERE window = ? AND tmux_pane IS NOT NULL`, window)
+	if err != nil {
+		return "", err
+	}
+	best := &Pane{}
+	for _, p := range ps {
+		if rank(p.Status) < rank(best.Status) {
+			best = p
+		}
+	}
+	return Icon(best.Status, best.Reason), nil
+}
+
+// Entry is a session in the queue.
+type Entry struct {
+	Session  string // tmux session name
+	Status   Status // needs you or done
+	Reason   string // of the pane waiting longest
+	Since    time.Time
+	Count    int    // panes in that status
+	TmuxPane string // the pane waiting longest
+}
+
+// Queue lists the sessions waiting on you: needs you first, then done,
+// each oldest first.
+func Queue(st *sqlite.Store) ([]Entry, error) {
+	rows, err := st.DB.Query(`SELECT s.tmux_name, p.status, COALESCE(p.reason, ''), p.status_since, p.tmux_pane
+		FROM panes p JOIN tasks s ON s.id = p.task_id
+		WHERE p.status IN ('needs_you', 'done') AND p.tmux_pane IS NOT NULL
+		ORDER BY p.status_since`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	bySession := map[string]*Entry{}
+	var order []string
+	for rows.Next() {
+		var e Entry
+		var since string
+		if err := rows.Scan(&e.Session, &e.Status, &e.Reason, &since, &e.TmuxPane); err != nil {
+			return nil, err
+		}
+		e.Since, _ = time.Parse(time.RFC3339Nano, since)
+		e.Count = 1
+		cur, ok := bySession[e.Session]
+		switch {
+		case !ok:
+			bySession[e.Session] = &e
+			order = append(order, e.Session)
+		case rank(e.Status) < rank(cur.Status):
+			*cur = e
+		case e.Status == cur.Status:
+			cur.Count++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(order))
+	for _, s := range order {
+		out = append(out, *bySession[s])
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if rank(out[i].Status) != rank(out[j].Status) {
+			return rank(out[i].Status) < rank(out[j].Status)
+		}
+		return out[i].Since.Before(out[j].Since)
+	})
+	return out, nil
+}
+
+// Events lists a pane's most recent status events, newest first.
+func Events(st *sqlite.Store, paneID string, limit int) ([]Event, error) {
+	rows, err := st.DB.Query(`SELECT pane_id, at, COALESCE(from_status, ''), COALESCE(to_status, ''),
+		COALESCE(reason, ''), source FROM status_events WHERE pane_id = ? ORDER BY id DESC LIMIT ?`, paneID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var at string
+		if err := rows.Scan(&e.PaneID, &at, &e.From, &e.To, &e.Reason, &e.Source); err != nil {
+			return nil, err
+		}
+		e.At, _ = time.Parse(time.RFC3339Nano, at)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// LastUsed is when a pane's agent last reported through a hook or you last
+// looked at the pane, from the events of the last Retention; zero when
+// neither happened. Unlike status_since it isn't moved by the check, which
+// clears every pane's status when tmux dies.
+func LastUsed(st *sqlite.Store, paneID string) time.Time {
+	var at sql.NullString
+	if err := st.DB.QueryRow(`SELECT MAX(at) FROM status_events WHERE pane_id = ? AND source IN (?, ?)`,
+		paneID, SourceHook, SourceFocus).Scan(&at); err != nil {
+		return time.Time{} // unreadable counts as never used
+	}
+	t, _ := time.Parse(time.RFC3339Nano, at.String)
+	return t
+}
+
+// PruneEvents deletes events older than Retention.
+func PruneEvents(st *sqlite.Store, now time.Time) error {
+	_, err := st.DB.Exec(`DELETE FROM status_events WHERE at < ?`, sqlite.Stamp(now.Add(-Retention)))
+	return err
+}
+
+// Describe is a status in words, for wisp explain and the picker.
+func Describe(s Status, reason string) string {
+	switch s {
+	case None:
+		return "no status"
+	case NeedsYou:
+		if reason != "" {
+			return "needs you (" + reason + ")"
+		}
+		return "needs you"
+	}
+	return strings.ReplaceAll(string(s), "_", " ")
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}

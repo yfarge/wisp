@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 
-	"wisp/event"
-	"wisp/task"
-	"wisp/tmux"
+	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-task/task"
+	"wisp/gateway/tmux"
 )
 
 // RunArchive is `wisp archive [<task>]`: it saves the session's snapshot
@@ -18,7 +18,7 @@ func RunArchive(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp archive [<task>]")
 		os.Exit(1)
 	}
-	refuseAgent("archive a task")
+	refuseAgent("task", "archive")
 	name := ""
 	if len(args) == 1 {
 		name = args[0]
@@ -35,11 +35,11 @@ func RunArchive(args []string) {
 	if err := task.SetArchived(st, w.TaskID, true); err != nil {
 		fatal("%v", err)
 	}
-	recordEvent(st, currentActor(st), event.Event{Kind: event.TaskArchived, Task: session, TaskID: w.TaskID})
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskArchived, Task: session, TaskID: w.TaskID})
 	if tmux.SessionExists(session) {
 		captureSnapshots(st, processes())
 		if tmux.CurrentSession() == session {
-			if err := tmux.SwitchToLast(); err != nil {
+			if err := tmux.SwitchToLast(""); err != nil {
 				fatal("archived, but couldn't switch away to stop the session: %v", err)
 			}
 		}

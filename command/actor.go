@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 
-	"wisp/event"
-	"wisp/store"
-	"wisp/tmux"
+	"wisp/common/actor"
+	eventlog "wisp/domain-platform-events/log"
+	policycheck "wisp/domain-platform-policy/check"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 )
 
 // isAgent reports whether this wisp runs under an agent: Claude Code sets
@@ -16,19 +18,24 @@ import (
 func isAgent() bool { return os.Getenv("CLAUDECODE") == "1" }
 
 // refuseAgent stops a command an agent may not run: it's the user's call.
-func refuseAgent(what string) {
+// The policy file says which resource/action pairs that covers.
+func refuseAgent(resource, action string) {
+	a := actor.Actor{Kind: actor.User}
 	if isAgent() {
-		fatal("agents can't %s; ask the user", what)
+		a.Kind = actor.Agent
+	}
+	if err := policycheck.Check(a, resource, action); err != nil {
+		fatal("%v", err)
 	}
 }
 
 // currentActor is who is running this command: the user or an agent, and
 // the task and pane it runs from when that's a wisp pane. For the user it
 // says where the command was typed.
-func currentActor(st *store.Store) event.Actor {
-	a := event.Actor{Kind: event.User}
+func currentActor(st *sqlite.Store) actor.Actor {
+	a := actor.Actor{Kind: actor.User}
 	if isAgent() {
-		a.Kind = event.Agent
+		a.Kind = actor.Agent
 	}
 	tp := os.Getenv("TMUX_PANE")
 	if tp == "" {
@@ -48,18 +55,18 @@ func currentActor(st *store.Store) event.Actor {
 
 // wsPaneOf reads a tmux pane's @ws_pane: "" outside wisp's panes or tmux.
 var wsPaneOf = func(tmuxPane string) string {
-	out, err := tmux.Output("display-message", "-p", "-t", tmuxPane, "#{@ws_pane}")
+	out, err := tmux.DisplayMessage(tmuxPane, "#{@ws_pane}")
 	if err != nil {
 		return ""
 	}
 	return out
 }
 
-// recordEvent adds an event to the log, by actor. Failing to record never
+// recordEvent adds an event to the log, by the given actor. Failing to record never
 // fails the command that changed the task: it warns and carries on.
-func recordEvent(st *store.Store, actor event.Actor, e event.Event) {
-	e.Actor = actor
-	if err := event.Record(st, e); err != nil {
+func recordEvent(st *sqlite.Store, by actor.Actor, e eventlog.Event) {
+	e.Actor = by
+	if err := eventlog.Record(st.DB, e); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: recording %s for %s: %v\n", e.Kind, e.Task, err)
 	}
 }

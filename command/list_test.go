@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/gateway/sqlite"
 	"wisp/pick"
-	"wisp/store"
 )
 
 // A worktree deleted by hand after wisp made it shows as gone in wisp
@@ -33,7 +33,7 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	if out, _ := s.wisp(s.home, "info", "gone"); !strings.Contains(out, "worktree missing") {
 		t.Errorf("wisp info doesn't say the worktree is missing:\n%s", out)
 	}
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,9 +1,16 @@
 package command
 
 import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
-	"wisp/task"
+	"wisp/domain-session/snapshot"
+	"wisp/domain-task/task"
+	"wisp/gateway/sqlite"
 )
 
 func TestRenamedFolderKeepsTheParent(t *testing.T) {
@@ -40,5 +47,95 @@ func TestClaudeProjectLinkFollowsClaudesFolderNames(t *testing.T) {
 		if _, _, ok := claudeProjectLink(tr, "/wt/ENG-1", "/wt/ENG-2"); ok {
 			t.Errorf("linked %s", tr)
 		}
+	}
+}
+
+// movingTask is a store holding task ENG-1, in folder, with backend's
+// worktree, a snapshot whose pane is in that worktree, and pane p1, whose
+// agent's resume folder is the worktree too.
+func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
+	t.Helper()
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	folder = filepath.Join(t.TempDir(), "ENG-1")
+	w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend",
+		Path: filepath.Join(folder, "backend"), CreatedAt: time.Now().UTC()}
+	if err := task.CreateInTask(st, w, folder); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := json.Marshal(snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:terminal",
+		Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", string(snap), w.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO panes (id, task_id, resume_command, resume_cwd) VALUES ('p1', ?, '["claude"]', ?)`,
+		w.TaskID, w.Path); err != nil {
+		t.Fatal(err)
+	}
+	return st, w.TaskID, folder
+}
+
+// failResumeMoves makes every update of a pane fail, so moving the resume
+// folders fails after the worktrees and the snapshot have moved.
+func failResumeMoves(t *testing.T, st *sqlite.Store) {
+	t.Helper()
+	if _, err := st.DB.Exec(`CREATE TRIGGER fail_pane_update BEFORE UPDATE ON panes BEGIN SELECT RAISE(ABORT, 'test'); END`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// recordsOf is what rename and migrate change of a task: its worktrees'
+// names and paths, its session name, folder and snapshot, and its agents'
+// resume folders.
+func recordsOf(t *testing.T, st *sqlite.Store, taskID string) string {
+	t.Helper()
+	var b strings.Builder
+	var name, folder, snap string
+	if err := st.DB.QueryRow("SELECT tmux_name, folder, snapshot FROM tasks WHERE id = ?", taskID).Scan(&name, &folder, &snap); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(&b, "task %s %s %s\n", name, folder, snap)
+	for _, q := range []string{
+		"SELECT name || ' ' || path FROM worktrees WHERE task_id = ? ORDER BY id",
+		"SELECT id || ' ' || resume_cwd FROM panes WHERE task_id = ? ORDER BY id",
+	} {
+		rows, err := st.DB.Query(q, taskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintln(&b, s)
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return b.String()
+}
+
+// A failure moving the resume folders leaves the worktrees, the session
+// name and the snapshot as they were.
+func TestRenameRollsBackWhenAPartFails(t *testing.T) {
+	st, id, folder := movingTask(t)
+	before := recordsOf(t, st, id)
+	failResumeMoves(t, st)
+
+	err := renameRecords(st, id, "ENG-2", "ENG-2", folder, filepath.Join(filepath.Dir(folder), "ENG-2"))
+
+	if err == nil || !strings.Contains(err.Error(), "test") {
+		t.Fatalf("renameRecords = %v, want the resume folders' failure", err)
+	}
+	if after := recordsOf(t, st, id); after != before {
+		t.Errorf("records after a failed rename:\n%s\nwant them as they were:\n%s", after, before)
 	}
 }

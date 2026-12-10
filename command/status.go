@@ -4,21 +4,25 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"wisp/claude"
+	"wisp/common/qid"
 	"wisp/config"
-	"wisp/notify"
-	"wisp/restore"
-	"wisp/status"
-	"wisp/store"
-	"wisp/task"
-	"wisp/tmux"
+	"wisp/domain-agent/agent"
+	"wisp/domain-agent/conversation"
+	claudeh "wisp/domain-agent/harness/claude"
+	"wisp/domain-session/pane"
+	"wisp/domain-session/snapshot"
+	"wisp/domain-status/status"
+	"wisp/domain-task/task"
+	"wisp/gateway/claude"
+	"wisp/gateway/notify"
+	"wisp/gateway/process"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 )
 
 // notifyDelay is how long a status must hold before it's notified.
@@ -30,7 +34,7 @@ const settle = 3 * time.Second
 
 // quietStore opens wisp.db for the commands tmux and Claude run many times a
 // minute: no import, no backup, and no output when it fails.
-func quietStore() (*store.Store, error) { return store.Open(store.DefaultPath()) }
+func quietStore() (*sqlite.Store, error) { return sqlite.Open(sqlite.DefaultPath()) }
 
 // RunPane handles `wisp pane <register|status|seen>`, the agent-agnostic
 // status commands. Each finds its pane through --pane or $TMUX_PANE.
@@ -119,7 +123,7 @@ func RunPane(args []string) {
 
 // registerPane tags a pane in a wisp session with @ws_pane and records it.
 // It returns the pane, with WsPane "" when it isn't in a wisp session.
-func registerPane(st *store.Store, target string) (tmux.Pane, error) {
+func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
 	p, err := tmux.PaneInfo(target)
 	if err != nil || p.WsSession == "" {
 		return p, err
@@ -127,17 +131,17 @@ func registerPane(st *store.Store, target string) (tmux.Pane, error) {
 	if p.WsPane == "" {
 		// tmux hooks and wisp itself may register a new pane at once: the
 		// first id set is the pane's.
-		id, err := tmux.ClaimPaneOption(p.ID, "@ws_pane", store.NewID())
+		id, err := tmux.ClaimPaneOption(p.ID, "@ws_pane", qid.NewDisplayID())
 		if err != nil {
 			return p, err
 		}
 		p.WsPane = id
 	}
-	return p, status.Register(st, status.Pane{ID: p.WsPane, SessionID: p.WsSession, TmuxPane: p.ID, Window: p.Window})
+	return p, pane.Register(st, pane.Pane{ID: p.WsPane, SessionID: p.WsSession, TmuxPane: p.ID, Window: p.Window})
 }
 
 // tagPanes registers every pane of a session wisp just built.
-func tagPanes(st *store.Store, session string) {
+func tagPanes(st *sqlite.Store, session string) {
 	panes, err := tmux.ListPanes()
 	if err != nil {
 		return
@@ -153,7 +157,7 @@ func tagPanes(st *store.Store, session string) {
 // report applies a status change to the pane target, updates the window's
 // icon, and, when asked, notifies after notifyDelay. Panes outside wisp
 // sessions are left alone.
-func report(st *store.Store, target string, c status.Change, notifyChange bool) (bool, error) {
+func report(st *sqlite.Store, target string, c status.Change, notifyChange bool) (bool, error) {
 	p, err := registerPane(st, target)
 	if err != nil || p.WsPane == "" {
 		return false, err
@@ -176,7 +180,7 @@ func report(st *store.Store, target string, c status.Change, notifyChange bool) 
 	return true, nil
 }
 
-func refreshIcon(st *store.Store, window string) {
+func refreshIcon(st *sqlite.Store, window string) {
 	if window == "" {
 		return
 	}
@@ -188,7 +192,7 @@ func refreshIcon(st *store.Store, window string) {
 // markSeen marks a done pane idle once you look at it. The hooks that
 // call it also fire when the picker passes through a session on its way
 // elsewhere; by the time this runs, you aren't looking at that one.
-func markSeen(st *store.Store, target string) {
+func markSeen(st *sqlite.Store, target string) {
 	p, err := tmux.PaneInfo(target)
 	if err != nil || p.WsPane == "" || !p.Looking {
 		return
@@ -213,15 +217,15 @@ func RunHook(args []string) {
 	if target == "" {
 		return
 	}
-	act := claude.Map(event, in)
+	act := status.Map(event, in)
 	resume := event == "SessionStart" || event == "CwdChanged"
-	if act.Kind == claude.Ignore && !resume {
+	if act.Kind == status.KindIgnore && !resume {
 		return
 	}
 	// A `claude -p` run in the pane, started by its agent or a script, has
 	// the pane's $TMUX_PANE, so its hooks come here too. It isn't the pane's
 	// agent: its status and conversation aren't the pane's.
-	if restore.UnderPrintRun(os.Getppid(), processes()) {
+	if claudeh.UnderPrintRun(os.Getppid(), processes()) {
 		return
 	}
 	st, err := quietStore()
@@ -241,15 +245,15 @@ func RunHook(args []string) {
 			if cwd == "" {
 				cwd = in.Cwd
 			}
-			logErr("recording the working folder", status.SetResumeCwd(st, p.WsPane, cwd))
+			logErr("recording the working folder", agent.SetResumeCwd(st, p.WsPane, cwd))
 		}
 	}
-	if act.Kind == claude.Ignore {
+	if act.Kind == status.KindIgnore {
 		return
 	}
 
 	c := status.Change{Status: act.Status, Reason: act.Reason, Agent: "claude", Source: status.SourceHook}
-	if act.Kind == claude.Clear {
+	if act.Kind == status.KindClear {
 		c.Status, c.Reason = status.None, ""
 	}
 	if _, err := report(st, target, c, true); err != nil {
@@ -263,12 +267,12 @@ func RunHook(args []string) {
 		}
 	}
 
-	if event == "SessionStart" || act.Kind == claude.Stop {
+	if event == "SessionStart" || act.Kind == status.KindStop {
 		p, err := tmux.PaneInfo(target)
 		if err != nil || p.WsPane == "" {
 			return
 		}
-		info := status.AgentInfo{SessionID: in.SessionID, TranscriptPath: in.TranscriptPath}
+		info := agent.Info{SessionID: in.SessionID, TranscriptPath: in.TranscriptPath}
 		// At SessionStart too: a resumed conversation has its title already.
 		if in.TranscriptPath != "" {
 			t := claude.ReadTranscript(in.TranscriptPath)
@@ -277,11 +281,11 @@ func RunHook(args []string) {
 		}
 		switch {
 		case event == "SessionStart":
-			logErr("recording the conversation", status.NewConversation(st, p.WsPane, info))
+			logErr("recording the conversation", conversation.New(st, p.WsPane, info))
 		case in.TranscriptPath != "":
-			logErr("saving the transcript", status.SaveTranscript(st, p.WsPane, info))
+			logErr("saving the transcript", conversation.SaveTranscript(st, p.WsPane, info))
 		default:
-			logErr("saving the agent", status.SaveAgent(st, p.WsPane, info))
+			logErr("saving the agent", agent.Save(st, p.WsPane, info))
 		}
 	}
 }
@@ -289,11 +293,7 @@ func RunHook(args []string) {
 // spawnNotify starts a detached `wisp _notify`, which waits notifyDelay and
 // notifies if the status still holds.
 func spawnNotify(paneID string, since time.Time) {
-	cmd := exec.Command(exe(), "_notify", paneID, store.Stamp(since))
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if cmd.Start() == nil {
-		_ = cmd.Process.Release() // only errors if already released; the child runs on
-	}
+	_ = process.SpawnDetached([]string{process.Self(), "_notify", paneID, sqlite.Stamp(since)}) // best effort
 }
 
 // RunNotify is `wisp _notify <pane> <since>`.
@@ -308,7 +308,7 @@ func RunNotify(args []string) {
 	}
 	defer st.Close()
 	p, err := status.Get(st, args[0])
-	if err != nil || p == nil || store.Stamp(p.StatusSince) != args[1] || p.TmuxPane == "" {
+	if err != nil || p == nil || sqlite.Stamp(p.StatusSince) != args[1] || p.TmuxPane == "" {
 		return // it changed since, or it's gone
 	}
 	if p.Status != status.NeedsYou && p.Status != status.Done {
@@ -319,7 +319,7 @@ func RunNotify(args []string) {
 		return
 	}
 	msg := status.Describe(p.Status, p.Reason)
-	if a, err := status.GetAgent(st, p.ID); err == nil && a.Title != "" {
+	if a, err := agent.Get(st, p.ID); err == nil && a.Title != "" {
 		msg += " · " + a.Title
 	}
 	logErr("notifying", notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)}))
@@ -376,7 +376,7 @@ func queueLine(q []status.Entry) string {
 
 // check corrects pane statuses: panes that are gone lose their status, and
 // each Claude's status is checked against `claude agents --json`.
-func check(st *store.Store, now time.Time) {
+func check(st *sqlite.Store, now time.Time) {
 	panes, err := tmux.ListPanes()
 	if err != nil {
 		return
@@ -397,7 +397,7 @@ func check(st *store.Store, now time.Time) {
 			}
 		}
 		for _, a := range agents {
-			if id := claude.PaneOf(a.PID, parents, panePids); id != "" {
+			if id := pane.Of(a.PID, parents, panePids); id != "" {
 				byPane[id] = a
 			}
 		}
@@ -443,7 +443,7 @@ func check(st *store.Store, now time.Time) {
 		if lp.Window != row.Window {
 			// Moved to another window (break-pane, join-pane), which fires no
 			// hook wisp listens to: its icon goes along.
-			logErr("moving pane "+row.ID, status.Register(st, status.Pane{ID: row.ID, SessionID: row.SessionID, TmuxPane: lp.ID, Window: lp.Window}))
+			logErr("moving pane "+row.ID, pane.Register(st, pane.Pane{ID: row.ID, SessionID: row.SessionID, TmuxPane: lp.ID, Window: lp.Window}))
 			refreshIcon(st, row.Window)
 			refreshIcon(st, lp.Window)
 		}
@@ -457,24 +457,24 @@ func check(st *store.Store, now time.Time) {
 			logErr("clearing pane "+lp.ID, err)
 			continue
 		}
-		if s, reason, change := claude.Correct(row.Status, row.Reason, a); change {
+		if s, reason, change := status.Correct(row.Status, row.Reason, a); change {
 			set(lp, read, s, reason)
 		}
 	}
 	// Claudes wisp has no status for, like ones started before the hooks.
 	for id, a := range byPane {
 		if !seen[id] {
-			if s, reason, change := claude.Correct(status.None, "", a); change {
+			if s, reason, change := status.Correct(status.None, "", a); change {
 				set(live[id], status.Expect{Status: status.None}, s, reason)
 			}
 		}
 	}
 	// Agents wisp hasn't heard from: their conversation and resume command.
 	if len(byPane) > 0 {
-		var procs map[int]restore.Proc
+		var procs map[int]snapshot.Proc
 		procOf := func(pid int) ([]string, string) {
 			if procs == nil {
-				procs = map[int]restore.Proc{}
+				procs = map[int]snapshot.Proc{}
 				for _, p := range processes() {
 					procs[p.PID] = p
 				}
@@ -507,7 +507,7 @@ func claudeProjectsDir() string {
 func claudeAgents() ([]claude.Agent, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "claude", "agents", "--json").Output()
+	out, err := claude.ListAgents(ctx)
 	if err != nil {
 		return nil, false
 	}
@@ -516,7 +516,7 @@ func claudeAgents() ([]claude.Agent, bool) {
 }
 
 func processParents() map[int]int {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	out, err := process.Table()
 	m := map[int]int{}
 	if err != nil {
 		return m
@@ -544,7 +544,7 @@ func RunJump(args []string) {
 		fatal("%v", err)
 	}
 	if len(q) == 0 {
-		_ = tmux.Run("display-message", "wisp: nothing is waiting on you") // cosmetic
+		_ = tmux.ShowMessage("wisp: nothing is waiting on you") // cosmetic
 		return
 	}
 	if err := goToPane(q[0].TmuxPane); err != nil {
@@ -612,46 +612,38 @@ func RunTmuxInit(args []string) {
 	if cfg, err := config.Load(); err == nil {
 		startPurge(cfg) // finishes deletions a remove left unfinished
 	}
-	ws := shellQuote(exe())
-	cmds := [][]string{
-		{"set-option", "-g", "focus-events", "on"},
-		{"set-option", "-g", "status-interval", "5"},
-		{"set-hook", "-g", "after-new-window[90]", `run-shell -b "` + ws + ` pane register #{pane_id}"`},
-		{"set-hook", "-g", "after-split-window[90]", `run-shell -b "` + ws + ` pane register #{pane_id}"`},
-		{"set-hook", "-g", "pane-focus-in[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
-		{"set-hook", "-g", "client-session-changed[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
-		{"set-hook", "-g", "session-window-changed[90]", `run-shell -b "` + ws + ` pane seen #{pane_id}"`},
-		{"bind-key", "N", "run-shell", "-b", ws + " jump"},
+	ws := shellQuote(process.Self())
+	must := func(err error) {
+		if err != nil {
+			fatal("%v", err)
+		}
 	}
+	must(tmux.SetGlobalOption("focus-events", "on"))
+	must(tmux.SetGlobalOption("status-interval", "5"))
+	must(tmux.SetGlobalHook("after-new-window[90]", `run-shell -b "`+ws+` pane register #{pane_id}"`))
+	must(tmux.SetGlobalHook("after-split-window[90]", `run-shell -b "`+ws+` pane register #{pane_id}"`))
+	must(tmux.SetGlobalHook("pane-focus-in[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
+	must(tmux.SetGlobalHook("client-session-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
+	must(tmux.SetGlobalHook("session-window-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
+	must(tmux.BindRunShell("N", ws+" jump"))
 	// Snapshots are saved at once when windows and panes come, go or are
 	// renamed; the 5-second check catches the rest.
 	for _, h := range []string{"after-new-window", "after-split-window", "after-kill-pane", "pane-exited", "window-renamed", "window-unlinked", "after-select-layout"} {
-		cmds = append(cmds, []string{"set-hook", "-g", h + "[91]", `run-shell -b "` + ws + ` snapshot"`})
-	}
-	for _, c := range cmds {
-		if err := tmux.Run(c...); err != nil {
-			fatal("%v", err)
-		}
+		must(tmux.SetGlobalHook(h+"[91]", `run-shell -b "`+ws+` snapshot"`))
 	}
 	const icon = "#{?@ws_icon,#{@ws_icon} ,}"
 	for _, opt := range []string{"window-status-format", "window-status-current-format"} {
-		cur, _ := tmux.Output("show-options", "-gv", opt)
+		cur, _ := tmux.ShowGlobalOption(opt)
 		if !strings.Contains(cur, "@ws_icon") {
-			if err := tmux.Run("set-option", "-g", opt, icon+cur); err != nil {
-				fatal("%v", err)
-			}
+			must(tmux.SetGlobalOption(opt, icon+cur))
 		}
 	}
-	right, _ := tmux.Output("show-options", "-gv", "status-right")
+	right, _ := tmux.ShowGlobalOption("status-right")
 	if !strings.Contains(right, "status-line") {
-		if err := tmux.Run("set-option", "-g", "status-right", "#("+ws+" status-line)"+right); err != nil {
-			fatal("%v", err)
-		}
+		must(tmux.SetGlobalOption("status-right", "#("+ws+" status-line)"+right))
 	}
-	if n, _ := tmux.Output("show-options", "-gv", "status-right-length"); atoi(n) < 120 {
-		if err := tmux.Run("set-option", "-g", "status-right-length", "120"); err != nil {
-			fatal("%v", err)
-		}
+	if n, _ := tmux.ShowGlobalOption("status-right-length"); atoi(n) < 120 {
+		must(tmux.SetGlobalOption("status-right-length", "120"))
 	}
 	replaceForeignPicker()
 	removeOldPicker()
@@ -670,37 +662,37 @@ func atoi(s string) int {
 // picker, and records how to resume it. An agent whose conversation wisp
 // knows is left to its hooks. proc gives a process's command line and
 // start time.
-func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
+func learnAgent(st *sqlite.Store, paneID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
 	if a.SessionID == "" {
 		return
 	}
-	known, err := status.GetAgent(st, paneID)
+	known, err := agent.Get(st, paneID)
 	if err != nil {
 		return
 	}
 	if known.SessionID == a.SessionID {
 		// No record yet, unless the agent cleared its own: that stays.
-		if !status.HasResume(st, paneID) && !status.ResumeDeclined(st, paneID) {
+		if !agent.HasResume(st, paneID) && !agent.ResumeDeclined(st, paneID) {
 			recordRunning(st, paneID, a, proc)
 		}
 		return
 	}
-	info := status.AgentInfo{SessionID: a.SessionID}
+	info := agent.Info{SessionID: a.SessionID}
 	if path := claude.FindTranscript(projectsDir, a.SessionID, a.Cwd); path != "" {
 		t := claude.ReadTranscript(path)
 		info.TranscriptPath = path
 		info.Title, info.Recap, info.RecapAt = t.Title, t.Recap, t.RecapAt
 		info.LastPrompt, info.LastReply = t.LastPrompt, t.LastReply
 	}
-	logErr("recording the conversation", status.NewConversation(st, paneID, info))
+	logErr("recording the conversation", conversation.New(st, paneID, info))
 	recordRunning(st, paneID, a, proc)
 }
 
 // recordRunning records a running Claude's resume command from its
 // process's command line.
-func recordRunning(st *store.Store, paneID string, a claude.Agent, proc func(pid int) ([]string, string)) {
+func recordRunning(st *sqlite.Store, paneID string, a claude.Agent, proc func(pid int) ([]string, string)) {
 	args, started := proc(a.PID)
-	if cmd, ok := restore.ClaudeResume(args, a.SessionID); ok && len(args) > 0 {
-		logErr("recording the resume command", status.SetResume(st, paneID, status.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started}))
+	if cmd, ok := claudeh.ClaudeResume(args, a.SessionID); ok && len(args) > 0 {
+		logErr("recording the resume command", agent.SetResume(st, paneID, agent.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started}))
 	}
 }

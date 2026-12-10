@@ -5,9 +5,10 @@ import (
 	"os"
 	"strings"
 
-	"wisp/store"
-	"wisp/task"
-	"wisp/worktree"
+	"wisp/domain-repo/repo"
+	"wisp/domain-task/task"
+	"wisp/domain-worktree/worktree"
+	"wisp/gateway/sqlite"
 )
 
 // RunImport imports the old JSON records into wisp.db. Every other
@@ -24,8 +25,8 @@ func RunImport(args []string) {
 		}
 	}
 
-	// store.Open directly: openStore would import before we could preview.
-	st, err := store.Open(store.DefaultPath())
+	// sqlite.Open directly: openStore would import before we could preview.
+	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -67,12 +68,12 @@ func printNames(label string, names []string) {
 
 // adoptWorktrees records the worktrees under worktree_dir (the old root) that have no
 // record, as archived.
-func adoptWorktrees(st *store.Store, dryRun bool) {
+func adoptWorktrees(st *sqlite.Store, dryRun bool) {
 	cfg := loadConfig()
 	if cfg.OldRoot == "" {
 		return
 	}
-	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repoOf, dryRun)
+	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repo.Of, dryRun)
 	if err != nil {
 		fatal("adopting worktrees: %v", err)
 	}

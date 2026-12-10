@@ -1,0 +1,5 @@
+allow:
+  task: ['-']
+  members: [task]
+  subtasks: [task]
+  config: ['-']

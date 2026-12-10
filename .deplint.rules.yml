@@ -1,0 +1,45 @@
+allow:
+  apps/wispd: [domain-*, wire, gateway/*, common/*]
+  apps/cli: [wire, client, common/*]
+  apps/hooks: [wire, client, common/*]
+  apps/picker: [wire, client, common/*]
+  wire: [common/*]
+  client: [wire, common/*]
+
+  # Every domain may import gateways and common.
+  domain-*: [gateway/*, common/*]
+  # The edges on the design's layers graph, plus the direct ones it mentions.
+  domain-orchestration: [domain-status, domain-agent, domain-task, domain-setup, domain-worktree, domain-session, domain-repo, domain-platform-workflow, domain-platform-config, domain-platform-policy, domain-platform-events]
+  domain-status: [domain-agent, domain-task, domain-setup, domain-worktree, domain-session, domain-repo, domain-platform-notification, domain-platform-config, domain-platform-policy, domain-platform-events]
+  domain-agent: [domain-worktree, domain-session, domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
+  domain-task: [domain-worktree, domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
+  domain-setup: [domain-worktree, domain-session, domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
+  domain-worktree: [domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
+  domain-session: [domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
+  domain-repo: [domain-platform-config, domain-platform-policy, domain-platform-events]
+  domain-platform-workflow: [domain-platform-events, domain-platform-config, domain-platform-policy]
+  domain-platform-notification: [domain-platform-events, domain-platform-config, domain-platform-policy]
+  domain-platform-events: [domain-platform-config]
+  domain-platform-policy: [domain-platform-config]
+  domain-platform-config: ['-']
+
+  gateway/*: [common/*]
+  common/*: ['-']
+  tools/deplint: ['-']
+
+  # legacy: today's packages, as they are; each stage shortens this list
+  main: [command, log]
+  command: [domain-agent, domain-session, domain-platform-events, domain-platform-policy, domain-repo, config, log, pick, domain-setup, skill, domain-status, domain-task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, common/*]
+  config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree]
+  log: ['-']
+  pick: [domain-agent, domain-status, domain-task, domain-worktree, gateway/git, gateway/sqlite, gateway/tmux]
+  scripts: ['-']
+  skill: ['-']
+  taskhook: ['-']
+
+exec:
+  - gateway/*
+  - tools/*
+  # legacy: their tests run git and scripts
+  - command
+  - scripts

@@ -8,10 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"wisp/event"
-	"wisp/status"
-	"wisp/store"
-	"wisp/task"
+	"wisp/common/actor"
+	"wisp/domain-agent/agent"
+	eventlog "wisp/domain-platform-events/log"
+	repopkg "wisp/domain-repo/repo"
+	"wisp/domain-session/pane"
+	"wisp/domain-task/task"
+	"wisp/gateway/sqlite"
 )
 
 // migrateSandbox is a sandbox whose config has an old root, old/, beside
@@ -26,9 +29,9 @@ func migrateSandbox(t *testing.T, config string) *sandbox {
 	return s
 }
 
-func (s *sandbox) store() *store.Store {
+func (s *sandbox) store() *sqlite.Store {
 	s.t.Helper()
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -44,7 +47,7 @@ func (s *sandbox) oldLone(repo, name string) string {
 	s.run(s.path("src/"+repo), "git", "worktree", "add", "-q", "-b", name, path)
 	st := s.store()
 	defer st.Close()
-	w := &task.Worktree{Name: name, Repo: repoOf(path), RepoName: repo, Path: path, CreatedAt: time.Now().UTC()}
+	w := &task.Worktree{Name: name, Repo: repopkg.Of(path), RepoName: repo, Path: path, CreatedAt: time.Now().UTC()}
 	if err := task.Create(st, w); err != nil {
 		s.t.Fatal(err)
 	}
@@ -131,7 +134,7 @@ func TestMigrateMovesALoneWorktreeIntoATask(t *testing.T) {
 	if !exists(s.path("worktrees/feat/.claude/settings.json")) {
 		t.Error("the task's settings weren't written")
 	}
-	if got := s.events(event.Migrated, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
 		t.Errorf("migrated events = %+v, want one", got)
 	}
 	if exists(s.path("old/backend")) {
@@ -153,7 +156,7 @@ func TestMigrateMovesALoneWorktreeIntoATask(t *testing.T) {
 	if !strings.Contains(again, "nothing to migrate") {
 		t.Errorf("a second run:\n%s", again)
 	}
-	if got := s.events(event.Migrated, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
 		t.Errorf("after a second run, migrated events = %d, want one", len(got))
 	}
 }
@@ -168,7 +171,7 @@ func (s *sandbox) oldTask(name string, repos ...string) string {
 	for _, r := range repos {
 		path := filepath.Join(folder, r)
 		s.run(s.path("src/"+r), "git", "worktree", "add", "-q", "-b", name, path)
-		w := &task.Worktree{Name: name, Repo: repoOf(path), RepoName: r, Path: path, CreatedAt: time.Now().UTC()}
+		w := &task.Worktree{Name: name, Repo: repopkg.Of(path), RepoName: r, Path: path, CreatedAt: time.Now().UTC()}
 		if err := task.CreateInTask(st, w, folder); err != nil {
 			s.t.Fatal(err)
 		}
@@ -201,7 +204,7 @@ func TestMigrateMovesATaskFolder(t *testing.T) {
 	if !exists(filepath.Join(folder, ".claude", "settings.json")) {
 		t.Error("the task's settings weren't written")
 	}
-	if got := s.events(event.Migrated, "ENG-2", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "ENG-2", ""); len(got) != 1 {
 		t.Errorf("migrated events = %+v, want one", got)
 	}
 }
@@ -230,17 +233,17 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	projects := s.path(".claude/projects")
 	transcript := filepath.Join(projects, claudeFolderName(old), "abc.jsonl")
 	s.write(strings.TrimPrefix(transcript, s.home+"/"), "{}\n")
-	pane := s.pane("backend/feat", "agent")
-	s.tmux("set-option", "-p", "-t", pane, "@ws_pane", "p1")
+	tmuxPane := s.pane("backend/feat", "agent")
+	s.tmux("set-option", "-p", "-t", tmuxPane, "@ws_pane", "p1")
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
-	if err := status.Register(st, status.Pane{ID: "p1", SessionID: tk.ID, TmuxPane: pane}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: tk.ID, TmuxPane: tmuxPane}); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.SetResume(st, "p1", status.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
+	if err := agent.SetResume(st, "p1", agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.SaveAgent(st, "p1", status.AgentInfo{SessionID: "abc", TranscriptPath: transcript}); err != nil {
+	if err := agent.Save(st, "p1", agent.Info{SessionID: "abc", TranscriptPath: transcript}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -286,7 +289,7 @@ func TestMigrateFinishesAMoveInterruptedAfterTheRename(t *testing.T) {
 	if b := s.run(wt, "git", "branch", "--show-current"); b != "feat" {
 		t.Errorf("the worktree is on %q, want feat", b)
 	}
-	if got := s.events(event.Migrated, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
 		t.Errorf("migrated events = %+v, want one", got)
 	}
 }
@@ -337,7 +340,7 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
 	m := task.Move{Name: "feat", From: old, To: wt, Folder: folder, Repo: "backend", AgentWindow: func(string) bool { return false }}
-	if err := task.Migrate(st, tk.ID, m, event.Event{Kind: event.Migrated, Task: "feat", TaskID: tk.ID, Actor: event.Actor{Kind: event.User}}); err != nil {
+	if err := migrateRecords(st, tk.ID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: tk.ID, Actor: actor.Actor{Kind: actor.User}}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -350,7 +353,7 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	if !exists(filepath.Join(folder, ".claude", "settings.json")) {
 		t.Error("the task's settings weren't written")
 	}
-	if got := s.events(event.Migrated, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
 		t.Errorf("migrated events = %d, want one", len(got))
 	}
 	if again := s.migrate("--yes"); !strings.Contains(again, "nothing to migrate") {

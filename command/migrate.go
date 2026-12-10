@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -13,14 +12,18 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/event"
-	"wisp/restore"
-	"wisp/session"
-	"wisp/status"
-	"wisp/store"
-	"wisp/task"
-	"wisp/tmux"
-	"wisp/worktree"
+	"wisp/domain-agent/agent"
+	"wisp/domain-agent/harness/claude"
+	eventlog "wisp/domain-platform-events/log"
+	"wisp/domain-repo/repo"
+	"wisp/domain-session/session"
+	"wisp/domain-status/status"
+	"wisp/domain-task/task"
+	"wisp/domain-worktree/worktree"
+	"wisp/gateway/git"
+	"wisp/gateway/process"
+	"wisp/gateway/sqlite"
+	"wisp/gateway/tmux"
 )
 
 // migrateStep is one task wisp migrate moves: a lone worktree or a task
@@ -67,7 +70,7 @@ func RunMigrate(args []string) {
 		fmt.Fprintln(os.Stderr, migrateUsage)
 		os.Exit(1)
 	}
-	refuseAgent("migrate tasks")
+	refuseAgent("task", "migrate")
 	st := openStore()
 	defer st.Close()
 	cfg := loadConfig()
@@ -249,7 +252,7 @@ func takeValues(args []string, flag string) (rest, values []string, ok bool) {
 // migrateLock takes the lock that keeps two migrates from moving at once,
 // waiting for it when wait is set. It's let go when this process exits.
 func migrateLock(wait bool) (*os.File, error) {
-	path := filepath.Join(filepath.Dir(store.DefaultPath()), "migrate.lock")
+	path := filepath.Join(filepath.Dir(sqlite.DefaultPath()), "migrate.lock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -279,14 +282,14 @@ func configPath() string {
 // migratePlan lists what migrate moves: each lone worktree and task from
 // the old layout, and each task whose move a run cut short, with why any
 // is skipped. statusOf gives the statuses of a task's live agents.
-func migratePlan(st *store.Store, cfg *config.Config, statusOf func(*task.Worktree) []string) ([]migrateStep, error) {
+func migratePlan(st *sqlite.Store, cfg *config.Config, statusOf func(*task.Worktree) []string) ([]migrateStep, error) {
 	return migratePlanNamed(st, cfg, statusOf, nil)
 }
 
 // migratePlanNamed is migratePlan with --name's renames, each
 // <old>=<new>: <old> is a lone worktree (<repo>/<name>, or a name only one
 // has) or an old task, which moves as the task <new>.
-func migratePlanNamed(st *store.Store, cfg *config.Config, statusOf func(*task.Worktree) []string, names []string) ([]migrateStep, error) {
+func migratePlanNamed(st *sqlite.Store, cfg *config.Config, statusOf func(*task.Worktree) []string, names []string) ([]migrateStep, error) {
 	all, err := task.List(st)
 	if err != nil {
 		return nil, err
@@ -424,7 +427,7 @@ func rerunWith(s migrateStep) string {
 // applyNames gives the steps --name names their new task names. A --name
 // that names nothing to migrate is ignored with a warning: a rerun with
 // the same flags must go on once an earlier run moved what it names.
-func applyNames(st *store.Store, steps []migrateStep, names []string) error {
+func applyNames(st *sqlite.Store, steps []migrateStep, names []string) error {
 	for _, n := range names {
 		key, to, ok := strings.Cut(n, "=")
 		if !ok || key == "" || to == "" {
@@ -463,8 +466,8 @@ func applyNames(st *store.Store, steps []migrateStep, names []string) error {
 // movedAs is the task an earlier run moved what --name's key names into:
 // the newest migrated event from it, or else the task named to, when
 // there is one. "" when neither says it moved.
-func movedAs(st *store.Store, key, to string) string {
-	if evs, err := event.Find(st, event.Migrated, "", ""); err == nil {
+func movedAs(st *sqlite.Store, key, to string) string {
+	if evs, err := eventlog.Find(st.DB, eventlog.Migrated, "", ""); err == nil {
 		for _, e := range evs {
 			from, _ := e.Detail["from"].(string)
 			if from == key || (!strings.Contains(key, "/") && strings.HasSuffix(from, "/"+key)) {
@@ -503,7 +506,7 @@ func agentSkip(statuses []string) string {
 }
 
 // migrateSkip says why a step can't move now, or "".
-func migrateSkip(st *store.Store, cfg *config.Config, s migrateStep, statusOf func(*task.Worktree) []string) string {
+func migrateSkip(st *sqlite.Store, cfg *config.Config, s migrateStep, statusOf func(*task.Worktree) []string) string {
 	first := s.Worktrees[0]
 	if reason := agentSkip(statusOf(first)); reason != "" {
 		return reason
@@ -630,13 +633,13 @@ func runningSession(w *task.Worktree) string {
 
 // liveAgentStatuses gives the statuses of a task's agents in panes tmux
 // has now: a status left on a pane that's gone means nothing.
-func liveAgentStatuses(st *store.Store) func(*task.Worktree) []string {
+func liveAgentStatuses(st *sqlite.Store) func(*task.Worktree) []string {
 	live, _ := tmux.ListPanes()
 	return func(w *task.Worktree) []string {
 		panes, _ := status.SessionPanes(st, w.TaskID)
 		var out []string
 		for _, p := range panes {
-			if p.Status != status.None && isLive(status.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}, live) {
+			if p.Status != status.None && isLive(agent.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}, live) {
 				out = append(out, string(p.Status))
 			}
 		}
@@ -669,7 +672,7 @@ func liveAgentStatuses(st *store.Store) func(*task.Worktree) []string {
 //
 // A step that fails after stopping the session, before the records move,
 // puts the folder back and starts the session again where it was.
-func migrateOne(st *store.Store, cfg *config.Config, s migrateStep) error {
+func migrateOne(st *sqlite.Store, cfg *config.Config, s migrateStep) error {
 	if s.Skip != "" {
 		return errors.New(s.Skip)
 	}
@@ -683,7 +686,7 @@ func migrateOne(st *store.Store, cfg *config.Config, s migrateStep) error {
 }
 
 // migrateMove is migrateOne's steps 0 to 4.
-func migrateMove(st *store.Store, cfg *config.Config, s migrateStep, clients *[]string) error {
+func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[]string) error {
 	first := s.Worktrees[0]
 	oldSession := first.SessionName()
 	ms, err := task.GetMigrateState(st, first.TaskID)
@@ -758,7 +761,7 @@ func migrateMove(st *store.Store, cfg *config.Config, s migrateStep, clients *[]
 		if !worktree.IsLinked(to) {
 			continue // gone, or a folder git doesn't know
 		}
-		out, err := exec.Command("git", "-C", repoDirs[m.ID], "worktree", "repair", to).CombinedOutput()
+		out, err := git.WorktreeRepair(repoDirs[m.ID], to)
 		if err == nil {
 			continue
 		}
@@ -782,9 +785,9 @@ func migrateMove(st *store.Store, cfg *config.Config, s migrateStep, clients *[]
 	if !first.InTask {
 		m.Repo = first.RepoName
 	}
-	e := event.Event{Kind: event.Migrated, Task: s.Task, TaskID: first.TaskID, Actor: actor,
+	e := eventlog.Event{Kind: eventlog.Migrated, Task: s.Task, TaskID: first.TaskID, Actor: actor,
 		Detail: map[string]any{"from": oldSession, "from_folder": s.From, "to_folder": s.To}}
-	if err := task.Migrate(st, first.TaskID, m, e); err != nil {
+	if err := migrateRecords(st, first.TaskID, m, e); err != nil {
 		if moved && moveBack(s, repoDirs) {
 			return fail(fmt.Errorf("moving its records: %v; its folder is back where it was", err))
 		}
@@ -800,6 +803,32 @@ func migrateMove(st *store.Store, cfg *config.Config, s migrateStep, clients *[]
 	return nil
 }
 
+// migrateRecords moves a task's records into the new layout in one
+// transaction: its worktrees, name and folder and the migrated event
+// (task), its snapshot's windows and pane folders (session) and its
+// agents' resume folders (agent). An agent's folder moves as its pane's
+// window says: the snapshot tells which panes are in agent windows. A
+// failure in any part leaves them all as they were.
+func migrateRecords(st *sqlite.Store, taskID string, m task.Move, e eventlog.Event) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+
+	if err := task.Migrate(tx, taskID, m, e); err != nil {
+		return err
+	}
+	agentPane, err := session.MoveSnapshotDirs(tx, taskID, m.Path, m.AgentWindow, m.Window)
+	if err != nil {
+		return err
+	}
+	if err := agent.MoveResumeDirs(tx, taskID, func(cwd, paneID string) string { return m.Path(cwd, agentPane[paneID]) }); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // moveBack puts a step's folder back where it was and tells git; false
 // when it couldn't be moved.
 func moveBack(s migrateStep, repoDirs map[string]string) bool {
@@ -810,7 +839,7 @@ func moveBack(s migrateStep, repoDirs map[string]string) bool {
 		if repoDirs[w.ID] != "" && worktree.IsLinked(w.Path) {
 			// Best-effort: the folder is back either way; a stale git link
 			// is what `git worktree repair` fixes later.
-			_ = exec.Command("git", "-C", repoDirs[w.ID], "worktree", "repair", w.Path).Run()
+			_, _ = git.WorktreeRepair(repoDirs[w.ID], w.Path)
 		}
 	}
 	if s.Folder != s.To {
@@ -838,7 +867,7 @@ func sameDisk(from, to string) error {
 
 // migrateFinish is migrateOne's step 5: the task's settings, its session
 // if migrate stopped it, and the terminals that were on it.
-func migrateFinish(st *store.Store, cfg *config.Config, taskID string, clients []string) error {
+func migrateFinish(st *sqlite.Store, cfg *config.Config, taskID string, clients []string) error {
 	t, err := task.GetTask(st, taskID)
 	if err != nil {
 		return err
@@ -853,7 +882,7 @@ func migrateFinish(st *store.Store, cfg *config.Config, taskID string, clients [
 // restartSession builds again the session migrate stopped, if it isn't
 // running, switches the terminals that were on it back, and clears the
 // task's migrate marks.
-func restartSession(st *store.Store, cfg *config.Config, taskID string, clients []string) error {
+func restartSession(st *sqlite.Store, cfg *config.Config, taskID string, clients []string) error {
 	members, err := task.Members(st, taskID)
 	if err != nil || len(members) == 0 {
 		return err
@@ -879,7 +908,7 @@ func restartSession(st *store.Store, cfg *config.Config, taskID string, clients 
 	}
 	if tmux.SessionExists(name) {
 		for _, c := range clients {
-			if err := tmux.Run("switch-client", "-c", c, "-t", tmux.SessionTarget(name)); err != nil {
+			if err := tmux.SwitchClient(c, tmux.SessionTarget(name)); err != nil {
 				fmt.Printf("wisp: couldn't switch %s to %s: %v\n", c, name, err)
 			}
 		}
@@ -911,10 +940,10 @@ func moveFolder(from, to string) (moved bool, err error) {
 
 // migrateRepoDir is a worktree's main checkout, from where it is or where
 // a run cut short moved it, or from the records.
-func migrateRepoDir(st *store.Store, w *task.Worktree, s migrateStep) string {
+func migrateRepoDir(st *sqlite.Store, w *task.Worktree, s migrateStep) string {
 	for _, p := range []string{w.Path, s.newPath(w)} {
 		if worktree.IsLinked(p) {
-			if dir := mainCheckout(p); dir != "" {
+			if dir := repo.MainCheckout(p); dir != "" {
 				return dir
 			}
 		}
@@ -937,7 +966,7 @@ func agentWindow(cfg *config.Config) func(string) bool {
 
 // clientsOn lists the terminals showing a session.
 func clientsOn(session string) []string {
-	out, err := tmux.Output("list-clients", "-t", tmux.SessionTarget(session), "-F", "#{client_name}")
+	out, err := tmux.ListClients(session, "#{client_name}")
 	if err != nil {
 		return nil
 	}
@@ -953,9 +982,7 @@ func clientsOn(session string) []string {
 // switchAway moves a terminal off its session, to its last session or the
 // next, so stopping the session doesn't detach it.
 func switchAway(client string) {
-	if tmux.Run("switch-client", "-c", client, "-l") != nil {
-		_ = tmux.Run("switch-client", "-c", client, "-n") // last resort: no other session means nowhere to go
-	}
+	_ = tmux.SwitchToLast(client) // no other session means nowhere to go
 }
 
 // handStartedClaudes lists the Claude Codes running in dir or below that
@@ -965,7 +992,7 @@ var handStartedClaudes = func(dir, session string) []int {
 	procs := processes()
 	panes := map[int]bool{}
 	if session != "" {
-		out, _ := tmux.Output("list-panes", "-s", "-t", tmux.SessionTarget(session), "-F", "#{pane_pid}")
+		out, _ := tmux.ListSessionPanes(session, "#{pane_pid}")
 		for _, f := range strings.Fields(out) {
 			if pid, err := strconv.Atoi(f); err == nil {
 				panes[pid] = true
@@ -987,7 +1014,7 @@ var handStartedClaudes = func(dir, session string) []int {
 	}
 	var pids []string
 	for _, p := range procs {
-		if restore.IsClaude(strings.Fields(p.Args)) && !underPane(p.PID) {
+		if claude.IsClaude(strings.Fields(p.Args)) && !underPane(p.PID) {
 			pids = append(pids, strconv.Itoa(p.PID))
 		}
 	}
@@ -996,7 +1023,7 @@ var handStartedClaudes = func(dir, session string) []int {
 	}
 	// lsof fails for any pid that has exited meanwhile, and still lists
 	// the rest.
-	out, _ := exec.Command("lsof", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
+	out, _ := process.Cwds(pids)
 	var found []int
 	pid := 0
 	for _, line := range strings.Split(string(out), "\n") {
@@ -1014,7 +1041,7 @@ var handStartedClaudes = func(dir, session string) []int {
 
 // ownTaskID is the id of the task whose session this runs in, "" outside
 // one.
-func ownTaskID(st *store.Store) string {
+func ownTaskID(st *sqlite.Store) string {
 	name := tmux.CurrentSession()
 	if name == "" {
 		return ""
@@ -1037,19 +1064,19 @@ func migrateLog() string { return stateLog("migrate.log") }
 func spawnMigrate(s migrateStep) {
 	session := runningSession(s.Worktrees[0])
 	args := []string{"_migrate", s.Worktrees[0].TaskID}
-	client, err := tmux.Output("display-message", "-p", "#{client_name}")
+	client, err := tmux.DisplayMessage("", "#{client_name}")
 	if err != nil {
 		client = ""
 	}
 	if client != "" {
-		if err := tmux.SwitchToLast(); err != nil {
+		if err := tmux.SwitchToLast(""); err != nil {
 			fatal("couldn't switch away from %s to move it (%v); run wisp migrate from outside it", s.name(), err)
 		}
 		args = append(args, client)
 	}
 	if err := spawnDetached(args, migrateLog()); err != nil {
 		if client != "" && session != "" {
-			_ = tmux.Run("switch-client", "-c", client, "-t", tmux.SessionTarget(session)) // the fatal below is the error that matters
+			_ = tmux.SwitchClient(client, tmux.SessionTarget(session)) // the fatal below is the error that matters
 		}
 		fatal("starting the move of %s: %v", s.name(), err)
 	}
@@ -1068,13 +1095,7 @@ func spawnDetached(args []string, logPath string) error {
 		return err
 	}
 	defer logFile.Close()
-	cmd := exec.Command(exe(), args...)
-	cmd.Stdout, cmd.Stderr = logFile, logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
+	return process.SpawnSelfDetached(args, logFile)
 }
 
 // RunMigrateTask is the internal `_migrate <task id> [client…]`: migrate's
@@ -1103,7 +1124,7 @@ func RunMigrateTask(args []string) {
 		}
 		if name := runningSession(w[0]); name != "" {
 			for _, c := range clients {
-				if err := tmux.Run("switch-client", "-c", c, "-t", tmux.SessionTarget(name)); err != nil {
+				if err := tmux.SwitchClient(c, tmux.SessionTarget(name)); err != nil {
 					fmt.Printf("wisp: couldn't switch %s to %s: %v\n", c, name, err)
 				}
 			}
@@ -1113,10 +1134,10 @@ func RunMigrateTask(args []string) {
 		back()
 		text := fmt.Sprintf("wisp: couldn't migrate: %s (log: %s)", msg, migrateLog())
 		if len(clients) == 0 {
-			_ = tmux.Run("display-message", "-d", "0", text) // the failure is in the log too
+			_ = tmux.ShowMessageUntilKey("", text) // the failure is in the log too
 		}
 		for _, c := range clients {
-			_ = tmux.Run("display-message", "-c", c, "-d", "0", text) // the failure is in the log too
+			_ = tmux.ShowMessageUntilKey(c, text) // the failure is in the log too
 		}
 	}
 	steps, err := migratePlan(st, cfg, liveAgentStatuses(st))

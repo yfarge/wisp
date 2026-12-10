@@ -1,0 +1,66 @@
+package pane
+
+import "wisp/gateway/sqlite"
+
+// Pane is a pane's registration: wisp's id for it, the session it belongs
+// to, and where it is in tmux.
+type Pane struct {
+	ID        string // tmux @ws_pane
+	SessionID string
+	TmuxPane  string // %N while live
+	Window    string // tmux window id, @N
+}
+
+// Register records a pane, or updates where it is.
+func Register(st *sqlite.Store, p Pane) error {
+	_, err := st.DB.Exec(`
+		INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+		  tmux_pane = COALESCE(NULLIF(excluded.tmux_pane, ''), tmux_pane),
+		  window    = COALESCE(NULLIF(excluded.window, ''), window)`,
+		p.ID, p.SessionID, p.TmuxPane, p.Window)
+	return err
+}
+
+// Insert adds a pane that isn't registered yet, inside the caller's
+// transaction. An empty tmux pane or window is stored as none.
+func Insert(tx sqlite.Execer, p Pane) error {
+	_, err := tx.Exec(`INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)`,
+		p.ID, p.SessionID, nullIfEmpty(p.TmuxPane), nullIfEmpty(p.Window))
+	return err
+}
+
+// Place updates where a pane is, inside the caller's transaction. An empty
+// tmux pane or window keeps the one recorded.
+func Place(tx sqlite.Execer, id, tmuxPane, window string) error {
+	_, err := tx.Exec(`UPDATE panes SET
+		tmux_pane = COALESCE(?, tmux_pane), window = COALESCE(?, window) WHERE id = ?`,
+		nullIfEmpty(tmuxPane), nullIfEmpty(window), id)
+	return err
+}
+
+// Forget drops a pane's tmux place: it's gone.
+func Forget(st *sqlite.Store, id string) error {
+	_, err := st.DB.Exec(`UPDATE panes SET tmux_pane = NULL WHERE id = ?`, id)
+	return err
+}
+
+// Of finds the tmux pane a process runs in by following its parents
+// up to a pane's shell. parents maps pid to parent pid; panePids maps each
+// pane's shell pid to its %N.
+func Of(pid int, parents map[int]int, panePids map[int]string) string {
+	for i := 0; i < 64 && pid > 1; i++ {
+		if p, ok := panePids[pid]; ok {
+			return p
+		}
+		pid = parents[pid]
+	}
+	return ""
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
