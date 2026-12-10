@@ -2,9 +2,10 @@ package repo
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"wisp/gateway/git/gittest"
 )
 
 func TestDetectRepoName(t *testing.T) {
@@ -14,11 +15,7 @@ func TestDetectRepoName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("git", "init")
-	cmd.Dir = repoDir
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
+	gittest.Exec(t, repoDir, "init")
 
 	origDir, _ := os.Getwd()
 	defer func() {
@@ -47,24 +44,12 @@ func TestDetectRepoNameFromWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("git", "init")
-	cmd.Dir = repoDir
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
+	gittest.Exec(t, repoDir, "init")
 
-	cmd = exec.Command("git", "commit", "--allow-empty", "-m", "init")
-	cmd.Dir = repoDir
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
+	gittest.Exec(t, repoDir, "commit", "--allow-empty", "-m", "init")
 
 	wtDir := filepath.Join(dir, "worktrees", "test")
-	cmd = exec.Command("git", "worktree", "add", "-b", "test", wtDir)
-	cmd.Dir = repoDir
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
+	gittest.Exec(t, repoDir, "worktree", "add", "-b", "test", wtDir)
 
 	origDir, _ := os.Getwd()
 	defer func() {
@@ -106,15 +91,6 @@ func TestDetectRepoNameNotGitRepo(t *testing.T) {
 	}
 }
 
-// gitIn runs git in dir and fails the test if it fails.
-func gitIn(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
-
 // repoWithWorktree makes a repo with a commit and a linked worktree, and
 // returns both folders, resolved through symlinks as git reports them.
 func repoWithWorktree(t *testing.T) (main, wt string) {
@@ -127,10 +103,10 @@ func repoWithWorktree(t *testing.T) (main, wt string) {
 	if err := os.MkdirAll(main, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gitIn(t, main, "init")
-	gitIn(t, main, "commit", "--allow-empty", "-m", "init")
+	gittest.Run(t, main, "init")
+	gittest.Run(t, main, "commit", "--allow-empty", "-m", "init")
 	wt = filepath.Join(dir, "worktrees", "feat")
-	gitIn(t, main, "worktree", "add", "-b", "feat", wt)
+	gittest.Run(t, main, "worktree", "add", "-b", "feat", wt)
 	return main, wt
 }
 
@@ -152,7 +128,7 @@ func TestOfIsTheOriginOrTheMainCheckout(t *testing.T) {
 	if got := Of(wt); got != main {
 		t.Errorf("no origin: %q, want the main checkout %q", got, main)
 	}
-	gitIn(t, main, "remote", "add", "origin", "git@github.com:acme/my-app.git")
+	gittest.Run(t, main, "remote", "add", "origin", "git@github.com:acme/my-app.git")
 	want := NormalizeRemoteURL("git@github.com:acme/my-app.git")
 	if got := Of(wt); got != want {
 		t.Errorf("with origin: %q, want %q", got, want)

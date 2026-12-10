@@ -7,15 +7,17 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"wisp/gateway/git/gittest"
 )
 
 var trashNow = time.Date(2026, 12, 7, 15, 4, 5, 0, time.Local)
 
 func TestTrashMovesTheWorktreeAndGitForgetsIt(t *testing.T) {
-	_, clone, _ := remoteRepos(t)
+	_, clone, _ := gittest.RemoteRepos(t)
 	dir := t.TempDir()
 	wt := filepath.Join(dir, "wt")
-	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
+	gittest.Run(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
 	if err := os.WriteFile(filepath.Join(wt, "file.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -34,10 +36,10 @@ func TestTrashMovesTheWorktreeAndGitForgetsIt(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(got, "file.txt")); err != nil {
 		t.Errorf("the files didn't move: %v", err)
 	}
-	if list := gitIn(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, wt) {
+	if list := gittest.Run(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, wt) {
 		t.Errorf("git still lists %s:\n%s", wt, list)
 	}
-	gitIn(t, clone, "branch", "-D", "feat") // git no longer thinks it's checked out
+	gittest.Run(t, clone, "branch", "-D", "feat") // git no longer thinks it's checked out
 }
 
 func TestTrashGivesTheSameNameInOneSecondItsOwnEntry(t *testing.T) {
@@ -113,10 +115,10 @@ func TestTrashRefusesAWorktreeWhoseAdminFolderPointsElsewhere(t *testing.T) {
 // A worktree whose admin folder is gone (deleted by hand, or git pruned
 // it) is one git no longer knows: Trash moves it like a plain folder.
 func TestTrashMovesAWorktreeGitHasForgotten(t *testing.T) {
-	_, clone, _ := remoteRepos(t)
+	_, clone, _ := gittest.RemoteRepos(t)
 	dir := t.TempDir()
 	wt := filepath.Join(dir, "wt")
-	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
+	gittest.Run(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
 	if err := os.RemoveAll(filepath.Join(clone, ".git", "worktrees", "wt")); err != nil {
 		t.Fatal(err)
 	}
@@ -134,18 +136,18 @@ func TestTrashMovesAWorktreeGitHasForgotten(t *testing.T) {
 }
 
 func TestTrashForgetsAWorktreeWithRelativePaths(t *testing.T) {
-	_, clone, _ := remoteRepos(t)
+	_, clone, _ := gittest.RemoteRepos(t)
 	dir := t.TempDir()
 	wt := filepath.Join(dir, "wt")
-	gitIn(t, clone, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "feat", wt)
+	gittest.Run(t, clone, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "feat", wt)
 
 	if _, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-feat", trashNow); err != nil {
 		t.Fatal(err)
 	}
-	if list := gitIn(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, "wt") {
+	if list := gittest.Run(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, "wt") {
 		t.Errorf("git still lists the worktree:\n%s", list)
 	}
-	gitIn(t, clone, "branch", "-D", "feat")
+	gittest.Run(t, clone, "branch", "-D", "feat")
 }
 
 func TestTrashFailsRatherThanHangingOnANameTooLong(t *testing.T) {
@@ -332,7 +334,7 @@ func TestPurgeRetriesAnEntryThatFailsOnce(t *testing.T) {
 // A repository's main checkout holds every branch, stash and reflog: wisp
 // never deletes one.
 func TestTrashRefusesAMainCheckout(t *testing.T) {
-	_, clone, _ := remoteRepos(t)
+	_, clone, _ := gittest.RemoteRepos(t)
 	trash := filepath.Join(t.TempDir(), ".trash")
 
 	if _, err := Trash(clone, trash, "backend-clone", trashNow); err == nil || !strings.Contains(err.Error(), "main checkout") {

@@ -2,10 +2,11 @@ package worktree
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"wisp/gateway/git/gittest"
 )
 
 func TestExists(t *testing.T) {
@@ -34,11 +35,7 @@ func TestCreateAndRemove(t *testing.T) {
 
 	run := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repoDir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %s", args, out)
-		}
+		gittest.Exec(t, repoDir, args...)
 	}
 	run("init")
 	run("commit", "--allow-empty", "-m", "init")
@@ -83,11 +80,7 @@ func TestCreateWithExistingBranch(t *testing.T) {
 
 	run := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repoDir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %s", args, out)
-		}
+		gittest.Exec(t, repoDir, args...)
 	}
 	run("init")
 	run("commit", "--allow-empty", "-m", "init")
@@ -129,11 +122,7 @@ func TestCreateWithBaseRef(t *testing.T) {
 
 	run := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repoDir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %s", args, out)
-		}
+		gittest.Exec(t, repoDir, args...)
 	}
 	run("init")
 	run("commit", "--allow-empty", "-m", "init")
@@ -185,7 +174,7 @@ func TestIsWorktreeNeedsAGitEntry(t *testing.T) {
 // A worktree folder deleted by hand stays registered in git; making it
 // again forgets that registration, and no other.
 func TestCreateAgainAfterTheFolderWasDeletedByHand(t *testing.T) {
-	dir, clone, _ := remoteRepos(t)
+	dir, clone, _ := gittest.RemoteRepos(t)
 	wt, other := filepath.Join(dir, "wt"), filepath.Join(dir, "other")
 	if err := CreateIn(clone, wt, "feat", ""); err != nil {
 		t.Fatal(err)
@@ -206,7 +195,7 @@ func TestCreateAgainAfterTheFolderWasDeletedByHand(t *testing.T) {
 	if !IsWorktree(wt) {
 		t.Fatal("no worktree")
 	}
-	if list := gitIn(t, clone, "worktree", "list"); !strings.Contains(list, "other") {
+	if list := gittest.Run(t, clone, "worktree", "list"); !strings.Contains(list, "other") {
 		t.Errorf("forgot another missing worktree too:\n%s", list)
 	}
 }
@@ -214,7 +203,7 @@ func TestCreateAgainAfterTheFolderWasDeletedByHand(t *testing.T) {
 // Whatever is already at the path (a worktree made by hand on another
 // branch, or a plain folder) isn't a new worktree, so it isn't taken over.
 func TestCreateRefusesAPathThatExists(t *testing.T) {
-	dir, clone, _ := remoteRepos(t)
+	dir, clone, _ := gittest.RemoteRepos(t)
 	wt := filepath.Join(dir, "wt")
 	if err := CreateIn(clone, wt, "other-branch", ""); err != nil {
 		t.Fatal(err)
@@ -233,9 +222,9 @@ func TestCreateRefusesAPathThatExists(t *testing.T) {
 }
 
 func TestIsLinkedIsTrueOnlyForALinkedWorktree(t *testing.T) {
-	_, clone, _ := remoteRepos(t)
+	_, clone, _ := gittest.RemoteRepos(t)
 	wt := filepath.Join(t.TempDir(), "wt")
-	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
+	gittest.Run(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
 	if IsLinked(clone) {
 		t.Error("the main checkout counts as a linked worktree")
 	}
