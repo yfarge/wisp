@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/restore"
+	"wisp/domain-session/snapshot"
 	"wisp/store"
 	"wisp/task"
 )
@@ -26,7 +26,7 @@ func setup(t *testing.T) (*store.Store, *task.Worktree) {
 
 func TestSaveWritesOnlyWhenTheSnapshotChanged(t *testing.T) {
 	st, w := setup(t)
-	snap := restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "claude", Layout: "l", Panes: []restore.Pane{{ID: "p", Dir: "/d"}}}}, Activity: time.Unix(5, 0)}
+	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "claude", Layout: "l", Panes: []snapshot.Pane{{ID: "p", Dir: "/d"}}}}, Activity: time.Unix(5, 0)}
 	if changed, err := Save(st, w.TaskID, snap); err != nil || !changed {
 		t.Fatalf("first save = %v, %v", changed, err)
 	}
@@ -42,7 +42,7 @@ func TestSaveWritesOnlyWhenTheSnapshotChanged(t *testing.T) {
 
 func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 	st, w := setup(t)
-	if _, err := Save(st, w.TaskID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}}); err != nil {
+	if _, err := Save(st, w.TaskID, snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "w"}}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -61,7 +61,7 @@ func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 		t.Error("not marked stopped though the same server lost it")
 	}
 	// Running again clears it.
-	if _, err := Save(st, w.TaskID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}}); err != nil {
+	if _, err := Save(st, w.TaskID, snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "w"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := Get(st, w.TaskID); got.Stopped {
@@ -73,7 +73,7 @@ func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 // @ws_session, not by the name wisp gave it.
 func TestARenamedSessionIsntStopped(t *testing.T) {
 	st, w := setup(t)
-	if _, err := Save(st, w.TaskID, restore.Snapshot{Server: "100", Windows: []restore.Window{{Name: "w"}}}); err != nil {
+	if _, err := Save(st, w.TaskID, snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "w"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := MarkGone(st, map[string]bool{w.TaskID: true}, "100"); err != nil {
@@ -88,7 +88,7 @@ func TestARenamedSessionIsntStopped(t *testing.T) {
 // "the sessions running when tmux died" after the next one.
 func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {
 	row := func(server string, stopped bool) Row {
-		return Row{Snapshot: &restore.Snapshot{Server: server}, Stopped: stopped}
+		return Row{Snapshot: &snapshot.Snapshot{Server: server}, Stopped: stopped}
 	}
 	rows := []Row{row("100", false), row("100", false), row("200", false), {}}
 	if got := LastDeadServer(rows, "400"); got != "200" {
@@ -108,8 +108,8 @@ func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {
 // died last: an older crash's sessions stay lost.
 func TestLastDeadServerCountsAServerWhoseSessionsWereStopped(t *testing.T) {
 	rows := []Row{
-		{Snapshot: &restore.Snapshot{Server: "100"}},
-		{Snapshot: &restore.Snapshot{Server: "200"}, Stopped: true},
+		{Snapshot: &snapshot.Snapshot{Server: "100"}},
+		{Snapshot: &snapshot.Snapshot{Server: "200"}, Stopped: true},
 	}
 	if got := LastDeadServer(rows, ""); got != "200" {
 		t.Errorf("LastDeadServer = %q, want 200", got)

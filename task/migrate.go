@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"wisp/domain-session/snapshot"
 	"wisp/event"
-	"wisp/restore"
 	"wisp/store"
 )
 
@@ -71,7 +71,7 @@ func Migrate(st *store.Store, taskID string, m Move, e event.Event) error {
 		return err
 	}
 	if raw != nil {
-		var snap restore.Snapshot
+		var snap snapshot.Snapshot
 		if json.Unmarshal([]byte(*raw), &snap) == nil {
 			for i := range snap.Windows {
 				w := &snap.Windows[i]

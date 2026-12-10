@@ -1,2 +1,2 @@
-// Package harness will own the harness adapter interface and one adapter folder per harness.
+// Package harness holds what wisp knows of each agent harness, starting with Claude Code.
 package harness

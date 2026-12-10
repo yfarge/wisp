@@ -29,19 +29,18 @@ allow:
 
   # legacy: today's packages, as they are; each stage shortens this list
   main: [command, log]
-  command: [domain-platform-policy, domain-repo, config, event, log, pick, restore, session, setup, skill, status, store, task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/tmux]
+  command: [domain-agent, domain-session, domain-platform-policy, domain-repo, config, event, log, pick, session, setup, skill, status, store, task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/tmux]
   config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree]
   event: [domain-platform-events, store, common/*]
   log: ['-']
   pick: [status, store, task, domain-worktree, gateway/git, gateway/tmux]
-  restore: ['-']
   scripts: ['-']
-  session: [restore, store]
+  session: [domain-session, store]
   setup: [store, task, gateway/scripts]
   skill: ['-']
   status: [store, gateway/claude]
   store: [common/*]
-  task: [event, restore, store]
+  task: [event, domain-session, store]
   taskhook: ['-']
 
 exec:

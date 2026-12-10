@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"wisp/restore"
+	"wisp/domain-session/snapshot"
 	"wisp/store"
 )
 
@@ -93,7 +93,7 @@ func Rename(st *store.Store, taskID, newName, newSession, oldFolder, newFolder s
 		return err
 	}
 	if raw != nil {
-		var snap restore.Snapshot
+		var snap snapshot.Snapshot
 		if json.Unmarshal([]byte(*raw), &snap) == nil {
 			for i := range snap.Windows {
 				for j := range snap.Windows[i].Panes {

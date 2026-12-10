@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"wisp/restore"
+	"wisp/domain-session/snapshot"
 	"wisp/store"
 )
 
@@ -17,7 +17,7 @@ type Row struct {
 	ID         string
 	Name       string // tmux name
 	Folder     string
-	Snapshot   *restore.Snapshot
+	Snapshot   *snapshot.Snapshot
 	SnapshotAt time.Time
 	Stopped    bool
 }
@@ -28,7 +28,7 @@ const activitySlack = time.Minute
 
 // Save stores a running session's snapshot when it changed, and clears
 // stopped. It reports whether it wrote the snapshot.
-func Save(st *store.Store, sessionID string, snap restore.Snapshot) (bool, error) {
+func Save(st *store.Store, sessionID string, snap snapshot.Snapshot) (bool, error) {
 	cur, err := Get(st, sessionID)
 	if err != nil {
 		return false, err
@@ -97,7 +97,7 @@ func query(st *store.Store, where string, args ...any) ([]Row, error) {
 			return nil, err
 		}
 		if snap.Valid {
-			var s restore.Snapshot
+			var s snapshot.Snapshot
 			if json.Unmarshal([]byte(snap.String), &s) == nil {
 				r.Snapshot = &s
 			}

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/restore"
+	"wisp/domain-session/snapshot"
 )
 
 func TestMovePathOnlyMovesWhatIsInsideTheFolder(t *testing.T) {
@@ -33,7 +33,7 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 	if err := CreateInTask(st, f, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
-	snap, _ := json.Marshal(restore.Snapshot{Windows: []restore.Window{{Name: "backend:editor", Panes: []restore.Pane{
+	snap, _ := json.Marshal(snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:editor", Panes: []snapshot.Pane{
 		{ID: "p1", Dir: "/tmp/worktrees/ENG-1/backend/apps"}, {ID: "p2", Dir: "/tmp/other"}}}}})
 	if _, err := st.DB.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", string(snap), b.TaskID); err != nil {
 		t.Fatal(err)

@@ -22,8 +22,10 @@ graph TD
   client --> common/*
   client --> wire
   command --> config
+  command --> domain-agent
   command --> domain-platform-policy
   command --> domain-repo
+  command --> domain-session
   command --> domain-worktree
   command --> event
   command --> gateway/claude
@@ -34,7 +36,6 @@ graph TD
   command --> gateway/tmux
   command --> log
   command --> pick
-  command --> restore
   command --> session
   command --> setup
   command --> skill
@@ -123,9 +124,8 @@ graph TD
   pick --> status
   pick --> store
   pick --> task
-  restore
   scripts
-  session --> restore
+  session --> domain-session
   session --> store
   setup --> gateway/scripts
   setup --> store
@@ -134,8 +134,8 @@ graph TD
   status --> gateway/claude
   status --> store
   store --> common/*
+  task --> domain-session
   task --> event
-  task --> restore
   task --> store
   taskhook
   tools/deplint
