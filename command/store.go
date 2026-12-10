@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/domain-repo/repo"
-	"wisp/domain-task/task"
-	"wisp/domain-worktree/worktree"
-	"wisp/gateway/sqlite"
+	"wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
 )
 
 // openStore opens wisp.db for a command, and stops with the recovery steps

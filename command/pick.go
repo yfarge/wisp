@@ -13,13 +13,13 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"wisp/domain-repo/repo"
-	setupruns "wisp/domain-setup/runs"
-	"wisp/domain-task/task"
-	"wisp/domain-worktree/worktree"
-	"wisp/gateway/process"
-	"wisp/gateway/sqlite"
-	"wisp/gateway/tmux"
+	"wisp/lib/domain-repo/repo"
+	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/process"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 	"wisp/pick"
 )
 

@@ -63,7 +63,7 @@ func ReplaceDiagram(readme, diagram string) (string, error) {
 	return readme[:bodyStart] + diagram + readme[bodyStart+end+1:], nil
 }
 
-// runDiagram rewrites the diagram in each domain README from that domain's
+// runDiagram rewrites the diagram in each lib/domain-* README from that domain's
 // rules, and writes DEPENDENCIES.md from the root rules. It renders every
 // file before writing any, so an error leaves the tree untouched.
 func runDiagram(dir string) error {
@@ -73,7 +73,7 @@ func runDiagram(dir string) error {
 	}
 	outputs := map[string]string{}
 	for _, name := range sortedKeys(domains) {
-		file := filepath.Join(dir, name, "README.md")
+		file := filepath.Join(dir, filepath.FromSlash(domainDir(name)), "README.md")
 		data, err := os.ReadFile(file)
 		if err != nil {
 			return err

@@ -9,10 +9,10 @@ import (
 	"testing"
 
 	"wisp/config"
-	"wisp/domain-agent/agent"
-	domainpane "wisp/domain-session/pane"
-	"wisp/domain-status/status"
-	"wisp/domain-task/task"
+	"wisp/lib/domain-agent/agent"
+	domainpane "wisp/lib/domain-session/pane"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
 )
 
 // An agent idle when the plan was made can start a turn while earlier

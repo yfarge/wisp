@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"wisp/common/actor"
 	"wisp/config"
-	eventlog "wisp/domain-platform-events/log"
-	"wisp/gateway/sqlite"
+	"wisp/lib/common/actor"
+	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/gateway/sqlite"
 	"wisp/taskhook"
 )
 

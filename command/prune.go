@@ -11,10 +11,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"wisp/domain-task/task"
-	"wisp/domain-worktree/worktree"
-	"wisp/gateway/process"
-	"wisp/gateway/tmux"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/process"
+	"wisp/lib/gateway/tmux"
 	"wisp/pick"
 )
 

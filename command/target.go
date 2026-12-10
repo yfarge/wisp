@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"wisp/config"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
-	"wisp/gateway/tmux"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 // target is what a command's argument names: a whole task, or one

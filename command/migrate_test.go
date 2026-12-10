@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"wisp/common/actor"
 	"wisp/config"
-	eventlog "wisp/domain-platform-events/log"
-	"wisp/domain-session/snapshot"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
+	"wisp/lib/common/actor"
+	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 // migrateFixture is a database and config with an old root and a tasks

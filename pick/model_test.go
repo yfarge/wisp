@@ -9,8 +9,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"wisp/domain-status/status"
-	"wisp/domain-task/task"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
 )
 
 type fakeActions struct {

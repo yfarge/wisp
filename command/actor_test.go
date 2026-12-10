@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"wisp/common/actor"
-	eventlog "wisp/domain-platform-events/log"
-	"wisp/domain-session/pane"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
+	"wisp/lib/common/actor"
+	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 // actorStore is a store holding task other, with pane p1 (tmux %5) in it.

@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"os"
 
-	"wisp/common/actor"
-	eventlog "wisp/domain-platform-events/log"
-	policycheck "wisp/domain-platform-policy/check"
-	"wisp/gateway/sqlite"
-	"wisp/gateway/tmux"
+	"wisp/lib/common/actor"
+	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 // isAgent reports whether this wisp runs under an agent: Claude Code sets

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 
 	"wisp/config"
-	"wisp/gateway/sqlite"
+	"wisp/lib/gateway/sqlite"
 )
 
 // MoveFromWs moves ws's folders to wisp's, once, on wisp's first run:

@@ -28,12 +28,15 @@ func TestUnitOf(t *testing.T) {
 		{"wisp", "main", ""},
 		{"wisp/command", "command", ""},
 		{"wisp/apps/cli", "apps/cli", ""},
-		{"wisp/gateway/tmux/sub", "gateway/tmux", ""},
-		{"wisp/common/x/y", "common/x", ""},
+		{"wisp/lib/gateway/tmux/sub", "gateway/tmux", ""},
+		{"wisp/lib/common/x/y", "common/x", ""},
 		{"wisp/tools/deplint", "tools/deplint", ""},
-		{"wisp/domain-task/members", "domain-task", "members"},
-		{"wisp/domain-task", "domain-task", ""},
-		{"wisp/domain-platform-events/log", "domain-platform-events", "log"},
+		{"wisp/lib/domain-task/members", "domain-task", "members"},
+		{"wisp/lib/domain-task", "domain-task", ""},
+		{"wisp/lib/domain-platform-events/log", "domain-platform-events", "log"},
+		{"wisp/lib/wire", "wire", ""},
+		{"wisp/lib/client/sub", "client", ""},
+		{"wisp/lib", "lib", ""},
 	}
 	for _, c := range cases {
 		unit, folder := UnitOf(c.in)
@@ -63,7 +66,7 @@ func TestImportNotAllowed(t *testing.T) {
 
 func TestGlobAllows(t *testing.T) {
 	root := allow(map[string][]string{"a": {"gateway/*"}, "gateway/tmux": {"-"}})
-	vs := Lint(root, nil, []Package{pkg("wisp/a", "wisp/gateway/tmux"), pkg("wisp/gateway/tmux")})
+	vs := Lint(root, nil, []Package{pkg("wisp/a", "wisp/lib/gateway/tmux"), pkg("wisp/lib/gateway/tmux")})
 	if len(vs) != 0 {
 		t.Fatalf("got %+v", vs)
 	}
@@ -79,17 +82,17 @@ func TestGlobKeys(t *testing.T) {
 		"domain-platform-*": {"-"},
 	})
 	pkgs := []Package{
-		pkg("wisp/gateway/tmux", "wisp/common/log", "wisp/command"),
-		pkg("wisp/gateway/git", "wisp/common/log", "wisp/command"),
-		pkg("wisp/common/log"),
+		pkg("wisp/lib/gateway/tmux", "wisp/lib/common/log", "wisp/command"),
+		pkg("wisp/lib/gateway/git", "wisp/lib/common/log", "wisp/command"),
+		pkg("wisp/lib/common/log"),
 		pkg("wisp/command"),
-		pkg("wisp/domain-task/x", "wisp/domain-platform-events/log"),
-		pkg("wisp/domain-platform-events/log"),
+		pkg("wisp/lib/domain-task/x", "wisp/lib/domain-platform-events/log"),
+		pkg("wisp/lib/domain-platform-events/log"),
 	}
 	domains := map[string]Rules{"domain-task": {}, "domain-platform-events": {}}
 	vs := Lint(root, domains, pkgs)
 	// tmux gets the union of both keys; git only gets common/*.
-	if len(vs) != 1 || vs[0].From != "wisp/gateway/git" || vs[0].To != "wisp/command" {
+	if len(vs) != 1 || vs[0].From != "wisp/lib/gateway/git" || vs[0].To != "wisp/command" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -123,13 +126,13 @@ func TestDomainFolderRule(t *testing.T) {
 		"store":   {"-"},
 	})}
 	pkgs := []Package{
-		pkg("wisp/domain-task/service", "wisp/domain-task/members", "wisp/domain-task/store"),
-		pkg("wisp/domain-task/members"),
-		pkg("wisp/domain-task/store"),
+		pkg("wisp/lib/domain-task/service", "wisp/lib/domain-task/members", "wisp/lib/domain-task/store"),
+		pkg("wisp/lib/domain-task/members"),
+		pkg("wisp/lib/domain-task/store"),
 	}
 	vs := Lint(root, domains, pkgs)
-	if len(vs) != 1 || vs[0].From != "wisp/domain-task/service" || vs[0].To != "wisp/domain-task/store" ||
-		vs[0].Reason != "not allowed by domain-task/.deplint.rules.yml" {
+	if len(vs) != 1 || vs[0].From != "wisp/lib/domain-task/service" || vs[0].To != "wisp/lib/domain-task/store" ||
+		vs[0].Reason != "not allowed by lib/domain-task/.deplint.rules.yml" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -137,7 +140,7 @@ func TestDomainFolderRule(t *testing.T) {
 func TestDomainSameFolderAllowed(t *testing.T) {
 	root := allow(map[string][]string{"domain-task": {"-"}})
 	domains := map[string]Rules{"domain-task": allow(map[string][]string{"service": {"-"}})}
-	pkgs := []Package{pkg("wisp/domain-task/service", "wisp/domain-task/service/inner"), pkg("wisp/domain-task/service/inner")}
+	pkgs := []Package{pkg("wisp/lib/domain-task/service", "wisp/lib/domain-task/service/inner"), pkg("wisp/lib/domain-task/service/inner")}
 	if vs := Lint(root, domains, pkgs); len(vs) != 0 {
 		t.Fatalf("got %+v", vs)
 	}
@@ -153,7 +156,7 @@ func TestRulesCycle(t *testing.T) {
 
 func TestRulesCycleThroughGlobs(t *testing.T) {
 	root := allow(map[string][]string{"gateway/*": {"common/*"}, "common/*": {"gateway/*"}})
-	vs := Lint(root, nil, []Package{pkg("wisp/gateway/t"), pkg("wisp/common/l")})
+	vs := Lint(root, nil, []Package{pkg("wisp/lib/gateway/t"), pkg("wisp/lib/common/l")})
 	if len(vs) != 1 || !strings.Contains(vs[0].Reason, "rules cycle: common/l -> gateway/t -> common/l") {
 		t.Fatalf("got %+v", vs)
 	}
@@ -162,15 +165,15 @@ func TestRulesCycleThroughGlobs(t *testing.T) {
 func TestDomainRulesCycle(t *testing.T) {
 	root := allow(map[string][]string{"domain-task": {"-"}})
 	domains := map[string]Rules{"domain-task": allow(map[string][]string{"x": {"y"}, "y": {"x"}})}
-	vs := Lint(root, domains, []Package{pkg("wisp/domain-task/x"), pkg("wisp/domain-task/y")})
-	if len(vs) != 1 || !strings.Contains(vs[0].Reason, "x -> y -> x") {
+	vs := Lint(root, domains, []Package{pkg("wisp/lib/domain-task/x"), pkg("wisp/lib/domain-task/y")})
+	if len(vs) != 1 || vs[0].From != "lib/domain-task/.deplint.rules.yml" || !strings.Contains(vs[0].Reason, "x -> y -> x") {
 		t.Fatalf("got %+v", vs)
 	}
 }
 
 func TestGatewaysNeverImportEachOther(t *testing.T) {
 	root := allow(map[string][]string{"gateway/a": {"gateway/b"}, "gateway/b": {"-"}})
-	vs := Lint(root, nil, []Package{pkg("wisp/gateway/a", "wisp/gateway/b"), pkg("wisp/gateway/b")})
+	vs := Lint(root, nil, []Package{pkg("wisp/lib/gateway/a", "wisp/lib/gateway/b"), pkg("wisp/lib/gateway/b")})
 	if !slices.Equal(reasons(vs), []string{"gateways never import each other"}) {
 		t.Fatalf("got %+v", vs)
 	}
@@ -183,9 +186,9 @@ func TestOnlyWispdImportsDomains(t *testing.T) {
 		"domain-task": {"-"},
 	})
 	pkgs := []Package{
-		pkg("wisp/apps/cli", "wisp/domain-task/x"),
-		pkg("wisp/apps/wispd", "wisp/domain-task/x"),
-		pkg("wisp/domain-task/x"),
+		pkg("wisp/apps/cli", "wisp/lib/domain-task/x"),
+		pkg("wisp/apps/wispd", "wisp/lib/domain-task/x"),
+		pkg("wisp/lib/domain-task/x"),
 	}
 	vs := Lint(root, map[string]Rules{"domain-task": {}}, pkgs)
 	if len(vs) != 1 || vs[0].From != "wisp/apps/cli" || vs[0].Reason != "only wispd imports domains" {
@@ -198,7 +201,7 @@ func TestExecOnlyInAllowedUnits(t *testing.T) {
 		Allow: map[string][]string{"a": {"-"}, "gateway/tmux": {"-"}},
 		Exec:  []string{"gateway/*"},
 	}
-	pkgs := []Package{pkg("wisp/a", "os/exec"), pkg("wisp/gateway/tmux", "os/exec")}
+	pkgs := []Package{pkg("wisp/a", "os/exec"), pkg("wisp/lib/gateway/tmux", "os/exec")}
 	vs := Lint(root, nil, pkgs)
 	if len(vs) != 1 || vs[0].From != "wisp/a" || vs[0].To != "os/exec" || vs[0].Reason != "only gateways run commands" {
 		t.Fatalf("got %+v", vs)
@@ -224,14 +227,14 @@ func TestLoadPackagesSeesDarwin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range pkgs {
-		if p.ImportPath == "wisp/gateway/process" {
+		if p.ImportPath == "wisp/lib/gateway/process" {
 			if !slices.Contains(p.Imports, "os/exec") {
-				t.Fatalf("wisp/gateway/process imports %v, want os/exec", p.Imports)
+				t.Fatalf("wisp/lib/gateway/process imports %v, want os/exec", p.Imports)
 			}
 			return
 		}
 	}
-	t.Fatal("wisp/gateway/process not found")
+	t.Fatal("wisp/lib/gateway/process not found")
 }
 
 func TestUnknownUnitReportedOnce(t *testing.T) {
@@ -246,8 +249,8 @@ func TestUnknownUnitReportedOnce(t *testing.T) {
 func TestDomainWithoutRulesFile(t *testing.T) {
 	root := allow(map[string][]string{"domain-x": {"-"}})
 	pkgs := []Package{
-		pkg("wisp/domain-x/a", "wisp/domain-x/b"),
-		pkg("wisp/domain-x/b", "wisp/domain-x/a"),
+		pkg("wisp/lib/domain-x/a", "wisp/lib/domain-x/b"),
+		pkg("wisp/lib/domain-x/b", "wisp/lib/domain-x/a"),
 	}
 	vs := Lint(root, nil, pkgs)
 	if len(vs) != 1 || vs[0].From != "domain-x" || vs[0].To != "" || vs[0].Reason != "no rules file" {
@@ -265,8 +268,8 @@ func TestDomainConfigImportsOnlyPlatformConfigAndCommon(t *testing.T) {
 	}
 	found := 0
 	for _, p := range pkgs {
-		if !strings.HasPrefix(p.ImportPath, "wisp/domain-") || !strings.HasSuffix(p.ImportPath, "/config") ||
-			strings.HasPrefix(p.ImportPath, "wisp/domain-platform-config/") {
+		if !strings.HasPrefix(p.ImportPath, "wisp/lib/domain-") || !strings.HasSuffix(p.ImportPath, "/config") ||
+			strings.HasPrefix(p.ImportPath, "wisp/lib/domain-platform-config/") {
 			continue
 		}
 		found++
@@ -274,8 +277,8 @@ func TestDomainConfigImportsOnlyPlatformConfigAndCommon(t *testing.T) {
 			if !strings.HasPrefix(imp, "wisp/") {
 				continue
 			}
-			if !strings.HasPrefix(imp, "wisp/domain-platform-config/") && !strings.HasPrefix(imp, "wisp/common/") {
-				t.Errorf("%s imports %s, want only wisp/domain-platform-config/... and wisp/common/...", p.ImportPath, imp)
+			if !strings.HasPrefix(imp, "wisp/lib/domain-platform-config/") && !strings.HasPrefix(imp, "wisp/lib/common/") {
+				t.Errorf("%s imports %s, want only wisp/lib/domain-platform-config/... and wisp/lib/common/...", p.ImportPath, imp)
 			}
 		}
 	}

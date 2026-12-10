@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"wisp/common/actor"
-	"wisp/domain-agent/agent"
-	"wisp/domain-agent/conversation"
-	eventlog "wisp/domain-platform-events/log"
-	repopkg "wisp/domain-repo/repo"
-	"wisp/domain-session/pane"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
+	"wisp/lib/common/actor"
+	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-agent/conversation"
+	eventlog "wisp/lib/domain-platform-events/log"
+	repopkg "wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 // migrateSandbox is a sandbox whose config has an old root, old/, beside

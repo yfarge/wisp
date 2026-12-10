@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 
-	eventlog "wisp/domain-platform-events/log"
-	"wisp/domain-task/task"
-	"wisp/gateway/tmux"
+	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/tmux"
 )
 
 // RunArchive is `wisp archive [<task>]`: it saves the session's snapshot

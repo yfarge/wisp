@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"wisp/config"
-	eventlog "wisp/domain-platform-events/log"
-	repopkg "wisp/domain-repo/repo"
-	"wisp/domain-session/session"
-	"wisp/domain-task/task"
-	"wisp/domain-worktree/worktree"
-	"wisp/gateway/process"
-	"wisp/gateway/sqlite"
-	"wisp/gateway/tmux"
+	eventlog "wisp/lib/domain-platform-events/log"
+	repopkg "wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/process"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 	"wisp/taskhook"
 )
 

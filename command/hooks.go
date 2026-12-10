@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"wisp/config"
-	"wisp/gateway/process"
+	"wisp/lib/gateway/process"
 	"wisp/skill"
 )
 

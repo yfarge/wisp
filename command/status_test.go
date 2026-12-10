@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"wisp/domain-agent/agent"
-	"wisp/domain-agent/conversation"
-	"wisp/domain-session/pane"
-	"wisp/domain-status/status"
-	"wisp/domain-task/task"
-	"wisp/gateway/claude"
-	"wisp/gateway/notify"
-	"wisp/gateway/sqlite"
+	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/claude"
+	"wisp/lib/gateway/notify"
+	"wisp/lib/gateway/sqlite"
 )
 
 // paneStatus is a wisp pane's status, read with wisp info's sibling: the

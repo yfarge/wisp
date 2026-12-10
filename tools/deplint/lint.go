@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 )
@@ -14,12 +13,17 @@ type Violation struct {
 }
 
 // UnitOf returns the unit an import path belongs to. For packages inside a
-// domain-* unit it also returns the folder below the unit.
+// domain-* unit it also returns the folder below the unit. Shared packages
+// live under lib/, and their unit names leave it out: wisp/lib/gateway/git
+// is in unit gateway/git.
 func UnitOf(importPath string) (unit, folder string) {
 	if importPath == "wisp" {
 		return "main", ""
 	}
 	segs := strings.Split(strings.TrimPrefix(importPath, modulePrefix), "/")
+	if segs[0] == libDir && len(segs) > 1 {
+		segs = segs[1:]
+	}
 	switch segs[0] {
 	case "apps", "gateway", "common", "tools":
 		if len(segs) > 1 {
@@ -97,7 +101,7 @@ func Lint(root Rules, domains map[string]Rules, pkgs []Package) []Violation {
 
 	vs = append(vs, cycleViolations(root, sortedKeys(units), rulesFile)...)
 	for _, d := range sortedKeys(domains) {
-		vs = append(vs, cycleViolations(domains[d], sortedKeys(folders[d]), d+"/"+rulesFile)...)
+		vs = append(vs, cycleViolations(domains[d], sortedKeys(folders[d]), domainRulesFile(d))...)
 	}
 
 	sort.SliceStable(vs, func(i, j int) bool {
@@ -126,7 +130,7 @@ func importProblem(root Rules, domains map[string]Rules, unit, folder, imp strin
 		if domains[unit].allows(folder, toFolder) {
 			return ""
 		}
-		return fmt.Sprintf("not allowed by %s/%s", unit, rulesFile)
+		return "not allowed by " + domainRulesFile(unit)
 	}
 	if root.allows(unit, toUnit) {
 		return ""

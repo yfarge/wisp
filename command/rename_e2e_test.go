@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/domain-agent/agent"
-	"wisp/domain-session/session"
-	"wisp/domain-task/task"
+	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-task/task"
 )
 
 // wisp rename moves the snapshot's pane folders and each agent's resume

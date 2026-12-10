@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 
 	"wisp/config"
-	"wisp/domain-worktree/trash"
-	"wisp/gateway/process"
-	"wisp/gateway/sqlite"
+	"wisp/lib/domain-worktree/trash"
+	"wisp/lib/gateway/process"
+	"wisp/lib/gateway/sqlite"
 )
 
 // trashDir is where remove moves worktrees, for _purge to delete. It's

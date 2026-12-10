@@ -1,3 +1,6 @@
+# Units are named by folder. The shared packages live under lib/, and their
+# names leave that out: lib/domain-task is domain-task, lib/gateway/git is
+# gateway/git.
 allow:
   apps/wispd: [domain-*, wire, gateway/*, common/*]
   apps/cli: [wire, client, common/*]

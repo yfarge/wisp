@@ -6,9 +6,9 @@ import (
 	"io"
 	"os"
 
-	"wisp/domain-agent/conversation"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
+	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 // RunTitle handles `wisp title "<name>"`: an agent names its own

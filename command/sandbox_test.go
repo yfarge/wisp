@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/gateway/sqlite"
+	"wisp/lib/gateway/sqlite"
 )
 
 // These tests run the real wisp binary against a sandbox: a fake HOME, its

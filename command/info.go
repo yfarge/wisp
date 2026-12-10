@@ -6,13 +6,13 @@ import (
 	"strings"
 	"time"
 
-	"wisp/domain-agent/agent"
-	setupruns "wisp/domain-setup/runs"
-	"wisp/domain-status/status"
-	"wisp/domain-task/task"
-	"wisp/domain-worktree/worktree"
-	"wisp/gateway/sqlite"
-	"wisp/gateway/tmux"
+	"wisp/lib/domain-agent/agent"
+	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 	"wisp/pick"
 )
 

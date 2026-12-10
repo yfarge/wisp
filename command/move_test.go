@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/common/qid"
-	"wisp/gateway/sqlite"
+	"wisp/lib/common/qid"
+	"wisp/lib/gateway/sqlite"
 )
 
 // unreadableWsState makes ws's state folder with a ws.db wisp can't copy.

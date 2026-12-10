@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/domain-task/task"
+	"wisp/lib/domain-task/task"
 )
 
 func TestPruneCandidates(t *testing.T) {

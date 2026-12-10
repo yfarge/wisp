@@ -10,7 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
-	"wisp/domain-status/status"
+	"wisp/lib/domain-status/status"
 )
 
 // withColour turns colour on for one test: under go test lipgloss sees no

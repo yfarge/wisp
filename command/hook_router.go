@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"wisp/common/actor"
-	eventlog "wisp/domain-platform-events/log"
-	"wisp/domain-task/task"
-	"wisp/gateway/scripts"
-	"wisp/gateway/sqlite"
+	"wisp/lib/common/actor"
+	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/scripts"
+	"wisp/lib/gateway/sqlite"
 	"wisp/taskhook"
 )
 
