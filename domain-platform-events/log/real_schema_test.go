@@ -1,4 +1,4 @@
-package event
+package log
 
 import (
 	"path/filepath"
@@ -8,9 +8,9 @@ import (
 	"wisp/gateway/sqlite"
 )
 
-// These run the wrappers against the real schema from sqlite.Open, so the
-// moved log can't drift from the events table unnoticed.
-func openStore(t *testing.T) *sqlite.Store {
+// These run the log against the real schema from sqlite.Open, so it can't
+// drift from the events table unnoticed.
+func openRealStore(t *testing.T) *sqlite.Store {
 	t.Helper()
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
 	if err != nil {
@@ -20,27 +20,27 @@ func openStore(t *testing.T) *sqlite.Store {
 	return st
 }
 
-func TestWrappersRoundTripEveryFieldThroughTheRealSchema(t *testing.T) {
-	st := openStore(t)
+func TestRoundTripsEveryFieldThroughTheRealSchema(t *testing.T) {
+	st := openRealStore(t)
 	at := time.Date(2026, 12, 8, 10, 0, 0, 123456789, time.UTC)
 	full := Event{
 		At: at, Kind: WorktreeAdded, Task: "feat", TaskID: "t1", Repo: "backend",
 		Actor:  Actor{Kind: Agent, Task: "other", Pane: "p1"},
 		Detail: map[string]any{"from": "a", "to": "b"},
 	}
-	if err := Record(st, full); err != nil {
+	if err := Record(st.DB, full); err != nil {
 		t.Fatal(err)
 	}
 	bare := Event{At: at.Add(time.Second), Kind: TaskArchived, Task: "feat", Actor: Actor{Kind: User}}
-	if err := RecordIn(st.DB, bare); err != nil {
+	if err := Record(st.DB, bare); err != nil {
 		t.Fatal(err)
 	}
 	routerErr := Event{At: at.Add(2 * time.Second), Kind: RouterError, Actor: Actor{Kind: Agent}, Detail: map[string]any{"error": "x"}}
-	if err := Record(st, routerErr); err != nil {
+	if err := Record(st.DB, routerErr); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := Find(st, "", "", "")
+	got, err := Find(st.DB, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

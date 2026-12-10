@@ -11,7 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"wisp/event"
+	wactor "wisp/common/actor"
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 	"wisp/task"
@@ -189,7 +190,7 @@ func logHook(line, more string) {
 func routerFailed(hookEvent string, t *hookTask, msg, more string) {
 	defer func() { _ = recover() }() // reporting a failure mustn't be one
 	logHook(fmt.Sprintf("%s%s: %s; let the call through", hookEvent, taskSuffix(t), msg), more)
-	e := event.Event{Kind: event.RouterError, Detail: map[string]any{"event": hookEvent, "error": msg}}
+	e := eventlog.Event{Kind: eventlog.RouterError, Detail: map[string]any{"event": hookEvent, "error": msg}}
 	if t != nil {
 		e.Task, e.TaskID = t.Name, t.ID
 	}
@@ -204,9 +205,9 @@ func recordBlocks(hookEvent string, input []byte, t *hookTask, blocks []taskhook
 	if err := json.Unmarshal(input, &in); err != nil {
 		logErr("reading the blocked call", err) // the events still record, without the tool
 	}
-	var es []event.Event
+	var es []eventlog.Event
 	for _, b := range blocks {
-		es = append(es, event.Event{Kind: event.HookBlocked, Task: t.Name, TaskID: t.ID, Repo: b.Repo,
+		es = append(es, eventlog.Event{Kind: eventlog.HookBlocked, Task: t.Name, TaskID: t.ID, Repo: b.Repo,
 			Detail: map[string]any{"event": hookEvent, "tool": in.Tool, "hook": b.Hook, "repo": b.Repo, "target": b.Target}})
 	}
 	hookRecord(es...)
@@ -215,7 +216,7 @@ func recordBlocks(hookEvent string, input []byte, t *hookTask, blocks []taskhook
 // recordHookEvents adds the router's events to the log, by the task's
 // agent. A failure goes to hook.log, never to Claude Code: the router's
 // stderr is its answer.
-func recordHookEvents(es ...event.Event) {
+func recordHookEvents(es ...eventlog.Event) {
 	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		logHook("can't record "+es[0].Kind+": "+err.Error(), "")
@@ -223,10 +224,10 @@ func recordHookEvents(es ...event.Event) {
 	}
 	defer st.Close()
 	actor := currentActor(st)
-	actor.Kind = event.Agent // a hook call is always an agent's
+	actor.Kind = wactor.Agent // a hook call is always an agent's
 	for _, e := range es {
 		e.Actor = actor
-		if err := event.Record(st, e); err != nil {
+		if err := eventlog.Record(st.DB, e); err != nil {
 			logHook("can't record "+e.Kind+": "+err.Error(), "")
 		}
 	}

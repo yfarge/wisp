@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"wisp/event"
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/gateway/sqlite"
 	"wisp/task"
 )
@@ -60,7 +60,7 @@ func setAbout(st *sqlite.Store, t *task.Task, text string) error {
 	if err := task.SetAbout(st, t.ID, text); err != nil {
 		return err
 	}
-	recordEvent(st, currentActor(st), event.Event{Kind: event.AboutSet, Task: t.Name, TaskID: t.ID,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.AboutSet, Task: t.Name, TaskID: t.ID,
 		Detail: map[string]any{"about": text}})
 	return nil
 }

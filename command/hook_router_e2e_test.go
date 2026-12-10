@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/event"
+	"wisp/common/actor"
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/gateway/sqlite"
 )
 
@@ -117,9 +118,9 @@ func TestTheRouterRunsARepoHookOnlyForWorkInThatRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocked, err := event.Find(st, event.HookBlocked, "ENG-1", "backend")
+	blocked, err := eventlog.Find(st.DB, eventlog.HookBlocked, "ENG-1", "backend")
 	st.Close()
-	if err != nil || len(blocked) != 1 || blocked[0].Detail["tool"] != "Edit" || blocked[0].Actor.Kind != event.Agent {
+	if err != nil || len(blocked) != 1 || blocked[0].Detail["tool"] != "Edit" || blocked[0].Actor.Kind != actor.Agent {
 		t.Errorf("hook_blocked events = %+v (%v), want backend's block of the edit, by the agent", blocked, err)
 	}
 

@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"wisp/common/actor"
+	eventlog "wisp/domain-platform-events/log"
 	repopkg "wisp/domain-repo/repo"
-	"wisp/event"
 	"wisp/gateway/sqlite"
 	"wisp/status"
 	"wisp/task"
@@ -132,7 +133,7 @@ func TestMigrateMovesALoneWorktreeIntoATask(t *testing.T) {
 	if !exists(s.path("worktrees/feat/.claude/settings.json")) {
 		t.Error("the task's settings weren't written")
 	}
-	if got := s.events(event.Migrated, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
 		t.Errorf("migrated events = %+v, want one", got)
 	}
 	if exists(s.path("old/backend")) {
@@ -154,7 +155,7 @@ func TestMigrateMovesALoneWorktreeIntoATask(t *testing.T) {
 	if !strings.Contains(again, "nothing to migrate") {
 		t.Errorf("a second run:\n%s", again)
 	}
-	if got := s.events(event.Migrated, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
 		t.Errorf("after a second run, migrated events = %d, want one", len(got))
 	}
 }
@@ -202,7 +203,7 @@ func TestMigrateMovesATaskFolder(t *testing.T) {
 	if !exists(filepath.Join(folder, ".claude", "settings.json")) {
 		t.Error("the task's settings weren't written")
 	}
-	if got := s.events(event.Migrated, "ENG-2", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "ENG-2", ""); len(got) != 1 {
 		t.Errorf("migrated events = %+v, want one", got)
 	}
 }
@@ -287,7 +288,7 @@ func TestMigrateFinishesAMoveInterruptedAfterTheRename(t *testing.T) {
 	if b := s.run(wt, "git", "branch", "--show-current"); b != "feat" {
 		t.Errorf("the worktree is on %q, want feat", b)
 	}
-	if got := s.events(event.Migrated, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
 		t.Errorf("migrated events = %+v, want one", got)
 	}
 }
@@ -338,7 +339,7 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
 	m := task.Move{Name: "feat", From: old, To: wt, Folder: folder, Repo: "backend", AgentWindow: func(string) bool { return false }}
-	if err := task.Migrate(st, tk.ID, m, event.Event{Kind: event.Migrated, Task: "feat", TaskID: tk.ID, Actor: event.Actor{Kind: event.User}}); err != nil {
+	if err := task.Migrate(st, tk.ID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: tk.ID, Actor: actor.Actor{Kind: actor.User}}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -351,7 +352,7 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	if !exists(filepath.Join(folder, ".claude", "settings.json")) {
 		t.Error("the task's settings weren't written")
 	}
-	if got := s.events(event.Migrated, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
 		t.Errorf("migrated events = %d, want one", len(got))
 	}
 	if again := s.migrate("--yes"); !strings.Contains(again, "nothing to migrate") {

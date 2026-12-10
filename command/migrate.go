@@ -13,10 +13,10 @@ import (
 
 	"wisp/config"
 	"wisp/domain-agent/harness/claude"
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-repo/repo"
 	"wisp/domain-session/session"
 	"wisp/domain-worktree/worktree"
-	"wisp/event"
 	"wisp/gateway/git"
 	"wisp/gateway/process"
 	"wisp/gateway/sqlite"
@@ -466,7 +466,7 @@ func applyNames(st *sqlite.Store, steps []migrateStep, names []string) error {
 // the newest migrated event from it, or else the task named to, when
 // there is one. "" when neither says it moved.
 func movedAs(st *sqlite.Store, key, to string) string {
-	if evs, err := event.Find(st, event.Migrated, "", ""); err == nil {
+	if evs, err := eventlog.Find(st.DB, eventlog.Migrated, "", ""); err == nil {
 		for _, e := range evs {
 			from, _ := e.Detail["from"].(string)
 			if from == key || (!strings.Contains(key, "/") && strings.HasSuffix(from, "/"+key)) {
@@ -784,7 +784,7 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 	if !first.InTask {
 		m.Repo = first.RepoName
 	}
-	e := event.Event{Kind: event.Migrated, Task: s.Task, TaskID: first.TaskID, Actor: actor,
+	e := eventlog.Event{Kind: eventlog.Migrated, Task: s.Task, TaskID: first.TaskID, Actor: actor,
 		Detail: map[string]any{"from": oldSession, "from_folder": s.From, "to_folder": s.To}}
 	if err := task.Migrate(st, first.TaskID, m, e); err != nil {
 		if moved && moveBack(s, repoDirs) {

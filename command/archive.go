@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"wisp/event"
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/gateway/tmux"
 	"wisp/task"
 )
@@ -35,7 +35,7 @@ func RunArchive(args []string) {
 	if err := task.SetArchived(st, w.TaskID, true); err != nil {
 		fatal("%v", err)
 	}
-	recordEvent(st, currentActor(st), event.Event{Kind: event.TaskArchived, Task: session, TaskID: w.TaskID})
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskArchived, Task: session, TaskID: w.TaskID})
 	if tmux.SessionExists(session) {
 		captureSnapshots(st, processes())
 		if tmux.CurrentSession() == session {

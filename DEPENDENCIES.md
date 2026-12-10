@@ -24,12 +24,12 @@ graph TD
   command --> common/*
   command --> config
   command --> domain-agent
+  command --> domain-platform-events
   command --> domain-platform-policy
   command --> domain-repo
   command --> domain-session
   command --> domain-setup
   command --> domain-worktree
-  command --> event
   command --> gateway/claude
   command --> gateway/git
   command --> gateway/notify
@@ -112,9 +112,6 @@ graph TD
   domain-worktree --> domain-platform-events
   domain-worktree --> domain-platform-policy
   domain-worktree --> domain-repo
-  event --> common/*
-  event --> domain-platform-events
-  event --> gateway/sqlite
   gateway/* --> common/*
   log
   main --> command
@@ -131,8 +128,8 @@ graph TD
   status --> gateway/sqlite
   status --> task
   task --> common/*
+  task --> domain-platform-events
   task --> domain-session
-  task --> event
   task --> gateway/sqlite
   taskhook
   tools/deplint

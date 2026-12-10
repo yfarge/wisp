@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"wisp/config"
+	eventlog "wisp/domain-platform-events/log"
 	repopkg "wisp/domain-repo/repo"
 	"wisp/domain-session/session"
 	"wisp/domain-worktree/worktree"
-	"wisp/event"
 	"wisp/gateway/process"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
@@ -324,10 +324,10 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// Recorded once the worktree is there: a failure before it
 		// leaves no task or worktree behind.
 		if newTask {
-			recordEvent(st, actor, event.Event{Kind: event.TaskCreated, Task: name, TaskID: w.TaskID})
+			recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskCreated, Task: name, TaskID: w.TaskID})
 			newTask = false
 		}
-		recordEvent(st, actor, event.Event{Kind: event.WorktreeAdded, Task: name, TaskID: w.TaskID, Repo: w.RepoName})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: w.TaskID, Repo: w.RepoName})
 		if err := runHooks("after-worktree-create", cfg, hooks, w.Path, env); err != nil {
 			fatal("%v", err)
 		}
@@ -395,7 +395,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		if err := task.SetArchived(st, old[0].TaskID, false); err != nil {
 			fatal("%v", err)
 		}
-		recordEvent(st, actor, event.Event{Kind: event.TaskResumed, Task: name, TaskID: old[0].TaskID})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID})
 		row, _ := session.Get(st, old[0].TaskID)
 		starts, err := buildSession(st, cfg, old, row.Snapshot, loadRecords(st, []string{old[0].TaskID}))
 		if err != nil {

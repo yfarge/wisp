@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"wisp/common/actor"
 	"wisp/config"
-	"wisp/event"
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/gateway/sqlite"
 	"wisp/taskhook"
 )
@@ -124,14 +125,14 @@ func stateDir(t *testing.T) {
 	t.Setenv("TMUX_PANE", "") // no tmux lookups for the actor
 }
 
-func hookEvents(t *testing.T, kind string) []event.Event {
+func hookEvents(t *testing.T, kind string) []eventlog.Event {
 	t.Helper()
 	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	got, err := event.Find(st, kind, "", "")
+	got, err := eventlog.Find(st.DB, kind, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +165,11 @@ func TestARouterErrorLetsTheCallThroughAndIsLogged(t *testing.T) {
 	if len(lines) < 2 || !strings.Contains(lines[0], "PreToolUse") || !strings.Contains(string(log), "boom") {
 		t.Errorf("hook.log = %q, want a line for the bad input and one for the crash", log)
 	}
-	got := hookEvents(t, event.RouterError)
+	got := hookEvents(t, eventlog.RouterError)
 	if len(got) != 2 {
 		t.Fatalf("router_error events = %+v, want 2", got)
 	}
-	if got[0].Task != "ENG-1" || got[0].Actor.Kind != event.Agent || !strings.Contains(fmt.Sprint(got[0].Detail["error"]), "boom") {
+	if got[0].Task != "ENG-1" || got[0].Actor.Kind != actor.Agent || !strings.Contains(fmt.Sprint(got[0].Detail["error"]), "boom") {
 		t.Errorf("the crash's event = %+v, want ENG-1's, by its agent, with the error", got[0])
 	}
 	if got[1].Task != "" || got[1].Detail["event"] != "PreToolUse" {
@@ -210,7 +211,7 @@ func TestBlocksAreRecorded(t *testing.T) {
 		t.Errorf("make: exit %d, want 0", exit)
 	}
 
-	got := hookEvents(t, event.HookBlocked)
+	got := hookEvents(t, eventlog.HookBlocked)
 	if len(got) != 2 {
 		t.Fatalf("hook_blocked events = %+v, want the edit's and the rm's", got)
 	}
@@ -219,7 +220,7 @@ func TestBlocksAreRecorded(t *testing.T) {
 		{"event": "PreToolUse", "tool": "Edit", "hook": "echo no casting >&2; exit 2", "repo": "backend", "target": edit},
 	}
 	for i, e := range got {
-		if e.Task != "ENG-1" || e.TaskID != "t1" || e.Repo != "backend" || e.Actor.Kind != event.Agent {
+		if e.Task != "ENG-1" || e.TaskID != "t1" || e.Repo != "backend" || e.Actor.Kind != actor.Agent {
 			t.Errorf("event %d = %+v, want ENG-1's backend, by its agent", i, e)
 		}
 		if !reflect.DeepEqual(e.Detail, want[i]) {
@@ -258,8 +259,8 @@ func TestTheAnswerIsWrittenBeforeTheBlockIsRecorded(t *testing.T) {
 	lookupHookTask = func(cwd string) (*hookTask, error) {
 		return &hookTask{Name: "ENG-1", ID: "t1", Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
 	}
-	defer func(old func(...event.Event)) { hookRecord = old }(hookRecord)
-	hookRecord = func(...event.Event) { panic("the store is gone") }
+	defer func(old func(...eventlog.Event)) { hookRecord = old }(hookRecord)
+	hookRecord = func(...eventlog.Event) { panic("the store is gone") }
 
 	in, _ := json.Marshal(map[string]any{"tool_name": "Edit", "cwd": backend, "tool_input": map[string]any{"file_path": filepath.Join(backend, "a")}})
 	var out, errOut bytes.Buffer
@@ -299,7 +300,7 @@ func TestAHookTheRouterCantRunIsLoggedAndRecorded(t *testing.T) {
 	if log, _ := os.ReadFile(stateLog("hook.log")); !strings.Contains(string(log), "http hook") || !strings.Contains(string(log), "ENG-1") {
 		t.Errorf("hook.log = %q, want a line naming the http hook and the task", log)
 	}
-	got := hookEvents(t, event.HookBlocked)
+	got := hookEvents(t, eventlog.HookBlocked)
 	if len(got) != 1 || got[0].Detail["hook"] != "http hook" || got[0].Repo != "backend" {
 		t.Errorf("hook_blocked events = %+v, want backend's http hook", got)
 	}

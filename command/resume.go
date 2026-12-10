@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-session/session"
 	setupruns "wisp/domain-setup/runs"
-	"wisp/event"
 	"wisp/gateway/tmux"
 	"wisp/log"
 	"wisp/task"
@@ -74,7 +74,7 @@ func RunResume(args []string) {
 	// Resumed when it was archived or stopped; attaching to a running,
 	// unarchived task changes nothing.
 	if wasArchived || built {
-		recordEvent(st, actor, event.Event{Kind: event.TaskResumed, Task: ws.TaskName, TaskID: ws.TaskID})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: ws.TaskName, TaskID: ws.TaskID})
 	}
 
 	// Tag sessions made before wisp.db, so they carry their id too.

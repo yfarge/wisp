@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"os"
 
+	"wisp/common/actor"
+	eventlog "wisp/domain-platform-events/log"
 	policycheck "wisp/domain-platform-policy/check"
-	"wisp/event"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 )
@@ -19,9 +20,9 @@ func isAgent() bool { return os.Getenv("CLAUDECODE") == "1" }
 // refuseAgent stops a command an agent may not run: it's the user's call.
 // The policy file says which resource/action pairs that covers.
 func refuseAgent(resource, action string) {
-	a := event.Actor{Kind: event.User}
+	a := actor.Actor{Kind: actor.User}
 	if isAgent() {
-		a.Kind = event.Agent
+		a.Kind = actor.Agent
 	}
 	if err := policycheck.Check(a, resource, action); err != nil {
 		fatal("%v", err)
@@ -31,10 +32,10 @@ func refuseAgent(resource, action string) {
 // currentActor is who is running this command: the user or an agent, and
 // the task and pane it runs from when that's a wisp pane. For the user it
 // says where the command was typed.
-func currentActor(st *sqlite.Store) event.Actor {
-	a := event.Actor{Kind: event.User}
+func currentActor(st *sqlite.Store) actor.Actor {
+	a := actor.Actor{Kind: actor.User}
 	if isAgent() {
-		a.Kind = event.Agent
+		a.Kind = actor.Agent
 	}
 	tp := os.Getenv("TMUX_PANE")
 	if tp == "" {
@@ -63,9 +64,9 @@ var wsPaneOf = func(tmuxPane string) string {
 
 // recordEvent adds an event to the log, by actor. Failing to record never
 // fails the command that changed the task: it warns and carries on.
-func recordEvent(st *sqlite.Store, actor event.Actor, e event.Event) {
+func recordEvent(st *sqlite.Store, actor actor.Actor, e eventlog.Event) {
 	e.Actor = actor
-	if err := event.Record(st, e); err != nil {
+	if err := eventlog.Record(st.DB, e); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: recording %s for %s: %v\n", e.Kind, e.Task, err)
 	}
 }

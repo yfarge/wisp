@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-session/snapshot"
-	"wisp/event"
 	"wisp/gateway/sqlite"
 )
 
@@ -47,7 +47,7 @@ func (m Move) Window(name string) string {
 // recorded in the same transaction, so the move is recorded exactly once.
 // The task is left marked unfinished (FinishMigrate clears it): its
 // settings and session are still to do.
-func Migrate(st *sqlite.Store, taskID string, m Move, e event.Event) error {
+func Migrate(st *sqlite.Store, taskID string, m Move, e eventlog.Event) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -102,7 +102,7 @@ func Migrate(st *sqlite.Store, taskID string, m Move, e event.Event) error {
 			return err
 		}
 	}
-	if err := event.RecordIn(tx, e); err != nil {
+	if err := eventlog.Record(tx, e); err != nil {
 		return err
 	}
 	return tx.Commit()

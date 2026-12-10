@@ -5,7 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"wisp/event"
+	"wisp/common/actor"
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/gateway/sqlite"
 	"wisp/status"
 	"wisp/task"
@@ -44,14 +45,14 @@ func TestCurrentActor(t *testing.T) {
 	fakePaneTags(t, map[string]string{"%5": "p1", "%6": "unrecorded"})
 	for _, c := range []struct {
 		name, claudeCode, tmuxPane string
-		want                       event.Actor
+		want                       actor.Actor
 	}{
-		{"an agent in a wisp pane", "1", "%5", event.Actor{Kind: "agent", Task: "other", Pane: "p1"}},
-		{"you in a wisp pane", "", "%5", event.Actor{Kind: "user", Task: "other", Pane: "p1"}},
-		{"an agent outside tmux", "1", "", event.Actor{Kind: "agent"}},
-		{"you outside tmux", "", "", event.Actor{Kind: "user"}},
-		{"a pane outside wisp", "", "%9", event.Actor{Kind: "user"}},
-		{"a tagged pane with no record", "1", "%6", event.Actor{Kind: "agent", Pane: "unrecorded"}},
+		{"an agent in a wisp pane", "1", "%5", actor.Actor{Kind: "agent", Task: "other", Pane: "p1"}},
+		{"you in a wisp pane", "", "%5", actor.Actor{Kind: "user", Task: "other", Pane: "p1"}},
+		{"an agent outside tmux", "1", "", actor.Actor{Kind: "agent"}},
+		{"you outside tmux", "", "", actor.Actor{Kind: "user"}},
+		{"a pane outside wisp", "", "%9", actor.Actor{Kind: "user"}},
+		{"a tagged pane with no record", "1", "%6", actor.Actor{Kind: "agent", Pane: "unrecorded"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("CLAUDECODE", c.claudeCode)
@@ -75,14 +76,14 @@ func TestIsAgent(t *testing.T) {
 }
 
 // events reads the sandbox's event log.
-func (s *sandbox) events(kind, taskName, repo string) []event.Event {
+func (s *sandbox) events(kind, taskName, repo string) []eventlog.Event {
 	s.t.Helper()
 	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	defer st.Close()
-	got, err := event.Find(st, kind, taskName, repo)
+	got, err := eventlog.Find(st.DB, kind, taskName, repo)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -107,22 +108,22 @@ func TestEventsOutliveTheTask(t *testing.T) {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
 
-	created := s.events(event.TaskCreated, "feat", "")
+	created := s.events(eventlog.TaskCreated, "feat", "")
 	if len(created) != 1 {
 		t.Fatalf("task_created events for feat = %+v, want 1", created)
 	}
-	if want := (event.Actor{Kind: "user"}); created[0].Actor != want {
+	if want := (actor.Actor{Kind: "user"}); created[0].Actor != want {
 		t.Errorf("actor = %+v, want %+v", created[0].Actor, want)
 	}
 	if created[0].TaskID == "" {
 		t.Error("the event doesn't carry the task's id")
 	}
-	for _, kind := range []string{event.WorktreeAdded, event.WorktreeRemoved} {
+	for _, kind := range []string{eventlog.WorktreeAdded, eventlog.WorktreeRemoved} {
 		if got := s.events(kind, "feat", "backend"); len(got) != 1 {
 			t.Errorf("%s events for feat's backend = %+v, want 1", kind, got)
 		}
 	}
-	if got := s.events(event.TaskRemoved, "feat", ""); len(got) != 1 {
+	if got := s.events(eventlog.TaskRemoved, "feat", ""); len(got) != 1 {
 		t.Errorf("task_removed events for feat = %+v, want 1", got)
 	}
 }
@@ -145,8 +146,8 @@ func TestAnAgentsAddIsRecordedAsTheAgents(t *testing.T) {
 		t.Fatalf("wisp add feat: %v\n%s", err, out)
 	}
 
-	want := event.Actor{Kind: "agent", Task: "other", Pane: wsPane}
-	for _, kind := range []string{event.TaskCreated, event.WorktreeAdded} {
+	want := actor.Actor{Kind: "agent", Task: "other", Pane: wsPane}
+	for _, kind := range []string{eventlog.TaskCreated, eventlog.WorktreeAdded} {
 		got := s.events(kind, "feat", "")
 		if len(got) != 1 || got[0].Actor != want {
 			t.Errorf("%s events for feat = %+v, want one by %+v", kind, got, want)
@@ -161,9 +162,9 @@ func TestSetupFinishedRecordsExitAndDuration(t *testing.T) {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
-	var got []event.Event
+	var got []eventlog.Event
 	s.waitFor("setup to finish", func() bool {
-		got = s.events(event.SetupFinished, "feat", "backend")
+		got = s.events(eventlog.SetupFinished, "feat", "backend")
 		return len(got) > 0
 	})
 	if len(got) != 1 {
@@ -192,22 +193,22 @@ func TestArchiveRenameAndResumeAreRecorded(t *testing.T) {
 		}
 	}
 
-	created := s.events(event.TaskCreated, "feat", "")
+	created := s.events(eventlog.TaskCreated, "feat", "")
 	if len(created) != 1 {
 		t.Fatalf("task_created events = %+v, want 1", created)
 	}
 	id := created[0].TaskID
 	for _, c := range []struct{ kind, task string }{
-		{event.TaskArchived, "feat"},
-		{event.TaskRenamed, "feat2"},
-		{event.TaskResumed, "feat2"},
+		{eventlog.TaskArchived, "feat"},
+		{eventlog.TaskRenamed, "feat2"},
+		{eventlog.TaskResumed, "feat2"},
 	} {
 		got := s.events(c.kind, c.task, "")
 		if len(got) != 1 || got[0].TaskID != id {
 			t.Errorf("%s events for %s = %+v, want one for task %s", c.kind, c.task, got, id)
 		}
 	}
-	if got := s.events(event.TaskRenamed, "", ""); len(got) == 1 && (got[0].Detail["from"] != "feat" || got[0].Detail["to"] != "feat2") {
+	if got := s.events(eventlog.TaskRenamed, "", ""); len(got) == 1 && (got[0].Detail["from"] != "feat" || got[0].Detail["to"] != "feat2") {
 		t.Errorf("rename detail = %v, want from feat to feat2", got[0].Detail)
 	}
 }

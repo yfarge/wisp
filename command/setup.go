@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"wisp/config"
+	eventlog "wisp/domain-platform-events/log"
 	setupruns "wisp/domain-setup/runs"
-	"wisp/event"
 	"wisp/gateway/process"
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
@@ -192,7 +192,7 @@ func recordSetup(st *sqlite.Store, w *task.Worktree, r *setupruns.Run, took time
 	if r == nil || r.ExitCode == nil {
 		return
 	}
-	recordEvent(st, currentActor(st), event.Event{Kind: event.SetupFinished, Task: w.TaskName, TaskID: w.TaskID, Repo: w.RepoName,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.SetupFinished, Task: w.TaskName, TaskID: w.TaskID, Repo: w.RepoName,
 		Detail: map[string]any{"exit": *r.ExitCode, "seconds": took.Round(time.Millisecond).Seconds()}})
 }
 
