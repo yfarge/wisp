@@ -131,7 +131,7 @@ func TestTmuxInitRemovesTheOldWsPicker(t *testing.T) {
 
 // wisp setup <task> reruns every worktree's setup; <task>/<repo> one.
 func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
-	s := taskSandbox(t, "setup = [\"echo set up in $PWD\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s := taskSandbox(t, "setup = [\"echo set up in $PWD; echo display id $WISP_TASK_DISPLAY_ID\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.tmux("kill-session", "-t", "=ENG-1")
 
 	out, err := s.wisp(s.home, "setup", "ENG-1")
@@ -142,6 +142,16 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 		if !strings.Contains(out, "set up in "+s.path("worktrees/ENG-1/"+repo)) {
 			t.Errorf("%s's setup didn't run:\n%s", repo, out)
 		}
+	}
+
+	st := s.store()
+	defer st.Close()
+	var id string
+	if err := st.DB.QueryRow(`SELECT id FROM tasks WHERE tmux_name = 'ENG-1'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "display id "+id+"\n") {
+		t.Errorf("setup didn't see WISP_TASK_DISPLAY_ID=%s:\n%s", id, out)
 	}
 
 	out, err = s.wisp(s.home, "setup", "ENG-1/frontend")

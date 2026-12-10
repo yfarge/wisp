@@ -259,12 +259,13 @@ func openSetupWindow(w *task.Worktree, id int64) error {
 
 func setupEnv(cfg *config.Config, w *task.Worktree) scripts.Env {
 	return scripts.Env{
-		Name:         w.Name,
-		Repo:         w.Repo,
-		WorktreePath: w.Path,
-		SessionName:  w.SessionName(),
-		Exec:         cfg.Exec,
-		Number:       w.Number,
+		Name:          w.Name,
+		Repo:          w.Repo,
+		WorktreePath:  w.Path,
+		SessionName:   w.SessionName(),
+		Exec:          cfg.Exec,
+		Number:        w.Number,
+		TaskDisplayID: w.TaskID,
 	}
 }
 

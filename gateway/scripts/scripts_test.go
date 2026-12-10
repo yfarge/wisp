@@ -165,6 +165,29 @@ func TestVarsCarryTheOldNameOnARename(t *testing.T) {
 	}
 }
 
+func TestVarsIncludeTaskDisplayID(t *testing.T) {
+	if vars := strings.Join(Env{Name: "n", TaskDisplayID: "3qmlt4wf"}.Vars(), " "); !strings.Contains(vars, "WISP_TASK_DISPLAY_ID=3qmlt4wf") {
+		t.Errorf("vars = %s", vars)
+	}
+	if strings.Contains(strings.Join(Env{Name: "n"}.Vars(), " "), "WISP_TASK_DISPLAY_ID") {
+		t.Error("WISP_TASK_DISPLAY_ID set with no display id")
+	}
+}
+
+func TestInheritedDropsTaskDisplayID(t *testing.T) {
+	t.Setenv("WISP_TASK_DISPLAY_ID", "other")
+	const script = `echo "[$WISP_TASK_DISPLAY_ID]"`
+	for _, c := range []struct{ id, want string }{{"3qmlt4wf", "[3qmlt4wf]"}, {"", "[]"}} {
+		out, err := command(script, t.TempDir(), Env{Name: "new", TaskDisplayID: c.id}).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(string(out)); got != c.want {
+			t.Errorf("TaskDisplayID %q: hook saw %s, want %s", c.id, got, c.want)
+		}
+	}
+}
+
 // wisp runs inside a worktree, so its own environment carries that
 // worktree's WISP_* variables. A hook for another worktree mustn't see them.
 func TestCommandDropsInheritedWispVars(t *testing.T) {

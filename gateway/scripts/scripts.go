@@ -30,6 +30,8 @@ type Env struct {
 	Number int
 	// OldName is the name before a rename, for after-worktree-rename.
 	OldName string
+	// TaskDisplayID is the task's id, as shown to the user.
+	TaskDisplayID string
 }
 
 // Resolve returns the global and per-repo hook commands for a given event.
@@ -65,7 +67,7 @@ func command(cmdStr, workdir string, env Env) *exec.Cmd {
 
 // worktreeVars are the variables Vars can set. Settings such as
 // WISP_TMUX_SOCKET aren't among them, and pass through.
-var worktreeVars = []string{"WISP_NAME", "WISP_REPO", "WISP_WORKTREE_PATH", "WISP_SESSION_NAME", "WISP_NUMBER", "WISP_OLD_NAME"}
+var worktreeVars = []string{"WISP_NAME", "WISP_REPO", "WISP_WORKTREE_PATH", "WISP_SESSION_NAME", "WISP_NUMBER", "WISP_OLD_NAME", "WISP_TASK_DISPLAY_ID"}
 
 // inherited is wisp's own environment without the worktree variables: wisp
 // often runs inside a worktree, and a hook for another worktree mustn't
@@ -94,6 +96,9 @@ func (e Env) Vars() []string {
 	}
 	if e.OldName != "" {
 		vars = append(vars, "WISP_OLD_NAME="+e.OldName)
+	}
+	if e.TaskDisplayID != "" {
+		vars = append(vars, "WISP_TASK_DISPLAY_ID="+e.TaskDisplayID)
 	}
 	return vars
 }
