@@ -201,7 +201,7 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", qid.NewID(), strings.Repeat("x", 500)); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}

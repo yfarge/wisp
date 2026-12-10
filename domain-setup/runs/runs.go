@@ -63,7 +63,7 @@ func Begin(st *sqlite.Store, t *Target) (int64, error) {
 	}
 	now := time.Now()
 	name := strings.ReplaceAll(t.Label, "/", "--")
-	logPath := filepath.Join(dir, fmt.Sprintf("setup-%s-%s-%s.log", name, now.Format("20060102-150405"), qid.NewID()))
+	logPath := filepath.Join(dir, fmt.Sprintf("setup-%s-%s-%s.log", name, now.Format("20060102-150405"), qid.NewDisplayID()))
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return 0, err

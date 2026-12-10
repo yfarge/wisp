@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	wactor "wisp/common/actor"
+	"wisp/common/actor"
 	"wisp/config"
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-repo/repo"
@@ -119,9 +119,9 @@ func RunRemove(args []string) {
 // agentMayRemove lets an agent remove a worktree only from its own task,
 // and only one that task's agent added: the newest worktree_added event
 // for the repo in the task must be by an agent of that task.
-func agentMayRemove(st *sqlite.Store, actor wactor.Actor, t target) error {
+func agentMayRemove(st *sqlite.Store, by actor.Actor, t target) error {
 	w := t.Worktree
-	if actor.Task != t.Task.Name {
+	if by.Task != t.Task.Name {
 		return fmt.Errorf("agents can't remove another task's worktree; ask the user")
 	}
 	added, err := eventlog.Find(st.DB, eventlog.WorktreeAdded, "", w.RepoName)
@@ -133,7 +133,7 @@ func agentMayRemove(st *sqlite.Store, actor wactor.Actor, t target) error {
 			continue
 		}
 		// Its task's name then, whatever it's called now.
-		if e.Actor.Kind == wactor.Agent && e.Actor.Task == e.Task {
+		if e.Actor.Kind == actor.Agent && e.Actor.Task == e.Task {
 			return nil
 		}
 		break
@@ -251,7 +251,7 @@ func cleanup(name string, deleteBranch bool) {
 	cfg := loadConfig()
 	ws := mustWorktree(st, cfg, name)
 	// Before the session goes, and with it the pane this may run in.
-	actor := currentActor(st)
+	by := currentActor(st)
 	if err := refuseOldLayout(cfg, target{Worktree: ws}); err != nil {
 		fatal("%v", err)
 	}
@@ -387,9 +387,9 @@ func cleanup(name string, deleteBranch bool) {
 	if err := task.Delete(st, ws); err != nil {
 		fatal("failed to delete worktree record: %v", err)
 	}
-	recordEvent(st, actor, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID, Repo: ws.RepoName})
+	recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID, Repo: ws.RepoName})
 	if others == 0 {
-		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskRemoved, Task: ws.TaskName, TaskID: ws.TaskID})
+		recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskRemoved, Task: ws.TaskName, TaskID: ws.TaskID})
 	}
 
 	if ws.InTask && others == 0 && insideRoots(cfg, ws.Folder) {

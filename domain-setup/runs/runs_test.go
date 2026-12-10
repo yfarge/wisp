@@ -24,7 +24,7 @@ type fixture struct {
 // target for it.
 func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
-	taskID, id := qid.NewID(), qid.NewID()
+	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
 	label := "backend/" + name
 	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, ?)", taskID, label, path); err != nil {
 		t.Fatal(err)

@@ -149,7 +149,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 					default:
 					}
 					if hook, err := Open(p); err == nil {
-						if _, err := hook.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", qid.NewID(), qid.NewID()); err != nil {
+						if _, err := hook.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", qid.NewDisplayID(), qid.NewDisplayID()); err != nil {
 							t.Error(err)
 						}
 						hook.Close()

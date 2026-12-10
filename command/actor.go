@@ -62,10 +62,10 @@ var wsPaneOf = func(tmuxPane string) string {
 	return out
 }
 
-// recordEvent adds an event to the log, by actor. Failing to record never
+// recordEvent adds an event to the log, by the given actor. Failing to record never
 // fails the command that changed the task: it warns and carries on.
-func recordEvent(st *sqlite.Store, actor actor.Actor, e eventlog.Event) {
-	e.Actor = actor
+func recordEvent(st *sqlite.Store, by actor.Actor, e eventlog.Event) {
+	e.Actor = by
 	if err := eventlog.Record(st.DB, e); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: recording %s for %s: %v\n", e.Kind, e.Task, err)
 	}

@@ -2,15 +2,15 @@ package qid
 
 import "testing"
 
-func TestNewIDIsShortAndUnique(t *testing.T) {
+func TestNewDisplayIDIsShortAndUnique(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 1000; i++ {
-		id := NewID()
+		id := NewDisplayID()
 		if len(id) != 8 {
-			t.Fatalf("NewID() = %q, want 8 characters", id)
+			t.Fatalf("NewDisplayID() = %q, want 8 characters", id)
 		}
 		if seen[id] {
-			t.Fatalf("NewID() repeated %q", id)
+			t.Fatalf("NewDisplayID() repeated %q", id)
 		}
 		seen[id] = true
 	}

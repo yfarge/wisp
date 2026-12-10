@@ -19,7 +19,7 @@ func setup(t *testing.T) (*sqlite.Store, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	id := qid.NewID()
+	id := qid.NewDisplayID()
 	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, ?)", id, "backend/feat", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}

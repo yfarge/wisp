@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	wactor "wisp/common/actor"
+	"wisp/common/actor"
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-task/task"
 	"wisp/gateway/scripts"
@@ -223,10 +223,10 @@ func recordHookEvents(es ...eventlog.Event) {
 		return
 	}
 	defer st.Close()
-	actor := currentActor(st)
-	actor.Kind = wactor.Agent // a hook call is always an agent's
+	by := currentActor(st)
+	by.Kind = actor.Agent // a hook call is always an agent's
 	for _, e := range es {
-		e.Actor = actor
+		e.Actor = by
 		if err := eventlog.Record(st.DB, e); err != nil {
 			logHook("can't record "+e.Kind+": "+err.Error(), "")
 		}
