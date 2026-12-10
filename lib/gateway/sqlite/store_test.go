@@ -1107,6 +1107,9 @@ func TestMigration12CopiesSessionsSnapshotsAndPortBlocks(t *testing.T) {
 		}
 		sessions = append(sessions, s)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	want := []session{
 		{"a", "a", "ENG-1", 1, sql.NullString{String: "@2", Valid: true}},
@@ -1160,14 +1163,7 @@ func TestMigration12CopiesSessionsSnapshotsAndPortBlocks(t *testing.T) {
 	if got := columnsOf(t, st, "task"); strings.Join(got, ",") != strings.Join(taskCols, ",") {
 		t.Errorf("task's columns = %v, want them kept: %v", got, taskCols)
 	}
-	fk, err := st.DB.Query("PRAGMA foreign_key_check")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fk.Next() {
-		t.Error("foreign_key_check reports a violation after migration 12")
-	}
-	fk.Close()
+	noViolations(t, st)
 
 	// A session takes its snapshot with it.
 	execAll(t, st, "DELETE FROM session WHERE id = 'a'")
@@ -1481,6 +1477,9 @@ func TestMigration13TopsUpWhatMigration12Missed(t *testing.T) {
 		}
 		snapshots[id] = s
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	want := map[string]string{
 		"a": layout + " 2026-12-09T10:00:00.000000000Z",
@@ -1503,6 +1502,9 @@ func TestMigration13TopsUpWhatMigration12Missed(t *testing.T) {
 		}
 		numbers[id] = n
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	if fmt.Sprint(numbers) != fmt.Sprint(map[string]int{"a": 3, "c": 5}) {
 		t.Errorf("port blocks = %v, want a's 3 copied and c's 5 kept", numbers)
@@ -1515,6 +1517,44 @@ func TestMigration13TopsUpWhatMigration12Missed(t *testing.T) {
 	}
 	if err := st.DB.QueryRow("SELECT created_at FROM pane WHERE id = 'p2'").Scan(&created); err != nil || created != "2026-12-08T10:00:00.000000000Z" {
 		t.Errorf("p2 created_at = %q, %v; want it kept", created, err)
+	}
+	noViolations(t, st)
+}
+
+// A session or port block whose task is gone holds a tmux name or a number
+// a task without its own row in the new table may have. Migration 13
+// deletes them before topping up, so the top-up doesn't fail on UNIQUE.
+func TestMigration13DeletesSessionsAndPortBlocksWhoseTaskIsGone(t *testing.T) {
+	st := openAt12(t,
+		// a and b have no session or port block yet: the top-up copies
+		// them. a's number and b's tmux name are held by rows of a task
+		// that's gone.
+		`INSERT INTO task (id, tmux_name, folder, number) VALUES
+			('a', 'ENG-1', '/t/a', 3),
+			('b', 'ENG-2', '/t/b', NULL)`,
+		"INSERT INTO port_block (task_id, number, assigned_at) VALUES ('gone', 3, '2026-12-08T10:00:00.000000000Z')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('gone', 'gone', 'ENG-2')",
+		`INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('gone', '{}', '2026-12-08T10:00:00.000000000Z')`,
+		// A pane in the gone session, and an agent of b's in it.
+		"INSERT INTO pane (id, task_id, session_id, created_at) VALUES ('p1', 'b', 'gone', '2026-12-08T10:00:00.000000000Z')",
+		"INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('g1', 'b', 'p1', 'claude', '2026-12-08T10:00:00.000000000Z')")
+
+	var number int
+	if err := st.DB.QueryRow("SELECT number FROM port_block WHERE task_id = 'a'").Scan(&number); err != nil || number != 3 {
+		t.Errorf("a's number = %d, %v; want 3", number, err)
+	}
+	var tmuxName string
+	if err := st.DB.QueryRow("SELECT tmux_name FROM session WHERE key = 'b'").Scan(&tmuxName); err != nil || tmuxName != "ENG-2" {
+		t.Errorf("b's session = %q, %v; want ENG-2", tmuxName, err)
+	}
+	for table, want := range map[string]int{"session": 2, "port_block": 1, "snapshot": 0, "pane": 0} {
+		if got := count(t, st, table); got != want {
+			t.Errorf("%s rows = %d, want %d", table, got, want)
+		}
+	}
+	var paneID sql.NullString
+	if err := st.DB.QueryRow("SELECT pane_id FROM agent WHERE id = 'g1'").Scan(&paneID); err != nil || paneID.Valid {
+		t.Errorf("g1's pane = %v, %v; want none, its pane went with its session", paneID, err)
 	}
 	noViolations(t, st)
 }

@@ -45,6 +45,8 @@ func TestRealDatabaseMigrates(t *testing.T) {
 		{"port blocks", "SELECT COUNT(*) FROM port_block"},
 		{"panes", "SELECT COUNT(*) FROM pane"},
 		{"panes with no session", "SELECT COUNT(*) FROM pane p WHERE NOT EXISTS (SELECT 1 FROM session s WHERE s.id = p.session_id)"},
+		{"sessions with no task", "SELECT COUNT(*) FROM session s WHERE NOT EXISTS (SELECT 1 FROM task t WHERE t.id = s.key)"},
+		{"port blocks with no task", "SELECT COUNT(*) FROM port_block b WHERE NOT EXISTS (SELECT 1 FROM task t WHERE t.id = b.task_id)"},
 		{"foreign_key_check violations", "SELECT COUNT(*) FROM pragma_foreign_key_check"},
 	}
 	got := map[string]int{}
@@ -67,7 +69,8 @@ func TestRealDatabaseMigrates(t *testing.T) {
 			t.Errorf("%s = %d, want %d, as before migrating", name, got[name], want)
 		}
 	}
-	for _, name := range []string{"tasks without a session", "tasks named unlike their session", "panes with no session", "foreign_key_check violations"} {
+	for _, name := range []string{"tasks without a session", "tasks named unlike their session", "panes with no session",
+		"sessions with no task", "port blocks with no task", "foreign_key_check violations"} {
 		if got[name] != 0 {
 			t.Errorf("%s = %d, want 0", name, got[name])
 		}

@@ -344,10 +344,31 @@ UPDATE pane SET session_id = task_id,
 -- is_task goes: a worktree is in a task when the task's folder isn't the
 -- worktree itself.
 --
--- First, copy what a build from the middle of this change wrote only to the
+-- First, delete the sessions and port blocks whose task is gone. A build
+-- from the middle of this change could leave them, and each holds a tmux
+-- name or a number that a task copied below may have, which would fail
+-- the copy on UNIQUE. Foreign keys are off during a migration, so the
+-- session's snapshot and panes are deleted here rather than by CASCADE,
+-- and an agent in one of those panes loses it, as SET NULL would do.
+UPDATE agent SET pane_id = NULL WHERE pane_id IN (
+  SELECT pane.id FROM pane JOIN session ON session.id = pane.session_id
+  WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = session.key));
+DELETE FROM pane WHERE session_id IN (
+  SELECT id FROM session WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = session.key));
+DELETE FROM snapshot WHERE session_id IN (
+  SELECT id FROM session WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = session.key));
+DELETE FROM session WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = session.key);
+DELETE FROM port_block WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = port_block.task_id);
+
+-- Then copy what a build from the middle of this change wrote only to the
 -- old columns after migration 12 ran: each copy of migration 12 again, for
 -- the rows its new table is missing. The migration's time is written the
 -- way Stamp writes times, as in migration 10.
+--
+-- The snapshot copy finds a task's session by the task's id
+-- (snapshot.session_id = task.id). That holds because a session's id is
+-- its key, the task's id, in this step; sessions get ids of their own
+-- later.
 INSERT INTO session (id, key, tmux_name, stopped, last_window)
 SELECT id, id, tmux_name, stopped, last_window FROM task
 WHERE NOT EXISTS (SELECT 1 FROM session WHERE session.key = task.id);
@@ -365,7 +386,7 @@ FROM task WHERE number IS NOT NULL
 UPDATE pane SET session_id = COALESCE(session_id, task_id),
   created_at = COALESCE(created_at, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z');
 
--- Then rebuild task and pane, SQLite's way to drop columns: build the new
+-- Last, rebuild task and pane, SQLite's way to drop columns: build the new
 -- table, copy the rows with their rowids (the picker lists panes in rowid
 -- order), drop the old one, then rename the new one to the old name.
 --
