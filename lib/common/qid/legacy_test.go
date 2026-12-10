@@ -50,3 +50,37 @@ func TestFromLegacyKeepsAQidOfThatEntity(t *testing.T) {
 		t.Errorf("FromLegacy = %q, %v; want %q", got, err, goldenTask)
 	}
 }
+
+func TestFromLegacyRefusesABadEntity(t *testing.T) {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	for _, entity := range []string{"", "Task", "setup-run", "1task", "task:x", "_task"} {
+		_, err := FromLegacy(entity, "k7wq2m3x", at)
+		want := fmt.Sprintf("not an entity name: %q", entity)
+		if err == nil || err.Error() != want {
+			t.Errorf("FromLegacy(%q, k7wq2m3x) error = %v, want %q", entity, err, want)
+		}
+	}
+	if _, err := FromLegacy("setup_run", "k7wq2m3x", at); err != nil {
+		t.Errorf("FromLegacy(setup_run): %v", err)
+	}
+}
+
+func TestFromLegacyRefusesATimeOutsideItsRange(t *testing.T) {
+	last := time.UnixMilli(1<<48 - 1).UTC()
+	for _, at := range []time.Time{
+		time.Date(1969, 12, 31, 23, 59, 59, 999000000, time.UTC),
+		last.Add(time.Millisecond),
+		{},
+	} {
+		_, err := FromLegacy("task", "k7wq2m3x", at)
+		want := fmt.Sprintf("time out of a qid's range: %s", at.UTC().Format(time.RFC3339Nano))
+		if err == nil || err.Error() != want {
+			t.Errorf("FromLegacy at %v error = %v, want %q", at, err, want)
+		}
+	}
+	for _, at := range []time.Time{time.UnixMilli(0).UTC(), last} {
+		if _, err := FromLegacy("task", "k7wq2m3x", at); err != nil {
+			t.Errorf("FromLegacy at %v: %v", at, err)
+		}
+	}
+}
