@@ -124,8 +124,9 @@ before-worktree-remove = ["new"]
 	if len(h) != 1 || h[0] != "new" {
 		t.Errorf("hooks = %v, want the new one only", h)
 	}
-	if out := warnings(s, path); !strings.Contains(out, "before-workspace-remove is ignored") {
-		t.Errorf("want a warning that the old one is ignored:\n%s", out)
+	want := "wisp: config: before-workspace-remove is now before-worktree-remove, and both are set in " + path + "; before-workspace-remove is ignored\n"
+	if out := warnings(s, path); out != want {
+		t.Errorf("warnings = %q, want %q", out, want)
 	}
 }
 

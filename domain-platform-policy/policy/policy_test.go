@@ -10,15 +10,23 @@ func TestEmbeddedFileParses(t *testing.T) {
 	if len(p) == 0 {
 		t.Fatal("policy file has no rules")
 	}
-	for k, r := range p {
-		if r.What == "" || len(r.Deny) == 0 {
-			t.Errorf("%s: incomplete rule %+v", k, r)
-		}
-	}
 }
 
 func TestParseIsStrict(t *testing.T) {
 	if _, err := parse([]byte("task/archive:\n  deny: [agent]\n  what: x\n  typo: 1\n")); err == nil {
 		t.Error("an unknown field parsed")
+	}
+}
+
+func TestParseRejectsRulesThatWouldFailOpen(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown kind": "task/archive:\n  deny: [agents]\n  what: x\n",
+		"wrong case":   "task/archive:\n  deny: [Agent]\n  what: x\n",
+		"empty deny":   "task/archive:\n  what: x\n",
+		"empty what":   "task/archive:\n  deny: [agent]\n",
+	} {
+		if _, err := parse([]byte(body)); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
 	}
 }

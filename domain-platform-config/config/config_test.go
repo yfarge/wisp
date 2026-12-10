@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -66,8 +67,8 @@ auto = true
 	if defined, err := f.Decode("exec", &exec); err != nil || !defined || exec.Shell != "sh" {
 		t.Fatalf("exec = (%v, %v, %+v)", defined, err, exec)
 	}
-	if defined, _ := f.Decode("missing", &exec); defined {
-		t.Fatal("missing key reported defined")
+	if defined, err := f.Decode("missing", &exec); err != nil || defined {
+		t.Fatalf("missing key = (%v, %v), want (false, nil)", defined, err)
 	}
 	want := []string{"tasks_dir", "restore", "restore.auto"}
 	got := f.Undecoded()
@@ -95,8 +96,13 @@ func TestUndecodedNestedKey(t *testing.T) {
 // file decoded into one struct, so the warnings stay as they are today.
 func TestUndecodedMatchesWholeFileDecode(t *testing.T) {
 	path := writeFile(t, `
-tasks_dir = "~/t"
+Tasks_Dir = "~/t"
 bogus = 1
+[Restore]
+allow = ["a"]
+bogus = 1
+[hooks]
+after-worktree-create = ["x"]
 [exec]
 shell = "sh"
 shel = "typo"
@@ -113,10 +119,12 @@ k = 1
 	type execT struct{ Shell string }
 	type repoT struct{ Setup []string }
 	var whole struct {
-		TasksDir string           `toml:"tasks_dir"`
-		Exec     execT            `toml:"exec"`
-		Repos    map[string]repoT `toml:"repos"`
-		Windows  []windowT        `toml:"windows"`
+		TasksDir string                   `toml:"tasks_dir"`
+		Exec     execT                    `toml:"exec"`
+		Repos    map[string]repoT         `toml:"repos"`
+		Windows  []windowT                `toml:"windows"`
+		Hooks    map[string][]string      `toml:"hooks"`
+		Restore  struct{ Allow []string } `toml:"restore"`
 	}
 	meta, err := toml.DecodeFile(path, &whole)
 	if err != nil {
@@ -135,9 +143,13 @@ k = 1
 	var e execT
 	var r map[string]repoT
 	var w []windowT
-	for key, v := range map[string]any{"tasks_dir": &s, "exec": &e, "repos": &r, "windows": &w} {
-		if defined, err := f.Decode(key, v); err != nil || !defined {
-			t.Fatalf("Decode %s = (%v, %v)", key, defined, err)
+	var h map[string][]string
+	var rs struct{ Allow []string }
+	for key, v := range map[string]any{"tasks_dir": &s, "exec": &e, "repos": &r, "windows": &w, "hooks": &h, "restore": &rs} {
+		// IsDefined matches the key's case, so keys written as Tasks_Dir or
+		// [Restore] report not defined here although they decode.
+		if _, err := f.Decode(key, v); err != nil {
+			t.Fatalf("Decode %s: %v", key, err)
 		}
 	}
 	if got := f.Undecoded(); !reflect.DeepEqual(got, want) {
@@ -145,6 +157,18 @@ k = 1
 	}
 	if len(want) == 0 {
 		t.Fatal("test file should have undecoded keys")
+	}
+}
+
+func TestLoadPathThroughAFileKeepsTheStatError(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(filepath.Join(file, "config.toml"))
+	if err == nil || !strings.HasPrefix(err.Error(), "stat ") {
+		t.Fatalf("err = %v, want one starting with \"stat \"", err)
 	}
 }
 

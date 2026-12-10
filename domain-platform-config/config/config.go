@@ -20,11 +20,16 @@ type File struct {
 
 // Load reads the file at path. A missing file gives an empty File.
 func Load(path string) (*File, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
+	// Stat first so that an error other than a missing file reads "stat
+	// <path>: ...", as it did before the config moved here.
+	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return &File{}, nil
 		}
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return nil, err
 	}
 	// Decoding into an empty struct decodes nothing, so every key in the

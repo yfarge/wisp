@@ -1,5 +1,6 @@
 # Which actor may not do which action on which resource, keyed resource/action.
 # An action that isn't listed is allowed. `what` finishes "agents can't ...".
+# Refusals that depend on the caller's task still live in command/ until conditions land.
 task/archive:
   deny: [agent]
   what: archive a task

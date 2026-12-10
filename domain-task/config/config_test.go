@@ -29,7 +29,10 @@ func decode(t *testing.T, home, body string) Section {
 
 func TestTasksDirDefaultsUnderDotWisp(t *testing.T) {
 	home := t.TempDir()
-	f, _ := pconfig.Load(filepath.Join(home, "none.toml"))
+	f, err := pconfig.Load(filepath.Join(home, "none.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, err := Decode(f, home)
 	if err != nil {
 		t.Fatal(err)

@@ -254,3 +254,32 @@ func TestDomainWithoutRulesFile(t *testing.T) {
 		t.Fatalf("got %+v", vs)
 	}
 }
+
+// deplint's rules can't say that a domain's config folder reaches only the
+// platform config and common code, so this checks it.
+func TestDomainConfigImportsOnlyPlatformConfigAndCommon(t *testing.T) {
+	t.Chdir("../..") // the repo root
+	pkgs, err := loadPackages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, p := range pkgs {
+		if !strings.HasPrefix(p.ImportPath, "wisp/domain-") || !strings.HasSuffix(p.ImportPath, "/config") ||
+			strings.HasPrefix(p.ImportPath, "wisp/domain-platform-config/") {
+			continue
+		}
+		found++
+		for _, imp := range p.Imports {
+			if !strings.HasPrefix(imp, "wisp/") {
+				continue
+			}
+			if !strings.HasPrefix(imp, "wisp/domain-platform-config/") && !strings.HasPrefix(imp, "wisp/common/") {
+				t.Errorf("%s imports %s, want only wisp/domain-platform-config/... and wisp/common/...", p.ImportPath, imp)
+			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("no domain config packages found")
+	}
+}

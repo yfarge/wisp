@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"gopkg.in/yaml.v3"
+	"wisp/common/actor"
 )
 
 //go:embed policy.yaml
@@ -32,6 +33,16 @@ func parse(b []byte) (Policy, error) {
 	var p Policy
 	if err := dec.Decode(&p); err != nil {
 		return nil, fmt.Errorf("policy file: %w", err)
+	}
+	for key, r := range p {
+		if len(r.Deny) == 0 || r.What == "" {
+			return nil, fmt.Errorf("policy file: %s needs deny and what", key)
+		}
+		for _, kind := range r.Deny {
+			if kind != actor.User && kind != actor.Agent {
+				return nil, fmt.Errorf("policy file: %s: deny %q is not %q or %q", key, kind, actor.User, actor.Agent)
+			}
+		}
 	}
 	return p, nil
 }

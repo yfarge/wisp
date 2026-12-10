@@ -31,7 +31,10 @@ func TestWorktreeDirIsOnlyTheOldRoot(t *testing.T) {
 }
 
 func TestNoOldRootOrBaseRefByDefault(t *testing.T) {
-	f, _ := pconfig.Load(filepath.Join(t.TempDir(), "none.toml"))
+	f, err := pconfig.Load(filepath.Join(t.TempDir(), "none.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, err := Decode(f, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
