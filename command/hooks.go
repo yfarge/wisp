@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"wisp/config"
 	"wisp/skill"
 )
 
@@ -64,9 +65,26 @@ func RunInstallHooks(args []string) {
 	} else if did != "" {
 		skillLine = "wisp: " + did + " the skill in " + skillPath(dir)
 	}
+	// Trusting the tasks folder lets a new task's agent start without
+	// Claude Code's trust prompt. --remove leaves the trust alone: you
+	// may well have given it yourself.
+	trustLine := ""
+	if !remove {
+		if cfg, err := config.Load(); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: not trusting the tasks folder: %v\n", err)
+		} else if did, err := trustTasksFolder(cfg.TasksDir); err != nil {
+			fmt.Fprintf(os.Stderr, "wisp: warning: trusting %s for Claude Code: %v\n", cfg.TasksDir, err)
+		} else if did {
+			dir := cfg.TasksDir
+			trustLine = "wisp: Claude Code now trusts " + dir + ", so new tasks' agents start without the trust prompt"
+		}
+	}
 	defer func() {
 		if skillLine != "" {
 			fmt.Println(skillLine)
+		}
+		if trustLine != "" {
+			fmt.Println(trustLine)
 		}
 	}()
 	if bytes.Equal(old, updated) {

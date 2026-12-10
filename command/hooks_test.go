@@ -213,3 +213,50 @@ func TestInstallHooksSaysWhenItUpdatesTheSkill(t *testing.T) {
 		t.Errorf("--remove: %v\n%s", err, out)
 	}
 }
+
+// Claude Code asks whether to trust each new folder, which stops a new
+// task's agent before it reads its brief. Trusting the tasks folder once
+// covers every task folder inside it.
+func TestInstallHooksTrustsTheTasksFolder(t *testing.T) {
+	s := newSandbox(t, "")
+	config := s.path("claude")
+	env := []string{"CLAUDE_CONFIG_DIR=" + config}
+	tasks := filepath.Join(s.home, "worktrees")
+	s.write("claude/.claude.json", `{
+  "numStartups": 12,
+  "projects": {
+    "/elsewhere": {"hasTrustDialogAccepted": true, "allowedTools": ["Read"]},
+    "`+tasks+`": {"lastCost": 1.5, "hasTrustDialogAccepted": false}
+  }
+}`)
+	out, err := s.wispWith(env, s.home, "install-hooks")
+	if err != nil || !strings.Contains(out, "trusts "+tasks) {
+		t.Fatalf("install-hooks: %v\n%s", err, out)
+	}
+	var got struct {
+		NumStartups int                                   `json:"numStartups"`
+		Projects    map[string]map[string]json.RawMessage `json:"projects"`
+	}
+	raw, err := os.ReadFile(filepath.Join(config, ".claude.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	if string(got.Projects[tasks]["hasTrustDialogAccepted"]) != "true" {
+		t.Errorf("the tasks folder isn't trusted:\n%s", raw)
+	}
+	compact := func(r json.RawMessage) string {
+		var b bytes.Buffer
+		_ = json.Compact(&b, r)
+		return b.String()
+	}
+	if compact(got.Projects[tasks]["lastCost"]) != "1.5" || got.NumStartups != 12 ||
+		compact(got.Projects["/elsewhere"]["allowedTools"]) != `["Read"]` {
+		t.Errorf("other settings were lost:\n%s", raw)
+	}
+	if out, _ := s.wispWith(env, s.home, "install-hooks"); strings.Contains(out, "trusts") {
+		t.Errorf("already trusted, yet it said:\n%s", out)
+	}
+}
