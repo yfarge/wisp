@@ -31,10 +31,10 @@ const removeUsage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpus
 
 // RunRemove is `wisp remove <task>[/<repo>] [--force] [--delete-branch]`:
 // <task> removes the whole task, <task>/<repo> one repo's worktree (the
-// last one takes the task with it). For each worktree it stops the
-// session, or the repo's windows, runs the hooks, stops whatever listens
-// in the task's port block once the task goes, removes the worktree and
-// its folder, and deletes the record, which frees the number. The branch
+// last one takes the task with it). For each worktree it runs teardown,
+// stops the session, or the repo's windows, stops whatever listens in the
+// task's port block once the task goes, removes the worktree and its
+// folder, and deletes the record, which frees the number. The branch
 // stays unless --delete-branch, and only if it's merged into the base
 // branch (as the remote has it), its upstream or the remote's default
 // branch. --task, which removing a whole task once needed, is taken and

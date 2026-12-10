@@ -18,7 +18,6 @@ import (
 	"wisp/domain-task/task"
 	"wisp/gateway/claude"
 	"wisp/gateway/process"
-	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 )
@@ -769,11 +768,6 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 		}
 	}
 	return starts, nil
-}
-
-func runHooks(event string, cfg *config.Config, repoHooks map[string][]string, dir string, env scripts.Env) error {
-	global, repo := scripts.Resolve(event, cfg.Hooks, repoHooks)
-	return scripts.Run(event, global, repo, dir, env)
 }
 
 // runIn types a command into a pane and runs it.

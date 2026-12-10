@@ -206,7 +206,7 @@ teardown = ["./scripts/drop-db.sh"]
 
 Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/wisp/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `wisp resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`.
 
-Teardown runs before `wisp remove` removes a worktree, blocking, in the worktree. A command that fails stops the remove and leaves the worktree. `setup` and `teardown` can be set at the top level and in each `[repos."…"]`; the top-level commands run first, then the repo's.
+Teardown runs before `wisp remove` removes a worktree, blocking, in the worktree, or, when the worktree's folder is gone, in the folder you run `wisp remove` from, so give scripts an absolute or `~` path. A command that fails stops the remove and leaves the worktree. `setup` and `teardown` can be set at the top level and in each `[repos."…"]`; the top-level commands run first, then the repo's.
 
 Each setup and teardown command gets:
 - `WISP_NAME`, the task's name;

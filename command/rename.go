@@ -7,11 +7,13 @@ import (
 	"regexp"
 	"strings"
 
+	"wisp/config"
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-repo/repo"
 	"wisp/domain-task/task"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
+	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/pick"
@@ -250,4 +252,9 @@ func moveFolderBack(newFolder, oldFolder string) string {
 		return fmt.Sprintf("it couldn't be moved back either (%v): the folder is still at %s, move it to %s by hand", err, newFolder, oldFolder)
 	}
 	return ""
+}
+
+func runHooks(event string, cfg *config.Config, repoHooks map[string][]string, dir string, env scripts.Env) error {
+	global, repo := scripts.Resolve(event, cfg.Hooks, repoHooks)
+	return scripts.Run(event, global, repo, dir, env)
 }
