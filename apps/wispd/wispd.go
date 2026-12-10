@@ -1,0 +1,310 @@
+package wispd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"wisp/apps/wispd/internal/instance"
+	"wisp/apps/wispd/internal/server"
+	"wisp/lib/client"
+	"wisp/lib/client/spool"
+	"wisp/lib/wire"
+)
+
+var (
+	// ErrRunning means another wispd holds the lock.
+	ErrRunning = instance.ErrRunning
+	// ErrRestart means wispd stopped so launchd starts it again.
+	ErrRestart = errors.New("wispd's executable or socket changed")
+)
+
+const (
+	defaultWatchEvery = 10 * time.Second
+	defaultDrainEvery = 2 * time.Second
+	defaultSweepAfter = time.Hour
+	// drainBatch is the most spooled events handed to Apply at once.
+	drainBatch = 100
+)
+
+// Options are what Run needs.
+type Options struct {
+	Paths      client.Paths
+	Build      string
+	UID, PID   int
+	Exe        string        // the wisp executable, watched for changes; "" turns the watch off
+	WatchEvery time.Duration // 10 s: the executable and the socket file
+	DrainEvery time.Duration // 2 s
+	SweepAfter time.Duration // 1 h: stale files in spool/tmp
+	// Apply takes drained hook events. nil until 7b: then the spool is
+	// counted and swept, and nothing in new/ is removed.
+	Apply func(context.Context, []wire.HookEnvelope) error
+	Now   func() time.Time
+	Logf  func(format string, args ...any)
+	Ready func() // tests: called once it serves
+}
+
+// DefaultOptions are what `wisp _daemon` runs with: the state folder's
+// paths, this build, this process, and this executable, watched.
+func DefaultOptions() (Options, error) {
+	paths, err := client.DefaultPaths()
+	if err != nil {
+		return Options{}, err
+	}
+	return Options{
+		Paths:      paths,
+		Build:      wire.ThisBuild(),
+		UID:        os.Getuid(),
+		PID:        os.Getpid(),
+		Exe:        self(),
+		WatchEvery: defaultWatchEvery,
+		DrainEvery: defaultDrainEvery,
+		SweepAfter: defaultSweepAfter,
+	}, nil
+}
+
+// self is this executable's path with links resolved, as gateway/process.Self
+// gives it, so installing a new wisp over it is seen. "" when it can't be found.
+func self() string {
+	p, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+func (o Options) withDefaults() Options {
+	if o.WatchEvery <= 0 {
+		o.WatchEvery = defaultWatchEvery
+	}
+	if o.DrainEvery <= 0 {
+		o.DrainEvery = defaultDrainEvery
+	}
+	if o.SweepAfter <= 0 {
+		o.SweepAfter = defaultSweepAfter
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Logf == nil {
+		o.Logf = func(string, ...any) {}
+	}
+	return o
+}
+
+// ownerOf names the uid that owns a folder. The tests replace it.
+var ownerOf = func(fi os.FileInfo) (uint32, bool) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return st.Uid, true
+}
+
+// Run: Paths.Check, the folder 0700 and the owner's, Acquire, Listen, serve;
+// drain and sweep the spool at start and every DrainEvery; watch Exe and the
+// socket file every WatchEvery. Returns nil when ctx ends, ErrRunning when
+// the lock is held, ErrRestart when the executable or socket changed.
+func Run(ctx context.Context, opts Options) (err error) {
+	opts = opts.withDefaults()
+	p := opts.Paths
+	if err := p.Check(); err != nil {
+		return err
+	}
+	if err := privateFolder(p.Dir, opts.UID); err != nil {
+		return err
+	}
+	inst, err := instance.Acquire(p.Lock)
+	if errors.Is(err, ErrRunning) {
+		opts.Logf("another wispd holds the lock %s; leaving it to serve", p.Lock)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if relErr := inst.Release(); relErr != nil {
+			err = errors.Join(err, relErr)
+		}
+	}()
+
+	sp, err := spool.Open(p.Spool)
+	if err != nil {
+		return err
+	}
+	d := &daemon{opts: opts, spool: sp}
+	d.drain(ctx)
+
+	ln, err := inst.Listen(p.Socket)
+	if err != nil {
+		return err
+	}
+	// Run removes the socket file itself, and only while it's still the one it made.
+	ln.SetUnlinkOnClose(false)
+	w, err := newWatch(opts.Exe, p.Socket, opts.Logf)
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+
+	srv := server.New(server.Config{
+		Build:   opts.Build,
+		UID:     opts.UID,
+		PID:     opts.PID,
+		Started: opts.Now(),
+		Exe:     opts.Exe,
+		Logf:    opts.Logf,
+	})
+	serveCtx, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+	var serveErr error
+	served := make(chan struct{}) // closed once Serve returns serveErr
+	go func() {
+		serveErr = srv.Serve(serveCtx, ln)
+		close(served)
+	}()
+	opts.Logf("wispd started: pid %d, build %s, socket %s", opts.PID, opts.Build, p.Socket)
+	if opts.Ready != nil {
+		opts.Ready()
+	}
+
+	why, err := d.loop(ctx, served, w)
+	stopServing()
+	<-served
+	switch {
+	case err != nil:
+	case serveErr != nil:
+		err = fmt.Errorf("serve: %w", serveErr)
+	case ctx.Err() == nil:
+		err = errors.New("the server stopped on its own")
+	}
+
+	if w.ownsSocket() {
+		if rmErr := os.Remove(p.Socket); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			opts.Logf("remove the socket %s: %v", p.Socket, rmErr)
+		}
+	}
+	switch {
+	case errors.Is(err, ErrRestart):
+		opts.Logf("wispd stopped to restart: %s", why)
+	case err != nil:
+		opts.Logf("wispd stopped: %v", err)
+	default:
+		opts.Logf("wispd stopped: %s", why)
+	}
+	return err
+}
+
+// privateFolder makes the state folder, mode 0700, and refuses one another user owns.
+func privateFolder(dir string, uid int) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("make wispd's folder: %w", err)
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("check wispd's folder: %w", err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("wispd's folder %s is not a folder", dir)
+	}
+	if owner, ok := ownerOf(fi); !ok || int(owner) != uid {
+		return fmt.Errorf("wispd's folder %s is owned by another user", dir)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return fmt.Errorf("make wispd's folder private: %w", err)
+		}
+	}
+	return nil
+}
+
+// ExitCode is the process's exit code for Run's error: 0 for nil and
+// ErrRunning (so launchd's KeepAlive doesn't loop), wire.ExitRestart (75)
+// for ErrRestart, and 1 for anything else.
+func ExitCode(err error) int {
+	switch {
+	case err == nil, errors.Is(err, ErrRunning):
+		return 0
+	case errors.Is(err, ErrRestart):
+		return wire.ExitRestart
+	default:
+		return 1
+	}
+}
+
+// daemon is a running wispd's timers.
+type daemon struct {
+	opts    Options
+	spool   *spool.Spool
+	counted spool.Counts // what the spool held when last logged, without an applier
+	lastErr string       // the last drain error logged, so a lasting one is logged once
+}
+
+// loop drains and watches until ctx ends, the watch sees a change, or the
+// server stops. It returns why it stopped, and ErrRestart for a change.
+func (d *daemon) loop(ctx context.Context, served <-chan struct{}, w *watch) (string, error) {
+	drainT := time.NewTicker(d.opts.DrainEvery)
+	defer drainT.Stop()
+	watchT := time.NewTicker(d.opts.WatchEvery)
+	defer watchT.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return "asked to stop", nil
+		case <-served:
+			if ctx.Err() != nil {
+				return "asked to stop", nil
+			}
+			return "its server stopped", nil // Run reports the server's error
+		case <-drainT.C:
+			d.drain(ctx)
+		case <-watchT.C:
+			if why := w.changed(); why != "" {
+				return why, ErrRestart
+			}
+		}
+	}
+}
+
+// drain hands spooled events to Apply, or with no applier only counts them,
+// then sweeps tmp/.
+func (d *daemon) drain(ctx context.Context) {
+	logf := d.opts.Logf
+	if d.opts.Apply != nil {
+		n, err := d.spool.Drain(ctx, drainBatch, d.opts.Apply)
+		if n > 0 {
+			logf("applied %d spooled hook events", n)
+		}
+		if err != nil && ctx.Err() == nil {
+			d.logErr("drain the spool", err)
+		}
+	} else if c, err := d.spool.Count(); err != nil {
+		d.logErr("count the spool", err)
+	} else if c != d.counted {
+		d.counted = c
+		logf("the spool holds %d hook events in new/, %d in tmp/ and %d in bad/; nothing applies them yet", c.New, c.Tmp, c.Bad)
+	}
+	n, err := d.spool.Sweep(d.opts.Now(), d.opts.SweepAfter)
+	if n > 0 {
+		logf("swept %d stale files from the spool's tmp/", n)
+	}
+	if err != nil {
+		d.logErr("sweep the spool", err)
+	}
+}
+
+func (d *daemon) logErr(what string, err error) {
+	msg := what + ": " + err.Error()
+	if msg == d.lastErr {
+		return
+	}
+	d.lastErr = msg
+	d.opts.Logf("%s", msg)
+}

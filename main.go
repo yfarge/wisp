@@ -2,9 +2,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
+	"wisp/apps/wispd"
 	"wisp/command"
 	"wisp/log"
 )
@@ -30,7 +35,7 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
 	"_notify": true, "_watch-agent": true, "_purge": true, "_cleanup": true,
-	"_hook": true, "_migrate": true,
+	"_hook": true, "_migrate": true, "_daemon": true,
 }
 
 // isBackground reports whether wisp runs for a hook or for Tab completion
@@ -116,6 +121,8 @@ func main() {
 		command.RunCleanup(filtered[1:])
 	case "_migrate":
 		command.RunMigrateTask(filtered[1:])
+	case "_daemon":
+		os.Exit(runDaemon())
 	case "help", "--help", "-h":
 		printUsage()
 	default:
@@ -123,6 +130,26 @@ func main() {
 		printUsage()
 		os.Exit(1)
 	}
+}
+
+// runDaemon is wisp _daemon, which launchd runs: wispd, until SIGTERM or
+// SIGINT. It returns the process's exit code.
+func runDaemon() int {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logf := func(format string, args ...any) { logger.Info(fmt.Sprintf(format, args...)) }
+	opts, err := wispd.DefaultOptions()
+	if err != nil {
+		logger.Error(err.Error())
+		return wispd.ExitCode(err)
+	}
+	opts.Logf = logf
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	err = wispd.Run(ctx, opts)
+	if err != nil && wispd.ExitCode(err) != 0 {
+		logger.Error(err.Error())
+	}
+	return wispd.ExitCode(err)
 }
 
 func printUsage() { fmt.Print(usage) }

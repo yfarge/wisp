@@ -37,3 +37,13 @@ func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 		t.Error("wisp's help says workspace")
 	}
 }
+
+// wisp _daemon is what launchd runs, not a command you type.
+func TestDaemonIsHidden(t *testing.T) {
+	if strings.Contains(usage, "_daemon") {
+		t.Error("usage mentions _daemon")
+	}
+	if !background["_daemon"] {
+		t.Error("_daemon isn't a background command")
+	}
+}

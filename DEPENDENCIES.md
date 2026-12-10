@@ -114,6 +114,7 @@ graph TD
   domain-worktree --> domain-repo
   gateway/* --> common/*
   log
+  main --> apps/wispd
   main --> command
   main --> log
   pick --> domain-agent

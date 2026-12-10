@@ -54,3 +54,14 @@ func TestCompletionScriptCompletesBothNames(t *testing.T) {
 		t.Errorf("script = %q, want %q", got, want)
 	}
 }
+
+// wisp _daemon is what launchd runs: Tab never offers it.
+func TestCompletionHidesTheDaemon(t *testing.T) {
+	for _, line := range []string{"wisp ", "wisp _", "wisp _d"} {
+		for _, s := range complete(line, nil) {
+			if s == "_daemon" {
+				t.Errorf("complete(%q) offers _daemon", line)
+			}
+		}
+	}
+}
