@@ -50,8 +50,9 @@ func (e HookEnvelope) Valid() error {
 	if e.Format != EnvelopeFormat {
 		return fmt.Errorf("envelope format %d is not %d", e.Format, EnvelopeFormat)
 	}
-	if id, err := uuid.Parse(e.ID); err != nil || id.Version() != 7 {
-		return fmt.Errorf("envelope id %q is not a UUIDv7", e.ID)
+	// One spelling only, lowercase with hyphens: the id names the spool file.
+	if id, err := uuid.Parse(e.ID); err != nil || id.Version() != 7 || id.String() != e.ID {
+		return fmt.Errorf("envelope id %q is not a UUIDv7 in lowercase with hyphens", e.ID)
 	}
 	if e.Harness == "" {
 		return fmt.Errorf("envelope has no harness")

@@ -3,6 +3,7 @@ package wire
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,11 @@ func TestValidRefusesABadEnvelope(t *testing.T) {
 		{"unknown format", func(e *HookEnvelope) { e.Format = 2 }},
 		{"id is not a uuid", func(e *HookEnvelope) { e.ID = "nope" }},
 		{"id is a v4", func(e *HookEnvelope) { e.ID = v4 }},
+		// The id names the spool file, so it has one spelling: uuid.Parse takes others.
+		{"id as a urn", func(e *HookEnvelope) { e.ID = "urn:uuid:" + e.ID }},
+		{"id in braces", func(e *HookEnvelope) { e.ID = "{" + e.ID + "}" }},
+		{"id in uppercase", func(e *HookEnvelope) { e.ID = strings.ToUpper(e.ID) }},
+		{"id without hyphens", func(e *HookEnvelope) { e.ID = strings.ReplaceAll(e.ID, "-", "") }},
 		{"no harness", func(e *HookEnvelope) { e.Harness = "" }},
 		{"no event", func(e *HookEnvelope) { e.Event = "" }},
 		{"payload is not json", func(e *HookEnvelope) { e.Payload = json.RawMessage(`{bad`) }},

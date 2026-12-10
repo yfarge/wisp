@@ -32,7 +32,8 @@ func ParseAgentToken(tok string) (agentID, secret string, ok bool) {
 	if len(sec) != secretLen {
 		return "", "", false
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(sec)
+	// Strict: the unused bits must be zero, so each secret has one spelling.
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(sec)
 	if err != nil || len(raw) != secretByteSize {
 		return "", "", false
 	}
