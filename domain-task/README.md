@@ -12,6 +12,7 @@ Whether a task is archived is derived from its worktrees. It does not run setup 
 %%dep
 graph TD
   subgraph " "
+  config
   members --> task
   subtasks --> task
   task

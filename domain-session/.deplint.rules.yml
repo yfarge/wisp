@@ -2,3 +2,4 @@ allow:
   session: ['-']
   pane: [session]
   snapshot: [session]
+  config: ['-']

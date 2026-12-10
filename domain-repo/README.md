@@ -12,6 +12,7 @@ It does not own worktrees of a repo.
 %%dep
 graph TD
   subgraph " "
+  config
   permissions --> repo
   repo
   scripts --> repo

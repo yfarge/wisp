@@ -2,3 +2,4 @@ allow:
   repo: ['-']
   scripts: [repo]
   permissions: [repo]
+  config: ['-']

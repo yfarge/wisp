@@ -30,7 +30,7 @@ allow:
   # legacy: today's packages, as they are; each stage shortens this list
   main: [command, log]
   command: [config, event, log, pick, restore, session, setup, skill, status, store, task, taskhook, worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/tmux]
-  config: [gateway/git]
+  config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree, gateway/git]
   event: [store]
   log: ['-']
   pick: [status, store, task, worktree, gateway/git, gateway/tmux]

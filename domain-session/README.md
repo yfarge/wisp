@@ -11,6 +11,7 @@ It knows nothing of tasks: the key is a task id it never interprets.
 %%dep
 graph TD
   subgraph " "
+  config
   pane --> session
   session
   snapshot --> session

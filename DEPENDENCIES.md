@@ -41,6 +41,13 @@ graph TD
   command --> taskhook
   command --> worktree
   common/*
+  config --> domain-agent
+  config --> domain-platform-config
+  config --> domain-repo
+  config --> domain-session
+  config --> domain-setup
+  config --> domain-task
+  config --> domain-worktree
   config --> gateway/git
   domain-* --> common/*
   domain-* --> gateway/*

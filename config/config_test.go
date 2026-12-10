@@ -192,157 +192,6 @@ setup = ["pnpm install", "pnpm setup:cert"]
 	}
 }
 
-func TestConfiguredWindowsReplaceTheDefaultsWhole(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("[[windows]]\nname = \"claude\"\n\n[[windows]]\nname = \"shell\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := LoadFromPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.Windows) != 2 {
-		t.Fatalf("windows = %+v, want 2", cfg.Windows)
-	}
-	for _, w := range cfg.Windows {
-		if w.Command != "" {
-			t.Errorf("window %q got command %q from the defaults", w.Name, w.Command)
-		}
-	}
-}
-
-func TestRestoreAllowDefaultsToClaudeAndOmp(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	cfg, err := LoadFromPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(cfg.Restore.Allow, ",") != "claude,omp" {
-		t.Errorf("default allow = %q", cfg.Restore.Allow)
-	}
-	if err := os.WriteFile(path, []byte("[restore]\nallow = [\"claude\", \"aider\"]\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, _ = LoadFromPath(path)
-	if strings.Join(cfg.Restore.Allow, ",") != "claude,aider" {
-		t.Errorf("configured allow = %q", cfg.Restore.Allow)
-	}
-	if err := os.WriteFile(path, []byte("[restore]\nallow = [\"aider\"]\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, _ = LoadFromPath(path)
-	if strings.Join(cfg.Restore.Allow, ",") != "aider" {
-		t.Errorf("a shorter allow list = %q, want just aider", cfg.Restore.Allow)
-	}
-}
-
-func TestRepoHooksAreARepoOwnHooksOrNone(t *testing.T) {
-	cfg := &Config{Repos: map[string]RepoConfig{"github.com/acme/app": {Hooks: map[string][]string{"before-worktree-remove": {"./drop.sh"}}}}}
-	if got := cfg.RepoHooks("github.com/acme/app"); len(got["before-worktree-remove"]) != 1 {
-		t.Errorf("RepoHooks(app) = %v", got)
-	}
-	if got := cfg.RepoHooks("github.com/acme/other"); got != nil {
-		t.Errorf("RepoHooks(other) = %v, want none", got)
-	}
-}
-
-func TestTasksDirDefaultsUnderDotWisp(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	cfg, err := LoadFromPath(filepath.Join(home, "none.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.TasksDir != filepath.Join(home, ".wisp", "tasks") {
-		t.Errorf("TasksDir = %q", cfg.TasksDir)
-	}
-}
-
-func TestTasksDirIsRead(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	path := filepath.Join(home, "config.toml")
-	if err := os.WriteFile(path, []byte("tasks_dir = \"~/work\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadFromPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.TasksDir != filepath.Join(home, "work") {
-		t.Errorf("TasksDir = %q", cfg.TasksDir)
-	}
-}
-
-func TestWorktreeDirIsOnlyTheOldRoot(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	path := filepath.Join(home, "config.toml")
-	if err := os.WriteFile(path, []byte("worktree_dir = \"~/worktrees\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadFromPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.OldRoot != filepath.Join(home, "worktrees") {
-		t.Errorf("OldRoot = %q", cfg.OldRoot)
-	}
-	if cfg.TasksDir != filepath.Join(home, ".wisp", "tasks") {
-		t.Errorf("TasksDir = %q, want the default", cfg.TasksDir)
-	}
-}
-
-func TestTaskSettingsIsReadWithTheHomeExpanded(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	path := filepath.Join(home, "config.toml")
-	if err := os.WriteFile(path, []byte("[task]\nsettings = \"~/work/.claude/settings.json\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadFromPath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Task.Settings != filepath.Join(home, "work/.claude/settings.json") {
-		t.Errorf("Settings = %q", cfg.Task.Settings)
-	}
-}
-
-func TestClaudeSettingsIsIgnoredWithAWarning(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	path := filepath.Join(home, "config.toml")
-	if err := os.WriteFile(path, []byte("[task]\nclaude_settings = \"~/work/.claude/settings.json\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	old := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-	cfg, err := LoadFromPath(path)
-	w.Close()
-	os.Stderr = old
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, r); err != nil {
-		t.Fatal(err)
-	}
-	out := buf.String()
-	if !strings.Contains(out, "claude_settings") || !strings.Contains(out, "[task] settings") {
-		t.Errorf("stderr = %q, want a warning naming claude_settings and [task] settings", out)
-	}
-	if strings.Contains(out, "unknown config key") {
-		t.Errorf("claude_settings still decodes, so it isn't unknown: %q", out)
-	}
-	if cfg.Task.Settings != "" {
-		t.Errorf("Settings = %q, want empty", cfg.Task.Settings)
-	}
-}
-
 func TestMoveDirMovesTheConfigAndItsOwnPaths(t *testing.T) {
 	base := t.TempDir()
 	old, nw := filepath.Join(base, "ws"), filepath.Join(base, "wisp")
@@ -402,57 +251,32 @@ func loadWarning(t *testing.T, content string) (*Config, string) {
 	return cfg, buf.String() + "|" + configPath
 }
 
-func TestAnOldHookNameStillRunsItsHookAndWarnsOnce(t *testing.T) {
-	cfg, out := loadWarning(t, `
-[hooks]
-before-workspace-remove = ["echo global"]
-[repos."github.com/acme/app".hooks]
-before-workspace-remove = ["./drop.sh"]
-after-workspace-create = ["./up.sh"]
-after-workspace-remove = ["a"]
-before-workspace-create = ["b"]
-after-workspace-rename = ["c"]
-`)
-	h := cfg.RepoHooks("github.com/acme/app")
-	if len(h["before-worktree-remove"]) != 1 || h["before-worktree-remove"][0] != "./drop.sh" ||
-		h["after-worktree-ready"][0] != "./up.sh" || h["after-worktree-remove"][0] != "a" ||
-		h["before-worktree-create"][0] != "b" || h["after-worktree-rename"][0] != "c" {
-		t.Errorf("repo hooks = %v", h)
-	}
-	if len(cfg.Hooks["before-worktree-remove"]) != 1 {
-		t.Errorf("global hooks = %v", cfg.Hooks)
-	}
-	path := out[strings.LastIndex(out, "|")+1:]
-	want := "wisp: config: before-workspace-remove is now before-worktree-remove; rename it in " + path
-	if strings.Count(out, want) != 1 {
-		t.Errorf("want one %q in:\n%s", want, out)
-	}
-	if !strings.Contains(out, "after-workspace-create is now after-worktree-ready") {
-		t.Errorf("no warning for after-workspace-create:\n%s", out)
-	}
-}
-
-func TestANewHookNameWinsOverTheOldOne(t *testing.T) {
-	cfg, out := loadWarning(t, `
-[repos."github.com/acme/app".hooks]
-before-workspace-remove = ["old"]
-before-worktree-remove = ["new"]
-`)
-	h := cfg.RepoHooks("github.com/acme/app")["before-worktree-remove"]
-	if len(h) != 1 || h[0] != "new" {
-		t.Errorf("hooks = %v, want the new one only", h)
-	}
-	if !strings.Contains(out, "before-workspace-remove is ignored") {
-		t.Errorf("want a warning that the old one is ignored:\n%s", out)
-	}
-}
-
-func TestAnUnknownHookKeyWarns(t *testing.T) {
+func TestWarningsOrderUnchanged(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	_, out := loadWarning(t, `
+bogus = 1
+[task]
+claude_settings = "~/s.json"
+[hooks]
+before-workspace-remove = ["x"]
+nonsense = ["y"]
+[repos."github.com/acme/app"]
+stup = []
 [repos."github.com/acme/app".hooks]
-before-worktree-remvoe = ["x"]
+after-workspace-create = ["z"]
 `)
-	if !strings.Contains(out, "unknown hook before-worktree-remvoe") {
-		t.Errorf("want a warning about the typo:\n%s", out)
+	i := strings.LastIndex(out, "|")
+	path := out[i+1:]
+	got := strings.ReplaceAll(out[:i], path, "<path>")
+	want := `wisp: warning: unknown config key "bogus"
+wisp: warning: unknown config key "repos.\"github.com/acme/app\".stup"
+wisp: config: before-workspace-remove is now before-worktree-remove; rename it in <path>
+wisp: config: unknown hook nonsense in [hooks] of <path>; it never runs
+wisp: config: after-workspace-create is now after-worktree-ready; rename it in <path>
+wisp: warning: [task] claude_settings is ignored; use [task] settings
+`
+	if got != want {
+		t.Errorf("stderr =\n%s\nwant\n%s", got, want)
 	}
 }

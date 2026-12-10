@@ -11,6 +11,7 @@ It knows nothing of tasks.
 %%dep
 graph TD
   subgraph " "
+  config
   trash --> worktree
   worktree
   end

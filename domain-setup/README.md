@@ -12,6 +12,7 @@ It does not own the scripts themselves (repo does) and does not decide when to r
 %%dep
 graph TD
   subgraph " "
+  config
   ports
   runs --> ports
   end
