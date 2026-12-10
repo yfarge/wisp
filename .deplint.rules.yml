@@ -43,6 +43,8 @@ allow:
 exec:
   - gateway/*
   - tools/*
+  # runs go env for the test binaries' Go paths
+  - common/testenv
   # legacy: their tests run git and scripts
   - command
   - scripts
