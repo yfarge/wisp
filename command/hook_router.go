@@ -13,7 +13,7 @@ import (
 
 	"wisp/event"
 	"wisp/gateway/scripts"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 	"wisp/task"
 	"wisp/taskhook"
 )
@@ -134,7 +134,7 @@ func routeHook(event string, input []byte, lookup func(cwd string) (*hookTask, e
 // taskOfCwd is the task whose folder holds cwd, with its worktrees. It
 // reads the store and nothing else: no config, no import of old records.
 func taskOfCwd(cwd string) (*hookTask, error) {
-	st, err := store.Open(store.DefaultPath())
+	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func recordBlocks(hookEvent string, input []byte, t *hookTask, blocks []taskhook
 // agent. A failure goes to hook.log, never to Claude Code: the router's
 // stderr is its answer.
 func recordHookEvents(es ...event.Event) {
-	st, err := store.Open(store.DefaultPath())
+	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		logHook("can't record "+es[0].Kind+": "+err.Error(), "")
 		return

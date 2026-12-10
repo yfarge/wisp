@@ -1,9 +1,9 @@
-// Package store owns wisp.db, the one source of truth for wisp's state.
+// Package sqlite owns wisp.db, the one source of truth for wisp's state.
 //
 // Every wisp process opens the database itself; there is no server. The
 // settings, the migration history check and the damaged-database message
 // follow T3 Code's SQLite setup (see the wisp-next ERD).
-package store
+package sqlite
 
 import (
 	"crypto/rand"

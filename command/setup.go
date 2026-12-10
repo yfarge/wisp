@@ -12,10 +12,10 @@ import (
 	"wisp/event"
 	"wisp/gateway/process"
 	"wisp/gateway/scripts"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/setup"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -78,7 +78,7 @@ func rerun(name string) {
 	}
 }
 
-func rerunOne(st *store.Store, cfg *config.Config, w *task.Worktree) error {
+func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 	cmds := cfg.SetupFor(w.Repo)
 	if len(cmds) == 0 {
 		fmt.Printf("wisp: no setup configured for %s (add setup = [...] to config.toml)\n", w.Address())
@@ -132,7 +132,7 @@ func rerunOne(st *store.Store, cfg *config.Config, w *task.Worktree) error {
 
 // setupStateOf is where a worktree's latest setup stands, counting its
 // setup window: the picker, wisp info and wisp setup all ask this.
-func setupStateOf(st *store.Store, w *task.Worktree) (setup.State, *setup.Run) {
+func setupStateOf(st *sqlite.Store, w *task.Worktree) (setup.State, *setup.Run) {
 	return setup.StateOf(st, w.ID, func() bool {
 		return tmux.WindowExists(w.SessionName(), setupWindowName(w))
 	})
@@ -188,7 +188,7 @@ func runInWindow(id int64, name string) {
 
 // recordSetup logs a finished setup run: its exit code and how long its
 // commands took.
-func recordSetup(st *store.Store, w *task.Worktree, r *setup.Run, took time.Duration) {
+func recordSetup(st *sqlite.Store, w *task.Worktree, r *setup.Run, took time.Duration) {
 	if r == nil || r.ExitCode == nil {
 		return
 	}
@@ -224,7 +224,7 @@ func waitKey(keys string) byte {
 // beginSetup records a run before the session is built, for wisp add and wisp
 // resume (0 when no setup is configured). It comes before the session's
 // windows so wait_for_setup windows find the run and wait for it.
-func beginSetup(st *store.Store, cfg *config.Config, w *task.Worktree) int64 {
+func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) int64 {
 	if len(cfg.SetupFor(w.Repo)) == 0 {
 		return 0
 	}

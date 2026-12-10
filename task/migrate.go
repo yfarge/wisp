@@ -6,7 +6,7 @@ import (
 
 	"wisp/domain-session/snapshot"
 	"wisp/event"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // Move is how wisp migrate moves a task from the old layout: the folder
@@ -47,7 +47,7 @@ func (m Move) Window(name string) string {
 // recorded in the same transaction, so the move is recorded exactly once.
 // The task is left marked unfinished (FinishMigrate clears it): its
 // settings and session are still to do.
-func Migrate(st *store.Store, taskID string, m Move, e event.Event) error {
+func Migrate(st *sqlite.Store, taskID string, m Move, e event.Event) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -138,7 +138,7 @@ type MigrateState struct {
 }
 
 // GetMigrateState reads a task's migrate progress.
-func GetMigrateState(st *store.Store, taskID string) (MigrateState, error) {
+func GetMigrateState(st *sqlite.Store, taskID string) (MigrateState, error) {
 	var m MigrateState
 	err := st.DB.QueryRow("SELECT migrate_rebuild, migrate_finish, COALESCE(migrate_name, '') FROM tasks WHERE id = ?", taskID).
 		Scan(&m.Rebuild, &m.Finish, &m.Name)
@@ -147,27 +147,27 @@ func GetMigrateState(st *store.Store, taskID string) (MigrateState, error) {
 
 // SetMigrateName records the name a task is moving under, before anything
 // moves.
-func SetMigrateName(st *store.Store, taskID, name string) error {
+func SetMigrateName(st *sqlite.Store, taskID, name string) error {
 	_, err := st.DB.Exec("UPDATE tasks SET migrate_name = ? WHERE id = ?", name, taskID)
 	return err
 }
 
 // SetMigrateRebuild marks a task's session to be built again once the task
 // has moved: migrate is about to stop it.
-func SetMigrateRebuild(st *store.Store, taskID string) error {
+func SetMigrateRebuild(st *sqlite.Store, taskID string) error {
 	_, err := st.DB.Exec("UPDATE tasks SET migrate_rebuild = 1 WHERE id = ?", taskID)
 	return err
 }
 
 // FinishMigrate clears a task's migrate progress: its move is done.
-func FinishMigrate(st *store.Store, taskID string) error {
+func FinishMigrate(st *sqlite.Store, taskID string) error {
 	_, err := st.DB.Exec("UPDATE tasks SET migrate_rebuild = 0, migrate_finish = 0, migrate_name = NULL WHERE id = ?", taskID)
 	return err
 }
 
 // MigrateUnfinished lists the tasks whose records moved and whose move
 // isn't finished.
-func MigrateUnfinished(st *store.Store) ([]string, error) {
+func MigrateUnfinished(st *sqlite.Store) ([]string, error) {
 	rows, err := st.DB.Query("SELECT id FROM tasks WHERE migrate_finish = 1 ORDER BY tmux_name")
 	if err != nil {
 		return nil, err

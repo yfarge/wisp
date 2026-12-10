@@ -33,6 +33,7 @@ graph TD
   command --> gateway/notify
   command --> gateway/process
   command --> gateway/scripts
+  command --> gateway/sqlite
   command --> gateway/tmux
   command --> log
   command --> pick
@@ -40,7 +41,6 @@ graph TD
   command --> setup
   command --> skill
   command --> status
-  command --> store
   command --> task
   command --> taskhook
   common/*
@@ -114,32 +114,31 @@ graph TD
   domain-worktree --> domain-repo
   event --> common/*
   event --> domain-platform-events
-  event --> store
+  event --> gateway/sqlite
   gateway/* --> common/*
   log
   main --> command
   main --> log
   pick --> domain-worktree
   pick --> gateway/git
+  pick --> gateway/sqlite
   pick --> gateway/tmux
   pick --> status
-  pick --> store
   pick --> task
   scripts
   session --> domain-session
-  session --> store
+  session --> gateway/sqlite
   session --> task
   setup --> gateway/scripts
-  setup --> store
+  setup --> gateway/sqlite
   setup --> task
   skill
   status --> gateway/claude
-  status --> store
+  status --> gateway/sqlite
   status --> task
-  store --> common/*
   task --> domain-session
   task --> event
-  task --> store
+  task --> gateway/sqlite
   taskhook
   tools/deplint
   wire --> common/*

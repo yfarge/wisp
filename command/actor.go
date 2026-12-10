@@ -8,8 +8,8 @@ import (
 
 	policycheck "wisp/domain-platform-policy/check"
 	"wisp/event"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
-	"wisp/store"
 )
 
 // isAgent reports whether this wisp runs under an agent: Claude Code sets
@@ -31,7 +31,7 @@ func refuseAgent(resource, action string) {
 // currentActor is who is running this command: the user or an agent, and
 // the task and pane it runs from when that's a wisp pane. For the user it
 // says where the command was typed.
-func currentActor(st *store.Store) event.Actor {
+func currentActor(st *sqlite.Store) event.Actor {
 	a := event.Actor{Kind: event.User}
 	if isAgent() {
 		a.Kind = event.Agent
@@ -63,7 +63,7 @@ var wsPaneOf = func(tmuxPane string) string {
 
 // recordEvent adds an event to the log, by actor. Failing to record never
 // fails the command that changed the task: it warns and carries on.
-func recordEvent(st *store.Store, actor event.Actor, e event.Event) {
+func recordEvent(st *sqlite.Store, actor event.Actor, e event.Event) {
 	e.Actor = actor
 	if err := event.Record(st, e); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: recording %s for %s: %v\n", e.Kind, e.Task, err)

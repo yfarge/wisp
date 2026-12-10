@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"wisp/gateway/scripts"
+	"wisp/gateway/sqlite"
 	"wisp/pick"
 	"wisp/setup"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -142,7 +142,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

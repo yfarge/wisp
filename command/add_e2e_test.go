@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // listAll is `wisp list --all --json`: every task.
@@ -57,7 +57,7 @@ func TestAddingARepoToAnArchivedTaskUnarchivesIt(t *testing.T) {
 // archivedByRepo reads each worktree record of a task: repo → archived.
 func (s *sandbox) archivedByRepo(taskName string) map[string]bool {
 	s.t.Helper()
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		s.t.Fatal(err)
 	}

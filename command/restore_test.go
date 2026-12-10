@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"wisp/domain-session/snapshot"
+	"wisp/gateway/sqlite"
 	"wisp/session"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -24,7 +24,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		}
 		s.tmux("kill-session", "-t", "="+name)
 	}
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestResumeStartsTheAgentsEvenWhenAHookFails(t *testing.T) {
 	agent := s.path("bin/agentx")
 	s.write("bin/agentx", "#!/bin/sh\ntouch "+marker+"\n")
 
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestResumeFailedTellsASlowStartFromAnExit(t *testing.T) {
 func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	if out, err := s.wisp(s.home, "tmux-init"); err != nil {
 		t.Fatalf("wisp tmux-init: %v\n%s", err, out)
 	}
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 	if out, err := s.wisp(s.home, "status-line"); err != nil {
 		t.Fatalf("wisp status-line: %v\n%s", err, out)
 	}
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

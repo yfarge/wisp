@@ -6,7 +6,7 @@ package event
 import (
 	"wisp/common/actor"
 	eventlog "wisp/domain-platform-events/log"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 type (
@@ -38,12 +38,12 @@ const (
 )
 
 // Record adds an event to the log.
-func Record(st *store.Store, e Event) error { return eventlog.Record(st.DB, e) }
+func Record(st *sqlite.Store, e Event) error { return eventlog.Record(st.DB, e) }
 
 // RecordIn is Record through db, so an event can be part of a transaction.
 func RecordIn(db Execer, e Event) error { return eventlog.Record(db, e) }
 
 // Find lists events, newest first.
-func Find(st *store.Store, kind, task, repo string) ([]Event, error) {
+func Find(st *sqlite.Store, kind, task, repo string) ([]Event, error) {
 	return eventlog.Find(st.DB, kind, task, repo)
 }

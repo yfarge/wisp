@@ -10,8 +10,8 @@ import (
 
 	repopkg "wisp/domain-repo/repo"
 	"wisp/event"
+	"wisp/gateway/sqlite"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -27,9 +27,9 @@ func migrateSandbox(t *testing.T, config string) *sandbox {
 	return s
 }
 
-func (s *sandbox) store() *store.Store {
+func (s *sandbox) store() *sqlite.Store {
 	s.t.Helper()
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		s.t.Fatal(err)
 	}

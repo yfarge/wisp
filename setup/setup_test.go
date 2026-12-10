@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"wisp/gateway/scripts"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 	"wisp/task"
 )
 
 type fixture struct {
-	st  *store.Store
+	st  *sqlite.Store
 	ws  *task.Worktree
 	out *bytes.Buffer
 }
@@ -23,7 +23,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "state", "ws.db"))
+	st, err := sqlite.Open(filepath.Join(dir, "state", "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

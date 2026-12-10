@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // These tests run the real wisp binary against a sandbox: a fake HOME, its
@@ -268,7 +268,7 @@ func (s *sandbox) hasSession(name string) bool {
 // sql runs a statement on the sandbox's database.
 func (s *sandbox) sql(query string, args ...any) {
 	s.t.Helper()
-	st, err := store.Open(filepath.Join(s.home, "state", "wisp", "wisp.db"))
+	st, err := sqlite.Open(filepath.Join(s.home, "state", "wisp", "wisp.db"))
 	if err != nil {
 		s.t.Fatal(err)
 	}

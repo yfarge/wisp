@@ -6,13 +6,13 @@ import (
 	"time"
 
 	"wisp/domain-session/snapshot"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 	"wisp/task"
 )
 
-func setup(t *testing.T) (*store.Store, *task.Worktree) {
+func setup(t *testing.T) (*sqlite.Store, *task.Worktree) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ws.db"))
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

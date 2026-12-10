@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"wisp/domain-session/snapshot"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // Row is a session's restore state.
@@ -28,7 +28,7 @@ const activitySlack = time.Minute
 
 // Save stores a running session's snapshot when it changed, and clears
 // stopped. It reports whether it wrote the snapshot.
-func Save(st *store.Store, sessionID string, snap snapshot.Snapshot) (bool, error) {
+func Save(st *sqlite.Store, sessionID string, snap snapshot.Snapshot) (bool, error) {
 	cur, err := Get(st, sessionID)
 	if err != nil {
 		return false, err
@@ -45,7 +45,7 @@ func Save(st *store.Store, sessionID string, snap snapshot.Snapshot) (bool, erro
 		return false, err
 	}
 	_, err = st.DB.Exec(`UPDATE tasks SET snapshot = ?, snapshot_at = ?, stopped = 0 WHERE id = ?`,
-		string(data), store.Now(), sessionID)
+		string(data), sqlite.Now(), sessionID)
 	return err == nil, err
 }
 
@@ -54,7 +54,7 @@ func Save(st *store.Store, sessionID string, snap snapshot.Snapshot) (bool, erro
 // session last seen by another server died with it and stays restorable.
 // live holds the running sessions' ids (@ws_session), not their names: a
 // session renamed in tmux still runs.
-func MarkGone(st *store.Store, live map[string]bool, server string) error {
+func MarkGone(st *sqlite.Store, live map[string]bool, server string) error {
 	rows, err := All(st)
 	if err != nil {
 		return err
@@ -71,7 +71,7 @@ func MarkGone(st *store.Store, live map[string]bool, server string) error {
 }
 
 // Get reads one session.
-func Get(st *store.Store, id string) (Row, error) {
+func Get(st *sqlite.Store, id string) (Row, error) {
 	rows, err := query(st, `WHERE id = ?`, id)
 	if err != nil || len(rows) == 0 {
 		return Row{}, err
@@ -80,9 +80,9 @@ func Get(st *store.Store, id string) (Row, error) {
 }
 
 // All reads every session.
-func All(st *store.Store) ([]Row, error) { return query(st, ``) }
+func All(st *sqlite.Store) ([]Row, error) { return query(st, ``) }
 
-func query(st *store.Store, where string, args ...any) ([]Row, error) {
+func query(st *sqlite.Store, where string, args ...any) ([]Row, error) {
 	rs, err := st.DB.Query(`SELECT id, tmux_name, folder, snapshot, COALESCE(snapshot_at, ''), stopped FROM tasks `+where, args...)
 	if err != nil {
 		return nil, err

@@ -13,9 +13,9 @@ import (
 
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -199,7 +199,7 @@ func Sort(items []*Item) {
 }
 
 // Load reads the items from wisp.db and tmux.
-func Load(st *store.Store) ([]*Item, error) {
+func Load(st *sqlite.Store) ([]*Item, error) {
 	all, err := task.List(st)
 	if err != nil {
 		return nil, err

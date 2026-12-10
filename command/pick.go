@@ -16,10 +16,10 @@ import (
 	"wisp/domain-repo/repo"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/process"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/setup"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -98,7 +98,7 @@ type setupCache struct {
 
 type pickActions struct {
 	serve bool
-	st    *store.Store
+	st    *sqlite.Store
 	mu    sync.Mutex
 	cache map[string]setupCache
 }

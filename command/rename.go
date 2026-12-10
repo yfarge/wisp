@@ -11,9 +11,9 @@ import (
 	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/git"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/pick"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -186,7 +186,7 @@ func gitRefExists(repoDir, ref string) bool {
 }
 
 // sessionTranscripts lists the conversation files of the session's panes.
-func sessionTranscripts(st *store.Store, sessionID string) []string {
+func sessionTranscripts(st *sqlite.Store, sessionID string) []string {
 	rows, err := st.DB.Query(`SELECT DISTINCT transcript_path FROM panes
 		WHERE task_id = ? AND COALESCE(transcript_path, '') != ''`, sessionID)
 	if err != nil {

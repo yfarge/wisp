@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"wisp/event"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 	"wisp/task"
 )
 
@@ -56,7 +56,7 @@ func RunAbout(args []string) {
 }
 
 // setAbout sets a task's outcome line, empty to clear, and records it.
-func setAbout(st *store.Store, t *task.Task, text string) error {
+func setAbout(st *sqlite.Store, t *task.Task, text string) error {
 	if err := task.SetAbout(st, t.ID, text); err != nil {
 		return err
 	}

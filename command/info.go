@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"wisp/domain-worktree/worktree"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/setup"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -91,7 +91,7 @@ func RunInfo(args []string) {
 }
 
 // worktreeInfo shows one repo's worktree in a task.
-func worktreeInfo(st *store.Store, w *task.Worktree, row func(k, v string)) {
+func worktreeInfo(st *sqlite.Store, w *task.Worktree, row func(k, v string)) {
 	row("repo", w.RepoName+" ("+w.Repo+")")
 	row("path", w.Path)
 	row("branch", pick.Branch(w.Path))

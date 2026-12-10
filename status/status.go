@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // Status is a pane's status. None means the pane has no agent reporting.
@@ -160,7 +160,7 @@ func Icon(s Status, reason string) string {
 }
 
 // Register records a pane, or updates where it is.
-func Register(st *store.Store, p Pane) error {
+func Register(st *sqlite.Store, p Pane) error {
 	_, err := st.DB.Exec(`
 		INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -172,7 +172,7 @@ func Register(st *store.Store, p Pane) error {
 
 // Set applies a status report. It writes only when the status or reason
 // changed, and reports whether it did.
-func Set(st *store.Store, c Change) (bool, error) {
+func Set(st *sqlite.Store, c Change) (bool, error) {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return false, err
@@ -210,7 +210,7 @@ func Set(st *store.Store, c Change) (bool, error) {
 		return false, tx.Commit()
 	}
 
-	now := store.Now()
+	now := sqlite.Now()
 	seen := c.Status != Done
 	if _, err := tx.Exec(`UPDATE panes SET status = ?, reason = ?, status_since = ?, seen = ?,
 		agent = COALESCE(?, agent) WHERE id = ?`,
@@ -227,7 +227,7 @@ func Set(st *store.Store, c Change) (bool, error) {
 
 // Seen marks a done pane idle once you've looked at it. needs you stays:
 // only answering clears it.
-func Seen(st *store.Store, paneID string) (bool, error) {
+func Seen(st *sqlite.Store, paneID string) (bool, error) {
 	p, err := Get(st, paneID)
 	if err != nil || p == nil || p.Status != Done {
 		return false, err
@@ -237,7 +237,7 @@ func Seen(st *store.Store, paneID string) (bool, error) {
 }
 
 // Get reads a pane, or nil when it isn't registered.
-func Get(st *store.Store, paneID string) (*Pane, error) {
+func Get(st *sqlite.Store, paneID string) (*Pane, error) {
 	ps, err := query(st, `WHERE id = ?`, paneID)
 	if err != nil || len(ps) == 0 {
 		return nil, err
@@ -246,7 +246,7 @@ func Get(st *store.Store, paneID string) (*Pane, error) {
 }
 
 // ByTmuxPane finds the live pane with tmux id %N, or nil.
-func ByTmuxPane(st *store.Store, tmuxPane string) (*Pane, error) {
+func ByTmuxPane(st *sqlite.Store, tmuxPane string) (*Pane, error) {
 	ps, err := query(st, `WHERE tmux_pane = ?`, tmuxPane)
 	if err != nil || len(ps) == 0 {
 		return nil, err
@@ -255,22 +255,22 @@ func ByTmuxPane(st *store.Store, tmuxPane string) (*Pane, error) {
 }
 
 // Live lists the panes that have a status.
-func Live(st *store.Store) ([]*Pane, error) {
+func Live(st *sqlite.Store) ([]*Pane, error) {
 	return query(st, `WHERE status IS NOT NULL`)
 }
 
 // Placed lists the panes recorded at a tmux %N, with a status or not.
-func Placed(st *store.Store) ([]*Pane, error) {
+func Placed(st *sqlite.Store) ([]*Pane, error) {
 	return query(st, `WHERE tmux_pane IS NOT NULL`)
 }
 
 // SessionPanes lists a session's panes.
-func SessionPanes(st *store.Store, sessionID string) ([]*Pane, error) {
+func SessionPanes(st *sqlite.Store, sessionID string) ([]*Pane, error) {
 	return query(st, `WHERE task_id = ?`, sessionID)
 }
 
 // Detach forgets a pane's tmux place (it's gone) and clears its status.
-func Detach(st *store.Store, paneID, source string) error {
+func Detach(st *sqlite.Store, paneID, source string) error {
 	if _, err := Set(st, Change{PaneID: paneID, Status: None, Source: source}); err != nil {
 		return err
 	}
@@ -278,7 +278,7 @@ func Detach(st *store.Store, paneID, source string) error {
 	return err
 }
 
-func query(st *store.Store, where string, args ...any) ([]*Pane, error) {
+func query(st *sqlite.Store, where string, args ...any) ([]*Pane, error) {
 	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), COALESCE(window, ''),
 		COALESCE(agent, ''), COALESCE(status, ''), COALESCE(reason, ''), COALESCE(status_since, ''), seen
 		FROM panes `+where, args...)
@@ -300,7 +300,7 @@ func query(st *store.Store, where string, args ...any) ([]*Pane, error) {
 }
 
 // WindowIcon is the icon of a window's most urgent pane.
-func WindowIcon(st *store.Store, window string) (string, error) {
+func WindowIcon(st *sqlite.Store, window string) (string, error) {
 	ps, err := query(st, `WHERE window = ? AND tmux_pane IS NOT NULL`, window)
 	if err != nil {
 		return "", err
@@ -326,7 +326,7 @@ type Entry struct {
 
 // Queue lists the sessions waiting on you: needs you first, then done,
 // each oldest first.
-func Queue(st *store.Store) ([]Entry, error) {
+func Queue(st *sqlite.Store) ([]Entry, error) {
 	rows, err := st.DB.Query(`SELECT s.tmux_name, p.status, COALESCE(p.reason, ''), p.status_since, p.tmux_pane
 		FROM panes p JOIN tasks s ON s.id = p.task_id
 		WHERE p.status IN ('needs_you', 'done') AND p.tmux_pane IS NOT NULL
@@ -373,7 +373,7 @@ func Queue(st *store.Store) ([]Entry, error) {
 }
 
 // Events lists a pane's most recent status events, newest first.
-func Events(st *store.Store, paneID string, limit int) ([]Event, error) {
+func Events(st *sqlite.Store, paneID string, limit int) ([]Event, error) {
 	rows, err := st.DB.Query(`SELECT pane_id, at, COALESCE(from_status, ''), COALESCE(to_status, ''),
 		COALESCE(reason, ''), source FROM status_events WHERE pane_id = ? ORDER BY id DESC LIMIT ?`, paneID, limit)
 	if err != nil {
@@ -397,7 +397,7 @@ func Events(st *store.Store, paneID string, limit int) ([]Event, error) {
 // looked at the pane, from the events of the last Retention; zero when
 // neither happened. Unlike status_since it isn't moved by the check, which
 // clears every pane's status when tmux dies.
-func LastUsed(st *store.Store, paneID string) time.Time {
+func LastUsed(st *sqlite.Store, paneID string) time.Time {
 	var at sql.NullString
 	if err := st.DB.QueryRow(`SELECT MAX(at) FROM status_events WHERE pane_id = ? AND source IN (?, ?)`,
 		paneID, SourceHook, SourceFocus).Scan(&at); err != nil {
@@ -408,8 +408,8 @@ func LastUsed(st *store.Store, paneID string) time.Time {
 }
 
 // PruneEvents deletes events older than Retention.
-func PruneEvents(st *store.Store, now time.Time) error {
-	_, err := st.DB.Exec(`DELETE FROM status_events WHERE at < ?`, store.Stamp(now.Add(-Retention)))
+func PruneEvents(st *sqlite.Store, now time.Time) error {
+	_, err := st.DB.Exec(`DELETE FROM status_events WHERE at < ?`, sqlite.Stamp(now.Add(-Retention)))
 	return err
 }
 
@@ -447,10 +447,10 @@ type AgentInfo struct {
 }
 
 // SaveAgent stores what's given; empty fields keep their old values.
-func SaveAgent(st *store.Store, paneID string, a AgentInfo) error {
+func SaveAgent(st *sqlite.Store, paneID string, a AgentInfo) error {
 	var recapAt any
 	if !a.RecapAt.IsZero() {
-		recapAt = store.Stamp(a.RecapAt)
+		recapAt = sqlite.Stamp(a.RecapAt)
 	}
 	_, err := st.DB.Exec(`UPDATE panes SET
 		agent_session_id = COALESCE(?, agent_session_id),
@@ -471,7 +471,7 @@ func SaveAgent(st *store.Store, paneID string, a AgentInfo) error {
 // finds it in another. When it's another conversation than the one known,
 // that one's transcript, title, recap and exchange go with it; resuming
 // the same conversation keeps them.
-func NewConversation(st *store.Store, paneID string, a AgentInfo) error {
+func NewConversation(st *sqlite.Store, paneID string, a AgentInfo) error {
 	if _, err := st.DB.Exec(`UPDATE panes SET transcript_path = NULL, title = NULL, recap = NULL,
 		recap_at = NULL, last_prompt = NULL, last_reply = NULL, title_pending = NULL, title_set = NULL,
 		title_goal = NULL
@@ -493,7 +493,7 @@ type Titles struct {
 }
 
 // GetTitles reads a pane's Titles.
-func GetTitles(st *store.Store, paneID string) (Titles, error) {
+func GetTitles(st *sqlite.Store, paneID string) (Titles, error) {
 	var t Titles
 	var about string
 	err := st.DB.QueryRow(`SELECT COALESCE(p.title_pending, ''), COALESCE(p.title, ''),
@@ -507,27 +507,27 @@ func GetTitles(st *store.Store, paneID string) (Titles, error) {
 
 // TitleChecked records that the pane's agent was reminded to name its
 // conversation while the task's goal was goal.
-func TitleChecked(st *store.Store, paneID, goal string) error {
+func TitleChecked(st *sqlite.Store, paneID, goal string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET title_goal = ? WHERE id = ?`, goal, paneID)
 	return err
 }
 
 // AskTitle records the name a pane's agent asked for.
-func AskTitle(st *store.Store, paneID, title string) error {
+func AskTitle(st *sqlite.Store, paneID, title string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET title_pending = ? WHERE id = ?`, title, paneID)
 	return err
 }
 
 // TitleSet records that wisp set the conversation's name to title: the
 // picker shows it at once, and the ask is done.
-func TitleSet(st *store.Store, paneID, title string) error {
+func TitleSet(st *sqlite.Store, paneID, title string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET title = ?, title_set = ?, title_pending = NULL WHERE id = ?`,
 		title, title, paneID)
 	return err
 }
 
 // GetAgent reads what wisp knows of a pane's agent.
-func GetAgent(st *store.Store, paneID string) (AgentInfo, error) {
+func GetAgent(st *sqlite.Store, paneID string) (AgentInfo, error) {
 	var a AgentInfo
 	var recapAt string
 	err := st.DB.QueryRow(`SELECT COALESCE(agent_session_id, ''), COALESCE(transcript_path, ''),
@@ -547,7 +547,7 @@ type AgentPane struct {
 }
 
 // Agents lists every live pane that has a status, with its agent's details.
-func Agents(st *store.Store) ([]AgentPane, error) {
+func Agents(st *sqlite.Store) ([]AgentPane, error) {
 	rows, err := st.DB.Query(`SELECT id, task_id, tmux_pane, COALESCE(window, ''), COALESCE(agent, ''),
 		status, COALESCE(reason, ''), COALESCE(status_since, ''), seen,
 		COALESCE(agent_session_id, ''), COALESCE(transcript_path, ''), COALESCE(title, ''),
@@ -578,10 +578,10 @@ func Agents(st *store.Store) ([]AgentPane, error) {
 // SaveTranscript stores what was read from a transcript at the end of a
 // turn: the exchange and recap as they are now (an empty recap clears an
 // out-of-date one), and the title when there is one.
-func SaveTranscript(st *store.Store, paneID string, a AgentInfo) error {
+func SaveTranscript(st *sqlite.Store, paneID string, a AgentInfo) error {
 	var recapAt any
 	if !a.RecapAt.IsZero() {
-		recapAt = store.Stamp(a.RecapAt)
+		recapAt = sqlite.Stamp(a.RecapAt)
 	}
 	_, err := st.DB.Exec(`UPDATE panes SET
 		agent_session_id = COALESCE(?, agent_session_id),
@@ -617,7 +617,7 @@ type Resume struct {
 
 // SetResume records a pane's resume command, which also clears any
 // earlier restore attempt: the agent came back.
-func SetResume(st *store.Store, paneID string, r Resume) error {
+func SetResume(st *sqlite.Store, paneID string, r Resume) error {
 	cmd, err := json.Marshal(r.Command)
 	if err != nil {
 		return err
@@ -628,7 +628,7 @@ func SetResume(st *store.Store, paneID string, r Resume) error {
 }
 
 // HasResume reports whether a pane has a resume command recorded.
-func HasResume(st *store.Store, paneID string) bool {
+func HasResume(st *sqlite.Store, paneID string) bool {
 	var n int
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NOT NULL`, paneID).Scan(&n); err != nil {
 		return false // unreadable counts as none recorded
@@ -637,13 +637,13 @@ func HasResume(st *store.Store, paneID string) bool {
 }
 
 // SetResumeCwd keeps a recorded agent's directory current.
-func SetResumeCwd(st *store.Store, paneID, cwd string) error {
+func SetResumeCwd(st *sqlite.Store, paneID, cwd string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET resume_cwd = ? WHERE id = ? AND resume_command IS NOT NULL`, cwd, paneID)
 	return err
 }
 
 // ClearResume forgets a pane's resume command.
-func ClearResume(st *store.Store, paneID string) error {
+func ClearResume(st *sqlite.Store, paneID string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
 		owner_started = NULL, restore_state = NULL WHERE id = ?`, paneID)
 	return err
@@ -653,7 +653,7 @@ func ClearResume(st *store.Store, paneID string) error {
 // not to be resumed, and remembers that it asked, so the 5-second check
 // doesn't record the same conversation again. The next resume command
 // recorded (a new conversation's) replaces the mark.
-func DeclineResume(st *store.Store, paneID string) error {
+func DeclineResume(st *sqlite.Store, paneID string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
 		owner_started = NULL, restore_state = ? WHERE id = ?`, RestoreDeclined, paneID)
 	return err
@@ -661,7 +661,7 @@ func DeclineResume(st *store.Store, paneID string) error {
 
 // ResumeDeclined reports whether a pane's agent cleared its own resume
 // command.
-func ResumeDeclined(st *store.Store, paneID string) bool {
+func ResumeDeclined(st *sqlite.Store, paneID string) bool {
 	var n int
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NULL AND restore_state = ?`,
 		paneID, RestoreDeclined).Scan(&n); err != nil {
@@ -673,13 +673,13 @@ func ResumeDeclined(st *store.Store, paneID string) bool {
 // MarkRestore records a restore attempt on a pane's resume command. The
 // agent that recorded it is gone, so its owner is dropped too: the agent
 // being started records itself on SessionStart.
-func MarkRestore(st *store.Store, paneID, state string) error {
+func MarkRestore(st *sqlite.Store, paneID, state string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET restore_state = ?, owner_pid = NULL, owner_started = NULL WHERE id = ?`, state, paneID)
 	return err
 }
 
 // GetResume reads a pane's resume record; Command is nil when it has none.
-func GetResume(st *store.Store, paneID string) (Resume, error) {
+func GetResume(st *sqlite.Store, paneID string) (Resume, error) {
 	rs, err := resumes(st, `WHERE id = ?`, paneID)
 	if err != nil || len(rs) == 0 {
 		return Resume{PaneID: paneID}, err
@@ -688,16 +688,16 @@ func GetResume(st *store.Store, paneID string) (Resume, error) {
 }
 
 // Recorded lists the live panes with a resume command.
-func Recorded(st *store.Store) ([]Resume, error) {
+func Recorded(st *sqlite.Store) ([]Resume, error) {
 	return resumes(st, `WHERE resume_command IS NOT NULL AND tmux_pane IS NOT NULL`)
 }
 
 // SessionResumes lists a session's panes with a resume command.
-func SessionResumes(st *store.Store, sessionID string) ([]Resume, error) {
+func SessionResumes(st *sqlite.Store, sessionID string) ([]Resume, error) {
 	return resumes(st, `WHERE resume_command IS NOT NULL AND task_id = ?`, sessionID)
 }
 
-func resumes(st *store.Store, where string, args ...any) ([]Resume, error) {
+func resumes(st *sqlite.Store, where string, args ...any) ([]Resume, error) {
 	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), resume_command, COALESCE(resume_cwd, ''),
 		COALESCE(owner_pid, 0), COALESCE(owner_started, ''), COALESCE(restore_state, '') FROM panes `+where, args...)
 	if err != nil {

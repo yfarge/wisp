@@ -9,21 +9,21 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 	"wisp/task"
 )
 
 // migrateFixture is a database and config with an old root and a tasks
 // folder in a temporary folder, and tmux pointed at a server that isn't
 // running, so nothing looks live.
-func migrateFixture(t *testing.T) (*store.Store, *config.Config) {
+func migrateFixture(t *testing.T) (*sqlite.Store, *config.Config) {
 	t.Helper()
 	t.Setenv("WISP_TMUX_SOCKET", fmt.Sprintf("wisp-none-%d", os.Getpid()))
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(root, "wisp.db"))
+	st, err := sqlite.Open(filepath.Join(root, "wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func migrateFixture(t *testing.T) (*store.Store, *config.Config) {
 
 // oldLoneRecord records a lone worktree at old/<repo>/<name>, its folder
 // made.
-func oldLoneRecord(t *testing.T, st *store.Store, cfg *config.Config, repo, name string) *task.Worktree {
+func oldLoneRecord(t *testing.T, st *sqlite.Store, cfg *config.Config, repo, name string) *task.Worktree {
 	t.Helper()
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo,
 		Path: filepath.Join(cfg.OldRoot, repo, name), CreatedAt: time.Now().UTC()}

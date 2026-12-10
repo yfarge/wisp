@@ -10,8 +10,8 @@ import (
 
 	"wisp/gateway/claude"
 	"wisp/gateway/notify"
+	"wisp/gateway/sqlite"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -146,7 +146,7 @@ func TestTheCheckDoesntNotifyForAnInterruptedTurn(t *testing.T) {
 // The 5-second check learns of a conversation it hasn't seen (an agent
 // started before install-hooks, after /clear): the old one's title goes.
 func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,11 +17,11 @@ import (
 	"wisp/event"
 	"wisp/gateway/git"
 	"wisp/gateway/process"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/log"
 	"wisp/pick"
 	"wisp/setup"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -118,7 +118,7 @@ func RunRemove(args []string) {
 // agentMayRemove lets an agent remove a worktree only from its own task,
 // and only one that task's agent added: the newest worktree_added event
 // for the repo in the task must be by an agent of that task.
-func agentMayRemove(st *store.Store, actor event.Actor, t target) error {
+func agentMayRemove(st *sqlite.Store, actor event.Actor, t target) error {
 	w := t.Worktree
 	if actor.Task != t.Task.Name {
 		return fmt.Errorf("agents can't remove another task's worktree; ask the user")
@@ -429,7 +429,7 @@ func insideDir(path, root string) bool {
 // the folder a repo with no origin is keyed by, the repo you're in if it's
 // the worktree's, or the repo of another of its worktrees whose folder
 // is there. "" when none is.
-func findRepoOf(st *store.Store, ws *task.Worktree) string {
+func findRepoOf(st *sqlite.Store, ws *task.Worktree) string {
 	if ws.Repo == "" {
 		return "" // a record from before repos with no origin were keyed by folder
 	}

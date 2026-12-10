@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
-func testStore(t *testing.T) *store.Store {
+func testStore(t *testing.T) *sqlite.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ws.db"))
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func newWorktree(repoName, name string) *Worktree {
 	}
 }
 
-func mustCreate(t *testing.T, st *store.Store, w *Worktree) *Worktree {
+func mustCreate(t *testing.T, st *sqlite.Store, w *Worktree) *Worktree {
 	t.Helper()
 	if err := Create(st, w); err != nil {
 		t.Fatalf("Create(%s): %v", w.Qualified(), err)

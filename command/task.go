@@ -13,9 +13,9 @@ import (
 	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/process"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/session"
-	"wisp/store"
 	"wisp/task"
 	"wisp/taskhook"
 )
@@ -521,7 +521,7 @@ func writeTaskSettings(cfg *config.Config, folder string) {
 // refuseRepoName keeps a task from being named like a repo, which would
 // make <task>/<repo> read either way round; in the old layout a repo's
 // worktrees also live in a folder named after it.
-func refuseRepoName(st *store.Store, name string, repos []string) error {
+func refuseRepoName(st *sqlite.Store, name string, repos []string) error {
 	taken := slices.Contains(repos, name)
 	if all, err := task.List(st); err == nil {
 		for _, w := range all {

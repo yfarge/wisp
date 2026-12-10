@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // LegacyDir is where wisp kept one JSON file per worktree before wisp.db.
@@ -47,7 +47,7 @@ type ImportReport struct {
 //
 // On the first run several wisp processes may start at once: one imports,
 // and the others wait for it, then find dir moved aside and do nothing.
-func Import(st *store.Store, dir string, worktreeExists func(string) bool, dryRun bool) (ImportReport, error) {
+func Import(st *sqlite.Store, dir string, worktreeExists func(string) bool, dryRun bool) (ImportReport, error) {
 	var rep ImportReport
 	if !dryRun {
 		// The lock is on the folder itself, so it moves aside with it and
@@ -142,7 +142,7 @@ type AdoptReport struct {
 // as an archived worktree, with no session, setup or number, so cleanup
 // sees it and goes through wisp prune's checks. Worktrees elsewhere are left
 // alone. It's safe to run again.
-func Adopt(st *store.Store, root string, isWorktree func(string) bool, repoOf func(string) string, dryRun bool) (AdoptReport, error) {
+func Adopt(st *sqlite.Store, root string, isWorktree func(string) bool, repoOf func(string) string, dryRun bool) (AdoptReport, error) {
 	var rep AdoptReport
 	all, err := List(st)
 	if err != nil {

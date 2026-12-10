@@ -7,7 +7,7 @@ import (
 
 	"wisp/domain-repo/repo"
 	"wisp/domain-worktree/worktree"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 	"wisp/task"
 )
 
@@ -25,8 +25,8 @@ func RunImport(args []string) {
 		}
 	}
 
-	// store.Open directly: openStore would import before we could preview.
-	st, err := store.Open(store.DefaultPath())
+	// sqlite.Open directly: openStore would import before we could preview.
+	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		fatal("%v", err)
 	}
@@ -68,7 +68,7 @@ func printNames(label string, names []string) {
 
 // adoptWorktrees records the worktrees under worktree_dir (the old root) that have no
 // record, as archived.
-func adoptWorktrees(st *store.Store, dryRun bool) {
+func adoptWorktrees(st *sqlite.Store, dryRun bool) {
 	cfg := loadConfig()
 	if cfg.OldRoot == "" {
 		return

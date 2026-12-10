@@ -8,15 +8,15 @@ import (
 
 	"wisp/gateway/claude"
 	"wisp/gateway/notify"
+	"wisp/gateway/sqlite"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
 // A Claude started before the hooks has said nothing to ws: the 5-second
 // check reads its conversation, for the picker, and records how to resume it.
 func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "ws.db"))
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 // The hooks told ws the conversation, but nothing recorded how to resume
 // it (Claude started before the hooks): the command is still recorded.
 func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "ws.db"))
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

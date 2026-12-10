@@ -15,11 +15,11 @@ import (
 	"wisp/gateway/claude"
 	"wisp/gateway/process"
 	"wisp/gateway/scripts"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/session"
 	"wisp/setup"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -78,7 +78,7 @@ const snapshotFormat = "#{session_name}\t#{@ws_session}\t#{window_id}\t#{window_
 
 // captureSnapshots saves each running wisp session's snapshot when it
 // changed, and marks stopped the sessions this tmux server lost.
-func captureSnapshots(st *store.Store, procs []snapshot.Proc) {
+func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
 	server, err := tmux.DisplayMessage("", "#{start_time}")
 	if err != nil || server == "" {
 		return // tmux isn't running: the last snapshot stands
@@ -132,7 +132,7 @@ func captureSnapshots(st *store.Store, procs []snapshot.Proc) {
 
 // clearExitedOwners forgets the resume command of each live pane whose
 // agent has exited while tmux runs, so a Claude you quit isn't revived.
-func clearExitedOwners(st *store.Store, procs []snapshot.Proc, live map[string]tmux.Pane) {
+func clearExitedOwners(st *sqlite.Store, procs []snapshot.Proc, live map[string]tmux.Pane) {
 	recs, err := status.Recorded(st)
 	if err != nil {
 		return
@@ -165,7 +165,7 @@ func clearExitedOwners(st *store.Store, procs []snapshot.Proc, live map[string]t
 
 // keepRestore is the status check's part in restore: it saves snapshots
 // and forgets the resume commands of agents that exited.
-func keepRestore(st *store.Store) {
+func keepRestore(st *sqlite.Store) {
 	procs := processes()
 	captureSnapshots(st, procs)
 	panes, err := tmux.ListPanes()
@@ -192,7 +192,7 @@ func RunSnapshot(args []string) {
 
 // recordClaude records `claude --resume <id>` for the pane on SessionStart.
 // Subagents and -p runs aren't recorded.
-func recordClaude(st *store.Store, target string, in claude.Input) {
+func recordClaude(st *sqlite.Store, target string, in claude.Input) {
 	if in.AgentType != "" || in.SessionID == "" {
 		return
 	}
@@ -332,7 +332,7 @@ func plural(n int, one, many string) string {
 
 // loadRecords reads every resume record of the given sessions, marking
 // gone transcripts and the duplicates of a conversation.
-func loadRecords(st *store.Store, sessionIDs []string) map[string]*agent.Record {
+func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record {
 	recs := map[string]*agent.Record{}
 	var list []*agent.Record
 	for _, sid := range sessionIDs {
@@ -385,7 +385,7 @@ func exists(p string) bool {
 // rebuild creates a session from its snapshot: its windows, splits and
 // layouts, each pane tagged with its old @ws_pane, [[windows]] commands
 // run, other commands typed but not run. Agents are returned to start.
-func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap snapshot.Snapshot, recs map[string]*agent.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
+func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, snap snapshot.Snapshot, recs map[string]*agent.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
 	w := members[0]
 	name := w.SessionName()
 	cfgWindows := map[string]string{}
@@ -537,7 +537,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 // startAgents starts agents agentBatch at a time. Each resumed one (marked
 // tried by rebuild) is watched: if it exits within a few seconds, the pane gets
 // a fresh agent and the record is marked failed, so a crash never loops.
-func startAgents(st *store.Store, starts []agentStart, sum *summary) {
+func startAgents(st *sqlite.Store, starts []agentStart, sum *summary) {
 	for i, s := range starts {
 		if i > 0 && i%agentBatch == 0 {
 			time.Sleep(2 * time.Second)
@@ -632,7 +632,7 @@ func resumeFailed(foreground func() (string, error), now func() time.Time, sleep
 // restorable lists the sessions that were running when tmux died: they
 // have a snapshot from the server that died last, weren't stopped or
 // archived, and aren't running now.
-func restorable(st *store.Store) (map[string]snapshot.Snapshot, map[string][]*task.Worktree, []string) {
+func restorable(st *sqlite.Store) (map[string]snapshot.Snapshot, map[string][]*task.Worktree, []string) {
 	rows, _ := session.All(st)
 	current, _ := tmux.DisplayMessage("", "#{start_time}")
 	lastDead := session.LastDeadServer(rows, current)
@@ -739,7 +739,7 @@ func firstRestored(order []string, ws map[string][]*task.Worktree) string {
 // snapshot when it has one, else from [[windows]], laid out as taskWindows
 // lays out a task. It runs each worktree's session hooks around it, tags it
 // and reruns failed setup. Agents are returned, not started.
-func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree, snap *snapshot.Snapshot, recs map[string]*agent.Record) ([]agentStart, error) {
+func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, snap *snapshot.Snapshot, recs map[string]*agent.Record) ([]agentStart, error) {
 	w := members[0]
 	for _, m := range members {
 		if err := runHooks("before-session-create", cfg, cfg.RepoHooks(m.Repo), m.Path, setupEnv(cfg, m)); err != nil {

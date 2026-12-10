@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // These run wisp as Claude Code would run it for an agent: with
@@ -295,7 +295,7 @@ func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
 // succeededSetups counts a worktree's setup runs that exited 0.
 func (s *sandbox) succeededSetups(taskName, repo string) int {
 	s.t.Helper()
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		s.t.Fatal(err)
 	}

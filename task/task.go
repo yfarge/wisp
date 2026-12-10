@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 type Worktree struct {
@@ -70,7 +70,7 @@ func ValidateName(name string) error {
 // repo/name with the worktree as its folder, filling in ID and TaskID. Only
 // records brought in from before tasks are made this way (Import, Adopt),
 // for wisp migrate to move; wisp add makes tasks, through CreateInTask.
-func Create(st *store.Store, w *Worktree) error {
+func Create(st *sqlite.Store, w *Worktree) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -85,7 +85,7 @@ func Create(st *store.Store, w *Worktree) error {
 		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
 
-	taskID, id := store.NewID(), store.NewID()
+	taskID, id := sqlite.NewID(), sqlite.NewID()
 	if _, err := tx.Exec("INSERT INTO tasks (id, tmux_name, folder, stopped) VALUES (?, ?, ?, ?)",
 		taskID, w.Qualified(), w.Path, w.Archived); err != nil {
 		return fmt.Errorf("session for '%s': %w", w.Qualified(), err)
@@ -94,7 +94,7 @@ func Create(st *store.Store, w *Worktree) error {
 		(id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, taskID, w.Repo, w.RepoName, w.Name, w.Path,
-		w.Archived, w.Adopted, w.Missing, store.Stamp(w.CreatedAt)); err != nil {
+		w.Archived, w.Adopted, w.Missing, sqlite.Stamp(w.CreatedAt)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -107,7 +107,7 @@ func Create(st *store.Store, w *Worktree) error {
 // CreateInTask saves a worktree into the task named by its name, whose
 // folder holds a worktree of each of its repos; the task's task row is
 // made with its first worktree.
-func CreateInTask(st *store.Store, w *Worktree, folder string) error {
+func CreateInTask(st *sqlite.Store, w *Worktree, folder string) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -125,7 +125,7 @@ func CreateInTask(st *store.Store, w *Worktree, folder string) error {
 	err = tx.QueryRow("SELECT id, is_task FROM tasks WHERE tmux_name = ?", w.Name).Scan(&taskID, &isTask)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		taskID = store.NewID()
+		taskID = sqlite.NewID()
 		if _, err := tx.Exec("INSERT INTO tasks (id, tmux_name, folder, is_task) VALUES (?, ?, ?, 1)", taskID, w.Name, folder); err != nil {
 			return err
 		}
@@ -134,12 +134,12 @@ func CreateInTask(st *store.Store, w *Worktree, folder string) error {
 	case !isTask:
 		return fmt.Errorf("a session called '%s' exists and isn't a task", w.Name)
 	}
-	id := store.NewID()
+	id := sqlite.NewID()
 	if _, err := tx.Exec(`INSERT INTO worktrees
 		(id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, taskID, w.Repo, w.RepoName, w.Name, w.Path,
-		w.Archived, w.Adopted, w.Missing, store.Stamp(w.CreatedAt)); err != nil {
+		w.Archived, w.Adopted, w.Missing, sqlite.Stamp(w.CreatedAt)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -151,7 +151,7 @@ func CreateInTask(st *store.Store, w *Worktree, folder string) error {
 
 // Members lists the worktrees of one task: one for a lone
 // worktree, each repo's for a task.
-func Members(st *store.Store, taskID string) ([]*Worktree, error) {
+func Members(st *sqlite.Store, taskID string) ([]*Worktree, error) {
 	return query(st, "WHERE task_id = ?", taskID)
 }
 
@@ -180,7 +180,7 @@ func scan(row interface{ Scan(...any) error }) (*Worktree, error) {
 	return &w, nil
 }
 
-func query(st *store.Store, where string, args ...any) ([]*Worktree, error) {
+func query(st *sqlite.Store, where string, args ...any) ([]*Worktree, error) {
 	rows, err := st.DB.Query("SELECT "+columns+" FROM worktrees "+where+" ORDER BY repo_name, name", args...)
 	if err != nil {
 		return nil, err
@@ -200,7 +200,7 @@ func query(st *store.Store, where string, args ...any) ([]*Worktree, error) {
 // Resolve finds a worktree by its qualified name (backend/X), or by a bare
 // name: in currentRepo first, then the only match anywhere. An ambiguous
 // bare name is an error that lists the matches.
-func Resolve(st *store.Store, name, currentRepo string) (*Worktree, error) {
+func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 	if repoName, bare, ok := strings.Cut(name, "/"); ok {
 		w, err := scan(st.DB.QueryRow("SELECT "+columns+" FROM worktrees WHERE repo_name = ? AND name = ?", repoName, bare))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -229,11 +229,11 @@ func Resolve(st *store.Store, name, currentRepo string) (*Worktree, error) {
 }
 
 // List returns every worktree, sorted by qualified name.
-func List(st *store.Store) ([]*Worktree, error) { return query(st, "") }
+func List(st *sqlite.Store) ([]*Worktree, error) { return query(st, "") }
 
 // Delete removes the worktree's rows, and its task row once no
 // worktree uses it.
-func Delete(st *store.Store, w *Worktree) error {
+func Delete(st *sqlite.Store, w *Worktree) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -253,15 +253,15 @@ func Delete(st *store.Store, w *Worktree) error {
 }
 
 // SetArchived archives or brings back every worktree of a task.
-func SetArchived(st *store.Store, taskID string, archived bool) error {
+func SetArchived(st *sqlite.Store, taskID string, archived bool) error {
 	_, err := st.DB.Exec(`UPDATE worktrees SET archived = ? WHERE task_id = ?`, archived, taskID)
 	return err
 }
 
 // Touch records activity in a task's worktrees; an older time than
 // the one recorded changes nothing.
-func Touch(st *store.Store, taskID string, at time.Time) error {
-	stamp := store.Stamp(at)
+func Touch(st *sqlite.Store, taskID string, at time.Time) error {
+	stamp := sqlite.Stamp(at)
 	_, err := st.DB.Exec(`UPDATE worktrees SET last_activity_at = ?
 		WHERE task_id = ? AND (last_activity_at IS NULL OR last_activity_at < ?)`, stamp, taskID, stamp)
 	return err

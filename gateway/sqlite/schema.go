@@ -1,4 +1,4 @@
-package store
+package sqlite
 
 // migrations is the ordered schema history. Never edit or renumber an
 // entry once it has shipped; add a new one.

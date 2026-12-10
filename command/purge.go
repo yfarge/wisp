@@ -8,7 +8,7 @@ import (
 	"wisp/config"
 	"wisp/domain-worktree/trash"
 	"wisp/gateway/process"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // trashDir is where remove moves worktrees, for _purge to delete. It's
@@ -50,7 +50,7 @@ func purgeLog() string { return stateLog("purge.log") }
 
 // stateLog is a log file in wisp's state folder.
 func stateLog(name string) string {
-	return filepath.Join(filepath.Dir(store.DefaultPath()), "logs", name)
+	return filepath.Join(filepath.Dir(sqlite.DefaultPath()), "logs", name)
 }
 
 // purgeCommand runs _purge at background priority (taskpolicy -b, on

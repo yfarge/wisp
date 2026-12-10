@@ -5,14 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
-// These run the wrappers against the real schema from store.Open, so the
+// These run the wrappers against the real schema from sqlite.Open, so the
 // moved log can't drift from the events table unnoticed.
-func openStore(t *testing.T) *store.Store {
+func openStore(t *testing.T) *sqlite.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

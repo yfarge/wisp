@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"wisp/domain-session/snapshot"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // MovePath gives a path's new place after the folder from moved to to; a
@@ -28,7 +28,7 @@ func MovePath(p, from, to string) string {
 // RenameConflicts lists what stops a task's worktrees taking a new
 // name: another worktree of the same repo with it, another session with
 // the new tmux session name, or, for a lone worktree, a task with that name.
-func RenameConflicts(st *store.Store, members []*Worktree, newName, newSession string) []string {
+func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newSession string) []string {
 	var out []string
 	for _, m := range members {
 		var n int
@@ -61,7 +61,7 @@ func RenameConflicts(st *store.Store, members []*Worktree, newName, newSession s
 // Rename gives a task's worktrees a new name and session name, and
 // moves every path it records from the old folder to the new: worktrees,
 // the snapshot's pane directories and the resume directories.
-func Rename(st *store.Store, taskID, newName, newSession, oldFolder, newFolder string) error {
+func Rename(st *sqlite.Store, taskID, newName, newSession, oldFolder, newFolder string) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err

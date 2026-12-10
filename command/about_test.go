@@ -5,14 +5,14 @@ import (
 	"testing"
 
 	"wisp/event"
+	"wisp/gateway/sqlite"
 	"wisp/pick"
-	"wisp/store"
 )
 
 // aboutOf reads a task's outcome line from the sandbox's database.
 func (s *sandbox) aboutOf(name string) string {
 	s.t.Helper()
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestAboutSetsTheOutcomeAndRecordsIt(t *testing.T) {
 	if out, _ := s.wisp(s.home, "info", "other"); !strings.Contains(out, "Do the thing") {
 		t.Errorf("wisp info doesn't show the outcome:\n%s", out)
 	}
-	st, _ := store.Open(s.path("state/wisp/wisp.db"))
+	st, _ := sqlite.Open(s.path("state/wisp/wisp.db"))
 	defer st.Close()
 	items, err := pick.Load(st)
 	if err != nil {

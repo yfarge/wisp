@@ -5,18 +5,18 @@ import (
 	"testing"
 	"time"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 	"wisp/task"
 )
 
 type fixture struct {
-	st *store.Store
+	st *sqlite.Store
 	ws *task.Worktree
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ws.db"))
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,11 +258,11 @@ func TestStatusEventsAreKept90Days(t *testing.T) {
 	f.register(t, "p1", "%1", "@1")
 	now := time.Now()
 	f.set(t, "p1", Working, "")
-	if _, err := f.st.DB.Exec(`UPDATE status_events SET at = ?`, store.Stamp(now.Add(-91*24*time.Hour))); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE status_events SET at = ?`, sqlite.Stamp(now.Add(-91*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 	f.set(t, "p1", Done, "")
-	if _, err := f.st.DB.Exec(`UPDATE status_events SET at = ? WHERE to_status = 'done'`, store.Stamp(now.Add(-89*24*time.Hour))); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE status_events SET at = ? WHERE to_status = 'done'`, sqlite.Stamp(now.Add(-89*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"wisp/store"
+	"wisp/gateway/sqlite"
 )
 
 // legacyDir writes old-style JSON records into a fresh "worktrees" folder.
@@ -174,7 +174,7 @@ func TestImportRunTwiceAtOnceImportsOnce(t *testing.T) {
 		errs := make([]error, 2)
 		var wg sync.WaitGroup
 		for i := range reps {
-			st, err := store.Open(path) // a process of its own
+			st, err := sqlite.Open(path) // a process of its own
 			if err != nil {
 				t.Fatal(err)
 			}

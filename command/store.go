@@ -8,15 +8,15 @@ import (
 	"wisp/config"
 	"wisp/domain-repo/repo"
 	"wisp/domain-worktree/worktree"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 	"wisp/task"
 )
 
 // openStore opens wisp.db for a command, and stops with the recovery steps
 // when it's damaged. The first time, it imports the old JSON records and
 // moves them aside; once a day it writes a backup.
-func openStore() *store.Store {
-	st, err := store.Open(store.DefaultPath())
+func openStore() *sqlite.Store {
+	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		fatal("%v", err)
 	}

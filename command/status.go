@@ -15,9 +15,9 @@ import (
 	"wisp/gateway/claude"
 	"wisp/gateway/notify"
 	"wisp/gateway/process"
+	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
@@ -30,7 +30,7 @@ const settle = 3 * time.Second
 
 // quietStore opens wisp.db for the commands tmux and Claude run many times a
 // minute: no import, no backup, and no output when it fails.
-func quietStore() (*store.Store, error) { return store.Open(store.DefaultPath()) }
+func quietStore() (*sqlite.Store, error) { return sqlite.Open(sqlite.DefaultPath()) }
 
 // RunPane handles `wisp pane <register|status|seen>`, the agent-agnostic
 // status commands. Each finds its pane through --pane or $TMUX_PANE.
@@ -119,7 +119,7 @@ func RunPane(args []string) {
 
 // registerPane tags a pane in a wisp session with @ws_pane and records it.
 // It returns the pane, with WsPane "" when it isn't in a wisp session.
-func registerPane(st *store.Store, target string) (tmux.Pane, error) {
+func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
 	p, err := tmux.PaneInfo(target)
 	if err != nil || p.WsSession == "" {
 		return p, err
@@ -127,7 +127,7 @@ func registerPane(st *store.Store, target string) (tmux.Pane, error) {
 	if p.WsPane == "" {
 		// tmux hooks and wisp itself may register a new pane at once: the
 		// first id set is the pane's.
-		id, err := tmux.ClaimPaneOption(p.ID, "@ws_pane", store.NewID())
+		id, err := tmux.ClaimPaneOption(p.ID, "@ws_pane", sqlite.NewID())
 		if err != nil {
 			return p, err
 		}
@@ -137,7 +137,7 @@ func registerPane(st *store.Store, target string) (tmux.Pane, error) {
 }
 
 // tagPanes registers every pane of a session wisp just built.
-func tagPanes(st *store.Store, session string) {
+func tagPanes(st *sqlite.Store, session string) {
 	panes, err := tmux.ListPanes()
 	if err != nil {
 		return
@@ -153,7 +153,7 @@ func tagPanes(st *store.Store, session string) {
 // report applies a status change to the pane target, updates the window's
 // icon, and, when asked, notifies after notifyDelay. Panes outside wisp
 // sessions are left alone.
-func report(st *store.Store, target string, c status.Change, notifyChange bool) (bool, error) {
+func report(st *sqlite.Store, target string, c status.Change, notifyChange bool) (bool, error) {
 	p, err := registerPane(st, target)
 	if err != nil || p.WsPane == "" {
 		return false, err
@@ -176,7 +176,7 @@ func report(st *store.Store, target string, c status.Change, notifyChange bool) 
 	return true, nil
 }
 
-func refreshIcon(st *store.Store, window string) {
+func refreshIcon(st *sqlite.Store, window string) {
 	if window == "" {
 		return
 	}
@@ -188,7 +188,7 @@ func refreshIcon(st *store.Store, window string) {
 // markSeen marks a done pane idle once you look at it. The hooks that
 // call it also fire when the picker passes through a session on its way
 // elsewhere; by the time this runs, you aren't looking at that one.
-func markSeen(st *store.Store, target string) {
+func markSeen(st *sqlite.Store, target string) {
 	p, err := tmux.PaneInfo(target)
 	if err != nil || p.WsPane == "" || !p.Looking {
 		return
@@ -289,7 +289,7 @@ func RunHook(args []string) {
 // spawnNotify starts a detached `wisp _notify`, which waits notifyDelay and
 // notifies if the status still holds.
 func spawnNotify(paneID string, since time.Time) {
-	_ = process.SpawnDetached([]string{process.Self(), "_notify", paneID, store.Stamp(since)}) // best effort
+	_ = process.SpawnDetached([]string{process.Self(), "_notify", paneID, sqlite.Stamp(since)}) // best effort
 }
 
 // RunNotify is `wisp _notify <pane> <since>`.
@@ -304,7 +304,7 @@ func RunNotify(args []string) {
 	}
 	defer st.Close()
 	p, err := status.Get(st, args[0])
-	if err != nil || p == nil || store.Stamp(p.StatusSince) != args[1] || p.TmuxPane == "" {
+	if err != nil || p == nil || sqlite.Stamp(p.StatusSince) != args[1] || p.TmuxPane == "" {
 		return // it changed since, or it's gone
 	}
 	if p.Status != status.NeedsYou && p.Status != status.Done {
@@ -372,7 +372,7 @@ func queueLine(q []status.Entry) string {
 
 // check corrects pane statuses: panes that are gone lose their status, and
 // each Claude's status is checked against `claude agents --json`.
-func check(st *store.Store, now time.Time) {
+func check(st *sqlite.Store, now time.Time) {
 	panes, err := tmux.ListPanes()
 	if err != nil {
 		return
@@ -658,7 +658,7 @@ func atoi(s string) int {
 // picker, and records how to resume it. An agent whose conversation wisp
 // knows is left to its hooks. proc gives a process's command line and
 // start time.
-func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
+func learnAgent(st *sqlite.Store, paneID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
 	if a.SessionID == "" {
 		return
 	}
@@ -686,7 +686,7 @@ func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir stri
 
 // recordRunning records a running Claude's resume command from its
 // process's command line.
-func recordRunning(st *store.Store, paneID string, a claude.Agent, proc func(pid int) ([]string, string)) {
+func recordRunning(st *sqlite.Store, paneID string, a claude.Agent, proc func(pid int) ([]string, string)) {
 	args, started := proc(a.PID)
 	if cmd, ok := claudeh.ClaudeResume(args, a.SessionID); ok && len(args) > 0 {
 		logErr("recording the resume command", status.SetResume(st, paneID, status.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started}))

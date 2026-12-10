@@ -13,7 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/event"
-	"wisp/store"
+	"wisp/gateway/sqlite"
 	"wisp/taskhook"
 )
 
@@ -126,7 +126,7 @@ func stateDir(t *testing.T) {
 
 func hookEvents(t *testing.T, kind string) []event.Event {
 	t.Helper()
-	st, err := store.Open(store.DefaultPath())
+	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		t.Fatal(err)
 	}

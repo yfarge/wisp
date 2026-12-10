@@ -6,15 +6,15 @@ import (
 	"time"
 
 	"wisp/event"
+	"wisp/gateway/sqlite"
 	"wisp/status"
-	"wisp/store"
 	"wisp/task"
 )
 
 // actorStore is a store holding task other, with pane p1 (tmux %5) in it.
-func actorStore(t *testing.T) *store.Store {
+func actorStore(t *testing.T) *sqlite.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestIsAgent(t *testing.T) {
 // events reads the sandbox's event log.
 func (s *sandbox) events(kind, taskName, repo string) []event.Event {
 	s.t.Helper()
-	st, err := store.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
 	if err != nil {
 		s.t.Fatal(err)
 	}

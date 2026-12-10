@@ -6,8 +6,8 @@ import (
 	"io"
 	"os"
 
+	"wisp/gateway/sqlite"
 	"wisp/status"
-	"wisp/store"
 )
 
 // RunTitle handles `wisp title "<name>"`: an agent names its own
@@ -54,7 +54,7 @@ func titleReminder(shown, goal string) string {
 // agent asked: the hook's answer to Claude Code sets it, as /rename would.
 // With no name asked for, it reminds the agent to name it with the first
 // message of a conversation and the first after the task's goal changes.
-func applyTitle(st *store.Store, paneID string, w io.Writer) {
+func applyTitle(st *sqlite.Store, paneID string, w io.Writer) {
 	ts, err := status.GetTitles(st, paneID)
 	if err != nil {
 		return
