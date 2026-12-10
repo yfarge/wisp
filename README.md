@@ -27,10 +27,10 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 Upgrading: the new binary migrates the state database the first time it opens it, and any running agent's status hook opens it within seconds. Before it applies a migration, `wisp` copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
 
 ```bash
-wisp db restore ~/.local/state/wisp/backups/wisp-before-15.db
+wisp db restore ~/.local/state/wisp/backups/wisp-before-16.db
 ```
 
-Anything recorded after the migration is lost: the copy is the database as it was before.
+Anything recorded after the migration is lost: the copy is the database as it was before. Tags that tmux got after migrating hold qids the previous build cannot read, so after restoring, run `wisp resume <task>` for each running task, or restart tmux.
 
 To see which migrations a database has, read `migration` (a database no wisp has migrated past 8 keeps them in `migrations`):
 
@@ -294,6 +294,7 @@ curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/version
 Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 - worktrees, and which task each is in;
 - tasks;
+- ids: a task, worktree, pane or agent is identified by a qid (`qid::task:<uuidv7>`), and keeps the 8-character display id it had before, which is the id people see;
 - each task's tmux session and its snapshot, and each task's port block (its `WISP_NUMBER`);
 - the event log: who did what to each task, and every hook block;
 - each agent's conversations, status, status history (90 days kept) and resume command;

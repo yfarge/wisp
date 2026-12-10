@@ -2,6 +2,7 @@
 
 The unit of work.
 
+Its id is a qid (`task.id`), with the 8-character display id beside it (`task.display_id`); `task_member` and every table that names a task hold the qid.
 Owns a task's name, folder, outcome line and brief, which worktrees belong to it, its parent and sub tasks, and whether it is ready to remove (`wisp done`).
 `members` holds which worktrees belong to which task, in the `task_member` table (a worktree is in one task). `subtasks` holds parent and sub tasks, and whether a task is in an agent's scope.
 Whether a worktree is in a task is derived too: its task's folder isn't its path, and a worktree with no `task_member` row is in no task. Whether a task is archived is derived from its worktrees. It does not run setup and does not own worktrees' contents.
