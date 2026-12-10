@@ -72,6 +72,25 @@ func TestRegisterRecordsThePanesSessionAndCreationTime(t *testing.T) {
 	}
 }
 
+func TestRegisterRefusesAnIDThatIsntAQid(t *testing.T) {
+	st := open(t, filepath.Join(t.TempDir(), "wisp.db"))
+	newSession(t, st, task1, "feat")
+	for _, id := range []string{"abcd1234", task1} {
+		err := Register(st, Pane{ID: id, SessionID: task1, TmuxPane: "%1", Window: "@1"})
+		want := fmt.Sprintf("pane id %q is not a qid", id)
+		if err == nil || err.Error() != want {
+			t.Errorf("Register(%s) = %v, want %q", id, err, want)
+		}
+	}
+	var display string
+	if err := Register(st, Pane{ID: paneP1, SessionID: task1, TmuxPane: "%1", Window: "@1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB.QueryRow("SELECT display_id FROM pane WHERE id = ?", paneP1).Scan(&display); err != nil || display != qid.Qid(paneP1).DisplayID() {
+		t.Errorf("display_id = %q, %v; want %q", display, err, qid.Qid(paneP1).DisplayID())
+	}
+}
+
 func TestRegisteringAgainKeepsTheSessionAndCreationTime(t *testing.T) {
 	st := open(t, filepath.Join(t.TempDir(), "wisp.db"))
 	newSession(t, st, task1, "feat")

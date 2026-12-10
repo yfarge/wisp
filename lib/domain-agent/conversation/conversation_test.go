@@ -28,7 +28,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES (?, 'feat', ?, ?)`, taskID, t.TempDir(), sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'feat', ?, ?)`,
+		taskID, qid.Qid(taskID).DisplayID(), t.TempDir(), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'feat')`, taskID, taskID); err != nil {
@@ -40,8 +41,8 @@ func newFixture(t *testing.T) *fixture {
 // register records a pane with an agent in it.
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?)`,
-		id, taskID, tmuxPane, window, sqlite.Now()); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, qid.Qid(id).DisplayID(), taskID, tmuxPane, window, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := agent.Start(f.st, id, taskID, "claude", agent.SourceStartup, ""); err != nil {

@@ -497,4 +497,224 @@ DROP TABLE worktree;
 ALTER TABLE worktree_new RENAME TO worktree;
 CREATE INDEX worktree_name ON worktree(name);
 `},
+	{16, "qids", `
+-- Every task, worktree, pane and agent gets a qid as its id, and its old
+-- 8-character id becomes its display_id. Every column that holds one of
+-- those ids gets the qid too:
+--   agent.task_id -> task(id), ON DELETE CASCADE, and agent.pane_id ->
+--     pane(id), ON DELETE SET NULL: mapped in agent's rebuild;
+--   pane.session_id -> session(id), ON DELETE CASCADE: a session's id is
+--     its task's id, so it becomes the task's qid, in pane's rebuild;
+--   task_member.task_id -> task(id) and task_member.worktree_id ->
+--     worktree(id), both NO ACTION;
+--   conversation.agent_id and status.agent_id -> agent(id), ON DELETE
+--     CASCADE;
+--   setup_run.worktree_id -> worktree(id), ON DELETE CASCADE, and
+--     setup_run.pane_id, with no foreign key;
+--   session.id, its primary key, and session.key, UNIQUE: both become the
+--     task's qid, so a session's id is still its key;
+--   snapshot.session_id -> session(id), ON DELETE CASCADE, and the pane id
+--     of each pane in snapshot.layout, at $.windows[*].panes[*].id;
+--   port_block.task_id, its primary key, with no foreign key;
+--   status_history.agent_id and status_history.pane_id, with no foreign key;
+--   event.task_id and event.actor_pane, with no foreign key.
+-- Left alone: the integer ids of setup_run, status_history and event,
+-- status.setup_run_id, conversation.session_id (the harness's id), and the
+-- task names in status_history and event.
+--
+-- An old id becomes its qid through wisp_legacy_qid(entity, id, at),
+-- registered in legacy.go: the qid's UUIDv7 holds at's millisecond and the
+-- old id's 5 bytes, so wisp_display_id gives the old id back. This
+-- migration stores what they return, so they must never change: the same
+-- database must migrate to the same ids with every build. A qid of the
+-- right entity, which a build rolled back from 16 may have written, comes
+-- back as it is. Anything else fails the migration, and nothing changes.
+--
+-- legacy_id maps each old id, per entity, to its qid and display id. A row
+-- that exists is dated by its own time: created_at, or an agent's
+-- started_at. An id whose row is gone, such as a removed task's id in
+-- event.task_id, is dated by the earliest row that names it, in event,
+-- status_history, setup_run or snapshot, or by the migration's time when
+-- none of those does. It maps the same way in every column that holds it.
+CREATE TEMP TABLE legacy_id (
+  entity     TEXT NOT NULL,
+  old        TEXT NOT NULL,
+  at         TEXT NOT NULL,
+  qid        TEXT,
+  display_id TEXT,
+  PRIMARY KEY (entity, old)
+);
+INSERT INTO legacy_id (entity, old, at)
+SELECT 'task', id, created_at FROM task
+UNION ALL SELECT 'worktree', id, created_at FROM worktree
+UNION ALL SELECT 'pane', id, created_at FROM pane
+UNION ALL SELECT 'agent', id, started_at FROM agent;
+
+-- OR IGNORE keeps the rows above, dated by their own times.
+INSERT OR IGNORE INTO legacy_id (entity, old, at)
+SELECT entity, old, COALESCE(MIN(at), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) FROM (
+  SELECT 'task' AS entity, task_id AS old, NULL AS at FROM agent
+  UNION ALL SELECT 'pane', pane_id, NULL FROM agent
+  UNION ALL SELECT 'task', session_id, NULL FROM pane
+  UNION ALL SELECT 'task', task_id, NULL FROM task_member
+  UNION ALL SELECT 'worktree', worktree_id, NULL FROM task_member
+  UNION ALL SELECT 'agent', agent_id, NULL FROM conversation
+  UNION ALL SELECT 'agent', agent_id, NULL FROM status
+  UNION ALL SELECT 'worktree', worktree_id, started_at FROM setup_run
+  UNION ALL SELECT 'pane', pane_id, started_at FROM setup_run
+  UNION ALL SELECT 'task', id, NULL FROM session
+  UNION ALL SELECT 'task', key, NULL FROM session
+  UNION ALL SELECT 'task', session_id, taken_at FROM snapshot
+  UNION ALL SELECT 'pane', p.value ->> 'id', s.taken_at
+    FROM snapshot s, json_each(s.layout, '$.windows') w, json_each(w.value, '$.panes') p
+    WHERE json_type(s.layout, '$.windows') = 'array' AND json_type(w.value, '$.panes') = 'array'
+  UNION ALL SELECT 'task', task_id, NULL FROM port_block
+  UNION ALL SELECT 'agent', agent_id, at FROM status_history
+  UNION ALL SELECT 'pane', pane_id, at FROM status_history
+  UNION ALL SELECT 'task', task_id, at FROM event
+  UNION ALL SELECT 'pane', actor_pane, at FROM event
+) WHERE old IS NOT NULL
+GROUP BY entity, old;
+
+UPDATE legacy_id SET qid = wisp_legacy_qid(entity, old, at);
+UPDATE legacy_id SET display_id = wisp_display_id(qid);
+
+-- Rebuild the four tables, SQLite's way to change a primary key: build the
+-- new table, copy the rows with their rowids (the picker lists panes in
+-- rowid order), drop the old one, then rename the new one to the old name.
+-- The CHECKs refuse a write that still makes an old 8-character id.
+--
+-- The references above name task, worktree, pane and agent, so they reach
+-- the new tables once those are renamed. The old table is never renamed
+-- out of the way first: SQLite would rewrite the references to follow it
+-- to its new name, and dropping it would leave them pointing at nothing.
+-- The runner has foreign keys off, so dropping an old table deletes
+-- nothing through CASCADE or SET NULL, and it fails the migration on any
+-- reference left broken.
+CREATE TABLE task_new (
+  id              TEXT PRIMARY KEY CHECK (id GLOB 'qid::task:*'),
+  display_id      TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
+  name            TEXT NOT NULL UNIQUE,         -- ENG-3794, or backend/feat for an old-layout record
+  folder          TEXT NOT NULL,                -- the task folder, or an old-layout record's worktree
+  about           TEXT,
+  migrate_rebuild INTEGER NOT NULL DEFAULT 0,
+  migrate_finish  INTEGER NOT NULL DEFAULT 0,
+  migrate_name    TEXT,
+  created_at      TEXT NOT NULL
+);
+INSERT INTO task_new (rowid, id, display_id, name, folder, about, migrate_rebuild, migrate_finish, migrate_name, created_at)
+SELECT t.rowid, l.qid, l.display_id, t.name, t.folder, t.about, t.migrate_rebuild, t.migrate_finish, t.migrate_name, t.created_at
+FROM task t JOIN legacy_id l ON l.entity = 'task' AND l.old = t.id;
+DROP TABLE task;
+ALTER TABLE task_new RENAME TO task;
+
+CREATE TABLE worktree_new (
+  id               TEXT PRIMARY KEY CHECK (id GLOB 'qid::worktree:*'),
+  display_id       TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
+  repo             TEXT NOT NULL,         -- github.com/acme/backend
+  repo_name        TEXT NOT NULL,         -- backend: the qualifier in backend/NAME
+  name             TEXT NOT NULL,
+  path             TEXT NOT NULL,
+  archived         INTEGER NOT NULL DEFAULT 0,
+  adopted          INTEGER NOT NULL DEFAULT 0,
+  missing          INTEGER NOT NULL DEFAULT 0,
+  created_at       TEXT NOT NULL,
+  last_activity_at TEXT,
+  UNIQUE (repo, name)
+);
+INSERT INTO worktree_new (rowid, id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at)
+SELECT w.rowid, l.qid, l.display_id, w.repo, w.repo_name, w.name, w.path, w.archived, w.adopted, w.missing, w.created_at, w.last_activity_at
+FROM worktree w JOIN legacy_id l ON l.entity = 'worktree' AND l.old = w.id;
+DROP TABLE worktree;
+ALTER TABLE worktree_new RENAME TO worktree;
+CREATE INDEX worktree_name ON worktree(name);
+
+CREATE TABLE pane_new (
+  id         TEXT PRIMARY KEY CHECK (id GLOB 'qid::pane:*'),  -- tmux option @ws_pane
+  display_id TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
+  session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+  tmux_pane  TEXT,                              -- %N while live
+  window     TEXT,
+  created_at TEXT NOT NULL
+);
+INSERT INTO pane_new (rowid, id, display_id, session_id, tmux_pane, window, created_at)
+SELECT p.rowid, l.qid, l.display_id,
+  (SELECT qid FROM legacy_id WHERE entity = 'task' AND old = p.session_id),
+  p.tmux_pane, p.window, p.created_at
+FROM pane p JOIN legacy_id l ON l.entity = 'pane' AND l.old = p.id;
+DROP TABLE pane;
+ALTER TABLE pane_new RENAME TO pane;
+CREATE INDEX pane_session ON pane(session_id);
+
+CREATE TABLE agent_new (
+  id             TEXT PRIMARY KEY CHECK (id GLOB 'qid::agent:*'),
+  display_id     TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
+  task_id        TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+  pane_id        TEXT REFERENCES pane(id) ON DELETE SET NULL,
+  harness        TEXT NOT NULL,
+  owner_pid      INTEGER,
+  owner_started  TEXT,
+  resume_command TEXT,
+  resume_cwd     TEXT,
+  restore_state  TEXT,
+  started_at     TEXT NOT NULL,
+  ended_at       TEXT
+);
+INSERT INTO agent_new (rowid, id, display_id, task_id, pane_id, harness, owner_pid, owner_started,
+  resume_command, resume_cwd, restore_state, started_at, ended_at)
+SELECT a.rowid, l.qid, l.display_id,
+  (SELECT qid FROM legacy_id WHERE entity = 'task' AND old = a.task_id),
+  (SELECT qid FROM legacy_id WHERE entity = 'pane' AND old = a.pane_id),
+  a.harness, a.owner_pid, a.owner_started, a.resume_command, a.resume_cwd, a.restore_state,
+  a.started_at, a.ended_at
+FROM agent a JOIN legacy_id l ON l.entity = 'agent' AND l.old = a.id;
+DROP TABLE agent;
+ALTER TABLE agent_new RENAME TO agent;
+CREATE UNIQUE INDEX agent_open_pane ON agent(pane_id) WHERE ended_at IS NULL;
+CREATE INDEX agent_pane ON agent(pane_id, ended_at);
+
+-- Then every other column that holds an id. A NULL stays NULL.
+UPDATE task_member SET
+  task_id = (SELECT qid FROM legacy_id WHERE entity = 'task' AND old = task_member.task_id),
+  worktree_id = (SELECT qid FROM legacy_id WHERE entity = 'worktree' AND old = task_member.worktree_id);
+UPDATE conversation SET
+  agent_id = (SELECT qid FROM legacy_id WHERE entity = 'agent' AND old = conversation.agent_id);
+UPDATE status SET
+  agent_id = (SELECT qid FROM legacy_id WHERE entity = 'agent' AND old = status.agent_id)
+WHERE agent_id IS NOT NULL;
+UPDATE setup_run SET
+  worktree_id = (SELECT qid FROM legacy_id WHERE entity = 'worktree' AND old = setup_run.worktree_id),
+  pane_id = (SELECT qid FROM legacy_id WHERE entity = 'pane' AND old = setup_run.pane_id);
+UPDATE session SET
+  id = (SELECT qid FROM legacy_id WHERE entity = 'task' AND old = session.id),
+  key = (SELECT qid FROM legacy_id WHERE entity = 'task' AND old = session.key);
+UPDATE snapshot SET
+  session_id = (SELECT qid FROM legacy_id WHERE entity = 'task' AND old = snapshot.session_id);
+UPDATE port_block SET
+  task_id = (SELECT qid FROM legacy_id WHERE entity = 'task' AND old = port_block.task_id);
+UPDATE status_history SET
+  agent_id = (SELECT qid FROM legacy_id WHERE entity = 'agent' AND old = status_history.agent_id),
+  pane_id = (SELECT qid FROM legacy_id WHERE entity = 'pane' AND old = status_history.pane_id)
+WHERE agent_id IS NOT NULL OR pane_id IS NOT NULL;
+UPDATE event SET
+  task_id = (SELECT qid FROM legacy_id WHERE entity = 'task' AND old = event.task_id),
+  actor_pane = (SELECT qid FROM legacy_id WHERE entity = 'pane' AND old = event.actor_pane)
+WHERE task_id IS NOT NULL OR actor_pane IS NOT NULL;
+
+-- Each pane's id in a snapshot's layout, keeping the panes' and windows'
+-- order and every other field. A window with no panes array is kept as it
+-- is. A subquery's result loses its JSON type, so each is passed through
+-- json(): json_set would store it as a string otherwise.
+UPDATE snapshot SET layout = json_set(layout, '$.windows', json((
+  SELECT json_group_array(CASE WHEN json_type(w.value, '$.panes') = 'array'
+    THEN json_set(w.value, '$.panes', json((
+      SELECT json_group_array(json_set(p.value, '$.id',
+        (SELECT qid FROM legacy_id WHERE entity = 'pane' AND old = p.value ->> 'id')) ORDER BY p.key)
+      FROM json_each(w.value, '$.panes') p)))
+    ELSE json(w.value) END ORDER BY w.key)
+  FROM json_each(layout, '$.windows') w)))
+WHERE json_type(layout, '$.windows') = 'array';
+
+DROP TABLE legacy_id;
+`},
 }

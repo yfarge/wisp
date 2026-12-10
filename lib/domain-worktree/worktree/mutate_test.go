@@ -4,19 +4,29 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wisp/lib/common/qid"
 )
 
 func TestInsertGivesAnIDAndRefusesATakenName(t *testing.T) {
 	st := testStore(t)
 	w := mustInsert(t, st, newWorktree("backend", "ENG-1"))
-	if len(w.ID) != 8 {
-		t.Fatalf("id = %q, want 8 characters", w.ID)
+	id, err := qid.ParseOf[qid.Worktree](w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var display string
+	if err := st.DB.QueryRow("SELECT display_id FROM worktree WHERE id = ?", w.ID).Scan(&display); err != nil || display != id.DisplayID() {
+		t.Errorf("display_id = %q, %v; want the qid's, %q", display, err, id.DisplayID())
+	}
+	if want := w.CreatedAt.Truncate(time.Millisecond); !id.Qid().Time().Equal(want) {
+		t.Errorf("the qid's time = %v, want created_at's millisecond, %v", id.Qid().Time(), want)
 	}
 	if got := mustResolve(t, st, "backend/ENG-1"); got != *w {
 		t.Errorf("Resolve after Insert = %+v, want %+v", got, *w)
 	}
 
-	err := Insert(st.DB, newWorktree("backend", "ENG-1"))
+	err = Insert(st.DB, newWorktree("backend", "ENG-1"))
 	if err == nil || !strings.Contains(err.Error(), "worktree 'backend/ENG-1' already exists") {
 		t.Errorf("second Insert of backend/ENG-1 = %v, want 'worktree 'backend/ENG-1' already exists'", err)
 	}

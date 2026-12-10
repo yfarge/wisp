@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 )
 
 func testPath(t *testing.T) string {
@@ -52,7 +53,7 @@ func TestOpenUsesThePathAsItIs(t *testing.T) {
 			t.Errorf("%s: %v", dir, err)
 			continue
 		}
-		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('s1', 'a', '/a', 'now')"); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'k7wq2m3x', 'a', '/a', 'now')"); err != nil {
 			t.Errorf("%s: %v", dir, err)
 		}
 		st.Close()
@@ -204,7 +205,9 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO pane (id, session_id, window, created_at) VALUES (?, 's1', ?, 'now')", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
+		id := qid.NewOf[qid.Pane](time.Now())
+		if _, err := st.DB.Exec("INSERT INTO pane (id, display_id, session_id, window, created_at) VALUES (?, ?, 's1', ?, 'now')",
+			id, id.DisplayID(), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -380,7 +383,8 @@ func TestMigration6RenamesSetupRunsWorkspaceIDAndKeepsTheRows(t *testing.T) {
 		}
 	}
 
-	st, err = Open(p)
+	// Stop at 15: migration 16 refuses ids like these.
+	st, err = openAtPath(p, 15)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,7 +608,8 @@ func TestMigration10SplitsPanes(t *testing.T) {
 	)
 	st.Close()
 
-	st, err := Open(p)
+	// Stop at 15: migration 16 refuses ids like these.
+	st, err := openAtPath(p, 15)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -881,8 +886,8 @@ func TestAMigrationThatBreaksAReferenceIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	execAll(t, st,
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'backend/a', '/wt/a', 'now')",
-		"INSERT INTO agent (id, task_id, harness, started_at) VALUES ('a1', 't1', 'claude', 'now')")
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'k7wq2m3x', 'backend/a', '/wt/a', 'now')",
+		"INSERT INTO agent (id, display_id, task_id, harness, started_at) VALUES ('qid::agent:01a2554f-7380-7fff-bfff-ffffffffffff', '77777777', 'qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'claude', 'now')")
 	st.Close()
 
 	all := migrations
@@ -928,7 +933,8 @@ func TestMigration10StartsAnAgentNoLaterThanItsStatus(t *testing.T) {
 	)
 	st.Close()
 
-	st, err := Open(p)
+	// Stop at 15: migration 16 refuses ids like these.
+	st, err := openAtPath(p, 15)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1012,7 +1018,7 @@ func TestAMigrationIsNotBlamedForAnOlderBrokenReference(t *testing.T) {
 	}
 	for _, q := range []string{
 		"PRAGMA foreign_keys = OFF",
-		"INSERT INTO agent (id, task_id, harness, started_at) VALUES ('orphan', 'no-such-task', 'claude', 'now')",
+		"INSERT INTO agent (id, display_id, task_id, harness, started_at) VALUES ('qid::agent:01a25518-857b-7000-8000-000000000000', 'aaaaaaaa', 'no-such-task', 'claude', 'now')",
 		"PRAGMA foreign_keys = ON",
 	} {
 		if _, err := conn.ExecContext(t.Context(), q); err != nil {
@@ -1021,8 +1027,8 @@ func TestAMigrationIsNotBlamedForAnOlderBrokenReference(t *testing.T) {
 	}
 	conn.Close()
 	execAll(t, st,
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'backend/a', '/wt/a', 'now')",
-		"INSERT INTO agent (id, task_id, harness, started_at) VALUES ('a1', 't1', 'claude', 'now')")
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'k7wq2m3x', 'backend/a', '/wt/a', 'now')",
+		"INSERT INTO agent (id, display_id, task_id, harness, started_at) VALUES ('qid::agent:01a2554f-7380-7fff-bfff-ffffffffffff', '77777777', 'qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'claude', 'now')")
 	st.Close()
 
 	all := migrations
@@ -1178,7 +1184,8 @@ func TestMigration12DatesASnapshotWithoutATimeByTheMigration(t *testing.T) {
 	st.Close()
 
 	before := time.Now()
-	st, err := Open(p)
+	// Stop at 15: migration 16 refuses ids like these.
+	st, err := openAtPath(p, 15)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1403,7 +1410,8 @@ func TestMigration13KeepsPaneRowOrder(t *testing.T) {
 	tasks := rowids(t, st, "task")
 	st.Close()
 
-	st, err := Open(p)
+	// Stop at 15: migration 16 refuses ids like these.
+	st, err := openAtPath(p, 15)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1422,18 +1430,22 @@ func TestDeletingASessionTakesItsPanes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	a, g1 := qidtest.ID[qid.Task](1), qidtest.ID[qid.Agent](1)
+	p1, p2, p3 := qidtest.ID[qid.Pane](1), qidtest.ID[qid.Pane](2), qidtest.ID[qid.Pane](3)
 	execAll(t, st,
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now')",
-		"INSERT INTO session (id, key, tmux_name) VALUES ('s1', 'a', 'ENG-1'), ('s2', 'b', 'ENG-2')",
-		"INSERT INTO pane (id, session_id, created_at) VALUES ('p1', 's1', 'now'), ('p2', 's1', 'now'), ('p3', 's2', 'now')",
-		`INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('g1', 'a', 'p1', 'claude', 'now')`)
+		fmt.Sprintf("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('%s', '%s', 'ENG-1', '/t/a', 'now')", a, a.DisplayID()),
+		fmt.Sprintf("INSERT INTO session (id, key, tmux_name) VALUES ('s1', '%s', 'ENG-1'), ('s2', 'b', 'ENG-2')", a),
+		fmt.Sprintf("INSERT INTO pane (id, display_id, session_id, created_at) VALUES ('%s', '%s', 's1', 'now'), ('%s', '%s', 's1', 'now'), ('%s', '%s', 's2', 'now')",
+			p1, p1.DisplayID(), p2, p2.DisplayID(), p3, p3.DisplayID()),
+		fmt.Sprintf("INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES ('%s', '%s', '%s', '%s', 'claude', 'now')",
+			g1, g1.DisplayID(), a, p1))
 
 	execAll(t, st, "DELETE FROM session WHERE id = 's1'")
-	if got := rowids(t, st, "pane"); len(got) != 1 || !strings.HasSuffix(got[0], " p3") {
+	if got := rowids(t, st, "pane"); len(got) != 1 || !strings.HasSuffix(got[0], " "+string(p3)) {
 		t.Errorf("panes left = %v, want only the other session's p3", got)
 	}
 	var paneID sql.NullString
-	if err := st.DB.QueryRow("SELECT pane_id FROM agent WHERE id = 'g1'").Scan(&paneID); err != nil || paneID.Valid {
+	if err := st.DB.QueryRow("SELECT pane_id FROM agent WHERE id = ?", g1).Scan(&paneID); err != nil || paneID.Valid {
 		t.Errorf("the agent's pane = %v, %v; want none", paneID, err)
 	}
 }
@@ -1656,14 +1668,14 @@ func TestTaskMemberReferences(t *testing.T) {
 }
 
 // openAt14 builds a store at migration 14 holding fixture's rows, then
-// opens it with every migration.
+// migrates it to 15 and no further: migration 16 refuses ids like these.
 func openAt14(t *testing.T, fixture ...string) *Store {
 	t.Helper()
 	p := testPath(t)
 	st := openAt(t, p, 14)
 	execAll(t, st, fixture...)
 	st.Close()
-	st, err := Open(p)
+	st, err := openAtPath(p, 15)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1692,7 +1704,7 @@ func wantWorktreeReferences(t *testing.T, db *sql.DB) {
 // migration 15 gives it: name, type, NOT NULL, default and primary key.
 func wantWorktreeColumns(t *testing.T, db *sql.DB) {
 	t.Helper()
-	want := []string{
+	wantColumns(t, db, "worktree", []string{
 		"id|TEXT|0||1",
 		"repo|TEXT|1||0",
 		"repo_name|TEXT|1||0",
@@ -1703,27 +1715,7 @@ func wantWorktreeColumns(t *testing.T, db *sql.DB) {
 		"missing|INTEGER|1|0|0",
 		"created_at|TEXT|1||0",
 		"last_activity_at|TEXT|0||0",
-	}
-	rows, err := db.Query(`SELECT name || '|' || type || '|' || "notnull" || '|' || COALESCE(dflt_value, '') || '|' || pk
-		FROM pragma_table_info('worktree') ORDER BY cid`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var got []string
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			t.Fatal(err)
-		}
-		got = append(got, c)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("worktree's columns (name|type|notnull|default|pk) = %q, want %q", got, want)
-	}
+	})
 }
 
 func TestMigration15LeavesWorktreeWithItsOwnColumns(t *testing.T) {
@@ -1825,7 +1817,8 @@ func TestMigration15KeepsEachWorktreesValues(t *testing.T) {
 	before := worktreeRows(t, st)
 	st.Close()
 
-	st, err := Open(p)
+	// Stop at 15: migration 16 refuses ids like these.
+	st, err := openAtPath(p, 15)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1855,4 +1848,331 @@ func TestMigration15TopsUpWhatMigration14Missed(t *testing.T) {
 		t.Errorf("task_member = %v, want %v", got, want)
 	}
 	noViolations(t, st)
+}
+
+// at16 is the time migration 16's fixtures give their rows.
+const at16 = "2026-12-08T10:00:00.123456789Z"
+
+// tableRowids lists table's rowids in order.
+func tableRowids(t *testing.T, st *Store, table string) string {
+	t.Helper()
+	var s sql.NullString
+	if err := st.DB.QueryRow("SELECT group_concat(rowid, ',') FROM (SELECT rowid FROM " + table + " ORDER BY rowid)").Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s.String
+}
+
+// The tables migration 16 rewrites a column of.
+var tables16 = []string{"task", "worktree", "pane", "agent", "task_member", "conversation", "status",
+	"setup_run", "session", "snapshot", "port_block", "status_history", "event"}
+
+func TestMigration16GivesEachRowItsQid(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 15)
+	layout := `{"server":"1","windows":[{"name":"editor","layout":"l1","panes":[{"id":"77777777","dir":"/t/a","command":"nvim .","active":true},{"id":"bbbbbbbb","dir":"/t/a"}]},` +
+		`{"name":"empty","layout":"l2"}],"activity":"2026-12-08T10:00:00Z"}`
+	execAll(t, st,
+		// A task made first and removed, so the rowids have a gap.
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('dddddddd', 'GONE', '/t/gone', '"+at16+"')",
+		"DELETE FROM task",
+		"INSERT INTO task (id, name, folder, about, created_at) VALUES ('k7wq2m3x', 'ENG-1', '/t/a', 'ship it', '"+at16+"')",
+		`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
+			VALUES ('aaaaaaaa', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '`+at16+`')`,
+		"INSERT INTO task_member (worktree_id, task_id) VALUES ('aaaaaaaa', 'k7wq2m3x')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('k7wq2m3x', 'k7wq2m3x', 'ENG-1')",
+		"INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('k7wq2m3x', '"+layout+"', '"+at16+"')",
+		"INSERT INTO port_block (task_id, number, assigned_at) VALUES ('k7wq2m3x', 3, '"+at16+"')",
+		"INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES ('77777777', 'k7wq2m3x', '%1', '@1', '"+at16+"')",
+		`INSERT INTO agent (id, task_id, pane_id, harness, started_at)
+			VALUES ('77777777', 'k7wq2m3x', '77777777', 'claude', '2026-12-08T11:00:00Z')`,
+		"INSERT INTO conversation (agent_id, session_id, started_at) VALUES ('77777777', 'harness-1', '"+at16+"')",
+		"INSERT INTO status (agent_id, status, since) VALUES ('77777777', 'idle', '"+at16+"')",
+		"INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES ('aaaaaaaa', '"+at16+"', '/logs/1.log', '77777777')",
+		"INSERT INTO status (setup_run_id, status, since) VALUES (1, 'done', '"+at16+"')",
+		`INSERT INTO status_history (agent_id, setup_run_id, pane_id, task, at, to_status, origin)
+			VALUES ('77777777', NULL, '77777777', 'ENG-1', '`+at16+`', 'idle', 'hook'),
+			(NULL, 1, NULL, 'ENG-1', '`+at16+`', 'done', 'hook')`,
+		`INSERT INTO event (at, kind, task, task_id, actor, actor_task, actor_pane)
+			VALUES ('`+at16+`', 'task_created', 'ENG-1', 'k7wq2m3x', 'agent', 'ENG-1', '77777777'),
+			('`+at16+`', 'note', 'ENG-1', NULL, 'user', NULL, NULL)`)
+	before := map[string]string{}
+	for _, table := range tables16 {
+		before[table] = tableRowids(t, st, table)
+	}
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	const (
+		taskQid     = "qid::task:01a25518-857b-77ed-8d33-7757ed0d3377"
+		worktreeQid = "qid::worktree:01a25518-857b-7000-8000-000000000000"
+		paneQid     = "qid::pane:01a25518-857b-7fff-bfff-ffffffffffff"
+		agentQid    = "qid::agent:01a2554f-7380-7fff-bfff-ffffffffffff"
+		// bbbbbbbb has no row; the snapshot names it, at the snapshot's time.
+		gonePaneQid = "qid::pane:01a25518-857b-7842-9084-210842108421"
+	)
+	for _, c := range []struct{ table, id, display string }{
+		{"task", taskQid, "k7wq2m3x"},
+		{"worktree", worktreeQid, "aaaaaaaa"},
+		{"pane", paneQid, "77777777"},
+		{"agent", agentQid, "77777777"},
+	} {
+		var id, display string
+		if err := st.DB.QueryRow("SELECT id, display_id FROM "+c.table).Scan(&id, &display); err != nil || id != c.id || display != c.display {
+			t.Errorf("%s = %q, display id %q, %v; want %q, %q", c.table, id, display, err, c.id, c.display)
+		}
+	}
+	for query, want := range map[string]string{
+		"SELECT task_id FROM agent":                                taskQid,
+		"SELECT pane_id FROM agent":                                paneQid,
+		"SELECT session_id FROM pane":                              taskQid,
+		"SELECT task_id FROM task_member":                          taskQid,
+		"SELECT worktree_id FROM task_member":                      worktreeQid,
+		"SELECT agent_id FROM conversation":                        agentQid,
+		"SELECT session_id FROM conversation":                      "harness-1",
+		"SELECT agent_id FROM status WHERE setup_run_id IS NULL":   agentQid,
+		"SELECT setup_run_id FROM status WHERE agent_id IS NULL":   "1",
+		"SELECT worktree_id FROM setup_run":                        worktreeQid,
+		"SELECT pane_id FROM setup_run":                            paneQid,
+		"SELECT id FROM session":                                   taskQid,
+		"SELECT key FROM session":                                  taskQid,
+		"SELECT session_id FROM snapshot":                          taskQid,
+		"SELECT task_id FROM port_block":                           taskQid,
+		"SELECT agent_id FROM status_history WHERE id = 1":         agentQid,
+		"SELECT pane_id FROM status_history WHERE id = 1":          paneQid,
+		"SELECT setup_run_id FROM status_history WHERE id = 2":     "1",
+		"SELECT task_id FROM event WHERE id = 1":                   taskQid,
+		"SELECT actor_pane FROM event WHERE id = 1":                paneQid,
+		"SELECT task || '|' || actor_task FROM event WHERE id = 1": "ENG-1|ENG-1",
+		"SELECT about FROM task":                                   "ship it",
+	} {
+		var got string
+		if err := st.DB.QueryRow(query).Scan(&got); err != nil || got != want {
+			t.Errorf("%s = %q, %v; want %q", query, got, err, want)
+		}
+	}
+	for _, query := range []string{
+		"SELECT agent_id FROM status_history WHERE id = 2",
+		"SELECT pane_id FROM status_history WHERE id = 2",
+		"SELECT task_id FROM event WHERE id = 2",
+		"SELECT actor_pane FROM event WHERE id = 2",
+	} {
+		var got sql.NullString
+		if err := st.DB.QueryRow(query).Scan(&got); err != nil || got.Valid {
+			t.Errorf("%s = %v, %v; want NULL kept", query, got, err)
+		}
+	}
+
+	wantLayout := `{"server":"1","windows":[{"name":"editor","layout":"l1","panes":[{"id":"` + paneQid + `","dir":"/t/a","command":"nvim .","active":true},` +
+		`{"id":"` + gonePaneQid + `","dir":"/t/a"}]},{"name":"empty","layout":"l2"}],"activity":"2026-12-08T10:00:00Z"}`
+	var got string
+	if err := st.DB.QueryRow("SELECT layout FROM snapshot").Scan(&got); err != nil || got != wantLayout {
+		t.Errorf("layout =\n%s, %v\nwant\n%s", got, err, wantLayout)
+	}
+
+	for _, table := range tables16 {
+		if got := tableRowids(t, st, table); got != before[table] {
+			t.Errorf("%s's rowids = %q, want %q as before", table, got, before[table])
+		}
+	}
+	noViolations(t, st)
+}
+
+// An id whose row is gone gets one qid in every column that names it,
+// dated by the earliest row that does.
+func TestMigration16MapsAGoneIDTheSameWayEverywhere(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 15)
+	execAll(t, st,
+		`INSERT INTO status_history (pane_id, task, at, to_status, origin)
+			VALUES ('bbbbbbbb', 'ENG-1', '2026-12-08T09:00:00.000000000Z', 'idle', 'hook')`,
+		`INSERT INTO event (at, kind, task, task_id, actor, actor_task, actor_pane) VALUES
+			('2026-12-08T09:30:00.000000000Z', 'note', 'ENG-1', NULL, 'agent', 'ENG-1', 'bbbbbbbb'),
+			('2026-12-08T09:00:00.000000000Z', 'task_removed', 'ENG-3', 'cccccccc', 'user', NULL, NULL)`)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const pane = "qid::pane:01a254e1-9680-7842-9084-210842108421"
+	for query, want := range map[string]string{
+		"SELECT pane_id FROM status_history":                    pane,
+		"SELECT actor_pane FROM event WHERE kind = 'note'":      pane,
+		"SELECT task_id FROM event WHERE kind = 'task_removed'": "qid::task:01a254e1-9680-7084-a108-421084210842",
+	} {
+		var got string
+		if err := st.DB.QueryRow(query).Scan(&got); err != nil || got != want {
+			t.Errorf("%s = %q, %v; want %q", query, got, err, want)
+		}
+	}
+}
+
+// A build rolled back from 16 may record a pane id from a tag a later
+// build set: 16 keeps a qid of the right entity as it is.
+func TestMigration16KeepsQidsItFinds(t *testing.T) {
+	const pane = "qid::pane:0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+	p := testPath(t)
+	st := openAt(t, p, 15)
+	execAll(t, st,
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'ENG-1', '/t/a', '"+at16+"')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('k7wq2m3x', 'k7wq2m3x', 'ENG-1')",
+		"INSERT INTO pane (id, session_id, created_at) VALUES ('"+pane+"', 'k7wq2m3x', '"+at16+"')")
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var id, display string
+	if err := st.DB.QueryRow("SELECT id, display_id FROM pane").Scan(&id, &display); err != nil || id != pane || display != "rwpa6grl" {
+		t.Errorf("pane = %q, display id %q, %v; want %q, rwpa6grl", id, display, err, pane)
+	}
+}
+
+func TestMigration16RefusesAnIDItCantMap(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 15)
+	execAll(t, st, "INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'ENG-1', '/t/a', '"+at16+"')")
+	st.Close()
+
+	_, err := Open(p)
+	if err == nil || !strings.Contains(err.Error(), "16_qids") || !strings.Contains(err.Error(), `"t1"`) {
+		t.Fatalf("Open = %v, want migration 16 refused, naming \"t1\"", err)
+	}
+	if n, _ := schemaOf(t, p); n != 15 {
+		t.Errorf("the database is at migration %d, want 15", n)
+	}
+	st, err = openAtPath(p, 15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var id string
+	if err := st.DB.QueryRow("SELECT id FROM task").Scan(&id); err != nil || id != "t1" {
+		t.Errorf("task id = %q, %v; want t1 as it was", id, err)
+	}
+}
+
+// wantColumns fails unless table has exactly want's columns, each as
+// name|type|notnull|default|pk.
+func wantColumns(t *testing.T, db *sql.DB, table string, want []string) {
+	t.Helper()
+	rows, err := db.Query(`SELECT name || '|' || type || '|' || "notnull" || '|' || COALESCE(dflt_value, '') || '|' || pk
+		FROM pragma_table_info(?) ORDER BY cid`, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, c)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%s's columns (name|type|notnull|default|pk) = %q, want %q", table, got, want)
+	}
+}
+
+// wantSchema16 fails unless the four entity tables have the columns
+// migration 16 gives them and every foreign key is as it leaves it.
+func wantSchema16(t *testing.T, db *sql.DB) {
+	t.Helper()
+	id, display := "id|TEXT|0||1", "display_id|TEXT|1||0"
+	wantColumns(t, db, "task", []string{id, display,
+		"name|TEXT|1||0", "folder|TEXT|1||0", "about|TEXT|0||0", "migrate_rebuild|INTEGER|1|0|0",
+		"migrate_finish|INTEGER|1|0|0", "migrate_name|TEXT|0||0", "created_at|TEXT|1||0"})
+	wantColumns(t, db, "worktree", []string{id, display,
+		"repo|TEXT|1||0", "repo_name|TEXT|1||0", "name|TEXT|1||0", "path|TEXT|1||0", "archived|INTEGER|1|0|0",
+		"adopted|INTEGER|1|0|0", "missing|INTEGER|1|0|0", "created_at|TEXT|1||0", "last_activity_at|TEXT|0||0"})
+	wantColumns(t, db, "pane", []string{id, display,
+		"session_id|TEXT|1||0", "tmux_pane|TEXT|0||0", "window|TEXT|0||0", "created_at|TEXT|1||0"})
+	wantColumns(t, db, "agent", []string{id, display,
+		"task_id|TEXT|1||0", "pane_id|TEXT|0||0", "harness|TEXT|1||0", "owner_pid|INTEGER|0||0",
+		"owner_started|TEXT|0||0", "resume_command|TEXT|0||0", "resume_cwd|TEXT|0||0", "restore_state|TEXT|0||0",
+		"started_at|TEXT|1||0", "ended_at|TEXT|0||0"})
+
+	rows, err := db.Query(`SELECT m.name || '.' || f."from" || ' -> ' || f."table" || '(' || f."to" || ') ' || f.on_delete
+		FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"agent.pane_id -> pane(id) SET NULL",
+		"agent.task_id -> task(id) CASCADE",
+		"conversation.agent_id -> agent(id) CASCADE",
+		"pane.session_id -> session(id) CASCADE",
+		"setup_run.worktree_id -> worktree(id) CASCADE",
+		"snapshot.session_id -> session(id) CASCADE",
+		"status.agent_id -> agent(id) CASCADE",
+		"status.setup_run_id -> setup_run(id) CASCADE",
+		"task_member.task_id -> task(id) NO ACTION",
+		"task_member.worktree_id -> worktree(id) NO ACTION",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("foreign keys =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestMigration16Schema(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	wantSchema16(t, st.DB)
+
+	const task = "qid::task:01a25518-857b-77ed-8d33-7757ed0d3377"
+	execAll(t, st, "INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('"+task+"', 'k7wq2m3x', 'ENG-1', '/t/a', 'now')")
+	for insert, want := range map[string]string{
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('abcd1234', 'abcd1234', 'ENG-2', '/t/b', 'now')":                                       "CHECK constraint failed",
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::pane:01a25518-857b-77ed-8d33-7757ed0d3378', 'k7wq2m3y', 'ENG-2', '/t/b', 'now')": "CHECK constraint failed",
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3378', '', 'ENG-2', '/t/b', 'now')":         "CHECK constraint failed",
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3378', 'k7wq2m3x', 'ENG-2', '/t/b', 'now')": "UNIQUE constraint failed: task.display_id",
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3378', 'ENG-2', '/t/b', 'now')":                         "NOT NULL constraint failed: task.display_id",
+	} {
+		if _, err := st.DB.Exec(insert); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s = %v, want %s", insert, err, want)
+		}
+	}
+
+	for _, index := range []string{"worktree_name", "pane_session", "agent_open_pane", "agent_pane"} {
+		if !indexExists(st, index) {
+			t.Errorf("no index %s", index)
+		}
+	}
+	var sqlText string
+	if err := st.DB.QueryRow("SELECT sql FROM sqlite_master WHERE name = 'agent_open_pane'").Scan(&sqlText); err != nil ||
+		!strings.Contains(sqlText, "UNIQUE") || !strings.Contains(sqlText, "WHERE ended_at IS NULL") {
+		t.Errorf("agent_open_pane = %q, %v; want unique over open agents", sqlText, err)
+	}
+	var leftover int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%\\_new' ESCAPE '\\' OR name = 'legacy_id'").Scan(&leftover); err != nil || leftover != 0 {
+		t.Errorf("tables left from the rebuild = %d, %v; want none", leftover, err)
+	}
 }

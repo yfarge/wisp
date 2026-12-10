@@ -42,7 +42,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES (?, 'feat', ?, ?)`, taskID1, t.TempDir(), sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'feat', ?, ?)`,
+		taskID1, qid.Qid(taskID1).DisplayID(), t.TempDir(), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'feat')`, taskID1, taskID1); err != nil {
@@ -59,8 +60,8 @@ func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 // registerIn writes a pane in session sessionID.
 func (f *fixture) registerIn(t *testing.T, id, sessionID, tmuxPane, window string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, session_id, tmux_pane, window, created_at)
-		VALUES (?, ?, NULLIF(?, ''), ?, ?)`, id, sessionID, tmuxPane, window, sqlite.Now()); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at)
+		VALUES (?, ?, ?, NULLIF(?, ''), ?, ?)`, id, qid.Qid(id).DisplayID(), sessionID, tmuxPane, window, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -78,7 +79,8 @@ func (f *fixture) setStatus(t *testing.T, agentID, status string) {
 // domain-status writes. It returns the run's id.
 func (f *fixture) setupStatus(t *testing.T, paneID, status string) int64 {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT OR IGNORE INTO worktree (id, name, repo, repo_name, path, created_at) VALUES (?, 'feat', 'r', 'r', '/w', '2026-01-01T00:00:00Z')`, worktree1); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT OR IGNORE INTO worktree (id, display_id, name, repo, repo_name, path, created_at) VALUES (?, ?, 'feat', 'r', 'r', '/w', '2026-01-01T00:00:00Z')`,
+		worktree1, qid.Qid(worktree1).DisplayID()); err != nil {
 		t.Fatal(err)
 	}
 	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/l', ?)`, worktree1, sqlite.Now(), paneID)
@@ -241,8 +243,8 @@ func TestRestoreFindsResumesOfStoppedTasks(t *testing.T) {
 		{older, `["claude","--resume","old"]`, stamp(0)},
 		{last, `["claude","--resume","S"]`, stamp(5)},
 	} {
-		if _, err := f.st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd,
-			started_at, ended_at) VALUES (?, ?, ?, 'claude', ?, '/wt', ?, ?)`, a.id, f.taskID, pane("p1"), a.cmd, a.started, stamp(30)); err != nil {
+		if _, err := f.st.DB.Exec(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, resume_command, resume_cwd,
+			started_at, ended_at) VALUES (?, ?, ?, ?, 'claude', ?, '/wt', ?, ?)`, a.id, qid.Qid(a.id).DisplayID(), f.taskID, pane("p1"), a.cmd, a.started, stamp(30)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -612,5 +614,30 @@ func TestSessionResumesFollowsTheSessionColumn(t *testing.T) {
 	}
 	if got, err := List(f.st); err != nil || len(got) != 1 || got[0].SessionID != taskID2 {
 		t.Errorf("List = %+v, %v; want p1 in session t2", got, err)
+	}
+}
+
+func TestStartGivesAnAgentQid(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, pane("p1"), "%1", "@1")
+	id := f.start(t, pane("p1"), SourceStartup, "A")
+
+	q, err := qid.ParseOf[qid.Agent](id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var display, startedAt string
+	if err := f.st.DB.QueryRow(`SELECT display_id, started_at FROM agent WHERE id = ?`, id).Scan(&display, &startedAt); err != nil {
+		t.Fatal(err)
+	}
+	if display != q.DisplayID() {
+		t.Errorf("display_id = %q, want the qid's, %q", display, q.DisplayID())
+	}
+	started, err := time.Parse(time.RFC3339Nano, startedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := started.Truncate(time.Millisecond); !q.Qid().Time().Equal(want) {
+		t.Errorf("the qid's time = %v, want started_at's millisecond, %v", q.Qid().Time(), want)
 	}
 }

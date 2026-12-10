@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,16 +32,17 @@ var fixtureN atomic.Uint64
 func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
 	n := fixtureN.Add(1)
-	taskID, id := string(qidtest.ID[qid.Task](n)), string(qidtest.ID[qid.Worktree](n))
+	taskID, id := qidtest.ID[qid.Task](n), qidtest.ID[qid.Worktree](n)
 	label := "backend/" + name
-	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)", taskID, label, path, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?)",
+		taskID, taskID.DisplayID(), label, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, id, "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, id.DisplayID(), "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	return &Target{ID: id, TaskID: taskID, Label: label, Path: path}
+	return &Target{ID: string(id), TaskID: string(taskID), Label: label, Path: path}
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -216,6 +218,26 @@ func TestStateTellsARunInProgressFromOneThatDied(t *testing.T) {
 	release()
 	if s := state(noWindow); s != Died {
 		t.Errorf("unfinished once the lock is released: %v, want Died", s)
+	}
+}
+
+// The lock is named by the worktree's display id, which a build from
+// before qids named it by too: a setup it started still holds it.
+func TestTheSetupLockIsNamedByTheDisplayID(t *testing.T) {
+	f := newFixture(t)
+	if err := os.MkdirAll(LogDir(f.st), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.OpenFile(filepath.Join(LogDir(f.st), "setup-"+qid.Qid(f.ws.ID).DisplayID()+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := syscall.Flock(int(old.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, ErrRunning) {
+		t.Errorf("Lock while the display id's lock is held: %v, want ErrRunning", err)
 	}
 }
 

@@ -82,12 +82,22 @@ func (w *Worktree) WorktreeRow() worktree.Worktree {
 // member row (members.Add) and the task's session in the same
 // transaction.
 func Create(tx sqlite.Execer, name, folder string, createdAt time.Time) (taskID string, err error) {
-	taskID = qid.NewDisplayID()
-	if _, err := tx.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)",
-		taskID, name, folder, sqlite.Stamp(createdAt)); err != nil {
+	taskID, err = insert(tx, name, folder, createdAt)
+	if err != nil {
 		return "", fmt.Errorf("task '%s': %w", name, err)
 	}
 	return taskID, nil
+}
+
+// insert records a task with a new qid of createdAt's time, and that qid's
+// display id.
+func insert(tx sqlite.Execer, name, folder string, createdAt time.Time) (string, error) {
+	id := qid.NewOf[qid.Task](createdAt)
+	if _, err := tx.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?)",
+		id, id.DisplayID(), name, folder, sqlite.Stamp(createdAt)); err != nil {
+		return "", err
+	}
+	return string(id), nil
 }
 
 // CreateInTask finds the task called name, whose folder holds a worktree
@@ -100,9 +110,8 @@ func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time) (taskI
 	err = tx.QueryRow("SELECT id, folder FROM task WHERE name = ?", name).Scan(&taskID, &taskFolder)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		taskID = qid.NewDisplayID()
-		if _, err := tx.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)",
-			taskID, name, folder, sqlite.Stamp(createdAt)); err != nil {
+		taskID, err = insert(tx, name, folder, createdAt)
+		if err != nil {
 			return "", false, err
 		}
 		return taskID, true, nil

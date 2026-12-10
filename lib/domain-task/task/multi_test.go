@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-task/task/tasktest"
 )
@@ -50,7 +51,7 @@ func TestCreateInTaskSaysWhenItMadeTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskID, newTask, err := task.CreateInTask(tx, "ENG-1", "/tmp/worktrees/ENG-1", time.Now())
-	if err != nil || !newTask || len(taskID) != 8 {
+	if _, perr := qid.ParseOf[qid.Task](taskID); err != nil || !newTask || perr != nil {
 		t.Errorf("the first repo: %q, newTask = %v, %v; want a new task", taskID, newTask, err)
 	}
 	if err := tx.Rollback(); err != nil {

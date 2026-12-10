@@ -394,16 +394,17 @@ func TestAPanesAgentIsItsAgentsHarness(t *testing.T) {
 	if p, _ := Get(f.st, paneQid("p1")); p == nil || p.Agent != "" {
 		t.Fatalf("Get(p1) = %+v, want no agent yet", p)
 	}
-	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at, ended_at)
-		VALUES (?, ?, ?, 'omp', ?, ?)`, string(qidtest.ID[qid.Agent](1)), f.ws.TaskID, paneQid("p1"), sqlite.Now(), sqlite.Now()); err != nil {
+	omp, claude := qidtest.ID[qid.Agent](1), qidtest.ID[qid.Agent](2)
+	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at, ended_at)
+		VALUES (?, ?, ?, ?, 'omp', ?, ?)`, omp, omp.DisplayID(), f.ws.TaskID, paneQid("p1"), sqlite.Now(), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := Get(f.st, paneQid("p1")); p.Agent != "omp" {
 		t.Errorf("with an ended agent, p1's agent = %q, want omp", p.Agent)
 	}
 	// An agent that started earlier but left the pane later is its last.
-	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at, ended_at)
-		VALUES (?, ?, ?, 'claude', '2020-01-01T00:00:00.000000000Z', '2099-01-01T00:00:00.000000000Z')`, string(qidtest.ID[qid.Agent](2)), f.ws.TaskID, paneQid("p1")); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at, ended_at)
+		VALUES (?, ?, ?, ?, 'claude', '2020-01-01T00:00:00.000000000Z', '2099-01-01T00:00:00.000000000Z')`, claude, claude.DisplayID(), f.ws.TaskID, paneQid("p1")); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := Get(f.st, paneQid("p1")); p.Agent != "claude" {

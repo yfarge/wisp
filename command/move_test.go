@@ -66,7 +66,8 @@ func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO pane (id, session_id, window, created_at) VALUES (?, ?, ?, 'now')", fakePane(uint64(i+1)), fakeTask(1), strings.Repeat("x", 500)); err != nil {
+		id := fakePane(uint64(i + 1))
+		if _, err := st.DB.Exec("INSERT INTO pane (id, display_id, session_id, window, created_at) VALUES (?, ?, ?, ?, 'now')", id, displayOf(id), fakeTask(1), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}

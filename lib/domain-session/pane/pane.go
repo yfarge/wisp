@@ -1,6 +1,11 @@
 package pane
 
-import "wisp/lib/gateway/sqlite"
+import (
+	"fmt"
+
+	"wisp/lib/common/qid"
+	"wisp/lib/gateway/sqlite"
+)
 
 // Pane is a pane's registration: wisp's id for it, the session it belongs
 // to, and where it is in tmux.
@@ -14,24 +19,42 @@ type Pane struct {
 // Register records a pane in its session, created now, or updates where it
 // is. A pane registered again keeps its session and creation time. It is
 // one statement, so two processes registering the same new pane at once
-// leave one row.
+// leave one row. It refuses an id that isn't a pane qid.
 func Register(st *sqlite.Store, p Pane) error {
-	_, err := st.DB.Exec(`
-		INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?)
+	displayID, err := displayIDOf(p.ID)
+	if err != nil {
+		return err
+	}
+	_, err = st.DB.Exec(`
+		INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 		  tmux_pane = COALESCE(NULLIF(excluded.tmux_pane, ''), tmux_pane),
 		  window    = COALESCE(NULLIF(excluded.window, ''), window)`,
-		p.ID, p.SessionID, p.TmuxPane, p.Window, sqlite.Now())
+		p.ID, displayID, p.SessionID, p.TmuxPane, p.Window, sqlite.Now())
 	return err
 }
 
 // Insert adds a pane that isn't registered yet to its session, created
 // now, inside the caller's transaction. An empty tmux pane or window is
-// stored as none.
+// stored as none. It refuses an id that isn't a pane qid.
 func Insert(tx sqlite.Execer, p Pane) error {
-	_, err := tx.Exec(`INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?)`,
-		p.ID, p.SessionID, nullIfEmpty(p.TmuxPane), nullIfEmpty(p.Window), sqlite.Now())
+	displayID, err := displayIDOf(p.ID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		p.ID, displayID, p.SessionID, nullIfEmpty(p.TmuxPane), nullIfEmpty(p.Window), sqlite.Now())
 	return err
+}
+
+// displayIDOf is a pane id's display id. A pane's id comes from its tmux
+// tag, which wisp sets to a new pane qid.
+func displayIDOf(id string) (string, error) {
+	q, err := qid.ParseOf[qid.Pane](id)
+	if err != nil {
+		return "", fmt.Errorf("pane id %q is not a qid", id)
+	}
+	return q.DisplayID(), nil
 }
 
 // Place updates where a pane is, inside the caller's transaction. An empty

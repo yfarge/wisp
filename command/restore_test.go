@@ -261,7 +261,7 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	defer st.Close()
 	s1, s2 := fakeTask(1), fakeTask(2)
 	for name, id := range map[string]string{"s1": s1, "s2": s2} {
-		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, '/w', ?)", id, "backend/"+name, sqlite.Now()); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, '/w', ?)", id, displayOf(id), "backend/"+name, sqlite.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.DB.Exec("INSERT INTO session (id, key, tmux_name) VALUES (?, ?, ?)", id, id, "backend/"+name); err != nil {

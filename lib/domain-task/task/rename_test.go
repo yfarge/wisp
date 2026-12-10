@@ -41,11 +41,13 @@ func TestRenameWritesOnlyTheTasksNameAndFolder(t *testing.T) {
 	if _, err := st.DB.Exec(`INSERT INTO snapshot (session_id, layout, taken_at) VALUES (?, ?, '2026-12-01T09:00:00.000000000Z')`, b.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, session_id, created_at) VALUES (?, ?, '2026-12-01T09:00:00.000000000Z')`, paneID, b.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, display_id, session_id, created_at) VALUES (?, ?, ?, '2026-12-01T09:00:00.000000000Z')`,
+		paneID, qid.Qid(paneID).DisplayID(), b.TaskID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
-		VALUES (?, ?, ?, 'claude', '["claude"]', '/tmp/worktrees/ENG-1', '2026-12-01T09:00:00.000000000Z')`, agentID, b.TaskID, paneID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
+		VALUES (?, ?, ?, ?, 'claude', '["claude"]', '/tmp/worktrees/ENG-1', '2026-12-01T09:00:00.000000000Z')`,
+		agentID, qid.Qid(agentID).DisplayID(), b.TaskID, paneID); err != nil {
 		t.Fatal(err)
 	}
 

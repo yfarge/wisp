@@ -80,7 +80,7 @@ func TestRestorePutsBackBackedUpRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('s1', 'backend/x', '/tmp/x', 'now')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'k7wq2m3x', 'backend/x', '/tmp/x', 'now')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Backup(day(7)); err != nil {
@@ -127,7 +127,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('kept', 'backend/x', '/tmp/x', 'now')"); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'k7wq2m3x', 'backend/x', '/tmp/x', 'now')"); err != nil {
 			t.Fatal(err)
 		}
 		backup, err := st.Backup(day(7))
@@ -152,7 +152,9 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 					default:
 					}
 					if hook, err := Open(p); err == nil {
-						if _, err := hook.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, '/tmp/h', 'now')", qid.NewDisplayID(), qid.NewDisplayID()); err != nil {
+						id := qid.NewOf[qid.Task](time.Now())
+						if _, err := hook.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, '/tmp/h', 'now')",
+							id, id.DisplayID(), qid.NewDisplayID()); err != nil {
 							t.Error(err)
 						}
 						hook.Close()
@@ -173,7 +175,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 			t.Fatalf("round %d: %v", round, err)
 		}
 		var kept int
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE id = 'kept'").Scan(&kept); err != nil {
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE display_id = 'k7wq2m3x'").Scan(&kept); err != nil {
 			t.Fatal(err)
 		}
 		st.Close()
@@ -191,7 +193,7 @@ func TestRestoreReplacesADamagedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('kept', 'backend/x', '/tmp/x', 'now')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'k7wq2m3x', 'backend/x', '/tmp/x', 'now')"); err != nil {
 		t.Fatal(err)
 	}
 	backup, err := st.Backup(day(7))
@@ -218,7 +220,7 @@ func TestRestoreReplacesADamagedDatabase(t *testing.T) {
 	}
 	defer st.Close()
 	var kept int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE id = 'kept'").Scan(&kept); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE display_id = 'k7wq2m3x'").Scan(&kept); err != nil {
 		t.Fatal(err)
 	}
 	if kept != 1 {
@@ -300,7 +302,7 @@ func preMigrationBackup(p string) string {
 func TestOpenBacksUpBeforeMigrating(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 8)
-	execAll(t, st, "INSERT INTO tasks (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')")
+	execAll(t, st, "INSERT INTO tasks (id, tmux_name, folder) VALUES ('k7wq2m3x', 'backend/a', '/wt/a')")
 	st.Close()
 
 	st, err := Open(p)
@@ -403,7 +405,7 @@ func TestOpenLeavesAPreMigrationBackupThatExists(t *testing.T) {
 func TestOpensAtOnceLeaveOneWholePreMigrationBackup(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 8)
-	execAll(t, st, "INSERT INTO tasks (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')")
+	execAll(t, st, "INSERT INTO tasks (id, tmux_name, folder) VALUES ('k7wq2m3x', 'backend/a', '/wt/a')")
 	st.Close()
 
 	var wg sync.WaitGroup
@@ -533,7 +535,8 @@ func TestOpeningAt13BacksUpBefore15(t *testing.T) {
 			VALUES ('w1', 't1', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now')`)
 	st.Close()
 
-	st, err := Open(p)
+	// Stop at 15: migration 16 refuses ids like t1.
+	st, err := openAtPath(p, 15)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,5 +583,34 @@ func TestOpeningAt11BacksUpBefore13(t *testing.T) {
 	var number int
 	if err := old.DB.QueryRow("SELECT number FROM task WHERE id = 't1'").Scan(&number); err != nil || number != 3 {
 		t.Errorf("the backup's task number = %d, %v; want 3", number, err)
+	}
+}
+
+// Opening a database at 15 keeps it as it was in wisp-before-16.db, the
+// rollback to the build before.
+func TestOpeningAt15BacksUpBefore16(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 15)
+	execAll(t, st, "INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'ENG-1', '/t/a', '2026-12-08T10:00:00.123456789Z')")
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	before := filepath.Join(BackupDir(p), "wisp-before-16.db")
+	if n, _ := schemaOf(t, before); n != 15 {
+		t.Errorf("wisp-before-16.db is at migration %d, want 15", n)
+	}
+	old, err := openAtPath(before, 15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var id string
+	if err := old.DB.QueryRow("SELECT id FROM task").Scan(&id); err != nil || id != "k7wq2m3x" {
+		t.Errorf("the backup's task id = %q, %v; want k7wq2m3x", id, err)
 	}
 }

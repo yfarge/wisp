@@ -29,14 +29,14 @@ func testStore(t *testing.T) *sqlite.Store {
 	}
 	t.Cleanup(func() { st.Close() })
 	for _, c := range []struct{ id, name string }{{taskA, "task-a"}, {taskB, "task-b"}} {
-		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)",
-			c.id, c.name, "/tasks/"+c.name, sqlite.Now()); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?)",
+			c.id, qid.Qid(c.id).DisplayID(), c.name, "/tasks/"+c.name, sqlite.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, c := range []struct{ id, name string }{{w1, "w1"}, {w2, "w2"}, {w3, "w3"}} {
-		if _, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
-			VALUES (?, 'github.com/acme/backend', 'backend', ?, ?, ?)`, c.id, c.name, "/tasks/"+c.name, sqlite.Now()); err != nil {
+		if _, err := st.DB.Exec(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, created_at)
+			VALUES (?, ?, 'github.com/acme/backend', 'backend', ?, ?, ?)`, c.id, qid.Qid(c.id).DisplayID(), c.name, "/tasks/"+c.name, sqlite.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}

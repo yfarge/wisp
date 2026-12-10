@@ -70,11 +70,11 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
 		Panes: []snapshot.Pane{{ID: fakePane(1), Dir: w.Path}}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, session_id, created_at) VALUES (?, ?, ?)`, fakePane(1), w.TaskID, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, display_id, session_id, created_at) VALUES (?, ?, ?, ?)`, fakePane(1), displayOf(fakePane(1)), w.TaskID, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
-		VALUES (?, ?, ?, 'claude', '["claude"]', ?, ?)`, fakeAgent(1), w.TaskID, fakePane(1), w.Path, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
+		VALUES (?, ?, ?, ?, 'claude', '["claude"]', ?, ?)`, fakeAgent(1), displayOf(fakeAgent(1)), w.TaskID, fakePane(1), w.Path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	return st, w.TaskID, folder
@@ -167,7 +167,7 @@ func TestRenameWritesTheTasksNameAndTheSessionsTmuxName(t *testing.T) {
 
 	// Another task holds the name: the task's rename fails.
 	st, id, folder = movingTask(t)
-	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES (?, 'ENG-2', '/elsewhere', ?)`, fakeTask(2), sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'ENG-2', '/elsewhere', ?)`, fakeTask(2), displayOf(fakeTask(2)), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err == nil {

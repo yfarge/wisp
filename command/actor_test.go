@@ -22,6 +22,9 @@ func fakeTask(n uint64) string  { return string(qidtest.ID[qid.Task](n)) }
 func fakePane(n uint64) string  { return string(qidtest.ID[qid.Pane](n)) }
 func fakeAgent(n uint64) string { return string(qidtest.ID[qid.Agent](n)) }
 
+// displayOf is a fake id's display id, for a row a test writes itself.
+func displayOf(id string) string { return qid.Qid(id).DisplayID() }
+
 // actorStore is a store holding task other, with pane p1 (tmux %5) in it.
 func actorStore(t *testing.T) *sqlite.Store {
 	t.Helper()

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
@@ -397,8 +398,8 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 	taskID := "(SELECT id FROM task WHERE name = 'feat')"
 	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
 	gonePane, goneAgent := fakePane(2), fakeAgent(1)
-	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane)
-	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES (?, "+taskID+", ?, 'claude', '2026-01-01T00:00:00.000000000Z')", goneAgent, gonePane)
+	s.sql("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane, displayOf(gonePane))
+	s.sql("INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES (?, ?, "+taskID+", ?, 'claude', '2026-01-01T00:00:00.000000000Z')", goneAgent, displayOf(goneAgent), gonePane)
 	s.sql("INSERT INTO status (agent_id, status, since) VALUES (?, 'working', '2026-01-01T00:00:00Z')", goneAgent)
 	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
 	s.write("bin/claude", "#!/bin/sh\necho '[]'\n") // no Claude runs
@@ -480,8 +481,8 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 	}
 	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
 	oldPane, gonePane := fakePane(3), fakePane(2)
-	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, "+session+", ?, '@0', '2026-01-01T00:00:00.000000000Z')", oldPane, pane)
-	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane)
+	s.sql("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", ?, '@0', '2026-01-01T00:00:00.000000000Z')", oldPane, displayOf(oldPane), pane)
+	s.sql("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane, displayOf(gonePane))
 
 	s.statusLine()
 	db := s.path("state/wisp/wisp.db")
@@ -668,5 +669,26 @@ func TestTouchTaskWithNoMembersChangesNothing(t *testing.T) {
 	}
 	if after := lastActivity(t, st); !maps.Equal(after, before) {
 		t.Errorf("last activity = %v, want it unchanged: %v", after, before)
+	}
+}
+
+// A pane wisp registers for the first time is tagged with a new pane qid.
+func TestRegisterPaneTagsANewPaneWithAPaneQid(t *testing.T) {
+	s := newSandbox(t, "")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	fresh := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", s.pane("feat", "backend:terminal"))
+	if out, err := s.wisp(s.home, "pane", "register", fresh); err != nil {
+		t.Fatalf("wisp pane register: %v\n%s", err, out)
+	}
+	tag := s.tmux("show-options", "-pqv", "-t", fresh, "@ws_pane")
+	if _, err := qid.ParseOf[qid.Pane](tag); err != nil {
+		t.Errorf("@ws_pane = %q: %v", tag, err)
+	}
+	if got := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT display_id FROM pane WHERE id = '"+tag+"'"); got != qid.Qid(tag).DisplayID() {
+		t.Errorf("the pane's display_id = %q, want %q", got, qid.Qid(tag).DisplayID())
 	}
 }

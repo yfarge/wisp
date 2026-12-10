@@ -22,7 +22,7 @@ func oldState(t *testing.T, old string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, 'backend/a', '/wt/a', 'now')", moveTaskID); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'backend/a', '/wt/a', 'now')", moveTaskID, qid.Qid(moveTaskID).DisplayID()); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -105,8 +105,8 @@ func TestMoveStatePointsSetupRunsAtTheMovedLogsAndKeepsOtherFiles(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
-		VALUES (?, 'r', 'backend', 'a', '/wt/a', 'now')`, moveWorktreeID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, created_at)
+		VALUES (?, ?, 'r', 'backend', 'a', '/wt/a', 'now')`, moveWorktreeID, qid.Qid(moveWorktreeID).DisplayID()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES (?, 'now', ?), (?, 'now', '/elsewhere/x.log')`,
