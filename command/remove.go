@@ -1,7 +1,6 @@
 package command
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,6 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/event"
+	"wisp/gateway/git"
 	"wisp/gateway/tmux"
 	"wisp/log"
 	"wisp/pick"
@@ -175,12 +175,12 @@ func refuseRemove(name string, dirty, unpushed int, checkErr error, force bool) 
 // no remote has. err says git couldn't tell, which is no reason to think
 // nothing would be lost.
 func gitUnsaved(path string) (dirty, unpushed int, err error) {
-	out, err := exec.Command("git", "-C", path, "status", "--porcelain").Output()
+	out, err := git.StatusPorcelain(path)
 	if err != nil {
 		return 0, 0, fmt.Errorf("git status: %v", gitErr(err))
 	}
 	dirty = countLines(string(out))
-	out, err = exec.Command("git", "-C", path, "rev-list", "--count", "HEAD", "--not", "--remotes").Output()
+	out, err = git.UnpushedCount(path)
 	if err != nil {
 		return 0, 0, fmt.Errorf("git rev-list: %v", gitErr(err))
 	}
@@ -192,16 +192,13 @@ func gitUnsaved(path string) (dirty, unpushed int, err error) {
 
 // onBranch reports whether a worktree's HEAD is on a branch, not detached.
 func onBranch(path string) bool {
-	return exec.Command("git", "-C", path, "symbolic-ref", "-q", "HEAD").Run() == nil
+	return git.OnBranch(path)
 }
 
 // gitErr is git's own message when it gave one.
 func gitErr(err error) string {
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		if msg := lastLine(strings.TrimSpace(string(exit.Stderr))); msg != "" {
-			return msg
-		}
+	if msg := lastLine(git.Stderr(err)); msg != "" {
+		return msg
 	}
 	return err.Error()
 }
@@ -453,7 +450,7 @@ func findRepoOf(st *store.Store, ws *task.Worktree) string {
 
 // mainCheckout is the repo a worktree belongs to.
 func mainCheckout(wt string) string {
-	out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	out, err := git.CommonDir(wt)
 	if err != nil {
 		return ""
 	}

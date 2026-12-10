@@ -16,6 +16,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"wisp/gateway/git"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/setup"
@@ -331,7 +332,7 @@ func setupNames(it *pick.Item, needs func(*task.Worktree) bool) []string {
 // from the repo's main checkout, then switches to the task.
 func (a *pickActions) Create(from *pick.Item, name string) error {
 	wt := from.Repos[0].Worktree.Path
-	out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	out, err := git.CommonDir(wt)
 	if err != nil {
 		return fmt.Errorf("finding %s's repo: %v", from.Key, err)
 	}

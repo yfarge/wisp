@@ -4,7 +4,6 @@ package pick
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"wisp/gateway/git"
 	"wisp/gateway/tmux"
 	"wisp/status"
 	"wisp/store"
@@ -134,7 +134,7 @@ func LastCommit(path string) time.Time {
 		return c.at
 	}
 	var at time.Time
-	if out, err := exec.Command("git", "-C", path, "log", "-1", "--format=%ct").Output(); err == nil {
+	if out, err := git.LastCommitUnix(path); err == nil {
 		if n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil {
 			at = time.Unix(n, 0)
 		}

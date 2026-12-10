@@ -14,6 +14,7 @@ import (
 
 	"wisp/config"
 	"wisp/event"
+	"wisp/gateway/git"
 	"wisp/gateway/tmux"
 	"wisp/restore"
 	"wisp/session"
@@ -758,7 +759,7 @@ func migrateMove(st *store.Store, cfg *config.Config, s migrateStep, clients *[]
 		if !worktree.IsLinked(to) {
 			continue // gone, or a folder git doesn't know
 		}
-		out, err := exec.Command("git", "-C", repoDirs[m.ID], "worktree", "repair", to).CombinedOutput()
+		out, err := git.WorktreeRepair(repoDirs[m.ID], to)
 		if err == nil {
 			continue
 		}
@@ -810,7 +811,7 @@ func moveBack(s migrateStep, repoDirs map[string]string) bool {
 		if repoDirs[w.ID] != "" && worktree.IsLinked(w.Path) {
 			// Best-effort: the folder is back either way; a stale git link
 			// is what `git worktree repair` fixes later.
-			_ = exec.Command("git", "-C", repoDirs[w.ID], "worktree", "repair", w.Path).Run()
+			_, _ = git.WorktreeRepair(repoDirs[w.ID], w.Path)
 		}
 	}
 	if s.Folder != s.To {

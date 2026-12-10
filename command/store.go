@@ -3,11 +3,11 @@ package command
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
 	"wisp/config"
+	"wisp/gateway/git"
 	"wisp/store"
 	"wisp/task"
 	"wisp/worktree"
@@ -61,7 +61,7 @@ func dirExists(p string) bool {
 // repoOf is a worktree's repo: its origin remote, or with none, its main
 // checkout's folder, so two local repos never look like one.
 func repoOf(path string) string {
-	out, err := exec.Command("git", "-C", path, "config", "--get", "remote.origin.url").Output()
+	out, err := git.RemoteURL(path)
 	if err != nil || strings.TrimSpace(string(out)) == "" {
 		return mainCheckout(path)
 	}

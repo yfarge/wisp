@@ -4,42 +4,30 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
+
+	"wisp/gateway/git"
 )
 
 // fetchTimeout bounds the fetch before a new branch, so wisp add doesn't
 // hang on a slow or unreachable remote.
 const fetchTimeout = 30 * time.Second
 
-func gitOut(repoDir string, args ...string) (string, error) {
-	if repoDir != "" {
-		args = append([]string{"-C", repoDir}, args...)
-	}
-	out, err := exec.Command("git", args...).Output()
-	return strings.TrimSpace(string(out)), err
-}
-
-func refExists(repoDir, ref string) bool {
-	_, err := gitOut(repoDir, "rev-parse", "--verify", "-q", ref+"^{commit}")
-	return err == nil
-}
-
 // remoteOf is the remote-tracking branch a ref stands for: a local
 // branch's upstream (main → origin/main), or origin/<ref> when there's no
 // local branch of that name. ok is false for anything else, such as a
 // commit, a tag or a local-only branch.
 func remoteOf(repoDir, ref string) (remote, branch string, ok bool) {
-	if refExists(repoDir, "refs/heads/"+ref) {
-		up, err := gitOut(repoDir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", ref+"@{upstream}")
+	if git.RefExists(repoDir, "refs/heads/"+ref) {
+		up, err := git.Upstream(repoDir, ref)
 		if err != nil {
 			return "", "", false
 		}
-		remote, branch, ok = strings.Cut(up, "/")
+		remote, branch, ok = strings.Cut(strings.TrimSpace(string(up)), "/")
 		return remote, branch, ok
 	}
-	if refExists(repoDir, "refs/remotes/origin/"+ref) {
+	if git.RefExists(repoDir, "refs/remotes/origin/"+ref) {
 		return "origin", ref, true
 	}
 	return "", "", false
@@ -57,20 +45,14 @@ func StartPoint(repoDir, ref string) string {
 	tracking := remote + "/" + branch
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
-	args := []string{"fetch", "--quiet", remote, branch}
-	if repoDir != "" {
-		args = append([]string{"-C", repoDir}, args...)
-	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := git.Fetch(ctx, repoDir, remote, branch); err != nil {
 		msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 		if msg == "" {
 			msg = err.Error()
 		}
 		fmt.Fprintf(os.Stderr, "wisp: couldn't fetch %s (%s); branching from %s as last fetched\n", tracking, msg, tracking)
 	}
-	if !refExists(repoDir, "refs/remotes/"+tracking) {
+	if !git.RefExists(repoDir, "refs/remotes/"+tracking) {
 		return ref
 	}
 	return tracking
@@ -83,16 +65,10 @@ func StartPoint(repoDir, ref string) string {
 func remoteBranch(repoDir, name string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
-	args := []string{"fetch", "--quiet", "origin", name}
-	if repoDir != "" {
-		args = append([]string{"-C", repoDir}, args...)
-	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if out, err := cmd.CombinedOutput(); err != nil && strings.Contains(string(out), "couldn't find remote ref") {
+	if out, err := git.Fetch(ctx, repoDir, "origin", name); err != nil && strings.Contains(string(out), "couldn't find remote ref") {
 		return ""
 	}
-	if !refExists(repoDir, "refs/remotes/origin/"+name) {
+	if !git.RefExists(repoDir, "refs/remotes/origin/"+name) {
 		return ""
 	}
 	return "origin/" + name
@@ -105,12 +81,12 @@ func remoteBranch(repoDir, name string) string {
 func DeleteMergedBranch(repoDir, branch, base string) error {
 	var into []string
 	add := func(ref string) {
-		if ref != "" && refExists(repoDir, ref) {
+		if ref != "" && git.RefExists(repoDir, ref) {
 			into = append(into, ref)
 		}
 	}
-	if up, err := gitOut(repoDir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", branch+"@{upstream}"); err == nil {
-		add(up)
+	if up, err := git.Upstream(repoDir, branch); err == nil {
+		add(strings.TrimSpace(string(up)))
 	}
 	if base != "" {
 		if remote, b, ok := remoteOf(repoDir, base); ok {
@@ -120,8 +96,8 @@ func DeleteMergedBranch(repoDir, branch, base string) error {
 	}
 	add("origin/HEAD")
 	for _, ref := range into {
-		if _, err := gitOut(repoDir, "merge-base", "--is-ancestor", branch, ref); err == nil {
-			if out, err := exec.Command("git", "-C", repoDir, "branch", "-D", branch).CombinedOutput(); err != nil {
+		if git.IsAncestor(repoDir, branch, ref) {
+			if out, err := git.DeleteBranch(repoDir, branch); err != nil {
 				msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 				return fmt.Errorf("%s", strings.TrimPrefix(msg, "error: "))
 			}

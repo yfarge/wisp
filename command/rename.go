@@ -3,12 +3,12 @@ package command
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"wisp/event"
+	"wisp/gateway/git"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/store"
@@ -111,11 +111,11 @@ func RunRename(args []string) {
 			if mv.repoDir == "" {
 				continue
 			}
-			if out, err := exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.to).CombinedOutput(); err != nil {
+			if out, err := git.WorktreeRepair(mv.repoDir, mv.to); err != nil {
 				stuck := moveFolderBack(newFolder, oldFolder)
 				for _, back := range moves {
 					if back.repoDir != "" {
-						_ = exec.Command("git", "-C", back.repoDir, "worktree", "repair", back.w.Path).Run() // best-effort: the fatal below is the error that matters
+						_, _ = git.WorktreeRepair(back.repoDir, back.w.Path) // best-effort: the fatal below is the error that matters
 					}
 				}
 				if stuck != "" {
@@ -132,7 +132,7 @@ func RunRename(args []string) {
 			stuck := moveFolderBack(newFolder, oldFolder)
 			for _, mv := range moves {
 				if mv.repoDir != "" {
-					_ = exec.Command("git", "-C", mv.repoDir, "worktree", "repair", mv.w.Path).Run() // best-effort: the fatal below is the error that matters
+					_, _ = git.WorktreeRepair(mv.repoDir, mv.w.Path) // best-effort: the fatal below is the error that matters
 				}
 			}
 			if stuck != "" {
@@ -149,7 +149,7 @@ func RunRename(args []string) {
 		if !mv.renameBranch {
 			continue
 		}
-		if out, err := exec.Command("git", "-C", mv.to, "branch", "-m", oldName, newName).CombinedOutput(); err != nil {
+		if out, err := git.RenameBranch(mv.to, oldName, newName); err != nil {
 			msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 			fmt.Fprintf(os.Stderr, "wisp: kept %s's branch %s: %s\n", mv.w.RepoName, oldName, msg)
 		} else {
@@ -181,7 +181,7 @@ func renamedFolder(w *task.Worktree, newName string) (string, string) {
 }
 
 func gitRefExists(repoDir, ref string) bool {
-	return exec.Command("git", "-C", repoDir, "show-ref", "--verify", "--quiet", ref).Run() == nil
+	return git.ShowRefExists(repoDir, ref)
 }
 
 // sessionTranscripts lists the conversation files of the session's panes.

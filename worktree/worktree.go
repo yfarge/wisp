@@ -4,9 +4,10 @@ package worktree
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"wisp/gateway/git"
 )
 
 func Exists(path string) bool {
@@ -52,36 +53,23 @@ func CreateIn(repoDir, path, branchName, baseRef string) error {
 	if Exists(path) {
 		return fmt.Errorf("%s already exists; wisp makes a new worktree there and won't take over what's in it", path)
 	}
-	git := func(args ...string) *exec.Cmd {
-		if repoDir != "" {
-			args = append([]string{"-C", repoDir}, args...)
-		}
-		return exec.Command("git", args...)
-	}
-
 	ForgetMissing(repoDir, path)
 
 	// Check if a local branch with this name already exists
-	branchExists := git("rev-parse", "--verify", "refs/heads/"+branchName).Run() == nil
-
-	var cmd *exec.Cmd
-	if branchExists {
-		cmd = git("worktree", "add", path, branchName)
-	} else if theirs := remoteBranch(repoDir, branchName); theirs != "" {
+	if git.LocalBranchExists(repoDir, branchName) {
+		return git.WorktreeAddExisting(repoDir, path, branchName)
+	}
+	if theirs := remoteBranch(repoDir, branchName); theirs != "" {
 		// Someone else's branch, or yours from another machine: check it
 		// out, not a new branch of the same name that push would reject.
-		cmd = git("worktree", "add", "--track", "-b", branchName, path, theirs)
-	} else if baseRef != "" {
+		return git.WorktreeAddTracking(repoDir, path, branchName, theirs)
+	}
+	if baseRef != "" {
 		// --no-track: a branch started from origin/main mustn't pull or
 		// push main.
-		cmd = git("worktree", "add", "--no-track", "-b", branchName, path, StartPoint(repoDir, baseRef))
-	} else {
-		cmd = git("worktree", "add", "-b", branchName, path)
+		return git.WorktreeAddUntracked(repoDir, path, branchName, StartPoint(repoDir, baseRef))
 	}
-
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return git.WorktreeAddNew(repoDir, path, branchName)
 }
 
 // ForgetMissing deletes git's registration of a worktree at path whose
@@ -117,11 +105,7 @@ func MissingBranch(repoDir, path string) string {
 // a worktree at path whose .git is gone, or "". A locked one is left out:
 // git keeps it on purpose.
 func missingRegistration(repoDir, path string) string {
-	args := []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}
-	if repoDir != "" {
-		args = append([]string{"-C", repoDir}, args...)
-	}
-	out, err := exec.Command("git", args...).Output()
+	out, err := git.CommonDir(repoDir)
 	if err != nil {
 		return ""
 	}
@@ -153,8 +137,5 @@ func Remove(path string) error {
 	if !Exists(path) {
 		return nil
 	}
-	cmd := exec.Command("git", "-C", path, "worktree", "remove", "--force", path)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return git.WorktreeRemove(path)
 }

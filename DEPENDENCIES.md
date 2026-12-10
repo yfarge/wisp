@@ -25,6 +25,7 @@ graph TD
   command --> claude
   command --> config
   command --> event
+  command --> gateway/git
   command --> gateway/tmux
   command --> hook
   command --> log
@@ -40,7 +41,7 @@ graph TD
   command --> taskhook
   command --> worktree
   common/*
-  config
+  config --> gateway/git
   domain-* --> common/*
   domain-* --> gateway/*
   domain-agent --> domain-platform-config
@@ -108,6 +109,7 @@ graph TD
   main --> command
   main --> log
   notify
+  pick --> gateway/git
   pick --> gateway/tmux
   pick --> status
   pick --> store
@@ -129,6 +131,6 @@ graph TD
   taskhook
   tools/deplint
   wire --> common/*
-  worktree
+  worktree --> gateway/git
   end
 ```

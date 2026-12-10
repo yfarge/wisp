@@ -2,15 +2,16 @@ package config
 
 import (
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"wisp/gateway/git"
 )
 
 // DetectRepoName returns the repository name derived from the git root
 // directory basename. Works from both the main repo and worktrees.
 func DetectRepoName() (string, error) {
-	out, err := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	out, err := git.CommonDir("")
 	if err != nil {
 		return "", fmt.Errorf("not inside a git repository")
 	}
