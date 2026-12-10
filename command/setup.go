@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
@@ -285,7 +286,8 @@ func setupEnv(cfg *config.Config, w *task.Worktree) scripts.Env {
 		SessionName:   w.SessionName(),
 		Exec:          cfg.Exec,
 		Number:        w.Number,
-		TaskDisplayID: w.TaskID,
+		TaskQID:       w.TaskID,
+		TaskDisplayID: qid.Qid(w.TaskID).DisplayID(),
 	}
 }
 

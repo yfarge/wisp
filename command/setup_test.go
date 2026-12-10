@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/common/qid"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
@@ -132,7 +133,7 @@ func TestTmuxInitRemovesTheOldWsPicker(t *testing.T) {
 
 // wisp setup <task> reruns every worktree's setup; <task>/<repo> one.
 func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
-	s := taskSandbox(t, "setup = [\"echo set up in $PWD; echo display id $WISP_TASK_DISPLAY_ID\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s := taskSandbox(t, "setup = [\"echo set up in $PWD; echo display id $WISP_TASK_DISPLAY_ID; echo task qid $WISP_TASK_QID\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.tmux("kill-session", "-t", "=ENG-1")
 
 	out, err := s.wisp(s.home, "setup", "ENG-1")
@@ -147,12 +148,18 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 
 	st := s.store()
 	defer st.Close()
-	var id string
-	if err := st.DB.QueryRow(`SELECT id FROM task WHERE name = 'ENG-1'`).Scan(&id); err != nil {
+	var id, displayID string
+	if err := st.DB.QueryRow(`SELECT id, display_id FROM task WHERE name = 'ENG-1'`).Scan(&id, &displayID); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "display id "+id+"\n") {
-		t.Errorf("setup didn't see WISP_TASK_DISPLAY_ID=%s:\n%s", id, out)
+	if _, err := qid.ParseOf[qid.Task](id); err != nil {
+		t.Errorf("the task row's id isn't a task qid: %v", err)
+	}
+	if !strings.Contains(out, "display id "+displayID+"\n") {
+		t.Errorf("setup didn't see WISP_TASK_DISPLAY_ID=%s:\n%s", displayID, out)
+	}
+	if !strings.Contains(out, "task qid "+id+"\n") {
+		t.Errorf("setup didn't see WISP_TASK_QID=%s:\n%s", id, out)
 	}
 
 	out, err = s.wisp(s.home, "setup", "ENG-1/frontend")

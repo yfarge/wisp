@@ -221,7 +221,8 @@ Each setup and teardown command gets:
 - `WISP_NAME`, the task's name;
 - `WISP_REPO`, the repo, as in `[repos."…"]`;
 - `WISP_WORKTREE_PATH` and `WISP_SESSION_NAME`;
-- `WISP_TASK_DISPLAY_ID`, the task's id, which a rename doesn't change;
+- `WISP_TASK_QID`, the task's qid (`qid::task:…`);
+- `WISP_TASK_DISPLAY_ID`, its display id, which a rename doesn't change;
 - `WISP_NUMBER`, once setup has run.
 
 One hook is left: `after-worktree-rename`, in `[hooks]` or `[repos."…".hooks]`. It runs after `wisp rename`, blocking, in each worktree, and gets `WISP_OLD_NAME` too. It stays until database names switch from the task's name to `WISP_TASK_DISPLAY_ID`.
