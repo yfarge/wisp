@@ -7,13 +7,13 @@ import (
 	"regexp"
 	"strings"
 
+	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/git"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/store"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 // RunRename is `wisp rename <task> <new> [--branch]`: it moves a task's

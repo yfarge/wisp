@@ -1,4 +1,4 @@
-package worktree
+package trash
 
 import (
 	"errors"
@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"wisp/domain-worktree/worktree"
 )
 
 // Trash moves a worktree (or any folder) into trashDir, for Purge to
@@ -57,7 +59,7 @@ func Trash(path, trashDir, label string, now time.Time) (string, error) {
 // registered is never trashed, and another worktree's admin folder is
 // never deleted.
 func adminDir(path string) (string, error) {
-	if IsMainCheckout(path) {
+	if worktree.IsMainCheckout(path) {
 		return "", fmt.Errorf("%s is a repository's main checkout, not a worktree", path)
 	}
 	b, err := os.ReadFile(filepath.Join(path, ".git"))

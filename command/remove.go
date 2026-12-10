@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/domain-worktree/trash"
+	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/git"
 	"wisp/gateway/process"
@@ -20,7 +22,6 @@ import (
 	"wisp/setup"
 	"wisp/store"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 const removeUsage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"
@@ -332,7 +333,7 @@ func cleanup(name string, deleteBranch bool) {
 	// deletes it in the background.
 	trashed := false
 	if worktree.Exists(ws.Path) && insideRoots(cfg, ws.Path) {
-		if _, err := worktree.Trash(ws.Path, trashDirFor(cfg, ws.Path), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
+		if _, err := trash.Trash(ws.Path, trashDirFor(cfg, ws.Path), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", ws.Path, err)
 		} else {
 			trashed = true

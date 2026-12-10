@@ -24,6 +24,7 @@ graph TD
   command --> config
   command --> domain-platform-policy
   command --> domain-repo
+  command --> domain-worktree
   command --> event
   command --> gateway/claude
   command --> gateway/git
@@ -41,7 +42,6 @@ graph TD
   command --> store
   command --> task
   command --> taskhook
-  command --> worktree
   common/*
   config --> domain-agent
   config --> domain-platform-config
@@ -117,12 +117,12 @@ graph TD
   log
   main --> command
   main --> log
+  pick --> domain-worktree
   pick --> gateway/git
   pick --> gateway/tmux
   pick --> status
   pick --> store
   pick --> task
-  pick --> worktree
   restore
   scripts
   session --> restore
@@ -140,6 +140,5 @@ graph TD
   taskhook
   tools/deplint
   wire --> common/*
-  worktree --> gateway/git
   end
 ```

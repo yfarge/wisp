@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 
 	"wisp/config"
+	"wisp/domain-worktree/trash"
 	"wisp/gateway/process"
 	"wisp/store"
-	"wisp/worktree"
 )
 
 // trashDir is where remove moves worktrees, for _purge to delete. It's
@@ -38,7 +38,7 @@ func trashDirFor(cfg *config.Config, path string) string {
 func purgeAll(cfg *config.Config, log io.Writer) error {
 	var first error
 	for _, d := range trashDirs(cfg) {
-		if _, err := worktree.Purge(d, log); err != nil && first == nil {
+		if _, err := trash.Purge(d, log); err != nil && first == nil {
 			first = err
 		}
 	}

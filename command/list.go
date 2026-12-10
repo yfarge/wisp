@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/domain-worktree/worktree"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 // listTask is a task as wisp list shows it, and wisp list --json prints it.

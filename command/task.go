@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/process"
 	"wisp/gateway/tmux"
@@ -16,7 +17,6 @@ import (
 	"wisp/store"
 	"wisp/task"
 	"wisp/taskhook"
-	"wisp/worktree"
 )
 
 // winSpec is one window to open: its name, folder and command.

@@ -11,11 +11,11 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"wisp/domain-worktree/worktree"
 	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 // pruneCandidate is a worktree wisp prune offers to put away.

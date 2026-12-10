@@ -8,10 +8,10 @@ import (
 
 	"wisp/config"
 	"wisp/domain-repo/repo"
+	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
 	"wisp/store"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 // openStore opens wisp.db for a command, and stops with the recovery steps

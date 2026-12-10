@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/git"
 	"wisp/gateway/process"
@@ -21,7 +22,6 @@ import (
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 // migrateStep is one task wisp migrate moves: a lone worktree or a task

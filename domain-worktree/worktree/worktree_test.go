@@ -232,3 +232,18 @@ func TestCreateRefusesAPathThatExists(t *testing.T) {
 		t.Error("CreateIn took over a plain folder")
 	}
 }
+
+func TestIsLinkedIsTrueOnlyForALinkedWorktree(t *testing.T) {
+	_, clone, _ := remoteRepos(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
+	if IsLinked(clone) {
+		t.Error("the main checkout counts as a linked worktree")
+	}
+	if !IsLinked(wt) {
+		t.Error("a linked worktree doesn't count")
+	}
+	if IsLinked(t.TempDir()) {
+		t.Error("a plain folder counts")
+	}
+}

@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
 	"wisp/gateway/tmux"
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 // Agent is an agent pane of a worktree's session.

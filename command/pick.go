@@ -14,6 +14,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
 	"wisp/gateway/process"
 	"wisp/gateway/tmux"
@@ -21,7 +22,6 @@ import (
 	"wisp/setup"
 	"wisp/store"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 // pickSession is the hidden session the always-running picker lives in.

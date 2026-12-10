@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
+	"wisp/domain-worktree/worktree"
 	"wisp/store"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 // RunImport imports the old JSON records into wisp.db. Every other

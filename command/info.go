@@ -6,13 +6,13 @@ import (
 	"strings"
 	"time"
 
+	"wisp/domain-worktree/worktree"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/setup"
 	"wisp/status"
 	"wisp/store"
 	"wisp/task"
-	"wisp/worktree"
 )
 
 // RunInfo is `wisp info [<task>[/<repo>]]`: what the picker leaves out, for
