@@ -465,7 +465,7 @@ WHERE NOT EXISTS (SELECT 1 FROM task_member WHERE task_member.worktree_id = work
 -- table, copy the rows with their rowids, drop the old one, then rename
 -- the new one to the old name.
 --
--- Four references concern this table:
+-- Four references concern this rebuild:
 --   worktree.task_id -> task(id), NO ACTION, which goes with its column:
 --     task_member.task_id -> task(id), NO ACTION, replaces it, so a task
 --     with a member still can't be deleted;

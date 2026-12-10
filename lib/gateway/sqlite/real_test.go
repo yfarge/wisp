@@ -5,7 +5,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -78,9 +77,7 @@ func TestRealDatabaseMigrates(t *testing.T) {
 	if !maps.Equal(members, old.taskOf) {
 		t.Errorf("task_member = %v, want each worktree's old task_id, %v", members, old.taskOf)
 	}
-	if got := strings.Join(columnsOf(t, st, "worktree"), ","); got != worktreeColumns {
-		t.Errorf("worktree's columns = %s, want %s", got, worktreeColumns)
-	}
+	wantWorktreeColumns(t, st.DB)
 	wantWorktreeReferences(t, st.DB)
 }
 

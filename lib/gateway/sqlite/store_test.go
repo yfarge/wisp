@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1687,7 +1688,43 @@ func wantWorktreeReferences(t *testing.T, db *sql.DB) {
 	}
 }
 
-const worktreeColumns = "id,repo,repo_name,name,path,archived,adopted,missing,created_at,last_activity_at"
+// wantWorktreeColumns fails unless worktree has exactly the columns
+// migration 15 gives it: name, type, NOT NULL, default and primary key.
+func wantWorktreeColumns(t *testing.T, db *sql.DB) {
+	t.Helper()
+	want := []string{
+		"id|TEXT|0||1",
+		"repo|TEXT|1||0",
+		"repo_name|TEXT|1||0",
+		"name|TEXT|1||0",
+		"path|TEXT|1||0",
+		"archived|INTEGER|1|0|0",
+		"adopted|INTEGER|1|0|0",
+		"missing|INTEGER|1|0|0",
+		"created_at|TEXT|1||0",
+		"last_activity_at|TEXT|0||0",
+	}
+	rows, err := db.Query(`SELECT name || '|' || type || '|' || "notnull" || '|' || COALESCE(dflt_value, '') || '|' || pk
+		FROM pragma_table_info('worktree') ORDER BY cid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, c)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("worktree's columns (name|type|notnull|default|pk) = %q, want %q", got, want)
+	}
+}
 
 func TestMigration15LeavesWorktreeWithItsOwnColumns(t *testing.T) {
 	st := openAt14(t,
@@ -1696,9 +1733,7 @@ func TestMigration15LeavesWorktreeWithItsOwnColumns(t *testing.T) {
 			VALUES ('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now')`,
 		"INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'a')")
 
-	if got := strings.Join(columnsOf(t, st, "worktree"), ","); got != worktreeColumns {
-		t.Errorf("worktree's columns = %s, want %s", got, worktreeColumns)
-	}
+	wantWorktreeColumns(t, st.DB)
 	if !indexExists(st, "worktree_name") {
 		t.Error("no index worktree_name")
 	}

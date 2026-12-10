@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"regexp"
 	"sort"
 	"time"
@@ -173,13 +172,6 @@ func inTask(r worktree.Worktree, t Task) *Worktree {
 	}
 }
 
-// leftOut logs a worktree that reads leave out because it is in no task: a
-// row left by a build from before member rows were written. Migration 15
-// gives it the member row its old task column names.
-func leftOut(r worktree.Worktree) {
-	slog.Warn("wisp: a worktree in no task is left out", "worktree", r.Qualified(), "id", r.ID)
-}
-
 // read runs reads in one read transaction, so together they see the
 // database at one moment.
 func read(st *sqlite.Store, reads func(q sqlite.Tx) error) error {
@@ -240,7 +232,6 @@ func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 			return err
 		}
 		if taskID == "" {
-			leftOut(r)
 			return fmt.Errorf("worktree '%s' not found", name)
 		}
 		tasks, err := readTasks(q, "WHERE id = ?", taskID)
@@ -275,7 +266,6 @@ func List(st *sqlite.Store) ([]*Worktree, error) {
 		for _, r := range rows {
 			t, ok := tasks[taskOf[r.ID]]
 			if !ok {
-				leftOut(r)
 				continue
 			}
 			out = append(out, inTask(r, t))

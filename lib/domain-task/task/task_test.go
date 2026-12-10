@@ -1,10 +1,7 @@
 package task_test
 
 import (
-	"bytes"
-	"log/slog"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -153,15 +150,9 @@ func TestMembersFollowsTaskMember(t *testing.T) {
 	}
 }
 
-// A worktree with no member row (left by a build from the middle of the
-// move to task_member, before migration 15 gave each one a row) is left
-// out, and logged.
+// A worktree with no member row is left out, silently. Nothing wisp writes
+// leaves one after migration 15, so the test inserts it directly.
 func TestListLeavesOutAWorktreeInNoTask(t *testing.T) {
-	var logged bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	t.Cleanup(func() { slog.SetDefault(old) })
-
 	st := testStore(t)
 	kept := mustAddOldLayout(t, st, newWorktree("backend", "kept"))
 	insertInTask(t, st, newWorktree("backend", "x"), "")
@@ -172,10 +163,6 @@ func TestListLeavesOutAWorktreeInNoTask(t *testing.T) {
 	}
 	if _, err := task.Resolve(st, "backend/x", ""); err == nil || err.Error() != "worktree 'backend/x' not found" {
 		t.Errorf("Resolve(backend/x) = %v, want worktree 'backend/x' not found", err)
-	}
-	lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
-	if len(lines) != 2 || !strings.Contains(lines[0], "backend/x") || !strings.Contains(lines[1], "backend/x") {
-		t.Errorf("logged:\n%s\nwant one line naming backend/x for List and one for Resolve", logged.String())
 	}
 }
 
