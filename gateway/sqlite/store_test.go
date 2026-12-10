@@ -119,7 +119,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	for _, table := range []string{"task", "worktree", "pane", "status_events", "setup_run"} {
+	for _, table := range []string{"task", "worktree", "pane", "event", "setup_run", "agent", "conversation", "status", "status_history"} {
 		var name string
 		err := st.DB.QueryRow("SELECT name FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&name)
 		if err != nil {
@@ -202,7 +202,7 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO pane (id, task_id, title) VALUES (?, 's1', ?)", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO pane (id, task_id, window) VALUES (?, 's1', ?)", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -715,4 +715,187 @@ func TestMigration10SplitsPanes(t *testing.T) {
 		t.Error("foreign_key_check reports a violation after the copy")
 	}
 	fk.Close()
+}
+
+// count is the number of rows in table.
+func count(t *testing.T, st *Store, table string) int {
+	t.Helper()
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
+		t.Fatalf("counting %s: %v", table, err)
+	}
+	return n
+}
+
+func TestMigration11LeavesPanesWithItsOwnColumns(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 10)
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
+			VALUES ('w1', 't1', 'github.com/x/backend', 'backend', 'a', '/wt/a', 'now')`,
+		// Inserted out of id order: the picker lists panes by rowid.
+		`INSERT INTO pane (id, task_id, tmux_pane, window, agent, status, status_since, title, agent_session_id, resume_command)
+			VALUES ('zlive', 't1', '%1', '@1', 'claude', 'working', '2026-12-09T10:00:00.000000000Z', 'a name', 's1', '["claude"]')`,
+		"INSERT INTO pane (id, task_id, tmux_pane, window, agent) VALUES ('stopped', 't1', NULL, '@1', 'claude')",
+		"INSERT INTO pane (id, task_id, tmux_pane, window, agent) VALUES ('asetup', 't1', '%2', '@2', 'setup')",
+		"INSERT INTO pane (id, task_id, tmux_pane, window, agent) VALUES ('old', 't1', NULL, '@2', 'setup')",
+		`INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES
+			('zlive', 't1', 'zlive', 'claude', '2026-12-09T10:00:00.000000000Z'),
+			('stopped', 't1', 'stopped', 'claude', '2026-12-09T09:00:00.000000000Z')`,
+		`INSERT INTO conversation (agent_id, session_id, name, started_at)
+			VALUES ('zlive', 's1', 'a name', '2026-12-09T10:00:00.000000000Z')`,
+		`INSERT INTO status (agent_id, status, since) VALUES ('zlive', 'working', '2026-12-09T10:00:00.000000000Z')`,
+		// Run 1 ran in old, then its retry window asetup; run 2 only in asetup;
+		// run 3 has no history.
+		`INSERT INTO setup_run (id, worktree_id, started_at, log_path) VALUES
+			(1, 'w1', '2026-12-09T08:00:00.000000000Z', '/l/1'),
+			(2, 'w1', '2026-12-09T08:30:00.000000000Z', '/l/2'),
+			(3, 'w1', '2026-12-09T08:40:00.000000000Z', '/l/3')`,
+		`INSERT INTO status (setup_run_id, status, since) VALUES (2, 'needs_you', '2026-12-09T08:31:00.000000000Z')`,
+		`INSERT INTO status_history (id, agent_id, setup_run_id, pane_id, task, at, to_status, origin) VALUES
+			(10, NULL, 1, 'asetup', 'backend/a', '2026-12-09T08:20:00.000000000Z', 'working', 'setup'),
+			(11, NULL, 1, 'old', 'backend/a', '2026-12-09T08:10:00.000000000Z', 'working', 'setup'),
+			(12, NULL, 2, 'old', 'backend/a', '2026-12-09T08:31:00.000000000Z', 'working', 'setup'),
+			(13, NULL, 2, 'asetup', 'backend/a', '2026-12-09T08:31:00.000000000Z', 'needs_you', 'setup'),
+			(14, 'zlive', NULL, 'zlive', 'backend/a', '2026-12-09T10:00:00.000000000Z', 'working', 'hook')`,
+		`INSERT INTO status_events (pane_id, at, to_status, source, task)
+			VALUES ('zlive', '2026-12-09T10:00:00.000000000Z', 'working', 'hook', 'backend/a')`,
+	)
+	before := map[string]int{}
+	for _, table := range []string{"task", "worktree", "pane", "agent", "conversation", "status", "status_history", "setup_run"} {
+		before[table] = count(t, st, table)
+	}
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	rows, err := st.DB.Query("SELECT name FROM pragma_table_info('pane') ORDER BY cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cols []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		cols = append(cols, c)
+	}
+	rows.Close()
+	if strings.Join(cols, ",") != "id,task_id,tmux_pane,window" {
+		t.Errorf("pane's columns = %v, want id, task_id, tmux_pane, window", cols)
+	}
+	if tableExists(st, "status_events") {
+		t.Error("status_events still there")
+	}
+	for table, want := range before {
+		if got := count(t, st, table); got != want {
+			t.Errorf("rows in %s = %d, want %d as before migration 11", table, got, want)
+		}
+	}
+
+	// Dropping the old pane table deleted nothing through foreign keys: the
+	// agents keep their panes.
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM agent WHERE pane_id = id").Scan(&n); err != nil || n != 2 {
+		t.Errorf("agents still in their pane = %d, %v; want 2", n, err)
+	}
+	var order []string
+	prow, err := st.DB.Query("SELECT id || ' ' || COALESCE(tmux_pane, '-') || ' ' || window FROM pane ORDER BY rowid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for prow.Next() {
+		var s string
+		if err := prow.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		order = append(order, s)
+	}
+	prow.Close()
+	if got := strings.Join(order, ", "); got != "zlive %1 @1, stopped - @1, asetup %2 @2, old - @2" {
+		t.Errorf("panes by rowid = %s; want them kept in their order", got)
+	}
+	var parent, onDelete string
+	if err := st.DB.QueryRow(`SELECT "table", on_delete FROM pragma_foreign_key_list('pane') WHERE "from" = 'task_id'`).Scan(&parent, &onDelete); err != nil ||
+		parent != "task" || onDelete != "CASCADE" {
+		t.Errorf("pane.task_id references %q on delete %q, %v; want task, CASCADE", parent, onDelete, err)
+	}
+	if err := st.DB.QueryRow(`SELECT "table" FROM pragma_foreign_key_list('agent') WHERE "from" = 'pane_id'`).Scan(&parent); err != nil || parent != "pane" {
+		t.Errorf("agent.pane_id references %q, %v; want pane", parent, err)
+	}
+	for _, index := range []string{"panes_task", "status_history_pane"} {
+		if !indexExists(st, index) {
+			t.Errorf("no index %s", index)
+		}
+	}
+
+	// Each setup run records the pane of its newest history row; on the same
+	// time, the later row's.
+	for run, want := range map[int]string{1: "asetup", 2: "asetup", 3: ""} {
+		var pane string
+		if err := st.DB.QueryRow("SELECT COALESCE(pane_id, '') FROM setup_run WHERE id = ?", run).Scan(&pane); err != nil || pane != want {
+			t.Errorf("setup run %d's pane = %q, %v; want %q", run, pane, err, want)
+		}
+	}
+
+	fk, err := st.DB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fk.Next() {
+		t.Error("foreign_key_check reports a violation after migration 11")
+	}
+	fk.Close()
+
+	// The task still takes its panes with it.
+	execAll(t, st, "DELETE FROM worktree WHERE id = 'w1'", "DELETE FROM task WHERE id = 't1'")
+	if got := count(t, st, "pane"); got != 0 {
+		t.Errorf("%d panes left after their task was deleted", got)
+	}
+}
+
+// A migration that would leave a reference broken is refused, and the
+// connections it ran on check foreign keys again.
+func TestAMigrationThatBreaksAReferenceIsRefused(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		"INSERT INTO pane (id, task_id) VALUES ('p1', 't1')")
+	st.Close()
+
+	all := migrations
+	migrations = append(append([]migration{}, all...), migration{len(all) + 1, "breaks-a-reference", "DELETE FROM task"})
+	_, err = Open(p)
+	migrations = all
+	if err == nil || !strings.Contains(err.Error(), "of pane referring to a missing task row") {
+		t.Fatalf("Open = %v, want the broken reference refused", err)
+	}
+
+	st, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got := count(t, st, "task"); got != 1 {
+		t.Errorf("tasks = %d, want the refused migration's delete undone", got)
+	}
+	conn, err := st.DB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var on int
+	if err := conn.QueryRowContext(t.Context(), "PRAGMA foreign_keys").Scan(&on); err != nil || on != 1 {
+		t.Errorf("foreign_keys on the migrations' connection = %d, %v; want 1", on, err)
+	}
 }

@@ -7,7 +7,9 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net/url"
@@ -266,9 +268,30 @@ func (s *Store) checkHistory() error {
 }
 
 // apply runs one migration in its own transaction, unless another process
-// already recorded it.
+// already recorded it. It runs with foreign keys off, as SQLite's procedure
+// for changing a table asks: dropping a table that others reference then
+// deletes nothing through their ON DELETE actions. Before it commits,
+// foreign_key_check must find every reference intact.
 func (s *Store) apply(m migration) error {
-	tx, err := s.DB.Begin() // BEGIN IMMEDIATE, from _txlock
+	ctx := context.Background()
+	// The pragma is per connection and can't change inside a transaction,
+	// so the migration holds one connection from before it begins.
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return err
+	}
+	defer func() {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+			// A connection with foreign keys off mustn't go back to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil) // BEGIN IMMEDIATE, from _txlock
 	if err != nil {
 		return err
 	}
@@ -283,10 +306,34 @@ func (s *Store) apply(m migration) error {
 	if _, err := tx.Exec(m.sql); err != nil {
 		return err
 	}
+	if err := checkForeignKeys(tx); err != nil {
+		return err
+	}
 	if _, err := tx.Exec("INSERT INTO migration (id, name, applied_at) VALUES (?, ?, ?)", m.id, m.name, Now()); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// checkForeignKeys fails on the first row whose reference
+// foreign_key_check finds broken.
+func checkForeignKeys(tx *sql.Tx) error {
+	rows, err := tx.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var table, parent string
+		var rowid sql.NullInt64
+		var fk int
+		if err := rows.Scan(&table, &rowid, &parent, &fk); err != nil {
+			return err
+		}
+		return fmt.Errorf("it would leave row %d of %s referring to a missing %s row; nothing was changed",
+			rowid.Int64, table, parent)
+	}
+	return rows.Err()
 }
 
 // NewerSchema reports that a newer wisp has migrated the database since this

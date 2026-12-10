@@ -244,4 +244,37 @@ INSERT INTO status_history (id, agent_id, pane_id, task, at, from_status, to_sta
 SELECT e.id, a.id, e.pane_id, e.task, e.at, e.from_status, e.to_status, e.reason, e.source
 FROM status_events e LEFT JOIN agent a ON a.id = e.pane_id;
 `},
+	{11, "pane-columns-moved", `
+-- pane keeps only its own columns: the rest moved to agent, conversation
+-- and status in migration 10. SQLite's way to drop columns: build the new
+-- table, copy the rows with their rowids (the picker lists panes in rowid
+-- order), drop the old one and rename the new one. The runner has foreign
+-- keys off, so dropping pane doesn't set agent.pane_id to NULL; agent's
+-- reference names pane, which is the new table once it's renamed.
+CREATE TABLE pane_new (
+  id        TEXT PRIMARY KEY,               -- tmux option @ws_pane
+  task_id   TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+  tmux_pane TEXT,                           -- %N while live
+  window    TEXT
+);
+INSERT INTO pane_new (rowid, id, task_id, tmux_pane, window)
+  SELECT rowid, id, task_id, tmux_pane, window FROM pane;
+DROP TABLE pane;
+ALTER TABLE pane_new RENAME TO pane;
+CREATE INDEX panes_task ON pane(task_id);
+
+-- Its rows were copied to status_history in migration 10.
+DROP TABLE status_events;
+
+-- A setup run records the window it runs in, so a setup window finds its
+-- latest run without reading history. Earlier runs take the pane of their
+-- newest history row.
+ALTER TABLE setup_run ADD COLUMN pane_id TEXT;
+UPDATE setup_run SET pane_id = (
+  SELECT h.pane_id FROM status_history h WHERE h.setup_run_id = setup_run.id
+  ORDER BY h.at DESC, h.id DESC LIMIT 1);
+
+-- LastUsed, and Events for a pane with no agent or run, read a pane's history.
+CREATE INDEX status_history_pane ON status_history(pane_id, at);
+`},
 }
