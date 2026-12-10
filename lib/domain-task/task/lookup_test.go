@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+
+	"wisp/lib/gateway/sqlite"
 )
 
 func TestGetAndFindTask(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorktree("backend", "feat"))
-	if _, err := st.DB.Exec("UPDATE task SET number = 7 WHERE id = ?", w.TaskID); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO port_block (task_id, number, assigned_at) VALUES (?, 7, ?)", w.TaskID, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 

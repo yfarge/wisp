@@ -6,6 +6,7 @@ import (
 	"time"
 
 	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-task/task"
 )
 
 // wisp info says what the picker says of a setup: one that died with tmux
@@ -38,5 +39,27 @@ func TestNumberLineShowsThePortBlock(t *testing.T) {
 		if got := numberLine(n); got != want {
 			t.Errorf("numberLine(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+// A task whose setup never ran has no number: the lookups say 0, info says
+// so and its sessions get no WISP_NUMBER.
+func TestATaskWhoseSetupNeverRanHasNoNumber(t *testing.T) {
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "ENG-1")
+
+	got, err := task.GetTask(st, w.TaskID)
+	if err != nil || got.Number != 0 {
+		t.Fatalf("GetTask = %+v, %v; want number 0", got, err)
+	}
+	members, err := task.Members(st, w.TaskID)
+	if err != nil || len(members) != 1 || members[0].Number != 0 {
+		t.Fatalf("Members = %+v, %v; want one worktree with number 0", members, err)
+	}
+	if got := numberLine(members[0].Number); got != "none yet (given at first setup)" {
+		t.Errorf("numberLine = %q", got)
+	}
+	if env := sessionEnv(members); env["WISP_NUMBER"] != "" {
+		t.Errorf("sessionEnv = %v, want no WISP_NUMBER", env)
 	}
 }

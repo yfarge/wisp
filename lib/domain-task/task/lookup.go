@@ -14,14 +14,15 @@ type Task struct {
 	ID     string
 	Name   string // the tmux session's name
 	Folder string
-	Number int    // WISP_NUMBER, given at first setup; 0 until then
+	Number int    // WISP_NUMBER, from port_block; 0 until the first setup
 	About  string // the one-line outcome; empty until set
 }
 
-// GetTask reads a task by its id.
+// GetTask reads a task by its id. The number is read from ports' table,
+// port_block, until the composer (stage 5).
 func GetTask(st *sqlite.Store, id string) (*Task, error) {
 	t := &Task{ID: id}
-	err := st.DB.QueryRow("SELECT tmux_name, folder, COALESCE(number, 0), COALESCE(about, '') FROM task WHERE id = ?", id).
+	err := st.DB.QueryRow("SELECT tmux_name, folder, COALESCE((SELECT number FROM port_block WHERE task_id = task.id), 0), COALESCE(about, '') FROM task WHERE id = ?", id).
 		Scan(&t.Name, &t.Folder, &t.Number, &t.About)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("no task with id %s: %w", id, err)
@@ -35,7 +36,7 @@ func GetTask(st *sqlite.Store, id string) (*Task, error) {
 // FindTask reads a task by its name, which is its tmux session's name.
 func FindTask(st *sqlite.Store, name string) (*Task, error) {
 	t := &Task{Name: name}
-	err := st.DB.QueryRow("SELECT id, folder, COALESCE(number, 0), COALESCE(about, '') FROM task WHERE tmux_name = ?", name).
+	err := st.DB.QueryRow("SELECT id, folder, COALESCE((SELECT number FROM port_block WHERE task_id = task.id), 0), COALESCE(about, '') FROM task WHERE tmux_name = ?", name).
 		Scan(&t.ID, &t.Folder, &t.Number, &t.About)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("no task called %s: %w", name, err)

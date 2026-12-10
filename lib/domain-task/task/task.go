@@ -135,8 +135,10 @@ func Members(st *sqlite.Store, taskID string) ([]*Worktree, error) {
 	return query(st, "WHERE task_id = ?", taskID)
 }
 
+// The number is read from ports' table, port_block, until the composer
+// (stage 5).
 const columns = `id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at,
-	(SELECT COALESCE(number, 0) FROM task WHERE task.id = worktree.task_id),
+	COALESCE((SELECT number FROM port_block WHERE port_block.task_id = worktree.task_id), 0),
 	COALESCE(last_activity_at, ''),
 	(SELECT tmux_name FROM task WHERE task.id = worktree.task_id),
 	(SELECT folder FROM task WHERE task.id = worktree.task_id),

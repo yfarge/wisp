@@ -15,6 +15,7 @@ import (
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/trash"
@@ -537,6 +538,9 @@ func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
 	}
 	if taskGone {
 		if err := session.Delete(tx, w.TaskID); err != nil {
+			return err
+		}
+		if err := ports.Free(tx, w.TaskID); err != nil {
 			return err
 		}
 	}
