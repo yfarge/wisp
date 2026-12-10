@@ -48,3 +48,16 @@ func TestDaemonIsHidden(t *testing.T) {
 		t.Error("_daemon isn't a background command")
 	}
 }
+
+// wisp _daemon opens no database and must not exit before it serves, so it
+// doesn't move ws's old state, which can os.Exit(0) on a failed move.
+func TestOnlyTheDaemonSkipsMovingWsState(t *testing.T) {
+	if movesWsState([]string{"_daemon"}) {
+		t.Error("wisp _daemon moves ws's state")
+	}
+	for _, args := range [][]string{nil, {"list"}, {"_hook"}, {"daemon", "status"}} {
+		if !movesWsState(args) {
+			t.Errorf("wisp %q doesn't move ws's state", args)
+		}
+	}
+}

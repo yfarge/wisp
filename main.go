@@ -47,10 +47,19 @@ func isBackground(args []string) bool {
 	return len(args) > 0 && background[args[0]]
 }
 
+// movesWsState reports whether the command first moves ws's old state.
+// wisp _daemon doesn't: it opens no database, and a failed move can end a
+// background command with os.Exit(0) before the daemon serves.
+func movesWsState(args []string) bool {
+	return len(args) == 0 || args[0] != "_daemon"
+}
+
 func main() {
 	filtered, verbose := takeVerbose(os.Args[1:])
 	log.Init(verbose)
-	command.MoveFromWs(isBackground(filtered))
+	if movesWsState(filtered) {
+		command.MoveFromWs(isBackground(filtered))
+	}
 	if command.HandleComplete() {
 		return
 	}
