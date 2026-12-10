@@ -1,4 +1,3 @@
-// worktree/worktree_test.go
 package worktree
 
 import (

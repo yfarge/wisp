@@ -85,6 +85,7 @@ graph TD
   domain-session --> domain-platform-config
   domain-session --> domain-platform-events
   domain-session --> domain-platform-policy
+  domain-session --> domain-repo
   domain-setup --> domain-platform-config
   domain-setup --> domain-platform-events
   domain-setup --> domain-platform-policy

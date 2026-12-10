@@ -15,7 +15,7 @@ allow:
   domain-task: [domain-worktree, domain-session, domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
   domain-setup: [domain-worktree, domain-session, domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
   domain-worktree: [domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
-  domain-session: [domain-platform-config, domain-platform-policy, domain-platform-events]
+  domain-session: [domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
   domain-repo: [domain-platform-config, domain-platform-policy, domain-platform-events]
   domain-platform-workflow: [domain-platform-events, domain-platform-config, domain-platform-policy]
   domain-platform-notification: [domain-platform-events, domain-platform-config, domain-platform-policy]
