@@ -21,13 +21,13 @@ import (
 	"wisp/common/timefmt"
 )
 
-// Store is an open wisp.db.
 // Execer is what a write runs through: the database, or a transaction the
 // write belongs to.
 type Execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
+// Store is an open wisp.db.
 type Store struct {
 	DB   *sql.DB
 	Path string
