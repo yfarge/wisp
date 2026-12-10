@@ -523,8 +523,8 @@ func removeEmptyDirs(dir string) {
 	os.Remove(dir) // fails, as it should, unless it's empty
 }
 
-// deleteRecords removes a worktree's records in one transaction: the
-// worktree, and the task with its session (and so its snapshot) when it
+// deleteRecords removes a worktree's records in one transaction: its setup
+// runs, the worktree, and the task with its session (and so its snapshot) when it
 // was the task's last.
 func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
 	tx, err := st.DB.Begin()
@@ -532,6 +532,9 @@ func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	if err := setupruns.DeleteFor(tx, w.ID); err != nil {
+		return err
+	}
 	taskGone, err := task.Delete(tx, w)
 	if err != nil {
 		return err

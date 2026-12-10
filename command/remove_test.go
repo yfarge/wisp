@@ -129,3 +129,76 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 		t.Errorf("%d port blocks after one of two worktrees went, want the task's 1", n)
 	}
 }
+
+// setupRunCount counts a worktree's setup runs.
+func setupRunCount(t *testing.T, st *sqlite.Store, worktreeID string) int {
+	t.Helper()
+	var n int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM setup_run WHERE worktree_id = ?`, worktreeID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
+	st := openTestStore(t)
+	a := addTaskWorktree(t, st, "backend", "ENG-1")
+	dir := filepath.Dir(a.Path)
+	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
+	if err := addRecords(st, b, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []*task.Worktree{a, b} {
+		if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := deleteRecords(st, a); err != nil {
+		t.Fatal(err)
+	}
+	if n := setupRunCount(t, st, a.ID); n != 0 {
+		t.Errorf("removed worktree has %d runs, want 0", n)
+	}
+	if n := setupRunCount(t, st, b.ID); n != 1 {
+		t.Errorf("the other worktree has %d runs, want 1", n)
+	}
+}
+
+func TestDeleteRecordsKeepsEverythingWhenAPartFails(t *testing.T) {
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`CREATE TRIGGER fail_session_delete BEFORE DELETE ON session
+		BEGIN SELECT RAISE(ABORT, 'test'); END`); err != nil {
+		t.Fatal(err)
+	}
+	count := func(query string) int {
+		t.Helper()
+		var n int
+		if err := st.DB.QueryRow(query, w.TaskID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	counts := func() [4]int {
+		return [4]int{
+			setupRunCount(t, st, w.ID),
+			count(`SELECT COUNT(*) FROM worktree WHERE task_id = ?`),
+			count(`SELECT COUNT(*) FROM task WHERE id = ?`),
+			portBlocks(t, st, w.TaskID),
+		}
+	}
+	before := counts()
+	if before != [4]int{1, 1, 1, 1} {
+		t.Fatalf("setup: run, worktree, task, port block counts = %v", before)
+	}
+	err := deleteRecords(st, w)
+	if err == nil || !strings.Contains(err.Error(), "test") {
+		t.Fatalf("deleteRecords error = %v, want one containing 'test'", err)
+	}
+	if after := counts(); after != before {
+		t.Errorf("counts after the failure = %v, want %v", after, before)
+	}
+}

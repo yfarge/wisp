@@ -221,13 +221,11 @@ func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 // List returns every worktree, sorted by qualified name.
 func List(st *sqlite.Store) ([]*Worktree, error) { return query(st, "") }
 
-// Delete removes the worktree's rows, and its task row once no worktree
-// uses it, in the caller's transaction. taskGone says the task went, and
+// Delete removes the worktree's row, and its task row once no worktree
+// uses it, in the caller's transaction. The caller deletes the worktree's
+// setup runs first (runs.DeleteFor). taskGone says the task went, and
 // the caller deletes the task's session with it.
 func Delete(tx sqlite.Tx, w *Worktree) (taskGone bool, err error) {
-	if _, err := tx.Exec("DELETE FROM setup_run WHERE worktree_id = ?", w.ID); err != nil {
-		return false, err
-	}
 	if _, err := tx.Exec("DELETE FROM worktree WHERE id = ?", w.ID); err != nil {
 		return false, err
 	}
