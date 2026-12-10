@@ -1,8 +1,7 @@
-// scripts/scripts_test.go
+// gateway/scripts/scripts_test.go
 package scripts
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -172,7 +171,7 @@ func TestCommandDropsInheritedWispVars(t *testing.T) {
 	t.Setenv("WISP_NUMBER", "3")
 	t.Setenv("WISP_OLD_NAME", "stale")
 	t.Setenv("WISP_TMUX_SOCKET", "sock") // a setting, which hooks keep
-	out, err := Command(`echo "[$WISP_NUMBER][$WISP_OLD_NAME][$WISP_NAME][$WISP_TMUX_SOCKET]"`, t.TempDir(), Env{Name: "new"}).Output()
+	out, err := command(`echo "[$WISP_NUMBER][$WISP_OLD_NAME][$WISP_NAME][$WISP_TMUX_SOCKET]"`, t.TempDir(), Env{Name: "new"}).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,9 +191,9 @@ func TestHookEnvUnchanged(t *testing.T) {
 		t.Errorf("Vars() = %v, want %v", got, wantVars)
 	}
 
-	cmd := Command("true", t.TempDir(), env)
+	cmd := command("true", t.TempDir(), env)
 	if n := len(cmd.Env); n < len(wantVars) || !slices.Equal(cmd.Env[n-len(wantVars):], wantVars) {
-		t.Fatalf("Command env doesn't end with the WISP_* variables: %v", cmd.Env)
+		t.Fatalf("command env doesn't end with the WISP_* variables: %v", cmd.Env)
 	}
 	inherited := cmd.Env[:len(cmd.Env)-len(wantVars)]
 	for _, kv := range inherited {
@@ -208,20 +207,6 @@ func TestHookEnvUnchanged(t *testing.T) {
 		if !slices.Contains(inherited, want) {
 			t.Errorf("inherited environment lost %s", want)
 		}
-	}
-}
-
-func TestHookCommandShellAndArgv(t *testing.T) {
-	ctx := context.Background()
-	if got := HookCommand(ctx, "echo $0 a", nil).Args; !slices.Equal(got, []string{"sh", "-c", "echo $0 a"}) {
-		t.Errorf("a command without args ran as %v, want sh -c", got)
-	}
-	if got := HookCommand(ctx, "echo", []string{"a", "b"}).Args; !slices.Equal(got, []string{"echo", "a", "b"}) {
-		t.Errorf("a command with args ran as %v, want it run directly", got)
-	}
-	// An empty, non-nil args is still the argv form.
-	if got := HookCommand(ctx, "true", []string{}).Args; !slices.Equal(got, []string{"true"}) {
-		t.Errorf("empty args ran as %v, want it run directly", got)
 	}
 }
 

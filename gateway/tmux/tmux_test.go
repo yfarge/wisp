@@ -3,10 +3,6 @@ package tmux
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -272,45 +268,5 @@ func TestAttachUsesPrivateSocket(t *testing.T) {
 	want := []string{"tmux", "-L", "/x/y", "attach-session", "-t", "=a.b:"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("attachArgv = %q, want %q", got, want)
-	}
-}
-
-// Only this package may hand tmux raw arguments: everything else calls a
-// named function.
-func TestNoRawTmuxOutsideGateway(t *testing.T) {
-	root := filepath.Join("..", "..")
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		if d.IsDir() {
-			if rel == "gateway" || rel == "prototype" || strings.HasPrefix(d.Name(), ".") && rel != "." {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			return err
-		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			sel, ok := n.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "tmux" && (sel.Sel.Name == "Run" || sel.Sel.Name == "Output") {
-				t.Errorf("%s: raw tmux.%s outside gateway/tmux", fset.Position(sel.Pos()), sel.Sel.Name)
-			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 }

@@ -4,14 +4,18 @@
 package scripts
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Env contains the environment variables passed to hook commands.
@@ -49,9 +53,9 @@ func Run(globalCmds, repoCmds []string, workdir string, env Env) error {
 	return nil
 }
 
-// Command builds the process for one hook or setup command: sh -c, behind
+// command builds the process for one hook or setup command: sh -c, behind
 // the exec prefix if one is set, in workdir, with the WISP_* variables.
-func Command(cmdStr, workdir string, env Env) *exec.Cmd {
+func command(cmdStr, workdir string, env Env) *exec.Cmd {
 	argv := append(strings.Fields(env.Exec), "sh", "-c", cmdStr)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = workdir
@@ -95,7 +99,7 @@ func (e Env) Vars() []string {
 }
 
 func runOne(cmdStr, workdir string, env Env) error {
-	cmd := Command(cmdStr, workdir, env)
+	cmd := command(cmdStr, workdir, env)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -104,15 +108,68 @@ func runOne(cmdStr, workdir string, env Env) error {
 	return nil
 }
 
-// HookCommand builds the process for a repo's hook command as Claude Code
-// would run it: through sh -c when args is nil, else the command itself
-// with args and no shell. The caller sets its directory, environment and
-// pipes.
-func HookCommand(ctx context.Context, command string, args []string) *exec.Cmd {
-	if args != nil {
-		return exec.CommandContext(ctx, command, args...)
+// RunCommand runs one setup command like a hook: sh -c, behind the exec
+// prefix if one is set, in workdir, with the WISP_* variables. Its output
+// goes to out and it has no stdin. The error is the command's own, so
+// ExitCode reads its exit code.
+func RunCommand(cmdStr, workdir string, env Env, out io.Writer) error {
+	cmd := command(cmdStr, workdir, env)
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.Stdin = nil
+	return cmd.Run()
+}
+
+// Hook is a repo's hook command as Claude Code would run it.
+type Hook struct {
+	// Command runs through sh -c when Args is nil, else it is the program
+	// itself, run with Args and no shell.
+	Command string
+	Args    []string
+	// Dir is the folder it runs in; CLAUDE_PROJECT_DIR is set to it.
+	Dir string
+	// Stdin is the call, as Claude Code would pipe it.
+	Stdin []byte
+	// Timeout must be positive.
+	Timeout time.Duration
+}
+
+// RunHook runs a repo's hook command and returns its exit code and output.
+// Past its timeout the hook and anything it started are killed, and it
+// fails with code 1 and "timed out after" on stderr. A hook that can't
+// start, or that a signal ended, also fails with code 1 and the error on
+// stderr.
+func RunHook(h Hook) (code int, stdout, stderr []byte) {
+	ctx, cancel := context.WithTimeout(context.Background(), h.Timeout)
+	defer cancel()
+	var cmd *exec.Cmd
+	if h.Args != nil {
+		cmd = exec.CommandContext(ctx, h.Command, h.Args...)
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", h.Command)
 	}
-	return exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Dir = h.Dir
+	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+h.Dir)
+	cmd.Stdin = bytes.NewReader(h.Stdin)
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
+	// Its own process group, so a timeout stops what it started too.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	err := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		fmt.Fprintf(&errBuf, "timed out after %v", h.Timeout)
+		return 1, outBuf.Bytes(), errBuf.Bytes()
+	}
+	c, isExit := ExitCode(err)
+	switch {
+	case err == nil:
+		return 0, outBuf.Bytes(), errBuf.Bytes()
+	case isExit && c >= 0:
+		return c, outBuf.Bytes(), errBuf.Bytes()
+	}
+	fmt.Fprintf(&errBuf, "%v", err)
+	return 1, outBuf.Bytes(), errBuf.Bytes()
 }
 
 // ExitCode is the exit code of a command that ran and failed. ok is false

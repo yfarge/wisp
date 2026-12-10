@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -70,7 +69,7 @@ func RunPick(args []string) {
 	if m.Restart() {
 		st.Close()
 		// The binary on disk is the newer wisp; run it in this process's place.
-		if err := syscall.Exec(self, os.Args, os.Environ()); err != nil {
+		if err := process.ReplaceSelf(); err != nil {
 			fatal("restarting the picker: %v", err)
 		}
 	}
@@ -336,12 +335,7 @@ func (a *pickActions) Create(from *pick.Item, name string) error {
 	if err != nil {
 		return fmt.Errorf("finding %s's repo: %v", from.Key, err)
 	}
-	cmd, err := process.StartSelf("add", "--no-attach", name)
-	if err != nil {
-		return err
-	}
-	cmd.Dir = filepath.Dir(strings.TrimSpace(string(out)))
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := process.RunSelfIn(filepath.Dir(strings.TrimSpace(string(out))), "add", "--no-attach", name); err != nil {
 		return fmt.Errorf("creating %s: %s", name, lastLine(string(out)))
 	}
 	return a.Switch(&pick.Item{Key: name, Live: true}, "")

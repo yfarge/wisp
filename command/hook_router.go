@@ -1,8 +1,6 @@
 package command
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"syscall"
 	"time"
 
 	"wisp/event"
@@ -244,30 +241,5 @@ func runRepoHook(command string, args []string, dir string, stdin []byte, timeou
 	if timeout <= 0 {
 		timeout = taskhook.DefaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := scripts.HookCommand(ctx, command, args)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+dir)
-	cmd.Stdin = bytes.NewReader(stdin)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	// Its own process group, so a timeout stops what it started too.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
-	err := cmd.Run()
-	if ctx.Err() == context.DeadlineExceeded {
-		fmt.Fprintf(&stderr, "timed out after %v", timeout)
-		return 1, stdout.Bytes(), stderr.Bytes()
-	}
-	code, isExit := scripts.ExitCode(err)
-	switch {
-	case err == nil:
-		return 0, stdout.Bytes(), stderr.Bytes()
-	case isExit && code >= 0:
-		return code, stdout.Bytes(), stderr.Bytes()
-	}
-	fmt.Fprintf(&stderr, "%v", err)
-	return 1, stdout.Bytes(), stderr.Bytes()
+	return scripts.RunHook(scripts.Hook{Command: command, Args: args, Dir: dir, Stdin: stdin, Timeout: timeout})
 }

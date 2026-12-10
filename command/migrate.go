@@ -1067,16 +1067,7 @@ func spawnDetached(args []string, logPath string) error {
 		return err
 	}
 	defer logFile.Close()
-	cmd, err := process.StartSelf(args...)
-	if err != nil {
-		return err
-	}
-	cmd.Stdout, cmd.Stderr = logFile, logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
+	return process.SpawnSelfDetached(args, logFile)
 }
 
 // RunMigrateTask is the internal `_migrate <task id> [client…]`: migrate's

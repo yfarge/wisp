@@ -77,10 +77,18 @@ func RunSelf(args ...string) ([]byte, error) {
 	return exec.Command(Self(), args...).CombinedOutput()
 }
 
-// StartSelf is a command that runs wisp itself with args, not yet started.
-// The caller sets its folder, output or environment, then runs it.
-func StartSelf(args ...string) (*exec.Cmd, error) {
-	return exec.Command(Self(), args...), nil
+// RunSelfIn runs wisp itself with args in dir and returns its combined
+// output.
+func RunSelfIn(dir string, args ...string) ([]byte, error) {
+	cmd := exec.Command(Self(), args...)
+	cmd.Dir = dir
+	return cmd.CombinedOutput()
+}
+
+// ReplaceSelf runs this wisp binary again in this process's place, with the
+// same arguments and environment. It returns only if that fails.
+func ReplaceSelf() error {
+	return syscall.Exec(Self(), os.Args, os.Environ())
 }
 
 // detachedCmd is argv in a session of its own, so it survives the
@@ -99,4 +107,23 @@ func SpawnDetached(argv []string) error {
 		return err
 	}
 	return cmd.Process.Release() // only errors if already released; the child runs on
+}
+
+// selfDetachedCmd is wisp itself with args in a session of its own, its
+// output going to log.
+func selfDetachedCmd(args []string, log *os.File) *exec.Cmd {
+	cmd := detachedCmd(append([]string{Self()}, args...))
+	cmd.Stdout, cmd.Stderr = log, log
+	return cmd
+}
+
+// SpawnSelfDetached starts wisp itself with args in a session of its own,
+// its output going to log, and lets it go. The caller may close log once
+// this returns.
+func SpawnSelfDetached(args []string, log *os.File) error {
+	cmd := selfDetachedCmd(args, log)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
 }

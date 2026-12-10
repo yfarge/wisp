@@ -107,10 +107,7 @@ func Execute(st *store.Store, id int64, cmds []string, env scripts.Env, out io.W
 	started := time.Now()
 	for _, c := range cmds {
 		fmt.Fprintf(w, "\n\033[1m▶ %s\033[0m\n", c)
-		cmd := scripts.Command(c, env.WorktreePath, env)
-		cmd.Stdout, cmd.Stderr = w, w
-		cmd.Stdin = nil
-		code = exitCode(cmd.Run(), w)
+		code = exitCode(scripts.RunCommand(c, env.WorktreePath, env, w), w)
 		if code != 0 {
 			fmt.Fprintf(w, "\n\033[31m✗ %s failed (exit %d)\033[0m\n", c, code)
 			break
