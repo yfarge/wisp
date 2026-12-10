@@ -223,15 +223,14 @@ type Listed struct {
 
 // List lists every live pane that has a status, with its agent's harness
 // and conversation. A pane's status is its open agent's, or for a setup
-// window, which has no agent, its latest setup run's: the rule
-// domain-status reads by. A setup run records no pane; the history rows
-// of its statuses do. List reads pane, agent, conversation, status and
-// status_history across their owners until the composer replaces it in
-// stage 5.
+// window, which has no agent, its latest setup run's, the newest run
+// recorded in the pane: the rule domain-status reads by. List reads pane,
+// agent, conversation, status and setup_run across their owners until the
+// composer replaces it in stage 5.
 func List(st *sqlite.Store) ([]Listed, error) {
 	rows, err := st.DB.Query(`WITH setup_pane AS (
-			SELECT pane_id, MAX(setup_run_id) AS run_id FROM status_history
-			WHERE setup_run_id IS NOT NULL GROUP BY pane_id)
+			SELECT pane_id, MAX(id) AS run_id FROM setup_run
+			WHERE pane_id IS NOT NULL GROUP BY pane_id)
 		SELECT p.id, p.task_id, p.tmux_pane, COALESCE(p.window, ''), COALESCE(a.harness, ''),
 		s.status, COALESCE(s.reason, ''), s.since, s.seen,
 		COALESCE(c.session_id, ''), COALESCE(c.transcript_path, ''), COALESCE(c.name, ''),

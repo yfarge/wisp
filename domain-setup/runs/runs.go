@@ -93,6 +93,14 @@ func Begin(st *sqlite.Store, t *Target) (int64, error) {
 	return id, tx.Commit()
 }
 
+// SetPane records the pane of the setup window run id runs in, as the
+// window starts it. A setup window's status shows the newest run recorded
+// in its pane.
+func SetPane(st *sqlite.Store, id int64, paneID string) error {
+	_, err := st.DB.Exec(`UPDATE setup_run SET pane_id = ? WHERE id = ?`, paneID, id)
+	return err
+}
+
 // Execute runs the commands of run id in order, each under a heading,
 // writing to out and to the run's log. It stops at the first failure. On
 // success it records the lockfile hashes. The returned error is for wisp's

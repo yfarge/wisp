@@ -45,14 +45,15 @@ func (f *fixture) setStatus(t *testing.T, agentID, status string) {
 	}
 }
 
-// setupStatus gives a pane a setup window's status: its setup run's, with
-// the history row that ties the run to the pane, as domain-status writes.
-func (f *fixture) setupStatus(t *testing.T, paneID, status string) {
+// setupStatus gives a pane a setup window's status: a setup run recorded
+// in the pane, as domain-setup writes, and the run's status, as
+// domain-status writes. It returns the run's id.
+func (f *fixture) setupStatus(t *testing.T, paneID, status string) int64 {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO worktree (id, task_id, name, repo, repo_name, path, created_at) VALUES ('w1', ?, 'feat', 'r', 'r', '/w', '2026-01-01T00:00:00Z')`, f.taskID); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT OR IGNORE INTO worktree (id, task_id, name, repo, repo_name, path, created_at) VALUES ('w1', ?, 'feat', 'r', 'r', '/w', '2026-01-01T00:00:00Z')`, f.taskID); err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES ('w1', ?, '/l')`, sqlite.Now())
+	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES ('w1', ?, '/l', ?)`, sqlite.Now(), paneID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +61,7 @@ func (f *fixture) setupStatus(t *testing.T, paneID, status string) {
 	if _, err := f.st.DB.Exec(`INSERT INTO status (setup_run_id, status, since) VALUES (?, ?, ?)`, run, status, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.DB.Exec(`INSERT INTO status_history (setup_run_id, pane_id, at, to_status, origin) VALUES (?, ?, ?, ?, 'setup')`,
-		run, paneID, sqlite.Now(), status); err != nil {
-		t.Fatal(err)
-	}
+	return run
 }
 
 // start starts an agent in a pane and returns its id.
@@ -270,7 +268,14 @@ func TestListListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 	id := f.start(t, "a", SourceStartup, "s1")
 	f.setStatus(t, id, "working")
 	f.setStatus(t, f.start(t, "gone", SourceStartup, ""), "done")
-	f.setupStatus(t, "setup", "working")
+	run := f.setupStatus(t, "setup", "working")
+	// A window whose history names the run, but which the run wasn't
+	// recorded in (its id was reused), doesn't show it.
+	f.register(t, "oldsetup", "%6", "@3")
+	if _, err := f.st.DB.Exec(`INSERT INTO status_history (setup_run_id, pane_id, at, to_status, origin) VALUES (?, 'oldsetup', ?, 'needs_you', 'setup')`,
+		run, sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
 	// An agent that ended no longer shows its status.
 	f.setStatus(t, f.start(t, "ended", SourceStartup, ""), "idle")
 	if err := End(f.st, "ended", time.Now()); err != nil {

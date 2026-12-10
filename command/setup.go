@@ -154,6 +154,14 @@ func runInWindow(id int64, name string) {
 
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Address())
 	pane := os.Getenv("TMUX_PANE")
+	// Each run the window starts records the window's pane: the window
+	// shows the status of the newest run recorded in it.
+	var paneID string
+	if pane != "" {
+		p, err := registerPane(st, pane)
+		logErr("registering the setup window's pane", err)
+		paneID = p.WsPane
+	}
 	// The status is the run's: a setup window has no agent. A retry is a
 	// new run, so it reads id as it is at each report.
 	setStatus := func(s status.Status, reason string) {
@@ -163,6 +171,9 @@ func runInWindow(id int64, name string) {
 		}
 	}
 	for {
+		if paneID != "" {
+			logErr("recording the setup window's pane", setupruns.SetPane(st, id, paneID))
+		}
 		setStatus(status.Working, "")
 		started := time.Now()
 		r, err := setupruns.Execute(st, id, cmds, env, os.Stdout)
@@ -243,7 +254,9 @@ func setupTarget(w *task.Worktree) *setupruns.Target {
 }
 
 // beginSetupRun records a setup run for w. It copies the number the run
-// assigned back to w, which setupEnv reads for WISP_NUMBER.
+// assigned back to w, which setupEnv reads for WISP_NUMBER. The new run
+// starts with no status, so the earlier runs' statuses go: a failed run's
+// needs you would otherwise stay behind it.
 func beginSetupRun(st *sqlite.Store, w *task.Worktree) (int64, error) {
 	t := setupTarget(w)
 	id, err := setupruns.Begin(st, t)
@@ -251,6 +264,7 @@ func beginSetupRun(st *sqlite.Store, w *task.Worktree) (int64, error) {
 		return 0, err
 	}
 	w.Number = t.Number
+	logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(st, id))
 	return id, nil
 }
 

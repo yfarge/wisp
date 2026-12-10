@@ -330,13 +330,13 @@ func Detach(st *sqlite.Store, paneID, source string) error {
 
 // paneStatus is SQL, two common table expressions, for the status each
 // pane shows. setup_pane is each setup window's pane and its latest setup
-// run: a setup run records no pane, but the history rows of its statuses
-// do. pane_status is a pane's status: its open agent's, or for a pane with
-// no open agent, its latest setup run's. status reads agent's table by a
-// join for it until the composer reads across owners in stage 5.
+// run, the newest run recorded in the pane. pane_status is a pane's status:
+// its open agent's, or for a pane with no open agent, its latest setup
+// run's. status reads agent's and setup_run's tables by joins for it until
+// the composer reads across owners in stage 5.
 const paneStatus = `setup_pane AS (
-		SELECT pane_id, MAX(setup_run_id) AS run_id FROM status_history
-		WHERE setup_run_id IS NOT NULL GROUP BY pane_id),
+		SELECT pane_id, MAX(id) AS run_id FROM setup_run
+		WHERE pane_id IS NOT NULL GROUP BY pane_id),
 	pane_status AS (
 		SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
 		FROM status s JOIN agent a ON a.id = s.agent_id
@@ -456,26 +456,31 @@ func Queue(st *sqlite.Store) ([]Entry, error) {
 // Events lists the most recent changes of a pane's status, newest first:
 // the history of its agent (the open one, else the one that left it last),
 // which a fresh start in the pane begins anew. A setup window shows its
-// latest setup run's, and a pane with neither the rows recorded in it.
+// latest setup run's rows in it, and a pane with neither the rows recorded
+// in it. A run's rows are also matched by pane: a run's id is freed when
+// its worktree is removed, and the history of the run that had it stays.
 func Events(st *sqlite.Store, paneID string, limit int) ([]Event, error) {
-	key, arg := `pane_id = ?`, any(paneID)
+	key, args := `pane_id = ?`, []any{paneID}
 	var agentID sql.NullString
 	if err := st.DB.QueryRow(`SELECT `+agent.LatestOf("?"), paneID).Scan(&agentID); err != nil {
 		return nil, err
 	}
 	if agentID.Valid {
-		key, arg = `agent_id = ?`, agentID.String
+		key, args = `agent_id = ?`, []any{agentID.String}
 	} else {
-		var run sql.NullInt64
-		if err := st.DB.QueryRow(`SELECT MAX(setup_run_id) FROM status_history WHERE pane_id = ?`, paneID).Scan(&run); err != nil {
+		// status reads setup_run's table, which domain-setup owns, until
+		// the composer reads across owners in stage 5.
+		var run int64
+		err := st.DB.QueryRow(`SELECT id FROM setup_run WHERE pane_id = ? ORDER BY id DESC LIMIT 1`, paneID).Scan(&run)
+		switch {
+		case err == nil:
+			key, args = `setup_run_id = ? AND pane_id = ?`, []any{run, paneID}
+		case !errors.Is(err, sql.ErrNoRows):
 			return nil, err
-		}
-		if run.Valid {
-			key, arg = `setup_run_id = ?`, run.Int64
 		}
 	}
 	rows, err := st.DB.Query(`SELECT COALESCE(pane_id, ''), at, COALESCE(from_status, ''), COALESCE(to_status, ''),
-		COALESCE(reason, ''), origin FROM status_history WHERE `+key+` ORDER BY id DESC LIMIT ?`, arg, limit)
+		COALESCE(reason, ''), origin FROM status_history WHERE `+key+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -505,6 +510,18 @@ func LastUsed(st *sqlite.Store, paneID string) time.Time {
 	}
 	t, _ := time.Parse(time.RFC3339Nano, at.String)
 	return t
+}
+
+// ClearEarlierRuns deletes the statuses of the setup runs of runID's
+// worktree that came before it. A new run starts with no status, and a
+// failed run's needs you, hidden behind it, would otherwise stay. It reads
+// setup_run's table, which domain-setup owns, until the composer reads
+// across owners in stage 5.
+func ClearEarlierRuns(st *sqlite.Store, runID int64) error {
+	_, err := st.DB.Exec(`DELETE FROM status WHERE setup_run_id IN (
+		SELECT id FROM setup_run
+		WHERE worktree_id = (SELECT worktree_id FROM setup_run WHERE id = ?) AND id < ?)`, runID, runID)
+	return err
 }
 
 // PruneEvents deletes status history older than Retention.

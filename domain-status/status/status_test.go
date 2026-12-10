@@ -95,10 +95,12 @@ func TestSetRecordsAnEventOnlyWhenTheStatusChanges(t *testing.T) {
 	}
 }
 
-// setupRun records a setup run of the fixture's worktree and returns its id.
-func (f *fixture) setupRun(t *testing.T) int64 {
+// setupRun records a setup run of the fixture's worktree in a setup
+// window's pane, as domain-setup does, and returns its id.
+func (f *fixture) setupRun(t *testing.T, paneID string) int64 {
 	t.Helper()
-	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES (?, ?, '/setup.log')`, f.ws.ID, sqlite.Now())
+	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', NULLIF(?, ''))`,
+		f.ws.ID, sqlite.Now(), paneID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +115,7 @@ func (f *fixture) setupRun(t *testing.T) int64 {
 func TestSetRegistersAnUnknownPane(t *testing.T) {
 	f := newFixture(t)
 	_, err := Set(f.st, Change{PaneID: "p9", SessionID: f.ws.TaskID, TmuxPane: "%9", Window: "@2", Status: Working,
-		Source: SourceSetup, SetupRunID: f.setupRun(t)})
+		Source: SourceSetup, SetupRunID: f.setupRun(t, "p9")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +391,7 @@ func TestAPanesAgentIsItsAgentsHarness(t *testing.T) {
 	}
 
 	f.register(t, "s1", "%2", "@2")
-	run := f.setupRun(t)
+	run := f.setupRun(t, "s1")
 	if _, err := Set(f.st, Change{PaneID: "s1", Status: Working, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +479,7 @@ func TestAFreshStartHasAFreshHistory(t *testing.T) {
 func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "s1", "%2", "@2")
-	run := f.setupRun(t)
+	run := f.setupRun(t, "s1")
 	setup := func(run int64, s Status, reason string) {
 		t.Helper()
 		if _, err := Set(f.st, Change{PaneID: "s1", Status: s, Reason: reason, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
@@ -509,7 +511,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 		t.Errorf("queue = %+v, want the setup window needing you", q)
 	}
 
-	next := f.setupRun(t)
+	next := f.setupRun(t, "s1")
 	setup(next, Working, "")
 	if p, _ := Get(f.st, "s1"); p.Status != Working || p.SetupRunID != next {
 		t.Errorf("after a retry, the setup window = %+v, want run %d working", p, next)
@@ -535,7 +537,7 @@ func TestStatusesAcceptOneOwner(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, "p1", "%1", "@1")
 	a := f.start(t, "p1", agent.SourceStartup)
-	run := f.setupRun(t)
+	run := f.setupRun(t, "")
 	insert := func(agentID, runID any) error {
 		_, err := f.st.DB.Exec(`INSERT INTO status (agent_id, setup_run_id, status, since) VALUES (?, ?, 'working', ?)`, agentID, runID, sqlite.Now())
 		return err
@@ -551,5 +553,84 @@ func TestStatusesAcceptOneOwner(t *testing.T) {
 	}
 	if err := insert(nil, run); err != nil {
 		t.Errorf("a setup run's status: %v", err)
+	}
+}
+
+// A setup window's run is the newest run recorded in it. Removing a
+// worktree removes its runs, and a later run may take a freed id: the old
+// window then has no run, and only the new window shows the new run.
+func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
+	f := newFixture(t)
+	setup := func(paneID string, run int64, s Status, reason string) {
+		t.Helper()
+		if _, err := Set(f.st, Change{PaneID: paneID, Status: s, Reason: reason, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.register(t, "old", "%2", "@2")
+	run := f.setupRun(t, "old")
+	setup("old", run, Working, "")
+	setup("old", run, NeedsYou, ReasonSetupFailed)
+	if _, err := f.st.DB.Exec(`DELETE FROM setup_run WHERE worktree_id = ?`, f.ws.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	f.register(t, "new", "%3", "@3")
+	reused := f.setupRun(t, "new")
+	if reused != run {
+		t.Fatalf("the new run's id = %d, want the freed %d", reused, run)
+	}
+	setup("new", reused, Working, "")
+
+	if p, _ := Get(f.st, "old"); p == nil || p.Status != None || p.SetupRunID != 0 {
+		t.Errorf("the old window = %+v, want no run and no status", p)
+	}
+	for _, e := range f.events(t, "old") {
+		if e.PaneID != "old" {
+			t.Errorf("the old window's events include %+v, from another window", e)
+		}
+	}
+	if p, _ := Get(f.st, "new"); p == nil || p.Status != Working || p.SetupRunID != reused {
+		t.Errorf("the new window = %+v, want run %d working", p, reused)
+	}
+	if ev := f.events(t, "new"); len(ev) != 1 || ev[0].PaneID != "new" || ev[0].To != Working {
+		t.Errorf("the new window's events = %+v, want its run's none → working", ev)
+	}
+}
+
+// A new setup run of a worktree clears the statuses of its earlier runs, so
+// a failed run's needs you doesn't stay behind it. Other worktrees' runs
+// keep theirs.
+func TestANewSetupRunClearsTheEarlierRunsStatuses(t *testing.T) {
+	f := newFixture(t)
+	other := &task.Worktree{Name: "other", Repo: "github.com/acme/web", RepoName: "web", Path: t.TempDir()}
+	if err := task.Create(f.st, other); err != nil {
+		t.Fatal(err)
+	}
+	f.register(t, "s1", "%2", "@2")
+	f.register(t, "s2", "%3", "@3")
+	failed := f.setupRun(t, "s1")
+	if _, err := Set(f.st, Change{PaneID: "s1", Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: failed}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', 's2')`, other.ID, sqlite.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRun, _ := res.LastInsertId()
+	if _, err := Set(f.st, Change{PaneID: "s2", Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: otherRun}); err != nil {
+		t.Fatal(err)
+	}
+
+	retry := f.setupRun(t, "s1")
+	if err := ClearEarlierRuns(f.st, retry); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := f.st.DB.QueryRow(`SELECT COUNT(*) FROM status WHERE setup_run_id = ?`, failed).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the failed run's statuses = %d, %v; want none", n, err)
+	}
+	if err := f.st.DB.QueryRow(`SELECT COUNT(*) FROM status WHERE setup_run_id = ?`, otherRun).Scan(&n); err != nil || n != 1 {
+		t.Errorf("the other worktree's run's statuses = %d, %v; want its needs you kept", n, err)
 	}
 }

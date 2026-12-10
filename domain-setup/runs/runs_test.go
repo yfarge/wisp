@@ -323,3 +323,26 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 		t.Errorf("after remove: the next worktree got %d, want the freed 1", n)
 	}
 }
+
+// A setup window records its pane on each run it starts; another run keeps
+// its own.
+func TestSetPaneRecordsTheWindowARunsIn(t *testing.T) {
+	f := newFixture(t)
+	first, err := Begin(f.st, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := Begin(f.st, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetPane(f.st, retry, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]string{first: "", retry: "p1"} {
+		var pane string
+		if err := f.st.DB.QueryRow(`SELECT COALESCE(pane_id, '') FROM setup_run WHERE id = ?`, id).Scan(&pane); err != nil || pane != want {
+			t.Errorf("run %d's pane = %q, %v; want %q", id, pane, err, want)
+		}
+	}
+}
