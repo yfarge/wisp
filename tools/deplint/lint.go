@@ -10,7 +10,7 @@ const modulePrefix = "wisp/"
 
 // Violation is one broken rule. From and To are import paths or unit names.
 type Violation struct {
-	From, To, Why string
+	From, To, Reason string
 }
 
 // UnitOf returns the unit an import path belongs to. For packages inside a
@@ -74,13 +74,13 @@ func Lint(root Rules, domains map[string]Rules, pkgs []Package) []Violation {
 		_, found := root.allowedFor(unit)
 		if !found && !reported[unit] {
 			reported[unit] = true
-			vs = append(vs, Violation{From: unit, Why: "no rules for this unit"})
+			vs = append(vs, Violation{From: unit, Reason: "no rules for this unit"})
 		}
 		_, hasRulesFile := domains[unit]
 		missingFile := strings.HasPrefix(unit, "domain-") && !hasRulesFile
 		if missingFile && !reported["file:"+unit] {
 			reported["file:"+unit] = true
-			vs = append(vs, Violation{From: unit, Why: "no rules file"})
+			vs = append(vs, Violation{From: unit, Reason: "no rules file"})
 		}
 		for _, imp := range p.allImports() {
 			if imp == "os/exec" && !anyMatch(root.Exec, unit) {
@@ -89,8 +89,8 @@ func Lint(root Rules, domains map[string]Rules, pkgs []Package) []Violation {
 			if !isWisp(imp) || !found || missingFile {
 				continue
 			}
-			if why := importProblem(root, domains, unit, folder, imp); why != "" {
-				vs = append(vs, Violation{p.ImportPath, imp, why})
+			if reason := importProblem(root, domains, unit, folder, imp); reason != "" {
+				vs = append(vs, Violation{p.ImportPath, imp, reason})
 			}
 		}
 	}
@@ -192,7 +192,7 @@ func cycleViolations(r Rules, names []string, file string) []Violation {
 	}
 	for _, n := range names {
 		if state[n] == 0 && visit(n) {
-			return []Violation{{From: file, To: cycle[0], Why: "rules cycle: " + strings.Join(cycle, " -> ")}}
+			return []Violation{{From: file, To: cycle[0], Reason: "rules cycle: " + strings.Join(cycle, " -> ")}}
 		}
 	}
 	return nil

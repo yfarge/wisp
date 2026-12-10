@@ -12,11 +12,11 @@ func pkg(path string, imports ...string) Package {
 
 func allow(m map[string][]string) Rules { return Rules{Allow: m} }
 
-// whys returns the Why text of every violation, for simple assertions.
-func whys(vs []Violation) []string {
+// reasons returns the Reason text of every violation, for simple assertions.
+func reasons(vs []Violation) []string {
 	var out []string
 	for _, v := range vs {
-		out = append(out, v.Why)
+		out = append(out, v.Reason)
 	}
 	return out
 }
@@ -46,7 +46,7 @@ func TestUnitOf(t *testing.T) {
 func TestUnknownUnit(t *testing.T) {
 	root := allow(map[string][]string{"a": {"-"}})
 	vs := Lint(root, nil, []Package{pkg("wisp/a"), pkg("wisp/b")})
-	if len(vs) != 1 || vs[0].From != "b" || vs[0].Why != "no rules for this unit" {
+	if len(vs) != 1 || vs[0].From != "b" || vs[0].Reason != "no rules for this unit" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -56,7 +56,7 @@ func TestImportNotAllowed(t *testing.T) {
 	pkgs := []Package{pkg("wisp/a", "wisp/b", "wisp/c", "fmt"), pkg("wisp/b"), pkg("wisp/c")}
 	vs := Lint(root, nil, pkgs)
 	if len(vs) != 1 || vs[0].From != "wisp/a" || vs[0].To != "wisp/b" ||
-		vs[0].Why != "not allowed by .deplint.rules.yml" {
+		vs[0].Reason != "not allowed by .deplint.rules.yml" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -97,7 +97,7 @@ func TestGlobKeys(t *testing.T) {
 func TestDashNoneAllowsNothing(t *testing.T) {
 	root := allow(map[string][]string{"a": {"-"}, "b": {"-"}})
 	vs := Lint(root, nil, []Package{pkg("wisp/a", "wisp/b"), pkg("wisp/b")})
-	if len(vs) != 1 || vs[0].Why != "not allowed by .deplint.rules.yml" {
+	if len(vs) != 1 || vs[0].Reason != "not allowed by .deplint.rules.yml" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -129,7 +129,7 @@ func TestDomainFolderRule(t *testing.T) {
 	}
 	vs := Lint(root, domains, pkgs)
 	if len(vs) != 1 || vs[0].From != "wisp/domain-task/service" || vs[0].To != "wisp/domain-task/store" ||
-		vs[0].Why != "not allowed by domain-task/.deplint.rules.yml" {
+		vs[0].Reason != "not allowed by domain-task/.deplint.rules.yml" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -146,7 +146,7 @@ func TestDomainSameFolderAllowed(t *testing.T) {
 func TestRulesCycle(t *testing.T) {
 	root := allow(map[string][]string{"a": {"b"}, "b": {"a"}})
 	vs := Lint(root, nil, []Package{pkg("wisp/a"), pkg("wisp/b")})
-	if len(vs) != 1 || !strings.Contains(vs[0].Why, "a -> b -> a") {
+	if len(vs) != 1 || !strings.Contains(vs[0].Reason, "a -> b -> a") {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -154,7 +154,7 @@ func TestRulesCycle(t *testing.T) {
 func TestRulesCycleThroughGlobs(t *testing.T) {
 	root := allow(map[string][]string{"gateway/*": {"common/*"}, "common/*": {"gateway/*"}})
 	vs := Lint(root, nil, []Package{pkg("wisp/gateway/t"), pkg("wisp/common/l")})
-	if len(vs) != 1 || !strings.Contains(vs[0].Why, "rules cycle: common/l -> gateway/t -> common/l") {
+	if len(vs) != 1 || !strings.Contains(vs[0].Reason, "rules cycle: common/l -> gateway/t -> common/l") {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -163,7 +163,7 @@ func TestDomainRulesCycle(t *testing.T) {
 	root := allow(map[string][]string{"domain-task": {"-"}})
 	domains := map[string]Rules{"domain-task": allow(map[string][]string{"x": {"y"}, "y": {"x"}})}
 	vs := Lint(root, domains, []Package{pkg("wisp/domain-task/x"), pkg("wisp/domain-task/y")})
-	if len(vs) != 1 || !strings.Contains(vs[0].Why, "x -> y -> x") {
+	if len(vs) != 1 || !strings.Contains(vs[0].Reason, "x -> y -> x") {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -171,7 +171,7 @@ func TestDomainRulesCycle(t *testing.T) {
 func TestGatewaysNeverImportEachOther(t *testing.T) {
 	root := allow(map[string][]string{"gateway/a": {"gateway/b"}, "gateway/b": {"-"}})
 	vs := Lint(root, nil, []Package{pkg("wisp/gateway/a", "wisp/gateway/b"), pkg("wisp/gateway/b")})
-	if !slices.Equal(whys(vs), []string{"gateways never import each other"}) {
+	if !slices.Equal(reasons(vs), []string{"gateways never import each other"}) {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -188,7 +188,7 @@ func TestOnlyWispdImportsDomains(t *testing.T) {
 		pkg("wisp/domain-task/x"),
 	}
 	vs := Lint(root, map[string]Rules{"domain-task": {}}, pkgs)
-	if len(vs) != 1 || vs[0].From != "wisp/apps/cli" || vs[0].Why != "only wispd imports domains" {
+	if len(vs) != 1 || vs[0].From != "wisp/apps/cli" || vs[0].Reason != "only wispd imports domains" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -200,7 +200,7 @@ func TestExecOnlyInAllowedUnits(t *testing.T) {
 	}
 	pkgs := []Package{pkg("wisp/a", "os/exec"), pkg("wisp/gateway/tmux", "os/exec")}
 	vs := Lint(root, nil, pkgs)
-	if len(vs) != 1 || vs[0].From != "wisp/a" || vs[0].To != "os/exec" || vs[0].Why != "only gateways run commands" {
+	if len(vs) != 1 || vs[0].From != "wisp/a" || vs[0].To != "os/exec" || vs[0].Reason != "only gateways run commands" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -238,7 +238,7 @@ func TestUnknownUnitReportedOnce(t *testing.T) {
 	root := allow(map[string][]string{"a": {"-"}})
 	pkgs := []Package{pkg("wisp/b", "wisp/a", "wisp/c"), pkg("wisp/a")}
 	vs := Lint(root, nil, pkgs)
-	if len(vs) != 1 || vs[0].From != "b" || vs[0].Why != "no rules for this unit" {
+	if len(vs) != 1 || vs[0].From != "b" || vs[0].Reason != "no rules for this unit" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -250,7 +250,7 @@ func TestDomainWithoutRulesFile(t *testing.T) {
 		pkg("wisp/domain-x/b", "wisp/domain-x/a"),
 	}
 	vs := Lint(root, nil, pkgs)
-	if len(vs) != 1 || vs[0].From != "domain-x" || vs[0].To != "" || vs[0].Why != "no rules file" {
+	if len(vs) != 1 || vs[0].From != "domain-x" || vs[0].To != "" || vs[0].Reason != "no rules file" {
 		t.Fatalf("got %+v", vs)
 	}
 }
@@ -291,7 +291,7 @@ func TestTestImportsAreLintedLikeImports(t *testing.T) {
 		"external test":   {ImportPath: "wisp/a", XTestImports: []string{"wisp/b"}},
 	} {
 		vs := Lint(root, nil, []Package{p, pkg("wisp/b")})
-		if len(vs) != 1 || vs[0].From != "wisp/a" || vs[0].To != "wisp/b" || vs[0].Why != "not allowed by .deplint.rules.yml" {
+		if len(vs) != 1 || vs[0].From != "wisp/a" || vs[0].To != "wisp/b" || vs[0].Reason != "not allowed by .deplint.rules.yml" {
 			t.Errorf("%s: got %+v", name, vs)
 		}
 	}

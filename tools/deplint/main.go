@@ -48,9 +48,9 @@ func runLint(dir string) (int, error) {
 	vs := Lint(root, domains, pkgs)
 	for _, v := range vs {
 		if v.To == "" {
-			fmt.Printf("%s: %s\n", v.From, v.Why)
+			fmt.Printf("%s: %s\n", v.From, v.Reason)
 		} else {
-			fmt.Printf("%s imports %s: %s\n", v.From, v.To, v.Why)
+			fmt.Printf("%s imports %s: %s\n", v.From, v.To, v.Reason)
 		}
 	}
 	return len(vs), nil
