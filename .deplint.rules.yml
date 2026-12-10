@@ -2,7 +2,7 @@
 # names leave that out: lib/domain-task is domain-task, lib/gateway/git is
 # gateway/git.
 allow:
-  apps/wispd: [domain-*, wire, gateway/*, common/*]
+  apps/wispd: [domain-*, wire, client, gateway/*, common/*]
   apps/cli: [wire, client, common/*]
   apps/hooks: [wire, client, common/*]
   apps/picker: [wire, client, common/*]
