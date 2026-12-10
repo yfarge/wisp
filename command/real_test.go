@@ -6,18 +6,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"testing"
 
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 // TestRealDatabaseRestorable checks restore after a reboot against a copy of
 // a real database: WISP_TEST_DB names a file made with sqlite3's .backup,
 // from before migration 13. The named file is only read. The test migrates a
-// copy of it in a temporary folder, with a private tmux server (none, or the empty one WISP_TMUX_SOCKET names), and expects
-// restorable to return every session the old task columns call restorable:
+// copy of it in a temporary folder, with a private tmux server (none, or one
+// WISP_TMUX_SOCKET names that runs no wisp sessions), and expects restorable
+// to return every session the old task columns call restorable:
 // not stopped, and a snapshot from the newest server. A session it leaves
 // out must be one it reports as skipped.
 func TestRealDatabaseRestorable(t *testing.T) {
@@ -37,7 +40,12 @@ func TestRealDatabaseRestorable(t *testing.T) {
 		t.Setenv("WISP_TMUX_SOCKET", fmt.Sprintf("wisp-real-%d", os.Getpid()))
 	}
 
-	want := oldRestorable(t, p)
+	// The server restorable sees as current, so the oracle sees the same.
+	current, _ := tmux.DisplayMessage("", "#{start_time}")
+	want := oldRestorable(t, p, current)
+	if len(want) == 0 {
+		t.Fatal("the old task columns name no restorable session, so the check proves nothing")
+	}
 
 	st, err := sqlite.Open(p)
 	if err != nil {
@@ -65,7 +73,7 @@ func TestRealDatabaseRestorable(t *testing.T) {
 		}
 	}
 	for _, id := range got {
-		if !contains(want, id) {
+		if !slices.Contains(want, id) {
 			t.Errorf("restorable returned %s, which the old columns don't call restorable", id)
 		}
 	}
@@ -74,19 +82,11 @@ func TestRealDatabaseRestorable(t *testing.T) {
 	}
 }
 
-func contains(ids []string, id string) bool {
-	for _, x := range ids {
-		if x == id {
-			return true
-		}
-	}
-	return false
-}
-
 // oldRestorable reads the database at p, read-only and before migrating it,
 // and returns the ids of the tasks that aren't stopped and whose snapshot is
-// from the newest server. No tmux server runs, so no server is current.
-func oldRestorable(t *testing.T, p string) []string {
+// from the newest server that isn't current, the tmux server running now
+// (empty when none runs), as restorable finds it.
+func oldRestorable(t *testing.T, p, current string) []string {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+p+"?mode=ro")
 	if err != nil {
@@ -115,7 +115,7 @@ func oldRestorable(t *testing.T, p string) []string {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	newest := snapshot.LastDeadServer(snaps, "")
+	newest := snapshot.LastDeadServer(snaps, current)
 	var ids []string
 	for id, s := range snaps {
 		if !stopped[id] && s.Server == newest {
