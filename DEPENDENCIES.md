@@ -46,7 +46,9 @@ graph TD
   domain-agent --> domain-platform-config
   domain-agent --> domain-platform-events
   domain-agent --> domain-platform-policy
+  domain-agent --> domain-repo
   domain-agent --> domain-session
+  domain-agent --> domain-worktree
   domain-orchestration --> domain-agent
   domain-orchestration --> domain-platform-config
   domain-orchestration --> domain-platform-events
@@ -76,17 +78,24 @@ graph TD
   domain-setup --> domain-platform-config
   domain-setup --> domain-platform-events
   domain-setup --> domain-platform-policy
+  domain-setup --> domain-repo
+  domain-setup --> domain-session
   domain-setup --> domain-worktree
   domain-status --> domain-agent
   domain-status --> domain-platform-config
   domain-status --> domain-platform-events
   domain-status --> domain-platform-notification
   domain-status --> domain-platform-policy
+  domain-status --> domain-repo
   domain-status --> domain-session
   domain-status --> domain-setup
+  domain-status --> domain-task
+  domain-status --> domain-worktree
   domain-task --> domain-platform-config
   domain-task --> domain-platform-events
   domain-task --> domain-platform-policy
+  domain-task --> domain-repo
+  domain-task --> domain-session
   domain-task --> domain-worktree
   domain-worktree --> domain-platform-config
   domain-worktree --> domain-platform-events
