@@ -26,6 +26,7 @@ graph TD
   command --> domain-platform-policy
   command --> domain-repo
   command --> domain-session
+  command --> domain-setup
   command --> domain-worktree
   command --> event
   command --> gateway/claude
@@ -37,7 +38,6 @@ graph TD
   command --> gateway/tmux
   command --> log
   command --> pick
-  command --> setup
   command --> skill
   command --> status
   command --> task
@@ -125,9 +125,6 @@ graph TD
   pick --> status
   pick --> task
   scripts
-  setup --> gateway/scripts
-  setup --> gateway/sqlite
-  setup --> task
   skill
   status --> gateway/claude
   status --> gateway/sqlite

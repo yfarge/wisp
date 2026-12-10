@@ -13,12 +13,12 @@ import (
 	claudeh "wisp/domain-agent/harness/claude"
 	"wisp/domain-session/session"
 	"wisp/domain-session/snapshot"
+	setupruns "wisp/domain-setup/runs"
 	"wisp/gateway/claude"
 	"wisp/gateway/process"
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
-	"wisp/setup"
 	"wisp/status"
 	"wisp/task"
 )
@@ -748,7 +748,7 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 	}
 	runs := map[*task.Worktree]int64{}
 	for _, m := range members {
-		if setup.NeedsRerun(st, m.ID) {
+		if setupruns.NeedsRerun(st, m.ID) {
 			runs[m] = beginSetup(st, cfg, m)
 		}
 	}

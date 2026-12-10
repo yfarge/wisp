@@ -6,10 +6,10 @@ import (
 	"os"
 
 	"wisp/domain-session/session"
+	setupruns "wisp/domain-setup/runs"
 	"wisp/event"
 	"wisp/gateway/tmux"
 	"wisp/log"
-	"wisp/setup"
 	"wisp/task"
 )
 
@@ -88,7 +88,7 @@ func RunResume(args []string) {
 	// A running session whose last setup failed gets a fresh setup window,
 	// unless the failed one is still open with its retry key.
 	for _, m := range members {
-		if !built && setup.NeedsRerun(st, m.ID) && !tmux.WindowExists(sessionName, setupWindowName(m)) {
+		if !built && setupruns.NeedsRerun(st, m.ID) && !tmux.WindowExists(sessionName, setupWindowName(m)) {
 			if id := beginSetup(st, cfg, m); id != 0 {
 				if err := openSetupWindow(m, id); err != nil {
 					fatal("%v", err)

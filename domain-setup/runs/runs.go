@@ -1,7 +1,4 @@
-// Package setup runs a worktree's setup commands (pnpm install and the
-// like), records each run in setup_runs with a log, and answers whether
-// setup needs rerunning or has gone stale.
-package setup
+package runs
 
 import (
 	"crypto/sha256"
@@ -19,7 +16,6 @@ import (
 
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
-	"wisp/task"
 )
 
 // Keep is how many runs (and their logs) are kept per worktree.
@@ -48,15 +44,24 @@ func (r *Run) Succeeded() bool { return r.ExitCode != nil && *r.ExitCode == 0 }
 // LogDir is where setup logs go: logs/ beside wisp.db.
 func LogDir(st *sqlite.Store) string { return filepath.Join(filepath.Dir(st.Path), "logs") }
 
+// Target is the worktree a run is for.
+type Target struct {
+	ID     string // the worktree's id
+	TaskID string
+	Label  string // <repo>/<name>, as task.Worktree.Qualified()
+	Path   string
+	Number int // WISP_NUMBER; Begin fills it in
+}
+
 // Begin records a new run before it starts, so a run that dies half way
 // still shows as unfinished.
-func Begin(st *sqlite.Store, w *task.Worktree) (int64, error) {
+func Begin(st *sqlite.Store, t *Target) (int64, error) {
 	dir := LogDir(st)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
 	}
 	now := time.Now()
-	name := strings.ReplaceAll(w.Qualified(), "/", "--")
+	name := strings.ReplaceAll(t.Label, "/", "--")
 	logPath := filepath.Join(dir, fmt.Sprintf("setup-%s-%s-%s.log", name, now.Format("20060102-150405"), sqlite.NewID()))
 	tx, err := st.DB.Begin()
 	if err != nil {
@@ -68,15 +73,15 @@ func Begin(st *sqlite.Store, w *task.Worktree) (int64, error) {
 	if _, err := tx.Exec(`UPDATE tasks SET number = (
 		  SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM tasks WHERE number IS NOT NULL)
 		  WHERE n NOT IN (SELECT number FROM tasks WHERE number IS NOT NULL))
-		WHERE id = ? AND number IS NULL`, w.TaskID); err != nil {
+		WHERE id = ? AND number IS NULL`, t.TaskID); err != nil {
 		return 0, err
 	}
-	if err := tx.QueryRow(`SELECT COALESCE(number, 0) FROM tasks WHERE id = ?`, w.TaskID).Scan(&w.Number); err != nil {
+	if err := tx.QueryRow(`SELECT COALESCE(number, 0) FROM tasks WHERE id = ?`, t.TaskID).Scan(&t.Number); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(
 		`INSERT INTO setup_runs (worktree_id, started_at, log_path) VALUES (?, ?, ?)`,
-		w.ID, sqlite.Stamp(now), logPath)
+		t.ID, sqlite.Stamp(now), logPath)
 	if err != nil {
 		return 0, err
 	}
@@ -273,12 +278,12 @@ func lockPath(st *sqlite.Store, worktreeID string) string {
 }
 
 // Stale reports whether a lockfile changed since the last successful run.
-func Stale(st *sqlite.Store, w *task.Worktree) (bool, error) {
-	r, err := LatestSuccess(st, w.ID)
+func Stale(st *sqlite.Store, t *Target) (bool, error) {
+	r, err := LatestSuccess(st, t.ID)
 	if err != nil || r == nil {
 		return false, err
 	}
-	now := LockfileHashes(w.Path)
+	now := LockfileHashes(t.Path)
 	if len(now) != len(r.LockfileHashes) {
 		return true, nil
 	}

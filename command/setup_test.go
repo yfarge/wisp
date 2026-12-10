@@ -1,10 +1,42 @@
 package command
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"wisp/gateway/sqlite"
+	"wisp/task"
 )
+
+// beginSetupRun hands the number the run assigned back to the worktree,
+// because setupEnv reads WISP_NUMBER from there.
+func TestBeginSetupRunFillsInTheWorktreesNumber(t *testing.T) {
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	dir := filepath.Join(t.TempDir(), "backend", "feat")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: dir}
+	if err := task.Create(st, w); err != nil {
+		t.Fatal(err)
+	}
+	if w.Number != 0 {
+		t.Fatalf("number %d before setup, want none", w.Number)
+	}
+	if _, err := beginSetupRun(st, w); err != nil {
+		t.Fatal(err)
+	}
+	if w.Number != 1 {
+		t.Errorf("number %d after Begin, want 1", w.Number)
+	}
+}
 
 // With no session, wisp setup runs in the terminal. Meanwhile it shows as
 // running, and a second wisp setup (the picker's s, say) doesn't start

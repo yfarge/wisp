@@ -1,4 +1,4 @@
-package setup
+package runs
 
 import (
 	"bytes"
@@ -11,13 +11,28 @@ import (
 
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
-	"wisp/task"
 )
 
 type fixture struct {
 	st  *sqlite.Store
-	ws  *task.Worktree
+	ws  *Target
 	out *bytes.Buffer
+}
+
+// addWorktree inserts a task and its worktree as rows, and returns the
+// target for it.
+func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
+	t.Helper()
+	taskID, id := sqlite.NewID(), sqlite.NewID()
+	label := "backend/" + name
+	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, ?)", taskID, label, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO worktrees (id, task_id, repo, repo_name, name, path, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, taskID, "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return &Target{ID: id, TaskID: taskID, Label: label, Path: path}
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -32,11 +47,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.MkdirAll(wt, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: wt}
-	if err := task.Create(st, w); err != nil {
-		t.Fatal(err)
-	}
-	return &fixture{st: st, ws: w, out: &bytes.Buffer{}}
+	return &fixture{st: st, ws: addWorktree(t, st, "feat", wt), out: &bytes.Buffer{}}
 }
 
 func (f *fixture) run(t *testing.T, exec string, cmds ...string) *Run {
@@ -269,19 +280,13 @@ func TestRemoveLogsDeletesEveryRunsLog(t *testing.T) {
 
 func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 	f := newFixture(t)
-	add := func(name string) *task.Worktree {
-		w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: t.TempDir()}
-		if err := task.Create(f.st, w); err != nil {
+	add := func(name string) *Target { return addWorktree(t, f.st, name, t.TempDir()) }
+	number := func(w *Target) int {
+		var n int
+		if err := f.st.DB.QueryRow(`SELECT COALESCE(number, 0) FROM tasks WHERE id = ?`, w.TaskID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		return w
-	}
-	number := func(w *task.Worktree) int {
-		got, err := task.Resolve(f.st, w.Qualified(), "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got.Number
+		return n
 	}
 	if n := number(f.ws); n != 0 {
 		t.Fatalf("before setup: number %d, want none", n)
@@ -299,7 +304,11 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 	if number(f.ws) != 1 || number(second) != 2 || f.ws.Number != 1 {
 		t.Fatalf("numbers = %d, %d, want 1 and 2 kept across reruns", number(f.ws), number(second))
 	}
-	if err := task.Delete(f.st, f.ws); err != nil {
+	// What wisp remove does to the first worktree's rows.
+	if _, err := f.st.DB.Exec(`DELETE FROM worktrees WHERE id = ?`, f.ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.DB.Exec(`DELETE FROM tasks WHERE id = ?`, f.ws.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	third := add("third")

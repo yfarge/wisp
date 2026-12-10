@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/setup"
+	setupruns "wisp/domain-setup/runs"
 )
 
 // wisp info says what the picker says of a setup: one that died with tmux
@@ -14,16 +14,16 @@ func TestInfoSaysWhereSetupStands(t *testing.T) {
 	started := time.Date(2026, 12, 1, 10, 3, 1, 0, time.Local)
 	ended := started.Add(90 * time.Second)
 	exit := 3
-	unfinished := &setup.Run{StartedAt: started}
-	failed := &setup.Run{StartedAt: started, FinishedAt: &ended, ExitCode: &exit}
+	unfinished := &setupruns.Run{StartedAt: started}
+	failed := &setupruns.Run{StartedAt: started, FinishedAt: &ended, ExitCode: &exit}
 	cases := []struct {
-		state setup.State
-		run   *setup.Run
+		state setupruns.State
+		run   *setupruns.Run
 		want  string
 	}{
-		{setup.Running, unfinished, "running since Dec 1 10:03:01"},
-		{setup.Died, unfinished, "ended without finishing (started Dec 1 10:03:01)"},
-		{setup.Failed, failed, "failed (exit 3) after 1m30s, Dec 1 10:04"},
+		{setupruns.Running, unfinished, "running since Dec 1 10:03:01"},
+		{setupruns.Died, unfinished, "ended without finishing (started Dec 1 10:03:01)"},
+		{setupruns.Failed, failed, "failed (exit 3) after 1m30s, Dec 1 10:04"},
 	}
 	for _, c := range cases {
 		if got := setupLine(c.state, c.run); !strings.HasPrefix(got, c.want) {

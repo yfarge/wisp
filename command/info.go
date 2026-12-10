@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
+	setupruns "wisp/domain-setup/runs"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/pick"
-	"wisp/setup"
 	"wisp/status"
 	"wisp/task"
 )
@@ -105,7 +105,7 @@ func worktreeInfo(st *sqlite.Store, w *task.Worktree, row func(k, v string)) {
 		row("setup", "never run by wisp")
 	} else {
 		s := setupLine(state, r)
-		if stale, _ := setup.Stale(st, w); stale {
+		if stale, _ := setupruns.Stale(st, setupTarget(w)); stale {
 			s += "; stale (a lockfile changed since)"
 		}
 		row("setup", s)
@@ -124,17 +124,17 @@ func allArchived(members []*task.Worktree) bool {
 }
 
 // setupLine describes a setup run in the state setupStateOf gives it.
-func setupLine(state setup.State, r *setup.Run) string {
+func setupLine(state setupruns.State, r *setupruns.Run) string {
 	started := r.StartedAt.Local().Format("Jan 2 15:04:05")
 	switch state {
-	case setup.Running:
+	case setupruns.Running:
 		return "running since " + started
-	case setup.Died:
+	case setupruns.Died:
 		return "ended without finishing (started " + started + ")"
 	}
 	took := r.FinishedAt.Sub(r.StartedAt).Round(time.Second)
 	ended := r.FinishedAt.Local().Format("Jan 2 15:04")
-	if state == setup.Succeeded {
+	if state == setupruns.Succeeded {
 		return fmt.Sprintf("ok in %s, %s", took, ended)
 	}
 	return fmt.Sprintf("failed (exit %d) after %s, %s", *r.ExitCode, took, ended)

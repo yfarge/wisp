@@ -14,12 +14,12 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"wisp/domain-repo/repo"
+	setupruns "wisp/domain-setup/runs"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/process"
 	"wisp/gateway/sqlite"
 	"wisp/gateway/tmux"
 	"wisp/pick"
-	"wisp/setup"
 	"wisp/task"
 )
 
@@ -113,9 +113,9 @@ func (a *pickActions) setupState(w *task.Worktree) pick.SetupState {
 		return c.state
 	}
 	state, _ := setupStateOf(a.st, w)
-	stale, _ := setup.Stale(a.st, w)
+	stale, _ := setupruns.Stale(a.st, setupTarget(w))
 	s := pick.SetupState{
-		Running: state == setup.Running,
+		Running: state == setupruns.Running,
 		Failed:  setupFailed(state),
 		Stale:   stale,
 	}
@@ -294,10 +294,10 @@ func (a *pickActions) Archive(it *pick.Item) error {
 func (a *pickActions) Rerun(it *pick.Item) error {
 	needs := func(w *task.Worktree) bool {
 		state, _ := setupStateOf(a.st, w)
-		if state == setup.Running {
+		if state == setupruns.Running {
 			return false
 		}
-		stale, _ := setup.Stale(a.st, w)
+		stale, _ := setupruns.Stale(a.st, setupTarget(w))
 		return stale || setupFailed(state)
 	}
 	var errs []error

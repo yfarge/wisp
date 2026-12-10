@@ -12,6 +12,7 @@ import (
 
 	"wisp/config"
 	"wisp/domain-repo/repo"
+	setupruns "wisp/domain-setup/runs"
 	"wisp/domain-worktree/trash"
 	"wisp/domain-worktree/worktree"
 	"wisp/event"
@@ -21,7 +22,6 @@ import (
 	"wisp/gateway/tmux"
 	"wisp/log"
 	"wisp/pick"
-	"wisp/setup"
 	"wisp/task"
 )
 
@@ -380,7 +380,7 @@ func cleanup(name string, deleteBranch bool) {
 		fmt.Fprintf(os.Stderr, "wisp: kept branch: the worktree is gone, and git no longer records which branch it had\n")
 	}
 
-	if err := setup.RemoveLogs(st, ws.ID); err != nil {
+	if err := setupruns.RemoveLogs(st, ws.ID); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: removing setup logs: %v\n", err)
 	}
 	if err := task.Delete(st, ws); err != nil {
