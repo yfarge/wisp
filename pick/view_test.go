@@ -65,15 +65,39 @@ func TestPickerSearchMatchesTheOutcome(t *testing.T) {
 	}
 }
 
+// The list never takes more than half the screen, so the detail pane keeps
+// the other half.
 func TestALongOutcomeIsTruncatedToTheRow(t *testing.T) {
 	it := item("feat", true, agent("1", status.Working, time.Minute))
 	it.About = strings.Repeat("long ", 40)
-	m, _ := newModel(t, []*Item{it}, nil)
+	m, _ := newModel(t, []*Item{it}, nil) // 120 columns
 	lines := listText(m)
 	for _, l := range lines[:len(lines)-1] { // not the bottom line
-		if len([]rune(l)) > 46 {
-			t.Errorf("row %q is wider than the list", l)
+		if len([]rune(l)) > 60 {
+			t.Errorf("row %q is wider than half the screen", l)
 		}
+	}
+}
+
+// A wide screen fits an outcome of the length the wisp skill allows (about
+// 80 characters) on one line.
+func TestTheListWidensToFitTheLongestOutcome(t *testing.T) {
+	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it.About = "Stop big-export timeouts, show progress bar · PR #41270 open, building UI" // 73
+	m, _ := newModel(t, []*Item{it}, nil)
+	m.Update(tea.WindowSizeMsg{Width: 196, Height: 30})
+	if rowWith(m, it.About) == "" {
+		t.Errorf("the outcome isn't shown whole at 196 columns:\n%s", strings.Join(listText(m), "\n"))
+	}
+}
+
+// Short outcomes leave the list at its usual width, not a narrow one.
+func TestShortOutcomesKeepTheUsualListWidth(t *testing.T) {
+	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it.About = "Fix it"
+	m, _ := newModel(t, []*Item{it}, nil) // 120 columns: the usual width is 34
+	if got := m.listWidth(); got != 34 {
+		t.Errorf("list width = %d, want 34", got)
 	}
 }
 

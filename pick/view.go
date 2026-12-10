@@ -60,12 +60,30 @@ func (m *Model) View() string {
 	case m.w < 60:
 		main = m.viewList(m.w, body)
 	default:
-		lw := min(46, max(30, m.w*2/7))
+		lw := m.listWidth()
 		sep := dim.Render(strings.TrimSuffix(strings.Repeat("│\n", body), "\n"))
 		main = lipgloss.JoinHorizontal(lipgloss.Top, m.viewList(lw, body), " ", sep, " ", m.viewDetail(m.w-lw-3, body))
 	}
 	main = lipgloss.NewStyle().Height(body).MaxHeight(body).Render(main)
 	return main + "\n" + m.bottomLine()
+}
+
+// listWidth is the task list's width beside the detail pane: wide enough for
+// the longest name and outcome in it, so they aren't cut, but never under its
+// usual width or over half the screen, which the detail pane keeps.
+func (m *Model) listWidth() int {
+	lw := min(46, max(30, m.w*2/7))
+	need := 0
+	for _, r := range m.rows() {
+		if r.it == nil {
+			continue
+		}
+		need = max(need, lipgloss.Width(r.it.Key)+9) // icon, name, age
+		if text, _ := aboutOrFallback(r.it); text != "" {
+			need = max(need, lipgloss.Width(oneLine(text))+4) // indent, outcome
+		}
+	}
+	return max(lw, min(need, m.w/2))
 }
 
 func (m *Model) viewList(lw, h int) string {
