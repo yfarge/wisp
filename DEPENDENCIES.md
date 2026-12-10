@@ -109,6 +109,7 @@ graph TD
   domain-worktree --> domain-platform-events
   domain-worktree --> domain-platform-policy
   domain-worktree --> domain-repo
+  event --> domain-platform-events
   event --> store
   gateway/* --> common/*
   log
@@ -130,7 +131,7 @@ graph TD
   skill
   status --> gateway/claude
   status --> store
-  store
+  store --> common/*
   task --> event
   task --> restore
   task --> store

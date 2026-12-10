@@ -17,6 +17,7 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+	"wisp/common/timefmt"
 )
 
 // Store is an open wisp.db.
@@ -164,10 +165,10 @@ func NewID() string {
 
 // TimeFormat is RFC 3339 in UTC with all nine digits of the fraction, so
 // stored times sort as text. It parses with time.RFC3339Nano.
-const TimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
+const TimeFormat = timefmt.Format
 
 // Stamp is how a time is stored in the database.
-func Stamp(t time.Time) string { return t.UTC().Format(TimeFormat) }
+func Stamp(t time.Time) string { return timefmt.Stamp(t) }
 
 // Now is the current time as stored in the database.
 func Now() string { return Stamp(time.Now()) }
