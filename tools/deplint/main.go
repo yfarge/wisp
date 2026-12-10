@@ -8,18 +8,31 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 || os.Args[1] != "lint" {
-		fmt.Fprintln(os.Stderr, "usage: deplint lint")
-		os.Exit(2)
+	if len(os.Args) != 2 {
+		usage()
 	}
-	n, err := runLint(".")
+	var err error
+	switch os.Args[1] {
+	case "lint":
+		var n int
+		n, err = runLint(".")
+		if err == nil && n > 0 {
+			os.Exit(1)
+		}
+	case "diagram":
+		err = runDiagram(".")
+	default:
+		usage()
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "deplint:", err)
 		os.Exit(2)
 	}
-	if n > 0 {
-		os.Exit(1)
-	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: deplint lint|diagram")
+	os.Exit(2)
 }
 
 // runLint prints one line per violation and returns how many there were.
