@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/common/qid"
 	"wisp/gateway/sqlite"
 )
 
@@ -85,7 +86,7 @@ func Create(st *sqlite.Store, w *Worktree) error {
 		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
 
-	taskID, id := sqlite.NewID(), sqlite.NewID()
+	taskID, id := qid.NewID(), qid.NewID()
 	if _, err := tx.Exec("INSERT INTO tasks (id, tmux_name, folder, stopped) VALUES (?, ?, ?, ?)",
 		taskID, w.Qualified(), w.Path, w.Archived); err != nil {
 		return fmt.Errorf("session for '%s': %w", w.Qualified(), err)
@@ -125,7 +126,7 @@ func CreateInTask(st *sqlite.Store, w *Worktree, folder string) error {
 	err = tx.QueryRow("SELECT id, is_task FROM tasks WHERE tmux_name = ?", w.Name).Scan(&taskID, &isTask)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		taskID = sqlite.NewID()
+		taskID = qid.NewID()
 		if _, err := tx.Exec("INSERT INTO tasks (id, tmux_name, folder, is_task) VALUES (?, ?, ?, 1)", taskID, w.Name, folder); err != nil {
 			return err
 		}
@@ -134,7 +135,7 @@ func CreateInTask(st *sqlite.Store, w *Worktree, folder string) error {
 	case !isTask:
 		return fmt.Errorf("a session called '%s' exists and isn't a task", w.Name)
 	}
-	id := sqlite.NewID()
+	id := qid.NewID()
 	if _, err := tx.Exec(`INSERT INTO worktrees
 		(id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

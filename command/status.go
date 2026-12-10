@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/common/qid"
 	"wisp/config"
 	claudeh "wisp/domain-agent/harness/claude"
 	"wisp/domain-session/snapshot"
@@ -127,7 +128,7 @@ func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
 	if p.WsPane == "" {
 		// tmux hooks and wisp itself may register a new pane at once: the
 		// first id set is the pane's.
-		id, err := tmux.ClaimPaneOption(p.ID, "@ws_pane", sqlite.NewID())
+		id, err := tmux.ClaimPaneOption(p.ID, "@ws_pane", qid.NewID())
 		if err != nil {
 			return p, err
 		}

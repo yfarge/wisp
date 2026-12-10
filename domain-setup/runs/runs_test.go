@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/common/qid"
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 )
@@ -23,7 +24,7 @@ type fixture struct {
 // target for it.
 func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
-	taskID, id := sqlite.NewID(), sqlite.NewID()
+	taskID, id := qid.NewID(), qid.NewID()
 	label := "backend/" + name
 	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, ?)", taskID, label, path); err != nil {
 		t.Fatal(err)

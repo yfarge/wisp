@@ -7,7 +7,6 @@
 package sqlite
 
 import (
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -150,23 +149,6 @@ func damagedError(path string) error {
 		"then run `wisp db restore` to put back the newest backup. Nothing else was touched",
 		path, filepath.Base(path), filepath.Base(path), filepath.Base(path))
 }
-
-// NewID returns a short random id: 8 lowercase base32 characters. Ids are
-// for machines (tmux options, rows); names are for people.
-func NewID() string {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	for i := range b {
-		b[i] = alphabet[int(b[i])%len(alphabet)]
-	}
-	return string(b)
-}
-
-// TimeFormat is timefmt.Format, how stored times are written.
-const TimeFormat = timefmt.Format
 
 // Stamp is how a time is stored in the database.
 func Stamp(t time.Time) string { return timefmt.Stamp(t) }

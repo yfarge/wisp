@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wisp/common/qid"
 )
 
 func testPath(t *testing.T) string {
@@ -199,7 +201,7 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", NewID(), strings.Repeat("x", 500)); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", qid.NewID(), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -227,20 +229,6 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
-	}
-}
-
-func TestNewIDIsShortAndUnique(t *testing.T) {
-	seen := map[string]bool{}
-	for i := 0; i < 1000; i++ {
-		id := NewID()
-		if len(id) != 8 {
-			t.Fatalf("NewID() = %q, want 8 characters", id)
-		}
-		if seen[id] {
-			t.Fatalf("NewID() repeated %q", id)
-		}
-		seen[id] = true
 	}
 }
 

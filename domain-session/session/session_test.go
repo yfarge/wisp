@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/common/qid"
 	"wisp/domain-session/snapshot"
 	"wisp/gateway/sqlite"
 )
@@ -18,7 +19,7 @@ func setup(t *testing.T) (*sqlite.Store, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	id := sqlite.NewID()
+	id := qid.NewID()
 	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, ?)", id, "backend/feat", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}

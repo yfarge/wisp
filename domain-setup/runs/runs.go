@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"wisp/common/qid"
 	"wisp/gateway/scripts"
 	"wisp/gateway/sqlite"
 )
@@ -62,7 +63,7 @@ func Begin(st *sqlite.Store, t *Target) (int64, error) {
 	}
 	now := time.Now()
 	name := strings.ReplaceAll(t.Label, "/", "--")
-	logPath := filepath.Join(dir, fmt.Sprintf("setup-%s-%s-%s.log", name, now.Format("20060102-150405"), sqlite.NewID()))
+	logPath := filepath.Join(dir, fmt.Sprintf("setup-%s-%s-%s.log", name, now.Format("20060102-150405"), qid.NewID()))
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return 0, err

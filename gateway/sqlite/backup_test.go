@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"wisp/common/qid"
 )
 
 func day(n int) time.Time { return time.Date(2026, 12, n, 9, 0, 0, 0, time.Local) }
@@ -147,7 +149,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 					default:
 					}
 					if hook, err := Open(p); err == nil {
-						if _, err := hook.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", NewID(), NewID()); err != nil {
+						if _, err := hook.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", qid.NewID(), qid.NewID()); err != nil {
 							t.Error(err)
 						}
 						hook.Close()
