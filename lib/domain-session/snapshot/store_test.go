@@ -1,7 +1,9 @@
 package snapshot
 
 import (
+	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -251,5 +253,83 @@ func TestMoveDirsLeavesNoSnapshotAsNone(t *testing.T) {
 	}
 	if got, err := Get(st, id); err != nil || got != nil {
 		t.Errorf("snapshot = %+v (%v), want none", got, err)
+	}
+}
+
+// A session wisp doesn't know gets no snapshot, and that's no error.
+func TestSaveOfAnUnknownSessionWritesNothing(t *testing.T) {
+	st, _ := setup(t)
+	if changed, err := Save(st, "none", Snapshot{Server: "100", Windows: []Window{{Name: "w"}}}); err != nil || changed {
+		t.Errorf("Save of an unknown session = %v, %v; want false, nil", changed, err)
+	}
+	all, err := All(st)
+	if err != nil || len(all) != 0 {
+		t.Errorf("snapshots after = %v, %v; want none", all, err)
+	}
+}
+
+// A session removed while it's being saved (wisp rm, from another process)
+// is either saved before it goes or not saved at all: Save reads it in the
+// transaction it writes in.
+func TestSaveRacingTheSessionsDeleteNeverFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ws.db")
+	var stores []*sqlite.Store
+	for range 2 {
+		st, err := sqlite.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		stores = append(stores, st)
+	}
+
+	const rounds = 50
+	for i := range rounds {
+		id, err := session.Create(stores[0].DB, fmt.Sprintf("s%d", i), fmt.Sprintf("backend/s%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var saveErr, deleteErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, saveErr = Save(stores[0], id, Snapshot{Server: "100", Windows: []Window{{Name: "w"}}})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			deleteErr = session.Delete(stores[1].DB, id)
+		}()
+		close(start)
+		wg.Wait()
+		if saveErr != nil || deleteErr != nil {
+			t.Fatalf("round %d: Save = %v, Delete = %v; want neither to fail", i, saveErr, deleteErr)
+		}
+	}
+}
+
+// A session removed after MarkGone read the sessions is passed over: there
+// is nothing left to mark.
+func TestMarkGoneSkipsASessionRemovedMeanwhile(t *testing.T) {
+	st, id := setup(t)
+	if _, err := Save(st, id, Snapshot{Server: "100", Windows: []Window{{Name: "w"}}}); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := session.All(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps, err := All(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Delete(st.DB, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := markGone(st.DB, sessions, snaps, map[string]bool{}, "100"); err != nil {
+		t.Errorf("markGone with a session removed meanwhile = %v, want nil", err)
 	}
 }

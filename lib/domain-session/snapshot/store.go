@@ -17,8 +17,12 @@ const activitySlack = time.Minute
 
 // Get reads a session's snapshot: nil when it has none.
 func Get(st *sqlite.Store, sessionID string) (*Snapshot, error) {
+	return get(st.DB, sessionID)
+}
+
+func get(q sqlite.Tx, sessionID string) (*Snapshot, error) {
 	var layout string
-	err := st.DB.QueryRow(`SELECT layout FROM snapshot WHERE session_id = ?`, sessionID).Scan(&layout)
+	err := q.QueryRow(`SELECT layout FROM snapshot WHERE session_id = ?`, sessionID).Scan(&layout)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -58,23 +62,10 @@ func decode(layout string) *Snapshot {
 }
 
 // Save stores a running session's snapshot when it changed, and clears
-// stopped (session.SetStopped), in one transaction. It reports whether it
-// wrote the snapshot. A session wisp doesn't know gets none.
+// stopped (session.SetStopped), in one transaction that reads the session
+// and its snapshot too. It reports whether it wrote the snapshot. A
+// session wisp doesn't know, or that's removed meanwhile, gets none.
 func Save(st *sqlite.Store, sessionID string, snap Snapshot) (bool, error) {
-	s, err := session.Get(st, sessionID)
-	if err != nil || s.ID == "" {
-		return false, err
-	}
-	cur, err := Get(st, sessionID)
-	if err != nil {
-		return false, err
-	}
-	if cur != nil && cur.Same(snap) && snap.Activity.Sub(cur.Activity) < activitySlack {
-		if s.Stopped {
-			return false, session.SetStopped(st.DB, sessionID, false)
-		}
-		return false, nil
-	}
 	data, err := json.Marshal(snap)
 	if err != nil {
 		return false, err
@@ -84,6 +75,23 @@ func Save(st *sqlite.Store, sessionID string, snap Snapshot) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	s, err := session.GetIn(tx, sessionID)
+	if err != nil || s.ID == "" {
+		return false, err
+	}
+	cur, err := get(tx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if cur != nil && cur.Same(snap) && snap.Activity.Sub(cur.Activity) < activitySlack {
+		if !s.Stopped {
+			return false, nil
+		}
+		if err := session.SetStopped(tx, sessionID, false); err != nil {
+			return false, err
+		}
+		return false, tx.Commit()
+	}
 	if _, err := tx.Exec(`INSERT INTO snapshot (session_id, layout, taken_at) VALUES (?, ?, ?)
 		ON CONFLICT(session_id) DO UPDATE SET layout = excluded.layout, taken_at = excluded.taken_at`,
 		sessionID, string(data), sqlite.Now()); err != nil {
@@ -109,12 +117,18 @@ func MarkGone(st *sqlite.Store, live map[string]bool, server string) error {
 	if err != nil {
 		return err
 	}
+	return markGone(st.DB, sessions, snaps, live, server)
+}
+
+// markGone is MarkGone on the sessions and snapshots it read.
+func markGone(db sqlite.Execer, sessions []session.Session, snaps map[string]Snapshot, live map[string]bool, server string) error {
 	for _, s := range sessions {
 		snap, ok := snaps[s.ID]
 		if !ok || s.Stopped || live[s.ID] || snap.Server != server {
 			continue
 		}
-		if err := session.SetStopped(st.DB, s.ID, true); err != nil {
+		// A session removed since it was read has nothing left to mark.
+		if err := session.SetStopped(db, s.ID, true); err != nil && !errors.Is(err, session.ErrNoSession) {
 			return err
 		}
 	}

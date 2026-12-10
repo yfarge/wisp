@@ -29,9 +29,19 @@ func Create(tx sqlite.Execer, key, tmuxName string) (id string, err error) {
 	return id, nil
 }
 
+// ErrNoSession is the error a write to a session that doesn't exist
+// wraps.
+var ErrNoSession = errors.New("no session")
+
 // Get reads one session: the zero Session when there's none.
 func Get(st *sqlite.Store, id string) (Session, error) {
-	s, err := scan(st.DB.QueryRow(`SELECT `+columns+` FROM session WHERE id = ?`, id))
+	return GetIn(st.DB, id)
+}
+
+// GetIn is Get inside a transaction, for a write that depends on the
+// session.
+func GetIn(q sqlite.Tx, id string) (Session, error) {
+	s, err := scan(q.QueryRow(`SELECT `+columns+` FROM session WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, nil
 	}
@@ -84,7 +94,7 @@ func updateOne(tx sqlite.Execer, id, query string, args ...any) error {
 	if n, err := res.RowsAffected(); err != nil {
 		return err
 	} else if n == 0 {
-		return fmt.Errorf("no session %s", id)
+		return fmt.Errorf("%w %s", ErrNoSession, id)
 	}
 	return nil
 }
