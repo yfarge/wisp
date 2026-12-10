@@ -1,0 +1,440 @@
+package command
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"wisp/lib/client"
+	"wisp/lib/gateway/launchd"
+	"wisp/lib/gateway/launchd/launchdtest"
+	"wisp/lib/wire"
+)
+
+// These tests give wisp daemon a HOME, an XDG_STATE_HOME and a fake
+// launchctl of their own. Nothing loads a real launch agent.
+
+type daemonFixture struct {
+	home, state string
+	paths       client.Paths
+	plist       string
+	self        string
+	launchctl   *launchdtest.Fake
+}
+
+// newDaemonFixture sets HOME, XDG_STATE_HOME and the fake launchctl, points
+// selfPath at a wisp in the test's folder, and stubs daemonUp with up.
+// launchctl print says the agent isn't loaded until the test answers otherwise.
+func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire.Version, error)) *daemonFixture {
+	t.Helper()
+	f := &daemonFixture{launchctl: launchdtest.NewFake(t), home: t.TempDir()}
+	f.state, f.paths = daemonState(t)
+	f.plist = launchd.PlistPath(f.home)
+	f.self = filepath.Join(t.TempDir(), "bin", "wisp")
+	t.Setenv("HOME", f.home)
+	t.Setenv("XDG_STATE_HOME", f.state)
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("WISP_TMUX_SOCKET", "")
+	f.launchctl.Answer("print", "", 113)
+
+	oldSelf, oldUp := selfPath, daemonUp
+	t.Cleanup(func() { selfPath, daemonUp = oldSelf, oldUp })
+	selfPath = func() string { return f.self }
+	if up != nil {
+		daemonUp = up
+	}
+	return f
+}
+
+func answering(v wire.Version) func(context.Context, client.Paths) (wire.Version, error) {
+	return func(context.Context, client.Paths) (wire.Version, error) { return v, nil }
+}
+
+func down(context.Context, client.Paths) (wire.Version, error) {
+	return wire.Version{}, fmt.Errorf("%w (dial: no such file)", client.ErrDown)
+}
+
+// run runs wisp daemon args and returns its exit code, stdout and stderr.
+func (f *daemonFixture) run(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := daemonMain(context.Background(), args, &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+// verbs are the launchctl verbs the fake saw, in order.
+func (f *daemonFixture) verbs() []string {
+	var out []string
+	for _, c := range f.launchctl.Calls() {
+		out = append(out, c[0])
+	}
+	return out
+}
+
+// writeLog writes lines "line 01" to "line <n>" into wispd.log.
+func (f *daemonFixture) writeLog(t *testing.T, n int) {
+	t.Helper()
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&b, "line %02d\n", i)
+	}
+	if err := os.MkdirAll(filepath.Dir(f.paths.Log), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.paths.Log, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *daemonFixture) writePlist(t *testing.T) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(f.plist), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.plist, []byte("<plist/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// loaded makes launchctl print answer for a loaded agent running program.
+func (f *daemonFixture) loaded(program string, pid int) {
+	f.launchctl.Answer("print", fmt.Sprintf("gui/501/dev.wisp.daemon = {\n\tstate = running\n\tprogram = %s\n\tpid = %d\n\tlast exit code = (never exited)\n}\n", program, pid), 0)
+}
+
+func TestDaemonInstallDryRunPrintsThePlistAndCommandsAndRunsNothing(t *testing.T) {
+	f := newDaemonFixture(t, down)
+	code, out, errOut := f.run(t, "install", "--dry-run")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	uid := strconv.Itoa(os.Getuid())
+	for _, want := range []string{
+		"<string>" + f.self + "</string>",
+		"<string>_daemon</string>",
+		"launchctl bootout gui/" + uid + "/dev.wisp.daemon",
+		"launchctl bootstrap gui/" + uid + " " + f.plist,
+		f.plist,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if _, err := os.Stat(f.plist); !os.IsNotExist(err) {
+		t.Errorf("the dry run wrote the plist: %v", err)
+	}
+	if _, err := os.Stat(f.paths.Dir); !os.IsNotExist(err) {
+		t.Errorf("the dry run made the state folder: %v", err)
+	}
+	if calls := f.launchctl.Calls(); len(calls) != 0 {
+		t.Errorf("the dry run ran launchctl: %q", calls)
+	}
+}
+
+func TestDaemonInstallWritesThePlistAndBootstrapsIt(t *testing.T) {
+	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
+	code, out, errOut := f.run(t, "install")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	plist, err := os.ReadFile(f.plist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "<key>ProgramArguments</key>\n\t<array>\n\t\t<string>" + f.self + "</string>\n\t\t<string>_daemon</string>\n\t</array>"; !strings.Contains(string(plist), want) {
+		t.Errorf("plist lacks ProgramArguments %q:\n%s", want, plist)
+	}
+	if !strings.Contains(string(plist), "<string>"+f.paths.Log+"</string>") {
+		t.Errorf("plist doesn't log to %s:\n%s", f.paths.Log, plist)
+	}
+	fi, err := os.Stat(filepath.Dir(f.paths.Log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		t.Errorf("logs/ is %v, want 0700", fi.Mode().Perm())
+	}
+	if got, want := f.verbs(), []string{"print", "bootstrap"}; !slices.Equal(got, want) {
+		t.Errorf("launchctl calls = %q, want %q", got, want)
+	}
+	if !strings.Contains(out, "abc123") || !strings.Contains(out, "4242") {
+		t.Errorf("output doesn't name the daemon's build and pid:\n%s", out)
+	}
+}
+
+func TestDaemonInstallReplacesALoadedAgent(t *testing.T) {
+	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
+	f.loaded("/old/wisp", 99)
+	if code, _, errOut := f.run(t, "install"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	calls := f.launchctl.Calls()
+	if got, want := f.verbs(), []string{"print", "bootout", "bootstrap"}; !slices.Equal(got, want) {
+		t.Fatalf("launchctl calls = %q, want %q", got, want)
+	}
+	if want := "gui/" + strconv.Itoa(os.Getuid()) + "/dev.wisp.daemon"; calls[1][1] != want {
+		t.Errorf("bootout %q, want %q", calls[1][1], want)
+	}
+}
+
+func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
+	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
+	t.Setenv("WISP_TMUX_SOCKET", "wisp-test-sock")
+	t.Setenv("WISP_AGENT", "wisp_agent_token")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/claude/config")
+	check := func(name, plist string) {
+		t.Helper()
+		for _, want := range []string{
+			"<key>PATH</key>\n\t\t<string>" + os.Getenv("PATH") + "</string>",
+			"<key>XDG_STATE_HOME</key>\n\t\t<string>" + f.state + "</string>",
+			"<key>WISP_TMUX_SOCKET</key>\n\t\t<string>wisp-test-sock</string>",
+		} {
+			if !strings.Contains(plist, want) {
+				t.Errorf("%s lacks %q:\n%s", name, want, plist)
+			}
+		}
+		for _, leak := range []string{"WISP_AGENT", "wisp_agent_token", "CLAUDECODE", "CLAUDE_CONFIG_DIR", "/claude/config"} {
+			if strings.Contains(plist, leak) {
+				t.Errorf("%s carries %q:\n%s", name, leak, plist)
+			}
+		}
+	}
+
+	if code, _, errOut := f.run(t, "install"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	plist, err := os.ReadFile(f.plist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("the plist", string(plist))
+
+	// An agent's environment, which only a dry run accepts.
+	t.Setenv("CLAUDECODE", "1")
+	code, out, errOut := f.run(t, "install", "--dry-run")
+	if code != 0 {
+		t.Fatalf("dry run: exit %d: %s", code, errOut)
+	}
+	check("the dry run's plist", out)
+}
+
+func TestDaemonInstallRefusesAnAgentButNotItsDryRun(t *testing.T) {
+	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123"}))
+	t.Setenv("CLAUDECODE", "1")
+	for _, verb := range []string{"install", "uninstall"} {
+		code, _, errOut := f.run(t, verb)
+		if code != 1 || !strings.Contains(errOut, "agents can't") {
+			t.Errorf("%s: exit %d, stderr %q; want 1 and a refusal", verb, code, errOut)
+		}
+	}
+	if calls := f.launchctl.Calls(); len(calls) != 0 {
+		t.Errorf("a refused agent ran launchctl: %q", calls)
+	}
+	if _, err := os.Stat(f.plist); !os.IsNotExist(err) {
+		t.Errorf("a refused agent wrote the plist: %v", err)
+	}
+	if code, out, errOut := f.run(t, "install", "--dry-run"); code != 0 || !strings.Contains(out, "_daemon") {
+		t.Errorf("dry run: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestDaemonInstallShowsTheLogWhenTheDaemonDoesntAnswer(t *testing.T) {
+	f := newDaemonFixture(t, down)
+	f.writeLog(t, 25)
+	code, _, errOut := f.run(t, "install")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if !strings.Contains(errOut, "line 06\n") || !strings.Contains(errOut, "line 25\n") || strings.Contains(errOut, "line 05") {
+		t.Errorf("stderr isn't the log's last 20 lines:\n%s", errOut)
+	}
+	if !strings.Contains(errOut, "not running") {
+		t.Errorf("stderr doesn't say why:\n%s", errOut)
+	}
+}
+
+func TestDaemonUninstallBootsOutAndRemovesThePlist(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	f.writePlist(t)
+	f.loaded(f.self, 99)
+	code, out, errOut := f.run(t, "uninstall")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if got, want := f.verbs(), []string{"print", "bootout"}; !slices.Equal(got, want) {
+		t.Errorf("launchctl calls = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(f.plist); !os.IsNotExist(err) {
+		t.Errorf("the plist is still there: %v", err)
+	}
+	if !strings.Contains(out, f.paths.Log) || !strings.Contains(out, f.paths.Spool) || !strings.Contains(out, "kept") {
+		t.Errorf("output doesn't say the log and spool are kept:\n%s", out)
+	}
+}
+
+func TestDaemonUninstallWithNothingInstalledIsFine(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	if code, _, errOut := f.run(t, "uninstall"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if got, want := f.verbs(), []string{"print"}; !slices.Equal(got, want) {
+		t.Errorf("launchctl calls = %q, want %q", got, want)
+	}
+}
+
+func TestDaemonStatusReportsAnAnsweringDaemon(t *testing.T) {
+	f := newDaemonFixture(t, answering(wire.Version{
+		Build: wire.ThisBuild(), API: wire.API, MinAPI: wire.MinAPI, PID: 4242,
+		Started: time.Now().Add(-90 * time.Second),
+	}))
+	f.writePlist(t)
+	f.loaded(f.self, 4242)
+	code, out, errOut := f.run(t, "status")
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, errOut, out)
+	}
+	for _, want := range []string{f.plist, "running", "pid 4242", wire.ThisBuild(), "up 1m30s", f.paths.Socket} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "warning") {
+		t.Errorf("status warns:\n%s", out)
+	}
+}
+
+func TestDaemonStatusReportsADownDaemonWithTheLogTail(t *testing.T) {
+	f := newDaemonFixture(t, down)
+	f.writeLog(t, 15)
+	code, out, _ := f.run(t, "status")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	for _, want := range []string{"not installed", "not loaded", "not running", "line 06\n", "line 15\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "line 05") {
+		t.Errorf("status shows more than the log's last 10 lines:\n%s", out)
+	}
+}
+
+func TestDaemonStatusCountsTheSpool(t *testing.T) {
+	f := newDaemonFixture(t, answering(wire.Version{Build: wire.ThisBuild(), API: wire.API, MinAPI: wire.MinAPI}))
+	for name, n := range map[string]int{"new": 3, "tmp": 1, "bad": 2} {
+		dir := filepath.Join(f.paths.Spool, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("e%d.json", i)), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_, out, _ := f.run(t, "status")
+	if want := "spool:   3 waiting, 1 being written, 2 bad"; !strings.Contains(out, want) {
+		t.Errorf("status lacks %q:\n%s", want, out)
+	}
+}
+
+func TestDaemonStatusWarnsWhenLaunchdRunsAnotherProgram(t *testing.T) {
+	f := newDaemonFixture(t, answering(wire.Version{Build: wire.ThisBuild(), API: wire.API, MinAPI: wire.MinAPI}))
+	f.writePlist(t)
+	f.loaded("/moved/away/wisp", 77)
+	_, out, _ := f.run(t, "status")
+	if !strings.Contains(out, "warning") || !strings.Contains(out, "/moved/away/wisp") || !strings.Contains(out, f.self) {
+		t.Errorf("status doesn't warn about the moved program:\n%s", out)
+	}
+}
+
+func TestDaemonStatusAgainstARealDaemon(t *testing.T) {
+	builtWisp(t) // before HOME moves: go build keeps its caches under HOME
+	f := newDaemonFixture(t, nil)
+	d := startDaemon(t, f.home, f.state)
+	waitHealthy(t, f.paths.Socket)
+
+	code, out, errOut := f.run(t, "status")
+	if code != 0 {
+		t.Errorf("exit %d: %s\n%s", code, errOut, out)
+	}
+	if want := fmt.Sprintf("pid %d", d.cmd.Process.Pid); !strings.Contains(out, want) {
+		t.Errorf("status lacks %q:\n%s", want, out)
+	}
+
+	d.signal(t, syscall.SIGTERM)
+	if code := d.exitCode(t); code != 0 {
+		t.Errorf("wisp _daemon exit code = %d, want 0", code)
+	}
+}
+
+func TestDaemonLogsPrintsTheLastLines(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	f.writeLog(t, 60)
+	code, out, errOut := f.run(t, "logs")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.HasPrefix(out, "line 11\n") || !strings.HasSuffix(out, "line 60\n") {
+		t.Errorf("logs isn't the last 50 lines:\n%s", out)
+	}
+	code, out, errOut = f.run(t, "logs", "-n", "3")
+	if code != 0 {
+		t.Fatalf("-n 3: exit %d: %s", code, errOut)
+	}
+	if want := "line 58\nline 59\nline 60\n"; out != want {
+		t.Errorf("logs -n 3 = %q, want %q", out, want)
+	}
+}
+
+func TestDaemonLogsFollowsUntilCancelled(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	f.writeLog(t, 2)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &lockedBuffer{}
+	done := make(chan int)
+	go func() { done <- daemonMain(ctx, []string{"logs", "-f"}, out, &lockedBuffer{}) }()
+
+	waitFor := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for !strings.Contains(out.String(), want) {
+			if time.Now().After(deadline) {
+				t.Fatalf("logs -f didn't print %q within 3 s:\n%s", want, out)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitFor("line 02\n")
+	log, err := os.OpenFile(f.paths.Log, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.WriteString("line 03\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = log.Close()
+	waitFor("line 03\n")
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("exit %d, want 0", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("logs -f didn't stop after its context ended")
+	}
+	if got := out.String(); got != "line 01\nline 02\nline 03\n" {
+		t.Errorf("output = %q", got)
+	}
+}

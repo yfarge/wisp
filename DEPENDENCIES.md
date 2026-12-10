@@ -22,6 +22,7 @@ graph TD
   apps/wispd --> wire
   client --> common/*
   client --> wire
+  command --> client
   command --> common/*
   command --> config
   command --> domain-agent
@@ -35,6 +36,7 @@ graph TD
   command --> domain-worktree
   command --> gateway/claude
   command --> gateway/git
+  command --> gateway/launchd
   command --> gateway/notify
   command --> gateway/process
   command --> gateway/scripts
@@ -44,6 +46,7 @@ graph TD
   command --> pick
   command --> skill
   command --> taskhook
+  command --> wire
   common/*
   config --> domain-agent
   config --> domain-platform-config

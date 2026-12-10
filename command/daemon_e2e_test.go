@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,31 +12,31 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"wisp/lib/client"
 )
 
 // These tests run the test-built wisp as `wisp _daemon`, with a HOME and
 // XDG_STATE_HOME of their own. They signal only the daemons they started,
 // by pid.
 
-// maxSocketPath is client.MaxSocketPath; command may not import lib/client yet.
-const maxSocketPath = 103
-
-// daemonState returns an XDG_STATE_HOME of the test's own and the socket
-// wispd keeps in it. macOS limits a socket path to 104 bytes, so when
-// t.TempDir() is too deep it uses a short folder under /tmp, removed when
-// the test ends.
-func daemonState(t *testing.T) (state, socket string) {
+// daemonState returns an XDG_STATE_HOME of the test's own and the paths
+// wispd keeps in it. When t.TempDir() is too deep for the socket path, it
+// uses a short folder under /tmp, removed when the test ends.
+// clienttest.Paths can't serve here: its folder is the state folder itself,
+// and wisp _daemon finds that folder as $XDG_STATE_HOME/wisp.
+func daemonState(t *testing.T) (state string, p client.Paths) {
 	t.Helper()
 	state = t.TempDir()
-	if len(filepath.Join(state, "wisp", "wispd.sock")) > maxSocketPath {
-		dir, err := os.MkdirTemp("/tmp", "wd-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(dir) })
-		state = dir
+	if p = client.PathsIn(filepath.Join(state, "wisp")); p.Check() == nil {
+		return state, p
 	}
-	return state, filepath.Join(state, "wisp", "wispd.sock")
+	dir, err := os.MkdirTemp("/tmp", "wd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir, client.PathsIn(filepath.Join(dir, "wisp"))
 }
 
 // daemon is a `wisp _daemon` the test started.
@@ -123,18 +121,7 @@ func (d *daemon) exited() bool {
 
 // healthy reports whether a daemon answers health on socket.
 func healthy(socket string) bool {
-	hc := &http.Client{
-		Timeout: 300 * time.Millisecond,
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		}},
-	}
-	resp, err := hc.Get("http://wispd/v1/health")
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	return client.New(socket).Up(context.Background(), client.ProbeBudget)
 }
 
 // waitHealthy fails the test unless a daemon answers health within 2 s.
@@ -150,7 +137,8 @@ func waitHealthy(t *testing.T, socket string) {
 }
 
 func TestDaemonServesAndStopsOnSIGTERM(t *testing.T) {
-	state, socket := daemonState(t)
+	state, p := daemonState(t)
+	socket := p.Socket
 	d := startDaemon(t, t.TempDir(), state)
 	waitHealthy(t, socket)
 
@@ -168,7 +156,8 @@ func TestDaemonServesAndStopsOnSIGTERM(t *testing.T) {
 }
 
 func TestDaemonAfterKill9ServesAgain(t *testing.T) {
-	state, socket := daemonState(t)
+	state, p := daemonState(t)
+	socket := p.Socket
 	home := t.TempDir()
 	first := startDaemon(t, home, state)
 	waitHealthy(t, socket)
@@ -190,7 +179,8 @@ func TestDaemonAfterKill9ServesAgain(t *testing.T) {
 }
 
 func TestTwoDaemonsStartedAtOnceLeaveOneServing(t *testing.T) {
-	state, socket := daemonState(t)
+	state, p := daemonState(t)
+	socket := p.Socket
 	home := t.TempDir()
 	a := startDaemon(t, home, state)
 	b := startDaemon(t, home, state)

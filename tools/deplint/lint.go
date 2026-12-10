@@ -123,6 +123,11 @@ func importProblem(root Rules, domains map[string]Rules, unit, folder, imp strin
 	if strings.HasPrefix(unit, "apps/") && unit != "apps/wispd" && strings.HasPrefix(toUnit, "domain-") {
 		return "only wispd imports domains"
 	}
+	// The root main package is the binary's composition root: it routes
+	// _daemon to wispd.Run. Everything else reaches the daemon through client.
+	if strings.HasPrefix(toUnit, "apps/") && unit != toUnit && unit != "main" {
+		return "apps are never imported; reach wispd through client"
+	}
 	if unit == toUnit {
 		if !strings.HasPrefix(unit, "domain-") || folder == toFolder {
 			return ""

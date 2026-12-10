@@ -53,6 +53,8 @@ Then, once:
 wisp install-hooks              # Claude Code reports its status to wisp (~/.claude/settings.json)
 ```
 
+Optionally, install the daemon as well (`wisp daemon install`; see **Daemon** below). Nothing needs it yet.
+
 After installing, when you're upgrading:
 
 - **Move the old hooks** in `config.toml`: a config written before tasks may use them. Each run warns about every one still there: a remove hook that now runs as teardown, `after-workspace-rename`, which runs as `after-worktree-rename`, and every other hook, which no longer runs. The **Upgrading** table under Configuration, below, lists them and the three warnings.
@@ -259,6 +261,32 @@ after-worktree-rename = ["~/.config/wisp/scripts/backend-rename.sh"]
 ```
 
 Two backends at once also need the backend to take its port from `APP_PORT`, and the frontend its API URL from `VITE_APP_DEV_API_URL`; until then a worktree's frontend runs against the main checkout's backend.
+
+## Daemon
+
+`wispd` is wisp's background daemon. It runs as `wisp _daemon`, the same binary, under a launch agent. In this build it answers only health and version: hooks don't use it yet, so installing it is optional.
+
+- `wisp daemon install` writes `~/Library/LaunchAgents/dev.wisp.daemon.plist` and loads it, so launchd starts the daemon at login and again if it fails. `--dry-run` prints the plist and the `launchctl` commands, and runs nothing. Run it again after moving `wisp`.
+- `wisp daemon status` shows the launch agent, the daemon's build, pid and uptime, and the spool; when the daemon is down, the log's last 10 lines. It exits 1 when the daemon doesn't answer.
+- `wisp daemon logs` prints the log's last 50 lines (`-n N` for another number); `-f` follows it.
+- `wisp daemon uninstall` unloads the launch agent and removes the plist. It keeps the log and the spool, and doesn't touch `wisp.db`.
+
+Agents can't install or uninstall it. When you build a new `wisp` over the old one, the daemon sees it and restarts on the new build within about 20 seconds.
+
+It keeps its files in the state folder (`~/.local/state/wisp/`, or `$XDG_STATE_HOME/wisp/`), which it keeps at mode 0700:
+
+| File | Is |
+| --- | --- |
+| `wispd.sock` | the socket (mode 0600); the daemon answers only your user |
+| `wispd.lock` | held by the running daemon, so only one runs |
+| `logs/wispd.log` | the daemon's output, written by launchd |
+| `spool/` | hook events left for the daemon; nothing writes them yet |
+
+To ask it by hand:
+
+```bash
+curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/version
+```
 
 ## State
 

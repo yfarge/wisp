@@ -121,6 +121,8 @@ func main() {
 		command.RunCleanup(filtered[1:])
 	case "_migrate":
 		command.RunMigrateTask(filtered[1:])
+	case "daemon":
+		command.RunDaemon(filtered[1:])
 	case "_daemon":
 		os.Exit(runDaemon())
 	case "help", "--help", "-h":
@@ -175,6 +177,7 @@ Usage:
   wisp migrate [--yes] [--name <old>=<new>]…
   wisp db restore [backup]
   wisp completion <zsh|bash>
+  wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]
 
 Flags:
   -v         Verbose output (debug logging)
@@ -211,6 +214,9 @@ Commands:
              as the task y. Safe to run again
   completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
+  daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
+             uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
+             health and version
 
 A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
 of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.

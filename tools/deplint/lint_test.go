@@ -196,6 +196,36 @@ func TestOnlyWispdImportsDomains(t *testing.T) {
 	}
 }
 
+// Only the root main package imports an app, even when the rules allow it:
+// everything else reaches wispd through client.
+func TestNothingImportsAnApp(t *testing.T) {
+	root := allow(map[string][]string{
+		"main":       {"apps/wispd", "command"},
+		"command":    {"apps/*", "client"},
+		"apps/cli":   {"apps/wispd"},
+		"apps/wispd": {"-"},
+		"client":     {"-"},
+	})
+	pkgs := []Package{
+		pkg("wisp", "wisp/apps/wispd"),
+		pkg("wisp/command", "wisp/apps/wispd", "wisp/apps/wispd/internal/server", "wisp/lib/client"),
+		pkg("wisp/apps/cli", "wisp/apps/wispd"),
+		pkg("wisp/apps/wispd", "wisp/apps/wispd/internal/server"),
+		pkg("wisp/apps/wispd/internal/server"),
+		pkg("wisp/lib/client"),
+	}
+	vs := Lint(root, nil, pkgs)
+	const reason = "apps are never imported; reach wispd through client"
+	want := []Violation{
+		{"wisp/apps/cli", "wisp/apps/wispd", reason},
+		{"wisp/command", "wisp/apps/wispd", reason},
+		{"wisp/command", "wisp/apps/wispd/internal/server", reason},
+	}
+	if !slices.Equal(vs, want) {
+		t.Fatalf("got %+v\nwant %+v", vs, want)
+	}
+}
+
 func TestExecOnlyInAllowedUnits(t *testing.T) {
 	root := Rules{
 		Allow: map[string][]string{"a": {"-"}, "gateway/tmux": {"-"}},

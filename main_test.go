@@ -14,6 +14,7 @@ func TestUsageMatchesTheCommands(t *testing.T) {
 		"  wisp resume <task> [--no-attach] | --all [--no-attach]\n",
 		"  wisp info [<task>[/<repo>]]\n",
 		"  wisp completion <zsh|bash>\n",
+		"  wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]\n",
 	} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("usage lacks %q", want)
