@@ -44,9 +44,24 @@ jobs:
       - name: shellcheck
         run: find scripts notifier -name '*.sh' -print0 | xargs -0 shellcheck -x -P SCRIPTDIR
 
+  test-linux:
+    # The suite on Linux, which gets a runner in seconds. It's the check a
+    # merge waits for; the macOS job below still runs on every push.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install tmux and lsof
+        run: sudo apt-get install -y tmux lsof
+      - name: go test
+        run: go test ./... -count=1
+
   test:
     # wisp is a macOS tool (the notifier, lsof, BSD file flags), so the
-    # tests run where it runs. They drive a private tmux server.
+    # tests also run where it runs. macOS runners can queue for a long time,
+    # so this job doesn't block a merge. They drive a private tmux server.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
