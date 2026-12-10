@@ -3,8 +3,11 @@ package agent
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
+	"wisp/common/qid"
 	"wisp/gateway/sqlite"
 )
 
@@ -15,8 +18,141 @@ func nullIfEmpty(s string) any {
 	return s
 }
 
-// Info is what wisp knows of the agent in a pane, for the picker and
-// for restore.
+// Sources of an agent's start: Claude's SessionStart sources, and wisp's
+// own restore.
+const (
+	SourceStartup = "startup"
+	SourceResume  = "resume"
+	SourceClear   = "clear"
+	SourceCompact = "compact"
+	SourceRestore = "restore"
+)
+
+// latestOf is, as SQL, the agent of the pane whose id is paneID (an SQL
+// expression): its open agent, or when it has none (its task is stopped),
+// the agent that started in it last. Restore and the resume record work on
+// it, so a stopped task's records are still found.
+func latestOf(paneID string) string {
+	return `(SELECT id FROM agent WHERE pane_id = ` + paneID + `
+		ORDER BY ended_at IS NULL DESC, started_at DESC, rowid DESC LIMIT 1)`
+}
+
+// Current returns the pane's open agent: the one whose ended_at is NULL.
+func Current(st *sqlite.Store, paneID string) (id string, ok bool, err error) {
+	return current(st.DB, paneID)
+}
+
+func current(q sqlite.Tx, paneID string) (string, bool, error) {
+	var id string
+	err := q.QueryRow(`SELECT id FROM agent WHERE pane_id = ? AND ended_at IS NULL`, paneID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return id, err == nil, err
+}
+
+// Start records that a harness started, or started again, in a pane, and
+// returns the pane's agent after it. It follows the design's rules for
+// what counts as the same agent:
+//   - /clear, compaction and wisp's restore keep the pane's agent. Restore
+//     reopens the pane's last agent when its task was stopped.
+//   - resuming a conversation whose agent has ended reopens that agent in
+//     this pane. Resuming a conversation of the pane's own agent, or one
+//     wisp doesn't know, keeps the pane's agent.
+//   - a fresh start, resuming a conversation whose agent is open in another
+//     pane, or any start in a pane with no open agent, ends the pane's open
+//     agent and starts a new one, in the pane's task.
+func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) (string, error) {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+
+	cur, open, err := current(tx, paneID)
+	if err != nil {
+		return "", err
+	}
+	switch source {
+	case SourceClear, SourceCompact:
+		if open {
+			return cur, nil
+		}
+	case SourceRestore:
+		if open {
+			return cur, nil
+		}
+		var last string
+		err := tx.QueryRow(`SELECT id FROM agent WHERE id = `+latestOf("?"), paneID).Scan(&last)
+		switch {
+		case err == nil:
+			return last, reopen(tx, last, paneID, taskID)
+		case !errors.Is(err, sql.ErrNoRows):
+			return "", err
+		}
+	case SourceResume:
+		owner, ended, found, err := conversationAgent(tx, sessionID)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case found && ended:
+			if open {
+				if err := end(tx, cur); err != nil {
+					return "", err
+				}
+			}
+			return owner, reopen(tx, owner, paneID, taskID)
+		case open && (!found || owner == cur):
+			return cur, nil
+		}
+	}
+
+	if open {
+		if err := end(tx, cur); err != nil {
+			return "", err
+		}
+	}
+	id := qid.NewDisplayID()
+	if _, err := tx.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES (?, ?, ?, ?, ?)`,
+		id, taskID, paneID, harness, sqlite.Now()); err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
+// conversationAgent finds the agent that was last in the conversation
+// sessionID, and whether it has ended. agent reads conversation's table
+// here until the composer exists (stage 5): conversation sits above agent.
+func conversationAgent(tx sqlite.Tx, sessionID string) (id string, ended, found bool, err error) {
+	if sessionID == "" {
+		return "", false, false, nil
+	}
+	err = tx.QueryRow(`SELECT a.id, a.ended_at IS NOT NULL FROM conversation c JOIN agent a ON a.id = c.agent_id
+		WHERE c.session_id = ? ORDER BY c.started_at DESC, c.rowid DESC LIMIT 1`, sessionID).Scan(&id, &ended)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, false, nil
+	}
+	return id, ended, err == nil, err
+}
+
+// end ends an agent now.
+func end(tx *sql.Tx, id string) error {
+	_, err := tx.Exec(`UPDATE agent SET ended_at = ? WHERE id = ?`, sqlite.Now(), id)
+	return err
+}
+
+// reopen makes an ended agent the open agent of a pane, in the pane's
+// task, and commits.
+func reopen(tx *sql.Tx, id, paneID, taskID string) error {
+	if _, err := tx.Exec(`UPDATE agent SET pane_id = ?, task_id = ?, ended_at = NULL WHERE id = ?`, paneID, taskID, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Info is what wisp knows of the conversation a pane's agent is in, for the
+// picker and for restore.
 type Info struct {
 	SessionID      string
 	TranscriptPath string
@@ -27,34 +163,20 @@ type Info struct {
 	LastReply      string
 }
 
-// Save stores what's given; empty fields keep their old values.
-func Save(st *sqlite.Store, paneID string, a Info) error {
-	var recapAt any
-	if !a.RecapAt.IsZero() {
-		recapAt = sqlite.Stamp(a.RecapAt)
-	}
-	_, err := st.DB.Exec(`UPDATE pane SET
-		agent_session_id = COALESCE(?, agent_session_id),
-		transcript_path  = COALESCE(?, transcript_path),
-		title            = COALESCE(?, title),
-		recap            = COALESCE(?, recap),
-		recap_at         = COALESCE(?, recap_at),
-		last_prompt      = COALESCE(?, last_prompt),
-		last_reply       = COALESCE(?, last_reply)
-		WHERE id = ?`,
-		nullIfEmpty(a.SessionID), nullIfEmpty(a.TranscriptPath), nullIfEmpty(a.Title), nullIfEmpty(a.Recap),
-		recapAt, nullIfEmpty(a.LastPrompt), nullIfEmpty(a.LastReply), paneID)
-	return err
-}
-
-// Get reads what wisp knows of a pane's agent.
+// Get reads the conversation the pane's agent is in, or was in last when
+// its task is stopped; empty when there's none. agent reads conversation's
+// table here until the composer exists (stage 5).
 func Get(st *sqlite.Store, paneID string) (Info, error) {
 	var a Info
 	var recapAt string
-	err := st.DB.QueryRow(`SELECT COALESCE(agent_session_id, ''), COALESCE(transcript_path, ''),
-		COALESCE(title, ''), COALESCE(recap, ''), COALESCE(recap_at, ''), COALESCE(last_prompt, ''),
-		COALESCE(last_reply, '') FROM pane WHERE id = ?`, paneID).
+	err := st.DB.QueryRow(`SELECT session_id, COALESCE(transcript_path, ''), COALESCE(name, ''), COALESCE(recap, ''),
+		COALESCE(recap_at, ''), COALESCE(last_prompt, ''), COALESCE(last_reply, '')
+		FROM conversation WHERE agent_id = `+latestOf("?")+`
+		ORDER BY started_at DESC, rowid DESC LIMIT 1`, paneID).
 		Scan(&a.SessionID, &a.TranscriptPath, &a.Title, &a.Recap, &recapAt, &a.LastPrompt, &a.LastReply)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Info{}, nil
+	}
 	if recapAt != "" {
 		a.RecapAt, _ = time.Parse(time.RFC3339Nano, recapAt)
 	}
@@ -67,7 +189,7 @@ type Listed struct {
 	SessionID   string // the wisp session
 	TmuxPane    string
 	Window      string
-	Agent       string
+	Agent       string // the agent's harness
 	Status      string // the pane's status, kept by domain-status
 	Reason      string
 	StatusSince time.Time
@@ -75,13 +197,20 @@ type Listed struct {
 	Info        Info
 }
 
-// List lists every live pane that has a status, with its agent's details.
+// List lists every live pane that has a status, with its agent's harness
+// and conversation. A pane with a status but no agent (a setup window) is
+// listed too. It reads pane, agent, conversation and the pane's status
+// across their owners until the composer replaces it in stage 5.
 func List(st *sqlite.Store) ([]Listed, error) {
-	rows, err := st.DB.Query(`SELECT id, task_id, tmux_pane, COALESCE(window, ''), COALESCE(agent, ''),
-		status, COALESCE(reason, ''), COALESCE(status_since, ''), seen,
-		COALESCE(agent_session_id, ''), COALESCE(transcript_path, ''), COALESCE(title, ''),
-		COALESCE(recap, ''), COALESCE(recap_at, ''), COALESCE(last_prompt, ''), COALESCE(last_reply, '')
-		FROM pane WHERE status IS NOT NULL AND tmux_pane IS NOT NULL`)
+	rows, err := st.DB.Query(`SELECT p.id, p.task_id, p.tmux_pane, COALESCE(p.window, ''), COALESCE(a.harness, ''),
+		p.status, COALESCE(p.reason, ''), COALESCE(p.status_since, ''), p.seen,
+		COALESCE(c.session_id, ''), COALESCE(c.transcript_path, ''), COALESCE(c.name, ''),
+		COALESCE(c.recap, ''), COALESCE(c.recap_at, ''), COALESCE(c.last_prompt, ''), COALESCE(c.last_reply, '')
+		FROM pane p
+		LEFT JOIN agent a ON a.id = ` + latestOf("p.id") + `
+		LEFT JOIN conversation c ON c.rowid = (SELECT rowid FROM conversation WHERE agent_id = a.id
+			ORDER BY started_at DESC, rowid DESC LIMIT 1)
+		WHERE p.status IS NOT NULL AND p.tmux_pane IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -108,12 +237,13 @@ func List(st *sqlite.Store) ([]Listed, error) {
 const (
 	RestoreTried  = "tried"
 	RestoreFailed = "failed"
-	// RestoreDeclined marks a pane whose agent cleared its own resume
-	// command (set-resume --clear); the pane has no command then.
+	// RestoreDeclined marks an agent that cleared its own resume command
+	// (set-resume --clear); it has no command then.
 	RestoreDeclined = "declined"
 )
 
-// Resume is a pane's resume command and its owner, the agent process.
+// Resume is a pane's agent's resume command and its owner, the agent
+// process.
 type Resume struct {
 	PaneID       string
 	SessionID    string // the wisp session
@@ -125,77 +255,89 @@ type Resume struct {
 	RestoreState string
 }
 
-// SetResume records a pane's resume command, which also clears any
-// earlier restore attempt: the agent came back.
+// SetResume records the resume command of a pane's open agent, which also
+// clears any earlier restore attempt: the agent came back.
 func SetResume(st *sqlite.Store, paneID string, r Resume) error {
 	cmd, err := json.Marshal(r.Command)
 	if err != nil {
 		return err
 	}
-	_, err = st.DB.Exec(`UPDATE pane SET resume_command = ?, resume_cwd = ?, owner_pid = ?, owner_started = ?,
-		restore_state = NULL WHERE id = ?`, string(cmd), nullIfEmpty(r.Cwd), r.OwnerPID, nullIfEmpty(r.OwnerStarted), paneID)
+	id, ok, err := Current(st, paneID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("pane %s has no agent to record a resume command for", paneID)
+	}
+	_, err = st.DB.Exec(`UPDATE agent SET resume_command = ?, resume_cwd = ?, owner_pid = ?, owner_started = ?,
+		restore_state = NULL WHERE id = ?`, string(cmd), nullIfEmpty(r.Cwd), r.OwnerPID, nullIfEmpty(r.OwnerStarted), id)
 	return err
 }
 
-// HasResume reports whether a pane has a resume command recorded.
+// HasResume reports whether a pane's agent has a resume command recorded.
 func HasResume(st *sqlite.Store, paneID string) bool {
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM pane WHERE id = ? AND resume_command IS NOT NULL`, paneID).Scan(&n); err != nil {
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM agent WHERE id = `+latestOf("?")+` AND resume_command IS NOT NULL`,
+		paneID).Scan(&n); err != nil {
 		return false // unreadable counts as none recorded
 	}
 	return n > 0
 }
 
-// SetResumeCwd keeps a recorded agent's directory current.
+// SetResumeCwd keeps the directory of a pane's open agent current, when it
+// has a resume command.
 func SetResumeCwd(st *sqlite.Store, paneID, cwd string) error {
-	_, err := st.DB.Exec(`UPDATE pane SET resume_cwd = ? WHERE id = ? AND resume_command IS NOT NULL`, cwd, paneID)
+	_, err := st.DB.Exec(`UPDATE agent SET resume_cwd = ? WHERE pane_id = ? AND ended_at IS NULL
+		AND resume_command IS NOT NULL`, cwd, paneID)
 	return err
 }
 
 // MoveResumeDirs moves the resume folder of each of a session's agents
-// that has one, in the caller's transaction: move gives a pane's folder its
-// new place.
+// that has one, in the caller's transaction: move gives a folder its new
+// place, given the folder and the agent's pane.
 func MoveResumeDirs(tx sqlite.Tx, sessionID string, move func(cwd string, paneID string) string) error {
-	rows, err := tx.Query("SELECT id, resume_cwd FROM pane WHERE task_id = ? AND resume_cwd IS NOT NULL", sessionID)
+	rows, err := tx.Query("SELECT id, COALESCE(pane_id, ''), resume_cwd FROM agent WHERE task_id = ? AND resume_cwd IS NOT NULL", sessionID)
 	if err != nil {
 		return err
 	}
-	cwds := map[string]string{}
+	type found struct{ paneID, cwd string }
+	cwds := map[string]found{}
 	for rows.Next() {
-		var id, cwd string
-		if err := rows.Scan(&id, &cwd); err != nil {
+		var id string
+		var f found
+		if err := rows.Scan(&id, &f.paneID, &f.cwd); err != nil {
 			rows.Close()
 			return err
 		}
-		cwds[id] = cwd
+		cwds[id] = f
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return err
 	}
 	rows.Close()
-	for id, cwd := range cwds {
-		if _, err := tx.Exec("UPDATE pane SET resume_cwd = ? WHERE id = ?", move(cwd, id), id); err != nil {
+	for id, f := range cwds {
+		if _, err := tx.Exec("UPDATE agent SET resume_cwd = ? WHERE id = ?", move(f.cwd, f.paneID), id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// ClearResume forgets a pane's resume command.
+// ClearResume forgets a pane's agent's resume command.
 func ClearResume(st *sqlite.Store, paneID string) error {
-	_, err := st.DB.Exec(`UPDATE pane SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
-		owner_started = NULL, restore_state = NULL WHERE id = ?`, paneID)
+	_, err := st.DB.Exec(`UPDATE agent SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
+		owner_started = NULL, restore_state = NULL WHERE id = `+latestOf("?"), paneID)
 	return err
 }
 
-// DeclineResume forgets a pane's resume command because its agent asked
-// not to be resumed, and remembers that it asked, so the 5-second check
-// doesn't record the same conversation again. The next resume command
+// DeclineResume forgets a pane's agent's resume command because the agent
+// asked not to be resumed, and remembers that it asked, so the 5-second
+// check doesn't record the same conversation again. The next resume command
 // recorded (a new conversation's) replaces the mark.
 func DeclineResume(st *sqlite.Store, paneID string) error {
-	_, err := st.DB.Exec(`UPDATE pane SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
-		owner_started = NULL, restore_state = ? WHERE id = ?`, RestoreDeclined, paneID)
+	_, err := st.DB.Exec(`UPDATE agent SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
+		owner_started = NULL, restore_state = ? WHERE id = `+latestOf("?"), RestoreDeclined, paneID)
 	return err
 }
 
@@ -203,43 +345,49 @@ func DeclineResume(st *sqlite.Store, paneID string) error {
 // command.
 func ResumeDeclined(st *sqlite.Store, paneID string) bool {
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM pane WHERE id = ? AND resume_command IS NULL AND restore_state = ?`,
-		paneID, RestoreDeclined).Scan(&n); err != nil {
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM agent WHERE id = `+latestOf("?")+`
+		AND resume_command IS NULL AND restore_state = ?`, paneID, RestoreDeclined).Scan(&n); err != nil {
 		return false // unreadable counts as not declined
 	}
 	return n > 0
 }
 
-// MarkRestore records a restore attempt on a pane's resume command. The
-// agent that recorded it is gone, so its owner is dropped too: the agent
-// being started records itself on SessionStart.
+// MarkRestore records a restore attempt on a pane's agent's resume command.
+// The process that recorded it is gone, so its owner is dropped too: the
+// one being started records itself on SessionStart.
 func MarkRestore(st *sqlite.Store, paneID, state string) error {
-	_, err := st.DB.Exec(`UPDATE pane SET restore_state = ?, owner_pid = NULL, owner_started = NULL WHERE id = ?`, state, paneID)
+	_, err := st.DB.Exec(`UPDATE agent SET restore_state = ?, owner_pid = NULL, owner_started = NULL
+		WHERE id = `+latestOf("?"), state, paneID)
 	return err
 }
 
-// GetResume reads a pane's resume record; Command is nil when it has none.
+// GetResume reads a pane's agent's resume record; Command is nil when it
+// has none.
 func GetResume(st *sqlite.Store, paneID string) (Resume, error) {
-	rs, err := resumes(st, `WHERE id = ?`, paneID)
+	rs, err := resumes(st, `WHERE p.id = ?`, paneID)
 	if err != nil || len(rs) == 0 {
 		return Resume{PaneID: paneID}, err
 	}
 	return rs[0], nil
 }
 
-// Recorded lists the live panes with a resume command.
+// Recorded lists the live panes whose agent has a resume command.
 func Recorded(st *sqlite.Store) ([]Resume, error) {
-	return resumes(st, `WHERE resume_command IS NOT NULL AND tmux_pane IS NOT NULL`)
+	return resumes(st, `WHERE a.resume_command IS NOT NULL AND p.tmux_pane IS NOT NULL`)
 }
 
-// SessionResumes lists a session's panes with a resume command.
+// SessionResumes lists a session's panes whose agent has a resume command.
 func SessionResumes(st *sqlite.Store, sessionID string) ([]Resume, error) {
-	return resumes(st, `WHERE resume_command IS NOT NULL AND task_id = ?`, sessionID)
+	return resumes(st, `WHERE a.resume_command IS NOT NULL AND p.task_id = ?`, sessionID)
 }
 
+// resumes reads each pane's agent's resume record, one per pane. It reads
+// pane's table for the pane's place and task until the composer exists
+// (stage 5).
 func resumes(st *sqlite.Store, where string, args ...any) ([]Resume, error) {
-	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), resume_command, COALESCE(resume_cwd, ''),
-		COALESCE(owner_pid, 0), COALESCE(owner_started, ''), COALESCE(restore_state, '') FROM pane `+where, args...)
+	rows, err := st.DB.Query(`SELECT p.id, p.task_id, COALESCE(p.tmux_pane, ''), a.resume_command, COALESCE(a.resume_cwd, ''),
+		COALESCE(a.owner_pid, 0), COALESCE(a.owner_started, ''), COALESCE(a.restore_state, '')
+		FROM pane p LEFT JOIN agent a ON a.id = `+latestOf("p.id")+` `+where, args...)
 	if err != nil {
 		return nil, err
 	}

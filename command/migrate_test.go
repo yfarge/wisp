@@ -215,7 +215,7 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	if got := snap.Windows[0].Panes[0].Dir; got != want {
 		t.Errorf("snapshot pane folder = %q, want %q", got, want)
 	}
-	if err := st.DB.QueryRow("SELECT resume_cwd FROM pane WHERE id = 'p1'").Scan(&cwd); err != nil {
+	if err := st.DB.QueryRow("SELECT resume_cwd FROM agent WHERE pane_id = 'p1'").Scan(&cwd); err != nil {
 		t.Fatal(err)
 	}
 	if cwd != want {

@@ -27,8 +27,9 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
-	s.sql(`INSERT INTO pane (id, task_id, resume_command, resume_cwd) VALUES ('p9', ?, '["claude"]', ?)`,
-		tk.ID, filepath.Join(old, "backend"))
+	s.sql(`INSERT INTO pane (id, task_id) VALUES ('p9', ?)`, tk.ID)
+	s.sql(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
+		VALUES ('p9', ?, 'p9', 'claude', '["claude"]', ?, '2026-12-01T09:00:00.000000000Z')`, tk.ID, filepath.Join(old, "backend"))
 
 	if out, err := s.wisp(s.home, "rename", "ENG-1", "ENG-2"); err != nil {
 		t.Fatalf("wisp rename: %v\n%s", err, out)

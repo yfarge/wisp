@@ -3,6 +3,7 @@ package command
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -282,6 +283,14 @@ func setResume(target string, args []string) {
 		}
 		return
 	}
+	// A harness recording its own resume command is the pane's agent.
+	if _, open, err := agent.Current(st, p.WsPane); err != nil {
+		fatal("%v", err)
+	} else if !open {
+		if _, err := agent.Start(st, p.WsPane, p.WsSession, filepath.Base(cmd[0]), agent.SourceStartup, ""); err != nil {
+			fatal("%v", err)
+		}
+	}
 	if owner == 0 {
 		owner, _ = claudeh.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
 	}
@@ -444,7 +453,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 		plans := make([]snapshot.Plan, len(win.Panes))
 		for i, p := range win.Panes {
 			// omp has no adapter yet, so it gets Claude's WithoutResume.
-			start := agent.Start(recs[p.ID], cfg.Restore.Allow, claudeh.WithoutResume)
+			start := agent.RestoreStart(recs[p.ID], cfg.Restore.Allow, claudeh.WithoutResume)
 			plans[i] = snapshot.PlanPane(base, p, start, root, cfgWindows, exists)
 		}
 		var out string
@@ -481,8 +490,14 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 		for i, p := range win.Panes {
 			tp := tmuxPanes[i]
 			plan := plans[i]
-			// The old agent is gone: mark the record before the pane is live
-			// again, so the 5-second check doesn't clear it as exited.
+			// The pane keeps its id, so it keeps its agent: restore reopens
+			// it when its task was stopped. The old process is gone: mark the
+			// record before the pane is live again, so the 5-second check
+			// doesn't clear it as exited.
+			if rec := recs[p.ID]; rec != nil && (plan.Kind == snapshot.Resume || plan.Kind == snapshot.Fresh) {
+				_, err := agent.Start(st, p.ID, w.TaskID, filepath.Base(rec.Command[0]), agent.SourceRestore, "")
+				logErr("keeping the agent of "+p.ID, err)
+			}
 			switch plan.Kind {
 			case snapshot.Resume:
 				// Bookkeeping: a failed write is logged, and the rest of the

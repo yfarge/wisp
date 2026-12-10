@@ -332,3 +332,30 @@ func TestDetachClearsTheStatusAndForgetsThePlace(t *testing.T) {
 		}
 	}
 }
+
+// A pane's agent is named by its harness, which domain-agent keeps: the
+// open agent's, else the last one's. A setup window has no agent and reads
+// "setup".
+func TestAPanesAgentIsItsAgentsHarness(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	f.set(t, "p1", Working, "") // a change naming claude records no agent
+	if p, _ := Get(f.st, "p1"); p == nil || p.Agent != "" {
+		t.Fatalf("Get(p1) = %+v, want no agent yet", p)
+	}
+	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at, ended_at)
+		VALUES ('a1', ?, 'p1', 'omp', ?, ?)`, f.ws.TaskID, sqlite.Now(), sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, "p1"); p.Agent != "omp" {
+		t.Errorf("with an ended agent, p1's agent = %q, want omp", p.Agent)
+	}
+
+	f.register(t, "s1", "%2", "@2")
+	if _, err := Set(f.st, Change{PaneID: "s1", Status: Working, Agent: "setup", Source: SourceSetup}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, "s1"); p.Agent != "setup" {
+		t.Errorf("the setup window's agent = %q, want setup", p.Agent)
+	}
+}

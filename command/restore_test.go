@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/domain-agent/agent"
+	domainconv "wisp/domain-agent/conversation"
 	"wisp/domain-session/pane"
 	"wisp/domain-session/session"
 	"wisp/domain-session/snapshot"
@@ -108,6 +109,9 @@ exec `+realTmux+` "$@"
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.Start(st, "p1", w.TaskID, "agentx", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := agent.SetResume(st, "p1", agent.Resume{Command: []string{agentBin, "--resume", "abc"}, Cwd: w.Path}); err != nil {
@@ -264,10 +268,13 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 		if err := pane.Register(st, pane.Pane{ID: paneID, SessionID: session}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := agent.Start(st, paneID, session, "claude", agent.SourceStartup, ""); err != nil {
+			t.Fatal(err)
+		}
 		if err := agent.SetResume(st, paneID, agent.Resume{Command: []string{"claude", "--resume", conversation}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := agent.Save(st, paneID, agent.Info{SessionID: conversation}); err != nil {
+		if err := domainconv.New(st, paneID, agent.Info{SessionID: conversation}); err != nil {
 			t.Fatal(err)
 		}
 	}

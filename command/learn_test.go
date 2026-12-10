@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"wisp/domain-agent/agent"
+	"wisp/domain-agent/conversation"
 	"wisp/domain-session/pane"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
@@ -44,7 +45,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	}
 
 	a := claude.Agent{PID: 42, SessionID: "s1", Cwd: "/wt/a"}
-	learnAgent(st, "p1", a, projects, func(int) ([]string, string) {
+	learnAgent(st, "p1", w.TaskID, a, projects, func(int) ([]string, string) {
 		return []string{"claude", "--permission-mode=auto"}, "Mon Dec 7 10:00:00 2026"
 	})
 
@@ -53,20 +54,21 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 		info.LastPrompt != "why does it flake?" || info.LastReply != "A race in setup." {
 		t.Errorf("agent = %+v", info)
 	}
-	var cmd, cwd string
+	var cmd, cwd, harness string
 	var owner int
-	if err := st.DB.QueryRow("SELECT resume_command, resume_cwd, owner_pid FROM pane WHERE id = 'p1'").Scan(&cmd, &cwd, &owner); err != nil {
+	if err := st.DB.QueryRow("SELECT resume_command, resume_cwd, owner_pid, harness FROM agent WHERE pane_id = 'p1' AND ended_at IS NULL").
+		Scan(&cmd, &cwd, &owner, &harness); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(cmd, `"--resume","s1"`) || cwd != "/wt/a" || owner != 42 {
-		t.Errorf("resume = %s in %s, owner %d", cmd, cwd, owner)
+	if !strings.Contains(cmd, `"--resume","s1"`) || cwd != "/wt/a" || owner != 42 || harness != "claude" {
+		t.Errorf("resume = %s in %s, owner %d, harness %s", cmd, cwd, owner, harness)
 	}
 
 	// Known already (the hooks told ws): nothing is read or changed.
 	if err := os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Something else"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	learnAgent(st, "p1", a, projects, func(int) ([]string, string) {
+	learnAgent(st, "p1", w.TaskID, a, projects, func(int) ([]string, string) {
 		t.Error("looked up the process of an agent ws knows")
 		return nil, ""
 	})
@@ -90,15 +92,18 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.Save(st, "p1", agent.Info{SessionID: "s1", Title: "From the hooks"}); err != nil {
+	if _, err := agent.Start(st, "p1", w.TaskID, "claude", agent.SourceStartup, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conversation.New(st, "p1", agent.Info{SessionID: "s1", Title: "From the hooks"}); err != nil {
 		t.Fatal(err)
 	}
 
-	learnAgent(st, "p1", claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {
+	learnAgent(st, "p1", w.TaskID, claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {
 		return []string{"claude"}, "t0"
 	})
 	var cmd string
-	if err := st.DB.QueryRow("SELECT COALESCE(resume_command, '') FROM pane WHERE id = 'p1'").Scan(&cmd); err != nil {
+	if err := st.DB.QueryRow("SELECT COALESCE(resume_command, '') FROM agent WHERE pane_id = 'p1' AND ended_at IS NULL").Scan(&cmd); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(cmd, `"--resume","s1"`) {

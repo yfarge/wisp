@@ -10,7 +10,7 @@ import (
 	"wisp/domain-session/snapshot"
 )
 
-func TestStart(t *testing.T) {
+func TestRestoreStart(t *testing.T) {
 	allow := []string{"claude", "omp"}
 	cmd := []string{"claude", "--resume", "S", "--model", "opus"}
 	cases := []struct {
@@ -33,7 +33,7 @@ func TestStart(t *testing.T) {
 			&snapshot.AgentStart{Command: []string{"/Users/me/.local/bin/omp", "x"}}},
 	}
 	for _, c := range cases {
-		got := Start(c.rec, allow, claudeh.WithoutResume)
+		got := RestoreStart(c.rec, allow, claudeh.WithoutResume)
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
@@ -51,7 +51,7 @@ func TestOneConversationResumesInOnePane(t *testing.T) {
 	if !recs[0].Duplicate || recs[1].Duplicate || recs[2].Duplicate {
 		t.Errorf("duplicates = %v %v %v, want only the older pane on S", recs[0].Duplicate, recs[1].Duplicate, recs[2].Duplicate)
 	}
-	start := Start(recs[0], []string{"claude"}, claudeh.WithoutResume)
+	start := RestoreStart(recs[0], []string{"claude"}, claudeh.WithoutResume)
 	if start == nil || !start.Fresh || strings.Contains(strings.Join(start.Command, " "), "--resume") {
 		t.Errorf("the duplicate's start = %+v, want a fresh agent", start)
 	}

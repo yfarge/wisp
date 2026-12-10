@@ -36,7 +36,11 @@ func TestRenameATaskMovesItsWorktreesNameAndFolder(t *testing.T) {
 	if _, err := st.DB.Exec("UPDATE task SET snapshot = ? WHERE id = ?", snap, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id, resume_command, resume_cwd) VALUES ('p1', ?, '["claude"]', '/tmp/worktrees/ENG-1')`, b.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id) VALUES ('p1', ?)`, b.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
+		VALUES ('p1', ?, 'p1', 'claude', '["claude"]', '/tmp/worktrees/ENG-1', '2026-12-01T09:00:00.000000000Z')`, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -57,7 +61,7 @@ func TestRenameATaskMovesItsWorktreesNameAndFolder(t *testing.T) {
 	if raw != snap {
 		t.Errorf("snapshot = %s, want it untouched", raw)
 	}
-	if err := st.DB.QueryRow("SELECT resume_cwd FROM pane WHERE id = 'p1'").Scan(&cwd); err != nil {
+	if err := st.DB.QueryRow("SELECT resume_cwd FROM agent WHERE id = 'p1'").Scan(&cwd); err != nil {
 		t.Fatal(err)
 	}
 	if cwd != "/tmp/worktrees/ENG-1" {

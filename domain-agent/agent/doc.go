@@ -1,4 +1,4 @@
-// Package agent owns an agent's record in a pane: what wisp knows of its conversation (id, transcript, title, recap, last exchange), its resume command and restore state, and the decision to resume it or start it fresh on restore. It will also own the agent's pane id and token hash.
+// Package agent owns the agent table: a line of work run by a harness in a pane. It holds the agent's harness, task and pane, its resume command and restore state, when it started and ended, and the decision to resume it or start it fresh on restore. It will also own the agent's token hash.
 //
-// The record is still columns of the pane table. records.go reads and writes them; agent.go holds the restore rules.
+// Callers still name an agent by its pane: Current is the pane's open agent, and Start applies the design's rules for when a start in a pane keeps its agent and when it begins a new one. records.go reads and writes the table; agent.go holds the restore rules.
 package agent

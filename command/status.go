@@ -155,12 +155,21 @@ func tagPanes(st *sqlite.Store, session string) {
 }
 
 // report applies a status change to the pane target, updates the window's
-// icon, and, when asked, notifies after notifyDelay. Panes outside wisp
-// sessions are left alone.
+// icon, and, when asked, notifies after notifyDelay. A change naming a
+// harness, in a pane with no open agent, starts one: wisp missed its
+// SessionStart, or the harness reports by hand. Panes outside wisp sessions
+// are left alone.
 func report(st *sqlite.Store, target string, c status.Change, notifyChange bool) (bool, error) {
 	p, err := registerPane(st, target)
 	if err != nil || p.WsPane == "" {
 		return false, err
+	}
+	// A setup window isn't an agent.
+	if c.Agent != "" && c.Source != status.SourceSetup {
+		if _, open, err := agent.Current(st, p.WsPane); err == nil && !open {
+			_, err := agent.Start(st, p.WsPane, p.WsSession, c.Agent, agent.SourceStartup, "")
+			logErr("starting the agent of "+p.WsPane, err)
+		}
 	}
 	c.PaneID, c.SessionID, c.TmuxPane, c.Window = p.WsPane, p.WsSession, p.ID, p.Window
 	if c.Status == status.Done && p.Looking {
@@ -238,6 +247,7 @@ func RunHook(args []string) {
 	// status but may change the conversation.
 	switch event {
 	case "SessionStart":
+		startClaude(st, target, in)
 		recordClaude(st, target, in)
 	case "CwdChanged":
 		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
@@ -263,7 +273,7 @@ func RunHook(args []string) {
 
 	if event == "UserPromptSubmit" {
 		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
-			applyTitle(st, p.WsPane, os.Stdout)
+			applyTitle(st, p.WsSession, p.WsPane, os.Stdout)
 		}
 	}
 
@@ -285,9 +295,25 @@ func RunHook(args []string) {
 		case in.TranscriptPath != "":
 			logErr("saving the transcript", conversation.SaveTranscript(st, p.WsPane, info))
 		default:
-			logErr("saving the agent", agent.Save(st, p.WsPane, info))
+			logErr("recording the conversation", conversation.New(st, p.WsPane, info))
 		}
 	}
+}
+
+// startClaude records, on SessionStart, that Claude started in the pane:
+// Claude's source says whether it's the pane's agent going on (/clear,
+// compaction, a resume) or a new one. A subagent's SessionStart isn't the
+// pane's agent's.
+func startClaude(st *sqlite.Store, target string, in claude.Input) {
+	if in.AgentType != "" {
+		return
+	}
+	p, err := registerPane(st, target)
+	if err != nil || p.WsPane == "" {
+		return
+	}
+	_, err = agent.Start(st, p.WsPane, p.WsSession, "claude", in.Source, in.SessionID)
+	logErr("starting the agent of "+p.WsPane, err)
 }
 
 // spawnNotify starts a detached `wisp _notify`, which waits notifyDelay and
@@ -488,7 +514,7 @@ func check(st *sqlite.Store, now time.Time) {
 		projects := claudeProjectsDir()
 		for id, a := range byPane {
 			if lp := live[id]; lp.WsPane != "" {
-				learnAgent(st, lp.WsPane, a, projects, procOf)
+				learnAgent(st, lp.WsPane, lp.WsSession, a, projects, procOf)
 			}
 		}
 	}
@@ -658,13 +684,25 @@ func atoi(s string) int {
 }
 
 // learnAgent catches wisp up on a Claude it has heard nothing from, such as
-// one started before the hooks: it reads the conversation, for the
-// picker, and records how to resume it. An agent whose conversation wisp
-// knows is left to its hooks. proc gives a process's command line and
-// start time.
-func learnAgent(st *sqlite.Store, paneID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
+// one started before the hooks: it gives the pane an agent if it has none,
+// reads the conversation, for the picker, and records how to resume it. An
+// agent whose conversation wisp knows is left to its hooks. proc gives a
+// process's command line and start time.
+func learnAgent(st *sqlite.Store, paneID, taskID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
 	if a.SessionID == "" {
 		return
+	}
+	_, open, err := agent.Current(st, paneID)
+	if err != nil {
+		return
+	}
+	if !open {
+		// How it started is unknown: as a resume of its conversation, an
+		// ended agent's conversation brings that agent back.
+		if _, err := agent.Start(st, paneID, taskID, "claude", agent.SourceResume, a.SessionID); err != nil {
+			logErr("starting the agent of "+paneID, err)
+			return
+		}
 	}
 	known, err := agent.Get(st, paneID)
 	if err != nil {

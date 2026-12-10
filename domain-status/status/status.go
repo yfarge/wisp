@@ -49,7 +49,7 @@ type Pane struct {
 	SessionID   string
 	TmuxPane    string // %N while live
 	Window      string // tmux window id, @N
-	Agent       string
+	Agent       string // the pane's agent's harness, or "setup" for a setup window
 	Status      Status
 	Reason      string
 	StatusSince time.Time
@@ -63,7 +63,7 @@ type Change struct {
 	SessionID string
 	TmuxPane  string
 	Window    string
-	Agent     string
+	Agent     string // the harness reporting; the pane's agent is kept by domain-agent
 	Status    Status
 	Reason    string
 	Source    string
@@ -195,9 +195,8 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 
 	now := sqlite.Now()
 	seen := c.Status != Done
-	if _, err := tx.Exec(`UPDATE pane SET status = ?, reason = ?, status_since = ?, seen = ?,
-		agent = COALESCE(?, agent) WHERE id = ?`,
-		nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), now, seen, nullIfEmpty(c.Agent), c.PaneID); err != nil {
+	if _, err := tx.Exec(`UPDATE pane SET status = ?, reason = ?, status_since = ?, seen = ? WHERE id = ?`,
+		nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), now, seen, c.PaneID); err != nil {
 		return false, err
 	}
 	if _, err := tx.Exec(`INSERT INTO status_events (pane_id, at, from_status, to_status, reason, source, task)
@@ -260,10 +259,19 @@ func Detach(st *sqlite.Store, paneID, source string) error {
 	return pane.Forget(st, paneID)
 }
 
+// query reads panes and their statuses. A pane's Agent is its agent's
+// harness: the open agent's, else the one that started in the pane last.
+// status reads agent's table by a join for it until status is keyed to the
+// agent. A setup window has no agent; the setup events it reports name it.
 func query(st *sqlite.Store, where string, args ...any) ([]*Pane, error) {
 	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), COALESCE(window, ''),
-		COALESCE(agent, ''), COALESCE(status, ''), COALESCE(reason, ''), COALESCE(status_since, ''), seen
-		FROM pane `+where, args...)
+		COALESCE(
+			(SELECT a.harness FROM agent a WHERE a.pane_id = pane.id
+				ORDER BY a.ended_at IS NULL DESC, a.started_at DESC, a.rowid DESC LIMIT 1),
+			(SELECT 'setup' FROM status_events e WHERE e.pane_id = pane.id AND e.source = ? LIMIT 1),
+			''),
+		COALESCE(status, ''), COALESCE(reason, ''), COALESCE(status_since, ''), seen
+		FROM pane `+where, append([]any{SourceSetup}, args...)...)
 	if err != nil {
 		return nil, err
 	}

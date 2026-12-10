@@ -20,12 +20,12 @@ type Record struct {
 	Live           bool      // the pane is running now, its agent in the conversation
 }
 
-// Start decides how restore starts a pane's agent. It is nil when the pane
+// RestoreStart decides how restore starts a pane's agent. It is nil when the pane
 // has no record or its program isn't on the allow list. An agent that was
 // tried before, has no transcript or has another pane on its conversation
 // starts fresh: fresh turns its resume command into one that starts a new
 // conversation.
-func Start(rec *Record, allow []string, fresh func(resume []string) []string) *snapshot.AgentStart {
+func RestoreStart(rec *Record, allow []string, fresh func(resume []string) []string) *snapshot.AgentStart {
 	if rec == nil || len(rec.Command) == 0 || !allowed(rec.Command[0], allow) {
 		return nil
 	}
