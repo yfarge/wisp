@@ -40,7 +40,7 @@ func TestRenameATaskMovesItsWorktreesNameAndFolder(t *testing.T) {
 	if _, err := st.DB.Exec(`INSERT INTO snapshot (session_id, layout, taken_at) VALUES (?, ?, '2026-12-01T09:00:00.000000000Z')`, b.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id) VALUES ('p1', ?)`, b.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id, session_id) VALUES ('p1', ?, ?)`, b.TaskID, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)

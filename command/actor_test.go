@@ -9,6 +9,7 @@ import (
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -62,6 +63,25 @@ func TestCurrentActor(t *testing.T) {
 				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
 			}
 		})
+	}
+}
+
+// The acting pane's task is named by its session's tmux name, which can
+// differ from its task's name.
+func TestActorTaskIsThePanesSessionName(t *testing.T) {
+	st := actorStore(t)
+	var id string
+	if err := st.DB.QueryRow(`SELECT id FROM session WHERE tmux_name = 'other'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Rename(st.DB, id, "other-session"); err != nil {
+		t.Fatal(err)
+	}
+	fakePaneTags(t, map[string]string{"%5": "p1"})
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("TMUX_PANE", "%5")
+	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", Pane: "p1"}); got != want {
+		t.Errorf("currentActor() = %+v, want %+v", got, want)
 	}
 }
 

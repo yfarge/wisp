@@ -70,7 +70,7 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
 		Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id) VALUES ('p1', ?)`, w.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id, session_id) VALUES ('p1', ?, ?)`, w.TaskID, w.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)

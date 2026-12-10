@@ -30,7 +30,7 @@ func newFixture(t *testing.T) *fixture {
 // register records a pane with an agent in it.
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, task_id, tmux_pane, window) VALUES (?, 't1', ?, ?)`,
+	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, task_id, session_id, tmux_pane, window) VALUES (?, 't1', 't1', ?, ?)`,
 		id, tmuxPane, window); err != nil {
 		t.Fatal(err)
 	}

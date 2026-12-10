@@ -356,7 +356,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id}"), "\n") {
 		live[p] = true
 	}
-	rows, err := st.DB.Query("SELECT id, tmux_pane FROM pane WHERE task_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
+	rows, err := st.DB.Query("SELECT id, tmux_pane FROM pane WHERE session_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
 	if err != nil {
 		t.Fatal(err)
 	}

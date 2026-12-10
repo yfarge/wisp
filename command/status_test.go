@@ -393,9 +393,10 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	laterID := s.agentColumn(later, "id")
-	session := "(SELECT id FROM task WHERE tmux_name = 'feat')"
-	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
-	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('gone', " + session + ", 'gone', 'claude', '2026-01-01T00:00:00.000000000Z')")
+	taskID := "(SELECT id FROM task WHERE tmux_name = 'feat')"
+	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
+	s.sql("INSERT INTO pane (id, task_id, session_id, tmux_pane, window) VALUES ('gone', " + session + ", " + session + ", '%999', '@0')")
+	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('gone', " + taskID + ", 'gone', 'claude', '2026-01-01T00:00:00.000000000Z')")
 	s.sql("INSERT INTO status (agent_id, status, since) VALUES ('gone', 'working', '2026-01-01T00:00:00Z')")
 	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
 	s.write("bin/claude", "#!/bin/sh\necho '[]'\n") // no Claude runs
@@ -475,9 +476,9 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 	if _, err := s.wisp(s.home, "pane", "register", pane); err != nil {
 		t.Fatal(err)
 	}
-	session := "(SELECT id FROM task WHERE tmux_name = 'feat')"
-	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
-	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
+	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
+	s.sql("INSERT INTO pane (id, task_id, session_id, tmux_pane, window) VALUES ('old', "+session+", "+session+", ?, '@0')", pane)
+	s.sql("INSERT INTO pane (id, task_id, session_id, tmux_pane, window) VALUES ('gone', " + session + ", " + session + ", '%999', '@0')")
 
 	s.statusLine()
 	db := s.path("state/wisp/wisp.db")

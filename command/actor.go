@@ -45,7 +45,10 @@ func currentActor(st *sqlite.Store) actor.Actor {
 	if a.Pane == "" {
 		return a
 	}
-	err := st.DB.QueryRow(`SELECT t.tmux_name FROM pane p JOIN task t ON t.id = p.task_id
+	// The acting task is named by the pane's session's tmux name. command
+	// joins pane's and session's tables, which domain-session owns, in SQL
+	// until the composer exists (stage 5).
+	err := st.DB.QueryRow(`SELECT s.tmux_name FROM pane p JOIN session s ON s.id = p.session_id
 		WHERE p.id = ?`, a.Pane).Scan(&a.Task)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		logErr("reading the acting pane's task", err) // the event records without a task

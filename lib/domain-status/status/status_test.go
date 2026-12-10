@@ -1,12 +1,15 @@
 package status
 
 import (
+	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -23,11 +26,23 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: t.TempDir()}
-	if err := task.Create(st.DB, w); err != nil {
+	f := &fixture{st: st}
+	f.ws = f.newTask(t, "feat", "backend")
+	return f
+}
+
+// newTask records an old-layout task, a worktree of repo named name, and
+// its session, named repo/name.
+func (f *fixture) newTask(t *testing.T, name, repo string) *task.Worktree {
+	t.Helper()
+	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: t.TempDir()}
+	if err := task.Create(f.st.DB, w); err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{st: st, ws: w}
+	if _, err := session.Create(f.st.DB, w.TaskID, w.Qualified()); err != nil {
+		t.Fatal(err)
+	}
+	return w
 }
 
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
@@ -247,14 +262,8 @@ func TestIcons(t *testing.T) {
 
 func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	f := newFixture(t)
-	other := &task.Worktree{Name: "other", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: t.TempDir()}
-	if err := task.Create(f.st.DB, other); err != nil {
-		t.Fatal(err)
-	}
-	third := &task.Worktree{Name: "third", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: t.TempDir()}
-	if err := task.Create(f.st.DB, third); err != nil {
-		t.Fatal(err)
-	}
+	other := f.newTask(t, "other", "frontend")
+	third := f.newTask(t, "third", "frontend")
 	if err := pane.Register(f.st, pane.Pane{ID: "o1", SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"}); err != nil {
 		t.Fatal(err)
 	}
@@ -607,10 +616,7 @@ func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
 // keep theirs.
 func TestANewSetupRunClearsTheEarlierRunsStatuses(t *testing.T) {
 	f := newFixture(t)
-	other := &task.Worktree{Name: "other", Repo: "github.com/acme/web", RepoName: "web", Path: t.TempDir()}
-	if err := task.Create(f.st.DB, other); err != nil {
-		t.Fatal(err)
-	}
+	other := f.newTask(t, "other", "web")
 	f.register(t, "s1", "%2", "@2")
 	f.register(t, "s2", "%3", "@3")
 	failed := f.setupRun(t, "s1")
@@ -636,5 +642,128 @@ func TestANewSetupRunClearsTheEarlierRunsStatuses(t *testing.T) {
 	}
 	if err := f.st.DB.QueryRow(`SELECT COUNT(*) FROM status WHERE setup_run_id = ?`, otherRun).Scan(&n); err != nil || n != 1 {
 		t.Errorf("the other worktree's run's statuses = %d, %v; want its needs you kept", n, err)
+	}
+}
+
+// panesOf lists the ids of a session's panes.
+func (f *fixture) panesOf(t *testing.T, sessionID string) []string {
+	t.Helper()
+	ps, err := SessionPanes(f.st, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, p := range ps {
+		if p.SessionID != sessionID {
+			t.Errorf("pane %s's session = %q, want %q", p.ID, p.SessionID, sessionID)
+		}
+		ids = append(ids, p.ID)
+	}
+	return ids
+}
+
+// A pane belongs to its session: its task_id, written until migration 13
+// drops it, no longer says where it is.
+func TestSessionPanesFollowsTheSessionColumn(t *testing.T) {
+	f := newFixture(t)
+	other := f.newTask(t, "other", "frontend")
+	if err := pane.Register(f.st, pane.Pane{ID: "p1", SessionID: other.TaskID, TmuxPane: "%1", Window: "@1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.DB.Exec(`UPDATE pane SET task_id = ? WHERE id = 'p1'`, f.ws.TaskID); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := f.panesOf(t, other.TaskID); len(got) != 1 || got[0] != "p1" {
+		t.Errorf("other's panes = %v, want p1", got)
+	}
+	if got := f.panesOf(t, f.ws.TaskID); len(got) != 0 {
+		t.Errorf("feat's panes = %v, want none", got)
+	}
+	if p, _ := Get(f.st, "p1"); p == nil || p.SessionID != other.TaskID {
+		t.Errorf("Get(p1) = %+v, want it in other's session", p)
+	}
+}
+
+// renameSession gives the fixture's session a tmux name of its own, unlike
+// its task's.
+func (f *fixture) renameSession(t *testing.T, name string) {
+	t.Helper()
+	if err := session.Rename(f.st.DB, f.ws.TaskID, name); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHistoryNamesThePanesSession(t *testing.T) {
+	f := newFixture(t)
+	f.renameSession(t, "feat-session")
+	f.register(t, "p1", "%1", "@1")
+	f.set(t, "p1", Working, "")
+	var name string
+	if err := f.st.DB.QueryRow(`SELECT COALESCE(task, '') FROM status_history WHERE pane_id = 'p1'`).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	if name != "feat-session" {
+		t.Errorf("the event's task = %q, want the session's name feat-session", name)
+	}
+}
+
+func TestQueueNamesThePanesSession(t *testing.T) {
+	f := newFixture(t)
+	f.renameSession(t, "feat-session")
+	f.register(t, "p1", "%1", "@1")
+	f.set(t, "p1", NeedsYou, ReasonApproval)
+	q, err := Queue(f.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q) != 1 || q[0].Session != "feat-session" {
+		t.Errorf("queue = %+v, want the session feat-session", q)
+	}
+}
+
+// A setup window reports for a pane nothing registered yet while a hook
+// registers it, each from its own process with its own connection.
+func TestSetAndRegisterOfANewPaneAtOnceLeaveOneRow(t *testing.T) {
+	f := newFixture(t)
+	other, err := sqlite.Open(f.st.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+
+	const rounds = 20
+	for i := range rounds {
+		id := fmt.Sprintf("p%d", i)
+		run := f.setupRun(t, id)
+		start := make(chan struct{})
+		var setErr, registerErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, setErr = Set(f.st, Change{PaneID: id, SessionID: f.ws.TaskID, TmuxPane: "%1", Window: "@1",
+				Status: Working, Source: SourceSetup, SetupRunID: run})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			registerErr = pane.Register(other, pane.Pane{ID: id, SessionID: f.ws.TaskID, TmuxPane: "%2", Window: "@1"})
+		}()
+		close(start)
+		wg.Wait()
+		if setErr != nil || registerErr != nil {
+			t.Fatalf("round %d: Set: %v; Register: %v", i, setErr, registerErr)
+		}
+	}
+
+	var n, created, inSession int
+	if err := f.st.DB.QueryRow(`SELECT COUNT(*), COUNT(created_at), COUNT(*) FILTER (WHERE session_id = ?) FROM pane`,
+		f.ws.TaskID).Scan(&n, &created, &inSession); err != nil {
+		t.Fatal(err)
+	}
+	if n != rounds || created != rounds || inSession != rounds {
+		t.Errorf("%d pane rows, %d with a creation time, %d in the session; want %d each", n, created, inSession, rounds)
 	}
 }

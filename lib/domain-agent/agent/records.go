@@ -222,7 +222,7 @@ func Get(st *sqlite.Store, paneID string) (Info, error) {
 // Listed is a live pane with a status and what wisp knows of its agent.
 type Listed struct {
 	ID          string // the pane's id
-	SessionID   string // the wisp session
+	SessionID   string // the pane's session
 	TmuxPane    string
 	Window      string
 	Agent       string // the agent's harness
@@ -246,7 +246,7 @@ func List(st *sqlite.Store) ([]Listed, error) {
 	rows, err := st.DB.Query(`WITH setup_pane AS (
 			SELECT pane_id, MAX(id) AS run_id FROM setup_run
 			WHERE pane_id IS NOT NULL GROUP BY pane_id)
-		SELECT p.id, p.task_id, p.tmux_pane, COALESCE(p.window, ''), COALESCE(a.harness, ''),
+		SELECT p.id, COALESCE(p.session_id, ''), p.tmux_pane, COALESCE(p.window, ''), COALESCE(a.harness, ''),
 		s.status, COALESCE(s.reason, ''), s.since, s.seen,
 		COALESCE(c.session_id, ''), COALESCE(c.transcript_path, ''), COALESCE(c.name, ''),
 		COALESCE(c.recap, ''), COALESCE(c.recap_at, ''), COALESCE(c.last_prompt, ''), COALESCE(c.last_reply, '')
@@ -294,7 +294,7 @@ const (
 // process.
 type Resume struct {
 	PaneID       string
-	SessionID    string // the wisp session
+	SessionID    string // the pane's session
 	TmuxPane     string
 	Command      []string
 	Cwd          string
@@ -426,14 +426,14 @@ func Recorded(st *sqlite.Store) ([]Resume, error) {
 
 // SessionResumes lists a session's panes whose agent has a resume command.
 func SessionResumes(st *sqlite.Store, sessionID string) ([]Resume, error) {
-	return resumes(st, `WHERE a.resume_command IS NOT NULL AND p.task_id = ?`, sessionID)
+	return resumes(st, `WHERE a.resume_command IS NOT NULL AND p.session_id = ?`, sessionID)
 }
 
 // resumes reads each pane's agent's resume record, one per pane. It reads
-// pane's table for the pane's place and task until the composer exists
+// pane's table for the pane's place and session until the composer exists
 // (stage 5).
 func resumes(st *sqlite.Store, where string, args ...any) ([]Resume, error) {
-	rows, err := st.DB.Query(`SELECT p.id, p.task_id, COALESCE(p.tmux_pane, ''), a.resume_command, COALESCE(a.resume_cwd, ''),
+	rows, err := st.DB.Query(`SELECT p.id, COALESCE(p.session_id, ''), COALESCE(p.tmux_pane, ''), a.resume_command, COALESCE(a.resume_cwd, ''),
 		COALESCE(a.owner_pid, 0), COALESCE(a.owner_started, ''), COALESCE(a.restore_state, '')
 		FROM pane p LEFT JOIN agent a ON a.id = `+LatestOf("p.id")+` `+where, args...)
 	if err != nil {
