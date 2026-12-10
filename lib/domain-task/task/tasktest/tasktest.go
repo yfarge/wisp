@@ -69,7 +69,7 @@ func inTx(st *sqlite.Store, w *task.Worktree, makeTask func(sqlite.Tx) (string, 
 		return err
 	}
 	row := w.WorktreeRow()
-	if err := worktree.Insert(tx, &row, taskID); err != nil {
+	if err := worktree.Insert(tx, &row); err != nil {
 		return err
 	}
 	if err := members.Add(tx, taskID, row.ID); err != nil {

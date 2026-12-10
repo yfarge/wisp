@@ -10,11 +10,7 @@ import (
 
 // Insert records a worktree in the caller's transaction and fills in its
 // ID. It refuses a name already recorded in the same repo.
-//
-// legacyTaskID is written to worktree.task_id, which is NOT NULL until
-// migration 15 drops it. Nothing reads it; task_member says which task a
-// worktree is in.
-func Insert(tx sqlite.Tx, w *Worktree, legacyTaskID string) error {
+func Insert(tx sqlite.Tx, w *Worktree) error {
 	taken, err := Recorded(tx, w.Repo, w.Name)
 	if err != nil {
 		return err
@@ -24,9 +20,9 @@ func Insert(tx sqlite.Tx, w *Worktree, legacyTaskID string) error {
 	}
 	id := qid.NewDisplayID()
 	if _, err := tx.Exec(`INSERT INTO worktree
-		(id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, legacyTaskID, w.Repo, w.RepoName, w.Name, w.Path,
+		(id, repo, repo_name, name, path, archived, adopted, missing, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, w.Repo, w.RepoName, w.Name, w.Path,
 		w.Archived, w.Adopted, w.Missing, sqlite.Stamp(w.CreatedAt)); err != nil {
 		return err
 	}

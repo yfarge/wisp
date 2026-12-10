@@ -24,11 +24,9 @@ func testStore(t *testing.T) *sqlite.Store {
 			t.Fatal(err)
 		}
 	}
-	// worktree.task_id is NOT NULL until migration 15; task_member is
-	// what these tests read.
 	for _, id := range []string{"w1", "w2", "w3"} {
-		if _, err := st.DB.Exec(`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
-			VALUES (?, 'a', 'github.com/acme/backend', 'backend', ?, ?, ?)`, id, id, "/tasks/"+id, sqlite.Now()); err != nil {
+		if _, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
+			VALUES (?, 'github.com/acme/backend', 'backend', ?, ?, ?)`, id, id, "/tasks/"+id, sqlite.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}

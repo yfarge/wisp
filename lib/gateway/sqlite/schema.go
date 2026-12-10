@@ -450,4 +450,51 @@ CREATE TABLE task_member (
 CREATE INDEX task_member_task ON task_member(task_id);
 INSERT INTO task_member (worktree_id, task_id) SELECT id, task_id FROM worktree;
 `},
+	{15, "worktree-task-moved", `
+-- worktree keeps only its own columns: which task a worktree is in moved to
+-- task_member in migration 14, and task_id goes.
+--
+-- First, give a member row to each worktree that has none. A build from
+-- the middle of this change could record a worktree after migration 14
+-- ran and write only its task_id. A row already there is kept.
+INSERT INTO task_member (worktree_id, task_id)
+SELECT id, task_id FROM worktree
+WHERE NOT EXISTS (SELECT 1 FROM task_member WHERE task_member.worktree_id = worktree.id);
+
+-- Then rebuild worktree, SQLite's way to drop a column: build the new
+-- table, copy the rows with their rowids, drop the old one, then rename
+-- the new one to the old name.
+--
+-- Four references concern this table:
+--   worktree.task_id -> task(id), NO ACTION, which goes with its column:
+--     task_member.task_id -> task(id), NO ACTION, replaces it, so a task
+--     with a member still can't be deleted;
+--   setup_run.worktree_id -> worktree(id), ON DELETE CASCADE;
+--   task_member.worktree_id -> worktree(id), NO ACTION;
+--   agent.task_id -> task(id), ON DELETE CASCADE, which this leaves alone.
+-- setup_run and task_member name worktree, so they reach the new table
+-- once it's renamed. The old table is never renamed out of the way first:
+-- SQLite would rewrite those references to follow it to its new name, and
+-- dropping it would leave them pointing at nothing. The runner has foreign
+-- keys off, so dropping the old table deletes no setup runs through
+-- CASCADE, and it fails the migration on any reference left broken.
+CREATE TABLE worktree_new (
+  id               TEXT PRIMARY KEY,
+  repo             TEXT NOT NULL,         -- github.com/acme/backend
+  repo_name        TEXT NOT NULL,         -- backend: the qualifier in backend/NAME
+  name             TEXT NOT NULL,
+  path             TEXT NOT NULL,
+  archived         INTEGER NOT NULL DEFAULT 0,
+  adopted          INTEGER NOT NULL DEFAULT 0,
+  missing          INTEGER NOT NULL DEFAULT 0,
+  created_at       TEXT NOT NULL,
+  last_activity_at TEXT,
+  UNIQUE (repo, name)
+);
+INSERT INTO worktree_new (rowid, id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at)
+SELECT rowid, id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at FROM worktree;
+DROP TABLE worktree;
+ALTER TABLE worktree_new RENAME TO worktree;
+CREATE INDEX worktree_name ON worktree(name);
+`},
 }

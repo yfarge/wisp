@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"wisp/lib/common/qid"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -30,22 +29,9 @@ func newWorktree(repoName, name string) *Worktree {
 	}
 }
 
-// legacyTask inserts a task row for Insert's legacyTaskID, which
-// worktree.task_id names until migration 15 drops the column. It is the
-// only place these tests touch task_id.
-func legacyTask(t *testing.T, st *sqlite.Store) string {
-	t.Helper()
-	id := qid.NewDisplayID()
-	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)",
-		id, "task-"+id, "/tmp/tasks/"+id, sqlite.Stamp(time.Now())); err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
 func mustInsert(t *testing.T, st *sqlite.Store, w *Worktree) *Worktree {
 	t.Helper()
-	if err := Insert(st.DB, w, legacyTask(t, st)); err != nil {
+	if err := Insert(st.DB, w); err != nil {
 		t.Fatalf("Insert(%s): %v", w.Qualified(), err)
 	}
 	return w

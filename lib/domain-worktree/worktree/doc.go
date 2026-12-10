@@ -2,6 +2,4 @@
 //
 // It owns the worktree table, and only this package writes it. Which task
 // a worktree is in is recorded in task_member, by domain-task/members.
-// Until migration 15 drops worktree.task_id, Insert still writes that
-// column from its legacyTaskID.
 package worktree

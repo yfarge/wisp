@@ -16,11 +16,11 @@ func TestInsertGivesAnIDAndRefusesATakenName(t *testing.T) {
 		t.Errorf("Resolve after Insert = %+v, want %+v", got, *w)
 	}
 
-	err := Insert(st.DB, newWorktree("backend", "ENG-1"), legacyTask(t, st))
+	err := Insert(st.DB, newWorktree("backend", "ENG-1"))
 	if err == nil || !strings.Contains(err.Error(), "worktree 'backend/ENG-1' already exists") {
 		t.Errorf("second Insert of backend/ENG-1 = %v, want 'worktree 'backend/ENG-1' already exists'", err)
 	}
-	if err := Insert(st.DB, newWorktree("frontend", "ENG-1"), legacyTask(t, st)); err != nil {
+	if err := Insert(st.DB, newWorktree("frontend", "ENG-1")); err != nil {
 		t.Errorf("Insert of frontend/ENG-1: %v", err)
 	}
 }

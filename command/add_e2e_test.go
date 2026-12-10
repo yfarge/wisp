@@ -62,8 +62,9 @@ func (s *sandbox) archivedByRepo(taskName string) map[string]bool {
 		s.t.Fatal(err)
 	}
 	defer st.Close()
-	rows, err := st.DB.Query(`SELECT repo_name, archived FROM worktree
-		WHERE task_id = (SELECT id FROM task WHERE name = ?)`, taskName)
+	rows, err := st.DB.Query(`SELECT w.repo_name, w.archived FROM worktree w
+		JOIN task_member m ON m.worktree_id = w.id
+		WHERE m.task_id = (SELECT id FROM task WHERE name = ?)`, taskName)
 	if err != nil {
 		s.t.Fatal(err)
 	}

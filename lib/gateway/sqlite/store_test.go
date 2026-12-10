@@ -1225,14 +1225,15 @@ func TestPortBlockNumbersAreUnique(t *testing.T) {
 }
 
 // openAt12 builds a store at migration 12 holding fixture's rows, then
-// opens it with every migration.
+// migrates it to 13 and no further: migration 15 drops worktree.task_id,
+// which the migration 13 tests check.
 func openAt12(t *testing.T, fixture ...string) *Store {
 	t.Helper()
 	p := testPath(t)
 	st := openAt(t, p, 12)
 	execAll(t, st, fixture...)
 	st.Close()
-	st, err := Open(p)
+	st, err := openAtPath(p, 13)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1650,5 +1651,173 @@ func TestTaskMemberReferences(t *testing.T) {
 		"DELETE FROM task_member WHERE worktree_id = 'w1'",
 		"DELETE FROM task WHERE id = 'a'",
 		"DELETE FROM worktree WHERE id = 'w1'")
+	noViolations(t, st)
+}
+
+// openAt14 builds a store at migration 14 holding fixture's rows, then
+// opens it with every migration.
+func openAt14(t *testing.T, fixture ...string) *Store {
+	t.Helper()
+	p := testPath(t)
+	st := openAt(t, p, 14)
+	execAll(t, st, fixture...)
+	st.Close()
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// wantWorktreeReferences fails unless setup_run and task_member refer to
+// worktree and task as migration 15 leaves them.
+func wantWorktreeReferences(t *testing.T, db *sql.DB) {
+	t.Helper()
+	for _, ref := range []struct{ table, from, parent, onDelete string }{
+		{"setup_run", "worktree_id", "worktree", "CASCADE"},
+		{"task_member", "worktree_id", "worktree", "NO ACTION"},
+		{"task_member", "task_id", "task", "NO ACTION"},
+	} {
+		var parent, onDelete string
+		if err := db.QueryRow(`SELECT "table", on_delete FROM pragma_foreign_key_list(?) WHERE "from" = ?`, ref.table, ref.from).
+			Scan(&parent, &onDelete); err != nil || parent != ref.parent || onDelete != ref.onDelete {
+			t.Errorf("%s.%s references %q on delete %q, %v; want %s on delete %s", ref.table, ref.from, parent, onDelete, err, ref.parent, ref.onDelete)
+		}
+	}
+}
+
+const worktreeColumns = "id,repo,repo_name,name,path,archived,adopted,missing,created_at,last_activity_at"
+
+func TestMigration15LeavesWorktreeWithItsOwnColumns(t *testing.T) {
+	st := openAt14(t,
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now')",
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
+			VALUES ('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now')`,
+		"INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'a')")
+
+	if got := strings.Join(columnsOf(t, st, "worktree"), ","); got != worktreeColumns {
+		t.Errorf("worktree's columns = %s, want %s", got, worktreeColumns)
+	}
+	if !indexExists(st, "worktree_name") {
+		t.Error("no index worktree_name")
+	}
+	for _, index := range []string{"worktrees_name", "worktrees_task"} {
+		if indexExists(st, index) {
+			t.Errorf("index %s is still there", index)
+		}
+	}
+	if tableExists(st, "worktree_new") {
+		t.Error("table worktree_new is still there")
+	}
+	_, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
+		VALUES ('w2', 'github.com/x/backend', 'backend', 'ENG-1', '/t/b/backend', 'now')`)
+	if err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed: worktree.repo, worktree.name") {
+		t.Errorf("a second backend/ENG-1 = %v, want UNIQUE to refuse it", err)
+	}
+	noViolations(t, st)
+}
+
+func TestMigration15KeepsTheReferencesToWorktree(t *testing.T) {
+	st := openAt14(t,
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now'), ('b', 'ENG-2', '/t/b', 'now')",
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
+			('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now'),
+			('w2', 'b', 'github.com/x/backend', 'backend', 'ENG-2', '/t/b/backend', 'now')`,
+		"INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'a'), ('w2', 'b')",
+		`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES
+			('w1', 'then', '/logs/1.log'), ('w2', 'then', '/logs/2.log'), ('w2', 'now', '/logs/3.log')`)
+
+	wantWorktreeReferences(t, st.DB)
+	noViolations(t, st)
+
+	// w2 loses its member row, as remove does before deleting it: its runs
+	// go with it.
+	execAll(t, st, "DELETE FROM task_member WHERE worktree_id = 'w2'", "DELETE FROM worktree WHERE id = 'w2'")
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_run WHERE worktree_id = 'w2'").Scan(&n); err != nil || n != 0 {
+		t.Errorf("w2's setup runs = %d, %v; want them deleted with it", n, err)
+	}
+	if got := count(t, st, "setup_run"); got != 1 {
+		t.Errorf("setup runs = %d, want w1's one kept", got)
+	}
+
+	if _, err := st.DB.Exec("DELETE FROM worktree WHERE id = 'w1'"); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Errorf("deleting a worktree with a member row = %v, want a foreign key failure", err)
+	}
+	if _, err := st.DB.Exec("DELETE FROM task WHERE id = 'a'"); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Errorf("deleting a task with a member = %v, want a foreign key failure", err)
+	}
+	noViolations(t, st)
+}
+
+// worktreeRows lists each worktree's rowid and every column, in rowid order.
+func worktreeRows(t *testing.T, st *Store) []string {
+	t.Helper()
+	rows, err := st.DB.Query(`SELECT rowid || '|' || id || '|' || repo || '|' || repo_name || '|' || name || '|' || path || '|' ||
+		archived || '|' || adopted || '|' || missing || '|' || created_at || '|' || COALESCE(last_activity_at, 'NULL')
+		FROM worktree ORDER BY rowid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestMigration15KeepsEachWorktreesValues(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 14)
+	execAll(t, st,
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now')",
+		// Out of id order, with a gap in the rowids.
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at) VALUES
+			('zz', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 1, 0, 1, '2026-12-01T09:00:00.000000000Z', NULL),
+			('gone', 'a', 'github.com/x/web', 'web', 'ENG-1', '/t/a/web', 0, 0, 0, 'now', NULL),
+			('aa', 'a', 'github.com/x/frontend', 'frontend', 'ENG-1', '/t/a/frontend', 0, 1, 0, '2026-12-02T09:00:00.000000000Z', '2026-12-09T10:00:00.000000000Z')`,
+		"DELETE FROM worktree WHERE id = 'gone'",
+		"INSERT INTO task_member (worktree_id, task_id) VALUES ('zz', 'a'), ('aa', 'a')")
+	before := worktreeRows(t, st)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got := worktreeRows(t, st); strings.Join(got, "\n") != strings.Join(before, "\n") {
+		t.Errorf("worktrees =\n%s\nwant as before\n%s", strings.Join(got, "\n"), strings.Join(before, "\n"))
+	}
+	if len(before) != 2 || !strings.HasPrefix(before[0], "1|zz|") || !strings.HasPrefix(before[1], "3|aa|") {
+		t.Errorf("fixture = %v, want zz at rowid 1 and aa at 3", before)
+	}
+}
+
+// A build from the middle of this change could record a worktree after
+// migration 14 without its member row. Migration 15 adds the row its
+// task_id names before the column goes, and keeps the rows already there.
+func TestMigration15TopsUpWhatMigration14Missed(t *testing.T) {
+	st := openAt14(t,
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now'), ('b', 'ENG-2', '/t/b', 'now')",
+		// w1's member row names a, though its task_id names b: the row is kept.
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
+			('w1', 'b', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now'),
+			('w2', 'b', 'github.com/x/backend', 'backend', 'ENG-2', '/t/b/backend', 'now')`,
+		"INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'a')")
+
+	got := readPairs(t, st.DB, "SELECT worktree_id, task_id FROM task_member")
+	if want := map[string]string{"w1": "a", "w2": "b"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("task_member = %v, want %v", got, want)
+	}
 	noViolations(t, st)
 }

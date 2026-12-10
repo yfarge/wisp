@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -12,7 +13,9 @@ import (
 // names a file made with sqlite3's .backup, from before migration 14. The
 // named file is only read; the test opens a copy of it in a temporary
 // folder. It reads each worktree's task_id before migrating, and checks
-// after that task_member holds the same pairs and no rows were lost.
+// after that task_member holds the same pairs and no rows were lost, that
+// worktree no longer has task_id, and that setup_run and task_member refer
+// to worktree and task as migration 15 leaves them.
 func TestRealDatabaseMigrates(t *testing.T) {
 	src := os.Getenv("WISP_TEST_DB")
 	if src == "" {
@@ -75,6 +78,10 @@ func TestRealDatabaseMigrates(t *testing.T) {
 	if !maps.Equal(members, old.taskOf) {
 		t.Errorf("task_member = %v, want each worktree's old task_id, %v", members, old.taskOf)
 	}
+	if got := strings.Join(columnsOf(t, st, "worktree"), ","); got != worktreeColumns {
+		t.Errorf("worktree's columns = %s, want %s", got, worktreeColumns)
+	}
+	wantWorktreeReferences(t, st.DB)
 }
 
 // oldWorktrees is what a database from before migration 14 holds: each

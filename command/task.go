@@ -198,7 +198,7 @@ func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
 		return err
 	}
 	row := w.WorktreeRow()
-	if err := worktree.Insert(tx, &row, taskID); err != nil {
+	if err := worktree.Insert(tx, &row); err != nil {
 		return err
 	}
 	if err := taskmembers.Add(tx, taskID, row.ID); err != nil {

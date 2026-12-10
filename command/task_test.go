@@ -227,10 +227,6 @@ func TestAddRecordsWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
 	if n := countRows(t, st, "SELECT COUNT(*) FROM task_member WHERE worktree_id = ? AND task_id = ?", w.ID, w.TaskID); n != 1 {
 		t.Errorf("no task_member row (%s, %s)", w.ID, w.TaskID)
 	}
-	// Written until migration 15 drops the column.
-	if n := countRows(t, st, "SELECT COUNT(*) FROM worktree WHERE id = ? AND task_id = ?", w.ID, w.TaskID); n != 1 {
-		t.Errorf("worktree.task_id isn't %s", w.TaskID)
-	}
 	if tk, err := task.GetTask(st, w.TaskID); err != nil || tk.Name != "ENG-1" || tk.Folder != "/wt/ENG-1" {
 		t.Errorf("task = %+v, %v; want ENG-1 at /wt/ENG-1", tk, err)
 	}

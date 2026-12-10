@@ -109,13 +109,12 @@ func TestResolveReturnsWhatWasCreated(t *testing.T) {
 	}
 }
 
-// insertInTask records a worktree whose worktree.task_id names
-// legacyTaskID, with a member row in memberOf, or none when memberOf is
-// empty.
-func insertInTask(t *testing.T, st *sqlite.Store, w *task.Worktree, legacyTaskID, memberOf string) {
+// insertInTask records a worktree with a member row in memberOf, or none
+// when memberOf is empty.
+func insertInTask(t *testing.T, st *sqlite.Store, w *task.Worktree, memberOf string) {
 	t.Helper()
 	row := w.WorktreeRow()
-	if err := worktree.Insert(st.DB, &row, legacyTaskID); err != nil {
+	if err := worktree.Insert(st.DB, &row); err != nil {
 		t.Fatal(err)
 	}
 	w.ID = row.ID
@@ -127,9 +126,8 @@ func insertInTask(t *testing.T, st *sqlite.Store, w *task.Worktree, legacyTaskID
 	}
 }
 
-// Which task a worktree is in is task_member's to say; worktree.task_id
-// is only written until migration 15 drops it.
-func TestMembersFollowsTaskMemberNotWorktreeTaskID(t *testing.T) {
+// Which task a worktree is in is task_member's to say.
+func TestMembersFollowsTaskMember(t *testing.T) {
 	st := testStore(t)
 	a, err := task.Create(st.DB, "A", "/tmp/worktrees/A", time.Now())
 	if err != nil {
@@ -141,7 +139,7 @@ func TestMembersFollowsTaskMemberNotWorktreeTaskID(t *testing.T) {
 	}
 	w := newWorktree("backend", "x")
 	w.Path = "/tmp/worktrees/B/backend"
-	insertInTask(t, st, w, a, b)
+	insertInTask(t, st, w, b)
 
 	if got, err := task.Members(st, b); err != nil || len(got) != 1 || got[0].ID != w.ID {
 		t.Errorf("Members(B) = %v, %v; want the worktree", got, err)
@@ -155,9 +153,9 @@ func TestMembersFollowsTaskMemberNotWorktreeTaskID(t *testing.T) {
 	}
 }
 
-// Until migration 15 gives each worktree a member row, one with none (left
-// by a build from the middle of the move to task_member) is left out, and
-// logged.
+// A worktree with no member row (left by a build from the middle of the
+// move to task_member, before migration 15 gave each one a row) is left
+// out, and logged.
 func TestListLeavesOutAWorktreeInNoTask(t *testing.T) {
 	var logged bytes.Buffer
 	old := slog.Default()
@@ -166,7 +164,7 @@ func TestListLeavesOutAWorktreeInNoTask(t *testing.T) {
 
 	st := testStore(t)
 	kept := mustAddOldLayout(t, st, newWorktree("backend", "kept"))
-	insertInTask(t, st, newWorktree("backend", "x"), kept.TaskID, "")
+	insertInTask(t, st, newWorktree("backend", "x"), "")
 
 	all, err := task.List(st)
 	if err != nil || len(all) != 1 || all[0].ID != kept.ID {

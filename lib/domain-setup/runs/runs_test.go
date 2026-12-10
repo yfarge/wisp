@@ -21,8 +21,8 @@ type fixture struct {
 	out *bytes.Buffer
 }
 
-// addWorktree inserts a task and its worktree as rows, and returns the
-// target for it.
+// addWorktree inserts a task and a worktree as rows, and returns the target
+// naming both. Nothing here reads task_member, so there is no member row.
 func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
 	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
@@ -30,8 +30,8 @@ func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)", taskID, label, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, taskID, "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, id, "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	return &Target{ID: id, TaskID: taskID, Label: label, Path: path}
