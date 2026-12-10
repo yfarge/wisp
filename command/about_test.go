@@ -19,7 +19,7 @@ func (s *sandbox) aboutOf(name string) string {
 	}
 	defer st.Close()
 	var about *string
-	if err := st.DB.QueryRow("SELECT about FROM task WHERE tmux_name = ?", name).Scan(&about); err != nil {
+	if err := st.DB.QueryRow("SELECT about FROM task WHERE name = ?", name).Scan(&about); err != nil {
 		s.t.Fatal(err)
 	}
 	if about == nil {

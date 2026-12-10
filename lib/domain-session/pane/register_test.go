@@ -22,14 +22,9 @@ func open(t *testing.T, path string) *sqlite.Store {
 	return st
 }
 
-// newSession records a session, and the task it belongs to: pane.task_id
-// still references a task until migration 13 drops it. The test writes
-// the task row itself: domain-session can't import domain-task.
+// newSession records a session.
 func newSession(t *testing.T, st *sqlite.Store, id, tmuxName string) {
 	t.Helper()
-	if _, err := st.DB.Exec(`INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, ?)`, id, tmuxName, t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := session.Create(st.DB, id, tmuxName); err != nil {
 		t.Fatal(err)
 	}

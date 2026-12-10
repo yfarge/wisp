@@ -70,7 +70,7 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
 		Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id, session_id) VALUES ('p1', ?, ?)`, w.TaskID, w.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, session_id, created_at) VALUES ('p1', ?, ?)`, w.TaskID, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
@@ -96,7 +96,7 @@ func recordsOf(t *testing.T, st *sqlite.Store, taskID string) string {
 	t.Helper()
 	var b strings.Builder
 	var name, folder string
-	if err := st.DB.QueryRow("SELECT tmux_name, folder FROM task WHERE id = ?", taskID).Scan(&name, &folder); err != nil {
+	if err := st.DB.QueryRow("SELECT name, folder FROM task WHERE id = ?", taskID).Scan(&name, &folder); err != nil {
 		t.Fatal(err)
 	}
 	fmt.Fprintf(&b, "task %s %s\n", name, folder)
@@ -141,6 +141,53 @@ func TestRenameRollsBackWhenAPartFails(t *testing.T) {
 	}
 	if after := recordsOf(t, st, id); after != before {
 		t.Errorf("records after a failed rename:\n%s\nwant them as they were:\n%s", after, before)
+	}
+}
+
+// The task's name and its session's tmux name are renamed together: a
+// failure in either leaves both as they were.
+func TestRenameWritesTheTasksNameAndTheSessionsTmuxName(t *testing.T) {
+	names := func(st *sqlite.Store, id string) string {
+		t.Helper()
+		var name, tmuxName string
+		if err := st.DB.QueryRow(`SELECT t.name, s.tmux_name FROM task t JOIN session s ON s.id = t.id WHERE t.id = ?`, id).Scan(&name, &tmuxName); err != nil {
+			t.Fatal(err)
+		}
+		return name + " " + tmuxName
+	}
+
+	st, id, folder := movingTask(t)
+	newFolder := filepath.Join(filepath.Dir(folder), "ENG-2")
+	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(st, id); got != "ENG-2 ENG-2" {
+		t.Errorf("task name and session tmux name = %s, want ENG-2 for both", got)
+	}
+
+	// Another task holds the name: the task's rename fails.
+	st, id, folder = movingTask(t)
+	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES ('other', 'ENG-2', '/elsewhere', ?)`, sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err == nil {
+		t.Error("renameRecords took a name another task holds")
+	}
+	if got := names(st, id); got != "ENG-1 ENG-1" {
+		t.Errorf("after the task's rename failed: %s, want ENG-1 for both", got)
+	}
+
+	// Another session holds the tmux name: the session's rename fails,
+	// after the task's.
+	st, id, folder = movingTask(t)
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES ('other', 'other', 'ENG-2')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err == nil {
+		t.Error("renameRecords took a tmux name another session holds")
+	}
+	if got := names(st, id); got != "ENG-1 ENG-1" {
+		t.Errorf("after the session's rename failed: %s, want ENG-1 for both", got)
 	}
 }
 

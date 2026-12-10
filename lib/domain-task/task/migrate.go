@@ -57,8 +57,8 @@ func Migrate(tx sqlite.Tx, taskID string, m Move, e eventlog.Event) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE task SET tmux_name = ?, folder = ?, is_task = 1, migrate_finish = 1
-		WHERE id = ?`, m.Name, m.Folder, taskID); err != nil {
+	if _, err := tx.Exec(`UPDATE task SET name = ?, folder = ?, migrate_finish = 1 WHERE id = ?`,
+		m.Name, m.Folder, taskID); err != nil {
 		return err
 	}
 	return eventlog.Record(tx, e)

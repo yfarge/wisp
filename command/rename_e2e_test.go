@@ -27,7 +27,7 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
-	s.sql(`INSERT INTO pane (id, task_id, session_id) VALUES ('p9', ?, ?)`, tk.ID, tk.ID)
+	s.sql(`INSERT INTO pane (id, session_id, created_at) VALUES ('p9', ?, '2026-12-01T09:00:00.000000000Z')`, tk.ID)
 	s.sql(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
 		VALUES ('p9', ?, 'p9', 'claude', '["claude"]', ?, '2026-12-01T09:00:00.000000000Z')`, tk.ID, filepath.Join(old, "backend"))
 

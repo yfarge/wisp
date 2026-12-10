@@ -42,7 +42,7 @@ func TestRemovingARepoFromItsOwnWindowInATaskFinishes(t *testing.T) {
 func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
 	s := taskSandbox(t, "")
 	// Port 64002, well away from the blocks of real worktrees.
-	s.sql(`INSERT INTO port_block (task_id, number, assigned_at) SELECT id, 4400, '2026-12-01T00:00:00.000000000Z' FROM task WHERE tmux_name = 'ENG-1'`)
+	s.sql(`INSERT INTO port_block (task_id, number, assigned_at) SELECT id, 4400, '2026-12-01T00:00:00.000000000Z' FROM task WHERE name = 'ENG-1'`)
 	server := exec.Command("python3", "-c", `import socket,time
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); time.sleep(60)`)
@@ -223,7 +223,7 @@ func TestAnOldRemoveHookRunsAsTeardown(t *testing.T) {
 	}
 	st := s.store()
 	var id string
-	if err := st.DB.QueryRow(`SELECT id FROM task WHERE tmux_name = 'feat'`).Scan(&id); err != nil {
+	if err := st.DB.QueryRow(`SELECT id FROM task WHERE name = 'feat'`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

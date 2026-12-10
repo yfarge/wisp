@@ -337,4 +337,80 @@ FROM task WHERE number IS NOT NULL;
 UPDATE pane SET session_id = task_id,
   created_at = strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z';
 `},
+	{13, "task-pane-columns-moved", `
+-- task and pane keep only their own columns: the session, its snapshot and
+-- the port block moved out in migration 12. The task's name, tmux_name
+-- until now, becomes name, and a task is dated by its oldest worktree.
+-- is_task goes: a worktree is in a task when the task's folder isn't the
+-- worktree itself.
+--
+-- First, copy what a build from the middle of this change wrote only to the
+-- old columns after migration 12 ran: each copy of migration 12 again, for
+-- the rows its new table is missing. The migration's time is written the
+-- way Stamp writes times, as in migration 10.
+INSERT INTO session (id, key, tmux_name, stopped, last_window)
+SELECT id, id, tmux_name, stopped, last_window FROM task
+WHERE NOT EXISTS (SELECT 1 FROM session WHERE session.key = task.id);
+
+INSERT INTO snapshot (session_id, layout, taken_at)
+SELECT id, snapshot, COALESCE(snapshot_at, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z')
+FROM task WHERE snapshot IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM snapshot WHERE snapshot.session_id = task.id);
+
+INSERT INTO port_block (task_id, number, assigned_at)
+SELECT id, number, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'
+FROM task WHERE number IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM port_block WHERE port_block.task_id = task.id);
+
+UPDATE pane SET session_id = COALESCE(session_id, task_id),
+  created_at = COALESCE(created_at, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z');
+
+-- Then rebuild task and pane, SQLite's way to drop columns: build the new
+-- table, copy the rows with their rowids (the picker lists panes in rowid
+-- order), drop the old one, then rename the new one to the old name.
+--
+-- Four references point at these tables:
+--   worktree.task_id -> task(id), NO ACTION: a task with a worktree can't
+--     be deleted;
+--   agent.task_id -> task(id), ON DELETE CASCADE;
+--   agent.pane_id -> pane(id), ON DELETE SET NULL;
+--   pane.task_id -> task(id), ON DELETE CASCADE, which goes with its column:
+--     pane.session_id -> session(id), ON DELETE CASCADE, replaces it.
+-- The other three name task and pane, so they reach the new tables once
+-- those are renamed. The old table is never renamed out of the way first:
+-- SQLite would rewrite the references to follow it to its new name, and
+-- dropping it would leave them pointing at nothing. The runner has foreign
+-- keys off, so dropping the old tables deletes nothing through CASCADE or
+-- SET NULL, and it fails the migration on any reference left broken.
+CREATE TABLE task_new (
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL UNIQUE,         -- ENG-3794, or backend/feat for an old-layout record
+  folder          TEXT NOT NULL,                -- the task folder, or an old-layout record's worktree
+  about           TEXT,
+  migrate_rebuild INTEGER NOT NULL DEFAULT 0,
+  migrate_finish  INTEGER NOT NULL DEFAULT 0,
+  migrate_name    TEXT,
+  created_at      TEXT NOT NULL
+);
+INSERT INTO task_new (rowid, id, name, folder, about, migrate_rebuild, migrate_finish, migrate_name, created_at)
+SELECT rowid, id, tmux_name, folder, about, migrate_rebuild, migrate_finish, migrate_name,
+  COALESCE((SELECT MIN(created_at) FROM worktree WHERE worktree.task_id = task.id),
+    strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z')
+FROM task;
+DROP TABLE task;
+ALTER TABLE task_new RENAME TO task;
+
+CREATE TABLE pane_new (
+  id         TEXT PRIMARY KEY,                  -- tmux option @ws_pane
+  session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+  tmux_pane  TEXT,                              -- %N while live
+  window     TEXT,
+  created_at TEXT NOT NULL
+);
+INSERT INTO pane_new (rowid, id, session_id, tmux_pane, window, created_at)
+SELECT rowid, id, session_id, tmux_pane, window, created_at FROM pane;
+DROP TABLE pane;
+ALTER TABLE pane_new RENAME TO pane;
+CREATE INDEX pane_session ON pane(session_id);
+`},
 }

@@ -25,7 +25,7 @@ type Worktree struct {
 	Missing      bool      // its worktree folder is gone
 	Number       int       // WISP_NUMBER, given at first setup; 0 until then
 	LastActivity time.Time // the last status change or focus in its session
-	TaskName     string    // its task's tmux session name
+	TaskName     string    // its task's name, which its tmux session is named after
 	Folder       string    // its task's folder (the worktree itself in the old layout)
 	InTask       bool      // false only for a record from the old layout, its own session
 }
@@ -74,10 +74,10 @@ func Create(tx sqlite.Tx, w *Worktree) error {
 		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
 
-	// task.stopped is still written, until migration 13 drops it.
+	// A task is as old as its first worktree.
 	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
-	if _, err := tx.Exec("INSERT INTO task (id, tmux_name, folder, stopped) VALUES (?, ?, ?, ?)",
-		taskID, w.Qualified(), w.Path, w.Archived); err != nil {
+	if _, err := tx.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)",
+		taskID, w.Qualified(), w.Path, sqlite.Stamp(w.CreatedAt)); err != nil {
 		return fmt.Errorf("session for '%s': %w", w.Qualified(), err)
 	}
 	if _, err := tx.Exec(`INSERT INTO worktree
@@ -105,11 +105,13 @@ func CreateInTask(tx sqlite.Tx, w *Worktree, folder string) (newTask bool, err e
 	}
 	var taskID string
 	var isTask bool
-	err = tx.QueryRow("SELECT id, "+taskHasWorktreeOutsideFolder+" FROM task WHERE tmux_name = ?", w.Name).Scan(&taskID, &isTask)
+	err = tx.QueryRow("SELECT id, "+taskHasWorktreeOutsideFolder+" FROM task WHERE name = ?", w.Name).Scan(&taskID, &isTask)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		// A task is as old as its first worktree.
 		taskID, newTask = qid.NewDisplayID(), true
-		if _, err := tx.Exec("INSERT INTO task (id, tmux_name, folder, is_task) VALUES (?, ?, ?, 1)", taskID, w.Name, folder); err != nil {
+		if _, err := tx.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)",
+			taskID, w.Name, folder, sqlite.Stamp(w.CreatedAt)); err != nil {
 			return false, err
 		}
 	case err != nil:
@@ -146,7 +148,7 @@ const taskHasWorktreeOutsideFolder = `EXISTS (SELECT 1 FROM worktree WHERE workt
 const columns = `id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at,
 	COALESCE((SELECT number FROM port_block WHERE port_block.task_id = worktree.task_id), 0),
 	COALESCE(last_activity_at, ''),
-	(SELECT tmux_name FROM task WHERE task.id = worktree.task_id),
+	(SELECT name FROM task WHERE task.id = worktree.task_id),
 	(SELECT folder FROM task WHERE task.id = worktree.task_id),
 	(SELECT task.folder <> worktree.path FROM task WHERE task.id = worktree.task_id)`
 

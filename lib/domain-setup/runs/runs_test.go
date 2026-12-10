@@ -27,7 +27,7 @@ func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
 	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
 	label := "backend/" + name
-	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, ?)", taskID, label, path); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)", taskID, label, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)

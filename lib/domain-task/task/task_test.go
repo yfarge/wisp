@@ -37,20 +37,20 @@ func mustCreate(t *testing.T, st *sqlite.Store, w *Worktree) *Worktree {
 	return w
 }
 
-func TestCreateGivesIdsAndASessionRow(t *testing.T) {
+func TestCreateGivesIdsAndATaskRow(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorktree("backend", "ENG-1"))
 
 	if len(w.ID) != 8 || len(w.TaskID) != 8 {
 		t.Fatalf("ids = %q / %q, want 8 characters each", w.ID, w.TaskID)
 	}
-	var tmuxName, folder string
-	err := st.DB.QueryRow("SELECT tmux_name, folder FROM task WHERE id = ?", w.TaskID).Scan(&tmuxName, &folder)
+	var name, folder, created string
+	err := st.DB.QueryRow("SELECT name, folder, created_at FROM task WHERE id = ?", w.TaskID).Scan(&name, &folder, &created)
 	if err != nil {
-		t.Fatalf("session row: %v", err)
+		t.Fatalf("task row: %v", err)
 	}
-	if tmuxName != "backend/ENG-1" || folder != w.Path {
-		t.Errorf("session row = %q, %q; want backend/ENG-1, %q", tmuxName, folder, w.Path)
+	if name != "backend/ENG-1" || folder != w.Path || created != sqlite.Stamp(w.CreatedAt) {
+		t.Errorf("task row = %q, %q, %q; want backend/ENG-1, %q, its worktree's %q", name, folder, created, w.Path, sqlite.Stamp(w.CreatedAt))
 	}
 }
 

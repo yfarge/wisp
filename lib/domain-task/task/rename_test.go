@@ -40,7 +40,7 @@ func TestRenameATaskMovesItsWorktreesNameAndFolder(t *testing.T) {
 	if _, err := st.DB.Exec(`INSERT INTO snapshot (session_id, layout, taken_at) VALUES (?, ?, '2026-12-01T09:00:00.000000000Z')`, b.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id, session_id) VALUES ('p1', ?, ?)`, b.TaskID, b.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, session_id, created_at) VALUES ('p1', ?, '2026-12-01T09:00:00.000000000Z')`, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
@@ -134,11 +134,8 @@ func TestRenameConflictsListsEveryCollision(t *testing.T) {
 func TestRenameConflictsSeesATaskNamedLikeTheBareName(t *testing.T) {
 	st := testStore(t)
 	b := taskWorktree("backend", "ENG-3")
+	// Its folder isn't its worktree, so it is a task.
 	if _, err := CreateInTask(st.DB, b, "/tmp/worktrees/ENG-3"); err != nil {
-		t.Fatal(err)
-	}
-	// is_task says no; the folder isn't the worktree's, so it is a task.
-	if _, err := st.DB.Exec("UPDATE task SET is_task = 0 WHERE id = ?", b.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	lone := mustCreate(t, st, newWorktree("frontend", "x"))

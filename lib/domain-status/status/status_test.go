@@ -662,15 +662,11 @@ func (f *fixture) panesOf(t *testing.T, sessionID string) []string {
 	return ids
 }
 
-// A pane belongs to its session: its task_id, written until migration 13
-// drops it, no longer says where it is.
+// A pane belongs to its session.
 func TestSessionPanesFollowsTheSessionColumn(t *testing.T) {
 	f := newFixture(t)
 	other := f.newTask(t, "other", "frontend")
 	if err := pane.Register(f.st, pane.Pane{ID: "p1", SessionID: other.TaskID, TmuxPane: "%1", Window: "@1"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.st.DB.Exec(`UPDATE pane SET task_id = ? WHERE id = 'p1'`, f.ws.TaskID); err != nil {
 		t.Fatal(err)
 	}
 

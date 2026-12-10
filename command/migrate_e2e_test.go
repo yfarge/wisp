@@ -308,7 +308,7 @@ func TestMigrateRebuildsASessionItStoppedBeforeTheInterruption(t *testing.T) {
 	if out, err := s.wisp(s.home, "snapshot"); err != nil {
 		t.Fatalf("wisp snapshot: %v\n%s", err, out)
 	}
-	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE tmux_name = 'backend/feat'`)
+	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
 	s.tmux("kill-session", "-t", "=backend/feat:")
 
 	s.migrate("--yes")
@@ -331,7 +331,7 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	if out, err := s.wisp(s.home, "snapshot"); err != nil {
 		t.Fatalf("wisp snapshot: %v\n%s", err, out)
 	}
-	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE tmux_name = 'backend/feat'`)
+	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
 	s.tmux("kill-session", "-t", "=backend/feat:")
 	folder, wt := s.path("worktrees/feat"), s.path("worktrees/feat/backend")
 	if err := os.MkdirAll(folder, 0o755); err != nil {

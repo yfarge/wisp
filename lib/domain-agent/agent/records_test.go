@@ -23,7 +23,10 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.DB.Exec(`INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'feat', ?)`, t.TempDir()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'feat', ?, ?)`, t.TempDir(), sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES ('t1', 't1', 'feat')`); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st, taskID: "t1"}
@@ -31,16 +34,14 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	f.registerIn(t, id, f.taskID, f.taskID, tmuxPane, window)
+	f.registerIn(t, id, f.taskID, tmuxPane, window)
 }
 
-// registerIn writes a pane in session sessionID and task taskID. They
-// differ only to show which one a reader reads: pane.task_id is still
-// written, equal to the session, until migration 13 drops it.
-func (f *fixture) registerIn(t *testing.T, id, sessionID, taskID, tmuxPane, window string) {
+// registerIn writes a pane in session sessionID.
+func (f *fixture) registerIn(t *testing.T, id, sessionID, tmuxPane, window string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, session_id, task_id, tmux_pane, window, created_at)
-		VALUES (?, ?, ?, NULLIF(?, ''), ?, ?)`, id, sessionID, taskID, tmuxPane, window, sqlite.Now()); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, session_id, tmux_pane, window, created_at)
+		VALUES (?, ?, NULLIF(?, ''), ?, ?)`, id, sessionID, tmuxPane, window, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -566,14 +567,13 @@ func TestStartFromTheCheckKeepsTheOpenAgentOrResumes(t *testing.T) {
 	}
 }
 
-// A pane belongs to its session: its task_id, written until migration 13
-// drops it, no longer says where it is.
+// A pane belongs to its session, not to its agent's task.
 func TestSessionResumesFollowsTheSessionColumn(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.st.DB.Exec(`INSERT INTO task (id, tmux_name, folder) VALUES ('t2', 'other', ?)`, t.TempDir()); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES ('t2', 't2', 'other')`); err != nil {
 		t.Fatal(err)
 	}
-	f.registerIn(t, "p1", "t2", f.taskID, "%1", "@1")
+	f.registerIn(t, "p1", "t2", "%1", "@1")
 	id := f.start(t, "p1", SourceStartup, "")
 	if err := SetResume(f.st, "p1", Resume{Command: []string{"claude", "--resume", "S"}}); err != nil {
 		t.Fatal(err)

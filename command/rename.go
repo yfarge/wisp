@@ -179,18 +179,19 @@ func RunRename(args []string) {
 // renameRecords renames a task's records in one transaction: its
 // worktrees, name and folder (task), its session's tmux name (session),
 // its snapshot's pane folders (snapshot) and its agents' resume folders
-// (agent). A failure in any part leaves them all as they were.
-func renameRecords(st *sqlite.Store, taskID, newName, newSession, oldFolder, newFolder string) error {
+// (agent). The task and its session both take newTaskName. A failure in
+// any part leaves them all as they were.
+func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, newFolder string) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
-	if err := task.Rename(tx, taskID, newName, newSession, oldFolder, newFolder); err != nil {
+	if err := task.Rename(tx, taskID, newName, newTaskName, oldFolder, newFolder); err != nil {
 		return err
 	}
-	if err := session.Rename(tx, taskID, newSession); err != nil {
+	if err := session.Rename(tx, taskID, newTaskName); err != nil {
 		return err
 	}
 	move := func(p string) string { return task.MovePath(p, oldFolder, newFolder) }

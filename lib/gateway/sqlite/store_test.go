@@ -51,7 +51,7 @@ func TestOpenUsesThePathAsItIs(t *testing.T) {
 			t.Errorf("%s: %v", dir, err)
 			continue
 		}
-		if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('s1', 'a', '/a', 'now')"); err != nil {
 			t.Errorf("%s: %v", dir, err)
 		}
 		st.Close()
@@ -199,11 +199,11 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO session (id, key, tmux_name) VALUES ('s1', 's1', 'a')"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO pane (id, task_id, window) VALUES (?, 's1', ?)", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO pane (id, session_id, window, created_at) VALUES (?, 's1', ?, 'now')", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -287,7 +287,9 @@ func columnExists(st *Store, table, column string) bool {
 }
 
 func TestMigration2RenamesSessionsAndWorkspaces(t *testing.T) {
-	st, err := Open(testPath(t))
+	// Stop at 9, where the tables took the names the checks use: migration
+	// 13 rebuilds pane without task_id.
+	st, err := openAtPath(testPath(t), 9)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +330,8 @@ func TestMigration2KeepsTheRows(t *testing.T) {
 		}
 	}
 
-	st, err = Open(p)
+	// Stop at 9: migrations 12 and 13 move the number and the pane's task.
+	st, err = openAtPath(p, 9)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +441,8 @@ func TestMigration9GivesTablesSingularNames(t *testing.T) {
 	)
 	st.Close()
 
-	st, err := Open(p)
+	// Stop at 9: migration 13 rebuilds pane without task_id.
+	st, err := openAtPath(p, 9)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -878,15 +882,15 @@ func TestAMigrationThatBreaksAReferenceIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	execAll(t, st,
-		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
-		"INSERT INTO pane (id, task_id) VALUES ('p1', 't1')")
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'backend/a', '/wt/a', 'now')",
+		"INSERT INTO agent (id, task_id, harness, started_at) VALUES ('a1', 't1', 'claude', 'now')")
 	st.Close()
 
 	all := migrations
 	migrations = append(append([]migration{}, all...), migration{len(all) + 1, "breaks-a-reference", "DELETE FROM task"})
 	_, err = Open(p)
 	migrations = all
-	if err == nil || !strings.Contains(err.Error(), "of pane referring to a missing task row") {
+	if err == nil || !strings.Contains(err.Error(), "of agent referring to a missing task row") {
 		t.Fatalf("Open = %v, want the broken reference refused", err)
 	}
 
@@ -1009,7 +1013,7 @@ func TestAMigrationIsNotBlamedForAnOlderBrokenReference(t *testing.T) {
 	}
 	for _, q := range []string{
 		"PRAGMA foreign_keys = OFF",
-		"INSERT INTO pane (id, task_id) VALUES ('orphan', 'no-such-task')",
+		"INSERT INTO agent (id, task_id, harness, started_at) VALUES ('orphan', 'no-such-task', 'claude', 'now')",
 		"PRAGMA foreign_keys = ON",
 	} {
 		if _, err := conn.ExecContext(t.Context(), q); err != nil {
@@ -1018,8 +1022,8 @@ func TestAMigrationIsNotBlamedForAnOlderBrokenReference(t *testing.T) {
 	}
 	conn.Close()
 	execAll(t, st,
-		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
-		"INSERT INTO pane (id, task_id) VALUES ('p1', 't1')")
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'backend/a', '/wt/a', 'now')",
+		"INSERT INTO agent (id, task_id, harness, started_at) VALUES ('a1', 't1', 'claude', 'now')")
 	st.Close()
 
 	all := migrations
@@ -1036,7 +1040,7 @@ func TestAMigrationIsNotBlamedForAnOlderBrokenReference(t *testing.T) {
 	migrations = append(append([]migration{}, all...), harmless, breaks)
 	_, err = Open(p)
 	migrations = all
-	if err == nil || !strings.Contains(err.Error(), "of pane referring to a missing task row") ||
+	if err == nil || !strings.Contains(err.Error(), "of agent referring to a missing task row") ||
 		!strings.Contains(err.Error(), "already had 1 broken reference") {
 		t.Fatalf("Open = %v, want the new broken reference refused, and the older one told apart", err)
 	}
@@ -1079,7 +1083,8 @@ func TestMigration12CopiesSessionsSnapshotsAndPortBlocks(t *testing.T) {
 	taskCols := columnsOf(t, st, "task")
 	st.Close()
 
-	st, err := Open(p)
+	// Stop at 12: migration 13 drops the columns this compares with.
+	st, err := openAtPath(p, 12)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1223,4 +1228,293 @@ func TestPortBlockNumbersAreUnique(t *testing.T) {
 	if _, err := st.DB.Exec("INSERT INTO port_block (task_id, number, assigned_at) VALUES ('t2', 3, 'now')"); err == nil {
 		t.Error("a second port block with the same number was inserted")
 	}
+}
+
+// openAt12 builds a store at migration 12 holding fixture's rows, then
+// opens it with every migration.
+func openAt12(t *testing.T, fixture ...string) *Store {
+	t.Helper()
+	p := testPath(t)
+	st := openAt(t, p, 12)
+	execAll(t, st, fixture...)
+	st.Close()
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// noViolations fails when foreign_key_check reports a broken reference.
+func noViolations(t *testing.T, st *Store) {
+	t.Helper()
+	if got := count(t, st, "pragma_foreign_key_check"); got != 0 {
+		t.Errorf("foreign_key_check reports %d violations, want none", got)
+	}
+}
+
+func TestMigration13LeavesTaskAndPaneWithTheirOwnColumns(t *testing.T) {
+	st := openAt12(t,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'ENG-1', '/t/a')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1')",
+		"INSERT INTO pane (id, task_id, session_id, created_at) VALUES ('p1', 'a', 'a', '2026-12-09T10:00:00.000000000Z')")
+
+	for table, want := range map[string]string{
+		"task": "id,name,folder,about,migrate_rebuild,migrate_finish,migrate_name,created_at",
+		"pane": "id,session_id,tmux_pane,window,created_at",
+	} {
+		if got := strings.Join(columnsOf(t, st, table), ","); got != want {
+			t.Errorf("%s's columns = %s, want %s", table, got, want)
+		}
+	}
+	var parent, onDelete string
+	if err := st.DB.QueryRow(`SELECT "table", on_delete FROM pragma_foreign_key_list('pane') WHERE "from" = 'session_id'`).Scan(&parent, &onDelete); err != nil ||
+		parent != "session" || onDelete != "CASCADE" {
+		t.Errorf("pane.session_id references %q on delete %q, %v; want session, CASCADE", parent, onDelete, err)
+	}
+	if !indexExists(st, "pane_session") {
+		t.Error("no index pane_session")
+	}
+	if indexExists(st, "panes_task") {
+		t.Error("index panes_task is still there")
+	}
+	for _, table := range []string{"task_new", "pane_new"} {
+		if tableExists(st, table) {
+			t.Errorf("table %s is still there", table)
+		}
+	}
+	noViolations(t, st)
+}
+
+func TestMigration13KeepsTheReferencesToTask(t *testing.T) {
+	st := openAt12(t,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'ENG-1', '/t/a'), ('b', 'ENG-2', '/t/b')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1'), ('b', 'b', 'ENG-2')",
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
+			VALUES ('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-01T09:00:00.000000000Z')`,
+		"INSERT INTO pane (id, task_id, session_id, created_at) VALUES ('pa', 'a', 'a', 'now'), ('pb', 'b', 'b', 'now')",
+		`INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES
+			('aa', 'a', 'pa', 'claude', '2026-12-09T10:00:00.000000000Z'),
+			('ab', 'b', 'pb', 'claude', '2026-12-09T10:00:00.000000000Z')`)
+
+	noViolations(t, st)
+	for _, ref := range []struct{ table, from, parent, onDelete string }{
+		{"worktree", "task_id", "task", "NO ACTION"},
+		{"agent", "task_id", "task", "CASCADE"},
+		{"agent", "pane_id", "pane", "SET NULL"},
+	} {
+		var parent, to, onDelete string
+		if err := st.DB.QueryRow(`SELECT "table", COALESCE("to", ''), on_delete FROM pragma_foreign_key_list(?) WHERE "from" = ?`, ref.table, ref.from).
+			Scan(&parent, &to, &onDelete); err != nil {
+			t.Errorf("%s.%s: %v", ref.table, ref.from, err)
+			continue
+		}
+		if parent != ref.parent || onDelete != ref.onDelete {
+			t.Errorf("%s.%s references %s(%s) on delete %s, want %s on delete %s", ref.table, ref.from, parent, to, onDelete, ref.parent, ref.onDelete)
+		}
+	}
+
+	if _, err := st.DB.Exec("DELETE FROM task WHERE id = 'a'"); err == nil {
+		t.Error("a task that still has a worktree was deleted")
+	}
+	execAll(t, st, "DELETE FROM task WHERE id = 'b'")
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM agent WHERE task_id = 'b'").Scan(&n); err != nil || n != 0 {
+		t.Errorf("agents of the deleted task = %d, %v; want none", n, err)
+	}
+	if got := count(t, st, "agent"); got != 1 {
+		t.Errorf("agents = %d, want the other task's one", got)
+	}
+}
+
+func TestMigration13CopiesEachTasksName(t *testing.T) {
+	st := openAt12(t,
+		"INSERT INTO task (id, tmux_name, folder, is_task) VALUES ('a', 'ENG-1', '/t/a', 1), ('b', 'backend/feat', '/wt/backend/feat', 0)",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1'), ('b', 'b', 'backend/feat')",
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
+			('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-01T09:00:00.000000000Z'),
+			('w2', 'b', 'github.com/x/backend', 'backend', 'feat', '/wt/backend/feat', '2026-12-01T09:00:00.000000000Z')`)
+
+	for id, want := range map[string]string{"a": "ENG-1", "b": "backend/feat"} {
+		var name string
+		if err := st.DB.QueryRow("SELECT name FROM task WHERE id = ?", id).Scan(&name); err != nil || name != want {
+			t.Errorf("task %s's name = %q, %v; want %q", id, name, err, want)
+		}
+	}
+	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('c', 'ENG-1', '/t/c', 'now')"); err == nil {
+		t.Error("a second task called ENG-1 was inserted")
+	}
+}
+
+func TestMigration13DatesEachTaskByItsOldestWorktree(t *testing.T) {
+	before := time.Now()
+	st := openAt12(t,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'ENG-1', '/t/a'), ('b', 'ENG-2', '/t/b')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1'), ('b', 'b', 'ENG-2')",
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
+			('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-05T09:00:00.000000000Z'),
+			('w2', 'a', 'github.com/x/frontend', 'frontend', 'ENG-1', '/t/a/frontend', '2026-11-20T09:00:00.000000000Z')`)
+	after := time.Now()
+
+	var created string
+	if err := st.DB.QueryRow("SELECT created_at FROM task WHERE id = 'a'").Scan(&created); err != nil || created != "2026-11-20T09:00:00.000000000Z" {
+		t.Errorf("task a created_at = %q, %v; want its oldest worktree's", created, err)
+	}
+	if err := st.DB.QueryRow("SELECT created_at FROM task WHERE id = 'b'").Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	at, err := time.Parse(time.RFC3339Nano, created)
+	if err != nil || len(created) != len(Stamp(before)) {
+		t.Fatalf("task b created_at = %q, want a time written as Stamp writes it (%v)", created, err)
+	}
+	// SQLite's clock counts milliseconds.
+	if at.Before(before.Add(-time.Second)) || at.After(after.Add(time.Second)) {
+		t.Errorf("task b created_at = %s, want the migration's time, between %s and %s", created, Stamp(before), Stamp(after))
+	}
+}
+
+// rowids lists table's rows as "rowid id", in rowid order.
+func rowids(t *testing.T, st *Store, table string) []string {
+	t.Helper()
+	rows, err := st.DB.Query("SELECT rowid || ' ' || id FROM " + table + " ORDER BY rowid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func TestMigration13KeepsPaneRowOrder(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 12)
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'ENG-1', '/t/a')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1')",
+		// Out of id order, with a gap: the picker lists panes by rowid.
+		`INSERT INTO pane (id, task_id, session_id, created_at) VALUES
+			('zz', 'a', 'a', 'now'), ('gone', 'a', 'a', 'now'), ('mm', 'a', 'a', 'now'), ('aa', 'a', 'a', 'now')`,
+		"DELETE FROM pane WHERE id = 'gone'")
+	before := rowids(t, st, "pane")
+	tasks := rowids(t, st, "task")
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got := rowids(t, st, "pane"); strings.Join(got, ", ") != strings.Join(before, ", ") {
+		t.Errorf("panes by rowid = %v, want %v as before", got, before)
+	}
+	if got := rowids(t, st, "task"); strings.Join(got, ", ") != strings.Join(tasks, ", ") {
+		t.Errorf("tasks by rowid = %v, want %v as before", got, tasks)
+	}
+}
+
+func TestDeletingASessionTakesItsPanes(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	execAll(t, st,
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('s1', 'a', 'ENG-1'), ('s2', 'b', 'ENG-2')",
+		"INSERT INTO pane (id, session_id, created_at) VALUES ('p1', 's1', 'now'), ('p2', 's1', 'now'), ('p3', 's2', 'now')",
+		`INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('g1', 'a', 'p1', 'claude', 'now')`)
+
+	execAll(t, st, "DELETE FROM session WHERE id = 's1'")
+	if got := rowids(t, st, "pane"); len(got) != 1 || !strings.HasSuffix(got[0], " p3") {
+		t.Errorf("panes left = %v, want only the other session's p3", got)
+	}
+	var paneID sql.NullString
+	if err := st.DB.QueryRow("SELECT pane_id FROM agent WHERE id = 'g1'").Scan(&paneID); err != nil || paneID.Valid {
+		t.Errorf("the agent's pane = %v, %v; want none", paneID, err)
+	}
+}
+
+// A build from the middle of this change ran migration 12 and then wrote
+// only the old columns. Migration 13 copies what they hold before dropping
+// them.
+func TestMigration13TopsUpWhatMigration12Missed(t *testing.T) {
+	layout := `{"windows": [ {"name":"é"} ]}`
+	st := openAt12(t,
+		fmt.Sprintf(`INSERT INTO task (id, tmux_name, folder, number, stopped, last_window, snapshot, snapshot_at) VALUES
+			('a', 'ENG-1', '/t/a', 3, 0, NULL, '%s', '2026-12-09T10:00:00.000000000Z'),
+			('b', 'backend/b', '/wt/backend/b', NULL, 1, '@2', NULL, NULL),
+			('c', 'ENG-3', '/t/c', 4, 0, NULL, '{"old":1}', '2026-12-01T10:00:00.000000000Z')`, layout),
+		// a has a session but no snapshot or port block; b has no session.
+		// c has all three, newer than its old columns.
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1'), ('c', 'c', 'ENG-3')",
+		`INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('c', '{"new":1}', '2026-12-08T10:00:00.000000000Z')`,
+		`INSERT INTO port_block (task_id, number, assigned_at) VALUES ('c', 5, '2026-12-08T10:00:00.000000000Z')`,
+		"INSERT INTO pane (id, task_id, session_id, created_at) VALUES ('p1', 'a', NULL, NULL), ('p2', 'c', 'c', '2026-12-08T10:00:00.000000000Z')")
+
+	var key, tmuxName, lastWindow string
+	var stopped int
+	if err := st.DB.QueryRow("SELECT key, tmux_name, stopped, COALESCE(last_window, '') FROM session WHERE id = 'b'").Scan(&key, &tmuxName, &stopped, &lastWindow); err != nil ||
+		key != "b" || tmuxName != "backend/b" || stopped != 1 || lastWindow != "@2" {
+		t.Errorf("b's session = (%s, %s, %d, %s), %v; want (b, backend/b, 1, @2)", key, tmuxName, stopped, lastWindow, err)
+	}
+	if got := count(t, st, "session"); got != 3 {
+		t.Errorf("sessions = %d, want 3", got)
+	}
+
+	snapshots := map[string]string{}
+	rows, err := st.DB.Query("SELECT session_id, layout || ' ' || taken_at FROM snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id, s string
+		if err := rows.Scan(&id, &s); err != nil {
+			t.Fatal(err)
+		}
+		snapshots[id] = s
+	}
+	rows.Close()
+	want := map[string]string{
+		"a": layout + " 2026-12-09T10:00:00.000000000Z",
+		"c": `{"new":1} 2026-12-08T10:00:00.000000000Z`,
+	}
+	if fmt.Sprint(snapshots) != fmt.Sprint(want) {
+		t.Errorf("snapshots = %v, want %v", snapshots, want)
+	}
+
+	numbers := map[string]int{}
+	rows, err = st.DB.Query("SELECT task_id, number FROM port_block")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			t.Fatal(err)
+		}
+		numbers[id] = n
+	}
+	rows.Close()
+	if fmt.Sprint(numbers) != fmt.Sprint(map[string]int{"a": 3, "c": 5}) {
+		t.Errorf("port blocks = %v, want a's 3 copied and c's 5 kept", numbers)
+	}
+
+	var session, created string
+	if err := st.DB.QueryRow("SELECT session_id, created_at FROM pane WHERE id = 'p1'").Scan(&session, &created); err != nil ||
+		session != "a" || created == "" {
+		t.Errorf("p1 = (%s, %q), %v; want its task's session and a time", session, created, err)
+	}
+	if err := st.DB.QueryRow("SELECT created_at FROM pane WHERE id = 'p2'").Scan(&created); err != nil || created != "2026-12-08T10:00:00.000000000Z" {
+		t.Errorf("p2 created_at = %q, %v; want it kept", created, err)
+	}
+	noViolations(t, st)
 }
