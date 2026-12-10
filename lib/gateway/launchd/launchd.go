@@ -9,13 +9,28 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ErrNoLaunchctl is returned when launchctl isn't on PATH, as on Linux.
 var ErrNoLaunchctl = errors.New("launchctl not found on PATH")
 
-// notLoadedExit is launchctl print's exit status for a job that isn't loaded.
-const notLoadedExit = 113
+const (
+	// notLoadedExit is launchctl print's exit status for a job that isn't loaded.
+	notLoadedExit = 113
+	// bootstrapIOExit is bootstrap's "Input/output error", which a retry can clear.
+	bootstrapIOExit = 5
+)
+
+// installWaits is how Install waits for launchd.
+type installWaits struct {
+	unload         time.Duration // the longest it waits for a booted-out agent to leave launchd
+	poll           time.Duration // how often it asks launchd meanwhile
+	bootstrapTries int           // bootstrap's attempts while it fails with exit 5
+	bootstrapRetry time.Duration // the wait before each new attempt
+}
+
+var waits = installWaits{unload: 10 * time.Second, poll: 100 * time.Millisecond, bootstrapTries: 5, bootstrapRetry: 500 * time.Millisecond}
 
 // Command is launchctl's arguments.
 type Command []string
@@ -24,8 +39,9 @@ func domain(uid int) string { return "gui/" + strconv.Itoa(uid) }
 
 func target(uid int, label string) string { return domain(uid) + "/" + label }
 
-// InstallCommands is what Install runs after print, for --dry-run: bootout
-// first only when the agent is loaded.
+// InstallCommands is what Install runs besides print, for --dry-run: bootout
+// first only when the agent is loaded. After a bootout, Install asks print
+// until launchd has unloaded the agent, and only then bootstraps.
 func InstallCommands(uid int, label, plistPath string, loaded bool) []Command {
 	var cmds []Command
 	if loaded {
@@ -80,24 +96,88 @@ func Status(uid int, label string) (State, error) {
 }
 
 // Install writes plist to plistPath (0644, through a temp file and a rename,
-// making LaunchAgents/), then boots out a loaded agent and bootstraps the new one.
-func Install(uid int, label, plistPath string, plist []byte) error {
+// making LaunchAgents/), then boots out a loaded agent, waits for launchd to
+// unload it, and bootstraps the new one. When a launchctl step fails it puts
+// the previous plist back, or removes the one it wrote, so the agent it
+// couldn't load doesn't load at the next login either.
+func Install(uid int, label, plistPath string, plist []byte) (err error) {
 	if _, err := exec.LookPath("launchctl"); err != nil {
 		return ErrNoLaunchctl
+	}
+	prev, err := os.ReadFile(plistPath)
+	hadPrev := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read the installed plist: %w", err)
 	}
 	if err := writeFile(plistPath, plist); err != nil {
 		return err
 	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		var undo error
+		if hadPrev {
+			undo = writeFile(plistPath, prev)
+		} else if rmErr := os.Remove(plistPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			undo = rmErr
+		}
+		if undo != nil {
+			err = errors.Join(err, fmt.Errorf("put the previous plist back: %w", undo))
+		}
+	}()
+
 	st, err := Status(uid, label)
 	if err != nil {
 		return err
 	}
-	for _, c := range InstallCommands(uid, label, plistPath, st.Loaded) {
-		if err := runOK(c...); err != nil {
+	if st.Loaded {
+		if err := runOK("bootout", target(uid, label)); err != nil {
+			return err
+		}
+		if err := waitUnloaded(uid, label); err != nil {
 			return err
 		}
 	}
-	return nil
+	return bootstrap(uid, plistPath)
+}
+
+// waitUnloaded asks print until launchd no longer has the agent loaded:
+// bootout can return while the agent's process is still stopping.
+func waitUnloaded(uid int, label string) error {
+	deadline := time.Now().Add(waits.unload)
+	for {
+		st, err := Status(uid, label)
+		if err != nil {
+			return err
+		}
+		if !st.Loaded {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("launchd: %s is still loaded %s after bootout", target(uid, label), waits.unload)
+		}
+		time.Sleep(waits.poll)
+	}
+}
+
+// bootstrap loads the plist, trying again while launchd answers exit 5
+// ("Input/output error"), which it can do just after an agent is unloaded.
+func bootstrap(uid int, plistPath string) error {
+	args := []string{"bootstrap", domain(uid), plistPath}
+	for try := 1; ; try++ {
+		out, code, err := run(args...)
+		if err != nil {
+			return err
+		}
+		if code == 0 {
+			return nil
+		}
+		if code != bootstrapIOExit || try >= waits.bootstrapTries {
+			return fmt.Errorf("launchctl %s: exit %d: %s", strings.Join(args, " "), code, strings.TrimSpace(string(out)))
+		}
+		time.Sleep(waits.bootstrapRetry)
+	}
 }
 
 // Uninstall boots the agent out when loaded and removes the plist. Nothing

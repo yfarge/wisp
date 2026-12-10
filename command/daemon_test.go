@@ -106,7 +106,12 @@ func (f *daemonFixture) writePlist(t *testing.T) {
 
 // loaded makes launchctl print answer for a loaded agent running program.
 func (f *daemonFixture) loaded(program string, pid int) {
-	f.launchctl.Answer("print", fmt.Sprintf("gui/501/dev.wisp.daemon = {\n\tstate = running\n\tprogram = %s\n\tpid = %d\n\tlast exit code = (never exited)\n}\n", program, pid), 0)
+	f.launchctl.Answer("print", loadedPrint(program, pid), 0)
+}
+
+// loadedPrint is launchctl print's output for a loaded agent running program.
+func loadedPrint(program string, pid int) string {
+	return fmt.Sprintf("gui/501/dev.wisp.daemon = {\n\tstate = running\n\tprogram = %s\n\tpid = %d\n\tlast exit code = (never exited)\n}\n", program, pid)
 }
 
 func TestDaemonInstallDryRunPrintsThePlistAndCommandsAndRunsNothing(t *testing.T) {
@@ -171,12 +176,12 @@ func TestDaemonInstallWritesThePlistAndBootstrapsIt(t *testing.T) {
 
 func TestDaemonInstallReplacesALoadedAgent(t *testing.T) {
 	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
-	f.loaded("/old/wisp", 99)
+	f.launchctl.Queue("print", loadedPrint("/old/wisp", 99), 0) // then not loaded, once booted out
 	if code, _, errOut := f.run(t, "install"); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	calls := f.launchctl.Calls()
-	if got, want := f.verbs(), []string{"print", "bootout", "bootstrap"}; !slices.Equal(got, want) {
+	if got, want := f.verbs(), []string{"print", "bootout", "print", "bootstrap"}; !slices.Equal(got, want) {
 		t.Fatalf("launchctl calls = %q, want %q", got, want)
 	}
 	if want := "gui/" + strconv.Itoa(os.Getuid()) + "/dev.wisp.daemon"; calls[1][1] != want {

@@ -27,6 +27,9 @@ const (
 	defaultWatchEvery = 10 * time.Second
 	defaultDrainEvery = 2 * time.Second
 	defaultSweepAfter = time.Hour
+	defaultLockWait   = 2 * time.Second
+	// lockRetryEvery is how often Run tries a held lock again.
+	lockRetryEvery = 50 * time.Millisecond
 	// drainBatch is the most spooled events handed to Apply at once.
 	drainBatch = 100
 )
@@ -40,6 +43,7 @@ type Options struct {
 	WatchEvery time.Duration // 10 s: the executable and the socket file
 	DrainEvery time.Duration // 2 s
 	SweepAfter time.Duration // 1 h: stale files in spool/tmp
+	LockWait   time.Duration // 2 s: how long a held lock is tried again before ErrRunning
 	// Apply takes drained hook events. nil until 7b: then the spool is
 	// counted and swept, and nothing in new/ is removed.
 	Apply func(context.Context, []wire.HookEnvelope) error
@@ -64,6 +68,7 @@ func DefaultOptions() (Options, error) {
 		WatchEvery: defaultWatchEvery,
 		DrainEvery: defaultDrainEvery,
 		SweepAfter: defaultSweepAfter,
+		LockWait:   defaultLockWait,
 	}, nil
 }
 
@@ -90,6 +95,9 @@ func (o Options) withDefaults() Options {
 	if o.SweepAfter <= 0 {
 		o.SweepAfter = defaultSweepAfter
 	}
+	if o.LockWait <= 0 {
+		o.LockWait = defaultLockWait
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -114,7 +122,8 @@ var releaseLock = (*instance.Instance).Release
 // Run: Paths.Check, the folder 0700 and the owner's, Acquire, Listen, serve;
 // drain and sweep the spool at start and every DrainEvery; watch Exe and the
 // socket file every WatchEvery. Returns nil when ctx ends, ErrRunning when
-// the lock is held, ErrRestart when the executable or socket changed.
+// the lock is still held after LockWait, ErrRestart when the executable or
+// socket changed.
 // It logs every error it returns, so its caller needn't.
 func Run(ctx context.Context, opts Options) (err error) {
 	opts = opts.withDefaults()
@@ -131,7 +140,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if err := privateFolder(p.Dir, opts.UID); err != nil {
 		return err
 	}
-	inst, err := instance.Acquire(p.Lock)
+	inst, err := acquire(ctx, p.Lock, opts.LockWait)
 	if errors.Is(err, ErrRunning) {
 		opts.Logf("another wispd holds the lock %s; leaving it to serve", p.Lock)
 		return err
@@ -217,6 +226,23 @@ func Run(ctx context.Context, opts Options) (err error) {
 		opts.Logf("wispd stopped: %s", why)
 	}
 	return err
+}
+
+// acquire takes the lock, trying again until wait passes: a daemon launchd
+// has just booted out can hold it while it stops. It never touches the socket.
+func acquire(ctx context.Context, lock string, wait time.Duration) (*instance.Instance, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		inst, err := instance.Acquire(lock)
+		if !errors.Is(err, ErrRunning) || !time.Now().Before(deadline) {
+			return inst, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(lockRetryEvery):
+		}
+	}
 }
 
 // privateFolder makes the state folder, mode 0700, and refuses one another user owns.

@@ -57,6 +57,7 @@ func options(t *testing.T, p client.Paths) Options {
 		PID:        os.Getpid(),
 		WatchEvery: tick,
 		DrainEvery: tick,
+		LockWait:   tick,
 		Logf:       l.logf,
 	}
 }
@@ -157,6 +158,31 @@ func TestASecondRunIsErrRunningAndTheFirstKeepsServing(t *testing.T) {
 	}
 	if !healthy(t, p.Socket) {
 		t.Error("the first stopped answering health")
+	}
+}
+
+// After launchd boots a daemon out, the one it starts next can find the old
+// one still holding the lock while it stops. Run waits LockWait for it.
+func TestRunTakesALockReleasedWithinLockWait(t *testing.T) {
+	p := clienttest.Paths(t)
+	old, err := instance.Acquire(p.Lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		released <- old.Release()
+	}()
+
+	opts := options(t, p)
+	opts.LockWait = wait
+	start(t, opts)
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+	if !healthy(t, p.Socket) {
+		t.Fatal("health didn't answer once Run took the lock")
 	}
 }
 
@@ -403,8 +429,8 @@ func TestDefaultOptionsUseTheStateFolderAndThisBuild(t *testing.T) {
 	if opts.Exe == "" || !filepath.IsAbs(opts.Exe) {
 		t.Errorf("Exe = %q, want this executable's absolute path", opts.Exe)
 	}
-	if opts.WatchEvery != 10*time.Second || opts.DrainEvery != 2*time.Second || opts.SweepAfter != time.Hour {
-		t.Errorf("WatchEvery, DrainEvery, SweepAfter = %v, %v, %v", opts.WatchEvery, opts.DrainEvery, opts.SweepAfter)
+	if opts.WatchEvery != 10*time.Second || opts.DrainEvery != 2*time.Second || opts.SweepAfter != time.Hour || opts.LockWait != 2*time.Second {
+		t.Errorf("WatchEvery, DrainEvery, SweepAfter, LockWait = %v, %v, %v, %v", opts.WatchEvery, opts.DrainEvery, opts.SweepAfter, opts.LockWait)
 	}
 }
 

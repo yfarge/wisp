@@ -2,6 +2,7 @@
 package launchdtest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,10 +14,12 @@ import (
 )
 
 // Fake is a /bin/sh launchctl first on PATH. It records each call's arguments
-// and answers each verb from files the test sets.
+// and answers each verb from files the test sets: the verb's queued answers
+// first, one per call, then its standing answer.
 type Fake struct {
-	t   testing.TB
-	dir string
+	t      testing.TB
+	dir    string
+	queued int
 }
 
 const script = `#!/bin/sh
@@ -24,16 +27,22 @@ d="$(dirname "$0")/../state"
 n=$(ls "$d/calls" | wc -l | tr -d ' ')
 n=$((n + 1))
 for a in "$@"; do printf '%s\n' "$a"; done > "$d/calls/$(printf '%06d' "$n")"
-if [ -f "$d/answers/$1.out" ]; then cat "$d/answers/$1.out"; fi
-if [ -f "$d/answers/$1.exit" ]; then exit "$(cat "$d/answers/$1.exit")"; fi
-exit 0
+a="$d/answers/$1"
+q=""
+if [ -n "$1" ] && [ -d "$d/queue/$1" ]; then q=$(ls "$d/queue/$1" | head -n 1); fi
+if [ -n "$q" ]; then a="$d/queue/$1/${q%.*}"; fi
+code=0
+if [ -f "$a.out" ]; then cat "$a.out"; fi
+if [ -f "$a.exit" ]; then code=$(cat "$a.exit"); fi
+if [ -n "$q" ]; then rm -f "$a.out" "$a.exit"; fi
+exit "$code"
 `
 
 // NewFake writes the fake into t.TempDir()/bin and puts it first on PATH.
 func NewFake(t testing.TB) *Fake {
 	t.Helper()
 	root := t.TempDir()
-	for _, d := range []string{"bin", "state/calls", "state/answers"} {
+	for _, d := range []string{"bin", "state/calls", "state/answers", "state/queue"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -64,10 +73,27 @@ func (f *Fake) Calls() []launchd.Command {
 	return calls
 }
 
-// Answer sets what the verb prints and the status it exits with.
+// Answer sets what the verb prints and the status it exits with, for every
+// call that finds no queued answer.
 func (f *Fake) Answer(verb, out string, exit int) {
 	f.t.Helper()
-	base := filepath.Join(f.dir, "answers", verb)
+	f.write(filepath.Join(f.dir, "answers", verb), out, exit)
+}
+
+// Queue adds a one-time answer for the verb. Its calls take the queued
+// answers in the order they were queued, then the answer Answer set.
+func (f *Fake) Queue(verb, out string, exit int) {
+	f.t.Helper()
+	dir := filepath.Join(f.dir, "queue", verb)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	f.queued++
+	f.write(filepath.Join(dir, fmt.Sprintf("%06d", f.queued)), out, exit)
+}
+
+func (f *Fake) write(base, out string, exit int) {
+	f.t.Helper()
 	if err := os.WriteFile(base+".out", []byte(out), 0o644); err != nil {
 		f.t.Fatal(err)
 	}

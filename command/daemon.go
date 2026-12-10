@@ -148,7 +148,7 @@ func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer)
 		for _, c := range launchd.InstallCommands(s.uid, launchd.Label, s.plist, true) {
 			line := "  launchctl " + strings.Join(c, " ")
 			if c[0] == "bootout" {
-				line += "   # only when it's loaded"
+				line += "   # only when it's loaded; install then waits for launchd to unload it"
 			}
 			fmt.Fprintln(stdout, line)
 		}
