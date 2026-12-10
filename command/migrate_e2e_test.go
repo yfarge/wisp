@@ -235,19 +235,19 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	transcript := filepath.Join(projects, claudeFolderName(old), "abc.jsonl")
 	s.write(strings.TrimPrefix(transcript, s.home+"/"), "{}\n")
 	tmuxPane := s.pane("backend/feat", "agent")
-	s.tmux("set-option", "-p", "-t", tmuxPane, "@ws_pane", "p1")
+	s.tmux("set-option", "-p", "-t", tmuxPane, "@ws_pane", fakePane(1))
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
-	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: tk.ID, TmuxPane: tmuxPane}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: tk.ID, TmuxPane: tmuxPane}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, "p1", tk.ID, "claude", agent.SourceStartup, ""); err != nil {
+	if _, err := agent.Start(st, fakePane(1), tk.ID, "claude", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.SetResume(st, "p1", agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
+	if err := agent.SetResume(st, fakePane(1), agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
 		t.Fatal(err)
 	}
-	if err := conversation.New(st, "p1", agent.Info{SessionID: "abc", TranscriptPath: transcript}); err != nil {
+	if err := conversation.New(st, fakePane(1), agent.Info{SessionID: "abc", TranscriptPath: transcript}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

@@ -1,9 +1,12 @@
 package task_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-task/task"
 )
 
@@ -30,18 +33,19 @@ func TestRenameWritesOnlyTheTasksNameAndFolder(t *testing.T) {
 	st := testStore(t)
 	b := mustAdd(t, st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
 	mustAdd(t, st, taskWorktree("frontend", "ENG-1"), "/tmp/worktrees/ENG-1")
-	snap := `{"windows":[{"name":"backend:editor","panes":[{"id":"p1","dir":"/tmp/worktrees/ENG-1/backend/apps"}]}]}`
+	paneID, agentID := string(qidtest.ID[qid.Pane](1)), string(qidtest.ID[qid.Agent](1))
+	snap := fmt.Sprintf(`{"windows":[{"name":"backend:editor","panes":[{"id":%q,"dir":"/tmp/worktrees/ENG-1/backend/apps"}]}]}`, paneID)
 	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'ENG-1')`, b.TaskID, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO snapshot (session_id, layout, taken_at) VALUES (?, ?, '2026-12-01T09:00:00.000000000Z')`, b.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, session_id, created_at) VALUES ('p1', ?, '2026-12-01T09:00:00.000000000Z')`, b.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, session_id, created_at) VALUES (?, ?, '2026-12-01T09:00:00.000000000Z')`, paneID, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
-		VALUES ('p1', ?, 'p1', 'claude', '["claude"]', '/tmp/worktrees/ENG-1', '2026-12-01T09:00:00.000000000Z')`, b.TaskID); err != nil {
+		VALUES (?, ?, ?, 'claude', '["claude"]', '/tmp/worktrees/ENG-1', '2026-12-01T09:00:00.000000000Z')`, agentID, b.TaskID, paneID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -70,7 +74,7 @@ func TestRenameWritesOnlyTheTasksNameAndFolder(t *testing.T) {
 	if tmuxName != "ENG-1" {
 		t.Errorf("session tmux name = %q, want it untouched", tmuxName)
 	}
-	if err := st.DB.QueryRow("SELECT resume_cwd FROM agent WHERE id = 'p1'").Scan(&cwd); err != nil {
+	if err := st.DB.QueryRow("SELECT resume_cwd FROM agent WHERE id = ?", agentID).Scan(&cwd); err != nil {
 		t.Fatal(err)
 	}
 	if cwd != "/tmp/worktrees/ENG-1" {

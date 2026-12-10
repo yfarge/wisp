@@ -7,6 +7,14 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
+)
+
+var (
+	taskID = string(qidtest.ID[qid.Task](1))
+	paneID = string(qidtest.ID[qid.Pane](1))
 )
 
 // eventsTable is the event table as wisp's store creates it.
@@ -40,11 +48,11 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 	st := openDB(t)
 	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	for i, e := range []Event{
-		{At: at, Kind: TaskCreated, Task: "feat", TaskID: "t1", Actor: Actor{Kind: "user"}},
-		{At: at.Add(time.Second), Kind: WorktreeAdded, Task: "feat", TaskID: "t1", Repo: "backend", Actor: Actor{Kind: "user"}},
-		{At: at.Add(2 * time.Second), Kind: WorktreeAdded, Task: "feat", TaskID: "t1", Repo: "frontend",
-			Actor: Actor{Kind: "agent", Task: "other", Pane: "p1"}},
-		{At: at.Add(3 * time.Second), Kind: TaskRenamed, Task: "feat2", TaskID: "t1",
+		{At: at, Kind: TaskCreated, Task: "feat", TaskID: taskID, Actor: Actor{Kind: "user"}},
+		{At: at.Add(time.Second), Kind: WorktreeAdded, Task: "feat", TaskID: taskID, Repo: "backend", Actor: Actor{Kind: "user"}},
+		{At: at.Add(2 * time.Second), Kind: WorktreeAdded, Task: "feat", TaskID: taskID, Repo: "frontend",
+			Actor: Actor{Kind: "agent", Task: "other", Pane: paneID}},
+		{At: at.Add(3 * time.Second), Kind: TaskRenamed, Task: "feat2", TaskID: taskID,
 			Actor: Actor{Kind: "user"}, Detail: map[string]any{"from": "feat", "to": "feat2"}},
 	} {
 		if err := Record(st, e); err != nil {
@@ -73,7 +81,7 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 	if len(added) != 2 || added[0].Repo != "frontend" {
 		t.Fatalf("feat's worktree_added = %+v, want frontend then backend", added)
 	}
-	if want := (Actor{Kind: "agent", Task: "other", Pane: "p1"}); added[0].Actor != want {
+	if want := (Actor{Kind: "agent", Task: "other", Pane: paneID}); added[0].Actor != want {
 		t.Errorf("actor = %+v, want %+v", added[0].Actor, want)
 	}
 
@@ -81,7 +89,7 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(backend) != 1 || backend[0].Kind != WorktreeAdded || backend[0].TaskID != "t1" {
+	if len(backend) != 1 || backend[0].Kind != WorktreeAdded || backend[0].TaskID != taskID {
 		t.Errorf("backend's events = %+v, want its worktree_added", backend)
 	}
 }

@@ -104,17 +104,17 @@ exec `+realTmux+` "$@"
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}
+	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: fakePane(1), Dir: w.Path}}}}}
 	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, "p1", w.TaskID, "agentx", agent.SourceStartup, ""); err != nil {
+	if _, err := agent.Start(st, fakePane(1), w.TaskID, "agentx", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.SetResume(st, "p1", agent.Resume{Command: []string{agentBin, "--resume", "abc"}, Cwd: w.Path}); err != nil {
+	if err := agent.SetResume(st, fakePane(1), agent.Resume{Command: []string{agentBin, "--resume", "abc"}, Cwd: w.Path}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -259,11 +259,12 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	for _, id := range []string{"s1", "s2"} {
-		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, '/w', ?)", id, "backend/"+id, sqlite.Now()); err != nil {
+	s1, s2 := fakeTask(1), fakeTask(2)
+	for name, id := range map[string]string{"s1": s1, "s2": s2} {
+		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, '/w', ?)", id, "backend/"+name, sqlite.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.DB.Exec("INSERT INTO session (id, key, tmux_name) VALUES (?, ?, ?)", id, id, "backend/"+id); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO session (id, key, tmux_name) VALUES (?, ?, ?)", id, id, "backend/"+name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -288,30 +289,31 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	}
 	// p1 and p2 share conversation c; you used p2 last. The check then
 	// cleared p2's status before p1's.
-	record("p1", "s1", "c")
-	record("p2", "s1", "c")
-	hook("p1", status.Working)
-	hook("p2", status.Working)
-	if err := status.Detach(st, "p2", status.SourceCheck); err != nil {
+	p1, p2, p3, p4 := fakePane(1), fakePane(2), fakePane(3), fakePane(4)
+	record(p1, s1, "c")
+	record(p2, s1, "c")
+	hook(p1, status.Working)
+	hook(p2, status.Working)
+	if err := status.Detach(st, p2, status.SourceCheck); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.Detach(st, "p1", status.SourceCheck); err != nil {
+	if err := status.Detach(st, p1, status.SourceCheck); err != nil {
 		t.Fatal(err)
 	}
 	// p3 (being restored) and p4 (running now, in s2) share conversation d.
-	record("p3", "s1", "d")
-	record("p4", "s2", "d")
+	record(p3, s1, "d")
+	record(p4, s2, "d")
 	live := s.tmux("display-message", "-p", "-t", "keep", "#{pane_id}")
-	s.tmux("set-option", "-p", "-t", live, "@ws_pane", "p4")
-	if _, err := st.DB.Exec("UPDATE pane SET tmux_pane = ? WHERE id = 'p4'", live); err != nil {
+	s.tmux("set-option", "-p", "-t", live, "@ws_pane", p4)
+	if _, err := st.DB.Exec("UPDATE pane SET tmux_pane = ? WHERE id = ?", live, p4); err != nil {
 		t.Fatal(err)
 	}
 
-	recs := loadRecords(st, []string{"s1"})
-	if recs["p2"].Duplicate || !recs["p1"].Duplicate {
-		t.Errorf("p1 duplicate %v, p2 duplicate %v: want p2, used last, to resume", recs["p1"].Duplicate, recs["p2"].Duplicate)
+	recs := loadRecords(st, []string{s1})
+	if recs[p2].Duplicate || !recs[p1].Duplicate {
+		t.Errorf("p1 duplicate %v, p2 duplicate %v: want p2, used last, to resume", recs[p1].Duplicate, recs[p2].Duplicate)
 	}
-	if !recs["p3"].Duplicate {
+	if !recs[p3].Duplicate {
 		t.Error("p3 resumes a conversation p4 is running")
 	}
 }
@@ -432,12 +434,13 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{
-		{ID: "p1", Dir: w.Path}, {ID: "p2", Dir: w.Path}}}}}
+		{ID: fakePane(1), Dir: w.Path}, {ID: fakePane(2), Dir: w.Path}}}}}
 	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
 	ids := map[string]string{}
-	for i, p := range []string{"p1", "p2"} {
+	for i, label := range []string{"p1", "p2"} {
+		p := fakePane(uint64(i + 1))
 		// Live before the reboot, at a %N tmux no longer has.
 		if err := pane.Register(st, pane.Pane{ID: p, SessionID: w.TaskID, TmuxPane: fmt.Sprintf("%%90%d", i), Window: "@90"}); err != nil {
 			t.Fatal(err)
@@ -447,10 +450,10 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 			t.Fatal(err)
 		}
 		ids[p] = id
-		if err := agent.SetResume(st, p, agent.Resume{Command: []string{agentBin, "--resume", "c-" + p}, Cwd: w.Path}); err != nil {
+		if err := agent.SetResume(st, p, agent.Resume{Command: []string{agentBin, "--resume", "c-" + label}, Cwd: w.Path}); err != nil {
 			t.Fatal(err)
 		}
-		if err := domainconv.New(st, p, agent.Info{SessionID: "c-" + p}); err != nil {
+		if err := domainconv.New(st, p, agent.Info{SessionID: "c-" + label}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-setup/ports"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
@@ -21,11 +23,15 @@ type fixture struct {
 	out *bytes.Buffer
 }
 
+// fixtureN numbers the ids addWorktree makes, so each target's are its own.
+var fixtureN atomic.Uint64
+
 // addWorktree inserts a task and a worktree as rows, and returns the target
 // naming both. Nothing here reads task_member, so there is no member row.
 func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
-	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
+	n := fixtureN.Add(1)
+	taskID, id := string(qidtest.ID[qid.Task](n)), string(qidtest.ID[qid.Worktree](n))
 	label := "backend/" + name
 	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)", taskID, label, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
@@ -340,10 +346,11 @@ func TestSetPaneRecordsTheWindowARunsIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SetPane(f.st, retry, "p1"); err != nil {
+	paneID := string(qidtest.ID[qid.Pane](1))
+	if err := SetPane(f.st, retry, paneID); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[int64]string{first: "", retry: "p1"} {
+	for id, want := range map[int64]string{first: "", retry: paneID} {
 		var pane string
 		if err := f.st.DB.QueryRow(`SELECT COALESCE(pane_id, '') FROM setup_run WHERE id = ?`, id).Scan(&pane); err != nil || pane != want {
 			t.Errorf("run %d's pane = %q, %v; want %q", id, pane, err, want)

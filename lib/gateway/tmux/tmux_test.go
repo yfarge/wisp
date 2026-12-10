@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 )
 
 func TestCurrentSessionOutsideTmux(t *testing.T) {
@@ -113,7 +116,8 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 	if err := CreateSession("backend/p", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetSessionOption("backend/p", "@ws_session", "sess1234"); err != nil {
+	taskID, paneID := string(qidtest.ID[qid.Task](1)), string(qidtest.ID[qid.Pane](1))
+	if err := SetSessionOption("backend/p", "@ws_session", taskID); err != nil {
 		t.Fatal(err)
 	}
 	panes, err := ListPanes()
@@ -121,17 +125,17 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 		t.Fatalf("ListPanes = %+v, %v", panes, err)
 	}
 	p := panes[0]
-	if p.ID == "" || p.PID == 0 || p.Window == "" || p.Session != "backend/p" || p.WsSession != "sess1234" || p.WsPane != "" {
+	if p.ID == "" || p.PID == 0 || p.Window == "" || p.Session != "backend/p" || p.WsSession != taskID || p.WsPane != "" {
 		t.Errorf("listed pane = %+v", p)
 	}
-	if err := SetPaneOption(p.ID, "@ws_pane", "pane5678"); err != nil {
+	if err := SetPaneOption(p.ID, "@ws_pane", paneID); err != nil {
 		t.Fatal(err)
 	}
 	got, err := PaneInfo(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.WsPane != "pane5678" || got.WsSession != "sess1234" || got.ID != p.ID || got.Window != p.Window {
+	if got.WsPane != paneID || got.WsSession != taskID || got.ID != p.ID || got.Window != p.Window {
 		t.Errorf("PaneInfo = %+v", got)
 	}
 	if got.Looking {

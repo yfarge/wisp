@@ -216,7 +216,7 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	if got := snap.Windows[0].Panes[0].Dir; got != want {
 		t.Errorf("snapshot pane folder = %q, want %q", got, want)
 	}
-	if err := st.DB.QueryRow("SELECT resume_cwd FROM agent WHERE pane_id = 'p1'").Scan(&cwd); err != nil {
+	if err := st.DB.QueryRow("SELECT resume_cwd FROM agent WHERE pane_id = ?", fakePane(1)).Scan(&cwd); err != nil {
 		t.Fatal(err)
 	}
 	if cwd != want {
@@ -231,8 +231,8 @@ func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 	st, cfg := migrateFixture(t)
 	w := oldLoneRecord(t, st, cfg, "backend", "feat")
 	if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Windows: []snapshot.Window{
-		{Name: "claude", Panes: []snapshot.Pane{{ID: "a", Dir: w.Path}}},
-		{Name: "terminal", Panes: []snapshot.Pane{{ID: "t", Dir: filepath.Join(w.Path, "sub")}}},
+		{Name: "claude", Panes: []snapshot.Pane{{ID: fakePane(1), Dir: w.Path}}},
+		{Name: "terminal", Panes: []snapshot.Pane{{ID: fakePane(2), Dir: filepath.Join(w.Path, "sub")}}},
 	}}); err != nil {
 		t.Fatal(err)
 	}

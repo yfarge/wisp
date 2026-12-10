@@ -1,12 +1,13 @@
 package status
 
 import (
-	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
@@ -14,6 +15,17 @@ import (
 	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/gateway/sqlite"
 )
+
+// paneNumbers gives each pane its own qid; the tests name panes by a short
+// label.
+var paneNumbers = map[string]uint64{
+	"p1": 1, "p9": 2, "a": 3, "b": 4, "c": 5, "o1": 6, "t1": 7,
+	"r1": 8, "s1": 9, "s2": 10, "old": 11, "new": 12,
+}
+
+func paneQid(label string) string {
+	return string(qidtest.ID[qid.Pane](paneNumbers[label]))
+}
 
 type fixture struct {
 	st *sqlite.Store
@@ -84,22 +96,22 @@ func (f *fixture) events(t *testing.T, id string) []Event {
 
 func TestSetRecordsAnEventOnlyWhenTheStatusChanges(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
+	f.register(t, paneQid("p1"), "%1", "@1")
 
-	if !f.set(t, "p1", Working, "") {
+	if !f.set(t, paneQid("p1"), Working, "") {
 		t.Error("first status not reported as a change")
 	}
-	if f.set(t, "p1", Working, "") {
+	if f.set(t, paneQid("p1"), Working, "") {
 		t.Error("the same status again reported as a change")
 	}
-	if !f.set(t, "p1", NeedsYou, ReasonApproval) {
+	if !f.set(t, paneQid("p1"), NeedsYou, ReasonApproval) {
 		t.Error("working → needs you not reported as a change")
 	}
-	if !f.set(t, "p1", NeedsYou, ReasonQuestion) {
+	if !f.set(t, paneQid("p1"), NeedsYou, ReasonQuestion) {
 		t.Error("a new reason not reported as a change")
 	}
 
-	ev := f.events(t, "p1")
+	ev := f.events(t, paneQid("p1"))
 	if len(ev) != 3 {
 		t.Fatalf("events = %d, want 3: %+v", len(ev), ev)
 	}
@@ -128,12 +140,12 @@ func (f *fixture) setupRun(t *testing.T, paneID string) int64 {
 // A setup window reports before anything registered its pane.
 func TestSetRegistersAnUnknownPane(t *testing.T) {
 	f := newFixture(t)
-	_, err := Set(f.st, Change{PaneID: "p9", SessionID: f.ws.TaskID, TmuxPane: "%9", Window: "@2", Status: Working,
-		Source: SourceSetup, SetupRunID: f.setupRun(t, "p9")})
+	_, err := Set(f.st, Change{PaneID: paneQid("p9"), SessionID: f.ws.TaskID, TmuxPane: "%9", Window: "@2", Status: Working,
+		Source: SourceSetup, SetupRunID: f.setupRun(t, paneQid("p9"))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := Get(f.st, "p9")
+	p, err := Get(f.st, paneQid("p9"))
 	if err != nil || p == nil {
 		t.Fatalf("Get = %v, %v", p, err)
 	}
@@ -144,22 +156,22 @@ func TestSetRegistersAnUnknownPane(t *testing.T) {
 
 func TestDoneIsUnseenAndSeenMakesItIdle(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	f.set(t, "p1", Done, "")
+	f.register(t, paneQid("p1"), "%1", "@1")
+	f.set(t, paneQid("p1"), Done, "")
 
-	changed, err := Seen(f.st, "p1")
+	changed, err := Seen(f.st, paneQid("p1"))
 	if err != nil || !changed {
 		t.Fatalf("Seen = %v, %v", changed, err)
 	}
-	if p, _ := Get(f.st, "p1"); p.Status != Idle {
+	if p, _ := Get(f.st, paneQid("p1")); p.Status != Idle {
 		t.Errorf("status after seen = %q, want idle", p.Status)
 	}
-	if ev := f.events(t, "p1"); ev[0].Source != SourceFocus {
+	if ev := f.events(t, paneQid("p1")); ev[0].Source != SourceFocus {
 		t.Errorf("seen event source = %q, want focus", ev[0].Source)
 	}
 
-	f.set(t, "p1", NeedsYou, ReasonApproval)
-	if changed, _ := Seen(f.st, "p1"); changed {
+	f.set(t, paneQid("p1"), NeedsYou, ReasonApproval)
+	if changed, _ := Seen(f.st, paneQid("p1")); changed {
 		t.Error("looking at a pane cleared needs you; only answering should")
 	}
 }
@@ -168,24 +180,24 @@ func TestDoneIsUnseenAndSeenMakesItIdle(t *testing.T) {
 // in between (you submitted a prompt) wins over the check's correction.
 func TestAChangeDecidedFromAnOlderStatusDoesntApply(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	f.set(t, "p1", Working, "")
-	read, _ := Get(f.st, "p1")
+	f.register(t, paneQid("p1"), "%1", "@1")
+	f.set(t, paneQid("p1"), Working, "")
+	read, _ := Get(f.st, paneQid("p1"))
 
-	f.set(t, "p1", Idle, "")    // Esc
-	f.set(t, "p1", Working, "") // a new prompt, while the check decides
-	changed, err := Set(f.st, Change{PaneID: "p1", Status: Done, Source: SourceCheck,
+	f.set(t, paneQid("p1"), Idle, "")    // Esc
+	f.set(t, paneQid("p1"), Working, "") // a new prompt, while the check decides
+	changed, err := Set(f.st, Change{PaneID: paneQid("p1"), Status: Done, Source: SourceCheck,
 		Expect: &Expect{Status: read.Status, Since: read.StatusSince}})
 	if err != nil || changed {
 		t.Errorf("Set = %v, %v; want no change", changed, err)
 	}
-	if p, _ := Get(f.st, "p1"); p.Status != Working {
+	if p, _ := Get(f.st, paneQid("p1")); p.Status != Working {
 		t.Errorf("status = %q, want working", p.Status)
 	}
 
 	// Decided from the current status, it applies.
-	read, _ = Get(f.st, "p1")
-	if changed, _ := Set(f.st, Change{PaneID: "p1", Status: Done, Source: SourceCheck,
+	read, _ = Get(f.st, paneQid("p1"))
+	if changed, _ := Set(f.st, Change{PaneID: paneQid("p1"), Status: Done, Source: SourceCheck,
 		Expect: &Expect{Status: read.Status, Since: read.StatusSince}}); !changed {
 		t.Error("a change decided from the current status didn't apply")
 	}
@@ -193,12 +205,12 @@ func TestAChangeDecidedFromAnOlderStatusDoesntApply(t *testing.T) {
 
 func TestClearRemovesTheStatus(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	f.set(t, "p1", Working, "")
-	if _, err := Set(f.st, Change{PaneID: "p1", Status: None, Source: SourceHook}); err != nil {
+	f.register(t, paneQid("p1"), "%1", "@1")
+	f.set(t, paneQid("p1"), Working, "")
+	if _, err := Set(f.st, Change{PaneID: paneQid("p1"), Status: None, Source: SourceHook}); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := Get(f.st, "p1"); p.Status != None {
+	if p, _ := Get(f.st, paneQid("p1")); p.Status != None {
 		t.Errorf("status = %q, want none", p.Status)
 	}
 }
@@ -223,12 +235,12 @@ func TestMostUrgentOrdersNeedsYouDoneWorkingIdle(t *testing.T) {
 
 func TestWindowIconIsTheMostUrgentPanesIcon(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "a", "%1", "@1")
-	f.register(t, "b", "%2", "@1")
-	f.register(t, "c", "%3", "@2")
-	f.set(t, "a", Working, "")
-	f.set(t, "b", NeedsYou, ReasonQuestion)
-	f.set(t, "c", Idle, "")
+	f.register(t, paneQid("a"), "%1", "@1")
+	f.register(t, paneQid("b"), "%2", "@1")
+	f.register(t, paneQid("c"), "%3", "@2")
+	f.set(t, paneQid("a"), Working, "")
+	f.set(t, paneQid("b"), NeedsYou, ReasonQuestion)
+	f.set(t, paneQid("c"), Idle, "")
 
 	if got, _ := WindowIcon(f.st, "@1"); got != Icon(NeedsYou, ReasonQuestion) {
 		t.Errorf("@1 icon = %q, want the question icon", got)
@@ -263,21 +275,21 @@ func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	f := newFixture(t)
 	other := f.newTask(t, "other", "frontend")
 	third := f.newTask(t, "third", "frontend")
-	if err := pane.Register(f.st, pane.Pane{ID: "o1", SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: paneQid("o1"), SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(f.st, pane.Pane{ID: "t1", SessionID: third.TaskID, TmuxPane: "%6", Window: "@6"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: paneQid("t1"), SessionID: third.TaskID, TmuxPane: "%6", Window: "@6"}); err != nil {
 		t.Fatal(err)
 	}
-	f.register(t, "a", "%1", "@1")
-	f.register(t, "b", "%2", "@1")
+	f.register(t, paneQid("a"), "%1", "@1")
+	f.register(t, paneQid("b"), "%2", "@1")
 
-	f.set(t, "o1", Done, "")
+	f.set(t, paneQid("o1"), Done, "")
 	time.Sleep(5 * time.Millisecond)
-	f.set(t, "a", NeedsYou, ReasonApproval)
+	f.set(t, paneQid("a"), NeedsYou, ReasonApproval)
 	time.Sleep(5 * time.Millisecond)
-	f.set(t, "b", NeedsYou, ReasonQuestion)
-	f.set(t, "t1", Working, "")
+	f.set(t, paneQid("b"), NeedsYou, ReasonQuestion)
+	f.set(t, paneQid("t1"), Working, "")
 
 	q, err := Queue(f.st)
 	if err != nil {
@@ -296,13 +308,13 @@ func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 
 func TestStatusEventsAreKept90Days(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
+	f.register(t, paneQid("p1"), "%1", "@1")
 	now := time.Now()
-	f.set(t, "p1", Working, "")
+	f.set(t, paneQid("p1"), Working, "")
 	if _, err := f.st.DB.Exec(`UPDATE status_history SET at = ?`, sqlite.Stamp(now.Add(-91*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
-	f.set(t, "p1", Done, "")
+	f.set(t, paneQid("p1"), Done, "")
 	if _, err := f.st.DB.Exec(`UPDATE status_history SET at = ? WHERE to_status = 'done'`, sqlite.Stamp(now.Add(-89*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +322,7 @@ func TestStatusEventsAreKept90Days(t *testing.T) {
 	if err := PruneEvents(f.st, now); err != nil {
 		t.Fatal(err)
 	}
-	if ev := f.events(t, "p1"); len(ev) != 1 || ev[0].To != Done {
+	if ev := f.events(t, paneQid("p1")); len(ev) != 1 || ev[0].To != Done {
 		t.Errorf("events after prune = %+v, want only the one 89 days old", ev)
 	}
 }
@@ -319,10 +331,10 @@ func TestStatusEventsAreKept90Days(t *testing.T) {
 // task and its panes are gone.
 func TestStatusEventsNameTheirTask(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	f.set(t, "p1", Working, "")
+	f.register(t, paneQid("p1"), "%1", "@1")
+	f.set(t, paneQid("p1"), Working, "")
 	var name string
-	if err := f.st.DB.QueryRow(`SELECT COALESCE(task, '') FROM status_history WHERE pane_id = 'p1'`).Scan(&name); err != nil {
+	if err := f.st.DB.QueryRow(`SELECT COALESCE(task, '') FROM status_history WHERE pane_id = ?`, paneQid("p1")).Scan(&name); err != nil {
 		t.Fatal(err)
 	}
 	if name != f.ws.TaskName {
@@ -334,9 +346,9 @@ func TestStatusEventsNameTheirTask(t *testing.T) {
 // given an empty one.
 func TestRegisterKeepsTheWindowWhenGivenAnEmptyOne(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "r1", "%1", "@1")
-	f.register(t, "r1", "%2", "")
-	p, err := Get(f.st, "r1")
+	f.register(t, paneQid("r1"), "%1", "@1")
+	f.register(t, paneQid("r1"), "%2", "")
+	p, err := Get(f.st, paneQid("r1"))
 	if err != nil || p == nil {
 		t.Fatalf("Get(r1) = %+v, %v", p, err)
 	}
@@ -348,14 +360,14 @@ func TestRegisterKeepsTheWindowWhenGivenAnEmptyOne(t *testing.T) {
 // Detach clears the status and forgets the pane's place in tmux.
 func TestDetachClearsTheStatusAndForgetsThePlace(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	f.set(t, "p1", Working, "")
+	f.register(t, paneQid("p1"), "%1", "@1")
+	f.set(t, paneQid("p1"), Working, "")
 
-	if err := Detach(f.st, "p1", SourceHook); err != nil {
+	if err := Detach(f.st, paneQid("p1"), SourceHook); err != nil {
 		t.Fatal(err)
 	}
 
-	p, err := Get(f.st, "p1")
+	p, err := Get(f.st, paneQid("p1"))
 	if err != nil || p == nil {
 		t.Fatalf("Get(p1) = %+v, %v", p, err)
 	}
@@ -367,7 +379,7 @@ func TestDetachClearsTheStatusAndForgetsThePlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, l := range live {
-		if l.ID == "p1" {
+		if l.ID == paneQid("p1") {
 			t.Errorf("Live still lists p1: %+v", l)
 		}
 	}
@@ -378,35 +390,35 @@ func TestDetachClearsTheStatusAndForgetsThePlace(t *testing.T) {
 // "setup".
 func TestAPanesAgentIsItsAgentsHarness(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	if p, _ := Get(f.st, "p1"); p == nil || p.Agent != "" {
+	f.register(t, paneQid("p1"), "%1", "@1")
+	if p, _ := Get(f.st, paneQid("p1")); p == nil || p.Agent != "" {
 		t.Fatalf("Get(p1) = %+v, want no agent yet", p)
 	}
 	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at, ended_at)
-		VALUES ('a1', ?, 'p1', 'omp', ?, ?)`, f.ws.TaskID, sqlite.Now(), sqlite.Now()); err != nil {
+		VALUES (?, ?, ?, 'omp', ?, ?)`, string(qidtest.ID[qid.Agent](1)), f.ws.TaskID, paneQid("p1"), sqlite.Now(), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := Get(f.st, "p1"); p.Agent != "omp" {
+	if p, _ := Get(f.st, paneQid("p1")); p.Agent != "omp" {
 		t.Errorf("with an ended agent, p1's agent = %q, want omp", p.Agent)
 	}
 	// An agent that started earlier but left the pane later is its last.
 	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at, ended_at)
-		VALUES ('a0', ?, 'p1', 'claude', '2020-01-01T00:00:00.000000000Z', '2099-01-01T00:00:00.000000000Z')`, f.ws.TaskID); err != nil {
+		VALUES (?, ?, ?, 'claude', '2020-01-01T00:00:00.000000000Z', '2099-01-01T00:00:00.000000000Z')`, string(qidtest.ID[qid.Agent](2)), f.ws.TaskID, paneQid("p1")); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := Get(f.st, "p1"); p.Agent != "claude" {
+	if p, _ := Get(f.st, paneQid("p1")); p.Agent != "claude" {
 		t.Errorf("p1's agent = %q, want claude, the agent that left it last", p.Agent)
 	}
 
-	f.register(t, "s1", "%2", "@2")
-	run := f.setupRun(t, "s1")
-	if _, err := Set(f.st, Change{PaneID: "s1", Status: Working, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
+	f.register(t, paneQid("s1"), "%2", "@2")
+	run := f.setupRun(t, paneQid("s1"))
+	if _, err := Set(f.st, Change{PaneID: paneQid("s1"), Status: Working, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Set(f.st, Change{PaneID: "s1", Status: None, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
+	if _, err := Set(f.st, Change{PaneID: paneQid("s1"), Status: None, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := Get(f.st, "s1"); p.Agent != "setup" {
+	if p, _ := Get(f.st, paneQid("s1")); p.Agent != "setup" {
 		t.Errorf("the setup window's agent = %q, want setup, also once its setup succeeded", p.Agent)
 	}
 }
@@ -415,13 +427,13 @@ func TestAPanesAgentIsItsAgentsHarness(t *testing.T) {
 // its history. A pane with no open agent has no one to hold a status.
 func TestSetRecordsTheStatusOnTheCurrentAgent(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	if _, err := Set(f.st, Change{PaneID: "p1", Status: Working, Source: SourceHook}); err == nil {
+	f.register(t, paneQid("p1"), "%1", "@1")
+	if _, err := Set(f.st, Change{PaneID: paneQid("p1"), Status: Working, Source: SourceHook}); err == nil {
 		t.Error("Set in a pane with no agent succeeded")
 	}
 
-	a := f.start(t, "p1", agent.SourceStartup)
-	f.set(t, "p1", Working, "")
+	a := f.start(t, paneQid("p1"), agent.SourceStartup)
+	f.set(t, paneQid("p1"), Working, "")
 	var owner, st string
 	if err := f.st.DB.QueryRow(`SELECT agent_id, status FROM status WHERE setup_run_id IS NULL`).Scan(&owner, &st); err != nil {
 		t.Fatal(err)
@@ -433,18 +445,18 @@ func TestSetRecordsTheStatusOnTheCurrentAgent(t *testing.T) {
 	if err := f.st.DB.QueryRow(`SELECT agent_id, pane_id, origin, task FROM status_history`).Scan(&histAgent, &histPane, &origin, &task); err != nil {
 		t.Fatal(err)
 	}
-	if histAgent != a || histPane != "p1" || origin != SourceHook || task != f.ws.TaskName {
+	if histAgent != a || histPane != paneQid("p1") || origin != SourceHook || task != f.ws.TaskName {
 		t.Errorf("history row = %s %s %s %s, want %s p1 hook %s", histAgent, histPane, origin, task, a, f.ws.TaskName)
 	}
-	if p, _ := Get(f.st, "p1"); p.Status != Working {
+	if p, _ := Get(f.st, paneQid("p1")); p.Status != Working {
 		t.Errorf("p1's status = %q, want working", p.Status)
 	}
 
 	// An agent that ended no longer shows: the pane has no status.
-	if err := agent.End(f.st, "p1", time.Now()); err != nil {
+	if err := agent.End(f.st, paneQid("p1"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := Get(f.st, "p1"); p.Status != None {
+	if p, _ := Get(f.st, paneQid("p1")); p.Status != None {
 		t.Errorf("after its agent ended, p1's status = %q, want none", p.Status)
 	}
 	if live, _ := Live(f.st); len(live) != 0 {
@@ -456,20 +468,20 @@ func TestSetRecordsTheStatusOnTheCurrentAgent(t *testing.T) {
 // own. The old agent keeps its rows.
 func TestAFreshStartHasAFreshHistory(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	old := f.start(t, "p1", agent.SourceStartup)
-	f.set(t, "p1", Working, "")
-	f.set(t, "p1", Done, "")
+	f.register(t, paneQid("p1"), "%1", "@1")
+	old := f.start(t, paneQid("p1"), agent.SourceStartup)
+	f.set(t, paneQid("p1"), Working, "")
+	f.set(t, paneQid("p1"), Done, "")
 
-	f.start(t, "p1", agent.SourceStartup)
-	if ev := f.events(t, "p1"); len(ev) != 0 {
+	f.start(t, paneQid("p1"), agent.SourceStartup)
+	if ev := f.events(t, paneQid("p1")); len(ev) != 0 {
 		t.Errorf("after a fresh start, events = %+v, want none", ev)
 	}
-	if p, _ := Get(f.st, "p1"); p.Status != None {
+	if p, _ := Get(f.st, paneQid("p1")); p.Status != None {
 		t.Errorf("after a fresh start, status = %q, want none", p.Status)
 	}
-	f.set(t, "p1", Working, "")
-	if ev := f.events(t, "p1"); len(ev) != 1 || ev[0].From != None || ev[0].To != Working {
+	f.set(t, paneQid("p1"), Working, "")
+	if ev := f.events(t, paneQid("p1")); len(ev) != 1 || ev[0].From != None || ev[0].To != Working {
 		t.Errorf("events = %+v, want the new agent's none → working", ev)
 	}
 	var n int
@@ -486,18 +498,18 @@ func TestAFreshStartHasAFreshHistory(t *testing.T) {
 // which the window shows from then on.
 func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "s1", "%2", "@2")
-	run := f.setupRun(t, "s1")
+	f.register(t, paneQid("s1"), "%2", "@2")
+	run := f.setupRun(t, paneQid("s1"))
 	setup := func(run int64, s Status, reason string) {
 		t.Helper()
-		if _, err := Set(f.st, Change{PaneID: "s1", Status: s, Reason: reason, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
+		if _, err := Set(f.st, Change{PaneID: paneQid("s1"), Status: s, Reason: reason, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	setup(run, Working, "")
 	setup(run, NeedsYou, ReasonSetupFailed)
 
-	p, err := Get(f.st, "s1")
+	p, err := Get(f.st, paneQid("s1"))
 	if err != nil || p == nil {
 		t.Fatalf("Get(s1) = %+v, %v", p, err)
 	}
@@ -508,7 +520,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	if err := f.st.DB.QueryRow(`SELECT setup_run_id FROM status WHERE agent_id IS NULL`).Scan(&owner); err != nil || owner != run {
 		t.Errorf("the status row's setup run = %d, %v; want %d", owner, err, run)
 	}
-	if _, open, _ := agent.Current(f.st, "s1"); open {
+	if _, open, _ := agent.Current(f.st, paneQid("s1")); open {
 		t.Error("the setup window got an agent")
 	}
 	q, err := Queue(f.st)
@@ -519,23 +531,23 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 		t.Errorf("queue = %+v, want the setup window needing you", q)
 	}
 
-	next := f.setupRun(t, "s1")
+	next := f.setupRun(t, paneQid("s1"))
 	setup(next, Working, "")
-	if p, _ := Get(f.st, "s1"); p.Status != Working || p.SetupRunID != next {
+	if p, _ := Get(f.st, paneQid("s1")); p.Status != Working || p.SetupRunID != next {
 		t.Errorf("after a retry, the setup window = %+v, want run %d working", p, next)
 	}
 	if q, _ := Queue(f.st); len(q) != 0 {
 		t.Errorf("after a retry, queue = %+v, want none", q)
 	}
-	if ev := f.events(t, "s1"); len(ev) != 1 || ev[0].To != Working || ev[0].Source != SourceSetup {
+	if ev := f.events(t, paneQid("s1")); len(ev) != 1 || ev[0].To != Working || ev[0].Source != SourceSetup {
 		t.Errorf("events = %+v, want the retry's none → working", ev)
 	}
 
 	// The check detaches a gone setup window as any other pane.
-	if err := Detach(f.st, "s1", SourceCheck); err != nil {
+	if err := Detach(f.st, paneQid("s1"), SourceCheck); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := Get(f.st, "s1"); p.Status != None || p.TmuxPane != "" {
+	if p, _ := Get(f.st, paneQid("s1")); p.Status != None || p.TmuxPane != "" {
 		t.Errorf("after Detach, the setup window = %+v, want no status and no place", p)
 	}
 }
@@ -543,8 +555,8 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 // A status is an agent's or a setup run's, never both or neither.
 func TestStatusesAcceptOneOwner(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	a := f.start(t, "p1", agent.SourceStartup)
+	f.register(t, paneQid("p1"), "%1", "@1")
+	a := f.start(t, paneQid("p1"), agent.SourceStartup)
 	run := f.setupRun(t, "")
 	insert := func(agentID, runID any) error {
 		_, err := f.st.DB.Exec(`INSERT INTO status (agent_id, setup_run_id, status, since) VALUES (?, ?, 'working', ?)`, agentID, runID, sqlite.Now())
@@ -575,37 +587,37 @@ func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.register(t, "old", "%2", "@2")
-	run := f.setupRun(t, "old")
-	setup("old", run, Working, "")
-	setup("old", run, NeedsYou, ReasonSetupFailed)
+	f.register(t, paneQid("old"), "%2", "@2")
+	run := f.setupRun(t, paneQid("old"))
+	setup(paneQid("old"), run, Working, "")
+	setup(paneQid("old"), run, NeedsYou, ReasonSetupFailed)
 	if _, err := f.st.DB.Exec(`DELETE FROM setup_run WHERE worktree_id = ?`, f.ws.ID); err != nil {
 		t.Fatal(err)
 	}
 
-	f.register(t, "new", "%3", "@3")
-	reused := f.setupRun(t, "new")
+	f.register(t, paneQid("new"), "%3", "@3")
+	reused := f.setupRun(t, paneQid("new"))
 	if reused != run {
 		t.Fatalf("the new run's id = %d, want the freed %d", reused, run)
 	}
-	setup("new", reused, Working, "")
+	setup(paneQid("new"), reused, Working, "")
 
-	if p, _ := Get(f.st, "old"); p == nil || p.Status != None || p.SetupRunID != 0 {
+	if p, _ := Get(f.st, paneQid("old")); p == nil || p.Status != None || p.SetupRunID != 0 {
 		t.Errorf("the old window = %+v, want no run and no status", p)
 	}
-	old := f.events(t, "old")
+	old := f.events(t, paneQid("old"))
 	for _, e := range old {
-		if e.PaneID != "old" {
+		if e.PaneID != paneQid("old") {
 			t.Errorf("the old window's events include %+v, from another window", e)
 		}
 	}
 	if len(old) != 2 {
 		t.Errorf("the old window's events = %+v, want its own two", old)
 	}
-	if p, _ := Get(f.st, "new"); p == nil || p.Status != Working || p.SetupRunID != reused {
+	if p, _ := Get(f.st, paneQid("new")); p == nil || p.Status != Working || p.SetupRunID != reused {
 		t.Errorf("the new window = %+v, want run %d working", p, reused)
 	}
-	if ev := f.events(t, "new"); len(ev) != 1 || ev[0].PaneID != "new" || ev[0].To != Working {
+	if ev := f.events(t, paneQid("new")); len(ev) != 1 || ev[0].PaneID != paneQid("new") || ev[0].To != Working {
 		t.Errorf("the new window's events = %+v, want its run's none → working", ev)
 	}
 }
@@ -616,22 +628,22 @@ func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
 func TestANewSetupRunClearsTheEarlierRunsStatuses(t *testing.T) {
 	f := newFixture(t)
 	other := f.newTask(t, "other", "web")
-	f.register(t, "s1", "%2", "@2")
-	f.register(t, "s2", "%3", "@3")
-	failed := f.setupRun(t, "s1")
-	if _, err := Set(f.st, Change{PaneID: "s1", Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: failed}); err != nil {
+	f.register(t, paneQid("s1"), "%2", "@2")
+	f.register(t, paneQid("s2"), "%3", "@3")
+	failed := f.setupRun(t, paneQid("s1"))
+	if _, err := Set(f.st, Change{PaneID: paneQid("s1"), Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: failed}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', 's2')`, other.ID, sqlite.Now())
+	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', ?)`, other.ID, sqlite.Now(), paneQid("s2"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	otherRun, _ := res.LastInsertId()
-	if _, err := Set(f.st, Change{PaneID: "s2", Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: otherRun}); err != nil {
+	if _, err := Set(f.st, Change{PaneID: paneQid("s2"), Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: otherRun}); err != nil {
 		t.Fatal(err)
 	}
 
-	retry := f.setupRun(t, "s1")
+	retry := f.setupRun(t, paneQid("s1"))
 	if err := ClearEarlierRuns(f.st, retry); err != nil {
 		t.Fatal(err)
 	}
@@ -665,17 +677,17 @@ func (f *fixture) panesOf(t *testing.T, sessionID string) []string {
 func TestSessionPanesFollowsTheSessionColumn(t *testing.T) {
 	f := newFixture(t)
 	other := f.newTask(t, "other", "frontend")
-	if err := pane.Register(f.st, pane.Pane{ID: "p1", SessionID: other.TaskID, TmuxPane: "%1", Window: "@1"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: paneQid("p1"), SessionID: other.TaskID, TmuxPane: "%1", Window: "@1"}); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := f.panesOf(t, other.TaskID); len(got) != 1 || got[0] != "p1" {
+	if got := f.panesOf(t, other.TaskID); len(got) != 1 || got[0] != paneQid("p1") {
 		t.Errorf("other's panes = %v, want p1", got)
 	}
 	if got := f.panesOf(t, f.ws.TaskID); len(got) != 0 {
 		t.Errorf("feat's panes = %v, want none", got)
 	}
-	if p, _ := Get(f.st, "p1"); p == nil || p.SessionID != other.TaskID {
+	if p, _ := Get(f.st, paneQid("p1")); p == nil || p.SessionID != other.TaskID {
 		t.Errorf("Get(p1) = %+v, want it in other's session", p)
 	}
 }
@@ -692,10 +704,10 @@ func (f *fixture) renameSession(t *testing.T, name string) {
 func TestHistoryNamesThePanesSession(t *testing.T) {
 	f := newFixture(t)
 	f.renameSession(t, "feat-session")
-	f.register(t, "p1", "%1", "@1")
-	f.set(t, "p1", Working, "")
+	f.register(t, paneQid("p1"), "%1", "@1")
+	f.set(t, paneQid("p1"), Working, "")
 	var name string
-	if err := f.st.DB.QueryRow(`SELECT COALESCE(task, '') FROM status_history WHERE pane_id = 'p1'`).Scan(&name); err != nil {
+	if err := f.st.DB.QueryRow(`SELECT COALESCE(task, '') FROM status_history WHERE pane_id = ?`, paneQid("p1")).Scan(&name); err != nil {
 		t.Fatal(err)
 	}
 	if name != "feat-session" {
@@ -706,8 +718,8 @@ func TestHistoryNamesThePanesSession(t *testing.T) {
 func TestQueueNamesThePanesSession(t *testing.T) {
 	f := newFixture(t)
 	f.renameSession(t, "feat-session")
-	f.register(t, "p1", "%1", "@1")
-	f.set(t, "p1", NeedsYou, ReasonApproval)
+	f.register(t, paneQid("p1"), "%1", "@1")
+	f.set(t, paneQid("p1"), NeedsYou, ReasonApproval)
 	q, err := Queue(f.st)
 	if err != nil {
 		t.Fatal(err)
@@ -729,7 +741,7 @@ func TestSetAndRegisterOfANewPaneAtOnceLeaveOneRow(t *testing.T) {
 
 	const rounds = 20
 	for i := range rounds {
-		id := fmt.Sprintf("p%d", i)
+		id := string(qidtest.ID[qid.Pane](uint64(100 + i)))
 		run := f.setupRun(t, id)
 		start := make(chan struct{})
 		var setErr, registerErr error

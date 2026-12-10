@@ -161,19 +161,19 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, "p1", w.TaskID, "claude", agent.SourceStartup, "A"); err != nil {
+	if _, err := agent.Start(st, fakePane(1), w.TaskID, "claude", agent.SourceStartup, "A"); err != nil {
 		t.Fatal(err)
 	}
-	if err := conversation.New(st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
+	if err := conversation.New(st, fakePane(1), agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
 		t.Fatal(err)
 	}
 
 	noProc := func(int) ([]string, string) { return nil, "" }
-	learnAgent(st, "p1", w.TaskID, claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
-	if got, _ := agent.Get(st, "p1"); got != (agent.Info{SessionID: "B"}) {
+	learnAgent(st, fakePane(1), w.TaskID, claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
+	if got, _ := agent.Get(st, fakePane(1)); got != (agent.Info{SessionID: "B"}) {
 		t.Errorf("agent = %+v, want only B's id", got)
 	}
 }
@@ -396,9 +396,10 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 	laterID := s.agentColumn(later, "id")
 	taskID := "(SELECT id FROM task WHERE name = 'feat')"
 	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
-	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES ('gone', " + session + ", '%999', '@0', '2026-01-01T00:00:00.000000000Z')")
-	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('gone', " + taskID + ", 'gone', 'claude', '2026-01-01T00:00:00.000000000Z')")
-	s.sql("INSERT INTO status (agent_id, status, since) VALUES ('gone', 'working', '2026-01-01T00:00:00Z')")
+	gonePane, goneAgent := fakePane(2), fakeAgent(1)
+	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane)
+	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES (?, "+taskID+", ?, 'claude', '2026-01-01T00:00:00.000000000Z')", goneAgent, gonePane)
+	s.sql("INSERT INTO status (agent_id, status, since) VALUES (?, 'working', '2026-01-01T00:00:00Z')", goneAgent)
 	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
 	s.write("bin/claude", "#!/bin/sh\necho '[]'\n") // no Claude runs
 
@@ -414,7 +415,7 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 		t.Errorf("an agent started after the status the check read ended")
 	}
 	// A gone pane's harness went with it: restore reopens its agent.
-	if got := s.agentRow("gone", "ended_at IS NOT NULL"); got != "1" {
+	if got := s.agentRow(goneAgent, "ended_at IS NOT NULL"); got != "1" {
 		t.Errorf("the gone pane's agent is still open")
 	}
 }
@@ -478,15 +479,16 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
-	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES ('old', "+session+", ?, '@0', '2026-01-01T00:00:00.000000000Z')", pane)
-	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES ('gone', " + session + ", '%999', '@0', '2026-01-01T00:00:00.000000000Z')")
+	oldPane, gonePane := fakePane(3), fakePane(2)
+	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, "+session+", ?, '@0', '2026-01-01T00:00:00.000000000Z')", oldPane, pane)
+	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane)
 
 	s.statusLine()
 	db := s.path("state/wisp/wisp.db")
-	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM pane WHERE tmux_pane = '"+pane+"'"); got == "old" || strings.Contains(got, "\n") {
+	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM pane WHERE tmux_pane = '"+pane+"'"); got == oldPane || strings.Contains(got, "\n") {
 		t.Errorf("rows at %s: %q, want only the live pane's", pane, got)
 	}
-	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM pane WHERE id = 'gone'"); got != "" {
+	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM pane WHERE id = '"+gonePane+"'"); got != "" {
 		t.Errorf("gone pane still at %s", got)
 	}
 }
