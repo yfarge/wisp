@@ -27,8 +27,10 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 Upgrading: the new binary migrates the state database the first time it opens it, and any running agent's status hook opens it within seconds. Before it applies a migration, `wisp` copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
 
 ```bash
-wisp db restore ~/.local/state/wisp/backups/wisp-before-11.db
+wisp db restore ~/.local/state/wisp/backups/wisp-before-13.db
 ```
+
+Anything recorded after the migration is lost: the copy is the database as it was before.
 
 To see which migrations a database has, read `migration` (a database no wisp has migrated past 8 keeps them in `migrations`):
 
@@ -261,8 +263,9 @@ Two backends at once also need the backend to take its port from `APP_PORT`, and
 ## State
 
 Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
-- worktrees, with their numbers;
-- tasks, with their session snapshots;
+- worktrees;
+- tasks;
+- each task's tmux session and its snapshot, and each task's port block (its `WISP_NUMBER`);
 - the event log: who did what to each task, and every hook block;
 - each agent's conversations, status, status history (90 days kept) and resume command;
 - setup runs (the last 20 per worktree), and each setup window's status.
@@ -283,7 +286,7 @@ The words in this README and in wisp's output map onto the code's types:
 
 | Word | Code | Is |
 | --- | --- | --- |
-| task | `task.Task` | the container: a folder `~/.wisp/tasks/<name>`, one tmux session, the `task` table |
+| task | `task.Task` | the container: a folder `~/.wisp/tasks/<name>`, one tmux session; the `task` table holds its name and folder, the `session`, `snapshot` and `port_block` tables the rest |
 | worktree | `task.Worktree` | one repo's part of a task (`<task>/<repo>`), the `worktree` table; a lone task has one |
 | repo | `Worktree.Repo`, `RepoName` | the repository the worktree is a checkout of |
 
