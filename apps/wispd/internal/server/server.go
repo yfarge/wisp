@@ -107,14 +107,16 @@ func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-// route sends the request to its handler, or answers 404 not_found.
+// route sends the request to its handler, or answers 404 not_found. A path
+// registered for another method gets the same JSON 404, never the mux's
+// plain-text 405. It dispatches through the mux's ServeHTTP, the only call
+// that sets r.Pattern and the path values.
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
-	h, pattern := s.mux.Handler(r)
-	if pattern == "" {
+	if _, pattern := s.mux.Handler(r); pattern == "" {
 		writeError(w, http.StatusNotFound, wire.CodeNotFound, "no route for "+r.Method+" "+r.URL.Path)
 		return
 	}
-	h.ServeHTTP(w, r)
+	s.mux.ServeHTTP(w, r)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

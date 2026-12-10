@@ -363,3 +363,34 @@ func TestServeEndsWhenItsContextEnds(t *testing.T) {
 		t.Fatal("a request's context didn't end with Serve's")
 	}
 }
+
+func TestRoutesSeeTheirPatternAndPathValues(t *testing.T) {
+	s := server.New(config(&logs{}))
+	type seen struct{ pattern, id string }
+	got := make(chan seen, 1)
+	s.Handle("GET /v1/test/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- seen{r.Pattern, r.PathValue("id")}
+		_, _ = io.WriteString(w, "{}")
+	}))
+	socket, _ := serve(t, s)
+	if err := client.New(socket, client.WithEnv(noEnv)).Do(context.Background(), budget, http.MethodGet, "/v1/test/a1", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if g := <-got; g != (seen{"GET /v1/test/{id}", "a1"}) {
+		t.Fatalf("Pattern, PathValue(id) = %q, %q; want %q, %q", g.pattern, g.id, "GET /v1/test/{id}", "a1")
+	}
+}
+
+func TestAWrongMethodIsNotFound(t *testing.T) {
+	s := server.New(config(&logs{}))
+	var ran atomic.Bool
+	s.Handle("GET /v1/test", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran.Store(true) }))
+	socket, _ := serve(t, s)
+	err := client.New(socket, client.WithEnv(noEnv)).Do(context.Background(), budget, http.MethodPost, "/v1/test", nil, nil)
+	if wireCode(err) != wire.CodeNotFound {
+		t.Fatalf("POST /v1/test = %v, want %s", err, wire.CodeNotFound)
+	}
+	if ran.Load() {
+		t.Fatal("the GET route's handler ran for a POST")
+	}
+}
