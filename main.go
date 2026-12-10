@@ -145,11 +145,7 @@ func runDaemon() int {
 	opts.Logf = logf
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	err = wispd.Run(ctx, opts)
-	if err != nil && wispd.ExitCode(err) != 0 {
-		logger.Error(err.Error())
-	}
-	return wispd.ExitCode(err)
+	return wispd.ExitCode(wispd.Run(ctx, opts)) // Run logs its own errors
 }
 
 func printUsage() { fmt.Print(usage) }

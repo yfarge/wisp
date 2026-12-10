@@ -112,9 +112,16 @@ var ownerOf = func(fi os.FileInfo) (uint32, bool) {
 // drain and sweep the spool at start and every DrainEvery; watch Exe and the
 // socket file every WatchEvery. Returns nil when ctx ends, ErrRunning when
 // the lock is held, ErrRestart when the executable or socket changed.
+// It logs every error it returns, so its caller needn't.
 func Run(ctx context.Context, opts Options) (err error) {
 	opts = opts.withDefaults()
 	p := opts.Paths
+	started := false
+	defer func() {
+		if err != nil && !started && !errors.Is(err, ErrRunning) {
+			opts.Logf("wispd couldn't start: %v", err)
+		}
+	}()
 	if err := p.Check(); err != nil {
 		return err
 	}
@@ -151,6 +158,9 @@ func Run(ctx context.Context, opts Options) (err error) {
 	w, err := newWatch(opts.Exe, p.Socket, opts.Logf)
 	if err != nil {
 		_ = ln.Close()
+		if rmErr := os.Remove(p.Socket); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			err = errors.Join(err, fmt.Errorf("remove the socket: %w", rmErr))
+		}
 		return err
 	}
 
@@ -170,6 +180,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		serveErr = srv.Serve(serveCtx, ln)
 		close(served)
 	}()
+	started = true
 	opts.Logf("wispd started: pid %d, build %s, socket %s", opts.PID, opts.Build, p.Socket)
 	if opts.Ready != nil {
 		opts.Ready()
@@ -244,7 +255,9 @@ type daemon struct {
 	opts    Options
 	spool   *spool.Spool
 	counted spool.Counts // what the spool held when last logged, without an applier
-	lastErr string       // the last drain error logged, so a lasting one is logged once
+	// failing is each step's last error logged, so a lasting one is logged
+	// once. A step's entry goes when the step next succeeds.
+	failing map[string]string
 }
 
 // loop drains and watches until ctx ends, the watch sees a change, or the
@@ -282,29 +295,38 @@ func (d *daemon) drain(ctx context.Context) {
 		if n > 0 {
 			logf("applied %d spooled hook events", n)
 		}
-		if err != nil && ctx.Err() == nil {
-			d.logErr("drain the spool", err)
+		if ctx.Err() == nil {
+			d.result("drain the spool", err)
 		}
-	} else if c, err := d.spool.Count(); err != nil {
-		d.logErr("count the spool", err)
-	} else if c != d.counted {
-		d.counted = c
-		logf("the spool holds %d hook events in new/, %d in tmp/ and %d in bad/; nothing applies them yet", c.New, c.Tmp, c.Bad)
+	} else {
+		c, err := d.spool.Count()
+		d.result("count the spool", err)
+		if err == nil && c != d.counted {
+			d.counted = c
+			logf("the spool holds %d hook events in new/, %d in tmp/ and %d in bad/; nothing applies them yet", c.New, c.Tmp, c.Bad)
+		}
 	}
 	n, err := d.spool.Sweep(d.opts.Now(), d.opts.SweepAfter)
 	if n > 0 {
 		logf("swept %d stale files from the spool's tmp/", n)
 	}
-	if err != nil {
-		d.logErr("sweep the spool", err)
-	}
+	d.result("sweep the spool", err)
 }
 
-func (d *daemon) logErr(what string, err error) {
-	msg := what + ": " + err.Error()
-	if msg == d.lastErr {
+// result logs a step's error unless it is the one the step last logged.
+// A success clears the step, so the same error returning is logged again.
+func (d *daemon) result(step string, err error) {
+	if err == nil {
+		delete(d.failing, step)
 		return
 	}
-	d.lastErr = msg
-	d.opts.Logf("%s", msg)
+	msg := err.Error()
+	if d.failing[step] == msg {
+		return
+	}
+	if d.failing == nil {
+		d.failing = map[string]string{}
+	}
+	d.failing[step] = msg
+	d.opts.Logf("%s: %s", step, msg)
 }

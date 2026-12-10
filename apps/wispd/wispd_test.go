@@ -407,3 +407,78 @@ func TestDefaultOptionsUseTheStateFolderAndThisBuild(t *testing.T) {
 		t.Errorf("WatchEvery, DrainEvery, SweepAfter = %v, %v, %v", opts.WatchEvery, opts.DrainEvery, opts.SweepAfter)
 	}
 }
+
+// count is how many logged lines contain s.
+func (l *logs) count(s string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, line := range l.lines {
+		if strings.Contains(line, s) {
+			n++
+		}
+	}
+	return n
+}
+
+// A lasting error is logged once per step, even while two steps fail
+// together, and again when it returns after the step succeeded.
+func TestALastingSpoolErrorIsLoggedOnceForEachStep(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads a folder at mode 0")
+	}
+	p := clienttest.Paths(t)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	d := &daemon{opts: opts.withDefaults(), spool: openSpool(t, p)}
+	newDir, tmpDir := filepath.Join(p.Spool, "new"), filepath.Join(p.Spool, "tmp")
+	lock := func(mode os.FileMode) {
+		t.Helper()
+		for _, dir := range []string{newDir, tmpDir} {
+			if err := os.Chmod(dir, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(func() { lock(0o700) })
+	ctx := context.Background()
+
+	lock(0)
+	for range 5 {
+		d.drain(ctx)
+	}
+	if c, s := l.count("count the spool"), l.count("sweep the spool"); c != 1 || s != 1 {
+		t.Fatalf("after 5 ticks with both failing, logged count %d and sweep %d times, want 1 each:\n%s", c, s, l)
+	}
+
+	lock(0o700)
+	d.drain(ctx)
+	lock(0)
+	for range 3 {
+		d.drain(ctx)
+	}
+	if c, s := l.count("count the spool"), l.count("sweep the spool"); c != 2 || s != 2 {
+		t.Errorf("after a success and the same errors again, logged count %d and sweep %d times, want 2 each:\n%s", c, s, l)
+	}
+}
+
+// Run logs an error that stops it starting, once: wisp _daemon adds no line of its own.
+func TestRunLogsAFailureToStartOnce(t *testing.T) {
+	p := clienttest.Paths(t)
+	if err := os.Chmod(p.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Socket, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	if err := Run(context.Background(), opts); err == nil {
+		t.Fatal("Run served over a regular file")
+	}
+	if n := l.count("is not a socket"); n != 1 {
+		t.Errorf("the failure was logged %d times, want 1:\n%s", n, l)
+	}
+}
