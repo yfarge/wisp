@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"wisp/domain-agent/agent"
+	"wisp/domain-session/pane"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/gateway/claude"
@@ -26,7 +27,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,7 +87,7 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := agent.Save(st, "p1", agent.Info{SessionID: "s1", Title: "From the hooks"}); err != nil {

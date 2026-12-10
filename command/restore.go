@@ -11,6 +11,7 @@ import (
 	"wisp/config"
 	"wisp/domain-agent/agent"
 	claudeh "wisp/domain-agent/harness/claude"
+	"wisp/domain-session/pane"
 	"wisp/domain-session/session"
 	"wisp/domain-session/snapshot"
 	setupruns "wisp/domain-setup/runs"
@@ -491,7 +492,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 				logErr("clearing the resume of "+p.ID, agent.ClearResume(st, p.ID))
 			}
 			logErr("tagging pane "+tp, tmux.SetPaneOption(tp, "@ws_pane", p.ID))
-			logErr("registering "+p.ID, status.Register(st, status.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}))
+			logErr("registering "+p.ID, pane.Register(st, pane.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}))
 			switch plan.Kind {
 			case snapshot.Run:
 				cmd := plan.Command

@@ -12,7 +12,7 @@ import (
 	"wisp/domain-agent/agent"
 	eventlog "wisp/domain-platform-events/log"
 	repopkg "wisp/domain-repo/repo"
-	"wisp/domain-status/status"
+	"wisp/domain-session/pane"
 	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
 )
@@ -233,11 +233,11 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	projects := s.path(".claude/projects")
 	transcript := filepath.Join(projects, claudeFolderName(old), "abc.jsonl")
 	s.write(strings.TrimPrefix(transcript, s.home+"/"), "{}\n")
-	pane := s.pane("backend/feat", "agent")
-	s.tmux("set-option", "-p", "-t", pane, "@ws_pane", "p1")
+	tmuxPane := s.pane("backend/feat", "agent")
+	s.tmux("set-option", "-p", "-t", tmuxPane, "@ws_pane", "p1")
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
-	if err := status.Register(st, status.Pane{ID: "p1", SessionID: tk.ID, TmuxPane: pane}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: tk.ID, TmuxPane: tmuxPane}); err != nil {
 		t.Fatal(err)
 	}
 	if err := agent.SetResume(st, "p1", agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {

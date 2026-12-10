@@ -78,14 +78,3 @@ func TestCorrect(t *testing.T) {
 		}
 	}
 }
-
-func TestPaneOfFollowsParentsToThePaneShell(t *testing.T) {
-	parents := map[int]int{500: 400, 400: 300, 300: 1, 900: 1}
-	panePids := map[int]string{300: "%3", 700: "%7"}
-	if got := PaneOf(500, parents, panePids); got != "%3" {
-		t.Errorf("PaneOf(500) = %q, want %%3", got)
-	}
-	if got := PaneOf(900, parents, panePids); got != "" {
-		t.Errorf("PaneOf(900) = %q, want none", got)
-	}
-}

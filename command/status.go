@@ -14,6 +14,7 @@ import (
 	"wisp/domain-agent/agent"
 	"wisp/domain-agent/conversation"
 	claudeh "wisp/domain-agent/harness/claude"
+	"wisp/domain-session/pane"
 	"wisp/domain-session/snapshot"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
@@ -136,7 +137,7 @@ func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
 		}
 		p.WsPane = id
 	}
-	return p, status.Register(st, status.Pane{ID: p.WsPane, SessionID: p.WsSession, TmuxPane: p.ID, Window: p.Window})
+	return p, pane.Register(st, pane.Pane{ID: p.WsPane, SessionID: p.WsSession, TmuxPane: p.ID, Window: p.Window})
 }
 
 // tagPanes registers every pane of a session wisp just built.
@@ -396,7 +397,7 @@ func check(st *sqlite.Store, now time.Time) {
 			}
 		}
 		for _, a := range agents {
-			if id := status.PaneOf(a.PID, parents, panePids); id != "" {
+			if id := pane.Of(a.PID, parents, panePids); id != "" {
 				byPane[id] = a
 			}
 		}
@@ -442,7 +443,7 @@ func check(st *sqlite.Store, now time.Time) {
 		if lp.Window != row.Window {
 			// Moved to another window (break-pane, join-pane), which fires no
 			// hook wisp listens to: its icon goes along.
-			logErr("moving pane "+row.ID, status.Register(st, status.Pane{ID: row.ID, SessionID: row.SessionID, TmuxPane: lp.ID, Window: lp.Window}))
+			logErr("moving pane "+row.ID, pane.Register(st, pane.Pane{ID: row.ID, SessionID: row.SessionID, TmuxPane: lp.ID, Window: lp.Window}))
 			refreshIcon(st, row.Window)
 			refreshIcon(st, lp.Window)
 		}

@@ -8,7 +8,7 @@ import (
 
 	"wisp/common/actor"
 	eventlog "wisp/domain-platform-events/log"
-	"wisp/domain-status/status"
+	"wisp/domain-session/pane"
 	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
 )
@@ -27,7 +27,7 @@ func actorStore(t *testing.T) *sqlite.Store {
 	if err := task.CreateInTask(st, w, folder); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%5"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%5"}); err != nil {
 		t.Fatal(err)
 	}
 	return st

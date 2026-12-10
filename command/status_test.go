@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/domain-agent/agent"
+	"wisp/domain-session/pane"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 	"wisp/gateway/claude"
@@ -156,7 +157,7 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	if err := task.Create(st, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := agent.Save(st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {

@@ -118,16 +118,3 @@ func Correct(cur Status, curReason string, a claude.Agent) (Status, string, bool
 	}
 	return keep()
 }
-
-// PaneOf finds the tmux pane a process runs in by following its parents
-// up to a pane's shell. parents maps pid to parent pid; panePids maps each
-// pane's shell pid to its %N.
-func PaneOf(pid int, parents map[int]int, panePids map[int]string) string {
-	for i := 0; i < 64 && pid > 1; i++ {
-		if p, ok := panePids[pid]; ok {
-			return p
-		}
-		pid = parents[pid]
-	}
-	return ""
-}

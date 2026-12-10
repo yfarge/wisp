@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/domain-session/pane"
 	"wisp/gateway/sqlite"
 )
 
@@ -155,17 +156,6 @@ func Icon(s Status, reason string) string {
 	return "#[fg=" + colour + ",bold]" + g + "#[default]"
 }
 
-// Register records a pane, or updates where it is.
-func Register(st *sqlite.Store, p Pane) error {
-	_, err := st.DB.Exec(`
-		INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-		  tmux_pane = COALESCE(NULLIF(excluded.tmux_pane, ''), tmux_pane),
-		  window    = COALESCE(NULLIF(excluded.window, ''), window)`,
-		p.ID, p.SessionID, p.TmuxPane, p.Window)
-	return err
-}
-
 // Set applies a status report. It writes only when the status or reason
 // changed, and reports whether it did.
 func Set(st *sqlite.Store, c Change) (bool, error) {
@@ -185,8 +175,7 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 		if c.SessionID == "" {
 			return false, fmt.Errorf("pane %s isn't registered", c.PaneID)
 		}
-		if _, err := tx.Exec(`INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)`,
-			c.PaneID, c.SessionID, nullIfEmpty(c.TmuxPane), nullIfEmpty(c.Window)); err != nil {
+		if err := pane.Insert(tx, pane.Pane{ID: c.PaneID, SessionID: c.SessionID, TmuxPane: c.TmuxPane, Window: c.Window}); err != nil {
 			return false, err
 		}
 	case err != nil:
@@ -194,9 +183,7 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 	}
 
 	if c.TmuxPane != "" || c.Window != "" {
-		if _, err := tx.Exec(`UPDATE panes SET
-			tmux_pane = COALESCE(?, tmux_pane), window = COALESCE(?, window) WHERE id = ?`,
-			nullIfEmpty(c.TmuxPane), nullIfEmpty(c.Window), c.PaneID); err != nil {
+		if err := pane.Place(tx, c.PaneID, c.TmuxPane, c.Window); err != nil {
 			return false, err
 		}
 	}
@@ -270,8 +257,7 @@ func Detach(st *sqlite.Store, paneID, source string) error {
 	if _, err := Set(st, Change{PaneID: paneID, Status: None, Source: source}); err != nil {
 		return err
 	}
-	_, err := st.DB.Exec(`UPDATE panes SET tmux_pane = NULL WHERE id = ?`, paneID)
-	return err
+	return pane.Forget(st, paneID)
 }
 
 func query(st *sqlite.Store, where string, args ...any) ([]*Pane, error) {

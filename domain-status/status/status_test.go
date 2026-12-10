@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/domain-session/pane"
 	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
 )
@@ -30,7 +31,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if err := Register(f.st, Pane{ID: id, SessionID: f.ws.TaskID, TmuxPane: tmuxPane, Window: window}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: id, SessionID: f.ws.TaskID, TmuxPane: tmuxPane, Window: window}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -222,10 +223,10 @@ func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	if err := task.Create(f.st, third); err != nil {
 		t.Fatal(err)
 	}
-	if err := Register(f.st, Pane{ID: "o1", SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: "o1", SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Register(f.st, Pane{ID: "t1", SessionID: third.TaskID, TmuxPane: "%6", Window: "@6"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: "t1", SessionID: third.TaskID, TmuxPane: "%6", Window: "@6"}); err != nil {
 		t.Fatal(err)
 	}
 	f.register(t, "a", "%1", "@1")
@@ -286,5 +287,23 @@ func TestStatusEventsNameTheirTask(t *testing.T) {
 	}
 	if name != f.ws.TaskName {
 		t.Errorf("the event's task = %q, want %q", name, f.ws.TaskName)
+	}
+}
+
+func TestSetRegistersAnUnknownPaneThroughPane(t *testing.T) {
+	f := newFixture(t)
+	if _, err := Set(f.st, Change{PaneID: "n1", SessionID: f.ws.TaskID, TmuxPane: "%9", Window: "@9", Status: Working, Source: SourceHook}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Get(f.st, "n1")
+	if err != nil || p == nil || p.TmuxPane != "%9" || p.Window != "@9" || p.SessionID != f.ws.TaskID {
+		t.Fatalf("Get(n1) = %+v, %v; want the row Set registered", p, err)
+	}
+
+	f.register(t, "r1", "%1", "@1")
+	f.register(t, "r1", "%2", "")
+	p, _ = Get(f.st, "r1")
+	if p.TmuxPane != "%2" || p.Window != "@1" {
+		t.Errorf("r1 = %s %s, want %%2 @1 (an empty window keeps the old one)", p.TmuxPane, p.Window)
 	}
 }
