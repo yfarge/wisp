@@ -8,6 +8,10 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/domain-task/task"
 )
 
 // A task with backend and frontend, made from src/backend.
@@ -538,6 +542,58 @@ func TestRemovingTheLastWorktreeRemovesTheTask(t *testing.T) {
 	}
 	if s.hasSession("ENG-1") {
 		t.Error("the task's session is still running")
+	}
+}
+
+// snapshotted is the task sandbox with a snapshot taken, and ENG-1's id.
+func snapshotted(t *testing.T) (*sandbox, string) {
+	s := taskSandbox(t, "")
+	if out, err := s.wisp(s.home, "snapshot"); err != nil {
+		t.Fatalf("wisp snapshot: %v\n%s", err, out)
+	}
+	st := s.store()
+	defer st.Close()
+	tk, err := task.FindTask(st, "ENG-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap, err := snapshot.Get(st, tk.ID); err != nil || snap == nil {
+		t.Fatalf("no snapshot after wisp snapshot: %v", err)
+	}
+	return s, tk.ID
+}
+
+func TestRemovingTheLastWorktreeDeletesTheSessionAndSnapshot(t *testing.T) {
+	s, id := snapshotted(t)
+
+	for _, name := range []string{"ENG-1/frontend", "ENG-1/backend"} {
+		if out, err := s.wisp(s.home, "remove", name); err != nil {
+			t.Fatalf("wisp remove %s: %v\n%s", name, err, out)
+		}
+	}
+	st := s.store()
+	defer st.Close()
+	if got, err := session.Get(st, id); err != nil || got.ID != "" {
+		t.Errorf("the session is still recorded: %+v (%v)", got, err)
+	}
+	if snap, err := snapshot.Get(st, id); err != nil || snap != nil {
+		t.Errorf("the snapshot is still recorded: %+v (%v)", snap, err)
+	}
+}
+
+func TestRemovingOneOfTwoWorktreesKeepsTheSession(t *testing.T) {
+	s, id := snapshotted(t)
+
+	if out, err := s.wisp(s.home, "remove", "ENG-1/frontend"); err != nil {
+		t.Fatalf("wisp remove ENG-1/frontend: %v\n%s", err, out)
+	}
+	st := s.store()
+	defer st.Close()
+	if got, err := session.Get(st, id); err != nil || got.ID != id || got.Name != "ENG-1" {
+		t.Errorf("session = %+v (%v), want ENG-1's kept", got, err)
+	}
+	if snap, err := snapshot.Get(st, id); err != nil || snap == nil {
+		t.Errorf("the snapshot went (%v)", err)
 	}
 }
 

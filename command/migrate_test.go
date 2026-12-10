@@ -1,7 +1,6 @@
 package command
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
@@ -41,7 +41,7 @@ func oldLoneRecord(t *testing.T, st *sqlite.Store, cfg *config.Config, repo, nam
 	t.Helper()
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo,
 		Path: filepath.Join(cfg.OldRoot, repo, name), CreatedAt: time.Now().UTC()}
-	if err := task.Create(st, w); err != nil {
+	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(w.Path, 0o755); err != nil {
@@ -167,10 +167,14 @@ func TestAMovePutsAgentsAtTheTaskFolderAndNamesWindowsByRepo(t *testing.T) {
 }
 
 // A failure moving the resume folders leaves the worktrees, the task's
-// name and folder and the snapshot as they were, and records no move.
+// name and folder, the session and the snapshot as they were, and records
+// no move.
 func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 	st, id, folder := movingTask(t)
 	before := recordsOf(t, st, id)
+	if !strings.Contains(before, "session ENG-1 0") || !strings.Contains(before, "snapshot ") {
+		t.Fatalf("the fixture has no session or snapshot:\n%s", before)
+	}
 	failResumeMoves(t, st)
 	to := filepath.Join(filepath.Dir(folder), "ENG-2")
 	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
@@ -203,13 +207,10 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var raw, cwd string
-	if err := st.DB.QueryRow("SELECT snapshot FROM task WHERE id = ?", id).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	var snap snapshot.Snapshot
-	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
-		t.Fatal(err)
+	var cwd string
+	snap, err := snapshot.Get(st, id)
+	if err != nil || snap == nil {
+		t.Fatalf("snapshot = %+v, %v", snap, err)
 	}
 	want := filepath.Join(to, "backend")
 	if got := snap.Windows[0].Panes[0].Dir; got != want {
@@ -220,5 +221,45 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	}
 	if cwd != want {
 		t.Errorf("resume folder = %q, want %q", cwd, want)
+	}
+}
+
+// A stopped lone worktree migrated keeps its session stopped under the
+// task's name, its snapshot's windows named by repo and its pane folders
+// moved, so wisp resume rebuilds it.
+func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
+	st, cfg := migrateFixture(t)
+	w := oldLoneRecord(t, st, cfg, "backend", "feat")
+	if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Windows: []snapshot.Window{
+		{Name: "claude", Panes: []snapshot.Pane{{ID: "a", Dir: w.Path}}},
+		{Name: "terminal", Panes: []snapshot.Pane{{ID: "t", Dir: filepath.Join(w.Path, "sub")}}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.SetStopped(st.DB, w.TaskID, true); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(cfg.TasksDir, "feat")
+	m := task.Move{Name: "feat", From: w.Path, To: filepath.Join(folder, "backend"), Folder: folder, Repo: "backend",
+		AgentWindow: func(name string) bool { return name == "claude" }}
+
+	if err := migrateRecords(st, w.TaskID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: w.TaskID, Actor: actor.Actor{Kind: actor.User}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if tk, err := task.GetTask(st, w.TaskID); err != nil || tk.Name != "feat" || tk.Folder != folder {
+		t.Errorf("task = %+v (%v), want feat in %s", tk, err, folder)
+	}
+	if s, err := session.Get(st, w.TaskID); err != nil || s.Name != "feat" || !s.Stopped {
+		t.Errorf("session = %+v (%v), want feat, stopped", s, err)
+	}
+	snap, err := snapshot.Get(st, w.TaskID)
+	if err != nil || snap == nil {
+		t.Fatalf("snapshot = %+v, %v", snap, err)
+	}
+	ws := snap.Windows
+	if ws[0].Name != "claude" || ws[0].Panes[0].Dir != folder ||
+		ws[1].Name != "backend:terminal" || ws[1].Panes[0].Dir != filepath.Join(folder, "backend", "sub") {
+		t.Errorf("snapshot windows after the move = %+v", ws)
 	}
 }

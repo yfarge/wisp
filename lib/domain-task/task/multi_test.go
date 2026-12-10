@@ -14,10 +14,10 @@ func TestATasksWorktreesShareOneSession(t *testing.T) {
 	st := testStore(t)
 	b := taskWorktree("backend", "ENG-1")
 	f := taskWorktree("frontend", "ENG-1")
-	if err := CreateInTask(st, b, "/tmp/worktrees/ENG-1"); err != nil {
+	if _, err := CreateInTask(st.DB, b, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateInTask(st, f, "/tmp/worktrees/ENG-1"); err != nil {
+	if _, err := CreateInTask(st.DB, f, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
 	if b.TaskID != f.TaskID || b.SessionName() != "ENG-1" || !b.InTask || b.Folder != "/tmp/worktrees/ENG-1" {
@@ -31,7 +31,7 @@ func TestATasksWorktreesShareOneSession(t *testing.T) {
 	if err != nil || len(members) != 2 || members[0].RepoName != "backend" || members[1].RepoName != "frontend" {
 		t.Errorf("Members = %v, %v", members, err)
 	}
-	if err := CreateInTask(st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1"); err == nil {
+	if _, err := CreateInTask(st.DB, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1"); err == nil {
 		t.Error("a repo went into a task twice")
 	}
 }
@@ -45,32 +45,40 @@ func TestALoneWorktreeIsItsOwnSession(t *testing.T) {
 	}
 }
 
-func TestDeletingATasksLastWorktreeDeletesItsSession(t *testing.T) {
+func TestCreateInTaskSaysWhenItMadeTheTask(t *testing.T) {
+	st := testStore(t)
+	newTask, err := CreateInTask(st.DB, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
+	if err != nil || !newTask {
+		t.Errorf("the first repo: newTask = %v, %v; want true", newTask, err)
+	}
+	newTask, err = CreateInTask(st.DB, taskWorktree("frontend", "ENG-1"), "/tmp/worktrees/ENG-1")
+	if err != nil || newTask {
+		t.Errorf("the second repo: newTask = %v, %v; want false", newTask, err)
+	}
+}
+
+func TestDeleteSaysWhenTheTaskWentWithItsLastWorktree(t *testing.T) {
 	st := testStore(t)
 	b, f := taskWorktree("backend", "ENG-1"), taskWorktree("frontend", "ENG-1")
-	if err := CreateInTask(st, b, "/tmp/worktrees/ENG-1"); err != nil {
+	if _, err := CreateInTask(st.DB, b, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateInTask(st, f, "/tmp/worktrees/ENG-1"); err != nil {
+	if _, err := CreateInTask(st.DB, f, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := Delete(st, b); err != nil {
-		t.Fatal(err)
+	taskGone, err := Delete(st.DB, b)
+	if err != nil || taskGone {
+		t.Fatalf("removing one: taskGone = %v, %v; want false", taskGone, err)
 	}
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM task`).Scan(&n); err != nil {
-		t.Fatal(err)
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM task`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("tasks after removing one = %d (%v), want the task kept", n, err)
 	}
-	if n != 1 {
-		t.Fatalf("sessions after removing one = %d, want the task's kept", n)
+	taskGone, err = Delete(st.DB, f)
+	if err != nil || !taskGone {
+		t.Fatalf("removing the last: taskGone = %v, %v; want true", taskGone, err)
 	}
-	if err := Delete(st, f); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM task`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Errorf("sessions after removing both = %d", n)
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM task`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("tasks after removing both = %d (%v)", n, err)
 	}
 }

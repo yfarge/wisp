@@ -26,7 +26,7 @@ func TestBeginSetupRunFillsInTheWorktreesNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: dir}
-	if err := task.CreateInTask(st, w, filepath.Dir(dir)); err != nil {
+	if err := addRecords(st, w, filepath.Dir(dir)); err != nil {
 		t.Fatal(err)
 	}
 	if w.Number != 0 {

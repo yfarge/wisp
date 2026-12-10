@@ -157,7 +157,7 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	}
 	defer st.Close()
 	w := &task.Worktree{Name: "feat", Repo: "r", RepoName: "backend", Path: t.TempDir()}
-	if err := task.Create(st, w); err != nil {
+	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {

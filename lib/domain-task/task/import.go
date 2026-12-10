@@ -40,14 +40,14 @@ type ImportReport struct {
 	MovedTo  string   // where the JSON folder went, "" if it stayed
 }
 
-// Import copies the JSON records in dir into the database, flags those
-// whose worktree is gone, then moves dir aside to dir.bak. It's safe to run
-// twice: records already in the database are skipped. A dry run reports
-// what it would do and changes nothing.
+// Import copies the JSON records in dir into the database through save,
+// flags those whose worktree is gone, then moves dir aside to dir.bak.
+// It's safe to run twice: records already in the database are skipped. A
+// dry run reports what it would do and changes nothing.
 //
 // On the first run several wisp processes may start at once: one imports,
 // and the others wait for it, then find dir moved aside and do nothing.
-func Import(st *sqlite.Store, dir string, worktreeExists func(string) bool, dryRun bool) (ImportReport, error) {
+func Import(st *sqlite.Store, dir string, worktreeExists func(string) bool, save func(*Worktree) error, dryRun bool) (ImportReport, error) {
 	var rep ImportReport
 	if !dryRun {
 		// The lock is on the folder itself, so it moves aside with it and
@@ -108,7 +108,7 @@ func Import(st *sqlite.Store, dir string, worktreeExists func(string) bool, dryR
 			continue
 		}
 		if !dryRun {
-			if err := Create(st, w); err != nil {
+			if err := save(w); err != nil {
 				return rep, err
 			}
 		}
@@ -138,11 +138,11 @@ type AdoptReport struct {
 	BadName []string // folders whose name can't be a task's
 }
 
-// Adopt records each worktree under root/<repo>/<name> that has no record
-// as an archived worktree, with no session, setup or number, so cleanup
-// sees it and goes through wisp prune's checks. Worktrees elsewhere are left
-// alone. It's safe to run again.
-func Adopt(st *sqlite.Store, root string, isWorktree func(string) bool, repoOf func(string) string, dryRun bool) (AdoptReport, error) {
+// Adopt records each worktree under root/<repo>/<name> that has no record,
+// through save, as an archived worktree with no running session, setup or
+// number, so cleanup sees it and goes through wisp prune's checks.
+// Worktrees elsewhere are left alone. It's safe to run again.
+func Adopt(st *sqlite.Store, root string, isWorktree func(string) bool, repoOf func(string) string, save func(*Worktree) error, dryRun bool) (AdoptReport, error) {
 	var rep AdoptReport
 	all, err := List(st)
 	if err != nil {
@@ -185,7 +185,7 @@ func Adopt(st *sqlite.Store, root string, isWorktree func(string) bool, repoOf f
 				continue // the name is taken by a record elsewhere
 			}
 			if !dryRun {
-				if err := Create(st, w); err != nil {
+				if err := save(w); err != nil {
 					return rep, err
 				}
 			}

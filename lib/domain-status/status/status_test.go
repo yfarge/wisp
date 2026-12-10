@@ -24,7 +24,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { st.Close() })
 	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: t.TempDir()}
-	if err := task.Create(st, w); err != nil {
+	if err := task.Create(st.DB, w); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st, ws: w}
@@ -248,11 +248,11 @@ func TestIcons(t *testing.T) {
 func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	f := newFixture(t)
 	other := &task.Worktree{Name: "other", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: t.TempDir()}
-	if err := task.Create(f.st, other); err != nil {
+	if err := task.Create(f.st.DB, other); err != nil {
 		t.Fatal(err)
 	}
 	third := &task.Worktree{Name: "third", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: t.TempDir()}
-	if err := task.Create(f.st, third); err != nil {
+	if err := task.Create(f.st.DB, third); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(f.st, pane.Pane{ID: "o1", SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"}); err != nil {
@@ -608,7 +608,7 @@ func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
 func TestANewSetupRunClearsTheEarlierRunsStatuses(t *testing.T) {
 	f := newFixture(t)
 	other := &task.Worktree{Name: "other", Repo: "github.com/acme/web", RepoName: "web", Path: t.TempDir()}
-	if err := task.Create(f.st, other); err != nil {
+	if err := task.Create(f.st.DB, other); err != nil {
 		t.Fatal(err)
 	}
 	f.register(t, "s1", "%2", "@2")

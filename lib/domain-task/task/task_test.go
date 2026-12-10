@@ -31,7 +31,7 @@ func newWorktree(repoName, name string) *Worktree {
 
 func mustCreate(t *testing.T, st *sqlite.Store, w *Worktree) *Worktree {
 	t.Helper()
-	if err := Create(st, w); err != nil {
+	if err := Create(st.DB, w); err != nil {
 		t.Fatalf("Create(%s): %v", w.Qualified(), err)
 	}
 	return w
@@ -57,7 +57,7 @@ func TestCreateGivesIdsAndASessionRow(t *testing.T) {
 func TestCreateRefusesTheSameNameTwiceInOneRepo(t *testing.T) {
 	st := testStore(t)
 	mustCreate(t, st, newWorktree("backend", "ENG-1"))
-	err := Create(st, newWorktree("backend", "ENG-1"))
+	err := Create(st.DB, newWorktree("backend", "ENG-1"))
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("second Create = %v, want an 'already exists' error", err)
 	}
@@ -66,7 +66,7 @@ func TestCreateRefusesTheSameNameTwiceInOneRepo(t *testing.T) {
 func TestCreateAllowsTheSameNameInAnotherRepo(t *testing.T) {
 	st := testStore(t)
 	mustCreate(t, st, newWorktree("backend", "ENG-1"))
-	if err := Create(st, newWorktree("frontend", "ENG-1")); err != nil {
+	if err := Create(st.DB, newWorktree("frontend", "ENG-1")); err != nil {
 		t.Errorf("Create in another repo: %v", err)
 	}
 }
@@ -175,7 +175,7 @@ func TestDeleteRemovesTheWorktreeAndItsSession(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorktree("backend", "ENG-1"))
 
-	if err := Delete(st, w); err != nil {
+	if _, err := Delete(st.DB, w); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Resolve(st, "backend/ENG-1", ""); err == nil {

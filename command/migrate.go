@@ -17,6 +17,7 @@ import (
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -805,10 +806,11 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 
 // migrateRecords moves a task's records into the new layout in one
 // transaction: its worktrees, name and folder and the migrated event
-// (task), its snapshot's windows and pane folders (session) and its
-// agents' resume folders (agent). An agent's folder moves as its pane's
-// window says: the snapshot tells which panes are in agent windows. A
-// failure in any part leaves them all as they were.
+// (task), its session's tmux name (session), its snapshot's windows and
+// pane folders (snapshot) and its agents' resume folders (agent). An
+// agent's folder moves as its pane's window says: the snapshot tells which
+// panes are in agent windows. A failure in any part leaves them all as
+// they were.
 func migrateRecords(st *sqlite.Store, taskID string, m task.Move, e eventlog.Event) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
@@ -819,7 +821,10 @@ func migrateRecords(st *sqlite.Store, taskID string, m task.Move, e eventlog.Eve
 	if err := task.Migrate(tx, taskID, m, e); err != nil {
 		return err
 	}
-	agentPane, err := session.MoveSnapshotDirs(tx, taskID, m.Path, m.AgentWindow, m.Window)
+	if err := session.Rename(tx, taskID, m.Name); err != nil {
+		return err
+	}
+	agentPane, err := snapshot.MoveDirs(tx, taskID, m.Path, m.AgentWindow, m.Window)
 	if err != nil {
 		return err
 	}
@@ -896,9 +901,9 @@ func restartSession(st *sqlite.Store, cfg *config.Config, taskID string, clients
 		if gone := goneWorktrees(members); gone != "" {
 			fmt.Printf("wisp: %s's session isn't started again: the worktree of %s is gone\n", name, gone)
 		} else {
-			row, _ := session.Get(st, taskID)
+			snap, _ := snapshot.Get(st, taskID)
 			recs := loadRecords(st, []string{taskID})
-			starts, err := buildSession(st, cfg, members, row.Snapshot, recs)
+			starts, err := buildSession(st, cfg, members, snap, recs)
 			startAgents(st, starts, &summary{})
 			if err != nil {
 				return err

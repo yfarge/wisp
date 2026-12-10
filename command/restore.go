@@ -125,10 +125,10 @@ func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
 		w.Panes = append(w.Panes, snapshot.Pane{ID: wsPane, Dir: f[8], Command: snapshot.ForegroundCommand(pid, procs), Active: f[10] == "1"})
 	}
 	for _, sid := range order {
-		_, err := session.Save(st, sid, *snaps[sid])
+		_, err := snapshot.Save(st, sid, *snaps[sid])
 		logErr("saving the snapshot of "+sid, err)
 	}
-	logErr("marking sessions gone", session.MarkGone(st, live, server))
+	logErr("marking sessions gone", snapshot.MarkGone(st, live, server))
 }
 
 // clearExitedOwners forgets the resume command of each live pane whose
@@ -645,9 +645,10 @@ func resumeFailed(foreground func() (string, error), now func() time.Time, sleep
 // have a snapshot from the server that died last, weren't stopped or
 // archived, and aren't running now.
 func restorable(st *sqlite.Store) (map[string]snapshot.Snapshot, map[string][]*task.Worktree, []string) {
-	rows, _ := session.All(st)
+	sessions, _ := session.All(st)
+	saved, _ := snapshot.All(st)
 	current, _ := tmux.DisplayMessage("", "#{start_time}")
-	lastDead := session.LastDeadServer(rows, current)
+	lastDead := snapshot.LastDeadServer(saved, current)
 	all, _ := task.List(st)
 	bySession := map[string]*task.Worktree{}
 	for _, w := range all {
@@ -658,21 +659,22 @@ func restorable(st *sqlite.Store) (map[string]snapshot.Snapshot, map[string][]*t
 	snaps := map[string]snapshot.Snapshot{}
 	ws := map[string][]*task.Worktree{}
 	var skipped []string
-	for _, r := range rows {
-		w := bySession[r.ID]
-		if r.Snapshot == nil || r.Stopped || r.Snapshot.Server != lastDead || w == nil {
+	for _, s := range sessions {
+		snap, ok := saved[s.ID]
+		w := bySession[s.ID]
+		if !ok || s.Stopped || snap.Server != lastDead || w == nil {
 			continue
 		}
-		if tmux.SessionExists(r.Name) || tmux.SessionWithID(r.ID) != "" {
+		if tmux.SessionExists(s.Name) || tmux.SessionWithID(s.ID) != "" {
 			continue // running, perhaps under a name you gave it in tmux
 		}
-		members, _ := task.Members(st, r.ID)
+		members, _ := task.Members(st, s.ID)
 		if gone := goneWorktrees(members); gone != "" {
 			skipped = append(skipped, w.SessionName()+": worktree gone ("+gone+")")
 			continue
 		}
-		snaps[r.ID] = *r.Snapshot
-		ws[r.ID] = members
+		snaps[s.ID] = snap
+		ws[s.ID] = members
 	}
 	return snaps, ws, skipped
 }

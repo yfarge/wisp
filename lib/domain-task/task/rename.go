@@ -57,11 +57,11 @@ func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newSession 
 }
 
 // Rename gives a task's worktrees a new name and moves their paths from
-// the old folder to the new, and records the task's new folder and session
-// name, in the caller's transaction. The session name is domain-session's;
-// it is written here until sessions get their own table. The caller moves
-// the snapshot's pane folders (session.MoveSnapshotDirs) and the resume
-// folders (agent.MoveResumeDirs) in the same transaction.
+// the old folder to the new, and records the task's new name (newSession,
+// as its session is named) and folder, in the caller's transaction. The
+// caller renames the session (session.Rename) and moves the snapshot's
+// pane folders (snapshot.MoveDirs) and the resume folders
+// (agent.MoveResumeDirs) in the same transaction.
 func Rename(tx sqlite.Tx, taskID, newName, newSession, oldFolder, newFolder string) error {
 	rows, err := tx.Query("SELECT id, path FROM worktree WHERE task_id = ?", taskID)
 	if err != nil {

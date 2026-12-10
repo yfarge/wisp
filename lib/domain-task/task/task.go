@@ -60,17 +60,12 @@ func ValidateName(name string) error {
 	return nil
 }
 
-// Create records a worktree in the old layout, as its own session named
-// repo/name with the worktree as its folder, filling in ID and TaskID. Only
+// Create records a worktree in the old layout, as its own task named
+// repo/name with the worktree as its folder, filling in ID and TaskID, in
+// the caller's transaction, which also creates the task's session. Only
 // records brought in from before tasks are made this way (Import, Adopt),
 // for wisp migrate to move; wisp add makes tasks, through CreateInTask.
-func Create(st *sqlite.Store, w *Worktree) error {
-	tx, err := st.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-
+func Create(tx sqlite.Tx, w *Worktree) error {
 	var n int
 	if err := tx.QueryRow("SELECT COUNT(*) FROM worktree WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
 		return err
@@ -79,6 +74,7 @@ func Create(st *sqlite.Store, w *Worktree) error {
 		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
 
+	// task.stopped is still written, until migration 13 drops it.
 	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
 	if _, err := tx.Exec("INSERT INTO task (id, tmux_name, folder, stopped) VALUES (?, ?, ?, ?)",
 		taskID, w.Qualified(), w.Path, w.Archived); err != nil {
@@ -91,42 +87,35 @@ func Create(st *sqlite.Store, w *Worktree) error {
 		w.Archived, w.Adopted, w.Missing, sqlite.Stamp(w.CreatedAt)); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
 	w.ID, w.TaskID, w.TaskName, w.Folder = id, taskID, w.Qualified(), w.Path
 	return nil
 }
 
 // CreateInTask saves a worktree into the task named by its name, whose
-// folder holds a worktree of each of its repos; the task's task row is
-// made with its first worktree.
-func CreateInTask(st *sqlite.Store, w *Worktree, folder string) error {
-	tx, err := st.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
+// folder holds a worktree of each of its repos, in the caller's
+// transaction. The task row is made with its first worktree: newTask says
+// so, and the caller creates the task's session with it.
+func CreateInTask(tx sqlite.Tx, w *Worktree, folder string) (newTask bool, err error) {
 	var n int
 	if err := tx.QueryRow("SELECT COUNT(*) FROM worktree WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
-		return err
+		return false, err
 	}
 	if n > 0 {
-		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
+		return false, fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
 	var taskID string
 	var isTask bool
 	err = tx.QueryRow("SELECT id, is_task FROM task WHERE tmux_name = ?", w.Name).Scan(&taskID, &isTask)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		taskID = qid.NewDisplayID()
+		taskID, newTask = qid.NewDisplayID(), true
 		if _, err := tx.Exec("INSERT INTO task (id, tmux_name, folder, is_task) VALUES (?, ?, ?, 1)", taskID, w.Name, folder); err != nil {
-			return err
+			return false, err
 		}
 	case err != nil:
-		return err
+		return false, err
 	case !isTask:
-		return fmt.Errorf("a session called '%s' exists and isn't a task", w.Name)
+		return false, fmt.Errorf("a session called '%s' exists and isn't a task", w.Name)
 	}
 	id := qid.NewDisplayID()
 	if _, err := tx.Exec(`INSERT INTO worktree
@@ -134,13 +123,10 @@ func CreateInTask(st *sqlite.Store, w *Worktree, folder string) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, taskID, w.Repo, w.RepoName, w.Name, w.Path,
 		w.Archived, w.Adopted, w.Missing, sqlite.Stamp(w.CreatedAt)); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
+		return false, err
 	}
 	w.ID, w.TaskID, w.TaskName, w.Folder, w.InTask = id, taskID, w.Name, folder, true
-	return nil
+	return newTask, nil
 }
 
 // Members lists the worktrees of one task: one for a lone
@@ -225,25 +211,23 @@ func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 // List returns every worktree, sorted by qualified name.
 func List(st *sqlite.Store) ([]*Worktree, error) { return query(st, "") }
 
-// Delete removes the worktree's rows, and its task row once no
-// worktree uses it.
-func Delete(st *sqlite.Store, w *Worktree) error {
-	tx, err := st.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
+// Delete removes the worktree's rows, and its task row once no worktree
+// uses it, in the caller's transaction. taskGone says the task went, and
+// the caller deletes the task's session with it.
+func Delete(tx sqlite.Tx, w *Worktree) (taskGone bool, err error) {
 	if _, err := tx.Exec("DELETE FROM setup_run WHERE worktree_id = ?", w.ID); err != nil {
-		return err
+		return false, err
 	}
 	if _, err := tx.Exec("DELETE FROM worktree WHERE id = ?", w.ID); err != nil {
-		return err
+		return false, err
 	}
-	if _, err := tx.Exec(`DELETE FROM task WHERE id = ?
-		AND NOT EXISTS (SELECT 1 FROM worktree WHERE task_id = ?)`, w.TaskID, w.TaskID); err != nil {
-		return err
+	res, err := tx.Exec(`DELETE FROM task WHERE id = ?
+		AND NOT EXISTS (SELECT 1 FROM worktree WHERE task_id = ?)`, w.TaskID, w.TaskID)
+	if err != nil {
+		return false, err
 	}
-	return tx.Commit()
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // SetArchived archives or brings back every worktree of a task.

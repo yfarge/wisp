@@ -12,6 +12,7 @@ import (
 	eventlog "wisp/lib/domain-platform-events/log"
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/process"
@@ -174,6 +175,26 @@ func findRepo(name, cwdRepo string, memberRepos []string, known map[string]strin
 	return "", fmt.Errorf("can't find the %s repo: looked beside %s", name, strings.Join(dirs, ", "))
 }
 
+// addRecords records a worktree in its task, in one transaction: the
+// worktree, and the task with its session when it's the task's first.
+func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	newTask, err := task.CreateInTask(tx, w, folder)
+	if err != nil {
+		return err
+	}
+	if newTask {
+		if _, err := session.Create(tx, w.TaskID, w.Name); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // addTask is wisp add: a task folder holding a worktree of each repo, one
 // session named after the task with the agent at the task folder and each
 // repo's windows, and each repo's setup in its own window, side by side.
@@ -301,17 +322,17 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// exist, wisp remove can clean up after any later step that fails.
 		// If the worktree can't be made, the record goes again, so none
 		// points at nothing, and so does a task folder left empty.
-		if err := task.CreateInTask(st, w, folder); err != nil {
+		if err := addRecords(st, w, folder); err != nil {
 			fatal("%v", err)
 		}
 		if err := os.MkdirAll(folder, 0o755); err != nil {
-			if derr := task.Delete(st, w); derr != nil {
+			if derr := deleteRecords(st, w); derr != nil {
 				fatal("%v (and removing its record failed: %v)", err, derr)
 			}
 			fatal("%v", err)
 		}
 		if err := worktree.CreateIn(dir, w.Path, name, baseRef); err != nil {
-			if derr := task.Delete(st, w); derr != nil {
+			if derr := deleteRecords(st, w); derr != nil {
 				fatal("creating the %s worktree: %v (and removing its record failed: %v)", w.RepoName, err, derr)
 			}
 			_ = os.Remove(folder) // only when empty
@@ -389,8 +410,8 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			fatal("%v", err)
 		}
 		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID})
-		row, _ := session.Get(st, old[0].TaskID)
-		starts, err := buildSession(st, cfg, old, row.Snapshot, loadRecords(st, []string{old[0].TaskID}))
+		snap, _ := snapshot.Get(st, old[0].TaskID)
+		starts, err := buildSession(st, cfg, old, snap, loadRecords(st, []string{old[0].TaskID}))
 		if err != nil {
 			fatal("%v", err)
 		}

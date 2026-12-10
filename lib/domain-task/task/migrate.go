@@ -41,13 +41,12 @@ func (m Move) Window(name string) string {
 
 // Migrate moves a task's records into the new layout, in the caller's
 // transaction: its worktrees' paths, and its name and folder (a task now).
-// The name is the session's (domain-session); it is written here until
-// sessions get their own table. e, the migrated event, is recorded in the
-// same transaction, so the move is recorded exactly once. The caller moves
-// the snapshot's windows and folders (session.MoveSnapshotDirs) and its
-// agents' folders (agent.MoveResumeDirs) in that transaction too. The task
-// is left marked unfinished (FinishMigrate clears it): its settings and
-// session are still to do.
+// e, the migrated event, is recorded in the same transaction, so the move
+// is recorded exactly once. The caller renames the session
+// (session.Rename) and moves the snapshot's windows and folders
+// (snapshot.MoveDirs) and its agents' folders (agent.MoveResumeDirs) in
+// that transaction too. The task is left marked unfinished (FinishMigrate
+// clears it): its settings and session are still to do.
 func Migrate(tx sqlite.Tx, taskID string, m Move, e eventlog.Event) error {
 	paths, err := idsAnd(tx.Query("SELECT id, path FROM worktree WHERE task_id = ?", taskID))
 	if err != nil {

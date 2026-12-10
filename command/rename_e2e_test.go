@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"wisp/lib/domain-agent/agent"
-	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
 )
 
@@ -37,12 +37,12 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 
 	st = s.store()
 	defer st.Close()
-	row, err := session.Get(st, tk.ID)
-	if err != nil || row.Snapshot == nil {
-		t.Fatalf("the snapshot: %+v, %v", row, err)
+	snap, err := snapshot.Get(st, tk.ID)
+	if err != nil || snap == nil {
+		t.Fatalf("the snapshot: %+v, %v", snap, err)
 	}
 	moved := 0
-	for _, w := range row.Snapshot.Windows {
+	for _, w := range snap.Windows {
 		for _, p := range w.Panes {
 			if p.Dir == old || strings.HasPrefix(p.Dir, old+"/") {
 				t.Errorf("window %s's pane is still in %s", w.Name, p.Dir)
@@ -53,7 +53,7 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 		}
 	}
 	if moved == 0 {
-		t.Errorf("no pane folder moved under %s: %+v", folder, row.Snapshot.Windows)
+		t.Errorf("no pane folder moved under %s: %+v", folder, snap.Windows)
 	}
 	r, err := agent.GetResume(st, "p9")
 	if err != nil || r.Cwd != filepath.Join(folder, "backend") {

@@ -40,7 +40,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := session.Save(st, w.TaskID, snapshot.Snapshot{Server: server, Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
+		if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Server: server, Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -105,7 +105,7 @@ exec `+realTmux+` "$@"
 		t.Fatal(err)
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}
-	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
@@ -343,7 +343,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 		want[id] = true
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
-	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
 
@@ -430,7 +430,7 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{
 		{ID: "p1", Dir: w.Path}, {ID: "p2", Dir: w.Path}}}}}
-	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
 	ids := map[string]string{}
