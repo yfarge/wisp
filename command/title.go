@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"wisp/domain-agent/conversation"
+	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
 )
 
@@ -54,8 +55,12 @@ func titleReminder(shown, goal string) string {
 // agent asked: the hook's answer to Claude Code sets it, as /rename would.
 // With no name asked for, it reminds the agent to name it with the first
 // message of a conversation and the first after the task's goal changes.
-func applyTitle(st *sqlite.Store, paneID string, w io.Writer) {
-	ts, err := conversation.GetTitles(st, paneID)
+func applyTitle(st *sqlite.Store, taskID, paneID string, w io.Writer) {
+	t, err := task.GetTask(st, taskID)
+	if err != nil {
+		return
+	}
+	ts, err := conversation.GetTitles(st, paneID, t.About)
 	if err != nil {
 		return
 	}

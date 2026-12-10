@@ -1,6 +1,8 @@
 package sqlite
 
 import (
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +51,7 @@ func TestOpenUsesThePathAsItIs(t *testing.T) {
 			t.Errorf("%s: %v", dir, err)
 			continue
 		}
-		if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
 			t.Errorf("%s: %v", dir, err)
 		}
 		st.Close()
@@ -104,7 +106,7 @@ func TestOpenRecordsEachMigrationOnce(t *testing.T) {
 	defer st.Close()
 
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migrations").Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migration").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != len(migrations) {
@@ -118,7 +120,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	for _, table := range []string{"tasks", "worktrees", "panes", "status_events", "setup_runs"} {
+	for _, table := range []string{"task", "worktree", "pane", "event", "setup_run", "agent", "conversation", "status", "status_history"} {
 		var name string
 		err := st.DB.QueryRow("SELECT name FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&name)
 		if err != nil {
@@ -133,7 +135,7 @@ func TestOpenRefusesDatabaseFromNewerBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO migrations (id, name, applied_at) VALUES (999, 'from-the-future', 'x')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO migration (id, name, applied_at) VALUES (999, 'from-the-future', 'x')"); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -155,7 +157,7 @@ func TestOpenRefusesMismatchedMigrationName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("UPDATE migrations SET name = 'something-else' WHERE id = 1"); err != nil {
+	if _, err := st.DB.Exec("UPDATE migration SET name = 'something-else' WHERE id = 1"); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -197,11 +199,11 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO pane (id, task_id, window) VALUES (?, 's1', ?)", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -260,7 +262,7 @@ func TestNewerSchemaWhenAnotherBuildAddedAMigration(t *testing.T) {
 	if st.NewerSchema() {
 		t.Error("NewerSchema on a database this build wrote")
 	}
-	if _, err := st.DB.Exec(`INSERT INTO migrations (id, name, applied_at) VALUES (999, 'from a newer ws', ?)`, Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO migration (id, name, applied_at) VALUES (999, 'from a newer ws', ?)`, Now()); err != nil {
 		t.Fatal(err)
 	}
 	if !st.NewerSchema() {
@@ -290,7 +292,7 @@ func TestMigration2RenamesSessionsAndWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	for _, table := range []string{"tasks", "worktrees"} {
+	for _, table := range []string{"task", "worktree"} {
 		if !tableExists(st, table) {
 			t.Errorf("no table %s", table)
 		}
@@ -300,7 +302,7 @@ func TestMigration2RenamesSessionsAndWorkspaces(t *testing.T) {
 			t.Errorf("table %s still there", table)
 		}
 	}
-	if !columnExists(st, "worktrees", "task_id") || !columnExists(st, "panes", "task_id") {
+	if !columnExists(st, "worktree", "task_id") || !columnExists(st, "pane", "task_id") {
 		t.Error("worktrees and panes should both have a task_id column")
 	}
 }
@@ -333,14 +335,14 @@ func TestMigration2KeepsTheRows(t *testing.T) {
 	defer st.Close()
 	var tmux string
 	var number int
-	if err := st.DB.QueryRow("SELECT tmux_name, number FROM tasks WHERE id = 's1'").Scan(&tmux, &number); err != nil || tmux != "backend/a" || number != 7 {
+	if err := st.DB.QueryRow("SELECT tmux_name, number FROM task WHERE id = 's1'").Scan(&tmux, &number); err != nil || tmux != "backend/a" || number != 7 {
 		t.Errorf("task row = %q, %d, %v", tmux, number, err)
 	}
 	var taskID string
-	if err := st.DB.QueryRow("SELECT task_id FROM worktrees WHERE id = 'w1'").Scan(&taskID); err != nil || taskID != "s1" {
+	if err := st.DB.QueryRow("SELECT task_id FROM worktree WHERE id = 'w1'").Scan(&taskID); err != nil || taskID != "s1" {
 		t.Errorf("worktree task_id = %q, %v", taskID, err)
 	}
-	if err := st.DB.QueryRow("SELECT task_id FROM panes WHERE id = 'p1'").Scan(&taskID); err != nil || taskID != "s1" {
+	if err := st.DB.QueryRow("SELECT task_id FROM pane WHERE id = 'p1'").Scan(&taskID); err != nil || taskID != "s1" {
 		t.Errorf("pane task_id = %q, %v", taskID, err)
 	}
 }
@@ -379,24 +381,662 @@ func TestMigration6RenamesSetupRunsWorkspaceIDAndKeepsTheRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if columnExists(st, "setup_runs", "workspace_id") || !columnExists(st, "setup_runs", "worktree_id") {
-		t.Error("setup_runs.workspace_id wasn't renamed to worktree_id")
+	if columnExists(st, "setup_run", "workspace_id") || !columnExists(st, "setup_run", "worktree_id") {
+		t.Error("setup_run.workspace_id wasn't renamed to worktree_id")
 	}
 	if indexExists(st, "setup_runs_workspace") || !indexExists(st, "setup_runs_worktree") {
-		t.Error("the setup_runs index wasn't renamed to setup_runs_worktree")
+		t.Error("the setup_run index wasn't renamed to setup_runs_worktree")
 	}
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs WHERE worktree_id = 'w1'").Scan(&n); err != nil || n != 2 {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_run WHERE worktree_id = 'w1'").Scan(&n); err != nil || n != 2 {
 		t.Errorf("setup runs of w1 = %d, %v; want both kept", n, err)
 	}
 	// The foreign key still follows the worktree: deleting it deletes its runs.
-	if _, err := st.DB.Exec("DELETE FROM worktrees WHERE id = 'w1'"); err != nil {
+	if _, err := st.DB.Exec("DELETE FROM worktree WHERE id = 'w1'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs").Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_run").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
 		t.Errorf("%d setup runs left after their worktree was deleted", n)
+	}
+}
+
+// openAt builds a store at migration n, then restores the full list.
+func openAt(t *testing.T, p string, n int) *Store {
+	t.Helper()
+	all := migrations
+	migrations = all[:n]
+	defer func() { migrations = all }()
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func execAll(t *testing.T, st *Store, stmts ...string) {
+	t.Helper()
+	for _, q := range stmts {
+		if _, err := st.DB.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+}
+
+func TestMigration9GivesTablesSingularNames(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st,
+		"INSERT INTO tasks (id, tmux_name, folder, number) VALUES ('t1', 'backend/a', '/wt/a', 7)",
+		`INSERT INTO worktrees (id, task_id, repo, repo_name, name, path, created_at)
+			VALUES ('w1', 't1', 'github.com/x/backend', 'backend', 'a', '/wt/a', 'now')`,
+		"INSERT INTO panes (id, task_id, title) VALUES ('p1', 't1', 'a title')",
+		"INSERT INTO events (at, kind, task, actor) VALUES ('now', 'task_created', 'a', 'user')",
+		"INSERT INTO setup_runs (worktree_id, started_at, log_path) VALUES ('w1', 'now', '/logs/1.log')",
+	)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, table := range []string{"task", "worktree", "pane", "event", "setup_run", "migration"} {
+		if !tableExists(st, table) {
+			t.Errorf("no table %s", table)
+		}
+	}
+	for _, table := range []string{"tasks", "worktrees", "panes", "events", "setup_runs"} {
+		if tableExists(st, table) {
+			t.Errorf("table %s still there", table)
+		}
+	}
+	for table, want := range map[string]int{"task": 1, "worktree": 1, "pane": 1, "event": 1, "setup_run": 1} {
+		var n int
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil || n != want {
+			t.Errorf("rows in %s = %d, %v; want %d", table, n, err, want)
+		}
+	}
+	rows, err := st.DB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows.Next() {
+		t.Error("foreign_key_check reports a violation after the rename")
+	}
+	if err := rows.Err(); err != nil {
+		t.Error(err)
+	}
+	rows.Close()
+	for _, table := range []string{"worktree", "pane"} {
+		var parent string
+		if err := st.DB.QueryRow("SELECT \"table\" FROM pragma_foreign_key_list(?) WHERE \"from\" = 'task_id'", table).Scan(&parent); err != nil || parent != "task" {
+			t.Errorf("%s.task_id references %q, %v; want task", table, parent, err)
+		}
+	}
+	var parent string
+	if err := st.DB.QueryRow(`SELECT "table" FROM pragma_foreign_key_list('setup_run') WHERE "from" = 'worktree_id'`).Scan(&parent); err != nil || parent != "worktree" {
+		t.Errorf("setup_run.worktree_id references %q, %v; want worktree", parent, err)
+	}
+}
+
+func TestOpenMovesTheRunnersTable(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st, "ALTER TABLE migration RENAME TO migrations")
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if !tableExists(st, "migration") {
+		t.Error("the runner's table should be called migration")
+	}
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migration").Scan(&n); err != nil || n != len(migrations) {
+		t.Errorf("history rows = %d, %v; want %d, with the old ones kept", n, err, len(migrations))
+	}
+}
+
+// oldRunner is f4837a8's migrate and checkHistory, as an older wisp ran them
+// on open: it creates migrations if missing, then refuses unknown history.
+func oldRunner(st *Store, known map[int]string) error {
+	if _, err := st.DB.Exec(`CREATE TABLE IF NOT EXISTS migrations (
+		id         INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL,
+		applied_at TEXT NOT NULL
+	)`); err != nil {
+		return err
+	}
+	rows, err := st.DB.Query("SELECT id, name FROM migrations ORDER BY id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var problems []string
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		if _, ok := known[id]; !ok {
+			problems = append(problems, fmt.Sprintf("%d_%s (unknown to this build)", id, name))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("written by a different wisp build: %s; nothing was changed", strings.Join(problems, ", "))
+	}
+	return nil
+}
+
+func TestOldBinaryRefusesAMigratedDatabase(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	known := map[int]string{}
+	for _, m := range migrations[:8] {
+		known[m.id] = m.name
+	}
+	err = oldRunner(st, known)
+	if err == nil || !strings.Contains(err.Error(), "unknown to this build") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("old runner = %v, want a refusal naming an unknown migration", err)
+	}
+	var latest int
+	if err := st.DB.QueryRow("SELECT MAX(id) FROM migrations").Scan(&latest); err != nil || latest != 999 {
+		t.Errorf("an old picker's newer-schema check reads %d, %v; want 999", latest, err)
+	}
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migration").Scan(&n); err != nil || n != len(migrations) {
+		t.Errorf("history rows = %d, %v; want %d", n, err, len(migrations))
+	}
+}
+
+func TestOpenIgnoresMigrationsWhenMigrationExists(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	st, err = Open(p)
+	if err != nil {
+		t.Fatalf("reopening with both tables: %v", err)
+	}
+	defer st.Close()
+	if !tableExists(st, "migrations") || !tableExists(st, "migration") {
+		t.Error("both runner tables should still exist")
+	}
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migration").Scan(&n); err != nil || n != len(migrations) {
+		t.Errorf("history rows = %d, %v; want %d", n, err, len(migrations))
+	}
+}
+
+func TestMigration10SplitsPanes(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 9)
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		`INSERT INTO pane (id, task_id, tmux_pane, agent, status, reason, status_since, seen,
+			title, title_pending, title_set, title_goal, recap, recap_at, last_prompt, last_reply,
+			agent_session_id, transcript_path, resume_command, resume_cwd, owner_pid, owner_started, restore_state)
+			VALUES ('live', 't1', '%1', 'claude', 'done', 'finished', '2026-12-09T10:05:00.000000000Z', 0,
+			'a name', 'pending name', 'set name', 'the goal', 'a recap', '2026-12-09T10:06:00.000000000Z', 'hi', 'hello',
+			's1', '/t/s1.jsonl', '["claude","--resume","s1"]', '/wt/a', 42, 'Tue Dec  9 10:00:00 2026', NULL)`,
+		`INSERT INTO pane (id, task_id, tmux_pane, agent, resume_command, resume_cwd, restore_state)
+			VALUES ('stopped', 't1', NULL, 'claude', '["claude","--resume","s2"]', '/wt/a', 'tried')`,
+		"INSERT INTO pane (id, task_id, tmux_pane, agent, status, status_since) VALUES ('setup', 't1', '%2', 'setup', 'working', '2026-12-09T10:00:00.000000000Z')",
+		"INSERT INTO pane (id, task_id, tmux_pane, agent) VALUES ('shell', 't1', '%3', NULL)",
+		`INSERT INTO status_events (pane_id, at, from_status, to_status, reason, source, task) VALUES
+			('live', '2026-12-09T10:00:00.000000000Z', NULL, 'working', NULL, 'hook', 'backend/a'),
+			('live', '2026-12-09T10:05:00.000000000Z', 'working', 'done', 'finished', 'hook', 'backend/a'),
+			('gone', '2026-12-08T09:00:00.000000000Z', 'working', 'idle', NULL, 'check', 'backend/old')`,
+	)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	type agentRow struct {
+		id, taskID, paneID, harness, startedAt string
+		resume, cwd, restore, ended            *string
+		ownerPID                               *int
+		ownerStarted                           *string
+	}
+	rows, err := st.DB.Query(`SELECT id, task_id, pane_id, harness, started_at, resume_command, resume_cwd,
+		restore_state, ended_at, owner_pid, owner_started FROM agent ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := map[string]agentRow{}
+	for rows.Next() {
+		var a agentRow
+		if err := rows.Scan(&a.id, &a.taskID, &a.paneID, &a.harness, &a.startedAt, &a.resume, &a.cwd,
+			&a.restore, &a.ended, &a.ownerPID, &a.ownerStarted); err != nil {
+			t.Fatal(err)
+		}
+		agents[a.id] = a
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	if len(agents) != 2 {
+		t.Fatalf("agents = %v; want live and stopped", agents)
+	}
+	live, stopped := agents["live"], agents["stopped"]
+	if live.paneID != "live" || live.taskID != "t1" || live.harness != "claude" {
+		t.Errorf("live agent = %+v", live)
+	}
+	if live.startedAt != "2026-12-09T10:00:00.000000000Z" {
+		t.Errorf("live agent started_at = %q; want its pane's first status event", live.startedAt)
+	}
+	if live.ended != nil {
+		t.Errorf("live agent ended_at = %q; want NULL", *live.ended)
+	}
+	if live.resume == nil || *live.resume != `["claude","--resume","s1"]` || live.cwd == nil || *live.cwd != "/wt/a" ||
+		live.ownerPID == nil || *live.ownerPID != 42 || live.ownerStarted == nil || live.restore != nil {
+		t.Errorf("live agent's resume columns weren't copied: %+v", live)
+	}
+	if stopped.paneID != "stopped" || stopped.ended == nil || *stopped.ended == "" {
+		t.Errorf("stopped agent = %+v; want ended_at set", stopped)
+	}
+	if stopped.resume == nil || *stopped.resume != `["claude","--resume","s2"]` || stopped.restore == nil || *stopped.restore != "tried" {
+		t.Errorf("stopped agent lost its resume record: %+v", stopped)
+	}
+	if len(stopped.startedAt) != len("2026-12-09T10:00:00.000000000Z") || !strings.HasSuffix(stopped.startedAt, "Z") {
+		t.Errorf("stopped agent started_at = %q; want the migration's time, stored like Stamp", stopped.startedAt)
+	}
+	if stopped.ended != nil && *stopped.ended < stopped.startedAt {
+		t.Errorf("stopped agent ended %q before it started %q", *stopped.ended, stopped.startedAt)
+	}
+
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM conversation").Scan(&n); err != nil || n != 1 {
+		t.Errorf("conversations = %d, %v; want 1", n, err)
+	}
+	var agentID, session, transcript, name, pending, set, goal, prompt, reply, recap, recapAt, started string
+	if err := st.DB.QueryRow(`SELECT agent_id, session_id, transcript_path, name, name_pending, name_set,
+		name_checked_goal, last_prompt, last_reply, recap, recap_at, started_at FROM conversation`).Scan(
+		&agentID, &session, &transcript, &name, &pending, &set, &goal, &prompt, &reply, &recap, &recapAt, &started); err != nil {
+		t.Fatal(err)
+	}
+	if agentID != "live" || session != "s1" || transcript != "/t/s1.jsonl" || name != "a name" || pending != "pending name" ||
+		set != "set name" || goal != "the goal" || prompt != "hi" || reply != "hello" || recap != "a recap" ||
+		recapAt != "2026-12-09T10:06:00.000000000Z" || started != live.startedAt {
+		t.Errorf("conversation = %q %q %q %q %q %q %q %q %q %q %q %q", agentID, session, transcript, name, pending, set,
+			goal, prompt, reply, recap, recapAt, started)
+	}
+
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM status").Scan(&n); err != nil || n != 1 {
+		t.Errorf("statuses = %d, %v; want 1", n, err)
+	}
+	var status, reason, since string
+	var seen int
+	if err := st.DB.QueryRow("SELECT status, reason, since, seen FROM status WHERE agent_id = 'live'").Scan(&status, &reason, &since, &seen); err != nil {
+		t.Fatal(err)
+	}
+	if status != "done" || reason != "finished" || since != "2026-12-09T10:05:00.000000000Z" || seen != 0 {
+		t.Errorf("live status = %q %q %q seen=%d; want done, unseen", status, reason, since, seen)
+	}
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM status WHERE setup_run_id IS NOT NULL").Scan(&n); err != nil || n != 0 {
+		t.Errorf("setup run statuses = %d, %v; want none copied", n, err)
+	}
+
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM status_history").Scan(&n); err != nil || n != 3 {
+		t.Errorf("history rows = %d, %v; want 3", n, err)
+	}
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM status_history WHERE agent_id = 'live' AND pane_id = 'live' AND origin = 'hook' AND task = 'backend/a'").Scan(&n); err != nil || n != 2 {
+		t.Errorf("live agent's history rows = %d, %v; want 2", n, err)
+	}
+	var orphanAgent *string
+	var orphanPane, origin, to string
+	if err := st.DB.QueryRow("SELECT agent_id, pane_id, origin, to_status FROM status_history WHERE task = 'backend/old'").Scan(&orphanAgent, &orphanPane, &origin, &to); err != nil {
+		t.Fatal(err)
+	}
+	if orphanAgent != nil || orphanPane != "gone" || origin != "check" || to != "idle" {
+		t.Errorf("orphan history row = %v %q %q %q; want no agent, pane gone, from check", orphanAgent, orphanPane, origin, to)
+	}
+
+	fk, err := st.DB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fk.Next() {
+		t.Error("foreign_key_check reports a violation after the copy")
+	}
+	fk.Close()
+}
+
+// count is the number of rows in table.
+func count(t *testing.T, st *Store, table string) int {
+	t.Helper()
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
+		t.Fatalf("counting %s: %v", table, err)
+	}
+	return n
+}
+
+func TestMigration11LeavesPanesWithItsOwnColumns(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 10)
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
+			VALUES ('w1', 't1', 'github.com/x/backend', 'backend', 'a', '/wt/a', 'now')`,
+		// Inserted out of id order: the picker lists panes by rowid.
+		`INSERT INTO pane (id, task_id, tmux_pane, window, agent, status, status_since, title, agent_session_id, resume_command)
+			VALUES ('zlive', 't1', '%1', '@1', 'claude', 'working', '2026-12-09T10:00:00.000000000Z', 'a name', 's1', '["claude"]')`,
+		"INSERT INTO pane (id, task_id, tmux_pane, window, agent) VALUES ('stopped', 't1', NULL, '@1', 'claude')",
+		"INSERT INTO pane (id, task_id, tmux_pane, window, agent) VALUES ('asetup', 't1', '%2', '@2', 'setup')",
+		"INSERT INTO pane (id, task_id, tmux_pane, window, agent) VALUES ('old', 't1', NULL, '@2', 'setup')",
+		`INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES
+			('zlive', 't1', 'zlive', 'claude', '2026-12-09T10:00:00.000000000Z'),
+			('stopped', 't1', 'stopped', 'claude', '2026-12-09T09:00:00.000000000Z')`,
+		`INSERT INTO conversation (agent_id, session_id, name, started_at)
+			VALUES ('zlive', 's1', 'a name', '2026-12-09T10:00:00.000000000Z')`,
+		`INSERT INTO status (agent_id, status, since) VALUES ('zlive', 'working', '2026-12-09T10:00:00.000000000Z')`,
+		// Run 1 ran in old, then its retry window asetup; run 2 only in asetup;
+		// run 3 has no history.
+		`INSERT INTO setup_run (id, worktree_id, started_at, log_path) VALUES
+			(1, 'w1', '2026-12-09T08:00:00.000000000Z', '/l/1'),
+			(2, 'w1', '2026-12-09T08:30:00.000000000Z', '/l/2'),
+			(3, 'w1', '2026-12-09T08:40:00.000000000Z', '/l/3')`,
+		`INSERT INTO status (setup_run_id, status, since) VALUES (2, 'needs_you', '2026-12-09T08:31:00.000000000Z')`,
+		`INSERT INTO status_history (id, agent_id, setup_run_id, pane_id, task, at, to_status, origin) VALUES
+			(10, NULL, 1, 'asetup', 'backend/a', '2026-12-09T08:20:00.000000000Z', 'working', 'setup'),
+			(11, NULL, 1, 'old', 'backend/a', '2026-12-09T08:10:00.000000000Z', 'working', 'setup'),
+			(12, NULL, 2, 'old', 'backend/a', '2026-12-09T08:31:00.000000000Z', 'working', 'setup'),
+			(13, NULL, 2, 'asetup', 'backend/a', '2026-12-09T08:31:00.000000000Z', 'needs_you', 'setup'),
+			(14, 'zlive', NULL, 'zlive', 'backend/a', '2026-12-09T10:00:00.000000000Z', 'working', 'hook')`,
+		`INSERT INTO status_events (pane_id, at, to_status, source, task)
+			VALUES ('zlive', '2026-12-09T10:00:00.000000000Z', 'working', 'hook', 'backend/a')`,
+	)
+	before := map[string]int{}
+	for _, table := range []string{"task", "worktree", "pane", "agent", "conversation", "status", "status_history", "setup_run"} {
+		before[table] = count(t, st, table)
+	}
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	rows, err := st.DB.Query("SELECT name FROM pragma_table_info('pane') ORDER BY cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cols []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		cols = append(cols, c)
+	}
+	rows.Close()
+	if strings.Join(cols, ",") != "id,task_id,tmux_pane,window" {
+		t.Errorf("pane's columns = %v, want id, task_id, tmux_pane, window", cols)
+	}
+	if tableExists(st, "status_events") {
+		t.Error("status_events still there")
+	}
+	for table, want := range before {
+		if got := count(t, st, table); got != want {
+			t.Errorf("rows in %s = %d, want %d as before migration 11", table, got, want)
+		}
+	}
+
+	// Dropping the old pane table deleted nothing through foreign keys: the
+	// agents keep their panes.
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM agent WHERE pane_id = id").Scan(&n); err != nil || n != 2 {
+		t.Errorf("agents still in their pane = %d, %v; want 2", n, err)
+	}
+	var order []string
+	prow, err := st.DB.Query("SELECT id || ' ' || COALESCE(tmux_pane, '-') || ' ' || window FROM pane ORDER BY rowid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for prow.Next() {
+		var s string
+		if err := prow.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		order = append(order, s)
+	}
+	prow.Close()
+	if got := strings.Join(order, ", "); got != "zlive %1 @1, stopped - @1, asetup %2 @2, old - @2" {
+		t.Errorf("panes by rowid = %s; want them kept in their order", got)
+	}
+	var parent, onDelete string
+	if err := st.DB.QueryRow(`SELECT "table", on_delete FROM pragma_foreign_key_list('pane') WHERE "from" = 'task_id'`).Scan(&parent, &onDelete); err != nil ||
+		parent != "task" || onDelete != "CASCADE" {
+		t.Errorf("pane.task_id references %q on delete %q, %v; want task, CASCADE", parent, onDelete, err)
+	}
+	if err := st.DB.QueryRow(`SELECT "table" FROM pragma_foreign_key_list('agent') WHERE "from" = 'pane_id'`).Scan(&parent); err != nil || parent != "pane" {
+		t.Errorf("agent.pane_id references %q, %v; want pane", parent, err)
+	}
+	for _, index := range []string{"panes_task", "status_history_pane", "agent_pane", "conversation_session"} {
+		if !indexExists(st, index) {
+			t.Errorf("no index %s", index)
+		}
+	}
+
+	// Each setup run records the pane of its newest history row; on the same
+	// time, the later row's.
+	for run, want := range map[int]string{1: "asetup", 2: "asetup", 3: ""} {
+		var pane string
+		if err := st.DB.QueryRow("SELECT COALESCE(pane_id, '') FROM setup_run WHERE id = ?", run).Scan(&pane); err != nil || pane != want {
+			t.Errorf("setup run %d's pane = %q, %v; want %q", run, pane, err, want)
+		}
+	}
+
+	fk, err := st.DB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fk.Next() {
+		t.Error("foreign_key_check reports a violation after migration 11")
+	}
+	fk.Close()
+
+	// A pane deleted on its own leaves its agent with no pane.
+	execAll(t, st, "DELETE FROM pane WHERE id = 'zlive'")
+	var paneID *string
+	if err := st.DB.QueryRow("SELECT pane_id FROM agent WHERE id = 'zlive'").Scan(&paneID); err != nil || paneID != nil {
+		t.Errorf("the deleted pane's agent has pane %v, %v; want none", paneID, err)
+	}
+
+	// The task still takes its panes with it.
+	execAll(t, st, "DELETE FROM worktree WHERE id = 'w1'", "DELETE FROM task WHERE id = 't1'")
+	if got := count(t, st, "pane"); got != 0 {
+		t.Errorf("%d panes left after their task was deleted", got)
+	}
+}
+
+// A migration that would leave a reference broken is refused, and the
+// connections it ran on check foreign keys again.
+func TestAMigrationThatBreaksAReferenceIsRefused(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		"INSERT INTO pane (id, task_id) VALUES ('p1', 't1')")
+	st.Close()
+
+	all := migrations
+	migrations = append(append([]migration{}, all...), migration{len(all) + 1, "breaks-a-reference", "DELETE FROM task"})
+	_, err = Open(p)
+	migrations = all
+	if err == nil || !strings.Contains(err.Error(), "of pane referring to a missing task row") {
+		t.Fatalf("Open = %v, want the broken reference refused", err)
+	}
+
+	st, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got := count(t, st, "task"); got != 1 {
+		t.Errorf("tasks = %d, want the refused migration's delete undone", got)
+	}
+	conn, err := st.DB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var on int
+	if err := conn.QueryRowContext(t.Context(), "PRAGMA foreign_keys").Scan(&on); err != nil || on != 1 {
+		t.Errorf("foreign_keys on the migrations' connection = %d, %v; want 1", on, err)
+	}
+}
+
+// An agent's start is no later than the status it holds, so ending it at
+// that status's time ends it.
+func TestMigration10StartsAnAgentNoLaterThanItsStatus(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 9)
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		`INSERT INTO pane (id, task_id, tmux_pane, agent, status, status_since)
+			VALUES ('quiet', 't1', '%1', 'claude', 'idle', '2026-12-01T09:00:00.000000000Z')`,
+		`INSERT INTO pane (id, task_id, tmux_pane, agent, status, status_since)
+			VALUES ('early', 't1', '%2', 'claude', 'idle', '2026-12-01T08:00:00.000000000Z')`,
+		`INSERT INTO status_events (pane_id, at, to_status, source, task)
+			VALUES ('early', '2026-12-02T10:00:00.000000000Z', 'idle', 'hook', 'backend/a')`,
+	)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for id, want := range map[string]string{"quiet": "2026-12-01T09:00:00.000000000Z", "early": "2026-12-01T08:00:00.000000000Z"} {
+		var started string
+		if err := st.DB.QueryRow("SELECT started_at FROM agent WHERE id = ?", id).Scan(&started); err != nil || started != want {
+			t.Errorf("agent %s started_at = %q, %v; want its status's since, %s", id, started, err, want)
+		}
+	}
+}
+
+// An older wisp may create an empty migrations table while migration 9
+// runs; migration 9 replaces it with the tripwire.
+func TestMigration9ReplacesAStrayMigrationsTable(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st, `CREATE TABLE migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var n, latest int
+	if err := st.DB.QueryRow("SELECT COUNT(*), MAX(id) FROM migrations").Scan(&n, &latest); err != nil || n != 9 || latest != 999 {
+		t.Errorf("the tripwire holds %d rows up to %d, %v; want the 8 old ones and 999", n, latest, err)
+	}
+}
+
+// The runner's table is renamed in the same transaction as the first
+// migration: when that migration fails, an older wisp still finds its
+// history under the old name.
+func TestAFailedMigration9LeavesTheOldRunnerTable(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st, "ALTER TABLE migration RENAME TO migrations")
+	st.Close()
+
+	all := migrations
+	migrations = append(append([]migration{}, all[:8]...), migration{9, all[8].name, "SELECT * FROM no_such_table"})
+	_, err := Open(p)
+	migrations = all
+	if err == nil {
+		t.Fatal("Open succeeded with a failing migration 9")
+	}
+
+	db, err := sql.Open("sqlite", dsn(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &Store{DB: db, Path: p}
+	defer old.Close()
+	if tableExists(old, "migration") {
+		t.Error("the runner's table was renamed though migration 9 failed")
+	}
+	known := map[int]string{}
+	for _, m := range all[:8] {
+		known[m.id] = m.name
+	}
+	if err := oldRunner(old, known); err != nil {
+		t.Errorf("an older wisp refuses the database: %v", err)
+	}
+	if got := count(t, old, "migrations"); got != 8 {
+		t.Errorf("the older wisp's history holds %d rows, want 8", got)
+	}
+}
+
+// A reference already broken before a migration isn't the migration's: it
+// runs, and a reference it breaks is still refused.
+func TestAMigrationIsNotBlamedForAnOlderBrokenReference(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := st.DB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"PRAGMA foreign_keys = OFF",
+		"INSERT INTO pane (id, task_id) VALUES ('orphan', 'no-such-task')",
+		"PRAGMA foreign_keys = ON",
+	} {
+		if _, err := conn.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		"INSERT INTO pane (id, task_id) VALUES ('p1', 't1')")
+	st.Close()
+
+	all := migrations
+	harmless := migration{len(all) + 1, "harmless", "CREATE TABLE harmless (id INTEGER)"}
+	migrations = append(append([]migration{}, all...), harmless)
+	st, err = Open(p)
+	migrations = all
+	if err != nil {
+		t.Fatalf("Open = %v, want the migration to run beside the older broken reference", err)
+	}
+	st.Close()
+
+	breaks := migration{len(all) + 2, "breaks-a-reference", "DELETE FROM task"}
+	migrations = append(append([]migration{}, all...), harmless, breaks)
+	_, err = Open(p)
+	migrations = all
+	if err == nil || !strings.Contains(err.Error(), "of pane referring to a missing task row") ||
+		!strings.Contains(err.Error(), "already had 1 broken reference") {
+		t.Fatalf("Open = %v, want the new broken reference refused, and the older one told apart", err)
 	}
 }

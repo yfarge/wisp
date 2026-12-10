@@ -21,7 +21,7 @@ type Task struct {
 // GetTask reads a task by its id.
 func GetTask(st *sqlite.Store, id string) (*Task, error) {
 	t := &Task{ID: id}
-	err := st.DB.QueryRow("SELECT tmux_name, folder, COALESCE(number, 0), COALESCE(about, '') FROM tasks WHERE id = ?", id).
+	err := st.DB.QueryRow("SELECT tmux_name, folder, COALESCE(number, 0), COALESCE(about, '') FROM task WHERE id = ?", id).
 		Scan(&t.Name, &t.Folder, &t.Number, &t.About)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("no task with id %s: %w", id, err)
@@ -35,7 +35,7 @@ func GetTask(st *sqlite.Store, id string) (*Task, error) {
 // FindTask reads a task by its name, which is its tmux session's name.
 func FindTask(st *sqlite.Store, name string) (*Task, error) {
 	t := &Task{Name: name}
-	err := st.DB.QueryRow("SELECT id, folder, COALESCE(number, 0), COALESCE(about, '') FROM tasks WHERE tmux_name = ?", name).
+	err := st.DB.QueryRow("SELECT id, folder, COALESCE(number, 0), COALESCE(about, '') FROM task WHERE tmux_name = ?", name).
 		Scan(&t.ID, &t.Folder, &t.Number, &t.About)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("no task called %s: %w", name, err)
@@ -48,14 +48,14 @@ func FindTask(st *sqlite.Store, name string) (*Task, error) {
 
 // SetAbout sets a task's outcome line; empty clears it.
 func SetAbout(st *sqlite.Store, taskID, about string) error {
-	_, err := st.DB.Exec("UPDATE tasks SET about = ? WHERE id = ?", sql.NullString{String: about, Valid: about != ""}, taskID)
+	_, err := st.DB.Exec("UPDATE task SET about = ? WHERE id = ?", sql.NullString{String: about, Valid: about != ""}, taskID)
 	return err
 }
 
 // Abouts reads every task's outcome line, by task id; tasks with none are
 // left out.
 func Abouts(st *sqlite.Store) (map[string]string, error) {
-	rows, err := st.DB.Query("SELECT id, about FROM tasks WHERE about IS NOT NULL AND about != ''")
+	rows, err := st.DB.Query("SELECT id, about FROM task WHERE about IS NOT NULL AND about != ''")
 	if err != nil {
 		return nil, err
 	}

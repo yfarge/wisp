@@ -213,10 +213,12 @@ func gitRefExists(repoDir, ref string) bool {
 	return git.ShowRefExists(repoDir, ref)
 }
 
-// sessionTranscripts lists the conversation files of the session's panes.
+// sessionTranscripts lists the conversation files of the session's agents.
+// It reads agent and conversation across their owners until the composer
+// exists (stage 5).
 func sessionTranscripts(st *sqlite.Store, sessionID string) []string {
-	rows, err := st.DB.Query(`SELECT DISTINCT transcript_path FROM panes
-		WHERE task_id = ? AND COALESCE(transcript_path, '') != ''`, sessionID)
+	rows, err := st.DB.Query(`SELECT DISTINCT c.transcript_path FROM conversation c JOIN agent a ON a.id = c.agent_id
+		WHERE a.task_id = ? AND COALESCE(c.transcript_path, '') != ''`, sessionID)
 	if err != nil {
 		return nil
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/domain-agent/agent"
 	"wisp/domain-session/pane"
 	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
@@ -36,8 +37,21 @@ func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	}
 }
 
+// start starts an agent in a pane, as its harness's first hook does, and
+// returns its id.
+func (f *fixture) start(t *testing.T, id, source string) string {
+	t.Helper()
+	a, err := agent.Start(f.st, id, f.ws.TaskID, "claude", source, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// set reports a status from the pane's agent, starting one if it has none.
 func (f *fixture) set(t *testing.T, id string, s Status, reason string) bool {
 	t.Helper()
+	f.start(t, id, agent.SourceHook)
 	changed, err := Set(f.st, Change{PaneID: id, Status: s, Reason: reason, Agent: "claude", Source: SourceHook})
 	if err != nil {
 		t.Fatal(err)
@@ -81,9 +95,27 @@ func TestSetRecordsAnEventOnlyWhenTheStatusChanges(t *testing.T) {
 	}
 }
 
+// setupRun records a setup run of the fixture's worktree in a setup
+// window's pane, as domain-setup does, and returns its id.
+func (f *fixture) setupRun(t *testing.T, paneID string) int64 {
+	t.Helper()
+	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', NULLIF(?, ''))`,
+		f.ws.ID, sqlite.Now(), paneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// A setup window reports before anything registered its pane.
 func TestSetRegistersAnUnknownPane(t *testing.T) {
 	f := newFixture(t)
-	_, err := Set(f.st, Change{PaneID: "p9", SessionID: f.ws.TaskID, TmuxPane: "%9", Window: "@2", Status: Working, Source: SourceHook})
+	_, err := Set(f.st, Change{PaneID: "p9", SessionID: f.ws.TaskID, TmuxPane: "%9", Window: "@2", Status: Working,
+		Source: SourceSetup, SetupRunID: f.setupRun(t, "p9")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,11 +291,11 @@ func TestStatusEventsAreKept90Days(t *testing.T) {
 	f.register(t, "p1", "%1", "@1")
 	now := time.Now()
 	f.set(t, "p1", Working, "")
-	if _, err := f.st.DB.Exec(`UPDATE status_events SET at = ?`, sqlite.Stamp(now.Add(-91*24*time.Hour))); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE status_history SET at = ?`, sqlite.Stamp(now.Add(-91*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 	f.set(t, "p1", Done, "")
-	if _, err := f.st.DB.Exec(`UPDATE status_events SET at = ? WHERE to_status = 'done'`, sqlite.Stamp(now.Add(-89*24*time.Hour))); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE status_history SET at = ? WHERE to_status = 'done'`, sqlite.Stamp(now.Add(-89*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -282,7 +314,7 @@ func TestStatusEventsNameTheirTask(t *testing.T) {
 	f.register(t, "p1", "%1", "@1")
 	f.set(t, "p1", Working, "")
 	var name string
-	if err := f.st.DB.QueryRow(`SELECT COALESCE(task, '') FROM status_events WHERE pane_id = 'p1'`).Scan(&name); err != nil {
+	if err := f.st.DB.QueryRow(`SELECT COALESCE(task, '') FROM status_history WHERE pane_id = 'p1'`).Scan(&name); err != nil {
 		t.Fatal(err)
 	}
 	if name != f.ws.TaskName {
@@ -330,5 +362,279 @@ func TestDetachClearsTheStatusAndForgetsThePlace(t *testing.T) {
 		if l.ID == "p1" {
 			t.Errorf("Live still lists p1: %+v", l)
 		}
+	}
+}
+
+// A pane's agent is named by its harness, which domain-agent keeps: the
+// open agent's, else the last one's. A setup window has no agent and reads
+// "setup".
+func TestAPanesAgentIsItsAgentsHarness(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	if p, _ := Get(f.st, "p1"); p == nil || p.Agent != "" {
+		t.Fatalf("Get(p1) = %+v, want no agent yet", p)
+	}
+	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at, ended_at)
+		VALUES ('a1', ?, 'p1', 'omp', ?, ?)`, f.ws.TaskID, sqlite.Now(), sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, "p1"); p.Agent != "omp" {
+		t.Errorf("with an ended agent, p1's agent = %q, want omp", p.Agent)
+	}
+	// An agent that started earlier but left the pane later is its last.
+	if _, err := f.st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at, ended_at)
+		VALUES ('a0', ?, 'p1', 'claude', '2020-01-01T00:00:00.000000000Z', '2099-01-01T00:00:00.000000000Z')`, f.ws.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, "p1"); p.Agent != "claude" {
+		t.Errorf("p1's agent = %q, want claude, the agent that left it last", p.Agent)
+	}
+
+	f.register(t, "s1", "%2", "@2")
+	run := f.setupRun(t, "s1")
+	if _, err := Set(f.st, Change{PaneID: "s1", Status: Working, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Set(f.st, Change{PaneID: "s1", Status: None, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, "s1"); p.Agent != "setup" {
+		t.Errorf("the setup window's agent = %q, want setup, also once its setup succeeded", p.Agent)
+	}
+}
+
+// A status belongs to the pane's open agent, and so does each change in
+// its history. A pane with no open agent has no one to hold a status.
+func TestSetRecordsTheStatusOnTheCurrentAgent(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	if _, err := Set(f.st, Change{PaneID: "p1", Status: Working, Source: SourceHook}); err == nil {
+		t.Error("Set in a pane with no agent succeeded")
+	}
+
+	a := f.start(t, "p1", agent.SourceStartup)
+	f.set(t, "p1", Working, "")
+	var owner, st string
+	if err := f.st.DB.QueryRow(`SELECT agent_id, status FROM status WHERE setup_run_id IS NULL`).Scan(&owner, &st); err != nil {
+		t.Fatal(err)
+	}
+	if owner != a || st != "working" {
+		t.Errorf("status row = %s %s, want %s's working", owner, st, a)
+	}
+	var histAgent, histPane, origin, task string
+	if err := f.st.DB.QueryRow(`SELECT agent_id, pane_id, origin, task FROM status_history`).Scan(&histAgent, &histPane, &origin, &task); err != nil {
+		t.Fatal(err)
+	}
+	if histAgent != a || histPane != "p1" || origin != SourceHook || task != f.ws.TaskName {
+		t.Errorf("history row = %s %s %s %s, want %s p1 hook %s", histAgent, histPane, origin, task, a, f.ws.TaskName)
+	}
+	if p, _ := Get(f.st, "p1"); p.Status != Working {
+		t.Errorf("p1's status = %q, want working", p.Status)
+	}
+
+	// An agent that ended no longer shows: the pane has no status.
+	if err := agent.End(f.st, "p1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, "p1"); p.Status != None {
+		t.Errorf("after its agent ended, p1's status = %q, want none", p.Status)
+	}
+	if live, _ := Live(f.st); len(live) != 0 {
+		t.Errorf("Live = %+v, want none", live)
+	}
+}
+
+// A fresh start in a pane is a new agent, with a status and history of its
+// own. The old agent keeps its rows.
+func TestAFreshStartHasAFreshHistory(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	old := f.start(t, "p1", agent.SourceStartup)
+	f.set(t, "p1", Working, "")
+	f.set(t, "p1", Done, "")
+
+	f.start(t, "p1", agent.SourceStartup)
+	if ev := f.events(t, "p1"); len(ev) != 0 {
+		t.Errorf("after a fresh start, events = %+v, want none", ev)
+	}
+	if p, _ := Get(f.st, "p1"); p.Status != None {
+		t.Errorf("after a fresh start, status = %q, want none", p.Status)
+	}
+	f.set(t, "p1", Working, "")
+	if ev := f.events(t, "p1"); len(ev) != 1 || ev[0].From != None || ev[0].To != Working {
+		t.Errorf("events = %+v, want the new agent's none → working", ev)
+	}
+	var n int
+	if err := f.st.DB.QueryRow(`SELECT COUNT(*) FROM status_history WHERE agent_id = ?`, old).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Errorf("the old agent has %d history rows, want its 2", n)
+	}
+}
+
+// A setup window has no agent: its status is its setup run's. A failing
+// run needs you, in the window and in the queue. A retry is a new run,
+// which the window shows from then on.
+func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "s1", "%2", "@2")
+	run := f.setupRun(t, "s1")
+	setup := func(run int64, s Status, reason string) {
+		t.Helper()
+		if _, err := Set(f.st, Change{PaneID: "s1", Status: s, Reason: reason, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup(run, Working, "")
+	setup(run, NeedsYou, ReasonSetupFailed)
+
+	p, err := Get(f.st, "s1")
+	if err != nil || p == nil {
+		t.Fatalf("Get(s1) = %+v, %v", p, err)
+	}
+	if p.Status != NeedsYou || p.Reason != ReasonSetupFailed || p.Agent != "setup" || p.SetupRunID != run {
+		t.Errorf("the setup window = %+v, want run %d's needs you (setup failed)", p, run)
+	}
+	var owner int64
+	if err := f.st.DB.QueryRow(`SELECT setup_run_id FROM status WHERE agent_id IS NULL`).Scan(&owner); err != nil || owner != run {
+		t.Errorf("the status row's setup run = %d, %v; want %d", owner, err, run)
+	}
+	if _, open, _ := agent.Current(f.st, "s1"); open {
+		t.Error("the setup window got an agent")
+	}
+	q, err := Queue(f.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q) != 1 || q[0].Status != NeedsYou || q[0].Reason != ReasonSetupFailed || q[0].TmuxPane != "%2" {
+		t.Errorf("queue = %+v, want the setup window needing you", q)
+	}
+
+	next := f.setupRun(t, "s1")
+	setup(next, Working, "")
+	if p, _ := Get(f.st, "s1"); p.Status != Working || p.SetupRunID != next {
+		t.Errorf("after a retry, the setup window = %+v, want run %d working", p, next)
+	}
+	if q, _ := Queue(f.st); len(q) != 0 {
+		t.Errorf("after a retry, queue = %+v, want none", q)
+	}
+	if ev := f.events(t, "s1"); len(ev) != 1 || ev[0].To != Working || ev[0].Source != SourceSetup {
+		t.Errorf("events = %+v, want the retry's none → working", ev)
+	}
+
+	// The check detaches a gone setup window as any other pane.
+	if err := Detach(f.st, "s1", SourceCheck); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, "s1"); p.Status != None || p.TmuxPane != "" {
+		t.Errorf("after Detach, the setup window = %+v, want no status and no place", p)
+	}
+}
+
+// A status is an agent's or a setup run's, never both or neither.
+func TestStatusesAcceptOneOwner(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	a := f.start(t, "p1", agent.SourceStartup)
+	run := f.setupRun(t, "")
+	insert := func(agentID, runID any) error {
+		_, err := f.st.DB.Exec(`INSERT INTO status (agent_id, setup_run_id, status, since) VALUES (?, ?, 'working', ?)`, agentID, runID, sqlite.Now())
+		return err
+	}
+	if insert(a, run) == nil {
+		t.Error("a status with an agent and a setup run was accepted")
+	}
+	if insert(nil, nil) == nil {
+		t.Error("a status with no owner was accepted")
+	}
+	if err := insert(a, nil); err != nil {
+		t.Errorf("an agent's status: %v", err)
+	}
+	if err := insert(nil, run); err != nil {
+		t.Errorf("a setup run's status: %v", err)
+	}
+}
+
+// A setup window's run is the newest run recorded in it. Removing a
+// worktree removes its runs, and a later run may take a freed id: the old
+// window then has no run, and only the new window shows the new run.
+func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
+	f := newFixture(t)
+	setup := func(paneID string, run int64, s Status, reason string) {
+		t.Helper()
+		if _, err := Set(f.st, Change{PaneID: paneID, Status: s, Reason: reason, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.register(t, "old", "%2", "@2")
+	run := f.setupRun(t, "old")
+	setup("old", run, Working, "")
+	setup("old", run, NeedsYou, ReasonSetupFailed)
+	if _, err := f.st.DB.Exec(`DELETE FROM setup_run WHERE worktree_id = ?`, f.ws.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	f.register(t, "new", "%3", "@3")
+	reused := f.setupRun(t, "new")
+	if reused != run {
+		t.Fatalf("the new run's id = %d, want the freed %d", reused, run)
+	}
+	setup("new", reused, Working, "")
+
+	if p, _ := Get(f.st, "old"); p == nil || p.Status != None || p.SetupRunID != 0 {
+		t.Errorf("the old window = %+v, want no run and no status", p)
+	}
+	old := f.events(t, "old")
+	for _, e := range old {
+		if e.PaneID != "old" {
+			t.Errorf("the old window's events include %+v, from another window", e)
+		}
+	}
+	if len(old) != 2 {
+		t.Errorf("the old window's events = %+v, want its own two", old)
+	}
+	if p, _ := Get(f.st, "new"); p == nil || p.Status != Working || p.SetupRunID != reused {
+		t.Errorf("the new window = %+v, want run %d working", p, reused)
+	}
+	if ev := f.events(t, "new"); len(ev) != 1 || ev[0].PaneID != "new" || ev[0].To != Working {
+		t.Errorf("the new window's events = %+v, want its run's none → working", ev)
+	}
+}
+
+// A new setup run of a worktree clears the statuses of its earlier runs, so
+// a failed run's needs you doesn't stay behind it. Other worktrees' runs
+// keep theirs.
+func TestANewSetupRunClearsTheEarlierRunsStatuses(t *testing.T) {
+	f := newFixture(t)
+	other := &task.Worktree{Name: "other", Repo: "github.com/acme/web", RepoName: "web", Path: t.TempDir()}
+	if err := task.Create(f.st, other); err != nil {
+		t.Fatal(err)
+	}
+	f.register(t, "s1", "%2", "@2")
+	f.register(t, "s2", "%3", "@3")
+	failed := f.setupRun(t, "s1")
+	if _, err := Set(f.st, Change{PaneID: "s1", Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: failed}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', 's2')`, other.ID, sqlite.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRun, _ := res.LastInsertId()
+	if _, err := Set(f.st, Change{PaneID: "s2", Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: otherRun}); err != nil {
+		t.Fatal(err)
+	}
+
+	retry := f.setupRun(t, "s1")
+	if err := ClearEarlierRuns(f.st, retry); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := f.st.DB.QueryRow(`SELECT COUNT(*) FROM status WHERE setup_run_id = ?`, failed).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the failed run's statuses = %d, %v; want none", n, err)
+	}
+	if err := f.st.DB.QueryRow(`SELECT COUNT(*) FROM status WHERE setup_run_id = ?`, otherRun).Scan(&n); err != nil || n != 1 {
+		t.Errorf("the other worktree's run's statuses = %d, %v; want its needs you kept", n, err)
 	}
 }

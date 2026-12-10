@@ -103,6 +103,13 @@ func TestParseInputReadsTheAgentTypeAndNewDirectory(t *testing.T) {
 	}
 }
 
+func TestParseInputReadsTheSessionEndReason(t *testing.T) {
+	in, err := ParseInput(strings.NewReader(`{"session_id":"S","hook_event_name":"SessionEnd","reason":"prompt_input_exit"}`))
+	if err != nil || in.Reason != "prompt_input_exit" {
+		t.Errorf("ParseInput = %+v, %v", in, err)
+	}
+}
+
 func TestFindTranscriptLooksInTheCwdsFolderThenEverywhere(t *testing.T) {
 	dir := t.TempDir()
 	write := func(rel string) string {

@@ -45,7 +45,7 @@ func TestCreateGivesIdsAndASessionRow(t *testing.T) {
 		t.Fatalf("ids = %q / %q, want 8 characters each", w.ID, w.TaskID)
 	}
 	var tmuxName, folder string
-	err := st.DB.QueryRow("SELECT tmux_name, folder FROM tasks WHERE id = ?", w.TaskID).Scan(&tmuxName, &folder)
+	err := st.DB.QueryRow("SELECT tmux_name, folder FROM task WHERE id = ?", w.TaskID).Scan(&tmuxName, &folder)
 	if err != nil {
 		t.Fatalf("session row: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestDeleteRemovesTheWorktreeAndItsSession(t *testing.T) {
 		t.Error("worktree still resolves after Delete")
 	}
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks").Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {

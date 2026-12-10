@@ -7,12 +7,15 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -58,7 +61,9 @@ func stateBase() string {
 }
 
 // Open opens (creating if needed) the database at path, applies the
-// connection settings and runs any pending migrations.
+// connection settings and runs any pending migrations. Before migrating a
+// database that has any, it keeps a copy as it was in the backups folder,
+// for a rollback to the build before.
 func Open(path string) (*Store, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -178,43 +183,117 @@ type migration struct {
 }
 
 func (s *Store) migrate() error {
-	if _, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS migrations (
-		id         INTEGER PRIMARY KEY,
-		name       TEXT NOT NULL,
-		applied_at TEXT NOT NULL
-	)`); err != nil {
+	applied, err := s.history()
+	if err != nil {
 		return err
 	}
-	if err := s.checkHistory(); err != nil {
+	if err := s.checkHistory(applied); err != nil {
 		return err
 	}
+	var pending []migration
 	for _, m := range migrations {
+		if _, ok := applied[m.id]; !ok {
+			pending = append(pending, m)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	// A new database has nothing to keep.
+	before := ""
+	if len(applied) > 0 {
+		if before, err = s.backupBefore(pending[len(pending)-1].id); err != nil {
+			return fmt.Errorf("backing up before migrating: %w", err)
+		}
+	}
+	for _, m := range pending {
 		if err := s.apply(m); err != nil {
+			if before != "" {
+				return fmt.Errorf("migration %d_%s: %w. The database as it was before migrating is kept at %s",
+					m.id, m.name, err, before)
+			}
 			return fmt.Errorf("migration %d_%s: %w", m.id, m.name, err)
 		}
 	}
 	return nil
 }
 
-// checkHistory refuses a database whose recorded migrations differ from
-// this build's list, or that holds migrations this build doesn't know.
-func (s *Store) checkHistory() error {
-	rows, err := s.DB.Query("SELECT id, name FROM migrations ORDER BY id")
+// history reads the recorded migrations from the runner's table: migration,
+// or migrations, its name before every table became singular, on a
+// database no migration has renamed it in yet. A new database gets an
+// empty migration table. It reads in one transaction, so another process
+// renaming the table meanwhile can't make it read the tripwire migration 9
+// leaves under the old name.
+func (s *Store) history() (map[int]string, error) {
+	tx, err := s.DB.Begin()
 	if err != nil {
-		return err
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }() // read-only unless it creates the table
+	table, err := runnerTable(tx)
+	if err != nil {
+		return nil, err
+	}
+	if table == "" {
+		if _, err := tx.Exec(`CREATE TABLE migration (
+			id         INTEGER PRIMARY KEY,
+			name       TEXT NOT NULL,
+			applied_at TEXT NOT NULL
+		)`); err != nil {
+			return nil, err
+		}
+		return map[int]string{}, tx.Commit()
+	}
+	rows, err := tx.Query("SELECT id, name FROM " + table + " ORDER BY id")
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
-	known := map[int]string{}
-	for _, m := range migrations {
-		known[m.id] = m.name
-	}
-	var problems []string
+	applied := map[int]string{}
 	for rows.Next() {
 		var id int
 		var name string
 		if err := rows.Scan(&id, &name); err != nil {
-			return err
+			return nil, err
 		}
+		applied[id] = name
+	}
+	return applied, rows.Err()
+}
+
+// runnerTable is the name of the runner's table: migration, else
+// migrations, else "" when there's none yet.
+func runnerTable(q Tx) (string, error) {
+	var old, current int
+	if err := q.QueryRow(`SELECT
+		COALESCE(SUM(name = 'migrations'), 0), COALESCE(SUM(name = 'migration'), 0)
+		FROM sqlite_master WHERE type = 'table'`).Scan(&old, &current); err != nil {
+		return "", err
+	}
+	switch {
+	case current > 0:
+		return "migration", nil
+	case old > 0:
+		return "migrations", nil
+	}
+	return "", nil
+}
+
+// checkHistory refuses a database whose recorded migrations differ from
+// this build's list, or that holds migrations this build doesn't know.
+func (s *Store) checkHistory(applied map[int]string) error {
+	known := map[int]string{}
+	for _, m := range migrations {
+		known[m.id] = m.name
+	}
+	ids := make([]int, 0, len(applied))
+	for id := range applied {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	var problems []string
+	for _, id := range ids {
+		name := applied[id]
 		want, ok := known[id]
 		switch {
 		case !ok:
@@ -222,9 +301,6 @@ func (s *Store) checkHistory() error {
 		case want != name:
 			problems = append(problems, fmt.Sprintf("%d_%s (this build: %d_%s)", id, name, id, want))
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("the wisp database at %s was written by a different wisp build: %s. "+
@@ -235,34 +311,148 @@ func (s *Store) checkHistory() error {
 }
 
 // apply runs one migration in its own transaction, unless another process
-// already recorded it.
+// already recorded it. It runs with foreign keys off, as SQLite's procedure
+// for changing a table asks: dropping a table that others reference then
+// deletes nothing through their ON DELETE actions. Before it commits,
+// foreign_key_check must find no broken reference that wasn't broken
+// before it ran.
+//
+// On a database whose runner table is still called migrations, the first
+// migration renames it in the same transaction, so the history moves only
+// with the migration that needs the new name.
 func (s *Store) apply(m migration) error {
-	tx, err := s.DB.Begin() // BEGIN IMMEDIATE, from _txlock
+	ctx := context.Background()
+	// The pragma is per connection and can't change inside a transaction,
+	// so the migration holds one connection from before it begins.
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return err
+	}
+	defer func() {
+		// A connection with foreign keys off mustn't go back to the pool.
+		var on int
+		_, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON")
+		if err == nil {
+			err = conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&on)
+		}
+		if err != nil || on != 1 {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil) // BEGIN IMMEDIATE, from _txlock
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	table, err := runnerTable(tx)
+	if err != nil {
+		return err
+	}
+	if table == "migrations" {
+		if _, err := tx.Exec("ALTER TABLE migrations RENAME TO migration"); err != nil {
+			return err
+		}
+	}
 	var done int
-	if err := tx.QueryRow("SELECT COUNT(*) FROM migrations WHERE id = ?", m.id).Scan(&done); err != nil {
+	if err := tx.QueryRow("SELECT COUNT(*) FROM migration WHERE id = ?", m.id).Scan(&done); err != nil {
 		return err
 	}
 	if done > 0 {
 		return nil
 	}
+	broken, err := brokenReferences(tx)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(m.sql); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("INSERT INTO migrations (id, name, applied_at) VALUES (?, ?, ?)", m.id, m.name, Now()); err != nil {
+	if err := checkForeignKeys(tx, broken); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("INSERT INTO migration (id, name, applied_at) VALUES (?, ?, ?)", m.id, m.name, Now()); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// reference is a row foreign_key_check reports: a row of table whose
+// reference to parent (its foreign key fk) is broken.
+type reference struct {
+	table  string
+	rowid  int64
+	parent string
+	fk     int
+}
+
+// brokenReferences lists every broken reference in the database.
+func brokenReferences(tx *sql.Tx) (map[reference]bool, error) {
+	rows, err := tx.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[reference]bool{}
+	for rows.Next() {
+		var r reference
+		var rowid sql.NullInt64
+		if err := rows.Scan(&r.table, &rowid, &r.parent, &r.fk); err != nil {
+			return nil, err
+		}
+		r.rowid = rowid.Int64
+		out[r] = true
+	}
+	return out, rows.Err()
+}
+
+// checkForeignKeys fails on the first broken reference that isn't one of
+// before, the ones broken before the migration ran.
+func checkForeignKeys(tx *sql.Tx, before map[reference]bool) error {
+	after, err := brokenReferences(tx)
+	if err != nil {
+		return err
+	}
+	var found []reference
+	for r := range after {
+		if !before[r] {
+			found = append(found, r)
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].table != found[j].table {
+			return found[i].table < found[j].table
+		}
+		return found[i].rowid < found[j].rowid
+	})
+	r := found[0]
+	msg := fmt.Sprintf("it would leave row %d of %s referring to a missing %s row", r.rowid, r.table, r.parent)
+	if n := len(before); n > 0 {
+		msg += fmt.Sprintf(" (the database already had %d broken %s before it, which it leaves as they are)",
+			n, plural(n, "reference", "references"))
+	}
+	return errors.New(msg + "; nothing was changed")
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // NewerSchema reports that a newer wisp has migrated the database since this
 // one opened it; a long-running wisp (the picker) then replaces itself.
 func (s *Store) NewerSchema() bool {
 	var latest int
-	if err := s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM migrations`).Scan(&latest); err != nil {
+	if err := s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM migration`).Scan(&latest); err != nil {
 		return false
 	}
 	return latest > migrations[len(migrations)-1].id

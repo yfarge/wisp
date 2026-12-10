@@ -210,7 +210,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := st.DB.Query(`SELECT id, tmux_name FROM tasks`)
+	rows, err := st.DB.Query(`SELECT id, tmux_name FROM task`)
 	if err != nil {
 		return nil, err
 	}

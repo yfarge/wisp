@@ -25,6 +25,7 @@ type Input struct {
 	ToolName         string `json:"tool_name"`
 	NotificationType string `json:"notification_type"`
 	Source           string `json:"source"`
+	Reason           string `json:"reason"` // SessionEnd: clear, resume, logout, prompt_input_exit or other
 	Error            any    `json:"error"`
 	AgentType        string `json:"agent_type"`   // set in a subagent's hooks
 	NewCwd           string `json:"new_cwd"`      // CwdChanged

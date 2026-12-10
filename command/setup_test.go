@@ -147,7 +147,7 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 	st := s.store()
 	defer st.Close()
 	var id string
-	if err := st.DB.QueryRow(`SELECT id FROM tasks WHERE tmux_name = 'ENG-1'`).Scan(&id); err != nil {
+	if err := st.DB.QueryRow(`SELECT id FROM task WHERE tmux_name = 'ENG-1'`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "display id "+id+"\n") {
@@ -160,5 +160,41 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 	}
 	if strings.Contains(out, "worktrees/ENG-1/backend") || !strings.Contains(out, "worktrees/ENG-1/frontend") {
 		t.Errorf("wisp setup ENG-1/frontend ran other than frontend's:\n%s", out)
+	}
+}
+
+// A setup window has no agent: a failing run's status is the run's. It
+// needs you in wisp info and in the queue, and wisp explain shows the run's
+// history.
+func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
+	s := newSandbox(t, "setup = [\"exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.waitFor("the failed setup to need you", func() bool {
+		out, _ := s.wisp(s.home, "info", "feat")
+		return strings.Contains(out, "setup needs you (setup failed) in %")
+	})
+
+	db := s.path("state/wisp/wisp.db")
+	run := s.run(s.home, "sqlite3", db, "SELECT MAX(id) FROM setup_run")
+	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(agent_id, '-') || ' ' || setup_run_id || ' ' || status FROM status"); got != "- "+run+" needs_you" {
+		t.Errorf("status rows = %q, want run %s's needs_you, with no agent", got, run)
+	}
+	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM agent"); got != "0" {
+		t.Errorf("the setup window has %s agents, want none", got)
+	}
+	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM setup_run r JOIN pane p ON p.id = r.pane_id "+
+		"WHERE r.id = "+run+" AND p.tmux_pane IS NOT NULL"); got != "1" {
+		t.Errorf("run %s recorded %s live panes, want the setup window's", run, got)
+	}
+	if out, err := s.wisp(s.home, "status-line"); err != nil || !strings.Contains(out, "✗") || !strings.Contains(out, "feat") {
+		t.Errorf("the queue = %q, %v; want feat needing you", out, err)
+	}
+	out, err := s.wisp(s.home, "explain", "feat")
+	if err != nil || !strings.Contains(out, "setup): needs you (setup failed)") || !strings.Contains(out, "working → needs you (setup failed)") {
+		t.Errorf("wisp explain feat = %v\n%s\nwant the setup window and its run's history", err, out)
 	}
 }

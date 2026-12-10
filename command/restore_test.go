@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/domain-agent/agent"
+	domainconv "wisp/domain-agent/conversation"
 	"wisp/domain-session/pane"
 	"wisp/domain-session/session"
 	"wisp/domain-session/snapshot"
@@ -108,6 +109,9 @@ exec `+realTmux+` "$@"
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.Start(st, "p1", w.TaskID, "agentx", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := agent.SetResume(st, "p1", agent.Resume{Command: []string{agentBin, "--resume", "abc"}, Cwd: w.Path}); err != nil {
@@ -256,7 +260,7 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	}
 	defer st.Close()
 	for _, id := range []string{"s1", "s2"} {
-		if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/w')", id, "backend/"+id); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, '/w')", id, "backend/"+id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -264,10 +268,13 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 		if err := pane.Register(st, pane.Pane{ID: paneID, SessionID: session}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := agent.Start(st, paneID, session, "claude", agent.SourceStartup, ""); err != nil {
+			t.Fatal(err)
+		}
 		if err := agent.SetResume(st, paneID, agent.Resume{Command: []string{"claude", "--resume", conversation}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := agent.Save(st, paneID, agent.Info{SessionID: conversation}); err != nil {
+		if err := domainconv.New(st, paneID, agent.Info{SessionID: conversation}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -293,7 +300,7 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	record("p4", "s2", "d")
 	live := s.tmux("display-message", "-p", "-t", "keep", "#{pane_id}")
 	s.tmux("set-option", "-p", "-t", live, "@ws_pane", "p4")
-	if _, err := st.DB.Exec("UPDATE panes SET tmux_pane = ? WHERE id = 'p4'", live); err != nil {
+	if _, err := st.DB.Exec("UPDATE pane SET tmux_pane = ? WHERE id = 'p4'", live); err != nil {
 		t.Fatal(err)
 	}
 
@@ -349,7 +356,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id}"), "\n") {
 		live[p] = true
 	}
-	rows, err := st.DB.Query("SELECT id, tmux_pane FROM panes WHERE task_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
+	rows, err := st.DB.Query("SELECT id, tmux_pane FROM pane WHERE task_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,5 +404,74 @@ func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 	}
 	if s.hasSession("feat") {
 		t.Error("wisp resume built a second session beside the renamed one")
+	}
+}
+
+// After a reboot every pane is gone, and the check ends their agents.
+// Restore reopens each pane's agent, so it goes on with its history.
+func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("kill-session", "-t", "=feat")
+	agentBin := s.path("bin/agentx")
+	s.write("bin/agentx", "#!/bin/sh\nexit 0\n")
+
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := task.Resolve(st, "backend/feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{
+		{ID: "p1", Dir: w.Path}, {ID: "p2", Dir: w.Path}}}}}
+	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for i, p := range []string{"p1", "p2"} {
+		// Live before the reboot, at a %N tmux no longer has.
+		if err := pane.Register(st, pane.Pane{ID: p, SessionID: w.TaskID, TmuxPane: fmt.Sprintf("%%90%d", i), Window: "@90"}); err != nil {
+			t.Fatal(err)
+		}
+		id, err := agent.Start(st, p, w.TaskID, "agentx", agent.SourceStartup, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[p] = id
+		if err := agent.SetResume(st, p, agent.Resume{Command: []string{agentBin, "--resume", "c-" + p}, Cwd: w.Path}); err != nil {
+			t.Fatal(err)
+		}
+		if err := domainconv.New(st, p, agent.Info{SessionID: "c-" + p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+
+	s.statusLine()
+	for p, id := range ids {
+		if got := s.agentRow(id, "ended_at IS NOT NULL"); got != "1" {
+			t.Fatalf("after the check, %s's agent ended: %s, want 1", p, got)
+		}
+	}
+
+	resume := exec.Command(s.bin, "resume", "--no-attach", "feat")
+	resume.Dir = s.home
+	resume.Env = append(append([]string{}, s.env...), "PATH="+s.path("bin")+":"+os.Getenv("PATH"))
+	if out, err := resume.CombinedOutput(); err != nil {
+		t.Fatalf("wisp resume: %v\n%s", err, out)
+	}
+	for p, id := range ids {
+		if got := s.openAgents(p); got != "1" {
+			t.Errorf("%s has %s open agents after restore, want 1", p, got)
+		}
+		if got := s.agentRow(id, "ended_at IS NULL AND pane_id = '"+p+"'"); got != "1" {
+			t.Errorf("%s's agent %s wasn't reopened in it", p, id)
+		}
 	}
 }

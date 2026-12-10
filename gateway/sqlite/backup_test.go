@@ -1,8 +1,11 @@
 package sqlite
 
 import (
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -77,13 +80,13 @@ func TestRestorePutsBackBackedUpRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'backend/x', '/tmp/x')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'backend/x', '/tmp/x')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Backup(day(7)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("DELETE FROM tasks"); err != nil {
+	if _, err := st.DB.Exec("DELETE FROM task"); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -106,7 +109,7 @@ func TestRestorePutsBackBackedUpRows(t *testing.T) {
 	}
 	defer st.Close()
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks").Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
@@ -124,14 +127,14 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
 			t.Fatal(err)
 		}
 		backup, err := st.Backup(day(7))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.DB.Exec("DELETE FROM tasks"); err != nil {
+		if _, err := st.DB.Exec("DELETE FROM task"); err != nil {
 			t.Fatal(err)
 		}
 		st.Close()
@@ -149,7 +152,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 					default:
 					}
 					if hook, err := Open(p); err == nil {
-						if _, err := hook.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", qid.NewDisplayID(), qid.NewDisplayID()); err != nil {
+						if _, err := hook.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", qid.NewDisplayID(), qid.NewDisplayID()); err != nil {
 							t.Error(err)
 						}
 						hook.Close()
@@ -170,7 +173,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 			t.Fatalf("round %d: %v", round, err)
 		}
 		var kept int
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE id = 'kept'").Scan(&kept); err != nil {
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE id = 'kept'").Scan(&kept); err != nil {
 			t.Fatal(err)
 		}
 		st.Close()
@@ -188,7 +191,7 @@ func TestRestoreReplacesADamagedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
 		t.Fatal(err)
 	}
 	backup, err := st.Backup(day(7))
@@ -215,7 +218,7 @@ func TestRestoreReplacesADamagedDatabase(t *testing.T) {
 	}
 	defer st.Close()
 	var kept int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE id = 'kept'").Scan(&kept); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE id = 'kept'").Scan(&kept); err != nil {
 		t.Fatal(err)
 	}
 	if kept != 1 {
@@ -246,5 +249,269 @@ func TestLatestBackupPicksTheNewest(t *testing.T) {
 func TestLatestBackupWithNoneIsAnError(t *testing.T) {
 	if _, err := LatestBackup(testPath(t)); err == nil {
 		t.Error("LatestBackup succeeded with no backups")
+	}
+}
+
+// schemaOf is the newest migration a database file records and the runner
+// table it's in, read without opening it as a store: that would migrate it.
+func schemaOf(t *testing.T, path string) (int, string) {
+	t.Helper()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("no database at %s: %v", path, err)
+	}
+	db, err := sql.Open("sqlite", fileURI(path, "mode=ro"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, table := range []string{"migration", "migrations"} {
+		var n int
+		if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			continue
+		}
+		if err := db.QueryRow("SELECT MAX(id) FROM " + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n, table
+	}
+	return 0, ""
+}
+
+// openAtPath opens path with the list cut to its first n migrations, as a
+// build at migration n would.
+func openAtPath(path string, n int) (*Store, error) {
+	all := migrations
+	migrations = all[:n]
+	defer func() { migrations = all }()
+	return Open(path)
+}
+
+// Opening a database with pending migrations first copies it as it is, at
+// its old schema, beside the daily backups.
+func TestOpenBacksUpBeforeMigrating(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st, "INSERT INTO tasks (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')")
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	fi, err := os.Stat(before)
+	if err != nil {
+		t.Fatalf("no pre-migration backup: %v", err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("the backup's mode = %v, want 0600", fi.Mode().Perm())
+	}
+	if n, _ := schemaOf(t, before); n != 8 {
+		t.Errorf("the backup is at migration %d, want 8", n)
+	}
+	entries, _ := os.ReadDir(BackupDir(p))
+	if len(entries) != 1 {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("backups = %v, want only the pre-migration one", names)
+	}
+	old, err := openAtPath(before, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if got := count(t, old, "tasks"); got != 1 {
+		t.Errorf("the backup holds %d tasks, want 1", got)
+	}
+}
+
+// An older wisp reads its history from migrations: the backup keeps that
+// name, so the older wisp can open it after a rollback.
+func TestThePreMigrationBackupKeepsTheOldRunnerTable(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st, "ALTER TABLE migration RENAME TO migrations")
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	if n, table := schemaOf(t, before); n != 8 || table != "migrations" {
+		t.Errorf("the backup is at %d in %q, want 8 in migrations", n, table)
+	}
+}
+
+// A new database has nothing to back up.
+func TestANewDatabaseHasNoPreMigrationBackup(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if entries, _ := os.ReadDir(BackupDir(p)); len(entries) != 0 {
+		t.Errorf("a new database left %d backups", len(entries))
+	}
+}
+
+// A pre-migration backup already there is the first one taken: it's left
+// as it is.
+func TestOpenLeavesAPreMigrationBackupThatExists(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	st.Close()
+	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	if err := os.MkdirAll(BackupDir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(before, []byte("first"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if b, _ := os.ReadFile(before); string(b) != "first" {
+		t.Errorf("the pre-migration backup was replaced")
+	}
+	if entries, _ := os.ReadDir(BackupDir(p)); len(entries) != 1 {
+		t.Errorf("%d files in backups, want the one backup and no leftovers", len(entries))
+	}
+}
+
+// Hooks open the database at the same moment. Each migrates or waits, and
+// the backup is whole and at the old schema.
+func TestOpensAtOnceLeaveOneWholePreMigrationBackup(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st, "INSERT INTO tasks (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')")
+	st.Close()
+
+	var wg sync.WaitGroup
+	errs := make([]error, 6)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, err := Open(p)
+			if err == nil {
+				st.Close()
+			}
+			errs[i] = err
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatalf("Open = %v", err)
+		}
+	}
+	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	if n, _ := schemaOf(t, before); n != 8 {
+		t.Errorf("the backup is at migration %d, want 8", n)
+	}
+	if entries, _ := os.ReadDir(BackupDir(p)); len(entries) != 1 {
+		t.Errorf("%d files in backups, want the one backup and no leftovers", len(entries))
+	}
+}
+
+// The daily backups' count leaves pre-migration backups out: they're kept
+// for good, and the newest backup is still the newest day's.
+func TestPreMigrationBackupsAreKeptAndNotTheLatest(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	st.Close()
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for d := 1; d <= 9; d++ {
+		if _, err := st.Backup(day(d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(BackupDir(p), "wisp-before-11.db")); err != nil {
+		t.Errorf("the pre-migration backup was pruned: %v", err)
+	}
+	entries, _ := os.ReadDir(BackupDir(p))
+	if len(entries) != 8 {
+		t.Errorf("%d backups, want 7 days and the pre-migration one", len(entries))
+	}
+	latest, err := LatestBackup(p)
+	if err != nil || filepath.Base(latest) != "wisp-2026-12-09.db" {
+		t.Errorf("LatestBackup = %q, %v; want the newest day's", latest, err)
+	}
+}
+
+// A failed migration's error names the backup to restore.
+func TestAFailedMigrationNamesTheBackup(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	all := migrations
+	next := len(all) + 1
+	migrations = append(append([]migration{}, all...), migration{next, "fails", "SELECT * FROM no_such_table"})
+	_, err = Open(p)
+	migrations = all
+	before := filepath.Join(BackupDir(p), fmt.Sprintf("wisp-before-%d.db", next))
+	if err == nil || !strings.Contains(err.Error(), before) {
+		t.Errorf("Open = %v, want it to name %s", err, before)
+	}
+}
+
+// With no argument, restore puts back the newest daily backup, unless a
+// newer wisp migrated the database: then it's the backup taken before that
+// migration, which this build can open.
+func TestBackupToRestore(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	st.Close()
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Backup(day(9)); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	got, err := BackupToRestore(p)
+	if err != nil || filepath.Base(got) != "wisp-2026-12-09.db" {
+		t.Errorf("BackupToRestore on a database this build knows = %q, %v; want the newest day's", got, err)
+	}
+
+	// A newer wisp adds migration 12, backing up first.
+	all := migrations
+	migrations = append(append([]migration{}, all...), migration{len(all) + 1, "newer", "CREATE TABLE newer (id INTEGER)"})
+	st, err = Open(p)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Backup(day(10)); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	got, err = BackupToRestore(p)
+	if err != nil || filepath.Base(got) != fmt.Sprintf("wisp-before-%d.db", len(all)+1) {
+		t.Errorf("BackupToRestore on a newer database = %q, %v; want the backup before the newer migration", got, err)
 	}
 }

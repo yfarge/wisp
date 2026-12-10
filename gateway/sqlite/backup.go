@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,10 @@ const keepBackups = 7
 func BackupDir(dbPath string) string { return filepath.Join(filepath.Dir(dbPath), "backups") }
 
 func backupName(t time.Time) string { return "wisp-" + t.Format("2006-01-02") + ".db" }
+
+// beforeName is the name of the backup taken before migrations up to id
+// ran. These are kept for good: the daily backups' count leaves them out.
+func beforeName(id int) string { return fmt.Sprintf("wisp-before-%d.db", id) }
 
 // Backup writes today's copy of the database with VACUUM INTO, unless one
 // exists already, and keeps only the newest seven. It returns the path it
@@ -43,6 +48,7 @@ func (s *Store) Backup(now time.Time) (string, error) {
 	return target, prune(dir)
 }
 
+// backups lists the daily backups in dir, oldest first.
 func backups(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -53,12 +59,82 @@ func backups(dir string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasPrefix(e.Name(), "wisp-") && strings.HasSuffix(e.Name(), ".db") {
+		day, ok := strings.CutPrefix(e.Name(), "wisp-")
+		day, ok2 := strings.CutSuffix(day, ".db")
+		if _, err := time.Parse("2006-01-02", day); !e.IsDir() && ok && ok2 && err == nil {
 			names = append(names, e.Name())
 		}
 	}
 	sort.Strings(names) // wisp-YYYY-MM-DD.db sorts by date
 	return names, nil
+}
+
+// beforeBackups lists the backups in dir taken before migrating, by the
+// migration they were taken before, newest first.
+func beforeBackups(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	ids := map[string]int{}
+	var names []string
+	for _, e := range entries {
+		var id int
+		if _, err := fmt.Sscanf(e.Name(), "wisp-before-%d.db", &id); err == nil && !e.IsDir() && e.Name() == beforeName(id) {
+			ids[e.Name()] = id
+			names = append(names, e.Name())
+		}
+	}
+	sort.Slice(names, func(i, j int) bool { return ids[names[i]] > ids[names[j]] })
+	return names, nil
+}
+
+// backupBefore copies the database as it is, before the migrations up to
+// id run, unless that copy exists already, and returns its path. Hooks open
+// the database at the same moment: each process copies to a name of its
+// own and links it in place only if no other got there first, so the
+// backup is never half written, nor replaced by a copy taken after another
+// process began migrating.
+func (s *Store) backupBefore(id int) (string, error) {
+	dir := BackupDir(s.Path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	target := filepath.Join(dir, beforeName(id))
+	if exists(target) {
+		return target, nil
+	}
+	tmp := fmt.Sprintf("%s.%d-%d.tmp", target, os.Getpid(), time.Now().UnixNano())
+	defer func() { _ = os.Remove(tmp) }() // linked into place or not needed
+	if _, err := s.DB.Exec("VACUUM INTO ?", tmp); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		return "", err
+	}
+	if err := syncFile(tmp); err != nil {
+		return "", err
+	}
+	if err := os.Link(tmp, target); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	return target, nil
+}
+
+// syncFile flushes a file to disk.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close() // the sync error is the one returned
+		return err
+	}
+	return f.Close()
 }
 
 func prune(dir string) error {
@@ -86,6 +162,48 @@ func LatestBackup(dbPath string) (string, error) {
 		return "", fmt.Errorf("no backups in %s", dir)
 	}
 	return filepath.Join(dir, names[len(names)-1]), nil
+}
+
+// BackupToRestore is the backup `wisp db restore` puts back when it's given
+// none: the newest daily backup. When a newer wisp has migrated the
+// database past this build, the daily backups since are at that newer
+// schema too, so it's the newest backup taken before migrating that this
+// build can open.
+func BackupToRestore(dbPath string) (string, error) {
+	latest := migrations[len(migrations)-1].id
+	if v, err := schemaVersion(dbPath); err == nil && v > latest {
+		dir := BackupDir(dbPath)
+		names, err := beforeBackups(dir)
+		if err != nil {
+			return "", err
+		}
+		for _, name := range names {
+			if v, err := schemaVersion(filepath.Join(dir, name)); err == nil && v <= latest {
+				return filepath.Join(dir, name), nil
+			}
+		}
+	}
+	return LatestBackup(dbPath)
+}
+
+// schemaVersion is the newest migration recorded in the database at path,
+// read without migrating it.
+func schemaVersion(path string) (int, error) {
+	if !exists(path) {
+		return 0, os.ErrNotExist
+	}
+	db, err := sql.Open("sqlite", fileURI(path, "mode=ro"))
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = db.Close() }() // read-only
+	table, err := runnerTable(db)
+	if err != nil || table == "" {
+		return 0, err
+	}
+	var v int
+	err = db.QueryRow("SELECT COALESCE(MAX(id), 0) FROM " + table).Scan(&v)
+	return v, err
 }
 
 // Restore replaces the database at dbPath with backup. The database it

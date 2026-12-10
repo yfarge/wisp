@@ -9,7 +9,7 @@ import (
 )
 
 // These run the log against the real schema from sqlite.Open, so it can't
-// drift from the events table unnoticed.
+// drift from the event table unnoticed.
 func openRealStore(t *testing.T) *sqlite.Store {
 	t.Helper()
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))

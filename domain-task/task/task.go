@@ -72,7 +72,7 @@ func Create(st *sqlite.Store, w *Worktree) error {
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
 	var n int
-	if err := tx.QueryRow("SELECT COUNT(*) FROM worktrees WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
+	if err := tx.QueryRow("SELECT COUNT(*) FROM worktree WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
@@ -80,11 +80,11 @@ func Create(st *sqlite.Store, w *Worktree) error {
 	}
 
 	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
-	if _, err := tx.Exec("INSERT INTO tasks (id, tmux_name, folder, stopped) VALUES (?, ?, ?, ?)",
+	if _, err := tx.Exec("INSERT INTO task (id, tmux_name, folder, stopped) VALUES (?, ?, ?, ?)",
 		taskID, w.Qualified(), w.Path, w.Archived); err != nil {
 		return fmt.Errorf("session for '%s': %w", w.Qualified(), err)
 	}
-	if _, err := tx.Exec(`INSERT INTO worktrees
+	if _, err := tx.Exec(`INSERT INTO worktree
 		(id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, taskID, w.Repo, w.RepoName, w.Name, w.Path,
@@ -108,7 +108,7 @@ func CreateInTask(st *sqlite.Store, w *Worktree, folder string) error {
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	var n int
-	if err := tx.QueryRow("SELECT COUNT(*) FROM worktrees WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
+	if err := tx.QueryRow("SELECT COUNT(*) FROM worktree WHERE repo = ? AND name = ?", w.Repo, w.Name).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
@@ -116,11 +116,11 @@ func CreateInTask(st *sqlite.Store, w *Worktree, folder string) error {
 	}
 	var taskID string
 	var isTask bool
-	err = tx.QueryRow("SELECT id, is_task FROM tasks WHERE tmux_name = ?", w.Name).Scan(&taskID, &isTask)
+	err = tx.QueryRow("SELECT id, is_task FROM task WHERE tmux_name = ?", w.Name).Scan(&taskID, &isTask)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		taskID = qid.NewDisplayID()
-		if _, err := tx.Exec("INSERT INTO tasks (id, tmux_name, folder, is_task) VALUES (?, ?, ?, 1)", taskID, w.Name, folder); err != nil {
+		if _, err := tx.Exec("INSERT INTO task (id, tmux_name, folder, is_task) VALUES (?, ?, ?, 1)", taskID, w.Name, folder); err != nil {
 			return err
 		}
 	case err != nil:
@@ -129,7 +129,7 @@ func CreateInTask(st *sqlite.Store, w *Worktree, folder string) error {
 		return fmt.Errorf("a session called '%s' exists and isn't a task", w.Name)
 	}
 	id := qid.NewDisplayID()
-	if _, err := tx.Exec(`INSERT INTO worktrees
+	if _, err := tx.Exec(`INSERT INTO worktree
 		(id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, taskID, w.Repo, w.RepoName, w.Name, w.Path,
@@ -150,11 +150,11 @@ func Members(st *sqlite.Store, taskID string) ([]*Worktree, error) {
 }
 
 const columns = `id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at,
-	(SELECT COALESCE(number, 0) FROM tasks WHERE tasks.id = worktrees.task_id),
+	(SELECT COALESCE(number, 0) FROM task WHERE task.id = worktree.task_id),
 	COALESCE(last_activity_at, ''),
-	(SELECT tmux_name FROM tasks WHERE tasks.id = worktrees.task_id),
-	(SELECT folder FROM tasks WHERE tasks.id = worktrees.task_id),
-	(SELECT is_task FROM tasks WHERE tasks.id = worktrees.task_id)`
+	(SELECT tmux_name FROM task WHERE task.id = worktree.task_id),
+	(SELECT folder FROM task WHERE task.id = worktree.task_id),
+	(SELECT is_task FROM task WHERE task.id = worktree.task_id)`
 
 func scan(row interface{ Scan(...any) error }) (*Worktree, error) {
 	var w Worktree
@@ -175,7 +175,7 @@ func scan(row interface{ Scan(...any) error }) (*Worktree, error) {
 }
 
 func query(st *sqlite.Store, where string, args ...any) ([]*Worktree, error) {
-	rows, err := st.DB.Query("SELECT "+columns+" FROM worktrees "+where+" ORDER BY repo_name, name", args...)
+	rows, err := st.DB.Query("SELECT "+columns+" FROM worktree "+where+" ORDER BY repo_name, name", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +196,7 @@ func query(st *sqlite.Store, where string, args ...any) ([]*Worktree, error) {
 // bare name is an error that lists the matches.
 func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 	if repoName, bare, ok := strings.Cut(name, "/"); ok {
-		w, err := scan(st.DB.QueryRow("SELECT "+columns+" FROM worktrees WHERE repo_name = ? AND name = ?", repoName, bare))
+		w, err := scan(st.DB.QueryRow("SELECT "+columns+" FROM worktree WHERE repo_name = ? AND name = ?", repoName, bare))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("worktree '%s' not found", name)
 		}
@@ -233,14 +233,14 @@ func Delete(st *sqlite.Store, w *Worktree) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	if _, err := tx.Exec("DELETE FROM setup_runs WHERE worktree_id = ?", w.ID); err != nil {
+	if _, err := tx.Exec("DELETE FROM setup_run WHERE worktree_id = ?", w.ID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("DELETE FROM worktrees WHERE id = ?", w.ID); err != nil {
+	if _, err := tx.Exec("DELETE FROM worktree WHERE id = ?", w.ID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM tasks WHERE id = ?
-		AND NOT EXISTS (SELECT 1 FROM worktrees WHERE task_id = ?)`, w.TaskID, w.TaskID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM task WHERE id = ?
+		AND NOT EXISTS (SELECT 1 FROM worktree WHERE task_id = ?)`, w.TaskID, w.TaskID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -248,7 +248,7 @@ func Delete(st *sqlite.Store, w *Worktree) error {
 
 // SetArchived archives or brings back every worktree of a task.
 func SetArchived(st *sqlite.Store, taskID string, archived bool) error {
-	_, err := st.DB.Exec(`UPDATE worktrees SET archived = ? WHERE task_id = ?`, archived, taskID)
+	_, err := st.DB.Exec(`UPDATE worktree SET archived = ? WHERE task_id = ?`, archived, taskID)
 	return err
 }
 
@@ -256,7 +256,7 @@ func SetArchived(st *sqlite.Store, taskID string, archived bool) error {
 // the one recorded changes nothing.
 func Touch(st *sqlite.Store, taskID string, at time.Time) error {
 	stamp := sqlite.Stamp(at)
-	_, err := st.DB.Exec(`UPDATE worktrees SET last_activity_at = ?
+	_, err := st.DB.Exec(`UPDATE worktree SET last_activity_at = ?
 		WHERE task_id = ? AND (last_activity_at IS NULL OR last_activity_at < ?)`, stamp, taskID, stamp)
 	return err
 }

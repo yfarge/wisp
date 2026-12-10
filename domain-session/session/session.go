@@ -33,7 +33,7 @@ func Save(st *sqlite.Store, sessionID string, snap snapshot.Snapshot) (bool, err
 	}
 	if cur.Snapshot != nil && cur.Snapshot.Same(snap) && snap.Activity.Sub(cur.Snapshot.Activity) < activitySlack {
 		if cur.Stopped {
-			_, err := st.DB.Exec(`UPDATE tasks SET stopped = 0 WHERE id = ?`, sessionID)
+			_, err := st.DB.Exec(`UPDATE task SET stopped = 0 WHERE id = ?`, sessionID)
 			return false, err
 		}
 		return false, nil
@@ -42,7 +42,7 @@ func Save(st *sqlite.Store, sessionID string, snap snapshot.Snapshot) (bool, err
 	if err != nil {
 		return false, err
 	}
-	_, err = st.DB.Exec(`UPDATE tasks SET snapshot = ?, snapshot_at = ?, stopped = 0 WHERE id = ?`,
+	_, err = st.DB.Exec(`UPDATE task SET snapshot = ?, snapshot_at = ?, stopped = 0 WHERE id = ?`,
 		string(data), sqlite.Now(), sessionID)
 	return err == nil, err
 }
@@ -56,7 +56,7 @@ func MoveSnapshotDirs(tx sqlite.Tx, sessionID string, move func(dir string, agen
 	agentWindow func(window string) bool, window func(name string) string) (map[string]bool, error) {
 	agentPane := map[string]bool{}
 	var raw *string
-	if err := tx.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", sessionID).Scan(&raw); err != nil {
+	if err := tx.QueryRow("SELECT snapshot FROM task WHERE id = ?", sessionID).Scan(&raw); err != nil {
 		return nil, err
 	}
 	if raw != nil {
@@ -79,7 +79,7 @@ func MoveSnapshotDirs(tx sqlite.Tx, sessionID string, move func(dir string, agen
 			raw = &s
 		}
 	}
-	_, err := tx.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", raw, sessionID)
+	_, err := tx.Exec("UPDATE task SET snapshot = ? WHERE id = ?", raw, sessionID)
 	return agentPane, err
 }
 
@@ -97,7 +97,7 @@ func MarkGone(st *sqlite.Store, live map[string]bool, server string) error {
 		if r.Snapshot == nil || r.Stopped || live[r.ID] || r.Snapshot.Server != server {
 			continue
 		}
-		if _, err := st.DB.Exec(`UPDATE tasks SET stopped = 1 WHERE id = ?`, r.ID); err != nil {
+		if _, err := st.DB.Exec(`UPDATE task SET stopped = 1 WHERE id = ?`, r.ID); err != nil {
 			return err
 		}
 	}
@@ -117,7 +117,7 @@ func Get(st *sqlite.Store, id string) (Row, error) {
 func All(st *sqlite.Store) ([]Row, error) { return query(st, ``) }
 
 func query(st *sqlite.Store, where string, args ...any) ([]Row, error) {
-	rs, err := st.DB.Query(`SELECT id, tmux_name, folder, snapshot, COALESCE(snapshot_at, ''), stopped FROM tasks `+where, args...)
+	rs, err := st.DB.Query(`SELECT id, tmux_name, folder, snapshot, COALESCE(snapshot_at, ''), stopped FROM task `+where, args...)
 	if err != nil {
 		return nil, err
 	}

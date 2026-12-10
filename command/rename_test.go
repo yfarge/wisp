@@ -71,21 +71,24 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", string(snap), w.TaskID); err != nil {
+	if _, err := st.DB.Exec("UPDATE task SET snapshot = ? WHERE id = ?", string(snap), w.TaskID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO panes (id, task_id, resume_command, resume_cwd) VALUES ('p1', ?, '["claude"]', ?)`,
-		w.TaskID, w.Path); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id) VALUES ('p1', ?)`, w.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
+		VALUES ('p1', ?, 'p1', 'claude', '["claude"]', ?, ?)`, w.TaskID, w.Path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	return st, w.TaskID, folder
 }
 
-// failResumeMoves makes every update of a pane fail, so moving the resume
-// folders fails after the worktrees and the snapshot have moved.
+// failResumeMoves makes every update of an agent fail, so moving the
+// resume folders fails after the worktrees and the snapshot have moved.
 func failResumeMoves(t *testing.T, st *sqlite.Store) {
 	t.Helper()
-	if _, err := st.DB.Exec(`CREATE TRIGGER fail_pane_update BEFORE UPDATE ON panes BEGIN SELECT RAISE(ABORT, 'test'); END`); err != nil {
+	if _, err := st.DB.Exec(`CREATE TRIGGER fail_agent_update BEFORE UPDATE ON agent BEGIN SELECT RAISE(ABORT, 'test'); END`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -97,13 +100,13 @@ func recordsOf(t *testing.T, st *sqlite.Store, taskID string) string {
 	t.Helper()
 	var b strings.Builder
 	var name, folder, snap string
-	if err := st.DB.QueryRow("SELECT tmux_name, folder, snapshot FROM tasks WHERE id = ?", taskID).Scan(&name, &folder, &snap); err != nil {
+	if err := st.DB.QueryRow("SELECT tmux_name, folder, snapshot FROM task WHERE id = ?", taskID).Scan(&name, &folder, &snap); err != nil {
 		t.Fatal(err)
 	}
 	fmt.Fprintf(&b, "task %s %s %s\n", name, folder, snap)
 	for _, q := range []string{
-		"SELECT name || ' ' || path FROM worktrees WHERE task_id = ? ORDER BY id",
-		"SELECT id || ' ' || resume_cwd FROM panes WHERE task_id = ? ORDER BY id",
+		"SELECT name || ' ' || path FROM worktree WHERE task_id = ? ORDER BY id",
+		"SELECT id || ' ' || resume_cwd FROM agent WHERE task_id = ? ORDER BY id",
 	} {
 		rows, err := st.DB.Query(q, taskID)
 		if err != nil {

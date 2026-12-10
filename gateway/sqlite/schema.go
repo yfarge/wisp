@@ -155,4 +155,136 @@ ALTER TABLE panes ADD COLUMN title_set TEXT;
 -- name always replaces it.
 ALTER TABLE panes ADD COLUMN title_goal TEXT;
 `},
+	{9, "singular-table-names", `
+-- Every table is named for one row. RENAME keeps the rows and rewrites the
+-- foreign keys that point at the table. The indexes keep their names.
+-- status_events stays: a later migration drops it.
+ALTER TABLE tasks RENAME TO task;
+ALTER TABLE worktrees RENAME TO worktree;
+ALTER TABLE panes RENAME TO pane;
+ALTER TABLE events RENAME TO event;
+ALTER TABLE setup_runs RENAME TO setup_run;
+
+-- A tripwire for older wisps, which read their history from migrations: it
+-- holds the history plus a migration they don't know, so they refuse to
+-- open the database and their pickers see a newer schema. This build never
+-- reads it. The runner renamed the old migrations table to migration in
+-- this transaction, so any migrations table here is a stray an older wisp
+-- created before that.
+DROP TABLE IF EXISTS migrations;
+CREATE TABLE migrations (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+INSERT INTO migrations (id, name, applied_at) SELECT id, name, applied_at FROM migration;
+INSERT INTO migrations (id, name, applied_at)
+  VALUES (999, 'newer-wisp-singular-tables', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
+`},
+	{10, "agent-conversation-status", `
+-- A pane's agent, its conversations and its status move out of pane into
+-- tables of their own. pane keeps its columns until a later migration; no
+-- code reads the new tables yet.
+CREATE TABLE agent (
+  id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+  pane_id TEXT REFERENCES pane(id) ON DELETE SET NULL, harness TEXT NOT NULL,
+  owner_pid INTEGER, owner_started TEXT, resume_command TEXT, resume_cwd TEXT,
+  restore_state TEXT, started_at TEXT NOT NULL, ended_at TEXT);
+CREATE UNIQUE INDEX agent_open_pane ON agent(pane_id) WHERE ended_at IS NULL;
+CREATE TABLE conversation (
+  agent_id TEXT NOT NULL REFERENCES agent(id) ON DELETE CASCADE, session_id TEXT NOT NULL,
+  transcript_path TEXT, name TEXT, name_pending TEXT, name_set TEXT, name_checked_goal TEXT,
+  last_prompt TEXT, last_reply TEXT, recap TEXT, recap_at TEXT, started_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, session_id));
+CREATE TABLE status (
+  agent_id TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
+  setup_run_id INTEGER UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
+  status TEXT NOT NULL, reason TEXT, since TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 1,
+  CHECK ((agent_id IS NULL) <> (setup_run_id IS NULL)));
+CREATE TABLE status_history (
+  id INTEGER PRIMARY KEY, agent_id TEXT, setup_run_id INTEGER, pane_id TEXT, task TEXT,
+  at TEXT NOT NULL, from_status TEXT, to_status TEXT, reason TEXT, origin TEXT NOT NULL);
+CREATE INDEX status_history_at ON status_history(at);
+CREATE INDEX status_history_agent ON status_history(agent_id, at);
+
+-- The copy. The migration's time is written the way Stamp writes times:
+-- nanoseconds, UTC, so it sorts as text with the rest.
+--
+-- Every agent pane but a setup window becomes an agent with the pane's id,
+-- so old history maps without a lookup. It started at the earliest of its
+-- pane's first status event, its status's since and now: no later than the
+-- status it holds, so ending it at that status's time ends it. A pane with
+-- no tmux pane is stopped: its agent is ended, and keeps its resume record
+-- for restore.
+INSERT INTO agent (id, task_id, pane_id, harness, owner_pid, owner_started,
+  resume_command, resume_cwd, restore_state, started_at, ended_at)
+SELECT p.id, p.task_id, p.id, p.agent, p.owner_pid, p.owner_started,
+  p.resume_command, p.resume_cwd, p.restore_state,
+  MIN(COALESCE((SELECT MIN(e.at) FROM status_events e WHERE e.pane_id = p.id), strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'),
+    COALESCE(p.status_since, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z')),
+  CASE WHEN p.tmux_pane IS NULL THEN strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z' END
+FROM pane p
+WHERE p.agent IS NOT NULL AND p.agent <> 'setup';
+
+-- One conversation per agent whose pane has a session id. Its title
+-- columns become name columns.
+INSERT INTO conversation (agent_id, session_id, transcript_path, name, name_pending,
+  name_set, name_checked_goal, last_prompt, last_reply, recap, recap_at, started_at)
+SELECT a.id, p.agent_session_id, p.transcript_path, p.title, p.title_pending,
+  p.title_set, p.title_goal, p.last_prompt, p.last_reply, p.recap, p.recap_at, a.started_at
+FROM agent a JOIN pane p ON p.id = a.pane_id
+WHERE p.agent_session_id IS NOT NULL;
+
+-- One status per agent whose pane has one. Setup windows' statuses aren't
+-- copied: a running one reports again at its next change.
+INSERT INTO status (agent_id, status, reason, since, seen)
+SELECT a.id, p.status, p.reason,
+  COALESCE(p.status_since, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'), p.seen
+FROM agent a JOIN pane p ON p.id = a.pane_id
+WHERE p.status IS NOT NULL;
+
+-- Every status event, keyed to its pane's agent where there is one. Rows of
+-- deleted panes keep their pane id with no agent.
+INSERT INTO status_history (id, agent_id, pane_id, task, at, from_status, to_status, reason, origin)
+SELECT e.id, a.id, e.pane_id, e.task, e.at, e.from_status, e.to_status, e.reason, e.source
+FROM status_events e LEFT JOIN agent a ON a.id = e.pane_id;
+`},
+	{11, "pane-columns-moved", `
+-- pane keeps only its own columns: the rest moved to agent, conversation
+-- and status in migration 10. SQLite's way to drop columns: build the new
+-- table, copy the rows with their rowids (the picker lists panes in rowid
+-- order), drop the old one and rename the new one. The runner has foreign
+-- keys off, so dropping pane doesn't set agent.pane_id to NULL; agent's
+-- reference names pane, which is the new table once it's renamed.
+CREATE TABLE pane_new (
+  id        TEXT PRIMARY KEY,               -- tmux option @ws_pane
+  task_id   TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+  tmux_pane TEXT,                           -- %N while live
+  window    TEXT
+);
+INSERT INTO pane_new (rowid, id, task_id, tmux_pane, window)
+  SELECT rowid, id, task_id, tmux_pane, window FROM pane;
+DROP TABLE pane;
+ALTER TABLE pane_new RENAME TO pane;
+CREATE INDEX panes_task ON pane(task_id);
+
+-- Its rows were copied to status_history in migration 10.
+DROP TABLE status_events;
+
+-- A setup run records the window it runs in, so a setup window finds its
+-- latest run without reading history. Earlier runs take the pane of their
+-- newest history row.
+ALTER TABLE setup_run ADD COLUMN pane_id TEXT;
+UPDATE setup_run SET pane_id = (
+  SELECT h.pane_id FROM status_history h WHERE h.setup_run_id = setup_run.id
+  ORDER BY h.at DESC, h.id DESC LIMIT 1);
+
+-- LastUsed, and Events for a pane with no agent or run, read a pane's history.
+CREATE INDEX status_history_pane ON status_history(pane_id, at);
+
+-- Every status read finds each pane's agent (agent.LatestOf), and a resume
+-- finds its conversation's agent by session id.
+CREATE INDEX agent_pane ON agent(pane_id, ended_at);
+CREATE INDEX conversation_session ON conversation(session_id);
+`},
 }

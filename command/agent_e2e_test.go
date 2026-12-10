@@ -304,8 +304,8 @@ func (s *sandbox) succeededSetups(taskName, repo string) int {
 	}
 	defer st.Close()
 	var n int
-	err = st.DB.QueryRow(`SELECT COUNT(*) FROM setup_runs WHERE exit_code = 0 AND worktree_id =
-		(SELECT id FROM worktrees WHERE repo_name = ? AND task_id = (SELECT id FROM tasks WHERE tmux_name = ?))`,
+	err = st.DB.QueryRow(`SELECT COUNT(*) FROM setup_run WHERE exit_code = 0 AND worktree_id =
+		(SELECT id FROM worktree WHERE repo_name = ? AND task_id = (SELECT id FROM task WHERE tmux_name = ?))`,
 		repo, taskName).Scan(&n)
 	if err != nil {
 		s.t.Fatal(err)

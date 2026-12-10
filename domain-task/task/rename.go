@@ -30,7 +30,7 @@ func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newSession 
 	var out []string
 	for _, m := range members {
 		var n int
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM worktrees WHERE ((repo = ? AND repo != '') OR repo_name = ?) AND name = ? AND id != ?", m.Repo, m.RepoName, newName, m.ID).Scan(&n); err != nil {
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM worktree WHERE ((repo = ? AND repo != '') OR repo_name = ?) AND name = ? AND id != ?", m.Repo, m.RepoName, newName, m.ID).Scan(&n); err != nil {
 			// Can't tell, so refuse rather than risk a clash.
 			return append(out, fmt.Sprintf("couldn't check %s/%s for a clash: %v", m.RepoName, newName, err))
 		}
@@ -39,14 +39,14 @@ func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newSession 
 		}
 	}
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE tmux_name = ? AND id != ?", newSession, members[0].TaskID).Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE tmux_name = ? AND id != ?", newSession, members[0].TaskID).Scan(&n); err != nil {
 		return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newSession, err))
 	}
 	if n > 0 {
 		out = append(out, fmt.Sprintf("a session called %s already exists", newSession))
 	}
 	if !members[0].InTask {
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE tmux_name = ? AND is_task = 1", newName).Scan(&n); err != nil {
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE tmux_name = ? AND is_task = 1", newName).Scan(&n); err != nil {
 			return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newName, err))
 		}
 		if n > 0 {
@@ -63,7 +63,7 @@ func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newSession 
 // the snapshot's pane folders (session.MoveSnapshotDirs) and the resume
 // folders (agent.MoveResumeDirs) in the same transaction.
 func Rename(tx sqlite.Tx, taskID, newName, newSession, oldFolder, newFolder string) error {
-	rows, err := tx.Query("SELECT id, path FROM worktrees WHERE task_id = ?", taskID)
+	rows, err := tx.Query("SELECT id, path FROM worktree WHERE task_id = ?", taskID)
 	if err != nil {
 		return err
 	}
@@ -82,10 +82,10 @@ func Rename(tx sqlite.Tx, taskID, newName, newSession, oldFolder, newFolder stri
 	}
 	rows.Close()
 	for id, p := range paths {
-		if _, err := tx.Exec("UPDATE worktrees SET name = ?, path = ? WHERE id = ?", newName, MovePath(p, oldFolder, newFolder), id); err != nil {
+		if _, err := tx.Exec("UPDATE worktree SET name = ?, path = ? WHERE id = ?", newName, MovePath(p, oldFolder, newFolder), id); err != nil {
 			return err
 		}
 	}
-	_, err = tx.Exec("UPDATE tasks SET tmux_name = ?, folder = ? WHERE id = ?", newSession, newFolder, taskID)
+	_, err = tx.Exec("UPDATE task SET tmux_name = ?, folder = ? WHERE id = ?", newSession, newFolder, taskID)
 	return err
 }

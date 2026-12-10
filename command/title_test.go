@@ -69,7 +69,7 @@ func TestAnAgentNamesItsConversationOnTheUsersNextMessage(t *testing.T) {
 	if got := sessionTitle(t, s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`)); got != "Notification layout" {
 		t.Errorf("the next message's hook set %q", got)
 	}
-	if got := s.paneColumn(pane, "title"); got != "Notification layout" {
+	if got := s.conversationColumn(pane, "name"); got != "Notification layout" {
 		t.Errorf("the picker shows %q", got)
 	}
 	if again := s.claudeHook(pane, "UserPromptSubmit", `"prompt":"and again"`); again != "" {

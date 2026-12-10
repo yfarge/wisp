@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/domain-agent/agent"
+	"wisp/domain-agent/conversation"
 	"wisp/domain-session/pane"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
@@ -18,10 +19,12 @@ import (
 )
 
 // paneStatus is a wisp pane's status, read with wisp info's sibling: the
-// database.
+// database. It's the status of the pane's open agent.
 func (s *sandbox) paneStatus(tmuxPane string) string {
 	s.t.Helper()
-	out, err := s.try(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(status, '') FROM panes WHERE tmux_pane = '"+tmuxPane+"'")
+	out, err := s.try(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE((SELECT s.status FROM status s "+
+		"JOIN agent a ON a.id = s.agent_id JOIN pane p ON p.id = a.pane_id "+
+		"WHERE a.ended_at IS NULL AND p.tmux_pane = '"+tmuxPane+"'), '')")
 	if err != nil {
 		s.t.Fatalf("sqlite3: %v\n%s", err, out)
 	}
@@ -116,7 +119,7 @@ func checkSees(t *testing.T, agentJSON string) (*sandbox, string, string) {
 	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE panes SET status_since = '2026-01-01T00:00:00Z'")
+	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
 	return s, pane, s.statusLine()
 }
 
@@ -160,12 +163,15 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.Save(st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
+	if _, err := agent.Start(st, "p1", w.TaskID, "claude", agent.SourceStartup, "A"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conversation.New(st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
 		t.Fatal(err)
 	}
 
 	noProc := func(int) ([]string, string) { return nil, "" }
-	learnAgent(st, "p1", claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
+	learnAgent(st, "p1", w.TaskID, claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
 	if got, _ := agent.Get(st, "p1"); got != (agent.Info{SessionID: "B"}) {
 		t.Errorf("agent = %+v, want only B's id", got)
 	}
@@ -189,8 +195,7 @@ func TestSessionStartReadsTheResumedConversationsTitle(t *testing.T) {
 	if out, err := hook.CombinedOutput(); err != nil {
 		t.Fatalf("wisp hook: %v\n%s", err, out)
 	}
-	out := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(title, '') FROM panes WHERE tmux_pane = '"+pane+"'")
-	if out != "Older work" {
+	if out := s.conversationColumn(pane, "name"); out != "Older work" {
 		t.Errorf("title = %q, want Older work", out)
 	}
 }
@@ -217,10 +222,222 @@ func (s *sandbox) inPane(pane string, args ...string) {
 	}
 }
 
-// paneColumn reads a column of the pane's row in the database.
-func (s *sandbox) paneColumn(tmuxPane, column string) string {
+// agentColumn reads a column of the pane's open agent in the database.
+func (s *sandbox) agentColumn(tmuxPane, column string) string {
 	s.t.Helper()
-	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE("+column+", '') FROM panes WHERE tmux_pane = '"+tmuxPane+"'")
+	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(a."+column+", '') FROM agent a "+
+		"JOIN pane p ON p.id = a.pane_id WHERE a.ended_at IS NULL AND p.tmux_pane = '"+tmuxPane+"'")
+}
+
+// conversationColumn reads a column of the conversation the pane's open
+// agent is in.
+func (s *sandbox) conversationColumn(tmuxPane, column string) string {
+	s.t.Helper()
+	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(c."+column+", '') FROM conversation c "+
+		"JOIN agent a ON a.id = c.agent_id JOIN pane p ON p.id = a.pane_id "+
+		"WHERE a.ended_at IS NULL AND p.tmux_pane = '"+tmuxPane+"' ORDER BY c.started_at DESC LIMIT 1")
+}
+
+// A pane's agent follows Claude's SessionStart: /clear and compaction keep
+// it, a fresh start ends it and begins another.
+func TestSessionStartKeepsOrReplacesThePanesAgent(t *testing.T) {
+	s, pane := titleSandbox(t, "")
+	first := s.agentColumn(pane, "id")
+	if first == "" || s.agentColumn(pane, "harness") != "claude" {
+		t.Fatalf("after a fresh start, the pane's agent = %q (%s)", first, s.agentColumn(pane, "harness"))
+	}
+	s.claudeHook(pane, "SessionStart", `"source":"clear"`)
+	s.claudeHook(pane, "SessionStart", `"source":"compact"`)
+	if got := s.agentColumn(pane, "id"); got != first {
+		t.Errorf("after /clear and compaction, the pane's agent = %q, want %s", got, first)
+	}
+
+	s.claudeHook(pane, "SessionStart", `"source":"startup"`)
+	second := s.agentColumn(pane, "id")
+	if second == "" || second == first {
+		t.Errorf("after a fresh start, the pane's agent = %q, want a new one", second)
+	}
+	db := s.path("state/wisp/wisp.db")
+	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(ended_at, '') FROM agent WHERE id = '"+first+"'"); got == "" {
+		t.Errorf("the first agent didn't end")
+	}
+	// The new agent's history starts with it.
+	out, err := s.wisp(s.home, "explain", pane)
+	if n := strings.Count(out, " → "); err != nil || n != 1 {
+		t.Errorf("wisp explain after a fresh start = %v\n%s\nwant only the new agent's one change", err, out)
+	}
+}
+
+// A status is held by the pane's agent. A report naming no harness in a
+// pane with no agent starts one; clearing a pane with no agent clears
+// nothing and starts none.
+func TestAReportInAPaneWithNoAgentStartsOne(t *testing.T) {
+	s := newSandbox(t, "")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("feat", "backend:terminal")
+	if out, err := s.wisp(s.home, "pane", "status", "none", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status none: %v\n%s", err, out)
+	}
+	if got := s.agentColumn(pane, "id"); got != "" {
+		t.Errorf("clearing the status started agent %s", got)
+	}
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status working: %v\n%s", err, out)
+	}
+	if s.agentColumn(pane, "id") == "" || s.paneStatus(pane) != "working" {
+		t.Errorf("after a report, agent %q with status %q; want an agent working", s.agentColumn(pane, "id"), s.paneStatus(pane))
+	}
+}
+
+// openAgents counts a pane's open agents.
+func (s *sandbox) openAgents(paneID string) string {
+	s.t.Helper()
+	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"),
+		"SELECT COUNT(*) FROM agent WHERE ended_at IS NULL AND pane_id = '"+paneID+"'")
+}
+
+// agentRow reads columns of an agent by its id.
+func (s *sandbox) agentRow(id, columns string) string {
+	s.t.Helper()
+	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT "+columns+" FROM agent WHERE id = '"+id+"'")
+}
+
+// Quitting Claude ends its agent, keeping its resume record; /clear's
+// SessionEnd doesn't, since the same agent goes on.
+func TestSessionEndEndsTheAgentButClearDoesNot(t *testing.T) {
+	s, pane := titleSandbox(t, "")
+	id := s.agentColumn(pane, "id")
+	wsPane := s.agentColumn(pane, "pane_id")
+	s.sql(`UPDATE agent SET resume_command = '["claude","--resume","C"]' WHERE id = ?`, id)
+
+	s.claudeHook(pane, "SessionEnd", `"reason":"clear"`)
+	if got := s.agentColumn(pane, "id"); got != id {
+		t.Fatalf("after /clear's SessionEnd, the pane's agent = %q, want %s open", got, id)
+	}
+
+	s.claudeHook(pane, "SessionEnd", `"reason":"prompt_input_exit"`)
+	if got := s.openAgents(wsPane); got != "0" {
+		t.Errorf("after quitting, the pane has %s open agents, want none", got)
+	}
+	if got := s.agentRow(id, "ended_at IS NOT NULL, resume_command"); got != `1|["claude","--resume","C"]` {
+		t.Errorf("the quit agent: %q, want it ended with its resume record", got)
+	}
+}
+
+// /resume inside Claude ends its session and starts another: the same
+// agent goes on, even in a conversation wisp doesn't know.
+func TestSessionEndForAResumeKeepsTheAgent(t *testing.T) {
+	s, pane := titleSandbox(t, "")
+	id := s.agentColumn(pane, "id")
+	s.claudeHook(pane, "SessionEnd", `"reason":"resume"`)
+	s.claudeHook(pane, "SessionStart", `"source":"resume","session_id":"unknown"`)
+	if got := s.agentColumn(pane, "id"); got != id {
+		t.Errorf("after /resume, the pane's agent = %q, want %s", got, id)
+	}
+}
+
+// You quit Claude in one pane and resume its conversation in another: it's
+// the same agent, now in the other pane, with its history.
+func TestResumeInAnotherPaneReopensTheQuitAgent(t *testing.T) {
+	s, p := titleSandbox(t, "")
+	id := s.agentColumn(p, "id")
+	started := s.agentRow(id, "started_at")
+	s.claudeHook(p, "UserPromptSubmit", `"prompt":"go on"`) // a status change in p
+	s.claudeHook(p, "SessionEnd", `"reason":"prompt_input_exit"`)
+
+	q := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", p)
+	s.claudeHook(q, "SessionStart", `"source":"resume"`)
+
+	if got := s.agentColumn(q, "id"); got != id {
+		t.Fatalf("after resuming in another pane, its agent = %q, want %s", got, id)
+	}
+	qID := s.tmux("display-message", "-p", "-t", q, "#{@ws_pane}")
+	if got := s.agentRow(id, "pane_id || ' ' || started_at || ' ' || (ended_at IS NULL)"); got != qID+" "+started+" 1" {
+		t.Errorf("the agent: %q, want open in %s since %s", got, qID, started)
+	}
+	// Its history in p goes along: wisp explain shows it in q.
+	pID := s.tmux("display-message", "-p", "-t", p, "#{@ws_pane}")
+	db := s.path("state/wisp/wisp.db")
+	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) > 0 FROM status_history WHERE agent_id = '"+id+"' AND pane_id = '"+pID+"'"); got != "1" {
+		t.Errorf("the agent's history has no rows from the pane it left")
+	}
+	out, err := s.wisp(s.home, "explain", q)
+	if err != nil || !strings.Contains(out, "hook   idle → working") {
+		t.Errorf("wisp explain %s = %v\n%s\nwant the history from the pane it left", q, err, out)
+	}
+}
+
+// The 5-second check finds a Claude that exited without SessionEnd and
+// ends its agent. A pane that's gone, as when tmux dies, ends its agent
+// too.
+func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("feat", "backend:terminal")
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	id := s.agentColumn(pane, "id")
+	s.sql("UPDATE agent SET started_at = '2025-01-01T00:00:00.000000000Z' WHERE id = ?", id)
+	// An agent started after the status the check reads isn't the one
+	// that exited.
+	later := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", pane)
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", later); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	laterID := s.agentColumn(later, "id")
+	session := "(SELECT id FROM task WHERE tmux_name = 'feat')"
+	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
+	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('gone', " + session + ", 'gone', 'claude', '2026-01-01T00:00:00.000000000Z')")
+	s.sql("INSERT INTO status (agent_id, status, since) VALUES ('gone', 'working', '2026-01-01T00:00:00Z')")
+	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
+	s.write("bin/claude", "#!/bin/sh\necho '[]'\n") // no Claude runs
+
+	s.statusLine()
+	if got := s.agentRow(id, "ended_at IS NOT NULL"); got != "1" {
+		t.Errorf("the exited Claude's agent ended: %s, want 1", got)
+	}
+	wsPane := s.tmux("display-message", "-p", "-t", pane, "#{@ws_pane}")
+	if got := s.openAgents(wsPane); got != "0" {
+		t.Errorf("the pane has %s open agents after the check, want none", got)
+	}
+	if got := s.agentRow(laterID, "ended_at IS NULL"); got != "1" {
+		t.Errorf("an agent started after the status the check read ended")
+	}
+	// A gone pane's harness went with it: restore reopens its agent.
+	if got := s.agentRow("gone", "ended_at IS NOT NULL"); got != "1" {
+		t.Errorf("the gone pane's agent is still open")
+	}
+}
+
+// A harness that reports by hand gets an agent in its pane, named by it.
+func TestAHarnessReportingByHandGetsAnAgent(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("feat", "backend:terminal")
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "omp", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	id := s.agentColumn(pane, "id")
+	if id == "" || s.agentColumn(pane, "harness") != "omp" {
+		t.Fatalf("the pane's agent = %q (%s), want an omp agent", id, s.agentColumn(pane, "harness"))
+	}
+	if out, err := s.wisp(s.home, "pane", "status", "idle", "--agent", "omp", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	if got := s.agentColumn(pane, "id"); got != id {
+		t.Errorf("a second report gave agent %q, want %s kept", got, id)
+	}
 }
 
 // An agent that clears its own resume command (set-resume --clear) isn't
@@ -230,12 +447,13 @@ func TestSetResumeClearStaysCleared(t *testing.T) {
 	if out, err := s.wisp(s.home, "pane", "status", "idle", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	s.sql("UPDATE panes SET agent_session_id = 's1' WHERE tmux_pane = ?", pane)
+	s.sql(`INSERT INTO conversation (agent_id, session_id, started_at) SELECT a.id, 's1', ? FROM agent a
+		JOIN pane p ON p.id = a.pane_id WHERE a.ended_at IS NULL AND p.tmux_pane = ?`, sqlite.Now(), pane)
 	s.inPane(pane, "pane", "set-resume", "--", "claude", "--resume", "s1")
 	s.inPane(pane, "pane", "set-resume", "--clear")
 
 	s.statusLine()
-	if got := s.paneColumn(pane, "resume_command"); got != "" {
+	if got := s.agentColumn(pane, "resume_command"); got != "" {
 		t.Errorf("resume command = %s, want none", got)
 	}
 }
@@ -257,16 +475,16 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 	if _, err := s.wisp(s.home, "pane", "register", pane); err != nil {
 		t.Fatal(err)
 	}
-	session := "(SELECT id FROM tasks WHERE tmux_name = 'feat')"
-	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
-	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
+	session := "(SELECT id FROM task WHERE tmux_name = 'feat')"
+	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
+	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
 
 	s.statusLine()
 	db := s.path("state/wisp/wisp.db")
-	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM panes WHERE tmux_pane = '"+pane+"'"); got == "old" || strings.Contains(got, "\n") {
+	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM pane WHERE tmux_pane = '"+pane+"'"); got == "old" || strings.Contains(got, "\n") {
 		t.Errorf("rows at %s: %q, want only the live pane's", pane, got)
 	}
-	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM panes WHERE id = 'gone'"); got != "" {
+	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM pane WHERE id = 'gone'"); got != "" {
 		t.Errorf("gone pane still at %s", got)
 	}
 }
@@ -330,12 +548,62 @@ func TestAPrintRunInsideAPaneLeavesItsStatusAlone(t *testing.T) {
 	if got := s.paneStatus(pane); got != "working" {
 		t.Errorf("after a -p run, status = %q, want working", got)
 	}
-	if got := s.paneColumn(pane, "agent_session_id"); got != "" {
+	if got := s.conversationColumn(pane, "session_id"); got != "" {
 		t.Errorf("after a -p run, conversation = %q, want none", got)
 	}
 
 	claudeRun() // the pane's own agent ending its turn does count
 	if got := s.paneStatus(pane); got != "done" {
 		t.Errorf("after the agent's Stop, status = %q, want done", got)
+	}
+}
+
+// A pane that dies takes its agent's harness with it: its agent ends, and
+// resuming its conversation in another pane reopens it there.
+func TestAGonePanesAgentIsReopenedByAResumeInAnotherPane(t *testing.T) {
+	s := newSandbox(t, "")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	p := s.pane("feat", "backend:terminal")
+	s.write("c.jsonl", "")
+	s.claudeHook(p, "SessionStart", `"source":"startup"`)
+	id := s.agentColumn(p, "id")
+	if id == "" {
+		t.Fatal("no agent after SessionStart")
+	}
+	q := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", p)
+	s.tmux("kill-pane", "-t", p)
+
+	s.statusLine()
+	if got := s.agentRow(id, "ended_at IS NOT NULL"); got != "1" {
+		t.Fatalf("the dead pane's agent ended: %s, want 1", got)
+	}
+	s.claudeHook(q, "SessionStart", `"source":"resume"`)
+	if got := s.agentColumn(q, "id"); got != id {
+		t.Errorf("after resuming its conversation in another pane, the agent = %q, want %s", got, id)
+	}
+}
+
+// Claude quit and its SessionEnd ended its agent, but the check's list
+// of running Claudes still shows it. The check then reopens that agent
+// rather than start an empty one in its conversation.
+func TestTheCheckReopensTheEndedAgentOfTheConversationItSees(t *testing.T) {
+	s, pane := agentInPane(t, `\"status\": \"busy\", \"sessionId\": \"S\"`)
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	id := s.agentColumn(pane, "id")
+	s.sql(`INSERT INTO conversation (agent_id, session_id, started_at) VALUES (?, 'S', ?)`, id, sqlite.Now())
+	if out, err := s.wisp(s.home, "pane", "status", "none", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status none: %v\n%s", err, out)
+	}
+	s.sql(`UPDATE agent SET ended_at = ? WHERE id = ?`, sqlite.Now(), id)
+
+	s.statusLine()
+	if got := s.agentColumn(pane, "id"); got != id {
+		t.Errorf("after the check, the pane's agent = %q, want %s reopened", got, id)
 	}
 }

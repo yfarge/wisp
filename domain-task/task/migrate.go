@@ -49,16 +49,16 @@ func (m Move) Window(name string) string {
 // is left marked unfinished (FinishMigrate clears it): its settings and
 // session are still to do.
 func Migrate(tx sqlite.Tx, taskID string, m Move, e eventlog.Event) error {
-	paths, err := idsAnd(tx.Query("SELECT id, path FROM worktrees WHERE task_id = ?", taskID))
+	paths, err := idsAnd(tx.Query("SELECT id, path FROM worktree WHERE task_id = ?", taskID))
 	if err != nil {
 		return err
 	}
 	for id, p := range paths {
-		if _, err := tx.Exec("UPDATE worktrees SET path = ? WHERE id = ?", m.Path(p, false), id); err != nil {
+		if _, err := tx.Exec("UPDATE worktree SET path = ? WHERE id = ?", m.Path(p, false), id); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE tasks SET tmux_name = ?, folder = ?, is_task = 1, migrate_finish = 1
+	if _, err := tx.Exec(`UPDATE task SET tmux_name = ?, folder = ?, is_task = 1, migrate_finish = 1
 		WHERE id = ?`, m.Name, m.Folder, taskID); err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ type MigrateState struct {
 // GetMigrateState reads a task's migrate progress.
 func GetMigrateState(st *sqlite.Store, taskID string) (MigrateState, error) {
 	var m MigrateState
-	err := st.DB.QueryRow("SELECT migrate_rebuild, migrate_finish, COALESCE(migrate_name, '') FROM tasks WHERE id = ?", taskID).
+	err := st.DB.QueryRow("SELECT migrate_rebuild, migrate_finish, COALESCE(migrate_name, '') FROM task WHERE id = ?", taskID).
 		Scan(&m.Rebuild, &m.Finish, &m.Name)
 	return m, err
 }
@@ -105,27 +105,27 @@ func GetMigrateState(st *sqlite.Store, taskID string) (MigrateState, error) {
 // SetMigrateName records the name a task is moving under, before anything
 // moves.
 func SetMigrateName(st *sqlite.Store, taskID, name string) error {
-	_, err := st.DB.Exec("UPDATE tasks SET migrate_name = ? WHERE id = ?", name, taskID)
+	_, err := st.DB.Exec("UPDATE task SET migrate_name = ? WHERE id = ?", name, taskID)
 	return err
 }
 
 // SetMigrateRebuild marks a task's session to be built again once the task
 // has moved: migrate is about to stop it.
 func SetMigrateRebuild(st *sqlite.Store, taskID string) error {
-	_, err := st.DB.Exec("UPDATE tasks SET migrate_rebuild = 1 WHERE id = ?", taskID)
+	_, err := st.DB.Exec("UPDATE task SET migrate_rebuild = 1 WHERE id = ?", taskID)
 	return err
 }
 
 // FinishMigrate clears a task's migrate progress: its move is done.
 func FinishMigrate(st *sqlite.Store, taskID string) error {
-	_, err := st.DB.Exec("UPDATE tasks SET migrate_rebuild = 0, migrate_finish = 0, migrate_name = NULL WHERE id = ?", taskID)
+	_, err := st.DB.Exec("UPDATE task SET migrate_rebuild = 0, migrate_finish = 0, migrate_name = NULL WHERE id = ?", taskID)
 	return err
 }
 
 // MigrateUnfinished lists the tasks whose records moved and whose move
 // isn't finished.
 func MigrateUnfinished(st *sqlite.Store) ([]string, error) {
-	rows, err := st.DB.Query("SELECT id FROM tasks WHERE migrate_finish = 1 ORDER BY tmux_name")
+	rows, err := st.DB.Query("SELECT id FROM task WHERE migrate_finish = 1 ORDER BY tmux_name")
 	if err != nil {
 		return nil, err
 	}

@@ -155,12 +155,30 @@ func tagPanes(st *sqlite.Store, session string) {
 }
 
 // report applies a status change to the pane target, updates the window's
-// icon, and, when asked, notifies after notifyDelay. Panes outside wisp
-// sessions are left alone.
+// icon, and, when asked, notifies after notifyDelay. A status is held by
+// the pane's agent, so a change in a pane with no open agent starts one,
+// named by the harness the change names, if any: wisp missed its
+// SessionStart, or the harness reports by hand. A setup window's status is
+// its setup run's. Panes outside wisp sessions are left alone.
 func report(st *sqlite.Store, target string, c status.Change, notifyChange bool) (bool, error) {
+	return reportFrom(st, target, c, notifyChange, agent.SourceHook, "")
+}
+
+// reportFrom is report, with the source and the harness's conversation
+// that agent.Start gets when the change needs the pane's agent.
+func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange bool, source, conversationID string) (bool, error) {
 	p, err := registerPane(st, target)
 	if err != nil || p.WsPane == "" {
 		return false, err
+	}
+	if c.SetupRunID == 0 {
+		if c.Status != status.None {
+			if _, err := agent.Start(st, p.WsPane, p.WsSession, c.Agent, source, conversationID); err != nil {
+				return false, err
+			}
+		} else if _, open, err := agent.Current(st, p.WsPane); err != nil || !open {
+			return false, err // a pane with no agent has no status to clear
+		}
 	}
 	c.PaneID, c.SessionID, c.TmuxPane, c.Window = p.WsPane, p.WsSession, p.ID, p.Window
 	if c.Status == status.Done && p.Looking {
@@ -238,6 +256,7 @@ func RunHook(args []string) {
 	// status but may change the conversation.
 	switch event {
 	case "SessionStart":
+		startClaude(st, target, in)
 		recordClaude(st, target, in)
 	case "CwdChanged":
 		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
@@ -261,9 +280,17 @@ func RunHook(args []string) {
 		return
 	}
 
+	// Claude quit: its agent ends. /clear and /resume end a session too,
+	// but the same agent goes on in another conversation.
+	if event == "SessionEnd" && in.Reason != "clear" && in.Reason != "resume" && in.AgentType == "" {
+		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
+			logErr("ending the agent of "+p.WsPane, agent.End(st, p.WsPane, time.Now()))
+		}
+	}
+
 	if event == "UserPromptSubmit" {
 		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
-			applyTitle(st, p.WsPane, os.Stdout)
+			applyTitle(st, p.WsSession, p.WsPane, os.Stdout)
 		}
 	}
 
@@ -285,9 +312,25 @@ func RunHook(args []string) {
 		case in.TranscriptPath != "":
 			logErr("saving the transcript", conversation.SaveTranscript(st, p.WsPane, info))
 		default:
-			logErr("saving the agent", agent.Save(st, p.WsPane, info))
+			logErr("recording the conversation", conversation.New(st, p.WsPane, info))
 		}
 	}
+}
+
+// startClaude records, on SessionStart, that Claude started in the pane:
+// Claude's source says whether it's the pane's agent going on (/clear,
+// compaction, a resume) or a new one. A subagent's SessionStart isn't the
+// pane's agent's.
+func startClaude(st *sqlite.Store, target string, in claude.Input) {
+	if in.AgentType != "" {
+		return
+	}
+	p, err := registerPane(st, target)
+	if err != nil || p.WsPane == "" {
+		return
+	}
+	_, err = agent.Start(st, p.WsPane, p.WsSession, "claude", in.Source, in.SessionID)
+	logErr("starting the agent of "+p.WsPane, err)
 }
 
 // spawnNotify starts a detached `wisp _notify`, which waits notifyDelay and
@@ -409,24 +452,34 @@ func check(st *sqlite.Store, now time.Time) {
 	// done: the check's done is an Esc you pressed; a turn that ends on its
 	// own reports done through the Stop hook.
 	// from is the status the correction was decided from: a hook that
-	// wrote since wins.
-	set := func(p tmux.Pane, from status.Expect, s status.Status, reason string) {
+	// wrote since wins. A pane with no open agent gets one as a resume of
+	// the Claude's conversation, as learnAgent would: Claude may have quit
+	// since `claude agents` listed it, and its agent ended.
+	set := func(p tmux.Pane, a claude.Agent, from status.Expect, s status.Status, reason string) {
 		if s == status.Done && p.Active && tmux.FocusedSessions()[p.Session] {
 			s = status.Idle
 		}
 		notify := from.Status != status.None && s == status.NeedsYou
-		_, err := report(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck, Expect: &from}, notify)
+		_, err := reportFrom(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck, Expect: &from},
+			notify, agent.SourceCheck, a.SessionID)
 		logErr("correcting pane "+p.ID, err)
 	}
 
 	// Panes that are gone lose their %N, which tmux hands out again after
 	// a restart, with or without a status: `wisp explain %N` must find the
-	// pane there now.
+	// pane there now. Their harness went with them, so their agent ends:
+	// restore reopens it, and so does resuming its conversation elsewhere.
+	// Only an agent started by now ends, not one started in the pane since
+	// tmux was listed.
+	detach := func(row *status.Pane) {
+		logErr("detaching pane "+row.ID, status.Detach(st, row.ID, status.SourceCheck))
+		logErr("ending the agent of "+row.ID, agent.End(st, row.ID, now))
+		refreshIcon(st, row.Window)
+	}
 	placed, _ := status.Placed(st)
 	for _, row := range placed {
 		if lp, ok := live[row.TmuxPane]; !ok || lp.WsPane != row.ID {
-			logErr("detaching pane "+row.ID, status.Detach(st, row.ID, status.SourceCheck))
-			refreshIcon(st, row.Window)
+			detach(row)
 		}
 	}
 
@@ -435,8 +488,7 @@ func check(st *sqlite.Store, now time.Time) {
 	for _, row := range known {
 		lp, ok := live[row.TmuxPane]
 		if !ok || lp.WsPane != row.ID {
-			logErr("detaching pane "+row.ID, status.Detach(st, row.ID, status.SourceCheck))
-			refreshIcon(st, row.Window)
+			detach(row)
 			continue
 		}
 		seen[lp.ID] = true
@@ -453,19 +505,26 @@ func check(st *sqlite.Store, now time.Time) {
 		read := status.Expect{Status: row.Status, Since: row.StatusSince}
 		a, ok := byPane[lp.ID]
 		if !ok { // Claude exited without SessionEnd
-			_, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
+			// Its pane is still here, so this isn't tmux dying (those panes
+			// are detached above): Claude quit, and its agent ends: the one
+			// that had the status read, not one started since. A hook that
+			// wrote since wins.
+			changed, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
 			logErr("clearing pane "+lp.ID, err)
+			if changed {
+				logErr("ending the agent of "+row.ID, agent.End(st, row.ID, read.Since))
+			}
 			continue
 		}
 		if s, reason, change := status.Correct(row.Status, row.Reason, a); change {
-			set(lp, read, s, reason)
+			set(lp, a, read, s, reason)
 		}
 	}
 	// Claudes wisp has no status for, like ones started before the hooks.
 	for id, a := range byPane {
 		if !seen[id] {
 			if s, reason, change := status.Correct(status.None, "", a); change {
-				set(live[id], status.Expect{Status: status.None}, s, reason)
+				set(live[id], a, status.Expect{Status: status.None}, s, reason)
 			}
 		}
 	}
@@ -488,7 +547,7 @@ func check(st *sqlite.Store, now time.Time) {
 		projects := claudeProjectsDir()
 		for id, a := range byPane {
 			if lp := live[id]; lp.WsPane != "" {
-				learnAgent(st, lp.WsPane, a, projects, procOf)
+				learnAgent(st, lp.WsPane, lp.WsSession, a, projects, procOf)
 			}
 		}
 	}
@@ -658,12 +717,19 @@ func atoi(s string) int {
 }
 
 // learnAgent catches wisp up on a Claude it has heard nothing from, such as
-// one started before the hooks: it reads the conversation, for the
-// picker, and records how to resume it. An agent whose conversation wisp
-// knows is left to its hooks. proc gives a process's command line and
-// start time.
-func learnAgent(st *sqlite.Store, paneID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
+// one started before the hooks: it gives the pane an agent if it has none,
+// reads the conversation, for the picker, and records how to resume it. An
+// agent whose conversation wisp knows is left to its hooks. proc gives a
+// process's command line and start time.
+func learnAgent(st *sqlite.Store, paneID, taskID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
 	if a.SessionID == "" {
+		return
+	}
+	// In a pane with no open agent, how it started is unknown: as a resume
+	// of its conversation, an ended agent's conversation brings that agent
+	// back.
+	if _, err := agent.Start(st, paneID, taskID, "claude", agent.SourceCheck, a.SessionID); err != nil {
+		logErr("starting the agent of "+paneID, err)
 		return
 	}
 	known, err := agent.Get(st, paneID)

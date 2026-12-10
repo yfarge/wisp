@@ -71,17 +71,17 @@ func Begin(st *sqlite.Store, t *Target) (int64, error) {
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	// The first setup gives the worktree the lowest free number, picked and
 	// taken in one transaction so two setups can't take the same one.
-	if _, err := tx.Exec(`UPDATE tasks SET number = (
-		  SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM tasks WHERE number IS NOT NULL)
-		  WHERE n NOT IN (SELECT number FROM tasks WHERE number IS NOT NULL))
+	if _, err := tx.Exec(`UPDATE task SET number = (
+		  SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM task WHERE number IS NOT NULL)
+		  WHERE n NOT IN (SELECT number FROM task WHERE number IS NOT NULL))
 		WHERE id = ? AND number IS NULL`, t.TaskID); err != nil {
 		return 0, err
 	}
-	if err := tx.QueryRow(`SELECT COALESCE(number, 0) FROM tasks WHERE id = ?`, t.TaskID).Scan(&t.Number); err != nil {
+	if err := tx.QueryRow(`SELECT COALESCE(number, 0) FROM task WHERE id = ?`, t.TaskID).Scan(&t.Number); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(
-		`INSERT INTO setup_runs (worktree_id, started_at, log_path) VALUES (?, ?, ?)`,
+		`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES (?, ?, ?)`,
 		t.ID, sqlite.Stamp(now), logPath)
 	if err != nil {
 		return 0, err
@@ -91,6 +91,14 @@ func Begin(st *sqlite.Store, t *Target) (int64, error) {
 		return 0, err
 	}
 	return id, tx.Commit()
+}
+
+// SetPane records the pane of the setup window run id runs in, as the
+// window starts it. A setup window's status shows the newest run recorded
+// in its pane.
+func SetPane(st *sqlite.Store, id int64, paneID string) error {
+	_, err := st.DB.Exec(`UPDATE setup_run SET pane_id = ? WHERE id = ?`, paneID, id)
+	return err
 }
 
 // Execute runs the commands of run id in order, each under a heading,
@@ -129,7 +137,7 @@ func Execute(st *sqlite.Store, id int64, cmds []string, env scripts.Env, out io.
 		hashes = sql.NullString{String: string(b), Valid: true}
 	}
 	if _, err := st.DB.Exec(
-		`UPDATE setup_runs SET finished_at = ?, exit_code = ?, lockfile_hashes = ? WHERE id = ?`,
+		`UPDATE setup_run SET finished_at = ?, exit_code = ?, lockfile_hashes = ? WHERE id = ?`,
 		sqlite.Now(), code, hashes, id); err != nil {
 		return nil, err
 	}
@@ -171,7 +179,7 @@ func LockfileHashes(dir string) map[string]string {
 func Latest(st *sqlite.Store, worktreeID string) (*Run, error) {
 	var id int64
 	err := st.DB.QueryRow(
-		`SELECT id FROM setup_runs WHERE worktree_id = ? ORDER BY id DESC LIMIT 1`, worktreeID).Scan(&id)
+		`SELECT id FROM setup_run WHERE worktree_id = ? ORDER BY id DESC LIMIT 1`, worktreeID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -185,7 +193,7 @@ func Latest(st *sqlite.Store, worktreeID string) (*Run, error) {
 func LatestSuccess(st *sqlite.Store, worktreeID string) (*Run, error) {
 	var id int64
 	err := st.DB.QueryRow(
-		`SELECT id FROM setup_runs WHERE worktree_id = ? AND exit_code = 0 ORDER BY id DESC LIMIT 1`, worktreeID).Scan(&id)
+		`SELECT id FROM setup_run WHERE worktree_id = ? AND exit_code = 0 ORDER BY id DESC LIMIT 1`, worktreeID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -329,7 +337,7 @@ func get(st *sqlite.Store, id int64) (*Run, error) {
 	)
 	err := st.DB.QueryRow(
 		`SELECT id, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes
-		 FROM setup_runs WHERE id = ?`, id).
+		 FROM setup_run WHERE id = ?`, id).
 		Scan(&r.ID, &r.WorktreeID, &started, &finished, &code, &r.LogPath, &hashes)
 	if err != nil {
 		return nil, fmt.Errorf("setup run %d: %w", id, err)
@@ -353,7 +361,7 @@ func get(st *sqlite.Store, id int64) (*Run, error) {
 // prune keeps the last Keep runs of a worktree and deletes older logs.
 func prune(st *sqlite.Store, worktreeID string) error {
 	rows, err := st.DB.Query(
-		`SELECT id, log_path FROM setup_runs WHERE worktree_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?`,
+		`SELECT id, log_path FROM setup_run WHERE worktree_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?`,
 		worktreeID, Keep)
 	if err != nil {
 		return err
@@ -373,7 +381,7 @@ func prune(st *sqlite.Store, worktreeID string) error {
 	}
 	rows.Close()
 	for _, o := range olds {
-		if _, err := st.DB.Exec(`DELETE FROM setup_runs WHERE id = ?`, o.id); err != nil {
+		if _, err := st.DB.Exec(`DELETE FROM setup_run WHERE id = ?`, o.id); err != nil {
 			return err
 		}
 		os.Remove(o.log)
@@ -384,7 +392,7 @@ func prune(st *sqlite.Store, worktreeID string) error {
 // RemoveLogs deletes the logs of all a worktree's runs, for wisp remove
 // (which deletes the rows with the worktree).
 func RemoveLogs(st *sqlite.Store, worktreeID string) error {
-	rows, err := st.DB.Query(`SELECT log_path FROM setup_runs WHERE worktree_id = ?`, worktreeID)
+	rows, err := st.DB.Query(`SELECT log_path FROM setup_run WHERE worktree_id = ?`, worktreeID)
 	if err != nil {
 		return err
 	}
