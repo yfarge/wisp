@@ -524,8 +524,8 @@ func removeEmptyDirs(dir string) {
 }
 
 // deleteRecords removes a worktree's records in one transaction: its setup
-// runs, the worktree, and the task with its session (and so its snapshot) when it
-// was the task's last.
+// runs, the worktree, and the task with its session (and so its snapshot)
+// when it was the task's last.
 func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
 	tx, err := st.DB.Begin()
 	if err != nil {

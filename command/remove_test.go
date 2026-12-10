@@ -153,6 +153,13 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Deleting the worktree row would cascade to its runs, so this fails the
+	// remove unless the runs were deleted first, through runs.DeleteFor.
+	if _, err := st.DB.Exec(`CREATE TRIGGER runs_left_behind BEFORE DELETE ON worktree
+		WHEN EXISTS (SELECT 1 FROM setup_run WHERE worktree_id = OLD.id)
+		BEGIN SELECT RAISE(ABORT, 'runs left behind'); END`); err != nil {
+		t.Fatal(err)
+	}
 	if err := deleteRecords(st, a); err != nil {
 		t.Fatal(err)
 	}
