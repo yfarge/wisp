@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -21,19 +22,26 @@ func open(t *testing.T, path string) *sqlite.Store {
 
 func take(t *testing.T, st *sqlite.Store, taskID string, now time.Time) int {
 	t.Helper()
-	tx, err := st.DB.Begin()
+	n, err := takeIn(st, taskID, now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return n
+}
+
+// takeIn runs Take in a transaction of its own. It reports errors rather
+// than failing the test, so goroutines can call it.
+func takeIn(st *sqlite.Store, taskID string, now time.Time) (int, error) {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	n, err := Take(tx, taskID, now)
 	if err != nil {
-		t.Fatal(err)
+		return 0, err
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	return n
+	return n, tx.Commit()
 }
 
 func TestTakeGivesTheLowestFreeNumber(t *testing.T) {
@@ -77,17 +85,30 @@ func TestFreeWithoutABlockIsFine(t *testing.T) {
 func TestTwoTakesAtOnceGetDifferentNumbers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ws.db")
 	stores := []*sqlite.Store{open(t, path), open(t, path)}
-	got := make([]int, len(stores))
-	var wg sync.WaitGroup
-	for i, st := range stores {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			got[i] = take(t, st, []string{"a", "b"}[i], time.Now())
-		}()
-	}
-	wg.Wait()
-	if got[0] == got[1] || got[0] < 1 || got[1] < 1 {
-		t.Errorf("numbers = %d and %d, want two different ones", got[0], got[1])
+
+	const rounds = 20
+	for i := range rounds {
+		start := make(chan struct{})
+		got := make([]int, len(stores))
+		errs := make([]error, len(stores))
+		var wg sync.WaitGroup
+		for n, st := range stores {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				got[n], errs[n] = takeIn(st, fmt.Sprintf("%c%d", 'a'+n, i), time.Now())
+			}()
+		}
+		close(start)
+		wg.Wait()
+		for n, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d, store %d: %v", i, n, err)
+			}
+		}
+		if got[0] == got[1] || got[0] < 1 || got[1] < 1 {
+			t.Fatalf("round %d: numbers = %d and %d, want two different ones", i, got[0], got[1])
+		}
 	}
 }

@@ -100,6 +100,9 @@ func TestRemovingTheLastWorktreeFreesThePortBlock(t *testing.T) {
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
 		t.Fatal(err)
 	}
+	if n := portBlocks(t, st, w.TaskID); n != 1 {
+		t.Fatalf("%d port blocks after setup began, want 1", n)
+	}
 	if err := deleteRecords(st, w); err != nil {
 		t.Fatal(err)
 	}
