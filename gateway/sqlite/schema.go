@@ -178,4 +178,70 @@ INSERT INTO migrations (id, name, applied_at) SELECT id, name, applied_at FROM m
 INSERT INTO migrations (id, name, applied_at)
   VALUES (999, 'newer-wisp-singular-tables', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
 `},
+	{10, "agent-conversation-status", `
+-- A pane's agent, its conversations and its status move out of pane into
+-- tables of their own. pane keeps its columns until a later migration; no
+-- code reads the new tables yet.
+CREATE TABLE agent (
+  id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+  pane_id TEXT REFERENCES pane(id) ON DELETE SET NULL, harness TEXT NOT NULL,
+  owner_pid INTEGER, owner_started TEXT, resume_command TEXT, resume_cwd TEXT,
+  restore_state TEXT, started_at TEXT NOT NULL, ended_at TEXT);
+CREATE UNIQUE INDEX agent_open_pane ON agent(pane_id) WHERE ended_at IS NULL;
+CREATE TABLE conversation (
+  agent_id TEXT NOT NULL REFERENCES agent(id) ON DELETE CASCADE, session_id TEXT NOT NULL,
+  transcript_path TEXT, name TEXT, name_pending TEXT, name_set TEXT, name_checked_goal TEXT,
+  last_prompt TEXT, last_reply TEXT, recap TEXT, recap_at TEXT, started_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, session_id));
+CREATE TABLE status (
+  agent_id TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
+  setup_run_id INTEGER UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
+  status TEXT NOT NULL, reason TEXT, since TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 1,
+  CHECK ((agent_id IS NULL) <> (setup_run_id IS NULL)));
+CREATE TABLE status_history (
+  id INTEGER PRIMARY KEY, agent_id TEXT, setup_run_id INTEGER, pane_id TEXT, task TEXT,
+  at TEXT NOT NULL, from_status TEXT, to_status TEXT, reason TEXT, origin TEXT NOT NULL);
+CREATE INDEX status_history_at ON status_history(at);
+CREATE INDEX status_history_agent ON status_history(agent_id, at);
+
+-- The copy. The migration's time is written the way Stamp writes times:
+-- nanoseconds, UTC, so it sorts as text with the rest.
+--
+-- Every agent pane but a setup window becomes an agent with the pane's id,
+-- so old history maps without a lookup. It started at its pane's first
+-- status event, or now. A pane with no tmux pane is stopped: its agent is
+-- ended, and keeps its resume record for restore.
+INSERT INTO agent (id, task_id, pane_id, harness, owner_pid, owner_started,
+  resume_command, resume_cwd, restore_state, started_at, ended_at)
+SELECT p.id, p.task_id, p.id, p.agent, p.owner_pid, p.owner_started,
+  p.resume_command, p.resume_cwd, p.restore_state,
+  COALESCE((SELECT MIN(e.at) FROM status_events e WHERE e.pane_id = p.id),
+    strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'),
+  CASE WHEN p.tmux_pane IS NULL THEN strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z' END
+FROM pane p
+WHERE p.agent IS NOT NULL AND p.agent <> 'setup';
+
+-- One conversation per agent whose pane has a session id. Its title
+-- columns become name columns.
+INSERT INTO conversation (agent_id, session_id, transcript_path, name, name_pending,
+  name_set, name_checked_goal, last_prompt, last_reply, recap, recap_at, started_at)
+SELECT a.id, p.agent_session_id, p.transcript_path, p.title, p.title_pending,
+  p.title_set, p.title_goal, p.last_prompt, p.last_reply, p.recap, p.recap_at, a.started_at
+FROM agent a JOIN pane p ON p.id = a.pane_id
+WHERE p.agent_session_id IS NOT NULL;
+
+-- One status per agent whose pane has one. Setup windows' statuses aren't
+-- copied: a running one reports again at its next change.
+INSERT INTO status (agent_id, status, reason, since, seen)
+SELECT a.id, p.status, p.reason,
+  COALESCE(p.status_since, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'), p.seen
+FROM agent a JOIN pane p ON p.id = a.pane_id
+WHERE p.status IS NOT NULL;
+
+-- Every status event, keyed to its pane's agent where there is one. Rows of
+-- deleted panes keep their pane id with no agent.
+INSERT INTO status_history (id, agent_id, pane_id, task, at, from_status, to_status, reason, origin)
+SELECT e.id, a.id, e.pane_id, e.task, e.at, e.from_status, e.to_status, e.reason, e.source
+FROM status_events e LEFT JOIN agent a ON a.id = e.pane_id;
+`},
 }

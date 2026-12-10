@@ -577,3 +577,142 @@ func TestOpenIgnoresMigrationsWhenMigrationExists(t *testing.T) {
 		t.Errorf("history rows = %d, %v; want %d", n, err, len(migrations))
 	}
 }
+
+func TestMigration10SplitsPanes(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 9)
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		`INSERT INTO pane (id, task_id, tmux_pane, agent, status, reason, status_since, seen,
+			title, title_pending, title_set, title_goal, recap, recap_at, last_prompt, last_reply,
+			agent_session_id, transcript_path, resume_command, resume_cwd, owner_pid, owner_started, restore_state)
+			VALUES ('live', 't1', '%1', 'claude', 'done', 'finished', '2026-12-09T10:05:00.000000000Z', 0,
+			'a name', 'pending name', 'set name', 'the goal', 'a recap', '2026-12-09T10:06:00.000000000Z', 'hi', 'hello',
+			's1', '/t/s1.jsonl', '["claude","--resume","s1"]', '/wt/a', 42, 'Tue Dec  9 10:00:00 2026', NULL)`,
+		`INSERT INTO pane (id, task_id, tmux_pane, agent, resume_command, resume_cwd, restore_state)
+			VALUES ('stopped', 't1', NULL, 'claude', '["claude","--resume","s2"]', '/wt/a', 'tried')`,
+		"INSERT INTO pane (id, task_id, tmux_pane, agent, status, status_since) VALUES ('setup', 't1', '%2', 'setup', 'working', '2026-12-09T10:00:00.000000000Z')",
+		"INSERT INTO pane (id, task_id, tmux_pane, agent) VALUES ('shell', 't1', '%3', NULL)",
+		`INSERT INTO status_events (pane_id, at, from_status, to_status, reason, source, task) VALUES
+			('live', '2026-12-09T10:00:00.000000000Z', NULL, 'working', NULL, 'hook', 'backend/a'),
+			('live', '2026-12-09T10:05:00.000000000Z', 'working', 'done', 'finished', 'hook', 'backend/a'),
+			('gone', '2026-12-08T09:00:00.000000000Z', 'working', 'idle', NULL, 'check', 'backend/old')`,
+	)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	type agentRow struct {
+		id, taskID, paneID, harness, startedAt string
+		resume, cwd, restore, ended            *string
+		ownerPID                               *int
+		ownerStarted                           *string
+	}
+	rows, err := st.DB.Query(`SELECT id, task_id, pane_id, harness, started_at, resume_command, resume_cwd,
+		restore_state, ended_at, owner_pid, owner_started FROM agent ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := map[string]agentRow{}
+	for rows.Next() {
+		var a agentRow
+		if err := rows.Scan(&a.id, &a.taskID, &a.paneID, &a.harness, &a.startedAt, &a.resume, &a.cwd,
+			&a.restore, &a.ended, &a.ownerPID, &a.ownerStarted); err != nil {
+			t.Fatal(err)
+		}
+		agents[a.id] = a
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	if len(agents) != 2 {
+		t.Fatalf("agents = %v; want live and stopped", agents)
+	}
+	live, stopped := agents["live"], agents["stopped"]
+	if live.paneID != "live" || live.taskID != "t1" || live.harness != "claude" {
+		t.Errorf("live agent = %+v", live)
+	}
+	if live.startedAt != "2026-12-09T10:00:00.000000000Z" {
+		t.Errorf("live agent started_at = %q; want its pane's first status event", live.startedAt)
+	}
+	if live.ended != nil {
+		t.Errorf("live agent ended_at = %q; want NULL", *live.ended)
+	}
+	if live.resume == nil || *live.resume != `["claude","--resume","s1"]` || live.cwd == nil || *live.cwd != "/wt/a" ||
+		live.ownerPID == nil || *live.ownerPID != 42 || live.ownerStarted == nil || live.restore != nil {
+		t.Errorf("live agent's resume columns weren't copied: %+v", live)
+	}
+	if stopped.paneID != "stopped" || stopped.ended == nil || *stopped.ended == "" {
+		t.Errorf("stopped agent = %+v; want ended_at set", stopped)
+	}
+	if stopped.resume == nil || *stopped.resume != `["claude","--resume","s2"]` || stopped.restore == nil || *stopped.restore != "tried" {
+		t.Errorf("stopped agent lost its resume record: %+v", stopped)
+	}
+	if len(stopped.startedAt) != len("2026-12-09T10:00:00.000000000Z") || !strings.HasSuffix(stopped.startedAt, "Z") {
+		t.Errorf("stopped agent started_at = %q; want the migration's time, stored like Stamp", stopped.startedAt)
+	}
+	if stopped.ended != nil && *stopped.ended < stopped.startedAt {
+		t.Errorf("stopped agent ended %q before it started %q", *stopped.ended, stopped.startedAt)
+	}
+
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM conversation").Scan(&n); err != nil || n != 1 {
+		t.Errorf("conversations = %d, %v; want 1", n, err)
+	}
+	var agentID, session, transcript, name, pending, set, goal, prompt, reply, recap, recapAt, started string
+	if err := st.DB.QueryRow(`SELECT agent_id, session_id, transcript_path, name, name_pending, name_set,
+		name_checked_goal, last_prompt, last_reply, recap, recap_at, started_at FROM conversation`).Scan(
+		&agentID, &session, &transcript, &name, &pending, &set, &goal, &prompt, &reply, &recap, &recapAt, &started); err != nil {
+		t.Fatal(err)
+	}
+	if agentID != "live" || session != "s1" || transcript != "/t/s1.jsonl" || name != "a name" || pending != "pending name" ||
+		set != "set name" || goal != "the goal" || prompt != "hi" || reply != "hello" || recap != "a recap" ||
+		recapAt != "2026-12-09T10:06:00.000000000Z" || started != live.startedAt {
+		t.Errorf("conversation = %q %q %q %q %q %q %q %q %q %q %q %q", agentID, session, transcript, name, pending, set,
+			goal, prompt, reply, recap, recapAt, started)
+	}
+
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM status").Scan(&n); err != nil || n != 1 {
+		t.Errorf("statuses = %d, %v; want 1", n, err)
+	}
+	var status, reason, since string
+	var seen int
+	if err := st.DB.QueryRow("SELECT status, reason, since, seen FROM status WHERE agent_id = 'live'").Scan(&status, &reason, &since, &seen); err != nil {
+		t.Fatal(err)
+	}
+	if status != "done" || reason != "finished" || since != "2026-12-09T10:05:00.000000000Z" || seen != 0 {
+		t.Errorf("live status = %q %q %q seen=%d; want done, unseen", status, reason, since, seen)
+	}
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM status WHERE setup_run_id IS NOT NULL").Scan(&n); err != nil || n != 0 {
+		t.Errorf("setup run statuses = %d, %v; want none copied", n, err)
+	}
+
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM status_history").Scan(&n); err != nil || n != 3 {
+		t.Errorf("history rows = %d, %v; want 3", n, err)
+	}
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM status_history WHERE agent_id = 'live' AND pane_id = 'live' AND origin = 'hook' AND task = 'backend/a'").Scan(&n); err != nil || n != 2 {
+		t.Errorf("live agent's history rows = %d, %v; want 2", n, err)
+	}
+	var orphanAgent *string
+	var orphanPane, origin, to string
+	if err := st.DB.QueryRow("SELECT agent_id, pane_id, origin, to_status FROM status_history WHERE task = 'backend/old'").Scan(&orphanAgent, &orphanPane, &origin, &to); err != nil {
+		t.Fatal(err)
+	}
+	if orphanAgent != nil || orphanPane != "gone" || origin != "check" || to != "idle" {
+		t.Errorf("orphan history row = %v %q %q %q; want no agent, pane gone, from check", orphanAgent, orphanPane, origin, to)
+	}
+
+	fk, err := st.DB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fk.Next() {
+		t.Error("foreign_key_check reports a violation after the copy")
+	}
+	fk.Close()
+}
