@@ -1,23 +1,20 @@
 package snapshot_test
 
 import (
-	"strings"
 	"testing"
-	"time"
 
-	"wisp/domain-agent/harness"
 	. "wisp/domain-session/snapshot"
 )
 
 func TestPlanPane(t *testing.T) {
-	allow := []string{"claude", "omp"}
 	windows := map[string]string{"editor": "nvim .", "claude": "claude", "server": "pnpm dev", "api": "bin/srv --port 3000"}
-	resume := &Record{Command: []string{"claude", "--resume", "S", "--model", "opus"}, Cwd: "/wt/sub"}
+	resume := &AgentStart{Command: []string{"claude", "--resume", "S", "--model", "opus"}, Cwd: "/wt/sub"}
+	fresh := &AgentStart{Command: []string{"claude", "--model", "opus"}, Cwd: "/wt", Fresh: true}
 	cases := []struct {
 		name   string
 		win    string
 		pane   Pane
-		rec    *Record
+		agent  *AgentStart
 		exists func(string) bool
 		want   Plan
 	}{
@@ -25,11 +22,11 @@ func TestPlanPane(t *testing.T) {
 			Plan{Kind: Resume, Command: "claude --resume S --model opus", Dir: "/wt/sub"}},
 		{"agent's directory gone: worktree root", "claude", Pane{Dir: "/wt", Command: "claude"}, resume, except("/wt/sub"),
 			Plan{Kind: Resume, Command: "claude --resume S --model opus", Dir: "/wt"}},
-		{"transcript gone: fresh with its flags", "claude", Pane{Dir: "/wt", Command: "claude"}, &Record{Command: resume.Command, Cwd: "/wt", TranscriptGone: true}, all,
+		{"agent with no directory: the pane's", "claude", Pane{Dir: "/wt/api", Command: "claude"}, &AgentStart{Command: []string{"claude"}}, all,
+			Plan{Kind: Resume, Command: "claude", Dir: "/wt/api"}},
+		{"a fresh agent starts a new conversation", "claude", Pane{Dir: "/wt", Command: "claude"}, fresh, all,
 			Plan{Kind: Fresh, Command: "claude --model opus", Dir: "/wt"}},
-		{"tried before: not again", "claude", Pane{Dir: "/wt", Command: "claude"}, &Record{Command: resume.Command, Cwd: "/wt", Tried: true}, all,
-			Plan{Kind: Fresh, Command: "claude --model opus", Dir: "/wt"}},
-		{"not on the allow list: typed", "x", Pane{Dir: "/wt", Command: "aider"}, &Record{Command: []string{"aider", "--restore"}, Cwd: "/wt"}, all,
+		{"no agent: typed", "x", Pane{Dir: "/wt", Command: "aider"}, nil, all,
 			Plan{Kind: Type, Command: "aider", Dir: "/wt"}},
 		{"a [[windows]] command runs again", "editor", Pane{Dir: "/wt", Command: "nvim ."}, nil, all,
 			Plan{Kind: Run, Command: "nvim .", Dir: "/wt"}},
@@ -47,7 +44,7 @@ func TestPlanPane(t *testing.T) {
 			Plan{Kind: Shell, Dir: "/wt"}},
 	}
 	for _, c := range cases {
-		got := PlanPane(c.win, c.pane, c.rec, "/wt", windows, allow, c.exists, harness.WithoutResume)
+		got := PlanPane(c.win, c.pane, c.agent, "/wt", windows, c.exists)
 		if got != c.want {
 			t.Errorf("%s: got %+v\nwant %+v", c.name, got, c.want)
 		}
@@ -58,21 +55,4 @@ func all(string) bool { return true }
 
 func except(gone string) func(string) bool {
 	return func(p string) bool { return p != gone }
-}
-
-func TestOneConversationResumesInOnePane(t *testing.T) {
-	now := time.Now()
-	recs := []*Record{
-		{PaneID: "a", SessionID: "S", Command: []string{"claude", "--resume", "S"}, Active: now.Add(-time.Hour)},
-		{PaneID: "b", SessionID: "S", Command: []string{"claude", "--resume", "S"}, Active: now},
-		{PaneID: "c", SessionID: "T", Command: []string{"claude", "--resume", "T"}, Active: now},
-	}
-	Dedupe(recs)
-	if !recs[0].Duplicate || recs[1].Duplicate || recs[2].Duplicate {
-		t.Errorf("duplicates = %v %v %v, want only the older pane on S", recs[0].Duplicate, recs[1].Duplicate, recs[2].Duplicate)
-	}
-	p := PlanPane("claude", Pane{Dir: "/wt", Command: "claude"}, recs[0], "/wt", nil, []string{"claude"}, all, harness.WithoutResume)
-	if p.Kind != Fresh || strings.Contains(p.Command, "--resume") {
-		t.Errorf("the duplicate's plan = %+v, want a fresh agent", p)
-	}
 }

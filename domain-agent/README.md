@@ -3,7 +3,7 @@
 A line of work run by a harness in a pane.
 
 Owns the agent's process, conversations, turns and token. There is one adapter per harness (`harness/claude` now).
-`agent` holds the harness name, owner pid, pane id, resume command and restore state. `conversation` holds transcripts, names and recaps. `turn` turns harness events into facts about turns. `caller` tells an agent caller from you and issues and checks agent tokens.
+`agent` holds the harness name, owner pid, pane id, resume command and restore state, and decides on restore whether an agent resumes or starts fresh. `conversation` holds transcripts, names and recaps. `turn` turns harness events into facts about turns. `caller` tells an agent caller from you and issues and checks agent tokens.
 It stores its task's id without interpreting it. It does not know tasks.
 
 ## Dependency diagram

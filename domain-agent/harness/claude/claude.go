@@ -1,4 +1,5 @@
-package harness
+// Package claude is the adapter for Claude Code: its resume command, its command line and its processes.
+package claude
 
 import (
 	"path/filepath"

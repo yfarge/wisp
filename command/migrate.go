@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/domain-agent/harness"
+	"wisp/domain-agent/harness/claude"
 	"wisp/domain-worktree/worktree"
 	"wisp/event"
 	"wisp/gateway/git"
@@ -986,7 +986,7 @@ var handStartedClaudes = func(dir, session string) []int {
 	}
 	var pids []string
 	for _, p := range procs {
-		if harness.IsClaude(strings.Fields(p.Args)) && !underPane(p.PID) {
+		if claude.IsClaude(strings.Fields(p.Args)) && !underPane(p.PID) {
 			pids = append(pids, strconv.Itoa(p.PID))
 		}
 	}

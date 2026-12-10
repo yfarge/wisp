@@ -40,19 +40,6 @@ func (s Snapshot) Same(o Snapshot) bool {
 	return s.Server == o.Server && reflect.DeepEqual(s.Windows, o.Windows)
 }
 
-// Record is a pane's resume command and what restore knows of it.
-type Record struct {
-	PaneID         string
-	SessionID      string // the agent's conversation id
-	Command        []string
-	Cwd            string
-	Tried          bool // tried in an earlier restore and never re-recorded
-	TranscriptGone bool
-	Duplicate      bool      // another pane resumes the same conversation
-	Active         time.Time // when the pane was last used
-	Live           bool      // the pane is running now, its agent in the conversation
-}
-
 // Proc is a process from ps.
 type Proc struct {
 	PID, PPID int
@@ -94,24 +81,31 @@ type Plan struct {
 	Dir     string
 }
 
-// PlanPane decides what a pane runs: an allowed agent resumes (or starts
-// fresh when it can't), a [[windows]] command runs again, anything else is
-// typed at the prompt without running, and a shell stays a shell. A
-// directory that's gone falls back to the worktree root. fresh turns an
-// agent's resume command into one that starts a new conversation.
-func PlanPane(window string, p Pane, rec *Record, root string, windows map[string]string, allow []string, exists func(string) bool, fresh func(resume []string) []string) Plan {
+// AgentStart is how an agent that restore recognised starts in its pane.
+type AgentStart struct {
+	Command []string // the resume command, or the fresh one when Fresh
+	Cwd     string   // the agent's folder; "" when unknown
+	Fresh   bool     // a new conversation, not a resume
+}
+
+// PlanPane decides what a pane runs: an agent starts as agent says (resumes
+// or starts fresh), a [[windows]] command runs again, anything else is typed
+// at the prompt without running, and a shell stays a shell. A directory
+// that's gone falls back to the worktree root. agent is nil when the pane
+// has no agent to start.
+func PlanPane(window string, p Pane, agent *AgentStart, root string, windows map[string]string, exists func(string) bool) Plan {
 	dir := p.Dir
 	if dir == "" || !exists(dir) {
 		dir = root
 	}
-	if rec != nil && len(rec.Command) > 0 && allowed(rec.Command[0], allow) {
-		if rec.Cwd != "" && exists(rec.Cwd) {
-			dir = rec.Cwd
+	if agent != nil {
+		if agent.Cwd != "" && exists(agent.Cwd) {
+			dir = agent.Cwd
 		}
-		if rec.Tried || rec.TranscriptGone || rec.Duplicate {
-			return Plan{Kind: Fresh, Command: Join(fresh(rec.Command)), Dir: dir}
+		if agent.Fresh {
+			return Plan{Kind: Fresh, Command: Join(agent.Command), Dir: dir}
 		}
-		return Plan{Kind: Resume, Command: Join(rec.Command), Dir: dir}
+		return Plan{Kind: Resume, Command: Join(agent.Command), Dir: dir}
 	}
 	switch {
 	case p.Command == "":
@@ -133,37 +127,6 @@ func runs(psLine, command string) bool {
 	}
 	at := len(got) - len(want) // where the program must be
 	return filepath.Base(got[at]) == filepath.Base(want[0]) && slices.Equal(got[at+1:], want[1:])
-}
-
-func allowed(program string, allow []string) bool {
-	base := filepath.Base(program)
-	for _, a := range allow {
-		if base == a {
-			return true
-		}
-	}
-	return false
-}
-
-// Dedupe marks every pane but one on each conversation, so two panes never
-// write to one conversation: a live pane keeps it, else the most recently
-// active one.
-func Dedupe(recs []*Record) {
-	latest := map[string]*Record{}
-	for _, r := range recs {
-		if r.SessionID == "" {
-			continue
-		}
-		cur, ok := latest[r.SessionID]
-		if !ok || (r.Live && !cur.Live) || (r.Live == cur.Live && r.Active.After(cur.Active)) {
-			latest[r.SessionID] = r
-		}
-	}
-	for _, r := range recs {
-		if r.SessionID != "" && latest[r.SessionID] != r {
-			r.Duplicate = true
-		}
-	}
 }
 
 // Join makes a command line from argv, quoting what the shell would split.

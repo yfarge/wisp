@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/domain-agent/harness"
+	"wisp/domain-agent/agent"
+	claudeh "wisp/domain-agent/harness/claude"
 	"wisp/domain-session/snapshot"
 	"wisp/gateway/claude"
 	"wisp/gateway/process"
@@ -201,11 +202,11 @@ func recordClaude(st *store.Store, target string, in claude.Input) {
 	}
 	// ps gives a command line, not argv: an argument with a space in it
 	// comes back split.
-	owner, args := harness.AgentArgs(os.Getppid(), p.PID, processes())
+	owner, args := claudeh.AgentArgs(os.Getppid(), p.PID, processes())
 	if owner == 0 {
 		return
 	}
-	cmd, ok := harness.ClaudeResume(args, in.SessionID)
+	cmd, ok := claudeh.ClaudeResume(args, in.SessionID)
 	if !ok {
 		return
 	}
@@ -282,7 +283,7 @@ func setResume(target string, args []string) {
 		return
 	}
 	if owner == 0 {
-		owner, _ = harness.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
+		owner, _ = claudeh.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
 	}
 	if err := status.SetResume(st, p.WsPane, status.Resume{
 		Command: cmd, Cwd: cwd, OwnerPID: owner, OwnerStarted: startTimes([]int{owner})[owner],
@@ -331,14 +332,14 @@ func plural(n int, one, many string) string {
 
 // loadRecords reads every resume record of the given sessions, marking
 // gone transcripts and the duplicates of a conversation.
-func loadRecords(st *store.Store, sessionIDs []string) map[string]*snapshot.Record {
-	recs := map[string]*snapshot.Record{}
-	var list []*snapshot.Record
+func loadRecords(st *store.Store, sessionIDs []string) map[string]*agent.Record {
+	recs := map[string]*agent.Record{}
+	var list []*agent.Record
 	for _, sid := range sessionIDs {
 		rs, _ := status.SessionResumes(st, sid)
 		for _, r := range rs {
 			a, _ := status.GetAgent(st, r.PaneID)
-			rec := &snapshot.Record{PaneID: r.PaneID, SessionID: a.SessionID, Command: r.Command, Cwd: r.Cwd,
+			rec := &agent.Record{PaneID: r.PaneID, SessionID: a.SessionID, Command: r.Command, Cwd: r.Cwd,
 				Tried: r.RestoreState != ""}
 			if a.TranscriptPath != "" {
 				if _, err := os.Stat(a.TranscriptPath); err != nil {
@@ -358,10 +359,10 @@ func loadRecords(st *store.Store, sessionIDs []string) map[string]*snapshot.Reco
 			continue
 		}
 		if a, _ := status.GetAgent(st, r.PaneID); a.SessionID != "" {
-			list = append(list, &snapshot.Record{PaneID: r.PaneID, SessionID: a.SessionID, Live: true})
+			list = append(list, &agent.Record{PaneID: r.PaneID, SessionID: a.SessionID, Live: true})
 		}
 	}
-	snapshot.Dedupe(list)
+	agent.Dedupe(list)
 	return recs
 }
 
@@ -384,7 +385,7 @@ func exists(p string) bool {
 // rebuild creates a session from its snapshot: its windows, splits and
 // layouts, each pane tagged with its old @ws_pane, [[windows]] commands
 // run, other commands typed but not run. Agents are returned to start.
-func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap snapshot.Snapshot, recs map[string]*snapshot.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
+func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap snapshot.Snapshot, recs map[string]*agent.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
 	w := members[0]
 	name := w.SessionName()
 	cfgWindows := map[string]string{}
@@ -442,7 +443,9 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 		}
 		plans := make([]snapshot.Plan, len(win.Panes))
 		for i, p := range win.Panes {
-			plans[i] = snapshot.PlanPane(base, p, recs[p.ID], root, cfgWindows, cfg.Restore.Allow, exists, harness.WithoutResume)
+			// omp has no adapter yet, so it gets Claude's WithoutResume.
+			start := agent.Start(recs[p.ID], cfg.Restore.Allow, claudeh.WithoutResume)
+			plans[i] = snapshot.PlanPane(base, p, start, root, cfgWindows, exists)
 		}
 		var out string
 		var err error
@@ -502,7 +505,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			case snapshot.Resume, snapshot.Fresh:
 				s := agentStart{tmuxPane: tp, paneID: p.ID, plan: plan}
 				if rec := recs[p.ID]; rec != nil {
-					s.fresh = snapshot.Join(harness.WithoutResume(rec.Command))
+					s.fresh = snapshot.Join(claudeh.WithoutResume(rec.Command))
 					switch {
 					case rec.Duplicate:
 						s.reason = "another pane has its conversation"
@@ -736,7 +739,7 @@ func firstRestored(order []string, ws map[string][]*task.Worktree) string {
 // snapshot when it has one, else from [[windows]], laid out as taskWindows
 // lays out a task. It runs each worktree's session hooks around it, tags it
 // and reruns failed setup. Agents are returned, not started.
-func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree, snap *snapshot.Snapshot, recs map[string]*snapshot.Record) ([]agentStart, error) {
+func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree, snap *snapshot.Snapshot, recs map[string]*agent.Record) ([]agentStart, error) {
 	w := members[0]
 	for _, m := range members {
 		if err := runHooks("before-session-create", cfg, cfg.RepoHooks(m.Repo), m.Path, setupEnv(cfg, m)); err != nil {

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/domain-agent/harness"
+	claudeh "wisp/domain-agent/harness/claude"
 	"wisp/domain-session/snapshot"
 	"wisp/gateway/claude"
 	"wisp/gateway/notify"
@@ -221,7 +221,7 @@ func RunHook(args []string) {
 	// A `claude -p` run in the pane, started by its agent or a script, has
 	// the pane's $TMUX_PANE, so its hooks come here too. It isn't the pane's
 	// agent: its status and conversation aren't the pane's.
-	if harness.UnderPrintRun(os.Getppid(), processes()) {
+	if claudeh.UnderPrintRun(os.Getppid(), processes()) {
 		return
 	}
 	st, err := quietStore()
@@ -688,7 +688,7 @@ func learnAgent(st *store.Store, paneID string, a claude.Agent, projectsDir stri
 // process's command line.
 func recordRunning(st *store.Store, paneID string, a claude.Agent, proc func(pid int) ([]string, string)) {
 	args, started := proc(a.PID)
-	if cmd, ok := harness.ClaudeResume(args, a.SessionID); ok && len(args) > 0 {
+	if cmd, ok := claudeh.ClaudeResume(args, a.SessionID); ok && len(args) > 0 {
 		logErr("recording the resume command", status.SetResume(st, paneID, status.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started}))
 	}
 }
