@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -190,7 +191,12 @@ func (s *sandbox) repo(name string) string {
 // attach attaches a client to the server, as a terminal would.
 func (s *sandbox) attach(session string) {
 	s.t.Helper()
+	// BSD script takes the command after the log file; util-linux's takes it
+	// as one -c string.
 	cmd := exec.Command("script", "-q", "/dev/null", "tmux", "-L", s.sock, "attach", "-t", "="+session)
+	if runtime.GOOS == "linux" {
+		cmd = exec.Command("script", "-qfc", "tmux -L "+s.sock+" attach -t ="+session, "/dev/null")
+	}
 	cmd.Env = append(append([]string{}, s.env...), "TERM=xterm-256color")
 	// script copies stdin to the terminal and ends at its end, so it gets
 	// a pipe nobody writes to.

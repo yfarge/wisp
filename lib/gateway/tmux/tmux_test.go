@@ -2,6 +2,7 @@
 package tmux
 
 import (
+	"runtime"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -207,6 +208,9 @@ func TestSessionExistsMatchesTheWholeName(t *testing.T) {
 // A repo's folder name can hold a dot (next.js), which tmux reads as the
 // window.pane separator in a target unless the session part ends with a colon.
 func TestASessionNamedAfterARepoWithADotIsFound(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("wisp runs on macOS; Ubuntu's tmux refuses this session name")
+	}
 	privateServer(t)
 	name := "next.js/feat"
 	if err := createSession(name, t.TempDir(), nil, "abcd2345"); err != nil {
