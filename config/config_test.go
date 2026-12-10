@@ -9,6 +9,15 @@ import (
 	"testing"
 )
 
+// forgetWarnings makes the process print every warning again, for a test
+// that checks what a load prints.
+func forgetWarnings(t *testing.T) {
+	t.Helper()
+	warnedMu.Lock()
+	defer warnedMu.Unlock()
+	clear(warned)
+}
+
 func TestLoadDefaults(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.toml")
@@ -76,6 +85,7 @@ after-worktree-rename = ["./rename-db.sh", "./rename-cache.sh"]
 }
 
 func TestLoadWarnsOnUnknownKeys(t *testing.T) {
+	forgetWarnings(t)
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.toml")
 
@@ -265,6 +275,7 @@ func TestMoveDirMovesTheConfigAndItsOwnPaths(t *testing.T) {
 
 func loadWarning(t *testing.T, content string) (*Config, string) {
 	t.Helper()
+	forgetWarnings(t)
 	configPath := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(configPath, []byte(content), 0644); err != nil {
 		t.Fatal(err)
@@ -314,5 +325,40 @@ wisp: warning: [task] claude_settings is ignored; use [task] settings
 `
 	if got != want {
 		t.Errorf("stderr =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Loading the same config twice in one run prints each warning once.
+func TestLoadingTwiceWarnsOnce(t *testing.T) {
+	forgetWarnings(t)
+	t.Setenv("HOME", t.TempDir())
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := "twice_only_key = true\n[repos.\"github.com/acme/app\".hooks]\nbefore-worktree-remove = [\"true\"]\n"
+	if err := os.WriteFile(configPath, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	oldStderr := os.Stderr
+	r, w, _ := os.Pipe()
+	os.Stderr = w
+	_, err1 := LoadFromPath(configPath)
+	_, err2 := LoadFromPath(configPath)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = oldStderr
+	if err1 != nil || err2 != nil {
+		t.Fatalf("LoadFromPath: %v, %v", err1, err2)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if n := strings.Count(buf.String(), line+"\n"); n != 1 {
+			t.Errorf("%q printed %d times, want once:\n%s", line, n, buf.String())
+		}
+	}
+	if !strings.Contains(buf.String(), "twice_only_key") || !strings.Contains(buf.String(), "before-worktree-remove is now teardown") {
+		t.Errorf("expected both warnings once, got:\n%s", buf.String())
 	}
 }

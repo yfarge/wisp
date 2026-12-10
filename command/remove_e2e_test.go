@@ -593,3 +593,19 @@ func TestCommandsOnAnOldLayoutWorktreeSayMigrate(t *testing.T) {
 		t.Errorf("wisp info backend/feat: %v\n%s", err, out)
 	}
 }
+
+// wisp list loads the config twice on the run that imports old records
+// and then adopts worktrees from worktree_dir; the warning still prints
+// once.
+func TestListWarnsAboutTheConfigOnce(t *testing.T) {
+	s := newSandbox(t, fmt.Sprintf("worktree_dir = %q\n[repos.\"github.com/acme/app\".hooks]\nbefore-worktree-remove = [\"true\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n", "~/old-worktrees"))
+	s.write(".config/wisp/workspaces/old.json", `{"name":"old","repo":"/nowhere/app","repo_name":"app","worktree_path":"/nowhere/old-worktrees/app/old"}`)
+
+	out, err := s.wisp(s.home, "list")
+	if err != nil {
+		t.Fatalf("wisp list: %v\n%s", err, out)
+	}
+	if n := strings.Count(out, "wisp: config: before-worktree-remove is now teardown"); n != 1 {
+		t.Errorf("the warning printed %d times, want once:\n%s", n, out)
+	}
+}

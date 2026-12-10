@@ -1,10 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	agentconfig "wisp/domain-agent/config"
 	pconfig "wisp/domain-platform-config/config"
@@ -48,6 +51,25 @@ type Config struct {
 	Task    Task
 }
 
+var (
+	warnedMu sync.Mutex
+	warned   = map[string]bool{}
+)
+
+// warnOnce writes each line of text to w unless this process has already
+// printed that line, so a command that loads the config twice warns once.
+func warnOnce(w io.Writer, text string) {
+	warnedMu.Lock()
+	defer warnedMu.Unlock()
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if line == "" || warned[line] {
+			continue
+		}
+		warned[line] = true
+		fmt.Fprint(w, line)
+	}
+}
+
 func LoadFromPath(path string) (*Config, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -83,11 +105,13 @@ func LoadFromPath(path string) (*Config, error) {
 		return nil, err
 	}
 
+	var warnings bytes.Buffer
 	for _, key := range f.Undecoded() {
-		fmt.Fprintf(os.Stderr, "wisp: warning: unknown config key %q\n", key)
+		fmt.Fprintf(&warnings, "wisp: warning: unknown config key %q\n", key)
 	}
-	repo.Warn(os.Stderr, path)
-	task.WarnIgnored(os.Stderr)
+	repo.Warn(&warnings, path)
+	task.WarnIgnored(&warnings)
+	warnOnce(os.Stderr, warnings.String())
 
 	return &Config{
 		TasksDir:       task.TasksDir,
