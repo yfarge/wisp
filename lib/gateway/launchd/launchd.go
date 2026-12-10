@@ -123,7 +123,7 @@ func Install(uid int, label, plistPath string, plist []byte) (err error) {
 			undo = rmErr
 		}
 		if undo != nil {
-			err = errors.Join(err, fmt.Errorf("put the previous plist back: %w", undo))
+			err = errors.Join(err, fmt.Errorf("undo the plist %s: %w", plistPath, undo))
 		}
 	}()
 
