@@ -3,6 +3,7 @@ package command
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,80 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 	if len(got) != 1 || got[0] != "a" {
 		t.Errorf("restorable = %v, want only a", got)
 	}
+}
+
+// When building the session fails after its agents were planned (here,
+// tmux refuses to tag the rebuilt session), resume still starts them:
+// their records are already marked tried, so a second resume would start
+// them fresh, without their conversations.
+func TestResumeStartsTheAgentsEvenWhenBuildingFails(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n")
+	realTmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every call goes to the real tmux on the sandbox's server, except
+	// tagging a session once $HOME/fail-tmux exists.
+	s.write("bin/tmux", `#!/bin/sh
+if [ -e "$HOME/fail-tmux" ]; then
+	set=; tag=
+	for a in "$@"; do
+		case "$a" in
+		set-option) set=1 ;;
+		@ws_session) tag=1 ;;
+		esac
+	done
+	if [ -n "$set" ] && [ -n "$tag" ]; then
+		echo "tmux shim: refusing to tag the session" >&2
+		exit 1
+	fi
+fi
+exec `+realTmux+` "$@"
+`)
+	if err := os.Chmod(s.path("bin/tmux"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("kill-session", "-t", "=feat")
+	s.write("fail-tmux", "")
+	marker := s.path("agent-started")
+	agent := s.path("bin/agentx")
+	s.write("bin/agentx", "#!/bin/sh\ntouch "+marker+"\n")
+
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := task.Resolve(st, "backend/feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}
+	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.Register(st, status.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := status.SetResume(st, "p1", status.Resume{Command: []string{agent, "--resume", "abc"}, Cwd: w.Path}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	resume := exec.Command(s.bin, "resume", "--no-attach", "feat")
+	resume.Dir = s.home
+	resume.Env = append(append([]string{}, s.env...), "PATH="+s.path("bin")+":"+os.Getenv("PATH"))
+	out, err := resume.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the failed build went unreported:\n%s", out)
+	}
+	if !strings.Contains(string(out), "refusing to tag") {
+		t.Fatalf("resume failed, but not where the shim fails it:\n%s", out)
+	}
+	s.waitFor("the agent to start", func() bool { return exists(marker) })
 }
 
 // ps prints start times in the local time zone: a recorded agent mustn't

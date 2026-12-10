@@ -48,7 +48,7 @@ wisp install-hooks              # Claude Code reports its status to wisp (~/.cla
 
 After installing, when you're upgrading:
 
-- **Rename the old hook names** in `config.toml`: a config written before tasks may use them. Each run warns `wisp: config: <old> is now <new>; rename it in <path>` for every one still there (the **Upgrading** table beside the lifecycle hooks, below, lists all five).
+- **Move the old hooks** in `config.toml`: a config written before tasks may use them. Each run warns about every one still there: a remove hook that now runs as teardown, `after-workspace-rename`, which runs as `after-worktree-rename`, and every other hook, which no longer runs. The **Upgrading** table under Configuration, below, lists them and the three warnings.
 - **Save open editors, then move the old layout into tasks:** `wisp migrate` prints the plan; `wisp migrate --yes` moves it. It stops each task's session the way `wisp archive` does, then builds it again at the new path, so anything unsaved in its panes is lost. A worktree named like a repo needs a new task name, given as `--name <old>=<new>`; this repo's own worktree `ws/ws` is one, since `ws` is a repo's name:
 
   ```bash
@@ -143,7 +143,7 @@ Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` f
 
 - **Archive** (`wisp archive`, `a` in the picker) saves the session's snapshot and stops it. The worktree, database and number stay. The task is hidden from `wisp list` (`--all` shows it), and `wisp resume` brings it back with its agents.
 - **Remove** (`wisp remove`) is for good. It:
-  - runs the hooks (the backend's drops its database);
+  - runs teardown (the backend's drops its database);
   - stops its session (or, for one repo of a task, closes that repo's windows);
   - stops whatever still listens in the task's port block (a task's, only once its last repo goes);
   - removes the worktree and its folder, and frees the number.
