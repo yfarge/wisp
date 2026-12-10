@@ -34,6 +34,8 @@ func GetTask(st *sqlite.Store, id string) (*Task, error) {
 }
 
 // FindTask reads a task by its name, which its tmux session is named after.
+// The number is read from ports' table, port_block, until the composer
+// (stage 5).
 func FindTask(st *sqlite.Store, name string) (*Task, error) {
 	t := &Task{Name: name}
 	err := st.DB.QueryRow("SELECT id, folder, COALESCE((SELECT number FROM port_block WHERE task_id = task.id), 0), COALESCE(about, '') FROM task WHERE name = ?", name).

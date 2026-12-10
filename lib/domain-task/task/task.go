@@ -78,7 +78,7 @@ func Create(tx sqlite.Tx, w *Worktree) error {
 	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
 	if _, err := tx.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)",
 		taskID, w.Qualified(), w.Path, sqlite.Stamp(w.CreatedAt)); err != nil {
-		return fmt.Errorf("session for '%s': %w", w.Qualified(), err)
+		return fmt.Errorf("task '%s': %w", w.Qualified(), err)
 	}
 	if _, err := tx.Exec(`INSERT INTO worktree
 		(id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
@@ -140,7 +140,7 @@ func Members(st *sqlite.Store, taskID string) ([]*Worktree, error) {
 // taskHasWorktreeOutsideFolder is an SQL expression over a task row: true
 // when one of its worktrees isn't at the task's folder. A record in the old
 // layout has its one worktree at its folder; a task's worktrees sit inside
-// it.
+// it. A task with no worktrees reads as not a task.
 const taskHasWorktreeOutsideFolder = `EXISTS (SELECT 1 FROM worktree WHERE worktree.task_id = task.id AND worktree.path <> task.folder)`
 
 // The number is read from ports' table, port_block, until the composer
