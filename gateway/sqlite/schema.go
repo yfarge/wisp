@@ -168,7 +168,10 @@ ALTER TABLE setup_runs RENAME TO setup_run;
 -- A tripwire for older wisps, which read their history from migrations: it
 -- holds the history plus a migration they don't know, so they refuse to
 -- open the database and their pickers see a newer schema. This build never
--- reads it.
+-- reads it. The runner renamed the old migrations table to migration in
+-- this transaction, so any migrations table here is a stray an older wisp
+-- created before that.
+DROP TABLE IF EXISTS migrations;
 CREATE TABLE migrations (
   id         INTEGER PRIMARY KEY,
   name       TEXT NOT NULL,
@@ -208,15 +211,17 @@ CREATE INDEX status_history_agent ON status_history(agent_id, at);
 -- nanoseconds, UTC, so it sorts as text with the rest.
 --
 -- Every agent pane but a setup window becomes an agent with the pane's id,
--- so old history maps without a lookup. It started at its pane's first
--- status event, or now. A pane with no tmux pane is stopped: its agent is
--- ended, and keeps its resume record for restore.
+-- so old history maps without a lookup. It started at the earliest of its
+-- pane's first status event, its status's since and now: no later than the
+-- status it holds, so ending it at that status's time ends it. A pane with
+-- no tmux pane is stopped: its agent is ended, and keeps its resume record
+-- for restore.
 INSERT INTO agent (id, task_id, pane_id, harness, owner_pid, owner_started,
   resume_command, resume_cwd, restore_state, started_at, ended_at)
 SELECT p.id, p.task_id, p.id, p.agent, p.owner_pid, p.owner_started,
   p.resume_command, p.resume_cwd, p.restore_state,
-  COALESCE((SELECT MIN(e.at) FROM status_events e WHERE e.pane_id = p.id),
-    strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'),
+  MIN(COALESCE((SELECT MIN(e.at) FROM status_events e WHERE e.pane_id = p.id), strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'),
+    COALESCE(p.status_since, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z')),
   CASE WHEN p.tmux_pane IS NULL THEN strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z' END
 FROM pane p
 WHERE p.agent IS NOT NULL AND p.agent <> 'setup';
@@ -276,5 +281,10 @@ UPDATE setup_run SET pane_id = (
 
 -- LastUsed, and Events for a pane with no agent or run, read a pane's history.
 CREATE INDEX status_history_pane ON status_history(pane_id, at);
+
+-- Every status read finds each pane's agent (agent.LatestOf), and a resume
+-- finds its conversation's agent by session id.
+CREATE INDEX agent_pane ON agent(pane_id, ended_at);
+CREATE INDEX conversation_session ON conversation(session_id);
 `},
 }

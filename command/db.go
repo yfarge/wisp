@@ -19,7 +19,7 @@ func RunDB(args []string) {
 	if len(args) == 2 {
 		backup = args[1]
 	} else {
-		latest, err := sqlite.LatestBackup(path)
+		latest, err := sqlite.BackupToRestore(path)
 		if err != nil {
 			fatal("%v", err)
 		}

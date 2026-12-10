@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -829,7 +830,7 @@ func TestMigration11LeavesPanesWithItsOwnColumns(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT "table" FROM pragma_foreign_key_list('agent') WHERE "from" = 'pane_id'`).Scan(&parent); err != nil || parent != "pane" {
 		t.Errorf("agent.pane_id references %q, %v; want pane", parent, err)
 	}
-	for _, index := range []string{"panes_task", "status_history_pane"} {
+	for _, index := range []string{"panes_task", "status_history_pane", "agent_pane", "conversation_session"} {
 		if !indexExists(st, index) {
 			t.Errorf("no index %s", index)
 		}
@@ -897,5 +898,138 @@ func TestAMigrationThatBreaksAReferenceIsRefused(t *testing.T) {
 	var on int
 	if err := conn.QueryRowContext(t.Context(), "PRAGMA foreign_keys").Scan(&on); err != nil || on != 1 {
 		t.Errorf("foreign_keys on the migrations' connection = %d, %v; want 1", on, err)
+	}
+}
+
+// An agent's start is no later than the status it holds, so ending it at
+// that status's time ends it.
+func TestMigration10StartsAnAgentNoLaterThanItsStatus(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 9)
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		`INSERT INTO pane (id, task_id, tmux_pane, agent, status, status_since)
+			VALUES ('quiet', 't1', '%1', 'claude', 'idle', '2026-12-01T09:00:00.000000000Z')`,
+		`INSERT INTO pane (id, task_id, tmux_pane, agent, status, status_since)
+			VALUES ('early', 't1', '%2', 'claude', 'idle', '2026-12-01T08:00:00.000000000Z')`,
+		`INSERT INTO status_events (pane_id, at, to_status, source, task)
+			VALUES ('early', '2026-12-02T10:00:00.000000000Z', 'idle', 'hook', 'backend/a')`,
+	)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for id, want := range map[string]string{"quiet": "2026-12-01T09:00:00.000000000Z", "early": "2026-12-01T08:00:00.000000000Z"} {
+		var started string
+		if err := st.DB.QueryRow("SELECT started_at FROM agent WHERE id = ?", id).Scan(&started); err != nil || started != want {
+			t.Errorf("agent %s started_at = %q, %v; want its status's since, %s", id, started, err, want)
+		}
+	}
+}
+
+// An older wisp may create an empty migrations table while migration 9
+// runs; migration 9 replaces it with the tripwire.
+func TestMigration9ReplacesAStrayMigrationsTable(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st, `CREATE TABLE migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var n, latest int
+	if err := st.DB.QueryRow("SELECT COUNT(*), MAX(id) FROM migrations").Scan(&n, &latest); err != nil || n != 9 || latest != 999 {
+		t.Errorf("the tripwire holds %d rows up to %d, %v; want the 8 old ones and 999", n, latest, err)
+	}
+}
+
+// The runner's table is renamed in the same transaction as the first
+// migration: when that migration fails, an older wisp still finds its
+// history under the old name.
+func TestAFailedMigration9LeavesTheOldRunnerTable(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st, "ALTER TABLE migration RENAME TO migrations")
+	st.Close()
+
+	all := migrations
+	migrations = append(append([]migration{}, all[:8]...), migration{9, all[8].name, "SELECT * FROM no_such_table"})
+	_, err := Open(p)
+	migrations = all
+	if err == nil {
+		t.Fatal("Open succeeded with a failing migration 9")
+	}
+
+	db, err := sql.Open("sqlite", dsn(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &Store{DB: db, Path: p}
+	defer old.Close()
+	if tableExists(old, "migration") {
+		t.Error("the runner's table was renamed though migration 9 failed")
+	}
+	known := map[int]string{}
+	for _, m := range all[:8] {
+		known[m.id] = m.name
+	}
+	if err := oldRunner(old, known); err != nil {
+		t.Errorf("an older wisp refuses the database: %v", err)
+	}
+	if got := count(t, old, "migrations"); got != 8 {
+		t.Errorf("the older wisp's history holds %d rows, want 8", got)
+	}
+}
+
+// A reference already broken before a migration isn't the migration's: it
+// runs, and a reference it breaks is still refused.
+func TestAMigrationIsNotBlamedForAnOlderBrokenReference(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := st.DB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"PRAGMA foreign_keys = OFF",
+		"INSERT INTO pane (id, task_id) VALUES ('orphan', 'no-such-task')",
+		"PRAGMA foreign_keys = ON",
+	} {
+		if _, err := conn.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	execAll(t, st,
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'backend/a', '/wt/a')",
+		"INSERT INTO pane (id, task_id) VALUES ('p1', 't1')")
+	st.Close()
+
+	all := migrations
+	harmless := migration{len(all) + 1, "harmless", "CREATE TABLE harmless (id INTEGER)"}
+	migrations = append(append([]migration{}, all...), harmless)
+	st, err = Open(p)
+	migrations = all
+	if err != nil {
+		t.Fatalf("Open = %v, want the migration to run beside the older broken reference", err)
+	}
+	st.Close()
+
+	breaks := migration{len(all) + 2, "breaks-a-reference", "DELETE FROM task"}
+	migrations = append(append([]migration{}, all...), harmless, breaks)
+	_, err = Open(p)
+	migrations = all
+	if err == nil || !strings.Contains(err.Error(), "of pane referring to a missing task row") ||
+		!strings.Contains(err.Error(), "already had 1 broken reference") {
+		t.Fatalf("Open = %v, want the new broken reference refused, and the older one told apart", err)
 	}
 }
