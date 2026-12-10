@@ -1,0 +1,3 @@
+allow:
+  policy: ['-']
+  check: [policy]

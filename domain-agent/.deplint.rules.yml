@@ -1,0 +1,6 @@
+allow:
+  agent: [harness]
+  conversation: [agent, harness]
+  turn: [agent, harness]
+  harness: ['-']
+  caller: [agent, harness]

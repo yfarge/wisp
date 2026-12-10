@@ -1,0 +1,18 @@
+# domain-session
+
+tmux sessions, windows and panes, keyed by an id the caller gives.
+
+Owns a tmux session per key (tmux tag, tmux name, stopped, last window), wisp's pane ids with the tmux pane id while live, and each session's windows and layout for restore.
+It knows nothing of tasks: the key is a task id it never interprets.
+
+## Dependency diagram
+
+```mermaid
+%%dep
+graph TD
+  subgraph " "
+  pane --> session
+  session
+  snapshot --> session
+  end
+```

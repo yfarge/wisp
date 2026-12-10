@@ -1,0 +1,4 @@
+allow:
+  run: [activity]
+  activity: ['-']
+  lock: ['-']

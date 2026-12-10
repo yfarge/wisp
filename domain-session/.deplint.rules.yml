@@ -1,0 +1,4 @@
+allow:
+  session: ['-']
+  pane: [session]
+  snapshot: [session]

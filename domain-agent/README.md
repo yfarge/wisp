@@ -1,0 +1,24 @@
+# domain-agent
+
+A line of work run by a harness in a pane.
+
+Owns the agent's process, conversations, turns and token. There is one adapter per harness (`harness/claude` now).
+`agent` holds the harness name, owner pid, pane id, resume command and restore state. `conversation` holds transcripts, names and recaps. `turn` turns harness events into facts about turns. `caller` tells an agent caller from you and issues and checks agent tokens.
+It stores its task's id without interpreting it. It does not know tasks.
+
+## Dependency diagram
+
+```mermaid
+%%dep
+graph TD
+  subgraph " "
+  agent --> harness
+  caller --> agent
+  caller --> harness
+  conversation --> agent
+  conversation --> harness
+  harness
+  turn --> agent
+  turn --> harness
+  end
+```

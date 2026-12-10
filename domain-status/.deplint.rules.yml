@@ -1,0 +1,4 @@
+allow:
+  status: ['-']
+  history: [status]
+  notify: [status]
