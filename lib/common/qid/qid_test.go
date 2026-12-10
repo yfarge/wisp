@@ -1,6 +1,10 @@
 package qid
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+	"time"
+)
 
 func TestNewDisplayIDIsShortAndUnique(t *testing.T) {
 	seen := map[string]bool{}
@@ -13,5 +17,80 @@ func TestNewDisplayIDIsShortAndUnique(t *testing.T) {
 			t.Fatalf("NewDisplayID() repeated %q", id)
 		}
 		seen[id] = true
+	}
+}
+
+const goldenTask = "qid::task:01a25518-857b-77ed-8d33-7757ed0d3377"
+
+func TestParseAcceptsOneSpelling(t *testing.T) {
+	q, err := Parse(goldenTask)
+	if err != nil || string(q) != goldenTask {
+		t.Fatalf("Parse(%q) = %q, %v; want it accepted", goldenTask, q, err)
+	}
+	if q.Entity() != "task" {
+		t.Errorf("Entity() = %q, want task", q.Entity())
+	}
+	bad := []string{
+		"qid::task:01A25518-857B-77ED-8D33-7757ED0D3377",
+		"qid:x:task:01a25518-857b-77ed-8d33-7757ed0d3377",
+		"qid::Task:01a25518-857b-77ed-8d33-7757ed0d3377",
+		"qid::setup-run:01a25518-857b-77ed-8d33-7757ed0d3377",
+		"qid::task:01a25518-857b-47ed-8d33-7757ed0d3377",
+		"qid::task:01a25518857b77ed8d337757ed0d3377",
+		"urn:uuid:01a25518-857b-77ed-8d33-7757ed0d3377",
+		goldenTask + " ",
+		"",
+	}
+	for _, s := range bad {
+		_, err := Parse(s)
+		want := fmt.Sprintf("not a qid: %q", s)
+		if err == nil || err.Error() != want {
+			t.Errorf("Parse(%q) error = %v, want %q", s, err, want)
+		}
+	}
+}
+
+func TestNewOfIsAUUIDv7OfThatTime(t *testing.T) {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 123456789, time.UTC)
+	id := NewOf[Task](at)
+	if _, err := ParseOf[Task](string(id)); err != nil {
+		t.Fatalf("ParseOf(%q): %v", id, err)
+	}
+	q := id.Qid()
+	if want := time.Date(2026, 12, 8, 10, 0, 0, 123000000, time.UTC); !q.Time().Equal(want) {
+		t.Errorf("Time() = %v, want %v", q.Time(), want)
+	}
+	if v := q.UUID().Version(); v != 7 {
+		t.Errorf("version = %d, want 7", v)
+	}
+	if q.Entity() != "task" {
+		t.Errorf("Entity() = %q, want task", q.Entity())
+	}
+	if other := NewOf[Task](at); other == id {
+		t.Errorf("two NewOf calls gave %q", id)
+	}
+	if n := len(id.DisplayID()); n != 8 {
+		t.Errorf("DisplayID() has %d characters, want 8", n)
+	}
+}
+
+func TestParseOfKeepsEntitiesApart(t *testing.T) {
+	s := "qid::agent:01a2554f-7380-7fff-bfff-ffffffffffff"
+	_, err := ParseOf[Task](s)
+	want := `not a task id: "` + s + `"`
+	if err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+	if _, err := ParseOf[Agent](s); err != nil {
+		t.Errorf("ParseOf[Agent]: %v", err)
+	}
+}
+
+func TestDisplayIDIsTheLastFiveBytes(t *testing.T) {
+	if got := Qid("qid::pane:0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b").DisplayID(); got != "rwpa6grl" {
+		t.Errorf("DisplayID() = %q, want rwpa6grl", got)
+	}
+	if got := Qid("junk").DisplayID(); got != "" {
+		t.Errorf("DisplayID() of junk = %q, want empty", got)
 	}
 }
