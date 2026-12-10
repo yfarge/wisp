@@ -19,7 +19,9 @@ type pending struct {
 
 // Drain reads new/ in name order, hands apply up to batch envelopes at a time,
 // and removes a batch's files once apply returns nil. It stops at the first
-// apply error, keeping that batch and the rest. Unreadable entries go to bad/.
+// apply error, keeping that batch and the rest. Entries it can't use go to
+// bad/. An entry it couldn't read stays for the next drain, and Drain reports
+// it; one that is gone since Drain listed new/ is skipped.
 //
 // When removing an applied file fails, Drain skips that file for the rest of
 // the process's life and reports the error, so apply must be idempotent by id.
@@ -52,8 +54,10 @@ func (s *Spool) Drain(ctx context.Context, batch int, apply func(context.Context
 		}
 		return nil
 	}
+	var readErrs []error
 	finish := func(err error) (int, error) {
-		return applied, errors.Join(append([]error{err}, removeErrs...)...)
+		errs := append([]error{err}, readErrs...)
+		return applied, errors.Join(append(errs, removeErrs...)...)
 	}
 
 	var group []pending
@@ -65,8 +69,14 @@ func (s *Spool) Drain(ctx context.Context, batch int, apply func(context.Context
 		if s.isStuck(name) {
 			continue
 		}
-		env, ok := s.read(name)
-		if !ok {
+		env, bad, err := s.read(name)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue // gone since ReadDir
+		case err != nil:
+			readErrs = append(readErrs, fmt.Errorf("read spooled event %s: %w", name, err))
+			continue
+		case bad:
 			if err := s.moveToBad(name); err != nil {
 				return finish(err)
 			}
@@ -115,35 +125,42 @@ func (s *Spool) isStuck(name string) bool {
 	return ok
 }
 
-// read returns the envelope in new/<name>, or false when the entry is not a
-// regular file holding a valid envelope named by its id. It never follows a link.
-func (s *Spool) read(name string) (wire.HookEnvelope, bool) {
+// read returns the envelope in new/<name>. bad is true when the entry is not
+// a regular file holding a valid envelope named by its id. err is set when it
+// couldn't be read at all. It never follows a link.
+func (s *Spool) read(name string) (e wire.HookEnvelope, bad bool, err error) {
 	path := s.path("new", name)
 	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() {
-		return wire.HookEnvelope{}, false
-	}
-	data, err := os.ReadFile(path)
 	if err != nil {
-		return wire.HookEnvelope{}, false
+		return e, false, err
 	}
-	var e wire.HookEnvelope
-	if err := json.Unmarshal(data, &e); err != nil || e.Valid() != nil {
-		return wire.HookEnvelope{}, false
+	if !fi.Mode().IsRegular() {
+		return e, true, nil
 	}
-	if name != e.ID+ext {
-		return wire.HookEnvelope{}, false
+	data, err := s.readFile(path)
+	if err != nil {
+		return e, false, err
 	}
-	return e, true
+	if err := json.Unmarshal(data, &e); err != nil || e.Valid() != nil || name != e.ID+ext {
+		return wire.HookEnvelope{}, true, nil
+	}
+	return e, false, nil
 }
 
-// moveToBad renames new/<name> into bad/, as a link if it is one, never following it.
+// moveToBad renames new/<name> into bad/, as a link if it is one, never
+// following it. An entry that is gone from new/ already is not an error.
 func (s *Spool) moveToBad(name string) error {
-	dst := s.path("bad", name)
+	src, dst := s.path("new", name), s.path("bad", name)
 	if _, err := os.Lstat(dst); err == nil {
 		dst = s.path("bad", name+"."+strconv.FormatInt(time.Now().UnixNano(), 36))
 	}
-	if err := os.Rename(s.path("new", name), dst); err != nil {
+	err := os.Rename(src, dst)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, lerr := os.Lstat(src); errors.Is(lerr, os.ErrNotExist) {
+			return nil
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("move %s to bad: %w", name, err)
 	}
 	return nil

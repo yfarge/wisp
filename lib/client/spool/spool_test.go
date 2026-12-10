@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"syscall"
 	"testing"
@@ -145,12 +146,12 @@ func TestPutsAtOnceDontInterleave(t *testing.T) {
 
 func TestPutRemovesItsTempFileWhenTheWriteFails(t *testing.T) {
 	s := openSpool(t)
-	s.writeFile = func(path string, data []byte) error {
+	s.writeFile = func(path string, data []byte) (bool, error) {
 		// Leave a partial file behind, as a full disk does.
 		if err := os.WriteFile(path, data[:1], 0o600); err != nil {
-			return err
+			return false, err
 		}
-		return syscall.ENOSPC
+		return true, syscall.ENOSPC
 	}
 	err := s.Put(envAt(t, time.Now()))
 	if !errors.Is(err, syscall.ENOSPC) {
@@ -160,6 +161,23 @@ func TestPutRemovesItsTempFileWhenTheWriteFails(t *testing.T) {
 		if left := names(t, filepath.Join(s.dir, f)); len(left) != 0 {
 			t.Errorf("%s/ holds %v", f, left)
 		}
+	}
+}
+
+// A temp file of the same name that this Put didn't make is another
+// writer's, and stays.
+func TestPutLeavesATempFileItDidntMake(t *testing.T) {
+	s := openSpool(t)
+	e := envAt(t, time.Now())
+	theirs := filepath.Join(s.dir, "tmp", e.ID+".json")
+	if err := os.WriteFile(theirs, []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(e); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("Put = %v, want ErrExist", err)
+	}
+	if b, err := os.ReadFile(theirs); err != nil || string(b) != "theirs" {
+		t.Errorf("the other writer's temp file = %q, %v", b, err)
 	}
 }
 
@@ -227,5 +245,26 @@ func TestCountCountsEachFolder(t *testing.T) {
 	}
 	if c != (Counts{New: 2, Tmp: 3, Bad: 1}) {
 		t.Errorf("counts = %+v", c)
+	}
+}
+
+// CountIn counts without opening the spool, so it makes and changes nothing.
+func TestCountInMakesNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	if err := os.MkdirAll(filepath.Join(dir, "new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new", "a.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := CountIn(dir)
+	if err != nil || c != (Counts{New: 1}) {
+		t.Fatalf("CountIn = %+v, %v; want 1 new", c, err)
+	}
+	if got := names(t, dir); !reflect.DeepEqual(got, []string{"new"}) {
+		t.Errorf("spool holds %v, want only new/", got)
+	}
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("spool's mode changed: %v %v", fi.Mode().Perm(), err)
 	}
 }

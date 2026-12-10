@@ -351,6 +351,34 @@ func TestDaemonStatusCountsTheSpool(t *testing.T) {
 	}
 }
 
+// Status only looks: it makes no spool folder and changes no mode.
+func TestDaemonStatusLeavesTheSpoolAlone(t *testing.T) {
+	f := newDaemonFixture(t, down)
+	newDir := filepath.Join(f.paths.Spool, "new")
+	if err := os.MkdirAll(newDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.json", "b.json"} {
+		if err := os.WriteFile(filepath.Join(newDir, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out, _ := f.run(t, "status")
+	if want := "spool:   2 waiting, 0 being written, 0 bad"; !strings.Contains(out, want) {
+		t.Errorf("status lacks %q:\n%s", want, out)
+	}
+	for _, name := range []string{"tmp", "bad"} {
+		if _, err := os.Lstat(filepath.Join(f.paths.Spool, name)); !os.IsNotExist(err) {
+			t.Errorf("status made spool/%s: %v", name, err)
+		}
+	}
+	for _, dir := range []string{f.paths.Spool, newDir} {
+		if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("status changed %s's mode: %v %v", dir, fi.Mode().Perm(), err)
+		}
+	}
+}
+
 func TestDaemonStatusWarnsWhenLaunchdRunsAnotherProgram(t *testing.T) {
 	f := newDaemonFixture(t, answering(wire.Version{Build: wire.ThisBuild(), API: wire.API, MinAPI: wire.MinAPI}))
 	f.writePlist(t)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"syscall"
 	"testing"
 	"time"
 
@@ -145,6 +146,91 @@ func TestDrainMovesWhatItCantReadToBad(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(target); string(data) != "untouched" {
 		t.Errorf("link target changed: %q", data)
+	}
+}
+
+// An entry another process removes while Drain works is gone, not an error,
+// and the rest of the spool still drains.
+func TestDrainCarriesOnWhenAnEntryVanishes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		read func(path string) ([]byte, error) // removes the entry, then reads it
+	}{
+		{"before it is read", func(path string) ([]byte, error) {
+			if err := os.Remove(path); err != nil {
+				return nil, err
+			}
+			return os.ReadFile(path)
+		}},
+		{"before it moves to bad", func(path string) ([]byte, error) {
+			if err := os.Remove(path); err != nil {
+				return nil, err
+			}
+			return []byte("not an envelope"), nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openSpool(t)
+			good := envAt(t, time.Now())
+			if err := s.Put(good); err != nil {
+				t.Fatal(err)
+			}
+			// "0" sorts before an id, so Drain meets it first.
+			gone := filepath.Join(s.dir, "new", "0-gone.json")
+			if err := os.WriteFile(gone, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.readFile = func(path string) ([]byte, error) {
+				if path == gone {
+					return tc.read(path)
+				}
+				return os.ReadFile(path)
+			}
+			var seen []string
+			n, err := s.Drain(context.Background(), 10, func(_ context.Context, envs []wire.HookEnvelope) error {
+				for _, e := range envs {
+					seen = append(seen, e.ID)
+				}
+				return nil
+			})
+			if err != nil || n != 1 || !reflect.DeepEqual(seen, []string{good.ID}) {
+				t.Fatalf("Drain = %d, %v, applied %v; want 1, nil, [%s]", n, err, seen, good.ID)
+			}
+			if left := names(t, filepath.Join(s.dir, "bad")); len(left) != 0 {
+				t.Errorf("bad/ holds %v", left)
+			}
+		})
+	}
+}
+
+// A read that fails for a reason other than the file's content leaves the
+// entry in new/ for the next drain, and Drain reports it.
+func TestDrainLeavesAnEntryItCouldntReadForTheNextDrain(t *testing.T) {
+	s := openSpool(t)
+	e := envAt(t, time.Now())
+	if err := s.Put(e); err != nil {
+		t.Fatal(err)
+	}
+	s.readFile = func(string) ([]byte, error) { return nil, syscall.EIO }
+	applied := 0
+	apply := func(_ context.Context, envs []wire.HookEnvelope) error {
+		applied += len(envs)
+		return nil
+	}
+	n, err := s.Drain(context.Background(), 10, apply)
+	if !errors.Is(err, syscall.EIO) || n != 0 {
+		t.Fatalf("Drain = %d, %v; want 0 and EIO", n, err)
+	}
+	if left := names(t, filepath.Join(s.dir, "bad")); len(left) != 0 {
+		t.Errorf("bad/ holds %v", left)
+	}
+	if left := names(t, filepath.Join(s.dir, "new")); len(left) != 1 {
+		t.Errorf("new/ holds %v, want the entry", left)
+	}
+
+	s.readFile = os.ReadFile
+	if n, err := s.Drain(context.Background(), 10, apply); err != nil || n != 1 {
+		t.Fatalf("next Drain = %d, %v; want 1, nil", n, err)
 	}
 }
 

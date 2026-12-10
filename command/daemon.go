@@ -301,16 +301,12 @@ func daemonStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 }
 
 // spoolCounts counts the spool's files; ok is false when there's no spool
-// yet, so status doesn't make one.
+// yet. It only looks: status makes no folder and changes no mode.
 func spoolCounts(dir string) (c spool.Counts, ok bool, err error) {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return c, false, nil
 	}
-	sp, err := spool.Open(dir)
-	if err != nil {
-		return c, false, err
-	}
-	c, err = sp.Count()
+	c, err = spool.CountIn(dir)
 	return c, err == nil, err
 }
 
