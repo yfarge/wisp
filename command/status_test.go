@@ -19,10 +19,12 @@ import (
 )
 
 // paneStatus is a wisp pane's status, read with wisp info's sibling: the
-// database.
+// database. It's the status of the pane's open agent.
 func (s *sandbox) paneStatus(tmuxPane string) string {
 	s.t.Helper()
-	out, err := s.try(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(status, '') FROM pane WHERE tmux_pane = '"+tmuxPane+"'")
+	out, err := s.try(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE((SELECT s.status FROM status s "+
+		"JOIN agent a ON a.id = s.agent_id JOIN pane p ON p.id = a.pane_id "+
+		"WHERE a.ended_at IS NULL AND p.tmux_pane = '"+tmuxPane+"'), '')")
 	if err != nil {
 		s.t.Fatalf("sqlite3: %v\n%s", err, out)
 	}
@@ -117,7 +119,7 @@ func checkSees(t *testing.T, agentJSON string) (*sandbox, string, string) {
 	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE pane SET status_since = '2026-01-01T00:00:00Z'")
+	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
 	return s, pane, s.statusLine()
 }
 
@@ -259,6 +261,36 @@ func TestSessionStartKeepsOrReplacesThePanesAgent(t *testing.T) {
 	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(ended_at, '') FROM agent WHERE id = '"+first+"'"); got == "" {
 		t.Errorf("the first agent didn't end")
 	}
+	// The new agent's history starts with it.
+	out, err := s.wisp(s.home, "explain", pane)
+	if n := strings.Count(out, " → "); err != nil || n != 1 {
+		t.Errorf("wisp explain after a fresh start = %v\n%s\nwant only the new agent's one change", err, out)
+	}
+}
+
+// A status is held by the pane's agent. A report naming no harness in a
+// pane with no agent starts one; clearing a pane with no agent clears
+// nothing and starts none.
+func TestAReportInAPaneWithNoAgentStartsOne(t *testing.T) {
+	s := newSandbox(t, "")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("feat", "backend:terminal")
+	if out, err := s.wisp(s.home, "pane", "status", "none", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status none: %v\n%s", err, out)
+	}
+	if got := s.agentColumn(pane, "id"); got != "" {
+		t.Errorf("clearing the status started agent %s", got)
+	}
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status working: %v\n%s", err, out)
+	}
+	if s.agentColumn(pane, "id") == "" || s.paneStatus(pane) != "working" {
+		t.Errorf("after a report, agent %q with status %q; want an agent working", s.agentColumn(pane, "id"), s.paneStatus(pane))
+	}
 }
 
 // openAgents counts a pane's open agents.
@@ -314,8 +346,7 @@ func TestResumeInAnotherPaneReopensTheQuitAgent(t *testing.T) {
 	s, p := titleSandbox(t, "")
 	id := s.agentColumn(p, "id")
 	started := s.agentRow(id, "started_at")
-	s.sql(`INSERT INTO status_history (agent_id, at, to_status, origin) VALUES (?, ?, 'working', 'hook')`, id, sqlite.Now())
-	s.claudeHook(p, "UserPromptSubmit", `"prompt":"go on"`) // a status event in p
+	s.claudeHook(p, "UserPromptSubmit", `"prompt":"go on"`) // a status change in p
 	s.claudeHook(p, "SessionEnd", `"reason":"prompt_input_exit"`)
 
 	q := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", p)
@@ -328,13 +359,15 @@ func TestResumeInAnotherPaneReopensTheQuitAgent(t *testing.T) {
 	if got := s.agentRow(id, "pane_id || ' ' || started_at || ' ' || (ended_at IS NULL)"); got != qID+" "+started+" 1" {
 		t.Errorf("the agent: %q, want open in %s since %s", got, qID, started)
 	}
-	db := s.path("state/wisp/wisp.db")
-	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM status_history WHERE agent_id = '"+id+"'"); got != "1" {
-		t.Errorf("the agent's status history has %s rows, want its 1", got)
-	}
+	// Its history in p goes along: wisp explain shows it in q.
 	pID := s.tmux("display-message", "-p", "-t", p, "#{@ws_pane}")
-	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) > 0 FROM status_events WHERE pane_id = '"+pID+"'"); got != "1" {
-		t.Errorf("the status events of the pane it left are gone")
+	db := s.path("state/wisp/wisp.db")
+	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) > 0 FROM status_history WHERE agent_id = '"+id+"' AND pane_id = '"+pID+"'"); got != "1" {
+		t.Errorf("the agent's history has no rows from the pane it left")
+	}
+	out, err := s.wisp(s.home, "explain", q)
+	if err != nil || !strings.Contains(out, "hook   idle → working") {
+		t.Errorf("wisp explain %s = %v\n%s\nwant the history from the pane it left", q, err, out)
 	}
 }
 
@@ -361,9 +394,10 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 	}
 	laterID := s.agentColumn(later, "id")
 	session := "(SELECT id FROM task WHERE tmux_name = 'feat')"
-	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window, status) VALUES ('gone', " + session + ", '%999', '@0', 'working')")
+	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
 	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('gone', " + session + ", 'gone', 'claude', '2026-01-01T00:00:00.000000000Z')")
-	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE pane SET status_since = '2026-01-01T00:00:00Z'")
+	s.sql("INSERT INTO status (agent_id, status, since) VALUES ('gone', 'working', '2026-01-01T00:00:00Z')")
+	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
 	s.write("bin/claude", "#!/bin/sh\necho '[]'\n") // no Claude runs
 
 	s.statusLine()

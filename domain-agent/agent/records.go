@@ -47,6 +47,12 @@ func Current(st *sqlite.Store, paneID string) (id string, ok bool, err error) {
 	return current(st.DB, paneID)
 }
 
+// CurrentIn is Current inside a transaction, for a write that depends on
+// the pane's open agent.
+func CurrentIn(q sqlite.Tx, paneID string) (id string, ok bool, err error) {
+	return current(q, paneID)
+}
+
 func current(q sqlite.Tx, paneID string) (string, bool, error) {
 	var id string
 	err := q.QueryRow(`SELECT id FROM agent WHERE pane_id = ? AND ended_at IS NULL`, paneID).Scan(&id)
@@ -216,19 +222,29 @@ type Listed struct {
 }
 
 // List lists every live pane that has a status, with its agent's harness
-// and conversation. A pane with a status but no agent (a setup window) is
-// listed too. It reads pane, agent, conversation and the pane's status
-// across their owners until the composer replaces it in stage 5.
+// and conversation. A pane's status is its open agent's, or for a setup
+// window, which has no agent, its latest setup run's: the rule
+// domain-status reads by. A setup run records no pane; the history rows
+// of its statuses do. List reads pane, agent, conversation, status and
+// status_history across their owners until the composer replaces it in
+// stage 5.
 func List(st *sqlite.Store) ([]Listed, error) {
-	rows, err := st.DB.Query(`SELECT p.id, p.task_id, p.tmux_pane, COALESCE(p.window, ''), COALESCE(a.harness, ''),
-		p.status, COALESCE(p.reason, ''), COALESCE(p.status_since, ''), p.seen,
+	rows, err := st.DB.Query(`WITH setup_pane AS (
+			SELECT pane_id, MAX(setup_run_id) AS run_id FROM status_history
+			WHERE setup_run_id IS NOT NULL GROUP BY pane_id)
+		SELECT p.id, p.task_id, p.tmux_pane, COALESCE(p.window, ''), COALESCE(a.harness, ''),
+		s.status, COALESCE(s.reason, ''), s.since, s.seen,
 		COALESCE(c.session_id, ''), COALESCE(c.transcript_path, ''), COALESCE(c.name, ''),
 		COALESCE(c.recap, ''), COALESCE(c.recap_at, ''), COALESCE(c.last_prompt, ''), COALESCE(c.last_reply, '')
 		FROM pane p
 		LEFT JOIN agent a ON a.id = ` + LatestOf("p.id") + `
+		LEFT JOIN setup_pane sp ON sp.pane_id = p.id
+		JOIN status s ON CASE WHEN a.id IS NOT NULL AND a.ended_at IS NULL THEN s.agent_id = a.id
+			ELSE s.setup_run_id = sp.run_id END
 		LEFT JOIN conversation c ON c.rowid = (SELECT rowid FROM conversation WHERE agent_id = a.id
 			ORDER BY started_at DESC, rowid DESC LIMIT 1)
-		WHERE p.status IS NOT NULL AND p.tmux_pane IS NOT NULL`)
+		WHERE p.tmux_pane IS NOT NULL
+		ORDER BY p.rowid`)
 	if err != nil {
 		return nil, err
 	}

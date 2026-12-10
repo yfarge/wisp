@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"wisp/config"
+	"wisp/domain-agent/agent"
+	domainpane "wisp/domain-session/pane"
 	"wisp/domain-status/status"
 	"wisp/domain-task/task"
 )
@@ -37,7 +39,13 @@ func TestMigrateChecksAgainForAgentsBeforeStoppingASession(t *testing.T) {
 		t.Fatalf("plan: %+v, %v", steps, err)
 	}
 	tk, _ := task.FindTask(st, "backend/feat")
-	if _, err := status.Set(st, status.Change{PaneID: "p1", SessionID: tk.ID, TmuxPane: pane, Status: status.Working, Source: status.SourceHook}); err != nil {
+	if err := domainpane.Register(st, domainpane.Pane{ID: "p1", SessionID: tk.ID, TmuxPane: pane}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.Start(st, "p1", tk.ID, "claude", agent.SourceStartup, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := status.Set(st, status.Change{PaneID: "p1", Status: status.Working, Source: status.SourceHook}); err != nil {
 		t.Fatal(err)
 	}
 

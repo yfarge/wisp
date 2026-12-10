@@ -37,9 +37,31 @@ func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	}
 }
 
-func (f *fixture) setStatus(t *testing.T, id, status string) {
+// setStatus gives an agent a status, as domain-status does.
+func (f *fixture) setStatus(t *testing.T, agentID, status string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`UPDATE pane SET status = ? WHERE id = ?`, status, id); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT INTO status (agent_id, status, since) VALUES (?, ?, ?)`, agentID, status, sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setupStatus gives a pane a setup window's status: its setup run's, with
+// the history row that ties the run to the pane, as domain-status writes.
+func (f *fixture) setupStatus(t *testing.T, paneID, status string) {
+	t.Helper()
+	if _, err := f.st.DB.Exec(`INSERT INTO worktree (id, task_id, name, repo, repo_name, path, created_at) VALUES ('w1', ?, 'feat', 'r', 'r', '/w', '2026-01-01T00:00:00Z')`, f.taskID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES ('w1', ?, '/l')`, sqlite.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _ := res.LastInsertId()
+	if _, err := f.st.DB.Exec(`INSERT INTO status (setup_run_id, status, since) VALUES (?, ?, ?)`, run, status, sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.DB.Exec(`INSERT INTO status_history (setup_run_id, pane_id, at, to_status, origin) VALUES (?, ?, ?, ?, 'setup')`,
+		run, paneID, sqlite.Now(), status); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -244,18 +266,24 @@ func TestListListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 	f.register(t, "b", "%2", "@1")
 	f.register(t, "gone", "%3", "@1")
 	f.register(t, "setup", "%4", "@2")
-	f.setStatus(t, "a", "working")
-	f.setStatus(t, "gone", "done")
-	f.setStatus(t, "setup", "working")
+	f.register(t, "ended", "%5", "@1")
+	id := f.start(t, "a", SourceStartup, "s1")
+	f.setStatus(t, id, "working")
+	f.setStatus(t, f.start(t, "gone", SourceStartup, ""), "done")
+	f.setupStatus(t, "setup", "working")
+	// An agent that ended no longer shows its status.
+	f.setStatus(t, f.start(t, "ended", SourceStartup, ""), "idle")
+	if err := End(f.st, "ended", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.st.DB.Exec(`UPDATE pane SET tmux_pane = NULL WHERE id = 'gone'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.DB.Exec(`UPDATE pane SET reason = 'question', seen = 1,
-		status_since = ? WHERE id = 'a'`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE status SET reason = 'question', seen = 1,
+		since = ? WHERE agent_id = ?`, time.Now().UTC().Format(time.RFC3339Nano), id); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 11, 19, 16, 10, 37, 0, time.UTC)
-	id := f.start(t, "a", SourceStartup, "s1")
 	if _, err := f.st.DB.Exec(`INSERT INTO conversation (agent_id, session_id, transcript_path, name, recap, recap_at,
 		last_prompt, last_reply, started_at) VALUES (?, 's1', '/t.jsonl', 'Fix it', 'Recap.', ?, 'why?', 'because', ?)`,
 		id, sqlite.Stamp(at), sqlite.Now()); err != nil {

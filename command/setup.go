@@ -154,9 +154,11 @@ func runInWindow(id int64, name string) {
 
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Address())
 	pane := os.Getenv("TMUX_PANE")
+	// The status is the run's: a setup window has no agent. A retry is a
+	// new run, so it reads id as it is at each report.
 	setStatus := func(s status.Status, reason string) {
 		if pane != "" {
-			_, err := report(st, pane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup}, s == status.NeedsYou)
+			_, err := report(st, pane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup, SetupRunID: id}, s == status.NeedsYou)
 			logErr("reporting setup status", err)
 		}
 	}

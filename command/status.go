@@ -155,19 +155,24 @@ func tagPanes(st *sqlite.Store, session string) {
 }
 
 // report applies a status change to the pane target, updates the window's
-// icon, and, when asked, notifies after notifyDelay. A change naming a
-// harness, in a pane with no open agent, starts one: wisp missed its
-// SessionStart, or the harness reports by hand. Panes outside wisp sessions
-// are left alone.
+// icon, and, when asked, notifies after notifyDelay. A status is held by
+// the pane's agent, so a change in a pane with no open agent starts one,
+// named by the harness the change names, if any: wisp missed its
+// SessionStart, or the harness reports by hand. A setup window's status is
+// its setup run's. Panes outside wisp sessions are left alone.
 func report(st *sqlite.Store, target string, c status.Change, notifyChange bool) (bool, error) {
 	p, err := registerPane(st, target)
 	if err != nil || p.WsPane == "" {
 		return false, err
 	}
-	// A setup window isn't an agent, and clearing a status starts none.
-	if c.Agent != "" && c.Source != status.SourceSetup && c.Status != status.None {
-		_, err := agent.Start(st, p.WsPane, p.WsSession, c.Agent, agent.SourceHook, "")
-		logErr("starting the agent of "+p.WsPane, err)
+	if c.SetupRunID == 0 {
+		if c.Status != status.None {
+			if _, err := agent.Start(st, p.WsPane, p.WsSession, c.Agent, agent.SourceHook, ""); err != nil {
+				return false, err
+			}
+		} else if _, open, err := agent.Current(st, p.WsPane); err != nil || !open {
+			return false, err // a pane with no agent has no status to clear
+		}
 	}
 	c.PaneID, c.SessionID, c.TmuxPane, c.Window = p.WsPane, p.WsSession, p.ID, p.Window
 	if c.Status == status.Done && p.Looking {
