@@ -305,6 +305,9 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 		t.Fatalf("numbers = %d, %d, want 1 and 2 kept across reruns", number(f.ws), number(second))
 	}
 	// What wisp remove does to the first worktree's rows.
+	if _, err := f.st.DB.Exec(`DELETE FROM setup_runs WHERE worktree_id = ?`, f.ws.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.st.DB.Exec(`DELETE FROM worktrees WHERE id = ?`, f.ws.ID); err != nil {
 		t.Fatal(err)
 	}

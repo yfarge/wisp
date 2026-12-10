@@ -4,9 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	setupruns "wisp/domain-setup/runs"
 	"wisp/gateway/sqlite"
 	"wisp/task"
 )
@@ -24,17 +26,33 @@ func TestBeginSetupRunFillsInTheWorktreesNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: dir}
-	if err := task.Create(st, w); err != nil {
+	if err := task.CreateInTask(st, w, filepath.Dir(dir)); err != nil {
 		t.Fatal(err)
 	}
 	if w.Number != 0 {
 		t.Fatalf("number %d before setup, want none", w.Number)
 	}
-	if _, err := beginSetupRun(st, w); err != nil {
+	id, err := beginSetupRun(st, w)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if w.Number != 1 {
 		t.Errorf("number %d after Begin, want 1", w.Number)
+	}
+	// The log lands at logs/setup-<repo>--<name>-<time>-<id>.log.
+	r, err := setupruns.Latest(st, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ID != id {
+		t.Fatalf("latest run %v, want the one just begun (%v)", r.ID, id)
+	}
+	if dir := filepath.Dir(r.LogPath); dir != filepath.Join(filepath.Dir(st.Path), "logs") {
+		t.Errorf("log in %s, want the logs folder beside the database", dir)
+	}
+	logName := regexp.MustCompile(`^setup-backend--feat-\d{8}-\d{6}-[a-z2-7]{8}\.log$`)
+	if base := filepath.Base(r.LogPath); !logName.MatchString(base) {
+		t.Errorf("log name %q doesn't match %s", base, logName)
 	}
 }
 

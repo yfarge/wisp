@@ -1,4 +1,5 @@
-// Package sqlite owns wisp.db, the one source of truth for wisp's state.
+// Package sqlite opens wisp.db: connection settings, migrations, backups and
+// the damaged-database message.
 //
 // Every wisp process opens the database itself; there is no server. The
 // settings, the migration history check and the damaged-database message
@@ -30,7 +31,7 @@ type Store struct {
 // DefaultPath is $XDG_STATE_HOME/wisp/wisp.db, or ~/.local/state/wisp/wisp.db.
 func DefaultPath() string { return filepath.Join(stateBase(), "wisp", "wisp.db") }
 
-// LegacyDir is the state folder from before wisp was renamed wisp.
+// LegacyDir is the state folder from before ws was renamed wisp.
 func LegacyDir() string { return filepath.Join(stateBase(), "ws") }
 
 func stateBase() string {

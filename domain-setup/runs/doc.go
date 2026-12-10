@@ -1,4 +1,7 @@
 // Package runs runs a worktree's setup commands (pnpm install and the
 // like), records each run in setup_runs with a log, and answers whether
 // setup needs rerunning or has gone stale.
+//
+// Begin also gives the task its number (WISP_NUMBER) at its first setup;
+// that moves to ports with the port_blocks table.
 package runs
