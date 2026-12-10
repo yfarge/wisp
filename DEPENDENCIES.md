@@ -21,6 +21,7 @@ graph TD
   apps/wispd --> wire
   client --> common/*
   client --> wire
+  command --> common/*
   command --> config
   command --> domain-agent
   command --> domain-platform-policy
@@ -129,6 +130,7 @@ graph TD
   status --> gateway/claude
   status --> gateway/sqlite
   status --> task
+  task --> common/*
   task --> domain-session
   task --> event
   task --> gateway/sqlite
