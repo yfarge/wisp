@@ -4,20 +4,21 @@
 package event
 
 import (
+	"wisp/common/actor"
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/store"
 )
 
 type (
-	Actor  = eventlog.Actor
+	Actor  = actor.Actor
 	Event  = eventlog.Event
 	Execer = eventlog.Execer
 )
 
 // Actor kinds.
 const (
-	User  = eventlog.User
-	Agent = eventlog.Agent
+	User  = actor.User
+	Agent = actor.Agent
 )
 
 // Kinds of events.

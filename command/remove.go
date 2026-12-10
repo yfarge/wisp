@@ -52,11 +52,11 @@ func RunRemove(args []string) {
 	t := mustChange(st, cfg, args[0])
 	if isAgent() {
 		if force || allowUnpushed {
-			refuseAgent("force a remove")
+			refuseAgent("worktree", "force-remove")
 		}
 		// The last worktree takes the task with it.
 		if t.Worktree == nil || len(t.Members) <= 1 {
-			refuseAgent("remove a whole task, or its last worktree")
+			refuseAgent("task", "remove")
 		}
 		if err := agentMayRemove(st, currentActor(st), t); err != nil {
 			fatal("%v", err)

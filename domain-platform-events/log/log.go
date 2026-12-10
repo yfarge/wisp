@@ -10,17 +10,17 @@ import (
 	"fmt"
 	"time"
 
+	"wisp/common/actor"
 	"wisp/common/timefmt"
 )
 
-// Actor is who did something: Kind "user" or "agent", with the task and
-// pane (@ws_pane) the command ran from, when it ran in a wisp pane.
-type Actor struct{ Kind, Task, Pane string }
+// Actor is who did something; it is common/actor's Actor.
+type Actor = actor.Actor
 
 // Actor kinds.
 const (
-	User  = "user"
-	Agent = "agent"
+	User  = actor.User
+	Agent = actor.Agent
 )
 
 // Event is one thing that happened to a task. Task is its name at the

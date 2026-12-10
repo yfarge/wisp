@@ -68,7 +68,7 @@ func RunMigrate(args []string) {
 		fmt.Fprintln(os.Stderr, migrateUsage)
 		os.Exit(1)
 	}
-	refuseAgent("migrate tasks")
+	refuseAgent("task", "migrate")
 	st := openStore()
 	defer st.Close()
 	cfg := loadConfig()

@@ -1,0 +1,23 @@
+# Which actor may not do which action on which resource, keyed resource/action.
+# An action that isn't listed is allowed. `what` finishes "agents can't ...".
+task/archive:
+  deny: [agent]
+  what: archive a task
+task/migrate:
+  deny: [agent]
+  what: migrate tasks
+picker/open:
+  deny: [agent]
+  what: use the picker
+task/rename:
+  deny: [agent]
+  what: rename a task
+task/resume:
+  deny: [agent]
+  what: resume a task
+worktree/force-remove:
+  deny: [agent]
+  what: force a remove
+task/remove:
+  deny: [agent]
+  what: remove a whole task, or its last worktree

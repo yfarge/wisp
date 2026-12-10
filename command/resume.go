@@ -16,7 +16,7 @@ import (
 func RunResume(args []string) {
 	args, noAttach := takeFlag(args, "--no-attach")
 	args, all := takeFlag(args, "--all")
-	refuseAgent("resume a task")
+	refuseAgent("task", "resume")
 	if all && len(args) == 0 {
 		resumeAll(noAttach)
 		return

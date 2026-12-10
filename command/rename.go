@@ -28,7 +28,7 @@ func RunRename(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp rename <old> <new> [--branch]")
 		os.Exit(1)
 	}
-	refuseAgent("rename a task")
+	refuseAgent("task", "rename")
 	oldName, newName := args[0], args[1]
 	if err := task.ValidateName(newName); err != nil {
 		fatal("%v", err)

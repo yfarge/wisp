@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	policycheck "wisp/domain-platform-policy/check"
 	"wisp/event"
 	"wisp/gateway/tmux"
 	"wisp/store"
@@ -16,9 +17,14 @@ import (
 func isAgent() bool { return os.Getenv("CLAUDECODE") == "1" }
 
 // refuseAgent stops a command an agent may not run: it's the user's call.
-func refuseAgent(what string) {
+// The policy file says which resource/action pairs that covers.
+func refuseAgent(resource, action string) {
+	a := event.Actor{Kind: event.User}
 	if isAgent() {
-		fatal("agents can't %s; ask the user", what)
+		a.Kind = event.Agent
+	}
+	if err := policycheck.Check(a, resource, action); err != nil {
+		fatal("%v", err)
 	}
 }
 

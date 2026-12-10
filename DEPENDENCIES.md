@@ -22,6 +22,7 @@ graph TD
   client --> common/*
   client --> wire
   command --> config
+  command --> domain-platform-policy
   command --> event
   command --> gateway/claude
   command --> gateway/git
@@ -109,6 +110,7 @@ graph TD
   domain-worktree --> domain-platform-events
   domain-worktree --> domain-platform-policy
   domain-worktree --> domain-repo
+  event --> common/*
   event --> domain-platform-events
   event --> store
   gateway/* --> common/*

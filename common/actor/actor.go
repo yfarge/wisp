@@ -1,0 +1,12 @@
+// Package actor is who is running a command: the user or an agent.
+package actor
+
+// Actor is who did something: Kind "user" or "agent", with the task and
+// pane (@ws_pane) the command ran from, when it ran in a wisp pane.
+type Actor struct{ Kind, Task, Pane string }
+
+// Actor kinds.
+const (
+	User  = "user"
+	Agent = "agent"
+)

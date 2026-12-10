@@ -41,7 +41,7 @@ func RunPick(args []string) {
 		// under Claude Code; what it runs (remove, archive) is yours.
 		os.Unsetenv("CLAUDECODE")
 	}
-	refuseAgent("use the picker")
+	refuseAgent("picker", "open")
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
 		fatal("wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
 	}
