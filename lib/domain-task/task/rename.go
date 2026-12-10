@@ -24,9 +24,9 @@ func MovePath(p, from, to string) string {
 }
 
 // RenameConflicts lists what stops a task's worktrees taking a new
-// name: another worktree of the same repo with it, another session with
-// the new tmux session name, or, for a lone worktree, a task with that name.
-func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newSession string) []string {
+// name: another worktree of the same repo with it, another task with the
+// task's new name, or, for a lone worktree, a task with that name.
+func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newTaskName string) []string {
 	var out []string
 	for _, m := range members {
 		var n int
@@ -39,14 +39,14 @@ func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newSession 
 		}
 	}
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE tmux_name = ? AND id != ?", newSession, members[0].TaskID).Scan(&n); err != nil {
-		return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newSession, err))
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE name = ? AND id != ?", newTaskName, members[0].TaskID).Scan(&n); err != nil {
+		return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newTaskName, err))
 	}
 	if n > 0 {
-		out = append(out, fmt.Sprintf("a session called %s already exists", newSession))
+		out = append(out, fmt.Sprintf("a session called %s already exists", newTaskName))
 	}
 	if !members[0].InTask {
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE tmux_name = ? AND is_task = 1", newName).Scan(&n); err != nil {
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE name = ? AND "+taskHasWorktreeOutsideFolder, newName).Scan(&n); err != nil {
 			return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newName, err))
 		}
 		if n > 0 {
@@ -57,12 +57,12 @@ func RenameConflicts(st *sqlite.Store, members []*Worktree, newName, newSession 
 }
 
 // Rename gives a task's worktrees a new name and moves their paths from
-// the old folder to the new, and records the task's new folder and session
-// name, in the caller's transaction. The session name is domain-session's;
-// it is written here until sessions get their own table. The caller moves
-// the snapshot's pane folders (session.MoveSnapshotDirs) and the resume
-// folders (agent.MoveResumeDirs) in the same transaction.
-func Rename(tx sqlite.Tx, taskID, newName, newSession, oldFolder, newFolder string) error {
+// the old folder to the new, and records the task's new name (newTaskName)
+// and folder, in the caller's transaction. The caller renames the session
+// to the same name (session.Rename) and moves the snapshot's pane folders
+// (snapshot.MoveDirs) and the resume folders (agent.MoveResumeDirs) in the
+// same transaction.
+func Rename(tx sqlite.Tx, taskID, newName, newTaskName, oldFolder, newFolder string) error {
 	rows, err := tx.Query("SELECT id, path FROM worktree WHERE task_id = ?", taskID)
 	if err != nil {
 		return err
@@ -86,6 +86,6 @@ func Rename(tx sqlite.Tx, taskID, newName, newSession, oldFolder, newFolder stri
 			return err
 		}
 	}
-	_, err = tx.Exec("UPDATE task SET tmux_name = ?, folder = ? WHERE id = ?", newSession, newFolder, taskID)
+	_, err = tx.Exec("UPDATE task SET name = ?, folder = ? WHERE id = ?", newTaskName, newFolder, taskID)
 	return err
 }

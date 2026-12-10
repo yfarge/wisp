@@ -107,8 +107,17 @@ func (s *Store) backupBefore(id int) (string, error) {
 	if exists(target) {
 		return target, nil
 	}
-	tmp := fmt.Sprintf("%s.%d-%d.tmp", target, os.Getpid(), time.Now().UnixNano())
+	// A name of its own, unique across processes and goroutines alike.
+	// VACUUM INTO writes into an existing file only when it's empty.
+	f, err := os.CreateTemp(dir, beforeName(id)+".*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
 	defer func() { _ = os.Remove(tmp) }() // linked into place or not needed
+	if err := f.Close(); err != nil {
+		return "", err
+	}
 	if _, err := s.DB.Exec("VACUUM INTO ?", tmp); err != nil {
 		return "", err
 	}

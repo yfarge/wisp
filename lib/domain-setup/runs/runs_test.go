@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-setup/ports"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 )
@@ -26,7 +27,7 @@ func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
 	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
 	label := "backend/" + name
-	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, ?)", taskID, label, path); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)", taskID, label, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
@@ -284,7 +285,7 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 	add := func(name string) *Target { return addWorktree(t, f.st, name, t.TempDir()) }
 	number := func(w *Target) int {
 		var n int
-		if err := f.st.DB.QueryRow(`SELECT COALESCE(number, 0) FROM task WHERE id = ?`, w.TaskID).Scan(&n); err != nil {
+		if err := f.st.DB.QueryRow(`SELECT COALESCE((SELECT number FROM port_block WHERE task_id = ?), 0)`, w.TaskID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -313,6 +314,9 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.st.DB.Exec(`DELETE FROM task WHERE id = ?`, f.ws.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if err := ports.Free(f.st.DB, f.ws.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	third := add("third")

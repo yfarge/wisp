@@ -9,6 +9,7 @@ import (
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -24,7 +25,7 @@ func actorStore(t *testing.T) *sqlite.Store {
 	folder := filepath.Join(t.TempDir(), "other")
 	w := &task.Worktree{Name: "other", Repo: "github.com/acme/backend", RepoName: "backend",
 		Path: filepath.Join(folder, "backend"), CreatedAt: time.Now()}
-	if err := task.CreateInTask(st, w, folder); err != nil {
+	if err := addRecords(st, w, folder); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID, TmuxPane: "%5"}); err != nil {
@@ -62,6 +63,25 @@ func TestCurrentActor(t *testing.T) {
 				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
 			}
 		})
+	}
+}
+
+// The acting pane's task is named by its session's tmux name, which can
+// differ from its task's name.
+func TestActorTaskIsThePanesSessionName(t *testing.T) {
+	st := actorStore(t)
+	var id string
+	if err := st.DB.QueryRow(`SELECT id FROM session WHERE tmux_name = 'other'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Rename(st.DB, id, "other-session"); err != nil {
+		t.Fatal(err)
+	}
+	fakePaneTags(t, map[string]string{"%5": "p1"})
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("TMUX_PANE", "%5")
+	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", Pane: "p1"}); got != want {
+		t.Errorf("currentActor() = %+v, want %+v", got, want)
 	}
 }
 

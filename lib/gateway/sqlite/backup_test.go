@@ -80,7 +80,7 @@ func TestRestorePutsBackBackedUpRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'backend/x', '/tmp/x')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('s1', 'backend/x', '/tmp/x', 'now')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Backup(day(7)); err != nil {
@@ -127,7 +127,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('kept', 'backend/x', '/tmp/x', 'now')"); err != nil {
 			t.Fatal(err)
 		}
 		backup, err := st.Backup(day(7))
@@ -152,7 +152,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 					default:
 					}
 					if hook, err := Open(p); err == nil {
-						if _, err := hook.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", qid.NewDisplayID(), qid.NewDisplayID()); err != nil {
+						if _, err := hook.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, '/tmp/h', 'now')", qid.NewDisplayID(), qid.NewDisplayID()); err != nil {
 							t.Error(err)
 						}
 						hook.Close()
@@ -191,7 +191,7 @@ func TestRestoreReplacesADamagedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('kept', 'backend/x', '/tmp/x', 'now')"); err != nil {
 		t.Fatal(err)
 	}
 	backup, err := st.Backup(day(7))
@@ -289,6 +289,12 @@ func openAtPath(path string, n int) (*Store, error) {
 	return Open(path)
 }
 
+// preMigrationBackup is where Open keeps the database at p as it was before
+// migrating it to this build's latest migration.
+func preMigrationBackup(p string) string {
+	return filepath.Join(BackupDir(p), fmt.Sprintf("wisp-before-%d.db", migrations[len(migrations)-1].id))
+}
+
 // Opening a database with pending migrations first copies it as it is, at
 // its old schema, beside the daily backups.
 func TestOpenBacksUpBeforeMigrating(t *testing.T) {
@@ -303,7 +309,7 @@ func TestOpenBacksUpBeforeMigrating(t *testing.T) {
 	}
 	st.Close()
 
-	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	before := preMigrationBackup(p)
 	fi, err := os.Stat(before)
 	if err != nil {
 		t.Fatalf("no pre-migration backup: %v", err)
@@ -346,7 +352,7 @@ func TestThePreMigrationBackupKeepsTheOldRunnerTable(t *testing.T) {
 	}
 	st.Close()
 
-	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	before := preMigrationBackup(p)
 	if n, table := schemaOf(t, before); n != 8 || table != "migrations" {
 		t.Errorf("the backup is at %d in %q, want 8 in migrations", n, table)
 	}
@@ -371,7 +377,7 @@ func TestOpenLeavesAPreMigrationBackupThatExists(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 8)
 	st.Close()
-	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	before := preMigrationBackup(p)
 	if err := os.MkdirAll(BackupDir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +425,7 @@ func TestOpensAtOnceLeaveOneWholePreMigrationBackup(t *testing.T) {
 			t.Fatalf("Open = %v", err)
 		}
 	}
-	before := filepath.Join(BackupDir(p), "wisp-before-11.db")
+	before := preMigrationBackup(p)
 	if n, _ := schemaOf(t, before); n != 8 {
 		t.Errorf("the backup is at migration %d, want 8", n)
 	}
@@ -444,7 +450,7 @@ func TestPreMigrationBackupsAreKeptAndNotTheLatest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(BackupDir(p), "wisp-before-11.db")); err != nil {
+	if _, err := os.Stat(preMigrationBackup(p)); err != nil {
 		t.Errorf("the pre-migration backup was pruned: %v", err)
 	}
 	entries, _ := os.ReadDir(BackupDir(p))
@@ -513,5 +519,34 @@ func TestBackupToRestore(t *testing.T) {
 	got, err = BackupToRestore(p)
 	if err != nil || filepath.Base(got) != fmt.Sprintf("wisp-before-%d.db", len(all)+1) {
 		t.Errorf("BackupToRestore on a newer database = %q, %v; want the backup before the newer migration", got, err)
+	}
+}
+
+// Migrations 12 and 13 ship in one build: opening a database at 11 keeps
+// it as it was in wisp-before-13.db, the rollback to the build before.
+func TestOpeningAt11BacksUpBefore13(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 11)
+	execAll(t, st, "INSERT INTO task (id, tmux_name, folder, number) VALUES ('t1', 'ENG-1', '/t/a', 3)")
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	before := filepath.Join(BackupDir(p), "wisp-before-13.db")
+	if n, _ := schemaOf(t, before); n != 11 {
+		t.Errorf("wisp-before-13.db is at migration %d, want 11", n)
+	}
+	old, err := openAtPath(before, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var number int
+	if err := old.DB.QueryRow("SELECT number FROM task WHERE id = 't1'").Scan(&number); err != nil || number != 3 {
+		t.Errorf("the backup's task number = %d, %v; want 3", number, err)
 	}
 }

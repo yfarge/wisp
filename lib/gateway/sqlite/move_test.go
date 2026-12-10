@@ -14,7 +14,7 @@ func oldState(t *testing.T, old string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'backend/a', '/wt/a')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('s1', 'backend/a', '/wt/a', 'now')"); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -46,7 +46,7 @@ func TestMoveStateCopiesTheDatabaseAndMovesLogsAndBackups(t *testing.T) {
 	}
 	defer st.Close()
 	var name string
-	if err := st.DB.QueryRow("SELECT tmux_name FROM task WHERE id = 's1'").Scan(&name); err != nil || name != "backend/a" {
+	if err := st.DB.QueryRow("SELECT name FROM task WHERE id = 's1'").Scan(&name); err != nil || name != "backend/a" {
 		t.Errorf("moved database: %q, %v", name, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(nw, "logs", "setup.log")); string(b) != "ok" {

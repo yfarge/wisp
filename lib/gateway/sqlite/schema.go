@@ -287,4 +287,151 @@ CREATE INDEX status_history_pane ON status_history(pane_id, at);
 CREATE INDEX agent_pane ON agent(pane_id, ended_at);
 CREATE INDEX conversation_session ON conversation(session_id);
 `},
+	{12, "session-snapshot-port-block", `
+-- A task's tmux session, its layout snapshot and its port block move out of
+-- task into tables of their own. task and pane keep their columns until
+-- migration 13; no code reads the new tables yet.
+--
+-- session.key and port_block.task_id hold a task's id with no foreign key:
+-- session and port_block belong to lower domains, which store a higher
+-- domain's id without interpreting it.
+CREATE TABLE session (
+  id          TEXT PRIMARY KEY,               -- tmux option @ws_session
+  key         TEXT NOT NULL UNIQUE,           -- the owning task's id; no foreign key
+  tmux_name   TEXT NOT NULL UNIQUE,
+  stopped     INTEGER NOT NULL DEFAULT 0,     -- ended while tmux was running
+  last_window TEXT);
+CREATE TABLE snapshot (
+  session_id TEXT PRIMARY KEY REFERENCES session(id) ON DELETE CASCADE,
+  layout     TEXT NOT NULL,                   -- JSON: windows, layouts, panes
+  taken_at   TEXT NOT NULL);
+CREATE TABLE port_block (
+  task_id     TEXT PRIMARY KEY,               -- no foreign key
+  number      INTEGER NOT NULL UNIQUE,        -- WISP_NUMBER
+  assigned_at TEXT NOT NULL);
+ALTER TABLE pane ADD COLUMN session_id TEXT;  -- its foreign key comes with migration 13
+ALTER TABLE pane ADD COLUMN created_at TEXT;
+CREATE INDEX pane_session ON pane(session_id);
+
+-- The copy. The migration's time is written the way Stamp writes times,
+-- as in migration 10.
+--
+-- One session per task. Its id is its key, the task's id, so the
+-- @ws_session tags on running sessions still name it.
+INSERT INTO session (id, key, tmux_name, stopped, last_window)
+SELECT id, id, tmux_name, stopped, last_window FROM task;
+
+-- One snapshot per task that has one, its layout copied as it is. A
+-- snapshot with no snapshot_at is dated by the migration.
+INSERT INTO snapshot (session_id, layout, taken_at)
+SELECT id, snapshot, COALESCE(snapshot_at, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z')
+FROM task WHERE snapshot IS NOT NULL;
+
+-- One port block per task with a number. wisp never recorded when a number
+-- was given, so it's dated by the migration.
+INSERT INTO port_block (task_id, number, assigned_at)
+SELECT id, number, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'
+FROM task WHERE number IS NOT NULL;
+
+-- Each pane belongs to its task's session.
+UPDATE pane SET session_id = task_id,
+  created_at = strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z';
+`},
+	{13, "task-pane-columns-moved", `
+-- task and pane keep only their own columns: the session, its snapshot and
+-- the port block moved out in migration 12. The task's name, tmux_name
+-- until now, becomes name, and a task is dated by its oldest worktree.
+-- is_task goes: a worktree is in a task when the task's folder isn't the
+-- worktree itself.
+--
+-- First, delete the sessions and port blocks whose task is gone. A build
+-- from the middle of this change could leave them, and each holds a tmux
+-- name or a number that a task copied below may have, which would fail
+-- the copy on UNIQUE. Foreign keys are off during a migration, so the
+-- session's snapshot and panes are deleted here rather than by CASCADE,
+-- and an agent in one of those panes loses it, as SET NULL would do.
+UPDATE agent SET pane_id = NULL WHERE pane_id IN (
+  SELECT pane.id FROM pane JOIN session ON session.id = pane.session_id
+  WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = session.key));
+DELETE FROM pane WHERE session_id IN (
+  SELECT id FROM session WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = session.key));
+DELETE FROM snapshot WHERE session_id IN (
+  SELECT id FROM session WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = session.key));
+DELETE FROM session WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = session.key);
+DELETE FROM port_block WHERE NOT EXISTS (SELECT 1 FROM task WHERE task.id = port_block.task_id);
+
+-- Then copy what a build from the middle of this change wrote only to the
+-- old columns after migration 12 ran: each copy of migration 12 again, for
+-- the rows its new table is missing. The migration's time is written the
+-- way Stamp writes times, as in migration 10.
+--
+-- The snapshot copy finds a task's session by the task's id
+-- (snapshot.session_id = task.id). That holds because a session's id is
+-- its key, the task's id, in this step; sessions get ids of their own
+-- later.
+INSERT INTO session (id, key, tmux_name, stopped, last_window)
+SELECT id, id, tmux_name, stopped, last_window FROM task
+WHERE NOT EXISTS (SELECT 1 FROM session WHERE session.key = task.id);
+
+INSERT INTO snapshot (session_id, layout, taken_at)
+SELECT id, snapshot, COALESCE(snapshot_at, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z')
+FROM task WHERE snapshot IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM snapshot WHERE snapshot.session_id = task.id);
+
+INSERT INTO port_block (task_id, number, assigned_at)
+SELECT id, number, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z'
+FROM task WHERE number IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM port_block WHERE port_block.task_id = task.id);
+
+UPDATE pane SET session_id = COALESCE(session_id, task_id),
+  created_at = COALESCE(created_at, strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z');
+
+-- Last, rebuild task and pane, SQLite's way to drop columns: build the new
+-- table, copy the rows with their rowids (the picker lists panes in rowid
+-- order), drop the old one, then rename the new one to the old name.
+--
+-- Four references point at these tables:
+--   worktree.task_id -> task(id), NO ACTION: a task with a worktree can't
+--     be deleted;
+--   agent.task_id -> task(id), ON DELETE CASCADE;
+--   agent.pane_id -> pane(id), ON DELETE SET NULL;
+--   pane.task_id -> task(id), ON DELETE CASCADE, which goes with its column:
+--     pane.session_id -> session(id), ON DELETE CASCADE, replaces it.
+-- The other three name task and pane, so they reach the new tables once
+-- those are renamed. The old table is never renamed out of the way first:
+-- SQLite would rewrite the references to follow it to its new name, and
+-- dropping it would leave them pointing at nothing. The runner has foreign
+-- keys off, so dropping the old tables deletes nothing through CASCADE or
+-- SET NULL, and it fails the migration on any reference left broken.
+CREATE TABLE task_new (
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL UNIQUE,         -- ENG-3794, or backend/feat for an old-layout record
+  folder          TEXT NOT NULL,                -- the task folder, or an old-layout record's worktree
+  about           TEXT,
+  migrate_rebuild INTEGER NOT NULL DEFAULT 0,
+  migrate_finish  INTEGER NOT NULL DEFAULT 0,
+  migrate_name    TEXT,
+  created_at      TEXT NOT NULL
+);
+INSERT INTO task_new (rowid, id, name, folder, about, migrate_rebuild, migrate_finish, migrate_name, created_at)
+SELECT rowid, id, tmux_name, folder, about, migrate_rebuild, migrate_finish, migrate_name,
+  COALESCE((SELECT MIN(created_at) FROM worktree WHERE worktree.task_id = task.id),
+    strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000000Z')
+FROM task;
+DROP TABLE task;
+ALTER TABLE task_new RENAME TO task;
+
+CREATE TABLE pane_new (
+  id         TEXT PRIMARY KEY,                  -- tmux option @ws_pane
+  session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+  tmux_pane  TEXT,                              -- %N while live
+  window     TEXT,
+  created_at TEXT NOT NULL
+);
+INSERT INTO pane_new (rowid, id, session_id, tmux_pane, window, created_at)
+SELECT rowid, id, session_id, tmux_pane, window, created_at FROM pane;
+DROP TABLE pane;
+ALTER TABLE pane_new RENAME TO pane;
+CREATE INDEX pane_session ON pane(session_id);
+`},
 }

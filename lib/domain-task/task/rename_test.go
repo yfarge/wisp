@@ -20,23 +20,27 @@ func TestMovePathOnlyMovesWhatIsInsideTheFolder(t *testing.T) {
 	}
 }
 
-// Rename moves the task's own records; the snapshot's pane folders and the
-// resume folders are session's and agent's, moved by the caller.
+// Rename moves the task's own records; the session's tmux name, the
+// snapshot's pane folders and the resume folders are session's, snapshot's
+// and agent's, changed by the caller.
 func TestRenameATaskMovesItsWorktreesNameAndFolder(t *testing.T) {
 	st := testStore(t)
 	b := taskWorktree("backend", "ENG-1")
 	f := taskWorktree("frontend", "ENG-1")
-	if err := CreateInTask(st, b, "/tmp/worktrees/ENG-1"); err != nil {
+	if _, err := CreateInTask(st.DB, b, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateInTask(st, f, "/tmp/worktrees/ENG-1"); err != nil {
+	if _, err := CreateInTask(st.DB, f, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
 	snap := `{"windows":[{"name":"backend:editor","panes":[{"id":"p1","dir":"/tmp/worktrees/ENG-1/backend/apps"}]}]}`
-	if _, err := st.DB.Exec("UPDATE task SET snapshot = ? WHERE id = ?", snap, b.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'ENG-1')`, b.TaskID, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id) VALUES ('p1', ?)`, b.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO snapshot (session_id, layout, taken_at) VALUES (?, ?, '2026-12-01T09:00:00.000000000Z')`, b.TaskID, snap); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, session_id, created_at) VALUES ('p1', ?, '2026-12-01T09:00:00.000000000Z')`, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
@@ -54,12 +58,18 @@ func TestRenameATaskMovesItsWorktreesNameAndFolder(t *testing.T) {
 			t.Errorf("after rename: %+v", m)
 		}
 	}
-	var raw, cwd string
-	if err := st.DB.QueryRow("SELECT snapshot FROM task WHERE id = ?", b.TaskID).Scan(&raw); err != nil {
+	var raw, tmuxName, cwd string
+	if err := st.DB.QueryRow("SELECT layout FROM snapshot WHERE session_id = ?", b.TaskID).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	if raw != snap {
 		t.Errorf("snapshot = %s, want it untouched", raw)
+	}
+	if err := st.DB.QueryRow("SELECT tmux_name FROM session WHERE id = ?", b.TaskID).Scan(&tmuxName); err != nil {
+		t.Fatal(err)
+	}
+	if tmuxName != "ENG-1" {
+		t.Errorf("session tmux name = %q, want it untouched", tmuxName)
 	}
 	if err := st.DB.QueryRow("SELECT resume_cwd FROM agent WHERE id = 'p1'").Scan(&cwd); err != nil {
 		t.Fatal(err)
@@ -88,14 +98,14 @@ func TestRenameConflictsListsEveryCollision(t *testing.T) {
 	st := testStore(t)
 	b := taskWorktree("backend", "ENG-1")
 	f := taskWorktree("frontend", "ENG-1")
-	if err := CreateInTask(st, b, "/tmp/worktrees/ENG-1"); err != nil {
+	if _, err := CreateInTask(st.DB, b, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateInTask(st, f, "/tmp/worktrees/ENG-1"); err != nil {
+	if _, err := CreateInTask(st.DB, f, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
 	mustCreate(t, st, newWorktree("frontend", "ENG-2"))
-	if err := CreateInTask(st, taskWorktree("tools", "ENG-3"), "/tmp/worktrees/ENG-3"); err != nil {
+	if _, err := CreateInTask(st.DB, taskWorktree("tools", "ENG-3"), "/tmp/worktrees/ENG-3"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -118,5 +128,19 @@ func TestRenameConflictsListsEveryCollision(t *testing.T) {
 	lone := mustCreate(t, st, newWorktree("backend", "x"))
 	if got := RenameConflicts(st, []*Worktree{lone}, "ENG-3", "backend/ENG-3"); len(got) != 1 || !strings.Contains(got[0], "task") {
 		t.Errorf("conflicts for a task's name = %v", got)
+	}
+}
+
+func TestRenameConflictsSeesATaskNamedLikeTheBareName(t *testing.T) {
+	st := testStore(t)
+	b := taskWorktree("backend", "ENG-3")
+	// Its folder isn't its worktree, so it is a task.
+	if _, err := CreateInTask(st.DB, b, "/tmp/worktrees/ENG-3"); err != nil {
+		t.Fatal(err)
+	}
+	lone := mustCreate(t, st, newWorktree("frontend", "x"))
+	got := RenameConflicts(st, []*Worktree{lone}, "ENG-3", "frontend/ENG-3")
+	if len(got) != 1 || !strings.Contains(got[0], "a task called ENG-3 exists") {
+		t.Errorf("conflicts = %v", got)
 	}
 }

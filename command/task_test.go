@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"wisp/config"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 func taskMembers() []*task.Worktree {
@@ -173,4 +175,27 @@ func TestOpenWindowsWorksWithAnyBaseIndex(t *testing.T) {
 		t.Errorf("windows and which is current = %q, want a (current) and backend:b", got)
 	}
 	s.waitFor("the first window's command to run", func() bool { return exists(mark) })
+}
+
+// A task's repos share its one session, made with its first worktree and
+// named after the task.
+func TestAddingASecondRepoKeepsTheTasksOneSession(t *testing.T) {
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	members := taskMembers()
+	for _, w := range members {
+		if err := addRecords(st, w, w.Folder); err != nil {
+			t.Fatalf("adding %s: %v", w.RepoName, err)
+		}
+	}
+	all, err := session.All(st)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("sessions = %+v (%v), want one", all, err)
+	}
+	if s := all[0]; s.ID != members[0].TaskID || s.Key != members[0].TaskID || s.Name != "ENG-1" || members[1].TaskID != s.ID {
+		t.Errorf("session = %+v, want the task's %s, named ENG-1", s, members[0].TaskID)
+	}
 }

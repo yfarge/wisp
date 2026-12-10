@@ -49,7 +49,7 @@ func (s *sandbox) oldLone(repo, name string) string {
 	st := s.store()
 	defer st.Close()
 	w := &task.Worktree{Name: name, Repo: repopkg.Of(path), RepoName: repo, Path: path, CreatedAt: time.Now().UTC()}
-	if err := task.Create(st, w); err != nil {
+	if err := saveOldLayout(st)(w); err != nil {
 		s.t.Fatal(err)
 	}
 	return path
@@ -173,7 +173,7 @@ func (s *sandbox) oldTask(name string, repos ...string) string {
 		path := filepath.Join(folder, r)
 		s.run(s.path("src/"+r), "git", "worktree", "add", "-q", "-b", name, path)
 		w := &task.Worktree{Name: name, Repo: repopkg.Of(path), RepoName: r, Path: path, CreatedAt: time.Now().UTC()}
-		if err := task.CreateInTask(st, w, folder); err != nil {
+		if err := addRecords(st, w, folder); err != nil {
 			s.t.Fatal(err)
 		}
 	}
@@ -308,7 +308,7 @@ func TestMigrateRebuildsASessionItStoppedBeforeTheInterruption(t *testing.T) {
 	if out, err := s.wisp(s.home, "snapshot"); err != nil {
 		t.Fatalf("wisp snapshot: %v\n%s", err, out)
 	}
-	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE tmux_name = 'backend/feat'`)
+	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
 	s.tmux("kill-session", "-t", "=backend/feat:")
 
 	s.migrate("--yes")
@@ -331,7 +331,7 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	if out, err := s.wisp(s.home, "snapshot"); err != nil {
 		t.Fatalf("wisp snapshot: %v\n%s", err, out)
 	}
-	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE tmux_name = 'backend/feat'`)
+	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
 	s.tmux("kill-session", "-t", "=backend/feat:")
 	folder, wt := s.path("worktrees/feat"), s.path("worktrees/feat/backend")
 	if err := os.MkdirAll(folder, 0o755); err != nil {

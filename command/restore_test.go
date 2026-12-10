@@ -40,7 +40,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := session.Save(st, w.TaskID, snapshot.Snapshot{Server: server, Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
+		if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Server: server, Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -105,7 +105,7 @@ exec `+realTmux+` "$@"
 		t.Fatal(err)
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}
-	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
@@ -260,7 +260,10 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	}
 	defer st.Close()
 	for _, id := range []string{"s1", "s2"} {
-		if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, '/w')", id, "backend/"+id); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, '/w', ?)", id, "backend/"+id, sqlite.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.DB.Exec("INSERT INTO session (id, key, tmux_name) VALUES (?, ?, ?)", id, id, "backend/"+id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -343,7 +346,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 		want[id] = true
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
-	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
 
@@ -356,7 +359,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id}"), "\n") {
 		live[p] = true
 	}
-	rows, err := st.DB.Query("SELECT id, tmux_pane FROM pane WHERE task_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
+	rows, err := st.DB.Query("SELECT id, tmux_pane FROM pane WHERE session_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +433,7 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{
 		{ID: "p1", Dir: w.Path}, {ID: "p2", Dir: w.Path}}}}}
-	if _, err := session.Save(st, w.TaskID, snap); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
 		t.Fatal(err)
 	}
 	ids := map[string]string{}

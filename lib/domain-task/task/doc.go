@@ -1,7 +1,9 @@
-// Package task owns a task's name and folder, and holds its worktrees. It is the model of work in wisp.db. Today's task row also carries the tmux session (domain-session) and the port number (domain-setup/ports); they split out with the schema.
+// Package task owns a task's name and folder, and holds its worktrees. It is the model of work in wisp.db. The task's session lives in domain-session, named after the task.
 //
 // A worktree is identified by repo plus name (backend/ENG-3794), with a stable id behind it, and points at the task it belongs to.
 // The worktree rows in Worktree move to domain-worktree/worktree with sqlc, and the task link to domain-task/members.
 //
-// Rename and Migrate write only the task's own records, in the caller's transaction. The rename and migrate commands move the snapshot's pane folders (session.MoveSnapshotDirs) and each agent's resume folder (agent.MoveResumeDirs) in that same transaction.
+// A worktree is in a task when its task's folder isn't its path.
+//
+// Create, CreateInTask, Delete, Rename and Migrate write only the task's own records, in the caller's transaction. The commands that call them create, delete or rename the task's session (session.Create, Delete, Rename), and move the snapshot's pane folders (snapshot.MoveDirs) and each agent's resume folder (agent.MoveResumeDirs), in that same transaction.
 package task

@@ -63,7 +63,7 @@ func (s *sandbox) archivedByRepo(taskName string) map[string]bool {
 	}
 	defer st.Close()
 	rows, err := st.DB.Query(`SELECT repo_name, archived FROM worktree
-		WHERE task_id = (SELECT id FROM task WHERE tmux_name = ?)`, taskName)
+		WHERE task_id = (SELECT id FROM task WHERE name = ?)`, taskName)
 	if err != nil {
 		s.t.Fatal(err)
 	}

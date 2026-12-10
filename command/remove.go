@@ -14,6 +14,8 @@ import (
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/trash"
@@ -370,7 +372,7 @@ func cleanup(cfg *config.Config, name string, deleteBranch bool) {
 	if err := setupruns.RemoveLogs(st, ws.ID); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: removing setup logs: %v\n", err)
 	}
-	if err := task.Delete(st, ws); err != nil {
+	if err := deleteRecords(st, ws); err != nil {
 		fatal("failed to delete worktree record: %v", err)
 	}
 	recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID, Repo: ws.RepoName})
@@ -519,4 +521,28 @@ func removeEmptyDirs(dir string) {
 		}
 	}
 	os.Remove(dir) // fails, as it should, unless it's empty
+}
+
+// deleteRecords removes a worktree's records in one transaction: the
+// worktree, and the task with its session (and so its snapshot) when it
+// was the task's last.
+func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	taskGone, err := task.Delete(tx, w)
+	if err != nil {
+		return err
+	}
+	if taskGone {
+		if err := session.Delete(tx, w.TaskID); err != nil {
+			return err
+		}
+		if err := ports.Free(tx, w.TaskID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

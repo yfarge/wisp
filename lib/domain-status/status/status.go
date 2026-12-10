@@ -172,6 +172,9 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
+	// The store begins every transaction immediate, holding the write lock,
+	// so a pane.Register from another process can't add the pane between
+	// this read and the Insert below.
 	var known int
 	err = tx.QueryRow(`SELECT 1 FROM pane WHERE id = ?`, c.PaneID).Scan(&known)
 	registered := err == nil
@@ -233,8 +236,11 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// The event names the pane's session by its tmux name, read from
+	// session's table, which domain-session owns, until the composer reads
+	// across owners in stage 5.
 	if _, err := tx.Exec(`INSERT INTO status_history (agent_id, setup_run_id, pane_id, task, at, from_status, to_status, reason, origin)
-		VALUES (?, ?, ?, (SELECT t.tmux_name FROM pane p JOIN task t ON t.id = p.task_id WHERE p.id = ?), ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, (SELECT s.tmux_name FROM pane p JOIN session s ON s.id = p.session_id WHERE p.id = ?), ?, ?, ?, ?, ?)`,
 		nullIfEmpty(o.agentID), o.run(), c.PaneID, c.PaneID, now,
 		nullIfEmpty(string(from)), nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), c.Source); err != nil {
 		return false, err
@@ -311,7 +317,7 @@ func Placed(st *sqlite.Store) ([]*Pane, error) {
 
 // SessionPanes lists a session's panes.
 func SessionPanes(st *sqlite.Store, sessionID string) ([]*Pane, error) {
-	return query(st, `WHERE p.task_id = ?`, sessionID)
+	return query(st, `WHERE p.session_id = ?`, sessionID)
 }
 
 // Detach forgets a pane's tmux place (it's gone) and clears its status.
@@ -353,7 +359,7 @@ const paneStatus = `setup_pane AS (
 // A setup window has no agent; its setup runs name it.
 func query(st *sqlite.Store, where string, args ...any) ([]*Pane, error) {
 	rows, err := st.DB.Query(`WITH `+paneStatus+`
-		SELECT p.id, p.task_id, COALESCE(p.tmux_pane, ''), COALESCE(p.window, ''),
+		SELECT p.id, COALESCE(p.session_id, ''), COALESCE(p.tmux_pane, ''), COALESCE(p.window, ''),
 			COALESCE(
 				(SELECT harness FROM agent WHERE id = `+agent.LatestOf("p.id")+`),
 				CASE WHEN sp.pane_id IS NOT NULL THEN 'setup' END,
@@ -407,11 +413,13 @@ type Entry struct {
 }
 
 // Queue lists the sessions waiting on you: needs you first, then done,
-// each oldest first.
+// each oldest first. It reads each pane's session's tmux name from
+// session's table, which domain-session owns, until the composer reads
+// across owners in stage 5.
 func Queue(st *sqlite.Store) ([]Entry, error) {
 	rows, err := st.DB.Query(`WITH ` + paneStatus + `
-		SELECT t.tmux_name, ps.status, COALESCE(ps.reason, ''), ps.since, p.tmux_pane
-		FROM pane_status ps JOIN pane p ON p.id = ps.pane_id JOIN task t ON t.id = p.task_id
+		SELECT s.tmux_name, ps.status, COALESCE(ps.reason, ''), ps.since, p.tmux_pane
+		FROM pane_status ps JOIN pane p ON p.id = ps.pane_id JOIN session s ON s.id = p.session_id
 		WHERE ps.status IN ('needs_you', 'done') AND p.tmux_pane IS NOT NULL
 		ORDER BY ps.since`)
 	if err != nil {

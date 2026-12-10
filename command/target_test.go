@@ -39,7 +39,7 @@ func newTargetFixture(t *testing.T, tasks map[string][]string) *targetFixture {
 		folder := filepath.Join(f.cfg.TasksDir, name)
 		for _, r := range repos {
 			w := &task.Worktree{Name: name, Repo: "github.com/acme/" + r, RepoName: r, Path: filepath.Join(folder, r), CreatedAt: time.Now().UTC()}
-			if err := task.CreateInTask(st, w, folder); err != nil {
+			if err := addRecords(st, w, folder); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.MkdirAll(filepath.Join(w.Path, "lib"), 0o755); err != nil {
@@ -48,7 +48,7 @@ func newTargetFixture(t *testing.T, tasks map[string][]string) *targetFixture {
 		}
 	}
 	old := &task.Worktree{Name: "old", Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(f.cfg.OldRoot, "backend", "old"), CreatedAt: time.Now().UTC()}
-	if err := task.Create(st, old); err != nil {
+	if err := saveOldLayout(st)(old); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(old.Path, 0o755); err != nil {

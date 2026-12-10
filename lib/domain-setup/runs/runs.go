@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-setup/ports"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 )
@@ -69,15 +70,9 @@ func Begin(st *sqlite.Store, t *Target) (int64, error) {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	// The first setup gives the worktree the lowest free number, picked and
-	// taken in one transaction so two setups can't take the same one.
-	if _, err := tx.Exec(`UPDATE task SET number = (
-		  SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM task WHERE number IS NOT NULL)
-		  WHERE n NOT IN (SELECT number FROM task WHERE number IS NOT NULL))
-		WHERE id = ? AND number IS NULL`, t.TaskID); err != nil {
-		return 0, err
-	}
-	if err := tx.QueryRow(`SELECT COALESCE(number, 0) FROM task WHERE id = ?`, t.TaskID).Scan(&t.Number); err != nil {
+	// The first setup gives the task the lowest free number; Take picks and
+	// writes it in this transaction so two setups can't take the same one.
+	if t.Number, err = ports.Take(tx, t.TaskID, now); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(

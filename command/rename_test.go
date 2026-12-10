@@ -1,13 +1,13 @@
 package command
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
@@ -63,18 +63,14 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
 	folder = filepath.Join(t.TempDir(), "ENG-1")
 	w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend",
 		Path: filepath.Join(folder, "backend"), CreatedAt: time.Now().UTC()}
-	if err := task.CreateInTask(st, w, folder); err != nil {
+	if err := addRecords(st, w, folder); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := json.Marshal(snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:terminal",
-		Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}})
-	if err != nil {
+	if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:terminal",
+		Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("UPDATE task SET snapshot = ? WHERE id = ?", string(snap), w.TaskID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, task_id) VALUES ('p1', ?)`, w.TaskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, session_id, created_at) VALUES ('p1', ?, ?)`, w.TaskID, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
@@ -94,17 +90,19 @@ func failResumeMoves(t *testing.T, st *sqlite.Store) {
 }
 
 // recordsOf is what rename and migrate change of a task: its worktrees'
-// names and paths, its session name, folder and snapshot, and its agents'
-// resume folders.
+// names and paths, its name and folder, its session's tmux name and
+// stopped, its snapshot, and its agents' resume folders.
 func recordsOf(t *testing.T, st *sqlite.Store, taskID string) string {
 	t.Helper()
 	var b strings.Builder
-	var name, folder, snap string
-	if err := st.DB.QueryRow("SELECT tmux_name, folder, snapshot FROM task WHERE id = ?", taskID).Scan(&name, &folder, &snap); err != nil {
+	var name, folder string
+	if err := st.DB.QueryRow("SELECT name, folder FROM task WHERE id = ?", taskID).Scan(&name, &folder); err != nil {
 		t.Fatal(err)
 	}
-	fmt.Fprintf(&b, "task %s %s %s\n", name, folder, snap)
+	fmt.Fprintf(&b, "task %s %s\n", name, folder)
 	for _, q := range []string{
+		"SELECT 'session ' || tmux_name || ' ' || stopped FROM session WHERE id = ?",
+		"SELECT 'snapshot ' || layout || ' ' || taken_at FROM snapshot WHERE session_id = ?",
 		"SELECT name || ' ' || path FROM worktree WHERE task_id = ? ORDER BY id",
 		"SELECT id || ' ' || resume_cwd FROM agent WHERE task_id = ? ORDER BY id",
 	} {
@@ -126,11 +124,14 @@ func recordsOf(t *testing.T, st *sqlite.Store, taskID string) string {
 	return b.String()
 }
 
-// A failure moving the resume folders leaves the worktrees, the session
-// name and the snapshot as they were.
+// A failure moving the resume folders leaves the worktrees, the task's
+// name, the session and the snapshot as they were.
 func TestRenameRollsBackWhenAPartFails(t *testing.T) {
 	st, id, folder := movingTask(t)
 	before := recordsOf(t, st, id)
+	if !strings.Contains(before, "session ENG-1 0") || !strings.Contains(before, "snapshot ") {
+		t.Fatalf("the fixture has no session or snapshot:\n%s", before)
+	}
 	failResumeMoves(t, st)
 
 	err := renameRecords(st, id, "ENG-2", "ENG-2", folder, filepath.Join(filepath.Dir(folder), "ENG-2"))
@@ -140,5 +141,80 @@ func TestRenameRollsBackWhenAPartFails(t *testing.T) {
 	}
 	if after := recordsOf(t, st, id); after != before {
 		t.Errorf("records after a failed rename:\n%s\nwant them as they were:\n%s", after, before)
+	}
+}
+
+// The task's name and its session's tmux name are renamed together: a
+// failure in either leaves both as they were.
+func TestRenameWritesTheTasksNameAndTheSessionsTmuxName(t *testing.T) {
+	names := func(st *sqlite.Store, id string) string {
+		t.Helper()
+		var name, tmuxName string
+		if err := st.DB.QueryRow(`SELECT t.name, s.tmux_name FROM task t JOIN session s ON s.id = t.id WHERE t.id = ?`, id).Scan(&name, &tmuxName); err != nil {
+			t.Fatal(err)
+		}
+		return name + " " + tmuxName
+	}
+
+	st, id, folder := movingTask(t)
+	newFolder := filepath.Join(filepath.Dir(folder), "ENG-2")
+	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(st, id); got != "ENG-2 ENG-2" {
+		t.Errorf("task name and session tmux name = %s, want ENG-2 for both", got)
+	}
+
+	// Another task holds the name: the task's rename fails.
+	st, id, folder = movingTask(t)
+	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES ('other', 'ENG-2', '/elsewhere', ?)`, sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err == nil {
+		t.Error("renameRecords took a name another task holds")
+	}
+	if got := names(st, id); got != "ENG-1 ENG-1" {
+		t.Errorf("after the task's rename failed: %s, want ENG-1 for both", got)
+	}
+
+	// Another session holds the tmux name: the session's rename fails,
+	// after the task's.
+	st, id, folder = movingTask(t)
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES ('other', 'other', 'ENG-2')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err == nil {
+		t.Error("renameRecords took a tmux name another session holds")
+	}
+	if got := names(st, id); got != "ENG-1 ENG-1" {
+		t.Errorf("after the session's rename failed: %s, want ENG-1 for both", got)
+	}
+}
+
+// A stopped task renamed keeps its session stopped under the new tmux
+// name, with its snapshot's pane folders moved, so wisp resume rebuilds it.
+func TestRenameKeepsAStoppedSessionStoppedWithItsSnapshot(t *testing.T) {
+	st, id, folder := movingTask(t)
+	if err := session.SetStopped(st.DB, id, true); err != nil {
+		t.Fatal(err)
+	}
+	newFolder := filepath.Join(filepath.Dir(folder), "ENG-2")
+
+	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err != nil {
+		t.Fatal(err)
+	}
+
+	if tk, err := task.GetTask(st, id); err != nil || tk.Name != "ENG-2" || tk.Folder != newFolder {
+		t.Errorf("task = %+v (%v), want ENG-2 in %s", tk, err, newFolder)
+	}
+	if s, err := session.Get(st, id); err != nil || s.Name != "ENG-2" || !s.Stopped {
+		t.Errorf("session = %+v (%v), want ENG-2, stopped", s, err)
+	}
+	snap, err := snapshot.Get(st, id)
+	if err != nil || snap == nil {
+		t.Fatalf("snapshot = %+v, %v", snap, err)
+	}
+	if got, want := snap.Windows[0].Panes[0].Dir, filepath.Join(newFolder, "backend"); got != want {
+		t.Errorf("snapshot pane folder = %q, want %q", got, want)
 	}
 }

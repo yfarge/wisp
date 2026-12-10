@@ -5,6 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 func TestRemovesOnlyFoldersInsideTheWorktreeDir(t *testing.T) {
@@ -54,5 +58,74 @@ func TestRemoveRefusesWhenGitCantSayWhatWouldBeLost(t *testing.T) {
 	}
 	if err := refuseRemove("backend/x", 0, 0, err, true); err != nil {
 		t.Errorf("forced: %v", err)
+	}
+}
+
+// portBlocks counts the port blocks held for a task.
+func portBlocks(t *testing.T, st *sqlite.Store, taskID string) int {
+	t.Helper()
+	var n int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM port_block WHERE task_id = ?`, taskID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// openTestStore opens an empty database that closes with the test.
+func openTestStore(t *testing.T) *sqlite.Store {
+	t.Helper()
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// addTaskWorktree records a worktree in the task called name, in a folder
+// of its own.
+func addTaskWorktree(t *testing.T, st *sqlite.Store, repo, name string) *task.Worktree {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "tasks", name)
+	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(dir, repo)}
+	if err := addRecords(st, w, dir); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func TestRemovingTheLastWorktreeFreesThePortBlock(t *testing.T) {
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+		t.Fatal(err)
+	}
+	if n := portBlocks(t, st, w.TaskID); n != 1 {
+		t.Fatalf("%d port blocks after setup began, want 1", n)
+	}
+	if err := deleteRecords(st, w); err != nil {
+		t.Fatal(err)
+	}
+	if n := portBlocks(t, st, w.TaskID); n != 0 {
+		t.Errorf("%d port blocks left after the task's last worktree went, want 0", n)
+	}
+}
+
+func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
+	st := openTestStore(t)
+	a := addTaskWorktree(t, st, "backend", "ENG-1")
+	dir := filepath.Dir(a.Path)
+	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
+	if err := addRecords(st, b, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID, Label: a.Qualified(), Path: a.Path}); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteRecords(st, a); err != nil {
+		t.Fatal(err)
+	}
+	if n := portBlocks(t, st, a.TaskID); n != 1 {
+		t.Errorf("%d port blocks after one of two worktrees went, want the task's 1", n)
 	}
 }

@@ -11,22 +11,26 @@ type Pane struct {
 	Window    string // tmux window id, @N
 }
 
-// Register records a pane, or updates where it is.
+// Register records a pane in its session, created now, or updates where it
+// is. A pane registered again keeps its session and creation time. It is
+// one statement, so two processes registering the same new pane at once
+// leave one row.
 func Register(st *sqlite.Store, p Pane) error {
 	_, err := st.DB.Exec(`
-		INSERT INTO pane (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)
+		INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 		  tmux_pane = COALESCE(NULLIF(excluded.tmux_pane, ''), tmux_pane),
 		  window    = COALESCE(NULLIF(excluded.window, ''), window)`,
-		p.ID, p.SessionID, p.TmuxPane, p.Window)
+		p.ID, p.SessionID, p.TmuxPane, p.Window, sqlite.Now())
 	return err
 }
 
-// Insert adds a pane that isn't registered yet, inside the caller's
-// transaction. An empty tmux pane or window is stored as none.
+// Insert adds a pane that isn't registered yet to its session, created
+// now, inside the caller's transaction. An empty tmux pane or window is
+// stored as none.
 func Insert(tx sqlite.Execer, p Pane) error {
-	_, err := tx.Exec(`INSERT INTO pane (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)`,
-		p.ID, p.SessionID, nullIfEmpty(p.TmuxPane), nullIfEmpty(p.Window))
+	_, err := tx.Exec(`INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?)`,
+		p.ID, p.SessionID, nullIfEmpty(p.TmuxPane), nullIfEmpty(p.Window), sqlite.Now())
 	return err
 }
 

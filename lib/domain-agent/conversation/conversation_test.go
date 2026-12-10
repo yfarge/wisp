@@ -21,7 +21,10 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.DB.Exec(`INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'feat', ?)`, t.TempDir()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'feat', ?, ?)`, t.TempDir(), sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES ('t1', 't1', 'feat')`); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st}
@@ -30,8 +33,8 @@ func newFixture(t *testing.T) *fixture {
 // register records a pane with an agent in it.
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, task_id, tmux_pane, window) VALUES (?, 't1', ?, ?)`,
-		id, tmuxPane, window); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, 't1', ?, ?, ?)`,
+		id, tmuxPane, window, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := agent.Start(f.st, id, "t1", "claude", agent.SourceStartup, ""); err != nil {

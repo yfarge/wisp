@@ -3,6 +3,6 @@
 // window, the window's pane, and answers whether setup needs rerunning or
 // has gone stale.
 //
-// Begin also gives the task its number (WISP_NUMBER) at its first setup;
-// that moves to ports with the port_blocks table.
+// Begin also gives the task its number (WISP_NUMBER) at its first setup,
+// through ports.
 package runs

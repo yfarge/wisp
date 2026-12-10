@@ -23,7 +23,10 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.DB.Exec(`INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'feat', ?)`, t.TempDir()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'feat', ?, ?)`, t.TempDir(), sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES ('t1', 't1', 'feat')`); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st, taskID: "t1"}
@@ -31,8 +34,14 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, task_id, tmux_pane, window) VALUES (?, ?, NULLIF(?, ''), ?)`,
-		id, f.taskID, tmuxPane, window); err != nil {
+	f.registerIn(t, id, f.taskID, tmuxPane, window)
+}
+
+// registerIn writes a pane in session sessionID.
+func (f *fixture) registerIn(t *testing.T, id, sessionID, tmuxPane, window string) {
+	t.Helper()
+	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, session_id, tmux_pane, window, created_at)
+		VALUES (?, ?, NULLIF(?, ''), ?, ?)`, id, sessionID, tmuxPane, window, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -555,5 +564,33 @@ func TestStartFromTheCheckKeepsTheOpenAgentOrResumes(t *testing.T) {
 	f.register(t, "p3", "%3", "@1")
 	if got := f.start(t, "p3", SourceCheck, "unknown"); got == "" || got == quit || got == other {
 		t.Errorf("the check in a pane with no agent, in a conversation wisp doesn't know, gave %q, want a new agent", got)
+	}
+}
+
+// A pane belongs to its session, not to its agent's task.
+func TestSessionResumesFollowsTheSessionColumn(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES ('t2', 't2', 'other')`); err != nil {
+		t.Fatal(err)
+	}
+	f.registerIn(t, "p1", "t2", "%1", "@1")
+	id := f.start(t, "p1", SourceStartup, "")
+	if err := SetResume(f.st, "p1", Resume{Command: []string{"claude", "--resume", "S"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.setStatus(t, id, "working")
+
+	rs, err := SessionResumes(f.st, "t2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 1 || rs[0].PaneID != "p1" || rs[0].SessionID != "t2" {
+		t.Errorf("SessionResumes(t2) = %+v, want p1's record in session t2", rs)
+	}
+	if rs, err := SessionResumes(f.st, f.taskID); err != nil || len(rs) != 0 {
+		t.Errorf("SessionResumes(%s) = %+v, %v; want none", f.taskID, rs, err)
+	}
+	if got, err := List(f.st); err != nil || len(got) != 1 || got[0].SessionID != "t2" {
+		t.Errorf("List = %+v, %v; want p1 in session t2", got, err)
 	}
 }

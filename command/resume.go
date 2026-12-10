@@ -6,7 +6,7 @@ import (
 	"os"
 
 	eventlog "wisp/lib/domain-platform-events/log"
-	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/tmux"
@@ -59,9 +59,9 @@ func RunResume(args []string) {
 	// [[windows]] when it has none.
 	built := false
 	if !tmux.SessionExists(sessionName) {
-		row, _ := session.Get(st, ws.TaskID)
+		snap, _ := snapshot.Get(st, ws.TaskID)
 		recs := loadRecords(st, []string{ws.TaskID})
-		starts, err := buildSession(st, cfg, members, row.Snapshot, recs)
+		starts, err := buildSession(st, cfg, members, snap, recs)
 		// Started even when building failed partway: their records are
 		// marked tried, so the next resume would start them fresh.
 		var sum summary

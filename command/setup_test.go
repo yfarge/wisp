@@ -26,7 +26,7 @@ func TestBeginSetupRunFillsInTheWorktreesNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: dir}
-	if err := task.CreateInTask(st, w, filepath.Dir(dir)); err != nil {
+	if err := addRecords(st, w, filepath.Dir(dir)); err != nil {
 		t.Fatal(err)
 	}
 	if w.Number != 0 {
@@ -147,7 +147,7 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 	st := s.store()
 	defer st.Close()
 	var id string
-	if err := st.DB.QueryRow(`SELECT id FROM task WHERE tmux_name = 'ENG-1'`).Scan(&id); err != nil {
+	if err := st.DB.QueryRow(`SELECT id FROM task WHERE name = 'ENG-1'`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "display id "+id+"\n") {
