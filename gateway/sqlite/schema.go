@@ -164,5 +164,18 @@ ALTER TABLE worktrees RENAME TO worktree;
 ALTER TABLE panes RENAME TO pane;
 ALTER TABLE events RENAME TO event;
 ALTER TABLE setup_runs RENAME TO setup_run;
+
+-- A tripwire for older wisps, which read their history from migrations: it
+-- holds the history plus a migration they don't know, so they refuse to
+-- open the database and their pickers see a newer schema. This build never
+-- reads it.
+CREATE TABLE migrations (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+INSERT INTO migrations (id, name, applied_at) SELECT id, name, applied_at FROM migration;
+INSERT INTO migrations (id, name, applied_at)
+  VALUES (999, 'newer-wisp-singular-tables', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
 `},
 }

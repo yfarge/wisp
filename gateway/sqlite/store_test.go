@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -446,7 +447,7 @@ func TestMigration9GivesTablesSingularNames(t *testing.T) {
 			t.Errorf("no table %s", table)
 		}
 	}
-	for _, table := range []string{"tasks", "worktrees", "panes", "events", "setup_runs", "migrations"} {
+	for _, table := range []string{"tasks", "worktrees", "panes", "events", "setup_runs"} {
 		if tableExists(st, table) {
 			t.Errorf("table %s still there", table)
 		}
@@ -463,6 +464,9 @@ func TestMigration9GivesTablesSingularNames(t *testing.T) {
 	}
 	if rows.Next() {
 		t.Error("foreign_key_check reports a violation after the rename")
+	}
+	if err := rows.Err(); err != nil {
+		t.Error(err)
 	}
 	rows.Close()
 	for _, table := range []string{"worktree", "pane"} {
@@ -488,11 +492,88 @@ func TestOpenMovesTheRunnersTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if tableExists(st, "migrations") || !tableExists(st, "migration") {
+	if !tableExists(st, "migration") {
 		t.Error("the runner's table should be called migration")
 	}
 	var n int
 	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migration").Scan(&n); err != nil || n != len(migrations) {
 		t.Errorf("history rows = %d, %v; want %d, with the old ones kept", n, err, len(migrations))
+	}
+}
+
+// oldRunner is f4837a8's migrate and checkHistory, as an older wisp ran them
+// on open: it creates migrations if missing, then refuses unknown history.
+func oldRunner(st *Store, known map[int]string) error {
+	if _, err := st.DB.Exec(`CREATE TABLE IF NOT EXISTS migrations (
+		id         INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL,
+		applied_at TEXT NOT NULL
+	)`); err != nil {
+		return err
+	}
+	rows, err := st.DB.Query("SELECT id, name FROM migrations ORDER BY id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var problems []string
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		if _, ok := known[id]; !ok {
+			problems = append(problems, fmt.Sprintf("%d_%s (unknown to this build)", id, name))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("written by a different wisp build: %s; nothing was changed", strings.Join(problems, ", "))
+	}
+	return nil
+}
+
+func TestOldBinaryRefusesAMigratedDatabase(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	known := map[int]string{}
+	for _, m := range migrations[:8] {
+		known[m.id] = m.name
+	}
+	err = oldRunner(st, known)
+	if err == nil || !strings.Contains(err.Error(), "unknown to this build") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("old runner = %v, want a refusal naming an unknown migration", err)
+	}
+	var latest int
+	if err := st.DB.QueryRow("SELECT MAX(id) FROM migrations").Scan(&latest); err != nil || latest != 999 {
+		t.Errorf("an old picker's newer-schema check reads %d, %v; want 999", latest, err)
+	}
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migration").Scan(&n); err != nil || n != len(migrations) {
+		t.Errorf("history rows = %d, %v; want %d", n, err, len(migrations))
+	}
+}
+
+func TestOpenIgnoresMigrationsWhenMigrationExists(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	st, err = Open(p)
+	if err != nil {
+		t.Fatalf("reopening with both tables: %v", err)
+	}
+	defer st.Close()
+	if !tableExists(st, "migrations") || !tableExists(st, "migration") {
+		t.Error("both runner tables should still exist")
+	}
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migration").Scan(&n); err != nil || n != len(migrations) {
+		t.Errorf("history rows = %d, %v; want %d", n, err, len(migrations))
 	}
 }

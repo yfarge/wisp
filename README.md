@@ -28,7 +28,7 @@ Upgrading from a wisp without tasks: **before you build**, back up the state dat
 
 ```bash
 sqlite3 ~/.local/state/wisp/wisp.db ".backup '$HOME/.local/state/wisp/wisp.db.before-tasks'"
-sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migrations"   # prints 1, and nothing else
+sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migrations"   # prints 1, and nothing else; a database this build has opened keeps its history in `migration` (and a `migrations` tripwire for older wisps), so read `migration` there
 ```
 
 Then build:
@@ -278,8 +278,8 @@ The words in this README and in wisp's output map onto the code's types:
 
 | Word | Code | Is |
 | --- | --- | --- |
-| task | `task.Task` | the container: a folder `~/.wisp/tasks/<name>`, one tmux session, the `tasks` table |
-| worktree | `task.Worktree` | one repo's part of a task (`<task>/<repo>`), the `worktrees` table; a lone task has one |
+| task | `task.Task` | the container: a folder `~/.wisp/tasks/<name>`, one tmux session, the `task` table |
+| worktree | `task.Worktree` | one repo's part of a task (`<task>/<repo>`), the `worktree` table; a lone task has one |
 | repo | `Worktree.Repo`, `RepoName` | the repository the worktree is a checkout of |
 
 "Workspace" is a retired word: don't use it in code, comments or messages. It survives only in the old migrations' SQL and in the old JSON folder that `wisp import` reads.
