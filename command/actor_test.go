@@ -2,6 +2,7 @@ package command
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -210,5 +211,29 @@ func TestArchiveRenameAndResumeAreRecorded(t *testing.T) {
 	}
 	if got := s.events(eventlog.TaskRenamed, "", ""); len(got) == 1 && (got[0].Detail["from"] != "feat" || got[0].Detail["to"] != "feat2") {
 		t.Errorf("rename detail = %v, want from feat to feat2", got[0].Detail)
+	}
+}
+
+func TestRefusedRenameRecordsNoEvent(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	for _, name := range []string{"feat", "other"} {
+		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
+		}
+	}
+	// Stopped, so the rename gets as far as its collision check.
+	if out, err := s.wisp(s.path("src/backend"), "archive", "feat"); err != nil {
+		t.Fatalf("wisp archive feat: %v\n%s", err, out)
+	}
+	out, err := s.wisp(s.path("src/backend"), "rename", "feat", "other")
+	if err == nil {
+		t.Fatalf("wisp rename feat other succeeded, want a refusal\n%s", out)
+	}
+	if !strings.Contains(out, "can't rename") {
+		t.Fatalf("wisp rename feat other: %q, want the collision refusal", out)
+	}
+	if got := s.events(eventlog.TaskRenamed, "", ""); len(got) != 0 {
+		t.Errorf("task.renamed events after a refused rename = %+v, want none", got)
 	}
 }
