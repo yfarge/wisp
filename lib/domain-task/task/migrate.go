@@ -39,51 +39,20 @@ func (m Move) Window(name string) string {
 	return m.Repo + ":" + name
 }
 
-// Migrate moves a task's records into the new layout, in the caller's
-// transaction: its worktrees' paths, and its name and folder (a task now).
-// e, the migrated event, is recorded in the same transaction, so the move
-// is recorded exactly once. The caller renames the session
+// Migrate records a task's move into the new layout, in the caller's
+// transaction: its name and folder (a task now), and e, the migrated
+// event, so the move is recorded exactly once. The caller moves its
+// worktrees' paths (worktree.SetPlace), renames the session
 // (session.Rename) and moves the snapshot's windows and folders
 // (snapshot.MoveDirs) and its agents' folders (agent.MoveResumeDirs) in
 // that transaction too. The task is left marked unfinished (FinishMigrate
 // clears it): its settings and session are still to do.
 func Migrate(tx sqlite.Tx, taskID string, m Move, e eventlog.Event) error {
-	paths, err := idsAnd(tx.Query("SELECT id, path FROM worktree WHERE task_id = ?", taskID))
-	if err != nil {
-		return err
-	}
-	for id, p := range paths {
-		if _, err := tx.Exec("UPDATE worktree SET path = ? WHERE id = ?", m.Path(p, false), id); err != nil {
-			return err
-		}
-	}
 	if _, err := tx.Exec(`UPDATE task SET name = ?, folder = ?, migrate_finish = 1 WHERE id = ?`,
 		m.Name, m.Folder, taskID); err != nil {
 		return err
 	}
 	return eventlog.Record(tx, e)
-}
-
-// idsAnd reads rows of (id, value) into a map, closing them.
-func idsAnd(rows interface {
-	Next() bool
-	Scan(...any) error
-	Close() error
-	Err() error
-}, err error) (map[string]string, error) {
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var id, v string
-		if err := rows.Scan(&id, &v); err != nil {
-			return nil, err
-		}
-		out[id] = v
-	}
-	return out, rows.Err()
 }
 
 // MigrateState is wisp migrate's progress on a task.

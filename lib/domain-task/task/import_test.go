@@ -1,4 +1,4 @@
-package task
+package task_test
 
 import (
 	"fmt"
@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -42,10 +44,10 @@ func existsIn(paths ...string) func(string) bool {
 	}
 }
 
-// save records each worktree with Create, as the import command's save
-// does without its session.
-func save(st *sqlite.Store) func(*Worktree) error {
-	return func(w *Worktree) error { return Create(st.DB, w) }
+// save records each worktree as the import command's save does, without
+// its session.
+func save(st *sqlite.Store) func(*task.Worktree) error {
+	return func(w *task.Worktree) error { return tasktest.AddOldLayout(st, w) }
 }
 
 func TestImportCreatesRecordsAndMovesTheFolderAside(t *testing.T) {
@@ -55,14 +57,14 @@ func TestImportCreatesRecordsAndMovesTheFolderAside(t *testing.T) {
 		"b": record("b", "frontend", "/w/frontend/b"),
 	})
 
-	rep, err := Import(st, dir, existsIn("/w/backend/a", "/w/frontend/b"), save(st), false)
+	rep, err := task.Import(st, dir, existsIn("/w/backend/a", "/w/frontend/b"), save(st), false)
 	if err != nil {
 		t.Fatalf("Import: %v", err)
 	}
 	if strings.Join(rep.Imported, ",") != "backend/a,frontend/b" {
 		t.Errorf("Imported = %v", rep.Imported)
 	}
-	if _, err := Resolve(st, "frontend/b", ""); err != nil {
+	if _, err := task.Resolve(st, "frontend/b", ""); err != nil {
 		t.Errorf("frontend/b not imported: %v", err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -79,10 +81,10 @@ func TestImportCreatesRecordsAndMovesTheFolderAside(t *testing.T) {
 func TestImportKeepsTheCreationTime(t *testing.T) {
 	st := testStore(t)
 	dir := legacyDir(t, map[string]string{"a": record("a", "backend", "/w/backend/a")})
-	if _, err := Import(st, dir, existsIn("/w/backend/a"), save(st), false); err != nil {
+	if _, err := task.Import(st, dir, existsIn("/w/backend/a"), save(st), false); err != nil {
 		t.Fatal(err)
 	}
-	w, err := Resolve(st, "backend/a", "")
+	w, err := task.Resolve(st, "backend/a", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,14 +97,14 @@ func TestImportFlagsRecordsWhoseWorktreeIsMissing(t *testing.T) {
 	st := testStore(t)
 	dir := legacyDir(t, map[string]string{"gone": record("gone", "backend", "/w/backend/gone")})
 
-	rep, err := Import(st, dir, existsIn(), save(st), false)
+	rep, err := task.Import(st, dir, existsIn(), save(st), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(rep.Missing, ",") != "backend/gone" {
 		t.Errorf("Missing = %v", rep.Missing)
 	}
-	w, err := Resolve(st, "backend/gone", "")
+	w, err := task.Resolve(st, "backend/gone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,14 +117,14 @@ func TestImportDryRunChangesNothing(t *testing.T) {
 	st := testStore(t)
 	dir := legacyDir(t, map[string]string{"a": record("a", "backend", "/w/backend/a")})
 
-	rep, err := Import(st, dir, existsIn("/w/backend/a"), save(st), true)
+	rep, err := task.Import(st, dir, existsIn("/w/backend/a"), save(st), true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(rep.Imported, ",") != "backend/a" {
 		t.Errorf("dry run Imported = %v, want what it would import", rep.Imported)
 	}
-	if all, _ := List(st); len(all) != 0 {
+	if all, _ := task.List(st); len(all) != 0 {
 		t.Errorf("dry run wrote %d records", len(all))
 	}
 	if _, err := os.Stat(dir); err != nil {
@@ -135,13 +137,13 @@ func TestImportDryRunChangesNothing(t *testing.T) {
 
 func TestImportSkipsRecordsAlreadyInTheDatabase(t *testing.T) {
 	st := testStore(t)
-	mustCreate(t, st, &Worktree{Name: "a", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/w/backend/a"})
+	mustAddOldLayout(t, st, &task.Worktree{Name: "a", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/w/backend/a"})
 	dir := legacyDir(t, map[string]string{
 		"a": record("a", "backend", "/w/backend/a"),
 		"b": record("b", "backend", "/w/backend/b"),
 	})
 
-	rep, err := Import(st, dir, existsIn("/w/backend/a", "/w/backend/b"), save(st), false)
+	rep, err := task.Import(st, dir, existsIn("/w/backend/a", "/w/backend/b"), save(st), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,10 +157,10 @@ func TestImportDerivesAMissingRepoNameFromThePath(t *testing.T) {
 	dir := legacyDir(t, map[string]string{
 		"a": `{"name":"a","repo":"","repo_name":"","worktree_path":"/w/tools/a","created_at":"2026-07-20T19:39:50Z"}`,
 	})
-	if _, err := Import(st, dir, existsIn("/w/tools/a"), save(st), false); err != nil {
+	if _, err := task.Import(st, dir, existsIn("/w/tools/a"), save(st), false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Resolve(st, "tools/a", ""); err != nil {
+	if _, err := task.Resolve(st, "tools/a", ""); err != nil {
 		t.Errorf("repo name not derived from the path: %v", err)
 	}
 }
@@ -176,7 +178,7 @@ func TestImportRunTwiceAtOnceImportsOnce(t *testing.T) {
 		}
 		dir := legacyDir(t, records)
 
-		reps := make([]ImportReport, 2)
+		reps := make([]task.ImportReport, 2)
 		errs := make([]error, 2)
 		var wg sync.WaitGroup
 		for i := range reps {
@@ -188,7 +190,7 @@ func TestImportRunTwiceAtOnceImportsOnce(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				reps[i], errs[i] = Import(st, dir, existsIn(), save(st), false)
+				reps[i], errs[i] = task.Import(st, dir, existsIn(), save(st), false)
 			}()
 		}
 		wg.Wait()
@@ -208,7 +210,7 @@ func TestImportRunTwiceAtOnceImportsOnce(t *testing.T) {
 
 func TestImportWithNoFolderDoesNothing(t *testing.T) {
 	st := testStore(t)
-	rep, err := Import(st, filepath.Join(t.TempDir(), "absent"), existsIn(), save(st), false)
+	rep, err := task.Import(st, filepath.Join(t.TempDir(), "absent"), existsIn(), save(st), false)
 	if err != nil {
 		t.Fatalf("Import of an absent folder: %v", err)
 	}
@@ -237,29 +239,29 @@ func TestAdoptRecordsUnrecordedWorktreesAsArchived(t *testing.T) {
 	mk("backend/empty", false)
 	mk("backend/has.dot", true)
 	mk("frontend/x", true)
-	mustCreate(t, st, &Worktree{Name: "b", Repo: "github.com/acme/backend", RepoName: "backend", Path: recorded})
+	mustAddOldLayout(t, st, &task.Worktree{Name: "b", Repo: "github.com/acme/backend", RepoName: "backend", Path: recorded})
 	isWorktree := func(p string) bool { _, err := os.Stat(filepath.Join(p, ".git")); return err == nil }
 	repoOf := func(p string) string { return "github.com/acme/" + filepath.Base(filepath.Dir(p)) }
 
-	rep, err := Adopt(st, root, isWorktree, repoOf, save(st), true)
+	rep, err := task.Adopt(st, root, isWorktree, repoOf, save(st), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if all, _ := List(st); len(all) != 1 {
+	if all, _ := task.List(st); len(all) != 1 {
 		t.Fatalf("a dry run adopted: %d records", len(all))
 	}
-	rep, err = Adopt(st, root, isWorktree, repoOf, save(st), false)
+	rep, err = task.Adopt(st, root, isWorktree, repoOf, save(st), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(rep.Adopted, " ") != "backend/a frontend/x" || strings.Join(rep.BadName, " ") != "backend/has.dot" {
 		t.Errorf("report = %+v", rep)
 	}
-	a, err := Resolve(st, "backend/a", "")
+	a, err := task.Resolve(st, "backend/a", "")
 	if err != nil || !a.Archived || !a.Adopted || a.Repo != "github.com/acme/backend" || a.Number != 0 {
 		t.Errorf("adopted = %+v, %v", a, err)
 	}
-	if rep, _ := Adopt(st, root, isWorktree, repoOf, save(st), false); len(rep.Adopted) != 0 {
+	if rep, _ := task.Adopt(st, root, isWorktree, repoOf, save(st), false); len(rep.Adopted) != 0 {
 		t.Errorf("adopted twice: %v", rep.Adopted)
 	}
 }
@@ -279,7 +281,7 @@ func TestAdoptSkipsDotFolders(t *testing.T) {
 	isWorktree := func(p string) bool { _, err := os.Stat(filepath.Join(p, ".git")); return err == nil }
 	repoOf := func(p string) string { return "github.com/acme/" + filepath.Base(filepath.Dir(p)) }
 
-	rep, err := Adopt(st, root, isWorktree, repoOf, save(st), false)
+	rep, err := task.Adopt(st, root, isWorktree, repoOf, save(st), false)
 	if err != nil {
 		t.Fatal(err)
 	}

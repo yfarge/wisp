@@ -1,11 +1,14 @@
-package task
+package task_test
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	"wisp/lib/domain-task/members"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-task/task/tasktest"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -19,8 +22,8 @@ func testStore(t *testing.T) *sqlite.Store {
 	return st
 }
 
-func newWorktree(repoName, name string) *Worktree {
-	return &Worktree{
+func newWorktree(repoName, name string) *task.Worktree {
+	return &task.Worktree{
 		Name:      name,
 		Repo:      "github.com/acme/" + repoName,
 		RepoName:  repoName,
@@ -29,110 +32,61 @@ func newWorktree(repoName, name string) *Worktree {
 	}
 }
 
-func mustCreate(t *testing.T, st *sqlite.Store, w *Worktree) *Worktree {
+// mustAdd records w in its task, with folder as the task's folder, as wisp
+// add does without the session.
+func mustAdd(t *testing.T, st *sqlite.Store, w *task.Worktree, folder string) *task.Worktree {
 	t.Helper()
-	if err := Create(st.DB, w); err != nil {
-		t.Fatalf("Create(%s): %v", w.Qualified(), err)
-	}
-	return w
+	return tasktest.MustAdd(t, st, w, folder)
 }
 
-func TestCreateGivesIdsAndATaskRow(t *testing.T) {
-	st := testStore(t)
-	w := mustCreate(t, st, newWorktree("backend", "ENG-1"))
+// mustAddOldLayout records w as a task of its own, as wisp import does
+// without the session.
+func mustAddOldLayout(t *testing.T, st *sqlite.Store, w *task.Worktree) *task.Worktree {
+	t.Helper()
+	return tasktest.MustAddOldLayout(t, st, w)
+}
 
-	if len(w.ID) != 8 || len(w.TaskID) != 8 {
-		t.Fatalf("ids = %q / %q, want 8 characters each", w.ID, w.TaskID)
+func count(t *testing.T, st *sqlite.Store, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := st.DB.QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
 	}
-	var name, folder, created string
-	err := st.DB.QueryRow("SELECT name, folder, created_at FROM task WHERE id = ?", w.TaskID).Scan(&name, &folder, &created)
+	return n
+}
+
+func TestCreateGivesAnIDAndATaskRow(t *testing.T) {
+	st := testStore(t)
+	created := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	taskID, err := task.Create(st.DB, "backend/ENG-1", "/tmp/worktrees/backend/ENG-1", created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(taskID) != 8 {
+		t.Fatalf("task id = %q, want 8 characters", taskID)
+	}
+	var name, folder, stamp string
+	err = st.DB.QueryRow("SELECT name, folder, created_at FROM task WHERE id = ?", taskID).Scan(&name, &folder, &stamp)
 	if err != nil {
 		t.Fatalf("task row: %v", err)
 	}
-	if name != "backend/ENG-1" || folder != w.Path || created != sqlite.Stamp(w.CreatedAt) {
-		t.Errorf("task row = %q, %q, %q; want backend/ENG-1, %q, its worktree's %q", name, folder, created, w.Path, sqlite.Stamp(w.CreatedAt))
+	if name != "backend/ENG-1" || folder != "/tmp/worktrees/backend/ENG-1" || stamp != sqlite.Stamp(created) {
+		t.Errorf("task row = %q, %q, %q; want backend/ENG-1, its folder, %q", name, folder, stamp, sqlite.Stamp(created))
+	}
+	if n := count(t, st, "SELECT COUNT(*) FROM worktree"); n != 0 {
+		t.Errorf("Create wrote %d worktree rows, want none", n)
 	}
 }
 
-func TestCreateRefusesTheSameNameTwiceInOneRepo(t *testing.T) {
+func TestOldLayoutRecordsAreTasksOfTheirOwn(t *testing.T) {
 	st := testStore(t)
-	mustCreate(t, st, newWorktree("backend", "ENG-1"))
-	err := Create(st.DB, newWorktree("backend", "ENG-1"))
-	if err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Errorf("second Create = %v, want an 'already exists' error", err)
+	b := mustAddOldLayout(t, st, newWorktree("backend", "ENG-1"))
+	f := mustAddOldLayout(t, st, newWorktree("frontend", "ENG-1"))
+	if len(b.ID) != 8 || len(b.TaskID) != 8 || b.TaskID == f.TaskID {
+		t.Errorf("ids = %q/%q and %q/%q, want 8 characters each and two tasks", b.ID, b.TaskID, f.ID, f.TaskID)
 	}
-}
-
-func TestCreateAllowsTheSameNameInAnotherRepo(t *testing.T) {
-	st := testStore(t)
-	mustCreate(t, st, newWorktree("backend", "ENG-1"))
-	if err := Create(st.DB, newWorktree("frontend", "ENG-1")); err != nil {
-		t.Errorf("Create in another repo: %v", err)
-	}
-}
-
-func TestResolveQualifiedName(t *testing.T) {
-	st := testStore(t)
-	mustCreate(t, st, newWorktree("backend", "ENG-1"))
-	want := mustCreate(t, st, newWorktree("frontend", "ENG-1"))
-
-	got, err := Resolve(st, "frontend/ENG-1", "backend")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.ID != want.ID {
-		t.Errorf("Resolve(frontend/ENG-1) = %s, want %s", got.Qualified(), want.Qualified())
-	}
-}
-
-func TestResolveBareNamePrefersTheCurrentRepo(t *testing.T) {
-	st := testStore(t)
-	mustCreate(t, st, newWorktree("backend", "ENG-1"))
-	want := mustCreate(t, st, newWorktree("frontend", "ENG-1"))
-
-	got, err := Resolve(st, "ENG-1", "frontend")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.ID != want.ID {
-		t.Errorf("Resolve from frontend = %s, want %s", got.Qualified(), want.Qualified())
-	}
-}
-
-func TestResolveBareNameFindsTheOnlyMatch(t *testing.T) {
-	st := testStore(t)
-	want := mustCreate(t, st, newWorktree("backend", "ENG-1"))
-
-	got, err := Resolve(st, "ENG-1", "frontend")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.ID != want.ID {
-		t.Errorf("Resolve = %s, want %s", got.Qualified(), want.Qualified())
-	}
-}
-
-func TestResolveAmbiguousBareNameListsTheMatches(t *testing.T) {
-	st := testStore(t)
-	mustCreate(t, st, newWorktree("backend", "ENG-1"))
-	mustCreate(t, st, newWorktree("frontend", "ENG-1"))
-
-	_, err := Resolve(st, "ENG-1", "")
-	if err == nil {
-		t.Fatal("Resolve succeeded on an ambiguous name")
-	}
-	for _, want := range []string{"backend/ENG-1", "frontend/ENG-1"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q doesn't list %s", err, want)
-		}
-	}
-}
-
-func TestResolveUnknownName(t *testing.T) {
-	st := testStore(t)
-	_, err := Resolve(st, "nope", "backend")
-	if err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Errorf("Resolve(nope) = %v, want 'not found'", err)
+	if b.TaskName != "backend/ENG-1" || b.Folder != b.Path || b.InTask {
+		t.Errorf("backend = %+v, want task backend/ENG-1 at its own path", b)
 	}
 }
 
@@ -140,9 +94,9 @@ func TestResolveReturnsWhatWasCreated(t *testing.T) {
 	st := testStore(t)
 	w := newWorktree("backend", "ENG-1")
 	w.Archived, w.Adopted, w.Missing = true, true, true
-	mustCreate(t, st, w)
+	mustAddOldLayout(t, st, w)
 
-	got, err := Resolve(st, "backend/ENG-1", "")
+	got, err := task.Resolve(st, "backend/ENG-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,41 +106,89 @@ func TestResolveReturnsWhatWasCreated(t *testing.T) {
 	}
 }
 
-func TestListIsSortedByQualifiedName(t *testing.T) {
-	st := testStore(t)
-	mustCreate(t, st, newWorktree("frontend", "b"))
-	mustCreate(t, st, newWorktree("backend", "z"))
-	mustCreate(t, st, newWorktree("backend", "a"))
-
-	all, err := List(st)
-	if err != nil {
+// insertInTask records a worktree with a member row in memberOf, or none
+// when memberOf is empty.
+func insertInTask(t *testing.T, st *sqlite.Store, w *task.Worktree, memberOf string) {
+	t.Helper()
+	row := w.WorktreeRow()
+	if err := worktree.Insert(st.DB, &row); err != nil {
 		t.Fatal(err)
 	}
-	var got []string
-	for _, w := range all {
-		got = append(got, w.Qualified())
+	w.ID = row.ID
+	if memberOf == "" {
+		return
 	}
-	if strings.Join(got, ",") != "backend/a,backend/z,frontend/b" {
-		t.Errorf("List = %v", got)
+	if err := members.Add(st.DB, memberOf, row.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestDeleteRemovesTheWorktreeAndItsSession(t *testing.T) {
+// Which task a worktree is in is task_member's to say.
+func TestMembersFollowsTaskMember(t *testing.T) {
 	st := testStore(t)
-	w := mustCreate(t, st, newWorktree("backend", "ENG-1"))
+	a, err := task.Create(st.DB, "A", "/tmp/worktrees/A", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := task.Create(st.DB, "B", "/tmp/worktrees/B", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorktree("backend", "x")
+	w.Path = "/tmp/worktrees/B/backend"
+	insertInTask(t, st, w, b)
 
-	if _, err := Delete(st.DB, w); err != nil {
+	if got, err := task.Members(st, b); err != nil || len(got) != 1 || got[0].ID != w.ID {
+		t.Errorf("Members(B) = %v, %v; want the worktree", got, err)
+	}
+	if got, err := task.Members(st, a); err != nil || len(got) != 0 {
+		t.Errorf("Members(A) = %v, %v; want none", got, err)
+	}
+	got, err := task.Resolve(st, "backend/x", "")
+	if err != nil || got.TaskID != b || got.TaskName != "B" || got.Folder != "/tmp/worktrees/B" || !got.InTask {
+		t.Errorf("Resolve = %+v, %v; want it in task B", got, err)
+	}
+}
+
+// A worktree with no member row is left out, silently. Nothing wisp writes
+// leaves one after migration 15, so the test inserts it directly.
+func TestListLeavesOutAWorktreeInNoTask(t *testing.T) {
+	st := testStore(t)
+	kept := mustAddOldLayout(t, st, newWorktree("backend", "kept"))
+	insertInTask(t, st, newWorktree("backend", "x"), "")
+
+	all, err := task.List(st)
+	if err != nil || len(all) != 1 || all[0].ID != kept.ID {
+		t.Errorf("List = %v, %v; want only backend/kept", all, err)
+	}
+	if _, err := task.Resolve(st, "backend/x", ""); err == nil || err.Error() != "worktree 'backend/x' not found" {
+		t.Errorf("Resolve(backend/x) = %v, want worktree 'backend/x' not found", err)
+	}
+}
+
+func TestDeleteKeepsATaskThatStillHasAMember(t *testing.T) {
+	st := testStore(t)
+	w := mustAdd(t, st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
+
+	gone, err := task.Delete(st.DB, w.TaskID)
+	if err != nil || gone {
+		t.Fatalf("Delete with a member: gone = %v, %v; want false", gone, err)
+	}
+	if n := count(t, st, "SELECT COUNT(*) FROM task WHERE id = ?", w.TaskID); n != 1 {
+		t.Fatalf("tasks after Delete with a member = %d, want the task kept", n)
+	}
+	if err := members.Remove(st.DB, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Resolve(st, "backend/ENG-1", ""); err == nil {
-		t.Error("worktree still resolves after Delete")
-	}
-	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task").Scan(&n); err != nil {
+	if err := worktree.Delete(st.DB, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if n != 0 {
-		t.Errorf("sessions left after Delete = %d, want 0", n)
+	gone, err = task.Delete(st.DB, w.TaskID)
+	if err != nil || !gone {
+		t.Fatalf("Delete with no members: gone = %v, %v; want true", gone, err)
+	}
+	if n := count(t, st, "SELECT COUNT(*) FROM task WHERE id = ?", w.TaskID); n != 0 {
+		t.Errorf("tasks after Delete = %d, want 0", n)
 	}
 }
 
@@ -210,7 +212,7 @@ func TestValidateName(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateName(tt.name)
+			err := task.ValidateName(tt.name)
 			if tt.valid && err != nil {
 				t.Errorf("ValidateName(%q) unexpected error: %v", tt.name, err)
 			}
@@ -222,43 +224,9 @@ func TestValidateName(t *testing.T) {
 }
 
 func TestSessionNameIsTheTasks(t *testing.T) {
-	w := &Worktree{Name: "my-feature", RepoName: "app", TaskName: "my-feature"}
+	w := &task.Worktree{Name: "my-feature", RepoName: "app", TaskName: "my-feature"}
 	if got := w.SessionName(); got != "my-feature" {
 		t.Errorf("SessionName() = %q, want %q", got, "my-feature")
-	}
-}
-
-func TestArchiveHidesAndResumeBringsBack(t *testing.T) {
-	st := testStore(t)
-	w := mustCreate(t, st, newWorktree("backend", "a"))
-	if err := SetArchived(st, w.TaskID, true); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := Resolve(st, "backend/a", "")
-	if !got.Archived {
-		t.Fatal("not archived")
-	}
-	if err := SetArchived(st, w.TaskID, false); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := Resolve(st, "backend/a", ""); got.Archived {
-		t.Error("still archived after unarchiving")
-	}
-}
-
-func TestTouchKeepsTheLatestActivity(t *testing.T) {
-	st := testStore(t)
-	w := mustCreate(t, st, newWorktree("backend", "a"))
-	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	if err := Touch(st, w.TaskID, t1); err != nil {
-		t.Fatal(err)
-	}
-	if err := Touch(st, w.TaskID, t1.Add(-time.Hour)); err != nil { // an older report changes nothing
-		t.Fatal(err)
-	}
-	got, _ := Resolve(st, "backend/a", "")
-	if !got.LastActivity.Equal(t1) {
-		t.Errorf("LastActivity = %v, want %v", got.LastActivity, t1)
 	}
 }
 
@@ -279,7 +247,7 @@ func TestDormantMeansNoSessionAndNothingFor30Days(t *testing.T) {
 		{"nothing known", false, time.Time{}, time.Time{}, false},
 	}
 	for _, c := range cases {
-		if got := Dormant(now, 30*24*time.Hour, c.live, c.activity, c.commit); got != c.want {
+		if got := task.Dormant(now, 30*24*time.Hour, c.live, c.activity, c.commit); got != c.want {
 			t.Errorf("%s: Dormant = %v, want %v", c.name, got, c.want)
 		}
 	}

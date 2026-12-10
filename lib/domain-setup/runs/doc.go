@@ -4,5 +4,5 @@
 // has gone stale.
 //
 // Begin also gives the task its number (WISP_NUMBER) at its first setup,
-// through ports.
+// through ports. DeleteFor removes a worktree's runs when it is removed.
 package runs

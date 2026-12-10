@@ -522,6 +522,38 @@ func TestBackupToRestore(t *testing.T) {
 	}
 }
 
+// Migrations 14 and 15 ship in one build: opening a database at 13 keeps
+// it as it was in wisp-before-15.db, the rollback to the build before.
+func TestOpeningAt13BacksUpBefore15(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 13)
+	execAll(t, st,
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'ENG-1', '/t/a', 'now')",
+		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
+			VALUES ('w1', 't1', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now')`)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	before := filepath.Join(BackupDir(p), "wisp-before-15.db")
+	if n, _ := schemaOf(t, before); n != 13 {
+		t.Errorf("wisp-before-15.db is at migration %d, want 13", n)
+	}
+	old, err := openAtPath(before, 13)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var taskID string
+	if err := old.DB.QueryRow("SELECT task_id FROM worktree WHERE id = 'w1'").Scan(&taskID); err != nil || taskID != "t1" {
+		t.Errorf("the backup's worktree task_id = %q, %v; want t1", taskID, err)
+	}
+}
+
 // Migrations 12 and 13 ship in one build: opening a database at 11 keeps
 // it as it was in wisp-before-13.db, the rollback to the build before.
 func TestOpeningAt11BacksUpBefore13(t *testing.T) {
@@ -530,7 +562,7 @@ func TestOpeningAt11BacksUpBefore13(t *testing.T) {
 	execAll(t, st, "INSERT INTO task (id, tmux_name, folder, number) VALUES ('t1', 'ENG-1', '/t/a', 3)")
 	st.Close()
 
-	st, err := Open(p)
+	st, err := openAtPath(p, 13)
 	if err != nil {
 		t.Fatal(err)
 	}

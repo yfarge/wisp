@@ -55,3 +55,18 @@ func TestImportGivesEachOldRecordASessionStoppedWhenArchived(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveOldLayoutRefusesARecordedWorktree(t *testing.T) {
+	st := openTestStore(t)
+	save := saveOldLayout(st)
+	if err := save(&task.Worktree{Name: "x", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/old/backend/x"}); err != nil {
+		t.Fatal(err)
+	}
+	err := save(&task.Worktree{Name: "x", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/old/backend/x"})
+	if err == nil || err.Error() != "worktree 'backend/x' already exists" {
+		t.Errorf("a second save of backend/x = %v, want worktree 'backend/x' already exists", err)
+	}
+	if n := countRows(t, st, "SELECT COUNT(*) FROM task"); n != 1 {
+		t.Errorf("%d tasks, want 1", n)
+	}
+}

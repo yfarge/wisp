@@ -27,7 +27,7 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 Upgrading: the new binary migrates the state database the first time it opens it, and any running agent's status hook opens it within seconds. Before it applies a migration, `wisp` copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
 
 ```bash
-wisp db restore ~/.local/state/wisp/backups/wisp-before-13.db
+wisp db restore ~/.local/state/wisp/backups/wisp-before-15.db
 ```
 
 Anything recorded after the migration is lost: the copy is the database as it was before.
@@ -291,7 +291,7 @@ curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/version
 ## State
 
 Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
-- worktrees;
+- worktrees, and which task each is in;
 - tasks;
 - each task's tmux session and its snapshot, and each task's port block (its `WISP_NUMBER`);
 - the event log: who did what to each task, and every hook block;

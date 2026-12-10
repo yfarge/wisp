@@ -21,8 +21,8 @@ type fixture struct {
 	out *bytes.Buffer
 }
 
-// addWorktree inserts a task and its worktree as rows, and returns the
-// target for it.
+// addWorktree inserts a task and a worktree as rows, and returns the target
+// naming both. Nothing here reads task_member, so there is no member row.
 func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
 	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
@@ -30,8 +30,8 @@ func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)", taskID, label, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, taskID, "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, id, "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	return &Target{ID: id, TaskID: taskID, Label: label, Path: path}
@@ -348,5 +348,56 @@ func TestSetPaneRecordsTheWindowARunsIn(t *testing.T) {
 		if err := f.st.DB.QueryRow(`SELECT COALESCE(pane_id, '') FROM setup_run WHERE id = ?`, id).Scan(&pane); err != nil || pane != want {
 			t.Errorf("run %d's pane = %q, %v; want %q", id, pane, err, want)
 		}
+	}
+}
+
+// countRuns counts a worktree's runs.
+func countRuns(t *testing.T, st *sqlite.Store, worktreeID string) int {
+	t.Helper()
+	var n int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM setup_run WHERE worktree_id = ?`, worktreeID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestDeleteForDeletesOnlyThatWorktreesRuns(t *testing.T) {
+	f := newFixture(t)
+	w1 := f.ws
+	w2 := addWorktree(t, f.st, "other", t.TempDir())
+	var w1Run int64
+	for _, w := range []*Target{w1, w1, w2, w2} {
+		id, err := Begin(f.st, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w == w1 {
+			w1Run = id
+		}
+	}
+	if _, err := f.st.DB.Exec(`INSERT INTO status (setup_run_id, status, since) VALUES (?, 'working', ?)`, w1Run, sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := f.st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteFor(tx, w1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := countRuns(t, f.st, w1.ID); n != 0 {
+		t.Errorf("w1 has %d runs, want 0", n)
+	}
+	var statuses int
+	if err := f.st.DB.QueryRow(`SELECT COUNT(*) FROM status WHERE setup_run_id = ?`, w1Run).Scan(&statuses); err != nil || statuses != 0 {
+		t.Errorf("w1's status rows = %d, %v; want 0", statuses, err)
+	}
+	if n := countRuns(t, f.st, w2.ID); n != 2 {
+		t.Errorf("w2 has %d runs, want 2", n)
 	}
 }

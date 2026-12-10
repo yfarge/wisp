@@ -59,7 +59,7 @@ func (f *fixture) setStatus(t *testing.T, agentID, status string) {
 // domain-status writes. It returns the run's id.
 func (f *fixture) setupStatus(t *testing.T, paneID, status string) int64 {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT OR IGNORE INTO worktree (id, task_id, name, repo, repo_name, path, created_at) VALUES ('w1', ?, 'feat', 'r', 'r', '/w', '2026-01-01T00:00:00Z')`, f.taskID); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT OR IGNORE INTO worktree (id, name, repo, repo_name, path, created_at) VALUES ('w1', 'feat', 'r', 'r', '/w', '2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES ('w1', ?, '/l', ?)`, sqlite.Now(), paneID)

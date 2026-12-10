@@ -17,6 +17,7 @@ import (
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
+	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/domain-worktree/worktree"
@@ -523,16 +524,27 @@ func removeEmptyDirs(dir string) {
 	os.Remove(dir) // fails, as it should, unless it's empty
 }
 
-// deleteRecords removes a worktree's records in one transaction: the
-// worktree, and the task with its session (and so its snapshot) when it
-// was the task's last.
+// deleteRecords removes a worktree's records in one transaction: its
+// member row (taskmembers), its setup runs and their status (runs), the
+// worktree (worktree), and when it was the task's last, the task (task),
+// its session and so its snapshot (session), and its port block (ports).
+// A failure in any part leaves them all as they were.
 func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	taskGone, err := task.Delete(tx, w)
+	if err := taskmembers.Remove(tx, w.ID); err != nil {
+		return err
+	}
+	if err := setupruns.DeleteFor(tx, w.ID); err != nil {
+		return err
+	}
+	if err := worktree.Delete(tx, w.ID); err != nil {
+		return err
+	}
+	taskGone, err := task.Delete(tx, w.TaskID)
 	if err != nil {
 		return err
 	}

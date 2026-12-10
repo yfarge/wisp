@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
@@ -127,5 +128,141 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 	}
 	if n := portBlocks(t, st, a.TaskID); n != 1 {
 		t.Errorf("%d port blocks after one of two worktrees went, want the task's 1", n)
+	}
+}
+
+// setupRunCount counts a worktree's setup runs.
+func setupRunCount(t *testing.T, st *sqlite.Store, worktreeID string) int {
+	t.Helper()
+	var n int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM setup_run WHERE worktree_id = ?`, worktreeID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
+	st := openTestStore(t)
+	a := addTaskWorktree(t, st, "backend", "ENG-1")
+	dir := filepath.Dir(a.Path)
+	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
+	if err := addRecords(st, b, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []*task.Worktree{a, b} {
+		if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Deleting the worktree row would cascade to its runs, so this fails the
+	// remove unless the runs were deleted first, through runs.DeleteFor.
+	if _, err := st.DB.Exec(`CREATE TRIGGER runs_left_behind BEFORE DELETE ON worktree
+		WHEN EXISTS (SELECT 1 FROM setup_run WHERE worktree_id = OLD.id)
+		BEGIN SELECT RAISE(ABORT, 'runs left behind'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteRecords(st, a); err != nil {
+		t.Fatal(err)
+	}
+	if n := setupRunCount(t, st, a.ID); n != 0 {
+		t.Errorf("removed worktree has %d runs, want 0", n)
+	}
+	if n := setupRunCount(t, st, b.ID); n != 1 {
+		t.Errorf("the other worktree has %d runs, want 1", n)
+	}
+}
+
+func TestDeleteRecordsKeepsEverythingWhenAPartFails(t *testing.T) {
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`CREATE TRIGGER fail_session_delete BEFORE DELETE ON session
+		BEGIN SELECT RAISE(ABORT, 'wisp-test-abort'); END`); err != nil {
+		t.Fatal(err)
+	}
+	count := func(query string) int {
+		t.Helper()
+		var n int
+		if err := st.DB.QueryRow(query, w.TaskID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	counts := func() [5]int {
+		return [5]int{
+			setupRunCount(t, st, w.ID),
+			countRows(t, st, `SELECT COUNT(*) FROM task_member WHERE worktree_id = ?`, w.ID),
+			countRows(t, st, `SELECT COUNT(*) FROM worktree WHERE id = ?`, w.ID),
+			count(`SELECT COUNT(*) FROM task WHERE id = ?`),
+			portBlocks(t, st, w.TaskID),
+		}
+	}
+	before := counts()
+	if before != [5]int{1, 1, 1, 1, 1} {
+		t.Fatalf("setup: run, member, worktree, task, port block counts = %v", before)
+	}
+	err := deleteRecords(st, w)
+	if err == nil || !strings.Contains(err.Error(), "wisp-test-abort") {
+		t.Fatalf("deleteRecords error = %v, want the session delete's wisp-test-abort", err)
+	}
+	if after := counts(); after != before {
+		t.Errorf("counts after the failure = %v, want %v", after, before)
+	}
+}
+
+// tableCounts counts the rows of each table, in order.
+func tableCounts(t *testing.T, st *sqlite.Store, tables ...string) map[string]int {
+	t.Helper()
+	out := map[string]int{}
+	for _, table := range tables {
+		out[table] = countRows(t, st, "SELECT COUNT(*) FROM "+table)
+	}
+	return out
+}
+
+func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) {
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	runID, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO status (setup_run_id, status, since) VALUES (?, 'working', ?)`, runID, sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:setup"}}}); err != nil {
+		t.Fatal(err)
+	}
+	tables := []string{"setup_run", "status", "task_member", "worktree", "task", "session", "snapshot", "port_block"}
+	for table, n := range tableCounts(t, st, tables...) {
+		if n != 1 {
+			t.Fatalf("setup: %d rows in %s, want 1", n, table)
+		}
+	}
+
+	if err := deleteRecords(st, w); err != nil {
+		t.Fatal(err)
+	}
+	for table, n := range tableCounts(t, st, tables...) {
+		if n != 0 {
+			t.Errorf("%d rows left in %s, want 0", n, table)
+		}
+	}
+}
+
+// When creating the worktree fails, wisp add undoes its records with
+// deleteRecords: nothing of it is left.
+func TestAddsRollbackLeavesNoMemberRow(t *testing.T) {
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	if err := deleteRecords(st, w); err != nil {
+		t.Fatal(err)
+	}
+	for table, n := range tableCounts(t, st, "task_member", "worktree", "task", "session") {
+		if n != 0 {
+			t.Errorf("%d rows left in %s, want 0", n, table)
+		}
 	}
 }

@@ -1,9 +1,8 @@
-// Package task owns a task's name and folder, and holds its worktrees. It is the model of work in wisp.db. The task's session lives in domain-session, named after the task.
+// Package task owns a task's name and folder: the task table, and only this package writes it. It is the model of work in wisp.db. The task's session lives in domain-session, named after the task.
 //
-// A worktree is identified by repo plus name (backend/ENG-3794), with a stable id behind it, and points at the task it belongs to.
-// The worktree rows in Worktree move to domain-worktree/worktree with sqlc, and the task link to domain-task/members.
+// A worktree's own record is domain-worktree's (worktree.Worktree), and which task it is in is domain-task/members'. Worktree here is the two together, with its task's name and folder: List, Members and Resolve read it from both, and leave out a worktree in no task.
 //
 // A worktree is in a task when its task's folder isn't its path.
 //
-// Create, CreateInTask, Delete, Rename and Migrate write only the task's own records, in the caller's transaction. The commands that call them create, delete or rename the task's session (session.Create, Delete, Rename), and move the snapshot's pane folders (snapshot.MoveDirs) and each agent's resume folder (agent.MoveResumeDirs), in that same transaction.
+// Create, CreateInTask, Delete, Rename and Migrate write only the task row, in the caller's transaction. The commands that call them record or delete the worktree (worktree.Insert, Delete, SetPlace) and its member row (members.Add, Remove), create, delete or rename the task's session (session.Create, Delete, Rename), and move the snapshot's pane folders (snapshot.MoveDirs) and each agent's resume folder (agent.MoveResumeDirs), in that same transaction.
 package task

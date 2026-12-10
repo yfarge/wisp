@@ -5,7 +5,9 @@ import (
 	"os"
 
 	eventlog "wisp/lib/domain-platform-events/log"
-	"wisp/lib/domain-task/task"
+	taskmembers "wisp/lib/domain-task/members"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
 
@@ -32,7 +34,7 @@ func RunArchive(args []string) {
 	w := t.Members[0]
 	session := w.SessionName()
 
-	if err := task.SetArchived(st, w.TaskID, true); err != nil {
+	if err := setTaskArchived(st, w.TaskID, true); err != nil {
 		fatal("%v", err)
 	}
 	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskArchived, Task: session, TaskID: w.TaskID})
@@ -51,4 +53,22 @@ func RunArchive(args []string) {
 		return
 	}
 	fmt.Printf("wisp: archived %s; wisp resume %s brings it back\n", session, session)
+}
+
+// setTaskArchived archives or brings back every worktree of a task, in one
+// transaction.
+func setTaskArchived(st *sqlite.Store, taskID string, archived bool) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	ids, err := taskmembers.WorktreesOf(tx, taskID)
+	if err != nil {
+		return err
+	}
+	if err := worktree.SetArchived(tx, ids, archived); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

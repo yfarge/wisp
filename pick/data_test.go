@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -66,9 +67,7 @@ func TestLoadNamesSessionsByTheirTmuxName(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	w := &task.Worktree{Name: "a", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/a", CreatedAt: now}
-	if err := task.Create(st.DB, w); err != nil {
-		t.Fatal(err)
-	}
+	tasktest.MustAddOldLayout(t, st, w)
 	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'the-session')`, w.TaskID, w.TaskID); err != nil {
 		t.Fatal(err)
 	}

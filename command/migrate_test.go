@@ -181,7 +181,7 @@ func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 
 	err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id, Actor: actor.Actor{Kind: actor.User}})
 
-	if err == nil || !strings.Contains(err.Error(), "test") {
+	if err == nil || !strings.Contains(err.Error(), "wisp-test-abort") {
 		t.Fatalf("migrateRecords = %v, want the resume folders' failure", err)
 	}
 	if after := recordsOf(t, st, id); after != before {

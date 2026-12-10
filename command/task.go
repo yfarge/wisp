@@ -13,6 +13,7 @@ import (
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
+	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/process"
@@ -175,24 +176,44 @@ func findRepo(name, cwdRepo string, memberRepos []string, known map[string]strin
 	return "", fmt.Errorf("can't find the %s repo: looked beside %s", name, strings.Join(dirs, ", "))
 }
 
-// addRecords records a worktree in its task, in one transaction: the
-// worktree, and the task with its session when it's the task's first.
+// addRecords records a worktree in the task named by its name, in one
+// transaction: the task with folder as its folder, when this is its first
+// worktree (task), the worktree (worktree), its member row (taskmembers),
+// and the new task's session (session). It fills in w.ID, TaskID,
+// TaskName, Folder and InTask.
 func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	newTask, err := task.CreateInTask(tx, w, folder)
+	// Before the task, so a taken name is refused as that first.
+	if taken, err := worktree.Recorded(tx, w.Repo, w.Name); err != nil {
+		return err
+	} else if taken {
+		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
+	}
+	taskID, newTask, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt)
 	if err != nil {
 		return err
 	}
+	row := w.WorktreeRow()
+	if err := worktree.Insert(tx, &row); err != nil {
+		return err
+	}
+	if err := taskmembers.Add(tx, taskID, row.ID); err != nil {
+		return err
+	}
 	if newTask {
-		if _, err := session.Create(tx, w.TaskID, w.Name); err != nil {
+		if _, err := session.Create(tx, taskID, w.Name); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	w.ID, w.TaskID, w.TaskName, w.Folder, w.InTask = row.ID, taskID, w.Name, folder, true
+	return nil
 }
 
 // addTask is wisp add: a task folder holding a worktree of each repo, one
@@ -389,7 +410,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		}
 		what := "its session stopped meanwhile"
 		if archived {
-			if err := task.SetArchived(st, old[0].TaskID, true); err != nil {
+			if err := setTaskArchived(st, old[0].TaskID, true); err != nil {
 				fatal("%v", err)
 			}
 			what = "it was archived meanwhile, and the new worktree is archived with it"
@@ -406,7 +427,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// A stopped task comes back as it was before the new repo joins.
 		// Archiving applies to the whole task, so a task brought back is
 		// no longer archived, as wisp resume does.
-		if err := task.SetArchived(st, old[0].TaskID, false); err != nil {
+		if err := setTaskArchived(st, old[0].TaskID, false); err != nil {
 			fatal("%v", err)
 		}
 		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID})

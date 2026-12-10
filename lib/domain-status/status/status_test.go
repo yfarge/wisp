@@ -11,6 +11,7 @@ import (
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -36,9 +37,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) newTask(t *testing.T, name, repo string) *task.Worktree {
 	t.Helper()
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: t.TempDir()}
-	if err := task.Create(f.st.DB, w); err != nil {
-		t.Fatal(err)
-	}
+	tasktest.MustAddOldLayout(t, f.st, w)
 	if _, err := session.Create(f.st.DB, w.TaskID, w.Qualified()); err != nil {
 		t.Fatal(err)
 	}
