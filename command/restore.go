@@ -3,15 +3,14 @@ package command
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"wisp/claude"
 	"wisp/config"
+	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/hook"
 	"wisp/restore"
@@ -31,7 +30,7 @@ var shells = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true
 
 // processes lists every process with its parent, state and arguments.
 func processes() []restore.Proc {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=,args=").Output()
+	out, err := process.TableWithArgs()
 	if err != nil {
 		return nil
 	}
@@ -60,9 +59,7 @@ func startTimes(pids []int) map[int]string {
 	for i, p := range pids {
 		ids[i] = strconv.Itoa(p)
 	}
-	cmd := exec.Command("ps", "-o", "pid=,lstart=", "-p", strings.Join(ids, ","))
-	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
-	out, _ := cmd.Output()
+	out, _ := process.StartTimes(ids)
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 2 {
@@ -496,7 +493,7 @@ func rebuild(st *store.Store, cfg *config.Config, members []*task.Worktree, snap
 			case restore.Run:
 				cmd := plan.Command
 				if owner != nil && hasSetup(owner) && waits[base] {
-					cmd = shellQuote(exe()) + " setup --wait " + shellQuote(owner.Address()) + " && " + cmd
+					cmd = shellQuote(process.Self()) + " setup --wait " + shellQuote(owner.Address()) + " && " + cmd
 				}
 				commands = append(commands, paneCommand{pane: tp, text: cmd, run: true})
 			case restore.Type:
@@ -547,11 +544,7 @@ func startAgents(st *store.Store, starts []agentStart, sum *summary) {
 		}
 		if s.plan.Kind == restore.Resume {
 			sum.resumed++
-			cmd := exec.Command(exe(), "_watch-agent", s.paneID, s.tmuxPane, s.fresh)
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-			if cmd.Start() == nil {
-				_ = cmd.Process.Release() // only errors if already released; the child runs on
-			}
+			_ = process.SpawnDetached([]string{process.Self(), "_watch-agent", s.paneID, s.tmuxPane, s.fresh}) // best effort
 		} else {
 			sum.fresh = append(sum.fresh, s.reason)
 		}
@@ -761,7 +754,7 @@ func buildSession(st *store.Store, cfg *config.Config, members []*task.Worktree,
 	if snap != nil && len(snap.Windows) > 0 {
 		starts, err = rebuild(st, cfg, members, *snap, recs, hasSetup)
 	} else {
-		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(members), taskWindows(cfg, members, exe(), hasSetup))
+		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(members), taskWindows(cfg, members, process.Self(), hasSetup))
 	}
 	if err != nil {
 		return starts, err

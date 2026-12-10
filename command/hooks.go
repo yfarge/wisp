@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"wisp/config"
+	"wisp/gateway/process"
 	"wisp/skill"
 )
 
@@ -46,7 +47,7 @@ func RunInstallHooks(args []string) {
 	if err != nil && !os.IsNotExist(err) {
 		fatal("%v", err)
 	}
-	updated, err := installHooks(old, exe(), remove)
+	updated, err := installHooks(old, process.Self(), remove)
 	if err != nil {
 		fatal("%s: %v", path, err)
 	}

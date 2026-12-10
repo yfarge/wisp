@@ -10,6 +10,7 @@ import (
 
 	"wisp/config"
 	"wisp/event"
+	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/session"
 	"wisp/store"
@@ -416,7 +417,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 	hasRun := func(w *task.Worktree) bool { return runs[w] != 0 }
 	if fresh {
-		specs := taskWindows(cfg, members, exe(), hasRun)
+		specs := taskWindows(cfg, members, process.Self(), hasRun)
 		if opt.Brief != "" && !withBrief(specs, cfg.Restore.Allow, filepath.Join(folder, "BRIEF.md")) {
 			fmt.Println("wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
 		}
@@ -428,7 +429,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		}
 	} else {
 		for _, w := range added {
-			if err := openWindows(name, w.TaskID, nil, repoWindows(cfg, w, exe(), hasRun(w))); err != nil {
+			if err := openWindows(name, w.TaskID, nil, repoWindows(cfg, w, process.Self(), hasRun(w))); err != nil {
 				fatal("%v", err)
 			}
 		}
@@ -489,10 +490,10 @@ func writeTaskSettings(cfg *config.Config, folder string) {
 		}
 		base = b
 	}
-	data, err := taskhook.TaskSettings(base, exe())
+	data, err := taskhook.TaskSettings(base, process.Self())
 	if err != nil && base != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: [task] settings %s: %v; the task's settings have only the hook router\n", cfg.Task.Settings, err)
-		data, err = taskhook.TaskSettings(nil, exe())
+		data, err = taskhook.TaskSettings(nil, process.Self())
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: the task's settings: %v\n", err)

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"wisp/config"
 	"wisp/event"
 	"wisp/gateway/git"
+	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/log"
 	"wisp/pick"
@@ -460,7 +460,7 @@ func mainCheckout(wt string) string {
 // stopListeners stops the processes listening in a number's port block.
 func stopListeners(number int) {
 	base := 20000 + 10*number
-	out, err := exec.Command("lsof", "-nP", "-t", fmt.Sprintf("-iTCP:%d-%d", base, base+9), "-sTCP:LISTEN").Output()
+	out, err := process.Listening(base)
 	if err != nil {
 		return // nothing listens
 	}

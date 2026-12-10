@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"wisp/config"
 	"wisp/event"
 	"wisp/gateway/git"
+	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/restore"
 	"wisp/session"
@@ -995,7 +995,7 @@ var handStartedClaudes = func(dir, session string) []int {
 	}
 	// lsof fails for any pid that has exited meanwhile, and still lists
 	// the rest.
-	out, _ := exec.Command("lsof", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
+	out, _ := process.Cwds(pids)
 	var found []int
 	pid := 0
 	for _, line := range strings.Split(string(out), "\n") {
@@ -1067,7 +1067,10 @@ func spawnDetached(args []string, logPath string) error {
 		return err
 	}
 	defer logFile.Close()
-	cmd := exec.Command(exe(), args...)
+	cmd, err := process.StartSelf(args...)
+	if err != nil {
+		return err
+	}
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

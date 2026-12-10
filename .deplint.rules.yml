@@ -30,7 +30,7 @@ allow:
   # legacy: today's packages, as they are; each stage shortens this list
   main: [command, log]
   claude: [status]
-  command: [claude, config, event, hook, log, notify, pick, restore, session, setup, skill, status, store, task, taskhook, worktree, gateway/git, gateway/tmux]
+  command: [claude, config, event, hook, log, notify, pick, restore, session, setup, skill, status, store, task, taskhook, worktree, gateway/git, gateway/process, gateway/tmux]
   config: [gateway/git]
   event: [store]
   hook: ['-']

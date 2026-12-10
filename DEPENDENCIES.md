@@ -26,6 +26,7 @@ graph TD
   command --> config
   command --> event
   command --> gateway/git
+  command --> gateway/process
   command --> gateway/tmux
   command --> hook
   command --> log

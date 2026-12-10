@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"text/tabwriter"
 	"time"
 
+	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/task"
@@ -134,7 +134,7 @@ func measure(cands []pruneCandidate) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			c.dirty, c.unpushed, c.checkErr = gitUnsaved(c.w.Path)
-			if out, err := exec.Command("du", "-sk", c.w.Path).Output(); err == nil {
+			if out, err := process.DiskKB(c.w.Path); err == nil {
 				if f := strings.Fields(string(out)); len(f) > 0 {
 					c.sizeKB, _ = strconv.ParseInt(f[0], 10, 64)
 				}

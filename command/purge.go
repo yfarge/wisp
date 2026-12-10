@@ -3,11 +3,10 @@ package command
 import (
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"syscall"
 
 	"wisp/config"
+	"wisp/gateway/process"
 	"wisp/store"
 	"wisp/worktree"
 )
@@ -78,12 +77,7 @@ func startPurge(cfg *config.Config) {
 	if !pending {
 		return
 	}
-	argv := purgeCommand(exe(), exec.LookPath)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err == nil {
-		_ = cmd.Process.Release() // only errors if already released; the child runs on
-	}
+	_ = process.SpawnDetached(purgeCommand(process.Self(), process.LookPath)) // best effort; the next remove tries again
 }
 
 // RunPurge is the internal _purge: it empties the trash, logging to

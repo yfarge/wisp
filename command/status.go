@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"wisp/claude"
 	"wisp/config"
+	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/notify"
 	"wisp/restore"
@@ -289,11 +289,7 @@ func RunHook(args []string) {
 // spawnNotify starts a detached `wisp _notify`, which waits notifyDelay and
 // notifies if the status still holds.
 func spawnNotify(paneID string, since time.Time) {
-	cmd := exec.Command(exe(), "_notify", paneID, store.Stamp(since))
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if cmd.Start() == nil {
-		_ = cmd.Process.Release() // only errors if already released; the child runs on
-	}
+	_ = process.SpawnDetached([]string{process.Self(), "_notify", paneID, store.Stamp(since)}) // best effort
 }
 
 // RunNotify is `wisp _notify <pane> <since>`.
@@ -516,7 +512,7 @@ func claudeAgents() ([]claude.Agent, bool) {
 }
 
 func processParents() map[int]int {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	out, err := process.Table()
 	m := map[int]int{}
 	if err != nil {
 		return m
@@ -612,7 +608,7 @@ func RunTmuxInit(args []string) {
 	if cfg, err := config.Load(); err == nil {
 		startPurge(cfg) // finishes deletions a remove left unfinished
 	}
-	ws := shellQuote(exe())
+	ws := shellQuote(process.Self())
 	must := func(err error) {
 		if err != nil {
 			fatal("%v", err)

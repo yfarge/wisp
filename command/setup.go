@@ -4,14 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"wisp/config"
 	"wisp/event"
+	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/hook"
 	"wisp/setup"
@@ -200,12 +199,7 @@ func recordSetup(st *store.Store, w *task.Worktree, r *setup.Run, took time.Dura
 // waitKey shows the keys and reads one keypress, without needing Enter.
 func waitKey(keys string) byte {
 	fmt.Printf("\033[7m %s \033[0m ", keys)
-	stty := func(args ...string) (string, error) {
-		cmd := exec.Command("stty", args...)
-		cmd.Stdin = os.Stdin
-		out, err := cmd.Output()
-		return strings.TrimSpace(string(out)), err
-	}
+	stty := process.Stty
 	if saved, err := stty("-g"); err == nil {
 		if _, err := stty("-icanon", "-echo", "min", "1"); err == nil {
 			defer func() { _, _ = stty(saved) }() // best-effort terminal restore; nowhere to report it
@@ -242,7 +236,7 @@ func beginSetup(st *store.Store, cfg *config.Config, w *task.Worktree) int64 {
 }
 
 func openSetupWindow(w *task.Worktree, id int64) error {
-	cmd := strings.Join([]string{shellQuote(exe()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Address())}, " ")
+	cmd := strings.Join([]string{shellQuote(process.Self()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Address())}, " ")
 	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.Path, cmd, passThroughEnv())
 }
 
@@ -278,18 +272,6 @@ func passThroughEnv() map[string]string {
 		}
 	}
 	return env
-}
-
-// exe is this wisp binary, so windows run the same build.
-func exe() string {
-	p, err := os.Executable()
-	if err != nil {
-		return "wisp"
-	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
 }
 
 func shellQuote(s string) string {

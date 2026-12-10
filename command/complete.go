@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"wisp/gateway/process"
 	"wisp/task"
 )
 
@@ -101,7 +102,7 @@ func RunCompletion(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp completion <zsh|bash>")
 		os.Exit(1)
 	}
-	fmt.Print(completionScript(args[0], exe()))
+	fmt.Print(completionScript(args[0], process.Self()))
 }
 
 // HandleComplete answers the shell when it runs wisp to complete a word

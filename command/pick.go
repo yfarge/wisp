@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -17,6 +16,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"wisp/gateway/git"
+	"wisp/gateway/process"
 	"wisp/gateway/tmux"
 	"wisp/pick"
 	"wisp/setup"
@@ -49,7 +49,7 @@ func RunPick(args []string) {
 	st := openStore()
 	defer st.Close()
 
-	self := exe()
+	self := process.Self()
 	built := modTime(self)
 	db, _ := os.Stat(st.Path)
 	acts := &pickActions{serve: serve, st: st, cache: map[string]setupCache{}}
@@ -235,7 +235,7 @@ func exactTarget(target string) string {
 }
 
 func (a *pickActions) Start(it *pick.Item) error {
-	if out, err := exec.Command(exe(), "resume", "--no-attach", it.Key).CombinedOutput(); err != nil {
+	if out, err := process.RunSelf("resume", "--no-attach", it.Key); err != nil {
 		return fmt.Errorf("starting %s: %s", it.Key, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -336,7 +336,10 @@ func (a *pickActions) Create(from *pick.Item, name string) error {
 	if err != nil {
 		return fmt.Errorf("finding %s's repo: %v", from.Key, err)
 	}
-	cmd := exec.Command(exe(), "add", "--no-attach", name)
+	cmd, err := process.StartSelf("add", "--no-attach", name)
+	if err != nil {
+		return err
+	}
 	cmd.Dir = filepath.Dir(strings.TrimSpace(string(out)))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("creating %s: %s", name, lastLine(string(out)))
@@ -363,7 +366,7 @@ func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int, err error) {
 }
 
 func runWs(args ...string) error {
-	out, err := exec.Command(exe(), args...).CombinedOutput()
+	out, err := process.RunSelf(args...)
 	if err != nil {
 		return fmt.Errorf("wisp %s: %s", strings.Join(args, " "), lastLine(string(out)))
 	}
