@@ -1,11 +1,8 @@
 package task
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
-
-	"wisp/domain-session/snapshot"
 )
 
 func TestMovePathOnlyMovesWhatIsInsideTheFolder(t *testing.T) {
@@ -23,7 +20,9 @@ func TestMovePathOnlyMovesWhatIsInsideTheFolder(t *testing.T) {
 	}
 }
 
-func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
+// Rename moves the task's own records; the snapshot's pane folders and the
+// resume folders are session's and agent's, moved by the caller.
+func TestRenameATaskMovesItsWorktreesNameAndFolder(t *testing.T) {
 	st := testStore(t)
 	b := taskWorktree("backend", "ENG-1")
 	f := taskWorktree("frontend", "ENG-1")
@@ -33,16 +32,15 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 	if err := CreateInTask(st, f, "/tmp/worktrees/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
-	snap, _ := json.Marshal(snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:editor", Panes: []snapshot.Pane{
-		{ID: "p1", Dir: "/tmp/worktrees/ENG-1/backend/apps"}, {ID: "p2", Dir: "/tmp/other"}}}}})
-	if _, err := st.DB.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", string(snap), b.TaskID); err != nil {
+	snap := `{"windows":[{"name":"backend:editor","panes":[{"id":"p1","dir":"/tmp/worktrees/ENG-1/backend/apps"}]}]}`
+	if _, err := st.DB.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", snap, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO panes (id, task_id, resume_command, resume_cwd) VALUES ('p1', ?, '["claude"]', '/tmp/worktrees/ENG-1')`, b.TaskID); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := Rename(st, b.TaskID, "ENG-2", "ENG-2", "/tmp/worktrees/ENG-1", "/tmp/worktrees/ENG-2"); err != nil {
+	if err := Rename(st.DB, b.TaskID, "ENG-2", "ENG-2", "/tmp/worktrees/ENG-1", "/tmp/worktrees/ENG-2"); err != nil {
 		t.Fatal(err)
 	}
 	members, _ := Members(st, b.TaskID)
@@ -56,14 +54,14 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 	if err := st.DB.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", b.TaskID).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(raw, `"/tmp/worktrees/ENG-2/backend/apps"`) || !strings.Contains(raw, `"/tmp/other"`) {
-		t.Errorf("snapshot = %s", raw)
+	if raw != snap {
+		t.Errorf("snapshot = %s, want it untouched", raw)
 	}
 	if err := st.DB.QueryRow("SELECT resume_cwd FROM panes WHERE id = 'p1'").Scan(&cwd); err != nil {
 		t.Fatal(err)
 	}
-	if cwd != "/tmp/worktrees/ENG-2" {
-		t.Errorf("resume_cwd = %q", cwd)
+	if cwd != "/tmp/worktrees/ENG-1" {
+		t.Errorf("resume_cwd = %q, want it untouched", cwd)
 	}
 	if _, err := FindTask(st, "ENG-1"); err == nil {
 		t.Error("the old name still resolves")
@@ -73,7 +71,7 @@ func TestRenameATaskMovesEveryRecordAndPath(t *testing.T) {
 func TestRenameALoneWorktree(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorktree("backend", "a"))
-	if err := Rename(st, w.TaskID, "b", "backend/b", "/tmp/worktrees/backend/a", "/tmp/worktrees/backend/b"); err != nil {
+	if err := Rename(st.DB, w.TaskID, "b", "backend/b", "/tmp/worktrees/backend/a", "/tmp/worktrees/backend/b"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Resolve(st, "backend/b", "")

@@ -787,7 +787,7 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 	}
 	e := eventlog.Event{Kind: eventlog.Migrated, Task: s.Task, TaskID: first.TaskID, Actor: actor,
 		Detail: map[string]any{"from": oldSession, "from_folder": s.From, "to_folder": s.To}}
-	if err := task.Migrate(st, first.TaskID, m, e); err != nil {
+	if err := migrateRecords(st, first.TaskID, m, e); err != nil {
 		if moved && moveBack(s, repoDirs) {
 			return fail(fmt.Errorf("moving its records: %v; its folder is back where it was", err))
 		}
@@ -801,6 +801,32 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 		fmt.Printf("wisp: a Claude Code you started yourself runs in %s (pid %d); it isn't wisp's to resume: restart it in %s\n", s.From, pid, s.Folder)
 	}
 	return nil
+}
+
+// migrateRecords moves a task's records into the new layout in one
+// transaction: its worktrees, name and folder and the migrated event
+// (task), its snapshot's windows and pane folders (session) and its
+// agents' resume folders (agent). An agent's folder moves as its pane's
+// window says: the snapshot tells which panes are in agent windows. A
+// failure in any part leaves them all as they were.
+func migrateRecords(st *sqlite.Store, taskID string, m task.Move, e eventlog.Event) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+
+	if err := task.Migrate(tx, taskID, m, e); err != nil {
+		return err
+	}
+	agentPane, err := session.MoveSnapshotDirs(tx, taskID, m.Path, m.AgentWindow, m.Window)
+	if err != nil {
+		return err
+	}
+	if err := agent.MoveResumeDirs(tx, taskID, func(cwd, paneID string) string { return m.Path(cwd, agentPane[paneID]) }); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // moveBack puts a step's folder back where it was and tells git; false

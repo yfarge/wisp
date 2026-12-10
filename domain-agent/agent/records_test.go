@@ -148,3 +148,38 @@ func TestMarkRestoreDropsTheDeadOwner(t *testing.T) {
 		t.Errorf("after MarkRestore = %+v, want the command kept, tried and no owner", got)
 	}
 }
+
+func TestMoveResumeDirsMovesEachAgentsFolder(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "agent")
+	f.register(t, "p2", "%2", "terminal")
+	if err := SetResume(f.st, "p1", Resume{Command: []string{"claude"}, Cwd: "/old"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetResume(f.st, "p2", Resume{Command: []string{"claude"}}); err != nil { // no folder
+		t.Fatal(err)
+	}
+	tx, err := f.st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	if err := MoveResumeDirs(tx, f.taskID, func(cwd, paneID string) string {
+		seen = append(seen, paneID)
+		return "/new/" + paneID
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0] != "p1" {
+		t.Errorf("moved the folders of %v, want p1's only", seen)
+	}
+	if r, _ := GetResume(f.st, "p1"); r.Cwd != "/new/p1" {
+		t.Errorf("p1's resume folder = %q", r.Cwd)
+	}
+	if r, _ := GetResume(f.st, "p2"); r.Cwd != "" {
+		t.Errorf("p2's resume folder = %q, want none", r.Cwd)
+	}
+}

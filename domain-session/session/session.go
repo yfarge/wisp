@@ -47,6 +47,42 @@ func Save(st *sqlite.Store, sessionID string, snap snapshot.Snapshot) (bool, err
 	return err == nil, err
 }
 
+// MoveSnapshotDirs moves the pane folders in a session's snapshot, in the
+// caller's transaction: move gives each its new place, with agent true for
+// a pane in a window agentWindow says is an agent's. window, when set,
+// gives each window its new name. It returns, for each pane, whether it is
+// in an agent's window. agentWindow and window may be nil.
+func MoveSnapshotDirs(tx sqlite.Tx, sessionID string, move func(dir string, agent bool) string,
+	agentWindow func(window string) bool, window func(name string) string) (map[string]bool, error) {
+	agentPane := map[string]bool{}
+	var raw *string
+	if err := tx.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", sessionID).Scan(&raw); err != nil {
+		return nil, err
+	}
+	if raw != nil {
+		var snap snapshot.Snapshot
+		if json.Unmarshal([]byte(*raw), &snap) == nil {
+			for i := range snap.Windows {
+				w := &snap.Windows[i]
+				agent := agentWindow != nil && agentWindow(w.Name)
+				for j := range w.Panes {
+					p := &w.Panes[j]
+					agentPane[p.ID] = agent
+					p.Dir = move(p.Dir, agent)
+				}
+				if window != nil {
+					w.Name = window(w.Name)
+				}
+			}
+			b, _ := json.Marshal(snap)
+			s := string(b)
+			raw = &s
+		}
+	}
+	_, err := tx.Exec("UPDATE tasks SET snapshot = ? WHERE id = ?", raw, sessionID)
+	return agentPane, err
+}
+
 // MarkGone marks stopped the sessions that the same tmux server (server is
 // its start time) had and no longer has: they were stopped on purpose. A
 // session last seen by another server died with it and stays restorable.

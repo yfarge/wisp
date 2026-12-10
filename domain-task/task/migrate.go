@@ -1,11 +1,9 @@
 package task
 
 import (
-	"encoding/json"
 	"strings"
 
 	eventlog "wisp/domain-platform-events/log"
-	"wisp/domain-session/snapshot"
 	"wisp/gateway/sqlite"
 )
 
@@ -41,19 +39,16 @@ func (m Move) Window(name string) string {
 	return m.Repo + ":" + name
 }
 
-// Migrate moves a task's records into the new layout, in one transaction:
-// its worktrees' paths, its name and folder (a task now), the snapshot's
-// windows and folders and its agents' folders. e, the migrated event, is
-// recorded in the same transaction, so the move is recorded exactly once.
-// The task is left marked unfinished (FinishMigrate clears it): its
-// settings and session are still to do.
-func Migrate(st *sqlite.Store, taskID string, m Move, e eventlog.Event) error {
-	tx, err := st.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-
+// Migrate moves a task's records into the new layout, in the caller's
+// transaction: its worktrees' paths, and its name and folder (a task now).
+// The name is the session's (domain-session); it is written here until
+// sessions get their own table. e, the migrated event, is recorded in the
+// same transaction, so the move is recorded exactly once. The caller moves
+// the snapshot's windows and folders (session.MoveSnapshotDirs) and its
+// agents' folders (agent.MoveResumeDirs) in that transaction too. The task
+// is left marked unfinished (FinishMigrate clears it): its settings and
+// session are still to do.
+func Migrate(tx sqlite.Tx, taskID string, m Move, e eventlog.Event) error {
 	paths, err := idsAnd(tx.Query("SELECT id, path FROM worktrees WHERE task_id = ?", taskID))
 	if err != nil {
 		return err
@@ -63,49 +58,11 @@ func Migrate(st *sqlite.Store, taskID string, m Move, e eventlog.Event) error {
 			return err
 		}
 	}
-
-	// The snapshot says which panes are in agent windows.
-	agentPane := map[string]bool{}
-	var raw *string
-	if err := tx.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", taskID).Scan(&raw); err != nil {
+	if _, err := tx.Exec(`UPDATE tasks SET tmux_name = ?, folder = ?, is_task = 1, migrate_finish = 1
+		WHERE id = ?`, m.Name, m.Folder, taskID); err != nil {
 		return err
 	}
-	if raw != nil {
-		var snap snapshot.Snapshot
-		if json.Unmarshal([]byte(*raw), &snap) == nil {
-			for i := range snap.Windows {
-				w := &snap.Windows[i]
-				agent := m.AgentWindow != nil && m.AgentWindow(w.Name)
-				for j := range w.Panes {
-					p := &w.Panes[j]
-					agentPane[p.ID] = agent
-					p.Dir = m.Path(p.Dir, agent)
-				}
-				w.Name = m.Window(w.Name)
-			}
-			b, _ := json.Marshal(snap)
-			s := string(b)
-			raw = &s
-		}
-	}
-	if _, err := tx.Exec(`UPDATE tasks SET tmux_name = ?, folder = ?, is_task = 1, snapshot = ?, migrate_finish = 1
-		WHERE id = ?`, m.Name, m.Folder, raw, taskID); err != nil {
-		return err
-	}
-
-	cwds, err := idsAnd(tx.Query("SELECT id, resume_cwd FROM panes WHERE task_id = ? AND resume_cwd IS NOT NULL", taskID))
-	if err != nil {
-		return err
-	}
-	for id, cwd := range cwds {
-		if _, err := tx.Exec("UPDATE panes SET resume_cwd = ? WHERE id = ?", m.Path(cwd, agentPane[id]), id); err != nil {
-			return err
-		}
-	}
-	if err := eventlog.Record(tx, e); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return eventlog.Record(tx, e)
 }
 
 // idsAnd reads rows of (id, value) into a map, closing them.

@@ -106,7 +106,6 @@ graph TD
   domain-task --> domain-platform-events
   domain-task --> domain-platform-policy
   domain-task --> domain-repo
-  domain-task --> domain-session
   domain-task --> domain-worktree
   domain-worktree --> domain-platform-config
   domain-worktree --> domain-platform-events

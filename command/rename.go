@@ -8,8 +8,10 @@ import (
 	"strings"
 
 	"wisp/config"
+	"wisp/domain-agent/agent"
 	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-repo/repo"
+	"wisp/domain-session/session"
 	"wisp/domain-task/task"
 	"wisp/domain-worktree/worktree"
 	"wisp/gateway/git"
@@ -130,7 +132,7 @@ func RunRename(args []string) {
 	}
 
 	transcripts := sessionTranscripts(st, first.TaskID)
-	if err := task.Rename(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
+	if err := renameRecords(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
 		if moved {
 			stuck := moveFolderBack(newFolder, oldFolder)
 			for _, mv := range moves {
@@ -171,6 +173,30 @@ func RunRename(args []string) {
 		}
 	}
 	fmt.Printf("wisp: bring it back with wisp resume %s\n", newName)
+}
+
+// renameRecords renames a task's records in one transaction: its
+// worktrees, name and folder (task), its snapshot's pane folders (session)
+// and its agents' resume folders (agent). A failure in any part leaves
+// them all as they were.
+func renameRecords(st *sqlite.Store, taskID, newName, newSession, oldFolder, newFolder string) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+
+	if err := task.Rename(tx, taskID, newName, newSession, oldFolder, newFolder); err != nil {
+		return err
+	}
+	move := func(p string) string { return task.MovePath(p, oldFolder, newFolder) }
+	if _, err := session.MoveSnapshotDirs(tx, taskID, func(dir string, _ bool) string { return move(dir) }, nil, nil); err != nil {
+		return err
+	}
+	if err := agent.MoveResumeDirs(tx, taskID, func(cwd, _ string) string { return move(cwd) }); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // renamedFolder is the session's folder now and after the rename: the task

@@ -152,6 +152,32 @@ func SetResumeCwd(st *sqlite.Store, paneID, cwd string) error {
 	return err
 }
 
+// MoveResumeDirs moves the resume folder of each of a session's agents
+// that has one, in the caller's transaction: move gives a pane's folder its
+// new place.
+func MoveResumeDirs(tx sqlite.Tx, sessionID string, move func(cwd string, paneID string) string) error {
+	rows, err := tx.Query("SELECT id, resume_cwd FROM panes WHERE task_id = ? AND resume_cwd IS NOT NULL", sessionID)
+	if err != nil {
+		return err
+	}
+	cwds := map[string]string{}
+	for rows.Next() {
+		var id, cwd string
+		if err := rows.Scan(&id, &cwd); err != nil {
+			rows.Close()
+			return err
+		}
+		cwds[id] = cwd
+	}
+	rows.Close()
+	for id, cwd := range cwds {
+		if _, err := tx.Exec("UPDATE panes SET resume_cwd = ? WHERE id = ?", move(cwd, id), id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ClearResume forgets a pane's resume command.
 func ClearResume(st *sqlite.Store, paneID string) error {
 	_, err := st.DB.Exec(`UPDATE panes SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,

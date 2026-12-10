@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"wisp/common/actor"
 	"wisp/config"
+	eventlog "wisp/domain-platform-events/log"
 	"wisp/domain-task/task"
 	"wisp/gateway/sqlite"
 )
@@ -159,5 +161,31 @@ func TestAMovePutsAgentsAtTheTaskFolderAndNamesWindowsByRepo(t *testing.T) {
 	}
 	if got := task.Path("/old/T", true); got != "/t/T" {
 		t.Errorf("a task's agent at its folder goes to %s, want /t/T", got)
+	}
+}
+
+// A failure moving the resume folders leaves the worktrees, the task's
+// name and folder and the snapshot as they were, and records no move.
+func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
+	st, id, folder := movingTask(t)
+	before := recordsOf(t, st, id)
+	failResumeMoves(t, st)
+	to := filepath.Join(filepath.Dir(folder), "ENG-2")
+	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
+
+	err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id, Actor: actor.Actor{Kind: actor.User}})
+
+	if err == nil || !strings.Contains(err.Error(), "test") {
+		t.Fatalf("migrateRecords = %v, want the resume folders' failure", err)
+	}
+	if after := recordsOf(t, st, id); after != before {
+		t.Errorf("records after a failed migrate:\n%s\nwant them as they were:\n%s", after, before)
+	}
+	if evs, err := eventlog.Find(st.DB, eventlog.Migrated, "", ""); err != nil || len(evs) != 0 {
+		t.Errorf("migrated events = %+v (%v), want none", evs, err)
+	}
+	var unfinished bool
+	if err := st.DB.QueryRow("SELECT migrate_finish FROM tasks WHERE id = ?", id).Scan(&unfinished); err != nil || unfinished {
+		t.Errorf("the task is marked moved (%v)", err)
 	}
 }

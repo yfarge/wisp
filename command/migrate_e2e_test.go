@@ -340,7 +340,7 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
 	m := task.Move{Name: "feat", From: old, To: wt, Folder: folder, Repo: "backend", AgentWindow: func(string) bool { return false }}
-	if err := task.Migrate(st, tk.ID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: tk.ID, Actor: actor.Actor{Kind: actor.User}}); err != nil {
+	if err := migrateRecords(st, tk.ID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: tk.ID, Actor: actor.Actor{Kind: actor.User}}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

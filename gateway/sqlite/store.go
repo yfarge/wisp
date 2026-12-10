@@ -27,6 +27,15 @@ type Execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
+// Tx is what a write that reads first runs through: a transaction that
+// several domains' writes share, or the database. *sql.Tx and *sql.DB are
+// both one.
+type Tx interface {
+	Execer
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
 // Store is an open wisp.db.
 type Store struct {
 	DB   *sql.DB

@@ -117,3 +117,68 @@ func TestLastDeadServerCountsAServerWhoseSessionsWereStopped(t *testing.T) {
 		t.Errorf("LastDeadServer = %q, want 200", got)
 	}
 }
+
+func TestMoveSnapshotDirsMovesEachPaneAndNamesWindowsAfresh(t *testing.T) {
+	st, id := setup(t)
+	snap := snapshot.Snapshot{Server: "1", Windows: []snapshot.Window{
+		{Name: "agent", Panes: []snapshot.Pane{{ID: "a", Dir: "/old"}}},
+		{Name: "terminal", Panes: []snapshot.Pane{{ID: "t", Dir: "/old/sub"}, {ID: "o", Dir: "/other"}}},
+	}}
+	if _, err := Save(st, id, snap); err != nil {
+		t.Fatal(err)
+	}
+	move := func(dir string, agent bool) string {
+		if agent {
+			return dir + "@agent"
+		}
+		return dir + "@moved"
+	}
+	tx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentPanes, err := MoveSnapshotDirs(tx, id, move,
+		func(w string) bool { return w == "agent" }, func(w string) string { return "repo:" + w })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Get(st, id)
+	if err != nil || got.Snapshot == nil {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+	w := got.Snapshot.Windows
+	if w[0].Name != "repo:agent" || w[0].Panes[0].Dir != "/old@agent" ||
+		w[1].Name != "repo:terminal" || w[1].Panes[0].Dir != "/old/sub@moved" || w[1].Panes[1].Dir != "/other@moved" {
+		t.Errorf("windows after the move = %+v", w)
+	}
+	if !agentPanes["a"] || agentPanes["t"] || agentPanes["o"] || len(agentPanes) != 3 {
+		t.Errorf("agent panes = %v, want a only, of a, t and o", agentPanes)
+	}
+}
+
+func TestMoveSnapshotDirsKeepsNamesWithoutAWindowRename(t *testing.T) {
+	st, id := setup(t)
+	if _, err := Save(st, id, snapshot.Snapshot{Windows: []snapshot.Window{{Name: "w", Panes: []snapshot.Pane{{ID: "p", Dir: "/old"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MoveSnapshotDirs(st.DB, id, func(dir string, agent bool) string {
+		if agent {
+			t.Error("a pane is an agent's with no agent windows")
+		}
+		return "/new"
+	}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := Get(st, id)
+	if w := got.Snapshot.Windows[0]; w.Name != "w" || w.Panes[0].Dir != "/new" {
+		t.Errorf("window after the move = %+v", w)
+	}
+	// A session with no snapshot has nothing to move.
+	other, _ := setup(t)
+	if _, err := MoveSnapshotDirs(other.DB, "none", func(string, bool) string { return "" }, nil, nil); err == nil {
+		t.Error("moving an unknown session's snapshot succeeded")
+	}
+}
