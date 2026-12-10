@@ -80,7 +80,7 @@ If you can't tell which it is, ask the user.
 
 - **`wisp info`** shows your task: its outcome line, number and port range, each worktree's path, branch and setup state with its log's path, and the agents running.
 - **Ports**: each task gets a number at its first setup (`WISP_NUMBER`) and a block of 10 ports from it, which `wisp info` prints as a range. Per-repo setup scripts write the exact ports to the worktree's untracked `mise.local.toml`; read them there, never guess or use a repo's default port, which the main checkout is using. Acme's scripts use `20000 + 10 × number`: API +0, consumer +1, Vite +2, Storybook +3.
-- **Database**: each repo's database is per task. Backend's is `appdb_<task>`, cloned from `appdb_template` at setup. Never use the main checkout's `appdb`.
+- **Database**: each repo's database is per task. Backend's is `appdb_<task id>`, named by the task's id, so it keeps its name when the task is renamed. Setup clones it from `appdb_template` and writes its name to the worktree's `mise.local.toml`: read it there, never build it from the task's name. Never use the main checkout's `appdb`.
 - **Setup**: its output is in the tmux window `<repo>:setup` and in the log `wisp info` names. When setup fails, read the log, fix the cause, then run `wisp setup <repo>` and `wisp setup --wait <repo>`.
 
 ## Your status

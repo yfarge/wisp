@@ -241,7 +241,7 @@ Until you do, each time the config loads, wisp warns on stderr:
 Each worktree gets a **number** at its first setup: the lowest one free, kept until `wisp remove`. `wisp` passes it as `WISP_NUMBER` to setup, teardown, the rename hook and the tmux session, and `wisp info` shows it. Nothing else about ports or databases is built into `wisp`: per-repo setup scripts turn the number into them.
 
 `scripts/setup/` has Acme's, to copy to `~/.config/wisp/scripts/`. They give each worktree a block of 10 ports at `20000 + 10 × number` (API +0, consumer +1, Vite +2, Storybook +3), written to its untracked `mise.local.toml`:
-- `backend.sh` clones the worktree's database `appdb_<name>` from `appdb_template`, migrates it to the branch, and sets `APP_DEV_NO_ASYNC=true` so only the main checkout runs background work.
+- `backend.sh` clones the task's database `appdb_<task id>` (from `WISP_TASK_DISPLAY_ID`, so a task rename never touches it) from `appdb_template`, migrates it to the branch, and sets `APP_DEV_NO_ASYNC=true` so only the main checkout runs background work.
 - `backend-remove.sh` drops that database, as teardown.
 - `backend-rename.sh` renames it to the new name and runs `backend.sh` again, as an `after-worktree-rename` hook.
 - `frontend.sh` sets the Vite and Storybook ports and the backend URL in the same block. Start Vite with `pnpm exec vite --port $WISP_VITE_PORT --strictPort`.
