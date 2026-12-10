@@ -11,16 +11,18 @@ import (
 
 // Package is the part of `go list -json` output that deplint needs.
 type Package struct {
-	ImportPath string
-	Imports    []string
+	ImportPath   string
+	Imports      []string
+	TestImports  []string // imports of the package's _test.go files
+	XTestImports []string // imports of its external (package x_test) test files
 }
 
 // listEnv is added to the environment of `go list`, so platform-specific files
 // for macOS are always seen, whatever the host is.
 var listEnv = []string{"GOOS=darwin"}
 
-// loadPackages lists every package in the current module. Test imports are not
-// included.
+// loadPackages lists every package in the current module, with its test
+// imports.
 func loadPackages() ([]Package, error) {
 	cmd := exec.Command("go", "list", "-json", "./...")
 	cmd.Env = append(os.Environ(), listEnv...)

@@ -283,3 +283,16 @@ func TestDomainConfigImportsOnlyPlatformConfigAndCommon(t *testing.T) {
 		t.Fatal("no domain config packages found")
 	}
 }
+
+func TestTestImportsAreLintedLikeImports(t *testing.T) {
+	root := allow(map[string][]string{"a": {"-"}, "b": {"-"}})
+	for name, p := range map[string]Package{
+		"in-package test": {ImportPath: "wisp/a", TestImports: []string{"wisp/b"}},
+		"external test":   {ImportPath: "wisp/a", XTestImports: []string{"wisp/b"}},
+	} {
+		vs := Lint(root, nil, []Package{p, pkg("wisp/b")})
+		if len(vs) != 1 || vs[0].From != "wisp/a" || vs[0].To != "wisp/b" || vs[0].Why != "not allowed by .deplint.rules.yml" {
+			t.Errorf("%s: got %+v", name, vs)
+		}
+	}
+}

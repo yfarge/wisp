@@ -127,12 +127,14 @@ graph TD
   scripts
   session --> domain-session
   session --> store
+  session --> task
   setup --> gateway/scripts
   setup --> store
   setup --> task
   skill
   status --> gateway/claude
   status --> store
+  status --> task
   store --> common/*
   task --> domain-session
   task --> event

@@ -36,7 +36,22 @@ func isWisp(importPath string) bool {
 	return importPath == "wisp" || strings.HasPrefix(importPath, modulePrefix)
 }
 
-// Lint checks pkgs against the root rules and the per-domain rules, keyed by
+// allImports is the package's imports, its tests' too, each once.
+func (p Package) allImports() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
+		for _, imp := range list {
+			if !seen[imp] {
+				seen[imp] = true
+				out = append(out, imp)
+			}
+		}
+	}
+	return out
+}
+
+// Lint checks pkgs (their test imports too) against the root rules and the per-domain rules, keyed by
 // domain unit name (for example "domain-task").
 func Lint(root Rules, domains map[string]Rules, pkgs []Package) []Violation {
 	var vs []Violation
@@ -67,7 +82,7 @@ func Lint(root Rules, domains map[string]Rules, pkgs []Package) []Violation {
 			reported["file:"+unit] = true
 			vs = append(vs, Violation{From: unit, Why: "no rules file"})
 		}
-		for _, imp := range p.Imports {
+		for _, imp := range p.allImports() {
 			if imp == "os/exec" && !anyMatch(root.Exec, unit) {
 				vs = append(vs, Violation{p.ImportPath, imp, "only gateways run commands"})
 			}

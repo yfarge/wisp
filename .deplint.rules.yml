@@ -35,10 +35,10 @@ allow:
   log: ['-']
   pick: [status, store, task, domain-worktree, gateway/git, gateway/tmux]
   scripts: ['-']
-  session: [domain-session, store]
+  session: [domain-session, store, task] # task: a test imports it
   setup: [store, task, gateway/scripts]
   skill: ['-']
-  status: [store, gateway/claude]
+  status: [store, task, gateway/claude] # task: a test imports it
   store: [common/*]
   task: [event, domain-session, store]
   taskhook: ['-']
@@ -46,3 +46,6 @@ allow:
 exec:
   - gateway/*
   - tools/*
+  # legacy: their tests run git and scripts
+  - command
+  - scripts
