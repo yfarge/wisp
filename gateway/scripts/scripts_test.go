@@ -12,7 +12,7 @@ import (
 )
 
 func TestRunNoHooks(t *testing.T) {
-	err := Run(nil, nil, "/tmp", Env{})
+	err := Run("teardown", nil, nil, "/tmp", Env{})
 	if err != nil {
 		t.Errorf("Run() with nil hooks: %v", err)
 	}
@@ -24,7 +24,7 @@ func TestRunGlobalOnly(t *testing.T) {
 
 	global := []string{"touch " + marker}
 
-	err := Run(global, nil, dir, Env{Name: "test"})
+	err := Run("teardown", global, nil, dir, Env{Name: "test"})
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestRunGlobalThenRepo(t *testing.T) {
 	global := []string{"echo global >> " + logFile}
 	repo := []string{"echo repo >> " + logFile}
 
-	err := Run(global, repo, dir, Env{Name: "test"})
+	err := Run("teardown", global, repo, dir, Env{Name: "test"})
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}
@@ -62,9 +62,12 @@ func TestRunAbortsOnFailure(t *testing.T) {
 		"touch " + marker,
 	}
 
-	err := Run(global, nil, dir, Env{Name: "test"})
+	err := Run("teardown", global, nil, dir, Env{Name: "test"})
 	if err == nil {
 		t.Fatal("Run() expected error on failing hook")
+	}
+	if want := "teardown command failed (exit 1): exit status 1"; err.Error() != want {
+		t.Errorf("error = %q, want %q", err, want)
 	}
 
 	if _, statErr := os.Stat(marker); statErr == nil {
@@ -87,7 +90,7 @@ func TestRunSetsEnvVars(t *testing.T) {
 		SessionName:  "app/my-ws",
 	}
 
-	err := Run(global, nil, dir, env)
+	err := Run("teardown", global, nil, dir, env)
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}
@@ -127,7 +130,7 @@ func TestRunWrapsEachCommandWithExec(t *testing.T) {
 	marker := filepath.Join(dir, "wrapped")
 	// "env HOOK_WRAPPED=1" stands in for "mise exec --": a prefix that
 	// changes the environment the command runs in.
-	err := Run([]string{`test "$HOOK_WRAPPED" = 1 && touch ` + marker}, nil, dir, Env{Exec: "env HOOK_WRAPPED=1"})
+	err := Run("teardown", []string{`test "$HOOK_WRAPPED" = 1 && touch ` + marker}, nil, dir, Env{Exec: "env HOOK_WRAPPED=1"})
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
 	}

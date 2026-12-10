@@ -36,6 +36,10 @@ type Section struct {
 // renameHook is the one hook wisp still runs.
 const renameHook = "after-worktree-rename"
 
+// teardownKey is the name of the teardown key, which belongs beside setup,
+// not in a hooks table.
+const teardownKey = "teardown"
+
 // oldRemoveHooks are the hooks that ran where teardown runs now. Their
 // commands run as teardown, after it, under the first name.
 var oldRemoveHooks = []string{"before-worktree-remove", "before-workspace-remove"}
@@ -62,7 +66,12 @@ func Decode(f *pconfig.File, home string) (Section, error) {
 	}
 
 	warned := map[string]bool{}
-	fix := func(section string, hooks map[string][]string) {
+	// repo is empty for the top-level [hooks].
+	fix := func(section, repo string, hooks map[string][]string) {
+		home := "at the top level"
+		if repo != "" {
+			home = fmt.Sprintf("in [repos.%q]", repo)
+		}
 		keys := make([]string, 0, len(hooks))
 		for k := range hooks {
 			keys = append(keys, k)
@@ -72,6 +81,9 @@ func Decode(f *pconfig.File, home string) (Section, error) {
 		for _, k := range oldRemoveHooks {
 			teardown = append(teardown, hooks[k]...)
 		}
+		// Renaming an old remove hook in place leaves teardown in the hooks
+		// table. It runs, and the warning says where it goes.
+		teardown = append(teardown, hooks[teardownKey]...)
 		for _, k := range keys {
 			now, renamed := oldHookNames[k]
 			switch {
@@ -94,13 +106,15 @@ func Decode(f *pconfig.File, home string) (Section, error) {
 				}
 				warned[k] = true
 				delete(hooks, k)
+			case k == teardownKey:
+				s.notes = append(s.notes, func(path string) string {
+					return fmt.Sprintf("wisp: config: teardown goes beside setup %s, not in %s; move it there in %s\n", home, section, path)
+				})
+				delete(hooks, k)
 			case slices.Contains(oldRemoveHooks, k):
-				if !warned[k] {
-					s.notes = append(s.notes, func(path string) string {
-						return fmt.Sprintf("wisp: config: %s is now teardown; move it to teardown = [...] in %s\n", k, path)
-					})
-				}
-				warned[k] = true
+				s.notes = append(s.notes, func(path string) string {
+					return fmt.Sprintf("wisp: config: %s is now teardown; move it to teardown = [...] %s, beside setup, in %s\n", k, home, path)
+				})
 				delete(hooks, k)
 			default:
 				s.notes = append(s.notes, func(path string) string {
@@ -113,14 +127,14 @@ func Decode(f *pconfig.File, home string) (Section, error) {
 			hooks[oldRemoveHooks[0]] = teardown
 		}
 	}
-	fix("[hooks]", s.Hooks)
+	fix("[hooks]", "", s.Hooks)
 	repos := make([]string, 0, len(s.Repos))
 	for r := range s.Repos {
 		repos = append(repos, r)
 	}
 	sort.Strings(repos)
 	for _, r := range repos {
-		fix("[repos."+r+".hooks]", s.Repos[r].Hooks)
+		fix("[repos."+r+".hooks]", r, s.Repos[r].Hooks)
 	}
 	return s, nil
 }

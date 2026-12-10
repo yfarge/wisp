@@ -102,9 +102,10 @@ before-worktree-remove = ["./drop.sh"]
 	if got := strings.Join(s.TeardownFor("github.com/acme/app"), "|"); got != "echo global|./drop.sh" {
 		t.Errorf("TeardownFor(app) = %q, want global then repo commands", got)
 	}
-	want := "wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in " + path + "\n"
+	want := "wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] at the top level, beside setup, in " + path + "\n" +
+		"wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in [repos.\"github.com/acme/app\"], beside setup, in " + path + "\n"
 	if out := warnings(s, path); out != want {
-		t.Errorf("warnings = %q, want one %q", out, want)
+		t.Errorf("warnings = %q, want %q", out, want)
 	}
 }
 
@@ -116,7 +117,7 @@ before-workspace-remove = ["./drop.sh"]
 	if got := strings.Join(s.TeardownFor("github.com/acme/app"), "|"); got != "./drop.sh" {
 		t.Errorf("TeardownFor(app) = %q, want the old hook's command", got)
 	}
-	want := "wisp: config: before-workspace-remove is now teardown; move it to teardown = [...] in " + path + "\n"
+	want := "wisp: config: before-workspace-remove is now teardown; move it to teardown = [...] in [repos.\"github.com/acme/app\"], beside setup, in " + path + "\n"
 	if out := warnings(s, path); out != want {
 		t.Errorf("warnings = %q, want %q", out, want)
 	}
@@ -139,15 +140,60 @@ before-workspace-remove = ["repo-older"]
 	if want := "global-teardown|repo-teardown|global-old|repo-old|repo-older"; got != want {
 		t.Errorf("TeardownFor(app) = %q, want %q", got, want)
 	}
-	out := warnings(s, path)
-	for _, old := range []string{"before-worktree-remove", "before-workspace-remove"} {
-		want := "wisp: config: " + old + " is now teardown; move it to teardown = [...] in " + path + "\n"
-		if strings.Count(out, want) != 1 {
-			t.Errorf("want one %q in:\n%s", want, out)
-		}
+	const tail = " is now teardown; move it to teardown = [...] "
+	want := "wisp: config: before-worktree-remove" + tail + "at the top level, beside setup, in " + path + "\n" +
+		"wisp: config: before-workspace-remove" + tail + "in [repos.\"github.com/acme/app\"], beside setup, in " + path + "\n" +
+		"wisp: config: before-worktree-remove" + tail + "in [repos.\"github.com/acme/app\"], beside setup, in " + path + "\n"
+	if out := warnings(s, path); out != want {
+		t.Errorf("warnings =\n%s\nwant\n%s", out, want)
 	}
-	if strings.Count(out, "\n") != 2 {
-		t.Errorf("want two warnings:\n%s", out)
+}
+
+// The owner's config has the old key in a repo's hooks table.
+func TestTheOwnersRemoveHookShape(t *testing.T) {
+	s, path := decode(t, `
+[repos."github.com/acme/backend".hooks]
+before-worktree-remove = ["~/.config/wisp/scripts/backend-remove.sh"]
+after-worktree-rename = ["~/.config/wisp/scripts/backend-rename.sh"]
+`)
+	if got := strings.Join(s.TeardownFor("github.com/acme/backend"), "|"); got != "~/.config/wisp/scripts/backend-remove.sh" {
+		t.Errorf("TeardownFor(backend) = %q", got)
+	}
+	want := "wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in [repos.\"github.com/acme/backend\"], beside setup, in " + path + "\n"
+	if out := warnings(s, path); out != want {
+		t.Errorf("warnings = %q, want %q", out, want)
+	}
+}
+
+// Renaming the old key in place leaves teardown in the hooks table. It
+// still runs, and the warning says where to move it.
+func TestTeardownInARepoHooksTableStillRuns(t *testing.T) {
+	s, path := decode(t, `
+[repos."github.com/acme/app"]
+teardown = ["repo-teardown"]
+[repos."github.com/acme/app".hooks]
+teardown = ["./drop.sh"]
+`)
+	if got := strings.Join(s.TeardownFor("github.com/acme/app"), "|"); got != "repo-teardown|./drop.sh" {
+		t.Errorf("TeardownFor(app) = %q", got)
+	}
+	want := "wisp: config: teardown goes beside setup in [repos.\"github.com/acme/app\"], not in [repos.github.com/acme/app.hooks]; move it there in " + path + "\n"
+	if out := warnings(s, path); out != want {
+		t.Errorf("warnings = %q, want %q", out, want)
+	}
+}
+
+func TestTeardownInTheGlobalHooksTableStillRuns(t *testing.T) {
+	s, path := decode(t, `
+[hooks]
+teardown = ["echo global"]
+`)
+	if got := strings.Join(s.TeardownFor("github.com/acme/app"), "|"); got != "echo global" {
+		t.Errorf("TeardownFor(app) = %q", got)
+	}
+	want := "wisp: config: teardown goes beside setup at the top level, not in [hooks]; move it there in " + path + "\n"
+	if out := warnings(s, path); out != want {
+		t.Errorf("warnings = %q, want %q", out, want)
 	}
 }
 

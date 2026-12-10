@@ -239,7 +239,7 @@ func TestAnOldRemoveHookRunsAsTeardown(t *testing.T) {
 	if got := strings.TrimSpace(string(b)); got != id {
 		t.Errorf("teardown saw WISP_TASK_DISPLAY_ID=%q, want the task's id %q", got, id)
 	}
-	want := "wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in " + config + "\n"
+	want := "wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in [repos.\"" + s.path("origin/backend") + "\"], beside setup, in " + config + "\n"
 	if !strings.Contains(stderr.String(), want) {
 		t.Errorf("stderr doesn't warn with %q:\n%s", want, stderr.String())
 	}
@@ -285,8 +285,12 @@ func TestAFailedTeardownKeepsTheWorktree(t *testing.T) {
 	}
 	wt := s.path("worktrees/feat/backend")
 
-	if out, err := s.wisp(s.home, "remove", "--force", "feat"); err == nil {
+	out, err := s.wisp(s.home, "remove", "--force", "feat")
+	if err == nil {
 		t.Fatalf("wisp remove succeeded, though teardown failed:\n%s", out)
+	}
+	if !strings.Contains(out, "teardown command failed (false)") {
+		t.Errorf("the remove failed for another reason:\n%s", out)
 	}
 	if !exists(wt) {
 		t.Error("the worktree went, though teardown failed")

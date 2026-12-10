@@ -226,7 +226,8 @@ One hook is left: `after-worktree-rename`, in `[hooks]` or `[repos."…".hooks]`
 | `before-worktree-create`, `after-worktree-create`, `before-session-create`, `after-session-create`, `after-worktree-ready`, `before-session-remove`, `after-session-remove`, `after-worktree-remove`, `before-workspace-create`, `after-workspace-create`, `after-workspace-remove` | no longer run: move what they do to `setup` or `teardown` |
 
 Until you do, each time the config loads, wisp warns on stderr:
-- an old remove hook still runs, as teardown, after `teardown` itself: `wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in <path>`;
+- an old remove hook still runs, as teardown, after `teardown` itself: `wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in [repos."<url>"], beside setup, in <path>` (for a hook in `[hooks]`, `at the top level, beside setup` replaces `in [repos."<url>"], beside setup`);
+- a `teardown` key inside `[hooks]` or `[repos."<url>".hooks]`, which is where renaming an old remove hook in place leaves it, still runs as teardown too: `wisp: config: teardown goes beside setup in [repos."<url>"], not in <section>; move it there in <path>` (for `[hooks]`, `at the top level` replaces `in [repos."<url>"]`);
 - `after-workspace-rename` still runs as `after-worktree-rename`: `wisp: config: after-workspace-rename is now after-worktree-rename; rename it in <path>`. If both are set, `after-worktree-rename` wins;
 - every other hook, including a name wisp doesn't know, doesn't run: `wisp: config: hook <name> in <section> of <path> no longer runs; wisp runs only setup, teardown and after-worktree-rename`.
 

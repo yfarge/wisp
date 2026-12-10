@@ -39,16 +39,17 @@ func Resolve(event string, global map[string][]string, repoHooks map[string][]st
 	return global[event], repoHooks[event]
 }
 
-// Run executes global hooks followed by repo hooks sequentially.
-// If any command fails, execution stops and the error is returned.
-func Run(globalCmds, repoCmds []string, workdir string, env Env) error {
+// Run executes global commands followed by repo commands sequentially.
+// If any command fails, execution stops and the error, which starts with
+// label (such as "teardown"), is returned.
+func Run(label string, globalCmds, repoCmds []string, workdir string, env Env) error {
 	for _, cmdStr := range globalCmds {
-		if err := runOne(cmdStr, workdir, env); err != nil {
+		if err := runOne(label, cmdStr, workdir, env); err != nil {
 			return err
 		}
 	}
 	for _, cmdStr := range repoCmds {
-		if err := runOne(cmdStr, workdir, env); err != nil {
+		if err := runOne(label, cmdStr, workdir, env); err != nil {
 			return err
 		}
 	}
@@ -103,12 +104,12 @@ func (e Env) Vars() []string {
 	return vars
 }
 
-func runOne(cmdStr, workdir string, env Env) error {
+func runOne(label, cmdStr, workdir string, env Env) error {
 	cmd := command(cmdStr, workdir, env)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("hook command failed (%s): %w", cmdStr, err)
+		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, err)
 	}
 	return nil
 }

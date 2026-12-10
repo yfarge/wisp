@@ -307,7 +307,7 @@ after-workspace-create = ["z"]
 	got := strings.ReplaceAll(out[:i], path, "<path>")
 	want := `wisp: warning: unknown config key "bogus"
 wisp: warning: unknown config key "repos.\"github.com/acme/app\".stup"
-wisp: config: before-workspace-remove is now teardown; move it to teardown = [...] in <path>
+wisp: config: before-workspace-remove is now teardown; move it to teardown = [...] at the top level, beside setup, in <path>
 wisp: config: hook nonsense in [hooks] of <path> no longer runs; wisp runs only setup, teardown and after-worktree-rename
 wisp: config: hook after-workspace-create in [repos.github.com/acme/app.hooks] of <path> no longer runs; wisp runs only setup, teardown and after-worktree-rename
 wisp: warning: [task] claude_settings is ignored; use [task] settings

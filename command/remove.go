@@ -289,7 +289,7 @@ func cleanup(name string, deleteBranch bool) {
 			branch = worktree.MissingBranch(repoDir, ws.Path)
 		}
 	}
-	if err := scripts.Run(cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws)); err != nil {
+	if err := scripts.Run("teardown", cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws)); err != nil {
 		fatal("%v", err)
 	}
 	// A task's session stays while other repos are in it; only this repo's
