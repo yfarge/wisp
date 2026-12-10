@@ -11,8 +11,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"wisp/domain-status/status"
-	"wisp/domain-task/task"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
 )
 
 // Actions are what the picker does to the world. The real ones drive tmux

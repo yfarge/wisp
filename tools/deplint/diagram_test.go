@@ -86,8 +86,8 @@ func diagramTree(t *testing.T) string {
 	dir := t.TempDir()
 	writeFile(t, dir, rulesFile, "allow:\n  domain-x: [config]\n  domain-y: [config]\n  config: ['-']\n")
 	for _, d := range []string{"domain-x", "domain-y"} {
-		writeFile(t, dir, d+"/"+rulesFile, "allow:\n  a: [b]\n")
-		writeFile(t, dir, d+"/README.md", "# X\n\n```mermaid\n%%dep\ngraph TD\n```\n\ntail\n")
+		writeFile(t, dir, "lib/"+d+"/"+rulesFile, "allow:\n  a: [b]\n")
+		writeFile(t, dir, "lib/"+d+"/README.md", "# X\n\n```mermaid\n%%dep\ngraph TD\n```\n\ntail\n")
 	}
 	return dir
 }
@@ -97,7 +97,7 @@ func TestRunDiagramWritesFiles(t *testing.T) {
 	if err := runDiagram(dir); err != nil {
 		t.Fatal(err)
 	}
-	readme := readFile(t, filepath.Join(dir, "domain-x/README.md"))
+	readme := readFile(t, filepath.Join(dir, "lib/domain-x/README.md"))
 	if !strings.Contains(readme, "  a --> b\n") || !strings.HasSuffix(readme, "```\n\ntail\n") {
 		t.Errorf("readme:\n%s", readme)
 	}
@@ -110,7 +110,7 @@ func TestRunDiagramWritesFiles(t *testing.T) {
 
 func TestRunDiagramIsIdempotent(t *testing.T) {
 	dir := diagramTree(t)
-	files := []string{"domain-x/README.md", "domain-y/README.md", "DEPENDENCIES.md"}
+	files := []string{"lib/domain-x/README.md", "lib/domain-y/README.md", "DEPENDENCIES.md"}
 	if err := runDiagram(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -130,14 +130,14 @@ func TestRunDiagramIsIdempotent(t *testing.T) {
 
 func TestRunDiagramWritesNothingOnError(t *testing.T) {
 	dir := diagramTree(t)
-	writeFile(t, dir, "domain-y/README.md", "# no diagram here\n")
-	before := readFile(t, filepath.Join(dir, "domain-x/README.md"))
+	writeFile(t, dir, "lib/domain-y/README.md", "# no diagram here\n")
+	before := readFile(t, filepath.Join(dir, "lib/domain-x/README.md"))
 	err := runDiagram(dir)
-	if err == nil || !strings.Contains(err.Error(), "domain-y/README.md") ||
+	if err == nil || !strings.Contains(err.Error(), "lib/domain-y/README.md") ||
 		!strings.Contains(err.Error(), "no %%dep diagram block") {
 		t.Fatalf("err = %v", err)
 	}
-	if got := readFile(t, filepath.Join(dir, "domain-x/README.md")); got != before {
+	if got := readFile(t, filepath.Join(dir, "lib/domain-x/README.md")); got != before {
 		t.Errorf("domain-x README was written:\n%s", got)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "DEPENDENCIES.md")); err == nil {

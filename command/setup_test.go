@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	setupruns "wisp/domain-setup/runs"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
+	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 // beginSetupRun hands the number the run assigned back to the worktree,

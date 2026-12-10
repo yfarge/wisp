@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"wisp/config"
-	eventlog "wisp/domain-platform-events/log"
-	setupruns "wisp/domain-setup/runs"
-	"wisp/domain-status/status"
-	"wisp/domain-task/task"
-	"wisp/gateway/process"
-	"wisp/gateway/scripts"
-	"wisp/gateway/sqlite"
-	"wisp/gateway/tmux"
+	eventlog "wisp/lib/domain-platform-events/log"
+	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/process"
+	"wisp/lib/gateway/scripts"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 const setupWindow = "setup"

@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"wisp/domain-agent/agent"
-	domainconv "wisp/domain-agent/conversation"
-	"wisp/domain-session/pane"
-	"wisp/domain-session/session"
-	"wisp/domain-session/snapshot"
-	"wisp/domain-status/status"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
+	"wisp/lib/domain-agent/agent"
+	domainconv "wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {

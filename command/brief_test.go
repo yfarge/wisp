@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	eventlog "wisp/domain-platform-events/log"
+	eventlog "wisp/lib/domain-platform-events/log"
 )
 
 // fakeAgentConfig is a config whose agent window runs a script that

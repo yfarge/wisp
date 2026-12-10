@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"wisp/domain-session/snapshot"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
+	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 func TestRenamedFolderKeepsTheParent(t *testing.T) {

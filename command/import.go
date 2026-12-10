@@ -5,10 +5,10 @@ import (
 	"os"
 	"strings"
 
-	"wisp/domain-repo/repo"
-	"wisp/domain-task/task"
-	"wisp/domain-worktree/worktree"
-	"wisp/gateway/sqlite"
+	"wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
 )
 
 // RunImport imports the old JSON records into wisp.db. Every other

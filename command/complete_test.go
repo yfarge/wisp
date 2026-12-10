@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"wisp/domain-task/task"
+	"wisp/lib/domain-task/task"
 )
 
 func TestCompleteOffersCommandsThenNames(t *testing.T) {

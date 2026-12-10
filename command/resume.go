@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 
-	eventlog "wisp/domain-platform-events/log"
-	"wisp/domain-session/session"
-	setupruns "wisp/domain-setup/runs"
-	"wisp/domain-task/task"
-	"wisp/gateway/tmux"
+	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-session/session"
+	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/tmux"
 	"wisp/log"
 )
 

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"wisp/gateway/sqlite"
+	"wisp/lib/gateway/sqlite"
 )
 
 // listAll is `wisp list --all --json`: every task.

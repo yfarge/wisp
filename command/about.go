@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
-	eventlog "wisp/domain-platform-events/log"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
+	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 // RunAbout is `wisp about [<task>] "<outcome>"` and `wisp about [<task>]

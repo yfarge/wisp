@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/gateway/sqlite"
+	"wisp/lib/gateway/sqlite"
 )
 
 // These run wisp as Claude Code would run it for an agent: with

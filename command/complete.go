@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"wisp/domain-task/task"
-	"wisp/gateway/process"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/process"
 )
 
 // completeCommands are the commands Tab offers; internal ones are left out.

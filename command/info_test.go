@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	setupruns "wisp/domain-setup/runs"
+	setupruns "wisp/lib/domain-setup/runs"
 )
 
 // wisp info says what the picker says of a setup: one that died with tmux

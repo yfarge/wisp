@@ -11,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	domainagent "wisp/domain-agent/agent"
-	"wisp/domain-status/status"
-	"wisp/domain-task/task"
-	"wisp/domain-worktree/worktree"
-	"wisp/gateway/git"
-	"wisp/gateway/sqlite"
-	"wisp/gateway/tmux"
+	domainagent "wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/git"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 // Agent is an agent pane of a worktree's session.

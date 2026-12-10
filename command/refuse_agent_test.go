@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/domain-platform-policy/policy"
+	"wisp/lib/domain-platform-policy/policy"
 )
 
 // refuseAgent calls must name a rule in the policy file by string literals,

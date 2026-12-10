@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/domain-task/task"
-	"wisp/domain-worktree/worktree"
-	"wisp/gateway/tmux"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/tmux"
 	"wisp/pick"
 )
 

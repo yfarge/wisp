@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"wisp/gateway/sqlite"
+	"wisp/lib/gateway/sqlite"
 )
 
 // RunDB handles `wisp db <subcommand>`.

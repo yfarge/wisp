@@ -9,13 +9,13 @@ import (
 	"strings"
 	"sync"
 
-	agentconfig "wisp/domain-agent/config"
-	pconfig "wisp/domain-platform-config/config"
-	repoconfig "wisp/domain-repo/config"
-	sessionconfig "wisp/domain-session/config"
-	setupconfig "wisp/domain-setup/config"
-	taskconfig "wisp/domain-task/config"
-	worktreeconfig "wisp/domain-worktree/config"
+	agentconfig "wisp/lib/domain-agent/config"
+	pconfig "wisp/lib/domain-platform-config/config"
+	repoconfig "wisp/lib/domain-repo/config"
+	sessionconfig "wisp/lib/domain-session/config"
+	setupconfig "wisp/lib/domain-setup/config"
+	taskconfig "wisp/lib/domain-task/config"
+	worktreeconfig "wisp/lib/domain-worktree/config"
 )
 
 // The sections are owned by their domains; these names keep callers as

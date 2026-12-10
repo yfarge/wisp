@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/domain-task/task"
-	"wisp/gateway/sqlite"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 // targetFixture is a database with tasks in a tasks folder whose worktree

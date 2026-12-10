@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/domain-agent/agent"
-	"wisp/domain-agent/conversation"
-	"wisp/domain-session/pane"
-	"wisp/domain-status/status"
-	"wisp/domain-task/task"
-	"wisp/gateway/claude"
-	"wisp/gateway/notify"
-	"wisp/gateway/sqlite"
+	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/claude"
+	"wisp/lib/gateway/notify"
+	"wisp/lib/gateway/sqlite"
 )
 
 // A Claude started before the hooks has said nothing to ws: the 5-second

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/gateway/sqlite"
+	"wisp/lib/gateway/sqlite"
 	"wisp/pick"
 )
 

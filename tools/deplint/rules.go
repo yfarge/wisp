@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,7 +14,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const rulesFile = ".deplint.rules.yml"
+const (
+	rulesFile = ".deplint.rules.yml"
+	// libDir is the folder that holds the shared packages: the domain-*
+	// units, gateway, common, wire and client.
+	libDir = "lib"
+)
+
+// domainDir is the folder of a domain-* unit, relative to the repo root.
+func domainDir(unit string) string { return path.Join(libDir, unit) }
+
+// domainRulesFile is the rules file of a domain-* unit, relative to the repo root.
+func domainRulesFile(unit string) string { return path.Join(domainDir(unit), rulesFile) }
 
 // Rules is the content of one .deplint.rules.yml file. Allow maps a unit (or a
 // glob of units) to the units it may import; "-" means none. Exec lists the
@@ -67,14 +79,15 @@ func loadRules(file string) (Rules, error) {
 }
 
 // loadAllRules reads the root rules file and the rules file of every
-// domain-* directory that has one.
+// lib/domain-* directory that has one. The domain rules are keyed by unit
+// name, for example "domain-task".
 func loadAllRules(dir string) (Rules, map[string]Rules, error) {
 	root, err := loadRules(filepath.Join(dir, rulesFile))
 	if err != nil {
 		return root, nil, err
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	entries, err := os.ReadDir(filepath.Join(dir, libDir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return root, nil, err
 	}
 	domains := map[string]Rules{}
@@ -82,7 +95,7 @@ func loadAllRules(dir string) (Rules, map[string]Rules, error) {
 		if !e.IsDir() || !strings.HasPrefix(e.Name(), "domain-") {
 			continue
 		}
-		file := filepath.Join(dir, e.Name(), rulesFile)
+		file := filepath.Join(dir, filepath.FromSlash(domainRulesFile(e.Name())))
 		if _, err := os.Stat(file); err != nil {
 			continue
 		}

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/common/actor"
-	eventlog "wisp/domain-platform-events/log"
-	"wisp/gateway/sqlite"
+	"wisp/lib/common/actor"
+	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/gateway/sqlite"
 )
 
 const routerConfig = "[task]\nsettings = \"~/task-settings.json\"\n\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"

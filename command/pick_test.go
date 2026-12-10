@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	setupruns "wisp/domain-setup/runs"
-	"wisp/domain-task/task"
-	"wisp/gateway/scripts"
-	"wisp/gateway/sqlite"
+	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/scripts"
+	"wisp/lib/gateway/sqlite"
 	"wisp/pick"
 )
 

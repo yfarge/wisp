@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"wisp/domain-repo/repo"
+	"wisp/lib/domain-repo/repo"
 )
 
 // addOptions are wisp add's flags beyond the task, repos and base ref.
