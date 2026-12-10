@@ -256,7 +256,7 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	}
 	defer st.Close()
 	for _, id := range []string{"s1", "s2"} {
-		if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/w')", id, "backend/"+id); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, '/w')", id, "backend/"+id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -293,7 +293,7 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	record("p4", "s2", "d")
 	live := s.tmux("display-message", "-p", "-t", "keep", "#{pane_id}")
 	s.tmux("set-option", "-p", "-t", live, "@ws_pane", "p4")
-	if _, err := st.DB.Exec("UPDATE panes SET tmux_pane = ? WHERE id = 'p4'", live); err != nil {
+	if _, err := st.DB.Exec("UPDATE pane SET tmux_pane = ? WHERE id = 'p4'", live); err != nil {
 		t.Fatal(err)
 	}
 
@@ -349,7 +349,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id}"), "\n") {
 		live[p] = true
 	}
-	rows, err := st.DB.Query("SELECT id, tmux_pane FROM panes WHERE task_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
+	rows, err := st.DB.Query("SELECT id, tmux_pane FROM pane WHERE task_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -58,7 +58,7 @@ func TestDeletingATasksLastWorktreeDeletesItsSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&n); err != nil {
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM task`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
@@ -67,7 +67,7 @@ func TestDeletingATasksLastWorktreeDeletesItsSession(t *testing.T) {
 	if err := Delete(st, f); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&n); err != nil {
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM task`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {

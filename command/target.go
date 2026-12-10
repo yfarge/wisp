@@ -182,7 +182,7 @@ func memberIn(members []*task.Worktree, repo string) *task.Worktree {
 // isRepoName reports whether a recorded worktree is of a repo by this name.
 func isRepoName(st *sqlite.Store, name string) bool {
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM worktrees WHERE repo_name = ?", name).Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM worktree WHERE repo_name = ?", name).Scan(&n); err != nil {
 		fatal("%v", err)
 	}
 	return n > 0

@@ -21,7 +21,7 @@ import (
 // database.
 func (s *sandbox) paneStatus(tmuxPane string) string {
 	s.t.Helper()
-	out, err := s.try(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(status, '') FROM panes WHERE tmux_pane = '"+tmuxPane+"'")
+	out, err := s.try(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(status, '') FROM pane WHERE tmux_pane = '"+tmuxPane+"'")
 	if err != nil {
 		s.t.Fatalf("sqlite3: %v\n%s", err, out)
 	}
@@ -116,7 +116,7 @@ func checkSees(t *testing.T, agentJSON string) (*sandbox, string, string) {
 	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE panes SET status_since = '2026-01-01T00:00:00Z'")
+	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE pane SET status_since = '2026-01-01T00:00:00Z'")
 	return s, pane, s.statusLine()
 }
 
@@ -189,7 +189,7 @@ func TestSessionStartReadsTheResumedConversationsTitle(t *testing.T) {
 	if out, err := hook.CombinedOutput(); err != nil {
 		t.Fatalf("wisp hook: %v\n%s", err, out)
 	}
-	out := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(title, '') FROM panes WHERE tmux_pane = '"+pane+"'")
+	out := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(title, '') FROM pane WHERE tmux_pane = '"+pane+"'")
 	if out != "Older work" {
 		t.Errorf("title = %q, want Older work", out)
 	}
@@ -220,7 +220,7 @@ func (s *sandbox) inPane(pane string, args ...string) {
 // paneColumn reads a column of the pane's row in the database.
 func (s *sandbox) paneColumn(tmuxPane, column string) string {
 	s.t.Helper()
-	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE("+column+", '') FROM panes WHERE tmux_pane = '"+tmuxPane+"'")
+	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE("+column+", '') FROM pane WHERE tmux_pane = '"+tmuxPane+"'")
 }
 
 // An agent that clears its own resume command (set-resume --clear) isn't
@@ -230,7 +230,7 @@ func TestSetResumeClearStaysCleared(t *testing.T) {
 	if out, err := s.wisp(s.home, "pane", "status", "idle", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	s.sql("UPDATE panes SET agent_session_id = 's1' WHERE tmux_pane = ?", pane)
+	s.sql("UPDATE pane SET agent_session_id = 's1' WHERE tmux_pane = ?", pane)
 	s.inPane(pane, "pane", "set-resume", "--", "claude", "--resume", "s1")
 	s.inPane(pane, "pane", "set-resume", "--clear")
 
@@ -257,16 +257,16 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 	if _, err := s.wisp(s.home, "pane", "register", pane); err != nil {
 		t.Fatal(err)
 	}
-	session := "(SELECT id FROM tasks WHERE tmux_name = 'feat')"
-	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
-	s.sql("INSERT INTO panes (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
+	session := "(SELECT id FROM task WHERE tmux_name = 'feat')"
+	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('old', "+session+", ?, '@0')", pane)
+	s.sql("INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('gone', " + session + ", '%999', '@0')")
 
 	s.statusLine()
 	db := s.path("state/wisp/wisp.db")
-	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM panes WHERE tmux_pane = '"+pane+"'"); got == "old" || strings.Contains(got, "\n") {
+	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM pane WHERE tmux_pane = '"+pane+"'"); got == "old" || strings.Contains(got, "\n") {
 		t.Errorf("rows at %s: %q, want only the live pane's", pane, got)
 	}
-	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM panes WHERE id = 'gone'"); got != "" {
+	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM pane WHERE id = 'gone'"); got != "" {
 		t.Errorf("gone pane still at %s", got)
 	}
 }

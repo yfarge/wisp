@@ -14,7 +14,7 @@ type Pane struct {
 // Register records a pane, or updates where it is.
 func Register(st *sqlite.Store, p Pane) error {
 	_, err := st.DB.Exec(`
-		INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)
+		INSERT INTO pane (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 		  tmux_pane = COALESCE(NULLIF(excluded.tmux_pane, ''), tmux_pane),
 		  window    = COALESCE(NULLIF(excluded.window, ''), window)`,
@@ -25,7 +25,7 @@ func Register(st *sqlite.Store, p Pane) error {
 // Insert adds a pane that isn't registered yet, inside the caller's
 // transaction. An empty tmux pane or window is stored as none.
 func Insert(tx sqlite.Execer, p Pane) error {
-	_, err := tx.Exec(`INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)`,
+	_, err := tx.Exec(`INSERT INTO pane (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)`,
 		p.ID, p.SessionID, nullIfEmpty(p.TmuxPane), nullIfEmpty(p.Window))
 	return err
 }
@@ -33,7 +33,7 @@ func Insert(tx sqlite.Execer, p Pane) error {
 // Place updates where a pane is, inside the caller's transaction. An empty
 // tmux pane or window keeps the one recorded.
 func Place(tx sqlite.Execer, id, tmuxPane, window string) error {
-	_, err := tx.Exec(`UPDATE panes SET
+	_, err := tx.Exec(`UPDATE pane SET
 		tmux_pane = COALESCE(?, tmux_pane), window = COALESCE(?, window) WHERE id = ?`,
 		nullIfEmpty(tmuxPane), nullIfEmpty(window), id)
 	return err
@@ -41,7 +41,7 @@ func Place(tx sqlite.Execer, id, tmuxPane, window string) error {
 
 // Forget drops a pane's tmux place: it's gone.
 func Forget(st *sqlite.Store, id string) error {
-	_, err := st.DB.Exec(`UPDATE panes SET tmux_pane = NULL WHERE id = ?`, id)
+	_, err := st.DB.Exec(`UPDATE pane SET tmux_pane = NULL WHERE id = ?`, id)
 	return err
 }
 

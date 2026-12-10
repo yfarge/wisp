@@ -20,7 +20,7 @@ func setup(t *testing.T) (*sqlite.Store, string) {
 	}
 	t.Cleanup(func() { st.Close() })
 	id := qid.NewDisplayID()
-	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, ?)", id, "backend/feat", t.TempDir()); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, ?)", id, "backend/feat", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	return st, id
@@ -193,7 +193,7 @@ func TestMoveSnapshotDirsLeavesNoSnapshotAsNone(t *testing.T) {
 		t.Fatalf("MoveSnapshotDirs = %v, %v; want no panes", agentPanes, err)
 	}
 	var snap *string
-	if err := st.DB.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", id).Scan(&snap); err != nil || snap != nil {
+	if err := st.DB.QueryRow("SELECT snapshot FROM task WHERE id = ?", id).Scan(&snap); err != nil || snap != nil {
 		t.Errorf("snapshot = %v (%v), want NULL", snap, err)
 	}
 }

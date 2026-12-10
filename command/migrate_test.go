@@ -187,7 +187,7 @@ func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 		t.Errorf("migrated events = %+v (%v), want none", evs, err)
 	}
 	var unfinished bool
-	if err := st.DB.QueryRow("SELECT migrate_finish FROM tasks WHERE id = ?", id).Scan(&unfinished); err != nil || unfinished {
+	if err := st.DB.QueryRow("SELECT migrate_finish FROM task WHERE id = ?", id).Scan(&unfinished); err != nil || unfinished {
 		t.Errorf("the task is marked moved (%v)", err)
 	}
 }
@@ -204,7 +204,7 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	}
 
 	var raw, cwd string
-	if err := st.DB.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", id).Scan(&raw); err != nil {
+	if err := st.DB.QueryRow("SELECT snapshot FROM task WHERE id = ?", id).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	var snap snapshot.Snapshot
@@ -215,7 +215,7 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	if got := snap.Windows[0].Panes[0].Dir; got != want {
 		t.Errorf("snapshot pane folder = %q, want %q", got, want)
 	}
-	if err := st.DB.QueryRow("SELECT resume_cwd FROM panes WHERE id = 'p1'").Scan(&cwd); err != nil {
+	if err := st.DB.QueryRow("SELECT resume_cwd FROM pane WHERE id = 'p1'").Scan(&cwd); err != nil {
 		t.Fatal(err)
 	}
 	if cwd != want {

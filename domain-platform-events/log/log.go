@@ -85,7 +85,7 @@ func Record(db Execer, e Event) error {
 		}
 		detail = sql.NullString{String: string(b), Valid: true}
 	}
-	_, err := db.Exec(`INSERT INTO events
+	_, err := db.Exec(`INSERT INTO event
 		(at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		timefmt.Stamp(e.At), e.Kind, e.Task, nullIfEmpty(e.TaskID), nullIfEmpty(e.Repo),
@@ -98,7 +98,7 @@ func Record(db Execer, e Event) error {
 func Find(db Queryer, kind, task, repo string) ([]Event, error) {
 	rows, err := db.Query(`SELECT at, kind, task, COALESCE(task_id, ''), COALESCE(repo, ''),
 		actor, COALESCE(actor_task, ''), COALESCE(actor_pane, ''), detail
-		FROM events
+		FROM event
 		WHERE (? = '' OR kind = ?) AND (? = '' OR task = ?) AND (? = '' OR repo = ?)
 		ORDER BY at DESC, id DESC`, kind, kind, task, task, repo, repo)
 	if err != nil {

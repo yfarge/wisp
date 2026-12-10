@@ -77,13 +77,13 @@ func TestRestorePutsBackBackedUpRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'backend/x', '/tmp/x')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'backend/x', '/tmp/x')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Backup(day(7)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("DELETE FROM tasks"); err != nil {
+	if _, err := st.DB.Exec("DELETE FROM task"); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -106,7 +106,7 @@ func TestRestorePutsBackBackedUpRows(t *testing.T) {
 	}
 	defer st.Close()
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks").Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
@@ -124,14 +124,14 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
 			t.Fatal(err)
 		}
 		backup, err := st.Backup(day(7))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.DB.Exec("DELETE FROM tasks"); err != nil {
+		if _, err := st.DB.Exec("DELETE FROM task"); err != nil {
 			t.Fatal(err)
 		}
 		st.Close()
@@ -149,7 +149,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 					default:
 					}
 					if hook, err := Open(p); err == nil {
-						if _, err := hook.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", qid.NewDisplayID(), qid.NewDisplayID()); err != nil {
+						if _, err := hook.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, '/tmp/h')", qid.NewDisplayID(), qid.NewDisplayID()); err != nil {
 							t.Error(err)
 						}
 						hook.Close()
@@ -170,7 +170,7 @@ func TestRestoreWhileOthersOpenTheDatabase(t *testing.T) {
 			t.Fatalf("round %d: %v", round, err)
 		}
 		var kept int
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE id = 'kept'").Scan(&kept); err != nil {
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE id = 'kept'").Scan(&kept); err != nil {
 			t.Fatal(err)
 		}
 		st.Close()
@@ -188,7 +188,7 @@ func TestRestoreReplacesADamagedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('kept', 'backend/x', '/tmp/x')"); err != nil {
 		t.Fatal(err)
 	}
 	backup, err := st.Backup(day(7))
@@ -215,7 +215,7 @@ func TestRestoreReplacesADamagedDatabase(t *testing.T) {
 	}
 	defer st.Close()
 	var kept int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE id = 'kept'").Scan(&kept); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE id = 'kept'").Scan(&kept); err != nil {
 		t.Fatal(err)
 	}
 	if kept != 1 {

@@ -178,7 +178,10 @@ type migration struct {
 }
 
 func (s *Store) migrate() error {
-	if _, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS migrations (
+	if err := s.renameRunnerTable(); err != nil {
+		return err
+	}
+	if _, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS migration (
 		id         INTEGER PRIMARY KEY,
 		name       TEXT NOT NULL,
 		applied_at TEXT NOT NULL
@@ -196,10 +199,38 @@ func (s *Store) migrate() error {
 	return nil
 }
 
+// renameRunnerTable keeps the history of a database whose runner table is
+// still called migrations, the name it had before every table became singular.
+func (s *Store) renameRunnerTable() error {
+	var old, current int
+	if err := s.DB.QueryRow(`SELECT
+		COALESCE(SUM(name = 'migrations'), 0), COALESCE(SUM(name = 'migration'), 0)
+		FROM sqlite_master WHERE type = 'table'`).Scan(&old, &current); err != nil {
+		return err
+	}
+	if old == 0 || current > 0 {
+		return nil
+	}
+	if _, err := s.DB.Exec("ALTER TABLE migrations RENAME TO migration"); err != nil {
+		// Another process may have renamed it first.
+		if tableCount(s.DB, "migration") > 0 {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func tableCount(db *sql.DB, name string) int {
+	var n int
+	_ = db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", name).Scan(&n)
+	return n
+}
+
 // checkHistory refuses a database whose recorded migrations differ from
 // this build's list, or that holds migrations this build doesn't know.
 func (s *Store) checkHistory() error {
-	rows, err := s.DB.Query("SELECT id, name FROM migrations ORDER BY id")
+	rows, err := s.DB.Query("SELECT id, name FROM migration ORDER BY id")
 	if err != nil {
 		return err
 	}
@@ -243,7 +274,7 @@ func (s *Store) apply(m migration) error {
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	var done int
-	if err := tx.QueryRow("SELECT COUNT(*) FROM migrations WHERE id = ?", m.id).Scan(&done); err != nil {
+	if err := tx.QueryRow("SELECT COUNT(*) FROM migration WHERE id = ?", m.id).Scan(&done); err != nil {
 		return err
 	}
 	if done > 0 {
@@ -252,7 +283,7 @@ func (s *Store) apply(m migration) error {
 	if _, err := tx.Exec(m.sql); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("INSERT INTO migrations (id, name, applied_at) VALUES (?, ?, ?)", m.id, m.name, Now()); err != nil {
+	if _, err := tx.Exec("INSERT INTO migration (id, name, applied_at) VALUES (?, ?, ?)", m.id, m.name, Now()); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -262,7 +293,7 @@ func (s *Store) apply(m migration) error {
 // one opened it; a long-running wisp (the picker) then replaces itself.
 func (s *Store) NewerSchema() bool {
 	var latest int
-	if err := s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM migrations`).Scan(&latest); err != nil {
+	if err := s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM migration`).Scan(&latest); err != nil {
 		return false
 	}
 	return latest > migrations[len(migrations)-1].id

@@ -27,7 +27,7 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
-	s.sql(`INSERT INTO panes (id, task_id, resume_command, resume_cwd) VALUES ('p9', ?, '["claude"]', ?)`,
+	s.sql(`INSERT INTO pane (id, task_id, resume_command, resume_cwd) VALUES ('p9', ?, '["claude"]', ?)`,
 		tk.ID, filepath.Join(old, "backend"))
 
 	if out, err := s.wisp(s.home, "rename", "ENG-1", "ENG-2"); err != nil {

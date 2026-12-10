@@ -155,4 +155,14 @@ ALTER TABLE panes ADD COLUMN title_set TEXT;
 -- name always replaces it.
 ALTER TABLE panes ADD COLUMN title_goal TEXT;
 `},
+	{9, "singular-table-names", `
+-- Every table is named for one row. RENAME keeps the rows and rewrites the
+-- foreign keys that point at the table. The indexes keep their names.
+-- status_events stays: a later migration drops it.
+ALTER TABLE tasks RENAME TO task;
+ALTER TABLE worktrees RENAME TO worktree;
+ALTER TABLE panes RENAME TO pane;
+ALTER TABLE events RENAME TO event;
+ALTER TABLE setup_runs RENAME TO setup_run;
+`},
 }

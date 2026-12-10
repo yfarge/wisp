@@ -9,8 +9,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// eventsTable is the events table as wisp's store creates it.
-const eventsTable = `CREATE TABLE events (
+// eventsTable is the event table as wisp's store creates it.
+const eventsTable = `CREATE TABLE event (
   id         INTEGER PRIMARY KEY,
   at         TEXT NOT NULL,
   kind       TEXT NOT NULL,

@@ -20,7 +20,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.DB.Exec(`INSERT INTO tasks (id, tmux_name, folder) VALUES ('t1', 'feat', ?)`, t.TempDir()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'feat', ?)`, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st}
@@ -28,7 +28,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, 't1', ?, ?)`,
+	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, task_id, tmux_pane, window) VALUES (?, 't1', ?, ?)`,
 		id, tmuxPane, window); err != nil {
 		t.Fatal(err)
 	}

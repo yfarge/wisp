@@ -33,7 +33,7 @@ func Save(st *sqlite.Store, paneID string, a Info) error {
 	if !a.RecapAt.IsZero() {
 		recapAt = sqlite.Stamp(a.RecapAt)
 	}
-	_, err := st.DB.Exec(`UPDATE panes SET
+	_, err := st.DB.Exec(`UPDATE pane SET
 		agent_session_id = COALESCE(?, agent_session_id),
 		transcript_path  = COALESCE(?, transcript_path),
 		title            = COALESCE(?, title),
@@ -53,7 +53,7 @@ func Get(st *sqlite.Store, paneID string) (Info, error) {
 	var recapAt string
 	err := st.DB.QueryRow(`SELECT COALESCE(agent_session_id, ''), COALESCE(transcript_path, ''),
 		COALESCE(title, ''), COALESCE(recap, ''), COALESCE(recap_at, ''), COALESCE(last_prompt, ''),
-		COALESCE(last_reply, '') FROM panes WHERE id = ?`, paneID).
+		COALESCE(last_reply, '') FROM pane WHERE id = ?`, paneID).
 		Scan(&a.SessionID, &a.TranscriptPath, &a.Title, &a.Recap, &recapAt, &a.LastPrompt, &a.LastReply)
 	if recapAt != "" {
 		a.RecapAt, _ = time.Parse(time.RFC3339Nano, recapAt)
@@ -81,7 +81,7 @@ func List(st *sqlite.Store) ([]Listed, error) {
 		status, COALESCE(reason, ''), COALESCE(status_since, ''), seen,
 		COALESCE(agent_session_id, ''), COALESCE(transcript_path, ''), COALESCE(title, ''),
 		COALESCE(recap, ''), COALESCE(recap_at, ''), COALESCE(last_prompt, ''), COALESCE(last_reply, '')
-		FROM panes WHERE status IS NOT NULL AND tmux_pane IS NOT NULL`)
+		FROM pane WHERE status IS NOT NULL AND tmux_pane IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func SetResume(st *sqlite.Store, paneID string, r Resume) error {
 	if err != nil {
 		return err
 	}
-	_, err = st.DB.Exec(`UPDATE panes SET resume_command = ?, resume_cwd = ?, owner_pid = ?, owner_started = ?,
+	_, err = st.DB.Exec(`UPDATE pane SET resume_command = ?, resume_cwd = ?, owner_pid = ?, owner_started = ?,
 		restore_state = NULL WHERE id = ?`, string(cmd), nullIfEmpty(r.Cwd), r.OwnerPID, nullIfEmpty(r.OwnerStarted), paneID)
 	return err
 }
@@ -140,7 +140,7 @@ func SetResume(st *sqlite.Store, paneID string, r Resume) error {
 // HasResume reports whether a pane has a resume command recorded.
 func HasResume(st *sqlite.Store, paneID string) bool {
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NOT NULL`, paneID).Scan(&n); err != nil {
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM pane WHERE id = ? AND resume_command IS NOT NULL`, paneID).Scan(&n); err != nil {
 		return false // unreadable counts as none recorded
 	}
 	return n > 0
@@ -148,7 +148,7 @@ func HasResume(st *sqlite.Store, paneID string) bool {
 
 // SetResumeCwd keeps a recorded agent's directory current.
 func SetResumeCwd(st *sqlite.Store, paneID, cwd string) error {
-	_, err := st.DB.Exec(`UPDATE panes SET resume_cwd = ? WHERE id = ? AND resume_command IS NOT NULL`, cwd, paneID)
+	_, err := st.DB.Exec(`UPDATE pane SET resume_cwd = ? WHERE id = ? AND resume_command IS NOT NULL`, cwd, paneID)
 	return err
 }
 
@@ -156,7 +156,7 @@ func SetResumeCwd(st *sqlite.Store, paneID, cwd string) error {
 // that has one, in the caller's transaction: move gives a pane's folder its
 // new place.
 func MoveResumeDirs(tx sqlite.Tx, sessionID string, move func(cwd string, paneID string) string) error {
-	rows, err := tx.Query("SELECT id, resume_cwd FROM panes WHERE task_id = ? AND resume_cwd IS NOT NULL", sessionID)
+	rows, err := tx.Query("SELECT id, resume_cwd FROM pane WHERE task_id = ? AND resume_cwd IS NOT NULL", sessionID)
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func MoveResumeDirs(tx sqlite.Tx, sessionID string, move func(cwd string, paneID
 	}
 	rows.Close()
 	for id, cwd := range cwds {
-		if _, err := tx.Exec("UPDATE panes SET resume_cwd = ? WHERE id = ?", move(cwd, id), id); err != nil {
+		if _, err := tx.Exec("UPDATE pane SET resume_cwd = ? WHERE id = ?", move(cwd, id), id); err != nil {
 			return err
 		}
 	}
@@ -184,7 +184,7 @@ func MoveResumeDirs(tx sqlite.Tx, sessionID string, move func(cwd string, paneID
 
 // ClearResume forgets a pane's resume command.
 func ClearResume(st *sqlite.Store, paneID string) error {
-	_, err := st.DB.Exec(`UPDATE panes SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
+	_, err := st.DB.Exec(`UPDATE pane SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
 		owner_started = NULL, restore_state = NULL WHERE id = ?`, paneID)
 	return err
 }
@@ -194,7 +194,7 @@ func ClearResume(st *sqlite.Store, paneID string) error {
 // doesn't record the same conversation again. The next resume command
 // recorded (a new conversation's) replaces the mark.
 func DeclineResume(st *sqlite.Store, paneID string) error {
-	_, err := st.DB.Exec(`UPDATE panes SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
+	_, err := st.DB.Exec(`UPDATE pane SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL,
 		owner_started = NULL, restore_state = ? WHERE id = ?`, RestoreDeclined, paneID)
 	return err
 }
@@ -203,7 +203,7 @@ func DeclineResume(st *sqlite.Store, paneID string) error {
 // command.
 func ResumeDeclined(st *sqlite.Store, paneID string) bool {
 	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM panes WHERE id = ? AND resume_command IS NULL AND restore_state = ?`,
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM pane WHERE id = ? AND resume_command IS NULL AND restore_state = ?`,
 		paneID, RestoreDeclined).Scan(&n); err != nil {
 		return false // unreadable counts as not declined
 	}
@@ -214,7 +214,7 @@ func ResumeDeclined(st *sqlite.Store, paneID string) bool {
 // agent that recorded it is gone, so its owner is dropped too: the agent
 // being started records itself on SessionStart.
 func MarkRestore(st *sqlite.Store, paneID, state string) error {
-	_, err := st.DB.Exec(`UPDATE panes SET restore_state = ?, owner_pid = NULL, owner_started = NULL WHERE id = ?`, state, paneID)
+	_, err := st.DB.Exec(`UPDATE pane SET restore_state = ?, owner_pid = NULL, owner_started = NULL WHERE id = ?`, state, paneID)
 	return err
 }
 
@@ -239,7 +239,7 @@ func SessionResumes(st *sqlite.Store, sessionID string) ([]Resume, error) {
 
 func resumes(st *sqlite.Store, where string, args ...any) ([]Resume, error) {
 	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), resume_command, COALESCE(resume_cwd, ''),
-		COALESCE(owner_pid, 0), COALESCE(owner_started, ''), COALESCE(restore_state, '') FROM panes `+where, args...)
+		COALESCE(owner_pid, 0), COALESCE(owner_started, ''), COALESCE(restore_state, '') FROM pane `+where, args...)
 	if err != nil {
 		return nil, err
 	}

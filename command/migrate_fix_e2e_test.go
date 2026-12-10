@@ -188,7 +188,7 @@ func TestMigrateFinishesARenamedMoveCutShortWithoutTheName(t *testing.T) {
 	s := migrateSandbox(t, "")
 	s.repo("backend")
 	old := s.oldLone("backend", "feat")
-	s.sql(`UPDATE tasks SET migrate_name = 'feat-b' WHERE tmux_name = 'backend/feat'`)
+	s.sql(`UPDATE task SET migrate_name = 'feat-b' WHERE tmux_name = 'backend/feat'`)
 	wt := s.path("worktrees/feat-b/backend")
 	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
 		t.Fatal(err)
@@ -240,7 +240,7 @@ func TestMigrateStartsAgainASessionAnEarlierRunStoppedWhenTheMoveFails(t *testin
 	if out, err := s.wisp(s.home, "snapshot"); err != nil {
 		t.Fatalf("wisp snapshot: %v\n%s", err, out)
 	}
-	s.sql(`UPDATE tasks SET migrate_rebuild = 1 WHERE tmux_name = 'backend/feat'`)
+	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE tmux_name = 'backend/feat'`)
 	s.tmux("kill-session", "-t", "=backend/feat:")
 	os.RemoveAll(s.path("src/backend/.git/worktrees/feat"))
 

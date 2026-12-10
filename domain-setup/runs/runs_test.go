@@ -26,10 +26,10 @@ func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
 	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
 	label := "backend/" + name
-	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES (?, ?, ?)", taskID, label, path); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES (?, ?, ?)", taskID, label, path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO worktrees (id, task_id, repo, repo_name, name, path, created_at)
+	if _, err := st.DB.Exec(`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, taskID, "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestKeepsTheLastTwentyRunsAndTheirLogs(t *testing.T) {
 		}
 	}
 	var n int
-	if err := f.st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs WHERE worktree_id = ?", f.ws.ID).Scan(&n); err != nil {
+	if err := f.st.DB.QueryRow("SELECT COUNT(*) FROM setup_run WHERE worktree_id = ?", f.ws.ID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 20 {
@@ -284,7 +284,7 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 	add := func(name string) *Target { return addWorktree(t, f.st, name, t.TempDir()) }
 	number := func(w *Target) int {
 		var n int
-		if err := f.st.DB.QueryRow(`SELECT COALESCE(number, 0) FROM tasks WHERE id = ?`, w.TaskID).Scan(&n); err != nil {
+		if err := f.st.DB.QueryRow(`SELECT COALESCE(number, 0) FROM task WHERE id = ?`, w.TaskID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -306,13 +306,13 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 		t.Fatalf("numbers = %d, %d, want 1 and 2 kept across reruns", number(f.ws), number(second))
 	}
 	// What wisp remove does to the first worktree's rows.
-	if _, err := f.st.DB.Exec(`DELETE FROM setup_runs WHERE worktree_id = ?`, f.ws.ID); err != nil {
+	if _, err := f.st.DB.Exec(`DELETE FROM setup_run WHERE worktree_id = ?`, f.ws.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.DB.Exec(`DELETE FROM worktrees WHERE id = ?`, f.ws.ID); err != nil {
+	if _, err := f.st.DB.Exec(`DELETE FROM worktree WHERE id = ?`, f.ws.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.DB.Exec(`DELETE FROM tasks WHERE id = ?`, f.ws.TaskID); err != nil {
+	if _, err := f.st.DB.Exec(`DELETE FROM task WHERE id = ?`, f.ws.TaskID); err != nil {
 		t.Fatal(err)
 	}
 	third := add("third")

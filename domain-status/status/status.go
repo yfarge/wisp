@@ -166,7 +166,7 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
 	var cur, reason, since sql.NullString
-	err = tx.QueryRow(`SELECT status, reason, status_since FROM panes WHERE id = ?`, c.PaneID).Scan(&cur, &reason, &since)
+	err = tx.QueryRow(`SELECT status, reason, status_since FROM pane WHERE id = ?`, c.PaneID).Scan(&cur, &reason, &since)
 	if c.Expect != nil && !c.Expect.matches(Status(cur.String), since.String) {
 		return false, nil // changed since it was read
 	}
@@ -195,13 +195,13 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 
 	now := sqlite.Now()
 	seen := c.Status != Done
-	if _, err := tx.Exec(`UPDATE panes SET status = ?, reason = ?, status_since = ?, seen = ?,
+	if _, err := tx.Exec(`UPDATE pane SET status = ?, reason = ?, status_since = ?, seen = ?,
 		agent = COALESCE(?, agent) WHERE id = ?`,
 		nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), now, seen, nullIfEmpty(c.Agent), c.PaneID); err != nil {
 		return false, err
 	}
 	if _, err := tx.Exec(`INSERT INTO status_events (pane_id, at, from_status, to_status, reason, source, task)
-		VALUES (?, ?, ?, ?, ?, ?, (SELECT t.tmux_name FROM panes p JOIN tasks t ON t.id = p.task_id WHERE p.id = ?))`,
+		VALUES (?, ?, ?, ?, ?, ?, (SELECT t.tmux_name FROM pane p JOIN task t ON t.id = p.task_id WHERE p.id = ?))`,
 		c.PaneID, now, nullIfEmpty(string(from)), nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), c.Source, c.PaneID); err != nil {
 		return false, err
 	}
@@ -263,7 +263,7 @@ func Detach(st *sqlite.Store, paneID, source string) error {
 func query(st *sqlite.Store, where string, args ...any) ([]*Pane, error) {
 	rows, err := st.DB.Query(`SELECT id, task_id, COALESCE(tmux_pane, ''), COALESCE(window, ''),
 		COALESCE(agent, ''), COALESCE(status, ''), COALESCE(reason, ''), COALESCE(status_since, ''), seen
-		FROM panes `+where, args...)
+		FROM pane `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +310,7 @@ type Entry struct {
 // each oldest first.
 func Queue(st *sqlite.Store) ([]Entry, error) {
 	rows, err := st.DB.Query(`SELECT s.tmux_name, p.status, COALESCE(p.reason, ''), p.status_since, p.tmux_pane
-		FROM panes p JOIN tasks s ON s.id = p.task_id
+		FROM pane p JOIN task s ON s.id = p.task_id
 		WHERE p.status IN ('needs_you', 'done') AND p.tmux_pane IS NOT NULL
 		ORDER BY p.status_since`)
 	if err != nil {

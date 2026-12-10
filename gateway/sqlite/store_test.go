@@ -49,7 +49,7 @@ func TestOpenUsesThePathAsItIs(t *testing.T) {
 			t.Errorf("%s: %v", dir, err)
 			continue
 		}
-		if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
 			t.Errorf("%s: %v", dir, err)
 		}
 		st.Close()
@@ -104,7 +104,7 @@ func TestOpenRecordsEachMigrationOnce(t *testing.T) {
 	defer st.Close()
 
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migrations").Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migration").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != len(migrations) {
@@ -118,7 +118,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	for _, table := range []string{"tasks", "worktrees", "panes", "status_events", "setup_runs"} {
+	for _, table := range []string{"task", "worktree", "pane", "status_events", "setup_run"} {
 		var name string
 		err := st.DB.QueryRow("SELECT name FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&name)
 		if err != nil {
@@ -133,7 +133,7 @@ func TestOpenRefusesDatabaseFromNewerBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO migrations (id, name, applied_at) VALUES (999, 'from-the-future', 'x')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO migration (id, name, applied_at) VALUES (999, 'from-the-future', 'x')"); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -155,7 +155,7 @@ func TestOpenRefusesMismatchedMigrationName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("UPDATE migrations SET name = 'something-else' WHERE id = 1"); err != nil {
+	if _, err := st.DB.Exec("UPDATE migration SET name = 'something-else' WHERE id = 1"); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -197,11 +197,11 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO tasks (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, tmux_name, folder) VALUES ('s1', 'a', '/a')"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200; i++ {
-		if _, err := st.DB.Exec("INSERT INTO panes (id, task_id, title) VALUES (?, 's1', ?)", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
+		if _, err := st.DB.Exec("INSERT INTO pane (id, task_id, title) VALUES (?, 's1', ?)", qid.NewDisplayID(), strings.Repeat("x", 500)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -260,7 +260,7 @@ func TestNewerSchemaWhenAnotherBuildAddedAMigration(t *testing.T) {
 	if st.NewerSchema() {
 		t.Error("NewerSchema on a database this build wrote")
 	}
-	if _, err := st.DB.Exec(`INSERT INTO migrations (id, name, applied_at) VALUES (999, 'from a newer ws', ?)`, Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO migration (id, name, applied_at) VALUES (999, 'from a newer ws', ?)`, Now()); err != nil {
 		t.Fatal(err)
 	}
 	if !st.NewerSchema() {
@@ -290,7 +290,7 @@ func TestMigration2RenamesSessionsAndWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	for _, table := range []string{"tasks", "worktrees"} {
+	for _, table := range []string{"task", "worktree"} {
 		if !tableExists(st, table) {
 			t.Errorf("no table %s", table)
 		}
@@ -300,7 +300,7 @@ func TestMigration2RenamesSessionsAndWorkspaces(t *testing.T) {
 			t.Errorf("table %s still there", table)
 		}
 	}
-	if !columnExists(st, "worktrees", "task_id") || !columnExists(st, "panes", "task_id") {
+	if !columnExists(st, "worktree", "task_id") || !columnExists(st, "pane", "task_id") {
 		t.Error("worktrees and panes should both have a task_id column")
 	}
 }
@@ -333,14 +333,14 @@ func TestMigration2KeepsTheRows(t *testing.T) {
 	defer st.Close()
 	var tmux string
 	var number int
-	if err := st.DB.QueryRow("SELECT tmux_name, number FROM tasks WHERE id = 's1'").Scan(&tmux, &number); err != nil || tmux != "backend/a" || number != 7 {
+	if err := st.DB.QueryRow("SELECT tmux_name, number FROM task WHERE id = 's1'").Scan(&tmux, &number); err != nil || tmux != "backend/a" || number != 7 {
 		t.Errorf("task row = %q, %d, %v", tmux, number, err)
 	}
 	var taskID string
-	if err := st.DB.QueryRow("SELECT task_id FROM worktrees WHERE id = 'w1'").Scan(&taskID); err != nil || taskID != "s1" {
+	if err := st.DB.QueryRow("SELECT task_id FROM worktree WHERE id = 'w1'").Scan(&taskID); err != nil || taskID != "s1" {
 		t.Errorf("worktree task_id = %q, %v", taskID, err)
 	}
-	if err := st.DB.QueryRow("SELECT task_id FROM panes WHERE id = 'p1'").Scan(&taskID); err != nil || taskID != "s1" {
+	if err := st.DB.QueryRow("SELECT task_id FROM pane WHERE id = 'p1'").Scan(&taskID); err != nil || taskID != "s1" {
 		t.Errorf("pane task_id = %q, %v", taskID, err)
 	}
 }
@@ -379,24 +379,120 @@ func TestMigration6RenamesSetupRunsWorkspaceIDAndKeepsTheRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if columnExists(st, "setup_runs", "workspace_id") || !columnExists(st, "setup_runs", "worktree_id") {
-		t.Error("setup_runs.workspace_id wasn't renamed to worktree_id")
+	if columnExists(st, "setup_run", "workspace_id") || !columnExists(st, "setup_run", "worktree_id") {
+		t.Error("setup_run.workspace_id wasn't renamed to worktree_id")
 	}
 	if indexExists(st, "setup_runs_workspace") || !indexExists(st, "setup_runs_worktree") {
-		t.Error("the setup_runs index wasn't renamed to setup_runs_worktree")
+		t.Error("the setup_run index wasn't renamed to setup_runs_worktree")
 	}
 	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs WHERE worktree_id = 'w1'").Scan(&n); err != nil || n != 2 {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_run WHERE worktree_id = 'w1'").Scan(&n); err != nil || n != 2 {
 		t.Errorf("setup runs of w1 = %d, %v; want both kept", n, err)
 	}
 	// The foreign key still follows the worktree: deleting it deletes its runs.
-	if _, err := st.DB.Exec("DELETE FROM worktrees WHERE id = 'w1'"); err != nil {
+	if _, err := st.DB.Exec("DELETE FROM worktree WHERE id = 'w1'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_runs").Scan(&n); err != nil {
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM setup_run").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
 		t.Errorf("%d setup runs left after their worktree was deleted", n)
+	}
+}
+
+// openAt builds a store at migration n, then restores the full list.
+func openAt(t *testing.T, p string, n int) *Store {
+	t.Helper()
+	all := migrations
+	migrations = all[:n]
+	defer func() { migrations = all }()
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func execAll(t *testing.T, st *Store, stmts ...string) {
+	t.Helper()
+	for _, q := range stmts {
+		if _, err := st.DB.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+}
+
+func TestMigration9GivesTablesSingularNames(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st,
+		"INSERT INTO tasks (id, tmux_name, folder, number) VALUES ('t1', 'backend/a', '/wt/a', 7)",
+		`INSERT INTO worktrees (id, task_id, repo, repo_name, name, path, created_at)
+			VALUES ('w1', 't1', 'github.com/x/backend', 'backend', 'a', '/wt/a', 'now')`,
+		"INSERT INTO panes (id, task_id, title) VALUES ('p1', 't1', 'a title')",
+		"INSERT INTO events (at, kind, task, actor) VALUES ('now', 'task_created', 'a', 'user')",
+		"INSERT INTO setup_runs (worktree_id, started_at, log_path) VALUES ('w1', 'now', '/logs/1.log')",
+	)
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, table := range []string{"task", "worktree", "pane", "event", "setup_run", "migration"} {
+		if !tableExists(st, table) {
+			t.Errorf("no table %s", table)
+		}
+	}
+	for _, table := range []string{"tasks", "worktrees", "panes", "events", "setup_runs", "migrations"} {
+		if tableExists(st, table) {
+			t.Errorf("table %s still there", table)
+		}
+	}
+	for table, want := range map[string]int{"task": 1, "worktree": 1, "pane": 1, "event": 1, "setup_run": 1} {
+		var n int
+		if err := st.DB.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil || n != want {
+			t.Errorf("rows in %s = %d, %v; want %d", table, n, err, want)
+		}
+	}
+	rows, err := st.DB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows.Next() {
+		t.Error("foreign_key_check reports a violation after the rename")
+	}
+	rows.Close()
+	for _, table := range []string{"worktree", "pane"} {
+		var parent string
+		if err := st.DB.QueryRow("SELECT \"table\" FROM pragma_foreign_key_list(?) WHERE \"from\" = 'task_id'", table).Scan(&parent); err != nil || parent != "task" {
+			t.Errorf("%s.task_id references %q, %v; want task", table, parent, err)
+		}
+	}
+	var parent string
+	if err := st.DB.QueryRow(`SELECT "table" FROM pragma_foreign_key_list('setup_run') WHERE "from" = 'worktree_id'`).Scan(&parent); err != nil || parent != "worktree" {
+		t.Errorf("setup_run.worktree_id references %q, %v; want worktree", parent, err)
+	}
+}
+
+func TestOpenMovesTheRunnersTable(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 8)
+	execAll(t, st, "ALTER TABLE migration RENAME TO migrations")
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if tableExists(st, "migrations") || !tableExists(st, "migration") {
+		t.Error("the runner's table should be called migration")
+	}
+	var n int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM migration").Scan(&n); err != nil || n != len(migrations) {
+		t.Errorf("history rows = %d, %v; want %d, with the old ones kept", n, err, len(migrations))
 	}
 }

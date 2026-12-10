@@ -55,7 +55,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	}
 	var cmd, cwd string
 	var owner int
-	if err := st.DB.QueryRow("SELECT resume_command, resume_cwd, owner_pid FROM panes WHERE id = 'p1'").Scan(&cmd, &cwd, &owner); err != nil {
+	if err := st.DB.QueryRow("SELECT resume_command, resume_cwd, owner_pid FROM pane WHERE id = 'p1'").Scan(&cmd, &cwd, &owner); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(cmd, `"--resume","s1"`) || cwd != "/wt/a" || owner != 42 {
@@ -98,7 +98,7 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 		return []string{"claude"}, "t0"
 	})
 	var cmd string
-	if err := st.DB.QueryRow("SELECT COALESCE(resume_command, '') FROM panes WHERE id = 'p1'").Scan(&cmd); err != nil {
+	if err := st.DB.QueryRow("SELECT COALESCE(resume_command, '') FROM pane WHERE id = 'p1'").Scan(&cmd); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(cmd, `"--resume","s1"`) {

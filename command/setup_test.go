@@ -147,7 +147,7 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 	st := s.store()
 	defer st.Close()
 	var id string
-	if err := st.DB.QueryRow(`SELECT id FROM tasks WHERE tmux_name = 'ENG-1'`).Scan(&id); err != nil {
+	if err := st.DB.QueryRow(`SELECT id FROM task WHERE tmux_name = 'ENG-1'`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "display id "+id+"\n") {

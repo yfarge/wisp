@@ -215,7 +215,7 @@ func gitRefExists(repoDir, ref string) bool {
 
 // sessionTranscripts lists the conversation files of the session's panes.
 func sessionTranscripts(st *sqlite.Store, sessionID string) []string {
-	rows, err := st.DB.Query(`SELECT DISTINCT transcript_path FROM panes
+	rows, err := st.DB.Query(`SELECT DISTINCT transcript_path FROM pane
 		WHERE task_id = ? AND COALESCE(transcript_path, '') != ''`, sessionID)
 	if err != nil {
 		return nil

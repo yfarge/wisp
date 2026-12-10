@@ -22,7 +22,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.DB.Exec(`INSERT INTO tasks (id, tmux_name, folder) VALUES ('t1', 'feat', ?)`, t.TempDir()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, tmux_name, folder) VALUES ('t1', 'feat', ?)`, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st, taskID: "t1"}
@@ -30,7 +30,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO panes (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)`,
+	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, task_id, tmux_pane, window) VALUES (?, ?, ?, ?)`,
 		id, f.taskID, tmuxPane, window); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 
 func (f *fixture) setStatus(t *testing.T, id, status string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`UPDATE panes SET status = ? WHERE id = ?`, status, id); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE pane SET status = ? WHERE id = ?`, status, id); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -71,10 +71,10 @@ func TestListListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 	f.register(t, "gone", "%3", "@1")
 	f.setStatus(t, "a", "working")
 	f.setStatus(t, "gone", "done")
-	if _, err := f.st.DB.Exec(`UPDATE panes SET tmux_pane = NULL WHERE id = 'gone'`); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE pane SET tmux_pane = NULL WHERE id = 'gone'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.DB.Exec(`UPDATE panes SET reason = 'question', seen = 1, agent = 'claude',
+	if _, err := f.st.DB.Exec(`UPDATE pane SET reason = 'question', seen = 1, agent = 'claude',
 		status_since = ? WHERE id = 'a'`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
 	}

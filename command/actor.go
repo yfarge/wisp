@@ -45,7 +45,7 @@ func currentActor(st *sqlite.Store) actor.Actor {
 	if a.Pane == "" {
 		return a
 	}
-	err := st.DB.QueryRow(`SELECT t.tmux_name FROM panes p JOIN tasks t ON t.id = p.task_id
+	err := st.DB.QueryRow(`SELECT t.tmux_name FROM pane p JOIN task t ON t.id = p.task_id
 		WHERE p.id = ?`, a.Pane).Scan(&a.Task)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		logErr("reading the acting pane's task", err) // the event records without a task

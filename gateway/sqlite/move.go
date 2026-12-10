@@ -111,11 +111,17 @@ func moveLogPaths(dbPath, oldLogs, newLogs string) error {
 		return err
 	}
 	defer db.Close()
-	var tables int
-	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'setup_runs'").Scan(&tables); err != nil || tables == 0 {
-		return err // an empty database: no runs
+	// The copied database may not be migrated yet: its table is still
+	// setup_runs until migration 9 renames it.
+	var table string
+	err = db.QueryRow("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('setup_run', 'setup_runs')").Scan(&table)
+	if err == sql.ErrNoRows {
+		return nil // an empty database: no runs
 	}
-	rows, err := db.Query("SELECT id, log_path FROM setup_runs")
+	if err != nil {
+		return err
+	}
+	rows, err := db.Query("SELECT id, log_path FROM " + table)
 	if err != nil {
 		return err
 	}
@@ -136,7 +142,7 @@ func moveLogPaths(dbPath, oldLogs, newLogs string) error {
 		return err
 	}
 	for id, path := range moved {
-		if _, err := db.Exec("UPDATE setup_runs SET log_path = ? WHERE id = ?", path, id); err != nil {
+		if _, err := db.Exec("UPDATE "+table+" SET log_path = ? WHERE id = ?", path, id); err != nil {
 			return err
 		}
 	}

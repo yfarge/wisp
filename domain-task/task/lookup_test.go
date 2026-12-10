@@ -9,7 +9,7 @@ import (
 func TestGetAndFindTask(t *testing.T) {
 	st := testStore(t)
 	w := mustCreate(t, st, newWorktree("backend", "feat"))
-	if _, err := st.DB.Exec("UPDATE tasks SET number = 7 WHERE id = ?", w.TaskID); err != nil {
+	if _, err := st.DB.Exec("UPDATE task SET number = 7 WHERE id = ?", w.TaskID); err != nil {
 		t.Fatal(err)
 	}
 
