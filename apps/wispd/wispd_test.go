@@ -482,3 +482,30 @@ func TestRunLogsAFailureToStartOnce(t *testing.T) {
 		t.Errorf("the failure was logged %d times, want 1:\n%s", n, l)
 	}
 }
+
+// A lock that won't release after serving is logged once, after the stop line.
+func TestRunLogsAFailedReleaseOnce(t *testing.T) {
+	old := releaseLock
+	t.Cleanup(func() { releaseLock = old })
+	releaseLock = func(i *instance.Instance) error {
+		_ = old(i)
+		return errors.New("release wispd's lock: bad file descriptor")
+	}
+
+	p := clienttest.Paths(t)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	r := start(t, opts)
+	r.cancel()
+	err := r.result(t)
+	if err == nil || !strings.Contains(err.Error(), "bad file descriptor") {
+		t.Fatalf("Run = %v, want the release error", err)
+	}
+	if n := l.count("bad file descriptor"); n != 1 {
+		t.Errorf("the release error was logged %d times, want 1:\n%s", n, l)
+	}
+	if n := l.count("wispd stopped"); n != 1 {
+		t.Errorf("the stop line was logged %d times, want 1:\n%s", n, l)
+	}
+}

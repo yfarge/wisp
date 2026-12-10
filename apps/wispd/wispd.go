@@ -108,6 +108,9 @@ var ownerOf = func(fi os.FileInfo) (uint32, bool) {
 	return st.Uid, true
 }
 
+// releaseLock frees the lock when Run returns. The tests replace it.
+var releaseLock = (*instance.Instance).Release
+
 // Run: Paths.Check, the folder 0700 and the owner's, Acquire, Listen, serve;
 // drain and sweep the spool at start and every DrainEvery; watch Exe and the
 // socket file every WatchEvery. Returns nil when ctx ends, ErrRunning when
@@ -137,7 +140,10 @@ func Run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 	defer func() {
-		if relErr := inst.Release(); relErr != nil {
+		if relErr := releaseLock(inst); relErr != nil {
+			if started { // the stop line is already logged; before that, the start failure carries it
+				opts.Logf("%v", relErr)
+			}
 			err = errors.Join(err, relErr)
 		}
 	}()
