@@ -318,6 +318,20 @@ func TestRemovingATaskRunsEachTeardownOnce(t *testing.T) {
 	}
 }
 
+// The config's warnings print once for a remove, however many worktrees
+// the task has.
+func TestRemovingATaskWarnsAboutTheConfigOnce(t *testing.T) {
+	s := taskSandbox(t, "[hooks]\nbefore-worktree-remove = [\"true\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+
+	out, err := s.wisp(s.home, "remove", "--force", "ENG-1")
+	if err != nil {
+		t.Fatalf("wisp remove ENG-1: %v\n%s", err, out)
+	}
+	if n := strings.Count(out, "wisp: config: before-worktree-remove is now teardown"); n != 1 {
+		t.Errorf("the warning printed %d times, want once:\n%s", n, out)
+	}
+}
+
 // goneWorktree makes backend/feat and then deletes its worktree folder by
 // hand, as prune's "worktree gone" finds it.
 func goneWorktree(t *testing.T) *sandbox {

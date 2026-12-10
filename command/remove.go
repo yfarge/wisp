@@ -113,7 +113,7 @@ func RunRemove(args []string) {
 		return
 	}
 	for _, w := range targets {
-		cleanup(w.Address(), deleteBranch)
+		cleanup(cfg, w.Address(), deleteBranch)
 	}
 }
 
@@ -228,12 +228,13 @@ func RunCleanup(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp _cleanup <name>… [--delete-branch]")
 		os.Exit(1)
 	}
+	cfg := loadConfig()
 	for _, name := range args {
 		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), name)
 		onFatal = func(msg string) {
 			_ = tmux.ShowMessageUntilKey("", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
 		}
-		cleanup(name, deleteBranch)
+		cleanup(cfg, name, deleteBranch)
 	}
 }
 
@@ -246,10 +247,9 @@ func spawnCleanup(names []string, flags []string) {
 	fmt.Printf("wisp: finishing in the background (log: %s)\n", cleanupLog())
 }
 
-func cleanup(name string, deleteBranch bool) {
+func cleanup(cfg *config.Config, name string, deleteBranch bool) {
 	st := openStore()
 	defer st.Close()
-	cfg := loadConfig()
 	ws := mustWorktree(st, cfg, name)
 	// Before the session goes, and with it the pane this may run in.
 	by := currentActor(st)
