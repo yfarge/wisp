@@ -15,12 +15,14 @@ graph TD
   apps/picker --> client
   apps/picker --> common/*
   apps/picker --> wire
+  apps/wispd --> client
   apps/wispd --> common/*
   apps/wispd --> domain-*
   apps/wispd --> gateway/*
   apps/wispd --> wire
   client --> common/*
   client --> wire
+  command --> client
   command --> common/*
   command --> config
   command --> domain-agent
@@ -34,6 +36,7 @@ graph TD
   command --> domain-worktree
   command --> gateway/claude
   command --> gateway/git
+  command --> gateway/launchd
   command --> gateway/notify
   command --> gateway/process
   command --> gateway/scripts
@@ -43,6 +46,7 @@ graph TD
   command --> pick
   command --> skill
   command --> taskhook
+  command --> wire
   common/*
   config --> domain-agent
   config --> domain-platform-config
@@ -113,6 +117,7 @@ graph TD
   domain-worktree --> domain-repo
   gateway/* --> common/*
   log
+  main --> apps/wispd
   main --> command
   main --> log
   pick --> domain-agent

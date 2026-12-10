@@ -1,0 +1,537 @@
+package wispd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"wisp/apps/wispd/internal/instance"
+	"wisp/lib/client"
+	"wisp/lib/client/clienttest"
+	"wisp/lib/client/spool"
+	"wisp/lib/wire"
+)
+
+const (
+	tick = 20 * time.Millisecond
+	wait = 2 * time.Second
+)
+
+// logs collects a daemon's log lines.
+type logs struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logs) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+}
+
+func (l *logs) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
+func options(t *testing.T, p client.Paths) Options {
+	t.Helper()
+	l := &logs{}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("wispd's log:\n%s", l)
+		}
+	})
+	return Options{
+		Paths:      p,
+		Build:      "b-test",
+		UID:        os.Getuid(),
+		PID:        os.Getpid(),
+		WatchEvery: tick,
+		DrainEvery: tick,
+		LockWait:   tick,
+		Logf:       l.logf,
+	}
+}
+
+// running is a Run in the background.
+type running struct {
+	cancel context.CancelFunc
+	done   chan error
+}
+
+// start runs opts until the test ends, and returns once it serves.
+func start(t *testing.T, opts Options) *running {
+	t.Helper()
+	ready := make(chan struct{})
+	prev := opts.Ready
+	opts.Ready = func() {
+		if prev != nil {
+			prev()
+		}
+		close(ready)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &running{cancel: cancel, done: make(chan error, 1)}
+	go func() { r.done <- Run(ctx, opts) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-r.done:
+			_ = err // a test that cares checks it with result
+		case <-time.After(wait):
+			t.Error("Run didn't return after the test ended")
+		}
+	})
+	select {
+	case <-ready:
+	case err := <-r.done:
+		r.done <- err
+		t.Fatalf("Run returned before it served: %v", err)
+	case <-time.After(wait):
+		t.Fatal("Run didn't serve within 2 s")
+	}
+	return r
+}
+
+// result waits for Run to return.
+func (r *running) result(t *testing.T) error {
+	t.Helper()
+	select {
+	case err := <-r.done:
+		r.done <- err // for the cleanup
+		return err
+	case <-time.After(wait):
+		t.Fatal("Run didn't return within 2 s")
+		return nil
+	}
+}
+
+func healthy(t *testing.T, socket string) bool {
+	t.Helper()
+	return client.New(socket).Up(context.Background(), client.CommandBudget)
+}
+
+func TestRunServesUntilItsContextEnds(t *testing.T) {
+	p := clienttest.Paths(t)
+	r := start(t, options(t, p))
+	if !healthy(t, p.Socket) {
+		t.Fatal("health didn't answer once Run served")
+	}
+	r.cancel()
+	if err := r.result(t); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the socket file is still there: %v", err)
+	}
+	i, err := instance.Acquire(p.Lock)
+	if err != nil {
+		t.Fatalf("the lock is still held: %v", err)
+	}
+	_ = i.Release()
+}
+
+func TestASecondRunIsErrRunningAndTheFirstKeepsServing(t *testing.T) {
+	p := clienttest.Paths(t)
+	start(t, options(t, p))
+	before, err := os.Lstat(p.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = Run(context.Background(), options(t, p))
+	if !errors.Is(err, ErrRunning) {
+		t.Fatalf("second Run = %v, want ErrRunning", err)
+	}
+	after, err := os.Lstat(p.Socket)
+	if err != nil || !os.SameFile(before, after) {
+		t.Errorf("the second Run touched the socket file: %v", err)
+	}
+	if !healthy(t, p.Socket) {
+		t.Error("the first stopped answering health")
+	}
+}
+
+// After launchd boots a daemon out, the one it starts next can find the old
+// one still holding the lock while it stops. Run waits LockWait for it.
+func TestRunTakesALockReleasedWithinLockWait(t *testing.T) {
+	p := clienttest.Paths(t)
+	old, err := instance.Acquire(p.Lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		released <- old.Release()
+	}()
+
+	opts := options(t, p)
+	opts.LockWait = wait
+	start(t, opts)
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+	if !healthy(t, p.Socket) {
+		t.Fatal("health didn't answer once Run took the lock")
+	}
+}
+
+func TestRunAfterACrashServesOnTheStaleSocket(t *testing.T) {
+	p := clienttest.Paths(t)
+	if err := os.Chmod(p.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: p.Socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	_ = stale.Close()
+
+	start(t, options(t, p))
+	if !healthy(t, p.Socket) {
+		t.Fatal("health didn't answer on the stale socket's path")
+	}
+}
+
+func TestRunRefusesAStateFolderAnotherUserOwns(t *testing.T) {
+	old := ownerOf
+	t.Cleanup(func() { ownerOf = old })
+	ownerOf = func(os.FileInfo) (uint32, bool) { return uint32(os.Getuid()) + 1, true }
+
+	p := clienttest.Paths(t)
+	err := Run(context.Background(), options(t, p))
+	if err == nil || errors.Is(err, ErrRunning) {
+		t.Fatalf("Run = %v, want a refusal", err)
+	}
+	if !strings.Contains(err.Error(), p.Dir) {
+		t.Errorf("error %q doesn't name %s", err, p.Dir)
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Run made a socket: %v", err)
+	}
+}
+
+func envelope(t *testing.T) wire.HookEnvelope {
+	t.Helper()
+	e, err := wire.NewEnvelope("claude", "Stop", []byte(`{"n":1}`), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func openSpool(t *testing.T, p client.Paths) *spool.Spool {
+	t.Helper()
+	s, err := spool.Open(p.Spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// applied records the envelope ids an applier was handed.
+type applied struct {
+	mu  sync.Mutex
+	ids map[string]bool
+}
+
+func (a *applied) apply(_ context.Context, envs []wire.HookEnvelope) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, e := range envs {
+		a.ids[e.ID] = true
+	}
+	return nil
+}
+
+func (a *applied) has(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.ids[id]
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(wait)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("after 2 s, %s", what)
+		}
+		time.Sleep(tick / 4)
+	}
+}
+
+func TestRunDrainsTheSpoolAtStartAndOnItsTimer(t *testing.T) {
+	p := clienttest.Paths(t)
+	s := openSpool(t, p)
+	early := []wire.HookEnvelope{envelope(t), envelope(t)}
+	for _, e := range early {
+		if err := s.Put(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := &applied{ids: map[string]bool{}}
+	opts := options(t, p)
+	opts.Apply = a.apply
+	var atReady []bool
+	opts.Ready = func() {
+		for _, e := range early {
+			atReady = append(atReady, a.has(e.ID))
+		}
+	}
+	start(t, opts)
+	for i, ok := range atReady {
+		if !ok {
+			t.Errorf("envelope %d, spooled before Run, wasn't applied before it served", i)
+		}
+	}
+
+	late := envelope(t)
+	if err := s.Put(late); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "an envelope spooled while Run serves wasn't applied", func() bool { return a.has(late.ID) })
+	eventually(t, "new/ still holds applied envelopes", func() bool {
+		c, err := s.Count()
+		return err == nil && c.New == 0
+	})
+}
+
+func TestRunWithoutAnApplierLeavesTheSpoolAlone(t *testing.T) {
+	p := clienttest.Paths(t)
+	s := openSpool(t, p)
+	kept := envelope(t)
+	if err := s.Put(kept); err != nil {
+		t.Fatal(err)
+	}
+	// A hook killed mid-write leaves its file in tmp/.
+	stale := filepath.Join(p.Spool, "tmp", envelope(t).ID+".json")
+	if err := os.WriteFile(stale, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	start(t, options(t, p))
+	eventually(t, "the stale tmp/ file wasn't swept", func() bool {
+		_, err := os.Lstat(stale)
+		return errors.Is(err, os.ErrNotExist)
+	})
+	time.Sleep(5 * tick)
+	if _, err := os.Stat(filepath.Join(p.Spool, "new", kept.ID+".json")); err != nil {
+		t.Errorf("new/ lost its file without an applier: %v", err)
+	}
+}
+
+func TestRunRestartsWhenItsExecutableChanges(t *testing.T) {
+	p := clienttest.Paths(t)
+	exe := filepath.Join(t.TempDir(), "wisp")
+	if err := os.WriteFile(exe, []byte("build 1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	opts := options(t, p)
+	opts.Exe = exe
+	r := start(t, opts)
+	time.Sleep(2 * tick) // a few ticks with nothing changed
+
+	if err := os.WriteFile(exe, []byte("build 2, longer"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.result(t); !errors.Is(err, ErrRestart) {
+		t.Fatalf("Run = %v, want ErrRestart", err)
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the socket file is still there: %v", err)
+	}
+}
+
+func TestRunRestartsWhenItsSocketIsRemoved(t *testing.T) {
+	p := clienttest.Paths(t)
+	r := start(t, options(t, p))
+	time.Sleep(2 * tick)
+	if err := os.Remove(p.Socket); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.result(t); !errors.Is(err, ErrRestart) {
+		t.Fatalf("Run = %v, want ErrRestart", err)
+	}
+}
+
+// A socket file put in place of the daemon's is someone else's: the daemon
+// restarts and leaves it.
+func TestRunRestartsWhenItsSocketIsReplacedAndLeavesTheNewOne(t *testing.T) {
+	p := clienttest.Paths(t)
+	r := start(t, options(t, p))
+	if err := os.Remove(p.Socket); err != nil {
+		t.Fatal(err)
+	}
+	other, err := net.ListenUnix("unix", &net.UnixAddr{Name: p.Socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := r.result(t); !errors.Is(err, ErrRestart) {
+		t.Fatalf("Run = %v, want ErrRestart", err)
+	}
+	if _, err := os.Lstat(p.Socket); err != nil {
+		t.Errorf("Run removed a socket it didn't make: %v", err)
+	}
+}
+
+func TestExitCode(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want int
+	}{
+		{nil, 0},
+		{ErrRunning, 0},
+		{fmt.Errorf("start: %w", ErrRunning), 0},
+		{ErrRestart, wire.ExitRestart},
+		{errors.New("disk full"), 1},
+	} {
+		if got := ExitCode(c.err); got != c.want {
+			t.Errorf("ExitCode(%v) = %d, want %d", c.err, got, c.want)
+		}
+	}
+	if wire.ExitRestart != 75 {
+		t.Errorf("wire.ExitRestart = %d, want 75", wire.ExitRestart)
+	}
+}
+
+func TestDefaultOptionsUseTheStateFolderAndThisBuild(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", state)
+	opts, err := DefaultOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := client.PathsIn(filepath.Join(state, "wisp")); opts.Paths != want {
+		t.Errorf("Paths = %+v, want %+v", opts.Paths, want)
+	}
+	if opts.Build != wire.ThisBuild() || opts.UID != os.Getuid() || opts.PID != os.Getpid() {
+		t.Errorf("Build, UID, PID = %q, %d, %d", opts.Build, opts.UID, opts.PID)
+	}
+	if opts.Exe == "" || !filepath.IsAbs(opts.Exe) {
+		t.Errorf("Exe = %q, want this executable's absolute path", opts.Exe)
+	}
+	if opts.WatchEvery != 10*time.Second || opts.DrainEvery != 2*time.Second || opts.SweepAfter != time.Hour || opts.LockWait != 2*time.Second {
+		t.Errorf("WatchEvery, DrainEvery, SweepAfter, LockWait = %v, %v, %v, %v", opts.WatchEvery, opts.DrainEvery, opts.SweepAfter, opts.LockWait)
+	}
+}
+
+// count is how many logged lines contain s.
+func (l *logs) count(s string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, line := range l.lines {
+		if strings.Contains(line, s) {
+			n++
+		}
+	}
+	return n
+}
+
+// A lasting error is logged once per step, even while two steps fail
+// together, and again when it returns after the step succeeded.
+func TestALastingSpoolErrorIsLoggedOnceForEachStep(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads a folder at mode 0")
+	}
+	p := clienttest.Paths(t)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	d := &daemon{opts: opts.withDefaults(), spool: openSpool(t, p)}
+	newDir, tmpDir := filepath.Join(p.Spool, "new"), filepath.Join(p.Spool, "tmp")
+	lock := func(mode os.FileMode) {
+		t.Helper()
+		for _, dir := range []string{newDir, tmpDir} {
+			if err := os.Chmod(dir, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(func() { lock(0o700) })
+	ctx := context.Background()
+
+	lock(0)
+	for range 5 {
+		d.drain(ctx)
+	}
+	if c, s := l.count("count the spool"), l.count("sweep the spool"); c != 1 || s != 1 {
+		t.Fatalf("after 5 ticks with both failing, logged count %d and sweep %d times, want 1 each:\n%s", c, s, l)
+	}
+
+	lock(0o700)
+	d.drain(ctx)
+	lock(0)
+	for range 3 {
+		d.drain(ctx)
+	}
+	if c, s := l.count("count the spool"), l.count("sweep the spool"); c != 2 || s != 2 {
+		t.Errorf("after a success and the same errors again, logged count %d and sweep %d times, want 2 each:\n%s", c, s, l)
+	}
+}
+
+// Run logs an error that stops it starting, once: wisp _daemon adds no line of its own.
+func TestRunLogsAFailureToStartOnce(t *testing.T) {
+	p := clienttest.Paths(t)
+	if err := os.Chmod(p.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Socket, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	if err := Run(context.Background(), opts); err == nil {
+		t.Fatal("Run served over a regular file")
+	}
+	if n := l.count("is not a socket"); n != 1 {
+		t.Errorf("the failure was logged %d times, want 1:\n%s", n, l)
+	}
+}
+
+// A lock that won't release after serving is logged once, after the stop line.
+func TestRunLogsAFailedReleaseOnce(t *testing.T) {
+	old := releaseLock
+	t.Cleanup(func() { releaseLock = old })
+	releaseLock = func(i *instance.Instance) error {
+		_ = old(i)
+		return errors.New("release wispd's lock: bad file descriptor")
+	}
+
+	p := clienttest.Paths(t)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	r := start(t, opts)
+	r.cancel()
+	err := r.result(t)
+	if err == nil || !strings.Contains(err.Error(), "bad file descriptor") {
+		t.Fatalf("Run = %v, want the release error", err)
+	}
+	if n := l.count("bad file descriptor"); n != 1 {
+		t.Errorf("the release error was logged %d times, want 1:\n%s", n, l)
+	}
+	if n := l.count("wispd stopped"); n != 1 {
+		t.Errorf("the stop line was logged %d times, want 1:\n%s", n, l)
+	}
+}

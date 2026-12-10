@@ -2,9 +2,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
+	"wisp/apps/wispd"
 	"wisp/command"
 	"wisp/log"
 )
@@ -30,7 +35,7 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
 	"_notify": true, "_watch-agent": true, "_purge": true, "_cleanup": true,
-	"_hook": true, "_migrate": true,
+	"_hook": true, "_migrate": true, "_daemon": true,
 }
 
 // isBackground reports whether wisp runs for a hook or for Tab completion
@@ -42,10 +47,19 @@ func isBackground(args []string) bool {
 	return len(args) > 0 && background[args[0]]
 }
 
+// movesWsState reports whether the command first moves ws's old state.
+// wisp _daemon doesn't: it opens no database, and a failed move can end a
+// background command with os.Exit(0) before the daemon serves.
+func movesWsState(args []string) bool {
+	return len(args) == 0 || args[0] != "_daemon"
+}
+
 func main() {
 	filtered, verbose := takeVerbose(os.Args[1:])
 	log.Init(verbose)
-	command.MoveFromWs(isBackground(filtered))
+	if movesWsState(filtered) {
+		command.MoveFromWs(isBackground(filtered))
+	}
 	if command.HandleComplete() {
 		return
 	}
@@ -116,6 +130,10 @@ func main() {
 		command.RunCleanup(filtered[1:])
 	case "_migrate":
 		command.RunMigrateTask(filtered[1:])
+	case "daemon":
+		command.RunDaemon(filtered[1:])
+	case "_daemon":
+		os.Exit(runDaemon())
 	case "help", "--help", "-h":
 		printUsage()
 	default:
@@ -123,6 +141,22 @@ func main() {
 		printUsage()
 		os.Exit(1)
 	}
+}
+
+// runDaemon is wisp _daemon, which launchd runs: wispd, until SIGTERM or
+// SIGINT. It returns the process's exit code.
+func runDaemon() int {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logf := func(format string, args ...any) { logger.Info(fmt.Sprintf(format, args...)) }
+	opts, err := wispd.DefaultOptions()
+	if err != nil {
+		logger.Error(err.Error())
+		return wispd.ExitCode(err)
+	}
+	opts.Logf = logf
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	return wispd.ExitCode(wispd.Run(ctx, opts)) // Run logs its own errors
 }
 
 func printUsage() { fmt.Print(usage) }
@@ -152,6 +186,7 @@ Usage:
   wisp migrate [--yes] [--name <old>=<new>]…
   wisp db restore [backup]
   wisp completion <zsh|bash>
+  wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]
 
 Flags:
   -v         Verbose output (debug logging)
@@ -188,6 +223,9 @@ Commands:
              as the task y. Safe to run again
   completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
+  daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
+             uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
+             health and version
 
 A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
 of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.

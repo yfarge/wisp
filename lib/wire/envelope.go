@@ -1,0 +1,67 @@
+package wire
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const EnvelopeFormat = 1
+
+// HookEnvelope is one hook call, as sent to wispd or left in the spool.
+// It only gains optional fields; an incompatible change is a new format.
+type HookEnvelope struct {
+	Format  int             `json:"format"`
+	ID      string          `json:"id"`      // UUIDv7: the idempotency key and the spool file's name
+	At      time.Time       `json:"at"`      // when the hook ran; orders late events
+	Harness string          `json:"harness"` // claude
+	Event   string          `json:"event"`
+	Pane    string          `json:"pane,omitempty"` // $TMUX_PANE
+	PPID    int             `json:"ppid,omitempty"`
+	Cwd     string          `json:"cwd,omitempty"`
+	Agent   string          `json:"agent,omitempty"` // the agent id from WISP_AGENT, never its secret
+	Payload json.RawMessage `json:"payload"`
+}
+
+// NewEnvelope wraps a hook's payload with a fresh id. The payload must be JSON.
+func NewEnvelope(harness, event string, payload []byte, now time.Time) (HookEnvelope, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return HookEnvelope{}, fmt.Errorf("new envelope id: %w", err)
+	}
+	e := HookEnvelope{
+		Format:  EnvelopeFormat,
+		ID:      id.String(),
+		At:      now,
+		Harness: harness,
+		Event:   event,
+		Payload: json.RawMessage(payload),
+	}
+	if err := e.Valid(); err != nil {
+		return HookEnvelope{}, err
+	}
+	return e, nil
+}
+
+// Valid reports why the envelope can't be used, or nil.
+func (e HookEnvelope) Valid() error {
+	if e.Format != EnvelopeFormat {
+		return fmt.Errorf("envelope format %d is not %d", e.Format, EnvelopeFormat)
+	}
+	// One spelling only, lowercase with hyphens: the id names the spool file.
+	if id, err := uuid.Parse(e.ID); err != nil || id.Version() != 7 || id.String() != e.ID {
+		return fmt.Errorf("envelope id %q is not a UUIDv7 in lowercase with hyphens", e.ID)
+	}
+	if e.Harness == "" {
+		return fmt.Errorf("envelope has no harness")
+	}
+	if e.Event == "" {
+		return fmt.Errorf("envelope has no event")
+	}
+	if !json.Valid(e.Payload) {
+		return fmt.Errorf("envelope payload is not JSON")
+	}
+	return nil
+}

@@ -2,7 +2,7 @@
 # names leave that out: lib/domain-task is domain-task, lib/gateway/git is
 # gateway/git.
 allow:
-  apps/wispd: [domain-*, wire, gateway/*, common/*]
+  apps/wispd: [domain-*, wire, client, gateway/*, common/*]
   apps/cli: [wire, client, common/*]
   apps/hooks: [wire, client, common/*]
   apps/picker: [wire, client, common/*]
@@ -31,8 +31,8 @@ allow:
   tools/deplint: ['-']
 
   # legacy: today's packages, as they are; each stage shortens this list
-  main: [command, log]
-  command: [domain-agent, domain-session, domain-platform-events, domain-platform-policy, domain-repo, config, log, pick, domain-setup, skill, domain-status, domain-task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, common/*]
+  main: [command, log, apps/wispd]
+  command: [domain-agent, domain-session, domain-platform-events, domain-platform-policy, domain-repo, config, log, pick, domain-setup, skill, domain-status, domain-task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
   config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree]
   log: ['-']
   pick: [domain-agent, domain-status, domain-task, domain-worktree, gateway/git, gateway/sqlite, gateway/tmux]

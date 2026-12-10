@@ -28,6 +28,10 @@ func TestCompleteOffersCommandsThenNames(t *testing.T) {
 		{"wisp db restore ", nil}, // a backup's file name
 		{"wisp completion ", []string{"bash", "zsh"}},
 		{"wisp pane s", []string{"set-resume", "status"}},
+		{"wisp da", []string{"daemon"}},
+		{"wisp daemon ", []string{"install", "logs", "status", "uninstall"}},
+		{"wisp daemon install --", []string{"--dry-run"}},
+		{"wisp daemon logs -", []string{"--dry-run", "-f", "-n"}},
 	}
 	for _, c := range cases {
 		if got := complete(c.line, names); !reflect.DeepEqual(got, c.want) {
@@ -52,5 +56,16 @@ func TestCompletionScriptCompletesBothNames(t *testing.T) {
 	want := "autoload -U +X bashcompinit && bashcompinit && complete -C '/u/bin/wisp' wisp ws\n"
 	if got != want {
 		t.Errorf("script = %q, want %q", got, want)
+	}
+}
+
+// wisp _daemon is what launchd runs: Tab never offers it.
+func TestCompletionHidesTheDaemon(t *testing.T) {
+	for _, line := range []string{"wisp ", "wisp _", "wisp _d"} {
+		for _, s := range complete(line, nil) {
+			if s == "_daemon" {
+				t.Errorf("complete(%q) offers _daemon", line)
+			}
+		}
 	}
 }
