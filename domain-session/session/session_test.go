@@ -176,9 +176,24 @@ func TestMoveSnapshotDirsKeepsNamesWithoutAWindowRename(t *testing.T) {
 	if w := got.Snapshot.Windows[0]; w.Name != "w" || w.Panes[0].Dir != "/new" {
 		t.Errorf("window after the move = %+v", w)
 	}
-	// A session with no snapshot has nothing to move.
+	// An unknown session fails the move, as the task row it needs is missing.
 	other, _ := setup(t)
 	if _, err := MoveSnapshotDirs(other.DB, "none", func(string, bool) string { return "" }, nil, nil); err == nil {
 		t.Error("moving an unknown session's snapshot succeeded")
+	}
+}
+
+func TestMoveSnapshotDirsLeavesNoSnapshotAsNone(t *testing.T) {
+	st, id := setup(t)
+	agentPanes, err := MoveSnapshotDirs(st.DB, id, func(string, bool) string {
+		t.Error("moved a folder of a session with no snapshot")
+		return ""
+	}, func(string) bool { return true }, nil)
+	if err != nil || len(agentPanes) != 0 {
+		t.Fatalf("MoveSnapshotDirs = %v, %v; want no panes", agentPanes, err)
+	}
+	var snap *string
+	if err := st.DB.QueryRow("SELECT snapshot FROM tasks WHERE id = ?", id).Scan(&snap); err != nil || snap != nil {
+		t.Errorf("snapshot = %v (%v), want NULL", snap, err)
 	}
 }

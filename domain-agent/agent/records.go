@@ -169,6 +169,10 @@ func MoveResumeDirs(tx sqlite.Tx, sessionID string, move func(cwd string, paneID
 		}
 		cwds[id] = cwd
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
 	rows.Close()
 	for id, cwd := range cwds {
 		if _, err := tx.Exec("UPDATE panes SET resume_cwd = ? WHERE id = ?", move(cwd, id), id); err != nil {

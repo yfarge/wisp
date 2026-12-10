@@ -76,6 +76,10 @@ func Rename(tx sqlite.Tx, taskID, newName, newSession, oldFolder, newFolder stri
 		}
 		paths[id] = p
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
 	rows.Close()
 	for id, p := range paths {
 		if _, err := tx.Exec("UPDATE worktrees SET name = ?, path = ? WHERE id = ?", newName, MovePath(p, oldFolder, newFolder), id); err != nil {
