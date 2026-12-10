@@ -525,3 +525,35 @@ func TestTheLatestAgentIsTheOneThatLeftThePaneLast(t *testing.T) {
 		t.Errorf("restore reopened %s in Q, want A (%s), not B (%s)", got, a, b)
 	}
 }
+
+// The 5-second check finding a harness running keeps the pane's open
+// agent. In a pane with none, it starts as a resume of the conversation the
+// harness is in: a conversation whose agent ended reopens that agent.
+func TestStartFromTheCheckKeepsTheOpenAgentOrResumes(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "p1", "%1", "@1")
+	f.register(t, "p2", "%2", "@1")
+	quit := f.start(t, "p1", SourceStartup, "S")
+	f.converse(t, quit, "S", "")
+	other := f.start(t, "p2", SourceStartup, "T")
+	f.converse(t, other, "T", "")
+	for _, p := range []string{"p1", "p2"} {
+		if err := End(f.st, p, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := f.start(t, "p1", SourceCheck, "S"); got != quit {
+		t.Fatalf("the check in a pane with no agent gave %s, want S's agent %s reopened", got, quit)
+	}
+	if got := f.start(t, "p1", SourceCheck, "T"); got != quit {
+		t.Errorf("the check gave %s, want the pane's open agent %s kept", got, quit)
+	}
+	if at, _ := f.ended(t, other); at == "" {
+		t.Errorf("T's agent was reopened though the pane had an open agent")
+	}
+	f.register(t, "p3", "%3", "@1")
+	if got := f.start(t, "p3", SourceCheck, "unknown"); got == "" || got == quit || got == other {
+		t.Errorf("the check in a pane with no agent, in a conversation wisp doesn't know, gave %q, want a new agent", got)
+	}
+}

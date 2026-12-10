@@ -372,8 +372,8 @@ func TestResumeInAnotherPaneReopensTheQuitAgent(t *testing.T) {
 }
 
 // The 5-second check finds a Claude that exited without SessionEnd and
-// ends its agent. A pane that's gone, as when tmux dies, keeps its agent
-// for restore.
+// ends its agent. A pane that's gone, as when tmux dies, ends its agent
+// too.
 func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 	s := newSandbox(t, "")
 	s.repo("backend")
@@ -411,8 +411,9 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 	if got := s.agentRow(laterID, "ended_at IS NULL"); got != "1" {
 		t.Errorf("an agent started after the status the check read ended")
 	}
-	if got := s.agentRow("gone", "ended_at IS NULL"); got != "1" {
-		t.Errorf("the gone pane's agent ended; restore needs it open")
+	// A gone pane's harness went with it: restore reopens its agent.
+	if got := s.agentRow("gone", "ended_at IS NOT NULL"); got != "1" {
+		t.Errorf("the gone pane's agent is still open")
 	}
 }
 
@@ -554,5 +555,55 @@ func TestAPrintRunInsideAPaneLeavesItsStatusAlone(t *testing.T) {
 	claudeRun() // the pane's own agent ending its turn does count
 	if got := s.paneStatus(pane); got != "done" {
 		t.Errorf("after the agent's Stop, status = %q, want done", got)
+	}
+}
+
+// A pane that dies takes its agent's harness with it: its agent ends, and
+// resuming its conversation in another pane reopens it there.
+func TestAGonePanesAgentIsReopenedByAResumeInAnotherPane(t *testing.T) {
+	s := newSandbox(t, "")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	p := s.pane("feat", "backend:terminal")
+	s.write("c.jsonl", "")
+	s.claudeHook(p, "SessionStart", `"source":"startup"`)
+	id := s.agentColumn(p, "id")
+	if id == "" {
+		t.Fatal("no agent after SessionStart")
+	}
+	q := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", p)
+	s.tmux("kill-pane", "-t", p)
+
+	s.statusLine()
+	if got := s.agentRow(id, "ended_at IS NOT NULL"); got != "1" {
+		t.Fatalf("the dead pane's agent ended: %s, want 1", got)
+	}
+	s.claudeHook(q, "SessionStart", `"source":"resume"`)
+	if got := s.agentColumn(q, "id"); got != id {
+		t.Errorf("after resuming its conversation in another pane, the agent = %q, want %s", got, id)
+	}
+}
+
+// Claude quit and its SessionEnd ended its agent, but the check's list
+// of running Claudes still shows it. The check then reopens that agent
+// rather than start an empty one in its conversation.
+func TestTheCheckReopensTheEndedAgentOfTheConversationItSees(t *testing.T) {
+	s, pane := agentInPane(t, `\"status\": \"busy\", \"sessionId\": \"S\"`)
+	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	id := s.agentColumn(pane, "id")
+	s.sql(`INSERT INTO conversation (agent_id, session_id, started_at) VALUES (?, 'S', ?)`, id, sqlite.Now())
+	if out, err := s.wisp(s.home, "pane", "status", "none", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status none: %v\n%s", err, out)
+	}
+	s.sql(`UPDATE agent SET ended_at = ? WHERE id = ?`, sqlite.Now(), id)
+
+	s.statusLine()
+	if got := s.agentColumn(pane, "id"); got != id {
+		t.Errorf("after the check, the pane's agent = %q, want %s reopened", got, id)
 	}
 }

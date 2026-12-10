@@ -333,7 +333,9 @@ func Detach(st *sqlite.Store, paneID, source string) error {
 // run, the newest run recorded in the pane. pane_status is a pane's status:
 // its open agent's, or for a pane with no open agent, its latest setup
 // run's. status reads agent's and setup_run's tables by joins for it until
-// the composer reads across owners in stage 5.
+// the composer reads across owners in stage 5. The setup_pane rule is also
+// written in domain-agent's List (domain-agent/agent/records.go): change
+// both together.
 const paneStatus = `setup_pane AS (
 		SELECT pane_id, MAX(id) AS run_id FROM setup_run
 		WHERE pane_id IS NOT NULL GROUP BY pane_id),

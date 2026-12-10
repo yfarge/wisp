@@ -29,6 +29,10 @@ const (
 	// SourceHook is wisp's own: a hook or a harness reporting by hand
 	// named the pane's harness. It keeps the pane's open agent.
 	SourceHook = "hook"
+	// SourceCheck is wisp's own: the 5-second check found the harness
+	// running in the pane, in a conversation. It keeps the pane's open
+	// agent; in a pane with none, it's a resume of that conversation.
+	SourceCheck = "check"
 )
 
 // LatestOf is, as SQL, the id of the agent of the pane whose id is paneID
@@ -65,15 +69,19 @@ func current(q sqlite.Tx, paneID string) (string, bool, error) {
 // Start records that a harness started, or started again, in a pane, and
 // returns the pane's agent after it. It follows the design's rules for
 // what counts as the same agent:
-//   - /clear, compaction, a hook naming the harness and wisp's restore keep
-//     the pane's agent. Restore
-//     reopens the pane's last agent when its task was stopped.
+//   - /clear, compaction, a hook naming the harness, the 5-second check and
+//     wisp's restore keep the pane's open agent.
+//   - restore in a pane with no open agent reopens the pane's last agent:
+//     its task was stopped, or its pane died.
 //   - resuming a conversation whose agent has ended reopens that agent in
-//     this pane. Resuming a conversation of the pane's own agent, or one
-//     wisp doesn't know, keeps the pane's agent.
+//     this pane, and so does the check finding the harness in it in a pane
+//     with no open agent.
+//   - resuming a conversation of the pane's own agent, or one wisp doesn't
+//     know, keeps the pane's open agent. Claude reports a fork as a resume
+//     of a conversation wisp doesn't know, so a fork keeps it too.
 //   - a fresh start, resuming a conversation whose agent is open in another
-//     pane, or any start in a pane with no open agent, ends the pane's open
-//     agent and starts a new one, in the pane's task.
+//     pane, or any other start in a pane with no open agent, ends the
+//     pane's open agent and starts a new one, in the pane's task.
 func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) (string, error) {
 	tx, err := st.DB.Begin()
 	if err != nil {
@@ -102,7 +110,10 @@ func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) 
 		case !errors.Is(err, sql.ErrNoRows):
 			return "", err
 		}
-	case SourceResume:
+	case SourceResume, SourceCheck:
+		if source == SourceCheck && open {
+			return cur, nil
+		}
 		owner, ended, found, err := conversationAgent(tx, sessionID)
 		if err != nil {
 			return "", err
@@ -120,8 +131,9 @@ func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) 
 		}
 	}
 
-	// Any other source is a fresh start: startup, and fork on purpose, since
-	// a forked conversation is new work beside the one it came from.
+	// Anything else is a fresh start: startup, a resume of a conversation
+	// whose agent is open in another pane, and any start the rules above
+	// don't keep or reopen an agent for.
 	if open {
 		if err := end(tx, cur); err != nil {
 			return "", err
@@ -227,6 +239,9 @@ type Listed struct {
 // recorded in the pane: the rule domain-status reads by. List reads pane,
 // agent, conversation, status and setup_run across their owners until the
 // composer replaces it in stage 5.
+//
+// The setup_pane rule below is also written in domain-status's paneStatus
+// (domain-status/status/status.go): change both together.
 func List(st *sqlite.Store) ([]Listed, error) {
 	rows, err := st.DB.Query(`WITH setup_pane AS (
 			SELECT pane_id, MAX(id) AS run_id FROM setup_run
