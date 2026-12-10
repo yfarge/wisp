@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/domain-repo/repo"
 	"wisp/gateway/git"
 	"wisp/store"
 	"wisp/task"
@@ -65,5 +66,5 @@ func repoOf(path string) string {
 	if err != nil || strings.TrimSpace(string(out)) == "" {
 		return mainCheckout(path)
 	}
-	return config.NormalizeRemoteURL(strings.TrimSpace(string(out)))
+	return repo.NormalizeRemoteURL(strings.TrimSpace(string(out)))
 }

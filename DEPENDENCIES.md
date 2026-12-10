@@ -23,6 +23,7 @@ graph TD
   client --> wire
   command --> config
   command --> domain-platform-policy
+  command --> domain-repo
   command --> event
   command --> gateway/claude
   command --> gateway/git
@@ -49,7 +50,6 @@ graph TD
   config --> domain-setup
   config --> domain-task
   config --> domain-worktree
-  config --> gateway/git
   domain-* --> common/*
   domain-* --> gateway/*
   domain-agent --> domain-platform-config
