@@ -9,10 +9,8 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
-	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/claude"
-	"wisp/lib/gateway/notify"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -111,24 +109,5 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	}
 	if info, _ := agent.Get(st, pane.ID(fakePane(1))); info.Title != "From the hooks" {
 		t.Errorf("re-read a known conversation: %q", info.Title)
-	}
-}
-
-func TestNoteMoodFollowsTheStatus(t *testing.T) {
-	cases := []struct {
-		s      status.Status
-		reason string
-		want   string
-	}{
-		{status.Done, "", notify.MoodDone},
-		{status.NeedsYou, status.ReasonApproval, notify.MoodNeedsYou},
-		{status.NeedsYou, status.ReasonQuestion, notify.MoodNeedsYou},
-		{status.NeedsYou, status.ReasonFailed, notify.MoodFailed},
-		{status.NeedsYou, status.ReasonSetupFailed, notify.MoodFailed},
-	}
-	for _, c := range cases {
-		if got := noteMood(c.s, c.reason); got != c.want {
-			t.Errorf("noteMood(%s, %q) = %q, want %q", c.s, c.reason, got, c.want)
-		}
 	}
 }

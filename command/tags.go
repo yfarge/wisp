@@ -70,7 +70,7 @@ func resolvePaneTag(st *sqlite.Store, tmuxPane, tag string) (string, error) {
 	return id, nil
 }
 
-// paneArg is the qid of the pane a detached helper (_notify, _watch-agent)
+// paneArg is the qid of the pane a detached helper (_watch-agent)
 // was given. One started by a build from before migration 16, and still
 // running after the install, holds a display id: it is looked up. "" when
 // no pane has it.

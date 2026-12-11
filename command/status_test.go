@@ -14,6 +14,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-status/notify"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
@@ -124,35 +125,98 @@ func TestTheCheckNotifiesWhenAnAgentStartsNeedingYou(t *testing.T) {
 	})
 }
 
-// A _notify started by a build from before migration 16 names its pane by
-// the display id it had then. Still waiting when the new build is
-// installed, it finds the pane by that id and notifies.
-func TestNotifyStartedBeforeTheUpgradeFindsItsPane(t *testing.T) {
+// notesLog is the notifier's log in a sandbox, and the environment that
+// sends notifications there.
+func (s *sandbox) notesLog() (string, []string) {
+	log := s.path("notes.log")
+	return log, []string{"WISP_NOTIFIER=log:" + log}
+}
+
+// notes is the notifier's log, one line per notification.
+func notes(log string) []string {
+	b, _ := os.ReadFile(log)
+	if len(b) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+}
+
+// featPane adds the task feat, with no client attached, and returns its
+// terminal pane.
+func featPane(t *testing.T) (*sandbox, string) {
 	s := newSandbox(t, "")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	tmuxPane := s.pane("feat", "backend:terminal")
-	if out, err := s.wisp(s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", tmuxPane); err != nil {
+	return s, s.pane("feat", "backend:terminal")
+}
+
+func TestAStatusNotifiesOnceAfterTwoSeconds(t *testing.T) {
+	s, pane := featPane(t)
+	log, env := s.notesLog()
+	if out, err := s.wispWith(env, s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
+	time.Sleep(notify.Delay + time.Second)
+	got := notes(log)
+	if len(got) != 1 {
+		t.Fatalf("notifications = %q, want exactly one", got)
+	}
+	if _, fields, _ := strings.Cut(got[0], "\t"); fields != "feat\tneeds you\t"+pane {
+		t.Errorf("notification = %q, want feat, needs you and %s", fields, pane)
+	}
+}
+
+// Decision 16: looking at the pane before the notification is due drops
+// it, even if you look away again before then.
+func TestLookingAtThePaneMeanwhileDropsIt(t *testing.T) {
+	s, pane := featPane(t)
+	s.attach("keep")
+	log, env := s.notesLog()
+	if out, err := s.wispWith(env, s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	set := time.Now()
+	client := s.tmux("list-clients", "-F", "#{client_name}")
+	s.tmux("switch-client", "-c", client, "-t", "=feat")
+	if out, err := s.wispWith(env, s.home, "pane", "seen", pane); err != nil {
+		t.Fatalf("wisp pane seen: %v\n%s", err, out)
+	}
+	s.tmux("switch-client", "-c", client, "-t", "=keep")
+	if d := time.Since(set); d > time.Second {
+		t.Fatalf("looked after %v, want within 1 s", d)
+	}
+	time.Sleep(3*time.Second - time.Since(set))
+	if got := notes(log); len(got) != 0 {
+		t.Errorf("notifications = %q, want none", got)
+	}
+}
+
+// A _notify an older build started names a pane and a status time. The
+// waker ignores them: it delivers only what is pending, here nothing.
+func TestAnOldStyleNotifyDeliversNothingOfItsOwn(t *testing.T) {
+	s, pane := featPane(t)
+	if out, err := s.wisp(s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	// Its own waker, with notifications off, takes the pending row.
+	s.waitFor("nothing pending", func() bool {
+		return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT count(*) FROM pending_notification") == "0"
+	})
 	row := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT p.display_id || '|' || s.since FROM status s "+
-		"JOIN agent a ON a.id = s.agent_id JOIN pane p ON p.id = a.pane_id WHERE p.tmux_pane = '"+tmuxPane+"'")
+		"JOIN agent a ON a.id = s.agent_id JOIN pane p ON p.id = a.pane_id WHERE p.tmux_pane = '"+pane+"'")
 	displayID, since, ok := strings.Cut(row, "|")
 	if !ok || len(displayID) != 8 {
 		t.Fatalf("the pane's display id and status time = %q", row)
 	}
 
-	log := s.path("notes.log")
-	cmd := exec.Command(s.bin, "_notify", displayID, since)
-	cmd.Dir = s.home
-	cmd.Env = append(append([]string{}, s.env...), "WISP_NOTIFIER=log:"+log)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	log, env := s.notesLog()
+	if out, err := s.wispWith(env, s.home, "_notify", displayID, since); err != nil {
 		t.Fatalf("wisp _notify: %v\n%s", err, out)
 	}
-	if b, _ := os.ReadFile(log); !strings.Contains(string(b), "needs you") {
-		t.Errorf("notified %q, want the pane's needs you", b)
+	if got := notes(log); len(got) != 0 {
+		t.Errorf("notifications = %q, want none", got)
 	}
 }
 
@@ -162,7 +226,7 @@ func TestTheCheckDoesntNotifyForAnInterruptedTurn(t *testing.T) {
 	if got := s.paneStatus(pane); got != "done" {
 		t.Fatalf("status = %q, want done", got)
 	}
-	time.Sleep(notifyDelay + time.Second)
+	time.Sleep(notify.Delay + time.Second)
 	if b, _ := os.ReadFile(log); len(b) > 0 {
 		t.Errorf("notified: %s", b)
 	}

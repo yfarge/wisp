@@ -14,22 +14,22 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/domain-platform-notification/channel"
+	"wisp/lib/domain-platform-notification/desktop"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/domain-status/notify"
 	"wisp/lib/domain-status/status"
 	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/claude"
-	"wisp/lib/gateway/notify"
+	gwnotify "wisp/lib/gateway/notify"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
-
-// notifyDelay is how long a status must hold before it's notified.
-const notifyDelay = 2 * time.Second
 
 // settle is how old a status must be before the 5-second check corrects
 // it, so a hook and the check racing can't flip it.
@@ -161,11 +161,12 @@ func tagPanes(st *sqlite.Store, session string) {
 }
 
 // report applies a status change to the pane target, updates the window's
-// icon, and, when asked, notifies after notifyDelay. A status is held by
-// the pane's agent, so a change in a pane with no open agent starts one,
-// named by the harness the change names, if any: wisp missed its
-// SessionStart, or the harness reports by hand. A setup window's status is
-// its setup run's. Panes outside wisp sessions are left alone.
+// icon, and, when asked, schedules a notification for notify.Delay later
+// and starts a waker to deliver it. A status is held by the pane's agent,
+// so a change in a pane with no open agent starts one, named by the
+// harness the change names, if any: wisp missed its SessionStart, or the
+// harness reports by hand. A setup window's status is its setup run's.
+// Panes outside wisp sessions are left alone.
 func report(st *sqlite.Store, target string, c status.Change, notifyChange bool) (bool, error) {
 	return reportFrom(st, target, c, notifyChange, agent.SourceHook, "")
 }
@@ -197,8 +198,10 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 	logErr("touching task "+p.WsSession, touchTask(st, task.ID(p.WsSession), time.Now()))
 	refreshIcon(st, p.Window)
 	if notifyChange && (c.Status == status.NeedsYou || c.Status == status.Done) {
-		if cur, err := status.Get(st, pane.ID(p.WsPane)); err == nil && cur != nil {
-			spawnNotify(p.WsPane, cur.StatusSince)
+		if err := notify.Schedule(st, pane.ID(p.WsPane)); err != nil {
+			logErr("scheduling a notification for "+p.WsPane, err)
+		} else {
+			spawnNotify()
 		}
 	}
 	return true, nil
@@ -232,15 +235,17 @@ func refreshIcon(st *sqlite.Store, window string) {
 	}
 }
 
-// markSeen marks a done pane idle once you look at it. The hooks that
-// call it also fire when the picker passes through a session on its way
-// elsewhere; by the time this runs, you aren't looking at that one.
+// markSeen drops the pane's pending notification and marks a done pane
+// idle once you look at it. The hooks that call it also fire when the
+// picker passes through a session on its way elsewhere; by the time this
+// runs, you aren't looking at that one.
 func markSeen(st *sqlite.Store, target string) {
 	p, err := paneInfo(st, target)
 	if err != nil || p.WsPane == "" || !p.Looking {
 		return
 	}
 	logErr("touching task "+p.WsSession, touchTask(st, task.ID(p.WsSession), time.Now())) // a focus is activity
+	logErr("dropping the notification for "+p.WsPane, notify.Drop(st, pane.ID(p.WsPane)))
 	if changed, _ := status.Seen(st, pane.ID(p.WsPane)); changed {
 		refreshIcon(st, p.Window)
 	}
@@ -361,58 +366,31 @@ func startClaude(st *sqlite.Store, target string, in claude.Input) {
 	logErr("starting the agent of "+p.WsPane, err)
 }
 
-// spawnNotify starts a detached `wisp _notify`, which waits notifyDelay and
-// notifies if the status still holds.
-func spawnNotify(paneID string, since time.Time) {
-	_ = process.SpawnDetached([]string{process.Self(), "_notify", paneID, sqlite.Stamp(since)}) // best effort
+// spawnNotify starts a detached `wisp _notify`, the waker: it delivers
+// the notifications due by then.
+func spawnNotify() {
+	_ = process.SpawnDetached([]string{process.Self(), "_notify"}) // best effort
 }
 
-// RunNotify is `wisp _notify <pane> <since>`.
+// RunNotify is `wisp _notify`, the waker. It waits notify.Delay, then
+// delivers every pending notification due by then, to the desktop. It
+// ignores its arguments: an older build's waker names a pane and a status
+// time.
 //
 // Agents may run it: a status change starts it, and Claude Code's hooks
 // report the agent's status as the agent. Stage 7's caller check scopes it.
 func RunNotify(args []string) {
-	if len(args) != 2 {
-		os.Exit(1)
-	}
-	time.Sleep(notifyDelay)
+	time.Sleep(notify.Delay)
 	st, err := quietStore()
 	if err != nil {
 		return
 	}
 	defer st.Close()
-	// One started before migration 16 was given the pane's display id.
-	paneID, err := paneArg(st, args[0])
-	if err != nil || paneID == "" {
-		return // it's gone
+	look := func(tmuxPane string) (string, bool, error) {
+		p, err := paneInfo(st, tmuxPane)
+		return p.Session, p.Looking, err
 	}
-	p, err := status.Get(st, pane.ID(paneID))
-	if err != nil || p == nil || sqlite.Stamp(p.StatusSince) != args[1] || p.TmuxPane == "" {
-		return // it changed since, or it's gone
-	}
-	if p.Status != status.NeedsYou && p.Status != status.Done {
-		return
-	}
-	info, err := paneInfo(st, p.TmuxPane)
-	if err != nil || info.Looking {
-		return
-	}
-	msg := status.Describe(p.Status, p.Reason)
-	if a, err := agent.Get(st, p.ID); err == nil && a.Title != "" {
-		msg += " · " + a.Title
-	}
-	logErr("notifying", notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)}))
-}
-
-// noteMood picks Wisp's face for a notification.
-func noteMood(s status.Status, reason string) string {
-	switch {
-	case s == status.Done:
-		return notify.MoodDone
-	case strings.HasPrefix(reason, status.ReasonFailed) || reason == status.ReasonSetupFailed: // "failed: rate_limit"
-		return notify.MoodFailed
-	}
-	return notify.MoodNeedsYou
+	logErr("notifying", notify.Deliver(st, time.Now(), look, channel.New(desktop.New(gwnotify.FromEnv()))))
 }
 
 // RunStatusLine is `wisp status-line`, which tmux runs on every status-bar
@@ -498,9 +476,9 @@ func check(st *sqlite.Store, now time.Time) {
 		if s == status.Done && p.Active && tmux.FocusedSessions()[p.Session] {
 			s = status.Idle
 		}
-		notify := from.Status != status.None && s == status.NeedsYou
+		notifies := from.Status != status.None && s == status.NeedsYou
 		_, err := reportFrom(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck, Expect: &from},
-			notify, agent.SourceCheck, a.SessionID)
+			notifies, agent.SourceCheck, a.SessionID)
 		logErr("correcting pane "+p.ID, err)
 	}
 
