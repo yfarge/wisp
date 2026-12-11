@@ -347,6 +347,34 @@ func TestAddCompletes(t *testing.T) {
 	}
 }
 
+// A checkout that finds a worktree on the task's branch already at its
+// path takes it as it is (worktree.Checkout may be tried again), but it
+// can't tell that worktree is its own: the undo parks on it, and keeps it
+// and its branch, as it does for a checkout a probe found done.
+func TestUndoKeepsAWorktreeTheCheckoutFound(t *testing.T) {
+	r := newRig(t)
+	in := r.newTask("X", "backend")
+	backend := in.Repos[0]
+	boom := errors.New("failpoint: add/events failed")
+	r.fail = func(_, name string) error {
+		switch name {
+		case "folder": // someone makes a worktree on X there meanwhile
+			gittest.Run(t, backend.Dir, "worktree", "add", "-q", "-b", "X", backend.Path, "main")
+		case "events":
+			return boom
+		}
+		return nil
+	}
+
+	got, err := r.add(asUser, in)
+	if errs.CodeOf(err) != errs.Parked || got.State != run.Parked || !strings.Contains(got.Reason, "can't tell whether "+backend.Path) {
+		t.Fatalf("add = %v, state %s, reason %q; want parked, as it can't tell the worktree is its own", err, got.State, got.Reason)
+	}
+	if !worktree.IsLinked(backend.Path) || r.branchAt("backend", "X") == "" {
+		t.Error("the undo removed a worktree or a branch it found there")
+	}
+}
+
 // A failed checkout undoes the add: what each done activity made goes,
 // and so does the failed checkout's own worktree, which its probe finds.
 func TestAFailedCheckoutIsUndone(t *testing.T) {

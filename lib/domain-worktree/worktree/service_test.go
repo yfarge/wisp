@@ -173,8 +173,8 @@ func TestCheckoutCanBeTriedAgain(t *testing.T) {
 	checkout(t, repo, path, "feat")
 
 	m, err := Checkout(asUser, taskP, repo, path, "feat", "")
-	if err != nil || m != (Made{Head: head}) {
-		t.Errorf("Checkout again = %+v, %v; want head %s, no branch created", m, err, head)
+	if err != nil || m != (Made{Head: head, Found: true}) {
+		t.Errorf("Checkout again = %+v, %v; want head %s, found there, no branch created", m, err, head)
 	}
 	// Anything else at the path is still git's error.
 	plain := filepath.Join(dir, "plain")

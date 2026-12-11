@@ -31,10 +31,13 @@ func Record(ctx context.Context, tx sqlite.Tx, taskID qid.Qid, w *Worktree) erro
 }
 
 // Made is what Checkout made: the commit the new worktree is at, and
-// whether its branch is new. Uncheckout reads it to undo only that.
+// whether its branch is new. Uncheckout reads it to undo only that. Found
+// says Checkout found the worktree already there and made nothing: it
+// can't tell whose that worktree is, so an undo must not remove it.
 type Made struct {
 	Head          string `json:"head"`
 	BranchCreated bool   `json:"branch_created"`
+	Found         bool   `json:"found,omitempty"`
 }
 
 // Checkout makes a worktree of the repo at repoDir, at path, on branch
@@ -43,8 +46,9 @@ type Made struct {
 //
 // It may be tried again after a try that made the worktree, then failed:
 // a worktree already at path on branch (CheckedOut) is given as it is,
-// at its HEAD, with BranchCreated false, since Checkout can no longer
-// tell whether that try made the branch, so an undo keeps it. An add's
+// at its HEAD, with Found set and BranchCreated false: Checkout can't
+// tell whether that try, or someone else, made it or the branch, so an
+// undo keeps both. An add's
 // worktree record, made before its checkout, keeps any other wisp add from
 // making one there meanwhile.
 func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRef string) (Made, error) {
@@ -56,7 +60,7 @@ func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRe
 		if err != nil {
 			return Made{}, fmt.Errorf("reading the worktree %s's HEAD: %w", path, err)
 		}
-		return Made{Head: head}, nil
+		return Made{Head: head, Found: true}, nil
 	}
 	created := !git.LocalBranchExists(repoDir, branch)
 	if err := CreateIn(repoDir, path, branch, baseRef); err != nil {
