@@ -14,6 +14,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/status"
@@ -44,6 +45,9 @@ func quietStore() (*sqlite.Store, error) { return sqlite.Open(sqlite.DefaultPath
 //	wisp pane register [%N]
 //	wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
 //	wisp pane seen [%N]
+//
+// Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
+// caller check scopes it.
 func RunPane(args []string) {
 	usage := func() {
 		fmt.Fprintln(os.Stderr, "usage: wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       wisp pane register [%N]\n       wisp pane seen [%N]\n       wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear")
@@ -245,6 +249,9 @@ func markSeen(st *sqlite.Store, target string) {
 // RunHook handles `wisp hook claude <event>`, which Claude Code's hooks
 // call with the event's JSON on stdin. It never fails the hook: a status
 // problem must not get in the agent's way.
+//
+// Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
+// caller check scopes it.
 func RunHook(args []string) {
 	if len(args) != 2 || args[0] != "claude" {
 		fmt.Fprintln(os.Stderr, "usage: wisp hook claude <event>")
@@ -361,6 +368,9 @@ func spawnNotify(paneID string, since time.Time) {
 }
 
 // RunNotify is `wisp _notify <pane> <since>`.
+//
+// Agents may run it: a status change starts it, and Claude Code's hooks
+// report the agent's status as the agent. Stage 7's caller check scopes it.
 func RunNotify(args []string) {
 	if len(args) != 2 {
 		os.Exit(1)
@@ -407,7 +417,9 @@ func noteMood(s status.Status, reason string) string {
 
 // RunStatusLine is `wisp status-line`, which tmux runs on every status-bar
 // redraw (every 5 s). It checks the statuses against Claude's own view,
-// then prints the sessions waiting on you.
+// then prints the sessions waiting on you. Agents may run it: it only
+// brings statuses in line with Claude's own view. Stage 7's caller check
+// scopes it.
 func RunStatusLine(args []string) {
 	st, err := quietStore()
 	if err != nil {
@@ -601,25 +613,11 @@ func claudeAgents() ([]claude.Agent, bool) {
 	return agents, err == nil
 }
 
-func processParents() map[int]int {
-	out, err := process.Table()
-	m := map[int]int{}
-	if err != nil {
-		return m
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) == 2 {
-			pid, _ := strconv.Atoi(f[0])
-			ppid, _ := strconv.Atoi(f[1])
-			m[pid] = ppid
-		}
-	}
-	return m
-}
-
 // RunJump is `wisp jump` (prefix + N): switch to the pane waiting longest.
+// It's the user's: prefix + N runs it without CLAUDECODE, so a tmux server
+// started under Claude Code doesn't make it an agent's.
 func RunJump(args []string) {
+	refuseAgent(caller(), "pane", "jump", policycheck.Facts{})
 	st, err := quietStore()
 	if err != nil {
 		fatal("%v", err)
@@ -698,7 +696,9 @@ func RunExplain(args []string) {
 // windows and splits you add, focus tracking, the 5-second redraw, the
 // window icons, the queue on the right of the status bar, prefix + N, and
 // prefix + s for the picker.
-// It's safe to run again.
+// It's safe to run again. Agents may run it: it sets only wisp's own fixed
+// hooks and keys, and refusing it would stop tmux setting up on a server
+// started under Claude Code.
 func RunTmuxInit(args []string) {
 	if cfg, err := config.Load(); err == nil {
 		startPurge(cfg) // finishes deletions a remove left unfinished
@@ -716,7 +716,7 @@ func RunTmuxInit(args []string) {
 	must(tmux.SetGlobalHook("pane-focus-in[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
 	must(tmux.SetGlobalHook("client-session-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
 	must(tmux.SetGlobalHook("session-window-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
-	must(tmux.BindRunShell("N", ws+" jump"))
+	must(tmux.BindRunShell("N", "env -u CLAUDECODE "+ws+" jump"))
 	// Snapshots are saved at once when windows and panes come, go or are
 	// renamed; the 5-second check catches the rest.
 	for _, h := range []string{"after-new-window", "after-split-window", "after-kill-pane", "pane-exited", "window-renamed", "window-unlinked", "after-select-layout"} {

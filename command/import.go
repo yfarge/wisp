@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	taskmembers "wisp/lib/domain-task/members"
@@ -26,6 +27,7 @@ func RunImport(args []string) {
 			os.Exit(1)
 		}
 	}
+	refuseAgent(caller(), "database", "import", policycheck.Facts{})
 
 	// sqlite.Open directly: openStore would import before we could preview.
 	st, err := sqlite.Open(sqlite.DefaultPath())

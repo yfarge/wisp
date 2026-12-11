@@ -56,7 +56,9 @@ type Item struct {
 	Repos     []Repo
 	Agents    []*Agent // most urgent first
 	Created   time.Time
-	About     string // the task's one-line outcome
+	About     string    // the task's one-line outcome
+	Done      string    // why it is marked ready to remove; "" when not marked
+	DoneAt    time.Time // when it was marked
 }
 
 // Status is the item's rolled-up status: None when it has no session or is
@@ -249,7 +251,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			if key == "" {
 				key = w.SessionName()
 			}
-			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt, About: tasks[w.TaskID].About, ParentID: tasks[w.TaskID].ParentID}
+			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt, About: tasks[w.TaskID].About, ParentID: tasks[w.TaskID].ParentID, Done: tasks[w.TaskID].DoneReason, DoneAt: tasks[w.TaskID].DoneAt}
 			bySession[w.TaskID] = it
 			items = append(items, it)
 		}

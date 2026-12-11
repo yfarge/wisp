@@ -99,7 +99,7 @@ func TestAboutSetsTheOutcomeAndRecordsIt(t *testing.T) {
 }
 
 func TestAnAgentCanSetOnlyItsOwnTasksOutcome(t *testing.T) {
-	s := newSandbox(t, agentAndShell)
+	s := newSandbox(t, agentShell)
 	s.repo("backend")
 	for _, n := range []string{"feat", "other"} {
 		if out, err := s.wisp(s.path("src/backend"), "add", n, "--no-attach"); err != nil {
@@ -108,7 +108,7 @@ func TestAnAgentCanSetOnlyItsOwnTasksOutcome(t *testing.T) {
 	}
 	agent := s.pane("feat", "agent")
 
-	if out, err := s.asAgent(agent, s.home, "about", "feat", "Mine"); err != nil {
+	if out, err := s.asAgentIn(agent, s.home, nil, "about", "feat", "Mine"); err != nil {
 		t.Fatalf("the agent's wisp about on its own task: %v\n%s", err, out)
 	}
 	if got := s.aboutOf("feat"); got != "Mine" {
@@ -117,7 +117,7 @@ func TestAnAgentCanSetOnlyItsOwnTasksOutcome(t *testing.T) {
 	if got := s.events(eventlog.AboutSet, "feat", ""); len(got) != 1 || got[0].Actor.Kind != actor.Agent {
 		t.Errorf("about_set events = %+v, want one by the agent", got)
 	}
-	out, err := s.asAgent(agent, s.home, "about", "other", "Not mine")
+	out, err := s.asAgentIn(agent, s.home, nil, "about", "other", "Not mine")
 	if err == nil || !strings.Contains(out, "agents can't") || !strings.Contains(out, "ask the user") {
 		t.Errorf("an agent's wisp about on another task: err = %v, want a refusal\n%s", err, out)
 	}

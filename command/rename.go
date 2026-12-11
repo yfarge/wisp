@@ -11,6 +11,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
@@ -37,7 +38,6 @@ func RunRename(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp rename <old> <new> [--branch]")
 		os.Exit(1)
 	}
-	refuseAgent("task", "rename")
 	oldName, newName := args[0], args[1]
 	if err := task.ValidateName(newName); err != nil {
 		fatal("%v", err)
@@ -47,6 +47,7 @@ func RunRename(args []string) {
 	defer st.Close()
 	cfg := loadConfig()
 	t := mustChange(st, cfg, oldName)
+	refuseAgent(currentActor(st), "task", "rename", policycheck.Facts{Task: string(t.Task.ID)})
 	if t.Worktree != nil {
 		fatal("a task is renamed whole; wisp rename %s <new> renames it", t.Task.Name)
 	}

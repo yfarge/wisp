@@ -14,15 +14,79 @@ var rules = mustLoad()
 
 func mustLoad() policy.Policy {
 	p, err := policy.Load()
+	if err == nil {
+		err = validate(p)
+	}
 	if err != nil {
 		panic(err) // the embedded file is checked by tests
 	}
 	return p
 }
 
+// Facts are what the caller knows about the target of the action; the
+// conditions in the policy file read them.
+type Facts struct {
+	Task        string // the target task's qid
+	Worktree    string // the target worktree's qid
+	AddedByTask string // the task whose agent added the worktree; "" when the user did, or not known
+}
+
+// conditions are the names a rule's `when` may use.
+var conditions = map[string]func(a actor.Actor, f Facts) bool{
+	// The target is outside the actor's task and its sub tasks. With no
+	// target named, it is outside.
+	"outside_scope": func(a actor.Actor, f Facts) bool {
+		switch {
+		case f.Task != "":
+			return !a.Scope.HasTask(f.Task)
+		case f.Worktree != "":
+			return !a.Scope.HasWorktree(f.Worktree)
+		}
+		return true
+	},
+	// The target isn't a sub task of the actor's task: it names no task,
+	// is the actor's own task, or is outside its scope.
+	"not_sub_task": func(a actor.Actor, f Facts) bool {
+		return f.Task == "" || f.Task == a.TaskID || !a.Scope.HasTask(f.Task)
+	},
+	// The target is the actor's own task, and its agents didn't add the worktree.
+	"own_task_not_added_here": func(a actor.Actor, f Facts) bool {
+		return f.Task != "" && f.Task == a.TaskID && f.AddedByTask != a.TaskID
+	},
+}
+
+// Conditions lists the condition names a policy file may use, sorted.
+func Conditions() []string {
+	names := make([]string, 0, len(conditions))
+	for n := range conditions {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// validate fails on a rule that names a condition this package doesn't
+// have. It reads the keys in order, so the error names the same rule each
+// time.
+func validate(p policy.Policy) error {
+	keys := make([]string, 0, len(p))
+	for key := range p {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		for i, r := range p[key].Deny {
+			if _, ok := conditions[r.When]; r.When != "" && !ok {
+				return fmt.Errorf("policy file: %s: deny %d: unknown condition %q (known: %s)", key, i+1, r.When, strings.Join(Conditions(), ", "))
+			}
+		}
+	}
+	return nil
+}
+
 // Refusal is the error Check returns: who was refused, what, and the
-// reasons. Reasons is a list because once rules have conditions, more
-// than one can refuse the same action.
+// reasons. Reasons is a list because more than one rule can refuse the
+// same action.
 type Refusal struct {
 	Kind     string // the actor kind refused, such as "agent"
 	Resource string
@@ -35,12 +99,26 @@ func (r *Refusal) Error() string {
 	return fmt.Sprintf("%ss can't %s: %s; ask the user", r.Kind, r.What, strings.Join(r.Reasons, ", and "))
 }
 
-// Check returns nil when a may do action on resource, else a *Refusal.
-// A resource and action the policy doesn't list are allowed.
-func Check(a actor.Actor, resource, action string) error {
-	r, ok := rules[resource+"/"+action]
-	if !ok || !slices.Contains(r.Deny, a.Kind) {
+// Check returns nil when a may do action on resource, else a *Refusal with
+// the reason of every rule that matches. A resource and action the policy
+// doesn't list are allowed.
+func Check(a actor.Actor, resource, action string, f Facts) error {
+	return checkWith(rules, a, resource, action, f)
+}
+
+func checkWith(p policy.Policy, a actor.Actor, resource, action string, f Facts) error {
+	e, ok := p[resource+"/"+action]
+	if !ok {
 		return nil
 	}
-	return &Refusal{Kind: a.Kind, Resource: resource, Action: action, What: r.What, Reasons: []string{r.Reason}}
+	var reasons []string
+	for _, r := range e.Deny {
+		if slices.Contains(r.Roles, a.Kind) && (r.When == "" || conditions[r.When](a, f)) {
+			reasons = append(reasons, r.Reason)
+		}
+	}
+	if len(reasons) == 0 {
+		return nil
+	}
+	return &Refusal{Kind: a.Kind, Resource: resource, Action: action, What: e.What, Reasons: reasons}
 }

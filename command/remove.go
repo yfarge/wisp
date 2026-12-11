@@ -1,10 +1,12 @@
 package command
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -13,6 +15,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-setup/ports"
@@ -57,17 +60,15 @@ func RunRemove(args []string) {
 	st := openStore()
 	cfg := loadConfig()
 	t := mustChange(st, cfg, args[0])
-	if isAgent() {
-		if force || allowUnpushed {
-			refuseAgent("worktree", "force-remove")
-		}
-		// The last worktree takes the task with it.
-		if t.Worktree == nil || len(t.Members) <= 1 {
-			refuseAgent("task", "remove")
-		}
-		if err := agentMayRemove(st, currentActor(st), t); err != nil {
-			fatal("%v", err)
-		}
+	by := currentActor(st)
+	if force || allowUnpushed {
+		refuseAgent(by, "worktree", "force-remove", policycheck.Facts{})
+	}
+	// The last worktree takes the task with it.
+	if t.Worktree == nil || len(t.Members) <= 1 {
+		refuseAgent(by, "task", "remove", policycheck.Facts{Task: string(t.Task.ID)})
+	} else {
+		refuseAgent(by, "worktree", "remove", worktreeFacts(t.Worktree))
 	}
 	targets, remaining := t.Worktrees(), t.Members
 	st.Close()
@@ -107,36 +108,28 @@ func RunRemove(args []string) {
 				fatal("failed to switch away from session: %v", err)
 			}
 		}
-		var names []string
+		var ids []string
 		for _, w := range targets {
 			fmt.Printf("wisp: removing %s\n", w.Address())
-			names = append(names, w.Address())
+			ids = append(ids, string(w.ID))
 		}
-		spawnCleanup(names, flags) // one process, removing them in turn
+		spawnCleanup(ids, flags, by) // one process, removing them in turn
 		return
 	}
 	for _, w := range targets {
-		cleanup(cfg, w.Address(), deleteBranch)
+		cleanup(cfg, w.ID, deleteBranch, by)
 	}
 }
 
-// agentMayRemove lets an agent remove a worktree only from its own task,
-// and only one that task's agent added: the newest worktree_added event
-// for the repo in the task must be by an agent of that task.
-func agentMayRemove(st *sqlite.Store, by actor.Actor, t target) error {
-	w := t.Worktree
-	if by.Task != t.Task.Name {
-		return fmt.Errorf("agents can't remove another task's worktree: it's outside their task; ask the user")
+// worktreeFacts are what the policy asks of a worktree to remove: its
+// task, and the task whose agent added it. A worktree the user added, or
+// whose adder isn't known, has no such task, so no agent added it.
+func worktreeFacts(w *task.Worktree) policycheck.Facts {
+	f := policycheck.Facts{Task: string(w.TaskID), Worktree: string(w.ID)}
+	if w.AddedBy.Kind == actor.Agent {
+		f.AddedByTask = w.AddedBy.TaskID
 	}
-	added, err := eventlog.Find(st.DB, eventlog.WorktreeAdded, "", w.RepoName, t.Task.ID.Qid())
-	if err != nil {
-		return err
-	}
-	// The newest one decides; its task's name then, whatever it's called now.
-	if len(added) > 0 && added[0].Actor.Kind == actor.Agent && added[0].Actor.Task == added[0].Task {
-		return nil
-	}
-	return fmt.Errorf("agents can't remove %s: its agent didn't add it; ask the user", w.Address())
+	return f
 }
 
 // refuseMainCheckout keeps remove from deleting a whole repository: a
@@ -216,40 +209,128 @@ func closesOwnWindow(targets []*task.Worktree) bool {
 	return false
 }
 
-// RunCleanup is the internal _cleanup command: remove's work, detached
-// from the terminal that asked for it, with its output in cleanup.log.
-// Nobody watches that log, so a failure also shows in tmux.
+// RunCleanup is the internal `_cleanup <worktree id>… [--delete-branch]`:
+// remove's work, detached from the terminal that asked for it, with its
+// output in cleanup.log. Nobody watches that log, so a failure also shows
+// in tmux.
+//
+// Only wisp remove starts it, once it has checked each worktree against
+// the scope table, so an agent may not run it itself. remove starts it
+// without CLAUDECODE, and says who asked in WISP_REMOVED_BY, which the
+// events record. Anyone can set that, so it is never trusted for more.
 func RunCleanup(args []string) {
+	refuseAgent(caller(), "worktree", "cleanup", policycheck.Facts{})
 	args, deleteBranch := takeFlag(args, "--delete-branch")
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: wisp _cleanup <name>… [--delete-branch]")
+		fmt.Fprintln(os.Stderr, "usage: wisp _cleanup <worktree id>… [--delete-branch]")
 		os.Exit(1)
 	}
+	var ids []worktree.ID
+	for _, a := range args {
+		id, err := worktree.ParseID(a)
+		if err != nil {
+			fatal("not a worktree id: %s", a)
+		}
+		ids = append(ids, id)
+	}
 	cfg := loadConfig()
-	for _, name := range args {
+	st := openStore()
+	by, ok := removedBy()
+	if !ok {
+		by = currentActor(st) // run by hand: whoever runs it
+	}
+	// Named as remove names them, for the log and the message in tmux.
+	names := map[worktree.ID]string{}
+	for _, id := range ids {
+		names[id] = string(id)
+		if w, err := worktreeByID(st, id); err == nil {
+			names[id] = w.Address()
+		}
+	}
+	st.Close()
+	for _, id := range ids {
+		name := names[id]
 		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), name)
 		onFatal = func(msg string) {
 			_ = tmux.ShowMessageUntilKey("", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
 		}
-		cleanup(cfg, name, deleteBranch)
+		cleanup(cfg, id, deleteBranch, by)
 	}
+}
+
+// removedByVar names who asked wisp remove to remove the worktrees, for
+// the _cleanup it starts: the actor's JSON, without its scope.
+const removedByVar = "WISP_REMOVED_BY"
+
+// removedBy is the actor remove passed to this _cleanup, if any. It takes
+// it out of the environment, so teardown and _purge don't inherit it.
+func removedBy() (actor.Actor, bool) {
+	v, ok := os.LookupEnv(removedByVar)
+	if !ok {
+		return actor.Actor{}, false
+	}
+	_ = os.Unsetenv(removedByVar) // only fails for an invalid name
+	var a actor.Actor
+	if err := json.Unmarshal([]byte(v), &a); err != nil || (a.Kind != actor.User && a.Kind != actor.Agent) {
+		fmt.Fprintf(os.Stderr, "wisp: warning: %s=%q names no actor; recording whoever runs this\n", removedByVar, v)
+		return actor.Actor{}, false
+	}
+	return a, true
+}
+
+// worktreeByID is the worktree with this id, as task.List reads it.
+func worktreeByID(st *sqlite.Store, id worktree.ID) (*task.Worktree, error) {
+	all, err := task.List(st)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range all {
+		if w.ID == id {
+			return w, nil
+		}
+	}
+	return nil, fmt.Errorf("no worktree %s", id)
 }
 
 func cleanupLog() string { return stateLog("cleanup.log") }
 
-func spawnCleanup(names []string, flags []string) {
-	if err := spawnDetached(append(append([]string{"_cleanup"}, names...), flags...), cleanupLog()); err != nil {
+// spawnCleanup starts _cleanup for the worktrees with these ids. The
+// child has no CLAUDECODE, so the agent check it makes refuses only an
+// agent that runs _cleanup itself; by, who asked, goes along to be
+// recorded.
+func spawnCleanup(ids, flags []string, by actor.Actor) {
+	b, err := json.Marshal(by) // the scope isn't marshalled
+	if err != nil {
+		fatal("failed to spawn cleanup: %v", err)
+	}
+	env := append(envWithout(os.Environ(), "CLAUDECODE", removedByVar), removedByVar+"="+string(b))
+	if err := spawnDetached(append(append([]string{"_cleanup"}, ids...), flags...), env, cleanupLog()); err != nil {
 		fatal("failed to spawn cleanup: %v", err)
 	}
 	fmt.Printf("wisp: finishing in the background (log: %s)\n", cleanupLog())
 }
 
-func cleanup(cfg *config.Config, name string, deleteBranch bool) {
+// envWithout is env without the variables named.
+func envWithout(env []string, names ...string) []string {
+	var out []string
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(names, name) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// cleanup removes the worktree with this id, for by, who asked.
+func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Actor) {
 	st := openStore()
 	defer st.Close()
-	ws := mustWorktree(st, cfg, name)
-	// Before the session goes, and with it the pane this may run in.
-	by := currentActor(st)
+	ws, err := worktreeByID(st, id)
+	if err != nil {
+		fatal("%v", err)
+	}
+	name := ws.Address()
 	if err := refuseOldLayout(cfg, target{Worktree: ws}); err != nil {
 		fatal("%v", err)
 	}

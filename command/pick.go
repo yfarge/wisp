@@ -13,6 +13,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
@@ -40,7 +41,7 @@ func RunPick(args []string) {
 		// under Claude Code; what it runs (remove, archive) is yours.
 		os.Unsetenv("CLAUDECODE")
 	}
-	refuseAgent("picker", "open")
+	refuseAgent(caller(), "picker", "open", policycheck.Facts{})
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
 		fatal("wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
 	}

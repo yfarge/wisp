@@ -51,6 +51,8 @@ const (
 	TaskRemoved     = "task_removed"   // its last worktree went
 	SetupFinished   = "setup_finished" // detail: exit, seconds
 	AboutSet        = "about_set"      // the task's outcome line
+	DoneMarked      = "done_marked"    // an agent proposed removing the task; detail: reason
+	DoneCleared     = "done_cleared"   // the mark was withdrawn
 	HookBlocked     = "hook_blocked"   // a repo's hook blocked an agent's tool call
 	RouterError     = "router_error"   // the hook router failed and let a call through; the task may be unknown
 	Migrated        = "migrated"       // wisp migrate moved it into tasks_dir

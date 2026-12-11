@@ -28,9 +28,12 @@ func TestSelfDetachedCmdWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	cmd := selfDetachedCmd([]string{"_notify", "x"}, log)
+	cmd := selfDetachedCmd([]string{"_notify", "x"}, []string{"A=1"}, log)
 	if cmd.Path != Self() || len(cmd.Args) != 3 || cmd.Args[1] != "_notify" || cmd.Args[2] != "x" {
 		t.Errorf("Path = %s, Args = %v, want wisp itself with the args", cmd.Path, cmd.Args)
+	}
+	if len(cmd.Env) != 1 || cmd.Env[0] != "A=1" {
+		t.Errorf("Env = %v, want the environment given", cmd.Env)
 	}
 	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setsid {
 		t.Errorf("SysProcAttr = %+v, want Setsid", cmd.SysProcAttr)
@@ -46,7 +49,7 @@ func TestSpawnSelfDetachedWritesToLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SpawnSelfDetached([]string{"_watch", "a"}, log); err != nil {
+	if err := SpawnSelfDetached([]string{"_watch", "a"}, nil, log); err != nil {
 		t.Fatal(err)
 	}
 	log.Close() // the caller may close it once SpawnSelfDetached returns

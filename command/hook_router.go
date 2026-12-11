@@ -24,6 +24,9 @@ import (
 // task folder's settings run on every tool call: it runs the hooks and
 // applies the permission rules of the repo the call is about (see
 // taskhook.Route) and answers Claude Code with their result.
+//
+// Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
+// caller check scopes it.
 func RunHookRouter(args []string) {
 	os.Exit(hookRouter(args, os.Stdin, os.Stdout, os.Stderr))
 }

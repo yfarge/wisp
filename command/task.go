@@ -11,6 +11,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -182,9 +183,12 @@ func findRepo(name, cwdRepo string, memberRepos []string, known map[string]strin
 // worktree (task), the worktree (worktree), its member row (taskmembers),
 // and the new task's session (session). by is who adds it: an agent's new
 // task is a sub task of the task it acts from, and the worktree records
-// by as who added it, with a task and pane only for an agent. It fills in
-// w.ID, TaskID, TaskName, Folder, InTask and AddedBy.
-func addRecords(st *sqlite.Store, w *task.Worktree, folder string, by actor.Actor) error {
+// by as who added it, with a task and pane only for an agent. checked is
+// the task the scope table allowed by to add to, "" for a new task: an
+// agent's worktree goes only there, so a task of that name made, or
+// removed and made again, since the check is refused. It fills in w.ID,
+// TaskID, TaskName, Folder, InTask and AddedBy.
+func addRecords(st *sqlite.Store, w *task.Worktree, folder string, by actor.Actor, checked task.ID) error {
 	var parent task.ID
 	w.AddedBy = worktree.AddedBy{Kind: by.Kind}
 	if by.Kind == actor.Agent {
@@ -205,6 +209,9 @@ func addRecords(st *sqlite.Store, w *task.Worktree, folder string, by actor.Acto
 	taskID, newTask, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt, parent)
 	if err != nil {
 		return err
+	}
+	if by.Kind == actor.Agent && taskID != checked && (checked != "" || !newTask) {
+		return fmt.Errorf("task '%s' isn't the one wisp checked: it was made or replaced meanwhile; run wisp add again", w.Name)
 	}
 	row := w.WorktreeRow()
 	if err := worktree.Insert(tx, &row); err != nil {
@@ -261,14 +268,14 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 
 	var members []*task.Worktree
 	newTask := false
+	var checked task.ID // the task the scope table allowed; none for a new one
 	if t, err := findTask(st, name); err != nil {
 		fatal("%v", err)
 	} else if t != nil {
-		// An agent adds to its own task or starts one: adding to another
-		// would change someone else's work, or resume it.
-		if agent && t.Name != by.Task {
-			fatal("%s already exists; ask the user", name)
-		}
+		// An agent adds to its own task or a sub task, or starts one:
+		// adding to another would change someone else's work, or resume it.
+		refuseAgent(by, "task", "add-repo", policycheck.Facts{Task: string(t.ID)})
+		checked = t.ID
 		if opt.Brief != "" {
 			fatal("--brief is only for a new task")
 		}
@@ -352,9 +359,10 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// exist, wisp remove can clean up after any later step that fails.
 		// If the worktree can't be made, the record goes again, so none
 		// points at nothing, and so does a task folder left empty.
-		if err := addRecords(st, w, folder, by); err != nil {
+		if err := addRecords(st, w, folder, by, checked); err != nil {
 			fatal("%v", err)
 		}
+		checked = w.TaskID // the next repo joins the task this one is in
 		if err := os.MkdirAll(folder, 0o755); err != nil {
 			if derr := deleteRecords(st, w); derr != nil {
 				fatal("%v (and removing its record failed: %v)", err, derr)

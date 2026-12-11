@@ -2,6 +2,7 @@ package log
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -48,18 +49,18 @@ func TestRoundTripsEveryFieldThroughTheRealSchema(t *testing.T) {
 		t.Fatalf("events = %+v, want router_error, task_archived, worktree_added", got)
 	}
 	g := got[2]
-	if !g.At.Equal(at) || g.Kind != full.Kind || g.Task != "feat" || g.TaskID != taskID || g.Repo != "backend" || g.Actor != full.Actor {
+	if !g.At.Equal(at) || g.Kind != full.Kind || g.Task != "feat" || g.TaskID != taskID || g.Repo != "backend" || !reflect.DeepEqual(g.Actor, full.Actor) {
 		t.Errorf("full event = %+v, want %+v", g, full)
 	}
 	if g.Detail["from"] != "a" || g.Detail["to"] != "b" {
 		t.Errorf("detail = %v, want from a to b", g.Detail)
 	}
 	b := got[1]
-	if !b.At.Equal(bare.At) || b.TaskID != "" || b.Repo != "" || b.Actor != bare.Actor || b.Detail != nil {
+	if !b.At.Equal(bare.At) || b.TaskID != "" || b.Repo != "" || !reflect.DeepEqual(b.Actor, bare.Actor) || b.Detail != nil {
 		t.Errorf("bare event = %+v, want empty optional fields and no detail", b)
 	}
 	r := got[0]
-	if !r.At.Equal(routerErr.At) || r.Task != "" || r.Actor != routerErr.Actor || r.Detail["error"] != "x" {
+	if !r.At.Equal(routerErr.At) || r.Task != "" || !reflect.DeepEqual(r.Actor, routerErr.Actor) || r.Detail["error"] != "x" {
 		t.Errorf("router error = %+v, want no task and its detail", r)
 	}
 }

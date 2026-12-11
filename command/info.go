@@ -44,6 +44,9 @@ func RunInfo(args []string) {
 	if t.Task.About != "" {
 		row("about", t.Task.About)
 	}
+	if t.Task.DoneReason != "" {
+		row("done", fmt.Sprintf("%s (marked %s)", t.Task.DoneReason, t.Task.DoneAt.Local().Format("Jan 2 15:04")))
+	}
 	parentAndSubTaskRows(st, t.Task, row)
 	if t.Task.Folder != "" {
 		row("folder", t.Task.Folder)

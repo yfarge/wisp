@@ -7,12 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
-	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
@@ -103,7 +102,7 @@ func addTaskWorktreeBy(t *testing.T, st *sqlite.Store, repo, name string, by act
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "tasks", name)
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(dir, repo)}
-	if err := addRecords(st, w, dir, by); err != nil {
+	if err := addRecords(st, w, dir, by, ""); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -216,7 +215,7 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	dir := filepath.Dir(a.Path)
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
-	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}); err != nil {
+	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID.Qid(), Label: a.Qualified(), Path: a.Path}); err != nil {
@@ -245,7 +244,7 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	dir := filepath.Dir(a.Path)
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
-	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}); err != nil {
+	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []*task.Worktree{a, b} {
@@ -366,58 +365,49 @@ func TestAddsRollbackLeavesNoMemberRow(t *testing.T) {
 	}
 }
 
-// An agent may remove a worktree only from its own task, and only when the
-// newest worktree_added event for that repo in the task was by an agent of
-// the task (under whatever the task was called then).
-func TestAgentMayRemoveOnlyWhatItsTaskAgentAdded(t *testing.T) {
-	task1, task2 := qidtest.ID[qid.Task](1), qidtest.ID[qid.Task](2)
-	agentOf := func(name string) actor.Actor { return actor.Actor{Kind: actor.Agent, Task: name} }
-	added := func(id qid.Qid, name string, by actor.Actor, at time.Time) eventlog.Event {
-		return eventlog.Event{At: at, Kind: eventlog.WorktreeAdded, Task: name, TaskID: id, Repo: "backend", Actor: by}
-	}
-	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+// An agent may remove a worktree of its own task only when its task's
+// agents added it, as added_by says; one of a sub task whoever added it;
+// and nothing outside its scope. Migration 17 gave each older worktree the
+// added_by of its newest worktree_added event, renamed tasks and the user
+// adding a repo again included (lib/gateway/sqlite's
+// TestMigration17RecordsWhoAddedEachWorktree), so these cases are what
+// the old event rule decided for it.
+func TestAnAgentRemovesOnlyWhatItsTasksAgentsAdded(t *testing.T) {
+	feat, other, sub := qidtest.ID[qid.Task](1), qidtest.ID[qid.Task](2), qidtest.ID[qid.Task](3)
+	scope := actor.Scope{Tasks: []string{string(feat), string(sub)}}
+	agentOf := actor.Actor{Kind: actor.Agent, Task: "feat", TaskID: string(feat), Scope: scope}
+	byAgentOf := func(id task.ID) worktree.AddedBy { return worktree.AddedBy{Kind: actor.Agent, TaskID: string(id)} }
+	const notAdded, outside = "their task's agents didn't add it", "it's outside their task and its sub tasks"
 	for _, c := range []struct {
 		name    string
 		by      actor.Actor
-		events  []eventlog.Event
+		in      task.ID
+		addedBy worktree.AddedBy
 		wantErr string // "" allows the removal
 	}{
-		{"its task's agent added it", agentOf("feat"),
-			[]eventlog.Event{added(task1.Qid(), "feat", agentOf("feat"), t0)}, ""},
-		{"you added it", agentOf("feat"),
-			[]eventlog.Event{added(task1.Qid(), "feat", actor.Actor{Kind: actor.User}, t0)}, "its agent didn't add it"},
-		{"you added it after the agent did", agentOf("feat"),
-			[]eventlog.Event{added(task1.Qid(), "feat", agentOf("feat"), t0),
-				added(task1.Qid(), "feat", actor.Actor{Kind: actor.User}, t0.Add(time.Hour))}, "its agent didn't add it"},
-		{"another task's agent added it", agentOf("feat"),
-			[]eventlog.Event{added(task1.Qid(), "feat", agentOf("other"), t0)}, "its agent didn't add it"},
-		{"only another task has an add of the repo", agentOf("feat"),
-			[]eventlog.Event{added(task2.Qid(), "other", agentOf("other"), t0)}, "its agent didn't add it"},
-		{"the agent added it before the task was renamed", agentOf("feat"),
-			[]eventlog.Event{added(task1.Qid(), "old-name", agentOf("old-name"), t0)}, ""},
-		{"the agent is of another task", agentOf("other"),
-			[]eventlog.Event{added(task1.Qid(), "feat", agentOf("feat"), t0)}, "another task's worktree"},
+		{"its task's agent added it", agentOf, feat, byAgentOf(feat), ""},
+		// A worktree added since 3f-1 records the acting task's id, whatever
+		// its session is called in tmux; the old rule compared names, and
+		// refused this one.
+		{"its task's agent added it, its session named otherwise", actor.Actor{Kind: actor.Agent, Task: "renamed-in-tmux", TaskID: string(feat), Scope: scope},
+			feat, byAgentOf(feat), ""},
+		{"you added it", agentOf, feat, worktree.AddedBy{Kind: actor.User}, notAdded},
+		{"another task's agent added it", agentOf, feat, byAgentOf(other), notAdded},
+		{"an agent of a task not known added it", agentOf, feat, worktree.AddedBy{Kind: actor.Agent}, notAdded},
+		{"who added it isn't known", agentOf, feat, worktree.AddedBy{}, notAdded},
+		{"it's in a sub task, which you added", agentOf, sub, worktree.AddedBy{Kind: actor.User}, ""},
+		{"it's in another task, which its agent added", agentOf, other, byAgentOf(other), outside},
+		{"the agent is of another task", actor.Actor{Kind: actor.Agent, Task: "other", TaskID: string(other), Scope: actor.Scope{Tasks: []string{string(other)}}},
+			feat, byAgentOf(feat), outside},
+		{"the agent has no task", actor.Actor{Kind: actor.Agent}, feat, byAgentOf(feat), outside},
 	} {
-		st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { st.Close() })
-		for _, e := range c.events {
-			if err := eventlog.Record(st.DB, e); err != nil {
-				t.Fatal(err)
-			}
-		}
-		tgt := target{
-			Task:     &task.Task{ID: task1, Name: "feat"},
-			Worktree: &task.Worktree{RepoName: "backend", TaskName: "feat", InTask: true},
-		}
-		err = agentMayRemove(st, c.by, tgt)
+		w := &task.Worktree{ID: qidtest.ID[qid.Worktree](9), TaskID: c.in, RepoName: "backend", InTask: true, AddedBy: c.addedBy}
+		err := policycheck.Check(c.by, "worktree", "remove", worktreeFacts(w))
 		if c.wantErr == "" && err != nil {
 			t.Errorf("%s: refused: %v", c.name, err)
 		}
 		if c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
-			t.Errorf("%s: err = %v, want one mentioning %q", c.name, err, c.wantErr)
+			t.Errorf("%s: err = %v, want one saying %q", c.name, err, c.wantErr)
 		}
 	}
 }

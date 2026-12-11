@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -13,6 +14,7 @@ func RunDB(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp db restore [backup]")
 		os.Exit(1)
 	}
+	refuseAgent(caller(), "database", "restore", policycheck.Facts{})
 
 	path := sqlite.DefaultPath()
 	backup := ""

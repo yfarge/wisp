@@ -1,5 +1,6 @@
-// Package policy is the policy file: which actor may do which action on
-// which resource, as data.
+// Package policy is the policy file: which role may do which action on
+// which resource, as data. It is deny-only and Cerbos-shaped: an entry lists
+// deny rules, and an action no rule matches is allowed.
 package policy
 
 import (
@@ -14,35 +15,52 @@ import (
 //go:embed policy.yaml
 var file []byte
 
-// Rule refuses an action to the actor kinds in Deny. What names the action
-// and Reason says why it's refused: "agents can't <What>: <Reason>; ask the
-// user".
+// Entry is one resource/action. What names the action in words.
+type Entry struct {
+	What string `yaml:"what"`
+	Deny []Rule `yaml:"deny"`
+}
+
+// Rule refuses the action to the roles it lists when its condition holds.
+// Reason says why: "agents can't <What>: <Reason>; ask the user".
 type Rule struct {
-	Deny   []string `yaml:"deny"`
-	What   string   `yaml:"what"`
+	Roles  []string `yaml:"roles"` // user and/or agent
+	When   string   `yaml:"when"`  // a condition's name; "" refuses always
 	Reason string   `yaml:"reason"`
 }
 
-// Policy maps "resource/action" to its rule.
-type Policy map[string]Rule
+// Policy maps "resource/action" to its entry.
+type Policy map[string]Entry
 
 // Load parses the embedded policy file.
-func Load() (Policy, error) { return parse(file) }
+func Load() (Policy, error) { return Parse(file) }
 
-func parse(b []byte) (Policy, error) {
+// Parse reads a policy file's text and checks every entry.
+func Parse(b []byte) (Policy, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	var p Policy
 	if err := dec.Decode(&p); err != nil {
 		return nil, fmt.Errorf("policy file: %w", err)
 	}
-	for key, r := range p {
-		if len(r.Deny) == 0 || r.What == "" || r.Reason == "" {
-			return nil, fmt.Errorf("policy file: %s needs deny, what and reason", key)
+	for key, e := range p {
+		if e.What == "" {
+			return nil, fmt.Errorf("policy file: %s: needs what", key)
 		}
-		for _, kind := range r.Deny {
-			if kind != actor.User && kind != actor.Agent {
-				return nil, fmt.Errorf("policy file: %s: deny %q is not %q or %q", key, kind, actor.User, actor.Agent)
+		if len(e.Deny) == 0 {
+			return nil, fmt.Errorf("policy file: %s: needs deny", key)
+		}
+		for i, r := range e.Deny {
+			if len(r.Roles) == 0 {
+				return nil, fmt.Errorf("policy file: %s: deny %d needs roles", key, i+1)
+			}
+			if r.Reason == "" {
+				return nil, fmt.Errorf("policy file: %s: deny %d needs reason", key, i+1)
+			}
+			for _, role := range r.Roles {
+				if role != actor.User && role != actor.Agent {
+					return nil, fmt.Errorf("policy file: %s: deny %d: role %q is not %q or %q", key, i+1, role, actor.User, actor.Agent)
+				}
 			}
 		}
 	}

@@ -187,7 +187,8 @@ func keepRestore(st *sqlite.Store) {
 }
 
 // RunSnapshot is `wisp snapshot`, which tmux hooks run when windows and
-// panes come, go or are renamed.
+// panes come, go or are renamed. Agents may run it: it only records what
+// tmux shows. Stage 7's caller check scopes it.
 func RunSnapshot(args []string) {
 	st, err := quietStore()
 	if err != nil {
@@ -589,6 +590,8 @@ func startAgents(st *sqlite.Store, starts []agentStart, sum *summary) {
 }
 
 // RunWatchAgent is `wisp _watch-agent <pane id> <%N> <fresh command>`.
+// Agents may run it: it only watches a pane wisp restored, and records
+// what its agent does. Stage 7's caller check scopes it.
 func RunWatchAgent(args []string) {
 	if len(args) != 3 {
 		os.Exit(1)

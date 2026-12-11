@@ -16,6 +16,7 @@ import (
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-agent/harness/claude"
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
@@ -73,7 +74,7 @@ func RunMigrate(args []string) {
 		fmt.Fprintln(os.Stderr, migrateUsage)
 		os.Exit(1)
 	}
-	refuseAgent("task", "migrate")
+	refuseAgent(caller(), "task", "migrate", policycheck.Facts{})
 	st := openStore()
 	defer st.Close()
 	cfg := loadConfig()
@@ -1086,7 +1087,7 @@ func spawnMigrate(s migrateStep) {
 		}
 		args = append(args, client)
 	}
-	if err := spawnDetached(args, migrateLog()); err != nil {
+	if err := spawnDetached(args, nil, migrateLog()); err != nil {
 		if client != "" && session != "" {
 			_ = tmux.SwitchClient(client, tmux.SessionTarget(session)) // the fatal below is the error that matters
 		}
@@ -1096,9 +1097,9 @@ func spawnMigrate(s migrateStep) {
 }
 
 // spawnDetached starts this wisp with args in a session of its own, so it
-// outlives the terminal and the tmux session it may stop, its output
-// appended to logPath.
-func spawnDetached(args []string, logPath string) error {
+// outlives the terminal and the tmux session it may stop, with env as its
+// environment (nil: this process's), its output appended to logPath.
+func spawnDetached(args, env []string, logPath string) error {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return err
 	}
@@ -1107,18 +1108,20 @@ func spawnDetached(args []string, logPath string) error {
 		return err
 	}
 	defer logFile.Close()
-	return process.SpawnSelfDetached(args, logFile)
+	return process.SpawnSelfDetached(args, env, logFile)
 }
 
 // RunMigrateTask is the internal `_migrate <task id> [client…]`: migrate's
 // move of the task it ran in, detached, once that migrate has finished.
 // Nobody watches its log, so a failure also shows on the terminals, which
-// go back to the task.
+// go back to the task. Only wisp migrate, which is the user's, starts it,
+// so it refuses an agent too.
 func RunMigrateTask(args []string) {
 	if len(args) < 1 {
 		fmt.Fprintln(os.Stderr, "usage: wisp _migrate <task id> [client…]")
 		os.Exit(1)
 	}
+	refuseAgent(caller(), "task", "migrate-one", policycheck.Facts{})
 	// An argument that isn't a task's qid names no task: refuse it.
 	id, err := task.ParseID(args[0])
 	if err != nil {

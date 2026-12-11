@@ -33,7 +33,25 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// The developer's shell may run under Claude Code, or in tmux: a test
+	// that reads the actor, or runs tmux in this process, would then ask
+	// the developer's tmux server. WISP_TMUX_SOCKET names a socket in a
+	// folder of its own, where no server runs, so no test reaches it.
+	// Tests that want any of these set them themselves.
+	for _, name := range []string{"CLAUDECODE", "TMUX", "TMUX_PANE"} {
+		if err := os.Unsetenv(name); err != nil {
+			panic(err)
+		}
+	}
+	sockDir, err := os.MkdirTemp("", "wisp-no-tmux-")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("WISP_TMUX_SOCKET", filepath.Join(sockDir, "tmux")); err != nil {
+		panic(err)
+	}
 	code := testenv.Run(m)
+	os.RemoveAll(sockDir)
 	if wispBin != "" {
 		os.RemoveAll(filepath.Dir(wispBin))
 	}
@@ -91,8 +109,9 @@ func newSandbox(t *testing.T, config string) *sandbox {
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		// CLAUDECODE too: the developer's shell may run under Claude Code,
-		// and wisp would record the sandbox's commands as an agent's.
-		if name == "HOME" || name == "TMUX" || name == "TMUX_PANE" || name == "CLAUDECODE" || strings.HasPrefix(name, "WISP_") || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "GIT_") {
+		// and wisp would record the sandbox's commands as an agent's. And
+		// CLAUDE_CONFIG_DIR, or install-hooks would write the real config.
+		if name == "HOME" || name == "TMUX" || name == "TMUX_PANE" || name == "CLAUDECODE" || name == "CLAUDE_CONFIG_DIR" || strings.HasPrefix(name, "WISP_") || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "GIT_") {
 			continue
 		}
 		s.env = append(s.env, kv)
@@ -245,12 +264,26 @@ const agentShell = "[restore]\nallow = [\"sh\"]\n" +
 
 // asAgentIn runs wisp args… as an agent in pane runs it: typed into the
 // pane, which must be a shell, with CLAUDECODE=1 and then env's VAR=value
-// pairs set for it. So it runs in the pane's folder (an agent window opens
-// at its task's folder), under the pane's own processes. It waits for the
-// command with tmux wait-for, and gives its output, and an error when it
-// exits non-zero. When the wait times out it fails the test with what the
-// pane shows.
-func (s *sandbox) asAgentIn(pane string, env []string, args ...string) (string, error) {
+// pairs set for it, and no input. So it runs under the pane's own
+// processes, in dir, or in the pane's folder when dir is "" (an agent
+// window opens at its task's folder). It runs in the background. It waits
+// for the command with tmux wait-for, and gives its output, cd's error
+// included, and an error when it exits non-zero. When the wait times out
+// it fails the test with what the pane shows.
+func (s *sandbox) asAgentIn(pane, dir string, env []string, args ...string) (string, error) {
+	s.t.Helper()
+	return s.agentRun(pane, dir, env, false, args...)
+}
+
+// asAgentOutlivingItsPane is asAgentIn for a command that stops the pane
+// it runs in, or its task's session: it runs deaf to the hangup a pane's
+// end sends, so it still finishes.
+func (s *sandbox) asAgentOutlivingItsPane(pane, dir string, env []string, args ...string) (string, error) {
+	s.t.Helper()
+	return s.agentRun(pane, dir, env, true, args...)
+}
+
+func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...string) (string, error) {
 	s.t.Helper()
 	n := agentRuns.Add(1)
 	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
@@ -259,20 +292,30 @@ func (s *sandbox) asAgentIn(pane string, env []string, args ...string) (string, 
 	for _, w := range slices.Concat(env, []string{s.bin}, args) {
 		words = append(words, shellQuote(w))
 	}
-	s.typeIn(pane, fmt.Sprintf("%s >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
-		strings.Join(words, " "), shellQuote(outFile), shellQuote(codeFile), shellQuote(s.sock), channel))
+	command := strings.Join(words, " ")
+	if dir != "" {
+		command = "cd " + shellQuote(dir) + " && " + command
+	}
+	script := fmt.Sprintf("{ %s; } >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
+		command, shellQuote(outFile), shellQuote(codeFile), shellQuote(s.sock), channel)
+	run := "sh -c " + shellQuote(script) + " </dev/null >/dev/null 2>&1 &"
+	if nohup {
+		run = "nohup " + run
+	}
+	s.typeIn(pane, run)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	wait := exec.CommandContext(ctx, "tmux", "-L", s.sock, "wait-for", channel)
 	wait.Env = s.env
 	if err := wait.Run(); err != nil {
-		// What the pane shows says why: the command still running, or the
-		// shell's error.
+		// What the pane shows, and wisp's output so far, say why: the
+		// shell's error, or the command still running.
 		screen, cerr := s.try(s.home, "tmux", "-L", s.sock, "capture-pane", "-p", "-t", pane)
 		if cerr != nil {
 			screen = "(capturing the pane: " + cerr.Error() + ")"
 		}
-		s.t.Fatalf("waiting for wisp %v in %s: %v\nthe pane shows:\n%s", args, pane, err, screen)
+		out, _ := os.ReadFile(outFile) // none when it never started
+		s.t.Fatalf("waiting for wisp %v in %s: %v\nthe pane shows:\n%s\nwisp's output so far:\n%s", args, pane, err, screen, out)
 	}
 	out, err := os.ReadFile(outFile)
 	if err != nil {
@@ -336,5 +379,17 @@ func (s *sandbox) sql(query string, args ...any) {
 	defer st.Close()
 	if _, err := st.DB.Exec(query, args...); err != nil {
 		s.t.Fatal(err)
+	}
+}
+
+// A sandbox's commands never see the developer's Claude Code config
+// folder, so install-hooks and trust can't write to it.
+func TestSandboxDropsClaudeConfigDir(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	s := newSandbox(t, "")
+	for _, kv := range s.env {
+		if strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
+			t.Errorf("the sandbox's environment has %s", kv)
+		}
 	}
 }

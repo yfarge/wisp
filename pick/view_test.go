@@ -216,3 +216,87 @@ func TestViewCutsALongSubTaskToTheList(t *testing.T) {
 		t.Errorf("C's outcome should sit two columns in and be cut within %d:\n%s", lw, outcome)
 	}
 }
+
+func TestAMarkedTaskShowsWhyItsReady(t *testing.T) {
+	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it.About = "Retire the exclusion"
+	it.Done, it.DoneAt = "the PR merged", now.Add(-2*time.Hour)
+	m, _ := newModel(t, []*Item{it}, nil)
+	lines := listText(m)
+	name := -1
+	for i, l := range lines {
+		if strings.Contains(l, "feat") && name < 0 {
+			name = i
+		}
+	}
+	if name < 0 || name+1 >= len(lines) || !strings.Contains(lines[name+1], "ready to remove: the PR merged") {
+		t.Errorf("want the reason on the second line:\n%s", strings.Join(lines, "\n"))
+	}
+	if rowWith(m, "Retire the exclusion") != "" {
+		t.Errorf("the reason replaces the outcome line:\n%s", strings.Join(lines, "\n"))
+	}
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "ready to remove: the PR merged · 2h") {
+		t.Errorf("detail lacks the reason and its age:\n%s", view)
+	}
+}
+
+func TestConfirmingRemoveNamesTheReason(t *testing.T) {
+	it := item("feat", true)
+	it.Done, it.DoneAt = "the PR merged", now.Add(-time.Hour)
+	m, _ := newModel(t, []*Item{it}, nil)
+	press(m, "x")
+	want := " remove feat? ready: the PR merged; its worktree and session go; the branch stays  [y/N]"
+	if got := bottomLine(m); strings.TrimRight(got, " ") != want {
+		t.Errorf("line = %q, want %q", got, want)
+	}
+}
+
+func TestAnUnmarkedTasksConfirmationIsUnchanged(t *testing.T) {
+	m, _ := newModel(t, []*Item{item("feat", true)}, nil)
+	press(m, "x")
+	want := " remove feat? its worktree and session go; the branch stays  [y/N]"
+	if got := bottomLine(m); strings.TrimRight(got, " ") != want {
+		t.Errorf("line = %q, want %q", got, want)
+	}
+}
+
+// A marked sub task's reason sits under its name, indented with it, and is
+// cut within the list.
+func TestAMarkedSubTaskShowsWhyItsReadyIndented(t *testing.T) {
+	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
+	c := nestedItem("C", "P", agent("c", status.Working, 5*time.Minute))
+	c.Done, c.DoneAt = "merged "+strings.Repeat("reason ", 20), now.Add(-time.Hour)
+	items := []*Item{p, c}
+	Sort(items)
+	m, _ := newModel(t, items, nil)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	lw := m.listWidth()
+	lines := listText(m)
+	ci := -1
+	for i, l := range lines {
+		if strings.Contains(l, " C ") {
+			ci = i
+		}
+	}
+	if ci < 0 || ci+1 >= len(lines) {
+		t.Fatalf("C's row is missing:\n%s", strings.Join(lines, "\n"))
+	}
+	second := lines[ci+1]
+	if !strings.HasPrefix(second, "     ready to remove: merged") || !strings.HasSuffix(second, "…") || ansi.StringWidth(second) > lw {
+		t.Errorf("C's reason should sit two columns in and be cut within %d:\n%s", lw, second)
+	}
+}
+
+// A long reason is cut so the confirmation still ends in [y/N].
+func TestConfirmingRemoveCutsALongReason(t *testing.T) {
+	it := item("feat", true)
+	it.Done, it.DoneAt = "the PR merged "+strings.Repeat("and more ", 30), now.Add(-time.Hour)
+	m, _ := newModel(t, []*Item{it}, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	press(m, "x")
+	got := strings.TrimRight(bottomLine(m), " ")
+	if !strings.HasPrefix(got, " remove feat? ready: the PR merged and more") || !strings.HasSuffix(got, "…; its worktree and session go; the branch stays  [y/N]") || ansi.StringWidth(got) > 100 {
+		t.Errorf("line = %q, want the reason cut and [y/N] within 100 columns", got)
+	}
+}

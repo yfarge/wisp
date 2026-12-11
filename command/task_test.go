@@ -193,7 +193,7 @@ func TestAddingASecondRepoKeepsTheTasksOneSession(t *testing.T) {
 	defer st.Close()
 	members := taskMembers()
 	for _, w := range members {
-		if err := addRecords(st, w, w.Folder, actor.Actor{Kind: actor.User}); err != nil {
+		if err := addRecords(st, w, w.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 			t.Fatalf("adding %s: %v", w.RepoName, err)
 		}
 	}
@@ -219,7 +219,7 @@ func countRows(t *testing.T, st *sqlite.Store, query string, args ...any) int {
 func TestAddRecordsWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
 	st := openTestStore(t)
 	w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/ENG-1/backend", CreatedAt: time.Now().UTC()}
-	if err := addRecords(st, w, "/wt/ENG-1", actor.Actor{Kind: actor.User}); err != nil {
+	if err := addRecords(st, w, "/wt/ENG-1", actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := qid.ParseOf[qid.Worktree](string(w.ID)); err != nil || w.TaskName != "ENG-1" || w.Folder != "/wt/ENG-1" || !w.InTask {
@@ -262,7 +262,7 @@ func TestTwoAddsIntoANewTaskAtOnceMakeOneTask(t *testing.T) {
 				defer wg.Done()
 				w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(folder, repo), CreatedAt: time.Now().UTC()}
 				<-start
-				errs[i] = addRecords(stores[i], w, folder, actor.Actor{Kind: actor.User})
+				errs[i] = addRecords(stores[i], w, folder, actor.Actor{Kind: actor.User}, "")
 			}()
 		}
 		close(start)
@@ -292,7 +292,7 @@ func TestSetTaskArchivedSetsEveryMemberAndNoOther(t *testing.T) {
 	st := openTestStore(t)
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(a.Folder, "frontend")}
-	if err := addRecords(st, b, a.Folder, actor.Actor{Kind: actor.User}); err != nil {
+	if err := addRecords(st, b, a.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	other := addTaskWorktree(t, st, "backend", "ENG-2")
@@ -379,7 +379,7 @@ func TestAddingARepoKeepsTheTasksParent(t *testing.T) {
 		{"web", agentOf(q)},
 	} {
 		w := &task.Worktree{Name: "C", Repo: "github.com/acme/" + c2.repo, RepoName: c2.repo, Path: filepath.Join(c.Folder, c2.repo)}
-		if err := addRecords(st, w, c.Folder, c2.by); err != nil {
+		if err := addRecords(st, w, c.Folder, c2.by, c.TaskID); err != nil {
 			t.Fatal(err)
 		}
 		if w.TaskID != c.TaskID {
@@ -388,5 +388,38 @@ func TestAddingARepoKeepsTheTasksParent(t *testing.T) {
 		if got := parentOf(t, st, c.TaskID); got != string(p.TaskID) {
 			t.Errorf("after add C --repos %s by %+v: C's parent = %q, want P's, %q", c2.repo, c2.by, got, p.TaskID)
 		}
+	}
+}
+
+// An agent's worktree goes only into the task the scope table was checked
+// against: a task of that name made, or removed and made again, after the
+// check refuses it. Your adds join the task of that name, as before.
+func TestAnAgentsAddGoesOnlyIntoTheCheckedTask(t *testing.T) {
+	st := openTestStore(t)
+	p := addTaskWorktree(t, st, "backend", "P")
+	agent := agentOf(p)
+	worktreeIn := func(repo string) *task.Worktree {
+		return &task.Worktree{Name: "P", Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(p.Folder, repo)}
+	}
+	const changed = "task 'P' isn't the one wisp checked: it was made or replaced meanwhile; run wisp add again"
+	for _, c := range []struct {
+		name    string
+		checked task.ID
+	}{
+		{"checked as a new task", ""},
+		{"checked as a task that's gone", task.ID(fakeTask(9))},
+	} {
+		if err := addRecords(st, worktreeIn("frontend"), p.Folder, agent, c.checked); err == nil || err.Error() != changed {
+			t.Errorf("%s: err = %v, want %q", c.name, err, changed)
+		}
+	}
+	if got, err := task.Members(st, p.TaskID); err != nil || len(got) != 1 {
+		t.Fatalf("P's members = %d (%v), want backend alone", len(got), err)
+	}
+	if err := addRecords(st, worktreeIn("frontend"), p.Folder, agent, p.TaskID); err != nil {
+		t.Errorf("checked as P: %v", err)
+	}
+	if err := addRecords(st, worktreeIn("data"), p.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+		t.Errorf("your add: %v", err)
 	}
 }

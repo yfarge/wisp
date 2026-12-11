@@ -2,10 +2,214 @@ package check
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/domain-platform-policy/policy"
 )
+
+const tableYAML = `
+task/archive:
+  what: archive a task
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it stops every agent in the task
+task/migrate:
+  what: migrate tasks
+  deny:
+    - roles: [agent]
+      reason: it moves every task's folders
+worktree/remove:
+  what: remove that worktree
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+    - roles: [agent]
+      when: own_task_not_added_here
+      reason: their task's agents didn't add it
+task/add-repo:
+  what: add a repo to that task
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+task/setup:
+  what: rerun that task's setup
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+task/set-about:
+  what: set another task's outcome line
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it belongs to that task's agents
+`
+
+// mustPolicy parses a policy file and checks its conditions, as the
+// embedded file is, so no unchecked policy reaches checkWith.
+func mustPolicy(t *testing.T, y string) policy.Policy {
+	t.Helper()
+	p, err := policy.Parse([]byte(y))
+	if err == nil {
+		err = validate(p)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// parentAgent is P's agent. C is P's sub task, and GC is C's.
+var (
+	parentAgent = actor.Actor{Kind: actor.Agent, TaskID: "P", Scope: actor.Scope{
+		Tasks: []string{"P", "C", "GC"}, Worktrees: []string{"wP", "wP2", "wC", "wGC"}}}
+	user = actor.Actor{Kind: actor.User}
+)
+
+func TestCheckFollowsTheScopeTable(t *testing.T) {
+	p := mustPolicy(t, tableYAML)
+	for _, c := range []struct {
+		key  string
+		f    Facts
+		want string // the agent's refusal; "" for nil
+	}{
+		{"task/archive", Facts{Task: "C"}, ""},
+		{"task/archive", Facts{Task: "GC"}, ""},
+		{"task/archive", Facts{Task: "P"}, "agents can't archive a task: it stops every agent in the task; ask the user"},
+		{"task/archive", Facts{Task: "U"}, "agents can't archive a task: it stops every agent in the task; ask the user"},
+		{"worktree/remove", Facts{Task: "P", Worktree: "wP", AddedByTask: "P"}, ""},
+		{"worktree/remove", Facts{Task: "P", Worktree: "wP2"}, "agents can't remove that worktree: their task's agents didn't add it; ask the user"},
+		{"worktree/remove", Facts{Task: "C", Worktree: "wC"}, ""},
+		{"worktree/remove", Facts{Task: "GC", Worktree: "wGC"}, ""},
+		{"worktree/remove", Facts{Task: "U", Worktree: "wU"}, "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user"},
+		{"task/add-repo", Facts{Task: "P"}, ""},
+		{"task/add-repo", Facts{Task: "C"}, ""},
+		{"task/add-repo", Facts{Task: "GC"}, ""},
+		{"task/add-repo", Facts{Task: "U"}, "agents can't add a repo to that task: it's outside their task and its sub tasks; ask the user"},
+		{"task/setup", Facts{Task: "C"}, ""},
+		{"task/setup", Facts{Task: "GC"}, ""},
+		{"task/setup", Facts{Task: "U"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
+		{"task/set-about", Facts{Task: "P"}, ""},
+		{"task/set-about", Facts{Task: "C"}, ""},
+		{"task/set-about", Facts{Task: "GC"}, ""},
+		{"task/set-about", Facts{Task: "U"}, "agents can't set another task's outcome line: it belongs to that task's agents; ask the user"},
+		{"task/migrate", Facts{}, "agents can't migrate tasks: it moves every task's folders; ask the user"},
+	} {
+		res, act, _ := strings.Cut(c.key, "/")
+		check := func(name string, err error, want string) {
+			if want == "" && err != nil || want != "" && (err == nil || err.Error() != want) {
+				t.Errorf("%s %s %+v: got %v, want %q", name, c.key, c.f, err, want)
+			}
+		}
+		check("agent", checkWith(p, parentAgent, res, act, c.f), c.want)
+		check("user", checkWith(p, user, res, act, c.f), "")
+		check("embedded agent", Check(parentAgent, res, act, c.f), c.want)
+		check("embedded user", Check(user, res, act, c.f), "")
+	}
+}
+
+func TestEveryMatchingRuleAddsItsReason(t *testing.T) {
+	p := mustPolicy(t, tableYAML)
+	// No scope, acting on its own task: both rules of worktree/remove match.
+	err := checkWith(p, actor.Actor{Kind: actor.Agent, TaskID: "P"}, "worktree", "remove", Facts{Task: "P"})
+	want := "agents can't remove that worktree: it's outside their task and its sub tasks, and their task's agents didn't add it; ask the user"
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+	var r *Refusal
+	if !errors.As(err, &r) || len(r.Reasons) != 2 {
+		t.Errorf("got %+v, want two reasons", r)
+	}
+}
+
+func TestAnAgentWithNoTaskIsRefusedEveryScopedAction(t *testing.T) {
+	a := actor.Actor{Kind: actor.Agent}
+	embedded, err := policy.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, p := range map[string]policy.Policy{"embedded": embedded, "table": mustPolicy(t, tableYAML)} {
+		scoped := 0
+		for key, e := range p {
+			res, act, _ := strings.Cut(key, "/")
+			for _, r := range e.Deny {
+				if r.When == "" {
+					continue
+				}
+				scoped++
+				for _, f := range []Facts{{}, {Task: "T"}, {Worktree: "w"}, {Task: "T", Worktree: "w", AddedByTask: "T"}} {
+					if err := checkWith(p, a, res, act, f); err == nil {
+						t.Errorf("%s: %s %+v: got nil, want a refusal", name, key, f)
+					}
+				}
+			}
+		}
+		if scoped == 0 {
+			t.Fatalf("%s: no rule has a when", name)
+		}
+	}
+}
+
+func TestEveryConditionInThePolicyExists(t *testing.T) {
+	p, err := policy.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := Conditions()
+	for key, e := range p {
+		for _, r := range e.Deny {
+			if r.When != "" && !slices.Contains(known, r.When) {
+				t.Errorf("%s: when %q is not in Conditions() %v", key, r.When, known)
+			}
+		}
+	}
+	if len(known) != 3 {
+		t.Errorf("Conditions() = %v, want 3", known)
+	}
+}
+
+func TestAnUnknownConditionFailsTheLoad(t *testing.T) {
+	p, err := policy.Parse([]byte("task/archive:\n  what: x\n  deny:\n    - roles: [agent]\n      when: no_such_condition\n      reason: y\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = validate(p)
+	if err == nil || !strings.Contains(err.Error(), `task/archive: deny 1: unknown condition "no_such_condition"`) {
+		t.Errorf("got %v, want an unknown condition error", err)
+	}
+}
+
+// With more than one bad rule, the error names the first by key, every time.
+func TestValidateNamesTheFirstBadRuleByKey(t *testing.T) {
+	var y strings.Builder
+	for _, key := range []string{"z/z", "m/m", "a/a", "q/q"} {
+		y.WriteString(key + ":\n  what: x\n  deny:\n    - roles: [agent]\n      when: no_such_condition\n      reason: y\n")
+	}
+	p, err := policy.Parse([]byte(y.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		if err := validate(p); err == nil || !strings.Contains(err.Error(), "policy file: a/a: ") {
+			t.Fatalf("got %v, want the error to name a/a", err)
+		}
+	}
+}
+
+func TestUnknownActionAllowed(t *testing.T) {
+	if err := Check(actor.Actor{Kind: actor.Agent}, "task", "no-such-action", Facts{}); err != nil {
+		t.Errorf("got %v, want nil", err)
+	}
+	if err := Check(actor.Actor{Kind: actor.Agent}, "nothing", "archive", Facts{}); err != nil {
+		t.Errorf("got %v, want nil", err)
+	}
+}
 
 func TestAgentDeniedTodaysRules(t *testing.T) {
 	for _, c := range []struct{ resource, action, what, reason string }{
@@ -13,12 +217,18 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 		{"task", "migrate", "migrate tasks", "it moves every task's folders"},
 		{"picker", "open", "use the picker", "the picker switches the user's terminal"},
 		{"task", "rename", "rename a task", "it moves the task's folder, branches and session under its agents"},
-		{"task", "resume", "resume a task", "resuming switches the user's terminal"},
+		{"task", "resume", "resume a task", "it restarts every agent in the task"},
 		{"worktree", "force-remove", "force a remove", "it throws away unsaved work"},
 		{"task", "remove", "remove a whole task, or its last worktree", "it deletes the task its agents work in"},
+		{"worktree", "cleanup", "remove worktrees by id", "only wisp remove does, once it has checked them"},
+		{"task", "migrate-one", "move a task to the new layout", "it stops the task's session and moves its folders"},
+		{"database", "restore", "restore the database", "it replaces every task's records"},
+		{"database", "import", "import the old records", "it adds records for the user's old worktrees"},
+		{"hooks", "install", "install or remove wisp's hooks", "it changes the user's Claude Code settings"},
+		{"pane", "jump", "jump to the agent waiting longest", "it switches the user's terminal"},
 	} {
 		t.Run(c.resource+"/"+c.action, func(t *testing.T) {
-			err := Check(actor.Actor{Kind: actor.Agent}, c.resource, c.action)
+			err := Check(actor.Actor{Kind: actor.Agent}, c.resource, c.action, Facts{})
 			want := "agents can't " + c.what + ": " + c.reason + "; ask the user"
 			if err == nil || err.Error() != want {
 				t.Errorf("agent: got %v, want %q", err, want)
@@ -28,18 +238,9 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 				len(r.Reasons) != 1 || r.Reasons[0] != c.reason {
 				t.Errorf("agent: refusal %+v, want %s/%s with reason %q", r, c.resource, c.action, c.reason)
 			}
-			if err := Check(actor.Actor{Kind: actor.User}, c.resource, c.action); err != nil {
+			if err := Check(actor.Actor{Kind: actor.User}, c.resource, c.action, Facts{}); err != nil {
 				t.Errorf("user: got %v, want nil", err)
 			}
 		})
-	}
-}
-
-func TestUnknownActionAllowed(t *testing.T) {
-	if err := Check(actor.Actor{Kind: actor.Agent}, "task", "no-such-action"); err != nil {
-		t.Errorf("got %v, want nil", err)
-	}
-	if err := Check(actor.Actor{Kind: actor.Agent}, "nothing", "archive"); err != nil {
-		t.Errorf("got %v, want nil", err)
 	}
 }

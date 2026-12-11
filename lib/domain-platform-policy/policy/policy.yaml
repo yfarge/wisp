@@ -1,32 +1,107 @@
-# Which actor may not do which action on which resource, keyed resource/action.
-# An action that isn't listed is allowed. `what` names the action and `reason`
-# says why it's refused: "agents can't <what>: <reason>; ask the user".
-# Refusals that depend on the caller's task still live in command/ until conditions land.
+# What each role may not do, keyed resource/action. An action that isn't
+# listed is allowed. `what` names the action. A rule denies the roles it lists
+# (user, agent), when its condition holds; with no `when` it always denies.
+# Every rule that matches adds its `reason`: "agents can't <what>: <reason>;
+# ask the user". Conditions are named in lib/domain-platform-policy/check.
 task/archive:
-  deny: [agent]
   what: archive a task
-  reason: it stops every agent in the task
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it stops every agent in the task
 task/migrate:
-  deny: [agent]
   what: migrate tasks
-  reason: it moves every task's folders
+  deny:
+    - roles: [agent]
+      reason: it moves every task's folders
+task/migrate-one:
+  what: move a task to the new layout
+  deny:
+    - roles: [agent]
+      reason: it stops the task's session and moves its folders
+database/restore:
+  what: restore the database
+  deny:
+    - roles: [agent]
+      reason: it replaces every task's records
+database/import:
+  what: import the old records
+  deny:
+    - roles: [agent]
+      reason: it adds records for the user's old worktrees
+hooks/install:
+  what: install or remove wisp's hooks
+  deny:
+    - roles: [agent]
+      reason: it changes the user's Claude Code settings
+pane/jump:
+  what: jump to the agent waiting longest
+  deny:
+    - roles: [agent]
+      reason: it switches the user's terminal
 picker/open:
-  deny: [agent]
   what: use the picker
-  reason: the picker switches the user's terminal
+  deny:
+    - roles: [agent]
+      reason: the picker switches the user's terminal
 task/rename:
-  deny: [agent]
   what: rename a task
-  reason: it moves the task's folder, branches and session under its agents
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it moves the task's folder, branches and session under its agents
 task/resume:
-  deny: [agent]
   what: resume a task
-  reason: resuming switches the user's terminal
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it restarts every agent in the task
 worktree/force-remove:
-  deny: [agent]
   what: force a remove
-  reason: it throws away unsaved work
+  deny:
+    - roles: [agent]
+      reason: it throws away unsaved work
 task/remove:
-  deny: [agent]
   what: remove a whole task, or its last worktree
-  reason: it deletes the task its agents work in
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it deletes the task its agents work in
+worktree/remove:
+  what: remove that worktree
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+    - roles: [agent]
+      when: own_task_not_added_here
+      reason: their task's agents didn't add it
+worktree/cleanup:
+  what: remove worktrees by id
+  deny:
+    - roles: [agent]
+      reason: only wisp remove does, once it has checked them
+task/add-repo:
+  what: add a repo to that task
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+task/setup:
+  what: rerun that task's setup
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+task/done:
+  what: mark that task ready to remove
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+task/set-about:
+  what: set another task's outcome line
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it belongs to that task's agents

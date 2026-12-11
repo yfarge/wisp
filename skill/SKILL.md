@@ -41,7 +41,17 @@ The outcome line is how the user follows your work without opening your window. 
 wisp about "<goal> · <state>"
 ```
 
-You may set only your own task's line; `wisp about --clear` removes it.
+You may set only your own task's line and your sub tasks'; `wisp about --clear` removes it.
+
+## When your work is done
+
+When your task's work is merged or abandoned, tell the user and mark the task:
+
+```
+wisp done "<reason>"
+```
+
+The reason is one line, such as `merged in #31` or `abandoned: the ticket was closed`. It only marks the task; the user removes it (`x` in the picker, or `wisp remove`). You can't remove your own task. If you marked it too soon or work continues, `wisp done --clear` withdraws the mark. You may mark your own task and your sub tasks, `wisp done <sub task> "<reason>"`.
 
 ## Your conversation's name
 
@@ -65,7 +75,7 @@ wisp title "<name>"
 2. `wisp setup --wait <repo>` blocks until setup succeeds. Rely on the worktree only after that.
 3. Update the outcome line if the goal grew, and say in your reply what you added and why.
 
-Added by mistake: `wisp remove <task>/<repo>`. It works only for a worktree you added that has no unsaved work, and never for the task's last worktree.
+Added by mistake: `wisp remove <task>/<repo>`. In your own task it works only for a worktree your task's agents added, and never for its last worktree; either way, only when the worktree has no unsaved work.
 
 **Start a separate task** when the work has its own definition of done and could merge on its own: a bug you found on the way, a refactor the fix doesn't need, a follow-up ticket. Putting it in this task would tangle its branches and its outcome line.
 
@@ -89,6 +99,14 @@ The user sees it in the picker and gets notifications from it. Finishing your tu
 
 ## Ask the user
 
-wisp refuses these for agents; ask the user instead: archive, rename or resume a task; remove a whole task, its last worktree, or use `--force`; migrate; open the picker; set another task's outcome line.
+You act on your own task and its sub tasks, and on nothing else. Your sub tasks are the tasks your task's agents started, and theirs, all the way down. Every wisp command that changes a task follows these rules; wisp refuses the rest, so ask the user instead.
+
+- **Your task and its sub tasks:** add a repo, rerun setup, set the outcome line, mark the task ready to remove.
+- **Remove a worktree:** in your own task, only one your task's agents added; in a sub task, any.
+- **Archive, rename, resume or remove a whole task:** only a sub task, never your own task.
+- **Never:** anything in a task outside your task and its sub tasks; lose work with `--force` or `--allow-unpushed`.
+- **The user's alone:** the picker, `wisp jump`, `wisp migrate`, `wisp db restore`, `wisp import`, `wisp install-hooks` and `wisp daemon install` or `uninstall`.
+
+Reads such as `wisp list` and `wisp info` work for any task. The commands your hooks run (`wisp pane`, `wisp hook`), which set your pane's status and resume command, aren't checked against these rules yet: leave them to your hooks.
 
 Never, though wisp won't stop you: switch the user's terminal; kill sessions or windows you didn't open; touch another task's folder.
