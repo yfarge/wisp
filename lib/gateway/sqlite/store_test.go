@@ -2014,6 +2014,39 @@ func TestMigration16MapsAGoneIDTheSameWayEverywhere(t *testing.T) {
 	}
 }
 
+// A snapshot pane with an empty id, or with no id, names no pane: 16 keeps
+// it as it is and still rewrites the panes beside it.
+func TestMigration16KeepsSnapshotPanesWithoutAnID(t *testing.T) {
+	const gone = `{"id":"qid::pane:01a25518-857b-7842-9084-210842108421","dir":"/t/c"}`
+	for _, c := range []struct{ name, pane string }{
+		{"empty id", `{"id":"","dir":"/t/a"}`},
+		{"no id", `{"dir":"/t/b","active":true}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := testPath(t)
+			st := openAt(t, p, 15)
+			layout := `{"windows":[{"name":"editor","panes":[` + c.pane + `,{"id":"bbbbbbbb","dir":"/t/c"}]}]}`
+			execAll(t, st,
+				"INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'ENG-1', '/t/a', '"+at16+"')",
+				"INSERT INTO session (id, key, tmux_name) VALUES ('k7wq2m3x', 'k7wq2m3x', 'ENG-1')",
+				"INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('k7wq2m3x', '"+layout+"', '"+at16+"')")
+			st.Close()
+
+			st, err := Open(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			want := `{"windows":[{"name":"editor","panes":[` + c.pane + `,` + gone + `]}]}`
+			var got string
+			if err := st.DB.QueryRow("SELECT layout FROM snapshot").Scan(&got); err != nil || got != want {
+				t.Errorf("layout =\n%s, %v\nwant\n%s", got, err, want)
+			}
+			noViolations(t, st)
+		})
+	}
+}
+
 // A build rolled back from 16 may record a pane id from a tag a later
 // build set: 16 keeps a qid of the right entity as it is.
 func TestMigration16KeepsQidsItFinds(t *testing.T) {

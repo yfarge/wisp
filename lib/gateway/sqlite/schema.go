@@ -568,6 +568,7 @@ SELECT entity, old, COALESCE(MIN(at), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) FRO
   UNION ALL SELECT 'pane', p.value ->> 'id', s.taken_at
     FROM snapshot s, json_each(s.layout, '$.windows') w, json_each(w.value, '$.panes') p
     WHERE json_type(s.layout, '$.windows') = 'array' AND json_type(w.value, '$.panes') = 'array'
+      AND p.value ->> 'id' <> ''
   UNION ALL SELECT 'task', task_id, NULL FROM port_block
   UNION ALL SELECT 'agent', agent_id, at FROM status_history
   UNION ALL SELECT 'pane', pane_id, at FROM status_history
@@ -702,16 +703,19 @@ UPDATE event SET
 WHERE task_id IS NOT NULL OR actor_pane IS NOT NULL;
 
 -- Each pane's id in a snapshot's layout, keeping the panes' and windows'
--- order and every other field. A window with no panes array is kept as it
--- is. A subquery's result loses its JSON type, so each is passed through
--- json(): json_set would store it as a string otherwise.
+-- order and every other field. A window with no panes array, and a pane
+-- whose id is empty or missing, is kept as it is. A subquery's or a CASE's
+-- result may lose its JSON type, so each is passed through json():
+-- json_set and json_group_array would store it as a string otherwise.
 UPDATE snapshot SET layout = json_set(layout, '$.windows', json((
-  SELECT json_group_array(CASE WHEN json_type(w.value, '$.panes') = 'array'
+  SELECT json_group_array(json(CASE WHEN json_type(w.value, '$.panes') = 'array'
     THEN json_set(w.value, '$.panes', json((
-      SELECT json_group_array(json_set(p.value, '$.id',
-        (SELECT qid FROM legacy_id WHERE entity = 'pane' AND old = p.value ->> 'id')) ORDER BY p.key)
+      SELECT json_group_array(json(CASE WHEN p.value ->> 'id' IS NULL OR p.value ->> 'id' = ''
+        THEN p.value
+        ELSE json_set(p.value, '$.id',
+          (SELECT qid FROM legacy_id WHERE entity = 'pane' AND old = p.value ->> 'id')) END) ORDER BY p.key)
       FROM json_each(w.value, '$.panes') p)))
-    ELSE json(w.value) END ORDER BY w.key)
+    ELSE w.value END) ORDER BY w.key)
   FROM json_each(layout, '$.windows') w)))
 WHERE json_type(layout, '$.windows') = 'array';
 
