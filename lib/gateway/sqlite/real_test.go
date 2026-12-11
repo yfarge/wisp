@@ -10,11 +10,11 @@ import (
 )
 
 // TestRealDatabaseMigrates migrates a copy of a real database: WISP_TEST_DB
-// names a file made with sqlite3's .backup, at migration 17. The named file
+// names a file made with sqlite3's .backup, at migration 18. The named file
 // is only read; the test opens a copy of it in a temporary folder. Before
 // migrating it reads each table's count. After, it checks that no row was
-// lost or added (but migration 18's own), that pending_notification is
-// empty, and that no reference is broken.
+// lost or added (but migration 19's own), that the workflow tables are
+// empty, that no event names a run, and that no reference is broken.
 func TestRealDatabaseMigrates(t *testing.T) {
 	src := os.Getenv("WISP_TEST_DB")
 	if src == "" {
@@ -29,8 +29,8 @@ func TestRealDatabaseMigrates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if n, _ := schemaOf(t, p); n != 17 {
-		t.Fatalf("the copy is at migration %d, want 17", n)
+	if n, _ := schemaOf(t, p); n != 18 {
+		t.Fatalf("the copy is at migration %d, want 18", n)
 	}
 	counts := readCounts(t, p)
 	tables := slices.Sorted(maps.Keys(counts))
@@ -38,7 +38,7 @@ func TestRealDatabaseMigrates(t *testing.T) {
 		t.Logf("before: %s: %d rows", table, counts[table])
 	}
 
-	st, err := openAtPath(p, 18)
+	st, err := openAtPath(p, 19)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,17 +47,19 @@ func TestRealDatabaseMigrates(t *testing.T) {
 	for _, table := range tables {
 		want := counts[table]
 		if table == "migration" {
-			want++ // 18's own row
+			want++ // 19's own row
 		}
 		if got := count(t, st, table); got != want {
 			t.Errorf("%s has %d rows, want %d", table, got, want)
 		}
 	}
-	pending := count(t, st, "pending_notification")
-	if pending != 0 {
-		t.Errorf("pending_notification has %d rows, want none", pending)
+	for _, table := range []string{"workflow_run", "workflow_activity", "workflow_lock", "event WHERE run_id IS NOT NULL"} {
+		n := count(t, st, table)
+		if n != 0 {
+			t.Errorf("%s has %d rows, want none", table, n)
+		}
+		t.Logf("after: %s: %d rows", table, n)
 	}
-	t.Logf("after: pending_notification: %d rows", pending)
 
 	violations := count(t, st, "pragma_foreign_key_check")
 	if violations != 0 {

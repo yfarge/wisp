@@ -805,4 +805,61 @@ CREATE TABLE pending_notification (
   CHECK ((agent_id IS NULL) <> (setup_run_id IS NULL)));
 CREATE INDEX pending_notification_due ON pending_notification(due_at);
 `},
+	{19, "workflow", `
+-- Workflow runs, each run's activities, and the lock that keeps one run
+-- per task. Each table has one owner folder in domain-platform-workflow:
+-- run, activity and lock.
+--
+-- task_id is a plain qid with no foreign key, so a run outlives its task;
+-- task is the task's name when the run started. caller is the actor's
+-- JSON, without its scope. env is a JSON array of NAME=value, NULL once
+-- the run ended. pivot is the pivot activity's seq, NULL for none. A run
+-- with no owner has a NULL owner_pid and owner_started.
+CREATE TABLE workflow_run (
+  id            TEXT PRIMARY KEY CHECK (id GLOB 'qid::run:*'),
+  display_id    TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
+  workflow      TEXT NOT NULL,
+  version       INTEGER NOT NULL,
+  task_id       TEXT NOT NULL,
+  task          TEXT NOT NULL,
+  input         TEXT,                                   -- JSON
+  caller        TEXT NOT NULL,                          -- JSON
+  env           TEXT,                                   -- JSON
+  state         TEXT NOT NULL CHECK (state IN ('running', 'undoing', 'parked', 'completed', 'cancelled', 'failed')),
+  pivot         INTEGER,
+  reason        TEXT,                                   -- why it parked
+  error         TEXT,
+  makes_task    INTEGER NOT NULL DEFAULT 0 CHECK (makes_task IN (0, 1)),
+  owner_pid     INTEGER,
+  owner_started TEXT,
+  epoch         INTEGER NOT NULL DEFAULT 0,
+  cancel        INTEGER NOT NULL DEFAULT 0 CHECK (cancel IN (0, 1)),
+  started_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  ended_at      TEXT);
+
+-- A run's whole plan, saved when it starts: one row per activity, by seq.
+CREATE TABLE workflow_activity (
+  run_id      TEXT NOT NULL REFERENCES workflow_run(id) ON DELETE CASCADE,
+  seq         INTEGER NOT NULL,
+  name        TEXT NOT NULL,
+  kind        TEXT NOT NULL CHECK (kind IN ('local', 'checked', 'unchecked')),
+  args        TEXT,                                     -- JSON
+  state       TEXT NOT NULL CHECK (state IN ('pending', 'started', 'done', 'failed', 'undone', 'skipped')),
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  output      TEXT,                                     -- JSON
+  error       TEXT,
+  started_at  TEXT,
+  finished_at TEXT,
+  PRIMARY KEY (run_id, seq));
+
+-- key is a task's qid. A run holds one key at most, until it ends.
+CREATE TABLE workflow_lock (
+  key    TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL UNIQUE REFERENCES workflow_run(id) ON DELETE CASCADE);
+
+-- The run an event was written in; NULL outside a run. No foreign key: an
+-- event outlives its run.
+ALTER TABLE event ADD COLUMN run_id TEXT;
+`},
 }

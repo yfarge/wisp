@@ -11,7 +11,7 @@ import (
 )
 
 const findEvents = `-- name: FindEvents :many
-SELECT at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail FROM event
+SELECT at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail, run_id FROM event
 WHERE (kind = ?1 OR ?1 IS NULL)
   AND (task = ?2 OR ?2 IS NULL)
   AND (repo = ?3 OR ?3 IS NULL)
@@ -36,6 +36,7 @@ type FindEventsRow struct {
 	ActorTask sql.NullString
 	ActorPane sql.NullString
 	Detail    sql.NullString
+	RunID     sql.NullString
 }
 
 // A NULL kind, task, repo or task_id matches any.
@@ -63,6 +64,7 @@ func (q *Queries) FindEvents(ctx context.Context, arg FindEventsParams) ([]FindE
 			&i.ActorTask,
 			&i.ActorPane,
 			&i.Detail,
+			&i.RunID,
 		); err != nil {
 			return nil, err
 		}
@@ -79,9 +81,9 @@ func (q *Queries) FindEvents(ctx context.Context, arg FindEventsParams) ([]FindE
 
 const insertEvent = `-- name: InsertEvent :exec
 
-INSERT INTO event (at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail)
+INSERT INTO event (at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail, run_id)
 VALUES (?1, ?2, ?3, ?4, ?5,
-  ?6, ?7, ?8, ?9)
+  ?6, ?7, ?8, ?9, ?10)
 `
 
 type InsertEventParams struct {
@@ -94,6 +96,7 @@ type InsertEventParams struct {
 	ActorTask sql.NullString
 	ActorPane sql.NullString
 	Detail    sql.NullString
+	RunID     sql.NullString
 }
 
 // Queries for the event table. sqlc turns each into Go in internal/db.
@@ -108,6 +111,7 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error 
 		arg.ActorTask,
 		arg.ActorPane,
 		arg.Detail,
+		arg.RunID,
 	)
 	return err
 }

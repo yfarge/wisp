@@ -1,0 +1,35 @@
+-- Queries for the workflow_run table. sqlc turns each into Go in internal/db.
+
+-- name: InsertRun :exec
+INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, input, caller, env,
+  state, pivot, reason, error, makes_task, owner_pid, owner_started, epoch, cancel,
+  started_at, updated_at, ended_at)
+VALUES (sqlc.arg(id), sqlc.arg(display_id), sqlc.arg(workflow), sqlc.arg(version), sqlc.arg(task_id),
+  sqlc.arg(task), sqlc.narg(input), sqlc.arg(caller), sqlc.narg(env), sqlc.arg(state), sqlc.narg(pivot),
+  sqlc.narg(reason), sqlc.narg(error), sqlc.arg(makes_task), sqlc.narg(owner_pid), sqlc.narg(owner_started),
+  sqlc.arg(epoch), sqlc.arg(cancel), sqlc.arg(started_at), sqlc.arg(updated_at), sqlc.narg(ended_at));
+
+-- name: RunByID :many
+SELECT * FROM workflow_run WHERE id = sqlc.arg(id);
+
+-- name: RunByDisplayID :many
+SELECT * FROM workflow_run WHERE display_id = sqlc.arg(display_id);
+
+-- Running, undoing or parked, oldest first.
+-- name: UnfinishedRuns :many
+SELECT * FROM workflow_run WHERE state IN ('running', 'undoing', 'parked')
+ORDER BY started_at, id;
+
+-- Newest first. A NULL ended_at is unfinished; all lists ended runs too.
+-- name: ListRuns :many
+SELECT * FROM workflow_run WHERE ended_at IS NULL OR CAST(sqlc.arg(all) AS BOOLEAN)
+ORDER BY started_at DESC, id DESC;
+
+-- Stamps sort as text, so before is a time.
+-- name: SweepRuns :execrows
+DELETE FROM workflow_run WHERE ended_at IS NOT NULL AND ended_at < CAST(sqlc.arg(before) AS TEXT);
+
+-- name: CheckpointRun :execrows
+UPDATE workflow_run SET updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)
