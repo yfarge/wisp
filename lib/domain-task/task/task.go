@@ -191,8 +191,10 @@ func readTasks(q sqlite.Tx, which db.TasksParams) (map[ID]Task, error) {
 // allTasks names no id and no name, so Tasks reads every task.
 var allTasks = db.TasksParams{}
 
-// inTask is a worktree's record together with its task's.
-func inTask(r worktree.Worktree, t Task) *Worktree {
+// Join is a worktree's record together with its task's. It decides
+// InTask (the task's folder isn't the worktree's path), which Address and
+// the setup window's name read.
+func Join(r worktree.Worktree, t Task) *Worktree {
 	return &Worktree{
 		ID: r.ID, TaskID: t.ID, Name: r.Name, Repo: r.Repo, RepoName: r.RepoName, Path: r.Path,
 		CreatedAt: r.CreatedAt, Archived: r.Archived, Adopted: r.Adopted, Missing: r.Missing, LastActivity: r.LastActivity,
@@ -229,7 +231,7 @@ func Members(st *sqlite.Store, taskID ID) ([]*Worktree, error) {
 			return err
 		}
 		for _, r := range rows {
-			out = append(out, inTask(r, tasks[taskID]))
+			out = append(out, Join(r, tasks[taskID]))
 		}
 		return nil
 	})
@@ -266,7 +268,7 @@ func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 		if err != nil {
 			return err
 		}
-		out = inTask(r, tasks[taskID])
+		out = Join(r, tasks[taskID])
 		return nil
 	})
 	if err != nil {
@@ -296,7 +298,7 @@ func List(st *sqlite.Store) ([]*Worktree, error) {
 			if !ok {
 				continue
 			}
-			out = append(out, inTask(r, t))
+			out = append(out, Join(r, t))
 		}
 		return nil
 	})
