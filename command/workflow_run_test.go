@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
 
 	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -191,5 +195,87 @@ func TestCouldntFinish(t *testing.T) {
 	if got, want := couldntFinish(r, errors.New("no such branch")),
 		"wisp: couldn't finish remove of K: no such branch; wisp workflow show abcd1234"; got != want {
 		t.Errorf("failed: %q, want %q", got, want)
+	}
+}
+
+// whoRan is test/who: one local activity that records the caller in its
+// context, and whether that caller may set the outcome of target, which
+// refuses an agent outside its task and its sub tasks.
+func whoRan(target string, got *actor.Actor, refusal *error) run.Workflow {
+	return run.Workflow{Name: "test/who", Version: 1, Activities: map[string]activity.Def{
+		"who": {Kind: activity.Local, Do: func(ctx context.Context, _ activity.Call) (any, error) {
+			*got, _ = actor.From(ctx)
+			*refusal = policycheck.Check(ctx, "task", "set-about", policycheck.Facts{Task: target})
+			return nil, nil
+		}},
+	}}
+}
+
+// A run executes as the caller stored with it: an agent of P, with its
+// scope worked out again from P, so it may act on P's sub task C. The
+// context Execute gets carries no caller, so the caller can only come
+// from the run's row. An agent whose task is gone, or whose task id
+// isn't one, has an empty scope, and is refused.
+func TestARunExecutesAsItsStoredAgentWithItsScope(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		taskID    func(p, child task.ID) string
+		wantScope func(p, child task.ID) []string
+	}{
+		{"an agent of P", func(p, _ task.ID) string { return string(p) },
+			func(p, child task.ID) []string { return []string{string(p), string(child)} }},
+		{"an agent of a task that's gone", func(task.ID, task.ID) string { return "qid::task:0190e5d2-7c1a-7b6e-8f00-000000000000" },
+			func(task.ID, task.ID) []string { return nil }},
+		{"an agent whose task id isn't one", func(task.ID, task.ID) string { return "P" },
+			func(task.ID, task.ID) []string { return nil }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var got actor.Actor
+			var refusal error
+			var target string
+			saved := testWorkflows
+			testWorkflows = []func(*sqlite.Store, *config.Config) run.Workflow{func(*sqlite.Store, *config.Config) run.Workflow {
+				return whoRan(target, &got, &refusal)
+			}}
+			t.Cleanup(func() { testWorkflows = saved })
+			st, cfg := storeAndConfig(t)
+			now := time.Now()
+			p, _, err := task.CreateInTask(st.DB, "P", "/tmp/P", now, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			child, _, err := task.CreateInTask(st.DB, "C", "/tmp/C", now, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target = string(child)
+			by := actor.Actor{Kind: actor.Agent, Task: "P", TaskID: c.taskID(p, child)}
+			r, err := startRun(context.Background(), st, cfg, by, run.Begin{
+				Workflow: "test/who", Plan: run.Plan{Steps: []run.Step{{Name: "who"}}}, LockKey: "test:K", TaskID: "test:K", Task: "K",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, err := newEngine(st, cfg, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Execute(context.Background(), r.ID, nil); err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if got.Kind != actor.Agent || got.TaskID != by.TaskID {
+				t.Errorf("the activity ran as %+v, want the agent with task %s", got, by.TaskID)
+			}
+			want := c.wantScope(p, child)
+			if !slices.Equal(got.Scope.Tasks, want) {
+				t.Errorf("its scope's tasks are %v, want %v", got.Scope.Tasks, want)
+			}
+			if want != nil && refusal != nil {
+				t.Errorf("setting C's outcome was refused: %v", refusal)
+			}
+			if want == nil && errs.CodeOf(refusal) != errs.RefusedForAgent {
+				t.Errorf("setting C's outcome: %v, want it refused", refusal)
+			}
+		})
 	}
 }

@@ -325,6 +325,7 @@ func TestAResumedRunKeepsItsCaller(t *testing.T) {
 		}
 	}
 	wantSteps(t, one, steps...)
+	wantSteps(t, two, steps...)
 	for step, text := range stepFiles(two) {
 		if !strings.HasPrefix(text, "caller=user ") {
 			t.Errorf("the user's run's %s ran as %q, want the user", step, text)

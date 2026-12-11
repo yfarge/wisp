@@ -93,7 +93,8 @@ func runScope(q sqlite.Tx, a actor.Actor) (actor.Scope, error) {
 	}
 	id, err := task.ParseID(a.TaskID)
 	if err != nil {
-		return actor.Scope{}, nil // not a task's id: the agent may act on nothing
+		logErr("reading the run's caller's task", err) // an empty scope: the agent may act on nothing
+		return actor.Scope{}, nil
 	}
 	return subtasks.Scope(q, id)
 }
