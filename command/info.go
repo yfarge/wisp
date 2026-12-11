@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-agent/agent"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
@@ -18,22 +19,32 @@ import (
 	"wisp/pick"
 )
 
+const infoUsage = "usage: wisp info [<task>[/<repo>]]"
+
 // RunInfo is `wisp info [<task>[/<repo>]]`: what the picker leaves out, for
 // a task, or one of its worktrees. It shows records from the old layout
 // too.
-func RunInfo(args []string) {
+func RunInfo(args []string) error {
 	if len(args) > 1 {
-		fmt.Fprintln(os.Stderr, "usage: wisp info [<task>[/<repo>]]")
-		os.Exit(1)
+		return errs.UsageText(infoUsage)
 	}
-	st := orExit(openStore())
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	name := ""
 	if len(args) == 1 {
 		name = args[0]
 	}
-	t := orExit(lookupTarget(st, cfg, name))
+	t, err := lookupTarget(st, cfg, name)
+	if err != nil {
+		return err
+	}
 	session := t.Task.Name
 
 	row := func(k, v string) { fmt.Printf("%-10s %s\n", k, v) }
@@ -95,6 +106,7 @@ func RunInfo(args []string) {
 			row("agent", a)
 		}
 	}
+	return nil
 }
 
 // parentAndSubTaskRows shows the task a task was made under, and the tasks

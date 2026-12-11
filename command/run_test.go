@@ -84,8 +84,22 @@ func stdoutOf(t *testing.T, f func()) string {
 	return string(data)
 }
 
-// The helpers above read an error as cli.Message and cli.ExitCode do.
-func TestUsageErrAndCodeErrReadTheErrorAsTheAppDoes(t *testing.T) {
-	usageErr(t, errs.UsageText("usage: wisp x"), "usage: wisp x")
-	codeErr(t, fmt.Errorf("x: %w", errs.New(errs.NotFound, "no task called %s", "y")), errs.NotFound, "x: no task called y")
+func TestReadCommandsRejectArgumentsWithAUsageError(t *testing.T) {
+	usageErr(t, RunList([]string{"x"}), "usage: wisp list [--all] [--json]")
+	usageErr(t, RunInfo([]string{"a", "b"}), "usage: wisp info [<task>[/<repo>]]")
+	usageErr(t, RunExplain(nil), "usage: wisp explain <task | %N | pane id>")
+	usageErr(t, RunCompletion([]string{"fish"}), "usage: wisp completion <zsh|bash>")
+}
+
+func TestInfoOfAnUnknownTaskIsNotFound(t *testing.T) {
+	isolatedState(t)
+	codeErr(t, RunInfo([]string{"nosuch"}), errs.NotFound, "no task called nosuch")
+}
+
+func TestWatchAgentWithBadArgumentsIsQuiet(t *testing.T) {
+	err := RunWatchAgent([]string{"only", "two"})
+	e, ok := err.(*errs.Error)
+	if !ok || e.Code != errs.Usage || !e.Quiet {
+		t.Errorf("error %v (%T), want a quiet usage error", err, err)
+	}
 }
