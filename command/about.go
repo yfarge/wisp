@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -13,7 +14,7 @@ import (
 // RunAbout is `wisp about [<task>] "<outcome>"` and `wisp about [<task>]
 // --clear`: a task's one-line outcome, shown in the picker, wisp list and
 // wisp info. With one argument it's the outcome of the task you're in. An
-// agent sets only its own task's.
+// agent sets only its own task's and its sub tasks'.
 func RunAbout(args []string) {
 	args, clear := takeFlag(args, "--clear")
 	usage := func() {
@@ -42,9 +43,7 @@ func RunAbout(args []string) {
 	defer st.Close()
 	cfg := loadConfig()
 	t := mustChange(st, cfg, arg)
-	if isAgent() && currentActor(st).Task != t.Task.Name {
-		fatal("agents can't set another task's outcome line: it belongs to that task's agents; ask the user")
-	}
+	refuseAgent(currentActor(st), "task", "set-about", policycheck.Facts{Task: string(t.Task.ID)})
 	if err := setAbout(st, t.Task, text); err != nil {
 		fatal("%v", err)
 	}

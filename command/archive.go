@@ -5,6 +5,7 @@ import (
 	"os"
 
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -21,7 +22,6 @@ func RunArchive(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp archive [<task>]")
 		os.Exit(1)
 	}
-	refuseAgent("task", "archive")
 	name := ""
 	if len(args) == 1 {
 		name = args[0]
@@ -29,6 +29,7 @@ func RunArchive(args []string) {
 	st := openStore()
 	defer st.Close()
 	t := mustChange(st, loadConfig(), name)
+	refuseAgent(currentActor(st), "task", "archive", policycheck.Facts{Task: string(t.Task.ID)})
 	if t.Worktree != nil {
 		fatal("a task is archived whole; wisp archive %s archives it", t.Task.Name)
 	}

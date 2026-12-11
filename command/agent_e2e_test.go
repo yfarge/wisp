@@ -127,10 +127,11 @@ func TestAnAgentCantAddIntoAnotherExistingTask(t *testing.T) {
 		}
 	}
 
+	const addRefusal = "agents can't add a repo to that task: it's outside their task and its sub tasks; ask the user"
 	for _, pane := range []string{"", s.pane("other", "agent")} {
 		out, err := s.asAgentOf(pane, s.path("src/frontend"), "add", "ENG-5", "--no-attach")
-		if err == nil || !strings.Contains(out, "ENG-5 already exists; ask the user") {
-			t.Errorf("an agent's wisp add ENG-5 (pane %q): err = %v, want ENG-5 already exists; ask the user\n%s", pane, err, out)
+		if err == nil || !strings.Contains(out, addRefusal) {
+			t.Errorf("an agent's wisp add ENG-5 (pane %q): err = %v, want %q\n%s", pane, err, addRefusal, out)
 		}
 	}
 	if s.hasSession("ENG-5") {

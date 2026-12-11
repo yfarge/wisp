@@ -11,6 +11,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -264,11 +265,9 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	if t, err := findTask(st, name); err != nil {
 		fatal("%v", err)
 	} else if t != nil {
-		// An agent adds to its own task or starts one: adding to another
-		// would change someone else's work, or resume it.
-		if agent && t.Name != by.Task {
-			fatal("%s already exists; ask the user", name)
-		}
+		// An agent adds to its own task or a sub task, or starts one:
+		// adding to another would change someone else's work, or resume it.
+		refuseAgent(by, "task", "add-repo", policycheck.Facts{Task: string(t.ID)})
 		if opt.Brief != "" {
 			fatal("--brief is only for a new task")
 		}

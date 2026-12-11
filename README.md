@@ -312,6 +312,18 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 
 `wisp install-hooks` also installs a skill for agents, `~/.claude/skills/wisp/SKILL.md` (and updates it; it leaves a file that isn't wisp's alone). It tells an agent working in a task how to set the task's outcome line (`wisp about`), name its own conversation (`wisp title`, which wisp's UserPromptSubmit hook applies on your next message, replacing a `/rename`; the hook also reminds the agent to rename with your first message and after the task's goal changes), add a repo (`wisp add --repos`), start a separate task, and read wisp's setup, ports and database. `wisp install-hooks --remove` takes it out with the hooks.
 
+An agent (a command run with `CLAUDECODE=1`) acts on its own task and its sub tasks, and on nothing else. Its task is the one its own process's tmux pane belongs to; an agent outside any wisp pane has none, so it may only start a new task. wisp refuses the rest, and says to ask you:
+
+| | Its own task | Its sub tasks | Anything else |
+| --- | --- | --- | --- |
+| add a repo, rerun setup, set the outcome line, name its conversation | yes | yes | no |
+| remove a worktree | only ones its task's agents added | yes | no |
+| archive, rename, resume, remove the whole task | no | yes | no |
+| lose work (`--force`, `--allow-unpushed`) | no | no | no |
+| switch your terminal (resume attaching, the picker), migrate | no | no | no |
+
+Reads such as `wisp list` and `wisp info` stay open.
+
 `wisp install-hooks` also tells Claude Code to trust your tasks folder (`tasks_dir`) by setting `hasTrustDialogAccepted` for it in `~/.claude.json`, or in `$CLAUDE_CONFIG_DIR/.claude.json`. Claude Code treats a trusted folder's subfolders as trusted too, so a new task's agent starts on its brief without stopping at the "do you trust this folder?" prompt. `--remove` leaves that trust in place, since you may have given it yourself.
 
 ## For contributors

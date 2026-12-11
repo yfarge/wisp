@@ -10,6 +10,7 @@ import (
 
 	"wisp/config"
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
@@ -62,11 +63,13 @@ func RunSetup(args []string) {
 // rerun is `wisp setup [<task>[/<repo>]]`: each worktree's in its setup
 // window when the session is running, otherwise right here, one after
 // another. It goes on past one that can't start, and fails if any did.
+// An agent reruns only its own task's and its sub tasks'.
 func rerun(name string) {
 	st := openStore()
 	defer st.Close()
 	cfg := loadConfig()
 	t := mustChange(st, cfg, name)
+	refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(t.Task.ID)})
 	failed := false
 	for _, w := range t.Worktrees() {
 		if err := rerunOne(st, cfg, w); err != nil {

@@ -1,0 +1,249 @@
+package command
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// These follow the scope table: an agent acts on its own task and its sub
+// tasks, and on nothing else. They run as P's agent, in P's agent pane.
+
+// scopeSandbox is the scope table's fixture, where each worktree's setup
+// is `true`:
+//   - P has frontend and tools, which you added, and backend, which
+//     P's agent added;
+//   - C is P's sub task, which P's agent made, with backend and frontend;
+//   - U is yours, with backend and frontend.
+//
+// It gives P's agent's pane, with every setup finished.
+func scopeSandbox(t *testing.T) (*sandbox, string) {
+	t.Helper()
+	s := newSandbox(t, "setup = [\"true\"]\n"+agentShell)
+	for _, r := range []string{"backend", "frontend", "tools"} {
+		s.repo(r)
+	}
+	if out, err := s.wisp(s.path("src/frontend"), "add", "P", "--repos", "frontend,tools", "--no-attach"); err != nil {
+		t.Fatalf("wisp add P: %v\n%s", err, out)
+	}
+	agent := s.pane("P", "agent")
+	for _, args := range [][]string{
+		{"add", "P", "--repos", "backend"},
+		{"add", "C", "--repos", "backend,frontend", "--no-attach"},
+	} {
+		if out, err := s.asAgentIn(agent, "", nil, args...); err != nil {
+			t.Fatalf("P's agent's wisp %v: %v\n%s", args, err, out)
+		}
+	}
+	if out, err := s.wisp(s.path("src/frontend"), "add", "U", "--repos", "backend,frontend", "--no-attach"); err != nil {
+		t.Fatalf("wisp add U: %v\n%s", err, out)
+	}
+	s.waitForSetups("P", "backend", "frontend", "tools")
+	s.waitForSetups("C", "backend", "frontend")
+	s.waitForSetups("U", "backend", "frontend")
+	return s, agent
+}
+
+// waitForSetups waits for each repo's setup in a running task to succeed,
+// and its setup window to close.
+func (s *sandbox) waitForSetups(taskName string, repos ...string) {
+	s.t.Helper()
+	for _, r := range repos {
+		if out, err := s.wisp(s.home, "setup", "--wait", taskName+"/"+r); err != nil {
+			s.t.Fatalf("wisp setup --wait %s/%s: %v\n%s", taskName, r, err, out)
+		}
+	}
+	s.waitFor(taskName+"'s setup windows to close", func() bool {
+		for w := range s.windowsOf(taskName) {
+			if strings.HasSuffix(w, ":setup") {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// reposOf lists a task's repos, sorted.
+func (s *sandbox) reposOf(taskName string) []string {
+	s.t.Helper()
+	var repos []string
+	for r := range s.archivedByRepo(taskName) {
+		repos = append(repos, r)
+	}
+	slices.Sort(repos)
+	return repos
+}
+
+// setupRunsOf counts the setup runs of a task's worktrees.
+func (s *sandbox) setupRunsOf(taskName string) int {
+	s.t.Helper()
+	st := s.store()
+	defer st.Close()
+	var n int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM setup_run WHERE worktree_id IN
+		(SELECT worktree_id FROM task_member WHERE task_id = (SELECT id FROM task WHERE name = ?))`, taskName).Scan(&n); err != nil {
+		s.t.Fatal(err)
+	}
+	return n
+}
+
+// refused checks that an agent's command failed with exit 1 and said want.
+func refused(t *testing.T, args []string, out string, err error, want string) {
+	t.Helper()
+	if err == nil || err.Error() != "exit status 1" || !strings.Contains(out, want) {
+		t.Errorf("an agent's wisp %v: err = %v, want exit 1 saying %q\n%s", args, err, want, out)
+	}
+}
+
+func TestAnAgentArchivesRenamesAndResumesOnlyItsSubTasks(t *testing.T) {
+	s, agent := scopeSandbox(t)
+	s.attach("keep")
+	const archiveText = "agents can't archive a task: it stops every agent in the task; ask the user"
+	for _, name := range []string{"P", "U"} {
+		args := []string{"archive", name}
+		out, err := s.asAgentIn(agent, "", nil, args...)
+		refused(t, args, out, err, archiveText)
+		if !s.hasSession(name) {
+			t.Errorf("%s's session stopped", name)
+		}
+	}
+
+	if out, err := s.asAgentIn(agent, "", nil, "archive", "C"); err != nil {
+		t.Fatalf("P's agent's wisp archive C: %v\n%s", err, out)
+	}
+	if got := s.archivedByRepo("C"); !got["backend"] || !got["frontend"] || s.hasSession("C") {
+		t.Errorf("after archive C: worktrees %v and session running %v, want both archived and no session", got, s.hasSession("C"))
+	}
+
+	if out, err := s.asAgentIn(agent, "", nil, "resume", "C"); err != nil {
+		t.Fatalf("P's agent's wisp resume C: %v\n%s", err, out)
+	}
+	if !s.hasSession("C") {
+		t.Error("C's session isn't running after resume C")
+	}
+	if got := s.tmux("list-clients", "-F", "#{client_session}"); got != "keep" {
+		t.Errorf("the client is on %q, want keep: an agent's resume switched it", got)
+	}
+
+	if out, err := s.asAgentIn(agent, "", nil, "archive", "C"); err != nil {
+		t.Fatalf("P's agent's second wisp archive C: %v\n%s", err, out)
+	}
+	if out, err := s.asAgentIn(agent, "", nil, "rename", "C", "C2"); err != nil {
+		t.Fatalf("P's agent's wisp rename C C2: %v\n%s", err, out)
+	}
+	if got := s.reposOf("C2"); fmt.Sprint(got) != "[backend frontend]" {
+		t.Errorf("C2's repos = %v, want backend and frontend", got)
+	}
+}
+
+func TestAnAgentRemovesWorktreesByTheScopeTable(t *testing.T) {
+	s, agent := scopeSandbox(t)
+	for _, c := range []struct {
+		args   []string
+		refuse string // "" when it may
+	}{
+		{[]string{"remove", "P/backend"}, ""},
+		{[]string{"remove", "P/frontend"}, "agents can't remove that worktree: their task's agents didn't add it; ask the user"},
+		{[]string{"remove", "C/frontend"}, ""},
+		{[]string{"remove", "U/backend"}, "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user"},
+		{[]string{"remove", "C"}, ""},
+		{[]string{"remove", "P"}, "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user"},
+	} {
+		out, err := s.asAgentIn(agent, "", nil, c.args...)
+		if c.refuse != "" {
+			refused(t, c.args, out, err, c.refuse)
+		} else if err != nil {
+			t.Errorf("P's agent's wisp %v: %v\n%s", c.args, err, out)
+		}
+	}
+	for name, want := range map[string]string{"P": "[tools frontend]", "C": "[]", "U": "[backend frontend]"} {
+		if got := s.reposOf(name); fmt.Sprint(got) != want {
+			t.Errorf("%s's repos = %v, want %s", name, got, want)
+		}
+	}
+	if !s.hasSession("P") || s.hasSession("C") || !s.hasSession("U") {
+		t.Errorf("sessions running: P %v, C %v, U %v; want P and U", s.hasSession("P"), s.hasSession("C"), s.hasSession("U"))
+	}
+}
+
+func TestAnAgentCanForceNothing(t *testing.T) {
+	s, agent := scopeSandbox(t)
+	args := []string{"remove", "C/frontend", "--force"}
+	out, err := s.asAgentIn(agent, "", nil, args...)
+	refused(t, args, out, err, "agents can't force a remove: it throws away unsaved work; ask the user")
+	if got := s.reposOf("C"); fmt.Sprint(got) != "[backend frontend]" {
+		t.Errorf("C's repos = %v, want backend and frontend", got)
+	}
+}
+
+func TestAnAgentAddsReposAndRerunsSetupOnlyInScope(t *testing.T) {
+	s, agent := scopeSandbox(t)
+	runs := s.setupRunsOf("U")
+
+	if out, err := s.asAgentIn(agent, "", nil, "add", "C", "--repos", "tools", "--no-attach"); err != nil {
+		t.Fatalf("P's agent's wisp add C --repos tools: %v\n%s", err, out)
+	}
+	if got := s.reposOf("C"); fmt.Sprint(got) != "[backend tools frontend]" {
+		t.Errorf("C's repos = %v, want backend, tools and frontend", got)
+	}
+	s.waitForSetups("C", "tools")
+	before := s.setupRunsOf("C")
+	if out, err := s.asAgentIn(agent, "", nil, "setup", "C"); err != nil {
+		t.Fatalf("P's agent's wisp setup C: %v\n%s", err, out)
+	}
+	if got := s.setupRunsOf("C"); got != before+3 {
+		t.Errorf("C has %d setup runs after setup C, want %d", got, before+3)
+	}
+
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "U", "--repos", "tools", "--no-attach"}, "agents can't add a repo to that task: it's outside their task and its sub tasks; ask the user"},
+		{[]string{"setup", "U"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
+	} {
+		out, err := s.asAgentIn(agent, "", nil, c.args...)
+		refused(t, c.args, out, err, c.want)
+	}
+	if got := s.reposOf("U"); fmt.Sprint(got) != "[backend frontend]" {
+		t.Errorf("U's repos = %v, want backend and frontend", got)
+	}
+	if got := s.setupRunsOf("U"); got != runs {
+		t.Errorf("U has %d setup runs, want %d, as before", got, runs)
+	}
+}
+
+func TestAnAgentSetsItsSubTasksOutcomeLine(t *testing.T) {
+	s, agent := scopeSandbox(t)
+	if out, err := s.asAgentIn(agent, "", nil, "about", "C", "x"); err != nil {
+		t.Fatalf("P's agent's wisp about C x: %v\n%s", err, out)
+	}
+	if got := s.aboutOf("C"); got != "x" {
+		t.Errorf("C's about = %q, want x", got)
+	}
+	args := []string{"about", "U", "x"}
+	out, err := s.asAgentIn(agent, "", nil, args...)
+	refused(t, args, out, err, "agents can't set another task's outcome line: it belongs to that task's agents; ask the user")
+	if got := s.aboutOf("U"); got != "" {
+		t.Errorf("U's about = %q, want none", got)
+	}
+}
+
+// An agent with no task has an empty scope, but it can still start a
+// task, which has no parent.
+func TestAnAgentWithNoTaskCanStillStartOne(t *testing.T) {
+	s, _ := scopeSandbox(t)
+	if out, err := s.asAgent(s.path("src/backend"), "add", "N", "--repos", "backend", "--no-attach"); err != nil {
+		t.Fatalf("wisp add N from outside tmux: %v\n%s", err, out)
+	}
+	st := s.store()
+	defer st.Close()
+	var parent string
+	if err := st.DB.QueryRow(`SELECT COALESCE(parent_id, '') FROM task WHERE name = 'N'`).Scan(&parent); err != nil {
+		t.Fatal(err)
+	}
+	if parent != "" {
+		t.Errorf("N's parent = %q, want none", parent)
+	}
+}

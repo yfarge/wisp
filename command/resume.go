@@ -6,6 +6,7 @@ import (
 	"os"
 
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/gateway/tmux"
@@ -15,8 +16,12 @@ import (
 func RunResume(args []string) {
 	args, noAttach := takeFlag(args, "--no-attach")
 	args, all := takeFlag(args, "--all")
-	refuseAgent("task", "resume")
+	if isAgent() {
+		noAttach = true // an agent's resume never takes over your screen
+	}
 	if all && len(args) == 0 {
+		// It resumes every task, not only an agent's sub tasks.
+		refuseAgent(caller(), "task", "resume", policycheck.Facts{})
 		resumeAll(noAttach)
 		return
 	}
@@ -31,6 +36,8 @@ func RunResume(args []string) {
 	defer st.Close()
 	cfg := loadConfig()
 	t := mustChange(st, cfg, name)
+	actor := currentActor(st)
+	refuseAgent(actor, "task", "resume", policycheck.Facts{Task: string(t.Task.ID)})
 	members := t.Members
 	ws := members[0]
 	if gone := goneWorktrees(members); gone != "" {
@@ -45,7 +52,6 @@ func RunResume(args []string) {
 	if renamed := tmux.SessionWithID(string(ws.TaskID)); renamed != "" {
 		sessionName = renamed // you renamed it in tmux: it's still this one
 	}
-	actor := currentActor(st)
 	wasArchived := ws.Archived
 	if ws.Archived {
 		if err := setTaskArchived(st, ws.TaskID, false); err != nil {

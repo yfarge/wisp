@@ -42,3 +42,30 @@ task/remove:
     - roles: [agent]
       when: not_sub_task
       reason: it deletes the task its agents work in
+worktree/remove:
+  what: remove that worktree
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+    - roles: [agent]
+      when: own_task_not_added_here
+      reason: their task's agents didn't add it
+task/add-repo:
+  what: add a repo to that task
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+task/setup:
+  what: rerun that task's setup
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+task/set-about:
+  what: set another task's outcome line
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it belongs to that task's agents

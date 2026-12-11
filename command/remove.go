@@ -13,6 +13,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-setup/ports"
@@ -57,17 +58,15 @@ func RunRemove(args []string) {
 	st := openStore()
 	cfg := loadConfig()
 	t := mustChange(st, cfg, args[0])
-	if isAgent() {
-		if force || allowUnpushed {
-			refuseAgent("worktree", "force-remove")
-		}
-		// The last worktree takes the task with it.
-		if t.Worktree == nil || len(t.Members) <= 1 {
-			refuseAgent("task", "remove")
-		}
-		if err := agentMayRemove(st, currentActor(st), t); err != nil {
-			fatal("%v", err)
-		}
+	by := currentActor(st)
+	if force || allowUnpushed {
+		refuseAgent(by, "worktree", "force-remove", policycheck.Facts{})
+	}
+	// The last worktree takes the task with it.
+	if t.Worktree == nil || len(t.Members) <= 1 {
+		refuseAgent(by, "task", "remove", policycheck.Facts{Task: string(t.Task.ID)})
+	} else {
+		refuseAgent(by, "worktree", "remove", worktreeFacts(t.Worktree))
 	}
 	targets, remaining := t.Worktrees(), t.Members
 	st.Close()
@@ -120,23 +119,15 @@ func RunRemove(args []string) {
 	}
 }
 
-// agentMayRemove lets an agent remove a worktree only from its own task,
-// and only one that task's agent added: the newest worktree_added event
-// for the repo in the task must be by an agent of that task.
-func agentMayRemove(st *sqlite.Store, by actor.Actor, t target) error {
-	w := t.Worktree
-	if by.Task != t.Task.Name {
-		return fmt.Errorf("agents can't remove another task's worktree: it's outside their task; ask the user")
+// worktreeFacts are what the policy asks of a worktree to remove: its
+// task, and the task whose agent added it. A worktree the user added, or
+// whose adder isn't known, has no such task, so no agent added it.
+func worktreeFacts(w *task.Worktree) policycheck.Facts {
+	f := policycheck.Facts{Task: string(w.TaskID), Worktree: string(w.ID)}
+	if w.AddedBy.Kind == actor.Agent {
+		f.AddedByTask = w.AddedBy.TaskID
 	}
-	added, err := eventlog.Find(st.DB, eventlog.WorktreeAdded, "", w.RepoName, t.Task.ID.Qid())
-	if err != nil {
-		return err
-	}
-	// The newest one decides; its task's name then, whatever it's called now.
-	if len(added) > 0 && added[0].Actor.Kind == actor.Agent && added[0].Actor.Task == added[0].Task {
-		return nil
-	}
-	return fmt.Errorf("agents can't remove %s: its agent didn't add it; ask the user", w.Address())
+	return f
 }
 
 // refuseMainCheckout keeps remove from deleting a whole repository: a

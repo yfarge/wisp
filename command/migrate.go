@@ -16,6 +16,7 @@ import (
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-agent/harness/claude"
 	eventlog "wisp/lib/domain-platform-events/log"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
@@ -73,7 +74,7 @@ func RunMigrate(args []string) {
 		fmt.Fprintln(os.Stderr, migrateUsage)
 		os.Exit(1)
 	}
-	refuseAgent("task", "migrate")
+	refuseAgent(caller(), "task", "migrate", policycheck.Facts{})
 	st := openStore()
 	defer st.Close()
 	cfg := loadConfig()

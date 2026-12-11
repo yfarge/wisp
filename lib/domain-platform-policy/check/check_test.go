@@ -31,6 +31,18 @@ worktree/remove:
     - roles: [agent]
       when: own_task_not_added_here
       reason: their task's agents didn't add it
+task/add-repo:
+  what: add a repo to that task
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
+task/setup:
+  what: rerun that task's setup
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
 task/set-about:
   what: set another task's outcome line
   deny:
@@ -68,6 +80,12 @@ func TestCheckFollowsTheScopeTable(t *testing.T) {
 		{"worktree/remove", Facts{Task: "P", Worktree: "wP2"}, "agents can't remove that worktree: their task's agents didn't add it; ask the user"},
 		{"worktree/remove", Facts{Task: "C", Worktree: "wC"}, ""},
 		{"worktree/remove", Facts{Task: "U", Worktree: "wU"}, "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user"},
+		{"task/add-repo", Facts{Task: "P"}, ""},
+		{"task/add-repo", Facts{Task: "C"}, ""},
+		{"task/add-repo", Facts{Task: "U"}, "agents can't add a repo to that task: it's outside their task and its sub tasks; ask the user"},
+		{"task/setup", Facts{Task: "C"}, ""},
+		{"task/setup", Facts{Task: "U"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
+		{"task/set-about", Facts{Task: "P"}, ""},
 		{"task/set-about", Facts{Task: "C"}, ""},
 		{"task/set-about", Facts{Task: "U"}, "agents can't set another task's outcome line: it belongs to that task's agents; ask the user"},
 		{"task/migrate", Facts{}, "agents can't migrate tasks: it moves every task's folders; ask the user"},
@@ -80,9 +98,6 @@ func TestCheckFollowsTheScopeTable(t *testing.T) {
 		}
 		check("agent", checkWith(p, parentAgent, res, act, c.f), c.want)
 		check("user", checkWith(p, user, res, act, c.f), "")
-		if strings.HasPrefix(c.key, "worktree/remove") || c.key == "task/set-about" {
-			continue // the embedded file gets these keys in the next task
-		}
 		check("embedded agent", Check(parentAgent, res, act, c.f), c.want)
 		check("embedded user", Check(user, res, act, c.f), "")
 	}

@@ -9,11 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/common/actor"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-policy/policy"
 )
 
-// refuseAgent calls must name a rule in the policy file by string literals,
-// and every rule must be named by some call. A typo would otherwise let
+// refuseAgent calls must name a rule in the policy file by string literals
+// (its second and third arguments), and every rule must be named by some
+// call. A typo would otherwise let
 // agents through silently.
 func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 	p, err := policy.Load()
@@ -43,19 +46,19 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 				return true
 			}
 			pos := fset.Position(call.Pos())
+			if len(call.Args) != 4 {
+				t.Errorf("%s: refuseAgent wants (by, resource, action, facts)", pos)
+				return true
+			}
 			var args []string
-			for _, a := range call.Args {
+			for _, a := range call.Args[1:3] {
 				lit, ok := a.(*ast.BasicLit)
 				if !ok || lit.Kind != token.STRING {
-					t.Errorf("%s: refuseAgent arguments must be string literals", pos)
+					t.Errorf("%s: refuseAgent's resource and action must be string literals", pos)
 					return true
 				}
 				s, _ := strconv.Unquote(lit.Value)
 				args = append(args, s)
-			}
-			if len(args) != 2 {
-				t.Errorf("%s: refuseAgent wants (resource, action)", pos)
-				return true
 			}
 			key := args[0] + "/" + args[1]
 			if _, ok := p[key]; !ok {
@@ -75,18 +78,27 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 func TestRefuseAgentRefusesAgentsOnly(t *testing.T) {
 	old := onFatal
 	t.Cleanup(func() { onFatal = old })
-	refused := func() (msg string) {
+	refused := func(by actor.Actor, f policycheck.Facts) (msg string) {
 		onFatal = func(m string) { panic(m) }
 		defer func() { msg, _ = recover().(string) }()
-		refuseAgent("task", "archive")
+		refuseAgent(by, "task", "archive", f)
 		return ""
 	}
-	t.Setenv("CLAUDECODE", "1")
-	if got := refused(); got != "agents can't archive a task: it stops every agent in the task; ask the user" {
-		t.Errorf("agent: got %q", got)
-	}
-	t.Setenv("CLAUDECODE", "")
-	if got := refused(); got != "" {
-		t.Errorf("user: got %q, want no refusal", got)
+	agentOfP := actor.Actor{Kind: actor.Agent, TaskID: "P", Scope: actor.Scope{Tasks: []string{"P", "C"}}}
+	const want = "agents can't archive a task: it stops every agent in the task; ask the user"
+	for _, c := range []struct {
+		name string
+		by   actor.Actor
+		f    policycheck.Facts
+		want string
+	}{
+		{"an agent, its own task", agentOfP, policycheck.Facts{Task: "P"}, want},
+		{"an agent, its sub task", agentOfP, policycheck.Facts{Task: "C"}, ""},
+		{"an agent, no target", agentOfP, policycheck.Facts{}, want},
+		{"the user", actor.Actor{Kind: actor.User}, policycheck.Facts{Task: "P"}, ""},
+	} {
+		if got := refused(c.by, c.f); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
 	}
 }
