@@ -1,0 +1,644 @@
+=== usage add
+$ wisp add
+exit 1
+--- stdout
+--- stderr
+usage: wisp add <task> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]
+=== usage remove
+$ wisp remove
+exit 1
+--- stdout
+--- stderr
+usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]
+=== usage archive
+$ wisp archive a b
+exit 1
+--- stdout
+--- stderr
+usage: wisp archive [<task>]
+=== usage rename
+$ wisp rename x
+exit 1
+--- stdout
+--- stderr
+usage: wisp rename <old> <new> [--branch]
+=== usage resume
+$ wisp resume
+exit 1
+--- stdout
+--- stderr
+usage: wisp resume <task> [--no-attach]
+       wisp resume --all [--no-attach]
+=== usage list
+$ wisp list x
+exit 1
+--- stdout
+--- stderr
+usage: wisp list [--all] [--json]
+=== usage info
+$ wisp info a b
+exit 1
+--- stdout
+--- stderr
+usage: wisp info [<task>[/<repo>]]
+=== usage about
+$ wisp about
+exit 1
+--- stdout
+--- stderr
+usage: wisp about [<task>] "<outcome>" | wisp about [<task>] --clear
+=== usage done
+$ wisp done
+exit 1
+--- stdout
+--- stderr
+usage: wisp done [<task>] "<reason>" | wisp done [<task>] --clear
+=== usage title
+$ wisp title
+exit 1
+--- stdout
+--- stderr
+usage: wisp title "<name>"
+=== usage pick
+$ wisp pick x
+exit 1
+--- stdout
+--- stderr
+usage: wisp pick [--serve]
+=== usage setup
+$ wisp setup --bogus
+exit 1
+--- stdout
+--- stderr
+usage: wisp setup [<task>[/<repo>]]
+=== usage pane
+$ wisp pane
+exit 1
+--- stdout
+--- stderr
+usage: wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
+       wisp pane register [%N]
+       wisp pane seen [%N]
+       wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>
+       wisp pane set-resume --clear
+=== usage set-resume
+$ wisp pane set-resume --pid
+exit 1
+--- stdout
+--- stderr
+usage: wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>
+       wisp pane set-resume --clear
+=== usage hook
+$ wisp hook
+exit 1
+--- stdout
+--- stderr
+usage: wisp hook claude <event>
+=== usage explain
+$ wisp explain
+exit 1
+--- stdout
+--- stderr
+usage: wisp explain <task | %N | pane id>
+=== usage install-hooks
+$ wisp install-hooks --bogus
+exit 1
+--- stdout
+--- stderr
+usage: wisp install-hooks [--remove]
+=== usage import
+$ wisp import --bogus
+exit 1
+--- stdout
+--- stderr
+usage: wisp import [--dry-run]
+=== usage migrate
+$ wisp migrate --bogus
+exit 1
+--- stdout
+--- stderr
+usage: wisp migrate [--yes] [--name <old>=<new>]…
+=== usage db
+$ wisp db
+exit 1
+--- stdout
+--- stderr
+usage: wisp db restore [backup]
+=== usage completion
+$ wisp completion fish
+exit 1
+--- stdout
+--- stderr
+usage: wisp completion <zsh|bash>
+=== usage prune
+$ wisp prune x
+exit 1
+--- stdout
+--- stderr
+usage: wisp prune [--yes] [--older-than <days, or 8w>]
+=== usage _cleanup
+$ wisp _cleanup
+exit 1
+--- stdout
+--- stderr
+usage: wisp _cleanup <worktree id>… [--delete-branch]
+=== usage _migrate
+$ wisp _migrate
+exit 1
+--- stdout
+--- stderr
+usage: wisp _migrate <task id> [client…]
+=== no arguments
+$ wisp
+exit 0
+--- stdout
+wisp — Task Orchestrator
+
+Usage:
+  wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]
+  wisp remove <task>[/<repo>] [--force] [--delete-branch]
+  wisp archive [<task>]
+  wisp rename <task> <new> [--branch]
+  wisp prune [--yes] [--older-than <days>]
+  wisp resume <task> [--no-attach] | --all [--no-attach]
+  wisp list [--all] [--json]
+  wisp info [<task>[/<repo>]]
+  wisp about [<task>] "<outcome>" | --clear
+  wisp done [<task>] "<reason>" | --clear
+  wisp title "<name>"
+  wisp pick
+  wisp setup [<task>[/<repo>]]
+  wisp jump
+  wisp explain <task | %N>
+  wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
+  wisp pane set-resume [--pid owner] [--cwd dir] -- <command…> | --clear
+  wisp install-hooks [--remove]
+  wisp tmux-init
+  wisp import [--dry-run]
+  wisp migrate [--yes] [--name <old>=<new>]…
+  wisp db restore [backup]
+  wisp completion <zsh|bash>
+  wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]
+
+Flags:
+  -v         Verbose output (debug logging)
+
+Commands:
+  add        Create a task: a worktree of the repo you're in (or of each --repos) in one
+             tmux session; from another repo, add joins the task of that name. --about sets
+             its outcome; --brief starts its first agent on the file's text
+  remove     Remove a task: its worktrees, folder and session; <task>/<repo> removes one repo's
+             worktree (refuses to lose work without --force; the branch stays unless
+             --delete-branch, and only if it's merged)
+  archive    Stop a task's session and hide it, keeping everything;
+             wisp resume brings it back
+  rename     Rename a stopped task: its folder, session and records, and its
+             branch with --branch; the after-worktree-rename hook gets WISP_OLD_NAME
+  about      Set a task's one-line outcome, shown in the picker, list and info; --clear removes it
+  done       Mark a task ready to remove, with why; the user removes it; --clear withdraws
+  title      For an agent: name its own conversation, from the user's next message; a /rename stays
+  prune      List tasks untouched for 30 days; --yes asks to archive or remove each
+  resume     Switch to a task, rebuilding its session from its snapshot if it
+             isn't running; --all restores every session tmux lost
+  list       List tasks, with their repos (--all includes archived ones); ☾ marks dormant ones
+  info       Show a task, or one repo's worktree, in full: paths, branches, windows, agents, setup
+  pick       The task picker (prefix + s runs it, always open, in session _wisp)
+  setup      Run setup again, for each repo in the task or one (in its setup window when the
+             session is running)
+  jump       Switch to the agent waiting on you longest (prefix + N)
+  explain    Show a pane's recent status changes and where they came from
+  pane       Set a pane's status or resume command (what agents' hooks call)
+  install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
+  tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
+  import     Import the old JSON records (every command does this once on its own)
+  migrate    Move every lone worktree and task from the old layout (worktree_dir) into
+             tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
+             as the task y. Safe to run again
+  completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
+  db restore Replace the state database with a backup (the newest by default)
+  daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
+             uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
+             health and version
+
+A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
+of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.
+A task is named ENG-1; one repo's worktree in it ENG-1/backend (or backend,
+inside the task). With no name, a command takes the task you're in. Records from
+the old layout still show; commands that change them say to run wisp migrate.
+
+State lives in ~/.local/state/wisp/wisp.db (or $XDG_STATE_HOME/wisp/wisp.db), with a
+daily backup in backups/ beside it, the newest 7 kept.
+
+Examples:
+  wisp add my-feature              # branch off HEAD (or config default)
+  wisp add my-feature main         # branch off main (origin's, fetched first)
+  wisp remove my-feature           # tear down the task
+  wisp add ENG-1 --repos backend,frontend   # a task across two repos
+  wisp rename ENG-1 ENG-2 --branch       # after wisp archive ENG-1
+  wisp resume my-feature           # switch to it, rebuilding it if needed
+  wisp resume --all                # after a reboot: every session, each agent in its conversation
+  wisp list                        # show all tasks
+  wisp list --json                 # JSON output
+--- stderr
+=== help
+$ wisp help
+exit 0
+--- stdout
+wisp — Task Orchestrator
+
+Usage:
+  wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]
+  wisp remove <task>[/<repo>] [--force] [--delete-branch]
+  wisp archive [<task>]
+  wisp rename <task> <new> [--branch]
+  wisp prune [--yes] [--older-than <days>]
+  wisp resume <task> [--no-attach] | --all [--no-attach]
+  wisp list [--all] [--json]
+  wisp info [<task>[/<repo>]]
+  wisp about [<task>] "<outcome>" | --clear
+  wisp done [<task>] "<reason>" | --clear
+  wisp title "<name>"
+  wisp pick
+  wisp setup [<task>[/<repo>]]
+  wisp jump
+  wisp explain <task | %N>
+  wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
+  wisp pane set-resume [--pid owner] [--cwd dir] -- <command…> | --clear
+  wisp install-hooks [--remove]
+  wisp tmux-init
+  wisp import [--dry-run]
+  wisp migrate [--yes] [--name <old>=<new>]…
+  wisp db restore [backup]
+  wisp completion <zsh|bash>
+  wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]
+
+Flags:
+  -v         Verbose output (debug logging)
+
+Commands:
+  add        Create a task: a worktree of the repo you're in (or of each --repos) in one
+             tmux session; from another repo, add joins the task of that name. --about sets
+             its outcome; --brief starts its first agent on the file's text
+  remove     Remove a task: its worktrees, folder and session; <task>/<repo> removes one repo's
+             worktree (refuses to lose work without --force; the branch stays unless
+             --delete-branch, and only if it's merged)
+  archive    Stop a task's session and hide it, keeping everything;
+             wisp resume brings it back
+  rename     Rename a stopped task: its folder, session and records, and its
+             branch with --branch; the after-worktree-rename hook gets WISP_OLD_NAME
+  about      Set a task's one-line outcome, shown in the picker, list and info; --clear removes it
+  done       Mark a task ready to remove, with why; the user removes it; --clear withdraws
+  title      For an agent: name its own conversation, from the user's next message; a /rename stays
+  prune      List tasks untouched for 30 days; --yes asks to archive or remove each
+  resume     Switch to a task, rebuilding its session from its snapshot if it
+             isn't running; --all restores every session tmux lost
+  list       List tasks, with their repos (--all includes archived ones); ☾ marks dormant ones
+  info       Show a task, or one repo's worktree, in full: paths, branches, windows, agents, setup
+  pick       The task picker (prefix + s runs it, always open, in session _wisp)
+  setup      Run setup again, for each repo in the task or one (in its setup window when the
+             session is running)
+  jump       Switch to the agent waiting on you longest (prefix + N)
+  explain    Show a pane's recent status changes and where they came from
+  pane       Set a pane's status or resume command (what agents' hooks call)
+  install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
+  tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
+  import     Import the old JSON records (every command does this once on its own)
+  migrate    Move every lone worktree and task from the old layout (worktree_dir) into
+             tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
+             as the task y. Safe to run again
+  completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
+  db restore Replace the state database with a backup (the newest by default)
+  daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
+             uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
+             health and version
+
+A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
+of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.
+A task is named ENG-1; one repo's worktree in it ENG-1/backend (or backend,
+inside the task). With no name, a command takes the task you're in. Records from
+the old layout still show; commands that change them say to run wisp migrate.
+
+State lives in ~/.local/state/wisp/wisp.db (or $XDG_STATE_HOME/wisp/wisp.db), with a
+daily backup in backups/ beside it, the newest 7 kept.
+
+Examples:
+  wisp add my-feature              # branch off HEAD (or config default)
+  wisp add my-feature main         # branch off main (origin's, fetched first)
+  wisp remove my-feature           # tear down the task
+  wisp add ENG-1 --repos backend,frontend   # a task across two repos
+  wisp rename ENG-1 ENG-2 --branch       # after wisp archive ENG-1
+  wisp resume my-feature           # switch to it, rebuilding it if needed
+  wisp resume --all                # after a reboot: every session, each agent in its conversation
+  wisp list                        # show all tasks
+  wisp list --json                 # JSON output
+--- stderr
+=== unknown command
+$ wisp bogus
+exit 1
+--- stdout
+wisp — Task Orchestrator
+
+Usage:
+  wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]
+  wisp remove <task>[/<repo>] [--force] [--delete-branch]
+  wisp archive [<task>]
+  wisp rename <task> <new> [--branch]
+  wisp prune [--yes] [--older-than <days>]
+  wisp resume <task> [--no-attach] | --all [--no-attach]
+  wisp list [--all] [--json]
+  wisp info [<task>[/<repo>]]
+  wisp about [<task>] "<outcome>" | --clear
+  wisp done [<task>] "<reason>" | --clear
+  wisp title "<name>"
+  wisp pick
+  wisp setup [<task>[/<repo>]]
+  wisp jump
+  wisp explain <task | %N>
+  wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
+  wisp pane set-resume [--pid owner] [--cwd dir] -- <command…> | --clear
+  wisp install-hooks [--remove]
+  wisp tmux-init
+  wisp import [--dry-run]
+  wisp migrate [--yes] [--name <old>=<new>]…
+  wisp db restore [backup]
+  wisp completion <zsh|bash>
+  wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]
+
+Flags:
+  -v         Verbose output (debug logging)
+
+Commands:
+  add        Create a task: a worktree of the repo you're in (or of each --repos) in one
+             tmux session; from another repo, add joins the task of that name. --about sets
+             its outcome; --brief starts its first agent on the file's text
+  remove     Remove a task: its worktrees, folder and session; <task>/<repo> removes one repo's
+             worktree (refuses to lose work without --force; the branch stays unless
+             --delete-branch, and only if it's merged)
+  archive    Stop a task's session and hide it, keeping everything;
+             wisp resume brings it back
+  rename     Rename a stopped task: its folder, session and records, and its
+             branch with --branch; the after-worktree-rename hook gets WISP_OLD_NAME
+  about      Set a task's one-line outcome, shown in the picker, list and info; --clear removes it
+  done       Mark a task ready to remove, with why; the user removes it; --clear withdraws
+  title      For an agent: name its own conversation, from the user's next message; a /rename stays
+  prune      List tasks untouched for 30 days; --yes asks to archive or remove each
+  resume     Switch to a task, rebuilding its session from its snapshot if it
+             isn't running; --all restores every session tmux lost
+  list       List tasks, with their repos (--all includes archived ones); ☾ marks dormant ones
+  info       Show a task, or one repo's worktree, in full: paths, branches, windows, agents, setup
+  pick       The task picker (prefix + s runs it, always open, in session _wisp)
+  setup      Run setup again, for each repo in the task or one (in its setup window when the
+             session is running)
+  jump       Switch to the agent waiting on you longest (prefix + N)
+  explain    Show a pane's recent status changes and where they came from
+  pane       Set a pane's status or resume command (what agents' hooks call)
+  install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
+  tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
+  import     Import the old JSON records (every command does this once on its own)
+  migrate    Move every lone worktree and task from the old layout (worktree_dir) into
+             tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
+             as the task y. Safe to run again
+  completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
+  db restore Replace the state database with a backup (the newest by default)
+  daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
+             uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
+             health and version
+
+A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
+of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.
+A task is named ENG-1; one repo's worktree in it ENG-1/backend (or backend,
+inside the task). With no name, a command takes the task you're in. Records from
+the old layout still show; commands that change them say to run wisp migrate.
+
+State lives in ~/.local/state/wisp/wisp.db (or $XDG_STATE_HOME/wisp/wisp.db), with a
+daily backup in backups/ beside it, the newest 7 kept.
+
+Examples:
+  wisp add my-feature              # branch off HEAD (or config default)
+  wisp add my-feature main         # branch off main (origin's, fetched first)
+  wisp remove my-feature           # tear down the task
+  wisp add ENG-1 --repos backend,frontend   # a task across two repos
+  wisp rename ENG-1 ENG-2 --branch       # after wisp archive ENG-1
+  wisp resume my-feature           # switch to it, rebuilding it if needed
+  wisp resume --all                # after a reboot: every session, each agent in its conversation
+  wisp list                        # show all tasks
+  wisp list --json                 # JSON output
+--- stderr
+unknown command: bogus
+
+=== _watch-agent bad args
+$ wisp _watch-agent
+exit 1
+--- stdout
+--- stderr
+=== not found: task
+$ wisp info nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: no task called nosuch
+=== not found: archive
+$ wisp archive nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: no task called nosuch
+=== not found: remove
+$ wisp remove nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: no task called nosuch
+=== not found: worktree
+$ wisp info P/nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: P has no nosuch worktree
+=== not found: not in a task
+$ wisp done x
+exit 1
+--- stdout
+--- stderr
+wisp: you're not in a task; name one
+=== not found: explain
+$ wisp explain nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: no task called nosuch
+=== not found: resume
+$ wisp resume nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: no task called nosuch
+=== not found: pane
+$ wisp pane status working
+exit 1
+--- stdout
+--- stderr
+wisp: not in a tmux pane (no $TMUX_PANE); pass --pane
+=== not found: title's pane
+$ wisp title x   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: wisp title names the conversation of an agent in a wisp task's pane; this isn't one
+=== usage: archive a worktree
+$ wisp archive P/backend
+exit 1
+--- stdout
+--- stderr
+wisp: a task is archived whole; wisp archive P archives it
+=== usage: more than one worktree
+$ wisp setup --wait P
+exit 1
+--- stdout
+--- stderr
+wisp: P has more than one worktree; name one, as P/backend
+=== usage: brief for an existing task
+$ wisp add P --repos backend --brief $HOME/brief.md --no-attach
+exit 1
+--- stdout
+--- stderr
+wisp: --brief is only for a new task
+=== usage: title as the user
+$ wisp title x
+exit 1
+--- stdout
+--- stderr
+wisp: wisp title is for an agent naming its conversation; name it yourself with /rename
+=== usage: older-than
+$ wisp prune --older-than x
+exit 1
+--- stdout
+--- stderr
+wisp: --older-than takes days (45 or 45d) or weeks (8w), not "x"
+=== conflict: repo's name
+$ wisp add backend --repos backend --no-attach
+exit 1
+--- stdout
+--- stderr
+wisp: backend is a repo's name; name the task something else
+=== conflict: running
+$ wisp rename P Q
+exit 1
+--- stdout
+--- stderr
+wisp: P is running, and its agents and servers hold the old paths. Stop it first with wisp archive P; wisp resume Q brings it back after the rename
+=== conflict: folder exists
+$ wisp add Z --repos backend --no-attach
+exit 1
+--- stdout
+--- stderr
+wisp: $HOME/worktrees/Z exists and isn't a task's folder
+=== refused: migrate
+$ wisp migrate   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't migrate tasks: it moves every task's folders; ask the user
+=== refused: import
+$ wisp import   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't import the old records: it adds records for the user's old worktrees; ask the user
+=== refused: db restore
+$ wisp db restore   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't restore the database: it replaces every task's records; ask the user
+=== refused: pick
+$ wisp pick   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't use the picker: the picker switches the user's terminal; ask the user
+=== refused: jump
+$ wisp jump   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't jump to the agent waiting longest: it switches the user's terminal; ask the user
+=== refused: install-hooks
+$ wisp install-hooks   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't install or remove wisp's hooks: it changes the user's Claude Code settings; ask the user
+=== refused: _cleanup
+$ wisp _cleanup x   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't remove worktrees by id: only wisp remove does, once it has checked them; ask the user
+=== refused: _migrate
+$ wisp _migrate x   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't move a task to the new layout: it stops the task's session and moves its folders; ask the user
+=== refused: force
+$ wisp remove P --force   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't force a remove: it throws away unsaved work; ask the user
+=== refused: archive own scope
+$ wisp archive P   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't archive a task: it stops every agent in the task; ask the user
+=== hook: no pane
+$ wisp hook claude Stop
+exit 0
+--- stdout
+--- stderr
+=== router: not JSON
+$ wisp _hook PreToolUse
+exit 0
+--- stdout
+--- stderr
+=== pane register: no pane
+$ wisp pane register
+exit 0
+--- stdout
+--- stderr
+=== status-line
+$ wisp status-line
+exit 0
+--- stdout
+--- stderr
+=== daemon usage
+$ wisp daemon bogus
+exit 1
+--- stdout
+--- stderr
+usage: wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]
+=== install-hooks fails after trusting
+$ wisp install-hooks
+exit 1
+--- stdout
+--- stderr
+wisp: open $HOME/.claude/settings.json.wisp-tmp: is a directory
+=== ws move fails: foreground
+$ wisp list   [env: XDG_STATE_HOME=$HOME/wsstate]
+exit 1
+--- stdout
+--- stderr
+wisp: couldn't move ws's state from $HOME/wsstate/ws to $HOME/wsstate/wisp: mkdir $HOME/wsstate/wisp.moving: not a directory
+Nothing was deleted; what has moved so far is in $HOME/wsstate/wisp.moving. Fix that and run wisp again: it carries on with the move.
+=== ws move fails: background
+$ wisp status-line   [env: XDG_STATE_HOME=$HOME/wsstate]
+exit 0
+--- stdout
+--- stderr
+=== ws move fails: hook
+$ wisp hook claude Stop   [env: XDG_STATE_HOME=$HOME/wsstate]
+exit 0
+--- stdout
+--- stderr

@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -199,6 +200,29 @@ func (s *sandbox) try(dir, name string, args ...string) (string, error) {
 
 func (s *sandbox) wisp(dir string, args ...string) (string, error) {
 	return s.try(dir, s.bin, args...)
+}
+
+// wispSplit runs wisp with env added to the sandbox's, stdin as given, and
+// returns stdout and stderr apart, and the exit code (0 when it succeeded).
+// Neither stream is trimmed.
+func (s *sandbox) wispSplit(dir string, env []string, stdin string, args ...string) (stdout, stderr string, code int) {
+	s.t.Helper()
+	cmd := exec.Command(s.bin, args...)
+	cmd.Dir = dir
+	// exec uses the last of two values for one name, so env overrides.
+	cmd.Env = slices.Concat(s.env, env)
+	cmd.Stdin = strings.NewReader(stdin)
+	var out, errOut strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit):
+		code = exit.ExitCode()
+	case err != nil:
+		s.t.Fatalf("wisp %v: %v", args, err)
+	}
+	return out.String(), errOut.String(), code
 }
 
 func (s *sandbox) tmux(args ...string) string {
