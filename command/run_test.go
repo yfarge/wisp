@@ -103,3 +103,59 @@ func TestWatchAgentWithBadArgumentsIsQuiet(t *testing.T) {
 		t.Errorf("error %v (%T), want a quiet usage error", err, err)
 	}
 }
+
+func TestSmallWritersRejectArgumentsWithAUsageError(t *testing.T) {
+	usageErr(t, RunAbout(nil), `usage: wisp about [<task>] "<outcome>" | wisp about [<task>] --clear`)
+	usageErr(t, RunDone(nil), `usage: wisp done [<task>] "<reason>" | wisp done [<task>] --clear`)
+	usageErr(t, RunTitle(nil), `usage: wisp title "<name>"`)
+	usageErr(t, RunArchive([]string{"a", "b"}), "usage: wisp archive [<task>]")
+	usageErr(t, RunDB(nil), "usage: wisp db restore [backup]")
+	usageErr(t, RunImport([]string{"--bogus"}), "usage: wisp import [--dry-run]")
+	usageErr(t, RunPrune([]string{"x"}), "usage: wisp prune [--yes] [--older-than <days, or 8w>]")
+	usageErr(t, RunInstallHooks([]string{"--bogus"}), "usage: wisp install-hooks [--remove]")
+}
+
+func TestTitleAsTheUserIsUsage(t *testing.T) {
+	isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	codeErr(t, RunTitle([]string{"x"}), errs.Usage, "wisp title is for an agent naming its conversation; name it yourself with /rename")
+}
+
+func TestAgentTitleOutsideAPaneIsNotFound(t *testing.T) {
+	isolatedState(t)
+	t.Setenv("CLAUDECODE", "1")
+	forgetAgentActor()
+	t.Cleanup(forgetAgentActor)
+	codeErr(t, RunTitle([]string{"x"}), errs.NotFound, "wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
+}
+
+func TestInstallHooksSaysNothingMoreWhenItFails(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	tmp := filepath.Join(home, ".claude", "settings.json.wisp-tmp")
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Every path install-hooks writes must be under the test's HOME.
+	for _, f := range []func() (string, error){claudeSettingsPath, claudeConfigDir, claudeStatePath} {
+		p, err := f()
+		if err != nil || !strings.HasPrefix(p, home) {
+			t.Fatalf("path %q (%v) is not under HOME %q", p, err, home)
+		}
+	}
+	var err error
+	out := stdoutOf(t, func() { err = RunInstallHooks(nil) })
+	if err == nil || !strings.Contains(err.Error(), tmp) {
+		t.Errorf("error %v, want one naming %s", err, tmp)
+	}
+	if strings.Contains(out, "now trusts") || strings.Contains(out, "the skill") {
+		t.Errorf("stdout %q, want no trust or skill line", out)
+	}
+}
+
+func TestDoneOutsideATaskIsNotFound(t *testing.T) {
+	isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	t.Chdir(t.TempDir())
+	codeErr(t, RunDone([]string{"x"}), errs.NotFound, "you're not in a task; name one")
+}

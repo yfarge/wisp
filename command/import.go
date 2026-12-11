@@ -2,9 +2,9 @@ package command
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
+	"wisp/lib/common/errs"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
@@ -14,42 +14,50 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
+const importUsage = "usage: wisp import [--dry-run]"
+
 // RunImport imports the old JSON records into wisp.db. Every other
 // command does this on its own the first time; this one previews it.
-func RunImport(args []string) {
+func RunImport(args []string) (err error) {
 	dryRun := false
 	for _, a := range args {
 		switch a {
 		case "--dry-run", "-n":
 			dryRun = true
 		default:
-			fmt.Fprintln(os.Stderr, "usage: wisp import [--dry-run]")
-			os.Exit(1)
+			return errs.UsageText(importUsage)
 		}
 	}
-	exitOn(refuseAgent(caller(), "database", "import", policycheck.Facts{}))
+	if err := refuseAgent(caller(), "database", "import", policycheck.Facts{}); err != nil {
+		return err
+	}
 
 	// sqlite.Open directly: openStore would import before we could preview.
 	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	defer st.Close()
 
 	dir := task.LegacyDir()
 	rep, err := task.Import(st, dir, worktree.IsWorktree, saveOldLayout(st), dryRun)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	verb := "imported"
 	if dryRun {
 		verb = "would import"
 	}
-	// Run at return, so adoption prints after the import's lines.
-	defer func() { exitOn(adoptWorktrees(st, dryRun)) }()
+	// Run at return, so adoption prints after the import's lines. Its
+	// failure is the result only when nothing failed before.
+	defer func() {
+		if aerr := adoptWorktrees(st, dryRun); aerr != nil && err == nil {
+			err = aerr
+		}
+	}()
 	if len(rep.Imported)+len(rep.Skipped) == 0 {
 		fmt.Printf("wisp: no JSON records in %s; nothing to import\n", dir)
-		return
+		return nil
 	}
 	fmt.Printf("wisp: %s %d records from %s into %s\n", verb, len(rep.Imported), dir, st.Path)
 	printNames("already in the database", rep.Skipped)
@@ -59,6 +67,7 @@ func RunImport(args []string) {
 	} else if dryRun {
 		fmt.Printf("wisp: then %s would move to %s.bak\n", dir, strings.TrimRight(dir, "/"))
 	}
+	return nil
 }
 
 func printNames(label string, names []string) {
@@ -83,7 +92,7 @@ func adoptWorktrees(st *sqlite.Store, dryRun bool) error {
 	}
 	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repo.Of, saveOldLayout(st), dryRun)
 	if err != nil {
-		return fmt.Errorf("adopting worktrees: %w", err)
+		return errs.New(errs.Internal, "adopting worktrees: %w", err)
 	}
 	verb := "adopted"
 	if dryRun {

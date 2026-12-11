@@ -2,25 +2,23 @@ package command
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
+	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
 
+const aboutUsage = `usage: wisp about [<task>] "<outcome>" | wisp about [<task>] --clear`
+
 // RunAbout is `wisp about [<task>] "<outcome>"` and `wisp about [<task>]
 // --clear`: a task's one-line outcome, shown in the picker, wisp list and
 // wisp info. With one argument it's the outcome of the task you're in. An
 // agent sets only its own task's and its sub tasks'.
-func RunAbout(args []string) {
+func RunAbout(args []string) error {
 	args, clear := takeFlag(args, "--clear")
-	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: wisp about [<task>] \"<outcome>\" | wisp about [<task>] --clear")
-		os.Exit(1)
-	}
 	var arg, text string
 	switch {
 	case clear && len(args) <= 1:
@@ -32,26 +30,38 @@ func RunAbout(args []string) {
 	case !clear && len(args) == 2:
 		arg, text = args[0], args[1]
 	default:
-		usage()
+		return errs.UsageText(aboutUsage)
 	}
 	text = oneLineText(text)
 	if !clear && text == "" {
-		usage()
+		return errs.UsageText(aboutUsage)
 	}
 
-	st := orExit(openStore())
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
-	t := orExit(lookupChange(st, cfg, arg))
-	exitOn(refuseAgent(currentActor(st), "task", "set-about", policycheck.Facts{Task: string(t.Task.ID)}))
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	t, err := lookupChange(st, cfg, arg)
+	if err != nil {
+		return err
+	}
+	if err := refuseAgent(currentActor(st), "task", "set-about", policycheck.Facts{Task: string(t.Task.ID)}); err != nil {
+		return err
+	}
 	if err := setAbout(st, t.Task, text); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if text == "" {
 		fmt.Printf("wisp: %s has no outcome line now\n", t.Task.Name)
 	} else {
 		fmt.Printf("wisp: %s: %s\n", t.Task.Name, text)
 	}
+	return nil
 }
 
 // setAbout sets a task's outcome line, empty to clear, and records it.

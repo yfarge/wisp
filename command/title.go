@@ -4,38 +4,43 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
 
+const titleUsage = `usage: wisp title "<name>"`
+
 // RunTitle handles `wisp title "<name>"`: an agent names its own
 // conversation, which the picker and notifications show. Claude Code lets
 // a hook name a conversation only as a prompt arrives, so wisp's
 // UserPromptSubmit hook sets it on the user's next message. The agent keeps
 // the name current, so it replaces any earlier one, a /rename's included.
-func RunTitle(args []string) {
+func RunTitle(args []string) error {
 	if len(args) != 1 || oneLineText(args[0]) == "" {
-		fmt.Fprintln(os.Stderr, `usage: wisp title "<name>"`)
-		os.Exit(1)
+		return errs.UsageText(titleUsage)
 	}
 	title := oneLineText(args[0])
 	if !isAgent() {
-		fatal("wisp title is for an agent naming its conversation; name it yourself with /rename")
+		return errs.New(errs.Usage, "wisp title is for an agent naming its conversation; name it yourself with /rename")
 	}
-	st := orExit(openStore())
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
 	paneID := currentActor(st).Pane
 	if paneID == "" {
-		fatal("wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
+		return errs.New(errs.NotFound, "wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
 	}
 	if err := conversation.AskTitle(st, pane.ID(paneID), title); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	fmt.Printf("wisp: this conversation is named %q from the user's next message\n", title)
+	return nil
 }
 
 // titleReminder is what wisp tells an agent, with the user's message, so it

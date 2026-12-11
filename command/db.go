@@ -2,19 +2,22 @@ package command
 
 import (
 	"fmt"
-	"os"
 
+	"wisp/lib/common/errs"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/sqlite"
 )
 
+const dbUsage = "usage: wisp db restore [backup]"
+
 // RunDB handles `wisp db <subcommand>`.
-func RunDB(args []string) {
+func RunDB(args []string) error {
 	if len(args) < 1 || args[0] != "restore" || len(args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: wisp db restore [backup]")
-		os.Exit(1)
+		return errs.UsageText(dbUsage)
 	}
-	exitOn(refuseAgent(caller(), "database", "restore", policycheck.Facts{}))
+	if err := refuseAgent(caller(), "database", "restore", policycheck.Facts{}); err != nil {
+		return err
+	}
 
 	path := sqlite.DefaultPath()
 	backup := ""
@@ -23,7 +26,7 @@ func RunDB(args []string) {
 	} else {
 		latest, err := sqlite.BackupToRestore(path)
 		if err != nil {
-			fatal("%v", err)
+			return err
 		}
 		backup = latest
 	}
@@ -32,10 +35,11 @@ func RunDB(args []string) {
 	// would become the newest backup, a copy of the database being replaced.
 	replaced, err := sqlite.Restore(path, backup)
 	if err != nil {
-		fatal("restoring %s: %v", backup, err)
+		return errs.New(errs.Internal, "restoring %s: %w", backup, err)
 	}
 	fmt.Printf("wisp: restored %s from %s\n", path, backup)
 	if replaced != "" {
 		fmt.Printf("wisp: the database it replaced is kept at %s\n", replaced)
 	}
+	return nil
 }
