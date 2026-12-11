@@ -2,6 +2,8 @@ package add
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -443,12 +445,30 @@ func aboutSet(in Input, text string) log.Event {
 	return log.Event{Kind: log.AboutSet, Task: in.Name, TaskID: in.TaskID.Qid(), Detail: map[string]any{"about": text}}
 }
 
+// settingsOutput is the hash of the settings file settings wrote.
+type settingsOutput struct {
+	SHA256 string `json:"sha256"`
+}
+
+// fileHash is the hex sha256 of the file at path.
+func fileHash(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // settings writes the task's Claude settings and links its repos' skills
-// (Steps.Settings). Its undo removes a new task's settings file and the
-// skill links wisp made (skills.Unlink), and .claude when that leaves it
-// empty, so the folder's undo can remove the folder; anything else there
-// stays. A task joined had its settings before, as the add rewrote them;
-// wisp add links its skills again once a run completes.
+// (Steps.Settings), and gives the hash of the file it wrote. Its undo
+// removes a new task's settings file when it still holds what it wrote,
+// and parks when you have changed it, or when there is no output to tell
+// (a probe found it written, or its Do failed). It then removes the skill
+// links wisp made (skills.Unlink), and .claude when that leaves it empty,
+// so the folder's undo can remove the folder; anything else there stays.
+// A task joined had its settings before, as the add rewrote them; wisp
+// add links its skills again once a run completes.
 func settings(s Steps) activity.Def {
 	file := func(in Input) string { return filepath.Join(in.Folder, ".claude", "settings.json") }
 	return activity.Def{
@@ -461,7 +481,14 @@ func settings(s Steps) activity.Def {
 			if err := mayAdd(ctx, a.In); err != nil {
 				return nil, err
 			}
-			return nil, s.Settings(ctx, a.In.TaskID, a.In.Folder)
+			if err := s.Settings(ctx, a.In.TaskID, a.In.Folder); err != nil {
+				return nil, err
+			}
+			sum, err := fileHash(file(a.In))
+			if err != nil {
+				return nil, err
+			}
+			return settingsOutput{SHA256: sum}, nil
 		},
 		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
 			a, err := argsOf(c)
@@ -485,8 +512,23 @@ func settings(s Steps) activity.Def {
 			if err := mayAdd(ctx, a.In); err != nil {
 				return err
 			}
-			if err := os.Remove(file(a.In)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			out, ok, err := outputOf[settingsOutput](c, "settings")
+			if err != nil {
 				return err
+			}
+			switch sum, err := fileHash(file(a.In)); {
+			case errors.Is(err, fs.ErrNotExist):
+			case err != nil:
+				return err
+			case !ok:
+				return errs.New(errs.Conflict, "wisp can't tell whether %s is the file it wrote (it found the settings "+
+					"written without what it wrote); remove it yourself if it is", file(a.In))
+			case sum != out.SHA256:
+				return errs.New(errs.Conflict, "%s has changed since wisp wrote it", file(a.In))
+			default:
+				if err := os.Remove(file(a.In)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return err
+				}
 			}
 			var repos []skills.Repo
 			for _, rp := range a.In.Repos {

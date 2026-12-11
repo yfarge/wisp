@@ -587,6 +587,31 @@ func TestUndoKeepsAnOutcomeLineSetSince(t *testing.T) {
 	}
 }
 
+// The undo of a new task removes its settings file only when it holds
+// what the add wrote: one you changed since parks the run, and stays.
+func TestUndoKeepsSettingsYouChanged(t *testing.T) {
+	r := newRig(t)
+	in := r.newTask("X", "backend")
+	file := filepath.Join(in.Folder, ".claude", "settings.json")
+	r.fail = func(_, name string) error {
+		switch name {
+		case "settings":
+			return os.WriteFile(file, []byte("{\"yours\": true}\n"), 0o644)
+		case "windows":
+			return errs.New(errs.Conflict, "failpoint: add/windows found a conflict")
+		}
+		return nil
+	}
+
+	got, err := r.add(asUser, in)
+	if errs.CodeOf(err) != errs.Parked || got.State != run.Parked || !strings.Contains(got.Reason, file+" has changed since wisp wrote it") {
+		t.Fatalf("add = %v, state %s, reason %q; want parked, the settings changed", err, got.State, got.Reason)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "{\"yours\": true}\n" {
+		t.Errorf("settings = %q, %v; want yours kept", b, err)
+	}
+}
+
 // A failed checkout undoes the add: what each done activity made goes,
 // and so does the failed checkout's own worktree, which its probe finds.
 func TestAFailedCheckoutIsUndone(t *testing.T) {
