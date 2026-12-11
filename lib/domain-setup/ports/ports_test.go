@@ -1,13 +1,20 @@
 package ports
 
 import (
-	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/gateway/sqlite"
+)
+
+var (
+	taskA = string(qidtest.ID[qid.Task](1))
+	taskB = string(qidtest.ID[qid.Task](2))
+	taskC = string(qidtest.ID[qid.Task](3))
 )
 
 func open(t *testing.T, path string) *sqlite.Store {
@@ -47,13 +54,13 @@ func takeIn(st *sqlite.Store, taskID string, now time.Time) (int, error) {
 func TestTakeGivesTheLowestFreeNumber(t *testing.T) {
 	st := open(t, filepath.Join(t.TempDir(), "ws.db"))
 	now := time.Now()
-	if a, b := take(t, st, "a", now), take(t, st, "b", now); a != 1 || b != 2 {
+	if a, b := take(t, st, taskA, now), take(t, st, taskB, now); a != 1 || b != 2 {
 		t.Fatalf("numbers = %d, %d, want 1 and 2", a, b)
 	}
-	if err := Free(st.DB, "a"); err != nil {
+	if err := Free(st.DB, taskA); err != nil {
 		t.Fatal(err)
 	}
-	if c := take(t, st, "c", now); c != 1 {
+	if c := take(t, st, taskC, now); c != 1 {
 		t.Errorf("after Free of 1, a third task got %d, want 1", c)
 	}
 }
@@ -61,13 +68,13 @@ func TestTakeGivesTheLowestFreeNumber(t *testing.T) {
 func TestTakeKeepsATasksNumber(t *testing.T) {
 	st := open(t, filepath.Join(t.TempDir(), "ws.db"))
 	first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	a := take(t, st, "a", first)
-	take(t, st, "b", first)
-	if again := take(t, st, "a", first.Add(time.Hour)); again != a {
+	a := take(t, st, taskA, first)
+	take(t, st, taskB, first)
+	if again := take(t, st, taskA, first.Add(time.Hour)); again != a {
 		t.Errorf("second Take gave %d, want %d", again, a)
 	}
 	var at string
-	if err := st.DB.QueryRow(`SELECT assigned_at FROM port_block WHERE task_id = 'a'`).Scan(&at); err != nil {
+	if err := st.DB.QueryRow(`SELECT assigned_at FROM port_block WHERE task_id = ?`, taskA).Scan(&at); err != nil {
 		t.Fatal(err)
 	}
 	if want := sqlite.Stamp(first); at != want {
@@ -97,7 +104,7 @@ func TestTwoTakesAtOnceGetDifferentNumbers(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				got[n], errs[n] = takeIn(st, fmt.Sprintf("%c%d", 'a'+n, i), time.Now())
+				got[n], errs[n] = takeIn(st, string(qidtest.ID[qid.Task](uint64(n*1000+i+10))), time.Now())
 			}()
 		}
 		close(start)

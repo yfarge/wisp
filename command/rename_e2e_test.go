@@ -27,9 +27,9 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
-	s.sql(`INSERT INTO pane (id, session_id, created_at) VALUES ('p9', ?, '2026-12-01T09:00:00.000000000Z')`, tk.ID)
-	s.sql(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
-		VALUES ('p9', ?, 'p9', 'claude', '["claude"]', ?, '2026-12-01T09:00:00.000000000Z')`, tk.ID, filepath.Join(old, "backend"))
+	s.sql(`INSERT INTO pane (id, display_id, session_id, created_at) VALUES (?, ?, ?, '2026-12-01T09:00:00.000000000Z')`, fakePane(9), displayOf(fakePane(9)), tk.ID)
+	s.sql(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
+		VALUES (?, ?, ?, ?, 'claude', '["claude"]', ?, '2026-12-01T09:00:00.000000000Z')`, fakeAgent(9), displayOf(fakeAgent(9)), tk.ID, fakePane(9), filepath.Join(old, "backend"))
 
 	if out, err := s.wisp(s.home, "rename", "ENG-1", "ENG-2"); err != nil {
 		t.Fatalf("wisp rename: %v\n%s", err, out)
@@ -55,7 +55,7 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 	if moved == 0 {
 		t.Errorf("no pane folder moved under %s: %+v", folder, snap.Windows)
 	}
-	r, err := agent.GetResume(st, "p9")
+	r, err := agent.GetResume(st, fakePane(9))
 	if err != nil || r.Cwd != filepath.Join(folder, "backend") {
 		t.Errorf("the agent's resume folder = %q (%v), want %s", r.Cwd, err, filepath.Join(folder, "backend"))
 	}

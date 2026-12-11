@@ -25,6 +25,12 @@ import (
 
 const budget = 2 * time.Second
 
+// agent1 and agent7 are agents' qids, as tokens carry.
+const (
+	agent1 = "qid::agent:00000000-0000-7000-8000-000000000001"
+	agent7 = "qid::agent:00000000-0000-7000-8000-000000000007"
+)
+
 // logs collects a server's log lines.
 type logs struct {
 	mu    sync.Mutex
@@ -196,7 +202,7 @@ func TestACallerWithAnotherUIDIsRefused(t *testing.T) {
 	s.Handle("/v1/test", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran.Store(true) }))
 	socket, _ := serve(t, s)
 
-	tok, _, err := caller.Issue("agent-7", rand.Reader)
+	tok, _, err := caller.Issue(agent7, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +223,7 @@ func TestACallerWithAnotherUIDIsRefused(t *testing.T) {
 		t.Fatal("the route's handler ran for a caller that isn't the owner")
 	}
 	out := l.String()
-	for _, want := range []string{"uid " + strconv.Itoa(os.Getuid()), "pid " + strconv.Itoa(os.Getpid()), "agent-7"} {
+	for _, want := range []string{"uid " + strconv.Itoa(os.Getuid()), "pid " + strconv.Itoa(os.Getpid()), agent7} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log doesn't name %q:\n%s", want, out)
 		}
@@ -293,7 +299,7 @@ func TestHandlersSeeTheCallersEvidence(t *testing.T) {
 	}))
 	socket, _ := serve(t, s)
 
-	tok, hash, err := caller.Issue("agent-1", rand.Reader)
+	tok, hash, err := caller.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +315,7 @@ func TestHandlersSeeTheCallersEvidence(t *testing.T) {
 	if ev.Client != "cli" || ev.TmuxPane != "%3" {
 		t.Errorf("Client, TmuxPane = %q, %q; want cli, %%3", ev.Client, ev.TmuxPane)
 	}
-	if ev.Token.AgentID != "agent-1" || !ev.Token.Matches(hash) {
+	if ev.Token.AgentID != agent1 || !ev.Token.Matches(hash) {
 		t.Errorf("Token = %v, want agent-1 matching its hash", ev.Token)
 	}
 }

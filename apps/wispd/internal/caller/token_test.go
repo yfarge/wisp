@@ -12,6 +12,9 @@ import (
 	"wisp/lib/wire"
 )
 
+// agent1 is an agent's qid, as tokens carry.
+const agent1 = "qid::agent:00000000-0000-7000-8000-000000000001"
+
 // claimOf is the claim a request carrying tok makes.
 func claimOf(tok string) caller.TokenClaim {
 	r := httptest.NewRequest("GET", wire.PathHealth, nil)
@@ -20,12 +23,12 @@ func claimOf(tok string) caller.TokenClaim {
 }
 
 func TestIssueMakesATokenThatParsesAndMatchesItsHash(t *testing.T) {
-	tok, hash, err := caller.Issue("agent-1", rand.Reader)
+	tok, hash, err := caller.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id, secret, ok := wire.ParseAgentToken(tok)
-	if !ok || id != "agent-1" {
+	if !ok || id != agent1 {
 		t.Fatalf("ParseAgentToken(%q) = %q, %v", tok, id, ok)
 	}
 	if hash != sha256.Sum256([]byte(secret)) || hash != caller.HashSecret(secret) {
@@ -38,20 +41,20 @@ func TestIssueMakesATokenThatParsesAndMatchesItsHash(t *testing.T) {
 
 func TestIssueReadsSecretBytesFromRand(t *testing.T) {
 	src := bytes.NewReader(bytes.Repeat([]byte{0xff}, caller.SecretBytes))
-	tok, _, err := caller.Issue("a", src)
+	tok, _, err := caller.Issue(agent1, src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "wa1.a." + strings.Repeat("_", 21) + "w"; tok != want {
+	if want := "wa1." + agent1 + "." + strings.Repeat("_", 21) + "w"; tok != want {
 		t.Fatalf("Issue = %q, want %q", tok, want)
 	}
-	if _, _, err := caller.Issue("a", bytes.NewReader(make([]byte, caller.SecretBytes-1))); err == nil {
+	if _, _, err := caller.Issue(agent1, bytes.NewReader(make([]byte, caller.SecretBytes-1))); err == nil {
 		t.Fatal("Issue with too few random bytes succeeded")
 	}
 }
 
 func TestIssueRefusesAnAgentIDTheFormatCantCarry(t *testing.T) {
-	for _, id := range []string{"", "a.b", "has space", strings.Repeat("x", 65)} {
+	for _, id := range []string{"", "a.b", "has space", "agent-1", "qid::pane:00000000-0000-7000-8000-000000000001"} {
 		if tok, _, err := caller.Issue(id, rand.Reader); err == nil {
 			t.Errorf("Issue(%q) = %q, want an error", id, tok)
 		}
@@ -59,11 +62,11 @@ func TestIssueRefusesAnAgentIDTheFormatCantCarry(t *testing.T) {
 }
 
 func TestMatchesIsFalseForAnotherSecret(t *testing.T) {
-	tok, _, err := caller.Issue("agent-1", rand.Reader)
+	tok, _, err := caller.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, other, err := caller.Issue("agent-1", rand.Reader)
+	_, other, err := caller.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

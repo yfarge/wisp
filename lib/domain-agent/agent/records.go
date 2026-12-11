@@ -139,12 +139,13 @@ func Start(st *sqlite.Store, paneID, taskID, harness, source, sessionID string) 
 			return "", err
 		}
 	}
-	id := qid.NewDisplayID()
-	if _, err := tx.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES (?, ?, ?, ?, ?)`,
-		id, taskID, paneID, harness, sqlite.Now()); err != nil {
+	now := time.Now()
+	id := qid.NewOf[qid.Agent](now)
+	if _, err := tx.Exec(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, id.DisplayID(), taskID, paneID, harness, sqlite.Stamp(now)); err != nil {
 		return "", err
 	}
-	return id, tx.Commit()
+	return string(id), tx.Commit()
 }
 
 // End ends the pane's open agent: its harness quit. Only an agent that

@@ -211,26 +211,26 @@ func TestATaskCantBeRenamedLikeARepo(t *testing.T) {
 
 // The owner's config shape: a repo's before-worktree-remove hook and
 // nothing else. It still runs, as teardown, with the task's display id and
-// not one inherited from where wisp runs, and the remove warns.
+// qid, not ones inherited from where wisp runs, and the remove warns.
 func TestAnOldRemoveHookRunsAsTeardown(t *testing.T) {
 	s := newSandbox(t, "")
 	s.repo("backend")
 	config := s.path(".config/wisp/config.toml")
-	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[repos.%q.hooks]\nbefore-worktree-remove = [\"echo $WISP_TASK_DISPLAY_ID > $HOME/torn-down\"]\n",
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[repos.%q.hooks]\nbefore-worktree-remove = [\"echo $WISP_TASK_DISPLAY_ID $WISP_TASK_QID > $HOME/torn-down\"]\n",
 		s.path("worktrees"), s.path("origin/backend")))
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	st := s.store()
-	var id string
-	if err := st.DB.QueryRow(`SELECT id FROM task WHERE name = 'feat'`).Scan(&id); err != nil {
+	var id, displayID string
+	if err := st.DB.QueryRow(`SELECT id, display_id FROM task WHERE name = 'feat'`).Scan(&id, &displayID); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
 
 	cmd := exec.Command(s.bin, "remove", "--force", "feat")
 	cmd.Dir = s.home
-	cmd.Env = append(append([]string{}, s.env...), "WISP_TASK_DISPLAY_ID=another-task")
+	cmd.Env = append(append([]string{}, s.env...), "WISP_TASK_DISPLAY_ID=another-task", "WISP_TASK_QID=another-qid")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -240,8 +240,8 @@ func TestAnOldRemoveHookRunsAsTeardown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the old remove hook didn't run: %v", err)
 	}
-	if got := strings.TrimSpace(string(b)); got != id {
-		t.Errorf("teardown saw WISP_TASK_DISPLAY_ID=%q, want the task's id %q", got, id)
+	if got, want := strings.TrimSpace(string(b)), displayID+" "+id; got != want {
+		t.Errorf("teardown saw WISP_TASK_DISPLAY_ID and WISP_TASK_QID = %q, want the task's display id and qid %q", got, want)
 	}
 	want := "wisp: config: before-worktree-remove is now teardown; move it to teardown = [...] in [repos.\"" + s.path("origin/backend") + "\"], beside setup, in " + config + "\n"
 	if !strings.Contains(stderr.String(), want) {

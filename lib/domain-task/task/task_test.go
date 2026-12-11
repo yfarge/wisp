@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-task/task/tasktest"
@@ -62,8 +63,8 @@ func TestCreateGivesAnIDAndATaskRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(taskID) != 8 {
-		t.Fatalf("task id = %q, want 8 characters", taskID)
+	if _, err := qid.ParseOf[qid.Task](taskID); err != nil {
+		t.Fatal(err)
 	}
 	var name, folder, stamp string
 	err = st.DB.QueryRow("SELECT name, folder, created_at FROM task WHERE id = ?", taskID).Scan(&name, &folder, &stamp)
@@ -78,12 +79,42 @@ func TestCreateGivesAnIDAndATaskRow(t *testing.T) {
 	}
 }
 
+func TestCreateGivesATaskQidAndDisplayID(t *testing.T) {
+	st := testStore(t)
+	created := time.Date(2026, 3, 12, 10, 0, 0, 123456789, time.UTC)
+	for name, create := range map[string]func(name string) (string, error){
+		"Create": func(name string) (string, error) { return task.Create(st.DB, name, "/t/"+name, created) },
+		"CreateInTask": func(name string) (string, error) {
+			id, _, err := task.CreateInTask(st.DB, name, "/t/"+name, created)
+			return id, err
+		},
+	} {
+		taskID, err := create(name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		id, err := qid.ParseOf[qid.Task](taskID)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var display string
+		if err := st.DB.QueryRow("SELECT display_id FROM task WHERE id = ?", taskID).Scan(&display); err != nil || display != id.DisplayID() {
+			t.Errorf("%s: display_id = %q, %v; want the qid's, %q", name, display, err, id.DisplayID())
+		}
+		if want := created.Truncate(time.Millisecond); !id.Qid().Time().Equal(want) {
+			t.Errorf("%s: the qid's time = %v, want createdAt's millisecond, %v", name, id.Qid().Time(), want)
+		}
+	}
+}
+
 func TestOldLayoutRecordsAreTasksOfTheirOwn(t *testing.T) {
 	st := testStore(t)
 	b := mustAddOldLayout(t, st, newWorktree("backend", "ENG-1"))
 	f := mustAddOldLayout(t, st, newWorktree("frontend", "ENG-1"))
-	if len(b.ID) != 8 || len(b.TaskID) != 8 || b.TaskID == f.TaskID {
-		t.Errorf("ids = %q/%q and %q/%q, want 8 characters each and two tasks", b.ID, b.TaskID, f.ID, f.TaskID)
+	_, werr := qid.ParseOf[qid.Worktree](b.ID)
+	_, terr := qid.ParseOf[qid.Task](b.TaskID)
+	if werr != nil || terr != nil || b.TaskID == f.TaskID {
+		t.Errorf("ids = %q/%q and %q/%q, want a worktree and task qid each and two tasks", b.ID, b.TaskID, f.ID, f.TaskID)
 	}
 	if b.TaskName != "backend/ENG-1" || b.Folder != b.Path || b.InTask {
 		t.Errorf("backend = %+v, want task backend/ENG-1 at its own path", b)

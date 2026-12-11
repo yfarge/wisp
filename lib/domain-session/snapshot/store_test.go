@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/gateway/sqlite"
 )
@@ -21,7 +22,7 @@ func setup(t *testing.T) (*sqlite.Store, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	id, err := session.Create(st.DB, qid.NewDisplayID(), "backend/feat")
+	id, err := session.Create(st.DB, string(qidtest.ID[qid.Task](1)), "backend/feat")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestGetIsNilWithoutASnapshot(t *testing.T) {
 
 func TestSaveWritesOnlyWhenTheSnapshotChanged(t *testing.T) {
 	st, id := setup(t)
-	snap := Snapshot{Server: "100", Windows: []Window{{Name: "claude", Layout: "l", Panes: []Pane{{ID: "p", Dir: "/d"}}}}, Activity: time.Unix(5, 0)}
+	snap := Snapshot{Server: "100", Windows: []Window{{Name: "claude", Layout: "l", Panes: []Pane{{ID: string(qidtest.ID[qid.Pane](1)), Dir: "/d"}}}}, Activity: time.Unix(5, 0)}
 	if changed, err := Save(st, id, snap); err != nil || !changed {
 		t.Fatalf("first save = %v, %v", changed, err)
 	}
@@ -157,7 +158,7 @@ func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {
 // died last: an older crash's sessions stay lost.
 func TestLastDeadServerCountsAServerWhoseSessionsWereStopped(t *testing.T) {
 	st, older := setup(t)
-	newer, err := session.Create(st.DB, qid.NewDisplayID(), "backend/other")
+	newer, err := session.Create(st.DB, string(qidtest.ID[qid.Task](2)), "backend/other")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,9 +181,10 @@ func TestLastDeadServerCountsAServerWhoseSessionsWereStopped(t *testing.T) {
 
 func TestMoveDirsMovesEachPaneAndNamesWindowsAfresh(t *testing.T) {
 	st, id := setup(t)
+	agentPane, subPane, otherPane := string(qidtest.ID[qid.Pane](1)), string(qidtest.ID[qid.Pane](2)), string(qidtest.ID[qid.Pane](3))
 	snap := Snapshot{Server: "1", Windows: []Window{
-		{Name: "agent", Panes: []Pane{{ID: "a", Dir: "/old"}}},
-		{Name: "terminal", Panes: []Pane{{ID: "t", Dir: "/old/sub"}, {ID: "o", Dir: "/other"}}},
+		{Name: "agent", Panes: []Pane{{ID: agentPane, Dir: "/old"}}},
+		{Name: "terminal", Panes: []Pane{{ID: subPane, Dir: "/old/sub"}, {ID: otherPane, Dir: "/other"}}},
 	}}
 	if _, err := Save(st, id, snap); err != nil {
 		t.Fatal(err)
@@ -214,14 +216,14 @@ func TestMoveDirsMovesEachPaneAndNamesWindowsAfresh(t *testing.T) {
 		w[1].Name != "repo:terminal" || w[1].Panes[0].Dir != "/old/sub@moved" || w[1].Panes[1].Dir != "/other@moved" {
 		t.Errorf("windows after the move = %+v", w)
 	}
-	if !agentPanes["a"] || agentPanes["t"] || agentPanes["o"] || len(agentPanes) != 3 {
+	if !agentPanes[agentPane] || agentPanes[subPane] || agentPanes[otherPane] || len(agentPanes) != 3 {
 		t.Errorf("agent panes = %v, want a only, of a, t and o", agentPanes)
 	}
 }
 
 func TestMoveDirsKeepsNamesWithoutAWindowRename(t *testing.T) {
 	st, id := setup(t)
-	if _, err := Save(st, id, Snapshot{Windows: []Window{{Name: "w", Panes: []Pane{{ID: "p", Dir: "/old"}}}}}); err != nil {
+	if _, err := Save(st, id, Snapshot{Windows: []Window{{Name: "w", Panes: []Pane{{ID: string(qidtest.ID[qid.Pane](1)), Dir: "/old"}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := MoveDirs(st.DB, id, func(dir string, agent bool) string {

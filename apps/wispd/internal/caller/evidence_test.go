@@ -13,7 +13,7 @@ import (
 )
 
 func TestEvidenceFromRequest(t *testing.T) {
-	tok, hash, err := caller.Issue("agent-1", rand.Reader)
+	tok, hash, err := caller.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestEvidenceFromRequest(t *testing.T) {
 		if ev.Peer != peer || ev.Client != "hook" || ev.TmuxPane != "%7" {
 			t.Fatalf("FromRequest = %+v", ev)
 		}
-		if !ev.Token.Sent || !ev.Token.WellFormed || ev.Token.AgentID != "agent-1" || !ev.Token.Matches(hash) {
+		if !ev.Token.Sent || !ev.Token.WellFormed || ev.Token.AgentID != agent1 || !ev.Token.Matches(hash) {
 			t.Fatalf("Token = %+v", ev.Token)
 		}
 	})
@@ -62,7 +62,7 @@ func TestEvidenceRidesTheContext(t *testing.T) {
 }
 
 func TestEvidenceNeverPrintsTheSecret(t *testing.T) {
-	tok, _, err := caller.Issue("agent-1", rand.Reader)
+	tok, _, err := caller.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestEvidenceNeverPrintsTheSecret(t *testing.T) {
 			t.Errorf("%s prints the secret: %s", verb, out)
 		}
 	}
-	if out := fmt.Sprintf("%+v", ev); !strings.Contains(out, "agent-1") {
+	if out := fmt.Sprintf("%+v", ev); !strings.Contains(out, agent1) {
 		t.Errorf("%%+v = %s, want it to name the agent id", out)
 	}
 }

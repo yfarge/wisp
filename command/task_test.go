@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
@@ -218,8 +219,8 @@ func TestAddRecordsWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
 	if err := addRecords(st, w, "/wt/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
-	if len(w.ID) != 8 || w.TaskName != "ENG-1" || w.Folder != "/wt/ENG-1" || !w.InTask {
-		t.Errorf("filled in: %+v, want an 8-character id, task ENG-1 at /wt/ENG-1, in a task", w)
+	if _, err := qid.ParseOf[qid.Worktree](w.ID); err != nil || w.TaskName != "ENG-1" || w.Folder != "/wt/ENG-1" || !w.InTask {
+		t.Errorf("filled in: %+v, want a worktree qid, task ENG-1 at /wt/ENG-1, in a task", w)
 	}
 	if n := countRows(t, st, "SELECT COUNT(*) FROM task_member"); n != 1 {
 		t.Errorf("%d task_member rows, want 1", n)

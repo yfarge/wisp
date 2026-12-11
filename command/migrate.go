@@ -535,7 +535,7 @@ func migrateSkip(st *sqlite.Store, cfg *config.Config, s migrateStep, statusOf f
 	if reason := destinationTaken(s); reason != "" {
 		return reason
 	}
-	if s.Task != first.SessionName() && tmux.SessionExists(s.Task) && tmux.SessionOption(s.Task, "@ws_session") != first.TaskID {
+	if s.Task != first.SessionName() && tmux.SessionExists(s.Task) && !tagNames(sessionTagOf(s.Task), first.TaskID) {
 		return fmt.Sprintf("a tmux session called %s is running", s.Task)
 	}
 	return ""
@@ -625,7 +625,7 @@ func runningSession(w *task.Worktree) string {
 		return s
 	}
 	if name := w.SessionName(); tmux.SessionExists(name) {
-		if id := tmux.SessionOption(name, "@ws_session"); id == "" || id == w.TaskID {
+		if tag := sessionTagOf(name); tag == "" || tagNames(tag, w.TaskID) {
 			return name
 		}
 	}
@@ -635,12 +635,12 @@ func runningSession(w *task.Worktree) string {
 // liveAgentStatuses gives the statuses of a task's agents in panes tmux
 // has now: a status left on a pane that's gone means nothing.
 func liveAgentStatuses(st *sqlite.Store) func(*task.Worktree) []string {
-	live, _ := tmux.ListPanes()
+	isLive := liveTest(st)
 	return func(w *task.Worktree) []string {
 		panes, _ := status.SessionPanes(st, w.TaskID)
 		var out []string
 		for _, p := range panes {
-			if p.Status != status.None && isLive(agent.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}, live) {
+			if p.Status != status.None && isLive(agent.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}) {
 				out = append(out, string(p.Status))
 			}
 		}
@@ -1056,7 +1056,7 @@ func ownTaskID(st *sqlite.Store) string {
 	if name == "" {
 		return ""
 	}
-	if id := tmux.SessionOption(name, "@ws_session"); id != "" {
+	if id, _ := resolveSessionTag(st, sessionTagOf(name)); id != "" {
 		return id
 	}
 	if t, _ := findTask(st, name); t != nil {

@@ -2,14 +2,19 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 )
 
 func TestCurrentSessionOutsideTmux(t *testing.T) {
@@ -113,7 +118,8 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 	if err := CreateSession("backend/p", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetSessionOption("backend/p", "@ws_session", "sess1234"); err != nil {
+	taskID, paneID := string(qidtest.ID[qid.Task](1)), string(qidtest.ID[qid.Pane](1))
+	if err := SetSessionOption("backend/p", "@ws_session", taskID); err != nil {
 		t.Fatal(err)
 	}
 	panes, err := ListPanes()
@@ -121,17 +127,17 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 		t.Fatalf("ListPanes = %+v, %v", panes, err)
 	}
 	p := panes[0]
-	if p.ID == "" || p.PID == 0 || p.Window == "" || p.Session != "backend/p" || p.WsSession != "sess1234" || p.WsPane != "" {
+	if p.ID == "" || p.PID == 0 || p.Window == "" || p.Session != "backend/p" || p.WsSession != taskID || p.WsPane != "" {
 		t.Errorf("listed pane = %+v", p)
 	}
-	if err := SetPaneOption(p.ID, "@ws_pane", "pane5678"); err != nil {
+	if err := SetPaneOption(p.ID, "@ws_pane", paneID); err != nil {
 		t.Fatal(err)
 	}
 	got, err := PaneInfo(p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.WsPane != "pane5678" || got.WsSession != "sess1234" || got.ID != p.ID || got.Window != p.Window {
+	if got.WsPane != paneID || got.WsSession != taskID || got.ID != p.ID || got.Window != p.Window {
 		t.Errorf("PaneInfo = %+v", got)
 	}
 	if got.Looking {
@@ -287,5 +293,41 @@ func TestPrivateServerReadsTheTestConfig(t *testing.T) {
 	out, err := command("show-options", "-gv", "@wisp_test_conf").Output()
 	if got := strings.TrimSpace(string(out)); err != nil || got != "1" {
 		t.Errorf("@wisp_test_conf = %q, %v; want 1 (the server did not read the test tmux.conf)", got, err)
+	}
+}
+
+// A session tagged before migration 16 holds its task's display id: the
+// task's qid still finds it.
+func TestSessionWithIDFindsATagFromBefore16(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("old", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSessionOption("old", "@ws_session", "aaaaaaab"); err != nil {
+		t.Fatal(err)
+	}
+	if got := SessionWithID("qid::task:00000000-0000-7000-8000-000000000001"); got != "old" {
+		t.Errorf("SessionWithID = %q, want old", got)
+	}
+	if got := SessionWithID("qid::task:00000000-0000-7000-8000-000000000002"); got != "" {
+		t.Errorf("SessionWithID of another task = %q, want none", got)
+	}
+}
+
+// With no tmux server, listing panes says so: no pane runs, which isn't
+// the same as tmux failing.
+func TestListPanesWithNoServerIsErrNoServer(t *testing.T) {
+	privateServer(t) // nothing starts it
+	if _, err := ListPanes(); !errors.Is(err, ErrNoServer) {
+		t.Errorf("ListPanes with no server = %v, want ErrNoServer", err)
+	}
+}
+
+// With no tmux binary, ListPanes's error says so: a caller can tell it
+// from tmux running and failing.
+func TestListPanesWithNoTmuxBinary(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := ListPanes(); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("ListPanes with no tmux binary = %v, want exec.ErrNotFound", err)
 	}
 }

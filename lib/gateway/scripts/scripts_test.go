@@ -191,6 +191,31 @@ func TestInheritedDropsTaskDisplayID(t *testing.T) {
 	}
 }
 
+const testTaskQid = "qid::task:01a25518-857b-77ed-8d33-7757ed0d3377"
+
+func TestVarsCarryTheTaskQid(t *testing.T) {
+	vars := strings.Join(Env{Name: "n", TaskQID: testTaskQid, TaskDisplayID: "k7wq2m3x"}.Vars(), " ")
+	for _, want := range []string{"WISP_TASK_QID=" + testTaskQid, "WISP_TASK_DISPLAY_ID=k7wq2m3x"} {
+		if !strings.Contains(vars, want) {
+			t.Errorf("vars = %s, want %s", vars, want)
+		}
+	}
+	if strings.Contains(strings.Join(Env{Name: "n"}.Vars(), " "), "WISP_TASK_QID") {
+		t.Error("WISP_TASK_QID set with no qid")
+	}
+}
+
+func TestAScriptSeesItsOwnTaskQid(t *testing.T) {
+	t.Setenv("WISP_TASK_QID", "other")
+	out, err := command(`echo "[$WISP_TASK_QID]"`, t.TempDir(), Env{Name: "new", TaskQID: testTaskQid}).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(string(out)), "["+testTaskQid+"]"; got != want {
+		t.Errorf("script saw %s, want %s", got, want)
+	}
+}
+
 // wisp runs inside a worktree, so its own environment carries that
 // worktree's WISP_* variables. A hook for another worktree mustn't see them.
 func TestCommandDropsInheritedWispVars(t *testing.T) {

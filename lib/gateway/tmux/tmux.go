@@ -2,6 +2,7 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"wisp/lib/common/qid"
 )
 
 // command runs tmux. WISP_TMUX_SOCKET points it at a private server
@@ -79,14 +82,16 @@ func SessionExists(name string) bool {
 
 // SessionWithID is the name of the running session tagged with this
 // @ws_session, "" when none is: the session wisp made, under whatever name
-// you gave it in tmux since.
+// you gave it in tmux since. A session tagged before migration 16 holds the
+// id's display id, which matches too.
 func SessionWithID(id string) string {
 	out, err := command("list-sessions", "-F", "#{@ws_session}\t#{session_name}").Output()
 	if err != nil || id == "" {
 		return ""
 	}
+	display := qid.Qid(id).DisplayID()
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if tag, name, ok := strings.Cut(line, "\t"); ok && tag == id {
+		if tag, name, ok := strings.Cut(line, "\t"); ok && (tag == id || display != "" && tag == display) {
 			return name
 		}
 	}
@@ -280,11 +285,29 @@ func parsePane(line string) (Pane, bool) {
 	return Pane{ID: f[0], PID: pid, Window: f[2], Session: f[3], WsPane: f[4], WsSession: f[5], Active: f[6] == "1"}, true
 }
 
-// ListPanes lists every pane on the server.
+// ErrNoServer is ListPanes failing because no tmux server is running.
+var ErrNoServer = errors.New("no tmux server running")
+
+// noServer reports whether a tmux command failed because no server runs:
+// tmux finds no socket, or nothing listening on it.
+func noServer(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return false
+	}
+	msg := string(exit.Stderr)
+	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to")
+}
+
+// ListPanes lists every pane on the server. Its error wraps ErrNoServer
+// when no server runs, and exec.ErrNotFound when there's no tmux binary.
 func ListPanes() ([]Pane, error) {
 	out, err := ListAllPanes(paneFormat)
 	if err != nil {
-		return nil, fmt.Errorf("tmux list-panes: %v", err)
+		if noServer(err) {
+			return nil, fmt.Errorf("tmux list-panes: %w", ErrNoServer)
+		}
+		return nil, fmt.Errorf("tmux list-panes: %w", err)
 	}
 	var panes []Pane
 	for _, line := range strings.Split(out, "\n") {

@@ -24,8 +24,8 @@ func TestRoundTripsEveryFieldThroughTheRealSchema(t *testing.T) {
 	st := openRealStore(t)
 	at := time.Date(2026, 12, 8, 10, 0, 0, 123456789, time.UTC)
 	full := Event{
-		At: at, Kind: WorktreeAdded, Task: "feat", TaskID: "t1", Repo: "backend",
-		Actor:  Actor{Kind: Agent, Task: "other", Pane: "p1"},
+		At: at, Kind: WorktreeAdded, Task: "feat", TaskID: taskID, Repo: "backend",
+		Actor:  Actor{Kind: Agent, Task: "other", Pane: paneID},
 		Detail: map[string]any{"from": "a", "to": "b"},
 	}
 	if err := Record(st.DB, full); err != nil {
@@ -48,7 +48,7 @@ func TestRoundTripsEveryFieldThroughTheRealSchema(t *testing.T) {
 		t.Fatalf("events = %+v, want router_error, task_archived, worktree_added", got)
 	}
 	g := got[2]
-	if !g.At.Equal(at) || g.Kind != full.Kind || g.Task != "feat" || g.TaskID != "t1" || g.Repo != "backend" || g.Actor != full.Actor {
+	if !g.At.Equal(at) || g.Kind != full.Kind || g.Task != "feat" || g.TaskID != taskID || g.Repo != "backend" || g.Actor != full.Actor {
 		t.Errorf("full event = %+v, want %+v", g, full)
 	}
 	if g.Detail["from"] != "a" || g.Detail["to"] != "b" {

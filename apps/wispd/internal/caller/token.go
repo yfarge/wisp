@@ -23,7 +23,7 @@ func Issue(agentID string, rand io.Reader) (token string, hash [32]byte, err err
 	secret := base64.RawURLEncoding.EncodeToString(raw)
 	token = "wa1." + agentID + "." + secret
 	if _, _, ok := wire.ParseAgentToken(token); !ok {
-		return "", [32]byte{}, fmt.Errorf("agent id %q can't go in a token: it must be 1 to 64 printable characters without '.' or space", agentID)
+		return "", [32]byte{}, fmt.Errorf("agent id %q can't go in a token: it must be an agent's qid", agentID)
 	}
 	return token, HashSecret(secret), nil
 }

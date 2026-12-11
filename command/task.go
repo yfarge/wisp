@@ -452,7 +452,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		if err := openWindows(name, members[0].TaskID, sessionEnv(members), specs); err != nil {
 			fatal("%v", err)
 		}
-		if err := tmux.SetSessionOption(name, "@ws_session", members[0].TaskID); err != nil {
+		if err := setSessionTag(name, members[0].TaskID); err != nil {
 			fatal("%v", err)
 		}
 	} else {

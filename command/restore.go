@@ -1,8 +1,10 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -74,9 +76,6 @@ func startTimes(pids []int) map[int]string {
 	return m
 }
 
-const snapshotFormat = "#{session_name}\t#{@ws_session}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{window_active}\t" +
-	"#{pane_id}\t#{@ws_pane}\t#{pane_current_path}\t#{pane_pid}\t#{pane_active}\t#{session_activity}"
-
 // captureSnapshots saves each running wisp session's snapshot when it
 // changed, and marks stopped the sessions this tmux server lost.
 func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
@@ -97,7 +96,13 @@ func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
 		if len(f) != 12 {
 			continue
 		}
-		sid, winID, winName, wsPane := f[1], f[2], f[3], f[7]
+		// A session whose tag can't be read would be marked stopped.
+		p, err := resolveTags(st, tmux.Pane{ID: f[6], WsSession: f[1], WsPane: f[7]})
+		if err != nil {
+			logErr("reading the tags of pane "+f[6], err)
+			return
+		}
+		sid, winID, winName, wsPane := p.WsSession, f[2], f[3], p.WsPane
 		live[sid] = true
 		if sid == "" || isSetupWindow(winName) {
 			continue
@@ -169,7 +174,7 @@ func clearExitedOwners(st *sqlite.Store, procs []snapshot.Proc, live map[string]
 func keepRestore(st *sqlite.Store) {
 	procs := processes()
 	captureSnapshots(st, procs)
-	panes, err := tmux.ListPanes()
+	panes, err := livePanes(st)
 	if err != nil {
 		return
 	}
@@ -357,10 +362,10 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 		}
 	}
 	// Agents running now keep their conversations.
-	live, _ := tmux.ListPanes()
+	isLive := liveTest(st)
 	running, _ := agent.Recorded(st)
 	for _, r := range running {
-		if recs[r.PaneID] != nil || !isLive(r, live) {
+		if recs[r.PaneID] != nil || !isLive(r) {
 			continue
 		}
 		if a, _ := agent.Get(st, r.PaneID); a.SessionID != "" {
@@ -371,15 +376,29 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 	return recs
 }
 
-// isLive reports whether a recorded pane is one of tmux's panes now: the
-// same %N, carrying the same @ws_pane (a new tmux server reuses %N).
-func isLive(r agent.Resume, panes []tmux.Pane) bool {
-	for _, p := range panes {
-		if p.ID == r.TmuxPane && p.WsPane == r.PaneID {
-			return true
-		}
+// liveTest lists tmux's panes once, and returns whether a recorded pane is
+// one of them now: the same %N, carrying the same @ws_pane (a new tmux
+// server reuses %N). With no tmux server, or no tmux binary, none is. When
+// tmux runs but its panes can't be listed, every pane recorded at a %N
+// counts as live: an agent taken for gone could have its conversation
+// resumed twice, or its worktree moved under it.
+func liveTest(st *sqlite.Store) func(agent.Resume) bool {
+	panes, err := livePanes(st)
+	switch {
+	case errors.Is(err, tmux.ErrNoServer), errors.Is(err, exec.ErrNotFound):
+		return func(agent.Resume) bool { return false }
+	case err != nil:
+		logErr("listing tmux's panes", err)
+		return func(r agent.Resume) bool { return r.TmuxPane != "" }
 	}
-	return false
+	return func(r agent.Resume) bool {
+		for _, p := range panes {
+			if p.ID == r.TmuxPane && p.WsPane == r.PaneID {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func exists(p string) bool {
@@ -415,7 +434,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 				retErr = err
 			}
 		}
-		if err := tmux.SetSessionOption(name, "@ws_session", w.TaskID); err != nil {
+		if err := setSessionTag(name, w.TaskID); err != nil {
 			fail(fmt.Errorf("tagging %s: %v", name, err))
 		}
 		for _, c := range commands {
@@ -503,7 +522,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 			case snapshot.Fresh:
 				logErr("clearing the resume of "+p.ID, agent.ClearResume(st, p.ID))
 			}
-			logErr("tagging pane "+tp, tmux.SetPaneOption(tp, "@ws_pane", p.ID))
+			logErr("tagging pane "+tp, setPaneTag(tp, p.ID))
 			logErr("registering "+p.ID, pane.Register(st, pane.Pane{ID: p.ID, SessionID: w.TaskID, TmuxPane: tp, Window: windowID}))
 			switch plan.Kind {
 			case snapshot.Run:
@@ -583,12 +602,24 @@ func RunWatchAgent(args []string) {
 		return
 	}
 	defer st.Close()
-	if r, _ := agent.GetResume(st, args[0]); r.RestoreState != agent.RestoreTried {
+	markResumeFailed(st, args[0], args[1], args[2])
+}
+
+// markResumeFailed marks a pane's restore failed, unless its agent was
+// re-recorded since, and starts fresh in it when there's a fresh command.
+// arg is the pane id _watch-agent was given, a display id when a build from
+// before migration 16 started it.
+func markResumeFailed(st *sqlite.Store, arg, tmuxPane, fresh string) {
+	paneID, err := paneArg(st, arg)
+	if err != nil || paneID == "" {
+		return // it's gone
+	}
+	if r, _ := agent.GetResume(st, paneID); r.RestoreState != agent.RestoreTried {
 		return // re-recorded since: the resume worked
 	}
-	logErr("marking the restore failed", agent.MarkRestore(st, args[0], agent.RestoreFailed))
-	if args[2] != "" {
-		logErr("starting a fresh agent", runIn(args[1], args[2]))
+	logErr("marking the restore failed", agent.MarkRestore(st, paneID, agent.RestoreFailed))
+	if fresh != "" {
+		logErr("starting a fresh agent", runIn(tmuxPane, fresh))
 	}
 }
 
@@ -772,7 +803,7 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 	if err != nil {
 		return starts, err
 	}
-	if err := tmux.SetSessionOption(w.SessionName(), "@ws_session", w.TaskID); err != nil {
+	if err := setSessionTag(w.SessionName(), w.TaskID); err != nil {
 		return starts, err
 	}
 	for m, id := range runs {

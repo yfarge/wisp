@@ -18,15 +18,15 @@ func Insert(tx sqlite.Tx, w *Worktree) error {
 	if taken {
 		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
-	id := qid.NewDisplayID()
+	id := qid.NewOf[qid.Worktree](w.CreatedAt)
 	if _, err := tx.Exec(`INSERT INTO worktree
-		(id, repo, repo_name, name, path, archived, adopted, missing, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, w.Repo, w.RepoName, w.Name, w.Path,
+		(id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, id.DisplayID(), w.Repo, w.RepoName, w.Name, w.Path,
 		w.Archived, w.Adopted, w.Missing, sqlite.Stamp(w.CreatedAt)); err != nil {
 		return err
 	}
-	w.ID = id
+	w.ID = string(id)
 	return nil
 }
 

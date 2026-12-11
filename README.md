@@ -24,13 +24,13 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 
 ## Install
 
-Upgrading: the new binary migrates the state database the first time it opens it, and any running agent's status hook opens it within seconds. Before it applies a migration, `wisp` copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
+Upgrading: the new binary migrates the state database the first time it opens it, and any running agent's status hook opens it within seconds. Install when no `wisp migrate` or `wisp setup` is running. Before it applies a migration, `wisp` copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
 
 ```bash
-wisp db restore ~/.local/state/wisp/backups/wisp-before-15.db
+wisp db restore ~/.local/state/wisp/backups/wisp-before-16.db
 ```
 
-Anything recorded after the migration is lost: the copy is the database as it was before.
+Anything recorded after the migration is lost: the copy is the database as it was before. After restoring, restart tmux: panes rebuilt after the upgrade carry qids the previous build can't match, and its check would end their agents. `wisp resume` re-tags the session only. The copy is written only once: after a rollback and a second upgrade, `wisp-before-16.db` is still the first copy.
 
 To see which migrations a database has, read `migration` (a database no wisp has migrated past 8 keeps them in `migrations`):
 
@@ -221,7 +221,8 @@ Each setup and teardown command gets:
 - `WISP_NAME`, the task's name;
 - `WISP_REPO`, the repo, as in `[repos."…"]`;
 - `WISP_WORKTREE_PATH` and `WISP_SESSION_NAME`;
-- `WISP_TASK_DISPLAY_ID`, the task's id, which a rename doesn't change;
+- `WISP_TASK_QID`, the task's qid (`qid::task:…`);
+- `WISP_TASK_DISPLAY_ID`, its display id, which a rename doesn't change;
 - `WISP_NUMBER`, once setup has run.
 
 One hook is left: `after-worktree-rename`, in `[hooks]` or `[repos."…".hooks]`. It runs after `wisp rename`, blocking, in each worktree, and gets `WISP_OLD_NAME` too. It stays until database names switch from the task's name to `WISP_TASK_DISPLAY_ID`.
@@ -293,6 +294,7 @@ curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/version
 Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 - worktrees, and which task each is in;
 - tasks;
+- ids: a task, worktree, pane or agent is identified by a qid (`qid::task:<uuidv7>`), and keeps the 8-character display id it had before. `wisp explain` prints and accepts a pane's display id; a task's display id reaches scripts as `WISP_TASK_DISPLAY_ID`; tmux tags set before migration 16 hold display ids. Tasks are still named by name;
 - each task's tmux session and its snapshot, and each task's port block (its `WISP_NUMBER`);
 - the event log: who did what to each task, and every hook block;
 - each agent's conversations, status, status history (90 days kept) and resume command;

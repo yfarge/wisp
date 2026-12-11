@@ -6,10 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-setup/ports"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
@@ -21,20 +24,25 @@ type fixture struct {
 	out *bytes.Buffer
 }
 
+// fixtureN numbers the ids addWorktree makes, so each target's are its own.
+var fixtureN atomic.Uint64
+
 // addWorktree inserts a task and a worktree as rows, and returns the target
 // naming both. Nothing here reads task_member, so there is no member row.
 func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 	t.Helper()
-	taskID, id := qid.NewDisplayID(), qid.NewDisplayID()
+	n := fixtureN.Add(1)
+	taskID, id := qidtest.ID[qid.Task](n), qidtest.ID[qid.Worktree](n)
 	label := "backend/" + name
-	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)", taskID, label, path, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?)",
+		taskID, taskID.DisplayID(), label, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, id, "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, id.DisplayID(), "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	return &Target{ID: id, TaskID: taskID, Label: label, Path: path}
+	return &Target{ID: string(id), TaskID: string(taskID), Label: label, Path: path}
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -213,6 +221,45 @@ func TestStateTellsARunInProgressFromOneThatDied(t *testing.T) {
 	}
 }
 
+// The lock is named by the worktree's display id, which a build from
+// before qids named it by too: a setup it started still holds it.
+func TestTheSetupLockIsNamedByTheDisplayID(t *testing.T) {
+	f := newFixture(t)
+	if err := os.MkdirAll(LogDir(f.st), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.OpenFile(filepath.Join(LogDir(f.st), "setup-"+qid.Qid(f.ws.ID).DisplayID()+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := syscall.Flock(int(old.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, ErrRunning) {
+		t.Errorf("Lock while the display id's lock is held: %v, want ErrRunning", err)
+	}
+}
+
+// An id that isn't a qid has no display id: its lock is named by the id
+// itself, so two such worktrees never share one lock.
+func TestTheSetupLockOfAnIDThatIsntAQid(t *testing.T) {
+	f := newFixture(t)
+	release, err := Lock(f.st, "w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := os.Stat(filepath.Join(LogDir(f.st), "setup-w1.lock")); err != nil {
+		t.Errorf("w1's lock: %v, want setup-w1.lock", err)
+	}
+	other, err := Lock(f.st, "w2")
+	if err != nil {
+		t.Fatalf("Lock(w2) while w1's is held: %v, want its own lock", err)
+	}
+	other()
+}
+
 func TestKeepsTheLastTwentyRunsAndTheirLogs(t *testing.T) {
 	f := newFixture(t)
 	var first *Run
@@ -340,10 +387,11 @@ func TestSetPaneRecordsTheWindowARunsIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SetPane(f.st, retry, "p1"); err != nil {
+	paneID := string(qidtest.ID[qid.Pane](1))
+	if err := SetPane(f.st, retry, paneID); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[int64]string{first: "", retry: "p1"} {
+	for id, want := range map[int64]string{first: "", retry: paneID} {
 		var pane string
 		if err := f.st.DB.QueryRow(`SELECT COALESCE(pane_id, '') FROM setup_run WHERE id = ?`, id).Scan(&pane); err != nil || pane != want {
 			t.Errorf("run %d's pane = %q, %v; want %q", id, pane, err, want)

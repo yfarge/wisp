@@ -125,14 +125,14 @@ func RunPane(args []string) {
 // registerPane tags a pane in a wisp session with @ws_pane and records it.
 // It returns the pane, with WsPane "" when it isn't in a wisp session.
 func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
-	p, err := tmux.PaneInfo(target)
+	p, err := paneInfo(st, target)
 	if err != nil || p.WsSession == "" {
 		return p, err
 	}
 	if p.WsPane == "" {
 		// tmux hooks and wisp itself may register a new pane at once: the
 		// first id set is the pane's.
-		id, err := tmux.ClaimPaneOption(p.ID, "@ws_pane", qid.NewDisplayID())
+		id, err := claimPaneTag(p.ID, string(qid.NewOf[qid.Pane](time.Now())))
 		if err != nil {
 			return p, err
 		}
@@ -143,7 +143,7 @@ func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
 
 // tagPanes registers every pane of a session wisp just built.
 func tagPanes(st *sqlite.Store, session string) {
-	panes, err := tmux.ListPanes()
+	panes, err := livePanes(st)
 	if err != nil {
 		return
 	}
@@ -231,7 +231,7 @@ func refreshIcon(st *sqlite.Store, window string) {
 // call it also fire when the picker passes through a session on its way
 // elsewhere; by the time this runs, you aren't looking at that one.
 func markSeen(st *sqlite.Store, target string) {
-	p, err := tmux.PaneInfo(target)
+	p, err := paneInfo(st, target)
 	if err != nil || p.WsPane == "" || !p.Looking {
 		return
 	}
@@ -279,7 +279,7 @@ func RunHook(args []string) {
 		startClaude(st, target, in)
 		recordClaude(st, target, in)
 	case "CwdChanged":
-		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
+		if p, err := paneInfo(st, target); err == nil && p.WsPane != "" {
 			cwd := in.NewCwd
 			if cwd == "" {
 				cwd = in.Cwd
@@ -303,19 +303,19 @@ func RunHook(args []string) {
 	// Claude quit: its agent ends. /clear and /resume end a session too,
 	// but the same agent goes on in another conversation.
 	if event == "SessionEnd" && in.Reason != "clear" && in.Reason != "resume" && in.AgentType == "" {
-		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
+		if p, err := paneInfo(st, target); err == nil && p.WsPane != "" {
 			logErr("ending the agent of "+p.WsPane, agent.End(st, p.WsPane, time.Now()))
 		}
 	}
 
 	if event == "UserPromptSubmit" {
-		if p, err := tmux.PaneInfo(target); err == nil && p.WsPane != "" {
+		if p, err := paneInfo(st, target); err == nil && p.WsPane != "" {
 			applyTitle(st, p.WsSession, p.WsPane, os.Stdout)
 		}
 	}
 
 	if event == "SessionStart" || act.Kind == status.KindStop {
-		p, err := tmux.PaneInfo(target)
+		p, err := paneInfo(st, target)
 		if err != nil || p.WsPane == "" {
 			return
 		}
@@ -370,14 +370,19 @@ func RunNotify(args []string) {
 		return
 	}
 	defer st.Close()
-	p, err := status.Get(st, args[0])
+	// One started before migration 16 was given the pane's display id.
+	paneID, err := paneArg(st, args[0])
+	if err != nil || paneID == "" {
+		return // it's gone
+	}
+	p, err := status.Get(st, paneID)
 	if err != nil || p == nil || sqlite.Stamp(p.StatusSince) != args[1] || p.TmuxPane == "" {
 		return // it changed since, or it's gone
 	}
 	if p.Status != status.NeedsYou && p.Status != status.Done {
 		return
 	}
-	info, err := tmux.PaneInfo(p.TmuxPane)
+	info, err := paneInfo(st, p.TmuxPane)
 	if err != nil || info.Looking {
 		return
 	}
@@ -440,7 +445,8 @@ func queueLine(q []status.Entry) string {
 // check corrects pane statuses: panes that are gone lose their status, and
 // each Claude's status is checked against `claude agents --json`.
 func check(st *sqlite.Store, now time.Time) {
-	panes, err := tmux.ListPanes()
+	// A pane whose tags can't be read would look gone, and its agent end.
+	panes, err := livePanes(st)
 	if err != nil {
 		return
 	}
@@ -649,7 +655,12 @@ func RunExplain(args []string) {
 			panes = append(panes, p)
 		}
 	default:
-		if p, _ := status.Get(st, arg); p != nil {
+		// People see a pane's display id: it names the pane as its qid does.
+		id := arg
+		if byDisplay, _ := pane.ByDisplayID(st.DB, arg); byDisplay != "" {
+			id = byDisplay
+		}
+		if p, _ := status.Get(st, id); p != nil {
 			panes = append(panes, p)
 		} else {
 			t := mustTarget(st, loadConfig(), arg)
@@ -668,7 +679,7 @@ func RunExplain(args []string) {
 		if agent == "" {
 			agent = "no agent"
 		}
-		fmt.Printf("pane %s (%s, window %s, %s): %s", p.ID, where, p.Window, agent, status.Describe(p.Status, p.Reason))
+		fmt.Printf("pane %s (%s, window %s, %s): %s", qid.Qid(p.ID).DisplayID(), where, p.Window, agent, status.Describe(p.Status, p.Reason))
 		if !p.StatusSince.IsZero() {
 			fmt.Printf(" since %s", p.StatusSince.Local().Format("Jan 2 15:04:05"))
 		}

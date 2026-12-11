@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
@@ -137,6 +138,38 @@ func TestTheCheckNotifiesWhenAnAgentStartsNeedingYou(t *testing.T) {
 	})
 }
 
+// A _notify started by a build from before migration 16 names its pane by
+// the display id it had then. Still waiting when the new build is
+// installed, it finds the pane by that id and notifies.
+func TestNotifyStartedBeforeTheUpgradeFindsItsPane(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	tmuxPane := s.pane("feat", "backend:terminal")
+	if out, err := s.wisp(s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", tmuxPane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	row := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT p.display_id || '|' || s.since FROM status s "+
+		"JOIN agent a ON a.id = s.agent_id JOIN pane p ON p.id = a.pane_id WHERE p.tmux_pane = '"+tmuxPane+"'")
+	displayID, since, ok := strings.Cut(row, "|")
+	if !ok || len(displayID) != 8 {
+		t.Fatalf("the pane's display id and status time = %q", row)
+	}
+
+	log := s.path("notes.log")
+	cmd := exec.Command(s.bin, "_notify", displayID, since)
+	cmd.Dir = s.home
+	cmd.Env = append(append([]string{}, s.env...), "WISP_NOTIFIER=log:"+log)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("wisp _notify: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(log); !strings.Contains(string(b), "needs you") {
+		t.Errorf("notified %q, want the pane's needs you", b)
+	}
+}
+
 // The check's working → done is an Esc you pressed: no notification.
 func TestTheCheckDoesntNotifyForAnInterruptedTurn(t *testing.T) {
 	s, pane, log := checkSees(t, `\"status\": \"idle\"`)
@@ -161,19 +194,19 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: "p1", SessionID: w.TaskID}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, "p1", w.TaskID, "claude", agent.SourceStartup, "A"); err != nil {
+	if _, err := agent.Start(st, fakePane(1), w.TaskID, "claude", agent.SourceStartup, "A"); err != nil {
 		t.Fatal(err)
 	}
-	if err := conversation.New(st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
+	if err := conversation.New(st, fakePane(1), agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
 		t.Fatal(err)
 	}
 
 	noProc := func(int) ([]string, string) { return nil, "" }
-	learnAgent(st, "p1", w.TaskID, claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
-	if got, _ := agent.Get(st, "p1"); got != (agent.Info{SessionID: "B"}) {
+	learnAgent(st, fakePane(1), w.TaskID, claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
+	if got, _ := agent.Get(st, fakePane(1)); got != (agent.Info{SessionID: "B"}) {
 		t.Errorf("agent = %+v, want only B's id", got)
 	}
 }
@@ -396,9 +429,10 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 	laterID := s.agentColumn(later, "id")
 	taskID := "(SELECT id FROM task WHERE name = 'feat')"
 	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
-	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES ('gone', " + session + ", '%999', '@0', '2026-01-01T00:00:00.000000000Z')")
-	s.sql("INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES ('gone', " + taskID + ", 'gone', 'claude', '2026-01-01T00:00:00.000000000Z')")
-	s.sql("INSERT INTO status (agent_id, status, since) VALUES ('gone', 'working', '2026-01-01T00:00:00Z')")
+	gonePane, goneAgent := fakePane(2), fakeAgent(1)
+	s.sql("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane, displayOf(gonePane))
+	s.sql("INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES (?, ?, "+taskID+", ?, 'claude', '2026-01-01T00:00:00.000000000Z')", goneAgent, displayOf(goneAgent), gonePane)
+	s.sql("INSERT INTO status (agent_id, status, since) VALUES (?, 'working', '2026-01-01T00:00:00Z')", goneAgent)
 	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
 	s.write("bin/claude", "#!/bin/sh\necho '[]'\n") // no Claude runs
 
@@ -414,7 +448,7 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 		t.Errorf("an agent started after the status the check read ended")
 	}
 	// A gone pane's harness went with it: restore reopens its agent.
-	if got := s.agentRow("gone", "ended_at IS NOT NULL"); got != "1" {
+	if got := s.agentRow(goneAgent, "ended_at IS NOT NULL"); got != "1" {
 		t.Errorf("the gone pane's agent is still open")
 	}
 }
@@ -478,15 +512,16 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
-	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES ('old', "+session+", ?, '@0', '2026-01-01T00:00:00.000000000Z')", pane)
-	s.sql("INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES ('gone', " + session + ", '%999', '@0', '2026-01-01T00:00:00.000000000Z')")
+	oldPane, gonePane := fakePane(3), fakePane(2)
+	s.sql("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", ?, '@0', '2026-01-01T00:00:00.000000000Z')", oldPane, displayOf(oldPane), pane)
+	s.sql("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane, displayOf(gonePane))
 
 	s.statusLine()
 	db := s.path("state/wisp/wisp.db")
-	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM pane WHERE tmux_pane = '"+pane+"'"); got == "old" || strings.Contains(got, "\n") {
+	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM pane WHERE tmux_pane = '"+pane+"'"); got == oldPane || strings.Contains(got, "\n") {
 		t.Errorf("rows at %s: %q, want only the live pane's", pane, got)
 	}
-	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM pane WHERE id = 'gone'"); got != "" {
+	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM pane WHERE id = '"+gonePane+"'"); got != "" {
 		t.Errorf("gone pane still at %s", got)
 	}
 }
@@ -666,5 +701,107 @@ func TestTouchTaskWithNoMembersChangesNothing(t *testing.T) {
 	}
 	if after := lastActivity(t, st); !maps.Equal(after, before) {
 		t.Errorf("last activity = %v, want it unchanged: %v", after, before)
+	}
+}
+
+// A pane wisp registers for the first time is tagged with a new pane qid.
+func TestRegisterPaneTagsANewPaneWithAPaneQid(t *testing.T) {
+	s := newSandbox(t, "")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	fresh := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", s.pane("feat", "backend:terminal"))
+	if out, err := s.wisp(s.home, "pane", "register", fresh); err != nil {
+		t.Fatalf("wisp pane register: %v\n%s", err, out)
+	}
+	tag := s.tmux("show-options", "-pqv", "-t", fresh, "@ws_pane")
+	if _, err := qid.ParseOf[qid.Pane](tag); err != nil {
+		t.Errorf("@ws_pane = %q: %v", tag, err)
+	}
+	if got := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT display_id FROM pane WHERE id = '"+tag+"'"); got != qid.Qid(tag).DisplayID() {
+		t.Errorf("the pane's display_id = %q, want %q", got, qid.Qid(tag).DisplayID())
+	}
+}
+
+// agentStatus is the status of a before16 sandbox's agent: status and seen,
+// "" when it has none.
+func (b *before16) agentStatus() string {
+	b.t.Helper()
+	return b.read("SELECT status || '|' || seen FROM status WHERE agent_id = '" + b.agentQid + "'")
+}
+
+// A hook in a pane tagged before migration 16 reaches the pane's agent
+// through the tags' display ids.
+func TestHookInAPaneTaggedBefore16RecordsItsStatus(t *testing.T) {
+	b := newBefore16(t, "", true, nil)
+	if out, err := b.wisp(b.home, "pane", "status", "working", "--pane", b.tmuxPane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	if got := b.agentStatus(); got != "working|1" {
+		t.Errorf("the agent's status = %q, want working", got)
+	}
+	if got := b.read("SELECT task_id || ' ' || pane_id || ' ' || (ended_at IS NULL) FROM agent"); got != b.taskQid+" "+b.paneQid+" 1" {
+		t.Errorf("agents: %q, want only the open agent of %s in %s", got, b.taskQid, b.paneQid)
+	}
+	if session, pane := b.tags(); session != "k7wq2m3x" || pane != "77777777" {
+		t.Errorf("tmux tags: @ws_session %q, @ws_pane %q; want them unchanged", session, pane)
+	}
+}
+
+// Looking at a done pane tagged before migration 16 marks its agent's
+// status seen.
+func TestFocusInAPaneTaggedBefore16MarksItSeen(t *testing.T) {
+	b := newBefore16(t, "", true, func(*before16) []string {
+		return []string{`INSERT INTO status (agent_id, status, since, seen) VALUES ('a3a3a3a3', 'done', '2026-11-01T09:00:03Z', 0)`}
+	})
+	b.attach("feat")
+	if out, err := b.wisp(b.home, "pane", "seen", b.tmuxPane); err != nil {
+		t.Fatalf("wisp pane seen: %v\n%s", err, out)
+	}
+	if got := b.agentStatus(); got != "idle|1" {
+		t.Errorf("after looking, the agent's status = %q, want idle and seen", got)
+	}
+}
+
+// Claude quitting in a pane tagged before migration 16 ends the pane's
+// agent: its conversation isn't left open to be resumed twice.
+func TestSessionEndInAPaneTaggedBefore16EndsItsAgent(t *testing.T) {
+	b := newBefore16(t, "", true, func(*before16) []string {
+		return []string{`INSERT INTO status (agent_id, status, since) VALUES ('a3a3a3a3', 'working', '2026-11-01T09:00:03Z')`}
+	})
+	b.claudeHook(b.tmuxPane, "SessionEnd", `"reason":"prompt_input_exit"`)
+	if got := b.read("SELECT COUNT(*) || ' ' || SUM(ended_at IS NOT NULL) FROM agent"); got != "1 1" {
+		t.Errorf("agents, ended: %q; want the pane's one agent, ended", got)
+	}
+	if got := b.agentStatus(); got != "" {
+		t.Errorf("the ended agent's status = %q, want none", got)
+	}
+}
+
+// The 5-second check finds a pane tagged before migration 16 where its row
+// says: its agent is live, not gone.
+func TestTheCheckKeepsTheAgentOfAPaneTaggedBefore16(t *testing.T) {
+	b := newBefore16(t, "", true, func(*before16) []string {
+		return []string{`INSERT INTO status (agent_id, status, since) VALUES ('a3a3a3a3', 'working', '2026-11-01T09:00:03Z')`}
+	})
+	b.statusLine()
+	if got := b.read("SELECT (ended_at IS NULL) || ' ' || COALESCE(p.tmux_pane, '') FROM agent a JOIN pane p ON p.id = a.pane_id"); got != "1 "+b.tmuxPane {
+		t.Errorf("open, pane: %q; want the agent open in %s", got, b.tmuxPane)
+	}
+	if got := b.agentStatus(); got != "working|1" {
+		t.Errorf("the agent's status = %q, want working", got)
+	}
+}
+
+// wisp explain takes a pane's display id or qid, and shows the display id.
+func TestExplainShowsTheDisplayID(t *testing.T) {
+	b := newBefore16(t, "", true, nil)
+	for _, arg := range []string{"77777777", b.paneQid, b.tmuxPane} {
+		out, err := b.wisp(b.home, "explain", arg)
+		if err != nil || !strings.HasPrefix(out, "pane 77777777 (") {
+			t.Errorf("wisp explain %s = %v\n%s\nwant a line starting \"pane 77777777 (\"", arg, err, out)
+		}
 	}
 }

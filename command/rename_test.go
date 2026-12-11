@@ -67,14 +67,14 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
 		t.Fatal(err)
 	}
 	if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:terminal",
-		Panes: []snapshot.Pane{{ID: "p1", Dir: w.Path}}}}}); err != nil {
+		Panes: []snapshot.Pane{{ID: fakePane(1), Dir: w.Path}}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO pane (id, session_id, created_at) VALUES ('p1', ?, ?)`, w.TaskID, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO pane (id, display_id, session_id, created_at) VALUES (?, ?, ?, ?)`, fakePane(1), displayOf(fakePane(1)), w.TaskID, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO agent (id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
-		VALUES ('p1', ?, 'p1', 'claude', '["claude"]', ?, ?)`, w.TaskID, w.Path, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
+		VALUES (?, ?, ?, ?, 'claude', '["claude"]', ?, ?)`, fakeAgent(1), displayOf(fakeAgent(1)), w.TaskID, fakePane(1), w.Path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	return st, w.TaskID, folder
@@ -167,7 +167,7 @@ func TestRenameWritesTheTasksNameAndTheSessionsTmuxName(t *testing.T) {
 
 	// Another task holds the name: the task's rename fails.
 	st, id, folder = movingTask(t)
-	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES ('other', 'ENG-2', '/elsewhere', ?)`, sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'ENG-2', '/elsewhere', ?)`, fakeTask(2), displayOf(fakeTask(2)), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err == nil {
@@ -180,7 +180,7 @@ func TestRenameWritesTheTasksNameAndTheSessionsTmuxName(t *testing.T) {
 	// Another session holds the tmux name: the session's rename fails,
 	// after the task's.
 	st, id, folder = movingTask(t)
-	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES ('other', 'other', 'ENG-2')`); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'ENG-2')`, fakeTask(2), fakeTask(2)); err != nil {
 		t.Fatal(err)
 	}
 	if err := renameRecords(st, id, "ENG-2", "ENG-2", folder, newFolder); err == nil {

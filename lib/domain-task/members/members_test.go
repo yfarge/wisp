@@ -6,7 +6,17 @@ import (
 	"slices"
 	"testing"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/gateway/sqlite"
+)
+
+var (
+	taskA = string(qidtest.ID[qid.Task](1))
+	taskB = string(qidtest.ID[qid.Task](2))
+	w1    = string(qidtest.ID[qid.Worktree](1))
+	w2    = string(qidtest.ID[qid.Worktree](2))
+	w3    = string(qidtest.ID[qid.Worktree](3))
 )
 
 // testStore opens a database holding tasks a and b, and worktrees w1, w2
@@ -18,15 +28,15 @@ func testStore(t *testing.T) *sqlite.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	for _, id := range []string{"a", "b"} {
-		if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES (?, ?, ?, ?)",
-			id, "task-"+id, "/tasks/"+id, sqlite.Now()); err != nil {
+	for _, c := range []struct{ id, name string }{{taskA, "task-a"}, {taskB, "task-b"}} {
+		if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?)",
+			c.id, qid.Qid(c.id).DisplayID(), c.name, "/tasks/"+c.name, sqlite.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, id := range []string{"w1", "w2", "w3"} {
-		if _, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
-			VALUES (?, 'github.com/acme/backend', 'backend', ?, ?, ?)`, id, id, "/tasks/"+id, sqlite.Now()); err != nil {
+	for _, c := range []struct{ id, name string }{{w1, "w1"}, {w2, "w2"}, {w3, "w3"}} {
+		if _, err := st.DB.Exec(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, created_at)
+			VALUES (?, ?, 'github.com/acme/backend', 'backend', ?, ?, ?)`, c.id, qid.Qid(c.id).DisplayID(), c.name, "/tasks/"+c.name, sqlite.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -42,16 +52,16 @@ func mustAdd(t *testing.T, st *sqlite.Store, taskID, worktreeID string) {
 
 func TestAddAndWorktreesOf(t *testing.T) {
 	st := testStore(t)
-	mustAdd(t, st, "a", "w1")
-	mustAdd(t, st, "a", "w2")
-	mustAdd(t, st, "b", "w3")
+	mustAdd(t, st, taskA, w1)
+	mustAdd(t, st, taskA, w2)
+	mustAdd(t, st, taskB, w3)
 
-	ids, err := WorktreesOf(st.DB, "a")
+	ids, err := WorktreesOf(st.DB, taskA)
 	slices.Sort(ids)
-	if err != nil || !slices.Equal(ids, []string{"w1", "w2"}) {
+	if err != nil || !slices.Equal(ids, []string{w1, w2}) {
 		t.Errorf("WorktreesOf(a) = %v, %v; want [w1 w2]", ids, err)
 	}
-	if got, err := TaskOf(st.DB, "w3"); err != nil || got != "b" {
+	if got, err := TaskOf(st.DB, w3); err != nil || got != taskB {
 		t.Errorf("TaskOf(w3) = %q, %v; want b", got, err)
 	}
 	if got, err := TaskOf(st.DB, "nope"); err != nil || got != "" {
@@ -64,36 +74,36 @@ func TestAddAndWorktreesOf(t *testing.T) {
 
 func TestAWorktreeIsInOneTask(t *testing.T) {
 	st := testStore(t)
-	mustAdd(t, st, "a", "w1")
-	if err := Add(st.DB, "b", "w1"); err == nil {
+	mustAdd(t, st, taskA, w1)
+	if err := Add(st.DB, taskB, w1); err == nil {
 		t.Error("a second Add for w1 succeeded")
 	}
-	if got, _ := TaskOf(st.DB, "w1"); got != "a" {
+	if got, _ := TaskOf(st.DB, w1); got != taskA {
 		t.Errorf("TaskOf(w1) = %q, want a", got)
 	}
 }
 
 func TestRemoveWithoutARowIsFine(t *testing.T) {
 	st := testStore(t)
-	mustAdd(t, st, "a", "w1")
-	mustAdd(t, st, "a", "w2")
-	if err := Remove(st.DB, "w3"); err != nil {
+	mustAdd(t, st, taskA, w1)
+	mustAdd(t, st, taskA, w2)
+	if err := Remove(st.DB, w3); err != nil {
 		t.Errorf("Remove(w3), in no task: %v", err)
 	}
-	if err := Remove(st.DB, "w1"); err != nil {
+	if err := Remove(st.DB, w1); err != nil {
 		t.Fatal(err)
 	}
-	if ids, err := WorktreesOf(st.DB, "a"); err != nil || !slices.Equal(ids, []string{"w2"}) {
+	if ids, err := WorktreesOf(st.DB, taskA); err != nil || !slices.Equal(ids, []string{w2}) {
 		t.Errorf("WorktreesOf(a) after Remove(w1) = %v, %v; want [w2]", ids, err)
 	}
 }
 
 func TestAllMapsWorktreesToTasks(t *testing.T) {
 	st := testStore(t)
-	mustAdd(t, st, "a", "w1")
-	mustAdd(t, st, "b", "w3")
+	mustAdd(t, st, taskA, w1)
+	mustAdd(t, st, taskB, w3)
 	got, err := All(st.DB)
-	want := map[string]string{"w1": "a", "w3": "b"}
+	want := map[string]string{w1: taskA, w3: taskB}
 	if err != nil || !maps.Equal(got, want) {
 		t.Errorf("All = %v, %v; want %v", got, err, want)
 	}

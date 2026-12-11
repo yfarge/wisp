@@ -6,8 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/gateway/sqlite"
+)
+
+var (
+	taskID = string(qidtest.ID[qid.Task](1))
+	paneP1 = string(qidtest.ID[qid.Pane](1))
 )
 
 type fixture struct {
@@ -21,10 +28,11 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.DB.Exec(`INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'feat', ?, ?)`, t.TempDir(), sqlite.Now()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'feat', ?, ?)`,
+		taskID, qid.Qid(taskID).DisplayID(), t.TempDir(), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES ('t1', 't1', 'feat')`); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'feat')`, taskID, taskID); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st}
@@ -33,27 +41,27 @@ func newFixture(t *testing.T) *fixture {
 // register records a pane with an agent in it.
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES (?, 't1', ?, ?, ?)`,
-		id, tmuxPane, window, sqlite.Now()); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, qid.Qid(id).DisplayID(), taskID, tmuxPane, window, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(f.st, id, "t1", "claude", agent.SourceStartup, ""); err != nil {
+	if _, err := agent.Start(f.st, id, taskID, "claude", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestNewKeepsWhatIsKnownOfTheSameConversation(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
+	f.register(t, paneP1, "%1", "@1")
 	at := time.Date(2026, 11, 19, 16, 10, 37, 0, time.UTC)
-	if err := New(f.st, "p1", agent.Info{SessionID: "s1", TranscriptPath: "/t.jsonl", Title: "Fix it", Recap: "Recap.", RecapAt: at}); err != nil {
+	if err := New(f.st, paneP1, agent.Info{SessionID: "s1", TranscriptPath: "/t.jsonl", Title: "Fix it", Recap: "Recap.", RecapAt: at}); err != nil {
 		t.Fatal(err)
 	}
 	// A later report without a title or recap keeps the old ones.
-	if err := New(f.st, "p1", agent.Info{SessionID: "s1", LastPrompt: "why?", LastReply: "because"}); err != nil {
+	if err := New(f.st, paneP1, agent.Info{SessionID: "s1", LastPrompt: "why?", LastReply: "because"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := agent.Get(f.st, "p1")
+	got, err := agent.Get(f.st, paneP1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,14 +73,14 @@ func TestNewKeepsWhatIsKnownOfTheSameConversation(t *testing.T) {
 
 func TestSaveTranscriptReplacesTheExchangeAndRecap(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	if err := New(f.st, "p1", agent.Info{SessionID: "A", Title: "Fix it", Recap: "Old recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"}); err != nil {
+	f.register(t, paneP1, "%1", "@1")
+	if err := New(f.st, paneP1, agent.Info{SessionID: "A", Title: "Fix it", Recap: "Old recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveTranscript(f.st, "p1", agent.Info{LastPrompt: "c", LastReply: "d"}); err != nil {
+	if err := SaveTranscript(f.st, paneP1, agent.Info{LastPrompt: "c", LastReply: "d"}); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := agent.Get(f.st, "p1")
+	got, _ := agent.Get(f.st, paneP1)
 	if got.SessionID != "A" || got.Title != "Fix it" || got.Recap != "" || !got.RecapAt.IsZero() || got.LastPrompt != "c" || got.LastReply != "d" {
 		t.Errorf("agent = %+v", got)
 	}
@@ -80,32 +88,32 @@ func TestSaveTranscriptReplacesTheExchangeAndRecap(t *testing.T) {
 
 func TestANewConversationForgetsWhatWasKnownOfTheOldOne(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	if err := New(f.st, "p1", agent.Info{SessionID: "A", Title: "Fix webhooks", Recap: "Recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"}); err != nil {
+	f.register(t, paneP1, "%1", "@1")
+	if err := New(f.st, paneP1, agent.Info{SessionID: "A", Title: "Fix webhooks", Recap: "Recap.", RecapAt: time.Now(), LastPrompt: "a", LastReply: "b"}); err != nil {
 		t.Fatal(err)
 	}
 
 	// SessionStart again for A (claude --resume A): nothing is lost.
-	if err := New(f.st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl"}); err != nil {
+	if err := New(f.st, paneP1, agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := agent.Get(f.st, "p1"); got.Title != "Fix webhooks" || got.LastPrompt != "a" {
+	if got, _ := agent.Get(f.st, paneP1); got.Title != "Fix webhooks" || got.LastPrompt != "a" {
 		t.Errorf("the same conversation lost its details: %+v", got)
 	}
 	// /clear, /resume or a new claude: B is another conversation.
-	if err := New(f.st, "p1", agent.Info{SessionID: "B", TranscriptPath: "/b.jsonl"}); err != nil {
+	if err := New(f.st, paneP1, agent.Info{SessionID: "B", TranscriptPath: "/b.jsonl"}); err != nil {
 		t.Fatal(err)
 	}
 	want := agent.Info{SessionID: "B", TranscriptPath: "/b.jsonl"}
-	if got, _ := agent.Get(f.st, "p1"); got != want {
+	if got, _ := agent.Get(f.st, paneP1); got != want {
 		t.Errorf("agent = %+v\nwant    %+v", got, want)
 	}
 	// Back to A (/resume A): it's the current conversation again, read
 	// afresh from its transcript.
-	if err := New(f.st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl"}); err != nil {
+	if err := New(f.st, paneP1, agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := agent.Get(f.st, "p1"); got != (agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl"}) {
+	if got, _ := agent.Get(f.st, paneP1); got != (agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl"}) {
 		t.Errorf("back in A: %+v", got)
 	}
 	var n int
@@ -116,14 +124,14 @@ func TestANewConversationForgetsWhatWasKnownOfTheOldOne(t *testing.T) {
 
 func TestANewConversationWithNoTranscriptYetForgetsTheOldPath(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	if err := New(f.st, "p1", agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
+	f.register(t, paneP1, "%1", "@1")
+	if err := New(f.st, paneP1, agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := New(f.st, "p1", agent.Info{SessionID: "B"}); err != nil {
+	if err := New(f.st, paneP1, agent.Info{SessionID: "B"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := agent.Get(f.st, "p1"); got != (agent.Info{SessionID: "B"}) {
+	if got, _ := agent.Get(f.st, paneP1); got != (agent.Info{SessionID: "B"}) {
 		t.Errorf("agent = %+v, want only B's id", got)
 	}
 }
@@ -132,15 +140,15 @@ func TestANewConversationWithNoTranscriptYetForgetsTheOldPath(t *testing.T) {
 // with no conversation, and the old agent keeps its own.
 func TestConversationsBelongToTheirAgent(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	old, _, _ := agent.Current(f.st, "p1")
-	if err := New(f.st, "p1", agent.Info{SessionID: "A", Title: "Fix webhooks"}); err != nil {
+	f.register(t, paneP1, "%1", "@1")
+	old, _, _ := agent.Current(f.st, paneP1)
+	if err := New(f.st, paneP1, agent.Info{SessionID: "A", Title: "Fix webhooks"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(f.st, "p1", "t1", "claude", agent.SourceStartup, "B"); err != nil {
+	if _, err := agent.Start(f.st, paneP1, taskID, "claude", agent.SourceStartup, "B"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := agent.Get(f.st, "p1"); got != (agent.Info{}) {
+	if got, _ := agent.Get(f.st, paneP1); got != (agent.Info{}) {
 		t.Errorf("the new agent's conversation = %+v, want none yet", got)
 	}
 	var owner string
@@ -151,17 +159,17 @@ func TestConversationsBelongToTheirAgent(t *testing.T) {
 
 func TestGetTitlesUsesTheGivenGoal(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	if err := New(f.st, "p1", agent.Info{SessionID: "A", Title: "Wayfinder map"}); err != nil {
+	f.register(t, paneP1, "%1", "@1")
+	if err := New(f.st, paneP1, agent.Info{SessionID: "A", Title: "Wayfinder map"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := AskTitle(f.st, "p1", "Notification layout"); err != nil {
+	if err := AskTitle(f.st, paneP1, "Notification layout"); err != nil {
 		t.Fatal(err)
 	}
-	if err := TitleChecked(f.st, "p1", "Old goal"); err != nil {
+	if err := TitleChecked(f.st, paneP1, "Old goal"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := GetTitles(f.st, "p1", "Fix export timeouts · PR open")
+	got, err := GetTitles(f.st, paneP1, "Fix export timeouts · PR open")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,18 +178,18 @@ func TestGetTitlesUsesTheGivenGoal(t *testing.T) {
 		t.Errorf("titles = %+v\nwant     %+v", got, want)
 	}
 
-	if err := TitleSet(f.st, "p1", "Notification layout"); err != nil {
+	if err := TitleSet(f.st, paneP1, "Notification layout"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := GetTitles(f.st, "p1", ""); got.Pending != "" || got.Shown != "Notification layout" || got.Goal != "" {
+	if got, _ := GetTitles(f.st, paneP1, ""); got.Pending != "" || got.Shown != "Notification layout" || got.Goal != "" {
 		t.Errorf("after TitleSet: %+v", got)
 	}
 }
 
 func TestAskTitleNeedsAConversation(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, "p1", "%1", "@1")
-	if err := AskTitle(f.st, "p1", "Mine"); !errors.Is(err, ErrNoConversation) {
+	f.register(t, paneP1, "%1", "@1")
+	if err := AskTitle(f.st, paneP1, "Mine"); !errors.Is(err, ErrNoConversation) {
 		t.Errorf("AskTitle with no conversation: %v, want ErrNoConversation", err)
 	}
 }
