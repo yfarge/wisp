@@ -267,7 +267,8 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time) []string {
 	m.Update(tea.WindowSizeMsg{Width: pickerWidth, Height: pickerHeight})
 	var frames []string
 	// A frame is a case whose command names the keys pressed so far, and
-	// whose stdout is what the picker shows.
+	// whose stdout is what the picker shows. Frames reuse the exits format,
+	// so each prints exit 0: no process exits, and the 0 only fills it.
 	frame := func(name, keys string) {
 		command := fmt.Sprintf("$ wisp pick   [%d×%d, keys: %s]", pickerWidth, pickerHeight, keys)
 		frames = append(frames, s.caseText("picker: "+name, command, 0, m.View(), ""))
@@ -275,7 +276,12 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time) []string {
 	frame("first frame", "none")
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")})
 	frame("show all, "+m.Selected().Key+" selected", ".")
+	// Each down moves to the next row, until the last; a picker that
+	// wrapped would go on forever.
 	for downs := 1; ; downs++ {
+		if downs > len(items) {
+			t.Fatalf("the selection still moves after %d downs, with %d tasks", downs-1, len(items))
+		}
 		was := m.Selected()
 		m.Update(tea.KeyMsg{Type: tea.KeyDown})
 		if m.Selected() == was {
