@@ -220,3 +220,66 @@ func TestResumeOfAGoneWorktreeIsNotFound(t *testing.T) {
 	st.Close()
 	codeErr(t, RunResume([]string{"A", "--no-attach"}), errs.NotFound, "the worktree of backend/A no longer exists")
 }
+
+func TestRenameRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp rename <old> <new> [--branch]"
+	usageErr(t, RunRename([]string{"x"}), want)
+	usageErr(t, RunRename([]string{"a", "b", "c"}), want)
+	codeErr(t, RunRename([]string{"x", "bad.name"}), errs.Usage, "invalid name 'bad.name': must contain only alphanumeric characters, hyphens, and underscores")
+}
+
+// recordTask records a task named name with one worktree of backend whose
+// folder is never made, and returns it.
+func recordTask(t *testing.T, home, name string) string {
+	t.Helper()
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	folder := filepath.Join(home, "tasks", name)
+	w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(folder, "backend")}
+	if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+		t.Fatal(err)
+	}
+	return folder
+}
+
+func TestRenameCollisionsListEveryOne(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	recordTask(t, home, "A")
+	recordTask(t, home, "B")
+	if err := os.MkdirAll(filepath.Join(home, "tasks", "B"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codeErr(t, RunRename([]string{"A", "B"}), errs.Conflict, "can't rename A to B:\n  backend/B already exists\n  a session called B already exists\n  "+
+		filepath.Join(home, "tasks", "B")+" already exists")
+	// The refused rename changed nothing.
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := task.FindTask(st, "A"); err != nil {
+		t.Errorf("task A is gone after a refused rename: %v", err)
+	}
+	if _, err := task.FindTask(st, "B"); err != nil {
+		t.Errorf("task B is gone after a refused rename: %v", err)
+	}
+}
+
+func TestRenameToTheSameNameIsAConflict(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	recordTask(t, home, "A")
+	codeErr(t, RunRename([]string{"A", "A"}), errs.Conflict, "A is already called A")
+}
+
+func TestRenameOfAWorktreeIsUsage(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	recordTask(t, home, "A")
+	codeErr(t, RunRename([]string{"A/backend", "C"}), errs.Usage, "a task is renamed whole; wisp rename A <new> renames it")
+}

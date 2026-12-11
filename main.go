@@ -122,7 +122,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "archive":
 		err = command.RunArchive(rest)
 	case "rename":
-		command.RunRename(rest)
+		err = command.RunRename(rest)
 	case "about":
 		err = command.RunAbout(rest)
 	case "done":
