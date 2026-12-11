@@ -38,7 +38,7 @@ To see which migrations a database has, read `migration` (a database no wisp has
 sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migration"
 ```
 
-Then build:
+Then build. The build itself needs only Go. `mise install` also installs the pinned `sqlc`. Query code for a table is generated from its `queries.sql` and from `lib/gateway/sqlite/schema.sql`, and CI's `lint` job fails when the generated code is stale. After you edit a migration, rewrite `schema.sql` first with `go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update`, then run `mise exec -- sqlc generate`, and commit what both write. After you edit only a `queries.sql`, run just `sqlc generate`. In a query with `sqlc.slice`, write every `sqlc.arg` before the first `sqlc.slice`: sqlc 1.31.1 renumbers a `?` that follows a slice, so an arg written after it binds wrongly once the list has two or more ids.
 
 ```bash
 go build -o ~/.local/bin/wisp .

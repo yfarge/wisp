@@ -48,3 +48,23 @@ func ParseOf[E Entity](s string) (Of[E], error) {
 func (id Of[E]) Qid() Qid { return Qid(id) }
 
 func (id Of[E]) DisplayID() string { return Qid(id).DisplayID() }
+
+// Strings returns ids as plain strings, for a query that takes text. A nil
+// or empty list gives an empty list.
+func Strings[E Entity](ids []Of[E]) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = string(id)
+	}
+	return out
+}
+
+// OfAll types strings that came from wisp's own rows. It checks nothing, so
+// use ParseOf for text from outside. A nil or empty list gives an empty list.
+func OfAll[E Entity](ids []string) []Of[E] {
+	out := make([]Of[E], len(ids))
+	for i, id := range ids {
+		out[i] = Of[E](id)
+	}
+	return out
+}

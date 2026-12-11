@@ -1,7 +1,10 @@
 package sqlite
 
 // migrations is the ordered schema history. Never edit or renumber an
-// entry once it has shipped; add a new one.
+// entry once it has shipped; add a new one. After adding one, run
+// go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update to
+// rewrite schema.sql, then mise exec -- sqlc generate to rewrite the code
+// built on it.
 var migrations = []migration{
 	{1, "initial", `
 -- One per lone workspace or task: everything its tmux session is built from.

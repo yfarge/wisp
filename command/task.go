@@ -201,7 +201,7 @@ func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
 	if err := worktree.Insert(tx, &row); err != nil {
 		return err
 	}
-	if err := taskmembers.Add(tx, taskID, row.ID); err != nil {
+	if err := taskmembers.Add(tx, taskID, string(row.ID)); err != nil {
 		return err
 	}
 	if newTask {
@@ -212,7 +212,7 @@ func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	w.ID, w.TaskID, w.TaskName, w.Folder, w.InTask = row.ID, taskID, w.Name, folder, true
+	w.ID, w.TaskID, w.TaskName, w.Folder, w.InTask = string(row.ID), taskID, w.Name, folder, true
 	return nil
 }
 

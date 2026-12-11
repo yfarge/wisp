@@ -11,12 +11,12 @@ import (
 func TestInsertGivesAnIDAndRefusesATakenName(t *testing.T) {
 	st := testStore(t)
 	w := mustInsert(t, st, newWorktree("backend", "ENG-1"))
-	id, err := qid.ParseOf[qid.Worktree](w.ID)
+	id, err := qid.ParseOf[qid.Worktree](string(w.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var display string
-	if err := st.DB.QueryRow("SELECT display_id FROM worktree WHERE id = ?", w.ID).Scan(&display); err != nil || display != id.DisplayID() {
+	if err := st.DB.QueryRow("SELECT display_id FROM worktree WHERE id = ?", string(w.ID)).Scan(&display); err != nil || display != id.DisplayID() {
 		t.Errorf("display_id = %q, %v; want the qid's, %q", display, err, id.DisplayID())
 	}
 	if want := w.CreatedAt.Truncate(time.Millisecond); !id.Qid().Time().Equal(want) {
@@ -74,7 +74,7 @@ func TestSetArchivedChangesOnlyTheNamedWorktrees(t *testing.T) {
 	b := mustInsert(t, st, newWorktree("frontend", "a"))
 	mustInsert(t, st, newWorktree("backend", "c"))
 
-	if err := SetArchived(st.DB, []string{a.ID, b.ID}, true); err != nil {
+	if err := SetArchived(st.DB, []ID{a.ID, b.ID}, true); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{"backend/a": true, "frontend/a": true, "backend/c": false} {
@@ -83,7 +83,7 @@ func TestSetArchivedChangesOnlyTheNamedWorktrees(t *testing.T) {
 		}
 	}
 
-	if err := SetArchived(st.DB, []string{a.ID}, false); err != nil {
+	if err := SetArchived(st.DB, []ID{a.ID}, false); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{"backend/a": false, "frontend/a": true, "backend/c": false} {
@@ -98,10 +98,10 @@ func TestTouchKeepsTheLatestActivity(t *testing.T) {
 	w := mustInsert(t, st, newWorktree("backend", "a"))
 	mustInsert(t, st, newWorktree("backend", "b"))
 	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	if err := Touch(st.DB, []string{w.ID}, t1); err != nil {
+	if err := Touch(st.DB, []ID{w.ID}, t1); err != nil {
 		t.Fatal(err)
 	}
-	if err := Touch(st.DB, []string{w.ID}, t1.Add(-time.Hour)); err != nil { // an older report changes nothing
+	if err := Touch(st.DB, []ID{w.ID}, t1.Add(-time.Hour)); err != nil { // an older report changes nothing
 		t.Fatal(err)
 	}
 	if got := mustResolve(t, st, "backend/a"); !got.LastActivity.Equal(t1) {
@@ -109,5 +109,55 @@ func TestTouchKeepsTheLatestActivity(t *testing.T) {
 	}
 	if got := mustResolve(t, st, "backend/b"); !got.LastActivity.IsZero() {
 		t.Errorf("a worktree not named has LastActivity %v, want none", got.LastActivity)
+	}
+}
+
+func TestTouchWithTwoIDsAndNone(t *testing.T) {
+	st := testStore(t)
+	a := mustInsert(t, st, newWorktree("backend", "a"))
+	b := mustInsert(t, st, newWorktree("backend", "b"))
+	c := mustInsert(t, st, newWorktree("backend", "c"))
+	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Hour)
+
+	if err := Touch(st.DB, []ID{a.ID, b.ID}, t1); err != nil {
+		t.Fatal(err)
+	}
+	// An older time reaches neither worktree: the repeated :at in the query
+	// must bind to the same value after the id list as before it.
+	if err := Touch(st.DB, []ID{a.ID, b.ID}, t1.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]time.Time{"backend/a": t1, "backend/b": t1, "backend/c": {}} {
+		if got := mustResolve(t, st, name); !got.LastActivity.Equal(want) {
+			t.Errorf("%s LastActivity = %v, want %v", name, got.LastActivity, want)
+		}
+	}
+	// A newer time reaches both.
+	if err := Touch(st.DB, []ID{a.ID, b.ID}, t2); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]time.Time{"backend/a": t2, "backend/b": t2, "backend/c": {}} {
+		if got := mustResolve(t, st, name); !got.LastActivity.Equal(want) {
+			t.Errorf("after a newer time: %s LastActivity = %v, want %v", name, got.LastActivity, want)
+		}
+	}
+
+	if err := Touch(st.DB, nil, t2); err != nil {
+		t.Errorf("Touch with no ids = %v, want nil", err)
+	}
+	if got := mustResolve(t, st, "backend/c"); !got.LastActivity.IsZero() || c.ID == "" {
+		t.Errorf("Touch with no ids changed backend/c to %v", got.LastActivity)
+	}
+}
+
+func TestSetArchivedWithNoIDsChangesNothing(t *testing.T) {
+	st := testStore(t)
+	mustInsert(t, st, newWorktree("backend", "a"))
+	if err := SetArchived(st.DB, nil, true); err != nil {
+		t.Errorf("SetArchived with no ids = %v, want nil", err)
+	}
+	if got := mustResolve(t, st, "backend/a"); got.Archived {
+		t.Error("SetArchived with no ids archived backend/a")
 	}
 }

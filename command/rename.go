@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"wisp/config"
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
@@ -217,7 +218,7 @@ func moveMembers(tx sqlite.Tx, taskID string, to func(worktree.Worktree) (name, 
 	if err != nil {
 		return err
 	}
-	rows, err := worktree.ForIDs(tx, ids)
+	rows, err := worktree.ForIDs(tx, qid.OfAll[qid.Worktree](ids))
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-worktree/worktree"
@@ -67,7 +68,7 @@ func setTaskArchived(st *sqlite.Store, taskID string, archived bool) error {
 	if err != nil {
 		return err
 	}
-	if err := worktree.SetArchived(tx, ids, archived); err != nil {
+	if err := worktree.SetArchived(tx, qid.OfAll[qid.Worktree](ids), archived); err != nil {
 		return err
 	}
 	return tx.Commit()

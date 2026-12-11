@@ -1,43 +1,41 @@
 package worktree
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-worktree/worktree/internal/db"
 	"wisp/lib/gateway/sqlite"
 )
 
-func query(q sqlite.Tx, where string, args ...any) ([]Worktree, error) {
-	rows, err := q.Query("SELECT "+columns+" FROM worktree "+where+" ORDER BY repo_name, name", args...)
+// Public functions take no context yet; stage 7 threads one through.
+var background = context.Background()
+
+// List returns every worktree, sorted by qualified name.
+func List(q sqlite.Tx) ([]Worktree, error) {
+	rows, err := db.New(q).ListWorktrees(background)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []Worktree
-	for rows.Next() {
-		w, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, w)
-	}
-	return out, rows.Err()
+	return fromRows(rows)
 }
-
-// List returns every worktree, sorted by qualified name.
-func List(q sqlite.Tx) ([]Worktree, error) { return query(q, "") }
 
 // ForIDs reads the worktrees with these ids, by id. An unknown id is
 // absent from the map.
-func ForIDs(q sqlite.Tx, ids []string) (map[string]Worktree, error) {
-	out := map[string]Worktree{}
+func ForIDs(q sqlite.Tx, ids []ID) (map[ID]Worktree, error) {
+	out := map[ID]Worktree{}
 	if len(ids) == 0 {
 		return out, nil
 	}
-	in, args := inIDs(ids)
-	ws, err := query(q, "WHERE id "+in, args...)
+	rows, err := db.New(q).WorktreesByID(background, qid.Strings(ids))
+	if err != nil {
+		return nil, err
+	}
+	ws, err := fromRows(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -51,14 +49,22 @@ func ForIDs(q sqlite.Tx, ids []string) (map[string]Worktree, error) {
 // name: in currentRepo first, then the only match anywhere. An ambiguous
 // bare name is an error that lists the matches.
 func Resolve(q sqlite.Tx, name, currentRepo string) (Worktree, error) {
+	queries := db.New(q)
 	if repoName, bare, ok := strings.Cut(name, "/"); ok {
-		w, err := scan(q.QueryRow("SELECT "+columns+" FROM worktree WHERE repo_name = ? AND name = ?", repoName, bare))
+		r, err := queries.WorktreeInRepoNamed(background, db.WorktreeInRepoNamedParams{RepoName: repoName, Name: bare})
 		if errors.Is(err, sql.ErrNoRows) {
 			return Worktree{}, fmt.Errorf("worktree '%s' not found", name)
 		}
-		return w, err
+		if err != nil {
+			return Worktree{}, err
+		}
+		return fromRow(r)
 	}
-	matches, err := query(q, "WHERE name = ?", name)
+	rows, err := queries.WorktreesNamed(background, name)
+	if err != nil {
+		return Worktree{}, err
+	}
+	matches, err := fromRows(rows)
 	if err != nil {
 		return Worktree{}, err
 	}
@@ -80,33 +86,29 @@ func Resolve(q sqlite.Tx, name, currentRepo string) (Worktree, error) {
 
 // Recorded reports whether a worktree of repo is recorded with this name.
 func Recorded(q sqlite.Tx, repo, name string) (bool, error) {
-	return exists(q, "repo = ? AND name = ?", repo, name)
+	return db.New(q).WorktreeRecorded(background, db.WorktreeRecordedParams{Repo: repo, Name: name})
 }
 
 // NameTaken reports whether another worktree than exceptID has this name
 // in the same repo, matched by repo or, for a record with no repo, by the
 // repo's name. A rename to a taken name would clash.
-func NameTaken(q sqlite.Tx, repo, repoName, name, exceptID string) (bool, error) {
-	return exists(q, "((repo = ? AND repo != '') OR repo_name = ?) AND name = ? AND id != ?", repo, repoName, name, exceptID)
+func NameTaken(q sqlite.Tx, repo, repoName, name string, exceptID ID) (bool, error) {
+	return db.New(q).WorktreeNameTaken(background, db.WorktreeNameTakenParams{
+		Repo: repo, RepoName: repoName, Name: name, ExceptID: string(exceptID),
+	})
 }
 
 // InRepo reports whether a recorded worktree is of a repo by this name.
 func InRepo(q sqlite.Tx, repoName string) (bool, error) {
-	return exists(q, "repo_name = ?", repoName)
-}
-
-func exists(q sqlite.Tx, where string, args ...any) (bool, error) {
-	var found bool
-	err := q.QueryRow("SELECT EXISTS (SELECT 1 FROM worktree WHERE "+where+")", args...).Scan(&found)
-	return found, err
+	return db.New(q).RepoRecorded(background, repoName)
 }
 
 // ByDisplayID is the id of the worktree with this display id, "" when none
 // has it.
-func ByDisplayID(q sqlite.Tx, displayID string) (id string, err error) {
-	err = q.QueryRow("SELECT id FROM worktree WHERE display_id = ?", displayID).Scan(&id)
+func ByDisplayID(q sqlite.Tx, displayID string) (ID, error) {
+	id, err := db.New(q).WorktreeIDByDisplayID(background, displayID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return id, err
+	return ID(id), err
 }

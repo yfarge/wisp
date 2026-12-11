@@ -107,3 +107,22 @@ func TestNewOfUsesNowForATimeOutsideItsRange(t *testing.T) {
 		}
 	}
 }
+
+func TestStringsAndOfAllConvertEveryIDAndKeepNilEmpty(t *testing.T) {
+	a := NewOf[Worktree](time.Now())
+	b := NewOf[Worktree](time.Now())
+	got := Strings([]Of[Worktree]{a, b})
+	if len(got) != 2 || got[0] != string(a) || got[1] != string(b) {
+		t.Errorf("Strings = %v, want [%s %s]", got, a, b)
+	}
+	back := OfAll[Worktree](got)
+	if len(back) != 2 || back[0] != a || back[1] != b {
+		t.Errorf("OfAll(Strings(ids)) = %v, want [%s %s]", back, a, b)
+	}
+	if got := Strings[Worktree](nil); got == nil || len(got) != 0 {
+		t.Errorf("Strings(nil) = %#v, want an empty non-nil slice", got)
+	}
+	if got := OfAll[Worktree](nil); got == nil || len(got) != 0 {
+		t.Errorf("OfAll(nil) = %#v, want an empty non-nil slice", got)
+	}
+}

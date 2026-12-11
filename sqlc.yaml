@@ -1,0 +1,21 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-worktree/worktree/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-worktree/worktree/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+overrides:
+  go:
+    overrides:
+      # The 0/1 flag columns of every table read and write as Go bools.
+      - column: "*.archived"
+        go_type: bool
+      - column: "*.adopted"
+        go_type: bool
+      - column: "*.missing"
+        go_type: bool

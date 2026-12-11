@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-worktree/worktree/internal/db"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -18,53 +19,40 @@ func Insert(tx sqlite.Tx, w *Worktree) error {
 	if taken {
 		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
-	id := qid.NewOf[qid.Worktree](w.CreatedAt)
-	if _, err := tx.Exec(`INSERT INTO worktree
-		(id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, id.DisplayID(), w.Repo, w.RepoName, w.Name, w.Path,
-		w.Archived, w.Adopted, w.Missing, sqlite.Stamp(w.CreatedAt)); err != nil {
+	id := NewID(w.CreatedAt)
+	if err := db.New(tx).InsertWorktree(background, insertParams(id, *w)); err != nil {
 		return err
 	}
-	w.ID = string(id)
+	w.ID = id
 	return nil
 }
 
 // Delete removes a worktree's row in the caller's transaction. The caller
 // removes what points at it first: its setup runs (runs.DeleteFor) and its
 // task_member row.
-func Delete(tx sqlite.Execer, id string) error {
-	_, err := tx.Exec("DELETE FROM worktree WHERE id = ?", id)
-	return err
+func Delete(tx sqlite.Execer, id ID) error {
+	return db.New(tx).DeleteWorktree(background, string(id))
 }
 
 // SetPlace records a worktree's new name and path, for a rename or a move
 // to another folder.
-func SetPlace(tx sqlite.Execer, id, name, path string) error {
-	_, err := tx.Exec("UPDATE worktree SET name = ?, path = ? WHERE id = ?", name, path, id)
-	return err
+func SetPlace(tx sqlite.Execer, id ID, name, path string) error {
+	return db.New(tx).SetWorktreePlace(background, db.SetWorktreePlaceParams{ID: string(id), Name: name, Path: path})
 }
 
 // SetArchived archives or brings back these worktrees.
-func SetArchived(tx sqlite.Execer, ids []string, archived bool) error {
+func SetArchived(tx sqlite.Execer, ids []ID, archived bool) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	in, args := inIDs(ids)
-	_, err := tx.Exec("UPDATE worktree SET archived = ? WHERE id "+in, append([]any{archived}, args...)...)
-	return err
+	return db.New(tx).SetWorktreesArchived(background, db.SetWorktreesArchivedParams{Archived: archived, Ids: qid.Strings(ids)})
 }
 
 // Touch records activity in these worktrees; an older time than the one
 // recorded changes nothing.
-func Touch(tx sqlite.Execer, ids []string, at time.Time) error {
+func Touch(tx sqlite.Execer, ids []ID, at time.Time) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	stamp := sqlite.Stamp(at)
-	in, args := inIDs(ids)
-	_, err := tx.Exec(`UPDATE worktree SET last_activity_at = ?
-		WHERE id `+in+` AND (last_activity_at IS NULL OR last_activity_at < ?)`,
-		append(append([]any{stamp}, args...), stamp)...)
-	return err
+	return db.New(tx).TouchWorktrees(background, touchParams(ids, at))
 }
