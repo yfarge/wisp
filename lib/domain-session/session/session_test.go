@@ -2,7 +2,10 @@ package session
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,6 +13,7 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 var (
@@ -127,5 +131,85 @@ func TestNoSessionIsNotFound(t *testing.T) {
 	}
 	if want := "no session " + string(task1); err.Error() != want {
 		t.Errorf("text = %q, want %q", err.Error(), want)
+	}
+}
+
+func TestAllInReadsEverySessionInTheTransaction(t *testing.T) {
+	st := testStore(t)
+	tx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := Create(tx, task1, "ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Create(tx, task2, "ENG-2"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := AllIn(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Session{{ID: task1, Key: task1, Name: "ENG-1"}, {ID: task2, Key: task2, Name: "ENG-2"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("AllIn = %+v, want %+v", got, want)
+	}
+}
+
+// sandboxServer points tmux at a server of this test's own, which no other
+// test or run shares.
+func sandboxServer(t *testing.T) {
+	t.Helper()
+	t.Setenv("WISP_TMUX_SOCKET", fmt.Sprintf("wisp-session-%d-%s", os.Getpid(), t.Name()))
+}
+
+// newSession starts a detached session whose first window is named window,
+// and ends it when the test ends. Once every session ends, the server exits.
+func newSession(t *testing.T, name, window string) {
+	t.Helper()
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: name, Window: window, Dir: t.TempDir(), Format: "#{window_id}"}); err != nil {
+		t.Fatalf("new session %s: %v", name, err)
+	}
+	t.Cleanup(func() {
+		if err := tmux.KillSession(name); err != nil {
+			t.Errorf("kill session %s: %v", name, err)
+		}
+	})
+}
+
+func TestRunningListsWindowsInOrder(t *testing.T) {
+	sandboxServer(t)
+	newSession(t, "a", "x")
+	y, err := tmux.NewWindow("a", "y", t.TempDir(), "#{window_id}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSession(t, "b", "z")
+
+	got, err := Running()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || len(got["b"]) != 1 {
+		t.Fatalf("Running = %+v, want sessions a and b", got)
+	}
+	a := got["a"]
+	if len(a) != 2 || a[0].Index != 0 || a[0].Name != "x" || a[1].Index != 1 || a[1].Name != "y" || a[1].ID != y {
+		t.Errorf("a's windows = %+v, want 0 x, then 1 y (%s)", a, y)
+	}
+	if a[0].ID == "" || !strings.HasPrefix(a[0].ID, "@") {
+		t.Errorf("a's first window id = %q, want @N", a[0].ID)
+	}
+}
+
+func TestRunningWithNoServerIsEmpty(t *testing.T) {
+	t.Setenv("WISP_TMUX_SOCKET", filepath.Join(t.TempDir(), "tmux"))
+	got, err := Running()
+	if err != nil || len(got) != 0 {
+		t.Errorf("Running = %+v, %v; want an empty map and no error", got, err)
+	}
+	if got == nil {
+		t.Error("Running gave a nil map, want an empty one")
 	}
 }

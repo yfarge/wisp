@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const ensureConversation = `-- name: EnsureConversation :exec
@@ -44,6 +45,69 @@ type EnterConversationParams struct {
 func (q *Queries) EnterConversation(ctx context.Context, arg EnterConversationParams) error {
 	_, err := q.db.ExecContext(ctx, enterConversation, arg.AgentID, arg.SessionID, arg.StartedAt)
 	return err
+}
+
+const latestConversations = `-- name: LatestConversations :many
+SELECT c.agent_id, c.session_id, c.transcript_path, c.name, c.recap, c.recap_at, c.last_prompt, c.last_reply
+FROM conversation c
+WHERE c.agent_id IN (/*SLICE:ids*/?)
+  AND c.rowid = (SELECT n.rowid FROM conversation n WHERE n.agent_id = c.agent_id
+    ORDER BY n.started_at DESC, n.rowid DESC LIMIT 1)
+`
+
+type LatestConversationsRow struct {
+	AgentID        string
+	SessionID      string
+	TranscriptPath sql.NullString
+	Name           sql.NullString
+	Recap          sql.NullString
+	RecapAt        sql.NullString
+	LastPrompt     sql.NullString
+	LastReply      sql.NullString
+}
+
+// Each agent's newest conversation, ordered as LatestSession and
+// domain-agent's ConversationOfPane order them: started_at, then rowid.
+func (q *Queries) LatestConversations(ctx context.Context, ids []string) ([]LatestConversationsRow, error) {
+	query := latestConversations
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LatestConversationsRow{}
+	for rows.Next() {
+		var i LatestConversationsRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.SessionID,
+			&i.TranscriptPath,
+			&i.Name,
+			&i.Recap,
+			&i.RecapAt,
+			&i.LastPrompt,
+			&i.LastReply,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const latestSession = `-- name: LatestSession :one

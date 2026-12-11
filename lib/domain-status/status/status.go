@@ -61,7 +61,8 @@ type Pane struct {
 	Reason      string
 	StatusSince time.Time
 	Seen        bool
-	SetupRunID  int64 // for a setup window: the run whose status it shows
+	SetupRunID  int64    // for a setup window: the run whose status it shows
+	AgentID     agent.ID // its latest agent's; "" for a setup window
 }
 
 // Change is a status report for one pane. SessionID, TmuxPane and Window
@@ -110,7 +111,9 @@ type Event struct {
 	Source string
 }
 
-func rank(s Status) int {
+// Rank is a status's place in the urgency order: needs you 0, done 1,
+// working 2, idle 3, none 4.
+func Rank(s Status) int {
 	switch s {
 	case NeedsYou:
 		return 0
@@ -124,11 +127,24 @@ func rank(s Status) int {
 	return 4
 }
 
+// Before reports whether a status that began at aSince comes before one
+// that began at bSince: the more urgent first; for two of the same, the
+// longest waiting first for needs you, the most recent first otherwise.
+func Before(a Status, aSince time.Time, b Status, bSince time.Time) bool {
+	if Rank(a) != Rank(b) {
+		return Rank(a) < Rank(b)
+	}
+	if a == NeedsYou {
+		return aSince.Before(bSince)
+	}
+	return aSince.After(bSince)
+}
+
 // MostUrgent rolls statuses up: needs you, then done, working, idle.
 func MostUrgent(ss ...Status) Status {
 	best := None
 	for _, s := range ss {
-		if rank(s) < rank(best) {
+		if Rank(s) < Rank(best) {
 			best = s
 		}
 	}
@@ -312,17 +328,24 @@ func paneOrNil(row db.PanesRow, err error) (*Pane, error) {
 
 // Live lists the panes that have a status.
 func Live(st *sqlite.Store) ([]*Pane, error) {
-	return panes(st, db.PanesParams{WithStatus: true})
+	return panes(st.DB, db.PanesParams{WithStatus: true})
 }
 
 // Placed lists the panes recorded at a tmux %N, with a status or not.
 func Placed(st *sqlite.Store) ([]*Pane, error) {
-	return panes(st, db.PanesParams{Placed: true})
+	return panes(st.DB, db.PanesParams{Placed: true})
+}
+
+// Reporting lists the placed panes that have a status, in the order they
+// were registered: Panes with both of its filters. It runs in the caller's
+// transaction, so a read of several owners' tables sees one moment.
+func Reporting(q sqlite.Tx) ([]*Pane, error) {
+	return panes(q, db.PanesParams{WithStatus: true, Placed: true})
 }
 
 // SessionPanes lists a session's panes.
 func SessionPanes(st *sqlite.Store, sessionID qid.Qid) ([]*Pane, error) {
-	return panes(st, db.PanesParams{SessionID: sqlite.Value(string(sessionID))})
+	return panes(st.DB, db.PanesParams{SessionID: sqlite.Value(string(sessionID))})
 }
 
 // Detach forgets a pane's tmux place (it's gone) and clears its status.
@@ -342,8 +365,8 @@ func Detach(st *sqlite.Store, paneID pane.ID, source string) error {
 // panes reads the panes that pass f's filters, with their statuses, in the
 // order they were registered. It reads pane, agent and setup_run rows by
 // joins until the composer (stage 5).
-func panes(st *sqlite.Store, f db.PanesParams) ([]*Pane, error) {
-	rows, err := db.New(st.DB).Panes(background, f)
+func panes(q sqlite.DBTX, f db.PanesParams) ([]*Pane, error) {
+	rows, err := db.New(q).Panes(background, f)
 	if err != nil {
 		return nil, err
 	}
@@ -356,13 +379,13 @@ func panes(st *sqlite.Store, f db.PanesParams) ([]*Pane, error) {
 
 // WindowIcon is the icon of a window's most urgent pane.
 func WindowIcon(st *sqlite.Store, window string) (string, error) {
-	ps, err := panes(st, db.PanesParams{Window: sqlite.Value(window), Placed: true})
+	ps, err := panes(st.DB, db.PanesParams{Window: sqlite.Value(window), Placed: true})
 	if err != nil {
 		return "", err
 	}
 	best := &Pane{}
 	for _, p := range ps {
-		if rank(p.Status) < rank(best.Status) {
+		if Rank(p.Status) < Rank(best.Status) {
 			best = p
 		}
 	}
@@ -397,7 +420,7 @@ func Queue(st *sqlite.Store) ([]Entry, error) {
 		case !ok:
 			bySession[e.Session] = &e
 			order = append(order, e.Session)
-		case rank(e.Status) < rank(cur.Status):
+		case Rank(e.Status) < Rank(cur.Status):
 			*cur = e
 		case e.Status == cur.Status:
 			cur.Count++
@@ -408,8 +431,8 @@ func Queue(st *sqlite.Store) ([]Entry, error) {
 		out = append(out, *bySession[s])
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if rank(out[i].Status) != rank(out[j].Status) {
-			return rank(out[i].Status) < rank(out[j].Status)
+		if Rank(out[i].Status) != Rank(out[j].Status) {
+			return Rank(out[i].Status) < Rank(out[j].Status)
 		}
 		return out[i].Since.Before(out[j].Since)
 	})

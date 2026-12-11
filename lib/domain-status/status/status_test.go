@@ -806,3 +806,90 @@ func TestSetAndRegisterOfANewPaneAtOnceLeaveOneRow(t *testing.T) {
 		t.Errorf("%d pane rows, %d with a creation time, %d in the session; want %d each", n, created, inSession, rounds)
 	}
 }
+
+func TestRankOrdersByUrgency(t *testing.T) {
+	for i, s := range []Status{NeedsYou, Done, Working, Idle, None} {
+		if got := Rank(s); got != i {
+			t.Errorf("Rank(%q) = %d, want %d", s, got, i)
+		}
+	}
+}
+
+func TestBefore(t *testing.T) {
+	older := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	newer := older.Add(time.Hour)
+	for _, c := range []struct {
+		name   string
+		a      Status
+		aSince time.Time
+		b      Status
+		bSince time.Time
+		want   bool
+	}{
+		{"needs you before done", NeedsYou, newer, Done, older, true},
+		{"done after needs you", Done, older, NeedsYou, newer, false},
+		{"two needs you: the older first", NeedsYou, older, NeedsYou, newer, true},
+		{"two needs you: the newer after", NeedsYou, newer, NeedsYou, older, false},
+		{"two working: the newer first", Working, newer, Working, older, true},
+		{"two working: the older after", Working, older, Working, newer, false},
+		{"equal status and time", Done, older, Done, older, false},
+	} {
+		if got := Before(c.a, c.aSince, c.b, c.bSince); got != c.want {
+			t.Errorf("%s: Before = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// Reporting is the placed panes with a status, in registration order: a
+// setup window among them, with no agent.
+func TestReportingSkipsUnplacedAndSilentPanes(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneQid(t, "a"), "%1", "@1") // placed, with a status
+	f.register(t, paneQid(t, "b"), "%2", "@1") // placed, no status
+	f.register(t, paneQid(t, "c"), "%4", "@1") // not placed (below), with a status
+	f.register(t, paneQid(t, "s1"), "%3", "@2")
+	f.set(t, paneQid(t, "a"), Working, "")
+	f.start(t, paneQid(t, "b"), agent.SourceStartup)
+	f.set(t, paneQid(t, "c"), Done, "")
+	if err := pane.Forget(f.st, paneQid(t, "c")); err != nil {
+		t.Fatal(err)
+	}
+	run := f.setupRun(t, paneQid(t, "s1"))
+	if _, err := Set(f.st, Change{PaneID: paneQid(t, "s1"), Status: Working, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := Reporting(f.st.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []pane.ID
+	for _, p := range got {
+		ids = append(ids, p.ID)
+	}
+	want := []pane.ID{paneQid(t, "a"), paneQid(t, "s1")}
+	if len(ids) != len(want) || ids[0] != want[0] || ids[1] != want[1] {
+		t.Fatalf("Reporting = %v, want a then s1: %v", ids, want)
+	}
+	if got[1].AgentID != "" || got[1].SetupRunID != run {
+		t.Errorf("the setup window = %+v, want no agent and run %d", got[1], run)
+	}
+}
+
+func TestPaneCarriesItsLatestAgent(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneQid(t, "p1"), "%1", "@1")
+	a := agent.ID(f.start(t, paneQid(t, "p1"), agent.SourceStartup))
+	if p, err := Get(f.st, paneQid(t, "p1")); err != nil || p.AgentID != a {
+		t.Fatalf("Get(p1) = %+v, %v; want agent %s", p, err, a)
+	}
+	if err := agent.End(f.st, paneQid(t, "p1"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := Get(f.st, paneQid(t, "p1")); err != nil || p.AgentID != a {
+		t.Errorf("after it ended, Get(p1) = %+v, %v; want still agent %s", p, err, a)
+	}
+	if p, err := ByTmuxPane(f.st, "%1"); err != nil || p.AgentID != a {
+		t.Errorf("ByTmuxPane(%%1) = %+v, %v; want agent %s", p, err, a)
+	}
+}

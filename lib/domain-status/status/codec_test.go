@@ -178,8 +178,12 @@ func TestCodecPaneRoundTrips(t *testing.T) {
 	if p.StatusSince.IsZero() {
 		t.Fatalf("p1's since is zero")
 	}
+	a, _, err := agent.Current(f.st, paneQid(t, "p1"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := &Pane{ID: paneQid(t, "p1"), SessionID: f.ws.TaskID.Qid(), TmuxPane: "%1", Window: "@1", Agent: "claude",
-		Status: NeedsYou, Reason: ReasonQuestion, StatusSince: p.StatusSince, Seen: true}
+		Status: NeedsYou, Reason: ReasonQuestion, StatusSince: p.StatusSince, Seen: true, AgentID: a}
 	if !reflect.DeepEqual(p, want) {
 		t.Errorf("Get(p1) = %+v\nwant %+v", p, want)
 	}

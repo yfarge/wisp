@@ -4,6 +4,15 @@
 SELECT session_id FROM conversation WHERE agent_id = sqlc.arg(agent_id)
 ORDER BY started_at DESC, rowid DESC LIMIT 1;
 
+-- Each agent's newest conversation, ordered as LatestSession and
+-- domain-agent's ConversationOfPane order them: started_at, then rowid.
+-- name: LatestConversations :many
+SELECT c.agent_id, c.session_id, c.transcript_path, c.name, c.recap, c.recap_at, c.last_prompt, c.last_reply
+FROM conversation c
+WHERE c.agent_id IN (sqlc.slice(ids))
+  AND c.rowid = (SELECT n.rowid FROM conversation n WHERE n.agent_id = c.agent_id
+    ORDER BY n.started_at DESC, n.rowid DESC LIMIT 1);
+
 -- name: EnsureConversation :exec
 INSERT INTO conversation (agent_id, session_id, started_at) VALUES (?, ?, ?)
 ON CONFLICT (agent_id, session_id) DO NOTHING;

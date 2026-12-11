@@ -203,3 +203,23 @@ func TranscriptsOf(q sqlite.Tx, taskID qid.Qid) ([]string, error) {
 	}
 	return out, nil
 }
+
+// Latest is each agent's newest conversation, ordered as ConversationOfPane
+// orders them: started_at, then rowid. An agent with no conversation has no
+// entry. It runs in the caller's transaction, so a read of several owners'
+// tables sees one moment.
+func Latest(q sqlite.Tx, ids []agent.ID) (map[agent.ID]agent.Info, error) {
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = string(id)
+	}
+	rows, err := db.New(q).LatestConversations(background, keys)
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[agent.ID]agent.Info, len(rows))
+	for _, r := range rows {
+		latest[agent.ID(r.AgentID)] = infoFromLatestRow(r)
+	}
+	return latest, nil
+}

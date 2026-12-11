@@ -221,3 +221,50 @@ func TestNoConversationIsNotFound(t *testing.T) {
 		t.Errorf("text = %q, want %q", err.Error(), want)
 	}
 }
+
+// Latest gives each agent named its newest conversation by started_at, even
+// when an older one was recorded after it; an agent with none is left out.
+func TestLatestConversationPerAgent(t *testing.T) {
+	f := newFixture(t)
+	panes := []pane.ID{qidtest.ID[qid.Pane](1), qidtest.ID[qid.Pane](2), qidtest.ID[qid.Pane](3)}
+	var ids []agent.ID
+	for i, p := range panes {
+		f.register(t, p, "%"+string(rune('1'+i)), "@1")
+		id, _, err := agent.Current(f.st, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	a, b, c := ids[0], ids[1], ids[2]
+	for _, r := range []struct {
+		agent             agent.ID
+		session, name, at string
+	}{
+		{a, "newer", "Newer", "2026-01-02T00:00:00.000000000Z"},
+		{a, "older", "Older", "2026-01-01T00:00:00.000000000Z"},
+		{b, "only", "Only", "2026-01-01T00:00:00.000000000Z"},
+	} {
+		if _, err := f.st.DB.Exec(`INSERT INTO conversation (agent_id, session_id, name, started_at) VALUES (?, ?, ?, ?)`,
+			string(r.agent), r.session, r.name, r.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := Latest(f.st.DB, []agent.ID{a, b, c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("Latest = %+v, want a and b only", got)
+	}
+	if got[a].SessionID != "newer" || got[a].Title != "Newer" {
+		t.Errorf("a's latest = %+v, want the newer conversation", got[a])
+	}
+	if got[b].SessionID != "only" || got[b].Title != "Only" {
+		t.Errorf("b's latest = %+v, want its only conversation", got[b])
+	}
+	if _, ok := got[c]; ok {
+		t.Errorf("c has no conversation, but Latest gave %+v", got[c])
+	}
+}

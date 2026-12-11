@@ -285,7 +285,8 @@ func parsePane(line string) (Pane, bool) {
 	return Pane{ID: f[0], PID: pid, Window: f[2], Session: f[3], WsPane: f[4], WsSession: f[5], Active: f[6] == "1"}, true
 }
 
-// ErrNoServer is ListPanes failing because no tmux server is running.
+// ErrNoServer is ListPanes or ListAllWindows failing because no tmux server
+// is running.
 var ErrNoServer = errors.New("no tmux server running")
 
 // noServer reports whether a tmux command failed because no server runs:
@@ -471,9 +472,14 @@ func ListWindows(session, format string) (string, error) {
 	return output("list-windows", "-t", SessionTarget(session), "-F", format)
 }
 
-// ListAllWindows prints format for each window on the server.
+// ListAllWindows prints format for each window on the server. Its error
+// wraps ErrNoServer when no server runs.
 func ListAllWindows(format string) (string, error) {
-	return output("list-windows", "-a", "-F", format)
+	out, err := output("list-windows", "-a", "-F", format)
+	if noServer(err) {
+		return "", fmt.Errorf("tmux list-windows: %w", ErrNoServer)
+	}
+	return out, err
 }
 
 // ListAllPanes prints format for each pane on the server.

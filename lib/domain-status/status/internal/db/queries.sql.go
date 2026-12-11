@@ -313,7 +313,7 @@ pane_status AS (
   SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
   WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
-SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.id AS agent_id, a.harness, sp.pane_id IS NOT NULL AS setup_window,
   ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
 FROM pane p
 LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
@@ -328,6 +328,7 @@ type PaneByIDRow struct {
 	SessionID   string
 	TmuxPane    sql.NullString
 	Window      sql.NullString
+	AgentID     sql.NullString
 	Harness     sql.NullString
 	SetupWindow bool
 	Status      sql.NullString
@@ -347,6 +348,7 @@ func (q *Queries) PaneByID(ctx context.Context, id string) (PaneByIDRow, error) 
 		&i.SessionID,
 		&i.TmuxPane,
 		&i.Window,
+		&i.AgentID,
 		&i.Harness,
 		&i.SetupWindow,
 		&i.Status,
@@ -370,7 +372,7 @@ pane_status AS (
   SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
   WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
-SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.id AS agent_id, a.harness, sp.pane_id IS NOT NULL AS setup_window,
   ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
 FROM pane p
 LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
@@ -387,6 +389,7 @@ type PaneByTmuxPaneRow struct {
 	SessionID   string
 	TmuxPane    sql.NullString
 	Window      sql.NullString
+	AgentID     sql.NullString
 	Harness     sql.NullString
 	SetupWindow bool
 	Status      sql.NullString
@@ -405,6 +408,7 @@ func (q *Queries) PaneByTmuxPane(ctx context.Context, tmuxPane sql.NullString) (
 		&i.SessionID,
 		&i.TmuxPane,
 		&i.Window,
+		&i.AgentID,
 		&i.Harness,
 		&i.SetupWindow,
 		&i.Status,
@@ -453,7 +457,7 @@ pane_status AS (
   SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
   WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
-SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.id AS agent_id, a.harness, sp.pane_id IS NOT NULL AS setup_window,
   ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
 FROM pane p
 LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
@@ -479,6 +483,7 @@ type PanesRow struct {
 	SessionID   string
 	TmuxPane    sql.NullString
 	Window      sql.NullString
+	AgentID     sql.NullString
 	Harness     sql.NullString
 	SetupWindow bool
 	Status      sql.NullString
@@ -495,10 +500,10 @@ type PanesRow struct {
 // owners until the composer (stage 5). The setup_pane rule is also written
 // in domain-agent's ListedPanes: change both together.
 //
-// A pane's harness is its latest agent's; a setup window has no agent, and
-// its setup runs name it. Its filters are optional: each given one applies,
-// and with none it reads every pane. PaneByID and PaneByTmuxPane below are
-// copies for one pane; change all three together.
+// A pane's agent and harness are its latest agent's; a setup window has no
+// agent, and its setup runs name it. Its filters are optional: each given
+// one applies, and with none it reads every pane. PaneByID and
+// PaneByTmuxPane below are copies for one pane; change all three together.
 func (q *Queries) Panes(ctx context.Context, arg PanesParams) ([]PanesRow, error) {
 	rows, err := q.db.QueryContext(ctx, panes,
 		arg.SessionID,
@@ -518,6 +523,7 @@ func (q *Queries) Panes(ctx context.Context, arg PanesParams) ([]PanesRow, error
 			&i.SessionID,
 			&i.TmuxPane,
 			&i.Window,
+			&i.AgentID,
 			&i.Harness,
 			&i.SetupWindow,
 			&i.Status,

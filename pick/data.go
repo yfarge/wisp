@@ -140,54 +140,31 @@ func lastCommit(path string) time.Time {
 	return at
 }
 
-// rank orders sections: needs you, done, working, idle, then the hidden
-// ones (no session, archived).
-func rank(s status.Status) int {
-	switch s {
-	case status.NeedsYou:
-		return 0
-	case status.Done:
-		return 1
-	case status.Working:
-		return 2
-	case status.Idle:
-		return 3
-	}
-	return 4
-}
-
 // sortAgents puts the most urgent first; among needs you the longest
-// waiting, otherwise the most recent change.
+// waiting, otherwise the most recent change: status.Before.
 func sortAgents(as []*Agent) {
 	sort.SliceStable(as, func(i, j int) bool { return agentLess(as[i], as[j]) })
 }
 
 func agentLess(a, b *Agent) bool {
-	if rank(a.Status) != rank(b.Status) {
-		return rank(a.Status) < rank(b.Status)
-	}
-	if a.Status == status.NeedsYou {
-		return a.Since.Before(b.Since)
-	}
-	return a.Since.After(b.Since)
+	return status.Before(a.Status, a.Since, b.Status, b.Since)
 }
 
-// Sort orders items by section, then as agents are ordered, then by name.
+// Sort orders items by section (status.Rank: needs you, done, working,
+// idle, then the hidden ones with no session or archived), then as agents
+// are ordered, then by name.
 func Sort(items []*Item) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if a.Archived != b.Archived {
 			return !a.Archived
 		}
-		ra, rb := rank(a.Status()), rank(b.Status())
+		ra, rb := status.Rank(a.Status()), status.Rank(b.Status())
 		if ra != rb {
 			return ra < rb
 		}
 		if !a.Since().Equal(b.Since()) {
-			if a.Status() == status.NeedsYou {
-				return a.Since().Before(b.Since())
-			}
-			return a.Since().After(b.Since())
+			return status.Before(a.Status(), a.Since(), b.Status(), b.Since())
 		}
 		return a.Key < b.Key
 	})
