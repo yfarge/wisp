@@ -57,9 +57,10 @@ func latestAgentCopies(t *testing.T, path string) []string {
 
 // The latest-agent subquery is written out in each of agent's queries that
 // needs it, and domain-status's queries.sql copies it until stage 7: hooks
-// read one pane at a time, and the status line isn't an Item. Every copy is the same, apart from its alias and the pane it
-// is given, so every query picks the same agent; TestLatestAgentOfAPane
-// checks what that agent is.
+// read one pane at a time, and the status line isn't an Item. Every copy
+// is the same, apart from its alias and the pane it is given, so every
+// query picks the same agent; TestLatestAgentOfAPane checks what that
+// agent is.
 func TestEveryLatestAgentSubqueryIsTheSame(t *testing.T) {
 	for path, want := range map[string]int{
 		"queries.sql":                            10,

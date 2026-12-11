@@ -98,8 +98,8 @@ SELECT id FROM agent WHERE pane_id = ?1 AND ended_at IS NULL
 // so it is ordered by when it ended. The subquery is written out in each
 // query. domain-status's queries.sql has copies of it, which read agent's
 // table until stage 7: hooks read one pane at a time, and the status line
-// isn't an Item. TestEveryLatestAgentSubqueryIsTheSame
-// checks that every copy, here and there, is the same: change them together.
+// isn't an Item. TestEveryLatestAgentSubqueryIsTheSame checks that every
+// copy, here and there, is the same: change them together.
 func (q *Queries) CurrentAgent(ctx context.Context, paneID sql.NullString) (string, error) {
 	row := q.db.QueryRowContext(ctx, currentAgent, paneID)
 	var id string
