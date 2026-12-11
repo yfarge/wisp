@@ -12,10 +12,11 @@ import (
 )
 
 // exits.golden pins what every exit path prints today, and its exit code.
-// It was written once, from the a1fbdd7 build, and is never written again:
-// a diff in it is a bug in the change, not a reason to update the file.
+// It was written from the a1fbdd7 build, by two commits (456e330 and ff21a29),
+// and a later build never writes it again: a diff in it is a bug in the
+// change, not a reason to update the file.
 
-var updateExits = flag.Bool("update-exits", false, "write testdata/exits.golden from this build; only on a1fbdd7")
+var updateExits = flag.Bool("update-exits", false, "write testdata/exits.golden; only with WISP_EXITS_BIN naming an a1fbdd7 binary, and only when the file is gone")
 
 // exitsBinEnv names a wisp binary to write the golden file from, such as
 // one built from a1fbdd7, instead of this tree's. It is read only with
@@ -26,7 +27,7 @@ const exitsGolden = "testdata/exits.golden"
 
 type exitCase struct {
 	name  string
-	dir   string   // "home", "repo" (src/backend) or "task" (P's backend worktree); "" is home
+	dir   string   // "" or "home": the sandbox's home
 	env   []string // added to the sandbox's; it and args may name $HOME, which the test expands
 	stdin string
 	prep  func(s *sandbox) // run before this case only; nil for none
@@ -135,7 +136,7 @@ var exitCases = []exitCase{
 	{name: "ws move fails: hook", env: wsMoveEnv, prep: wsMoveFails, stdin: "{}", args: []string{"hook", "claude", "Stop"}},
 	{name: "ws move fails: foreground", env: wsMoveEnv, prep: wsMoveFails, args: []string{"list"}},
 
-	// Added after Task 77's review, after its rows so they can't change them.
+	// Added later, after the rows above, so they can't change them.
 	{name: "not found: set-resume's pane", args: []string{"pane", "set-resume", "--clear"}}, // the sandbox has no TMUX_PANE
 	// P's panes are recorded, under ids made at random: a tmux pane id
 	// wisp never recorded reaches the same exit.
@@ -259,10 +260,6 @@ func (s *sandbox) runExitCase(c exitCase) string {
 	dir := s.home
 	switch c.dir {
 	case "", "home":
-	case "repo":
-		dir = s.path("src/backend")
-	case "task":
-		dir = s.path("worktrees/P/backend")
 	default:
 		s.t.Fatalf("case %q: unknown dir %q", c.name, c.dir)
 	}

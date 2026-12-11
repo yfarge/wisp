@@ -1,5 +1,5 @@
 // Package errs is wisp's typed errors: a failure with a code saying what
-// kind it is. Code below the apps returns them and never exits; main.go,
+// kind it is. Code below the apps returns them rather than exiting; main.go,
 // through apps/cli, turns them into an exit code and the text on stderr.
 // Over the socket the code travels as wire.Error's.
 package errs
@@ -48,21 +48,15 @@ func (e *Error) Error() string {
 	return e.Err.Error()
 }
 
+// Unwrap returns Err, so errors.Is and errors.As see through an Error.
 func (e *Error) Unwrap() error { return e.Err }
 
+// ErrCode returns e's code; it makes *Error a Coded.
 func (e *Error) ErrCode() Code { return e.Code }
 
 // New returns an Error whose Err is fmt.Errorf(format, args...), so %w works.
 func New(code Code, format string, args ...any) *Error {
 	return &Error{Code: code, Err: fmt.Errorf(format, args...)}
-}
-
-// Wrap gives err a code and keeps its text. It returns nil for a nil err.
-func Wrap(code Code, err error) error {
-	if err == nil {
-		return nil
-	}
-	return &Error{Code: code, Err: err}
 }
 
 // UsageText returns a Usage error that prints text as it is.

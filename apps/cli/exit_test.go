@@ -69,10 +69,12 @@ func TestFinishWritesAndReturns(t *testing.T) {
 	if got := Finish(errs.Quiet(errs.Usage), &b); got != 1 || b.Len() != 0 {
 		t.Errorf("Finish(quiet) = %d, wrote %q; want 1 and nothing", got, b.String())
 	}
-	if got := Finish(nil, &b); got != 0 || b.Len() != 0 {
-		t.Errorf("Finish(nil) = %d, wrote %q; want 0 and nothing", got, b.String())
+	var b2 bytes.Buffer
+	if got := Finish(nil, &b2); got != 0 || b2.Len() != 0 {
+		t.Errorf("Finish(nil) = %d, wrote %q; want 0 and nothing", got, b2.String())
 	}
-	if got := Finish(errs.New(errs.Conflict, "x exists"), &b); got != 1 || b.String() != "wisp: x exists\n" {
-		t.Errorf("Finish(conflict) = %d, wrote %q; want 1 and the message", got, b.String())
+	var b3 bytes.Buffer
+	if got := Finish(errs.New(errs.Conflict, "x exists"), &b3); got != 1 || b3.String() != "wisp: x exists\n" {
+		t.Errorf("Finish(conflict) = %d, wrote %q; want 1 and the message", got, b3.String())
 	}
 }

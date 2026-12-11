@@ -63,14 +63,15 @@ var moveFromWs = command.MoveFromWs
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
-// run is wisp: it returns the process's exit code. Nothing else in wisp exits.
+// run is wisp: it returns the process's exit code, which main exits with.
+// The rest of wisp stops calling os.Exit by the end of stage 4.
 func run(args []string, stdout, stderr io.Writer) int {
 	filtered, verbose := takeVerbose(args)
 	log.Init(verbose)
 	if movesWsState(filtered) {
-		background := isBackground(filtered)
-		if err := moveFromWs(background); err != nil {
-			if background {
+		inBackground := isBackground(filtered)
+		if err := moveFromWs(inBackground); err != nil {
+			if inBackground {
 				return 0 // a hook or the status line stops quietly; see MoveFromWs
 			}
 			return cli.Finish(err, stderr)

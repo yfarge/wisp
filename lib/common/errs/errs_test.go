@@ -34,19 +34,13 @@ func TestCodeOfFindsTheFirstCode(t *testing.T) {
 		{"nil", nil, ""},
 		{"plain error", io.EOF, Internal},
 		{"through fmt.Errorf", fmt.Errorf("a: %w", New(NotFound, "b")), NotFound},
-		{"outer code wins", Wrap(Conflict, New(NotFound, "b")), Conflict},
+		{"outer code wins", &Error{Code: Conflict, Err: New(NotFound, "b")}, Conflict},
 		{"any Coded", refusal{}, RefusedForAgent},
 	}
 	for _, c := range cases {
 		if got := CodeOf(c.err); got != c.want {
 			t.Errorf("%s: CodeOf = %q, want %q", c.name, got, c.want)
 		}
-	}
-}
-
-func TestWrapOfNilIsNil(t *testing.T) {
-	if err := Wrap(Conflict, nil); err != nil {
-		t.Errorf("Wrap(Conflict, nil) = %v, want nil", err)
 	}
 }
 
