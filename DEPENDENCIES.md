@@ -127,7 +127,6 @@ graph TD
   main --> log
   pick --> domain-orchestration
   pick --> domain-status
-  scripts
   skill
   taskhook
   tools/deplint

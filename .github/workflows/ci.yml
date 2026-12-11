@@ -57,7 +57,7 @@ jobs:
       - name: sqlc generated code is current (queries.sql and schema.sql match internal/db)
         run: sqlc diff
       - name: shellcheck
-        run: find scripts notifier -name '*.sh' -print0 | xargs -0 shellcheck -x -P SCRIPTDIR
+        run: find notifier -name '*.sh' -print0 | xargs -0 shellcheck -x -P SCRIPTDIR
 
   test-linux:
     # The suite on Linux, which gets a runner in seconds. It's the check a

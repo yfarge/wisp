@@ -36,7 +36,6 @@ allow:
   config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree]
   log: ['-']
   pick: [domain-orchestration, domain-status]
-  scripts: ['-']
   skill: ['-']
   taskhook: ['-']
 
@@ -45,6 +44,5 @@ exec:
   - tools/*
   # runs go env for the test binaries' Go paths
   - common/testenv
-  # legacy: their tests run git and scripts
+  # legacy: its tests run git and scripts
   - command
-  - scripts
