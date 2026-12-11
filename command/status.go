@@ -212,7 +212,7 @@ func touchTask(st *sqlite.Store, taskID string, at time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := worktree.Touch(tx, ids, at); err != nil {
+	if err := worktree.Touch(tx, worktreeIDs(ids), at); err != nil {
 		return err
 	}
 	return tx.Commit()

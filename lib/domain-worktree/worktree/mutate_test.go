@@ -11,12 +11,12 @@ import (
 func TestInsertGivesAnIDAndRefusesATakenName(t *testing.T) {
 	st := testStore(t)
 	w := mustInsert(t, st, newWorktree("backend", "ENG-1"))
-	id, err := qid.ParseOf[qid.Worktree](w.ID)
+	id, err := qid.ParseOf[qid.Worktree](string(w.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var display string
-	if err := st.DB.QueryRow("SELECT display_id FROM worktree WHERE id = ?", w.ID).Scan(&display); err != nil || display != id.DisplayID() {
+	if err := st.DB.QueryRow("SELECT display_id FROM worktree WHERE id = ?", string(w.ID)).Scan(&display); err != nil || display != id.DisplayID() {
 		t.Errorf("display_id = %q, %v; want the qid's, %q", display, err, id.DisplayID())
 	}
 	if want := w.CreatedAt.Truncate(time.Millisecond); !id.Qid().Time().Equal(want) {
@@ -74,7 +74,7 @@ func TestSetArchivedChangesOnlyTheNamedWorktrees(t *testing.T) {
 	b := mustInsert(t, st, newWorktree("frontend", "a"))
 	mustInsert(t, st, newWorktree("backend", "c"))
 
-	if err := SetArchived(st.DB, []string{a.ID, b.ID}, true); err != nil {
+	if err := SetArchived(st.DB, []ID{a.ID, b.ID}, true); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{"backend/a": true, "frontend/a": true, "backend/c": false} {
@@ -83,7 +83,7 @@ func TestSetArchivedChangesOnlyTheNamedWorktrees(t *testing.T) {
 		}
 	}
 
-	if err := SetArchived(st.DB, []string{a.ID}, false); err != nil {
+	if err := SetArchived(st.DB, []ID{a.ID}, false); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{"backend/a": false, "frontend/a": true, "backend/c": false} {
@@ -98,10 +98,10 @@ func TestTouchKeepsTheLatestActivity(t *testing.T) {
 	w := mustInsert(t, st, newWorktree("backend", "a"))
 	mustInsert(t, st, newWorktree("backend", "b"))
 	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	if err := Touch(st.DB, []string{w.ID}, t1); err != nil {
+	if err := Touch(st.DB, []ID{w.ID}, t1); err != nil {
 		t.Fatal(err)
 	}
-	if err := Touch(st.DB, []string{w.ID}, t1.Add(-time.Hour)); err != nil { // an older report changes nothing
+	if err := Touch(st.DB, []ID{w.ID}, t1.Add(-time.Hour)); err != nil { // an older report changes nothing
 		t.Fatal(err)
 	}
 	if got := mustResolve(t, st, "backend/a"); !got.LastActivity.Equal(t1) {

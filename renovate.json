@@ -6,7 +6,8 @@
   "enabledManagers": [
     "github-actions",
     "custom.regex",
-    "gomod"
+    "gomod",
+    "mise"
   ],
   "timezone": "America/Chicago",
   "schedule": [
@@ -29,7 +30,8 @@
       "description": "Everything CI runs on, in one pull request a week",
       "matchManagers": [
         "github-actions",
-        "custom.regex"
+        "custom.regex",
+        "mise"
       ],
       "groupName": "CI",
       "semanticCommitType": "ci"

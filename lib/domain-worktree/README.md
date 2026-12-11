@@ -6,6 +6,14 @@ Its id is a qid (`worktree.id`), with the 8-character display id beside it (`wor
 Owns the `worktree` table: a worktree's path, branch, archived and adopted flags, missing state, last activity and last commit, and the trash of removed worktrees waiting to be purged.
 It knows nothing of tasks: which task a worktree is in is recorded in `task_member`, by `domain-task/members`.
 
+## Inside `worktree/`
+
+- `record.go`: the `Worktree` type and its `ID`.
+- `queries.sql`: the folder's SQL, read by sqlc.
+- `internal/db/`: sqlc's generated functions and row structs. Never edit it; run `sqlc generate`.
+- `codec.go`: a row to a `Worktree`.
+- `query.go`, `mutate.go`: reads, and writes in the caller's transaction. They run every statement through `internal/db`.
+
 ## Dependency diagram
 
 ```mermaid

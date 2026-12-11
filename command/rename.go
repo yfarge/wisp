@@ -217,7 +217,7 @@ func moveMembers(tx sqlite.Tx, taskID string, to func(worktree.Worktree) (name, 
 	if err != nil {
 		return err
 	}
-	rows, err := worktree.ForIDs(tx, ids)
+	rows, err := worktree.ForIDs(tx, worktreeIDs(ids))
 	if err != nil {
 		return err
 	}

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"wisp/lib/common/qid"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -138,7 +137,7 @@ func TestForIDsReadsOnlyTheNamedWorktrees(t *testing.T) {
 	mustInsert(t, st, newWorktree("backend", "b"))
 	c := mustInsert(t, st, newWorktree("frontend", "c"))
 
-	got, err := ForIDs(st.DB, []string{a.ID, c.ID, "unknown1"})
+	got, err := ForIDs(st.DB, []ID{a.ID, c.ID, "unknown1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +187,7 @@ func TestNameTakenFollowsTheRenameRule(t *testing.T) {
 		want                           bool
 	}{
 		{"the same repo and name, another id", w.Repo, "backend", "ENG-1", "other123", true},
-		{"the same id", w.Repo, "backend", "ENG-1", w.ID, false},
+		{"the same id", w.Repo, "backend", "ENG-1", string(w.ID), false},
 		{"an empty repo, the same repo_name", "", "backend", "ENG-1", "other123", true},
 		{"another name", w.Repo, "backend", "ENG-2", "other123", false},
 		{"another repo", "github.com/acme/frontend", "frontend", "ENG-1", "other123", false},
@@ -222,8 +221,8 @@ func TestInRepo(t *testing.T) {
 func TestByDisplayIDFindsTheWorktree(t *testing.T) {
 	st := testStore(t)
 	w := mustInsert(t, st, newWorktree("backend", "feat"))
-	got, err := ByDisplayID(st.DB, qid.Qid(w.ID).DisplayID())
-	if err != nil || got != w.ID {
+	got, err := ByDisplayID(st.DB, w.ID.DisplayID())
+	if err != nil || got != string(w.ID) {
 		t.Errorf("ByDisplayID = %q, %v; want %s", got, err, w.ID)
 	}
 	if got, err := ByDisplayID(st.DB, "zzzzzzzz"); err != nil || got != "" {

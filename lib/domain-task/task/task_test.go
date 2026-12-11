@@ -145,11 +145,11 @@ func insertInTask(t *testing.T, st *sqlite.Store, w *task.Worktree, memberOf str
 	if err := worktree.Insert(st.DB, &row); err != nil {
 		t.Fatal(err)
 	}
-	w.ID = row.ID
+	w.ID = string(row.ID)
 	if memberOf == "" {
 		return
 	}
-	if err := members.Add(st.DB, memberOf, row.ID); err != nil {
+	if err := members.Add(st.DB, memberOf, string(row.ID)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -211,7 +211,7 @@ func TestDeleteKeepsATaskThatStillHasAMember(t *testing.T) {
 	if err := members.Remove(st.DB, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := worktree.Delete(st.DB, w.ID); err != nil {
+	if err := worktree.Delete(st.DB, worktree.ID(w.ID)); err != nil {
 		t.Fatal(err)
 	}
 	gone, err = task.Delete(st.DB, w.TaskID)

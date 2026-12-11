@@ -38,7 +38,7 @@ To see which migrations a database has, read `migration` (a database no wisp has
 sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migration"
 ```
 
-Then build:
+Then build. The build itself needs only Go. `mise install` also installs the pinned `sqlc`, which you need after editing a `queries.sql`: run `sqlc generate`, and commit what it writes.
 
 ```bash
 go build -o ~/.local/bin/wisp .

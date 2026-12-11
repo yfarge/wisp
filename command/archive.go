@@ -67,7 +67,7 @@ func setTaskArchived(st *sqlite.Store, taskID string, archived bool) error {
 	if err != nil {
 		return err
 	}
-	if err := worktree.SetArchived(tx, ids, archived); err != nil {
+	if err := worktree.SetArchived(tx, worktreeIDs(ids), archived); err != nil {
 		return err
 	}
 	return tx.Commit()

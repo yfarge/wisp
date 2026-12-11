@@ -44,6 +44,15 @@ jobs:
       - name: shellcheck
         run: find scripts notifier -name '*.sh' -print0 | xargs -0 shellcheck -x -P SCRIPTDIR
 
+  sqlc:
+    # Generated query code must match each queries.sql and schema.sql.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - name: generated code is current
+        run: sqlc diff
+
   test-linux:
     # The suite on Linux, which gets a runner in seconds. It's the check a
     # merge waits for; the macOS job below still runs on every push.

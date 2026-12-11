@@ -541,7 +541,7 @@ func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
 	if err := setupruns.DeleteFor(tx, w.ID); err != nil {
 		return err
 	}
-	if err := worktree.Delete(tx, w.ID); err != nil {
+	if err := worktree.Delete(tx, worktree.ID(w.ID)); err != nil {
 		return err
 	}
 	taskGone, err := task.Delete(tx, w.TaskID)

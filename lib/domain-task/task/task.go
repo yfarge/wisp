@@ -67,7 +67,7 @@ func ValidateName(name string) error {
 // without its task.
 func (w *Worktree) WorktreeRow() worktree.Worktree {
 	return worktree.Worktree{
-		ID: w.ID, Repo: w.Repo, RepoName: w.RepoName, Name: w.Name, Path: w.Path,
+		ID: worktree.ID(w.ID), Repo: w.Repo, RepoName: w.RepoName, Name: w.Name, Path: w.Path,
 		CreatedAt: w.CreatedAt, LastActivity: w.LastActivity,
 		Archived: w.Archived, Adopted: w.Adopted, Missing: w.Missing,
 	}
@@ -138,7 +138,7 @@ func isTask(q sqlite.Tx, taskID, folder string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rows, err := worktree.ForIDs(q, ids)
+	rows, err := worktree.ForIDs(q, worktreeIDs(ids))
 	if err != nil {
 		return false, err
 	}
@@ -171,10 +171,19 @@ func readTasks(q sqlite.Tx, where string, args ...any) (map[string]Task, error) 
 	return out, rows.Err()
 }
 
+// worktreeIDs types ids read from task_member, until members returns them typed.
+func worktreeIDs(ids []string) []worktree.ID {
+	out := make([]worktree.ID, len(ids))
+	for i, id := range ids {
+		out[i] = worktree.ID(id)
+	}
+	return out
+}
+
 // inTask is a worktree's record together with its task's.
 func inTask(r worktree.Worktree, t Task) *Worktree {
 	return &Worktree{
-		ID: r.ID, TaskID: t.ID, Name: r.Name, Repo: r.Repo, RepoName: r.RepoName, Path: r.Path,
+		ID: string(r.ID), TaskID: t.ID, Name: r.Name, Repo: r.Repo, RepoName: r.RepoName, Path: r.Path,
 		CreatedAt: r.CreatedAt, Archived: r.Archived, Adopted: r.Adopted, Missing: r.Missing,
 		Number: t.Number, LastActivity: r.LastActivity,
 		TaskName: t.Name, Folder: t.Folder, InTask: t.Folder != r.Path,
@@ -201,7 +210,7 @@ func Members(st *sqlite.Store, taskID string) ([]*Worktree, error) {
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		rows, err := worktree.ForIDs(q, ids)
+		rows, err := worktree.ForIDs(q, worktreeIDs(ids))
 		if err != nil {
 			return err
 		}
@@ -236,7 +245,7 @@ func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 		if err != nil {
 			return err
 		}
-		taskID, err := members.TaskOf(q, r.ID)
+		taskID, err := members.TaskOf(q, string(r.ID))
 		if err != nil {
 			return err
 		}
@@ -273,7 +282,7 @@ func List(st *sqlite.Store) ([]*Worktree, error) {
 			return err
 		}
 		for _, r := range rows {
-			t, ok := tasks[taskOf[r.ID]]
+			t, ok := tasks[taskOf[string(r.ID)]]
 			if !ok {
 				continue
 			}
