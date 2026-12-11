@@ -286,15 +286,17 @@ func (x *execution) interrupt() error {
 	return nil
 }
 
-// cancelled reports whether the run is to be cancelled before the
-// activity at next starts: a Cancel while an activity before the pivot
-// ran, or another process's RequestCancel while the pivot hasn't started.
-func (x *execution) cancelled(next int) (bool, error) {
+// cancelled reports whether the run is to be cancelled now: a Cancel
+// while an activity before the pivot ran, or another process's
+// RequestCancel, stored. Neither counts once the run may have passed its
+// pivot (passedPivot: a started pivot counts), even when the request was
+// stored before the pivot started.
+func (x *execution) cancelled() (bool, error) {
+	if passedPivot(x.run) {
+		return false, nil
+	}
 	if x.cancel {
 		return true, nil
-	}
-	if x.run.Pivot != 0 && next > x.run.Pivot {
-		return false, nil
 	}
 	return cancelRequested(x.e.st.DB, x.run.ID)
 }

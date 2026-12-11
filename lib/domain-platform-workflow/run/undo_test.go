@@ -806,3 +806,79 @@ func TestAResumedUndoFinishesTheUndo(t *testing.T) {
 		}
 	}
 }
+
+// A cancel stored before the owner stopped doesn't undo a run whose pivot
+// has started: resuming it probes the pivot and goes forward.
+func TestAStoredCancelDoesntUndoAStartedPivot(t *testing.T) {
+	tp := &tape{}
+	c := tp.undoable("c")
+	c.Probe = func(context.Context, activity.Call) (probe.Outcome, error) { return probe.Happened, nil }
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"), "b": tp.undoable("b"), "c": c, "d": tp.undoable("d"),
+	}})
+	plan := steps("a", "b", "c", "d")
+	plan.Pivot = "c"
+	run := r.start("test", plan)
+	r.sql("UPDATE workflow_activity SET state = 'done', attempts = 1 WHERE run_id = ? AND seq <= 2", string(run.ID))
+	r.crashed(run, 3)
+	r.sql("UPDATE workflow_run SET cancel = 1 WHERE id = ?", string(run.ID))
+
+	got, err := r.execute(run.ID)
+	if err != nil || got.State != Completed {
+		t.Errorf("Execute = %v, state %s; want completed", err, got.State)
+	}
+	if want := []string{"do d"}; !reflect.DeepEqual(tp.did, want) {
+		t.Errorf("did %q, want %q: nothing undone", tp.did, want)
+	}
+}
+
+// Once the pivot has started, the cancel request's own write refuses, so
+// a RequestCancel that read the run before then can't land.
+func TestTheCancelRequestRefusesAStartedPivot(t *testing.T) {
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": checked(nil), "p": checked(nil), "b": checked(nil),
+	}})
+	plan := steps("a", "p", "b")
+	plan.Pivot = "p"
+	run := r.start("test", plan)
+	for _, c := range []struct {
+		pivot string
+		asked bool
+	}{{"pending", true}, {"failed", true}, {"started", false}, {"done", false}, {"skipped", false}} {
+		r.sql("UPDATE workflow_run SET cancel = 0 WHERE id = ?", string(run.ID))
+		r.sql("UPDATE workflow_activity SET state = ? WHERE run_id = ? AND seq = 2", c.pivot, string(run.ID))
+		ok, err := requestCancel(r.st.DB, run.ID)
+		if err != nil || ok != c.asked || r.get(run.ID).Cancel != c.asked {
+			t.Errorf("pivot %s: requestCancel = %v, %v; want %v", c.pivot, ok, err, c.asked)
+		}
+	}
+}
+
+// undo refuses a run past its pivot: it parks it, undoing nothing.
+func TestUndoRefusesARunPastItsPivot(t *testing.T) {
+	tp := &tape{}
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"), "p": tp.undoable("p"), "b": tp.undoable("b"),
+	}})
+	plan := steps("a", "p", "b")
+	plan.Pivot = "p"
+	run := r.start("test", plan)
+	r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq <= 2", string(run.ID))
+	claimed, err := r.engine().claim(run.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := r.engine().newExecution(context.Background(), claimed, nil)
+	err = x.undo(true, nil, nil)
+	var p *ParkedError
+	if !errors.As(err, &p) {
+		t.Fatalf("undo = %v, want a *ParkedError", err)
+	}
+	got := r.get(run.ID)
+	if len(tp.did) != 0 || got.State != Parked || got.Undo || got.Cancel {
+		t.Errorf("did %q, run %s (undo %v, cancel %v); want nothing undone, parked, not undoing", tp.did, got.State, got.Undo, got.Cancel)
+	}
+	if want := "won't undo: the run is past its point of no return"; got.Reason != want {
+		t.Errorf("reason = %q, want %q", got.Reason, want)
+	}
+}

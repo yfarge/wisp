@@ -427,7 +427,7 @@ func (x *execution) forward() error {
 		if !ok {
 			return x.park(fmt.Sprintf("this build's %s v%d has no activity %s", w.Name, w.Version, a.Name))
 		}
-		if stop := x.between(a.Seq); stop != nil {
+		if stop := x.between(); stop != nil {
 			return stop
 		}
 		if x.e.o.Verbose {
@@ -446,19 +446,19 @@ func (x *execution) forward() error {
 	}
 	// What came during the last activity is acted on as before any other:
 	// a Park parks the run, as its line said, and a cancel undoes it.
-	if stop := x.between(len(x.run.Activities) + 1); stop != nil {
+	if stop := x.between(); stop != nil {
 		return stop
 	}
 	return x.end(Completed, nil, nil)
 }
 
 // between acts on what signals and other processes asked, before the
-// activity at next: a release, a park or a cancel.
-func (x *execution) between(next int) error {
+// next activity: a release, a park or a cancel.
+func (x *execution) between() error {
 	if stop := x.interrupt(); stop != nil {
 		return stop
 	}
-	cancel, err := x.cancelled(next)
+	cancel, err := x.cancelled()
 	if err != nil {
 		return err
 	}

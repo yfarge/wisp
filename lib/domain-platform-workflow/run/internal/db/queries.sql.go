@@ -281,12 +281,16 @@ func (q *Queries) ReleaseRun(ctx context.Context, arg ReleaseRunParams) (int64, 
 
 const requestCancel = `-- name: RequestCancel :execrows
 UPDATE workflow_run SET cancel = 1 WHERE id = ?1 AND state = 'running' AND ended_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM workflow_activity a WHERE a.run_id = workflow_run.id AND a.seq >= workflow_run.pivot
+    AND a.state IN ('started', 'done', 'skipped'))
 `
 
 // Asked by any process, not only the owner, so it carries no epoch; the
 // owner reads it between activities. Only a running run is asked: a
 // parked one has no owner to see it, so a cancel that raced a park is
-// refused rather than lost.
+// refused rather than lost. Nor is one whose pivot has started (or any
+// activity after it), so a cancel that raced the owner starting it is
+// refused too.
 func (q *Queries) RequestCancel(ctx context.Context, id string) (int64, error) {
 	result, err := q.db.ExecContext(ctx, requestCancel, id)
 	if err != nil {

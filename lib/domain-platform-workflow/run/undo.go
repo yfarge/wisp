@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
@@ -13,9 +14,33 @@ import (
 // undo puts the run into undoing, then undoes its activities. cancelled
 // says the run ends cancelled; else it ends failed with cause, the
 // failed activity's error, whose row (if any) is written with the change
-// of state.
+// of state. A run that may have passed its pivot, with that row, is never
+// undone: it parks, undoing nothing.
 func (x *execution) undo(cancelled bool, cause error, row *activity.Row) error {
 	now := x.e.o.Now()
+	after := x.run
+	if row != nil {
+		after.Activities = slices.Clone(x.run.Activities)
+		after.Activities[row.Seq-1] = *row
+	}
+	if passedPivot(after) {
+		const reason = "won't undo: the run is past its point of no return"
+		seq := nextSeq(after.Activities, false)
+		stop := x.write(func(tx *sql.Tx) (bool, error) {
+			if row != nil {
+				if ok, err := setActivity(tx, x.run.ID, x.run.Epoch, now, *row); err != nil || !ok {
+					return ok, err
+				}
+			}
+			return park(tx, x.run.ID, x.run.Epoch, reason, seq, now)
+		})
+		if stop != nil {
+			return stop
+		}
+		x.run.Activities = after.Activities
+		x.run.State, x.run.Reason, x.run.ParkedSeq = Parked, reason, seq
+		return &ParkedError{Run: x.run}
+	}
 	errText := ""
 	if cause != nil {
 		errText = cause.Error()
