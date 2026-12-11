@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -209,7 +210,75 @@ func TestLookingAtThePaneMeanwhileDropsIt(t *testing.T) {
 	if d := time.Since(set); d > time.Second {
 		t.Fatalf("looked after %v, want within 1 s", d)
 	}
+	// The wakers it started run by now; assert after they exit.
 	time.Sleep(3*time.Second - time.Since(set))
+	s.waitForWakers()
+	if got := notes(log); len(got) != 0 {
+		t.Errorf("notifications = %q, want none", got)
+	}
+}
+
+// waitForWakers waits for the sandbox's running `wisp _notify` wakers to
+// exit, so a test that asserts nothing was notified isn't asserting before
+// a waker has run. Tests run one at a time, so every waker is this sandbox's.
+// It signals nothing.
+func (s *sandbox) waitForWakers() {
+	s.t.Helper()
+	pattern := "^" + regexp.QuoteMeta(s.bin) + " _notify"
+	s.waitFor("the wakers to exit", func() bool {
+		return exec.Command("pgrep", "-f", pattern).Run() != nil
+	})
+}
+
+// stopHook runs wisp's Claude Code Stop hook as the agent in the pane, with
+// notifications sent to env's log, as Claude Code does when a turn ends.
+func (s *sandbox) stopHook(pane string, env []string) {
+	s.t.Helper()
+	cmd := exec.Command(s.bin, "hook", "claude", "Stop")
+	cmd.Env = append(append(append([]string{}, s.env...), env...), "TMUX_PANE="+pane)
+	cmd.Stdin = strings.NewReader(`{"session_id":"C","cwd":"` + s.path("worktrees/feat/backend") + `"}`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		s.t.Fatalf("wisp hook claude Stop: %v\n%s", err, out)
+	}
+}
+
+// A turn that ends in a pane you aren't looking at notifies once.
+func TestAStopHookInAnUnfocusedPaneNotifiesOnce(t *testing.T) {
+	s, pane := featPane(t)
+	log, env := s.notesLog()
+
+	s.stopHook(pane, env)
+
+	time.Sleep(notify.Delay + time.Second)
+	s.waitForWakers()
+	if got := s.paneStatus(pane); got != "done" {
+		t.Fatalf("status = %q, want done", got)
+	}
+	got := notes(log)
+	if len(got) != 1 {
+		t.Fatalf("notifications = %q, want exactly one", got)
+	}
+	if _, fields, _ := strings.Cut(got[0], "\t"); fields != "feat\tdone\t"+pane {
+		t.Errorf("notification = %q, want feat, done and %s", fields, pane)
+	}
+}
+
+// A turn that ends in the pane you're looking at notifies nothing.
+func TestAStopHookInTheFocusedPaneNotifiesNothing(t *testing.T) {
+	s, pane := featPane(t)
+	s.attach("keep")
+	client := s.tmux("list-clients", "-F", "#{client_name}")
+	s.tmux("switch-client", "-c", client, "-t", "=feat")
+	s.tmux("select-window", "-t", "=feat:backend:terminal")
+	log, env := s.notesLog()
+
+	s.stopHook(pane, env)
+
+	time.Sleep(notify.Delay + time.Second)
+	s.waitForWakers()
+	if got := s.paneStatus(pane); got != "idle" {
+		t.Errorf("status = %q, want idle: you watched it finish", got)
+	}
 	if got := notes(log); len(got) != 0 {
 		t.Errorf("notifications = %q, want none", got)
 	}
@@ -224,7 +293,9 @@ func TestAnOldStyleNotifyDeliversNothingOfItsOwn(t *testing.T) {
 	}
 	// Its own waker, with notifications off, takes the pending row.
 	s.waitFor("nothing pending", func() bool {
-		return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT count(*) FROM pending_notification") == "0"
+		// A busy database (a waker is writing) isn't an answer yet.
+		out, err := s.try(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT count(*) FROM pending_notification")
+		return err == nil && out == "0"
 	})
 	row := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT p.display_id || '|' || s.since FROM status s "+
 		"JOIN agent a ON a.id = s.agent_id JOIN pane p ON p.id = a.pane_id WHERE p.tmux_pane = '"+pane+"'")
