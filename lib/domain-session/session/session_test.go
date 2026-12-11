@@ -221,3 +221,23 @@ func TestRunningWithNoServerIsEmpty(t *testing.T) {
 		t.Error("Running gave a nil map, want an empty one")
 	}
 }
+
+// Without a UTF-8 locale (launchd, env -i, a run-shell hook), tmux prints a
+// format's tabs as _. A running session must still read as running.
+func TestRunningWithoutAUTF8Locale(t *testing.T) {
+	sandboxServer(t)
+	newSession(t, "a", "x")
+	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		t.Setenv(k, "") // restores the value at the end
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Running()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := got["a"]; len(a) != 1 || a[0].Name != "x" {
+		t.Errorf("Running = %+v, want session a with window x", got)
+	}
+}

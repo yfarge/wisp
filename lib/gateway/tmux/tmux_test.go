@@ -380,3 +380,32 @@ func TestKillServerRefusesTheDefaultServer(t *testing.T) {
 		t.Fatalf("KillServer() with no socket = %v, want a refusal naming WISP_TMUX_SOCKET", err)
 	}
 }
+
+// Without a UTF-8 locale (launchd, env -i, a run-shell hook), a tmux client
+// prints a format's tabs as _, and every -F read in wisp splits on tabs.
+func TestFormatsKeepTabsWithoutAUTF8Locale(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("a", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	withoutALocale(t)
+	out, err := ListAllWindows("#{session_name}\t#{window_name}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "a\t") {
+		t.Errorf("ListAllWindows = %q, want a tab after the session name", out)
+	}
+}
+
+// withoutALocale unsets every variable that sets the locale, until the test
+// ends.
+func withoutALocale(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		t.Setenv(k, "") // restores the value at the end
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
