@@ -242,15 +242,21 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			if key == "" {
 				key = w.SessionName()
 			}
-			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt, About: tasks[w.TaskID].About, ParentID: tasks[w.TaskID].ParentID, Done: tasks[w.TaskID].DoneReason, DoneAt: tasks[w.TaskID].DoneAt}
+			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Created: w.CreatedAt, About: tasks[w.TaskID].About, ParentID: tasks[w.TaskID].ParentID, Done: tasks[w.TaskID].DoneReason, DoneAt: tasks[w.TaskID].DoneAt}
 			bySession[w.TaskID] = it
 			items = append(items, it)
 		}
 		it.Repos = append(it.Repos, Repo{Worktree: w, Branch: worktree.Branch(w.Path), Gone: !worktree.IsWorktree(w.Path)})
-		it.Archived = it.Archived && w.Archived
 		if w.CreatedAt.After(it.Created) {
 			it.Created = w.CreatedAt
 		}
+	}
+	for _, it := range items {
+		rows := make([]worktree.Worktree, len(it.Repos))
+		for i, r := range it.Repos {
+			rows[i] = r.Worktree.WorktreeRow()
+		}
+		it.Archived = task.Archived(rows)
 	}
 
 	agents, err := domainagent.List(st)

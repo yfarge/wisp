@@ -19,6 +19,7 @@ import (
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
@@ -406,8 +407,9 @@ func exists(p string) bool {
 
 // rebuild creates a session from its snapshot: its windows, splits and
 // layouts, each pane tagged with its old @ws_pane, [[windows]] commands
-// run, other commands typed but not run. Agents are returned to start.
-func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, snap snapshot.Snapshot, recs map[string]*agent.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
+// run, other commands typed but not run. The session carries the task's
+// number. Agents are returned to start.
+func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, number int, snap snapshot.Snapshot, recs map[string]*agent.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
 	w := members[0]
 	name := w.SessionName()
 	cfgWindows := map[string]string{}
@@ -472,7 +474,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 		var out string
 		var err error
 		if wi == 0 {
-			opts := tmux.NewSessionOptions{Name: name, Window: win.Name, Dir: plans[0].Dir, Format: "#{window_id}\t#{pane_id}", Env: sessionEnv(members)}
+			opts := tmux.NewSessionOptions{Name: name, Window: win.Name, Dir: plans[0].Dir, Format: "#{window_id}\t#{pane_id}", Env: sessionEnv(number)}
 			if wd, ht := snapshot.LayoutSize(win.Layout); wd > 0 && ht > 0 {
 				opts.Width, opts.Height = wd, ht
 			}
@@ -808,13 +810,18 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 			runs[m] = id
 		}
 	}
+	// Read after the setup runs begin: the first one gives the task its
+	// number.
+	number, err := ports.Number(st.DB, w.TaskID.Qid())
+	if err != nil {
+		return nil, err
+	}
 	hasSetup := func(m *task.Worktree) bool { return len(cfg.SetupFor(m.Repo)) > 0 }
 	var starts []agentStart
-	var err error
 	if snap != nil && len(snap.Windows) > 0 {
-		starts, err = rebuild(st, cfg, members, *snap, recs, hasSetup)
+		starts, err = rebuild(st, cfg, members, number, *snap, recs, hasSetup)
 	} else {
-		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(members), taskWindows(cfg, members, process.Self(), hasSetup))
+		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(number), taskWindows(cfg, members, process.Self(), hasSetup))
 	}
 	if err != nil {
 		return starts, err

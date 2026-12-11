@@ -417,7 +417,13 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 			branch = worktree.MissingBranch(repoDir, ws.Path)
 		}
 	}
-	if err := scripts.Run("teardown", cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws)); err != nil {
+	// The task's number, read before its block is freed with its last
+	// worktree.
+	number, err := ports.Number(st.DB, ws.TaskID.Qid())
+	if err != nil {
+		return err
+	}
+	if err := scripts.Run("teardown", cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws, number)); err != nil {
 		return err // internal: teardown's error has no code
 	}
 	// A task's session stays while other repos are in it; only this repo's
@@ -440,8 +446,8 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	// Dev servers started outside the session (or that outlive it) would
 	// hold the block's ports. A task's number is shared, so its block is
 	// freed only with its last worktree.
-	if ws.Number > 0 && others == 0 {
-		stopListeners(ws.Number)
+	if number > 0 && others == 0 {
+		stopListeners(number)
 	}
 
 	// Deleting a worktree's files takes about a minute (node_modules), so

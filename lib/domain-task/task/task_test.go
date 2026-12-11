@@ -3,7 +3,9 @@ package task_test
 import (
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -459,16 +461,13 @@ func TestParentsAndAllReadEveryTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec("INSERT INTO port_block (task_id, number, assigned_at) VALUES (?, 4, ?)", string(c), sqlite.Now()); err != nil {
-		t.Fatal(err)
-	}
 	parents, err := task.Parents(st.DB)
 	if err != nil || len(parents) != 1 || parents[c] != p {
 		t.Errorf("Parents = %v, %v; want only C -> P", parents, err)
 	}
 	all, err := task.All(st.DB)
-	if err != nil || len(all) != 2 || all[c].ParentID != p || all[c].Number != 4 || all[p].Name != "P" {
-		t.Errorf("All = %+v, %v; want both tasks, C under P with number 4", all, err)
+	if err != nil || len(all) != 2 || all[c].ParentID != p || all[p].Name != "P" {
+		t.Errorf("All = %+v, %v; want both tasks, C under P", all, err)
 	}
 }
 
@@ -493,5 +492,99 @@ func TestAnInvalidNameIsUsage(t *testing.T) {
 	want := "invalid name 'a b': must contain only alphanumeric characters, hyphens, and underscores"
 	if err == nil || err.Error() != want {
 		t.Errorf("ValidateName(\"a b\") = %v, want %q", err, want)
+	}
+}
+
+func TestArchivedNeedsEveryWorktree(t *testing.T) {
+	archived := worktree.Worktree{Name: "a", Archived: true}
+	other := worktree.Worktree{Name: "b"}
+	cases := map[string]struct {
+		ws   []worktree.Worktree
+		want bool
+	}{
+		"no worktrees":        {nil, false},
+		"one archived of two": {[]worktree.Worktree{archived, other}, false},
+		"both archived":       {[]worktree.Worktree{archived, {Name: "b", Archived: true}}, true},
+	}
+	for name, c := range cases {
+		if got := task.Archived(c.ws); got != c.want {
+			t.Errorf("%s: Archived = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestInOldLayout(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks := filepath.Join(dir, "tasks")
+	inside := filepath.Join(tasks, "ENG-1", "backend")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(tasks, link); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct {
+		tasksDir, path string
+		want           bool
+	}{
+		"inside the tasks folder":             {tasks, inside, false},
+		"outside the tasks folder":            {tasks, filepath.Join(dir, "worktrees", "backend", "feat"), true},
+		"no path":                             {tasks, "", true},
+		"a symlinked tasks folder":            {link, inside, false},
+		"a path through the symlinked folder": {tasks, filepath.Join(link, "ENG-1", "backend"), false},
+	}
+	for name, c := range cases {
+		if got := task.InOldLayout(c.tasksDir, c.path); got != c.want {
+			t.Errorf("%s: InOldLayout(%q, %q) = %v, want %v", name, c.tasksDir, c.path, got, c.want)
+		}
+	}
+}
+
+// task reads only its own table: a port block, ports' table, changes
+// nothing it reads, and neither Task nor Worktree has a number.
+func TestTasksDontReadPortBlocks(t *testing.T) {
+	st := testStore(t)
+	w := mustAddOldLayout(t, st, newWorktree("backend", "feat"))
+	type reads struct {
+		got     *task.Task
+		all     map[task.ID]task.Task
+		members []*task.Worktree
+		listed  []*task.Worktree
+	}
+	read := func() reads {
+		t.Helper()
+		got, err := task.GetTask(st, w.TaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, err := task.All(st.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		members, err := task.Members(st, w.TaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, err := task.List(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reads{got, all, members, listed}
+	}
+	without := read()
+	if _, err := st.DB.Exec("INSERT INTO port_block (task_id, number, assigned_at) VALUES (?, 4, ?)", string(w.TaskID), sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if with := read(); !reflect.DeepEqual(with, without) {
+		t.Errorf("with a port block the task reads %+v, want %+v as without", with, without)
+	}
+	for _, v := range []any{task.Task{}, task.Worktree{}} {
+		if _, ok := reflect.TypeOf(v).FieldByName("Number"); ok {
+			t.Errorf("%T has a Number field; the number is ports'", v)
+		}
 	}
 }

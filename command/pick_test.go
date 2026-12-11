@@ -158,7 +158,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	}
 	failed := func() bool { return state().Failed }
 
-	id, err := beginSetupRun(st, w)
+	id, _, err := beginSetupRun(st, w)
 	if err != nil {
 		t.Fatal(err)
 	}

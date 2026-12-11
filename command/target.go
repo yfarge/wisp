@@ -222,12 +222,9 @@ func currentTask(st *sqlite.Store, cfg *config.Config, cwd string) (*task.Task, 
 }
 
 // isOldLayout reports whether a worktree is from the old layout: its
-// path isn't under the tasks folder.
+// path isn't under the tasks folder (task.InOldLayout).
 func isOldLayout(cfg *config.Config, w *task.Worktree) bool {
-	if w.Path == "" {
-		return true
-	}
-	return !paths.Inside(paths.Real(w.Path), paths.Real(cfg.TasksDir))
+	return task.InOldLayout(cfg.TasksDir, w.Path)
 }
 
 // refuseOldLayout is the gate for the commands that change things: a

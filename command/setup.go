@@ -13,6 +13,7 @@ import (
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
@@ -116,7 +117,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 		if state, _ := setupStateOf(st, w); state == setupruns.Running {
 			return fmt.Errorf("%w for %s (wisp setup in a terminal)", setupruns.ErrRunning, w.Address())
 		}
-		id, err := beginSetupRun(st, w)
+		id, _, err := beginSetupRun(st, w)
 		if err != nil {
 			return err
 		}
@@ -137,12 +138,12 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 		return err
 	}
 	defer release()
-	id, err := beginSetupRun(st, w)
+	id, number, err := beginSetupRun(st, w)
 	if err != nil {
 		return err
 	}
 	started := time.Now()
-	r, err := setupruns.Execute(st, id, cmds, setupEnv(cfg, w), os.Stdout)
+	r, err := setupruns.Execute(st, id, cmds, setupEnv(cfg, w, number), os.Stdout)
 	if err != nil {
 		return err
 	}
@@ -190,8 +191,14 @@ func runInWindow(id int64, name string) error {
 	if err := refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(w.TaskID)}); err != nil {
 		return err
 	}
+	// The run's number is the task's, which Begin gave it before the window
+	// opened; this process reads it from ports.
+	number, err := ports.Number(st.DB, w.TaskID.Qid())
+	if err != nil {
+		return err
+	}
 	cmds := cfg.SetupFor(w.Repo)
-	env := setupEnv(cfg, w)
+	env := setupEnv(cfg, w, number)
 
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Address())
 	tmuxPane := os.Getenv("TMUX_PANE")
@@ -238,7 +245,7 @@ func runInWindow(id int64, name string) error {
 			setStatus(status.None, "")
 			return errs.Quiet(errs.Internal)
 		}
-		if id, err = beginSetupRun(st, w); err != nil {
+		if id, _, err = beginSetupRun(st, w); err != nil {
 			return err
 		}
 	}
@@ -286,27 +293,28 @@ func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) (int64, 
 	if len(cfg.SetupFor(w.Repo)) == 0 {
 		return 0, nil
 	}
-	return beginSetupRun(st, w)
+	id, _, err := beginSetupRun(st, w)
+	return id, err
 }
 
-// setupTarget is the worktree as the setup runs see it.
+// setupTarget is the worktree as the setup runs see it. Begin fills in
+// its number.
 func setupTarget(w *task.Worktree) *setupruns.Target {
-	return &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path, Number: w.Number}
+	return &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path}
 }
 
-// beginSetupRun records a setup run for w. It copies the number the run
-// assigned back to w, which setupEnv reads for WISP_NUMBER. The new run
-// starts with no status, so the earlier runs' statuses go: a failed run's
-// needs you would otherwise stay behind it.
-func beginSetupRun(st *sqlite.Store, w *task.Worktree) (int64, error) {
+// beginSetupRun records a setup run for w, and returns it with the number
+// Begin gave w's task, which setupEnv passes on as WISP_NUMBER. The new
+// run starts with no status, so the earlier runs' statuses go: a failed
+// run's needs you would otherwise stay behind it.
+func beginSetupRun(st *sqlite.Store, w *task.Worktree) (id int64, number int, err error) {
 	t := setupTarget(w)
-	id, err := setupruns.Begin(st, t)
+	id, err = setupruns.Begin(st, t)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	w.Number = t.Number
 	logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(st, id))
-	return id, nil
+	return id, t.Number, nil
 }
 
 func openSetupWindow(w *task.Worktree, id int64) error {
@@ -314,28 +322,28 @@ func openSetupWindow(w *task.Worktree, id int64) error {
 	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.Path, cmd, passThroughEnv())
 }
 
-func setupEnv(cfg *config.Config, w *task.Worktree) scripts.Env {
+// setupEnv is what setup, teardown and hook scripts run in: number is the
+// task's, from ports.
+func setupEnv(cfg *config.Config, w *task.Worktree, number int) scripts.Env {
 	return scripts.Env{
 		Name:          w.Name,
 		Repo:          w.Repo,
 		WorktreePath:  w.Path,
 		SessionName:   w.SessionName(),
 		Exec:          cfg.Exec,
-		Number:        w.Number,
+		Number:        number,
 		TaskQID:       string(w.TaskID),
 		TaskDisplayID: w.TaskID.DisplayID(),
 	}
 }
 
-// sessionEnv is what a session carries in its environment. A task's
-// worktrees share its number.
-func sessionEnv(members []*task.Worktree) map[string]string {
-	for _, w := range members {
-		if w.Number > 0 {
-			return map[string]string{"WISP_NUMBER": strconv.Itoa(w.Number)}
-		}
+// sessionEnv is what a task's session carries in its environment: its
+// number, from ports. A task with none (0) gets nothing.
+func sessionEnv(number int) map[string]string {
+	if number == 0 {
+		return nil
 	}
-	return nil
+	return map[string]string{"WISP_NUMBER": strconv.Itoa(number)}
 }
 
 // passThroughEnv carries the variables that point wisp at its state into a

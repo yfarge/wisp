@@ -62,9 +62,13 @@ func RunInfo(args []string) error {
 	if t.Task.Folder != "" {
 		row("folder", t.Task.Folder)
 	}
-	row("number", numberLine(t.Task.Number))
+	number, err := ports.Number(st.DB, t.Task.ID.Qid())
+	if err != nil {
+		return err
+	}
+	row("number", numberLine(number))
 	var state []string
-	if allArchived(t.Members) {
+	if task.Archived(worktreeRows(t.Members)) {
 		state = append(state, "archived")
 	}
 	if refuseOldLayout(cfg, t) != nil {
@@ -160,14 +164,13 @@ func worktreeInfo(st *sqlite.Store, w *task.Worktree, row func(k, v string)) {
 	}
 }
 
-// allArchived reports whether a task is archived: every worktree is.
-func allArchived(members []*task.Worktree) bool {
-	for _, w := range members {
-		if !w.Archived {
-			return false
-		}
+// worktreeRows is each worktree's own record, as task.Archived takes it.
+func worktreeRows(ws []*task.Worktree) []worktree.Worktree {
+	rows := make([]worktree.Worktree, len(ws))
+	for i, w := range ws {
+		rows[i] = w.WorktreeRow()
 	}
-	return len(members) > 0
+	return rows
 }
 
 // setupLine describes a setup run in the state setupStateOf gives it.

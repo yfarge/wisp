@@ -10,13 +10,12 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// Task is the container: a name, a folder, one tmux session and a port
-// number. Its worktrees are listed by Members.
+// Task is the container: a name, a folder and one tmux session. Its
+// worktrees are listed by Members; its number is ports' (ports.Number).
 type Task struct {
 	ID     ID
 	Name   string // its tmux session has the same name
 	Folder string
-	Number int    // WISP_NUMBER, from port_block; 0 until the first setup
 	About  string // the one-line outcome; empty until set
 
 	ParentID   ID        // the task this one was made under; "" for none
@@ -24,8 +23,7 @@ type Task struct {
 	DoneAt     time.Time // when it was marked; zero when not marked
 }
 
-// GetTask reads a task by its id. The number is read from ports' table,
-// port_block, until the composer (stage 5).
+// GetTask reads a task by its id.
 func GetTask(st *sqlite.Store, id ID) (*Task, error) {
 	t, err := oneTask(st, byIDParams(id))
 	if err == nil && t == nil {
@@ -35,8 +33,6 @@ func GetTask(st *sqlite.Store, id ID) (*Task, error) {
 }
 
 // FindTask reads a task by its name, which its tmux session is named after.
-// The number is read from ports' table, port_block, until the composer
-// (stage 5).
 func FindTask(st *sqlite.Store, name string) (*Task, error) {
 	t, err := oneTask(st, byNameParams(name))
 	if err == nil && t == nil {
@@ -47,8 +43,8 @@ func FindTask(st *sqlite.Store, name string) (*Task, error) {
 
 // oneTask reads the task that which names, nil when none has that id or
 // name.
-func oneTask(st *sqlite.Store, which db.TasksWithNumberParams) (*Task, error) {
-	rows, err := db.New(st.DB).TasksWithNumber(background, which)
+func oneTask(st *sqlite.Store, which db.TasksParams) (*Task, error) {
+	rows, err := db.New(st.DB).Tasks(background, which)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -105,7 +101,7 @@ func Exists(q sqlite.Tx, id ID) (bool, error) {
 	return n > 0, err
 }
 
-// All reads every task, by id, with its number.
+// All reads every task, by id.
 func All(q sqlite.Tx) (map[ID]Task, error) { return readTasks(q, allTasks) }
 
 // SetDone marks a task ready to remove, with the reason and the time; a

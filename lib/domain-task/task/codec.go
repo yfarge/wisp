@@ -7,11 +7,11 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// fromRow reads a task's row with its number. A NULL about, parent or done
-// reason reads as "", and a NULL done time as the zero time.
-func fromRow(r db.TasksWithNumberRow) Task {
+// fromRow reads a task's row. A NULL about, parent or done reason reads as
+// "", and a NULL done time as the zero time.
+func fromRow(r db.TasksRow) Task {
 	return Task{
-		ID: ID(r.ID), Name: r.Name, Folder: r.Folder, Number: int(r.Number), About: sqlite.Text(r.About),
+		ID: ID(r.ID), Name: r.Name, Folder: r.Folder, About: sqlite.Text(r.About),
 		ParentID: ID(sqlite.Text(r.ParentID)), DoneReason: sqlite.Text(r.DoneReason), DoneAt: sqlite.Time(r.DoneAt),
 	}
 }
@@ -44,14 +44,14 @@ func migrateNameParams(id ID, name string) db.SetMigrateNameParams {
 
 // byIDParams reads the task with this id. An empty id is still a filter,
 // which no task matches; only allTasks leaves the filters NULL.
-func byIDParams(id ID) db.TasksWithNumberParams {
-	return db.TasksWithNumberParams{ID: sqlite.Value(string(id))}
+func byIDParams(id ID) db.TasksParams {
+	return db.TasksParams{ID: sqlite.Value(string(id))}
 }
 
 // byNameParams reads the task with this name. An empty name matches no
 // task.
-func byNameParams(name string) db.TasksWithNumberParams {
-	return db.TasksWithNumberParams{Name: sqlite.Value(name)}
+func byNameParams(name string) db.TasksParams {
+	return db.TasksParams{Name: sqlite.Value(name)}
 }
 
 // doneParams sets a task's done mark: an empty reason and a zero time are

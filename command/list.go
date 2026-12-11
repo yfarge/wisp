@@ -89,6 +89,7 @@ func listTasks(cfg *config.Config, worktrees []*task.Worktree, now time.Time) []
 	var out []listTask
 	byID := map[task.ID]int{}
 	activity := map[task.ID]time.Time{}
+	rows := map[task.ID][]worktree.Worktree{}
 	for _, w := range worktrees {
 		i, ok := byID[w.TaskID]
 		if !ok {
@@ -96,13 +97,13 @@ func listTasks(cfg *config.Config, worktrees []*task.Worktree, now time.Time) []
 			if folder == "" {
 				folder = w.Path
 			}
-			out = append(out, listTask{id: w.TaskID, Name: w.SessionName(), Folder: folder, Archived: true, Live: tmux.SessionExists(w.SessionName())})
+			out = append(out, listTask{id: w.TaskID, Name: w.SessionName(), Folder: folder, Live: tmux.SessionExists(w.SessionName())})
 			i = len(out) - 1
 			byID[w.TaskID] = i
 		}
 		t := &out[i]
 		t.Repos = append(t.Repos, listRepo{Repo: w.RepoName, Path: w.Path, Branch: worktree.Branch(w.Path), Missing: !worktree.IsWorktree(w.Path)})
-		t.Archived = t.Archived && w.Archived
+		rows[w.TaskID] = append(rows[w.TaskID], w.WorktreeRow())
 		t.old = t.old || isOldLayout(cfg, w)
 		latest := w.LastActivity
 		if !t.Live && !w.Archived {
@@ -116,6 +117,7 @@ func listTasks(cfg *config.Config, worktrees []*task.Worktree, now time.Time) []
 	}
 	for id, i := range byID {
 		t := &out[i]
+		t.Archived = task.Archived(rows[id])
 		t.Dormant = !t.Archived && task.Dormant(now, task.DormantAfter, t.Live, activity[id], time.Time{})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })

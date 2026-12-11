@@ -277,20 +277,19 @@ func (q *Queries) TaskParents(ctx context.Context) ([]TaskParentsRow, error) {
 	return items, nil
 }
 
-const tasksWithNumber = `-- name: TasksWithNumber :many
-SELECT id, name, folder, about, parent_id, done_reason, done_at,
-  CAST(COALESCE((SELECT number FROM port_block WHERE port_block.task_id = task.id), 0) AS INTEGER) AS number
+const tasks = `-- name: Tasks :many
+SELECT id, name, folder, about, parent_id, done_reason, done_at
 FROM task
 WHERE (id = ?1 OR ?1 IS NULL)
   AND (name = ?2 OR ?2 IS NULL)
 `
 
-type TasksWithNumberParams struct {
+type TasksParams struct {
 	ID   sql.NullString
 	Name sql.NullString
 }
 
-type TasksWithNumberRow struct {
+type TasksRow struct {
 	ID         string
 	Name       string
 	Folder     string
@@ -298,22 +297,20 @@ type TasksWithNumberRow struct {
 	ParentID   sql.NullString
 	DoneReason sql.NullString
 	DoneAt     sql.NullString
-	Number     int64
 }
 
-// A task's number is read from ports' table, port_block, until the composer
-// (stage 5). id and name are optional filters: with neither it reads every
-// task. Each is written col = narg before narg IS NULL, so sqlc types the
-// parameter from the column.
-func (q *Queries) TasksWithNumber(ctx context.Context, arg TasksWithNumberParams) ([]TasksWithNumberRow, error) {
-	rows, err := q.db.QueryContext(ctx, tasksWithNumber, arg.ID, arg.Name)
+// id and name are optional filters: with neither it reads every task. Each
+// is written col = narg before narg IS NULL, so sqlc types the parameter
+// from the column.
+func (q *Queries) Tasks(ctx context.Context, arg TasksParams) ([]TasksRow, error) {
+	rows, err := q.db.QueryContext(ctx, tasks, arg.ID, arg.Name)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []TasksWithNumberRow{}
+	items := []TasksRow{}
 	for rows.Next() {
-		var i TasksWithNumberRow
+		var i TasksRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
@@ -322,7 +319,6 @@ func (q *Queries) TasksWithNumber(ctx context.Context, arg TasksWithNumberParams
 			&i.ParentID,
 			&i.DoneReason,
 			&i.DoneAt,
-			&i.Number,
 		); err != nil {
 			return nil, err
 		}
