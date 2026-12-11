@@ -289,3 +289,34 @@ func TestCancelOpensOnlyTheWindowsTheStopClosed(t *testing.T) {
 		t.Errorf("steps called %q, want none", r.f.called())
 	}
 }
+
+// New work in any repo, not only the first, is a conflict at the pivot:
+// a teardown that writes into frontend's worktree undoes the whole
+// remove, so neither worktree is trashed and the session comes back.
+func TestATeardownThatWritesInASecondRepoUndoesTheRemove(t *testing.T) {
+	r := newRig(t)
+	tmuxServer(t, r)
+	x := r.makeTask("X", "backend", "frontend")
+	r.openSession(x)
+	in := r.input(x, "backend", "frontend")
+	in.Running = true
+	in.Targets[1].Teardown = []string{"echo dump > teardown.out"}
+
+	got, err := r.remove(asUser, in)
+	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed || !strings.Contains(err.Error(), "X/frontend has 1 uncommitted change") {
+		t.Fatalf("remove = %v, state %s; want frontend's conflict, failed", err, got.State)
+	}
+	if want := []string{"snapshot as user", "resume as user"}; !reflect.DeepEqual(r.f.called(), want) {
+		t.Errorf("steps called %q, want %q", r.f.called(), want)
+	}
+	if session.Tagged(x.id.Qid()) == "" {
+		t.Error("X's session didn't come back")
+	}
+	r.kept(x, "backend", "frontend")
+	if len(r.trashed()) != 0 {
+		t.Errorf("the trash holds %q", r.trashed())
+	}
+	if !exists(filepath.Join(x.worktrees["frontend"].Path, "teardown.out")) {
+		t.Error("teardown's file is gone")
+	}
+}

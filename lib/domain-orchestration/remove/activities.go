@@ -332,9 +332,12 @@ type trashOutput struct {
 
 // trashIt moves a worktree into the trash (trash.Worktree), checking its
 // unsaved work again unless forced: work done since wisp remove checked,
-// teardown's included, is a conflict, which at the pivot undoes the run.
-// Where the trash refuses it, the worktree is removed where it is. It
-// says the purge deletes its files. Its probe: the path is gone.
+// teardown's included, is a conflict. At the pivot, the first trash, it
+// checks every target's worktree before moving any, so new work in any
+// of them undoes the run; a later trash checks its own again, and work
+// that appears after the pivot parks the run. Where the trash refuses
+// it, the worktree is removed where it is. It says the purge deletes its
+// files. Its probe: the path is gone.
 func trashIt() activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -346,6 +349,13 @@ func trashIt() activity.Def {
 			in := a.In
 			if err := mayRemove(ctx, in); err != nil {
 				return nil, err
+			}
+			if !in.Force && t.Worktree.ID == in.Targets[0].Worktree.ID {
+				for _, o := range in.Targets {
+					if err := worktree.RefuseUnsaved(o.Worktree.Path, o.Address, in.AllowUnpushed); err != nil {
+						return nil, err
+					}
+				}
 			}
 			entry, err := trash.Worktree(ctx, in.TaskID.Qid(), t.Worktree, t.Address, in.TrashDir, in.Force, in.AllowUnpushed, time.Now())
 			if err != nil {
