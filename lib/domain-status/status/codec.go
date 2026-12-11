@@ -21,13 +21,16 @@ type record struct {
 	seen   bool
 }
 
-// fromStatusRow reads a status row. A NULL reason reads as "", and a NULL
-// owner column as no agent or run.
+// fromStatusRow reads a status row. A NULL reason reads as "", a NULL owner
+// column as no agent or run, and a since that isn't a time as the zero time,
+// as before sqlc.
 func fromStatusRow(r db.Status) record {
-	return record{
+	rec := record{
 		owner:  owner{agentID: agent.ID(sqlite.Text(r.AgentID)), runID: r.SetupRunID.Int64},
-		status: Status(r.Status), reason: sqlite.Text(r.Reason), since: sqlite.Time(sqlite.NullText(r.Since)), seen: r.Seen,
+		status: Status(r.Status), reason: sqlite.Text(r.Reason), seen: r.Seen,
 	}
+	rec.since, _ = sqlite.ParseTime(r.Since)
+	return rec
 }
 
 // insertParams is a new status row. The owner it doesn't have, and an empty
@@ -74,11 +77,13 @@ func historyParams(o owner, e Event) db.InsertHistoryParams {
 // fromHistoryRow reads a status_history row as an event. A NULL column reads
 // as "", and an at that isn't a time as the zero time.
 func fromHistoryRow(r db.StatusHistory) Event {
-	return Event{
-		PaneID: pane.ID(sqlite.Text(r.PaneID)), At: sqlite.Time(sqlite.NullText(r.At)),
-		From: Status(sqlite.Text(r.FromStatus)), To: Status(sqlite.Text(r.ToStatus)),
+	e := Event{
+		PaneID: pane.ID(sqlite.Text(r.PaneID)),
+		From:   Status(sqlite.Text(r.FromStatus)), To: Status(sqlite.Text(r.ToStatus)),
 		Reason: sqlite.Text(r.Reason), Source: r.Origin,
 	}
+	e.At, _ = sqlite.ParseTime(r.At)
+	return e
 }
 
 // fromPaneRow reads a pane and its status. A pane with no status reads with
@@ -97,10 +102,12 @@ func fromPaneRow(r db.PanesRow) *Pane {
 }
 
 // fromWaitingRow reads a pane waiting on you as a queue entry of one pane.
-// A NULL reason reads as "".
+// A NULL reason reads as "", and a since that isn't a time as the zero time.
 func fromWaitingRow(r db.WaitingRow) Entry {
-	return Entry{
+	e := Entry{
 		Session: r.TmuxName, Status: Status(r.Status), Reason: sqlite.Text(r.Reason),
-		Since: sqlite.Time(sqlite.NullText(r.Since)), Count: 1, TmuxPane: sqlite.Text(r.TmuxPane),
+		Count: 1, TmuxPane: sqlite.Text(r.TmuxPane),
 	}
+	e.Since, _ = sqlite.ParseTime(r.Since)
+	return e
 }

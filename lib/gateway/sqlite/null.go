@@ -34,10 +34,16 @@ func NullTime(t time.Time) sql.NullString {
 	return NullText(Stamp(t))
 }
 
+// ParseTime reads a time column written by Stamp, the way to read a NOT NULL
+// one. Time reads a nullable one.
+func ParseTime(s string) (time.Time, error) {
+	return time.Parse(time.RFC3339Nano, s)
+}
+
 // Time reads a nullable time column. NULL, empty text and text that isn't a
 // time all read as the zero time.
 func Time(n sql.NullString) time.Time {
-	t, err := time.Parse(time.RFC3339Nano, Text(n))
+	t, err := ParseTime(Text(n))
 	if err != nil {
 		return time.Time{}
 	}

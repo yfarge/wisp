@@ -17,7 +17,7 @@ func fromRow(r db.Worktree) (Worktree, error) {
 		Archived: r.Archived, Adopted: r.Adopted, Missing: r.Missing,
 		LastActivity: sqlite.Time(r.LastActivityAt),
 	}
-	t, err := time.Parse(time.RFC3339Nano, r.CreatedAt)
+	t, err := sqlite.ParseTime(r.CreatedAt)
 	if err != nil {
 		return Worktree{}, fmt.Errorf("worktree %s: bad created_at %q", w.ID, r.CreatedAt)
 	}

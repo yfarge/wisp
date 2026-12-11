@@ -48,3 +48,13 @@ func TestValueIsAlwaysValid(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTimeReadsStamp(t *testing.T) {
+	at := time.Date(2026, 3, 13, 9, 30, 0, 123456789, time.UTC)
+	if got, err := ParseTime(Stamp(at)); err != nil || !got.Equal(at) {
+		t.Errorf("ParseTime(Stamp(at)) = %v, %v; want %v", got, err, at)
+	}
+	if _, err := ParseTime("yesterday"); err == nil {
+		t.Error("ParseTime(\"yesterday\") succeeded, want an error")
+	}
+}

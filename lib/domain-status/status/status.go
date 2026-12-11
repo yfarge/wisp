@@ -469,7 +469,8 @@ func LastUsed(st *sqlite.Store, paneID pane.ID) time.Time {
 	if err != nil {
 		return time.Time{} // none, or unreadable, counts as never used
 	}
-	return sqlite.Time(sqlite.NullText(at))
+	t, _ := sqlite.ParseTime(at) // an at that isn't a time counts as never
+	return t
 }
 
 // ClearEarlierRuns deletes the statuses of the setup runs of runID's

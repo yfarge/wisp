@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"wisp/lib/common/qid"
 	"wisp/lib/common/timefmt"
@@ -38,7 +37,7 @@ func eventFromRow(r db.FindEventsRow) (Event, error) {
 		Kind: r.Kind, Task: r.Task, TaskID: qid.Qid(sqlite.Text(r.TaskID)), Repo: sqlite.Text(r.Repo),
 		Actor: Actor{Kind: r.Actor, Task: sqlite.Text(r.ActorTask), Pane: sqlite.Text(r.ActorPane)},
 	}
-	e.At, _ = time.Parse(time.RFC3339Nano, r.At)
+	e.At, _ = sqlite.ParseTime(r.At) // an at that isn't a time reads as the zero time, as the old code did
 	if r.Detail.Valid {
 		if err := json.Unmarshal([]byte(r.Detail.String), &e.Detail); err != nil {
 			return Event{}, fmt.Errorf("a %s event's detail: %v", e.Kind, err)

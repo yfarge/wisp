@@ -62,16 +62,19 @@ func infoFromRow(r db.ConversationOfPaneRow) Info {
 }
 
 // listedFromRow reads a listed pane. A NULL reason or conversation column
-// reads as "", and a NULL recap_at as the zero time.
+// reads as "", a NULL recap_at as the zero time, and a since that isn't a
+// time as the zero time, as before sqlc.
 func listedFromRow(r db.ListedPanesRow) Listed {
-	return Listed{
+	l := Listed{
 		ID: pane.ID(r.ID), SessionID: qid.Qid(r.SessionID), TmuxPane: sqlite.Text(r.TmuxPane),
 		Window: sqlite.Text(r.Window), Agent: r.Harness, Status: r.Status, Reason: sqlite.Text(r.Reason),
-		StatusSince: sqlite.Time(sqlite.NullText(r.Since)), Seen: r.Seen,
+		Seen: r.Seen,
 		Info: Info{
 			SessionID: sqlite.Text(r.ConversationSessionID), TranscriptPath: sqlite.Text(r.TranscriptPath),
 			Title: sqlite.Text(r.Name), Recap: sqlite.Text(r.Recap), RecapAt: sqlite.Time(r.RecapAt),
 			LastPrompt: sqlite.Text(r.LastPrompt), LastReply: sqlite.Text(r.LastReply),
 		},
 	}
+	l.StatusSince, _ = sqlite.ParseTime(r.Since)
+	return l
 }

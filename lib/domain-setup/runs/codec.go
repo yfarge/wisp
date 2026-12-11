@@ -13,15 +13,15 @@ import (
 
 // fromRow reads a run's row. A NULL pane_id reads as "", a NULL
 // lockfile_hashes as no hashes, and a started_at or finished_at that isn't a
-// time as the zero time.
+// time as the zero time: the old code ignored that error too.
 func fromRow(r db.SetupRun) Run {
 	run := Run{
 		ID: r.ID, WorktreeID: worktree.ID(r.WorktreeID), PaneID: pane.ID(sqlite.Text(r.PaneID)),
 		LogPath: r.LogPath, LockfileHashes: map[string]string{},
 	}
-	run.StartedAt, _ = time.Parse(time.RFC3339Nano, r.StartedAt)
+	run.StartedAt, _ = sqlite.ParseTime(r.StartedAt)
 	if r.FinishedAt.Valid {
-		t, _ := time.Parse(time.RFC3339Nano, r.FinishedAt.String)
+		t, _ := sqlite.ParseTime(r.FinishedAt.String)
 		run.FinishedAt = &t
 	}
 	if r.ExitCode.Valid {
