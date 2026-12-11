@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,18 +47,32 @@ func RunInfo(args []string) error {
 	if err != nil {
 		return errs.New(errs.Internal, "reading %s: %w", t.Name(), err)
 	}
+	it, err := infoItem(view.Assemble(f, time.Now()), t)
+	if err != nil {
+		return err
+	}
 	only := ""
 	if t.Worktree != nil {
 		only = string(t.Worktree.ID)
 	}
-	for _, it := range view.Assemble(f, time.Now()) {
-		if it.ID == string(t.Task.ID) {
-			printInfo(os.Stdout, it, only)
-			return nil
+	printInfo(os.Stdout, it, only)
+	return nil
+}
+
+// infoItem is the Item of t's task. lookupTarget found t before Gather
+// read items, so its task, or the worktree it names, may have been removed
+// in between: then it isn't found, as lookupTarget says.
+func infoItem(items []view.Item, t target) (view.Item, error) {
+	for _, it := range items {
+		if it.ID != string(t.Task.ID) {
+			continue
 		}
+		if t.Worktree != nil && !slices.ContainsFunc(it.Repos, func(r view.RepoRow) bool { return r.ID == string(t.Worktree.ID) }) {
+			return view.Item{}, errs.New(errs.NotFound, "%s has no %s worktree", t.Task.Name, t.Worktree.RepoName)
+		}
+		return it, nil
 	}
-	// The task was removed between finding it and gathering.
-	return errs.New(errs.NotFound, "no task called %s", t.Task.Name)
+	return view.Item{}, errs.New(errs.NotFound, "no task called %s", t.Task.Name)
 }
 
 // printInfo writes info's rows for it; only, when not empty, names the
