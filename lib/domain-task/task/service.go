@@ -256,6 +256,28 @@ func SetAboutIn(ctx context.Context, tx sqlite.Tx, id ID, about string) (old str
 	return t.About, nil
 }
 
+// RestoreAboutIn sets the task id's outcome line back to old in tx, but
+// only while it is still from, the line that replaced old: a line set
+// since is someone's newer one, and stays. It reports whether it set it.
+// It checks task/set-about on the task.
+func RestoreAboutIn(ctx context.Context, tx sqlite.Tx, id ID, from, old string) (bool, error) {
+	if err := check.Check(ctx, "task", "set-about", check.Facts{Task: string(id)}); err != nil {
+		return false, err
+	}
+	tasks, err := readTasks(tx, byIDParams(id))
+	if err != nil {
+		return false, err
+	}
+	t, ok := tasks[id]
+	if !ok || t.About != from {
+		return false, nil
+	}
+	if err := db.New(tx).SetAbout(background, aboutParams(id, old)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // SetArchivedIn archives every worktree of the task id in tx, or brings
 // them back; a task is archived when every worktree is. It checks
 // task/archive on the task.

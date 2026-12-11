@@ -325,6 +325,28 @@ func TestSetAboutInGivesTheOldLine(t *testing.T) {
 	}
 }
 
+// RestoreAboutIn sets the line back only while the task still has the
+// line it replaced: a newer one is yours, and stays.
+func TestRestoreAboutInKeepsANewerLine(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	if _, err := task.SetAboutIn(asUser, st.DB, p.TaskID, "the add's"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := task.RestoreAboutIn(asUser, st.DB, p.TaskID, "the add's", "before"); err != nil || !ok {
+		t.Errorf("RestoreAboutIn of the add's line = %v, %v; want restored", ok, err)
+	}
+	if _, err := task.SetAboutIn(asUser, st.DB, p.TaskID, "yours"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := task.RestoreAboutIn(asUser, st.DB, p.TaskID, "the add's", "before"); err != nil || ok {
+		t.Errorf("RestoreAboutIn over a newer line = %v, %v; want not restored", ok, err)
+	}
+	if old, _ := task.SetAboutIn(asUser, st.DB, p.TaskID, ""); old != "yours" {
+		t.Errorf("the line is %q, want yours kept", old)
+	}
+}
+
 func TestSetArchivedInSetsEveryMemberAndNoOther(t *testing.T) {
 	st := testStore(t)
 	p := mustCreate(t, st, planned("P", "", "backend", "frontend"))

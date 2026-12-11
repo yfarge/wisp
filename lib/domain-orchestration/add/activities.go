@@ -396,8 +396,9 @@ type aboutOutput struct {
 }
 
 // about sets the task's outcome line and records about_set, as wisp about
-// does. Its undo sets the old line back, and records that for a task it
-// didn't make.
+// does. Its undo sets the old line back while the line is still the one
+// the add set (task.RestoreAboutIn), and records that for a task it
+// didn't make; a line set since is newer, and stays.
 func about() activity.Def {
 	return activity.Def{
 		Kind: activity.Local,
@@ -426,10 +427,11 @@ func about() activity.Def {
 			if err != nil {
 				return err
 			}
-			if _, err := task.SetAboutIn(ctx, c.Tx, in.TaskID, out.Old); err != nil {
+			restored, err := task.RestoreAboutIn(ctx, c.Tx, in.TaskID, in.About, out.Old)
+			if err != nil {
 				return err
 			}
-			if in.New {
+			if in.New || !restored {
 				return nil
 			}
 			return log.RecordIn(ctx, c.Tx, aboutSet(in, out.Old))

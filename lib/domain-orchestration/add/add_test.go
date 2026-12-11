@@ -558,6 +558,35 @@ func TestAFailedCheckoutParksSayingWhatItFound(t *testing.T) {
 	}
 }
 
+// The undo of a join puts the task's outcome line back only while it is
+// still the one the add set: a line you set since is yours, and stays.
+func TestUndoKeepsAnOutcomeLineSetSince(t *testing.T) {
+	r := newRig(t)
+	p := r.newTask("P", "backend")
+	p.About = "before"
+	r.made(p)
+	in := r.join(p, "frontend")
+	in.About = "the add's"
+	r.fail = func(_, name string) error {
+		switch name {
+		case "settings":
+			_, err := task.SetAboutIn(actor.With(context.Background(), asUser), r.st.DB, p.TaskID, "yours")
+			return err
+		case "windows":
+			return errs.New(errs.Conflict, "failpoint: add/windows found a conflict")
+		}
+		return nil
+	}
+
+	got, err := r.add(asUser, in)
+	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed {
+		t.Fatalf("add = %v, state %s, reason %q; want the failpoint's conflict, failed", err, got.State, got.Reason)
+	}
+	if x, err := task.FindTask(r.st, "P"); err != nil || x == nil || x.About != "yours" {
+		t.Errorf("P = %+v, %v; want your outcome line kept", x, err)
+	}
+}
+
 // A failed checkout undoes the add: what each done activity made goes,
 // and so does the failed checkout's own worktree, which its probe finds.
 func TestAFailedCheckoutIsUndone(t *testing.T) {
