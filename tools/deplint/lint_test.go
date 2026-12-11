@@ -108,7 +108,7 @@ func TestDashNoneAllowsNothing(t *testing.T) {
 func TestSameUnitAlwaysAllowed(t *testing.T) {
 	root := allow(map[string][]string{"scripts": {"-"}, "apps/cli": {"-"}})
 	pkgs := []Package{
-		pkg("wisp/scripts/setup", "wisp/scripts/x"),
+		pkg("wisp/scripts/sub", "wisp/scripts/x"),
 		pkg("wisp/scripts/x"),
 		pkg("wisp/apps/cli/sub", "wisp/apps/cli"),
 		pkg("wisp/apps/cli"),

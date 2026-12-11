@@ -289,7 +289,7 @@ Examples:
   wisp add my-feature main         # branch off main (origin's, fetched first)
   wisp remove my-feature           # tear down the task
   wisp add ENG-1 --repos backend,frontend   # a task across two repos
-  wisp rename ENG-1 ENG-2 --branch       # after wisp archive ENG-1
+  wisp rename ENG-1 ENG-2 --branch         # after wisp archive ENG-1
   wisp resume my-feature           # switch to it, rebuilding it if needed
   wisp resume --all                # after a reboot: every session, each agent in its conversation
   wisp list                        # show all tasks

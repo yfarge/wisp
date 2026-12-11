@@ -17,9 +17,9 @@ func TestCompleteOffersCommandsThenNames(t *testing.T) {
 		{"ws re", []string{"remove", "rename", "resume"}},
 		{"wisp resume ", names},
 		{"wisp resume b", []string{"backend/bench", "bench"}},
-		{"ws -v archive CO", []string{"ENG-1", "ENG-1/backend"}},
+		{"ws -v archive EN", []string{"ENG-1", "ENG-1/backend"}},
 		{"wisp rename ENG-1 ", nil}, // the new name is yours to type
-		{"wisp add ", nil},             // a new name
+		{"wisp add ", nil},          // a new name
 		{"wisp remove bench --f", []string{"--force"}},
 		{"wisp list ", nil},
 		{"wisp import --", []string{"--dry-run"}},
