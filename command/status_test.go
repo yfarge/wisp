@@ -983,3 +983,50 @@ func TestExplainATaskWithNoPanesIsNotFound(t *testing.T) {
 	st.Close()
 	codeErr(t, RunExplain([]string{"A"}), errs.NotFound, "no panes recorded for A")
 }
+
+// withStdin gives the test a stdin of text, as Claude Code gives a hook
+// its event's JSON.
+func withStdin(t *testing.T, text string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stdin")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old; f.Close() })
+}
+
+// A status problem must not get in the agent's way: wisp hook fails only
+// on its usage.
+func TestHookOnlyFailsOnItsUsage(t *testing.T) {
+	isolatedState(t)
+	usageErr(t, RunHook(nil), "usage: wisp hook claude <event>")
+
+	withStdin(t, "{}")
+	if err := RunHook([]string{"claude", "Stop"}); err != nil {
+		t.Errorf("RunHook with no $TMUX_PANE = %v, want nil", err)
+	}
+
+	// A file where the state folder should be: wisp.db can't be opened.
+	notAFolder := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(notAFolder, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", notAFolder)
+	t.Setenv("TMUX_PANE", "%1")
+	withStdin(t, "{}")
+	if err := RunHook([]string{"claude", "Stop"}); err != nil {
+		t.Errorf("RunHook with a state folder that can't be opened = %v, want nil", err)
+	}
+}
+
+func TestPaneStatusOutsideAPaneIsNotFound(t *testing.T) {
+	isolatedState(t)
+	codeErr(t, RunPane([]string{"status", "working"}), errs.NotFound, "not in a tmux pane (no $TMUX_PANE); pass --pane")
+	codeErr(t, RunPane([]string{"set-resume", "--", "claude"}), errs.NotFound, "not in a tmux pane (no $TMUX_PANE); run set-resume from the agent's pane")
+}

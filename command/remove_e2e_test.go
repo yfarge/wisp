@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -87,6 +88,16 @@ func TestAFailedRemoveFromInsideTheSessionIsLoggedAndShown(t *testing.T) {
 		out, _ := s.try(s.home, "tmux", "-L", s.sock, "show-messages")
 		return strings.Contains(out, "couldn't remove feat/backend")
 	})
+	// tmux is told before main.go writes the error, so wait for its line.
+	var lines []string
+	s.waitFor("the error as cleanup.log's last line", func() bool {
+		b, _ := exec.Command("cat", log).Output()
+		lines = strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+		return strings.HasPrefix(lines[len(lines)-1], "wisp: ")
+	})
+	if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, " removing feat/backend") }) {
+		t.Errorf("cleanup.log lacks the worktree's \"<time> removing feat/backend\" line:\n%s", strings.Join(lines, "\n"))
+	}
 	if !s.hasRecord(s.path("worktrees/feat/backend")) {
 		t.Error("the record went, though the hook failed")
 	}

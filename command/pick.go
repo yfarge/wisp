@@ -13,6 +13,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"wisp/lib/common/errs"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	setupruns "wisp/lib/domain-setup/runs"
@@ -27,25 +28,31 @@ import (
 // pickSession is the hidden session the always-running picker lives in.
 const pickSession = "_wisp"
 
+const pickUsage = "usage: wisp pick [--serve]"
+
 // RunPick is `wisp pick [--serve]`. With --serve it runs for good in the
 // _wisp session, shown by prefix + s; without, it runs once in the current
 // tmux pane.
-func RunPick(args []string) {
+func RunPick(args []string) error {
 	args, serve := takeFlag(args, "--serve")
 	if len(args) > 0 {
-		fmt.Fprintln(os.Stderr, "usage: wisp pick [--serve]")
-		os.Exit(1)
+		return errs.UsageText(pickUsage)
 	}
 	if serve {
 		// prefix + s starts it, for you, even in a tmux server started
 		// under Claude Code; what it runs (remove, archive) is yours.
 		os.Unsetenv("CLAUDECODE")
 	}
-	exitOn(refuseAgent(caller(), "picker", "open", policycheck.Facts{}))
-	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
-		fatal("wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
+	if err := refuseAgent(caller(), "picker", "open", policycheck.Facts{}); err != nil {
+		return err
 	}
-	st := orExit(openStore())
+	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
+		return errs.New(errs.Usage, "wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
+	}
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
 
 	self := process.Self()
@@ -64,15 +71,16 @@ func RunPick(args []string) {
 		},
 	})
 	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if m.Restart() {
 		st.Close()
 		// The binary on disk is the newer wisp; run it in this process's place.
 		if err := process.ReplaceSelf(); err != nil {
-			fatal("restarting the picker: %v", err)
+			return errs.New(errs.Internal, "restarting the picker: %w", err)
 		}
 	}
+	return nil
 }
 
 // replacedSince reports whether the file at path is no longer the one

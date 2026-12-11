@@ -229,14 +229,13 @@ func recordClaude(st *sqlite.Store, target string, in claude.Input) {
 	}))
 }
 
+const setResumeUsage = "usage: wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear"
+
 // setResume is `wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>`
 // and `wisp pane set-resume --clear`, for agents to record their own resume
 // command.
-func setResume(target string, args []string) {
-	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear")
-		os.Exit(1)
-	}
+func setResume(target string, args []string) error {
+	usage := errs.UsageText(setResumeUsage)
 	clear := false
 	owner := 0
 	cwd, _ := os.Getwd()
@@ -247,12 +246,12 @@ func setResume(target string, args []string) {
 			clear = true
 		case "--pid", "--cwd":
 			if i+1 >= len(args) {
-				usage()
+				return usage
 			}
 			if args[i] == "--pid" {
 				n, err := strconv.Atoi(args[i+1])
 				if err != nil {
-					usage()
+					return usage
 				}
 				owner = n
 			} else {
@@ -263,47 +262,42 @@ func setResume(target string, args []string) {
 			cmd = args[i+1:]
 			i = len(args)
 		default:
-			usage()
+			return usage
 		}
 	}
 	if target == "" {
 		// No --pane here: without --pid the owner is found from the
 		// processes above this one, so set-resume runs inside the agent's pane.
-		fatal("not in a tmux pane (no $TMUX_PANE); run set-resume from the agent's pane")
+		return errs.New(errs.NotFound, "not in a tmux pane (no $TMUX_PANE); run set-resume from the agent's pane")
 	}
 	if !clear && len(cmd) == 0 {
-		usage()
+		return usage
 	}
 	st, err := quietStore()
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	defer st.Close()
 	p, err := registerPane(st, target)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if p.WsPane == "" {
-		return // not a wisp session
+		return nil // not a wisp session
 	}
 	if clear {
-		if err := agent.DeclineResume(st, pane.ID(p.WsPane)); err != nil {
-			fatal("%v", err)
-		}
-		return
+		return agent.DeclineResume(st, pane.ID(p.WsPane))
 	}
 	// A harness recording its own resume command is the pane's agent.
 	if _, err := agent.Start(st, pane.ID(p.WsPane), qid.Qid(p.WsSession), filepath.Base(cmd[0]), agent.SourceHook, ""); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if owner == 0 {
 		owner, _ = claudeh.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
 	}
-	if err := agent.SetResume(st, pane.ID(p.WsPane), agent.Resume{
+	return agent.SetResume(st, pane.ID(p.WsPane), agent.Resume{
 		Command: cmd, Cwd: cwd, OwnerPID: owner, OwnerStarted: startTimes([]int{owner})[owner],
-	}); err != nil {
-		fatal("%v", err)
-	}
+	})
 }
 
 // agentStart is an agent to start once its session is built.

@@ -1,15 +1,18 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
@@ -262,5 +265,68 @@ func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 	if ws[0].Name != "claude" || ws[0].Panes[0].Dir != folder ||
 		ws[1].Name != "backend:terminal" || ws[1].Panes[0].Dir != filepath.Join(folder, "backend", "sub") {
 		t.Errorf("snapshot windows after the move = %+v", ws)
+	}
+}
+
+func TestTellMigrateFailedGoesBackThenShows(t *testing.T) {
+	isolatedState(t)
+	text := fmt.Sprintf("wisp: couldn't migrate: backend/feat: boom (log: %s)", migrateLog())
+	for _, tc := range []struct {
+		clients []string
+		want    []string
+	}{
+		{[]string{"c1", "c2"}, []string{"back", "show c1: " + text, "show c2: " + text}},
+		{nil, []string{"back", "show : " + text}},
+	} {
+		var calls []string
+		back := func() { calls = append(calls, "back") }
+		show := func(client, text string) error {
+			calls = append(calls, "show "+client+": "+text)
+			return errors.New("no such client") // the others are still told
+		}
+
+		tellMigrateFailed(errors.New("backend/feat: boom"), tc.clients, back, show)
+
+		if !slices.Equal(calls, tc.want) {
+			t.Errorf("clients %q: calls\n%q\nwant\n%q", tc.clients, calls, tc.want)
+		}
+	}
+}
+
+func TestMigrateLockHeldIsAConflict(t *testing.T) {
+	isolatedState(t)
+	held, err := migrateLock(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	_, err = migrateLock(false)
+
+	codeErr(t, err, errs.Conflict, "a wisp migrate is already running (it may be moving the task you ran it from); run it again once it's done")
+}
+
+// A step that fails is said on its own line, and once every step has run,
+// migrate says to run it again and exits 1, with nothing more.
+func TestMigrateWithAFailedStepFailsQuietly(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	old := s.oldLone("backend", "feat")
+	s.oldSession("backend/feat", old)
+	os.RemoveAll(s.path("src/backend/.git/worktrees/feat")) // git can't follow the move: the step fails
+
+	stdout, stderr, code := s.wispSplit("migrate --yes", s.home, nil, "", "migrate", "--yes")
+
+	if code != 1 {
+		t.Errorf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
+	if len(lines) != 2 ||
+		!strings.HasPrefix(lines[0], "wisp: backend/feat: ") || !strings.Contains(lines[0], "can't find the backend repo") ||
+		lines[1] != "wisp: run wisp migrate again to finish what failed" {
+		t.Errorf("stderr:\n%s\nwant the step's failure, then only: wisp: run wisp migrate again to finish what failed", stderr)
+	}
+	if !exists(old) || !s.hasRecord(old) {
+		t.Error("the worktree or its record moved")
 	}
 }

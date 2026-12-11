@@ -345,6 +345,29 @@ The words in this README and in wisp's output map onto the code's types:
 
 "Workspace" is a retired word: don't use it in code, comments or messages. It survives only in the old migrations' SQL and in the old JSON folder that `wisp import` reads.
 
+### Errors and exit codes
+
+Code below the apps returns `errs` errors (`lib/common/errs`), each with a code (`usage`, `not_found`, `refused_for_agent`, `conflict` or `internal`; an error with none is `internal`), and never exits. Nothing outside `main.go`'s `main` calls `os.Exit`, `syscall.Exit` or the standard library's `log.Fatal*`; `TestOnlyMainExits` in `main_test.go` fails on a call that does.
+
+`main.go`'s `run` returns each command's error to `cli.Finish` in `apps/cli`, which prints the text on stderr and gives the exit code. Commands don't print their final error themselves. A `Plain` error (a usage text) prints as is, a `Quiet` one prints nothing because the command already said what failed, and any other prints as `wisp: <message>`. Plain and Quiet count only on the outermost error: an error that wraps one prints as `wisp: <message>`.
+
+Every failure exits 1, whatever its code:
+
+- 1 is what every failure exited with before codes existed, so nothing a script or the picker reads has changed.
+- Nothing reads more than zero or non-zero: the picker runs `wisp remove|archive|setup|resume|add` and reads only the failure and the last line of output, and tmux's `run-shell` shows "returned N" for any non-zero N.
+- 2 is Claude Code's "block". Go's `flag` package and shells exit 2 for bad usage, so a usage code of 2 would let a misconfigured `wisp hook` block an agent.
+- The code is still carried in every error, so telling callers apart later means changing one row of `apps/cli`'s table.
+
+The exits that aren't a command's error stay in `main.go`:
+
+- `wisp`, `wisp help`, `--help` and `-h` print the usage block on stdout and exit 0.
+- An unknown command prints `unknown command: <x>` and a blank line on stderr, then the usage block on stdout, and exits 1.
+- `_daemon` exits with `wispd.ExitCode` (0, 75 or 1), which launchd reads. 75 means "start me again".
+- `_hook` exits with the router's answer to Claude Code: 0 for the router's own failures, or a repo hook's own code, so a repo hook's 2 still blocks, as that repo meant.
+- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached (`hook`, `pane`, `status-line`, `snapshot`, `_notify`, `_watch-agent`, `_purge`, `_cleanup`, `_hook`, `_migrate` and `_daemon`, which moves nothing).
+
+Hooks never exit 2 except to pass on a repo hook's own answer. A panic in `wisp hook` exits 0 with the panic on stderr, so a bug in wisp can't block Claude Code; other commands keep Go's default for a panic.
+
 ### SQL and sqlc
 
 Every domain's SQL is in a `queries.sql` next to its code, and sqlc turns it into `internal/db`, which nobody edits. After a migration, regenerate in this order: write the migration, run `go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update` to rewrite `schema.sql`, then `mise exec sqlc@1.31.1 -- sqlc generate`. Commit what both write. `sqlc diff` must then exit 0.

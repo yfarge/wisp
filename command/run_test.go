@@ -1,12 +1,15 @@
 package command
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-task/task"
@@ -345,6 +348,60 @@ func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
 	if n := strings.Count(stderr, "wisp: "); n != 2 {
 		t.Errorf("stderr %q has %d wisp: lines, want 2", stderr, n)
 	}
+	e, ok := err.(*errs.Error)
+	if !ok || !e.Quiet || e.Code != errs.Internal {
+		t.Errorf("error %v (%T), want a quiet internal error", err, err)
+	}
+}
+
+func TestRemoveRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"
+	usageErr(t, RunRemove(nil), want)
+	usageErr(t, RunRemove([]string{"a", "b", "--force"}), want)
+}
+
+func TestCleanupOfABadIdIsUsage(t *testing.T) {
+	isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	usageErr(t, RunCleanup([]string{"--delete-branch"}), "usage: wisp _cleanup <worktree id>… [--delete-branch]")
+	codeErr(t, RunCleanup([]string{"nosuch"}), errs.Usage, "not a worktree id: nosuch")
+}
+
+func TestMigrateRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp migrate [--yes] [--name <old>=<new>]…"
+	usageErr(t, RunMigrate([]string{"--bogus"}), want)
+	usageErr(t, RunMigrate([]string{"--yes", "--name"}), want)
+}
+
+func TestMigrateTaskOfABadIdIsUsage(t *testing.T) {
+	isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	usageErr(t, RunMigrateTask(nil), "usage: wisp _migrate <task id> [client…]")
+	codeErr(t, RunMigrateTask([]string{"nosuch"}), errs.Usage, "not a task id: nosuch")
+}
+
+// Outside tmux the picker has nowhere to run. TMUX, WISP_TMUX_SOCKET and
+// tmux itself are gone, so a picker that went on couldn't reach the
+// developer's tmux server.
+func TestPickOutsideTmuxIsUsage(t *testing.T) {
+	isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("TMUX", "")
+	t.Setenv("WISP_TMUX_SOCKET", "")
+	t.Setenv("PATH", t.TempDir())
+	codeErr(t, RunPick(nil), errs.Usage, "wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
+}
+
+// A purge that fails says why in its log, so _purge fails with nothing
+// more to say.
+func TestPurgeThatFailsIsQuiet(t *testing.T) {
+	isolatedState(t)
+	old := purgeAll
+	purgeAll = func(*config.Config, io.Writer) error { return errors.New("can't delete") }
+	t.Cleanup(func() { purgeAll = old })
+	err := RunPurge(nil)
 	e, ok := err.(*errs.Error)
 	if !ok || !e.Quiet || e.Code != errs.Internal {
 		t.Errorf("error %v (%T), want a quiet internal error", err, err)

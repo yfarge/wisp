@@ -64,7 +64,7 @@ var moveFromWs = command.MoveFromWs
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 // run is wisp: it returns the process's exit code, which main exits with.
-// The rest of wisp stops calling os.Exit by the end of stage 4.
+// Nothing else in wisp exits; TestOnlyMainExits keeps it so.
 func run(args []string, stdout, stderr io.Writer) int {
 	filtered, verbose := takeVerbose(args)
 	log.Init(verbose)
@@ -92,7 +92,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "add":
 		err = command.RunAdd(rest)
 	case "remove":
-		command.RunRemove(rest)
+		err = command.RunRemove(rest)
 	case "resume":
 		err = command.RunResume(rest)
 	case "list":
@@ -100,9 +100,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "setup":
 		err = command.RunSetup(rest)
 	case "pane":
-		command.RunPane(rest)
+		err = command.RunPane(rest)
 	case "hook":
-		return guardHook(func() error { command.RunHook(rest); return nil }, stderr)
+		return guardHook(func() error { return command.RunHook(rest) }, stderr)
 	case "_notify":
 		err = command.RunNotify(rest)
 	case "_hook":
@@ -134,7 +134,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "_watch-agent":
 		err = command.RunWatchAgent(rest)
 	case "pick":
-		command.RunPick(rest)
+		err = command.RunPick(rest)
 	case "info":
 		err = command.RunInfo(rest)
 	case "import":
@@ -144,13 +144,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "completion":
 		err = command.RunCompletion(rest)
 	case "_purge":
-		command.RunPurge(rest)
+		err = command.RunPurge(rest)
 	case "migrate":
-		command.RunMigrate(rest)
+		err = command.RunMigrate(rest)
 	case "_cleanup":
-		command.RunCleanup(rest)
+		err = command.RunCleanup(rest)
 	case "_migrate":
-		command.RunMigrateTask(rest)
+		err = command.RunMigrateTask(rest)
 	case "daemon":
 		err = command.RunDaemon(rest)
 	case "_daemon":
