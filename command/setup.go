@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
@@ -330,7 +331,7 @@ func shellQuote(s string) string {
 func loadConfig() (*config.Config, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, fmt.Errorf("failed to load config: %w", err)
+		return nil, errs.New(errs.Internal, "failed to load config: %w", err)
 	}
 	return cfg, nil
 }

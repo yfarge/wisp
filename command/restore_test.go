@@ -626,6 +626,7 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { st.Close() })
 	for _, name := range []string{"A", "B"} {
 		folder := filepath.Join(home, "tasks", name)
 		w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(folder, "backend")}

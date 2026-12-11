@@ -7,9 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/lib/common/actor"
-	"wisp/lib/common/errs"
-	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -43,18 +40,6 @@ func TestLoadConfigSaysWhatFailed(t *testing.T) {
 	}
 	if errors.Unwrap(err) == nil {
 		t.Errorf("error %q doesn't wrap the config's own error", err)
-	}
-}
-
-func TestRefuseAgentReturnsTheRefusal(t *testing.T) {
-	err := refuseAgent(actor.Actor{Kind: actor.Agent}, "task", "archive", policycheck.Facts{Task: "P"})
-	var refusal *policycheck.Refusal
-	if !errors.As(err, &refusal) {
-		t.Fatalf("an agent with an empty scope: error %v (%T), want a *policycheck.Refusal", err, err)
-	}
-	codeErr(t, err, errs.RefusedForAgent, "agents can't archive a task: it stops every agent in the task; ask the user")
-	if err := refuseAgent(actor.Actor{Kind: actor.User}, "task", "archive", policycheck.Facts{Task: "P"}); err != nil {
-		t.Errorf("the user: %v, want nil", err)
 	}
 }
 

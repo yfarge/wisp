@@ -79,7 +79,7 @@ func RunDone(args []string) error {
 		return err
 	}
 	if err := eventlog.Record(tx, eventlog.Event{Kind: kind, Task: t.Task.Name, TaskID: t.Task.ID.Qid(), Actor: by, Detail: detail}); err != nil {
-		return fmt.Errorf("recording %s for %s: %w", kind, t.Task.Name, err)
+		return errs.New(errs.Internal, "recording %s for %s: %w", kind, t.Task.Name, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return err

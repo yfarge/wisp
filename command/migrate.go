@@ -513,8 +513,8 @@ func agentSkip(statuses []string) string {
 	return ""
 }
 
-// migrateSkip says why a step can't move now, or "", or what kept it from
-// telling.
+// migrateSkip says why a step can't move now, or "" when it can. Its error
+// is a failed lookup.
 func migrateSkip(st *sqlite.Store, cfg *config.Config, s migrateStep, statusOf func(*task.Worktree) []string) (string, error) {
 	first := s.Worktrees[0]
 	if reason := agentSkip(statusOf(first)); reason != "" {
@@ -537,9 +537,9 @@ func migrateSkip(st *sqlite.Store, cfg *config.Config, s migrateStep, statusOf f
 	if t, _ := findTask(st, s.Task); t != nil && t.ID != first.TaskID {
 		return fmt.Sprintf("a task called %s already exists: rename one first; %s", s.Task, rerunWith(s)), nil
 	}
-	if repo, err := isRepoName(st, s.Task); err != nil {
+	if isRepo, err := isRepoName(st, s.Task); err != nil {
 		return "", err
-	} else if repo {
+	} else if isRepo {
 		return fmt.Sprintf("%s is a repo's name, which a task can't have: rename it first; %s", s.Task, rerunWith(s)), nil
 	}
 	if reason := destinationTaken(s); reason != "" {

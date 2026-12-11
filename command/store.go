@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -28,7 +29,7 @@ func openStore() (*sqlite.Store, error) {
 		rep, err := task.Import(st, dir, worktree.IsWorktree, saveOldLayout(st), false)
 		if err != nil {
 			st.Close()
-			return nil, fmt.Errorf("importing old records from %s: %w", dir, err)
+			return nil, errs.New(errs.Internal, "importing old records from %s: %w", dir, err)
 		}
 		// MovedTo is "" when another wisp imported them while this one
 		// waited; that one reports, and adopts.

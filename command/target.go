@@ -71,18 +71,18 @@ func resolveTarget(st *sqlite.Store, cfg *config.Config, arg, cwd string) (targe
 			tg.Worktree = w
 			return tg, nil
 		}
-		if repo, err := isRepoName(st, arg); err != nil {
+		if isRepo, err := isRepoName(st, arg); err != nil {
 			return target{}, err
-		} else if repo {
+		} else if isRepo {
 			return target{}, errs.New(errs.NotFound, "%s has no %s worktree", cur.Name, arg)
 		}
 	}
 	if tg, ok, err := oldLayoutByName(st, arg); err != nil || ok {
 		return tg, err
 	}
-	if repo, err := isRepoName(st, arg); err != nil {
+	if isRepo, err := isRepoName(st, arg); err != nil {
 		return target{}, err
-	} else if repo {
+	} else if isRepo {
 		return target{}, errs.New(errs.NotFound, "you're not in a task; name one, as <task>/%s", arg)
 	}
 	return target{}, errs.New(errs.NotFound, "no task called %s", arg)
@@ -105,9 +105,9 @@ func resolveSlashed(st *sqlite.Store, arg, first, rest string) (target, error) {
 		}
 		return tg, nil
 	}
-	if repo, err := isRepoName(st, first); err != nil {
+	if isRepo, err := isRepoName(st, first); err != nil {
 		return target{}, err
-	} else if repo {
+	} else if isRepo {
 		if t, err := findTask(st, rest); err != nil {
 			return target{}, err
 		} else if t != nil {

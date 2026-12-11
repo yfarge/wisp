@@ -85,6 +85,7 @@ func stdoutOf(t *testing.T, f func()) string {
 }
 
 func TestReadCommandsRejectArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
 	usageErr(t, RunList([]string{"x"}), "usage: wisp list [--all] [--json]")
 	usageErr(t, RunInfo([]string{"a", "b"}), "usage: wisp info [<task>[/<repo>]]")
 	usageErr(t, RunExplain(nil), "usage: wisp explain <task | %N | pane id>")
@@ -97,6 +98,7 @@ func TestInfoOfAnUnknownTaskIsNotFound(t *testing.T) {
 }
 
 func TestWatchAgentWithBadArgumentsIsQuiet(t *testing.T) {
+	isolatedState(t)
 	err := RunWatchAgent([]string{"only", "two"})
 	e, ok := err.(*errs.Error)
 	if !ok || e.Code != errs.Usage || !e.Quiet {
@@ -105,6 +107,7 @@ func TestWatchAgentWithBadArgumentsIsQuiet(t *testing.T) {
 }
 
 func TestSmallWritersRejectArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
 	usageErr(t, RunAbout(nil), `usage: wisp about [<task>] "<outcome>" | wisp about [<task>] --clear`)
 	usageErr(t, RunDone(nil), `usage: wisp done [<task>] "<reason>" | wisp done [<task>] --clear`)
 	usageErr(t, RunTitle(nil), `usage: wisp title "<name>"`)
@@ -150,6 +153,14 @@ func TestInstallHooksSaysNothingMoreWhenItFails(t *testing.T) {
 	}
 	if strings.Contains(out, "now trusts") || strings.Contains(out, "the skill") {
 		t.Errorf("stdout %q, want no trust or skill line", out)
+	}
+	// The skill was installed and the folder trusted; only the lines were held back.
+	if _, err := os.Stat(skillPath(filepath.Join(home, ".claude"))); err != nil {
+		t.Errorf("the skill wasn't installed: %v", err)
+	}
+	state, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if err != nil || !strings.Contains(string(state), filepath.Join(home, "tasks")) {
+		t.Errorf("%s (%v), want it to trust %s", state, err, filepath.Join(home, "tasks"))
 	}
 }
 

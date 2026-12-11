@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-policy/policy"
 )
@@ -96,6 +98,14 @@ func TestRefuseAgentRefusesAgentsOnly(t *testing.T) {
 	} {
 		if got := refusal(c.by, c.f); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+		if c.want != "" {
+			err := refuseAgent(c.by, "task", "archive", c.f)
+			var r *policycheck.Refusal
+			if !errors.As(err, &r) {
+				t.Errorf("%s: error %v (%T), want a *policycheck.Refusal", c.name, err, err)
+			}
+			codeErr(t, err, errs.RefusedForAgent, c.want)
 		}
 	}
 }

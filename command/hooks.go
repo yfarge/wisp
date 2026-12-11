@@ -58,7 +58,7 @@ func RunInstallHooks(args []string) error {
 	}
 	updated, err := installHooks(old, process.Self(), remove)
 	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return errs.New(errs.Internal, "%s: %w", path, err)
 	}
 	// What happened to the skill, said after the settings' lines.
 	skillLine := ""
