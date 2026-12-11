@@ -146,11 +146,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "_purge":
 		command.RunPurge(rest)
 	case "migrate":
-		command.RunMigrate(rest)
+		err = command.RunMigrate(rest)
 	case "_cleanup":
 		err = command.RunCleanup(rest)
 	case "_migrate":
-		command.RunMigrateTask(rest)
+		err = command.RunMigrateTask(rest)
 	case "daemon":
 		err = command.RunDaemon(rest)
 	case "_daemon":

@@ -364,3 +364,17 @@ func TestCleanupOfABadIdIsUsage(t *testing.T) {
 	usageErr(t, RunCleanup([]string{"--delete-branch"}), "usage: wisp _cleanup <worktree id>… [--delete-branch]")
 	codeErr(t, RunCleanup([]string{"nosuch"}), errs.Usage, "not a worktree id: nosuch")
 }
+
+func TestMigrateRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp migrate [--yes] [--name <old>=<new>]…"
+	usageErr(t, RunMigrate([]string{"--bogus"}), want)
+	usageErr(t, RunMigrate([]string{"--yes", "--name"}), want)
+}
+
+func TestMigrateTaskOfABadIdIsUsage(t *testing.T) {
+	isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	usageErr(t, RunMigrateTask(nil), "usage: wisp _migrate <task id> [client…]")
+	codeErr(t, RunMigrateTask([]string{"nosuch"}), errs.Usage, "not a task id: nosuch")
+}

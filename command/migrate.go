@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-agent/harness/claude"
@@ -67,29 +68,36 @@ const migrateUsage = "usage: wisp migrate [--yes] [--name <old>=<new>]…"
 // task from the old layout into tasks_dir. Without --yes it prints the
 // plan and changes nothing. Each step can be cut short anywhere and the
 // next run finishes it; see migrateOne.
-func RunMigrate(args []string) {
+func RunMigrate(args []string) error {
 	args, yes := takeFlag(args, "--yes")
 	args, names, ok := takeValues(args, "--name")
 	if !ok || len(args) != 0 {
-		fmt.Fprintln(os.Stderr, migrateUsage)
-		os.Exit(1)
+		return errs.UsageText(migrateUsage)
 	}
-	exitOn(refuseAgent(caller(), "task", "migrate", policycheck.Facts{}))
-	st := orExit(openStore())
+	if err := refuseAgent(caller(), "task", "migrate", policycheck.Facts{}); err != nil {
+		return err
+	}
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	if yes {
-		// Held until this exits; the detached move of your own task waits
-		// for it.
+		// Held until this returns; the detached move of your own task
+		// waits for it.
 		lock, err := migrateLock(false)
 		if err != nil {
-			fatal("%v", err)
+			return err
 		}
 		defer lock.Close()
 	}
 	steps, err := migratePlanNamed(st, cfg, liveAgentStatuses(st), names)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	trash := oldTrashEntries(cfg)
 	if len(steps) == 0 && len(trash) == 0 {
@@ -99,7 +107,7 @@ func RunMigrate(args []string) {
 		if cfg.OldRoot != "" {
 			fmt.Printf("wisp: delete worktree_dir from %s\n", configPath())
 		}
-		return
+		return nil
 	}
 	own := ownTaskID(st)
 	printPlan(cfg, steps, own, trash)
@@ -107,7 +115,7 @@ func RunMigrate(args []string) {
 		all, _ := task.List(st)
 		printUnmanaged(cfg, unmanagedOld(cfg, all))
 		fmt.Println("wisp: wisp migrate --yes moves them")
-		return
+		return nil
 	}
 
 	cwd, _ := os.Getwd()
@@ -167,13 +175,16 @@ func RunMigrate(args []string) {
 		}
 		// The detached move plans again: the name it moves under is kept.
 		if err := task.SetMigrateName(st, first.TaskID, ownStep.Task); err != nil {
-			fatal("%v", err)
+			return err
 		}
-		spawnMigrate(*ownStep)
+		if err := spawnMigrate(*ownStep); err != nil {
+			return err
+		}
 	}
 	if failed > 0 {
-		os.Exit(1)
+		return errs.Quiet(errs.Internal) // each failure is said above
 	}
+	return nil
 }
 
 // isOwn reports whether a step stops the session this runs in (own is
@@ -271,7 +282,7 @@ func migrateLock(wait bool) (*os.File, error) {
 	if err := syscall.Flock(int(f.Fd()), how); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errors.New("a wisp migrate is already running (it may be moving the task you ran it from); run it again once it's done")
+			return nil, errs.New(errs.Conflict, "a wisp migrate is already running (it may be moving the task you ran it from); run it again once it's done")
 		}
 		return nil, err
 	}
@@ -1081,7 +1092,7 @@ func migrateLog() string { return stateLog("migrate.log") }
 // stop this process, so a detached one does it, as remove's cleanup does,
 // after this terminal switches away; it switches back once the task's
 // session is running again.
-func spawnMigrate(s migrateStep) {
+func spawnMigrate(s migrateStep) error {
 	session := runningSession(s.Worktrees[0])
 	args := []string{"_migrate", string(s.Worktrees[0].TaskID)}
 	client, err := tmux.DisplayMessage("", "#{client_name}")
@@ -1090,17 +1101,18 @@ func spawnMigrate(s migrateStep) {
 	}
 	if client != "" {
 		if err := tmux.SwitchToLast(""); err != nil {
-			fatal("couldn't switch away from %s to move it (%v); run wisp migrate from outside it", s.name(), err)
+			return errs.New(errs.Internal, "couldn't switch away from %s to move it (%w); run wisp migrate from outside it", s.name(), err)
 		}
 		args = append(args, client)
 	}
 	if err := spawnDetached(args, nil, migrateLog()); err != nil {
 		if client != "" && session != "" {
-			_ = tmux.SwitchClient(client, tmux.SessionTarget(session)) // the fatal below is the error that matters
+			_ = tmux.SwitchClient(client, tmux.SessionTarget(session)) // the error below is the one that matters
 		}
-		fatal("starting the move of %s: %v", s.name(), err)
+		return errs.New(errs.Internal, "starting the move of %s: %w", s.name(), err)
 	}
 	fmt.Printf("wisp: moving %s in the background; your terminal comes back to it (log: %s)\n", s.name(), migrateLog())
+	return nil
 }
 
 // spawnDetached starts this wisp with args in a session of its own, so it
@@ -1118,32 +1130,42 @@ func spawnDetached(args, env []string, logPath string) error {
 	return process.SpawnSelfDetached(args, env, logFile)
 }
 
+const migrateTaskUsage = "usage: wisp _migrate <task id> [client…]"
+
 // RunMigrateTask is the internal `_migrate <task id> [client…]`: migrate's
 // move of the task it ran in, detached, once that migrate has finished.
-// Nobody watches its log, so a failure also shows on the terminals, which
-// go back to the task. Only wisp migrate, which is the user's, starts it,
-// so it refuses an agent too.
-func RunMigrateTask(args []string) {
+// Nobody watches its log, so a failure to plan or move also shows on the
+// terminals, which go back to the task; a failure before then is only in
+// the log. Only wisp migrate, which is the user's, starts it, so it
+// refuses an agent too.
+func RunMigrateTask(args []string) error {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: wisp _migrate <task id> [client…]")
-		os.Exit(1)
+		return errs.UsageText(migrateTaskUsage)
 	}
-	exitOn(refuseAgent(caller(), "task", "migrate-one", policycheck.Facts{}))
+	if err := refuseAgent(caller(), "task", "migrate-one", policycheck.Facts{}); err != nil {
+		return err
+	}
 	// An argument that isn't a task's qid names no task: refuse it.
 	id, err := task.ParseID(args[0])
 	if err != nil {
-		fatal("not a task id: %s", args[0])
+		return errs.New(errs.Usage, "not a task id: %s", args[0])
 	}
 	clients := args[1:]
 	fmt.Printf("%s migrating %s\n", time.Now().Format(time.RFC3339), args[0])
 	lock, err := migrateLock(true)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	defer lock.Close()
-	st := orExit(openStore())
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	back := func() {
 		w, err := task.Members(st, id)
 		if err != nil || len(w) == 0 {
@@ -1157,19 +1179,10 @@ func RunMigrateTask(args []string) {
 			}
 		}
 	}
-	onFatal = func(msg string) {
-		back()
-		text := fmt.Sprintf("wisp: couldn't migrate: %s (log: %s)", msg, migrateLog())
-		if len(clients) == 0 {
-			_ = tmux.ShowMessageUntilKey("", text) // the failure is in the log too
-		}
-		for _, c := range clients {
-			_ = tmux.ShowMessageUntilKey(c, text) // the failure is in the log too
-		}
-	}
 	steps, err := migratePlan(st, cfg, liveAgentStatuses(st))
 	if err != nil {
-		fatal("%v", err)
+		tellMigrateFailed(err, clients, back, tmux.ShowMessageUntilKey)
+		return err
 	}
 	for _, s := range steps {
 		if s.Worktrees[0].TaskID != id {
@@ -1177,13 +1190,30 @@ func RunMigrateTask(args []string) {
 		}
 		s.Clients = clients
 		if err := migrateOne(st, cfg, s); err != nil {
-			fatal("%s: %v", s.name(), err)
+			err = fmt.Errorf("%s: %w", s.name(), err)
+			tellMigrateFailed(err, clients, back, tmux.ShowMessageUntilKey)
+			return err
 		}
 		fmt.Printf("wisp: moved %s to %s\n", s.name(), s.To)
-		return
+		return nil
 	}
 	back()
 	fmt.Println("wisp: nothing to move")
+	return nil
+}
+
+// tellMigrateFailed sends the clients back to the task (back), then shows
+// "wisp: couldn't migrate: <err> (log: <migrateLog>)" on each client, or
+// on the current one when there are none. The failure is in the log too.
+func tellMigrateFailed(err error, clients []string, back func(), show func(client, text string) error) {
+	back()
+	text := fmt.Sprintf("wisp: couldn't migrate: %s (log: %s)", err, migrateLog())
+	if len(clients) == 0 {
+		_ = show("", text)
+	}
+	for _, c := range clients {
+		_ = show(c, text)
+	}
 }
 
 // oldTrashEntries lists what's in the old root's trash.
