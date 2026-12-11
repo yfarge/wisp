@@ -364,3 +364,37 @@ func TestTwoAddsToOneTaskLeaveOneWorktreeEach(t *testing.T) {
 		t.Errorf("task folder holds %v", names)
 	}
 }
+
+// A worktree that can't be made (here, from a base ref that doesn't exist)
+// takes its record back with it, and the task folder it made. A regression
+// pin: it passes before and after add returns its errors.
+func TestAFailedWorktreeLeavesNoRecord(t *testing.T) {
+	s := newSandbox(t, "")
+	src := s.repo("backend")
+
+	_, stderr, code := s.wispSplit("add from a missing base ref", src, nil, "", "add", "X", "nosuchref", "--no-attach")
+	if code != 1 {
+		t.Errorf("exit code %d, want 1\n%s", code, stderr)
+	}
+	lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
+	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "wisp: creating the backend worktree: ") {
+		t.Errorf("last line %q, want it to start wisp: creating the backend worktree: ", last)
+	}
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, table := range []string{"task", "worktree"} {
+		var n int
+		if err := st.DB.QueryRow(`SELECT count(*) FROM ` + table + ` WHERE name = 'X'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%d %s rows for X, want none", n, table)
+		}
+	}
+	if exists(s.path("worktrees/X")) {
+		t.Error("the task folder was left behind")
+	}
+}

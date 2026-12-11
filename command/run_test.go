@@ -170,3 +170,26 @@ func TestDoneOutsideATaskIsNotFound(t *testing.T) {
 	t.Chdir(t.TempDir())
 	codeErr(t, RunDone([]string{"x"}), errs.NotFound, "you're not in a task; name one")
 }
+
+func TestAddRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	t.Chdir(t.TempDir())
+	usageErr(t, RunAdd(nil), `usage: wisp add <task> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]`)
+}
+
+func TestAddOutsideARepoWithoutReposIsUsage(t *testing.T) {
+	isolatedState(t)
+	t.Chdir(t.TempDir())
+	codeErr(t, RunAdd([]string{"X"}), errs.Usage, "wisp add must be run from within a git repository, or name repos with --repos")
+}
+
+func TestAddingToAFolderThatIsntATaskIsAConflict(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	t.Chdir(t.TempDir())
+	folder := filepath.Join(home, "tasks", "Z")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codeErr(t, RunAdd([]string{"Z", "--repos", "backend", "--no-attach"}), errs.Conflict, folder+" exists and isn't a task's folder")
+}

@@ -90,7 +90,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var err error
 	switch filtered[0] {
 	case "add":
-		command.RunAdd(rest)
+		err = command.RunAdd(rest)
 	case "remove":
 		command.RunRemove(rest)
 	case "resume":

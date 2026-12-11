@@ -238,18 +238,24 @@ func addRecords(st *sqlite.Store, w *task.Worktree, folder string, by actor.Acto
 // repo's windows, and each repo's setup in its own window, side by side.
 // Repos already in the task are skipped, so this also adds a repo to a
 // task, running or not.
-func addTask(name string, repos []string, baseRef string, opt addOptions) {
+func addTask(name string, repos []string, baseRef string, opt addOptions) error {
 	if err := task.ValidateName(name); err != nil {
-		fatal("%v", err)
+		return err
 	}
-	st := orExit(openStore())
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	briefText := ""
 	if opt.Brief != "" {
 		b, err := os.ReadFile(opt.Brief)
 		if err != nil {
-			fatal("reading the brief: %v", err)
+			return errs.New(errs.Internal, "reading the brief: %w", err)
 		}
 		briefText = string(b)
 	}
@@ -259,7 +265,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 	folder := filepath.Join(cfg.TasksDir, name)
 	if err := refuseRepoName(st, name, repos); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	by := currentActor(st)
 	agent := isAgent()
@@ -271,26 +277,28 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	newTask := false
 	var checked task.ID // the task the scope table allowed; none for a new one
 	if t, err := findTask(st, name); err != nil {
-		fatal("%v", err)
+		return err
 	} else if t != nil {
 		// An agent adds to its own task or a sub task, or starts one:
 		// adding to another would change someone else's work, or resume it.
-		exitOn(refuseAgent(by, "task", "add-repo", policycheck.Facts{Task: string(t.ID)}))
+		if err := refuseAgent(by, "task", "add-repo", policycheck.Facts{Task: string(t.ID)}); err != nil {
+			return err
+		}
 		checked = t.ID
 		if opt.Brief != "" {
-			fatal("--brief is only for a new task")
+			return errs.New(errs.Usage, "--brief is only for a new task")
 		}
 		tg, err := taskTarget(st, t)
 		if err != nil {
-			fatal("%v", err)
+			return err
 		}
 		// A task made in the old layout is joined once it's moved.
 		if err := refuseOldLayout(cfg, tg); err != nil {
-			fatal("%v", err)
+			return err
 		}
 		members = tg.Members
 	} else if exists(folder) {
-		fatal("%s exists and isn't a task's folder", folder)
+		return errs.New(errs.Conflict, "%s exists and isn't a task's folder", folder)
 	} else {
 		newTask = true
 	}
@@ -330,7 +338,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		inTask[repo] = true
 		dir, err := findRepo(repo, current, memberRepos, known, worktree.IsWorktree)
 		if err != nil {
-			fatal("%v", err)
+			return err
 		}
 		w := &task.Worktree{
 			Name: name, Repo: repopkg.Of(dir), RepoName: repo, Path: filepath.Join(folder, repo),
@@ -345,10 +353,10 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 				fmt.Printf("wisp: %s is already in %s\n", repo, name)
 				continue
 			}
-			fatal("%s is in the old layout: run wisp migrate first", w.Qualified())
+			return errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", w.Qualified())
 		}
 		if exists(w.Path) {
-			fatal("%s already exists", w.Path)
+			return errs.New(errs.Conflict, "%s already exists", w.Path)
 		}
 		added = append(added, w)
 		dirs[w] = dir
@@ -361,21 +369,21 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// If the worktree can't be made, the record goes again, so none
 		// points at nothing, and so does a task folder left empty.
 		if err := addRecords(st, w, folder, by, checked); err != nil {
-			fatal("%v", err)
+			return err
 		}
 		checked = w.TaskID // the next repo joins the task this one is in
 		if err := os.MkdirAll(folder, 0o755); err != nil {
 			if derr := deleteRecords(st, w); derr != nil {
-				fatal("%v (and removing its record failed: %v)", err, derr)
+				return errs.New(errs.Internal, "%w (and removing its record failed: %w)", err, derr)
 			}
-			fatal("%v", err)
+			return err
 		}
 		if err := worktree.CreateIn(dir, w.Path, name, baseRef); err != nil {
 			if derr := deleteRecords(st, w); derr != nil {
-				fatal("creating the %s worktree: %v (and removing its record failed: %v)", w.RepoName, err, derr)
+				return errs.New(errs.Internal, "creating the %s worktree: %w (and removing its record failed: %w)", w.RepoName, err, derr)
 			}
 			_ = os.Remove(folder) // only when empty
-			fatal("creating the %s worktree: %v", w.RepoName, err)
+			return errs.New(errs.Internal, "creating the %s worktree: %w", w.RepoName, err)
 		}
 		// Recorded once the worktree is there: a failure before it
 		// leaves no task or worktree behind.
@@ -388,7 +396,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 	if opt.Brief != "" && len(added) > 0 {
 		if err := os.WriteFile(filepath.Join(folder, "BRIEF.md"), []byte(briefText), 0o644); err != nil {
-			fatal("%v", err)
+			return err
 		}
 		if opt.About == "" {
 			opt.About = briefOutcome(briefText)
@@ -396,11 +404,11 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	}
 	if opt.About != "" && len(members) > 0 {
 		if err := setAbout(st, &task.Task{ID: members[0].TaskID, Name: name}, opt.About); err != nil {
-			fatal("%v", err)
+			return err
 		}
 	}
 	if len(added) == 0 && tmux.SessionExists(name) {
-		return
+		return nil
 	}
 	writeTaskSettings(cfg, folder)
 
@@ -429,16 +437,18 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		what := "its session stopped meanwhile"
 		if archived {
 			if err := setTaskArchived(st, old[0].TaskID, true); err != nil {
-				fatal("%v", err)
+				return err
 			}
 			what = "it was archived meanwhile, and the new worktree is archived with it"
 		}
 		for _, w := range added {
 			// Record a setup that never ran, so resume sets it up.
-			orExit(beginSetup(st, cfg, w))
+			if _, err := beginSetup(st, cfg, w); err != nil {
+				return err
+			}
 			fmt.Printf("wisp: added %s, but %s; the user's wisp resume %s brings the task back\n", w.Address(), what, name)
 		}
-		return
+		return nil
 	}
 	fresh := !tmux.SessionExists(name) && len(old) == 0
 	if !tmux.SessionExists(name) && len(old) > 0 {
@@ -446,20 +456,24 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// Archiving applies to the whole task, so a task brought back is
 		// no longer archived, as wisp resume does.
 		if err := setTaskArchived(st, old[0].TaskID, false); err != nil {
-			fatal("%v", err)
+			return err
 		}
 		recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID.Qid()})
 		snap, _ := snapshot.Get(st, old[0].TaskID.Qid())
 		starts, err := buildSession(st, cfg, old, snap, loadRecords(st, []string{string(old[0].TaskID)}))
 		if err != nil {
-			fatal("%v", err)
+			return err
 		}
 		startAgents(st, starts, &summary{})
 	}
 	// Setup begins before the windows, so wait_for_setup windows wait.
 	runs := map[*task.Worktree]int64{}
 	for _, w := range added {
-		runs[w] = orExit(beginSetup(st, cfg, w))
+		run, err := beginSetup(st, cfg, w)
+		if err != nil {
+			return err
+		}
+		runs[w] = run
 	}
 	hasRun := func(w *task.Worktree) bool { return runs[w] != 0 }
 	if fresh {
@@ -468,15 +482,15 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			fmt.Println("wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
 		}
 		if err := openWindows(name, members[0].TaskID, sessionEnv(members), specs); err != nil {
-			fatal("%v", err)
+			return err
 		}
 		if err := setSessionTag(name, members[0].TaskID); err != nil {
-			fatal("%v", err)
+			return err
 		}
 	} else {
 		for _, w := range added {
 			if err := openWindows(name, w.TaskID, nil, repoWindows(cfg, w, process.Self(), hasRun(w))); err != nil {
-				fatal("%v", err)
+				return err
 			}
 		}
 	}
@@ -484,7 +498,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	for _, w := range added {
 		if runs[w] != 0 {
 			if err := openSetupWindow(w, runs[w]); err != nil {
-				fatal("%v", err)
+				return err
 			}
 		}
 	}
@@ -492,11 +506,12 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		tellAgent(added, runs)
 	}
 	if opt.NoAttach {
-		return
+		return nil
 	}
 	if err := tmux.AttachOrSwitch(name); err != nil {
-		fatal("failed to attach to tmux session: %v", err)
+		return errs.New(errs.Internal, "failed to attach to tmux session: %w", err)
 	}
+	return nil
 }
 
 // tellAgent says what an agent needs of each worktree its add made: where
