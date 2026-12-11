@@ -78,8 +78,8 @@ var commandClass = map[string]string{
 	"_daemon": open,
 }
 
-// mainCommands reads main.go's switch: each command name and the command
-// package function it calls, "" for none.
+// mainCommands reads the switch in main.go's run: each command name and
+// the command package function it calls, "" for none.
 func mainCommands(t *testing.T) map[string]string {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "main.go"), nil, 0)
@@ -89,7 +89,7 @@ func mainCommands(t *testing.T) map[string]string {
 	cmds := map[string]string{}
 	for _, d := range f.Decls {
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "main" {
+		if !ok || fn.Name.Name != "run" {
 			continue
 		}
 		ast.Inspect(fn, func(n ast.Node) bool {

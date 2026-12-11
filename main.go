@@ -4,13 +4,17 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
+	"wisp/apps/cli"
 	"wisp/apps/wispd"
 	"wisp/command"
+	"wisp/lib/common/errs"
 	"wisp/log"
 )
 
@@ -48,101 +52,128 @@ func isBackground(args []string) bool {
 }
 
 // movesWsState reports whether the command first moves ws's old state.
-// wisp _daemon doesn't: it opens no database, and a failed move can end a
-// background command with os.Exit(0) before the daemon serves.
+// wisp _daemon doesn't: it opens no database, and a failed move would end
+// a background command quietly before the daemon serves.
 func movesWsState(args []string) bool {
 	return len(args) == 0 || args[0] != "_daemon"
 }
 
-func main() {
-	filtered, verbose := takeVerbose(os.Args[1:])
+// moveFromWs is command.MoveFromWs; tests replace it.
+var moveFromWs = command.MoveFromWs
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+// run is wisp: it returns the process's exit code, which main exits with.
+// The rest of wisp stops calling os.Exit by the end of stage 4.
+func run(args []string, stdout, stderr io.Writer) int {
+	filtered, verbose := takeVerbose(args)
 	log.Init(verbose)
 	if movesWsState(filtered) {
-		command.MoveFromWs(isBackground(filtered))
+		inBackground := isBackground(filtered)
+		if err := moveFromWs(inBackground); err != nil {
+			if inBackground {
+				return 0 // a hook or the status line stops quietly; see MoveFromWs
+			}
+			return cli.Finish(err, stderr)
+		}
 	}
 	if command.HandleComplete() {
-		return
+		return 0
 	}
 
 	if len(filtered) < 1 {
-		printUsage()
-		os.Exit(0)
+		printUsage(stdout)
+		return 0
 	}
 
+	rest := filtered[1:]
+	var err error
 	switch filtered[0] {
 	case "add":
-		command.RunAdd(filtered[1:])
+		command.RunAdd(rest)
 	case "remove":
-		command.RunRemove(filtered[1:])
+		command.RunRemove(rest)
 	case "resume":
-		command.RunResume(filtered[1:])
+		command.RunResume(rest)
 	case "list":
-		command.RunList(filtered[1:])
+		command.RunList(rest)
 	case "setup":
-		command.RunSetup(filtered[1:])
+		command.RunSetup(rest)
 	case "pane":
-		command.RunPane(filtered[1:])
+		command.RunPane(rest)
 	case "hook":
-		command.RunHook(filtered[1:])
+		return guardHook(func() error { command.RunHook(rest); return nil }, stderr)
 	case "_notify":
-		command.RunNotify(filtered[1:])
+		command.RunNotify(rest)
 	case "_hook":
-		command.RunHookRouter(filtered[1:])
+		return command.RunHookRouter(rest)
 	case "status-line":
-		command.RunStatusLine(filtered[1:])
+		command.RunStatusLine(rest)
 	case "jump":
-		command.RunJump(filtered[1:])
+		command.RunJump(rest)
 	case "explain":
-		command.RunExplain(filtered[1:])
+		command.RunExplain(rest)
 	case "tmux-init":
-		command.RunTmuxInit(filtered[1:])
+		command.RunTmuxInit(rest)
 	case "install-hooks":
-		command.RunInstallHooks(filtered[1:])
+		command.RunInstallHooks(rest)
 	case "prune":
-		command.RunPrune(filtered[1:])
+		command.RunPrune(rest)
 	case "archive":
-		command.RunArchive(filtered[1:])
+		command.RunArchive(rest)
 	case "rename":
-		command.RunRename(filtered[1:])
+		command.RunRename(rest)
 	case "about":
-		command.RunAbout(filtered[1:])
+		command.RunAbout(rest)
 	case "done":
-		command.RunDone(filtered[1:])
+		command.RunDone(rest)
 	case "title":
-		command.RunTitle(filtered[1:])
+		command.RunTitle(rest)
 	case "snapshot":
-		command.RunSnapshot(filtered[1:])
+		command.RunSnapshot(rest)
 	case "_watch-agent":
-		command.RunWatchAgent(filtered[1:])
+		command.RunWatchAgent(rest)
 	case "pick":
-		command.RunPick(filtered[1:])
+		command.RunPick(rest)
 	case "info":
-		command.RunInfo(filtered[1:])
+		command.RunInfo(rest)
 	case "import":
-		command.RunImport(filtered[1:])
+		command.RunImport(rest)
 	case "db":
-		command.RunDB(filtered[1:])
+		command.RunDB(rest)
 	case "completion":
-		command.RunCompletion(filtered[1:])
+		command.RunCompletion(rest)
 	case "_purge":
-		command.RunPurge(filtered[1:])
+		command.RunPurge(rest)
 	case "migrate":
-		command.RunMigrate(filtered[1:])
+		command.RunMigrate(rest)
 	case "_cleanup":
-		command.RunCleanup(filtered[1:])
+		command.RunCleanup(rest)
 	case "_migrate":
-		command.RunMigrateTask(filtered[1:])
+		command.RunMigrateTask(rest)
 	case "daemon":
-		command.RunDaemon(filtered[1:])
+		err = command.RunDaemon(rest)
 	case "_daemon":
-		os.Exit(runDaemon())
+		return runDaemon()
 	case "help", "--help", "-h":
-		printUsage()
+		printUsage(stdout)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", filtered[0])
-		printUsage()
-		os.Exit(1)
+		code := cli.Finish(errs.UsageText("unknown command: "+filtered[0]+"\n"), stderr)
+		printUsage(stdout)
+		return code
 	}
+	return cli.Finish(err, stderr)
+}
+
+// guardHook runs a Claude Code hook. A panic exits 0, written to stderr (Decision 11).
+func guardHook(f func() error, stderr io.Writer) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(stderr, "wisp: panic: %v\n%s", r, debug.Stack())
+			code = 0
+		}
+	}()
+	return cli.Finish(f(), stderr)
 }
 
 // runDaemon is wisp _daemon, which launchd runs: wispd, until SIGTERM or
@@ -161,7 +192,7 @@ func runDaemon() int {
 	return wispd.ExitCode(wispd.Run(ctx, opts)) // Run logs its own errors
 }
 
-func printUsage() { fmt.Print(usage) }
+func printUsage(w io.Writer) { fmt.Fprint(w, usage) }
 
 const usage = `wisp — Task Orchestrator
 

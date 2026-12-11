@@ -1,9 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"wisp/lib/common/errs"
 )
 
 // The Usage block says what each command takes, as its own usage does.
@@ -49,8 +57,9 @@ func TestDaemonIsHidden(t *testing.T) {
 	}
 }
 
-// wisp _daemon opens no database and must not exit before it serves, so it
-// doesn't move ws's old state, which can os.Exit(0) on a failed move.
+// wisp _daemon opens no database and must not stop before it serves, so it
+// doesn't move ws's old state, which ends a background command quietly on a
+// failed move.
 func TestOnlyTheDaemonSkipsMovingWsState(t *testing.T) {
 	if movesWsState([]string{"_daemon"}) {
 		t.Error("wisp _daemon moves ws's state")
@@ -59,5 +68,182 @@ func TestOnlyTheDaemonSkipsMovingWsState(t *testing.T) {
 		if !movesWsState(args) {
 			t.Errorf("wisp %q doesn't move ws's state", args)
 		}
+	}
+}
+
+// stubMove replaces the move from ws's state for the test: the real one
+// reads $HOME. It also isolates the environment, so that run can't reach
+// Tab completion or the real state. The returned slice holds the background
+// flag of each move.
+func stubMove(t *testing.T, err error) *[]bool {
+	t.Helper()
+	// t.Setenv restores both at the end; the Unsetenv after it leaves them
+	// unset, which is what HandleComplete's LookupEnv needs.
+	t.Setenv("COMP_LINE", "")
+	t.Setenv("COMP_POINT", "")
+	os.Unsetenv("COMP_LINE")
+	os.Unsetenv("COMP_POINT")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var calls []bool
+	saved := moveFromWs
+	moveFromWs = func(background bool) error { calls = append(calls, background); return err }
+	t.Cleanup(func() { moveFromWs = saved })
+	return &calls
+}
+
+func TestRunWithNoArgumentsPrintsUsage(t *testing.T) {
+	stubMove(t, nil)
+	var out, errb bytes.Buffer
+	if code := run(nil, &out, &errb); code != 0 {
+		t.Errorf("run() = %d, want 0", code)
+	}
+	if out.String() != usage {
+		t.Errorf("stdout = %q, want the usage", out.String())
+	}
+	if errb.Len() != 0 {
+		t.Errorf("stderr = %q, want nothing", errb.String())
+	}
+}
+
+func TestRunUnknownCommand(t *testing.T) {
+	stubMove(t, nil)
+	var out, errb bytes.Buffer
+	if code := run([]string{"bogus"}, &out, &errb); code != 1 {
+		t.Errorf("run(bogus) = %d, want 1", code)
+	}
+	if want := "unknown command: bogus\n\n"; errb.String() != want {
+		t.Errorf("stderr = %q, want %q", errb.String(), want)
+	}
+	if out.String() != usage {
+		t.Errorf("stdout = %q, want the usage", out.String())
+	}
+}
+
+// A background command stops quietly when ws's state can't be moved; a
+// command you typed says why. The move is told which kind it is.
+func TestAFailedWsMoveStopsQuietlyInTheBackground(t *testing.T) {
+	calls := stubMove(t, errors.New("m"))
+	for _, c := range []struct {
+		args       []string
+		background bool
+	}{
+		{[]string{"status-line"}, true},
+		{[]string{"hook", "claude", "Stop"}, true},
+		{[]string{"list"}, false},
+	} {
+		*calls = nil
+		var out, errb bytes.Buffer
+		code := run(c.args, &out, &errb)
+		if !slices.Equal(*calls, []bool{c.background}) {
+			t.Errorf("run(%q) moved with background = %v, want [%v]", c.args, *calls, c.background)
+		}
+		if out.Len() != 0 {
+			t.Errorf("run(%q) wrote %q to stdout, want nothing", c.args, out.String())
+		}
+		if c.background {
+			if code != 0 || errb.Len() != 0 {
+				t.Errorf("run(%q) = %d, stderr %q; want 0 and nothing", c.args, code, errb.String())
+			}
+		} else if code != 1 || errb.String() != "wisp: m\n" {
+			t.Errorf("run(%q) = %d, stderr %q; want 1 and %q", c.args, code, errb.String(), "wisp: m\n")
+		}
+	}
+}
+
+// A bug in a status hook must not block Claude: Go exits 2 on a panic,
+// which Claude Code reads as "block" (Decision 11).
+func TestAPanicInAHookExitsZero(t *testing.T) {
+	var errb bytes.Buffer
+	if code := guardHook(func() error { panic("boom") }, &errb); code != 0 {
+		t.Errorf("guardHook(panic) = %d, want 0", code)
+	}
+	if !strings.HasPrefix(errb.String(), "wisp: panic: boom\n") {
+		t.Errorf("stderr = %q, want it to start with %q", errb.String(), "wisp: panic: boom\n")
+	}
+	errb.Reset()
+	if code := guardHook(func() error { return errs.UsageText("u") }, &errb); code != 1 || errb.String() != "u\n" {
+		t.Errorf("guardHook(usage) = %d, wrote %q; want 1 and %q", code, errb.String(), "u\n")
+	}
+}
+
+// main.go exits in one place: main, with run's code.
+func TestOnlyRunExits(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in []string
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		ast.Inspect(fn, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Exit" {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "os" {
+					in = append(in, fn.Name.Name)
+				}
+			}
+			return true
+		})
+	}
+	if !slices.Equal(in, []string{"main"}) {
+		t.Errorf("os.Exit is called in %q; want once, in main", in)
+	}
+}
+
+// run's "hook" case returns through guardHook, so a panic in a hook exits 0,
+// and its "_daemon" case returns runDaemon()'s code as it is, so launchd sees
+// 75 and not 1. A test of guardHook alone wouldn't notice the wiring change.
+func TestRunWiresHookAndDaemon(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]*ast.CaseClause{}
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "run" {
+			continue
+		}
+		ast.Inspect(fn, func(n ast.Node) bool {
+			cc, ok := n.(*ast.CaseClause)
+			if !ok {
+				return true
+			}
+			for _, e := range cc.List {
+				if lit, ok := e.(*ast.BasicLit); ok && (lit.Value == `"hook"` || lit.Value == `"_daemon"`) {
+					cases[strings.Trim(lit.Value, `"`)] = cc
+				}
+			}
+			return true
+		})
+	}
+	// returnedCall is the function a case returns the call of, and the call's
+	// argument count; "" if the case is anything else.
+	returnedCall := func(cc *ast.CaseClause) (string, int) {
+		if cc == nil || len(cc.Body) != 1 {
+			return "", 0
+		}
+		ret, ok := cc.Body[0].(*ast.ReturnStmt)
+		if !ok || len(ret.Results) != 1 {
+			return "", 0
+		}
+		call, ok := ret.Results[0].(*ast.CallExpr)
+		if !ok {
+			return "", 0
+		}
+		id, ok := call.Fun.(*ast.Ident)
+		if !ok {
+			return "", 0
+		}
+		return id.Name, len(call.Args)
+	}
+	if name, _ := returnedCall(cases["hook"]); name != "guardHook" {
+		t.Errorf(`run's "hook" case returns %q's call; want guardHook's`, name)
+	}
+	if name, n := returnedCall(cases["_daemon"]); name != "runDaemon" || n != 0 {
+		t.Errorf(`run's "_daemon" case returns %q with %d arguments; want runDaemon()`, name, n)
 	}
 }

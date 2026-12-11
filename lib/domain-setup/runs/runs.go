@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-setup/ports"
@@ -243,7 +244,7 @@ func NeedsRerun(st *sqlite.Store, worktreeID worktree.ID) bool {
 }
 
 // ErrRunning is Lock's answer when setup is already running.
-var ErrRunning = errors.New("setup is already running")
+var ErrRunning = errs.New(errs.Conflict, "setup is already running")
 
 // Lock marks a worktree's setup as running until release is called or
 // the process exits (the kernel drops the lock with it), so a second wisp

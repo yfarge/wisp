@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/session/internal/db"
 	"wisp/lib/gateway/sqlite"
@@ -38,7 +39,7 @@ func Create(tx sqlite.Execer, key qid.Qid, tmuxName string) (id qid.Qid, err err
 
 // ErrNoSession is the error a write to a session that doesn't exist
 // wraps.
-var ErrNoSession = errors.New("no session")
+var ErrNoSession = errs.New(errs.NotFound, "no session")
 
 // Get reads one session: the zero Session when there's none.
 func Get(st *sqlite.Store, id qid.Qid) (Session, error) {

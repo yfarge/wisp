@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
@@ -481,5 +482,16 @@ func mustAddIn(t *testing.T, st *sqlite.Store, taskID task.ID, name string) {
 	}
 	if err := members.Add(st.DB, taskID, row.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAnInvalidNameIsUsage(t *testing.T) {
+	err := task.ValidateName("a b")
+	if got := errs.CodeOf(err); got != errs.Usage {
+		t.Errorf("CodeOf = %q, want usage", got)
+	}
+	want := "invalid name 'a b': must contain only alphanumeric characters, hyphens, and underscores"
+	if err == nil || err.Error() != want {
+		t.Errorf("ValidateName(\"a b\") = %v, want %q", err, want)
 	}
 }

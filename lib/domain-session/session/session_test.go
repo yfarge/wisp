@@ -1,10 +1,12 @@
 package session
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/gateway/sqlite"
@@ -111,5 +113,19 @@ func TestDeleteTakesTheSnapshotWithIt(t *testing.T) {
 	}
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM snapshot WHERE session_id = ?`, keep).Scan(&n); err != nil || n != 1 {
 		t.Errorf("the other session's snapshot went too (%d, %v)", n, err)
+	}
+}
+
+func TestNoSessionIsNotFound(t *testing.T) {
+	st := testStore(t)
+	err := SetStopped(st.DB, task1, true)
+	if !errors.Is(err, ErrNoSession) {
+		t.Fatalf("SetStopped of no session: %v, want ErrNoSession", err)
+	}
+	if got := errs.CodeOf(err); got != errs.NotFound {
+		t.Errorf("CodeOf = %q, want not_found", got)
+	}
+	if want := "no session " + string(task1); err.Error() != want {
+		t.Errorf("text = %q, want %q", err.Error(), want)
 	}
 }
