@@ -202,12 +202,22 @@ func (s *sandbox) wisp(dir string, args ...string) (string, error) {
 	return s.try(dir, s.bin, args...)
 }
 
+// wispSplitTimeout is how long wispSplit waits for one run of wisp.
+const wispSplitTimeout = 30 * time.Second
+
 // wispSplit runs wisp with env added to the sandbox's, stdin as given, and
 // returns stdout and stderr apart, and the exit code (0 when it succeeded).
-// Neither stream is trimmed.
-func (s *sandbox) wispSplit(dir string, env []string, stdin string, args ...string) (stdout, stderr string, code int) {
+// Neither stream is trimmed. name labels a failure: a run still going after
+// wispSplitTimeout is stopped, and fails the test with name, instead of
+// hanging until go test's own limit.
+func (s *sandbox) wispSplit(name, dir string, env []string, stdin string, args ...string) (stdout, stderr string, code int) {
 	s.t.Helper()
-	cmd := exec.Command(s.bin, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), wispSplitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.bin, args...)
+	// A process wisp started may hold its output open after wisp is
+	// stopped: stop waiting for it too.
+	cmd.WaitDelay = time.Second
 	cmd.Dir = dir
 	// exec uses the last of two values for one name, so env overrides.
 	cmd.Env = slices.Concat(s.env, env)
@@ -215,12 +225,15 @@ func (s *sandbox) wispSplit(dir string, env []string, stdin string, args ...stri
 	var out, errOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
+	if err != nil && ctx.Err() != nil {
+		s.t.Fatalf("%s: wisp %v still running after %s", name, args, wispSplitTimeout)
+	}
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit):
 		code = exit.ExitCode()
 	case err != nil:
-		s.t.Fatalf("wisp %v: %v", args, err)
+		s.t.Fatalf("%s: wisp %v: %v", name, args, err)
 	}
 	return out.String(), errOut.String(), code
 }

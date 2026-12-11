@@ -625,13 +625,6 @@ exit 1
 --- stdout
 --- stderr
 wisp: open $HOME/.claude/settings.json.wisp-tmp: is a directory
-=== ws move fails: foreground
-$ wisp list   [env: XDG_STATE_HOME=$HOME/wsstate]
-exit 1
---- stdout
---- stderr
-wisp: couldn't move ws's state from $HOME/wsstate/ws to $HOME/wsstate/wisp: mkdir $HOME/wsstate/wisp.moving: not a directory
-Nothing was deleted; what has moved so far is in $HOME/wsstate/wisp.moving. Fix that and run wisp again: it carries on with the move.
 === ws move fails: background
 $ wisp status-line   [env: XDG_STATE_HOME=$HOME/wsstate]
 exit 0
@@ -642,3 +635,76 @@ $ wisp hook claude Stop   [env: XDG_STATE_HOME=$HOME/wsstate]
 exit 0
 --- stdout
 --- stderr
+=== ws move fails: foreground
+$ wisp list   [env: XDG_STATE_HOME=$HOME/wsstate]
+exit 1
+--- stdout
+--- stderr
+wisp: couldn't move ws's state from $HOME/wsstate/ws to $HOME/wsstate/wisp: mkdir $HOME/wsstate/wisp.moving: not a directory
+Nothing was deleted; what has moved so far is in $HOME/wsstate/wisp.moving. Fix that and run wisp again: it carries on with the move.
+=== not found: set-resume's pane
+$ wisp pane set-resume --clear
+exit 1
+--- stdout
+--- stderr
+wisp: not in a tmux pane (no $TMUX_PANE); run set-resume from the agent's pane
+=== not found: no panes recorded
+$ wisp explain %999
+exit 1
+--- stdout
+--- stderr
+wisp: no panes recorded for %999
+=== usage: rename to an invalid name
+$ wisp rename P bad.name
+exit 1
+--- stdout
+--- stderr
+wisp: invalid name 'bad.name': must contain only alphanumeric characters, hyphens, and underscores
+=== usage: rename a worktree
+$ wisp rename P/backend Q
+exit 1
+--- stdout
+--- stderr
+wisp: a task is renamed whole; wisp rename P <new> renames it
+=== conflict: rename to its own name
+$ wisp rename P P
+exit 1
+--- stdout
+--- stderr
+wisp: P is already called P
+=== usage: _cleanup's id
+$ wisp _cleanup nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: not a worktree id: nosuch
+=== usage: _migrate's id
+$ wisp _migrate nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: not a task id: nosuch
+=== usage: add an invalid name
+$ wisp add bad.name --repos backend --no-attach
+exit 1
+--- stdout
+--- stderr
+wisp: invalid name 'bad.name': must contain only alphanumeric characters, hyphens, and underscores
+=== conflict: worktree folder exists
+$ wisp add P --repos api --no-attach
+exit 1
+--- stdout
+--- stderr
+wisp: $HOME/worktrees/P/api already exists
+=== setup: start a run
+$ wisp setup P/backend   [env: HOME=$HOME/setuphome]
+exit 0
+--- stdout
+wisp: setup started in P:backend:setup
+--- stderr
+=== usage: another worktree's setup run
+$ wisp setup --run 1 P/frontend
+exit 1
+--- stdout
+--- stderr
+wisp: setup run 1 isn't P/frontend's

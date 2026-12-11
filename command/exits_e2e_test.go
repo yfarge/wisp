@@ -17,6 +17,11 @@ import (
 
 var updateExits = flag.Bool("update-exits", false, "write testdata/exits.golden from this build; only on a1fbdd7")
 
+// exitsBinEnv names a wisp binary to write the golden file from, such as
+// one built from a1fbdd7, instead of this tree's. It is read only with
+// -update-exits: a check always runs this tree's binary.
+const exitsBinEnv = "WISP_EXITS_BIN"
+
 const exitsGolden = "testdata/exits.golden"
 
 type exitCase struct {
@@ -124,16 +129,60 @@ var exitCases = []exitCase{
 		},
 		args: []string{"install-hooks"},
 	},
-	{name: "ws move fails: foreground", env: wsMoveEnv, prep: wsMoveFails, args: []string{"list"}},
+	// The background rows come first, so that one that left state behind
+	// would change the foreground row's output.
 	{name: "ws move fails: background", env: wsMoveEnv, prep: wsMoveFails, args: []string{"status-line"}},
 	{name: "ws move fails: hook", env: wsMoveEnv, prep: wsMoveFails, stdin: "{}", args: []string{"hook", "claude", "Stop"}},
+	{name: "ws move fails: foreground", env: wsMoveEnv, prep: wsMoveFails, args: []string{"list"}},
+
+	// Added after Task 77's review, after its rows so they can't change them.
+	{name: "not found: set-resume's pane", args: []string{"pane", "set-resume", "--clear"}}, // the sandbox has no TMUX_PANE
+	// P's panes are recorded, under ids made at random: a tmux pane id
+	// wisp never recorded reaches the same exit.
+	{name: "not found: no panes recorded", args: []string{"explain", "%999"}},
+	{name: "usage: rename to an invalid name", args: []string{"rename", "P", "bad.name"}},
+	{name: "usage: rename a worktree", args: []string{"rename", "P/backend", "Q"}},
+	{name: "conflict: rename to its own name", args: []string{"rename", "P", "P"}},
+	{name: "usage: _cleanup's id", args: []string{"_cleanup", "nosuch"}},
+	{name: "usage: _migrate's id", args: []string{"_migrate", "nosuch"}},
+	{name: "usage: add an invalid name", args: []string{"add", "bad.name", "--repos", "backend", "--no-attach"}},
+	{
+		name: "conflict: worktree folder exists",
+		prep: func(s *sandbox) {
+			s.repo("api")
+			if err := os.MkdirAll(s.path("worktrees/P/api"), 0o755); err != nil {
+				s.t.Fatal(err)
+			}
+		},
+		args: []string{"add", "P", "--repos", "api", "--no-attach"},
+	},
+	// The fixture configures no setup, so no setup run exists. With a
+	// second home whose config has one, wisp setup starts run 1 for
+	// P/backend in its setup window; a setup window for P/frontend then
+	// can't run it. These come last: the window runs on after its case.
+	{name: "setup: start a run", env: setupHomeEnv, prep: setupHome, args: []string{"setup", "P/backend"}},
+	{name: "usage: another worktree's setup run", args: []string{"setup", "--run", "1", "P/frontend"}},
 }
 
+// setupHome writes a second home, $HOME/setuphome, whose config is the
+// fixture's with a setup command.
+func setupHome(s *sandbox) {
+	s.t.Helper()
+	s.write("setuphome/.config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+
+		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+}
+
+var setupHomeEnv = []string{"HOME=$HOME/setuphome"}
+
 // exitSandbox is a sandbox with repos backend and frontend, and a running
-// task P with a worktree of each.
-func exitSandbox(t *testing.T) *sandbox {
+// task P with a worktree of each. bin, when set, is the binary it runs
+// instead of this tree's.
+func exitSandbox(t *testing.T, bin string) *sandbox {
 	t.Helper()
 	s := newSandbox(t, "")
+	if bin != "" {
+		s.bin = bin
+	}
 	s.repo("backend")
 	s.repo("frontend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
@@ -149,7 +198,11 @@ func exitSandbox(t *testing.T) *sandbox {
 }
 
 func TestExitsMatchTheGoldenFile(t *testing.T) {
-	s := exitSandbox(t)
+	bin := ""
+	if *updateExits {
+		bin = os.Getenv(exitsBinEnv)
+	}
+	s := exitSandbox(t, bin)
 	var got []string
 	for _, c := range exitCases {
 		got = append(got, s.runExitCase(c))
@@ -213,7 +266,7 @@ func (s *sandbox) runExitCase(c exitCase) string {
 	default:
 		s.t.Fatalf("case %q: unknown dir %q", c.name, c.dir)
 	}
-	stdout, stderr, code := s.wispSplit(dir, expand(c.env), c.stdin, expand(c.args)...)
+	stdout, stderr, code := s.wispSplit(c.name, dir, expand(c.env), c.stdin, expand(c.args)...)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "=== %s\n", c.name)
