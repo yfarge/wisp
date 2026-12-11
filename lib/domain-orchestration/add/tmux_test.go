@@ -292,3 +292,107 @@ func TestAnAgentsJoinToATaskStoppedMeanwhileKeepsItStopped(t *testing.T) {
 		})
 	}
 }
+
+// stoppedJoin is your add of frontend to P, made by an earlier add, whose
+// session is stopped and which is archived when the add is planned: its
+// plan has the resume step.
+func (r *rig) stoppedJoin() (p, in Input) {
+	r.t.Helper()
+	r.f.tmux = true
+	p = r.made(r.newTask("P", "backend"))
+	in = r.join(p, "frontend")
+	in.Running = false
+	r.archiveMeanwhile(p)
+	return p, in
+}
+
+// resumeYourself is you bringing P back yourself, as wisp resume does:
+// unarchived, its session running, tagged.
+func (r *rig) resumeYourself(p Input) {
+	r.t.Helper()
+	if err := worktree.SetArchived(r.st.DB, worktreeIDs(p), false); err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: p.Name, Window: "mine", Dir: "/", Format: "#{window_id}",
+		ID: string(p.TaskID)}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// Your add to a stopped task resumes it, and its undo stops the session
+// again and archives the task again, as the add found it.
+func TestTheUndoOfYourAddToAStoppedTaskStopsItAgain(t *testing.T) {
+	tmuxServer(t)
+	r := newRig(t)
+	p, in := r.stoppedJoin()
+	r.fail = failAt("windows")
+
+	got, err := r.add(asUser, in)
+	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed {
+		t.Fatalf("add = %v, state %s, reason %q; want the failpoint's conflict, failed", err, got.State, got.Reason)
+	}
+	if !slices.Contains(r.f.calls, "resume as user") {
+		t.Fatalf("calls %q, want P resumed", r.f.calls)
+	}
+	if name := session.Tagged(p.TaskID.Qid()); name != "" {
+		t.Errorf("P's session %s still runs, want it stopped again", name)
+	}
+	if !r.archived(p.Repos[0].WorktreeID) {
+		t.Error("P's backend isn't archived, want it archived again")
+	}
+}
+
+// When you resume the task yourself before the add's resume step, the step
+// starts nothing, and its undo leaves your session running and the task
+// unarchived.
+func TestTheUndoOfYourAddKeepsASessionYouResumed(t *testing.T) {
+	tmuxServer(t)
+	r := newRig(t)
+	p, in := r.stoppedJoin()
+	r.fail = func(_, name string) error {
+		switch name {
+		case "settings":
+			r.resumeYourself(p)
+		case "windows":
+			return errs.New(errs.Conflict, "failpoint: add/windows found a conflict")
+		}
+		return nil
+	}
+
+	got, err := r.add(asUser, in)
+	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed {
+		t.Fatalf("add = %v, state %s, reason %q; want the failpoint's conflict, failed", err, got.State, got.Reason)
+	}
+	if got, want := windowsOf(t, "P"), []string{"mine"}; !slices.Equal(got, want) {
+		t.Errorf("P's windows = %q, want %q: your session kept, the add's windows closed", got, want)
+	}
+	if r.archived(p.Repos[0].WorktreeID) {
+		t.Error("P's backend is archived again; you had brought it back")
+	}
+}
+
+// When you resume the task yourself after an add found it stopped, while
+// its windows step resumes it, that step starts nothing: its undo closes
+// only the new repo's windows, and leaves your session running.
+func TestTheWindowsUndoKeepsASessionYouResumedMeanwhile(t *testing.T) {
+	tmuxServer(t)
+	r := newRig(t)
+	r.f.tmux = true
+	p := r.made(r.newTask("P", "backend"))
+	in := r.join(p, "frontend")
+	r.archiveMeanwhile(p)
+	r.f.resuming = func() { r.resumeYourself(p) }
+	r.fail = failAt("windows")
+
+	got, err := r.add(asUser, in)
+
+	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed {
+		t.Fatalf("add = %v, state %s, reason %q; want the failpoint's conflict, failed", err, got.State, got.Reason)
+	}
+	if got, want := windowsOf(t, "P"), []string{"mine"}; !slices.Equal(got, want) {
+		t.Errorf("P's windows = %q, want %q: your session kept, the add's windows closed", got, want)
+	}
+	if r.archived(p.Repos[0].WorktreeID) {
+		t.Error("P's backend is archived again; you had brought it back")
+	}
+}

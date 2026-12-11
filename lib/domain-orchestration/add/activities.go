@@ -502,10 +502,14 @@ func settings(s Steps) activity.Def {
 	}
 }
 
-// resume brings your stopped task back (Steps.ResumeSession). Its probe
-// is whether the task's session runs (session.IsRunning); its undo stops
-// the session tagged with the task again, and no session that only has
-// the task's name (session.Stop).
+// resume brings your stopped task back (resumeIt). Its output says it
+// did, and whether the task was archived: a session running by then, as
+// when you resumed the task yourself, is left as it is, with no output.
+// Its probe is whether the task's session runs (sessionRuns). Its undo
+// stops the session it started, by its tag, and archives the task again
+// if it was (unresume); with no output (it started nothing, or a probe
+// found the session running, or its Do failed) the session is left
+// running, as wisp can't tell it started it.
 func resume(s Steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -517,7 +521,11 @@ func resume(s Steps) activity.Def {
 			if err := mayAdd(ctx, a.In); err != nil {
 				return nil, err
 			}
-			return nil, s.ResumeSession(ctx, a.In.TaskID)
+			out, err := resumeIt(ctx, s, a.In)
+			if err != nil || !out.Resumed {
+				return nil, err
+			}
+			return out, nil
 		},
 		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
 			a, err := argsOf(c)
@@ -531,9 +539,37 @@ func resume(s Steps) activity.Def {
 			if err != nil {
 				return err
 			}
-			return session.Stop(ctx, a.In.TaskID.Qid())
+			out, ok, err := outputOf[windowsOutput](c, "resume")
+			if err != nil || !ok || !out.Resumed {
+				return err
+			}
+			return unresume(ctx, s, a.In, out)
 		},
 	}
+}
+
+// resumeIt brings your stopped task back (Steps.ResumeSession), noting
+// first whether the task was archived. Resumed says this call started the
+// session; when it then fails, it puts the task back as it found it
+// (unresume), so a try again starts from there.
+func resumeIt(ctx context.Context, s Steps, in Input) (windowsOutput, error) {
+	var out windowsOutput
+	if err := s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error {
+		was, err := wasArchived(tx, in)
+		out.WasArchived = was
+		return err
+	}); err != nil {
+		return windowsOutput{}, err
+	}
+	resumed, err := s.ResumeSession(ctx, in.TaskID)
+	out.Resumed = resumed
+	if err != nil && resumed {
+		err = errors.Join(err, unresume(ctx, s, in, out))
+	}
+	if err != nil || !resumed {
+		return windowsOutput{}, err
+	}
+	return out, nil
 }
 
 // sessionRuns is a probe of whether the task's session runs: the one
@@ -716,8 +752,9 @@ type windowsOutput struct {
 // A task joined may have stopped since the add was planned, as when you
 // archive it. Then an agent's add keeps it stopped, as keep_stopped does
 // (keepStoppedIn), and opens no windows; your add brings it back, as
-// resume does (Steps.ResumeSession), and opens the windows in it. Its
-// output says which.
+// resume does (resumeIt), and opens the windows in it. Its output says
+// which; it says resumed only when its own call started the session, so
+// a session you resumed meanwhile is never stopped by its undo.
 //
 // Its undo stops the session for a new task; for a task joined it closes
 // each new repo's windows in it (session.CloseRepoWindows), or stops the
@@ -756,15 +793,10 @@ func windows(s Steps) activity.Def {
 					}
 					return out, nil
 				}
-				if err := s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error {
-					was, err := wasArchived(tx, in)
-					out = windowsOutput{Resumed: true, WasArchived: was}
-					return err
-				}); err != nil {
+				// Resumed only when this call started the session: one
+				// you resumed meanwhile is yours.
+				if out, err = resumeIt(ctx, s, in); err != nil {
 					return nil, err
-				}
-				if err := s.ResumeSession(ctx, in.TaskID); err != nil {
-					return nil, errors.Join(err, unresume(ctx, s, in, out))
 				}
 			}
 			for _, rp := range in.Repos {

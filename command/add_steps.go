@@ -113,13 +113,13 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 		// session from the task's other worktrees and starts its agents. A
 		// session running by now (another add's, finished first) is left
 		// as it is. The add it runs for is the run ctx names.
-		ResumeSession: func(ctx context.Context, taskID task.ID) error {
+		ResumeSession: func(ctx context.Context, taskID task.ID) (bool, error) {
 			if err := policycheck.Check(ctx, "task", "resume", policycheck.Facts{Task: string(taskID)}); err != nil {
-				return err
+				return false, err
 			}
 			in, err := addInput(ctx, st)
 			if err != nil {
-				return err
+				return false, err
 			}
 			return resumeOld(ctx, st, cfg, in)
 		},
@@ -156,17 +156,18 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 // as wisp resume does, unless its session runs by now: it unarchives the
 // task and records task_resumed, with ctx's run, in one transaction, then
 // rebuilds the session from the worktrees the task had before (Existing)
-// and starts their agents.
-func resumeOld(ctx context.Context, st *sqlite.Store, cfg *config.Config, in add.Input) error {
-	if tmux.SessionExists(in.Name) {
-		return nil
+// and starts their agents. It reports whether it did that: true from the
+// unarchive on, even when what follows fails.
+func resumeOld(ctx context.Context, st *sqlite.Store, cfg *config.Config, in add.Input) (bool, error) {
+	if session.Tagged(in.TaskID.Qid()) != "" || tmux.SessionExists(in.Name) {
+		return false, nil
 	}
 	if err := unarchiveResumed(ctx, st, in.TaskID, in.Name); err != nil {
-		return err
+		return false, err
 	}
 	members, err := task.Members(st, in.TaskID)
 	if err != nil {
-		return err
+		return true, err
 	}
 	var old []*task.Worktree
 	for _, m := range members {
@@ -175,15 +176,15 @@ func resumeOld(ctx context.Context, st *sqlite.Store, cfg *config.Config, in add
 		}
 	}
 	if len(old) == 0 {
-		return errs.New(errs.Internal, "%s has none of the worktrees it had before this add", in.Name)
+		return true, errs.New(errs.Internal, "%s has none of the worktrees it had before this add", in.Name)
 	}
 	snap, _ := snapshot.Get(st, in.TaskID.Qid())
 	starts, err := buildSession(st, cfg, old, snap, loadRecords(st, []string{string(in.TaskID)}))
 	if err != nil {
-		return err
+		return true, err
 	}
 	startAgents(st, starts, &summary{})
-	return nil
+	return true, nil
 }
 
 // addedWorktrees are the worktrees in's add made, as recorded, in its

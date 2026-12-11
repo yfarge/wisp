@@ -36,7 +36,7 @@ func TestEveryAddStepChecksThePolicy(t *testing.T) {
 		"Settings":        func() error { return s.Settings(ctx, in.TaskID, in.Folder) },
 		"OpenSession":     func() error { return s.OpenSession(ctx, in, map[string]int64{"backend": 1}) },
 		"OpenRepoWindows": func() error { return s.OpenRepoWindows(ctx, in, "backend", 1) },
-		"ResumeSession":   func() error { return s.ResumeSession(ctx, in.TaskID) },
+		"ResumeSession":   func() error { _, err := s.ResumeSession(ctx, in.TaskID); return err },
 		"OpenSetupWindow": func() error { return s.OpenSetupWindow(ctx, in, "backend", 1) },
 		"InTx": func() error {
 			return s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error { return os.MkdirAll(folder, 0o755) })

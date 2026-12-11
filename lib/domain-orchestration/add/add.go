@@ -59,8 +59,11 @@ type Steps struct {
 	// ResumeSession brings your stopped task back, as wisp resume does:
 	// it unarchives the task, records task_resumed (with ctx's run), and
 	// rebuilds its session. A checked activity has no transaction of its
-	// own, so these writes are the command's.
-	ResumeSession func(ctx context.Context, taskID task.ID) error
+	// own, so these writes are the command's. It reports whether it did
+	// that: a session of the task running already is left as it is, and
+	// resumed is false. When it fails after it unarchived the task,
+	// resumed is true, so the caller can put the task back.
+	ResumeSession func(ctx context.Context, taskID task.ID) (resumed bool, err error)
 	// OpenSetupWindow opens the repo's setup window, which runs setupRun.
 	OpenSetupWindow func(ctx context.Context, in Input, repo string, setupRun int64) error
 	// InTx runs f in one transaction of wisp's database, for the add to

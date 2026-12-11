@@ -58,6 +58,8 @@ type fakes struct {
 	// names are the sessions OpenSession opened, by task, for
 	// ResumeSession to open again.
 	names map[task.ID]string
+	// resuming is called as ResumeSession starts: what you do meanwhile.
+	resuming func()
 }
 
 func (f *fakes) call(ctx context.Context, format string, args ...any) error {
@@ -147,25 +149,33 @@ func (f *fakes) steps() Steps {
 		},
 		// ResumeSession unarchives the task, as wisp's command does, and
 		// with tmux opens its session again, tagged, with an agent window.
-		ResumeSession: func(ctx context.Context, taskID task.ID) error {
+		// A session running already, tagged with the task, is left as it
+		// is: it resumed nothing.
+		ResumeSession: func(ctx context.Context, taskID task.ID) (bool, error) {
 			if err := f.call(ctx, "resume"); err != nil {
-				return err
+				return false, err
+			}
+			if f.resuming != nil {
+				f.resuming()
+			}
+			if f.tmux && session.Tagged(taskID.Qid()) != "" {
+				return false, nil
 			}
 			ids, err := members.WorktreesOf(f.st.DB, taskID)
 			if err != nil {
-				return err
+				return false, err
 			}
 			if err := worktree.SetArchived(f.st.DB, ids, false); err != nil {
-				return err
+				return false, err
 			}
 			if f.tmux {
 				f.mu.Lock()
 				name := f.names[taskID]
 				f.mu.Unlock()
 				_, err := tmux.NewSession(tmux.NewSessionOptions{Name: name, Window: "agent", Dir: "/", Format: "#{window_id}", ID: string(taskID)})
-				return err
+				return true, err
 			}
-			return nil
+			return true, nil
 		},
 		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun int64) error {
 			return f.call(ctx, "open %s's setup window, run set %t", repo, setupRun != 0)
