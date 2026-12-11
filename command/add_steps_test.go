@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/add"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -179,5 +181,51 @@ func TestTheAddStepsOpenNoWindowTwice(t *testing.T) {
 	}
 	if got := s.tmux("list-windows", "-t", "=X:", "-F", "#{window_name}"); got != before {
 		t.Errorf("OpenRepoWindows again: X's windows are\n%s\nwant them as they were:\n%s", got, before)
+	}
+}
+
+// What a completed add tells its agent is the same wherever the add
+// finished: in wisp add, or in another command that finished it after it
+// was cut short (RunRunner). It is read from the run alone (tellAdded).
+func TestACompletedAddTellsItsAgentFromTheRun(t *testing.T) {
+	now := time.Now()
+	in := add.Input{TaskID: qid.NewOf[qid.Task](now), Name: "C", Folder: "/t/C", Agent: true,
+		Repos: []add.Repo{{RepoName: "backend", Path: "/t/C/backend", WorktreeID: worktree.NewID(now)}}}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := func(acts ...activity.Row) run.Run {
+		return run.Run{Workflow: add.Name, State: run.Completed, Input: raw, Activities: acts}
+	}
+	for _, c := range []struct {
+		name string
+		r    run.Run
+		kept bool
+		want string
+	}{
+		{"set up", completed(activity.Row{Name: "setup:backend", State: activity.Done, Output: json.RawMessage(`{"run":7}`)}), false,
+			"wisp: added C/backend\n  folder: /t/C/backend\n" +
+				"  setup: running in the backend:setup window; wisp setup --wait C/backend waits for it to finish\n"},
+		{"kept stopped", completed(activity.Row{Name: "keep_stopped", State: activity.Done, Output: json.RawMessage(`{"archived":true}`)}), true,
+			"wisp: added C/backend, but it was archived meanwhile, and the new worktree is archived with it; " +
+				"the user's wisp resume C brings the task back\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var kept bool
+			var err error
+			out := stdoutOf(t, func() { kept, err = tellAdded(c.r) })
+			if err != nil || kept != c.kept || out != c.want {
+				t.Errorf("tellAdded = %v, %v, printed\n%q\nwant %v, nil, printed\n%q", kept, err, out, c.kept, c.want)
+			}
+		})
+	}
+	// Your add tells you nothing.
+	in.Agent = false
+	raw, _ = json.Marshal(in)
+	r := completed()
+	r.Input = raw
+	if out := stdoutOf(t, func() { _, _ = tellAdded(r) }); out != "" {
+		t.Errorf("your add printed %q, want nothing", out)
 	}
 }

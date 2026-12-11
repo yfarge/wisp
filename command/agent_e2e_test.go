@@ -399,6 +399,11 @@ func TestAnAgentsNextAddFinishesItsAddCutShortBeforePlanning(t *testing.T) {
 	if !strings.Contains(out, "setup: running in the frontend:setup window") {
 		t.Errorf("the add doesn't tell the agent of frontend's setup window:\n%s", out)
 	}
+	// The add cut short, finished first, tells the agent of its own
+	// worktree too, as it would have.
+	if !strings.Contains(out, "wisp: added C/backend\n") || !strings.Contains(out, "setup: running in the backend:setup window") {
+		t.Errorf("the add finished first doesn't tell the agent of C/backend and its setup window:\n%s", out)
+	}
 	if got := s.query("SELECT group_concat(state) FROM workflow_run WHERE task = 'C'"); got != "completed,completed" {
 		t.Errorf("C's runs are %q, want both completed", got)
 	}

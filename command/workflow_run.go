@@ -330,6 +330,11 @@ func RunRunner(args []string) error {
 	}
 	if err == nil && got.Workflow == add.Name {
 		relinkSkills(st, got)
+		// The agent that started it may be running the command that
+		// finished it: tell it what its add made, as wisp add would.
+		if _, err := tellAdded(got); err != nil {
+			return err
+		}
 	}
 	return err
 }

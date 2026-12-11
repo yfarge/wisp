@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -355,33 +356,8 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		return err
 	}
 	relinkSkills(st, done)
-	res, err := add.ResultOf(done)
-	if err != nil {
+	if kept, err := tellAdded(done); err != nil || kept {
 		return err
-	}
-	worktrees := make([]*task.Worktree, len(added))
-	runs := map[*task.Worktree]int64{}
-	for i, rp := range added {
-		worktrees[i] = &task.Worktree{ID: rp.WorktreeID, TaskID: in.TaskID, Name: name, Repo: rp.Repo, RepoName: rp.RepoName,
-			Path: rp.Path, TaskName: name, Folder: folder, InTask: true}
-		runs[worktrees[i]] = res.SetupRuns[rp.RepoName]
-	}
-	if res.KeptStopped {
-		// The agent's task was stopped, before the add or while it ran,
-		// as when the user archives it. An agent's add doesn't bring it
-		// back; the new worktree is kept, archived when the task is, with
-		// a setup that never ran, so resume sets it up.
-		what := "its session stopped meanwhile"
-		if res.Archived {
-			what = "it was archived meanwhile, and the new worktree is archived with it"
-		}
-		for _, w := range worktrees {
-			fmt.Printf("wisp: added %s, but %s; the user's wisp resume %s brings the task back\n", w.Address(), what, name)
-		}
-		return nil
-	}
-	if agent {
-		tellAgent(worktrees, runs)
 	}
 	if opt.NoAttach {
 		return nil
@@ -446,6 +422,47 @@ func meetAddOfName(st *sqlite.Store, by actor.Actor, name string) error {
 		}
 	}
 	return nil
+}
+
+// tellAdded says what a completed add tells its caller, read from the run
+// alone, so it says the same wherever the add finished (wisp add, or the
+// command that finished it after it was cut short). An agent's add to a
+// task it kept stopped says so for each new worktree, and reports kept;
+// any other agent's add says what tellAgent says. Your add says nothing.
+func tellAdded(r run.Run) (kept bool, err error) {
+	var in add.Input
+	if err := json.Unmarshal(r.Input, &in); err != nil {
+		return false, errs.New(errs.Internal, "reading the add's input: %w", err)
+	}
+	res, err := add.ResultOf(r)
+	if err != nil {
+		return false, err
+	}
+	worktrees := make([]*task.Worktree, len(in.Repos))
+	runs := map[*task.Worktree]int64{}
+	for i, rp := range in.Repos {
+		worktrees[i] = &task.Worktree{ID: rp.WorktreeID, TaskID: in.TaskID, Name: in.Name, Repo: rp.Repo, RepoName: rp.RepoName,
+			Path: rp.Path, TaskName: in.Name, Folder: in.Folder, InTask: true}
+		runs[worktrees[i]] = res.SetupRuns[rp.RepoName]
+	}
+	if res.KeptStopped {
+		// The agent's task was stopped, before the add or while it ran,
+		// as when the user archives it. An agent's add doesn't bring it
+		// back; the new worktree is kept, archived when the task is, with
+		// a setup that never ran, so resume sets it up.
+		what := "its session stopped meanwhile"
+		if res.Archived {
+			what = "it was archived meanwhile, and the new worktree is archived with it"
+		}
+		for _, w := range worktrees {
+			fmt.Printf("wisp: added %s, but %s; the user's wisp resume %s brings the task back\n", w.Address(), what, in.Name)
+		}
+		return true, nil
+	}
+	if in.Agent {
+		tellAgent(worktrees, runs)
+	}
+	return false, nil
 }
 
 // tellAgent says what an agent needs of each worktree its add made: where
