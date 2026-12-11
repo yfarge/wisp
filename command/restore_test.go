@@ -542,3 +542,18 @@ func TestRestoreFromASnapshotTakenBefore16(t *testing.T) {
 		t.Errorf("the agent: %q, want open in %s with its restore tried", got, b.paneQid)
 	}
 }
+
+// A _watch-agent started by a build from before migration 16 names its
+// pane by the display id it had then. When the resume it watches fails
+// after the new build is installed, it still marks that pane's restore
+// failed.
+func TestWatchAgentStartedBeforeTheUpgradeFindsItsPane(t *testing.T) {
+	st, restoring, _ := twoConversations(t)
+	if err := agent.MarkRestore(st, restoring, agent.RestoreTried); err != nil {
+		t.Fatal(err)
+	}
+	markResumeFailed(st, displayOf(restoring), "%1", "")
+	if r, err := agent.GetResume(st, restoring); err != nil || r.RestoreState != agent.RestoreFailed {
+		t.Errorf("restore state = %q, %v; want %q", r.RestoreState, err, agent.RestoreFailed)
+	}
+}

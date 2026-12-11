@@ -138,6 +138,38 @@ func TestTheCheckNotifiesWhenAnAgentStartsNeedingYou(t *testing.T) {
 	})
 }
 
+// A _notify started by a build from before migration 16 names its pane by
+// the display id it had then. Still waiting when the new build is
+// installed, it finds the pane by that id and notifies.
+func TestNotifyStartedBeforeTheUpgradeFindsItsPane(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	tmuxPane := s.pane("feat", "backend:terminal")
+	if out, err := s.wisp(s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", tmuxPane); err != nil {
+		t.Fatalf("wisp pane status: %v\n%s", err, out)
+	}
+	row := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT p.display_id || '|' || s.since FROM status s "+
+		"JOIN agent a ON a.id = s.agent_id JOIN pane p ON p.id = a.pane_id WHERE p.tmux_pane = '"+tmuxPane+"'")
+	displayID, since, ok := strings.Cut(row, "|")
+	if !ok || len(displayID) != 8 {
+		t.Fatalf("the pane's display id and status time = %q", row)
+	}
+
+	log := s.path("notes.log")
+	cmd := exec.Command(s.bin, "_notify", displayID, since)
+	cmd.Dir = s.home
+	cmd.Env = append(append([]string{}, s.env...), "WISP_NOTIFIER=log:"+log)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("wisp _notify: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(log); !strings.Contains(string(b), "needs you") {
+		t.Errorf("notified %q, want the pane's needs you", b)
+	}
+}
+
 // The check's working → done is an Esc you pressed: no notification.
 func TestTheCheckDoesntNotifyForAnInterruptedTurn(t *testing.T) {
 	s, pane, log := checkSees(t, `\"status\": \"idle\"`)

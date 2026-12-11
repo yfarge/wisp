@@ -602,12 +602,24 @@ func RunWatchAgent(args []string) {
 		return
 	}
 	defer st.Close()
-	if r, _ := agent.GetResume(st, args[0]); r.RestoreState != agent.RestoreTried {
+	markResumeFailed(st, args[0], args[1], args[2])
+}
+
+// markResumeFailed marks a pane's restore failed, unless its agent was
+// re-recorded since, and starts fresh in it when there's a fresh command.
+// arg is the pane id _watch-agent was given, a display id when a build from
+// before migration 16 started it.
+func markResumeFailed(st *sqlite.Store, arg, tmuxPane, fresh string) {
+	paneID, err := paneArg(st, arg)
+	if err != nil || paneID == "" {
+		return // it's gone
+	}
+	if r, _ := agent.GetResume(st, paneID); r.RestoreState != agent.RestoreTried {
 		return // re-recorded since: the resume worked
 	}
-	logErr("marking the restore failed", agent.MarkRestore(st, args[0], agent.RestoreFailed))
-	if args[2] != "" {
-		logErr("starting a fresh agent", runIn(args[1], args[2]))
+	logErr("marking the restore failed", agent.MarkRestore(st, paneID, agent.RestoreFailed))
+	if fresh != "" {
+		logErr("starting a fresh agent", runIn(tmuxPane, fresh))
 	}
 }
 

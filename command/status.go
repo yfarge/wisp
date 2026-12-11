@@ -370,7 +370,12 @@ func RunNotify(args []string) {
 		return
 	}
 	defer st.Close()
-	p, err := status.Get(st, args[0])
+	// One started before migration 16 was given the pane's display id.
+	paneID, err := paneArg(st, args[0])
+	if err != nil || paneID == "" {
+		return // it's gone
+	}
+	p, err := status.Get(st, paneID)
 	if err != nil || p == nil || sqlite.Stamp(p.StatusSince) != args[1] || p.TmuxPane == "" {
 		return // it changed since, or it's gone
 	}
