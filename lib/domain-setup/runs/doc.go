@@ -6,8 +6,9 @@
 // Where setup stands and whether it went stale are pure rules over what was
 // read: StateFrom, StaleFrom and WantsRerun. StateOf and Stale read and
 // then call them; LatestFor and LatestSuccessFor read many worktrees' runs
-// at once, and Probe holds what's read for one. WindowName names the
-// setup window.
+// at once, and Probe holds what's read for one. Locked reports whether a
+// process holds a worktree's setup lock; State.Failed is failed or died.
+// WindowName names the setup window.
 //
 // Begin also gives the task its number (WISP_NUMBER) at its first setup,
 // through ports. DeleteFor removes a worktree's runs when it is removed.

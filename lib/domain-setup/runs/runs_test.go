@@ -561,21 +561,35 @@ func TestLatestForKeepsEachWorktreesNewestRun(t *testing.T) {
 	}
 }
 
+// With no ids, sqlc's query asks for IN (NULL), which matches no run.
+func TestLatestForWithNoIdsIsEmpty(t *testing.T) {
+	f := newFixture(t)
+	runOn(t, f.st, f.ws, "true")
+	for name, read := range map[string]func(sqlite.Tx, []worktree.ID) (map[worktree.ID]Run, error){
+		"LatestFor": LatestFor, "LatestSuccessFor": LatestSuccessFor,
+	} {
+		got, err := read(f.st.DB, nil)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Errorf("%s(nil) = %+v, %v; want an empty map and no error", name, got, err)
+		}
+	}
+}
+
 func TestStateFrom(t *testing.T) {
 	at := time.Now()
 	exit := func(code int) *Run { return &Run{FinishedAt: &at, ExitCode: &code} }
 	unfinished := &Run{}
 	type flags struct{ locked, windowOpen bool }
-	any := []flags{{false, false}, {true, false}, {false, true}, {true, true}}
+	allFlags := []flags{{false, false}, {true, false}, {false, true}, {true, true}}
 	cases := []struct {
 		name   string
 		latest *Run
 		flags  []flags
 		want   State
 	}{
-		{"no run", nil, any, NotRun},
-		{"finished, exit 0", exit(0), any, Succeeded},
-		{"finished, exit 2", exit(2), any, Failed},
+		{"no run", nil, allFlags, NotRun},
+		{"finished, exit 0", exit(0), allFlags, Succeeded},
+		{"finished, exit 2", exit(2), allFlags, Failed},
 		{"unfinished, locked", unfinished, []flags{{true, false}}, Running},
 		{"unfinished, window open", unfinished, []flags{{false, true}}, Running},
 		{"unfinished, nothing running it", unfinished, []flags{{false, false}}, Died},

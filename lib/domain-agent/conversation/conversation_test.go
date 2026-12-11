@@ -224,6 +224,25 @@ func TestNoConversationIsNotFound(t *testing.T) {
 
 // Latest gives each agent named its newest conversation by started_at, even
 // when an older one was recorded after it; an agent with none is left out.
+// With no ids, sqlc's query asks for IN (NULL), which matches no
+// conversation.
+func TestLatestWithNoIdsIsEmpty(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneP1, "%1", "@1")
+	id, _, err := agent.Current(f.st, paneP1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.DB.Exec(`INSERT INTO conversation (agent_id, session_id, name, started_at) VALUES (?, 's1', 'One', ?)`,
+		string(id), sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Latest(f.st.DB, nil)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Errorf("Latest(nil) = %+v, %v; want an empty map and no error", got, err)
+	}
+}
+
 func TestLatestConversationPerAgent(t *testing.T) {
 	f := newFixture(t)
 	panes := []pane.ID{qidtest.ID[qid.Pane](1), qidtest.ID[qid.Pane](2), qidtest.ID[qid.Pane](3)}

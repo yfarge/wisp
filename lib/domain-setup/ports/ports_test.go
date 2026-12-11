@@ -144,6 +144,7 @@ func TestBlockIsTwentyThousandPlusTenTimesTheNumber(t *testing.T) {
 	}
 }
 
+// taskA and taskB take blocks; taskC never does, so it has no number.
 func TestNumbersReadsEveryBlock(t *testing.T) {
 	st := open(t, filepath.Join(t.TempDir(), "ws.db"))
 	now := time.Now()
@@ -155,6 +156,9 @@ func TestNumbersReadsEveryBlock(t *testing.T) {
 	}
 	if len(got) != 2 || got[taskA] != a || got[taskB] != b {
 		t.Errorf("Numbers = %v, want %s: %d and %s: %d only", got, taskA, a, taskB, b)
+	}
+	if n, ok := got[taskC]; ok {
+		t.Errorf("Numbers gives %s, which never took a block, %d", taskC, n)
 	}
 }
 
