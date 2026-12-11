@@ -241,3 +241,20 @@ func TestRunningWithoutAUTF8Locale(t *testing.T) {
 		t.Errorf("Running = %+v, want session a with window x", got)
 	}
 }
+
+// tmux printing windows that don't parse, as it does when it escapes a
+// format's tabs, is an error, so Gather reports it rather than reading
+// nothing as running.
+func TestOutputWhereNoWindowParsesIsAnError(t *testing.T) {
+	if _, err := parseWindows("a_@1_0_x\nb_@2_0_y\n"); err == nil {
+		t.Error("parseWindows of lines with no tabs: no error")
+	}
+	got, err := parseWindows("")
+	if err != nil || len(got) != 0 {
+		t.Errorf("parseWindows(\"\") = %+v, %v; want an empty map and no error", got, err)
+	}
+	got, err = parseWindows("a\t@1\t0\tx\n")
+	if err != nil || len(got["a"]) != 1 {
+		t.Errorf("parseWindows of one window = %+v, %v; want session a", got, err)
+	}
+}
