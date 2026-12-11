@@ -196,12 +196,20 @@ func (e *Engine) Start(ctx context.Context, b Begin) (Run, error) {
 		return Run{}, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	if err := Insert(tx, r); err != nil {
-		return Run{}, err
-	}
-	holderID, err := lock.Take(tx, b.LockKey, id.Qid())
+	// The holder is read before the run is written: the table allows one
+	// unfinished run per task, so writing a second would fail first. The
+	// transaction is immediate, so no other process takes the key between.
+	holderID, err := lock.Holder(tx, b.LockKey)
 	if err != nil {
 		return Run{}, err
+	}
+	if holderID == "" {
+		if err := Insert(tx, r); err != nil {
+			return Run{}, err
+		}
+		if holderID, err = lock.Take(tx, b.LockKey, id.Qid()); err != nil {
+			return Run{}, err
+		}
 	}
 	if holderID != "" {
 		holder, err := Get(tx, ID(holderID))

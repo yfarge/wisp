@@ -201,7 +201,8 @@ func TestStartRefusesABusyTask(t *testing.T) {
 	busy := func(alive func(Owner) (bool, error)) *BusyError {
 		t.Helper()
 		r.o.Alive = alive
-		_, err := r.engine().Start(actor.With(context.Background(), user), Begin{Workflow: "test", Plan: steps("a"), LockKey: key, Task: "T"})
+		_, err := r.engine().Start(actor.With(context.Background(), user),
+			Begin{Workflow: "test", Plan: steps("a"), LockKey: key, TaskID: qid.Qid(key), Task: "T"})
 		var b *BusyError
 		if !errors.As(err, &b) || errs.CodeOf(err) != errs.Conflict {
 			t.Fatalf("Start on a held key = %v, want a *BusyError coded conflict", err)
@@ -226,7 +227,8 @@ func TestStartRefusesABusyTask(t *testing.T) {
 	}
 
 	r.sql("UPDATE workflow_run SET state = 'parked', reason = 'stopped' WHERE id = ?", string(holder.ID))
-	_, err := r.engine().Start(actor.With(context.Background(), user), Begin{Workflow: "test", Plan: steps("a"), LockKey: key, Task: "T"})
+	_, err := r.engine().Start(actor.With(context.Background(), user),
+		Begin{Workflow: "test", Plan: steps("a"), LockKey: key, TaskID: qid.Qid(key), Task: "T"})
 	var p *ParkedError
 	if !errors.As(err, &p) || errs.CodeOf(err) != errs.Parked || p.Run.ID != holder.ID {
 		t.Fatalf("Start on a key a parked run holds = %v, want a *ParkedError naming it", err)

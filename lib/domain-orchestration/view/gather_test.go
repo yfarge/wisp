@@ -172,8 +172,11 @@ func (g *gatherFixture) startRun(t *testing.T, n uint64, w *task.Worktree, state
 		State: state, Owner: owner, StartedAt: gatherStart, UpdatedAt: gatherStart,
 		Activities: []activity.Row{{Seq: 1, Name: "trash:" + w.RepoName, Kind: activity.Checked, State: activity.Pending}},
 	}
-	if state == run.Parked {
+	switch state {
+	case run.Parked:
 		r.Reason, r.ParkedSeq = "conflict", 1
+	case run.Completed, run.Cancelled, run.Failed:
+		r.EndedAt = gatherStart
 	}
 	if err := run.Insert(g.st.DB, r); err != nil {
 		t.Fatal(err)

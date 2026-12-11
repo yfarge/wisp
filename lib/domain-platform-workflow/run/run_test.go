@@ -56,7 +56,7 @@ func TestARunReadsBackAsWritten(t *testing.T) {
 	full.Caller = actor.Actor{Kind: actor.Agent, Task: "P", TaskID: string(qidtest.ID[qid.Task](9)), Pane: string(qidtest.ID[qid.Pane](1)),
 		Scope: actor.Scope{Tasks: []string{"x"}}}
 	full.Env = []string{"PATH=/bin", "HOME=/h"}
-	full.State, full.Pivot, full.ParkedSeq, full.Reason, full.Error = Parked, 2, 2, "couldn't tell", "boom"
+	full.State, full.Pivot, full.ParkedSeq, full.Reason, full.Error = Failed, 2, 2, "couldn't tell", "boom"
 	full.Owner = Owner{PID: 42, Started: "Fri Dec 11 09:00:00 2026"}
 	full.Epoch, full.Cancel, full.Undo, full.MakesTask = 3, true, true, true
 	full.UpdatedAt, full.EndedAt = at.Add(time.Minute), at.Add(2*time.Minute)

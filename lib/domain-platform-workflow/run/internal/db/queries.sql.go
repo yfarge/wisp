@@ -180,7 +180,7 @@ SELECT id, display_id, workflow, version, task_id, task, input, caller, env, sta
 ORDER BY started_at DESC, id DESC
 `
 
-// Newest first. A NULL ended_at is unfinished; all lists ended runs too.
+// Newest first; all lists ended runs too.
 func (q *Queries) ListRuns(ctx context.Context, all bool) ([]WorkflowRun, error) {
 	rows, err := q.db.QueryContext(ctx, listRuns, all)
 	if err != nil {
@@ -446,11 +446,14 @@ func (q *Queries) UndoRun(ctx context.Context, arg UndoRunParams) (int64, error)
 }
 
 const unfinishedRuns = `-- name: UnfinishedRuns :many
-SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel, undo, started_at, updated_at, ended_at FROM workflow_run WHERE state IN ('running', 'undoing', 'parked')
+
+SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel, undo, started_at, updated_at, ended_at FROM workflow_run WHERE ended_at IS NULL
 ORDER BY started_at, id
 `
 
-// Running, undoing or parked, oldest first.
+// A run is unfinished (running, undoing or parked) exactly while its
+// ended_at is NULL: the table checks it, and these queries ask only that.
+// Oldest first.
 func (q *Queries) UnfinishedRuns(ctx context.Context) ([]WorkflowRun, error) {
 	rows, err := q.db.QueryContext(ctx, unfinishedRuns)
 	if err != nil {

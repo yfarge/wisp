@@ -146,7 +146,8 @@ CREATE TABLE workflow_run (
   undo          INTEGER NOT NULL DEFAULT 0 CHECK (undo IN (0, 1)),
   started_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL,
-  ended_at      TEXT);
+  ended_at      TEXT,
+  CHECK ((ended_at IS NULL) = (state IN ('running', 'undoing', 'parked'))));
 
 CREATE TABLE "worktree" (
   id               TEXT PRIMARY KEY CHECK (id GLOB 'qid::worktree:*'),
@@ -190,6 +191,8 @@ CREATE INDEX status_history_pane ON status_history(pane_id, at);
 CREATE INDEX task_member_task ON task_member(task_id);
 
 CREATE INDEX task_parent ON task(parent_id);
+
+CREATE UNIQUE INDEX workflow_run_unfinished_task ON workflow_run(task_id) WHERE ended_at IS NULL;
 
 CREATE INDEX worktree_name ON worktree(name);
 

@@ -15,12 +15,15 @@ SELECT * FROM workflow_run WHERE id = sqlc.arg(id);
 -- name: RunByDisplayID :many
 SELECT * FROM workflow_run WHERE display_id = sqlc.arg(display_id);
 
--- Running, undoing or parked, oldest first.
+-- A run is unfinished (running, undoing or parked) exactly while its
+-- ended_at is NULL: the table checks it, and these queries ask only that.
+
+-- Oldest first.
 -- name: UnfinishedRuns :many
-SELECT * FROM workflow_run WHERE state IN ('running', 'undoing', 'parked')
+SELECT * FROM workflow_run WHERE ended_at IS NULL
 ORDER BY started_at, id;
 
--- Newest first. A NULL ended_at is unfinished; all lists ended runs too.
+-- Newest first; all lists ended runs too.
 -- name: ListRuns :many
 SELECT * FROM workflow_run WHERE ended_at IS NULL OR CAST(sqlc.arg(all) AS BOOLEAN)
 ORDER BY started_at DESC, id DESC;

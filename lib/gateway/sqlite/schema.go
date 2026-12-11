@@ -818,7 +818,9 @@ CREATE INDEX pending_notification_due ON pending_notification(due_at);
 -- parked_seq the seq of the activity a parked run parked at, NULL when it
 -- isn't parked. undo is 1 once the run has started undoing: a run parked
 -- with it set finishes its undo when resumed. A run with no owner has a
--- NULL owner_pid and owner_started.
+-- NULL owner_pid and owner_started. A run is unfinished (running, undoing
+-- or parked) exactly while its ended_at is NULL, and a task has one
+-- unfinished run at most.
 CREATE TABLE workflow_run (
   id            TEXT PRIMARY KEY CHECK (id GLOB 'qid::run:*'),
   display_id    TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
@@ -842,7 +844,9 @@ CREATE TABLE workflow_run (
   undo          INTEGER NOT NULL DEFAULT 0 CHECK (undo IN (0, 1)),
   started_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL,
-  ended_at      TEXT);
+  ended_at      TEXT,
+  CHECK ((ended_at IS NULL) = (state IN ('running', 'undoing', 'parked'))));
+CREATE UNIQUE INDEX workflow_run_unfinished_task ON workflow_run(task_id) WHERE ended_at IS NULL;
 
 -- A run's whole plan, saved when it starts: one row per activity, by seq.
 CREATE TABLE workflow_activity (

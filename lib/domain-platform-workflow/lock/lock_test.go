@@ -72,3 +72,19 @@ func TestARunHoldsOneKey(t *testing.T) {
 		t.Error("a second key for the same run was taken, want an error")
 	}
 }
+
+// Holder reads who holds a key, without taking it.
+func TestHolderReadsWhoHoldsAKey(t *testing.T) {
+	st := openStore(t)
+	a := newRun(t, st, 1)
+	key := string(qidtest.ID[qid.Task](1))
+	if h, err := Holder(st.DB, key); err != nil || h != "" {
+		t.Errorf("Holder(a free key) = %q, %v; want none", h, err)
+	}
+	if _, err := Take(st.DB, key, a); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := Holder(st.DB, key); err != nil || h != a {
+		t.Errorf("Holder = %q, %v; want %s", h, err, a)
+	}
+}

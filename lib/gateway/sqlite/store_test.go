@@ -2626,12 +2626,29 @@ func TestMigration19AddsTheWorkflowTables(t *testing.T) {
 		activity19("r", 1, "local"):                                              "UNIQUE constraint failed",
 		lock19("T", "r"):                                                         "UNIQUE constraint failed",
 		activity19("gone", 1, "local"):                                           "FOREIGN KEY constraint failed",
+		// One unfinished run per task; unfinished is exactly a NULL ended_at.
+		run19("x", "T", "parked"):    "UNIQUE constraint failed",
+		run19("y", "U", "completed"): "CHECK constraint failed",
+		ended19("z", "U", "running"): "CHECK constraint failed",
 	} {
 		if _, err := st.DB.Exec(insert); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s = %v, want %s", insert, err, want)
 		}
 	}
+	// An ended run doesn't count against its task's one unfinished run.
+	execAll(t, st, ended19("e", "T", "failed"), run19("f", "U", "running"))
+	var where string
+	if err := st.DB.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'workflow_run_unfinished_task'`).
+		Scan(&where); err != nil || !strings.Contains(where, "WHERE ended_at IS NULL") {
+		t.Errorf("workflow_run_unfinished_task = %q, %v; want a partial index on unfinished runs", where, err)
+	}
 	noViolations(t, st)
+}
+
+// ended19 inserts workflow run key, of task, in state, ended.
+func ended19(key, task, state string) string {
+	return strings.Replace(strings.Replace(run19(key, task, state), "started_at, updated_at)", "started_at, updated_at, ended_at)", 1),
+		"')", "', '"+at17("09:30")+"')", 1)
 }
 
 // A run outlives its task (task_id has no foreign key); deleting the run

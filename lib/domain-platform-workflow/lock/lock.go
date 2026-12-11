@@ -2,6 +2,8 @@ package lock
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"wisp/lib/common/qid"
@@ -28,6 +30,15 @@ func Take(tx sqlite.Tx, key string, runID qid.Qid) (holder qid.Qid, err error) {
 		return "", nil
 	}
 	return qid.Qid(h), nil
+}
+
+// Holder is the run that holds key, "" for none.
+func Holder(q sqlite.Tx, key string) (qid.Qid, error) {
+	h, err := db.New(q).LockHolder(background, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return qid.Qid(h), err
 }
 
 // Release frees the key runID holds; a run that holds none changes
