@@ -37,8 +37,8 @@ DELETE FROM status WHERE setup_run_id IN (
 `
 
 // The statuses of the setup runs of a run's worktree that came before it.
-// status reads setup_run's table, which domain-setup owns, until the composer
-// (stage 5).
+// status reads setup_run's table, which domain-setup owns, until stage 7:
+// setup clears them as a run starts, which isn't an Item.
 func (q *Queries) ClearEarlierRuns(ctx context.Context, runID int64) error {
 	_, err := q.db.ExecContext(ctx, clearEarlierRuns, runID)
 	return err
@@ -214,7 +214,7 @@ type InsertHistoryParams struct {
 }
 
 // A row names its pane's session by its tmux name, read from session's table,
-// which domain-session owns, until the composer (stage 5).
+// which domain-session owns, until stage 7: hooks read one pane at a time.
 func (q *Queries) InsertHistory(ctx context.Context, arg InsertHistoryParams) error {
 	_, err := q.db.ExecContext(ctx, insertHistory,
 		arg.AgentID,
@@ -292,8 +292,8 @@ SELECT id FROM setup_run WHERE pane_id = ?1 ORDER BY id DESC LIMIT 1
 `
 
 // A setup window's latest run, the highest id, as setup_pane above has it.
-// status reads setup_run's table, which domain-setup owns, until the composer
-// (stage 5).
+// status reads setup_run's table, which domain-setup owns, until stage 7:
+// explain, like hooks, reads one pane at a time.
 func (q *Queries) LatestRunOfPane(ctx context.Context, paneID sql.NullString) (int64, error) {
 	row := q.db.QueryRowContext(ctx, latestRunOfPane, paneID)
 	var id int64
@@ -433,11 +433,12 @@ SELECT 1 FROM pane WHERE id = ?1
 // reopened in a pane keeps its old started_at, so it is ordered by when it
 // ended. The subquery that finds it belongs to domain-agent, which writes it
 // out in its own queries.sql. Panes and LatestAgentOfPane below are copies of
-// it, reading agent's table until the composer (stage 5). Change it in
-// domain-agent first: TestEveryLatestAgentSubqueryIsTheSame there checks that
-// every copy, these included, is the same.
-// status reads pane's table, which domain-session owns, until the composer
-// (stage 5).
+// it, reading agent's table until stage 7: hooks read one pane at a time, and
+// the status line isn't an Item. Change it in domain-agent first:
+// TestEveryLatestAgentSubqueryIsTheSame there checks that every copy, these
+// included, is the same.
+// status reads pane's table, which domain-session owns, until stage 7: hooks
+// read one pane at a time.
 func (q *Queries) PaneRegistered(ctx context.Context, id string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, paneRegistered, id)
 	var column_1 int64
@@ -497,8 +498,9 @@ type PanesRow struct {
 // latest setup run's: the newest run recorded in the pane, the highest id.
 // setup_pane is each setup window's pane and its latest run; pane_status is
 // each pane's status. Panes reads pane, agent and setup_run across their
-// owners until the composer (stage 5). The setup_pane rule is also written
-// in domain-agent's ListedPanes: change both together.
+// owners until stage 7: hooks read one pane at a time, and the status line
+// isn't an Item. The composer reads panes through Reporting, which filters
+// Panes.
 //
 // A pane's agent and harness are its latest agent's; a setup window has no
 // agent, and its setup runs name it. Its filters are optional: each given
@@ -648,8 +650,8 @@ type WaitingRow struct {
 
 // The sessions waiting on you read each pane's session's tmux name from
 // session's table, which domain-session owns, and pane, agent and setup_run
-// as Panes does, until the composer (stage 5). Its setup_pane and
-// pane_status are Panes's.
+// as Panes does, until stage 7: the status line isn't an Item. Its
+// setup_pane and pane_status are Panes's.
 func (q *Queries) Waiting(ctx context.Context) ([]WaitingRow, error) {
 	rows, err := q.db.QueryContext(ctx, waiting)
 	if err != nil {

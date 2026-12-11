@@ -364,7 +364,8 @@ func Detach(st *sqlite.Store, paneID pane.ID, source string) error {
 
 // panes reads the panes that pass f's filters, with their statuses, in the
 // order they were registered. It reads pane, agent and setup_run rows by
-// joins until the composer (stage 5).
+// joins until stage 7: hooks read one pane at a time, and the status line
+// isn't an Item.
 func panes(q sqlite.DBTX, f db.PanesParams) ([]*Pane, error) {
 	rows, err := db.New(q).Panes(background, f)
 	if err != nil {
@@ -404,8 +405,8 @@ type Entry struct {
 
 // Queue lists the sessions waiting on you: needs you first, then done,
 // each oldest first. It reads each pane's session's tmux name from
-// session's table, which domain-session owns, until the composer reads
-// across owners in stage 5.
+// session's table, which domain-session owns, until stage 7: the status line
+// isn't an Item.
 func Queue(st *sqlite.Store) ([]Entry, error) {
 	rows, err := db.New(st.DB).Waiting(background)
 	if err != nil {
@@ -463,7 +464,8 @@ func Events(st *sqlite.Store, paneID pane.ID, limit int) ([]Event, error) {
 
 // history reads a pane's history rows: its latest agent's, else its latest
 // setup run's in it, else the rows recorded in it. It reads agent's and
-// setup_run's tables until the composer (stage 5).
+// setup_run's tables until stage 7: explain, like hooks, reads one pane at a
+// time.
 func history(q *db.Queries, paneID pane.ID, limit int64) ([]db.StatusHistory, error) {
 	agentID, err := q.LatestAgentOfPane(background, sqlite.Value(string(paneID)))
 	switch {
@@ -499,8 +501,8 @@ func LastUsed(st *sqlite.Store, paneID pane.ID) time.Time {
 // ClearEarlierRuns deletes the statuses of the setup runs of runID's
 // worktree that came before it. A new run starts with no status, and a
 // failed run's needs you, hidden behind it, would otherwise stay. It reads
-// setup_run's table, which domain-setup owns, until the composer reads
-// across owners in stage 5.
+// setup_run's table, which domain-setup owns, until stage 7: setup clears
+// them as a run starts, which isn't an Item.
 func ClearEarlierRuns(st *sqlite.Store, runID int64) error {
 	return db.New(st.DB).ClearEarlierRuns(background, runID)
 }

@@ -7,6 +7,7 @@ Owns the `worktree` table: a worktree's path, branch, archived and adopted flags
 Who added a worktree is `added_by`, the actor's JSON: `{"kind":"user"}`, or `{"kind":"agent","task_id":…,"pane":…}` with the task the agent acted from and its pane, each left out when not known. `Worktree.AddedBy` reads and writes it; NULL, the zero `AddedBy`, means not known: a worktree from before the event log, or imported.
 `worktree.Branch` reads a worktree's current branch from its files, without git: `""` when it can't, the commit's first 8 characters on a detached HEAD. `worktree.LastCommit` is when its HEAD was committed, zero when unknown; it runs git each time, so callers that ask often cache it.
 It knows nothing of tasks: which task a worktree is in is recorded in `task_member`, by `domain-task/members`.
+What it offers the composer (`domain-orchestration/view`): `worktree.List`, read in the composer's transaction; and `worktree.IsWorktree` (a worktree is gone when its folder has no `.git`), `worktree.Branch` and `worktree.LastCommit`, read per worktree. The composer keeps last commit times for 5 minutes.
 
 ## Inside `worktree/`
 

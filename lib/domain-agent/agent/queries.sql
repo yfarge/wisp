@@ -5,8 +5,9 @@
 -- left the pane last. An agent reopened in a pane keeps its old started_at,
 -- so it is ordered by when it ended. The subquery is written out in each
 -- query. domain-status's queries.sql has copies of it, which read agent's
--- table until the composer (stage 5). TestEveryLatestAgentSubqueryIsTheSame
--- checks that every copy, here and there, is the same: change them together.
+-- table until stage 7: hooks read one pane at a time, and the status line
+-- isn't an Item. TestEveryLatestAgentSubqueryIsTheSame checks that every
+-- copy, here and there, is the same: change them together.
 
 -- name: CurrentAgent :one
 SELECT id FROM agent WHERE pane_id = sqlc.arg(pane_id) AND ended_at IS NULL;
@@ -28,13 +29,13 @@ UPDATE agent SET ended_at = sqlc.arg(ended_at) WHERE id = sqlc.arg(id);
 -- name: ReopenAgent :exec
 UPDATE agent SET pane_id = sqlc.arg(pane_id), task_id = sqlc.arg(task_id), ended_at = NULL WHERE id = sqlc.arg(id);
 
--- agent reads conversation's table until the composer exists (stage 5):
+-- agent reads conversation's table: a join of two folders of domain-agent.
 -- conversation sits above agent.
 -- name: LastAgentOfConversation :one
 SELECT a.id, a.ended_at IS NOT NULL AS ended FROM conversation c JOIN agent a ON a.id = c.agent_id
 WHERE c.session_id = sqlc.arg(session_id) ORDER BY c.started_at DESC, c.rowid DESC LIMIT 1;
 
--- agent reads conversation's table until the composer exists (stage 5).
+-- agent reads conversation's table: a join of two folders of domain-agent.
 -- name: ConversationOfPane :one
 SELECT session_id, transcript_path, name, recap, recap_at, last_prompt, last_reply
 FROM conversation WHERE agent_id = (SELECT l.id FROM agent l WHERE l.pane_id = sqlc.arg(pane_id)
@@ -84,7 +85,7 @@ WHERE id = (SELECT l.id FROM agent l WHERE l.pane_id = sqlc.arg(pane_id)
 
 -- The three reads of a pane's resume record differ in their WHERE only, so
 -- each is one static query. They read pane's table for the pane's place and
--- session until the composer exists (stage 5).
+-- session until stage 7: restore reads its own records.
 -- name: ResumeOfPane :many
 SELECT p.id, p.session_id, p.tmux_pane, a.resume_command, a.resume_cwd, a.owner_pid, a.owner_started, a.restore_state
 FROM pane p LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
@@ -102,28 +103,5 @@ SELECT p.id, p.session_id, p.tmux_pane, a.resume_command, a.resume_cwd, a.owner_
 FROM pane p LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
   ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
 WHERE a.resume_command IS NOT NULL AND p.session_id = sqlc.arg(session_id);
-
--- A pane's status is its open agent's, or for a setup window, which has no
--- agent, its latest setup run's, the newest run recorded in the pane. This
--- reads pane, agent, conversation, status and setup_run across their owners
--- until the composer replaces it in stage 5. The setup_pane rule is also
--- written in domain-status's Panes and Waiting: change them together.
--- name: ListedPanes :many
-WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id)
-SELECT p.id, p.session_id, p.tmux_pane, p.window, COALESCE(a.harness, '') AS harness,
-  s.status, s.reason, s.since, s.seen,
-  c.session_id AS conversation_session_id, c.transcript_path, c.name, c.recap, c.recap_at, c.last_prompt, c.last_reply
-FROM pane p
-LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
-  ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
-LEFT JOIN setup_pane sp ON sp.pane_id = p.id
-JOIN status s ON CASE WHEN a.id IS NOT NULL AND a.ended_at IS NULL THEN s.agent_id = a.id
-  ELSE s.setup_run_id = sp.run_id END
-LEFT JOIN conversation c ON c.rowid = (SELECT rowid FROM conversation WHERE agent_id = a.id
-  ORDER BY started_at DESC, rowid DESC LIMIT 1)
-WHERE p.tmux_pane IS NOT NULL
-ORDER BY p.rowid;
 
 -- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

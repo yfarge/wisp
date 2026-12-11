@@ -191,7 +191,7 @@ func SaveTranscript(st *sqlite.Store, paneID pane.ID, a agent.Info) error {
 
 // TranscriptsOf lists the distinct transcript files of every conversation of
 // every agent in a task. It reads agent's table for each conversation's
-// task until the composer exists (stage 5).
+// task: a join of two folders of domain-agent.
 func TranscriptsOf(q sqlite.Tx, taskID qid.Qid) ([]string, error) {
 	paths, err := db.New(q).TranscriptsOfTask(background, string(taskID))
 	if err != nil {

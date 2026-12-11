@@ -1,8 +1,13 @@
+// Package pick is wisp pick, the task picker on prefix + s: tasks
+// in status sections on the left, the selected one's agents on the right.
+// It draws view.Items, which the composer gathers and assembles; it reads
+// nothing itself.
 package pick
 
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,29 +17,31 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-status/status"
-	"wisp/lib/domain-task/task"
 )
 
 // Actions are what the picker does to the world. The real ones drive tmux
-// and run wisp; tests record the calls.
+// and run wisp; tests record the calls. The item they're given stays
+// valid after the next reload, which replaces the picker's items rather
+// than changing them.
 type Actions interface {
 	// Start starts the item's session when it isn't running, resuming it
 	// when archived, without going there.
-	Start(it *Item) error
+	Start(it *view.Item) error
 	// Switch goes to the item's running session, or to one of its panes.
-	Switch(it *Item, tmuxPane string) error
+	Switch(it *view.Item, tmuxPane string) error
 	// Leave goes back to where you were; err says there's nowhere to go.
 	Leave() error
-	Remove(it *Item) error
+	Remove(it *view.Item) error
 	// Archive stops the session and hides the task; Enter resumes it.
-	Archive(it *Item) error
-	Rerun(it *Item) error
+	Archive(it *view.Item) error
+	Rerun(it *view.Item) error
 	// Create makes a task called name with from's repo, or adds the repo to it.
-	Create(from *Item, name string) error
+	Create(from *view.Item, name string) error
 	// Unsaved counts uncommitted changes and unpushed commits; err says
 	// git couldn't.
-	Unsaved(it *Item) (dirty, unpushed int, err error)
+	Unsaved(it *view.Item) (dirty, unpushed int, err error)
 }
 
 // Refusal is an Unsaved error that says why removing would lose work git
@@ -44,18 +51,14 @@ type Refusal string
 
 func (r Refusal) Error() string { return string(r) }
 
-// SetupState is what the bottom line and detail need of a worktree's
-// setup. Failed covers a run that died without finishing.
-type SetupState struct{ Failed, Stale, Running bool }
-
 // Options configure a picker.
 type Options struct {
 	// Serve keeps the picker running in the _wisp session: leaving switches
 	// the client back instead of quitting.
-	Serve      bool
-	Actions    Actions
-	Load       func() ([]*Item, error)
-	SetupState func(*task.Worktree) SetupState
+	Serve   bool
+	Actions Actions
+	// Load reads the items, in Assemble's order (Decision 6).
+	Load func() ([]view.Item, error)
 	// From is the session the picker was opened from (prefix + s records
 	// it), selected when the picker opens; nil or "" selects the first row.
 	From func() string
@@ -67,9 +70,9 @@ type Options struct {
 // Model is the picker.
 type Model struct {
 	opt   Options
-	items []*Item
+	items []view.Item // the picker's own copy of the last load
 
-	sel     string // the selected row: an item key, or moreRow
+	sel     string // the selected row: an item's session, or moreRow
 	showAll bool   // show items with no session and archived ones
 
 	filter, agentFilter  string
@@ -77,9 +80,9 @@ type Model struct {
 	inAgents             bool
 	agentSel             int
 	help                 bool
-	confirm              *Item // remove, waiting for y
+	confirm              *view.Item // remove, waiting for y
 	confirmUnpushed      int
-	creating             *Item // create, typing a name
+	creating             *view.Item // create, typing a name
 	name                 string
 	toast                string
 	toastAt              time.Time
@@ -101,18 +104,18 @@ func New(opt Options) *Model {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
-	if opt.SetupState == nil {
-		opt.SetupState = func(*task.Worktree) SetupState { return SetupState{} }
-	}
 	return &Model{opt: opt}
 }
 
 // Restart reports that the picker quit so a newer wisp can replace it.
 func (m *Model) Restart() bool { return m.restart }
 
-// SetItems replaces the items, keeping the selection on the same worktree.
-func (m *Model) SetItems(items []*Item) {
-	m.items = items
+// SetItems replaces the items, keeping the selection on the same task's
+// row. It keeps a copy in a new slice, so an item handed to an action
+// earlier keeps what it held. A task with no worktree has no row, as in
+// wisp list (Decision 6).
+func (m *Model) SetItems(items []view.Item) {
+	m.items = slices.DeleteFunc(slices.Clone(items), func(it view.Item) bool { return len(it.Repos) == 0 })
 	m.fixSelection()
 }
 
@@ -126,7 +129,7 @@ type doneMsg struct {
 // startedMsg is a session started by Enter, to switch to now unless you
 // moved on meanwhile (moves changed).
 type startedMsg struct {
-	it    *Item
+	it    *view.Item
 	pane  string
 	moves int
 	err   error
@@ -178,7 +181,7 @@ type row struct {
 	header string
 	style  lipgloss.Style
 	more   int // the collapsed line: how many are hidden
-	it     *Item
+	it     *view.Item
 	depth  int // how many parents it is nested under
 }
 
@@ -187,32 +190,34 @@ func (r row) id() string {
 		return moreRow
 	}
 	if r.it != nil {
-		return r.it.Key
+		return r.it.Session
 	}
 	return ""
 }
 
 // visible is the items the list filter lets through.
-func (m *Model) visible() []*Item {
-	if m.filter == "" {
-		return m.items
-	}
+func (m *Model) visible() []*view.Item {
 	q := strings.ToLower(m.filter)
-	var out []*Item
-	for _, it := range m.items {
-		hay := it.Key + " " + it.About
+	var out []*view.Item
+	for i := range m.items {
+		it := &m.items[i]
+		hay := it.Name + " " + it.Outcome
 		for _, r := range it.Repos {
 			hay += " " + r.Branch
 		}
 		for _, a := range it.Agents {
 			hay += " " + a.Title
 		}
-		if strings.Contains(strings.ToLower(hay), q) {
+		if q == "" || strings.Contains(strings.ToLower(hay), q) {
 			out = append(out, it)
 		}
 	}
 	return out
 }
+
+// attention is the item's status as the list shows it: None with no
+// session or archived.
+func attention(it *view.Item) status.Status { return status.Status(it.Attention) }
 
 var sectionNames = map[status.Status]string{
 	status.NeedsYou: "NEEDS YOU", status.Done: "DONE", status.Working: "WORKING", status.Idle: "IDLE",
@@ -220,25 +225,25 @@ var sectionNames = map[status.Status]string{
 
 // nested is an item placed in its family.
 type nested struct {
-	it      *Item
+	it      *view.Item
 	depth   int           // 0 for a row that stands alone
-	section status.Status // its family's: the most urgent status among the family's members
+	section status.Status // its family's: its most urgent member's
 }
 
 // nest orders sorted items into families (Decision 12). Every item appears once.
 // A sub task is nested under its parent when both are live (running, not
 // archived) and both are in sorted; otherwise it stands alone. Families keep
-// Sort's order, by their first member, and a sub task follows its parent in
-// Sort's order. A family's section is its most urgent member's.
-func nest(sorted []*Item) []nested {
-	live := func(it *Item) bool { return it.Live && !it.Archived }
-	byID := map[task.ID]*Item{}
+// Assemble's order, by their first member, and a sub task follows its parent
+// in that order. A family's section is its member with the lowest Urgency.
+func nest(sorted []*view.Item) []nested {
+	live := func(it *view.Item) bool { return it.Live && !it.Archived }
+	byID := map[string]*view.Item{}
 	for _, it := range sorted {
-		if it.SessionID != "" && live(it) {
-			byID[it.SessionID] = it
+		if it.ID != "" && live(it) {
+			byID[it.ID] = it
 		}
 	}
-	parentOf := func(it *Item) *Item {
+	parentOf := func(it *view.Item) *view.Item {
 		if it.ParentID == "" || !live(it) {
 			return nil
 		}
@@ -247,8 +252,8 @@ func nest(sorted []*Item) []nested {
 		}
 		return nil
 	}
-	kids := map[*Item][]*Item{}
-	var roots []*Item
+	kids := map[*view.Item][]*view.Item{}
+	var roots []*view.Item
 	for _, it := range sorted {
 		if p := parentOf(it); p != nil {
 			kids[p] = append(kids[p], it)
@@ -256,11 +261,11 @@ func nest(sorted []*Item) []nested {
 			roots = append(roots, it)
 		}
 	}
-	index := map[*Item]int{}
+	index := map[*view.Item]int{}
 	for i, it := range sorted {
 		index[it] = i
 	}
-	seen := map[*Item]bool{}
+	seen := map[*view.Item]bool{}
 	type block struct {
 		first   int // the sorted position of its earliest member
 		members []nested
@@ -268,18 +273,20 @@ func nest(sorted []*Item) []nested {
 	var blocks []block
 	// family lists root's family depth first, skipping anything already
 	// placed, which is what ends a cyclic parent chain.
-	family := func(root *Item) {
+	family := func(root *view.Item) {
 		b := block{first: len(sorted)}
-		var statuses []status.Status
-		var walk func(it *Item, depth int)
-		walk = func(it *Item, depth int) {
+		var top *view.Item // the most urgent member
+		var walk func(it *view.Item, depth int)
+		walk = func(it *view.Item, depth int) {
 			if seen[it] {
 				return
 			}
 			seen[it] = true
 			b.members = append(b.members, nested{it: it, depth: depth})
 			b.first = min(b.first, index[it])
-			statuses = append(statuses, it.Status())
+			if top == nil || it.Urgency < top.Urgency {
+				top = it
+			}
 			for _, k := range kids[it] {
 				walk(k, depth+1)
 			}
@@ -288,7 +295,7 @@ func nest(sorted []*Item) []nested {
 		if len(b.members) == 0 {
 			return
 		}
-		section := status.MostUrgent(statuses...)
+		section := attention(top)
 		for i := range b.members {
 			b.members[i].section = section
 		}
@@ -379,12 +386,12 @@ func (m *Model) fixSelection() {
 	if n := len(m.agents()); m.agentSel >= n {
 		m.agentSel = max(0, n-1)
 	}
-	if m.inAgents && len(m.Selected().agentsOrNil()) == 0 {
+	if m.inAgents && len(agentsOrNil(m.Selected())) == 0 {
 		m.inAgents = false
 	}
 }
 
-func (it *Item) agentsOrNil() []*Agent {
+func agentsOrNil(it *view.Item) []view.AgentRow {
 	if it == nil {
 		return nil
 	}
@@ -392,7 +399,7 @@ func (it *Item) agentsOrNil() []*Agent {
 }
 
 // Selected is the selected item, nil on the collapsed line or when empty.
-func (m *Model) Selected() *Item {
+func (m *Model) Selected() *view.Item {
 	rows := m.rows()
 	if i := m.selIndex(rows); i >= 0 {
 		return rows[i].it
@@ -404,19 +411,17 @@ func (m *Model) Selected() *Item {
 func (m *Model) InAgents() bool { return m.inAgents }
 
 // agents is the selected item's agents, narrowed by the agent filter.
-func (m *Model) agents() []*Agent {
+func (m *Model) agents() []*view.AgentRow {
 	it := m.Selected()
 	if it == nil {
 		return nil
 	}
-	if m.agentFilter == "" {
-		return it.Agents
-	}
 	q := strings.ToLower(m.agentFilter)
-	var out []*Agent
-	for _, a := range it.Agents {
+	var out []*view.AgentRow
+	for i := range it.Agents {
+		a := &it.Agents[i]
 		hay := strings.ToLower(strings.Join([]string{a.Title, a.Window, a.Reason, a.Recap, a.LastPrompt, a.LastReply}, " "))
-		if strings.Contains(hay, q) {
+		if q == "" || strings.Contains(hay, q) {
 			out = append(out, a)
 		}
 	}
@@ -424,7 +429,7 @@ func (m *Model) agents() []*Agent {
 }
 
 // SelectedAgent is the chosen agent while the focus is on the agents.
-func (m *Model) SelectedAgent() *Agent {
+func (m *Model) SelectedAgent() *view.AgentRow {
 	as := m.agents()
 	if !m.inAgents || m.agentSel >= len(as) {
 		return nil
@@ -479,7 +484,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case msg.err != nil:
 			m.say(msg.err.Error())
 		case msg.moves != m.moves:
-			m.say("started " + msg.it.Key) // you've gone elsewhere since
+			m.say("started " + msg.it.Name) // you've gone elsewhere since
 		default:
 			return m, m.switchCmd(msg.it, msg.pane)
 		}
@@ -566,7 +571,7 @@ func (m *Model) key(k string) (tea.Model, tea.Cmd) {
 		it := m.confirm
 		m.confirm = nil
 		if k == "y" || k == "Y" {
-			return m, m.run("removing "+it.Key, func() error { return m.opt.Actions.Remove(it) }, "removed "+it.Key)
+			return m, m.run("removing "+it.Name, func() error { return m.opt.Actions.Remove(it) }, "removed "+it.Name)
 		}
 		m.say("not removed")
 		return m, nil
@@ -650,16 +655,16 @@ func (m *Model) run(doing string, f func() error, done string) tea.Cmd {
 // switchTo goes to an item, or one of its panes. One with no session is
 // started first, which can take seconds (resume waits for its agents), so
 // it says so meanwhile, and switches only if you haven't moved on.
-func (m *Model) switchTo(it *Item, pane string) tea.Cmd {
-	if !it.canStart() {
-		m.say(it.Key + "'s worktree is gone, so it can't start; x removes it")
+func (m *Model) switchTo(it *view.Item, pane string) tea.Cmd {
+	if !canStart(it) {
+		m.say(it.Name + "'s worktree is gone, so it can't start; x removes it")
 		return nil
 	}
 	m.moves++
 	if it.Live && !it.Archived {
 		return m.switchCmd(it, pane)
 	}
-	m.say("starting " + it.Key + "…")
+	m.say("starting " + it.Name + "…")
 	moves := m.moves
 	m.inFlight++
 	return func() tea.Msg {
@@ -667,7 +672,7 @@ func (m *Model) switchTo(it *Item, pane string) tea.Cmd {
 	}
 }
 
-func (m *Model) switchCmd(it *Item, pane string) tea.Cmd {
+func (m *Model) switchCmd(it *view.Item, pane string) tea.Cmd {
 	serve := m.opt.Serve
 	m.inFlight++
 	return func() tea.Msg {
@@ -714,7 +719,7 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 			return m, m.switchTo(it, "")
 		}
 	case "right", "l", "tab":
-		if len(it.agentsOrNil()) > 0 {
+		if len(agentsOrNil(it)) > 0 {
 			m.inAgents, m.agentSel, m.agentFilter = true, 0, ""
 		}
 	case "n":
@@ -727,10 +732,10 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 	case "s":
 		switch {
 		case it == nil:
-		case !it.canRerunSetup():
-			m.say("setup runs in " + it.Key + "'s session: enter starts it, and reruns setup that failed")
+		case !canRerunSetup(it):
+			m.say("setup runs in " + it.Name + "'s session: enter starts it, and reruns setup that failed")
 		default:
-			return m, m.run("starting setup for "+it.Key, func() error { return m.opt.Actions.Rerun(it) }, "setup started for "+it.Key)
+			return m, m.run("starting setup for "+it.Name, func() error { return m.opt.Actions.Rerun(it) }, "setup started for "+it.Name)
 		}
 	case "x":
 		if it != nil {
@@ -738,11 +743,11 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 			// uncommitted changes would be lost.
 			var why Refusal
 			if dirty, unpushed, err := m.opt.Actions.Unsaved(it); errors.As(err, &why) {
-				m.say(fmt.Sprintf("%s %s; not removing it", it.Key, why))
+				m.say(fmt.Sprintf("%s %s; not removing it", it.Name, why))
 			} else if err != nil {
-				m.say(fmt.Sprintf("couldn't check %s for unsaved work (%v); not removing it", it.Key, err))
+				m.say(fmt.Sprintf("couldn't check %s for unsaved work (%v); not removing it", it.Name, err))
 			} else if dirty > 0 {
-				m.say(fmt.Sprintf("%s has %d uncommitted %s; not removing it", it.Key, dirty, plural(dirty, "change", "changes")))
+				m.say(fmt.Sprintf("%s has %d uncommitted %s; not removing it", it.Name, dirty, plural(dirty, "change", "changes")))
 			} else {
 				m.confirm, m.confirmUnpushed = it, unpushed
 			}
@@ -753,7 +758,7 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		if it != nil && !it.Archived {
-			return m, m.run("archiving "+it.Key, func() error { return m.opt.Actions.Archive(it) }, "archived "+it.Key+"; enter resumes it")
+			return m, m.run("archiving "+it.Name, func() error { return m.opt.Actions.Archive(it) }, "archived "+it.Name+"; enter resumes it")
 		}
 	case "esc":
 		if m.filter != "" {
@@ -771,12 +776,12 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 // canStart reports whether Enter can go to the item: a running session
 // can, and one that isn't can be started unless a worktree is gone
 // (resume refuses then).
-func (it *Item) canStart() bool { return (it.Live && !it.Archived) || !it.Gone() }
+func canStart(it *view.Item) bool { return (it.Live && !it.Archived) || !it.Gone }
 
 // canRerunSetup reports whether s may rerun the item's setup: only in a
 // running session, where it runs in the setup window. With no session it
 // would run hidden inside the picker for minutes.
-func (it *Item) canRerunSetup() bool { return it.Live && !it.Archived }
+func canRerunSetup(it *view.Item) bool { return it.Live && !it.Archived }
 
 func plural(n int, one, many string) string {
 	if n == 1 {
@@ -817,16 +822,15 @@ func (m *Model) agentKey(k string) (tea.Model, tea.Cmd) {
 }
 
 // nextWaiting selects the item that has needed you longest, else the
-// longest done.
+// longest done: by Urgency, then the oldest Since.
 func (m *Model) nextWaiting() {
-	var best *Item
+	var best *view.Item
 	for _, it := range m.visible() {
-		s := it.Status()
-		if s != status.NeedsYou && s != status.Done {
+		if s := attention(it); s != status.NeedsYou && s != status.Done {
 			continue
 		}
-		if best == nil || status.Rank(s) < status.Rank(best.Status()) ||
-			(s == best.Status() && it.Since().Before(best.Since())) {
+		if best == nil || it.Urgency < best.Urgency ||
+			(it.Urgency == best.Urgency && it.Since.Before(best.Since)) {
 			best = it
 		}
 	}
@@ -834,7 +838,7 @@ func (m *Model) nextWaiting() {
 		m.say("nothing is waiting on you")
 		return
 	}
-	m.sel, m.inAgents, m.agentSel = best.Key, false, 0
+	m.sel, m.inAgents, m.agentSel = best.Session, false, 0
 }
 
 // ago is a short age: now, 5m, 3h, 2d.

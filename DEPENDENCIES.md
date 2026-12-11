@@ -124,12 +124,8 @@ graph TD
   main --> command
   main --> common/*
   main --> log
-  pick --> domain-agent
+  pick --> domain-orchestration
   pick --> domain-status
-  pick --> domain-task
-  pick --> domain-worktree
-  pick --> gateway/sqlite
-  pick --> gateway/tmux
   scripts
   skill
   taskhook

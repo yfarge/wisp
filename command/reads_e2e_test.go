@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,15 +19,16 @@ import (
 	"github.com/muesli/termenv"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-orchestration/view"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
-	"wisp/pick"
 )
 
 // reads.golden pins what wisp list, wisp info and the picker show for one
 // fixture of tasks in every state. It was written from the c3adde7 build,
 // in Task 94. After that it changes only in a commit that makes one of
-// stage 5's Decisions 9–14, and only in the cases that Decision names: any
-// other diff in it is a bug in the change.
+// the composer's visible changes, Decisions 9–14, and only in the cases
+// that Decision names: any other diff in it is a bug in the change.
 //
 // Every time the fixture records is fixed, or set relative to fixNow, the
 // minute the fixture starts. Ages, which only the picker draws, come from
@@ -249,20 +251,31 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time) []string {
 		t.Fatal(err)
 	}
 	defer st.Close()
-
-	// No age may come from created_at, which is fixed: it would grow by a
-	// day each day.
-	items, err := pick.Load(st)
+	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// No age may come from created_at, which is fixed: it would grow by a
+	// day each day. An Item's since comes from it only when it has no
+	// agent, and none of its worktrees has activity or a commit.
+	f, err := view.New(st, cfg.TasksDir).Gather(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := view.Assemble(f, fixNow)
 	for _, it := range items {
-		if len(it.Agents) == 0 && it.Active.IsZero() {
-			t.Fatalf("%s's age comes from its created_at", it.Key)
+		known := len(it.Agents) > 0
+		for _, r := range it.Repos {
+			id := worktree.ID(r.ID)
+			known = known || !f.Worktrees[id].LastActivity.IsZero() || !f.LastCommit[id].IsZero()
+		}
+		if len(it.Repos) > 0 && !known {
+			t.Fatalf("%s's age comes from its created_at", it.Name)
 		}
 	}
 
-	m, _ := newPicker(st, false, func() time.Time { return fixNow })
+	m, _ := newPicker(st, cfg, false, func() time.Time { return fixNow })
 	m.Init()
 	m.Update(tea.WindowSizeMsg{Width: pickerWidth, Height: pickerHeight})
 	var frames []string
@@ -275,7 +288,7 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time) []string {
 	}
 	frame("first frame", "none")
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")})
-	frame("show all, "+m.Selected().Key+" selected", ".")
+	frame("show all, "+m.Selected().Name+" selected", ".")
 	// Each down moves to the next row, until the last; a picker that
 	// wrapped would go on forever.
 	for downs := 1; ; downs++ {
@@ -287,7 +300,7 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time) []string {
 		if m.Selected() == was {
 			break
 		}
-		frame(m.Selected().Key+" selected", fmt.Sprintf(". down×%d", downs))
+		frame(m.Selected().Name+" selected", fmt.Sprintf(". down×%d", downs))
 	}
 	return frames
 }

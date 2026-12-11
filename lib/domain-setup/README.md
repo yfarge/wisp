@@ -11,10 +11,11 @@ Both tables run their statements through sqlc. Each folder holds `queries.sql` (
 The port block is the `port_block` table, taken by runs.Begin at a task's first setup and freed when the task goes.
 `ports.Number` and `ports.Numbers` read it; `ports.Block` is the one place a number becomes its ports (20000 + 10 × number, and the 9 after it).
 Where setup stands is `runs.StateFrom` (not run, succeeded, failed, running or died), and staleness is `runs.StaleFrom`; both are pure, over what was read (`runs.Probe`).
-`runs.StateOf` and `runs.Stale` read one worktree and call them; `runs.LatestFor` and `runs.LatestSuccessFor` read many worktrees' runs at once.
+`runs.StateOf` reads one worktree and calls `runs.StateFrom`; `runs.LatestFor` and `runs.LatestSuccessFor` read many worktrees' runs at once.
 `runs.Locked` reports whether a process holds a worktree's setup lock; `State.Failed` is failed or died.
 `runs.WantsRerun` is whether you'd rerun a worktree's setup: it failed, died or went stale, and isn't running. `runs.NeedsRerun`, for resume and restore, ignores staleness.
 `runs.WindowName` names the setup window: `<repo>:setup` in a task, `setup` in the old layout.
+What it offers the composer (`domain-orchestration/view`): `ports.Numbers`, `runs.LatestFor` and `runs.LatestSuccessFor`, read in the composer's transaction; `runs.Locked` and `runs.LockfileHashes`, read only where the rules read them (`runs.Probe`); and `ports.Block`, `runs.StateFrom`, `runs.StaleFrom`, `runs.WantsRerun` and `runs.WindowName`, which `view.Assemble` calls. Nothing else calls them for display.
 It does not own the scripts themselves (repo does) and does not decide when to run them (orchestration does).
 
 ## Dependency diagram

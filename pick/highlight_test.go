@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
+	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-status/status"
 )
 
@@ -81,8 +82,9 @@ func TestTheSelectedRowIsHighlightedAcrossItsWholeWidth(t *testing.T) {
 	withColour(t)
 	sel := item("backend/feat", true, agent("1", status.Idle, 9*time.Minute))
 	other := item("backend/other", true, agent("2", status.Idle, time.Hour))
-	other.About = "something else"
-	m, _ := newModel(t, []*Item{sel, other}, nil)
+	other.Outcome = "something else"
+	settle(&other)
+	m, _ := newModel(t, []view.Item{sel, other})
 	const lw = 34
 	list := m.viewList(lw, 29)
 	for _, text := range []string{"feat", "title 1"} {
@@ -103,7 +105,7 @@ func TestTheSelectedRowIsHighlightedAcrossItsWholeWidth(t *testing.T) {
 // status and the dimmed window name.
 func TestTheChosenAgentIsHighlightedAcrossItsWholeWidth(t *testing.T) {
 	withColour(t)
-	m, _ := newModel(t, []*Item{item("backend/feat", true, agent("1", status.Working, time.Minute))}, nil)
+	m, _ := newModel(t, []view.Item{item("backend/feat", true, agent("1", status.Working, time.Minute))})
 	press(m, "l")
 	const rw = 60
 	l := rawLineWith(m.viewDetail(rw, 29), "▶")

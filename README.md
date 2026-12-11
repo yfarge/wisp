@@ -222,7 +222,7 @@ teardown = ["./scripts/drop-db.sh"]
 
 `[task] settings` is a Claude settings file applied to every task. wisp writes each task folder's `.claude/settings.json` from it, plus a router entry (`wisp _hook PreToolUse` and `PostToolUse`, which you don't run yourself) that applies each repo's own hooks and permission rules only to work in that repo, whatever folder the agent started in. The old `[task] claude_settings` is ignored with a warning.
 
-Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/wisp/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `wisp resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`.
+Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/wisp/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `wisp resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`, unless setup is running.
 
 Teardown runs before `wisp remove` removes a worktree, blocking, in the worktree, or, when the worktree's folder is gone, in the folder you run `wisp remove` from, so give scripts an absolute or `~` path. A command that fails stops the remove and leaves the worktree. `setup` and `teardown` can be set at the top level and in each `[repos."…"]`; the top-level commands run first, then the repo's.
 
@@ -367,6 +367,14 @@ The exits that aren't a command's error stay in `main.go`:
 - A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached (`hook`, `pane`, `status-line`, `snapshot`, `_notify`, `_watch-agent`, `_purge`, `_cleanup`, `_hook`, `_migrate` and `_daemon`, which moves nothing).
 
 Hooks never exit 2 except to pass on a repo hook's own answer. A panic in `wisp hook` exits 0 with the panic on stderr, so a bug in wisp can't block Claude Code; other commands keep Go's default for a panic.
+
+### Reading: the composer
+
+Every UI reads tasks the same way. `wisp list`, `wisp info` and the picker call `view.Composer.Gather` (`lib/domain-orchestration/view`), which makes every database read in one read-only transaction, then asks tmux once, then reads git and the files. `view.Assemble` turns what it read into one `view.Item` per task, with no I/O, and the UI renders those Items. A database error fails the whole read: `list` and `info` exit 1 with it, and the picker keeps its rows and shows `reload: <error>`. tmux, git and file failures read as nothing running, no commit, or no branch, as before.
+
+Each rule an Item shows stays in the domain that owns it (`task.Dormant`, `task.Archived`, `status.Before`, `runs.WantsRerun`, `ports.Block`, …), and `Assemble` is its only caller for display, so the three UIs can't disagree. The picker keeps one `Composer` for its life, whose caches keep the reload each second from running git or hashing lockfiles every time; `list` and `info` make one per run. To show something new, add a read to `Gather`, a field to `Facts` and the `Item` field `Assemble` sets: `lib/domain-orchestration/README.md`, "Adding a fact", has the steps.
+
+Hooks, the status line, `wisp explain`, `wisp jump`, restore and notify still read through their own joins in `domain-status` and `domain-agent` until stage 7, when the daemon serves `Gather` and `Item` moves into `wire`. So does `wisp prune`, which isn't a UI: it reads `task.List` and tmux's sessions itself, and calls `task.Dormant` with the age you give it, to decide what to offer to archive or remove.
 
 ### SQL and sqlc
 

@@ -7,7 +7,6 @@ import (
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/gateway/sqlite"
-	"wisp/pick"
 )
 
 // aboutOf reads a task's outcome line from the sandbox's database.
@@ -83,18 +82,8 @@ func TestAboutSetsTheOutcomeAndRecordsIt(t *testing.T) {
 	}
 	st, _ := sqlite.Open(s.path("state/wisp/wisp.db"))
 	defer st.Close()
-	items, err := pick.Load(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, it := range items {
-		if it.Key == "other" && it.About == "Do the thing" {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("the picker's item lacks the outcome")
+	if it := sandboxItem(t, s, st, "other"); it.Outcome != "Do the thing" || it.Line != "Do the thing" {
+		t.Errorf("the picker's item has outcome %q, line %q; want Do the thing", it.Outcome, it.Line)
 	}
 }
 

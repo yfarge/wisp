@@ -38,7 +38,7 @@ type ConversationOfPaneRow struct {
 	LastReply      sql.NullString
 }
 
-// agent reads conversation's table until the composer exists (stage 5).
+// agent reads conversation's table: a join of two folders of domain-agent.
 func (q *Queries) ConversationOfPane(ctx context.Context, paneID sql.NullString) (ConversationOfPaneRow, error) {
 	row := q.db.QueryRowContext(ctx, conversationOfPane, paneID)
 	var i ConversationOfPaneRow
@@ -97,8 +97,9 @@ SELECT id FROM agent WHERE pane_id = ?1 AND ended_at IS NULL
 // left the pane last. An agent reopened in a pane keeps its old started_at,
 // so it is ordered by when it ended. The subquery is written out in each
 // query. domain-status's queries.sql has copies of it, which read agent's
-// table until the composer (stage 5). TestEveryLatestAgentSubqueryIsTheSame
-// checks that every copy, here and there, is the same: change them together.
+// table until stage 7: hooks read one pane at a time, and the status line
+// isn't an Item. TestEveryLatestAgentSubqueryIsTheSame checks that every
+// copy, here and there, is the same: change them together.
 func (q *Queries) CurrentAgent(ctx context.Context, paneID sql.NullString) (string, error) {
 	row := q.db.QueryRowContext(ctx, currentAgent, paneID)
 	var id string
@@ -188,7 +189,7 @@ type LastAgentOfConversationRow struct {
 	Ended bool
 }
 
-// agent reads conversation's table until the composer exists (stage 5):
+// agent reads conversation's table: a join of two folders of domain-agent.
 // conversation sits above agent.
 func (q *Queries) LastAgentOfConversation(ctx context.Context, sessionID string) (LastAgentOfConversationRow, error) {
 	row := q.db.QueryRowContext(ctx, lastAgentOfConversation, sessionID)
@@ -207,89 +208,6 @@ func (q *Queries) LatestAgentOfPane(ctx context.Context, paneID sql.NullString) 
 	var id string
 	err := row.Scan(&id)
 	return id, err
-}
-
-const listedPanes = `-- name: ListedPanes :many
-WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id)
-SELECT p.id, p.session_id, p.tmux_pane, p.window, COALESCE(a.harness, '') AS harness,
-  s.status, s.reason, s.since, s.seen,
-  c.session_id AS conversation_session_id, c.transcript_path, c.name, c.recap, c.recap_at, c.last_prompt, c.last_reply
-FROM pane p
-LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
-  ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
-LEFT JOIN setup_pane sp ON sp.pane_id = p.id
-JOIN status s ON CASE WHEN a.id IS NOT NULL AND a.ended_at IS NULL THEN s.agent_id = a.id
-  ELSE s.setup_run_id = sp.run_id END
-LEFT JOIN conversation c ON c.rowid = (SELECT rowid FROM conversation WHERE agent_id = a.id
-  ORDER BY started_at DESC, rowid DESC LIMIT 1)
-WHERE p.tmux_pane IS NOT NULL
-ORDER BY p.rowid
-`
-
-type ListedPanesRow struct {
-	ID                    string
-	SessionID             string
-	TmuxPane              sql.NullString
-	Window                sql.NullString
-	Harness               string
-	Status                string
-	Reason                sql.NullString
-	Since                 string
-	Seen                  bool
-	ConversationSessionID sql.NullString
-	TranscriptPath        sql.NullString
-	Name                  sql.NullString
-	Recap                 sql.NullString
-	RecapAt               sql.NullString
-	LastPrompt            sql.NullString
-	LastReply             sql.NullString
-}
-
-// A pane's status is its open agent's, or for a setup window, which has no
-// agent, its latest setup run's, the newest run recorded in the pane. This
-// reads pane, agent, conversation, status and setup_run across their owners
-// until the composer replaces it in stage 5. The setup_pane rule is also
-// written in domain-status's Panes and Waiting: change them together.
-func (q *Queries) ListedPanes(ctx context.Context) ([]ListedPanesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listedPanes)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListedPanesRow{}
-	for rows.Next() {
-		var i ListedPanesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.SessionID,
-			&i.TmuxPane,
-			&i.Window,
-			&i.Harness,
-			&i.Status,
-			&i.Reason,
-			&i.Since,
-			&i.Seen,
-			&i.ConversationSessionID,
-			&i.TranscriptPath,
-			&i.Name,
-			&i.Recap,
-			&i.RecapAt,
-			&i.LastPrompt,
-			&i.LastReply,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const markRestore = `-- name: MarkRestore :exec
@@ -426,7 +344,7 @@ type ResumeOfPaneRow struct {
 
 // The three reads of a pane's resume record differ in their WHERE only, so
 // each is one static query. They read pane's table for the pane's place and
-// session until the composer exists (stage 5).
+// session until stage 7: restore reads its own records.
 func (q *Queries) ResumeOfPane(ctx context.Context, paneID string) ([]ResumeOfPaneRow, error) {
 	rows, err := q.db.QueryContext(ctx, resumeOfPane, paneID)
 	if err != nil {

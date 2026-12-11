@@ -6,14 +6,20 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"wisp/config"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
+	"wisp/lib/gateway/sqlite"
 	"wisp/log"
 )
 
 // A worktree deleted by hand after wisp made it shows as gone in wisp
-// list and wisp info.
+// list, wisp info and the picker, which doesn't offer to start it.
 func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
@@ -36,6 +42,32 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	}
 	if out, _ := s.wisp(s.home, "list", "--all", "--json"); !strings.Contains(out, `"missing": true`) {
 		t.Errorf("wisp list --all --json doesn't say the worktree is missing:\n%s", out)
+	}
+
+	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := newPicker(st, cfg, false, time.Now)
+	m.Init()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // it's archived
+	if it := m.Selected(); it == nil || it.Name != "gone" {
+		t.Fatalf("the picker selected %+v, want gone", it)
+	}
+	frame := ansi.Strip(m.View())
+	for _, want := range []string{"worktree gone", "Its worktree is gone, so it can't start."} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the picker doesn't say %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "enter resume") {
+		t.Errorf("the picker offers to resume a task whose worktree is gone:\n%s", frame)
 	}
 }
 
@@ -190,9 +222,10 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 	}
 }
 
-// tmux failing reads as nothing running in list and info, and -v says
-// why on stderr. Without -v they say nothing of it.
-func TestListAndInfoLogATmuxErrorWhenVerbose(t *testing.T) {
+// tmux failing reads as nothing running in list, info and the picker. In
+// list and info -v says why on stderr; without -v they say nothing of it.
+// The picker never writes it: stderr is its screen.
+func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 	isolatedState(t)
 	st, err := openStore()
 	if err != nil {
@@ -207,6 +240,20 @@ func TestListAndInfoLogATmuxErrorWhenVerbose(t *testing.T) {
 		for name, run := range map[string]func() error{
 			"list": func() error { return RunList(nil) },
 			"info": func() error { return RunInfo([]string{"a"}) },
+			"picker": func() error {
+				st, err := openStore()
+				if err != nil {
+					return err
+				}
+				defer st.Close()
+				cfg, err := loadConfig()
+				if err != nil {
+					return err
+				}
+				m, _ := newPicker(st, cfg, false, time.Now)
+				m.Init() // its first load
+				return nil
+			},
 		} {
 			var runErr error
 			stderr := stderrOf(t, func() {
@@ -215,6 +262,12 @@ func TestListAndInfoLogATmuxErrorWhenVerbose(t *testing.T) {
 			})
 			if runErr != nil {
 				t.Errorf("%s (verbose %v): %v, want no error", name, verbose, runErr)
+			}
+			if name == "picker" {
+				if stderr != "" {
+					t.Errorf("picker (verbose %v) wrote %q on stderr, over its screen; want nothing", verbose, stderr)
+				}
+				continue
 			}
 			if logged := strings.Contains(stderr, "tmux list-windows: "); logged != verbose {
 				t.Errorf("%s (verbose %v) wrote %q on stderr; want tmux's error only with -v", name, verbose, stderr)

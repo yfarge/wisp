@@ -221,3 +221,40 @@ func TestRunningWithNoServerIsEmpty(t *testing.T) {
 		t.Error("Running gave a nil map, want an empty one")
 	}
 }
+
+// Without a UTF-8 locale (launchd, env -i, a run-shell hook), tmux prints a
+// format's tabs as _. A running session must still read as running.
+func TestRunningWithoutAUTF8Locale(t *testing.T) {
+	sandboxServer(t)
+	newSession(t, "a", "x")
+	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		t.Setenv(k, "") // restores the value at the end
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Running()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := got["a"]; len(a) != 1 || a[0].Name != "x" {
+		t.Errorf("Running = %+v, want session a with window x", got)
+	}
+}
+
+// tmux printing windows that don't parse, as it does when it escapes a
+// format's tabs, is an error, so Gather reports it rather than reading
+// nothing as running.
+func TestOutputWhereNoWindowParsesIsAnError(t *testing.T) {
+	if _, err := parseWindows("a_@1_0_x\nb_@2_0_y\n"); err == nil {
+		t.Error("parseWindows of lines with no tabs: no error")
+	}
+	got, err := parseWindows("")
+	if err != nil || len(got) != 0 {
+		t.Errorf("parseWindows(\"\") = %+v, %v; want an empty map and no error", got, err)
+	}
+	got, err = parseWindows("a\t@1\t0\tx\n")
+	if err != nil || len(got["a"]) != 1 {
+		t.Errorf("parseWindows of one window = %+v, %v; want session a", got, err)
+	}
+}

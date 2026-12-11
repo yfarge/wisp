@@ -178,33 +178,13 @@ func (q *Queries) LatestRuns(ctx context.Context, ids []string) ([]SetupRun, err
 	return items, nil
 }
 
-const latestSuccessfulRun = `-- name: LatestSuccessfulRun :one
-SELECT id, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id FROM setup_run WHERE worktree_id = ?1 AND exit_code = 0 ORDER BY id DESC LIMIT 1
-`
-
-func (q *Queries) LatestSuccessfulRun(ctx context.Context, worktreeID string) (SetupRun, error) {
-	row := q.db.QueryRowContext(ctx, latestSuccessfulRun, worktreeID)
-	var i SetupRun
-	err := row.Scan(
-		&i.ID,
-		&i.WorktreeID,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.ExitCode,
-		&i.LogPath,
-		&i.LockfileHashes,
-		&i.PaneID,
-	)
-	return i, err
-}
-
 const latestSuccessfulRuns = `-- name: LatestSuccessfulRuns :many
 SELECT setup_run.id, setup_run.worktree_id, setup_run.started_at, setup_run.finished_at, setup_run.exit_code, setup_run.log_path, setup_run.lockfile_hashes, setup_run.pane_id FROM setup_run WHERE setup_run.id IN (
   SELECT MAX(newest.id) FROM setup_run AS newest
   WHERE newest.exit_code = 0 AND newest.worktree_id IN (/*SLICE:ids*/?) GROUP BY newest.worktree_id)
 `
 
-// Each worktree's newest successful run, as LatestSuccessfulRun orders.
+// Each worktree's newest successful run: the highest id with exit code 0.
 func (q *Queries) LatestSuccessfulRuns(ctx context.Context, ids []string) ([]SetupRun, error) {
 	query := latestSuccessfulRuns
 	var queryParams []interface{}

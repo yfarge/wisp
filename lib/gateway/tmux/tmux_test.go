@@ -44,13 +44,22 @@ func TestSessionExistsNonexistent(t *testing.T) {
 	}
 }
 
-// privateServer points this package at a throwaway tmux server and kills
-// it when the test ends, so tests never touch your real sessions.
+// privateServer points this package at a throwaway tmux server, so tests
+// never touch your real sessions. When the test ends it kills the server,
+// then removes the socket file, which tmux leaves behind.
 func privateServer(t *testing.T) {
 	t.Helper()
 	sock := "ws-test-" + t.Name()
 	t.Setenv("WISP_TMUX_SOCKET", sock)
-	t.Cleanup(func() { _ = command("kill-server").Run() }) // the server may already be gone
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		dir = "/tmp"
+	}
+	socket := filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), sock)
+	t.Cleanup(func() {
+		_ = command("kill-server").Run() // the server may already be gone
+		_ = os.Remove(socket)            // none when no server started
+	})
 }
 
 func TestSessionOptionRoundTrip(t *testing.T) {
@@ -378,5 +387,34 @@ func TestKillServerRefusesTheDefaultServer(t *testing.T) {
 	err := KillServer()
 	if err == nil || !strings.Contains(err.Error(), "WISP_TMUX_SOCKET") {
 		t.Fatalf("KillServer() with no socket = %v, want a refusal naming WISP_TMUX_SOCKET", err)
+	}
+}
+
+// Without a UTF-8 locale (launchd, env -i, a run-shell hook), a tmux client
+// prints a format's tabs as _, and every -F read in wisp splits on tabs.
+func TestFormatsKeepTabsWithoutAUTF8Locale(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("a", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	withoutALocale(t)
+	out, err := ListAllWindows("#{session_name}\t#{window_name}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "a\t") {
+		t.Errorf("ListAllWindows = %q, want a tab after the session name", out)
+	}
+}
+
+// withoutALocale unsets every variable that sets the locale, until the test
+// ends.
+func withoutALocale(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		t.Setenv(k, "") // restores the value at the end
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -18,8 +18,13 @@ import (
 // (tmux -L), which is how the tests avoid touching your real sessions.
 // CLAUDECODE is left out of its environment: a server it starts keeps the
 // environment it started with and hands it to every window.
+//
+// -u: without a UTF-8 locale (launchd, env -i, a run-shell hook), tmux
+// prints a format's tabs and non-ASCII characters as _, and every -F read
+// in wisp splits on tabs. attachArgv doesn't pass it: there tmux draws on
+// your terminal, which may not take UTF-8.
 func command(args ...string) *exec.Cmd {
-	cmd := exec.Command("tmux", append(socketArgs(), args...)...)
+	cmd := exec.Command("tmux", append(append([]string{"-u"}, socketArgs()...), args...)...)
 	cmd.Env = withoutAgent(os.Environ())
 	return cmd
 }
