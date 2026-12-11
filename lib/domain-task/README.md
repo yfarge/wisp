@@ -3,8 +3,8 @@
 The unit of work.
 
 Its id is a qid (`task.id`), with the 8-character display id beside it (`task.display_id`); `task_member` and every table that names a task hold the qid.
-Owns a task's name, folder, outcome line and brief, which worktrees belong to it, its parent and sub tasks, and whether it is ready to remove (`wisp done`).
-`members` holds which worktrees belong to which task, in the `task_member` table (a worktree is in one task). `subtasks` holds parent and sub tasks, and whether a task is in an agent's scope.
+Owns a task's name, folder, outcome line and brief, which worktrees belong to it, its parent (`parent_id`, the task an agent started it from; NULL for none, and set to NULL when the parent is removed) and sub tasks, and whether it is ready to remove (`wisp done`).
+`members` holds which worktrees belong to which task, in the `task_member` table (a worktree is in one task). `subtasks` reads the `parent_id` links: a task's sub tasks and descendants, and whether a task is in an agent's scope.
 Whether a worktree is in a task is derived too: its task's folder isn't its path, and a worktree with no `task_member` row is in no task. Whether a task is archived is derived from its worktrees. It does not run setup and does not own worktrees' contents.
 
 `Create`, `CreateInTask`, `Delete`, `Rename` and `Migrate` write only the `task` row, in the caller's transaction. The commands that call them write the worktree rows (`domain-worktree/worktree`), the task link (`members`), and the task's session (`session.Create`, `Delete`, `Rename`), its snapshot's pane folders (`snapshot.MoveDirs`) and each agent's resume folder (`agent.MoveResumeDirs`) in that same transaction. `task.Worktree` is a worktree's row together with its task's, read through `members`; it carries who added the worktree (`AddedBy`) both ways.
