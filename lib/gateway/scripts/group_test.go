@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -112,5 +113,67 @@ func TestRunHookLeavesABackgroundProcessAfterAGrace(t *testing.T) {
 	}
 	if len(signalled()) != 0 {
 		t.Errorf("signalled %v; want nothing", signalled())
+	}
+}
+
+// A hook that leaves a process in the background holding its stdin, with
+// more of it unread than a pipe holds: RunHook still returns by its
+// timeout plus the grace. Before the timeout it ends the hook's group,
+// the background process included; with a longer timeout it returns
+// after the grace and leaves that process, which ends by itself.
+func TestRunHookReturnsWhileABackgroundProcessHoldsUnreadStdin(t *testing.T) {
+	stdin := bytes.Repeat([]byte("x"), 1<<20)
+	hook := `exec 3<&0; sleep 3 >/dev/null 2>&1 & echo $! > bg; exit 0`
+	for _, c := range []struct {
+		name    string
+		timeout time.Duration
+		killed  bool
+		want    string
+		atLeast time.Duration
+		atMost  time.Duration
+	}{
+		{"past its timeout", 300 * time.Millisecond, true, "timed out after 300ms", 300 * time.Millisecond, 300*time.Millisecond + drainGrace},
+		{"within its timeout", 10 * time.Second, false, exec.ErrWaitDelay.Error(), drainGrace, 2 * drainGrace},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			signalled, late := watchSignals(t)
+			dir := t.TempDir()
+			start := time.Now()
+			code, _, stderr := RunHook(Hook{Command: hook, Dir: dir, Stdin: stdin, Timeout: c.timeout})
+			took := time.Since(start)
+			if code != 1 || !strings.Contains(string(stderr), c.want) {
+				t.Errorf("got %d, %q; want 1 and %q", code, stderr, c.want)
+			}
+			if took < c.atLeast || took > c.atMost {
+				t.Errorf("RunHook took %v; want %v to %v", took, c.atLeast, c.atMost)
+			}
+			if got := len(signalled()); got != map[bool]int{true: 1, false: 0}[c.killed] || len(late()) != 0 {
+				t.Errorf("signalled %v (late %v); want the group ended %v", signalled(), late(), c.killed)
+			}
+			if c.killed {
+				b, err := os.ReadFile(filepath.Join(dir, "bg"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+				if !gone(t, pid) {
+					t.Errorf("the background process (pid %d) outlived the hook's timeout", pid)
+				}
+			}
+		})
+	}
+}
+
+// RunContext hands exec only files (stdin is /dev/null; output is wisp's
+// own), so a process its script leaves in the background never holds up
+// its return, and isn't signalled.
+func TestRunContextReturnsWhenItsScriptDoes(t *testing.T) {
+	signalled, _ := watchSignals(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	err := RunContext(ctx, "teardown", []string{`exec 3<&0; sleep 3 & exit 0`}, nil, t.TempDir(), Env{})
+	if err != nil || time.Since(start) > time.Second || len(signalled()) != 0 {
+		t.Errorf("RunContext = %v after %v, signalled %v; want nil at once, nothing signalled", err, time.Since(start), signalled())
 	}
 }

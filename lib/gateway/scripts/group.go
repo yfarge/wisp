@@ -12,17 +12,20 @@ import (
 // the group's leader is unreaped. Tests wrap it.
 var signalGroup = func(pgid int) { _ = syscall.Kill(-pgid, syscall.SIGKILL) }
 
-// drainGrace is how long waitGroup waits for a command's output to close
-// once its leader has exited, or once it ended the group: a process left
-// in the background, or one that left the group, may still hold it.
+// drainGrace is how long waitGroup waits for a command's stdin and output
+// to finish once its leader has exited, or once it ended the group: a
+// process left in the background, or one that left the group, may still
+// hold them.
 // exec's WaitDelay gave the same second.
 const drainGrace = time.Second
 
 // waitGroup waits for cmd, which this process started as the leader of a
 // process group of its own, and ends that group if ctx ends first.
-// drained, when not nil, closes once cmd's output has all been read.
-// After the leader exits, waitGroup waits drainGrace for it; a process
-// left in the background that still holds the output then stays, and the
+// drained, when not nil, closes once cmd's stdin has all been written and
+// its output all read, through pipes the caller owns: exec then copies
+// nothing, and Wait waits on the process alone. After the leader exits,
+// waitGroup waits drainGrace for drained; a process left in the
+// background that still holds those pipes then stays, and the
 // error is exec.ErrWaitDelay, as exec's WaitDelay gives it. The deadline
 // ends the group while waitGroup waits. killed says the group was ended.
 //

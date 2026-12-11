@@ -199,45 +199,45 @@ func RunHook(h Hook) (code int, stdout, stderr []byte) {
 	}
 	cmd.Dir = h.Dir
 	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+h.Dir)
-	cmd.Stdin = bytes.NewReader(h.Stdin)
 	var outBuf, errBuf bytes.Buffer
 	// Its own process group, so a timeout stops what it started too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// Its output comes through pipes read here rather than exec's, so
-	// waitGroup can end the group while a process the hook left behind
-	// still holds them, before Wait reaps the hook.
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		return 1, nil, []byte(err.Error())
+	// Its stdin and output go through pipes this call owns, so exec copies
+	// nothing and Wait waits on no copy. waitGroup can then end the group
+	// while a process the hook left behind still holds any of them, before
+	// Wait reaps the hook; and closing them here ends a copy still waiting
+	// on such a process.
+	var pipes [3][2]*os.File // stdin, stdout, stderr: read end, write end
+	for i := range pipes {
+		r, w, err := os.Pipe()
+		if err != nil {
+			closeAll(pipes[:i])
+			return 1, nil, []byte(err.Error())
+		}
+		pipes[i] = [2]*os.File{r, w}
 	}
-	errR, errW, err := os.Pipe()
-	if err != nil {
-		outR.Close()
-		outW.Close()
-		return 1, nil, []byte(err.Error())
+	defer closeAll(pipes[:])
+	inR, inW := pipes[0][0], pipes[0][1]
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, pipes[1][1], pipes[2][1]
+	err := cmd.Start()
+	for _, f := range []*os.File{inR, pipes[1][1], pipes[2][1]} {
+		f.Close() // the hook's ends
 	}
-	cmd.Stdout, cmd.Stderr = outW, errW
-	err = cmd.Start()
-	outW.Close()
-	errW.Close()
 	if err != nil {
-		outR.Close()
-		errR.Close()
 		fmt.Fprintf(&errBuf, "%v", err)
 		return 1, nil, errBuf.Bytes()
 	}
 	drained := make(chan struct{})
 	var copies sync.WaitGroup
-	for _, p := range []struct {
-		r   *os.File
-		buf *bytes.Buffer
-	}{{outR, &outBuf}, {errR, &errBuf}} {
-		copies.Go(func() { _, _ = io.Copy(p.buf, p.r) })
-	}
+	copies.Go(func() {
+		_, _ = inW.Write(h.Stdin)
+		inW.Close()
+	})
+	copies.Go(func() { _, _ = io.Copy(&outBuf, pipes[1][0]) })
+	copies.Go(func() { _, _ = io.Copy(&errBuf, pipes[2][0]) })
 	go func() { copies.Wait(); close(drained) }()
 	killed, err := waitGroup(ctx, cmd, drained)
-	outR.Close() // ends a copy still waiting on a process that left the group
-	errR.Close()
+	closeAll(pipes[:]) // ends a copy still waiting on a process that left the group, or outlived the hook
 	<-drained
 	if killed {
 		fmt.Fprintf(&errBuf, "timed out after %v", h.Timeout)
@@ -252,6 +252,17 @@ func RunHook(h Hook) (code int, stdout, stderr []byte) {
 	}
 	fmt.Fprintf(&errBuf, "%v", err)
 	return 1, outBuf.Bytes(), errBuf.Bytes()
+}
+
+// closeAll closes each pipe's two ends; one closed already is left so.
+func closeAll(pipes [][2]*os.File) {
+	for _, p := range pipes {
+		for _, f := range p {
+			if f != nil {
+				_ = f.Close()
+			}
+		}
+	}
 }
 
 // ExitCode is the exit code of a command that ran and failed. ok is false
