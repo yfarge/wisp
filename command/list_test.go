@@ -39,6 +39,16 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	}
 }
 
+// The table's "worktree gone" is the Item's Gone, which Assemble works
+// out: list doesn't work it out again from the repos.
+func TestListSaysGoneWhenTheItemIs(t *testing.T) {
+	var out bytes.Buffer
+	printTable(&out, listRows([]view.Item{{Name: "g", Gone: true, Repos: []view.RepoRow{{Repo: "r", Path: "/w/r"}}}}, false))
+	if !strings.Contains(out.String(), "worktree gone") {
+		t.Errorf("the table doesn't say the worktree is gone:\n%s", out.String())
+	}
+}
+
 func TestListMarksStateAndHidesArchived(t *testing.T) {
 	r := []view.RepoRow{{Repo: "r", Path: "/w/r"}}
 	items := []view.Item{

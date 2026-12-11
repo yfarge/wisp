@@ -30,6 +30,7 @@ type listTask struct {
 	Live     bool       `json:"live"` // its tmux session is running
 	Dormant  bool       `json:"dormant"`
 	old      bool       // from the old layout
+	gone     bool       // a worktree's folder is gone (view.Item.Gone)
 }
 
 // listRepo is one repo's worktree in a task.
@@ -91,7 +92,7 @@ func listRows(items []view.Item, all bool) []listTask {
 		t := listTask{
 			Name: it.Name, Folder: it.Folder, About: it.Outcome,
 			Repos: []listRepo{}, Archived: it.Archived, Live: it.Live,
-			Dormant: it.Dormant, old: it.OldLayout,
+			Dormant: it.Dormant, old: it.OldLayout, gone: it.Gone,
 		}
 		if t.Folder == "" {
 			t.Folder = it.Repos[0].Path
@@ -117,14 +118,12 @@ func printTable(out io.Writer, tasks []listTask) {
 	fmt.Fprintln(w, "TASK\tREPOS\tOUTCOME\tSTATE\tFOLDER")
 	for _, t := range tasks {
 		var repos []string
-		missing := false
 		for _, r := range t.Repos {
 			repos = append(repos, r.Repo)
-			missing = missing || r.Missing
 		}
 		state := "no session"
 		switch {
-		case missing:
+		case t.gone:
 			state = "worktree gone"
 		case t.Archived:
 			state = "archived"
