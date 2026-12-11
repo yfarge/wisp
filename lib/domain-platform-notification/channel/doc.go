@@ -1,2 +1,4 @@
-// Package channel will own delivery channels, each a consumer of notification.requested.
+// Package channel owns delivery channels. Request is notification.requested:
+// today it delivers to each channel in turn, and in stage 7 it writes the
+// event and each channel consumes it.
 package channel

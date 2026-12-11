@@ -27,6 +27,7 @@ graph TD
   command --> config
   command --> domain-agent
   command --> domain-platform-events
+  command --> domain-platform-notification
   command --> domain-platform-policy
   command --> domain-repo
   command --> domain-session

@@ -43,6 +43,14 @@ CREATE TABLE "pane" (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE pending_notification (
+  agent_id     TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
+  setup_run_id INTEGER UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
+  pane_id      TEXT NOT NULL REFERENCES pane(id) ON DELETE CASCADE,
+  status_since TEXT NOT NULL,   -- the status's since, as status.since holds it
+  due_at       TEXT NOT NULL,
+  CHECK ((agent_id IS NULL) <> (setup_run_id IS NULL)));
+
 CREATE TABLE port_block (
   task_id     TEXT PRIMARY KEY,               -- no foreign key
   number      INTEGER NOT NULL UNIQUE,        -- WISP_NUMBER
@@ -125,6 +133,8 @@ CREATE INDEX events_task ON "event"(task, at);
 CREATE INDEX pane_session ON pane(session_id);
 
 CREATE INDEX pane_tmux_pane ON pane(tmux_pane);
+
+CREATE INDEX pending_notification_due ON pending_notification(due_at);
 
 CREATE INDEX setup_runs_worktree ON "setup_run"(worktree_id, started_at);
 

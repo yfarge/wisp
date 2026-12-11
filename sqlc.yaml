@@ -101,6 +101,15 @@ sql:
         omit_unused_structs: true
   - engine: sqlite
     schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-status/notify/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-status/notify/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
     queries: lib/domain-platform-events/log/queries.sql
     gen:
       go:
