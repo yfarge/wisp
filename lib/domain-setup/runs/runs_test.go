@@ -241,6 +241,25 @@ func TestTheSetupLockIsNamedByTheDisplayID(t *testing.T) {
 	}
 }
 
+// An id that isn't a qid has no display id: its lock is named by the id
+// itself, so two such worktrees never share one lock.
+func TestTheSetupLockOfAnIDThatIsntAQid(t *testing.T) {
+	f := newFixture(t)
+	release, err := Lock(f.st, "w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := os.Stat(filepath.Join(LogDir(f.st), "setup-w1.lock")); err != nil {
+		t.Errorf("w1's lock: %v, want setup-w1.lock", err)
+	}
+	other, err := Lock(f.st, "w2")
+	if err != nil {
+		t.Fatalf("Lock(w2) while w1's is held: %v, want its own lock", err)
+	}
+	other()
+}
+
 func TestKeepsTheLastTwentyRunsAndTheirLogs(t *testing.T) {
 	f := newFixture(t)
 	var first *Run

@@ -279,9 +279,13 @@ func running(st *sqlite.Store, worktreeID string) bool {
 
 // lockPath is named by the worktree's display id, which is the id a build
 // from before qids named it by, so a setup running across an upgrade keeps
-// its lock.
+// its lock. An id that isn't a qid has no display id and names it itself.
 func lockPath(st *sqlite.Store, worktreeID string) string {
-	return filepath.Join(LogDir(st), "setup-"+qid.Qid(worktreeID).DisplayID()+".lock")
+	name := qid.Qid(worktreeID).DisplayID()
+	if name == "" {
+		name = worktreeID
+	}
+	return filepath.Join(LogDir(st), "setup-"+name+".lock")
 }
 
 // Stale reports whether a lockfile changed since the last successful run.
