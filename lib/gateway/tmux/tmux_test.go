@@ -44,13 +44,22 @@ func TestSessionExistsNonexistent(t *testing.T) {
 	}
 }
 
-// privateServer points this package at a throwaway tmux server and kills
-// it when the test ends, so tests never touch your real sessions.
+// privateServer points this package at a throwaway tmux server, so tests
+// never touch your real sessions. When the test ends it kills the server,
+// then removes the socket file, which tmux leaves behind.
 func privateServer(t *testing.T) {
 	t.Helper()
 	sock := "ws-test-" + t.Name()
 	t.Setenv("WISP_TMUX_SOCKET", sock)
-	t.Cleanup(func() { _ = command("kill-server").Run() }) // the server may already be gone
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		dir = "/tmp"
+	}
+	socket := filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), sock)
+	t.Cleanup(func() {
+		_ = command("kill-server").Run() // the server may already be gone
+		_ = os.Remove(socket)            // none when no server started
+	})
 }
 
 func TestSessionOptionRoundTrip(t *testing.T) {
