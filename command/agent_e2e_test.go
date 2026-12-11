@@ -270,7 +270,7 @@ func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
 	pane := s.pane("feat", "agent")
 	s.write("archive-now", "")
 
-	out, err := s.asAgentIn(pane, s.path("worktrees/feat"), nil, "add", "--repos", "frontend")
+	out, err := s.asAgentOutlivingItsPane(pane, s.path("worktrees/feat"), nil, "add", "--repos", "frontend")
 	if err != nil {
 		t.Fatalf("the agent's add: %v\n%s", err, out)
 	}

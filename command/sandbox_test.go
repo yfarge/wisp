@@ -34,14 +34,24 @@ var (
 
 func TestMain(m *testing.M) {
 	// The developer's shell may run under Claude Code, or in tmux: a test
-	// that reads the actor would then ask the developer's tmux server.
-	// Tests that want either set it themselves.
-	for _, name := range []string{"CLAUDECODE", "TMUX_PANE"} {
+	// that reads the actor, or runs tmux in this process, would then ask
+	// the developer's tmux server. WISP_TMUX_SOCKET names a socket in a
+	// folder of its own, where no server runs, so no test reaches it.
+	// Tests that want any of these set them themselves.
+	for _, name := range []string{"CLAUDECODE", "TMUX", "TMUX_PANE"} {
 		if err := os.Unsetenv(name); err != nil {
 			panic(err)
 		}
 	}
+	sockDir, err := os.MkdirTemp("", "wisp-no-tmux-")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("WISP_TMUX_SOCKET", filepath.Join(sockDir, "tmux")); err != nil {
+		panic(err)
+	}
 	code := testenv.Run(m)
+	os.RemoveAll(sockDir)
 	if wispBin != "" {
 		os.RemoveAll(filepath.Dir(wispBin))
 	}
@@ -255,12 +265,24 @@ const agentShell = "[restore]\nallow = [\"sh\"]\n" +
 // pane, which must be a shell, with CLAUDECODE=1 and then env's VAR=value
 // pairs set for it, and no input. So it runs under the pane's own
 // processes, in dir, or in the pane's folder when dir is "" (an agent
-// window opens at its task's folder). It runs in the background, deaf to
-// the hangup a pane's end sends, so a command whose task's session stops
-// meanwhile still finishes. It waits for the command with tmux wait-for,
-// and gives its output, and an error when it exits non-zero. When the wait
-// times out it fails the test with what the pane shows.
+// window opens at its task's folder). It runs in the background. It waits
+// for the command with tmux wait-for, and gives its output, cd's error
+// included, and an error when it exits non-zero. When the wait times out
+// it fails the test with what the pane shows.
 func (s *sandbox) asAgentIn(pane, dir string, env []string, args ...string) (string, error) {
+	s.t.Helper()
+	return s.agentRun(pane, dir, env, false, args...)
+}
+
+// asAgentOutlivingItsPane is asAgentIn for a command that stops the pane
+// it runs in, or its task's session: it runs deaf to the hangup a pane's
+// end sends, so it still finishes.
+func (s *sandbox) asAgentOutlivingItsPane(pane, dir string, env []string, args ...string) (string, error) {
+	s.t.Helper()
+	return s.agentRun(pane, dir, env, true, args...)
+}
+
+func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...string) (string, error) {
 	s.t.Helper()
 	n := agentRuns.Add(1)
 	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
@@ -273,9 +295,13 @@ func (s *sandbox) asAgentIn(pane, dir string, env []string, args ...string) (str
 	if dir != "" {
 		command = "cd " + shellQuote(dir) + " && " + command
 	}
-	script := fmt.Sprintf("%s >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
+	script := fmt.Sprintf("{ %s; } >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
 		command, shellQuote(outFile), shellQuote(codeFile), shellQuote(s.sock), channel)
-	s.typeIn(pane, "nohup sh -c "+shellQuote(script)+" </dev/null >/dev/null 2>&1 &")
+	run := "sh -c " + shellQuote(script) + " </dev/null >/dev/null 2>&1 &"
+	if nohup {
+		run = "nohup " + run
+	}
+	s.typeIn(pane, run)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	wait := exec.CommandContext(ctx, "tmux", "-L", s.sock, "wait-for", channel)

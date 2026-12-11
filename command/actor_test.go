@@ -3,6 +3,7 @@ package command
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -216,6 +217,17 @@ func TestActingPaneIsTheNearestPaneAncestor(t *testing.T) {
 				t.Errorf("actingPane(%d) = %q, %v; want %q, %v", c.self, got.ID, ok, c.want, want)
 			}
 		})
+	}
+}
+
+// TestMain points tmux at a socket where no server runs, so a test that
+// runs tmux in this process never reaches the developer's server.
+func TestInProcessTmuxReachesNoServer(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux")
+	}
+	if _, err := tmux.ListPanes(); !errors.Is(err, tmux.ErrNoServer) {
+		t.Errorf("tmux list-panes: %v, want no server", err)
 	}
 }
 

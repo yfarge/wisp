@@ -386,16 +386,12 @@ func TestAnAgentRemovesOnlyWhatItsTasksAgentsAdded(t *testing.T) {
 		wantErr string // "" allows the removal
 	}{
 		{"its task's agent added it", agentOf, feat, byAgentOf(feat), ""},
-		// The backfill gives a task's own id to an add made under its old name.
-		{"its task's agent added it before a rename", agentOf, feat, byAgentOf(feat), ""},
 		// A worktree added since 3f-1 records the acting task's id, whatever
 		// its session is called in tmux; the old rule compared names, and
 		// refused this one.
 		{"its task's agent added it, its session named otherwise", actor.Actor{Kind: actor.Agent, Task: "renamed-in-tmux", TaskID: string(feat), Scope: scope},
 			feat, byAgentOf(feat), ""},
 		{"you added it", agentOf, feat, worktree.AddedBy{Kind: actor.User}, notAdded},
-		// The backfill gives the user's added_by when you added it again after the agent.
-		{"you added it after the agent did", agentOf, feat, worktree.AddedBy{Kind: actor.User}, notAdded},
 		{"another task's agent added it", agentOf, feat, byAgentOf(other), notAdded},
 		{"an agent of a task not known added it", agentOf, feat, worktree.AddedBy{Kind: actor.Agent}, notAdded},
 		{"who added it isn't known", agentOf, feat, worktree.AddedBy{}, notAdded},

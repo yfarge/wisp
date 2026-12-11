@@ -65,10 +65,17 @@ func Conditions() []string {
 	return names
 }
 
-// validate fails on a rule that names a condition this package doesn't have.
+// validate fails on a rule that names a condition this package doesn't
+// have. It reads the keys in order, so the error names the same rule each
+// time.
 func validate(p policy.Policy) error {
-	for key, e := range p {
-		for i, r := range e.Deny {
+	keys := make([]string, 0, len(p))
+	for key := range p {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		for i, r := range p[key].Deny {
 			if _, ok := conditions[r.When]; r.When != "" && !ok {
 				return fmt.Errorf("policy file: %s: deny %d: unknown condition %q (known: %s)", key, i+1, r.When, strings.Join(Conditions(), ", "))
 			}

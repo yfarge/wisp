@@ -16,8 +16,7 @@ import (
 
 // refuseAgent calls must name a rule in the policy file by string literals
 // (its second and third arguments), and every rule must be named by some
-// call. A typo would otherwise let
-// agents through silently.
+// call. A typo would otherwise let agents through silently.
 func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 	p, err := policy.Load()
 	if err != nil {
@@ -78,7 +77,7 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 func TestRefuseAgentRefusesAgentsOnly(t *testing.T) {
 	old := onFatal
 	t.Cleanup(func() { onFatal = old })
-	refused := func(by actor.Actor, f policycheck.Facts) (msg string) {
+	refusal := func(by actor.Actor, f policycheck.Facts) (msg string) {
 		onFatal = func(m string) { panic(m) }
 		defer func() { msg, _ = recover().(string) }()
 		refuseAgent(by, "task", "archive", f)
@@ -97,7 +96,7 @@ func TestRefuseAgentRefusesAgentsOnly(t *testing.T) {
 		{"an agent, no target", agentOfP, policycheck.Facts{}, want},
 		{"the user", actor.Actor{Kind: actor.User}, policycheck.Facts{Task: "P"}, ""},
 	} {
-		if got := refused(c.by, c.f); got != c.want {
+		if got := refusal(c.by, c.f); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}

@@ -19,8 +19,8 @@ import (
 // TestRealDatabaseRestorable checks restore after a reboot against a copy of
 // a real database: WISP_TEST_DB names a file made with sqlite3's .backup,
 // from before migration 13. The named file is only read. The test migrates a
-// copy of it in a temporary folder, with a private tmux server (none, or one
-// WISP_TMUX_SOCKET names that runs no wisp sessions), and expects restorable
+// copy of it in a temporary folder, with a private tmux server (none: the
+// socket TestMain pins has no server), and expects restorable
 // to return every session the old task columns call restorable:
 // not stopped, and a snapshot from the newest server. A session it leaves
 // out must be one it reports as skipped.

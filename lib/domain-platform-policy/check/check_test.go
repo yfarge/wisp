@@ -51,18 +51,24 @@ task/set-about:
       reason: it belongs to that task's agents
 `
 
+// mustPolicy parses a policy file and checks its conditions, as the
+// embedded file is, so no unchecked policy reaches checkWith.
 func mustPolicy(t *testing.T, y string) policy.Policy {
 	t.Helper()
 	p, err := policy.Parse([]byte(y))
+	if err == nil {
+		err = validate(p)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	return p
 }
 
+// parentAgent is P's agent. C is P's sub task, and GC is C's.
 var (
 	parentAgent = actor.Actor{Kind: actor.Agent, TaskID: "P", Scope: actor.Scope{
-		Tasks: []string{"P", "C"}, Worktrees: []string{"wP", "wP2", "wC"}}}
+		Tasks: []string{"P", "C", "GC"}, Worktrees: []string{"wP", "wP2", "wC", "wGC"}}}
 	user = actor.Actor{Kind: actor.User}
 )
 
@@ -74,19 +80,24 @@ func TestCheckFollowsTheScopeTable(t *testing.T) {
 		want string // the agent's refusal; "" for nil
 	}{
 		{"task/archive", Facts{Task: "C"}, ""},
+		{"task/archive", Facts{Task: "GC"}, ""},
 		{"task/archive", Facts{Task: "P"}, "agents can't archive a task: it stops every agent in the task; ask the user"},
 		{"task/archive", Facts{Task: "U"}, "agents can't archive a task: it stops every agent in the task; ask the user"},
 		{"worktree/remove", Facts{Task: "P", Worktree: "wP", AddedByTask: "P"}, ""},
 		{"worktree/remove", Facts{Task: "P", Worktree: "wP2"}, "agents can't remove that worktree: their task's agents didn't add it; ask the user"},
 		{"worktree/remove", Facts{Task: "C", Worktree: "wC"}, ""},
+		{"worktree/remove", Facts{Task: "GC", Worktree: "wGC"}, ""},
 		{"worktree/remove", Facts{Task: "U", Worktree: "wU"}, "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user"},
 		{"task/add-repo", Facts{Task: "P"}, ""},
 		{"task/add-repo", Facts{Task: "C"}, ""},
+		{"task/add-repo", Facts{Task: "GC"}, ""},
 		{"task/add-repo", Facts{Task: "U"}, "agents can't add a repo to that task: it's outside their task and its sub tasks; ask the user"},
 		{"task/setup", Facts{Task: "C"}, ""},
+		{"task/setup", Facts{Task: "GC"}, ""},
 		{"task/setup", Facts{Task: "U"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
 		{"task/set-about", Facts{Task: "P"}, ""},
 		{"task/set-about", Facts{Task: "C"}, ""},
+		{"task/set-about", Facts{Task: "GC"}, ""},
 		{"task/set-about", Facts{Task: "U"}, "agents can't set another task's outcome line: it belongs to that task's agents; ask the user"},
 		{"task/migrate", Facts{}, "agents can't migrate tasks: it moves every task's folders; ask the user"},
 	} {
@@ -119,27 +130,29 @@ func TestEveryMatchingRuleAddsItsReason(t *testing.T) {
 
 func TestAnAgentWithNoTaskIsRefusedEveryScopedAction(t *testing.T) {
 	a := actor.Actor{Kind: actor.Agent}
-	p, err := policy.Load()
+	embedded, err := policy.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	scoped := 0
-	for key, e := range p {
-		res, act, _ := strings.Cut(key, "/")
-		for _, r := range e.Deny {
-			if r.When == "" {
-				continue
-			}
-			scoped++
-			for _, f := range []Facts{{}, {Task: "T"}, {Worktree: "w"}, {Task: "T", Worktree: "w", AddedByTask: "T"}} {
-				if err := Check(a, res, act, f); err == nil {
-					t.Errorf("%s %+v: got nil, want a refusal", key, f)
+	for name, p := range map[string]policy.Policy{"embedded": embedded, "table": mustPolicy(t, tableYAML)} {
+		scoped := 0
+		for key, e := range p {
+			res, act, _ := strings.Cut(key, "/")
+			for _, r := range e.Deny {
+				if r.When == "" {
+					continue
+				}
+				scoped++
+				for _, f := range []Facts{{}, {Task: "T"}, {Worktree: "w"}, {Task: "T", Worktree: "w", AddedByTask: "T"}} {
+					if err := checkWith(p, a, res, act, f); err == nil {
+						t.Errorf("%s: %s %+v: got nil, want a refusal", name, key, f)
+					}
 				}
 			}
 		}
-	}
-	if scoped == 0 {
-		t.Fatal("no rule has a when")
+		if scoped == 0 {
+			t.Fatalf("%s: no rule has a when", name)
+		}
 	}
 }
 
@@ -162,10 +175,30 @@ func TestEveryConditionInThePolicyExists(t *testing.T) {
 }
 
 func TestAnUnknownConditionFailsTheLoad(t *testing.T) {
-	p := mustPolicy(t, "task/archive:\n  what: x\n  deny:\n    - roles: [agent]\n      when: no_such_condition\n      reason: y\n")
-	err := validate(p)
+	p, err := policy.Parse([]byte("task/archive:\n  what: x\n  deny:\n    - roles: [agent]\n      when: no_such_condition\n      reason: y\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = validate(p)
 	if err == nil || !strings.Contains(err.Error(), `task/archive: deny 1: unknown condition "no_such_condition"`) {
 		t.Errorf("got %v, want an unknown condition error", err)
+	}
+}
+
+// With more than one bad rule, the error names the first by key, every time.
+func TestValidateNamesTheFirstBadRuleByKey(t *testing.T) {
+	var y strings.Builder
+	for _, key := range []string{"z/z", "m/m", "a/a", "q/q"} {
+		y.WriteString(key + ":\n  what: x\n  deny:\n    - roles: [agent]\n      when: no_such_condition\n      reason: y\n")
+	}
+	p, err := policy.Parse([]byte(y.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		if err := validate(p); err == nil || !strings.Contains(err.Error(), "policy file: a/a: ") {
+			t.Fatalf("got %v, want the error to name a/a", err)
+		}
 	}
 }
 
