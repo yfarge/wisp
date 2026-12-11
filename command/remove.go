@@ -14,6 +14,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
@@ -59,7 +60,7 @@ func RunRemove(args []string) {
 
 	st := orExit(openStore())
 	cfg := orExit(loadConfig())
-	t := mustChange(st, cfg, args[0])
+	t := orExit(lookupChange(st, cfg, args[0]))
 	by := currentActor(st)
 	if force || allowUnpushed {
 		exitOn(refuseAgent(by, "worktree", "force-remove", policycheck.Facts{}))
@@ -139,7 +140,7 @@ func refuseMainCheckout(w *task.Worktree) error {
 	if !worktree.IsMainCheckout(w.Path) {
 		return nil
 	}
-	return fmt.Errorf("%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Address(), w.Path, w.Address())
+	return errs.New(errs.Conflict, "%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Address(), w.Path, w.Address())
 }
 
 // refuseRemove is remove's guard: work that only the worktree holds isn't
@@ -150,7 +151,7 @@ func refuseRemove(name string, dirty, unpushed int, checkErr error, force bool) 
 		return nil
 	}
 	if checkErr != nil {
-		return fmt.Errorf("couldn't check %s for unsaved work (%v); pass --force to remove it anyway", name, checkErr)
+		return errs.New(errs.Conflict, "couldn't check %s for unsaved work (%v); pass --force to remove it anyway", name, checkErr)
 	}
 	if dirty == 0 && unpushed == 0 {
 		return nil
@@ -162,7 +163,7 @@ func refuseRemove(name string, dirty, unpushed int, checkErr error, force bool) 
 	if unpushed > 0 {
 		what = append(what, fmt.Sprintf("%d %s on no remote", unpushed, plural(unpushed, "commit", "commits")))
 	}
-	return fmt.Errorf("%s has %s; push or commit them, archive it (wisp archive), or pass --force", name, strings.Join(what, " and "))
+	return errs.New(errs.Conflict, "%s has %s; push or commit them, archive it (wisp archive), or pass --force", name, strings.Join(what, " and "))
 }
 
 // gitUnsaved counts a worktree's uncommitted changes and its commits that

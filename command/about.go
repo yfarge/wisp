@@ -42,7 +42,7 @@ func RunAbout(args []string) {
 	st := orExit(openStore())
 	defer st.Close()
 	cfg := orExit(loadConfig())
-	t := mustChange(st, cfg, arg)
+	t := orExit(lookupChange(st, cfg, arg))
 	exitOn(refuseAgent(currentActor(st), "task", "set-about", policycheck.Facts{Task: string(t.Task.ID)}))
 	if err := setAbout(st, t.Task, text); err != nil {
 		fatal("%v", err)

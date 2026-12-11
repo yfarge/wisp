@@ -3,12 +3,12 @@ package command
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
@@ -74,7 +74,7 @@ func resolveTarget(st *sqlite.Store, cfg *config.Config, arg, cwd string) (targe
 		if repo, err := isRepoName(st, arg); err != nil {
 			return target{}, err
 		} else if repo {
-			return target{}, fmt.Errorf("%s has no %s worktree", cur.Name, arg)
+			return target{}, errs.New(errs.NotFound, "%s has no %s worktree", cur.Name, arg)
 		}
 	}
 	if tg, ok, err := oldLayoutByName(st, arg); err != nil || ok {
@@ -83,9 +83,9 @@ func resolveTarget(st *sqlite.Store, cfg *config.Config, arg, cwd string) (targe
 	if repo, err := isRepoName(st, arg); err != nil {
 		return target{}, err
 	} else if repo {
-		return target{}, fmt.Errorf("you're not in a task; name one, as <task>/%s", arg)
+		return target{}, errs.New(errs.NotFound, "you're not in a task; name one, as <task>/%s", arg)
 	}
-	return target{}, fmt.Errorf("no task called %s", arg)
+	return target{}, errs.New(errs.NotFound, "no task called %s", arg)
 }
 
 // resolveSlashed reads <task>/<repo>, and a record from the old layout by
@@ -101,7 +101,7 @@ func resolveSlashed(st *sqlite.Store, arg, first, rest string) (target, error) {
 			return target{}, err
 		}
 		if tg.Worktree = memberIn(tg.Members, rest); tg.Worktree == nil {
-			return target{}, fmt.Errorf("%s has no %s worktree", t.Name, rest)
+			return target{}, errs.New(errs.NotFound, "%s has no %s worktree", t.Name, rest)
 		}
 		return tg, nil
 	}
@@ -116,7 +116,7 @@ func resolveSlashed(st *sqlite.Store, arg, first, rest string) (target, error) {
 				return target{}, err
 			}
 			if memberIn(members, first) != nil {
-				return target{}, fmt.Errorf("%s is the old order: use %s/%s", arg, rest, first)
+				return target{}, errs.New(errs.Usage, "%s is the old order: use %s/%s", arg, rest, first)
 			}
 		}
 	}
@@ -126,7 +126,7 @@ func resolveSlashed(st *sqlite.Store, arg, first, rest string) (target, error) {
 	} else if t != nil {
 		return taskTarget(st, t)
 	}
-	return target{}, fmt.Errorf("no task called %s", first)
+	return target{}, errs.New(errs.NotFound, "no task called %s", first)
 }
 
 // oldLayoutByName finds the record from the old layout with this bare
@@ -157,7 +157,7 @@ func oldLayoutByName(st *sqlite.Store, name string) (target, bool, error) {
 	for _, w := range found {
 		names = append(names, w.Qualified())
 	}
-	return target{}, false, fmt.Errorf("%s is in more than one repo; use one of: %s", name, strings.Join(names, ", "))
+	return target{}, false, errs.New(errs.Usage, "%s is in more than one repo; use one of: %s", name, strings.Join(names, ", "))
 }
 
 // findTask is the task of this name, or nil when there's none.
@@ -194,7 +194,7 @@ func isRepoName(st *sqlite.Store, name string) (bool, error) {
 // currentTask is the task whose folder holds cwd, with symlinks resolved
 // on both sides; the innermost, should one folder hold another's.
 // errNotInTask is currentTask's answer for a folder outside every task.
-var errNotInTask = errors.New("you're not in a task; name one")
+var errNotInTask = errs.New(errs.NotFound, "you're not in a task; name one")
 
 func currentTask(st *sqlite.Store, cfg *config.Config, cwd string) (*task.Task, error) {
 	all, err := task.List(st)
@@ -235,7 +235,7 @@ func isOldLayout(cfg *config.Config, w *task.Worktree) bool {
 func refuseOldLayout(cfg *config.Config, t target) error {
 	for _, w := range t.Worktrees() {
 		if isOldLayout(cfg, w) {
-			return fmt.Errorf("%s is in the old layout: run wisp migrate first", t.Name())
+			return errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", t.Name())
 		}
 	}
 	return nil
@@ -255,10 +255,9 @@ func realPath(p string) string {
 	return filepath.Join(realPath(parent), filepath.Base(p))
 }
 
-// mustTarget resolves a command's argument, or exits. With none, it's the
-// task you're in: by the current folder, else by the tmux session you're
-// in.
-func mustTarget(st *sqlite.Store, cfg *config.Config, arg string) target {
+// lookupTarget resolves a command's argument. With none, it's the task
+// you're in: by the current folder, else by the tmux session you're in.
+func lookupTarget(st *sqlite.Store, cfg *config.Config, arg string) (target, error) {
 	cwd, _ := os.Getwd()
 	t, err := resolveTarget(st, cfg, arg, cwd)
 	if err != nil && arg == "" {
@@ -268,33 +267,35 @@ func mustTarget(st *sqlite.Store, cfg *config.Config, arg string) target {
 			}
 		}
 	}
-	if err != nil {
-		fatal("%v", err)
-	}
-	return t
+	return t, err
 }
 
-// mustChange is mustTarget for a command that changes things: a record
+// lookupChange is lookupTarget for a command that changes things: a record
 // from the old layout is refused.
-func mustChange(st *sqlite.Store, cfg *config.Config, arg string) target {
-	t := mustTarget(st, cfg, arg)
-	if err := refuseOldLayout(cfg, t); err != nil {
-		fatal("%v", err)
+func lookupChange(st *sqlite.Store, cfg *config.Config, arg string) (target, error) {
+	t, err := lookupTarget(st, cfg, arg)
+	if err != nil {
+		return target{}, err
 	}
-	return t
+	if err := refuseOldLayout(cfg, t); err != nil {
+		return target{}, err
+	}
+	return t, nil
 }
 
-// mustWorktree resolves an argument that names one worktree, as wisp's
+// lookupWorktree resolves an argument that names one worktree, as wisp's
 // own commands pass it (setup --wait, setup --run); a task with
 // one worktree names it too.
-func mustWorktree(st *sqlite.Store, cfg *config.Config, arg string) *task.Worktree {
-	t := mustTarget(st, cfg, arg)
+func lookupWorktree(st *sqlite.Store, cfg *config.Config, arg string) (*task.Worktree, error) {
+	t, err := lookupTarget(st, cfg, arg)
+	if err != nil {
+		return nil, err
+	}
 	switch {
 	case t.Worktree != nil:
-		return t.Worktree
+		return t.Worktree, nil
 	case len(t.Members) == 1:
-		return t.Members[0]
+		return t.Members[0], nil
 	}
-	fatal("%s has more than one worktree; name one, as %s", t.Task.Name, t.Members[0].Address())
-	return nil
+	return nil, errs.New(errs.Usage, "%s has more than one worktree; name one, as %s", t.Task.Name, t.Members[0].Address())
 }

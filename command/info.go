@@ -33,7 +33,7 @@ func RunInfo(args []string) {
 	if len(args) == 1 {
 		name = args[0]
 	}
-	t := mustTarget(st, cfg, name)
+	t := orExit(lookupTarget(st, cfg, name))
 	session := t.Task.Name
 
 	row := func(k, v string) { fmt.Printf("%-10s %s\n", k, v) }

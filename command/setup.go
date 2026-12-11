@@ -43,7 +43,7 @@ func RunSetup(args []string) {
 		runInWindow(id, args[2])
 	case len(args) == 2 && args[0] == "--wait":
 		st := orExit(openStore())
-		w := mustWorktree(st, orExit(loadConfig()), args[1])
+		w := orExit(lookupWorktree(st, orExit(loadConfig()), args[1]))
 		err := setupruns.Wait(st, w.ID, time.Second, os.Stdout)
 		st.Close()
 		if err != nil {
@@ -68,7 +68,7 @@ func rerun(name string) {
 	st := orExit(openStore())
 	defer st.Close()
 	cfg := orExit(loadConfig())
-	t := mustChange(st, cfg, name)
+	t := orExit(lookupChange(st, cfg, name))
 	exitOn(refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(t.Task.ID)}))
 	failed := false
 	for _, w := range t.Worktrees() {
@@ -154,7 +154,7 @@ func runInWindow(id int64, name string) {
 	st := orExit(openStore())
 	defer st.Close()
 	cfg := orExit(loadConfig())
-	w := mustWorktree(st, cfg, name)
+	w := orExit(lookupWorktree(st, cfg, name))
 	run, err := setupruns.Get(st, id)
 	if err != nil {
 		fatal("%v", err)

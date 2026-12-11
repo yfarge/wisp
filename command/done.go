@@ -42,7 +42,7 @@ func RunDone(args []string) {
 	st := orExit(openStore())
 	defer st.Close()
 	cfg := orExit(loadConfig())
-	t := mustChange(st, cfg, arg)
+	t := orExit(lookupChange(st, cfg, arg))
 	if t.Worktree != nil {
 		fatal("a task is marked whole; wisp done <task> \"<reason>\" marks it")
 	}

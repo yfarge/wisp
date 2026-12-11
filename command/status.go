@@ -640,7 +640,7 @@ func RunExplain(args []string) {
 		if p, _ := status.Get(st, id); p != nil {
 			panes = append(panes, p)
 		} else {
-			t := mustTarget(st, orExit(loadConfig()), arg)
+			t := orExit(lookupTarget(st, orExit(loadConfig()), arg))
 			panes, _ = status.SessionPanes(st, t.Task.ID.Qid())
 		}
 	}

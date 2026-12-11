@@ -10,6 +10,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	repopkg "wisp/lib/domain-repo/repo"
@@ -562,7 +563,7 @@ func refuseRepoName(st *sqlite.Store, name string, repos []string) error {
 		}
 	}
 	if taken {
-		return fmt.Errorf("%s is a repo's name; name the task something else", name)
+		return errs.New(errs.Conflict, "%s is a repo's name; name the task something else", name)
 	}
 	return nil
 }

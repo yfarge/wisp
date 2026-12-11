@@ -35,7 +35,7 @@ func RunResume(args []string) {
 	st := orExit(openStore())
 	defer st.Close()
 	cfg := orExit(loadConfig())
-	t := mustChange(st, cfg, name)
+	t := orExit(lookupChange(st, cfg, name))
 	actor := currentActor(st)
 	exitOn(refuseAgent(actor, "task", "resume", policycheck.Facts{Task: string(t.Task.ID)}))
 	members := t.Members
