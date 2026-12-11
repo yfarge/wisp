@@ -1,0 +1,125 @@
+package command
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"testing"
+
+	"wisp/lib/gateway/process"
+)
+
+func TestListenersToStopOnlyTheTasks(t *testing.T) {
+	folders := []string{"/w/tasks/feat", "/w/old/backend/feat"}
+	cases := map[string]struct {
+		cwds map[int]string
+		want []int
+	}{
+		"in the task folder":               {map[int]string{10: "/w/tasks/feat"}, []int{10}},
+		"below the task folder":            {map[int]string{10: "/w/tasks/feat/backend/web"}, []int{10}},
+		"in an old-layout worktree":        {map[int]string{10: "/w/old/backend/feat/api"}, []int{10}},
+		"in another task":                  {map[int]string{10: "/w/tasks/other"}, nil},
+		"in a folder that shares a prefix": {map[int]string{10: "/w/tasks/feat2"}, nil},
+		"above the task folder":            {map[int]string{10: "/w/tasks"}, nil},
+		"anywhere else":                    {map[int]string{10: "/Users/me/code/app"}, nil},
+		"no folder read":                   {map[int]string{10: ""}, nil},
+		"some of each": {
+			map[int]string{30: "/w/tasks/feat/x", 10: "/elsewhere", 20: "/w/tasks/feat"},
+			[]int{20, 30},
+		},
+	}
+	for name, c := range cases {
+		if got := listenersToStop(c.cwds, folders); !slices.Equal(got, c.want) {
+			t.Errorf("%s: listenersToStop(%v) = %v, want %v", name, c.cwds, got, c.want)
+		}
+	}
+}
+
+func TestListenersToStopIgnoresEmptyAndRootFolders(t *testing.T) {
+	cwds := map[int]string{10: "/Users/me/code/app", 20: "/"}
+	for _, folders := range [][]string{nil, {""}, {"/"}} {
+		if got := listenersToStop(cwds, folders); got != nil {
+			t.Errorf("folders %q: stops %v, want none", folders, got)
+		}
+	}
+}
+
+// A listener's folder comes from lsof, which gives the real path, while the
+// task's folder may be recorded through a symlink, as /tmp is on macOS.
+func TestListenersToStopResolvesSymlinks(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(dir, "real")
+	if err := os.MkdirAll(filepath.Join(real, "feat", "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	cwds := map[int]string{10: filepath.Join(real, "feat", "web"), 20: filepath.Join(link, "feat"), 30: real}
+	if got := listenersToStop(cwds, []string{filepath.Join(link, "feat")}); !slices.Equal(got, []int{10, 20}) {
+		t.Errorf("folder through a link: stops %v, want [10 20]", got)
+	}
+	if got := listenersToStop(cwds, []string{filepath.Join(real, "feat")}); !slices.Equal(got, []int{10, 20}) {
+		t.Errorf("real folder: stops %v, want [10 20]", got)
+	}
+}
+
+func TestParseCwdsReadsLsofFields(t *testing.T) {
+	out := "p123\nfcwd\nn/w/tasks/feat\np456\nfcwd\nn/Users/me/code app\np789\n"
+	want := map[int]string{123: "/w/tasks/feat", 456: "/Users/me/code app"}
+	got := parseCwds([]byte(out))
+	if len(got) != len(want) {
+		t.Fatalf("parseCwds = %v, want %v", got, want)
+	}
+	for pid, cwd := range want {
+		if got[pid] != cwd {
+			t.Errorf("pid %d: %q, want %q", pid, got[pid], cwd)
+		}
+	}
+	if got := parseCwds(nil); len(got) != 0 {
+		t.Errorf("no output: %v", got)
+	}
+}
+
+// The test reads the folder of a cat it starts itself in a temp folder,
+// then closes its input so it exits; it signals nothing.
+func TestParseCwdsOfAProcess(t *testing.T) {
+	if _, err := exec.LookPath("lsof"); err != nil {
+		t.Skip("no lsof")
+	}
+	dir := t.TempDir()
+	cmd := exec.Command("cat")
+	cmd.Dir = dir
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	out, err := process.Cwds([]string{strconv.Itoa(pid)})
+	in.Close()
+	if werr := cmd.Wait(); werr != nil {
+		t.Errorf("cat: %v", werr)
+	}
+	if err != nil {
+		t.Fatalf("lsof: %v", err)
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parseCwds(out)[pid]; got != real {
+		t.Errorf("cwd of %d = %q, want %q", pid, got, real)
+	}
+	if got := listenersToStop(parseCwds(out), []string{dir}); !slices.Equal(got, []int{pid}) {
+		t.Errorf("listenersToStop = %v, want [%d]", got, pid)
+	}
+}

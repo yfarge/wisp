@@ -163,7 +163,7 @@ Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` f
 - **Remove** (`wisp remove`) is for good. It:
   - runs teardown (the backend's drops its database);
   - stops its session (or, for one repo of a task, closes that repo's windows);
-  - stops whatever still listens in the task's port block (a task's, only once its last repo goes);
+  - stops the processes still listening in the task's port block that run in its folder (a task's, only once its last repo goes); any other listener keeps running, and wisp says so;
   - removes the worktree and its folder, and frees the number.
 
   It refuses uncommitted changes, or commits that no remote has, unless you pass `--force`. The branch stays; `--delete-branch` deletes it if it's merged into the base branch (as the remote has it), its own upstream or the remote's default branch. A squash-merged branch doesn't count: its commits aren't in main. The worktree is moved into `<tasks_dir>/.trash` and deleted in the background, so `wisp remove` returns in a few seconds; `~/.local/state/wisp/logs/purge.log` logs it, and the next `wisp add` or tmux start finishes a deletion that was interrupted. Run from a window that the removal closes, `wisp remove` finishes in the background; `~/.local/state/wisp/logs/cleanup.log` gets its output, and tmux shows a message if it fails. It also refuses if git can't tell what would be lost (`--force` overrides), and it never removes a repository's main checkout, even with `--force`.

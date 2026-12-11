@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"wisp/config"
@@ -27,7 +26,6 @@ import (
 	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git"
-	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -39,13 +37,13 @@ const removeUsage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpus
 // RunRemove is `wisp remove <task>[/<repo>] [--force] [--delete-branch]`:
 // <task> removes the whole task, <task>/<repo> one repo's worktree (the
 // last one takes the task with it). For each worktree it runs teardown,
-// stops the session, or the repo's windows, stops whatever listens in the
-// task's port block once the task goes, removes the worktree and its
-// folder, and deletes the record, which frees the number. The branch
-// stays unless --delete-branch, and only if it's merged into the base
-// branch (as the remote has it), its upstream or the remote's default
-// branch. --task, which removing a whole task once needed, is taken and
-// ignored.
+// stops the session, or the repo's windows, stops the processes running
+// in the task's folder that listen in its port block once the task goes,
+// removes the worktree and its folder, and deletes the record, which
+// frees the number. The branch stays unless --delete-branch, and only if
+// it's merged into the base branch (as the remote has it), its upstream
+// or the remote's default branch. --task, which removing a whole task
+// once needed, is taken and ignored.
 func RunRemove(args []string) error {
 	args, force := takeFlag(args, "--force")
 	// The picker's: you confirmed the unpushed commits, which stay on the
@@ -445,9 +443,11 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 
 	// Dev servers started outside the session (or that outlive it) would
 	// hold the block's ports. A task's number is shared, so its block is
-	// freed only with its last worktree.
+	// freed only with its last worktree. Only the task's own servers stop:
+	// those running in its folder, or in this worktree's path in the old
+	// layout.
 	if number > 0 && others == 0 {
-		stopListeners(number)
+		stopListeners(number, ws.TaskName, []string{ws.Folder, ws.Path})
 	}
 
 	// Deleting a worktree's files takes about a minute (node_modules), so
@@ -553,22 +553,6 @@ func findRepoOf(st *sqlite.Store, ws *task.Worktree) string {
 		}
 	}
 	return ""
-}
-
-// stopListeners stops the processes listening in a number's port block.
-func stopListeners(number int) {
-	first, last := ports.Block(number)
-	out, err := process.Listening(first)
-	if err != nil {
-		return // nothing listens
-	}
-	for _, f := range strings.Fields(string(out)) {
-		if pid, err := strconv.Atoi(f); err == nil && pid > 1 && pid != os.Getpid() {
-			if syscall.Kill(pid, syscall.SIGTERM) == nil {
-				fmt.Printf("wisp: stopped process %d, listening on ports %d–%d\n", pid, first, last)
-			}
-		}
-	}
 }
 
 // closeRepoWindows closes a repo's repo:window windows in a task's session.
