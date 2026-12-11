@@ -242,7 +242,11 @@ func TestClosingAFailedSetupWindowExitsOneAndClearsItsStatus(t *testing.T) {
 		t.Errorf("pane_dead pane_dead_status = %q, want 1 1", dead)
 	}
 	screen := s.tmux("capture-pane", "-p", "-t", paneID)
-	if _, after, _ := strings.Cut(screen, "q close"); strings.Contains(after, "wisp:") {
+	_, after, found := strings.Cut(screen, "q close")
+	if !found {
+		t.Fatalf("the window never showed \"q close\":\n%s", screen)
+	}
+	if strings.Contains(after, "wisp:") {
 		t.Errorf("the window said more after q:\n%s", screen)
 	}
 	db := s.path("state/wisp/wisp.db")

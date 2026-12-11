@@ -182,7 +182,10 @@ func TestAddRejectsArgumentsWithAUsageError(t *testing.T) {
 
 func TestAddOutsideARepoWithoutReposIsUsage(t *testing.T) {
 	isolatedState(t)
-	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	// git must never look above dir, so a repo around the temp folder can't be found.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Chdir(dir)
 	codeErr(t, RunAdd([]string{"X"}), errs.Usage, "wisp add must be run from within a git repository, or name repos with --repos")
 }
 
@@ -195,6 +198,28 @@ func TestAddingToAFolderThatIsntATaskIsAConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	codeErr(t, RunAdd([]string{"Z", "--repos", "backend", "--no-attach"}), errs.Conflict, folder+" exists and isn't a task's folder")
+
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, table := range []string{"task", "worktree"} {
+		var n int
+		if err := st.DB.QueryRow(`SELECT count(*) FROM ` + table + ` WHERE name = 'Z'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%d %s rows for Z, want none", n, table)
+		}
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("the refused add left %d entries in %s, want none", len(entries), folder)
+	}
 }
 
 func TestResumeRejectsArgumentsWithAUsageError(t *testing.T) {
@@ -207,17 +232,8 @@ func TestResumeRejectsArgumentsWithAUsageError(t *testing.T) {
 func TestResumeOfAGoneWorktreeIsNotFound(t *testing.T) {
 	home := isolatedState(t)
 	t.Setenv("CLAUDECODE", "")
-	st, err := sqlite.Open(sqlite.DefaultPath())
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Recorded, but its folder was never made: as if it were deleted.
-	folder := filepath.Join(home, "tasks", "A")
-	w := &task.Worktree{Name: "A", Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(folder, "backend")}
-	if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
+	recordTask(t, home, "A")
 	codeErr(t, RunResume([]string{"A", "--no-attach"}), errs.NotFound, "the worktree of backend/A no longer exists")
 }
 
@@ -230,10 +246,10 @@ func TestRenameRejectsArgumentsWithAUsageError(t *testing.T) {
 }
 
 // recordTask records a task named name with one worktree of backend whose
-// folder is never made, and returns it.
-func recordTask(t *testing.T, home, name string) string {
+// folder is never made.
+func recordTask(t *testing.T, home, name string) {
 	t.Helper()
-	return recordTaskOf(t, home, name, "backend")
+	recordTaskOf(t, home, name, "backend")
 }
 
 // recordTaskOf records a task named name with a worktree of each repo,
