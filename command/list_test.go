@@ -222,9 +222,10 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 	}
 }
 
-// tmux failing reads as nothing running in list, info and the picker, and
-// -v says why on stderr. Without -v they say nothing of it.
-func TestListInfoAndThePickerLogATmuxErrorWhenVerbose(t *testing.T) {
+// tmux failing reads as nothing running in list, info and the picker. In
+// list and info -v says why on stderr; without -v they say nothing of it.
+// The picker never writes it: stderr is its screen.
+func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 	isolatedState(t)
 	st, err := openStore()
 	if err != nil {
@@ -261,6 +262,12 @@ func TestListInfoAndThePickerLogATmuxErrorWhenVerbose(t *testing.T) {
 			})
 			if runErr != nil {
 				t.Errorf("%s (verbose %v): %v, want no error", name, verbose, runErr)
+			}
+			if name == "picker" {
+				if stderr != "" {
+					t.Errorf("picker (verbose %v) wrote %q on stderr, over its screen; want nothing", verbose, stderr)
+				}
+				continue
 			}
 			if logged := strings.Contains(stderr, "tmux list-windows: "); logged != verbose {
 				t.Errorf("%s (verbose %v) wrote %q on stderr; want tmux's error only with -v", name, verbose, stderr)

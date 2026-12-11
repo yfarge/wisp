@@ -74,14 +74,16 @@ func RunPick(args []string) error {
 
 // newPicker builds the picker RunPick runs: its loader and actions. It
 // keeps one Composer for its life, whose caches keep the reload each
-// second cheap (Decision 5); it logs tmux's errors under -v, as list and
-// info do. now is the clock it draws ages with.
+// second cheap (Decision 5). Its Composer has no Report: the log writes to
+// stderr, which is the picker's screen, and a log file would gain a line
+// each second tmux keeps failing. wisp -v list shows the same error. now
+// is the clock it draws ages with.
 func newPicker(st *sqlite.Store, cfg *config.Config, serve bool, now func() time.Time) (*pick.Model, *pickActions) {
 	self := process.Self()
 	built := modTime(self)
 	db, _ := os.Stat(st.Path)
 	acts := &pickActions{serve: serve}
-	c := composer(st, cfg)
+	c := view.New(st, cfg.TasksDir)
 	m := pick.New(pick.Options{
 		Serve:   serve,
 		Actions: acts,
