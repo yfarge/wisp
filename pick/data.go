@@ -3,10 +3,7 @@
 package pick
 
 import (
-	"os"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +12,6 @@ import (
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
-	"wisp/lib/gateway/git"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -129,74 +125,46 @@ type cachedCommit struct {
 	at, read time.Time
 }
 
-// LastCommit is when a worktree's HEAD was committed; zero when unknown.
-func LastCommit(path string) time.Time {
+// lastCommit is when a worktree's HEAD was committed, kept for 5 minutes.
+func lastCommit(path string) time.Time {
 	commitCache.Lock()
 	c, ok := commitCache.m[path]
 	commitCache.Unlock()
 	if ok && time.Since(c.read) < 5*time.Minute {
 		return c.at
 	}
-	var at time.Time
-	if out, err := git.LastCommitUnix(path); err == nil {
-		if n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil {
-			at = time.Unix(n, 0)
-		}
-	}
+	at := worktree.LastCommit(path)
 	commitCache.Lock()
 	commitCache.m[path] = cachedCommit{at, time.Now()}
 	commitCache.Unlock()
 	return at
 }
 
-// rank orders sections: needs you, done, working, idle, then the hidden
-// ones (no session, archived).
-func rank(s status.Status) int {
-	switch s {
-	case status.NeedsYou:
-		return 0
-	case status.Done:
-		return 1
-	case status.Working:
-		return 2
-	case status.Idle:
-		return 3
-	}
-	return 4
-}
-
 // sortAgents puts the most urgent first; among needs you the longest
-// waiting, otherwise the most recent change.
+// waiting, otherwise the most recent change: status.Before.
 func sortAgents(as []*Agent) {
 	sort.SliceStable(as, func(i, j int) bool { return agentLess(as[i], as[j]) })
 }
 
 func agentLess(a, b *Agent) bool {
-	if rank(a.Status) != rank(b.Status) {
-		return rank(a.Status) < rank(b.Status)
-	}
-	if a.Status == status.NeedsYou {
-		return a.Since.Before(b.Since)
-	}
-	return a.Since.After(b.Since)
+	return status.Before(a.Status, a.Since, b.Status, b.Since)
 }
 
-// Sort orders items by section, then as agents are ordered, then by name.
+// Sort orders items by section (status.Rank: needs you, done, working,
+// idle, then the hidden ones with no session or archived), then as agents
+// are ordered, then by name.
 func Sort(items []*Item) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if a.Archived != b.Archived {
 			return !a.Archived
 		}
-		ra, rb := rank(a.Status()), rank(b.Status())
+		ra, rb := status.Rank(a.Status()), status.Rank(b.Status())
 		if ra != rb {
 			return ra < rb
 		}
 		if !a.Since().Equal(b.Since()) {
-			if a.Status() == status.NeedsYou {
-				return a.Since().Before(b.Since())
-			}
-			return a.Since().After(b.Since())
+			return status.Before(a.Status(), a.Since(), b.Status(), b.Since())
 		}
 		return a.Key < b.Key
 	})
@@ -251,15 +219,21 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			if key == "" {
 				key = w.SessionName()
 			}
-			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt, About: tasks[w.TaskID].About, ParentID: tasks[w.TaskID].ParentID, Done: tasks[w.TaskID].DoneReason, DoneAt: tasks[w.TaskID].DoneAt}
+			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Created: w.CreatedAt, About: tasks[w.TaskID].About, ParentID: tasks[w.TaskID].ParentID, Done: tasks[w.TaskID].DoneReason, DoneAt: tasks[w.TaskID].DoneAt}
 			bySession[w.TaskID] = it
 			items = append(items, it)
 		}
-		it.Repos = append(it.Repos, Repo{Worktree: w, Branch: Branch(w.Path), Gone: !worktree.IsWorktree(w.Path)})
-		it.Archived = it.Archived && w.Archived
+		it.Repos = append(it.Repos, Repo{Worktree: w, Branch: worktree.Branch(w.Path), Gone: !worktree.IsWorktree(w.Path)})
 		if w.CreatedAt.After(it.Created) {
 			it.Created = w.CreatedAt
 		}
+	}
+	for _, it := range items {
+		rows := make([]worktree.Worktree, len(it.Repos))
+		for i, r := range it.Repos {
+			rows[i] = r.Worktree.WorktreeRow()
+		}
+		it.Archived = task.Archived(rows)
 	}
 
 	agents, err := domainagent.List(st)
@@ -284,36 +258,10 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 	now := time.Now()
 	for _, it := range items {
 		sortAgents(it.Agents)
-		rollUp(it, now, LastCommit)
+		rollUp(it, now, lastCommit)
 	}
 	Sort(items)
 	return items, nil
-}
-
-// Branch reads a worktree's current branch from its files, without git.
-func Branch(worktree string) string {
-	gitPath := filepath.Join(worktree, ".git")
-	dir := gitPath
-	if data, err := os.ReadFile(gitPath); err == nil {
-		if d, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: "); ok {
-			dir = d
-			if !filepath.IsAbs(dir) { // worktree.useRelativePaths
-				dir = filepath.Join(worktree, dir)
-			}
-		}
-	}
-	head, err := os.ReadFile(filepath.Join(dir, "HEAD"))
-	if err != nil {
-		return ""
-	}
-	h := strings.TrimSpace(string(head))
-	if ref, ok := strings.CutPrefix(h, "ref: refs/heads/"); ok {
-		return ref
-	}
-	if len(h) > 8 {
-		return h[:8] // detached
-	}
-	return h
 }
 
 // aboutOrFallback is the text the list shows after a task's name: its

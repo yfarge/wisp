@@ -13,6 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-agent/harness/claude"
@@ -142,7 +143,7 @@ func RunMigrate(args []string) error {
 			moved++
 			fmt.Printf("wisp: moved %s to %s\n", s.name(), s.To)
 		}
-		if cwd == s.From || insideDir(cwd, s.From) {
+		if cwd == s.From || paths.Inside(cwd, s.From) {
 			fmt.Printf("wisp: your shell's folder moved: cd %s\n", s.newPathOf(cwd))
 		}
 	}
@@ -539,7 +540,7 @@ func migrateSkip(st *sqlite.Store, cfg *config.Config, s migrateStep, statusOf f
 		if worktree.IsMainCheckout(m.Path) {
 			return fmt.Sprintf("%s is a repository's main checkout, not a worktree, and wisp doesn't move repositories: move it somewhere else yourself, and wisp migrate then moves only its record (wisp remove forgets it)", m.Path), nil
 		}
-		if first.InTask && !insideDir(m.Path, s.From) {
+		if first.InTask && !paths.Inside(m.Path, s.From) {
 			return fmt.Sprintf("its %s worktree, %s, is outside its folder %s", m.RepoName, m.Path, s.From), nil
 		}
 	}
@@ -631,8 +632,8 @@ func sameWorktree(from, to string) bool {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(admin, p)
 		}
-		p = realPath(p)
-		if p == realPath(filepath.Join(from, ".git")) || p == realPath(filepath.Join(to, ".git")) {
+		p = paths.Real(p)
+		if p == paths.Real(filepath.Join(from, ".git")) || p == paths.Real(filepath.Join(to, ".git")) {
 			return true
 		}
 	}
@@ -817,7 +818,7 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 		return fail(fmt.Errorf("moved %s to %s, but not its records: %v; run wisp migrate again", s.From, s.To, err))
 	}
 	// A lone worktree's repo folder in the old root, once empty.
-	if !first.InTask && insideDir(filepath.Dir(s.From), cfg.OldRoot) {
+	if !first.InTask && paths.Inside(filepath.Dir(s.From), cfg.OldRoot) {
 		os.Remove(filepath.Dir(s.From))
 	}
 	for _, pid := range byHand {
@@ -1063,7 +1064,7 @@ var handStartedClaudes = func(dir, session string) []int {
 		case strings.HasPrefix(line, "p"):
 			pid, _ = strconv.Atoi(line[1:])
 		case strings.HasPrefix(line, "n") && pid > 0:
-			if cwd := line[1:]; realPath(cwd) == realPath(dir) || insideDir(realPath(cwd), realPath(dir)) {
+			if cwd := line[1:]; paths.Real(cwd) == paths.Real(dir) || paths.Inside(paths.Real(cwd), paths.Real(dir)) {
 				found = append(found, pid)
 			}
 		}

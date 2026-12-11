@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"wisp/lib/gateway/git/gittest"
 )
@@ -233,5 +234,63 @@ func TestIsLinkedIsTrueOnlyForALinkedWorktree(t *testing.T) {
 	}
 	if IsLinked(t.TempDir()) {
 		t.Error("a plain folder counts")
+	}
+}
+
+// git worktree add with worktree.useRelativePaths writes a relative gitdir.
+func TestBranchReadsAWorktreeWithARelativeGitdir(t *testing.T) {
+	dir := t.TempDir()
+	admin := filepath.Join(dir, "repo", ".git", "worktrees", "wt")
+	if err := os.MkdirAll(admin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(admin, "HEAD"), []byte("ref: refs/heads/feat\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(dir, "wt")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: ../repo/.git/worktrees/wt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := Branch(wt); got != "feat" {
+		t.Errorf("Branch = %q, want feat", got)
+	}
+}
+
+func TestBranchOfADetachedHeadIsItsCommit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	head := "0123456789abcdef0123456789abcdef01234567\n"
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte(head), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Branch(dir); got != "01234567" {
+		t.Errorf("Branch = %q, want 01234567", got)
+	}
+	if got := Branch(t.TempDir()); got != "" {
+		t.Errorf("Branch of a folder with no .git = %q, want empty", got)
+	}
+}
+
+func TestLastCommitIsHEADsCommitterDate(t *testing.T) {
+	dir := t.TempDir()
+	gittest.Exec(t, dir, "init")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-01-02T03:04:05Z")
+	t.Setenv("GIT_AUTHOR_DATE", "2026-01-02T03:04:05Z")
+	gittest.Run(t, dir, "commit", "--allow-empty", "-m", "x")
+	want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if got := LastCommit(dir); !got.Equal(want) {
+		t.Errorf("LastCommit = %v, want %v", got, want)
+	}
+}
+
+func TestLastCommitOfAFolderThatIsntARepoIsZero(t *testing.T) {
+	if got := LastCommit(t.TempDir()); !got.IsZero() {
+		t.Errorf("LastCommit = %v, want zero", got)
 	}
 }

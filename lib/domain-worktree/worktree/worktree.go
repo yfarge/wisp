@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"wisp/lib/gateway/git"
 )
@@ -138,4 +140,45 @@ func Remove(path string) error {
 		return nil
 	}
 	return git.WorktreeRemove(path)
+}
+
+// Branch reads a worktree's current branch from its files, without git:
+// "" when it can't, the commit's first 8 characters on a detached HEAD.
+func Branch(path string) string {
+	gitPath := filepath.Join(path, ".git")
+	dir := gitPath
+	if data, err := os.ReadFile(gitPath); err == nil {
+		if d, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: "); ok {
+			dir = d
+			if !filepath.IsAbs(dir) { // worktree.useRelativePaths
+				dir = filepath.Join(path, dir)
+			}
+		}
+	}
+	head, err := os.ReadFile(filepath.Join(dir, "HEAD"))
+	if err != nil {
+		return ""
+	}
+	h := strings.TrimSpace(string(head))
+	if ref, ok := strings.CutPrefix(h, "ref: refs/heads/"); ok {
+		return ref
+	}
+	if len(h) > 8 {
+		return h[:8] // detached
+	}
+	return h
+}
+
+// LastCommit is when a worktree's HEAD was committed; zero when unknown.
+// It runs git each time; callers that ask often cache it.
+func LastCommit(path string) time.Time {
+	out, err := git.LastCommitUnix(path)
+	if err != nil {
+		return time.Time{}
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(n, 0)
 }

@@ -127,7 +127,6 @@ graph TD
   pick --> domain-status
   pick --> domain-task
   pick --> domain-worktree
-  pick --> gateway/git
   pick --> gateway/sqlite
   pick --> gateway/tmux
   scripts

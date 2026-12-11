@@ -239,7 +239,7 @@ func TestExitsMatchTheGoldenFile(t *testing.T) {
 		}
 		if g != w {
 			t.Fatalf("case %d differs from %s (want %d cases, got %d):\n%s",
-				i+1, exitsGolden, len(want), len(got), unifiedDiff(w, g))
+				i+1, exitsGolden, len(want), len(got), unifiedDiff(exitsGolden, w, g))
 		}
 	}
 }
@@ -265,12 +265,19 @@ func (s *sandbox) runExitCase(c exitCase) string {
 	}
 	stdout, stderr, code := s.wispSplit(c.name, dir, expand(c.env), c.stdin, expand(c.args)...)
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "=== %s\n", c.name)
-	b.WriteString(strings.Join(append([]string{"$ wisp"}, c.args...), " "))
+	command := strings.Join(append([]string{"$ wisp"}, c.args...), " ")
 	if len(c.env) > 0 {
-		fmt.Fprintf(&b, "   [env: %s]", strings.Join(c.env, " "))
+		command += fmt.Sprintf("   [env: %s]", strings.Join(c.env, " "))
 	}
+	return s.caseText(c.name, command, code, stdout, stderr)
+}
+
+// caseText renders one case as the golden files hold it: its name, the
+// command, the exit code, then stdout and stderr, normalised.
+func (s *sandbox) caseText(name, command string, code int, stdout, stderr string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "=== %s\n", name)
+	b.WriteString(command)
 	fmt.Fprintf(&b, "\nexit %d\n", code)
 	for _, stream := range []struct{ name, text string }{{"stdout", stdout}, {"stderr", stderr}} {
 		fmt.Fprintf(&b, "--- %s\n", stream.name)
@@ -320,9 +327,10 @@ func splitExitCases(data string) []string {
 	return cases
 }
 
-// unifiedDiff is a line diff of want and got: "-" for a line only in want,
-// "+" for one only in got, " " for one in both.
-func unifiedDiff(want, got string) string {
+// unifiedDiff is a line diff of want, from the golden file named file, and
+// got: "-" for a line only in want, "+" for one only in got, " " for one in
+// both.
+func unifiedDiff(file, want, got string) string {
 	a, b := strings.SplitAfter(want, "\n"), strings.SplitAfter(got, "\n")
 	// lcs[i][j] is the length of the longest common run of a[i:] and b[j:].
 	lcs := make([][]int, len(a)+1)
@@ -339,7 +347,7 @@ func unifiedDiff(want, got string) string {
 		}
 	}
 	var out strings.Builder
-	out.WriteString("--- " + exitsGolden + "\n+++ this build\n")
+	out.WriteString("--- " + file + "\n+++ this build\n")
 	line := func(mark, text string) {
 		if text == "" {
 			return // the empty piece after a final newline

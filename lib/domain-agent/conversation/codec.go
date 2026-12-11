@@ -45,3 +45,13 @@ func titlesFromRow(r db.TitlesOfRow) Titles {
 		Checked: r.Checked, CheckedGoal: sqlite.Text(r.NameCheckedGoal),
 	}
 }
+
+// infoFromLatestRow reads an agent's newest conversation. A NULL column
+// reads as "", and a NULL recap_at as the zero time, as agent.Get reads one.
+func infoFromLatestRow(r db.LatestConversationsRow) agent.Info {
+	return agent.Info{
+		SessionID: r.SessionID, TranscriptPath: sqlite.Text(r.TranscriptPath), Title: sqlite.Text(r.Name),
+		Recap: sqlite.Text(r.Recap), RecapAt: sqlite.Time(r.RecapAt),
+		LastPrompt: sqlite.Text(r.LastPrompt), LastReply: sqlite.Text(r.LastReply),
+	}
+}

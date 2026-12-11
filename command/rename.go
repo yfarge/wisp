@@ -17,6 +17,7 @@ import (
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/domain-setup/ports"
 	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -24,7 +25,6 @@ import (
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
-	"wisp/pick"
 )
 
 const renameUsage = "usage: wisp rename <old> <new> [--branch]"
@@ -108,7 +108,7 @@ func RunRename(args []string) error {
 			mv.repoDir = repo.MainCheckout(m.Path)
 		}
 		if branch && mv.repoDir != "" {
-			switch b := pick.Branch(m.Path); {
+			switch b := worktree.Branch(m.Path); {
 			case b != oldName:
 				fmt.Fprintf(os.Stderr, "wisp: %s's branch is %s, not %s; it keeps it\n", m.Qualified(), b, oldName)
 			case gitRefExists(mv.repoDir, "refs/heads/"+newName):
@@ -183,8 +183,10 @@ func RunRename(args []string) error {
 	linkClaudeProjects(transcripts, oldFolder, newFolder)
 
 	renamed, _ := task.Members(st, first.TaskID)
+	number, err := ports.Number(st.DB, first.TaskID.Qid())
+	logErr("reading the task's number for its rename hooks", err)
 	for _, w := range renamed {
-		env := setupEnv(cfg, w)
+		env := setupEnv(cfg, w, number)
 		env.OldName = oldName
 		if err := runHooks("after-worktree-rename", cfg, cfg.RepoHooks(w.Repo), w.Path, env); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: %s: %v\n", w.Qualified(), err)

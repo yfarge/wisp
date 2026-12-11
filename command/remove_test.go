@@ -22,23 +22,6 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-func TestRemovesOnlyFoldersInsideTheWorktreeDir(t *testing.T) {
-	cases := map[string]bool{
-		"/home/me/worktrees/backend/feat": true,
-		"/home/me/worktrees/backend":      true,
-		"/home/me/worktrees":              false,
-		"/home/me/worktrees-old/x":        false,
-		"/home/me/worktrees/../code/x":    false,
-		"/home/me":                        false,
-		"":                                false,
-	}
-	for path, want := range cases {
-		if got := insideDir(path, "/home/me/worktrees/"); got != want {
-			t.Errorf("insideDir(%q) = %v, want %v", path, got, want)
-		}
-	}
-}
-
 func TestRemoveRefusesToLoseWorkWithoutForce(t *testing.T) {
 	if err := refuseRemove("backend/x", 0, 0, nil, false); err != nil {
 		t.Errorf("clean: %v", err)

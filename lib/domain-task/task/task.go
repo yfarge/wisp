@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task/internal/db"
@@ -38,7 +39,6 @@ type Worktree struct {
 	Archived     bool
 	Adopted      bool
 	Missing      bool             // its worktree folder is gone
-	Number       int              // WISP_NUMBER, given at first setup; 0 until then
 	LastActivity time.Time        // the last status change or focus in its session
 	TaskName     string           // its task's name, which its tmux session is named after
 	Folder       string           // its task's folder (the worktree itself in the old layout)
@@ -174,10 +174,9 @@ func isTask(q sqlite.Tx, taskID ID, folder string) (bool, error) {
 }
 
 // readTasks reads task rows, by id: the one byIDParams names, or every
-// task for allTasks. The number is read from ports' table, port_block,
-// until the composer (stage 5).
-func readTasks(q sqlite.Tx, which db.TasksWithNumberParams) (map[ID]Task, error) {
-	rows, err := db.New(q).TasksWithNumber(background, which)
+// task for allTasks.
+func readTasks(q sqlite.Tx, which db.TasksParams) (map[ID]Task, error) {
+	rows, err := db.New(q).Tasks(background, which)
 	if err != nil {
 		return nil, err
 	}
@@ -189,15 +188,14 @@ func readTasks(q sqlite.Tx, which db.TasksWithNumberParams) (map[ID]Task, error)
 	return out, nil
 }
 
-// allTasks names no id and no name, so TasksWithNumber reads every task.
-var allTasks = db.TasksWithNumberParams{}
+// allTasks names no id and no name, so Tasks reads every task.
+var allTasks = db.TasksParams{}
 
 // inTask is a worktree's record together with its task's.
 func inTask(r worktree.Worktree, t Task) *Worktree {
 	return &Worktree{
 		ID: r.ID, TaskID: t.ID, Name: r.Name, Repo: r.Repo, RepoName: r.RepoName, Path: r.Path,
-		CreatedAt: r.CreatedAt, Archived: r.Archived, Adopted: r.Adopted, Missing: r.Missing,
-		Number: t.Number, LastActivity: r.LastActivity,
+		CreatedAt: r.CreatedAt, Archived: r.Archived, Adopted: r.Adopted, Missing: r.Missing, LastActivity: r.LastActivity,
 		TaskName: t.Name, Folder: t.Folder, InTask: t.Folder != r.Path, AddedBy: r.AddedBy,
 	}
 }
@@ -338,4 +336,24 @@ func Dormant(now time.Time, after time.Duration, live bool, activity, lastCommit
 		latest = lastCommit
 	}
 	return !latest.IsZero() && now.Sub(latest) > after
+}
+
+// Archived reports whether a task is archived: it has worktrees and every
+// one is.
+func Archived(ws []worktree.Worktree) bool {
+	for _, w := range ws {
+		if !w.Archived {
+			return false
+		}
+	}
+	return len(ws) > 0
+}
+
+// InOldLayout reports whether a worktree at path is in the old layout:
+// outside tasksDir, both judged by paths.Real. A worktree with no path is.
+func InOldLayout(tasksDir, path string) bool {
+	if path == "" {
+		return true
+	}
+	return !paths.Inside(paths.Real(path), paths.Real(tasksDir))
 }

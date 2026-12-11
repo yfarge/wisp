@@ -9,16 +9,32 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
 
-// beginSetupRun hands the number the run assigned back to the worktree,
-// because setupEnv reads WISP_NUMBER from there.
-func TestBeginSetupRunFillsInTheWorktreesNumber(t *testing.T) {
+// A failing database's error says whose number was being read.
+func TestTaskNumberSaysWhoseNumberItReads(t *testing.T) {
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	_, err = taskNumber(st, task.ID("qid::task:00000000-0000-7000-8000-000000000001"), "feat")
+	if err == nil || !strings.HasPrefix(err.Error(), "reading feat's port number: ") || errs.CodeOf(err) != errs.Internal {
+		t.Errorf("taskNumber on a closed database = %v, want an internal error starting reading feat's port number: ", err)
+	}
+}
+
+// beginSetupRun returns the number Begin gave the task, the one ports
+// keeps, and setupEnv passes it on as WISP_NUMBER.
+func TestSetupStillGetsItsNumber(t *testing.T) {
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -32,15 +48,22 @@ func TestBeginSetupRunFillsInTheWorktreesNumber(t *testing.T) {
 	if err := addRecords(st, w, filepath.Dir(dir), actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if w.Number != 0 {
-		t.Fatalf("number %d before setup, want none", w.Number)
+	if n, err := ports.Number(st.DB, w.TaskID.Qid()); err != nil || n != 0 {
+		t.Fatalf("number %d, %v before setup, want none", n, err)
 	}
-	id, err := beginSetupRun(st, w)
+	id, n, err := beginSetupRun(st, w)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.Number != 1 {
-		t.Errorf("number %d after Begin, want 1", w.Number)
+	want, err := ports.Number(st.DB, w.TaskID.Qid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want != 1 || n != want {
+		t.Errorf("beginSetupRun gave number %d and ports.Number reads %d; want both 1", n, want)
+	}
+	if env := setupEnv(&config.Config{}, w, n); env.Number != want {
+		t.Errorf("setupEnv's number = %d, want %d", env.Number, want)
 	}
 	// The log lands at logs/setup-<repo>--<name>-<time>-<id>.log.
 	r, err := setupruns.Latest(st, w.ID)
@@ -264,7 +287,14 @@ func TestPrivateTmuxServerReadsTheTestConfig(t *testing.T) {
 		t.Skip("no tmux")
 	}
 	sock := fmt.Sprintf("ws-test-conf-%d", os.Getpid())
-	t.Cleanup(func() { _ = exec.Command("tmux", "-L", sock, "kill-server").Run() }) // the server may be gone already
+	t.Cleanup(func() {
+		// tmux leaves the socket file when the server exits.
+		socket, err := exec.Command("tmux", "-L", sock, "display-message", "-p", "#{socket_path}").Output()
+		_ = exec.Command("tmux", "-L", sock, "kill-server").Run() // the server may be gone already
+		if err == nil {
+			_ = os.Remove(strings.TrimSpace(string(socket)))
+		}
+	})
 	if err := exec.Command("tmux", "-L", sock, "new-session", "-d", "-s", "keep", "sleep 60").Run(); err != nil {
 		t.Fatal(err)
 	}

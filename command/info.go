@@ -9,6 +9,7 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/subtasks"
@@ -16,7 +17,6 @@ import (
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
-	"wisp/pick"
 )
 
 const infoUsage = "usage: wisp info [<task>[/<repo>]]"
@@ -62,9 +62,13 @@ func RunInfo(args []string) error {
 	if t.Task.Folder != "" {
 		row("folder", t.Task.Folder)
 	}
-	row("number", numberLine(t.Task.Number))
+	number, err := taskNumber(st, t.Task.ID, t.Task.Name)
+	if err != nil {
+		return err
+	}
+	row("number", numberLine(number))
 	var state []string
-	if allArchived(t.Members) {
+	if task.Archived(worktreeRows(t.Members)) {
 		state = append(state, "archived")
 	}
 	if refuseOldLayout(cfg, t) != nil {
@@ -141,7 +145,7 @@ func parentAndSubTaskRows(st *sqlite.Store, t *task.Task, row func(k, v string))
 func worktreeInfo(st *sqlite.Store, w *task.Worktree, row func(k, v string)) {
 	row("repo", w.RepoName+" ("+w.Repo+")")
 	row("path", w.Path)
-	row("branch", pick.Branch(w.Path))
+	row("branch", worktree.Branch(w.Path))
 	row("created", w.CreatedAt.Local().Format("Jan 2 2006 15:04"))
 	// Missing is recorded only at import; a worktree deleted since is
 	// found on disk.
@@ -160,14 +164,13 @@ func worktreeInfo(st *sqlite.Store, w *task.Worktree, row func(k, v string)) {
 	}
 }
 
-// allArchived reports whether a task is archived: every worktree is.
-func allArchived(members []*task.Worktree) bool {
-	for _, w := range members {
-		if !w.Archived {
-			return false
-		}
+// worktreeRows is each worktree's own record, as task.Archived takes it.
+func worktreeRows(ws []*task.Worktree) []worktree.Worktree {
+	rows := make([]worktree.Worktree, len(ws))
+	for i, w := range ws {
+		rows[i] = w.WorktreeRow()
 	}
-	return len(members) > 0
+	return rows
 }
 
 // setupLine describes a setup run in the state setupStateOf gives it.
@@ -187,12 +190,11 @@ func setupLine(state setupruns.State, r *setupruns.Run) string {
 	return fmt.Sprintf("failed (exit %d) after %s, %s", *r.ExitCode, took, ended)
 }
 
-// numberLine shows a worktree's number with the port block the setup
-// scripts give it: 10 ports at 20000 + 10 × number.
+// numberLine shows a worktree's number with its port block, ports.Block.
 func numberLine(n int) string {
 	if n == 0 {
 		return "none yet (given at first setup)"
 	}
-	base := 20000 + 10*n
-	return fmt.Sprintf("%d, ports %d–%d", n, base, base+9)
+	first, last := ports.Block(n)
+	return fmt.Sprintf("%d, ports %d–%d", n, first, last)
 }

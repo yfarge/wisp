@@ -825,7 +825,7 @@ func (m *Model) nextWaiting() {
 		if s != status.NeedsYou && s != status.Done {
 			continue
 		}
-		if best == nil || rank(s) < rank(best.Status()) ||
+		if best == nil || status.Rank(s) < status.Rank(best.Status()) ||
 			(s == best.Status() && it.Since().Before(best.Since())) {
 			best = it
 		}

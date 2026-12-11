@@ -1,0 +1,344 @@
+package command
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+
+	"wisp/lib/common/qid"
+	"wisp/lib/gateway/sqlite"
+	"wisp/pick"
+)
+
+// reads.golden pins what wisp list, wisp info and the picker show for one
+// fixture of tasks in every state. It was written from the c3adde7 build,
+// in Task 94. After that it changes only in a commit that makes one of
+// stage 5's Decisions 9–14, and only in the cases that Decision names: any
+// other diff in it is a bug in the change.
+//
+// Every time the fixture records is fixed, or set relative to fixNow, the
+// minute the fixture starts. Ages, which only the picker draws, come from
+// relative times; dates, which only list and info print, from fixed ones.
+// So the file is the same on every run and on every day. The one exception
+// is Q's done mark: the picker shows its age and info its date, so it is
+// relative, and the file holds its date as $DONE_AT.
+
+var updateReads = flag.Bool("update-reads", false, "write testdata/reads.golden from this build: once in Task 94, then only in a Decision's commit")
+
+const readsGolden = "testdata/reads.golden"
+
+// The picker's frames are drawn at this size.
+const pickerWidth, pickerHeight = 160, 50
+
+// fixedCreated is every worktree's created_at, which info prints as a date.
+var fixedCreated = time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+
+// readSandbox is a sandbox with repos backend and frontend whose commands
+// print dates in UTC.
+func readSandbox(t *testing.T) *sandbox {
+	t.Helper()
+	s := newSandbox(t, "")
+	s.env = append(s.env, "TZ=UTC")
+	s.repo("backend")
+	s.repo("frontend")
+	return s
+}
+
+// readsFixture builds the tasks the golden file shows, and returns the
+// time their ages are drawn against.
+func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
+	t.Helper()
+	fixNow = time.Now().Truncate(time.Minute)
+	ago := func(d time.Duration) string { return sqlite.Stamp(fixNow.Add(-d)) }
+	fixed := func(hour, minute, sec int) string {
+		return sqlite.Stamp(time.Date(2026, 11, 1, hour, minute, sec, 0, time.UTC))
+	}
+	add := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := s.wisp(dir, append([]string{"add"}, append(args, "--no-attach")...)...); err != nil {
+			t.Fatalf("wisp add %v: %v\n%s", args, err, out)
+		}
+	}
+	window := func(task string) string {
+		t.Helper()
+		return s.tmux("display-message", "-p", "-t", "="+task+":", "#{window_id}")
+	}
+	stop := func(task string) { s.tmux("kill-session", "-t", "="+task+":") }
+	commitAt := func(task, repo string, d time.Duration) {
+		t.Helper()
+		at := fixNow.Add(-d).UTC().Format(time.RFC3339)
+		cmd := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "work")
+		cmd.Dir = s.path(filepath.Join("worktrees", task, repo))
+		cmd.Env = append(slices.Clone(s.env), "GIT_COMMITTER_DATE="+at, "GIT_AUTHOR_DATE="+at)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("committing in %s/%s: %v\n%s", task, repo, err, out)
+		}
+	}
+
+	add(s.path("src/backend"), "P", "--about", "ship the importer")
+	add(s.home, "P", "--repos", "frontend")
+	add(s.home, "Q", "--repos", "backend")
+	add(s.home, "S", "--repos", "backend")
+	for _, name := range []string{"R", "D", "G", "I", "A"} {
+		add(s.home, name, "--repos", "backend")
+	}
+	add(s.home, "M", "--repos", "backend,frontend")
+	if out, err := s.wisp(s.home, "archive", "A"); err != nil {
+		t.Fatalf("wisp archive A: %v\n%s", err, out)
+	}
+	pWindow, qWindow, rWindow := window("P"), window("Q"), window("R")
+	for _, name := range []string{"R", "D", "G", "I", "M"} {
+		stop(name)
+	}
+	if err := os.RemoveAll(s.path("worktrees/G")); err != nil {
+		t.Fatal(err)
+	}
+	// S's setup window is open, with its latest run unfinished: setup
+	// running.
+	s.tmux("new-window", "-d", "-t", "=S:", "-n", "backend:setup")
+
+	// HEAD commits, which the picker reads for a task with no session.
+	commitAt("R", "backend", 48*time.Hour)
+	commitAt("D", "backend", 40*24*time.Hour)
+	commitAt("M", "backend", 24*time.Hour)
+	commitAt("M", "frontend", 40*24*time.Hour)
+	commitAt("A", "backend", 3*24*time.Hour)
+	commitAt("I", "backend", 6*24*time.Hour)
+
+	worktreeOf := `(SELECT m.worktree_id FROM task_member m JOIN task t ON t.id = m.task_id
+		JOIN worktree w ON w.id = m.worktree_id WHERE t.name = ? AND w.repo_name = ?)`
+	taskID := `(SELECT id FROM task WHERE name = ?)`
+	sessionID := `(SELECT id FROM session WHERE tmux_name = ?)`
+
+	// The old layout's record: a task named repo/name whose folder is its
+	// worktree's path, outside the tasks folder, as tasktest.MustAddOldLayout
+	// records it. Its folder is gone.
+	oldTask, oldWorktree := "qid::task:01937000-0000-7000-8000-0000000000a1", "qid::worktree:01937000-0000-7000-8000-0000000000a1"
+	oldPath := s.path("old/backend/old")
+	s.sql(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'backend/old', ?, ?)`,
+		oldTask, qid.Qid(oldTask).DisplayID(), oldPath, sqlite.Stamp(fixedCreated))
+	s.sql(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
+		SELECT ?, ?, repo, repo_name, 'old', ?, 0, 0, 0, ? FROM worktree WHERE id = `+worktreeOf,
+		oldWorktree, qid.Qid(oldWorktree).DisplayID(), oldPath, sqlite.Stamp(fixedCreated), "P", "backend")
+	s.sql(`INSERT INTO task_member (worktree_id, task_id) VALUES (?, ?)`, oldWorktree, oldTask)
+
+	// Every worktree was created at one fixed time, and was last active a
+	// while before fixNow, so no age is drawn from created_at.
+	s.sql(`UPDATE worktree SET created_at = ?`, sqlite.Stamp(fixedCreated))
+	for _, a := range []struct {
+		task, repo string
+		ago        time.Duration
+	}{
+		{"P", "backend", 30 * time.Minute}, {"P", "frontend", 45 * time.Minute},
+		{"Q", "backend", 2 * time.Hour},
+		{"S", "backend", 7 * time.Minute},
+		{"R", "backend", 48 * time.Hour},
+		{"D", "backend", 40 * 24 * time.Hour},
+		{"M", "backend", 40 * 24 * time.Hour}, {"M", "frontend", 40 * 24 * time.Hour},
+		{"A", "backend", 3 * 24 * time.Hour},
+		{"G", "backend", 5 * 24 * time.Hour},
+		{"I", "backend", 6 * 24 * time.Hour},
+		{"backend/old", "backend", 9 * 24 * time.Hour},
+	} {
+		s.sql(`UPDATE worktree SET last_activity_at = ? WHERE id = `+worktreeOf, ago(a.ago), a.task, a.repo)
+	}
+	s.sql(`UPDATE worktree SET archived = 1 WHERE id = `+worktreeOf, "M", "backend")
+	s.sql(`UPDATE worktree SET missing = 1 WHERE id = `+worktreeOf, "I", "backend")
+	s.sql(`INSERT INTO port_block (task_id, number, assigned_at) VALUES (`+taskID+`, 3, ?)`, "P", fixed(10, 1, 0))
+	s.sql(`UPDATE task SET parent_id = `+taskID+`, done_reason = 'merged', done_at = ? WHERE name = 'Q'`, "P", ago(3*time.Hour))
+
+	// Panes, in the order they were registered, each with its agent, its
+	// status and its conversation.
+	ids := func(entity string, n int) (string, string) {
+		id := fmt.Sprintf("qid::%s:01937000-0000-7000-8000-%012d", entity, n)
+		return id, qid.Qid(id).DisplayID()
+	}
+	addPane := func(n int, task, window string) string {
+		t.Helper()
+		id, display := ids("pane", n)
+		s.sql(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, `+sessionID+`, ?, ?, ?)`,
+			id, display, task, fmt.Sprintf("%%%d", n), window, fixed(10, 0, n))
+		return id
+	}
+	addAgent := func(n int, task, window, state, reason string, since time.Duration) string {
+		t.Helper()
+		pane := addPane(n, task, window)
+		id, display := ids("agent", n)
+		s.sql(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES (?, ?, `+taskID+`, ?, 'claude', ?)`,
+			id, display, task, pane, fixed(10, 0, n))
+		s.sql(`INSERT INTO status (agent_id, status, reason, since) VALUES (?, ?, NULLIF(?, ''), ?)`, id, state, reason, ago(since))
+		return id
+	}
+	addAgent(90, "P", pWindow, "working", "", 5*time.Minute)
+	a91 := addAgent(91, "P", pWindow, "needs_you", "approval", 20*time.Minute)
+	s.sql(`INSERT INTO conversation (agent_id, session_id, name, recap, recap_at, started_at) VALUES (?, 'conversation-91', 'fix the parser', ?, ?, ?)`,
+		a91, "Found the parser drops the last field of a quoted row; the fix is ready and wants approval to run the importer's tests.",
+		ago(10*time.Minute), fixed(10, 0, 91))
+	p92 := addPane(92, "P", pWindow)
+	a93 := addAgent(93, "Q", qWindow, "done", "", time.Hour)
+	s.sql(`INSERT INTO conversation (agent_id, session_id, name, started_at) VALUES (?, 'conversation-93', 'write the tests', ?)`,
+		a93, fixed(10, 0, 93))
+	addAgent(94, "R", rWindow, "done", "", 48*time.Hour) // left over: R has no session
+
+	// Setup runs, with fixed times and logs. P's backend succeeded in the
+	// setup window %92; its frontend failed. S's latest run is unfinished,
+	// and its earlier success hashed lockfiles its worktree doesn't have:
+	// stale.
+	logPath := func(task, repo, started string) string {
+		return s.path(fmt.Sprintf("state/wisp/logs/setup-%s--%s-20261101-%s-fixedlog.log", repo, task, started))
+	}
+	s.sql(`INSERT INTO setup_run (worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id)
+		VALUES (`+worktreeOf+`, ?, ?, 0, ?, '{}', ?)`, "P", "backend", fixed(10, 1, 0), fixed(10, 1, 42), logPath("P", "backend", "100100"), p92)
+	s.sql(`INSERT INTO setup_run (worktree_id, started_at, finished_at, exit_code, log_path)
+		VALUES (`+worktreeOf+`, ?, ?, 2, ?)`, "P", "frontend", fixed(10, 2, 0), fixed(10, 2, 9), logPath("P", "frontend", "100200"))
+	s.sql(`INSERT INTO setup_run (worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes)
+		VALUES (`+worktreeOf+`, ?, ?, 0, ?, ?)`, "S", "backend", fixed(10, 3, 0), fixed(10, 3, 30), logPath("S", "backend", "100300"),
+		`{"pnpm-lock.yaml":"`+strings.Repeat("0", 64)+`"}`)
+	s.sql(`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES (`+worktreeOf+`, ?, ?)`,
+		"S", "backend", fixed(10, 5, 0), logPath("S", "backend", "100500"))
+	return fixNow
+}
+
+// readCases are the list and info cases, in the file's order.
+var readCases = []exitCase{
+	{name: "list", args: []string{"list"}},
+	{name: "list --all", args: []string{"list", "--all"}},
+	{name: "list --json", args: []string{"list", "--json"}},
+	{name: "list --all --json", args: []string{"list", "--all", "--json"}},
+	{name: "info P", args: []string{"info", "P"}},
+	{name: "info Q", args: []string{"info", "Q"}},
+	{name: "info S", args: []string{"info", "S"}},
+	{name: "info R", args: []string{"info", "R"}},
+	{name: "info D", args: []string{"info", "D"}},
+	{name: "info M", args: []string{"info", "M"}},
+	{name: "info A", args: []string{"info", "A"}},
+	{name: "info G", args: []string{"info", "G"}},
+	{name: "info I", args: []string{"info", "I"}},
+	{name: "info backend/old", args: []string{"info", "backend/old"}},
+	{name: "info P/backend", args: []string{"info", "P/backend"}},
+	{name: "info P/frontend", args: []string{"info", "P/frontend"}},
+}
+
+// pickerFrames draws the picker as RunPick builds it, in this process
+// against the sandbox's state and tmux server: its first frame, the frame
+// after . shows every task, then a frame with each row selected in turn.
+func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time) []string {
+	t.Helper()
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	t.Setenv("HOME", s.home)
+	t.Setenv("XDG_STATE_HOME", s.path("state"))
+	// The frames are text: no colour, whatever the terminal.
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.Ascii)
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+
+	st, err := openStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// No age may come from created_at, which is fixed: it would grow by a
+	// day each day.
+	items, err := pick.Load(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if len(it.Agents) == 0 && it.Active.IsZero() {
+			t.Fatalf("%s's age comes from its created_at", it.Key)
+		}
+	}
+
+	m, _ := newPicker(st, false, func() time.Time { return fixNow })
+	m.Init()
+	m.Update(tea.WindowSizeMsg{Width: pickerWidth, Height: pickerHeight})
+	var frames []string
+	// A frame is a case whose command names the keys pressed so far, and
+	// whose stdout is what the picker shows. Frames reuse the exits format,
+	// so each prints exit 0: no process exits, and the 0 only fills it.
+	frame := func(name, keys string) {
+		command := fmt.Sprintf("$ wisp pick   [%d×%d, keys: %s]", pickerWidth, pickerHeight, keys)
+		frames = append(frames, s.caseText("picker: "+name, command, 0, m.View(), ""))
+	}
+	frame("first frame", "none")
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")})
+	frame("show all, "+m.Selected().Key+" selected", ".")
+	// Each down moves to the next row, until the last; a picker that
+	// wrapped would go on forever.
+	for downs := 1; ; downs++ {
+		if downs > len(items) {
+			t.Fatalf("the selection still moves after %d downs, with %d tasks", downs-1, len(items))
+		}
+		was := m.Selected()
+		m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		if m.Selected() == was {
+			break
+		}
+		frame(m.Selected().Key+" selected", fmt.Sprintf(". down×%d", downs))
+	}
+	return frames
+}
+
+// doneAtToken replaces the date info prints for Q's done mark, which is
+// relative to fixNow so the picker's age of it stays put.
+func doneAtToken(text string, fixNow time.Time) string {
+	date := fixNow.Add(-3 * time.Hour).UTC().Format("Jan 2 15:04")
+	return strings.ReplaceAll(text, "(marked "+date+")", "(marked $DONE_AT)")
+}
+
+func TestReadsMatchTheGoldenFile(t *testing.T) {
+	s := readSandbox(t)
+	fixNow := readsFixture(t, s)
+	var got []string
+	for _, c := range readCases {
+		got = append(got, doneAtToken(s.runExitCase(c), fixNow))
+	}
+	got = append(got, pickerFrames(t, s, fixNow)...)
+
+	if *updateReads {
+		// Refuse to overwrite: a Decision's commit removes the file and
+		// writes it again, so a stray -update-reads can't change it.
+		if _, err := os.Stat(readsGolden); err == nil {
+			t.Fatalf("%s exists: remove it first, and only in a Decision's commit; any other diff is a bug in the change", readsGolden)
+		}
+		if err := os.WriteFile(readsGolden, []byte(strings.Join(got, "")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	data, err := os.ReadFile(readsGolden)
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("%s: no such file", readsGolden)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := splitExitCases(string(data))
+	for i := range max(len(got), len(want)) {
+		var g, w string
+		if i < len(got) {
+			g = got[i]
+		}
+		if i < len(want) {
+			w = want[i]
+		}
+		if g != w {
+			t.Fatalf("case %d differs from %s (want %d cases, got %d):\n%s",
+				i+1, readsGolden, len(want), len(got), unifiedDiff(readsGolden, w, g))
+		}
+	}
+}

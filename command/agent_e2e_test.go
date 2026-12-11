@@ -302,6 +302,41 @@ func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
 	}
 }
 
+// The task's session stops while its agent's add is still running, but the
+// task isn't archived: the add keeps the new worktree, not archived, and
+// doesn't bring the session back.
+func TestAnAgentsAddKeepsANewWorktreeOfAStoppedTaskUnarchived(t *testing.T) {
+	s := newSandbox(t, agentShell)
+	s.repo("backend")
+	s.repo("frontend")
+	s.write("src/frontend/.git/hooks/post-checkout", "#!/bin/sh\ntest -e $HOME/stop-now && rm $HOME/stop-now && tmux -L "+s.sock+" kill-session -t =feat; true\n")
+	if err := os.Chmod(s.path("src/frontend/.git/hooks/post-checkout"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.pane("feat", "agent")
+	s.write("stop-now", "")
+
+	out, err := s.asAgentOutlivingItsPane(pane, s.path("worktrees/feat"), nil, "add", "--repos", "frontend")
+	if err != nil {
+		t.Fatalf("the agent's add: %v\n%s", err, out)
+	}
+	if exists(s.path("stop-now")) {
+		t.Fatal("the hook didn't stop the session")
+	}
+	if s.hasSession("feat") {
+		t.Error("the agent's add brought the stopped session back")
+	}
+	if got := s.archivedByRepo("feat"); len(got) != 2 || got["backend"] || got["frontend"] {
+		t.Errorf("feat's worktrees: %v, want backend and frontend, neither archived", got)
+	}
+	if !strings.Contains(out, "its session stopped meanwhile") {
+		t.Errorf("the add doesn't say the session stopped:\n%s", out)
+	}
+}
+
 // succeededSetups counts a worktree's setup runs that exited 0.
 func (s *sandbox) succeededSetups(taskName, repo string) int {
 	s.t.Helper()

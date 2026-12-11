@@ -29,6 +29,38 @@ func (q *Queries) PortBlockNumber(ctx context.Context, taskID string) (int64, er
 	return number, err
 }
 
+const portBlockNumbers = `-- name: PortBlockNumbers :many
+SELECT task_id, number FROM port_block
+`
+
+type PortBlockNumbersRow struct {
+	TaskID string
+	Number int64
+}
+
+func (q *Queries) PortBlockNumbers(ctx context.Context) ([]PortBlockNumbersRow, error) {
+	rows, err := q.db.QueryContext(ctx, portBlockNumbers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PortBlockNumbersRow{}
+	for rows.Next() {
+		var i PortBlockNumbersRow
+		if err := rows.Scan(&i.TaskID, &i.Number); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const takePortBlock = `-- name: TakePortBlock :exec
 INSERT INTO port_block (task_id, number, assigned_at)
 SELECT ?1, (

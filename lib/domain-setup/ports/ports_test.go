@@ -137,3 +137,38 @@ func TestCodecPortBlockRoundTrips(t *testing.T) {
 		t.Errorf("row = (%s, %d, %s), want (%s, 1, %s)", id, number, got, taskA, sqlite.Stamp(at))
 	}
 }
+
+func TestBlockIsTwentyThousandPlusTenTimesTheNumber(t *testing.T) {
+	if first, last := Block(3); first != 20030 || last != 20039 {
+		t.Errorf("Block(3) = %d, %d, want 20030, 20039", first, last)
+	}
+}
+
+// taskA and taskB take blocks; taskC never does, so it has no number.
+func TestNumbersReadsEveryBlock(t *testing.T) {
+	st := open(t, filepath.Join(t.TempDir(), "ws.db"))
+	now := time.Now()
+	a, b := take(t, st, taskA, now), take(t, st, taskB, now)
+
+	got, err := Numbers(st.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[taskA] != a || got[taskB] != b {
+		t.Errorf("Numbers = %v, want %s: %d and %s: %d only", got, taskA, a, taskB, b)
+	}
+	if n, ok := got[taskC]; ok {
+		t.Errorf("Numbers gives %s, which never took a block, %d", taskC, n)
+	}
+}
+
+func TestNumberIsZeroWithoutABlock(t *testing.T) {
+	st := open(t, filepath.Join(t.TempDir(), "ws.db"))
+	a := take(t, st, taskA, time.Now())
+	if n, err := Number(st.DB, taskA); err != nil || n != a {
+		t.Errorf("Number(taskA) = %d, %v, want %d", n, err, a)
+	}
+	if n, err := Number(st.DB, taskC); err != nil || n != 0 {
+		t.Errorf("Number of a task never set up = %d, %v, want 0", n, err)
+	}
+}

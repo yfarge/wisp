@@ -406,8 +406,9 @@ func exists(p string) bool {
 
 // rebuild creates a session from its snapshot: its windows, splits and
 // layouts, each pane tagged with its old @ws_pane, [[windows]] commands
-// run, other commands typed but not run. Agents are returned to start.
-func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, snap snapshot.Snapshot, recs map[string]*agent.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
+// run, other commands typed but not run. The session carries the task's
+// number. Agents are returned to start.
+func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, number int, snap snapshot.Snapshot, recs map[string]*agent.Record, hasSetup func(*task.Worktree) bool) (starts []agentStart, retErr error) {
 	w := members[0]
 	name := w.SessionName()
 	cfgWindows := map[string]string{}
@@ -472,7 +473,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 		var out string
 		var err error
 		if wi == 0 {
-			opts := tmux.NewSessionOptions{Name: name, Window: win.Name, Dir: plans[0].Dir, Format: "#{window_id}\t#{pane_id}", Env: sessionEnv(members)}
+			opts := tmux.NewSessionOptions{Name: name, Window: win.Name, Dir: plans[0].Dir, Format: "#{window_id}\t#{pane_id}", Env: sessionEnv(number)}
 			if wd, ht := snapshot.LayoutSize(win.Layout); wd > 0 && ht > 0 {
 				opts.Width, opts.Height = wd, ht
 			}
@@ -683,21 +684,20 @@ func restorable(st *sqlite.Store) (map[qid.Qid]snapshot.Snapshot, map[string][]*
 	current, _ := tmux.DisplayMessage("", "#{start_time}")
 	lastDead := snapshot.LastDeadServer(saved, current)
 	all, _ := task.List(st)
-	bySession := map[task.ID]*task.Worktree{}
+	byTask := map[task.ID][]*task.Worktree{}
 	for _, w := range all {
-		if !w.Archived {
-			bySession[w.TaskID] = w
-		}
+		byTask[w.TaskID] = append(byTask[w.TaskID], w)
 	}
 	snaps := map[qid.Qid]snapshot.Snapshot{}
 	ws := map[string][]*task.Worktree{}
 	var skipped []string
 	for _, s := range sessions {
 		snap, ok := saved[s.ID]
-		w := bySession[task.ID(s.ID)]
-		if !ok || s.Stopped || snap.Server != lastDead || w == nil {
+		listed := byTask[task.ID(s.ID)]
+		if !ok || s.Stopped || snap.Server != lastDead || len(listed) == 0 || task.Archived(worktreeRows(listed)) {
 			continue
 		}
+		w := listed[0] // any of them: they share the task's session name
 		if tmux.SessionExists(s.Name) || tmux.SessionWithID(string(s.ID)) != "" {
 			continue // running, perhaps under a name you gave it in tmux
 		}
@@ -808,13 +808,18 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 			runs[m] = id
 		}
 	}
+	// Read after the setup runs begin: the first one gives the task its
+	// number.
+	number, err := taskNumber(st, w.TaskID, w.SessionName())
+	if err != nil {
+		return nil, err
+	}
 	hasSetup := func(m *task.Worktree) bool { return len(cfg.SetupFor(m.Repo)) > 0 }
 	var starts []agentStart
-	var err error
 	if snap != nil && len(snap.Windows) > 0 {
-		starts, err = rebuild(st, cfg, members, *snap, recs, hasSetup)
+		starts, err = rebuild(st, cfg, members, number, *snap, recs, hasSetup)
 	} else {
-		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(members), taskWindows(cfg, members, process.Self(), hasSetup))
+		err = openWindows(w.SessionName(), w.TaskID, sessionEnv(number), taskWindows(cfg, members, process.Self(), hasSetup))
 	}
 	if err != nil {
 		return starts, err

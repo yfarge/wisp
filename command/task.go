@@ -16,6 +16,7 @@ import (
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
+	setupruns "wisp/lib/domain-setup/runs"
 	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -78,14 +79,10 @@ func isAgentCommand(command string, allow []string) bool {
 	return false
 }
 
-// setupWindowName is the window a worktree's setup runs in: repo:setup,
-// so each repo's runs side by side. A record from the old layout, whose
-// session may still be running from before migrate, keeps its setup.
+// setupWindowName is the window a worktree's setup runs in, by
+// runs.WindowName.
 func setupWindowName(w *task.Worktree) string {
-	if w.InTask {
-		return w.RepoName + ":setup"
-	}
-	return setupWindow
+	return setupruns.WindowName(w.RepoName, w.InTask)
 }
 
 func isSetupWindow(name string) bool {
@@ -425,14 +422,21 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 	if agent && len(old) > 0 && !tmux.SessionExists(name) {
 		// The agent's session stopped while this ran, as when the user
 		// archives the task. An agent's add doesn't bring it back; the new
-		// worktree is kept, archived when the task is.
+		// worktree is kept, archived when the task is. Archived is read
+		// again, over the worktrees the task had before this add.
+		isOld := map[worktree.ID]bool{}
+		for _, w := range old {
+			isOld[w.ID] = true
+		}
 		archived := false
 		if all, err := task.List(st); err == nil {
+			var rows []worktree.Worktree
 			for _, w := range all {
-				if w.ID == old[0].ID {
-					archived = w.Archived
+				if isOld[w.ID] {
+					rows = append(rows, w.WorktreeRow())
 				}
 			}
+			archived = task.Archived(rows)
 		}
 		what := "its session stopped meanwhile"
 		if archived {
@@ -481,7 +485,11 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		if opt.Brief != "" && !withBrief(specs, cfg.Restore.Allow, filepath.Join(folder, "BRIEF.md")) {
 			fmt.Println("wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
 		}
-		if err := openWindows(name, members[0].TaskID, sessionEnv(members), specs); err != nil {
+		number, err := taskNumber(st, members[0].TaskID, name)
+		if err != nil {
+			return err
+		}
+		if err := openWindows(name, members[0].TaskID, sessionEnv(number), specs); err != nil {
 			return err
 		}
 		if err := setSessionTag(name, members[0].TaskID); err != nil {

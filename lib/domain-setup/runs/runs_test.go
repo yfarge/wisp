@@ -512,3 +512,151 @@ func TestErrRunningIsAConflict(t *testing.T) {
 		t.Errorf("CodeOf = %q, want conflict", got)
 	}
 }
+
+// runOn runs cmd as a setup run of w and returns it.
+func runOn(t *testing.T, st *sqlite.Store, w *Target, cmd string) *Run {
+	t.Helper()
+	id, err := Begin(st, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Execute(st, id, []string{cmd}, scripts.Env{WorktreePath: w.Path}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestLatestForKeepsEachWorktreesNewestRun(t *testing.T) {
+	f := newFixture(t)
+	a := f.ws
+	b := addWorktree(t, f.st, "b", t.TempDir())
+	c := addWorktree(t, f.st, "c", t.TempDir())
+	notAsked := addWorktree(t, f.st, "d", t.TempDir())
+
+	runOn(t, f.st, a, "true")
+	aSuccess := runOn(t, f.st, a, "true")
+	aLatest := runOn(t, f.st, a, "false")
+	bOnly := runOn(t, f.st, b, "true")
+	runOn(t, f.st, notAsked, "true")
+	ids := []worktree.ID{a.ID, b.ID, c.ID}
+
+	latest, err := LatestFor(f.st.DB, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(latest) != 2 || latest[a.ID].ID != aLatest.ID || latest[b.ID].ID != bOnly.ID {
+		t.Errorf("LatestFor = %+v, want a: run %d and b: run %d only", latest, aLatest.ID, bOnly.ID)
+	}
+	if r := latest[a.ID]; r.ExitCode == nil || *r.ExitCode != 1 || r.WorktreeID != a.ID {
+		t.Errorf("a's latest = %+v, want its failed run read whole", r)
+	}
+
+	success, err := LatestSuccessFor(f.st.DB, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(success) != 2 || success[a.ID].ID != aSuccess.ID || success[b.ID].ID != bOnly.ID {
+		t.Errorf("LatestSuccessFor = %+v, want a: run %d and b: run %d only", success, aSuccess.ID, bOnly.ID)
+	}
+}
+
+// With no ids, sqlc's query asks for IN (NULL), which matches no run.
+func TestLatestForWithNoIdsIsEmpty(t *testing.T) {
+	f := newFixture(t)
+	runOn(t, f.st, f.ws, "true")
+	for name, read := range map[string]func(sqlite.Tx, []worktree.ID) (map[worktree.ID]Run, error){
+		"LatestFor": LatestFor, "LatestSuccessFor": LatestSuccessFor,
+	} {
+		got, err := read(f.st.DB, nil)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Errorf("%s(nil) = %+v, %v; want an empty map and no error", name, got, err)
+		}
+	}
+}
+
+func TestStateFrom(t *testing.T) {
+	at := time.Now()
+	exit := func(code int) *Run { return &Run{FinishedAt: &at, ExitCode: &code} }
+	unfinished := &Run{}
+	type flags struct{ locked, windowOpen bool }
+	allFlags := []flags{{false, false}, {true, false}, {false, true}, {true, true}}
+	cases := []struct {
+		name   string
+		latest *Run
+		flags  []flags
+		want   State
+	}{
+		{"no run", nil, allFlags, NotRun},
+		{"finished, exit 0", exit(0), allFlags, Succeeded},
+		{"finished, exit 2", exit(2), allFlags, Failed},
+		{"unfinished, locked", unfinished, []flags{{true, false}}, Running},
+		{"unfinished, window open", unfinished, []flags{{false, true}}, Running},
+		{"unfinished, nothing running it", unfinished, []flags{{false, false}}, Died},
+	}
+	for _, c := range cases {
+		for _, fl := range c.flags {
+			if got := StateFrom(c.latest, fl.locked, fl.windowOpen); got != c.want {
+				t.Errorf("%s, locked %v, window open %v: %v, want %v", c.name, fl.locked, fl.windowOpen, got, c.want)
+			}
+		}
+	}
+}
+
+func TestStaleFrom(t *testing.T) {
+	success := &Run{LockfileHashes: map[string]string{"pnpm-lock.yaml": "a", "uv.lock": "b"}}
+	cases := []struct {
+		name        string
+		lastSuccess *Run
+		now         map[string]string
+		want        bool
+	}{
+		{"no success", nil, map[string]string{"pnpm-lock.yaml": "x"}, false},
+		{"same hashes", success, map[string]string{"pnpm-lock.yaml": "a", "uv.lock": "b"}, false},
+		{"a changed hash", success, map[string]string{"pnpm-lock.yaml": "a", "uv.lock": "c"}, true},
+		{"an extra file", &Run{LockfileHashes: map[string]string{"pnpm-lock.yaml": "a"}}, map[string]string{"pnpm-lock.yaml": "a", "uv.lock": "b"}, true},
+		{"a missing one", success, map[string]string{"pnpm-lock.yaml": "a"}, true},
+	}
+	for _, c := range cases {
+		if got := StaleFrom(c.lastSuccess, c.now); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestWantsRerun(t *testing.T) {
+	cases := []struct {
+		state State
+		stale bool
+		want  bool
+	}{
+		{Failed, false, true},
+		{Died, false, true},
+		{Succeeded, true, true},
+		{Running, true, false},
+		{Succeeded, false, false},
+		{NotRun, false, false},
+	}
+	for _, c := range cases {
+		if got := WantsRerun(c.state, c.stale); got != c.want {
+			t.Errorf("WantsRerun(%v, stale %v) = %v, want %v", c.state, c.stale, got, c.want)
+		}
+	}
+}
+
+func TestFailedCoversDied(t *testing.T) {
+	for s, want := range map[State]bool{NotRun: false, Succeeded: false, Running: false, Failed: true, Died: true} {
+		if got := s.Failed(); got != want {
+			t.Errorf("%v.Failed() = %v, want %v", s, got, want)
+		}
+	}
+}
+
+func TestWindowName(t *testing.T) {
+	if got := WindowName("backend", true); got != "backend:setup" {
+		t.Errorf("in a task: %q, want backend:setup", got)
+	}
+	if got := WindowName("backend", false); got != "setup" {
+		t.Errorf("old layout: %q, want setup", got)
+	}
+}

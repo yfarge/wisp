@@ -16,6 +16,18 @@ SELECT * FROM setup_run WHERE worktree_id = sqlc.arg(worktree_id) ORDER BY id DE
 -- name: LatestSuccessfulRun :one
 SELECT * FROM setup_run WHERE worktree_id = sqlc.arg(worktree_id) AND exit_code = 0 ORDER BY id DESC LIMIT 1;
 
+-- Each worktree's newest run: the highest id, as LatestRun orders.
+-- name: LatestRuns :many
+SELECT setup_run.* FROM setup_run WHERE setup_run.id IN (
+  SELECT MAX(newest.id) FROM setup_run AS newest
+  WHERE newest.worktree_id IN (sqlc.slice(ids)) GROUP BY newest.worktree_id);
+
+-- Each worktree's newest successful run, as LatestSuccessfulRun orders.
+-- name: LatestSuccessfulRuns :many
+SELECT setup_run.* FROM setup_run WHERE setup_run.id IN (
+  SELECT MAX(newest.id) FROM setup_run AS newest
+  WHERE newest.exit_code = 0 AND newest.worktree_id IN (sqlc.slice(ids)) GROUP BY newest.worktree_id);
+
 -- The newest run recorded in a pane: the highest id, as domain-status reads it.
 -- name: LatestRunInPane :one
 SELECT * FROM setup_run WHERE pane_id = sqlc.arg(pane_id) ORDER BY id DESC LIMIT 1;

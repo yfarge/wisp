@@ -28,7 +28,7 @@ func TestCodecTaskRoundTrips(t *testing.T) {
 	doneAt := time.Date(2026, 4, 1, 8, 30, 0, 5, time.UTC)
 
 	every := Task{
-		ID: qidtest.ID[qid.Task](1), Name: "ENG-1", Folder: "/tasks/ENG-1", About: "ship it", Number: 7,
+		ID: qidtest.ID[qid.Task](1), Name: "ENG-1", Folder: "/tasks/ENG-1", About: "ship it",
 		ParentID: parent, DoneReason: "merged", DoneAt: doneAt,
 	}
 	everyMigrate := MigrateState{Rebuild: true, Finish: true, Name: "ENG-2"}
@@ -69,21 +69,14 @@ func TestCodecTaskRoundTrips(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if want.Number != 0 {
-			if _, err := st.DB.Exec("INSERT INTO port_block (task_id, number, assigned_at) VALUES (?, ?, ?)",
-				string(want.ID), want.Number, sqlite.Now()); err != nil {
-				t.Fatal(err)
-			}
-		}
-
-		rows, err := q.TasksWithNumber(background, byIDParams(want.ID))
+		rows, err := q.Tasks(background, byIDParams(want.ID))
 		if err != nil || len(rows) != 1 {
-			t.Fatalf("%s: TasksWithNumber = %v, %v; want one row", name, rows, err)
+			t.Fatalf("%s: Tasks = %v, %v; want one row", name, rows, err)
 		}
 		if got := fromRow(rows[0]); got != want {
 			t.Errorf("%s: round trip of %+v = %+v", name, want, got)
 		}
-		rows, err = q.TasksWithNumber(background, byNameParams(want.Name))
+		rows, err = q.Tasks(background, byNameParams(want.Name))
 		if err != nil || len(rows) != 1 || fromRow(rows[0]) != want {
 			t.Errorf("%s: by name = %+v, %v; want %+v", name, rows, err, want)
 		}

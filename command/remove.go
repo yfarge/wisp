@@ -15,6 +15,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
@@ -31,7 +32,6 @@ import (
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/log"
-	"wisp/pick"
 )
 
 const removeUsage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"
@@ -409,7 +409,7 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 			repoDir = findRepoOf(st, ws) // git has lost track of the worktree
 		}
 		if deleteBranch {
-			branch = pick.Branch(ws.Path)
+			branch = worktree.Branch(ws.Path)
 		}
 	} else {
 		repoDir = findRepoOf(st, ws)
@@ -417,7 +417,13 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 			branch = worktree.MissingBranch(repoDir, ws.Path)
 		}
 	}
-	if err := scripts.Run("teardown", cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws)); err != nil {
+	// The task's number, read before its block is freed with its last
+	// worktree.
+	number, err := taskNumber(st, ws.TaskID, ws.SessionName())
+	if err != nil {
+		return err
+	}
+	if err := scripts.Run("teardown", cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws, number)); err != nil {
 		return err // internal: teardown's error has no code
 	}
 	// A task's session stays while other repos are in it; only this repo's
@@ -440,8 +446,8 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	// Dev servers started outside the session (or that outlive it) would
 	// hold the block's ports. A task's number is shared, so its block is
 	// freed only with its last worktree.
-	if ws.Number > 0 && others == 0 {
-		stopListeners(ws.Number)
+	if number > 0 && others == 0 {
+		stopListeners(number)
 	}
 
 	// Deleting a worktree's files takes about a minute (node_modules), so
@@ -518,19 +524,10 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	return nil
 }
 
-// insideDir reports whether path is strictly inside root.
 // insideRoots reports whether path is inside the tasks folder or the old
 // root: the only places wisp deletes from.
 func insideRoots(cfg *config.Config, path string) bool {
-	return insideDir(path, cfg.TasksDir) || insideDir(path, cfg.OldRoot)
-}
-
-func insideDir(path, root string) bool {
-	if path == "" || root == "" {
-		return false
-	}
-	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../")
+	return paths.Inside(path, cfg.TasksDir) || paths.Inside(path, cfg.OldRoot)
 }
 
 // findRepoOf finds the main checkout of a worktree whose folder is gone:
@@ -560,15 +557,15 @@ func findRepoOf(st *sqlite.Store, ws *task.Worktree) string {
 
 // stopListeners stops the processes listening in a number's port block.
 func stopListeners(number int) {
-	base := 20000 + 10*number
-	out, err := process.Listening(base)
+	first, last := ports.Block(number)
+	out, err := process.Listening(first)
 	if err != nil {
 		return // nothing listens
 	}
 	for _, f := range strings.Fields(string(out)) {
 		if pid, err := strconv.Atoi(f); err == nil && pid > 1 && pid != os.Getpid() {
 			if syscall.Kill(pid, syscall.SIGTERM) == nil {
-				fmt.Printf("wisp: stopped process %d, listening on ports %d–%d\n", pid, base, base+9)
+				fmt.Printf("wisp: stopped process %d, listening on ports %d–%d\n", pid, first, last)
 			}
 		}
 	}
@@ -615,7 +612,7 @@ func removeTaskFolder(folder string, records []*task.Worktree) {
 // git checkout does, two levels down at most.
 func holdsOtherWork(folder string, records []*task.Worktree) bool {
 	for _, w := range records {
-		if insideDir(w.Path, folder) {
+		if paths.Inside(w.Path, folder) {
 			return true
 		}
 	}

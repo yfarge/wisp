@@ -258,7 +258,7 @@ func TestAdoptRecordsUnrecordedWorktreesAsArchived(t *testing.T) {
 		t.Errorf("report = %+v", rep)
 	}
 	a, err := task.Resolve(st, "backend/a", "")
-	if err != nil || !a.Archived || !a.Adopted || a.Repo != "github.com/acme/backend" || a.Number != 0 {
+	if err != nil || !a.Archived || !a.Adopted || a.Repo != "github.com/acme/backend" {
 		t.Errorf("adopted = %+v, %v", a, err)
 	}
 	if rep, _ := task.Adopt(st, root, isWorktree, repoOf, save(st), false); len(rep.Adopted) != 0 {

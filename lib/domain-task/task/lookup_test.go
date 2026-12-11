@@ -6,17 +6,12 @@ import (
 	"testing"
 
 	"wisp/lib/domain-task/task"
-	"wisp/lib/gateway/sqlite"
 )
 
 func TestGetAndFindTask(t *testing.T) {
 	st := testStore(t)
 	w := mustAddOldLayout(t, st, newWorktree("backend", "feat"))
-	if _, err := st.DB.Exec("INSERT INTO port_block (task_id, number, assigned_at) VALUES (?, 7, ?)", w.TaskID, sqlite.Now()); err != nil {
-		t.Fatal(err)
-	}
-
-	want := task.Task{ID: w.TaskID, Name: "backend/feat", Folder: w.Path, Number: 7}
+	want := task.Task{ID: w.TaskID, Name: "backend/feat", Folder: w.Path}
 	got, err := task.GetTask(st, w.TaskID)
 	if err != nil || *got != want {
 		t.Errorf("GetTask = %+v, %v; want %+v", got, err, want)
@@ -24,15 +19,6 @@ func TestGetAndFindTask(t *testing.T) {
 	got, err = task.FindTask(st, "backend/feat")
 	if err != nil || *got != want {
 		t.Errorf("FindTask = %+v, %v; want %+v", got, err, want)
-	}
-}
-
-func TestTaskNumberIsZeroUntilSetup(t *testing.T) {
-	st := testStore(t)
-	w := mustAddOldLayout(t, st, newWorktree("backend", "feat"))
-	got, err := task.GetTask(st, w.TaskID)
-	if err != nil || got.Number != 0 {
-		t.Errorf("GetTask = %+v, %v; want number 0", got, err)
 	}
 }
 

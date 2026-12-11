@@ -88,12 +88,14 @@ func fromHistoryRow(r db.StatusHistory) Event {
 
 // fromPaneRow reads a pane and its status. A pane with no status reads with
 // None, seen, and no setup run; a NULL column reads as "". A pane's Agent is
-// its latest agent's harness, or "setup" for a setup window, which has none.
+// its latest agent's harness, or "setup" for a setup window, which has none,
+// and its AgentID that agent's id.
 func fromPaneRow(r db.PanesRow) *Pane {
 	p := &Pane{
 		ID: pane.ID(r.ID), SessionID: qid.Qid(r.SessionID), TmuxPane: sqlite.Text(r.TmuxPane), Window: sqlite.Text(r.Window),
 		Agent: sqlite.Text(r.Harness), Status: Status(sqlite.Text(r.Status)), Reason: sqlite.Text(r.Reason),
 		StatusSince: sqlite.Time(r.Since), Seen: r.Seen, SetupRunID: r.SetupRunID.Int64,
+		AgentID: agent.ID(sqlite.Text(r.AgentID)),
 	}
 	if !r.Harness.Valid && r.SetupWindow {
 		p.Agent = "setup"

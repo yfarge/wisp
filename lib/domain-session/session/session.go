@@ -5,11 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
+	"strings"
 
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/session/internal/db"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 // Public functions take no context yet; stage 7 threads one through.
@@ -61,7 +65,13 @@ func GetIn(q sqlite.Tx, id qid.Qid) (Session, error) {
 
 // All reads every session.
 func All(st *sqlite.Store) ([]Session, error) {
-	rows, err := db.New(st.DB).ListSessions(background)
+	return AllIn(st.DB)
+}
+
+// AllIn is All inside the caller's transaction, so a read of several
+// owners' tables sees one moment.
+func AllIn(q sqlite.Tx) ([]Session, error) {
+	rows, err := db.New(q).ListSessions(background)
 	if err != nil {
 		return nil, err
 	}
@@ -70,6 +80,41 @@ func All(st *sqlite.Store) ([]Session, error) {
 		out = append(out, fromRow(r))
 	}
 	return out, nil
+}
+
+// Window is a window of a running tmux session.
+type Window struct {
+	ID    string // @N
+	Index int
+	Name  string
+}
+
+// Running is every running tmux session's windows in order, by session
+// name: one tmux call. No server running gives an empty map and no error.
+func Running() (map[string][]Window, error) {
+	out, err := tmux.ListAllWindows("#{session_name}\t#{window_id}\t#{window_index}\t#{window_name}")
+	if errors.Is(err, tmux.ErrNoServer) {
+		return map[string][]Window{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	running := map[string][]Window{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.SplitN(line, "\t", 4)
+		if len(f) != 4 {
+			continue
+		}
+		index, err := strconv.Atoi(f[2])
+		if err != nil {
+			continue
+		}
+		running[f[0]] = append(running[f[0]], Window{ID: f[1], Index: index, Name: f[3]})
+	}
+	for _, ws := range running {
+		sort.SliceStable(ws, func(i, j int) bool { return ws[i].Index < ws[j].Index })
+	}
+	return running, nil
 }
 
 // Rename gives a session a new tmux name, in the caller's transaction.

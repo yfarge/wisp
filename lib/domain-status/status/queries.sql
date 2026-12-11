@@ -55,10 +55,10 @@ VALUES (sqlc.narg(agent_id), sqlc.narg(setup_run_id), sqlc.narg(pane_id),
 -- owners until the composer (stage 5). The setup_pane rule is also written
 -- in domain-agent's ListedPanes: change both together.
 --
--- A pane's harness is its latest agent's; a setup window has no agent, and
--- its setup runs name it. Its filters are optional: each given one applies,
--- and with none it reads every pane. PaneByID and PaneByTmuxPane below are
--- copies for one pane; change all three together.
+-- A pane's agent and harness are its latest agent's; a setup window has no
+-- agent, and its setup runs name it. Its filters are optional: each given
+-- one applies, and with none it reads every pane. PaneByID and
+-- PaneByTmuxPane below are copies for one pane; change all three together.
 -- name: Panes :many
 WITH setup_pane AS (
   SELECT pane_id, MAX(id) AS run_id FROM setup_run
@@ -71,7 +71,7 @@ pane_status AS (
   SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
   WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
-SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.id AS agent_id, a.harness, sp.pane_id IS NOT NULL AS setup_window,
   ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
 FROM pane p
 LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
@@ -98,7 +98,7 @@ pane_status AS (
   SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
   WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
-SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.id AS agent_id, a.harness, sp.pane_id IS NOT NULL AS setup_window,
   ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
 FROM pane p
 LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
@@ -120,7 +120,7 @@ pane_status AS (
   SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
   WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
-SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.id AS agent_id, a.harness, sp.pane_id IS NOT NULL AS setup_window,
   ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
 FROM pane p
 LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
