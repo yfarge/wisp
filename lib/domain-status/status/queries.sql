@@ -107,7 +107,7 @@ LEFT JOIN pane_status ps ON ps.pane_id = p.id
 LEFT JOIN setup_pane sp ON sp.pane_id = p.id
 WHERE p.id = sqlc.arg(id);
 
--- One pane by its tmux %N, which has an index. Same as PaneByID otherwise.
+-- One pane by its tmux %N (no index on tmux_pane yet: it scans pane, as before). Same as PaneByID otherwise; the lowest rowid wins if two panes share it, as Panes did.
 -- name: PaneByTmuxPane :one
 WITH setup_pane AS (
   SELECT pane_id, MAX(id) AS run_id FROM setup_run
@@ -127,7 +127,9 @@ LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
   ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
 LEFT JOIN pane_status ps ON ps.pane_id = p.id
 LEFT JOIN setup_pane sp ON sp.pane_id = p.id
-WHERE p.tmux_pane = sqlc.arg(tmux_pane);
+WHERE p.tmux_pane = sqlc.arg(tmux_pane)
+ORDER BY p.rowid
+LIMIT 1;
 
 -- The sessions waiting on you read each pane's session's tmux name from
 -- session's table, which domain-session owns, and pane, agent and setup_run

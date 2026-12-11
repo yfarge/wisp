@@ -378,6 +378,8 @@ LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
 LEFT JOIN pane_status ps ON ps.pane_id = p.id
 LEFT JOIN setup_pane sp ON sp.pane_id = p.id
 WHERE p.tmux_pane = ?1
+ORDER BY p.rowid
+LIMIT 1
 `
 
 type PaneByTmuxPaneRow struct {
@@ -394,7 +396,7 @@ type PaneByTmuxPaneRow struct {
 	SetupRunID  sql.NullInt64
 }
 
-// One pane by its tmux %N, which has an index. Same as PaneByID otherwise.
+// One pane by its tmux %N (no index on tmux_pane yet: it scans pane, as before). Same as PaneByID otherwise; the lowest rowid wins if two panes share it, as Panes did.
 func (q *Queries) PaneByTmuxPane(ctx context.Context, tmuxPane sql.NullString) (PaneByTmuxPaneRow, error) {
 	row := q.db.QueryRowContext(ctx, paneByTmuxPane, tmuxPane)
 	var i PaneByTmuxPaneRow
