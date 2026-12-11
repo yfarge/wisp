@@ -11,7 +11,8 @@ allow:
 
   # Every domain may import gateways and common.
   domain-*: [gateway/*, common/*]
-  # The edges on the design's layers graph, plus the direct ones it mentions.
+  # The edges on the layers graph in docs/design/2026-12-09-wisp-layered-architecture-design.md,
+  # plus the direct ones it mentions.
   domain-orchestration: [domain-status, domain-agent, domain-task, domain-setup, domain-worktree, domain-session, domain-repo, domain-platform-workflow, domain-platform-config, domain-platform-policy, domain-platform-events]
   domain-status: [domain-agent, domain-task, domain-setup, domain-worktree, domain-session, domain-repo, domain-platform-notification, domain-platform-config, domain-platform-policy, domain-platform-events]
   domain-agent: [domain-worktree, domain-session, domain-repo, domain-platform-config, domain-platform-policy, domain-platform-events]
