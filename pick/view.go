@@ -136,8 +136,11 @@ func (m *Model) viewList(lw, h int) string {
 			line = fmt.Sprintf(" %s %s%s %s", ico, indent, pad(name, lw-9-2*r.depth), dim.Render(fmt.Sprintf("%4s", when)))
 			// The outcome (or, with none, the first agent's title) is a
 			// second line under the name, so a long name doesn't crowd
-			// it out. A row with neither stays one line.
-			if it.DoneReason != "" {
+			// it out. A row with neither stays one line. An unfinished
+			// run, then a done mark, takes the outcome's place.
+			if it.Run.State != "" {
+				second = "   " + indent + warn.Render(trunc("⚠ "+it.Run.Workflow+" "+it.Run.State, lw-4-2*r.depth))
+			} else if it.DoneReason != "" {
 				second = "   " + indent + accent.Render(trunc(oneLine("ready to remove: "+it.DoneReason), lw-4-2*r.depth))
 			} else if text, dimmed := aboutOrFallback(it); text != "" {
 				text = trunc(oneLine(text), lw-4-2*r.depth)
@@ -213,6 +216,17 @@ func (m *Model) viewDetail(rw, h int) string {
 		r = append(r, head)
 		if it.DoneReason != "" {
 			r = append(r, accent.Render(trunc(oneLine("ready to remove: "+it.DoneReason), rw-len(" · "+ago(it.DoneAt, now))))+dim.Render(" · "+ago(it.DoneAt, now)))
+		}
+		if run := it.Run; run.State != "" {
+			// info's run row, wrapped under its label so the command
+			// that shows the run isn't cut.
+			text := run.Workflow + " " + run.State + " at " + run.Activity
+			if run.Reason != "" {
+				text += ": " + run.Reason
+			}
+			ls := wrap(text+"; wisp workflow show "+run.DisplayID, 11, 3, warn)
+			ls[0] = dim.Render(pad("run", 10)) + " " + strings.TrimLeft(ls[0], " ")
+			r = append(r, ls...)
 		}
 		for _, repo := range it.Repos {
 			line := dim.Render(pad(repo.Repo, 10)) + " " + trunc(repo.Branch, rw-26)

@@ -13,6 +13,7 @@ import (
 
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-setup/ports"
 	"wisp/lib/domain-setup/runs"
@@ -20,6 +21,7 @@ import (
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -42,9 +44,10 @@ type Composer struct {
 	st       *sqlite.Store
 	tasksDir string
 
-	// How Gather tells the time and reads git and the setup files; tests
-	// replace them.
+	// How Gather tells the time, reads git and the setup files, and asks
+	// whether a run's owner still runs; tests replace them.
 	now           func() time.Time
+	alive         func(pid int, started string) (bool, error)
 	lastCommit    func(path string) time.Time
 	locked        func(worktree.ID) bool
 	hashLockfiles func(dir string) map[string]string
@@ -88,7 +91,7 @@ type fileStat struct {
 func New(st *sqlite.Store, tasksDir string) *Composer {
 	return &Composer{
 		st: st, tasksDir: tasksDir,
-		now: time.Now, lastCommit: worktree.LastCommit, hashLockfiles: runs.LockfileHashes,
+		now: time.Now, alive: process.Alive, lastCommit: worktree.LastCommit, hashLockfiles: runs.LockfileHashes,
 		locked:  func(id worktree.ID) bool { return runs.Locked(st, id) },
 		commits: map[string]commitRead{},
 		locks:   map[worktree.ID]lockRead{},
@@ -101,10 +104,11 @@ func New(st *sqlite.Store, tasksDir string) *Composer {
 // to Report.
 //
 // It makes every database read in one read-only transaction, then asks
-// tmux once, then reads git and the files: each worktree's folder, branch
-// and layout; the last commit of each worktree of a task whose session
-// isn't running, at most 8 at a time; and the setup lock and lockfiles
-// where runs' rules read them. Commit times are kept for 5 minutes, the
+// ps once per owner of an unfinished workflow run, then asks tmux once,
+// then reads git and the files: each worktree's folder, branch and
+// layout; the last commit of each worktree of a task whose session isn't
+// running, at most 8 at a time; and the setup lock and lockfiles where
+// runs' rules read them. Commit times are kept for 5 minutes, the
 // setup lock and lockfile hashes for 3 seconds, and a lockfile is hashed
 // again only when its size or modified time changed. When ctx is done
 // between those stages, Gather returns its error.
@@ -121,6 +125,11 @@ func (c *Composer) Gather(ctx context.Context) (Facts, error) {
 	if err := c.read(ctx, &f); err != nil {
 		return Facts{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return Facts{}, err
+	}
+
+	f.RunOwners = c.owners(f.Runs)
 	if err := ctx.Err(); err != nil {
 		return Facts{}, err
 	}
@@ -158,8 +167,7 @@ func (c *Composer) read(ctx context.Context, f *Facts) error {
 }
 
 // readDB makes the database reads, in Gather's one read-only transaction.
-// Its error names the read that failed. Stage 6 adds the read of
-// unfinished and parked workflow runs here, into Facts.Runs (Decision 8).
+// Its error names the read that failed.
 func readDB(q sqlite.Tx, f *Facts) error {
 	var err error
 	if f.Tasks, err = task.All(q); err != nil {
@@ -243,7 +251,38 @@ func readDB(q sqlite.Tx, f *Facts) error {
 	if f.Conversations, err = conversation.Latest(q, agents); err != nil {
 		return fmt.Errorf("reading conversations: %w", err)
 	}
+
+	unfinished, err := run.Unfinished(q)
+	if err != nil {
+		return fmt.Errorf("reading workflow runs: %w", err)
+	}
+	f.Runs = make(map[task.ID]run.Run, len(unfinished))
+	for id, r := range unfinished {
+		f.Runs[task.ID(id)] = r
+	}
 	return nil
+}
+
+// owners asks once for each distinct owner of runs whether it still runs,
+// and gives the answer by run. An owner ps can't check counts as running,
+// as the engine counts it. A run with no owner asks nothing, and with no
+// runs nothing is asked.
+func (c *Composer) owners(runs map[task.ID]run.Run) map[run.ID]bool {
+	out := map[run.ID]bool{}
+	asked := map[run.Owner]bool{}
+	for _, r := range runs {
+		if r.Owner == (run.Owner{}) {
+			continue
+		}
+		live, ok := asked[r.Owner]
+		if !ok {
+			alive, err := c.alive(r.Owner.PID, r.Owner.Started)
+			live = err != nil || alive
+			asked[r.Owner] = live
+		}
+		out[r.ID] = live
+	}
+	return out
 }
 
 // readFiles reads, for each worktree of a task, what its folder says, and

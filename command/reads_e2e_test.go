@@ -27,8 +27,9 @@ import (
 // reads.golden pins what wisp list, wisp info and the picker show for one
 // fixture of tasks in every state. It was written from the c3adde7 build,
 // in Task 94. After that it changes only in a commit that makes one of
-// the composer's visible changes, Decisions 9–14, and only in the cases
-// that Decision names: any other diff in it is a bug in the change.
+// the composer's visible changes, stage 5's Decisions 9–14 or stage 6's
+// Decision 28, and only in the cases that Decision names: any other diff
+// in it is a bug in the change.
 //
 // Every time the fixture records is fixed, or set relative to fixNow, the
 // minute the fixture starts. Ages, which only the picker draws, come from
@@ -36,6 +37,10 @@ import (
 // So the file is the same on every run and on every day. The one exception
 // is Q's done mark: the picker shows its age and info its date, so it is
 // relative, and the file holds its date as $DONE_AT.
+//
+// Decision 28's cases, named "runs: …", come last, from a second sandbox
+// of their own (runsFixture), so the first fixture's cases stay as they
+// were (stage 6 preflight finding 6).
 
 var updateReads = flag.Bool("update-reads", false, "write testdata/reads.golden from this build: once in Task 94, then only in a Decision's commit")
 
@@ -78,16 +83,7 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 		return s.tmux("display-message", "-p", "-t", "="+task+":", "#{window_id}")
 	}
 	stop := func(task string) { s.tmux("kill-session", "-t", "="+task+":") }
-	commitAt := func(task, repo string, d time.Duration) {
-		t.Helper()
-		at := fixNow.Add(-d).UTC().Format(time.RFC3339)
-		cmd := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "work")
-		cmd.Dir = s.path(filepath.Join("worktrees", task, repo))
-		cmd.Env = append(slices.Clone(s.env), "GIT_COMMITTER_DATE="+at, "GIT_AUTHOR_DATE="+at)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("committing in %s/%s: %v\n%s", task, repo, err, out)
-		}
-	}
+	commitAt := func(task, repo string, d time.Duration) { t.Helper(); commitIn(t, s, task, repo, fixNow.Add(-d)) }
 
 	add(s.path("src/backend"), "P", "--about", "ship the importer")
 	add(s.home, "P", "--repos", "frontend")
@@ -213,6 +209,89 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	return fixNow
 }
 
+// commitIn makes an empty commit in the task's worktree of repo, made at
+// at.
+func commitIn(t *testing.T, s *sandbox, task, repo string, at time.Time) {
+	t.Helper()
+	stamp := at.UTC().Format(time.RFC3339)
+	cmd := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "work")
+	cmd.Dir = s.path(filepath.Join("worktrees", task, repo))
+	cmd.Env = append(slices.Clone(s.env), "GIT_COMMITTER_DATE="+stamp, "GIT_AUTHOR_DATE="+stamp)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("committing in %s/%s: %v\n%s", task, repo, err, out)
+	}
+}
+
+// runsFixture builds, in a sandbox of its own, the two tasks whose runs
+// Decision 28 shows, and returns the time their ages are drawn against.
+// Neither has a session. W has a remove parked at trash:backend, its
+// pivot. V has an add running at checkout:backend whose owner is a child
+// this test started and waited for: it has exited, so the run is
+// interrupted. The runs' ids and times are fixed.
+func runsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
+	t.Helper()
+	fixNow = time.Now().Truncate(time.Minute)
+	fixed := func(minute int) string {
+		return sqlite.Stamp(time.Date(2026, 11, 2, 10, minute, 0, 0, time.UTC))
+	}
+	for _, name := range []string{"W", "V"} {
+		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
+		}
+		s.tmux("kill-session", "-t", "="+name+":")
+	}
+	// Each was last active, and last committed, a while before fixNow.
+	s.sql(`UPDATE worktree SET created_at = ?`, sqlite.Stamp(fixedCreated))
+	for name, d := range map[string]time.Duration{"W": 2 * time.Hour, "V": 3 * time.Hour} {
+		s.sql(`UPDATE worktree SET last_activity_at = ? WHERE name = ?`, sqlite.Stamp(fixNow.Add(-d)), name)
+		commitIn(t, s, name, "backend", fixNow.Add(-d))
+	}
+
+	exited := exec.Command("true")
+	if err := exited.Run(); err != nil {
+		t.Fatal(err)
+	}
+	type step struct {
+		name, kind, state string
+	}
+	addRun := func(n int, task, workflow, state string, pivot, parkedSeq int, reason string, ownerPID int, steps []step) {
+		t.Helper()
+		id := fmt.Sprintf("qid::run:01937000-0000-7000-8000-0000000000b%d", n)
+		owner, ownerStarted := any(nil), any(nil)
+		if ownerPID != 0 {
+			owner, ownerStarted = ownerPID, "Mon Nov  2 10:00:00 2026"
+		}
+		s.sql(`INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, caller, state, pivot, reason, parked_seq,
+				owner_pid, owner_started, epoch, started_at, updated_at)
+			VALUES (?, ?, ?, 1, (SELECT id FROM task WHERE name = ?), ?, '{"kind":"user"}', ?, NULLIF(?, 0), NULLIF(?, ''), NULLIF(?, 0),
+				?, ?, 1, ?, ?)`,
+			id, qid.Qid(id).DisplayID(), workflow, task, task, state, pivot, reason, parkedSeq, owner, ownerStarted, fixed(0), fixed(n))
+		for i, a := range steps {
+			attempts := 1
+			if a.state == "pending" {
+				attempts = 0
+			}
+			s.sql(`INSERT INTO workflow_activity (run_id, seq, name, kind, state, attempts) VALUES (?, ?, ?, ?, ?, ?)`,
+				id, i+1, a.name, a.kind, a.state, attempts)
+		}
+	}
+	addRun(1, "W", "remove", "parked", 3, 3, "conflict: W/backend has changes you haven't committed", 0, []step{
+		{"teardown:backend", "unchecked", "done"}, {"stop", "checked", "done"}, {"trash:backend", "checked", "started"},
+		{"forget:backend", "checked", "pending"}, {"logs:backend", "checked", "pending"}, {"records:backend", "local", "pending"},
+	})
+	addRun(2, "V", "add", "running", 0, 0, "", exited.Process.Pid, []step{
+		{"records", "local", "done"}, {"checkout:backend", "checked", "started"}, {"windows", "checked", "pending"},
+	})
+	return fixNow
+}
+
+// runsCases are Decision 28's list and info cases, after readCases.
+var runsCases = []exitCase{
+	{name: "runs: list", args: []string{"list"}},
+	{name: "runs: info W", args: []string{"info", "W"}},
+	{name: "runs: info V", args: []string{"info", "V"}},
+}
+
 // readCases are the list and info cases, in the file's order.
 var readCases = []exitCase{
 	{name: "list", args: []string{"list"}},
@@ -236,7 +315,8 @@ var readCases = []exitCase{
 // pickerFrames draws the picker as RunPick builds it, in this process
 // against the sandbox's state and tmux server: its first frame, the frame
 // after . shows every task, then a frame with each row selected in turn.
-func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time) []string {
+// Each frame's case is named "<label>: …".
+func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []string {
 	t.Helper()
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
 	t.Setenv("HOME", s.home)
@@ -284,7 +364,7 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time) []string {
 	// so each prints exit 0: no process exits, and the 0 only fills it.
 	frame := func(name, keys string) {
 		command := fmt.Sprintf("$ wisp pick   [%d×%d, keys: %s]", pickerWidth, pickerHeight, keys)
-		frames = append(frames, s.caseText("picker: "+name, command, 0, m.View(), ""))
+		frames = append(frames, s.caseText(label+": "+name, command, 0, m.View(), ""))
 	}
 	frame("first frame", "none")
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")})
@@ -319,7 +399,14 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 	for _, c := range readCases {
 		got = append(got, doneAtToken(s.runExitCase(c), fixNow))
 	}
-	got = append(got, pickerFrames(t, s, fixNow)...)
+	got = append(got, pickerFrames(t, s, fixNow, "picker")...)
+
+	second := readSandbox(t)
+	secondNow := runsFixture(t, second)
+	for _, c := range runsCases {
+		got = append(got, second.runExitCase(c))
+	}
+	got = append(got, pickerFrames(t, second, secondNow, "runs: picker")...)
 
 	if *updateReads {
 		// Refuse to overwrite: a Decision's commit removes the file and

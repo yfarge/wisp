@@ -204,6 +204,8 @@ A command that changes several things at once runs as a **workflow run**: a save
 - `wisp workflow resume <id>` finishes a parked or interrupted run here, as whoever started it.
 - `wisp workflow cancel <id>` undoes a parked or interrupted run here. A running one is asked to cancel, and its process undoes it after its current activity; `show` follows it until it ends. Past its pivot a run can't be undone: `wisp workflow resume <id>` finishes it, or `wisp workflow cancel --abandon <id>` ends it as failed and leaves its work as it is.
 
+A task with an unfinished run shows it everywhere tasks show. `wisp list`'s state cell adds `, <workflow> <state>`, as in `no session, remove parked`. `wisp info` has a `run` row: `<workflow> <state> at <activity>: <reason>; wisp workflow show <display id>`. In the picker, the task's row shows `⚠ <workflow> <state>` in place of its outcome, and its detail pane shows the `run` row. `wisp list --json` doesn't change.
+
 An agent may resume or cancel only a run an agent of its own task started, and never abandon one.
 
 ## Configuration
@@ -401,7 +403,7 @@ Hooks never exit 2 except to pass on a repo hook's own answer. A panic in `wisp 
 
 ### Reading: the composer
 
-Every UI reads tasks the same way. `wisp list`, `wisp info` and the picker call `view.Composer.Gather` (`lib/domain-orchestration/view`), which makes every database read in one read-only transaction, then asks tmux once, then reads git and the files. `view.Assemble` turns what it read into one `view.Item` per task, with no I/O, and the UI renders those Items. A database error fails the whole read: `list` and `info` exit 1 with it, and the picker keeps its rows and shows `reload: <error>`. tmux, git and file failures read as nothing running, no commit, or no branch, as before.
+Every UI reads tasks the same way. `wisp list`, `wisp info` and the picker call `view.Composer.Gather` (`lib/domain-orchestration/view`), which makes every database read in one read-only transaction, then asks `ps` once per owner of an unfinished workflow run, then asks tmux once, then reads git and the files. `view.Assemble` turns what it read into one `view.Item` per task, with no I/O, and the UI renders those Items. A database error fails the whole read: `list` and `info` exit 1 with it, and the picker keeps its rows and shows `reload: <error>`. tmux, git and file failures read as nothing running, no commit, or no branch, as before.
 
 Each rule an Item shows stays in the domain that owns it (`task.Dormant`, `task.Archived`, `status.Before`, `runs.WantsRerun`, `ports.Block`, …), and `Assemble` is its only caller for display, so the three UIs can't disagree. The picker keeps one `Composer` for its life, whose caches keep the reload each second from running git or hashing lockfiles every time; `list` and `info` make one per run. To show something new, add a read to `Gather`, a field to `Facts` and the `Item` field `Assemble` sets: `lib/domain-orchestration/README.md`, "Adding a fact", has the steps.
 

@@ -8,6 +8,8 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-orchestration/view"
+	"wisp/lib/domain-platform-workflow/activity"
+	wfrun "wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-setup/runs"
@@ -38,6 +40,8 @@ func newFacts() view.Facts {
 		Setup:         map[worktree.ID]runs.Probe{},
 		Panes:         map[task.ID][]*status.Pane{},
 		Conversations: map[agent.ID]agent.Info{},
+		Runs:          map[task.ID]wfrun.Run{},
+		RunOwners:     map[wfrun.ID]bool{},
 	}
 }
 
@@ -724,5 +728,83 @@ func TestAssembleIsDeterministic(t *testing.T) {
 		if got := view.Assemble(f, now); !reflect.DeepEqual(got, first) {
 			t.Fatalf("Assemble gave a different result:\n%+v\nthen\n%+v", first, got)
 		}
+	}
+}
+
+// A task's unfinished run, as run's rules say where it stands: a running
+// or undoing run whose owner has stopped is interrupted (run.Interrupted).
+// No run is the zero RunRow (preflight finding 18).
+func TestRunRow(t *testing.T) {
+	updated := ago(time.Hour)
+	acts := []activity.Row{
+		{Seq: 1, Name: "records", Kind: activity.Local, State: activity.Done},
+		{Seq: 2, Name: "trash:backend", Kind: activity.Checked, State: activity.Started},
+		{Seq: 3, Name: "branch:backend", Kind: activity.Checked, State: activity.Pending},
+	}
+	owner := wfrun.Owner{PID: 4242, Started: "Fri Dec 11 10:00:00 2026"}
+	withRun := func(state wfrun.State, o wfrun.Owner, reason string, parkedSeq int) *wfrun.Run {
+		return &wfrun.Run{
+			ID: "qid::run:01937000-0000-7000-8000-000000000001", DisplayID: "run12345", Workflow: "remove",
+			TaskID: "a", Task: "a", State: state, Owner: o, Reason: reason, ParkedSeq: parkedSeq,
+			StartedAt: ago(2 * time.Hour), UpdatedAt: updated, Activities: acts,
+		}
+	}
+	row := func(state, activity, reason string) view.RunRow {
+		return view.RunRow{ID: "qid::run:01937000-0000-7000-8000-000000000001", DisplayID: "run12345", Workflow: "remove",
+			State: state, Activity: activity, Reason: reason, Since: updated}
+	}
+	cases := map[string]struct {
+		run   *wfrun.Run
+		alive bool // RunOwners' entry for the run
+		want  view.RunRow
+	}{
+		"no run": {},
+		"parked": {
+			run:  withRun(wfrun.Parked, wfrun.Owner{}, "conflict: backend has changes", 2),
+			want: row("parked", "trash:backend", "conflict: backend has changes"),
+		},
+		"running with a live owner": {
+			run: withRun(wfrun.Running, owner, "", 0), alive: true,
+			want: row("running", "trash:backend", ""),
+		},
+		"running with a dead owner": {
+			run:  withRun(wfrun.Running, owner, "", 0),
+			want: row("interrupted", "trash:backend", ""),
+		},
+		"undoing with a live owner": {
+			run: withRun(wfrun.Undoing, owner, "", 0), alive: true,
+			want: row("undoing", "trash:backend", ""),
+		},
+		"undoing with a dead owner": {
+			run:  withRun(wfrun.Undoing, owner, "", 0),
+			want: row("interrupted", "trash:backend", ""),
+		},
+		// A run no process has claimed yet has no owner, so it reads as
+		// interrupted, as the engine reads it (README, "Daemon").
+		"running with no owner": {
+			run:  withRun(wfrun.Running, wfrun.Owner{}, "", 0),
+			want: row("interrupted", "trash:backend", ""),
+		},
+	}
+	for name, c := range cases {
+		f := newFacts()
+		addTask(f, "a", "backend")
+		if c.run != nil {
+			f.Runs["a"] = *c.run
+			f.RunOwners[c.run.ID] = c.alive
+		}
+		if got := one(t, f).Run; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", name, got, c.want)
+		}
+	}
+
+	// A run of a task with no row is ignored.
+	f := newFacts()
+	addTask(f, "a", "backend")
+	ghost := withRun(wfrun.Parked, wfrun.Owner{}, "conflict", 2)
+	ghost.TaskID, ghost.Task = "ghost", "ghost"
+	f.Runs["ghost"] = *ghost
+	if it := one(t, f); it.Name != "a" || it.Run != (view.RunRow{}) {
+		t.Errorf("got %s with run %+v; want a with none", it.Name, it.Run)
 	}
 }
