@@ -133,7 +133,7 @@ func (a *pickActions) setupState(w *task.Worktree) pick.SetupState {
 	stale, _ := setupruns.Stale(a.st, setupTarget(w))
 	s := pick.SetupState{
 		Running: state == setupruns.Running,
-		Failed:  setupFailed(state),
+		Failed:  state.Failed(),
 		Stale:   stale,
 	}
 	a.cache[w.ID] = setupCache{s, time.Now()}
@@ -311,11 +311,8 @@ func (a *pickActions) Archive(it *pick.Item) error {
 func (a *pickActions) Rerun(it *pick.Item) error {
 	needs := func(w *task.Worktree) bool {
 		state, _ := setupStateOf(a.st, w)
-		if state == setupruns.Running {
-			return false
-		}
 		stale, _ := setupruns.Stale(a.st, setupTarget(w))
-		return stale || setupFailed(state)
+		return setupruns.WantsRerun(state, stale)
 	}
 	var errs []error
 	for _, name := range setupNames(it, needs) {

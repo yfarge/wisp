@@ -9,6 +9,7 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/subtasks"
@@ -186,12 +187,11 @@ func setupLine(state setupruns.State, r *setupruns.Run) string {
 	return fmt.Sprintf("failed (exit %d) after %s, %s", *r.ExitCode, took, ended)
 }
 
-// numberLine shows a worktree's number with the port block the setup
-// scripts give it: 10 ports at 20000 + 10 × number.
+// numberLine shows a worktree's number with its port block, ports.Block.
 func numberLine(n int) string {
 	if n == 0 {
 		return "none yet (given at first setup)"
 	}
-	base := 20000 + 10*n
-	return fmt.Sprintf("%d, ports %d–%d", n, base, base+9)
+	first, last := ports.Block(n)
+	return fmt.Sprintf("%d, ports %d–%d", n, first, last)
 }

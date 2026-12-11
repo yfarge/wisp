@@ -161,10 +161,6 @@ func setupStateOf(st *sqlite.Store, w *task.Worktree) (setupruns.State, *setupru
 	})
 }
 
-// setupFailed reports whether setup needs you: a command failed, or the
-// run ended without finishing.
-func setupFailed(s setupruns.State) bool { return s == setupruns.Failed || s == setupruns.Died }
-
 // runInWindow is the setup window's process. On success it returns and the
 // window closes; on failure it waits for r (retry) or q (close), and then
 // fails quietly: the window already shows why. The run must be name's.

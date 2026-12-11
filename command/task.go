@@ -16,6 +16,7 @@ import (
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
+	setupruns "wisp/lib/domain-setup/runs"
 	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -78,14 +79,10 @@ func isAgentCommand(command string, allow []string) bool {
 	return false
 }
 
-// setupWindowName is the window a worktree's setup runs in: repo:setup,
-// so each repo's runs side by side. A record from the old layout, whose
-// session may still be running from before migrate, keeps its setup.
+// setupWindowName is the window a worktree's setup runs in, by
+// runs.WindowName.
 func setupWindowName(w *task.Worktree) string {
-	if w.InTask {
-		return w.RepoName + ":setup"
-	}
-	return setupWindow
+	return setupruns.WindowName(w.RepoName, w.InTask)
 }
 
 func isSetupWindow(name string) bool {

@@ -180,6 +180,41 @@ func LatestSuccess(st *sqlite.Store, worktreeID worktree.ID) (*Run, error) {
 	return runOrNil(row, err)
 }
 
+// LatestFor is each worktree's newest run, by worktree id; a worktree
+// with no run is absent.
+func LatestFor(q sqlite.Tx, ids []worktree.ID) (map[worktree.ID]Run, error) {
+	rows, err := db.New(q).LatestRuns(background, idStrings(ids))
+	return byWorktree(rows, err)
+}
+
+// LatestSuccessFor is each worktree's newest successful run, by worktree
+// id; a worktree with none is absent.
+func LatestSuccessFor(q sqlite.Tx, ids []worktree.ID) (map[worktree.ID]Run, error) {
+	rows, err := db.New(q).LatestSuccessfulRuns(background, idStrings(ids))
+	return byWorktree(rows, err)
+}
+
+func idStrings(ids []worktree.ID) []string {
+	s := make([]string, len(ids))
+	for i, id := range ids {
+		s[i] = string(id)
+	}
+	return s
+}
+
+// byWorktree reads one run per worktree, as LatestFor's queries give them.
+func byWorktree(rows []db.SetupRun, err error) (map[worktree.ID]Run, error) {
+	if err != nil {
+		return nil, err
+	}
+	runs := make(map[worktree.ID]Run, len(rows))
+	for _, row := range rows {
+		r := fromRow(row)
+		runs[r.WorktreeID] = r
+	}
+	return runs, nil
+}
+
 // LatestInPane is the newest run recorded in a setup window's pane, the
 // highest id (the run status shows), or nil.
 func LatestInPane(st *sqlite.Store, paneID pane.ID) (*Run, error) {
@@ -214,33 +249,77 @@ func (s State) String() string {
 	return [...]string{"not run", "succeeded", "running", "failed", "died"}[s]
 }
 
+// Failed reports whether setup needs you: a command failed, or the run
+// ended without finishing (Died).
+func (s State) Failed() bool { return s == Failed || s == Died }
+
+// Probe is what's read to say where a worktree's setup stands.
+type Probe struct {
+	Latest, LastSuccess *Run
+	Locked              bool              // a process holds the setup lock; read only when Latest isn't finished
+	Hashes              map[string]string // the lockfiles' hashes now; read only when LastSuccess != nil
+}
+
+// StateFrom is where setup stands: NotRun with no run; Succeeded or Failed
+// once finished; Running while locked or its window is open; else Died.
+// A run that never finished is Running while something still runs it: its
+// setup window (windowOpen, which also covers the moment before the
+// window's process starts) or a process holding Lock. Otherwise it Died,
+// with tmux or the machine.
+func StateFrom(latest *Run, locked, windowOpen bool) State {
+	switch {
+	case latest == nil:
+		return NotRun
+	case latest.Succeeded():
+		return Succeeded
+	case latest.Finished():
+		return Failed
+	case locked || windowOpen:
+		return Running
+	}
+	return Died
+}
+
 // StateOf is where a worktree's latest setup stands, and that run (nil
-// when NotRun). A run that never finished is Running while something
-// still runs it: its setup window (windowOpen, which also covers the
-// moment before the window's process starts) or a process holding Lock.
-// Otherwise it Died, with tmux or the machine. This is the one place the
-// picker, wisp info and resume learn it from.
+// when NotRun), by StateFrom. It takes the lock and asks windowOpen only
+// for a run that isn't finished, and asks windowOpen only when no process
+// holds the lock.
 func StateOf(st *sqlite.Store, worktreeID worktree.ID, windowOpen func() bool) (State, *Run) {
 	r, err := Latest(st, worktreeID)
-	switch {
-	case err != nil || r == nil:
+	if err != nil || r == nil {
 		return NotRun, nil
-	case r.Succeeded():
-		return Succeeded, r
-	case r.Finished():
-		return Failed, r
-	case running(st, worktreeID) || windowOpen():
-		return Running, r
 	}
-	return Died, r
+	locked, open := false, false
+	if !r.Finished() {
+		locked = Locked(st, worktreeID)
+		open = !locked && windowOpen()
+	}
+	return StateFrom(r, locked, open), r
 }
 
 // NeedsRerun reports whether the latest run failed or died, leaving the
 // setup window to the caller. A worktree with no runs doesn't: imported
-// ones were set up by the old hooks.
+// ones were set up by the old hooks. It ignores staleness: resume and
+// restore rerun only what failed.
 func NeedsRerun(st *sqlite.Store, worktreeID worktree.ID) bool {
 	s, _ := StateOf(st, worktreeID, func() bool { return false })
-	return s == Failed || s == Died
+	return s.Failed()
+}
+
+// WantsRerun reports whether you'd rerun a worktree's setup: it failed,
+// died or went stale, and isn't running.
+func WantsRerun(s State, stale bool) bool {
+	return s != Running && (s.Failed() || stale)
+}
+
+// WindowName is the window a worktree's setup runs in: "<repo>:setup" in
+// a task, so each repo's runs side by side, and "setup" for a record from
+// the old layout, whose session may still be running from before migrate.
+func WindowName(repoName string, inTask bool) string {
+	if inTask {
+		return repoName + ":setup"
+	}
+	return "setup"
 }
 
 // ErrRunning is Lock's answer when setup is already running.
@@ -268,8 +347,9 @@ func Lock(st *sqlite.Store, worktreeID worktree.ID) (release func(), err error) 
 	return func() { f.Close() }, nil
 }
 
-// running reports whether a process holds the worktree's setup lock.
-func running(st *sqlite.Store, worktreeID worktree.ID) bool {
+// Locked reports whether a process holds the worktree's setup lock. A lock
+// that can't be opened counts as not held.
+func Locked(st *sqlite.Store, worktreeID worktree.ID) bool {
 	release, err := Lock(st, worktreeID)
 	if err != nil {
 		return errors.Is(err, ErrRunning)
@@ -289,22 +369,31 @@ func lockPath(st *sqlite.Store, worktreeID worktree.ID) string {
 	return filepath.Join(LogDir(st), "setup-"+name+".lock")
 }
 
-// Stale reports whether a lockfile changed since the last successful run.
+// Stale reports whether a lockfile changed since the last successful run,
+// by StaleFrom. It hashes the lockfiles only when there is one.
 func Stale(st *sqlite.Store, t *Target) (bool, error) {
 	r, err := LatestSuccess(st, t.ID)
 	if err != nil || r == nil {
 		return false, err
 	}
-	now := LockfileHashes(t.Path)
-	if len(now) != len(r.LockfileHashes) {
-		return true, nil
+	return StaleFrom(r, LockfileHashes(t.Path)), nil
+}
+
+// StaleFrom reports whether a lockfile changed since the last success:
+// one changed, appeared or went. With no success it isn't stale.
+func StaleFrom(lastSuccess *Run, hashesNow map[string]string) bool {
+	if lastSuccess == nil {
+		return false
 	}
-	for k, v := range now {
-		if r.LockfileHashes[k] != v {
-			return true, nil
+	if len(hashesNow) != len(lastSuccess.LockfileHashes) {
+		return true
+	}
+	for k, v := range hashesNow {
+		if lastSuccess.LockfileHashes[k] != v {
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 // Wait blocks until the worktree's latest run succeeds. With no runs it

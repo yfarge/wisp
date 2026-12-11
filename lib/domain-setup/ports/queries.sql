@@ -11,6 +11,9 @@ ON CONFLICT(task_id) DO NOTHING;
 -- name: PortBlockNumber :one
 SELECT number FROM port_block WHERE task_id = sqlc.arg(task_id);
 
+-- name: PortBlockNumbers :many
+SELECT task_id, number FROM port_block;
+
 -- name: FreePortBlock :exec
 DELETE FROM port_block WHERE task_id = sqlc.arg(task_id);
 

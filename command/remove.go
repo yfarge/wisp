@@ -551,15 +551,15 @@ func findRepoOf(st *sqlite.Store, ws *task.Worktree) string {
 
 // stopListeners stops the processes listening in a number's port block.
 func stopListeners(number int) {
-	base := 20000 + 10*number
-	out, err := process.Listening(base)
+	first, last := ports.Block(number)
+	out, err := process.Listening(first)
 	if err != nil {
 		return // nothing listens
 	}
 	for _, f := range strings.Fields(string(out)) {
 		if pid, err := strconv.Atoi(f); err == nil && pid > 1 && pid != os.Getpid() {
 			if syscall.Kill(pid, syscall.SIGTERM) == nil {
-				fmt.Printf("wisp: stopped process %d, listening on ports %d–%d\n", pid, base, base+9)
+				fmt.Printf("wisp: stopped process %d, listening on ports %d–%d\n", pid, first, last)
 			}
 		}
 	}

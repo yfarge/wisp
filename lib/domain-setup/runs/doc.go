@@ -3,6 +3,12 @@
 // window, the window's pane, and answers whether setup needs rerunning or
 // has gone stale.
 //
+// Where setup stands and whether it went stale are pure rules over what was
+// read: StateFrom, StaleFrom and WantsRerun. StateOf and Stale read and
+// then call them; LatestFor and LatestSuccessFor read many worktrees' runs
+// at once, and Probe holds what's read for one. WindowName names the
+// setup window.
+//
 // Begin also gives the task its number (WISP_NUMBER) at its first setup,
 // through ports. DeleteFor removes a worktree's runs when it is removed.
 // Get reads one run, which wisp setup --run checks is its worktree's.
