@@ -222,7 +222,7 @@ teardown = ["./scripts/drop-db.sh"]
 
 `[task] settings` is a Claude settings file applied to every task. wisp writes each task folder's `.claude/settings.json` from it, plus a router entry (`wisp _hook PreToolUse` and `PostToolUse`, which you don't run yourself) that applies each repo's own hooks and permission rules only to work in that repo, whatever folder the agent started in. The old `[task] claude_settings` is ignored with a warning.
 
-Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/wisp/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `wisp resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`.
+Setup runs in a `setup` window: one heading per command, logged to `~/.local/state/wisp/logs/`. The window closes when setup succeeds. When it fails, the window stays open with `r` to retry. `wisp resume` reruns a failed setup. Setup goes *stale* when `pnpm-lock.yaml` or `uv.lock` changes, and the picker then offers `s`, unless setup is running.
 
 Teardown runs before `wisp remove` removes a worktree, blocking, in the worktree, or, when the worktree's folder is gone, in the folder you run `wisp remove` from, so give scripts an absolute or `~` path. A command that fails stops the remove and leaves the worktree. `setup` and `teardown` can be set at the top level and in each `[repos."…"]`; the top-level commands run first, then the repo's.
 

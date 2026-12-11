@@ -174,12 +174,6 @@ func Latest(st *sqlite.Store, worktreeID worktree.ID) (*Run, error) {
 	return runOrNil(row, err)
 }
 
-// LatestSuccess is the worktree's most recent successful run, or nil.
-func LatestSuccess(st *sqlite.Store, worktreeID worktree.ID) (*Run, error) {
-	row, err := db.New(st.DB).LatestSuccessfulRun(background, string(worktreeID))
-	return runOrNil(row, err)
-}
-
 // LatestFor is each worktree's newest run, by worktree id; a worktree
 // with no run is absent.
 func LatestFor(q sqlite.Tx, ids []worktree.ID) (map[worktree.ID]Run, error) {
@@ -367,16 +361,6 @@ func lockPath(st *sqlite.Store, worktreeID worktree.ID) string {
 		name = string(worktreeID)
 	}
 	return filepath.Join(LogDir(st), "setup-"+name+".lock")
-}
-
-// Stale reports whether a lockfile changed since the last successful run,
-// by StaleFrom. It hashes the lockfiles only when there is one.
-func Stale(st *sqlite.Store, t *Target) (bool, error) {
-	r, err := LatestSuccess(st, t.ID)
-	if err != nil || r == nil {
-		return false, err
-	}
-	return StaleFrom(r, LockfileHashes(t.Path)), nil
 }
 
 // StaleFrom reports whether a lockfile changed since the last success:

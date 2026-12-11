@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,17 +9,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"wisp/config"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/view"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
-	setupruns "wisp/lib/domain-setup/runs"
-	"wisp/lib/domain-task/task"
-	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -54,8 +53,12 @@ func RunPick(args []string) error {
 		return err
 	}
 	defer st.Close()
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 
-	m, _ := newPicker(st, serve, time.Now)
+	m, _ := newPicker(st, cfg, serve, time.Now)
 	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
 		return err
 	}
@@ -69,19 +72,26 @@ func RunPick(args []string) error {
 	return nil
 }
 
-// newPicker builds the picker RunPick runs: its loader, setup states and
-// actions. now is the clock it draws ages with.
-func newPicker(st *sqlite.Store, serve bool, now func() time.Time) (*pick.Model, *pickActions) {
+// newPicker builds the picker RunPick runs: its loader and actions. It
+// keeps one Composer for its life, whose caches keep the reload each
+// second cheap (Decision 5). now is the clock it draws ages with.
+func newPicker(st *sqlite.Store, cfg *config.Config, serve bool, now func() time.Time) (*pick.Model, *pickActions) {
 	self := process.Self()
 	built := modTime(self)
 	db, _ := os.Stat(st.Path)
-	acts := &pickActions{serve: serve, st: st, cache: map[worktree.ID]setupCache{}}
+	acts := &pickActions{serve: serve}
+	composer := view.New(st, cfg.TasksDir)
 	m := pick.New(pick.Options{
-		Serve:      serve,
-		Actions:    acts,
-		Load:       func() ([]*pick.Item, error) { return pick.Load(st) },
-		SetupState: acts.setupState,
-		From:       func() string { return pickOpener().prev },
+		Serve:   serve,
+		Actions: acts,
+		Load: func() ([]view.Item, error) {
+			f, err := composer.Gather(context.Background())
+			if err != nil {
+				return nil, err
+			}
+			return view.Assemble(f, now()), nil
+		},
+		From: func() string { return pickOpener().prev },
 		// A newer wisp, or a restored database: restarting opens it afresh.
 		Restart: func() bool {
 			return st.NewerSchema() || !modTime(self).Equal(built) || replacedSince(st.Path, db)
@@ -108,36 +118,10 @@ func modTime(path string) time.Time {
 	return fi.ModTime()
 }
 
-type setupCache struct {
-	state pick.SetupState
-	at    time.Time
-}
-
+// pickActions are the picker's actions: wisp commands take the task's
+// name, and tmux its session's (Decision 7).
 type pickActions struct {
 	serve bool
-	st    *sqlite.Store
-	mu    sync.Mutex
-	cache map[worktree.ID]setupCache
-}
-
-// setupState is a worktree's setup as the picker shows it. It's asked on
-// every redraw, so it's cached for a few seconds: working out staleness
-// reads the lockfiles.
-func (a *pickActions) setupState(w *task.Worktree) pick.SetupState {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if c, ok := a.cache[w.ID]; ok && time.Since(c.at) < 3*time.Second {
-		return c.state
-	}
-	state, _ := setupStateOf(a.st, w)
-	stale, _ := setupruns.Stale(a.st, setupTarget(w))
-	s := pick.SetupState{
-		Running: state == setupruns.Running,
-		Failed:  state.Failed(),
-		Stale:   stale,
-	}
-	a.cache[w.ID] = setupCache{s, time.Now()}
-	return s
 }
 
 // opener is what prefix + s recorded: the client, the session it came
@@ -249,15 +233,15 @@ func exactTarget(target string) string {
 	return tmux.SessionTarget(target)
 }
 
-func (a *pickActions) Start(it *pick.Item) error {
-	if out, err := process.RunSelf("resume", "--no-attach", it.Key); err != nil {
-		return fmt.Errorf("starting %s: %s", it.Key, strings.TrimSpace(string(out)))
+func (a *pickActions) Start(it *view.Item) error {
+	if out, err := process.RunSelf("resume", "--no-attach", it.Name); err != nil {
+		return fmt.Errorf("starting %s: %s", it.Name, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
-func (a *pickActions) Switch(it *pick.Item, pane string) error {
-	target := it.Key
+func (a *pickActions) Switch(it *view.Item, pane string) error {
+	target := it.Session
 	if pane != "" {
 		// Best-effort: switchFrom below fails if the pane is gone.
 		_ = tmux.SelectWindow(pane)
@@ -265,10 +249,10 @@ func (a *pickActions) Switch(it *pick.Item, pane string) error {
 		target = pane
 	}
 	if !a.serve {
-		return switchFrom(opener{}, target, it.Key)
+		return switchFrom(opener{}, target, it.Session)
 	}
 	o := pickOpener()
-	return switchFrom(o, target, it.Key)
+	return switchFrom(o, target, it.Session)
 }
 
 // Leave goes back to the session the picker was opened from, or when you
@@ -289,7 +273,7 @@ func (a *pickActions) Leave() error {
 
 // Remove runs once the picker has checked for uncommitted changes and you
 // confirmed the unpushed commits, which stay on the kept branch.
-func (a *pickActions) Remove(it *pick.Item) error {
+func (a *pickActions) Remove(it *view.Item) error {
 	return runWs(removeArgs(it)...)
 }
 
@@ -297,25 +281,20 @@ func (a *pickActions) Remove(it *pick.Item) error {
 // a record from the old layout says to run wisp migrate. --allow-unpushed,
 // not --force: remove checks again for uncommitted changes as it removes,
 // since an agent may have written some since you pressed x.
-func removeArgs(it *pick.Item) []string {
-	return []string{"remove", "--allow-unpushed", it.Key}
+func removeArgs(it *view.Item) []string {
+	return []string{"remove", "--allow-unpushed", it.Name}
 }
 
-func (a *pickActions) Archive(it *pick.Item) error {
-	return runWs("archive", it.Key)
+func (a *pickActions) Archive(it *view.Item) error {
+	return runWs("archive", it.Name)
 }
 
-// Rerun runs setup again for the item's worktrees that need it (failed
-// or stale), going on past one that errors, such as one whose failed
-// setup window is still open.
-func (a *pickActions) Rerun(it *pick.Item) error {
-	needs := func(w *task.Worktree) bool {
-		state, _ := setupStateOf(a.st, w)
-		stale, _ := setupruns.Stale(a.st, setupTarget(w))
-		return setupruns.WantsRerun(state, stale)
-	}
+// Rerun runs setup again for the item's worktrees that want it (failed,
+// died or stale, and not running), going on past one that errors, such as
+// one whose failed setup window is still open.
+func (a *pickActions) Rerun(it *view.Item) error {
 	var errs []error
-	for _, name := range setupNames(it, needs) {
+	for _, name := range setupNames(it) {
 		if err := runWs("setup", name); err != nil {
 			errs = append(errs, err)
 		}
@@ -324,13 +303,14 @@ func (a *pickActions) Rerun(it *pick.Item) error {
 }
 
 // setupNames are the addresses (<task>/<repo>) of the item's worktrees
-// that need setup again, or of all of them when none does.
-func setupNames(it *pick.Item, needs func(*task.Worktree) bool) []string {
+// whose setup wants rerunning (RepoRow.Setup.Rerun), or of all of them
+// when none does.
+func setupNames(it *view.Item) []string {
 	var all, some []string
 	for _, r := range it.Repos {
-		all = append(all, r.Worktree.Address())
-		if needs(r.Worktree) {
-			some = append(some, r.Worktree.Address())
+		all = append(all, r.Address)
+		if r.Setup.Rerun {
+			some = append(some, r.Address)
 		}
 	}
 	if len(some) > 0 {
@@ -342,28 +322,29 @@ func setupNames(it *pick.Item, needs func(*task.Worktree) bool) []string {
 // Create makes a task called name with the repo of the selected item's
 // first worktree (or adds it to the task of that name), running wisp add
 // from the repo's main checkout, then switches to the task.
-func (a *pickActions) Create(from *pick.Item, name string) error {
-	wt := from.Repos[0].Worktree.Path
+func (a *pickActions) Create(from *view.Item, name string) error {
+	wt := from.Repos[0].Path
 	dir, err := repo.FindMainCheckout(wt)
 	if err != nil {
-		return fmt.Errorf("finding %s's repo: %v", from.Key, err)
+		return fmt.Errorf("finding %s's repo: %v", from.Name, err)
 	}
 	if out, err := process.RunSelfIn(dir, "add", "--no-attach", name); err != nil {
 		return fmt.Errorf("creating %s: %s", name, lastLine(string(out)))
 	}
-	return a.Switch(&pick.Item{Key: name, Live: true}, "")
+	// wisp add names the new task's session after it.
+	return a.Switch(&view.Item{Name: name, Session: name, Live: true}, "")
 }
 
-func (a *pickActions) Unsaved(it *pick.Item) (dirty, unpushed int, err error) {
+func (a *pickActions) Unsaved(it *view.Item) (dirty, unpushed int, err error) {
 	for _, r := range it.Repos {
-		if !worktree.IsWorktree(r.Worktree.Path) {
-			continue // gone: nothing to lose, as wisp remove sees it
+		if r.Gone {
+			continue // nothing to lose, as wisp remove sees it
 		}
-		d, u, err := gitUnsaved(r.Worktree.Path)
+		d, u, err := gitUnsaved(r.Path)
 		if err != nil {
 			return 0, 0, err
 		}
-		if u > 0 && !onBranch(r.Worktree.Path) {
+		if u > 0 && !onBranch(r.Path) {
 			// The confirm would say the branch keeps them; none does.
 			return 0, 0, pick.Refusal(fmt.Sprintf("has %d %s on a detached HEAD, which no branch keeps", u, plural(u, "commit", "commits")))
 		}

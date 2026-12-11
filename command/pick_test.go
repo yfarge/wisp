@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -8,19 +9,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"wisp/config"
+	"wisp/lib/domain-orchestration/view"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/pick"
 )
 
-func taskItem() *pick.Item {
-	it := &pick.Item{Key: "ENG-1"}
+// taskItem is task ENG-1 with repos backend and frontend, as Assemble
+// makes it.
+func taskItem() *view.Item {
+	it := &view.Item{Name: "ENG-1", Session: "ENG-1"}
 	for _, w := range taskMembers() {
-		it.Repos = append(it.Repos, pick.Repo{Worktree: w})
+		it.Repos = append(it.Repos, view.RepoRow{Repo: w.RepoName, Address: w.Address(), Path: w.Path})
 	}
 	return it
 }
@@ -31,21 +36,22 @@ func TestThePickerRemovesATaskWhole(t *testing.T) {
 	}
 	// A record from the old layout is its own task, named repo/name: remove
 	// finds it, and says to migrate it.
-	old := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Worktree: taskMembers()[0]}}}
-	old.Repos[0].Worktree.InTask = false
+	old := &view.Item{Name: "backend/feat", Session: "backend/feat", Repos: []view.RepoRow{{Repo: "backend", OldLayout: true}}}
 	if got, want := removeArgs(old), []string{"remove", "--allow-unpushed", "backend/feat"}; !slices.Equal(got, want) {
 		t.Errorf("old layout: %q, want %q", got, want)
 	}
 }
 
-func TestThePickerRerunsSetupForTheReposThatNeedIt(t *testing.T) {
-	frontendOnly := func(w *task.Worktree) bool { return w.RepoName == "frontend" }
-	if got, want := setupNames(taskItem(), frontendOnly), []string{"ENG-1/frontend"}; !slices.Equal(got, want) {
+// s reruns setup for the repos whose setup wants it (runs.WantsRerun, in
+// RepoRow.Setup.Rerun), or for every repo when none does.
+func TestRerunAsksForTheReposThatWantIt(t *testing.T) {
+	it := taskItem()
+	it.Repos[1].Setup.Rerun = true
+	if got, want := setupNames(it), []string{"ENG-1/frontend"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
-	none := func(*task.Worktree) bool { return false }
-	if got, want := setupNames(taskItem(), none), []string{"ENG-1/backend", "ENG-1/frontend"}; !slices.Equal(got, want) {
-		t.Errorf("with none needing it: %q, want every repo, %q", got, want)
+	if got, want := setupNames(taskItem()), []string{"ENG-1/backend", "ENG-1/frontend"}; !slices.Equal(got, want) {
+		t.Errorf("with none wanting it: %q, want every repo, %q", got, want)
 	}
 }
 
@@ -136,6 +142,8 @@ func TestEscAfterRemovingTheSessionYouCameFromGoesToTheOneBefore(t *testing.T) {
 	}
 }
 
+// The picker's setup badges come from RepoRow.Setup, which Gather and
+// Assemble make from the run, its window and the setup lock.
 func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
@@ -152,23 +160,24 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := func() pick.SetupState {
-		a := &pickActions{st: st, cache: map[worktree.ID]setupCache{}}
-		return a.setupState(w)
+	// A Composer of its own each time: one keeps the setup lock it read
+	// for 3 seconds.
+	state := func() view.SetupRow {
+		t.Helper()
+		return sandboxItem(t, s, st, "feat").Repos[0].Setup
 	}
-	failed := func() bool { return state().Failed }
 
 	id, _, err := beginSetupRun(st, w)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.tmux("new-window", "-d", "-t", "="+w.SessionName()+":", "-n", setupWindowName(w))
-	if failed() || !state().Running {
-		t.Errorf("a setup still running in its window: %+v, want running", state())
+	if got := state(); got.State != "running" || !got.Running || got.Failed {
+		t.Errorf("a setup still running in its window: %+v, want running", got)
 	}
 	s.tmux("kill-window", "-t", "="+w.SessionName()+":"+setupWindowName(w))
-	if !failed() {
-		t.Error("a setup whose window went without finishing doesn't count as failed")
+	if got := state(); got.State != "died" || !got.Failed {
+		t.Errorf("a setup whose window went without finishing: %+v, want died, counted as failed", got)
 	}
 	// wisp setup on a worktree with no session runs in a terminal, with
 	// no window, holding the setup lock.
@@ -176,24 +185,43 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if failed() || !state().Running {
-		t.Errorf("a setup running in a terminal: %+v, want running", state())
+	if got := state(); got.State != "running" || !got.Running || got.Failed {
+		t.Errorf("a setup running in a terminal: %+v, want running", got)
 	}
 	release()
 	if _, err := setupruns.Execute(st, id, []string{"exit 3"}, scripts.Env{}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if !failed() {
-		t.Error("a failed setup doesn't count as failed")
+	if got := state(); got.State != "failed" || !got.Failed || !got.Rerun {
+		t.Errorf("a setup that exited 3: %+v, want failed, to rerun", got)
 	}
+}
+
+// sandboxItem is the Item a fresh Gather and Assemble make of the sandbox
+// task called name.
+func sandboxItem(t *testing.T, s *sandbox, st *sqlite.Store, name string) view.Item {
+	t.Helper()
+	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := view.New(st, cfg.TasksDir).Gather(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range view.Assemble(f, time.Now()) {
+		if it.Name == name {
+			return it
+		}
+	}
+	t.Fatalf("no task %s", name)
+	return view.Item{}
 }
 
 // wisp remove doesn't ask git about a worktree that's gone, and nor does
 // the picker.
 func TestThePickerCanRemoveAWorktreeWhoseWorktreeIsGone(t *testing.T) {
-	gone := taskMembers()[0]
-	gone.Path = filepath.Join(t.TempDir(), "gone")
-	it := &pick.Item{Key: "backend/gone", Repos: []pick.Repo{{Worktree: gone}}}
+	it := &view.Item{Name: "gone", Repos: []view.RepoRow{{Repo: "backend", Path: filepath.Join(t.TempDir(), "gone"), Gone: true}}}
 	if _, _, err := (&pickActions{}).Unsaved(it); err != nil {
 		t.Errorf("Unsaved: %v", err)
 	}
@@ -286,8 +314,7 @@ func TestThePickerRefusesToRemoveCommitsOnADetachedHead(t *testing.T) {
 	clone := s.repo("backend")
 	s.run(clone, "git", "checkout", "-q", "--detach")
 	s.run(clone, "git", "commit", "-q", "--allow-empty", "-m", "on no branch")
-	w := &task.Worktree{Name: "feat", RepoName: "backend", Path: clone}
-	it := &pick.Item{Key: "backend/feat", Repos: []pick.Repo{{Worktree: w}}}
+	it := &view.Item{Name: "feat", Repos: []view.RepoRow{{Repo: "backend", Path: clone}}}
 
 	_, _, err := (&pickActions{}).Unsaved(it)
 	var why pick.Refusal

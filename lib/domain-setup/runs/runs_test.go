@@ -140,16 +140,31 @@ func TestExecuteRunsBehindTheExecPrefix(t *testing.T) {
 	}
 }
 
+// stale reads the worktree's last success and its lockfiles now, as the
+// composer does, and asks StaleFrom.
+func (f *fixture) stale(t *testing.T) bool {
+	t.Helper()
+	success, err := LatestSuccessFor(f.st.DB, []worktree.ID{f.ws.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last *Run
+	if r, ok := success[f.ws.ID]; ok {
+		last = &r
+	}
+	return StaleFrom(last, LockfileHashes(f.ws.Path))
+}
+
 func TestStaleWhenALockfileChangesAfterSuccess(t *testing.T) {
 	f := newFixture(t)
 	f.write(t, "pnpm-lock.yaml", "lock v1")
 	f.run(t, "", "true")
 
-	if stale, _ := Stale(f.st, f.ws); stale {
+	if f.stale(t) {
 		t.Error("stale right after a successful run")
 	}
 	f.write(t, "pnpm-lock.yaml", "lock v2")
-	if stale, _ := Stale(f.st, f.ws); !stale {
+	if !f.stale(t) {
 		t.Error("not stale after pnpm-lock.yaml changed")
 	}
 }
@@ -157,7 +172,7 @@ func TestStaleWhenALockfileChangesAfterSuccess(t *testing.T) {
 func TestNotStaleWithoutASuccessfulRun(t *testing.T) {
 	f := newFixture(t)
 	f.write(t, "uv.lock", "x")
-	if stale, _ := Stale(f.st, f.ws); stale {
+	if f.stale(t) {
 		t.Error("stale with no runs at all")
 	}
 }

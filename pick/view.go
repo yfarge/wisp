@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-status/status"
 )
 
@@ -78,7 +79,7 @@ func (m *Model) listWidth() int {
 		if r.it == nil {
 			continue
 		}
-		need = max(need, lipgloss.Width(r.it.Key)+9+2*r.depth) // icon, indent, name, age
+		need = max(need, lipgloss.Width(r.it.Name)+9+2*r.depth) // icon, indent, name, age
 		if text, _ := aboutOrFallback(r.it); text != "" {
 			need = max(need, lipgloss.Width(oneLine(text))+4+2*r.depth) // indent, outcome
 		}
@@ -114,18 +115,18 @@ func (m *Model) viewList(lw, h int) string {
 			line = dim.Render(fmt.Sprintf(" ─ %d more (. to show)", r.more))
 		default:
 			it := r.it
-			ico := icon(it.Status(), "")
+			ico := icon(attention(it), "")
 			if len(it.Agents) > 0 {
-				ico = icon(it.Status(), it.Agents[0].Reason)
+				ico = icon(attention(it), it.Agents[0].Reason)
 			}
 			if it.Archived {
 				ico = dim.Render("▫")
 			}
-			name := it.Key
+			name := it.Name
 			if j := strings.Index(name, "/"); j >= 0 {
 				name = dim.Render(name[:j+1]) + name[j+1:]
 			}
-			when := ago(it.Since(), now)
+			when := ago(it.Since, now)
 			if it.Dormant && !it.Archived {
 				when = "☾" + when
 			}
@@ -136,8 +137,8 @@ func (m *Model) viewList(lw, h int) string {
 			// The outcome (or, with none, the first agent's title) is a
 			// second line under the name, so a long name doesn't crowd
 			// it out. A row with neither stays one line.
-			if it.Done != "" {
-				second = "   " + indent + accent.Render(trunc(oneLine("ready to remove: "+it.Done), lw-4-2*r.depth))
+			if it.DoneReason != "" {
+				second = "   " + indent + accent.Render(trunc(oneLine("ready to remove: "+it.DoneReason), lw-4-2*r.depth))
 			} else if text, dimmed := aboutOrFallback(it); text != "" {
 				text = trunc(oneLine(text), lw-4-2*r.depth)
 				if dimmed {
@@ -192,8 +193,8 @@ func (m *Model) viewDetail(rw, h int) string {
 		r = append(r, dim.Render("Enter or . shows tasks with no session, and archived ones."))
 	case it == nil:
 	default:
-		s := it.Status()
-		head := bold.Render(it.Key) + "  "
+		s := attention(it)
+		head := bold.Render(it.Name) + "  "
 		switch {
 		case it.Archived:
 			head += dim.Render("archived")
@@ -210,13 +211,13 @@ func (m *Model) viewDetail(rw, h int) string {
 			head += dim.Render("  ☾ dormant")
 		}
 		r = append(r, head)
-		if it.Done != "" {
-			r = append(r, accent.Render(trunc(oneLine("ready to remove: "+it.Done), rw-len(" · "+ago(it.DoneAt, now))))+dim.Render(" · "+ago(it.DoneAt, now)))
+		if it.DoneReason != "" {
+			r = append(r, accent.Render(trunc(oneLine("ready to remove: "+it.DoneReason), rw-len(" · "+ago(it.DoneAt, now))))+dim.Render(" · "+ago(it.DoneAt, now)))
 		}
 		for _, repo := range it.Repos {
-			line := dim.Render(pad(repo.Worktree.RepoName, 10)) + " " + trunc(repo.Branch, rw-26)
+			line := dim.Render(pad(repo.Repo, 10)) + " " + trunc(repo.Branch, rw-26)
 			// Each repo's own setup: a task's repos set up separately.
-			setup := m.opt.SetupState(repo.Worktree)
+			setup := repo.Setup
 			switch {
 			case repo.Gone:
 				line += "  " + statusStyle(status.NeedsYou).Render("worktree gone")
@@ -236,7 +237,7 @@ func (m *Model) viewDetail(rw, h int) string {
 		switch {
 		case m.agentFilter != "" && len(as) == 0:
 			r = append(r, "", dim.Render("No agent here matches \""+m.agentFilter+"\"."))
-		case !it.canStart():
+		case !canStart(it):
 			r = append(r, "", dim.Render("Its worktree is gone, so it can't start. x removes it."))
 		case it.Archived:
 			r = append(r, "", dim.Render("Archived. Enter resumes it."))
@@ -255,22 +256,23 @@ func (m *Model) viewDetail(rw, h int) string {
 			if title == "" {
 				title, window = a.Window, ""
 			}
-			when := describe(a.Status) + " " + ago(a.Since, now)
-			if a.Status == status.NeedsYou {
+			as := status.Status(a.Status)
+			when := describe(as) + " " + ago(a.Since, now)
+			if as == status.NeedsYou {
 				when = "waiting " + ago(a.Since, now)
 			}
 			marker := "  "
 			if chosen {
 				marker = "▶ "
 			}
-			line := marker + icon(a.Status, a.Reason) + " " + bold.Render(trunc(title, rw-len(when)-len(window)-8)) + dim.Render(window)
-			line += strings.Repeat(" ", max(1, rw-lipgloss.Width(line)-len(when))) + statusStyle(a.Status).Render(when)
+			line := marker + icon(as, a.Reason) + " " + bold.Render(trunc(title, rw-len(when)-len(window)-8)) + dim.Render(window)
+			line += strings.Repeat(" ", max(1, rw-lipgloss.Width(line)-len(when))) + statusStyle(as).Render(when)
 			if chosen {
 				line = highlight(selBg, line, rw)
 			}
 			r = append(r, line)
-			if a.Status == status.NeedsYou && a.Reason != "" {
-				r = append(r, "    "+statusStyle(a.Status).Render("→ "+a.Reason))
+			if as == status.NeedsYou && a.Reason != "" {
+				r = append(r, "    "+statusStyle(as).Render("→ "+a.Reason))
 			}
 			switch {
 			case a.Recap != "":
@@ -302,15 +304,15 @@ func (m *Model) bottomLine() string {
 		if n := m.confirmUnpushed; n > 0 {
 			branch = fmt.Sprintf("the branch stays, with %d unpushed %s", n, plural(n, "commit", "commits"))
 		}
-		head, tail := " remove "+m.confirm.Key+"?", " its worktree and session go; "+branch+"  [y/N]"
+		head, tail := " remove "+m.confirm.Name+"?", " its worktree and session go; "+branch+"  [y/N]"
 		// The reason is cut first, so [y/N] stays in view; with no room
 		// for any of it, it goes.
-		if room := m.w - lipgloss.Width(head+" ready: ;"+tail); m.confirm.Done != "" && room > 1 {
-			head += " ready: " + trunc(oneLine(m.confirm.Done), room) + ";"
+		if room := m.w - lipgloss.Width(head+" ready: ;"+tail); m.confirm.DoneReason != "" && room > 1 {
+			head += " ready: " + trunc(oneLine(m.confirm.DoneReason), room) + ";"
 		}
 		return trunc(warn.Render(head+tail), m.w)
 	case m.creating != nil:
-		return trunc(dim.Render(" new task in "+m.creating.Repos[0].Worktree.RepoName+": ")+m.name+"█", m.w)
+		return trunc(dim.Render(" new task in "+m.creating.Repos[0].Repo+": ")+m.name+"█", m.w)
 	case m.typingAgents:
 		return trunc(dim.Render(" filter agents: ")+m.agentFilter+"█", m.w)
 	case m.typing:
@@ -334,7 +336,7 @@ func (m *Model) bottomLine() string {
 		case m.sel == moreRow:
 			keys = append(keys, "enter show all")
 		case it == nil:
-		case !it.canStart():
+		case !canStart(it):
 			keys = append(keys, "x remove")
 		case it.Archived:
 			keys = append(keys, "enter resume")
@@ -344,7 +346,7 @@ func (m *Model) bottomLine() string {
 			keys = append(keys, "enter switch")
 		}
 		if it != nil {
-			if it.canRerunSetup() && m.needsSetup(it) {
+			if canRerunSetup(it) && needsSetup(it) {
 				keys = append(keys, "s rerun setup")
 			}
 			if len(it.Agents) > 0 {
@@ -382,15 +384,21 @@ func (m *Model) bottomLine() string {
 	return trunc(" "+left+strings.Repeat(" ", gap)+right, m.w)
 }
 
-// needsSetup reports whether any of the item's repos has setup that failed
-// or went stale.
-func (m *Model) needsSetup(it *Item) bool {
+// needsSetup reports whether any of the item's repos wants its setup
+// rerun: it failed, died or went stale, and isn't running (Decision 13).
+func needsSetup(it *view.Item) bool {
 	for _, r := range it.Repos {
-		if s := m.opt.SetupState(r.Worktree); s.Failed || s.Stale {
+		if r.Setup.Rerun {
 			return true
 		}
 	}
 	return false
+}
+
+// aboutOrFallback is the text the list shows after a task's name: its
+// outcome line, or with none the first agent's conversation title, dimmed.
+func aboutOrFallback(it *view.Item) (text string, dimmed bool) {
+	return it.Line, it.LineIsTitle
 }
 
 func helpText() string {

@@ -819,7 +819,7 @@ exit 0
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
- enter switch · s rerun setup · n next waiting · / filter · . hide sessionless                                                                ? keys · esc back
+ enter switch · n next waiting · / filter · . hide sessionless                                                                                ? keys · esc back
 (no trailing newline)
 --- stderr
 === picker: M selected

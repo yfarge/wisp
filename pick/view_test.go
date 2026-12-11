@@ -1,12 +1,14 @@
 package pick
 
 import (
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-status/status"
 )
 
@@ -21,8 +23,9 @@ func rowWith(m *Model, text string) string {
 
 func TestPickerRowShowsTheOutcomeAfterTheName(t *testing.T) { // under it, on the row's second line
 	it := item("feat", true, agent("1", status.Working, time.Minute))
-	it.About = "Retire the exclusion"
-	m, _ := newModel(t, []*Item{it}, nil)
+	it.Outcome = "Retire the exclusion"
+	settle(&it)
+	m, _ := newModel(t, []view.Item{it})
 	lines := listText(m)
 	name, outcome := -1, -1
 	for i, l := range lines {
@@ -40,14 +43,15 @@ func TestPickerRowShowsTheOutcomeAfterTheName(t *testing.T) { // under it, on th
 
 func TestPickerRowFallsBackToTheAgentTitleDimmed(t *testing.T) {
 	it := item("feat", true, agent("1", status.Working, time.Minute))
-	if text, dimmed := aboutOrFallback(it); text != "title 1" || !dimmed {
+	if text, dimmed := aboutOrFallback(&it); text != "title 1" || !dimmed {
 		t.Errorf("fallback = %q, %v, want the first agent's title, dimmed", text, dimmed)
 	}
-	it.About = "Mine"
-	if text, dimmed := aboutOrFallback(it); text != "Mine" || dimmed {
+	it.Outcome = "Mine"
+	settle(&it)
+	if text, dimmed := aboutOrFallback(&it); text != "Mine" || dimmed {
 		t.Errorf("with an outcome: %q, %v", text, dimmed)
 	}
-	m, _ := newModel(t, []*Item{item("feat", true, agent("1", status.Working, time.Minute))}, nil)
+	m, _ := newModel(t, []view.Item{item("feat", true, agent("1", status.Working, time.Minute))})
 	if rowWith(m, "title 1") == "" {
 		t.Errorf("want the first agent's title under the name:\n%s", strings.Join(listText(m), "\n"))
 	}
@@ -55,9 +59,10 @@ func TestPickerRowFallsBackToTheAgentTitleDimmed(t *testing.T) {
 
 func TestPickerSearchMatchesTheOutcome(t *testing.T) {
 	a := item("feat", true)
-	a.About = "Retire the exclusion"
+	a.Outcome = "Retire the exclusion"
+	settle(&a)
 	b := item("other", true)
-	m, _ := newModel(t, []*Item{a, b}, nil)
+	m, _ := newModel(t, []view.Item{a, b})
 	press(m, "/")
 	typed(m, "exclusion")
 	if rowWith(m, "feat") == "" || rowWith(m, "other") != "" {
@@ -69,8 +74,9 @@ func TestPickerSearchMatchesTheOutcome(t *testing.T) {
 // the other half.
 func TestALongOutcomeIsTruncatedToTheRow(t *testing.T) {
 	it := item("feat", true, agent("1", status.Working, time.Minute))
-	it.About = strings.Repeat("long ", 40)
-	m, _ := newModel(t, []*Item{it}, nil) // 120 columns
+	it.Outcome = strings.Repeat("long ", 40)
+	settle(&it)
+	m, _ := newModel(t, []view.Item{it}) // 120 columns
 	lines := listText(m)
 	for _, l := range lines[:len(lines)-1] { // not the bottom line
 		if len([]rune(l)) > 60 {
@@ -83,10 +89,11 @@ func TestALongOutcomeIsTruncatedToTheRow(t *testing.T) {
 // 80 characters) on one line.
 func TestTheListWidensToFitTheLongestOutcome(t *testing.T) {
 	it := item("feat", true, agent("1", status.Working, time.Minute))
-	it.About = "Stop big-export timeouts, show progress bar · PR #41270 open, building UI" // 73
-	m, _ := newModel(t, []*Item{it}, nil)
+	it.Outcome = "Stop big-export timeouts, show progress bar · PR #41270 open, building UI" // 73
+	settle(&it)
+	m, _ := newModel(t, []view.Item{it})
 	m.Update(tea.WindowSizeMsg{Width: 196, Height: 30})
-	if rowWith(m, it.About) == "" {
+	if rowWith(m, it.Outcome) == "" {
 		t.Errorf("the outcome isn't shown whole at 196 columns:\n%s", strings.Join(listText(m), "\n"))
 	}
 }
@@ -94,8 +101,9 @@ func TestTheListWidensToFitTheLongestOutcome(t *testing.T) {
 // Short outcomes leave the list at its usual width, not a narrow one.
 func TestShortOutcomesKeepTheUsualListWidth(t *testing.T) {
 	it := item("feat", true, agent("1", status.Working, time.Minute))
-	it.About = "Fix it"
-	m, _ := newModel(t, []*Item{it}, nil) // 120 columns: the usual width is 34
+	it.Outcome = "Fix it"
+	settle(&it)
+	m, _ := newModel(t, []view.Item{it}) // 120 columns: the usual width is 34
 	if got := m.listWidth(); got != 34 {
 		t.Errorf("list width = %d, want 34", got)
 	}
@@ -103,8 +111,9 @@ func TestShortOutcomesKeepTheUsualListWidth(t *testing.T) {
 
 func TestTheOutcomeIsReadableAtNormalWidthWithARealisticName(t *testing.T) {
 	it := item("ENG-3794-exclude", true, agent("1", status.Working, time.Minute))
-	it.About = "Retire the exclusion"
-	m, _ := newModel(t, []*Item{it}, nil) // 120 columns
+	it.Outcome = "Retire the exclusion"
+	settle(&it)
+	m, _ := newModel(t, []view.Item{it}) // 120 columns
 	if line := rowWith(m, "Retire the exclusion"); line == "" {
 		t.Errorf("the outcome isn't shown whole at 120 columns:\n%s", strings.Join(listText(m), "\n"))
 	}
@@ -112,20 +121,21 @@ func TestTheOutcomeIsReadableAtNormalWidthWithARealisticName(t *testing.T) {
 
 func TestTheFallbackTitleShowsOnASecondLineToo(t *testing.T) {
 	it := item("ENG-3794-exclude", true, agent("1", status.Working, time.Minute))
-	m, _ := newModel(t, []*Item{it}, nil)
+	m, _ := newModel(t, []view.Item{it})
 	if rowWith(m, "title 1") == "" {
 		t.Errorf("the agent's title isn't shown:\n%s", strings.Join(listText(m), "\n"))
 	}
 }
 
 func TestTheSelectedTwoLineRowStaysInViewWhenScrolling(t *testing.T) {
-	var items []*Item
+	var items []view.Item
 	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
 		it := item("task-"+n, true, agent(n, status.Working, time.Minute))
-		it.About = "outcome of " + n
+		it.Outcome = "outcome of " + n
+		settle(&it)
 		items = append(items, it)
 	}
-	m, _ := newModel(t, items, nil)
+	m, _ := newModel(t, items)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 9}) // room for about 4 rows of two lines
 	for i := 0; i < len(items)-1; i++ {
 		press(m, "j")
@@ -136,13 +146,13 @@ func TestTheSelectedTwoLineRowStaysInViewWhenScrolling(t *testing.T) {
 }
 
 func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
-	m, _ := newModel(t, sample(), nil)
+	m, _ := newModel(t, sample())
 	for _, text := range []string{m.View(), helpText()} {
 		if strings.Contains(strings.ToLower(ansi.Strip(text)), "workspace") {
 			t.Errorf("the picker says workspace:\n%s", ansi.Strip(text))
 		}
 	}
-	empty, _ := newModel(t, nil, nil)
+	empty, _ := newModel(t, nil)
 	if strings.Contains(strings.ToLower(empty.View()), "workspace") {
 		t.Error("the empty picker says workspace")
 	}
@@ -151,10 +161,12 @@ func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 func TestViewIndentsASubTask(t *testing.T) {
 	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
 	c := nestedItem("C", "P", agent("c", status.Working, 5*time.Minute))
-	p.About, c.About = "parent outcome", "child outcome"
-	items := []*Item{p, c}
-	Sort(items)
-	m, _ := newModel(t, items, nil)
+	p.Outcome, c.Outcome = "parent outcome", "child outcome"
+	settle(&p)
+	settle(&c)
+	items := []view.Item{p, c}
+	items = sorted(items)
+	m, _ := newModel(t, items)
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
 	lines := listText(m)
 	pi, ci := -1, -1
@@ -186,10 +198,11 @@ func TestViewIndentsASubTask(t *testing.T) {
 func TestViewCutsALongSubTaskToTheList(t *testing.T) {
 	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
 	c := nestedItem("C-"+strings.Repeat("n", 70), "P", agent("c", status.Working, 5*time.Minute))
-	c.About = "child " + strings.Repeat("outcome ", 20)
-	items := []*Item{p, c}
-	Sort(items)
-	m, _ := newModel(t, items, nil)
+	c.Outcome = "child " + strings.Repeat("outcome ", 20)
+	settle(&c)
+	items := []view.Item{p, c}
+	items = sorted(items)
+	m, _ := newModel(t, items)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	lw := m.listWidth()
 	if lw != 40 {
@@ -219,9 +232,10 @@ func TestViewCutsALongSubTaskToTheList(t *testing.T) {
 
 func TestAMarkedTaskShowsWhyItsReady(t *testing.T) {
 	it := item("feat", true, agent("1", status.Working, time.Minute))
-	it.About = "Retire the exclusion"
-	it.Done, it.DoneAt = "the PR merged", now.Add(-2*time.Hour)
-	m, _ := newModel(t, []*Item{it}, nil)
+	it.Outcome = "Retire the exclusion"
+	settle(&it)
+	it.DoneReason, it.DoneAt = "the PR merged", now.Add(-2*time.Hour)
+	m, _ := newModel(t, []view.Item{it})
 	lines := listText(m)
 	name := -1
 	for i, l := range lines {
@@ -243,8 +257,8 @@ func TestAMarkedTaskShowsWhyItsReady(t *testing.T) {
 
 func TestConfirmingRemoveNamesTheReason(t *testing.T) {
 	it := item("feat", true)
-	it.Done, it.DoneAt = "the PR merged", now.Add(-time.Hour)
-	m, _ := newModel(t, []*Item{it}, nil)
+	it.DoneReason, it.DoneAt = "the PR merged", now.Add(-time.Hour)
+	m, _ := newModel(t, []view.Item{it})
 	press(m, "x")
 	want := " remove feat? ready: the PR merged; its worktree and session go; the branch stays  [y/N]"
 	if got := bottomLine(m); strings.TrimRight(got, " ") != want {
@@ -253,7 +267,7 @@ func TestConfirmingRemoveNamesTheReason(t *testing.T) {
 }
 
 func TestAnUnmarkedTasksConfirmationIsUnchanged(t *testing.T) {
-	m, _ := newModel(t, []*Item{item("feat", true)}, nil)
+	m, _ := newModel(t, []view.Item{item("feat", true)})
 	press(m, "x")
 	want := " remove feat? its worktree and session go; the branch stays  [y/N]"
 	if got := bottomLine(m); strings.TrimRight(got, " ") != want {
@@ -266,10 +280,10 @@ func TestAnUnmarkedTasksConfirmationIsUnchanged(t *testing.T) {
 func TestAMarkedSubTaskShowsWhyItsReadyIndented(t *testing.T) {
 	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
 	c := nestedItem("C", "P", agent("c", status.Working, 5*time.Minute))
-	c.Done, c.DoneAt = "merged "+strings.Repeat("reason ", 20), now.Add(-time.Hour)
-	items := []*Item{p, c}
-	Sort(items)
-	m, _ := newModel(t, items, nil)
+	c.DoneReason, c.DoneAt = "merged "+strings.Repeat("reason ", 20), now.Add(-time.Hour)
+	items := []view.Item{p, c}
+	items = sorted(items)
+	m, _ := newModel(t, items)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	lw := m.listWidth()
 	lines := listText(m)
@@ -291,8 +305,8 @@ func TestAMarkedSubTaskShowsWhyItsReadyIndented(t *testing.T) {
 // A long reason is cut so the confirmation still ends in [y/N].
 func TestConfirmingRemoveCutsALongReason(t *testing.T) {
 	it := item("feat", true)
-	it.Done, it.DoneAt = "the PR merged "+strings.Repeat("and more ", 30), now.Add(-time.Hour)
-	m, _ := newModel(t, []*Item{it}, nil)
+	it.DoneReason, it.DoneAt = "the PR merged "+strings.Repeat("and more ", 30), now.Add(-time.Hour)
+	m, _ := newModel(t, []view.Item{it})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	press(m, "x")
 	got := strings.TrimRight(bottomLine(m), " ")
