@@ -14,7 +14,13 @@
 // activity commits with its checkpoint. A checked or unchecked one is
 // marked started first; on resume a checked one is probed and an
 // unchecked one runs again. Failures with no code are tried again after
-// the backoff. A run parks, keeping its lock, when it can't go on by
-// itself; at an end state the engine clears its environment, releases its
-// lock and sweeps runs that ended more than 30 days ago.
+// the backoff. Before the pivot, or at it, a failure or a cancel undoes
+// the done activities in reverse; each undo checks first, and a conflict
+// parks the run rather than lose work. After the pivot a failure, or an
+// activity past its time limit, parks the run. The process's signals
+// (Signal) cancel, park or release the run after the current activity
+// (control.go); undo.go undoes. A run parks, keeping its lock, when it
+// can't go on by itself; at an end state the engine clears its
+// environment, releases its lock and sweeps runs that ended more than 30
+// days ago.
 package run

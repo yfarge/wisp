@@ -2,13 +2,17 @@
 package scripts
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestRunNoHooks(t *testing.T) {
@@ -271,5 +275,74 @@ func TestExitCode(t *testing.T) {
 	}
 	if _, ok := ExitCode(nil); ok {
 		t.Error("nil has no exit code")
+	}
+}
+
+// RunContext runs its script in a process group of its own. At the
+// deadline it ends that group, so a process the script started in the
+// background goes too. It never signals this test's own group.
+func TestRunContextEndsItsGroupAtTheDeadline(t *testing.T) {
+	dir := t.TempDir()
+	script := `sleep 30 & echo $! > bg; ps -o pgid= -p $$ | tr -d ' ' > pgid; echo $$ > sh; wait`
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	err := RunContext(ctx, "teardown", []string{script}, nil, dir, Env{Name: "test"})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), "teardown command failed") {
+		t.Errorf("RunContext = %v, want a teardown failure wrapping the deadline", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("RunContext took %v; want it to end at the deadline", took)
+	}
+	pids := map[string]int{}
+	for _, name := range []string{"bg", "pgid", "sh"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("the script didn't write %s before its deadline: %v", name, err)
+		}
+		if pids[name], err = strconv.Atoi(strings.TrimSpace(string(b))); err != nil {
+			t.Fatalf("%s = %q: %v", name, b, err)
+		}
+	}
+	if pids["pgid"] != pids["sh"] || pids["pgid"] == syscall.Getpgrp() {
+		t.Errorf("the script's group is %d (its pid %d, this test's group %d); want a group of its own",
+			pids["pgid"], pids["sh"], syscall.Getpgrp())
+	}
+	for _, name := range []string{"sh", "bg"} {
+		if !gone(t, pids[name]) {
+			t.Errorf("%s (pid %d) still runs after the deadline", name, pids[name])
+		}
+	}
+}
+
+// gone waits up to 5s for pid to be gone; a zombie counts as gone.
+func gone(t *testing.T, pid int) bool {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil || strings.HasPrefix(strings.TrimSpace(string(out)), "Z") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRunContextRunsLikeRunWithNoInput(t *testing.T) {
+	dir := t.TempDir()
+	global := []string{"cat > stdin; echo global >> order"}
+	repo := []string{`echo "$WISP_NAME" >> order`, "exit 3", "touch never"}
+	err := RunContext(context.Background(), "teardown", global, repo, dir, Env{Name: "test"})
+	if want := "teardown command failed (exit 3): exit status 3"; err == nil || err.Error() != want {
+		t.Errorf("RunContext = %v, want %q", err, want)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "order")); string(b) != "global\ntest\n" {
+		t.Errorf("order = %q, want global then repo", b)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "stdin")); err != nil || len(b) != 0 {
+		t.Errorf("stdin read %q, %v; want nothing", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "never")); err == nil {
+		t.Error("a command ran after one failed")
 	}
 }

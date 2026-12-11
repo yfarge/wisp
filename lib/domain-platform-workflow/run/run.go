@@ -227,3 +227,32 @@ func end(tx *sql.Tx, id ID, epoch int64, state State, errText string, at time.Ti
 	})
 	return n > 0, err
 }
+
+// startUndo puts the run at epoch into undoing. cancelled says it ends
+// cancelled rather than failed; errText is a failure's error ("" for
+// none). false means the run was lost.
+func startUndo(tx *sql.Tx, id ID, epoch int64, cancelled bool, errText string, at time.Time) (bool, error) {
+	n, err := db.New(tx).UndoRun(background, db.UndoRunParams{
+		Cancel: cancelled, Error: sqlite.NullText(errText), UpdatedAt: sqlite.Stamp(at), ID: string(id), Epoch: epoch,
+	})
+	return n > 0, err
+}
+
+// release leaves the run at epoch with no owner, in its state, keeping
+// its lock. false means the run was lost.
+func release(tx *sql.Tx, id ID, epoch int64, at time.Time) (bool, error) {
+	n, err := db.New(tx).ReleaseRun(background, db.ReleaseRunParams{UpdatedAt: sqlite.Stamp(at), ID: string(id), Epoch: epoch})
+	return n > 0, err
+}
+
+// requestCancel marks an unfinished run to be cancelled; false means it
+// has ended (or is gone).
+func requestCancel(q sqlite.Execer, id ID) (bool, error) {
+	n, err := db.New(q).RequestCancel(background, string(id))
+	return n > 0, err
+}
+
+// cancelRequested reports whether the run is marked to be cancelled.
+func cancelRequested(q sqlite.Tx, id ID) (bool, error) {
+	return db.New(q).CancelRequested(background, string(id))
+}

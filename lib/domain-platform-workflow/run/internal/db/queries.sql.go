@@ -10,6 +10,17 @@ import (
 	"database/sql"
 )
 
+const cancelRequested = `-- name: CancelRequested :one
+SELECT cancel FROM workflow_run WHERE id = ?1
+`
+
+func (q *Queries) CancelRequested(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, cancelRequested, id)
+	var cancel bool
+	err := row.Scan(&cancel)
+	return cancel, err
+}
+
 const checkpointRun = `-- name: CheckpointRun :execrows
 UPDATE workflow_run SET updated_at = ?1 WHERE id = ?2 AND epoch = ?3
 `
@@ -31,8 +42,9 @@ func (q *Queries) CheckpointRun(ctx context.Context, arg CheckpointRunParams) (i
 const claimRun = `-- name: ClaimRun :execrows
 
 UPDATE workflow_run SET epoch = epoch + 1, owner_pid = ?1, owner_started = ?2,
+  cancel = CASE WHEN state = 'parked' THEN 0 ELSE cancel END,
   state = ?3, reason = NULL, updated_at = ?4
-WHERE id = ?5 AND epoch = ?6
+WHERE id = ?5 AND epoch = ?6 AND ended_at IS NULL
 `
 
 type ClaimRunParams struct {
@@ -47,7 +59,8 @@ type ClaimRunParams struct {
 // Every write the engine makes after claiming a run carries its epoch:
 // a write that changes no row means another process took the run.
 // Claiming bumps the epoch, so the last claimant's writes are the only
-// ones that land.
+// ones that land. An ended run is never claimed. Claiming a parked run
+// forgets a cancel asked before it parked: resuming it goes on.
 func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, claimRun,
 		arg.OwnerPid,
@@ -233,6 +246,41 @@ func (q *Queries) ParkRun(ctx context.Context, arg ParkRunParams) (int64, error)
 	return result.RowsAffected()
 }
 
+const releaseRun = `-- name: ReleaseRun :execrows
+UPDATE workflow_run SET owner_pid = NULL, owner_started = NULL, updated_at = ?1
+WHERE id = ?2 AND epoch = ?3
+`
+
+type ReleaseRunParams struct {
+	UpdatedAt string
+	ID        string
+	Epoch     int64
+}
+
+// A released run keeps its state and its lock, with no owner: the next
+// process to need it finishes it.
+func (q *Queries) ReleaseRun(ctx context.Context, arg ReleaseRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseRun, arg.UpdatedAt, arg.ID, arg.Epoch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const requestCancel = `-- name: RequestCancel :execrows
+UPDATE workflow_run SET cancel = 1 WHERE id = ?1 AND ended_at IS NULL
+`
+
+// Asked by any process, not only the owner, so it carries no epoch; the
+// owner reads it between activities.
+func (q *Queries) RequestCancel(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requestCancel, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const runByDisplayID = `-- name: RunByDisplayID :many
 SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, error, makes_task, owner_pid, owner_started, epoch, cancel, started_at, updated_at, ended_at FROM workflow_run WHERE display_id = ?1
 `
@@ -338,6 +386,36 @@ DELETE FROM workflow_run WHERE ended_at IS NOT NULL AND ended_at < CAST(?1 AS TE
 // Stamps sort as text, so before is a time.
 func (q *Queries) SweepRuns(ctx context.Context, before string) (int64, error) {
 	result, err := q.db.ExecContext(ctx, sweepRuns, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const undoRun = `-- name: UndoRun :execrows
+UPDATE workflow_run SET state = 'undoing', cancel = ?1, error = ?2,
+  updated_at = ?3
+WHERE id = ?4 AND epoch = ?5
+`
+
+type UndoRunParams struct {
+	Cancel    bool
+	Error     sql.NullString
+	UpdatedAt string
+	ID        string
+	Epoch     int64
+}
+
+// Undoing keeps the owner. cancel says whether the run ends cancelled
+// (a cancel) or failed (a failure, whose error is kept).
+func (q *Queries) UndoRun(ctx context.Context, arg UndoRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, undoRun,
+		arg.Cancel,
+		arg.Error,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.Epoch,
+	)
 	if err != nil {
 		return 0, err
 	}

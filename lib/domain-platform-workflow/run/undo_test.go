@@ -1,0 +1,645 @@
+package run
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"testing"
+	"time"
+
+	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
+	"wisp/lib/common/probe"
+	"wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-platform-workflow/activity"
+)
+
+// tape records what a test workflow's activities did, in order.
+type tape struct{ did []string }
+
+func (t *tape) add(s string) { t.did = append(t.did, s) }
+
+// undoable is a checked activity that records its Do and its Undo; Undo
+// also checks it runs as a caller.
+func (t *tape) undoable(name string) activity.Def {
+	return activity.Def{Kind: activity.Checked,
+		Do: func(context.Context, activity.Call) (any, error) { t.add("do " + name); return nil, nil },
+		Probe: func(context.Context, activity.Call) (probe.Outcome, error) {
+			return probe.Unknown, nil
+		},
+		Undo: func(ctx context.Context, _ activity.Call) error {
+			if _, ok := actor.From(ctx); !ok {
+				return errors.New("undo ran with no caller")
+			}
+			t.add("undo " + name)
+			return nil
+		},
+	}
+}
+
+// executeSig executes run with sig as its signals.
+func (r *rig) executeSig(id ID, sig <-chan Signal) (Run, error) {
+	return r.engine().Execute(context.Background(), id, sig)
+}
+
+func (r *rig) lockHeld(id ID) bool {
+	r.t.Helper()
+	return r.count("SELECT count(*) FROM workflow_lock WHERE run_id = ?", string(id)) == 1
+}
+
+func TestAFailureBeforeThePivotUndoesInReverse(t *testing.T) {
+	tp := &tape{}
+	boom := errs.New(errs.Conflict, "the branch is taken")
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"),
+		"n": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { tp.add("do n"); return nil, nil }},
+		"b": tp.undoable("b"),
+		"c": {Kind: activity.Local,
+			Do: func(context.Context, activity.Call) (any, error) { tp.add("do c"); return nil, nil },
+			Undo: func(_ context.Context, c activity.Call) error {
+				tp.add("undo c")
+				_, err := c.Tx.Exec("INSERT INTO scratch (what) VALUES ('c undone')")
+				return err
+			}},
+		"d": {Kind: activity.Checked, Probe: checked(nil).Probe,
+			Do: func(context.Context, activity.Call) (any, error) { tp.add("do d"); return nil, boom }},
+		"e": tp.undoable("e"),
+	}})
+	r.sql("CREATE TABLE scratch (what TEXT)")
+	plan := steps("a", "n", "b", "c", "d", "e")
+	plan.Pivot = "e"
+	run := r.start("test", plan)
+
+	got, err := r.execute(run.ID)
+	if err != boom {
+		t.Errorf("Execute = %v, want d's error as it was", err)
+	}
+	want := []string{"do a", "do n", "do b", "do c", "do d", "undo c", "undo b", "undo a"}
+	if !reflect.DeepEqual(tp.did, want) {
+		t.Errorf("did %q\nwant %q", tp.did, want)
+	}
+	if got.State != Failed || got.Error != boom.Error() || got.EndedAt.IsZero() || r.lockHeld(run.ID) {
+		t.Errorf("run = %s (%q), ended %v, lock held %v; want failed with d's error, ended, the lock free",
+			got.State, got.Error, got.EndedAt, r.lockHeld(run.ID))
+	}
+	// n has nothing to undo, so it stays done.
+	wantStates := []activity.State{activity.Undone, activity.Done, activity.Undone, activity.Undone, activity.Failed, activity.Pending}
+	if !reflect.DeepEqual(states(got), wantStates) {
+		t.Errorf("activities = %v, want %v", states(got), wantStates)
+	}
+	if r.count("SELECT count(*) FROM scratch WHERE what = 'c undone'") != 1 {
+		t.Error("a local undo's write didn't commit")
+	}
+	if want := fmt.Sprintf("wisp: undid the test of T (run %s)\n", run.DisplayID); r.out.String() != want {
+		t.Errorf("printed %q, want %q", r.out, want)
+	}
+}
+
+// A run cut short while a checked activity was started: cancelling it
+// probes that activity, and undoes it only if it happened.
+func TestUndoProbesAStartedActivityFirst(t *testing.T) {
+	for _, c := range []struct {
+		outcome probe.Outcome
+		undid   []string
+		state   State
+	}{
+		{probe.Happened, []string{"undo b", "undo a"}, Cancelled},
+		{probe.NotHappened, []string{"undo a"}, Cancelled},
+		{probe.Unknown, nil, Parked},
+	} {
+		t.Run(c.outcome.String(), func(t *testing.T) {
+			tp := &tape{}
+			b := tp.undoable("b")
+			b.Probe = func(ctx context.Context, _ activity.Call) (probe.Outcome, error) {
+				if _, ok := actor.From(ctx); !ok {
+					t.Error("the probe ran with no caller")
+				}
+				return c.outcome, nil
+			}
+			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": tp.undoable("a"), "b": b}})
+			run := r.start("test", steps("a", "b"))
+			r.sql("UPDATE workflow_activity SET state = 'done', attempts = 1 WHERE run_id = ? AND seq = 1", string(run.ID))
+			r.crashed(run, 2)
+
+			got, err := r.engine().CancelParked(context.Background(), run.ID)
+			if !reflect.DeepEqual(tp.did, c.undid) {
+				t.Errorf("did %q, want %q", tp.did, c.undid)
+			}
+			if got.State != c.state {
+				t.Fatalf("state = %s (%v), want %s", got.State, err, c.state)
+			}
+			if c.state == Cancelled {
+				if err != nil || r.lockHeld(run.ID) || !got.Cancel {
+					t.Errorf("CancelParked = %v, lock held %v, cancel %v; want nil, the lock free, cancel set", err, r.lockHeld(run.ID), got.Cancel)
+				}
+				if want := []activity.State{activity.Undone, activity.Undone}; !reflect.DeepEqual(states(got), want) {
+					t.Errorf("activities = %v, want %v", states(got), want)
+				}
+				return
+			}
+			var p *ParkedError
+			if !errors.As(err, &p) || got.Reason != "couldn't tell whether b happened" || !r.lockHeld(run.ID) {
+				t.Errorf("CancelParked = %v, reason %q; want parked, couldn't tell, the lock held", err, got.Reason)
+			}
+		})
+	}
+}
+
+// A process cut short while undoing leaves the run undoing; the next one
+// to execute it goes on undoing, and ends it as it would have.
+func TestAnInterruptedUndoGoesOnUndoing(t *testing.T) {
+	for _, cancel := range []bool{true, false} {
+		t.Run(fmt.Sprint("cancel=", cancel), func(t *testing.T) {
+			tp := &tape{}
+			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+				"a": tp.undoable("a"), "b": tp.undoable("b"), "c": tp.undoable("c"),
+			}})
+			run := r.start("test", steps("a", "b", "c"))
+			r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
+			r.sql("UPDATE workflow_activity SET state = 'undone' WHERE run_id = ? AND seq = 2", string(run.ID))
+			r.sql("UPDATE workflow_activity SET state = 'failed', error = 'boom' WHERE run_id = ? AND seq = 3", string(run.ID))
+			r.sql("UPDATE workflow_run SET state = 'undoing', cancel = ?, error = ?, owner_pid = ?, owner_started = ?, epoch = 3 WHERE id = ?",
+				cancel, map[bool]any{true: nil, false: "boom"}[cancel], other.PID, other.Started, string(run.ID))
+
+			got, err := r.execute(run.ID)
+			if want := []string{"undo a"}; !reflect.DeepEqual(tp.did, want) {
+				t.Errorf("did %q, want %q", tp.did, want)
+			}
+			if cancel {
+				if !errors.Is(err, ErrCancelled) || got.State != Cancelled {
+					t.Errorf("Execute = %v, state %s; want ErrCancelled, cancelled", err, got.State)
+				}
+				return
+			}
+			if err == nil || err.Error() != "boom" || got.State != Failed || got.Error != "boom" {
+				t.Errorf("Execute = %v, state %s (%q); want the run's error, failed", err, got.State, got.Error)
+			}
+		})
+	}
+}
+
+func TestAnUndoThatFindsChangedStateParks(t *testing.T) {
+	tp := &tape{}
+	a := tp.undoable("a")
+	a.Undo = func(context.Context, activity.Call) error { return errs.New(errs.Conflict, "it has changes") }
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": a, "b": tp.undoable("b"),
+		"c": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, errs.New(errs.Conflict, "c failed") }},
+	}})
+	run := r.start("test", steps("a", "b", "c"))
+
+	got, err := r.execute(run.ID)
+	var p *ParkedError
+	if !errors.As(err, &p) || errs.CodeOf(err) != errs.Parked {
+		t.Fatalf("Execute = %v, want a *ParkedError", err)
+	}
+	reason := "undoing a would lose work: it has changes"
+	if got.State != Parked || got.Reason != reason || got.Owner != (Owner{}) || !r.lockHeld(run.ID) {
+		t.Errorf("run = %s (%q), owner %+v, lock held %v; want parked with %q, unowned, the lock held",
+			got.State, got.Reason, got.Owner, r.lockHeld(run.ID), reason)
+	}
+	if want := fmt.Sprintf("T: test parked at a: %s; wisp workflow show %s", reason, run.DisplayID); err.Error() != want {
+		t.Errorf("text = %q, want %q", err.Error(), want)
+	}
+	if want := []activity.State{activity.Done, activity.Undone, activity.Pending}; !reflect.DeepEqual(states(got), want) {
+		t.Errorf("activities = %v, want a kept done, b undone", states(got))
+	}
+}
+
+func TestAFailureAtThePivotIsUndone(t *testing.T) {
+	tp := &tape{}
+	boom := errs.New(errs.Conflict, "new work in the worktree")
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"),
+		"trash": {Kind: activity.Checked, Probe: checked(nil).Probe,
+			Do: func(context.Context, activity.Call) (any, error) { return nil, boom }},
+		"b": tp.undoable("b"),
+	}})
+	plan := steps("a", "trash", "b")
+	plan.Pivot = "trash"
+	run := r.start("test", plan)
+
+	got, err := r.execute(run.ID)
+	if err != boom || got.State != Failed || r.lockHeld(run.ID) {
+		t.Errorf("Execute = %v, state %s; want trash's error, failed, the lock free", err, got.State)
+	}
+	if want := []string{"do a", "undo a"}; !reflect.DeepEqual(tp.did, want) {
+		t.Errorf("did %q, want %q", tp.did, want)
+	}
+}
+
+func TestAFailureAfterThePivotParksAfterItsRetries(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		err   error
+		tries int
+	}{
+		{"uncoded", errors.New("disk full"), 3},
+		{"refused", errs.New(errs.RefusedForAgent, "not its task"), 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tp := &tape{}
+			tries := 0
+			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+				"a":       tp.undoable("a"),
+				"p":       tp.undoable("p"),
+				"records": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { tries++; return nil, c.err }},
+				"b":       tp.undoable("b"),
+			}})
+			plan := steps("a", "p", "records", "b")
+			plan.Pivot = "p"
+			run := r.start("test", plan)
+
+			got, err := r.execute(run.ID)
+			var p *ParkedError
+			if !errors.As(err, &p) {
+				t.Fatalf("Execute = %v, want a *ParkedError", err)
+			}
+			if want := fmt.Sprintf("T: test parked at records: %s; wisp workflow show %s", c.err, run.DisplayID); err.Error() != want {
+				t.Errorf("text = %q, want %q", err.Error(), want)
+			}
+			if tries != c.tries || len(*r.sleeps) != c.tries-1 {
+				t.Errorf("tried %d times, slept %v; want %d tries", tries, *r.sleeps, c.tries)
+			}
+			if got.State != Parked || got.Reason != c.err.Error() || !r.lockHeld(run.ID) {
+				t.Errorf("run = %s (%q); want parked with the error, the lock held", got.State, got.Reason)
+			}
+			if want := []string{"do a", "do p"}; !reflect.DeepEqual(tp.did, want) {
+				t.Errorf("did %q, want %q: nothing undone, b not run", tp.did, want)
+			}
+			if a := got.Activities[2]; a.State != activity.Pending || a.Error != c.err.Error() || a.Attempts != c.tries {
+				t.Errorf("records = %+v; want pending with its error after %d attempts", a, c.tries)
+			}
+		})
+	}
+}
+
+// four is a test workflow of four undoable activities, a to d, whose
+// Do sends signals while it runs: during[name] are sent, in order, on sig.
+func four(tp *tape, sig chan<- Signal, during map[string][]Signal) Workflow {
+	w := Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{}}
+	for _, name := range []string{"a", "b", "c", "d"} {
+		d := tp.undoable(name)
+		do := d.Do
+		d.Do = func(ctx context.Context, c activity.Call) (any, error) {
+			for _, s := range during[name] {
+				sig <- s
+			}
+			return do(ctx, c)
+		}
+		w.Activities[name] = d
+	}
+	return w
+}
+
+func TestCancelBeforeThePivot(t *testing.T) {
+	tp, sig := &tape{}, make(chan Signal)
+	r := newRig(t, four(tp, sig, map[string][]Signal{"b": {Cancel}}))
+	plan := steps("a", "b", "c", "d")
+	plan.Pivot = "d"
+	run := r.start("test", plan)
+
+	got, err := r.executeSig(run.ID, sig)
+	if !errors.Is(err, ErrCancelled) || errs.CodeOf(err) != errs.Internal {
+		t.Fatalf("Execute = %v, want ErrCancelled", err)
+	}
+	if want := "cancelled: test of T undone"; err.Error() != want {
+		t.Errorf("text = %q, want %q", err.Error(), want)
+	}
+	if want := []string{"do a", "do b", "undo b", "undo a"}; !reflect.DeepEqual(tp.did, want) {
+		t.Errorf("did %q, want %q", tp.did, want)
+	}
+	if got.State != Cancelled || !got.Cancel || r.lockHeld(run.ID) || got.EndedAt.IsZero() {
+		t.Errorf("run = %s, cancel %v, lock held %v; want cancelled, ended, the lock free", got.State, got.Cancel, r.lockHeld(run.ID))
+	}
+	if want := "wisp: cancelling: finishing b, then undoing\n"; r.out.String() != want {
+		t.Errorf("printed %q, want %q", r.out, want)
+	}
+}
+
+func TestCancelAtOrAfterThePivotFinishes(t *testing.T) {
+	for _, during := range []string{"c", "d"} {
+		t.Run("during "+during, func(t *testing.T) {
+			tp, sig := &tape{}, make(chan Signal)
+			r := newRig(t, four(tp, sig, map[string][]Signal{during: {Cancel}}))
+			plan := steps("a", "b", "c", "d")
+			plan.Pivot = "c"
+			run := r.start("test", plan)
+
+			got, err := r.executeSig(run.ID, sig)
+			if err != nil || got.State != Completed {
+				t.Fatalf("Execute = %v, state %s; want completed", err, got.State)
+			}
+			if want := []string{"do a", "do b", "do c", "do d"}; !reflect.DeepEqual(tp.did, want) {
+				t.Errorf("did %q, want %q", tp.did, want)
+			}
+			if want := "wisp: past the point of no return; finishing\n"; r.out.String() != want {
+				t.Errorf("printed %q, want %q", r.out, want)
+			}
+		})
+	}
+}
+
+func TestParkStopsAfterTheCurrentActivity(t *testing.T) {
+	for _, c := range []struct {
+		name, during, lines, at string
+	}{
+		{"before the pivot", "b",
+			"wisp: cancelling: finishing b, then undoing\n" +
+				"wisp: stopping after b; wisp workflow resume %[1]s goes on, wisp workflow cancel %[1]s undoes it\n", "c"},
+		{"at the pivot", "c",
+			"wisp: past the point of no return; finishing\n" +
+				"wisp: stopping after c; wisp workflow resume %[1]s goes on\n", "d"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tp, sig := &tape{}, make(chan Signal)
+			r := newRig(t, four(tp, sig, map[string][]Signal{c.during: {Cancel, Park}}))
+			plan := steps("a", "b", "c", "d")
+			plan.Pivot = "c"
+			run := r.start("test", plan)
+
+			got, err := r.executeSig(run.ID, sig)
+			var p *ParkedError
+			if !errors.As(err, &p) || errs.CodeOf(err) != errs.Parked {
+				t.Fatalf("Execute = %v, want a *ParkedError", err)
+			}
+			if want := fmt.Sprintf("T: test parked at %s: stopped by Ctrl-C; wisp workflow show %s", c.at, run.DisplayID); err.Error() != want {
+				t.Errorf("text = %q, want %q", err.Error(), want)
+			}
+			if got.State != Parked || got.Reason != "stopped by Ctrl-C" || got.Owner != (Owner{}) || !r.lockHeld(run.ID) {
+				t.Errorf("run = %s (%q), owner %+v; want parked, stopped by Ctrl-C, unowned, the lock held", got.State, got.Reason, got.Owner)
+			}
+			if last := tp.did[len(tp.did)-1]; last != "do "+c.during {
+				t.Errorf("did %q; want to stop after %s, undoing nothing", tp.did, c.during)
+			}
+			if want := fmt.Sprintf(c.lines, run.DisplayID); r.out.String() != want {
+				t.Errorf("printed %q\nwant %q", r.out, want)
+			}
+		})
+	}
+}
+
+func TestReleaseLeavesTheRunUnowned(t *testing.T) {
+	tp, sig := &tape{}, make(chan Signal)
+	r := newRig(t, four(tp, sig, map[string][]Signal{"b": {Release}}))
+	run := r.start("test", steps("a", "b", "c", "d"))
+
+	got, err := r.executeSig(run.ID, sig)
+	if !errors.Is(err, ErrReleased) {
+		t.Fatalf("Execute = %v, want ErrReleased", err)
+	}
+	if got.State != Running || got.Owner != (Owner{}) || !Interrupted(got, r.o.Alive) || !r.lockHeld(run.ID) {
+		t.Errorf("run = %s, owner %+v; want running, unowned, interrupted, the lock held", got.State, got.Owner)
+	}
+	if want := []string{"do a", "do b"}; !reflect.DeepEqual(tp.did, want) {
+		t.Errorf("did %q, want %q", tp.did, want)
+	}
+	if want := []activity.State{activity.Done, activity.Done, activity.Pending, activity.Pending}; !reflect.DeepEqual(states(got), want) {
+		t.Errorf("activities = %v, want %v", states(got), want)
+	}
+	if r.out.Len() != 0 {
+		t.Errorf("printed %q, want nothing", r.out)
+	}
+
+	// The next process finishes it.
+	if got, err := r.execute(run.ID); err != nil || got.State != Completed {
+		t.Errorf("the next Execute = %v, state %s; want completed", err, got.State)
+	}
+}
+
+// Another process asks a running run to cancel; its owner sees it
+// between activities, and ignores it at or past the pivot.
+func TestRequestCancelFromAnotherEngineIsSeen(t *testing.T) {
+	for _, c := range []struct {
+		pivot string
+		did   []string
+		state State
+	}{
+		{"", []string{"do a", "do b", "undo b", "undo a"}, Cancelled},
+		{"c", []string{"do a", "do b", "undo b", "undo a"}, Cancelled},
+		{"b", []string{"do a", "do b", "do c"}, Completed},
+	} {
+		t.Run("pivot "+c.pivot, func(t *testing.T) {
+			tp := &tape{}
+			var r *rig
+			w := Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+				"a": tp.undoable("a"), "c": tp.undoable("c"),
+			}}
+			b := tp.undoable("b")
+			do := b.Do
+			b.Do = func(ctx context.Context, call activity.Call) (any, error) {
+				o := r.o
+				o.Self = other
+				if err := New(r.st, r.reg, o).RequestCancel(context.Background(), runOf(ctx)); err != nil {
+					return nil, err
+				}
+				return do(ctx, call)
+			}
+			w.Activities["b"] = b
+			r = newRig(t, w)
+			plan := steps("a", "b", "c")
+			plan.Pivot = c.pivot
+			run := r.start("test", plan)
+
+			got, err := r.execute(run.ID)
+			if !reflect.DeepEqual(tp.did, c.did) {
+				t.Errorf("did %q, want %q", tp.did, c.did)
+			}
+			if got.State != c.state || (c.state == Cancelled) != errors.Is(err, ErrCancelled) {
+				t.Errorf("Execute = %v, state %s; want %s", err, got.State, c.state)
+			}
+		})
+	}
+
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, nil }},
+	}})
+	run := r.start("test", steps("a"))
+	if _, err := r.execute(run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.engine().RequestCancel(context.Background(), run.ID); errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("RequestCancel(an ended run) = %v, want a conflict", err)
+	}
+}
+
+// parkedPastThePivot is a run parked at b, after its pivot p: a and p done.
+func parkedPastThePivot(t *testing.T, tp *tape) (*rig, Run) {
+	t.Helper()
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"), "p": tp.undoable("p"),
+		"b": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, errs.New(errs.Conflict, "b failed") }},
+	}})
+	plan := steps("a", "p", "b")
+	plan.Pivot = "p"
+	run := r.start("test", plan)
+	if _, err := r.execute(run.ID); errs.CodeOf(err) != errs.Parked {
+		t.Fatalf("Execute = %v, want parked", err)
+	}
+	tp.did = nil
+	return r, r.get(run.ID)
+}
+
+func TestCancelParkedPastThePivotIsAConflict(t *testing.T) {
+	tp := &tape{}
+	r, run := parkedPastThePivot(t, tp)
+
+	_, err := r.engine().CancelParked(context.Background(), run.ID)
+	if errs.CodeOf(err) != errs.Conflict {
+		t.Fatalf("CancelParked = %v, want a conflict", err)
+	}
+	want := fmt.Sprintf("run %[1]s is past the point of no return: wisp workflow resume %[1]s finishes it, "+
+		"or wisp workflow cancel --abandon %[1]s leaves it as it is", run.DisplayID)
+	if err.Error() != want {
+		t.Errorf("text = %q\nwant %q", err.Error(), want)
+	}
+	if got := r.get(run.ID); len(tp.did) != 0 || !reflect.DeepEqual(got, run) {
+		t.Errorf("did %q; run %+v; want the run untouched", tp.did, got)
+	}
+
+	// A run parked before its pivot is undone.
+	tp = &tape{}
+	r = newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"),
+		"b": {Kind: activity.Checked, Do: tp.undoable("b").Do,
+			Probe: func(context.Context, activity.Call) (probe.Outcome, error) { return probe.Unknown, nil }},
+	}})
+	run = r.start("test", steps("a", "b"))
+	r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
+	r.crashed(run, 2)
+	if _, err := r.execute(run.ID); errs.CodeOf(err) != errs.Parked {
+		t.Fatalf("Execute = %v, want parked", err)
+	}
+	r.sql("UPDATE workflow_activity SET state = 'pending' WHERE run_id = ? AND seq = 2", string(run.ID))
+	got, err := r.engine().CancelParked(context.Background(), run.ID)
+	if err != nil || got.State != Cancelled || !reflect.DeepEqual(tp.did, []string{"undo a"}) || r.lockHeld(run.ID) {
+		t.Errorf("CancelParked = %v, state %s, did %q; want a undone, cancelled, the lock free", err, got.State, tp.did)
+	}
+	if want := fmt.Sprintf("wisp: undid the test of T (run %s)\n", run.DisplayID); r.out.String() != want {
+		t.Errorf("printed %q, want %q", r.out, want)
+	}
+
+	// A run another live process owns isn't the caller's to cancel.
+	run = r.start("test", steps("a", "b"))
+	r.sql("UPDATE workflow_run SET owner_pid = ?, owner_started = ? WHERE id = ?", self.PID, self.Started, string(run.ID))
+	r.o.Self = other
+	if _, err := r.engine().CancelParked(context.Background(), run.ID); errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("CancelParked(a run a live process owns) = %v, want a conflict", err)
+	}
+}
+
+func TestAbandonEndsAsFailedWithoutUndo(t *testing.T) {
+	tp := &tape{}
+	r, run := parkedPastThePivot(t, tp)
+
+	got, err := r.engine().Abandon(context.Background(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Failed || got.Error != "abandoned" || got.EndedAt.IsZero() || got.Env != nil || got.Owner != (Owner{}) {
+		t.Errorf("run = %+v; want failed, abandoned, ended, no env and no owner", got)
+	}
+	if len(tp.did) != 0 || r.lockHeld(run.ID) {
+		t.Errorf("did %q, lock held %v; want nothing undone, the lock free", tp.did, r.lockHeld(run.ID))
+	}
+	if want := []activity.State{activity.Done, activity.Done, activity.Pending}; !reflect.DeepEqual(states(got), want) {
+		t.Errorf("activities = %v, want them left as they were", states(got))
+	}
+	if _, err := r.engine().Abandon(context.Background(), run.ID); errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("Abandon(an ended run) = %v, want a conflict", err)
+	}
+
+	run = r.start("test", steps("a"))
+	r.sql("UPDATE workflow_run SET owner_pid = ?, owner_started = ? WHERE id = ?", self.PID, self.Started, string(run.ID))
+	r.o.Self = other
+	if _, err := r.engine().Abandon(context.Background(), run.ID); errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("Abandon(a run a live process owns) = %v, want a conflict", err)
+	}
+}
+
+func TestAnActivityPastItsLimitAfterThePivotParks(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		engine, own time.Duration
+		reason      string
+	}{
+		{"the engine's", 20 * time.Millisecond, 0, "ran past its 20ms limit"},
+		{"its own", time.Hour, 30 * time.Millisecond, "ran past its 30ms limit"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tries := 0
+			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+				"p": {Kind: activity.Local, Do: func(ctx context.Context, _ activity.Call) (any, error) {
+					if _, ok := ctx.Deadline(); ok {
+						t.Error("the pivot ran with a deadline")
+					}
+					return nil, nil
+				}},
+				"slow": {Kind: activity.Checked, Probe: checked(nil).Probe, Limit: c.own,
+					Do: func(ctx context.Context, _ activity.Call) (any, error) {
+						tries++
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}},
+			}})
+			r.o.Limit = c.engine
+			plan := steps("p", "slow")
+			plan.Pivot = "p"
+			run := r.start("test", plan)
+
+			got, err := r.execute(run.ID)
+			var p *ParkedError
+			if !errors.As(err, &p) || got.State != Parked || got.Reason != c.reason {
+				t.Fatalf("Execute = %v, run %s (%q); want parked, %q", err, got.State, got.Reason, c.reason)
+			}
+			if tries != 1 || got.Activities[1].State != activity.Failed {
+				t.Errorf("tried %d times, slow %s; want one try, failed", tries, got.Activities[1].State)
+			}
+		})
+	}
+}
+
+func TestLimitsReadAsTheyAreWritten(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		10 * time.Minute:            "10m",
+		20 * time.Millisecond:       "20ms",
+		time.Hour:                   "1h",
+		90 * time.Minute:            "1h30m",
+		90 * time.Second:            "1m30s",
+		2*time.Hour + 5*time.Second: "2h0m5s",
+	} {
+		if got := limitText(d); got != want {
+			t.Errorf("limitText(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// runOf is the run an activity's context names.
+func runOf(ctx context.Context) ID { return ID(log.RunOf(ctx)) }
+
+// A cancel asked of a run that parked before its owner saw it is
+// forgotten when the run is resumed: resuming a parked run goes on. An
+// interrupted run keeps it.
+func TestResumingAParkedRunForgetsAnOldCancel(t *testing.T) {
+	for _, c := range []struct {
+		state State
+		want  State
+	}{
+		{Parked, Completed},
+		{Running, Cancelled},
+	} {
+		t.Run(string(c.state), func(t *testing.T) {
+			tp := &tape{}
+			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": tp.undoable("a"), "b": tp.undoable("b")}})
+			run := r.start("test", steps("a", "b"))
+			r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
+			r.sql("UPDATE workflow_run SET state = ?, cancel = 1 WHERE id = ?", string(c.state), string(run.ID))
+
+			got, _ := r.execute(run.ID)
+			if got.State != c.want {
+				t.Errorf("state = %s (did %q), want %s", got.State, tp.did, c.want)
+			}
+		})
+	}
+}

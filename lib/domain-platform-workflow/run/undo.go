@@ -1,0 +1,180 @@
+package run
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"wisp/lib/common/errs"
+	"wisp/lib/common/probe"
+	"wisp/lib/domain-platform-workflow/activity"
+)
+
+// undo puts the run into undoing, then undoes its activities. cancelled
+// says the run ends cancelled; else it ends failed with cause, the
+// failed activity's error, whose row (if any) is written with the change
+// of state.
+func (x *execution) undo(cancelled bool, cause error, row *activity.Row) error {
+	now := x.e.o.Now()
+	errText := ""
+	if cause != nil {
+		errText = cause.Error()
+	}
+	stop := x.write(func(tx *sql.Tx) (bool, error) {
+		if row != nil {
+			if ok, err := setActivity(tx, x.run.ID, x.run.Epoch, now, *row); err != nil || !ok {
+				return ok, err
+			}
+		}
+		return startUndo(tx, x.run.ID, x.run.Epoch, cancelled, errText, now)
+	})
+	if stop != nil {
+		return stop
+	}
+	if row != nil {
+		x.run.Activities[row.Seq-1] = *row
+	}
+	x.run.State, x.run.Cancel, x.run.Error = Undoing, cancelled, errText
+	x.cause = cause
+	return x.undoRest()
+}
+
+// undoRest undoes, in reverse, each activity that is done or was cut
+// short, then ends the run: cancelled, or failed with its error. Each
+// undo runs as the run's caller and checks before it destroys anything:
+// a conflict means it would lose work, and parks the run. A started
+// checked activity is probed first, and undone only if it happened. An
+// activity with no Undo has nothing to undo, and stays as it is.
+func (x *execution) undoRest() error {
+	x.undoing = true
+	w, ok := x.e.reg.Get(x.run.Workflow, x.run.Version)
+	if !ok {
+		return x.park(fmt.Sprintf("this build has no %s v%d", x.run.Workflow, x.run.Version))
+	}
+	for _, a := range x.run.Activities {
+		if a.State == activity.Done || a.State == activity.Skipped {
+			x.outputs[a.Name] = a.Output
+		}
+	}
+	for i := len(x.run.Activities) - 1; i >= 0; i-- {
+		a := &x.run.Activities[i]
+		if a.State != activity.Done && a.State != activity.Started {
+			continue
+		}
+		d, ok := w.def(a.Name)
+		if !ok {
+			return x.park(fmt.Sprintf("this build's %s v%d has no activity %s", w.Name, w.Version, a.Name))
+		}
+		if d.Undo == nil {
+			continue
+		}
+		if stop := x.interrupt(); stop != nil {
+			return stop
+		}
+		var stop error
+		x.watch(a, func() { stop = x.undoOne(a, d) })
+		if stop != nil {
+			return stop
+		}
+	}
+	if x.run.Cancel {
+		if stop := x.end(Cancelled, nil, nil); stop != nil {
+			return stop
+		}
+		return &cancelledError{workflow: x.run.Workflow, task: x.run.Task}
+	}
+	cause := x.cause
+	if cause == nil {
+		cause = errors.New(x.run.Error)
+	}
+	if stop := x.end(Failed, cause, nil); stop != nil {
+		return stop
+	}
+	if x.undid {
+		x.printf("undid the %s of %s (run %s)", x.run.Workflow, x.run.Task, x.run.DisplayID)
+	}
+	return cause
+}
+
+// undoOne undoes one activity and marks it undone; an error is the
+// engine's own, or the *ParkedError of a run it parked.
+func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
+	if a.State == activity.Started && d.Kind == activity.Checked {
+		outcome, err := x.probe(a, d)
+		switch {
+		case err != nil:
+			return x.parkAt(a.Name, fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err))
+		case outcome == probe.NotHappened:
+			return x.undone(a, nil)
+		case outcome != probe.Happened:
+			return x.parkAt(a.Name, fmt.Sprintf("couldn't tell whether %s happened", a.Name))
+		}
+	}
+	ctx, err := x.callerCtx()
+	if err != nil {
+		return x.parkAt(a.Name, fmt.Sprintf("couldn't undo %s: %v", a.Name, err))
+	}
+	c := activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.out}
+	if d.Kind != activity.Local {
+		if err := d.Undo(ctx, c); err != nil {
+			return x.undoFailed(a, err)
+		}
+		x.undid = true
+		return x.undone(a, nil)
+	}
+
+	tx, err := x.e.st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	ok, err := Checkpoint(tx, x.run.ID, x.run.Epoch, x.e.o.Now())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrLostClaim
+	}
+	c.Tx = tx
+	if err := d.Undo(ctx, c); err != nil {
+		_ = tx.Rollback()
+		return x.undoFailed(a, err)
+	}
+	x.undid = true
+	return x.undone(a, tx)
+}
+
+// undoFailed parks the run at a: a conflict means the undo would lose
+// work.
+func (x *execution) undoFailed(a *activity.Row, err error) error {
+	if errs.CodeOf(err) == errs.Conflict {
+		return x.parkAt(a.Name, fmt.Sprintf("undoing %s would lose work: %v", a.Name, err))
+	}
+	return x.parkAt(a.Name, fmt.Sprintf("couldn't undo %s: %v", a.Name, err))
+}
+
+// undone marks a undone. tx is a local undo's open transaction, which it
+// commits; nil writes in a transaction of its own.
+func (x *execution) undone(a *activity.Row, tx *sql.Tx) error {
+	row := *a
+	row.State, row.FinishedAt = activity.Undone, x.e.o.Now()
+	set := func(tx *sql.Tx) (bool, error) { return setActivity(tx, x.run.ID, x.run.Epoch, row.FinishedAt, row) }
+	if tx == nil {
+		if stop := x.write(set); stop != nil {
+			return stop
+		}
+	} else {
+		ok, err := set(tx)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrLostClaim
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	*a = row
+	return nil
+}

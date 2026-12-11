@@ -36,11 +36,13 @@ UPDATE workflow_run SET updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id
 -- a write that changes no row means another process took the run.
 
 -- Claiming bumps the epoch, so the last claimant's writes are the only
--- ones that land.
+-- ones that land. An ended run is never claimed. Claiming a parked run
+-- forgets a cancel asked before it parked: resuming it goes on.
 -- name: ClaimRun :execrows
 UPDATE workflow_run SET epoch = epoch + 1, owner_pid = sqlc.arg(owner_pid), owner_started = sqlc.arg(owner_started),
+  cancel = CASE WHEN state = 'parked' THEN 0 ELSE cancel END,
   state = sqlc.arg(state), reason = NULL, updated_at = sqlc.arg(updated_at)
-WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch) AND ended_at IS NULL;
 
 -- A parked run keeps its lock and has no owner.
 -- name: ParkRun :execrows
@@ -53,5 +55,26 @@ WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
 UPDATE workflow_run SET state = sqlc.arg(state), error = sqlc.narg(error), env = NULL, owner_pid = NULL,
   owner_started = NULL, updated_at = sqlc.arg(ended_at), ended_at = sqlc.arg(ended_at)
 WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+
+-- Undoing keeps the owner. cancel says whether the run ends cancelled
+-- (a cancel) or failed (a failure, whose error is kept).
+-- name: UndoRun :execrows
+UPDATE workflow_run SET state = 'undoing', cancel = sqlc.arg(cancel), error = sqlc.narg(error),
+  updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+
+-- A released run keeps its state and its lock, with no owner: the next
+-- process to need it finishes it.
+-- name: ReleaseRun :execrows
+UPDATE workflow_run SET owner_pid = NULL, owner_started = NULL, updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+
+-- Asked by any process, not only the owner, so it carries no epoch; the
+-- owner reads it between activities.
+-- name: RequestCancel :execrows
+UPDATE workflow_run SET cancel = 1 WHERE id = sqlc.arg(id) AND ended_at IS NULL;
+
+-- name: CancelRequested :one
+SELECT cancel FROM workflow_run WHERE id = sqlc.arg(id);
 
 -- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

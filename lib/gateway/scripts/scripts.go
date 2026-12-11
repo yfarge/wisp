@@ -1,6 +1,8 @@
 // Package scripts builds and runs the commands wisp starts for setup,
 // teardown and hooks: global and repo commands, and the repo hook
-// commands that Claude Code events route to.
+// commands that Claude Code events route to. A workflow runs its scripts
+// through RunContext, under the run's deadline, in a process group of
+// their own.
 package scripts
 
 import (
@@ -55,6 +57,45 @@ func Run(label string, globalCmds, repoCmds []string, workdir string, env Env) e
 		if err := runOne(label, cmdStr, workdir, env); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// RunContext is Run under ctx's deadline, in its own process group, with
+// no terminal input; past the deadline it ends that group, which it
+// started. A terminal's Ctrl-C reaches its foreground group, so a script
+// in a group of its own isn't stopped by it, and finishes. Past the
+// deadline the error wraps ctx's, and no later command runs.
+func RunContext(ctx context.Context, label string, globalCmds, repoCmds []string, workdir string, env Env) error {
+	for _, cmdStr := range slices.Concat(globalCmds, repoCmds) {
+		if err := runOneContext(ctx, label, cmdStr, workdir, env); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runOneContext(ctx context.Context, label, cmdStr, workdir string, env Env) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%s command not run (%s): %w", label, cmdStr, err)
+	}
+	cmd := command(cmdStr, workdir, env)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdin = nil // /dev/null
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, err)
+	}
+	// The group's id is the pid of the process that leads it, which this
+	// call started.
+	stop := context.AfterFunc(ctx, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	err := cmd.Wait()
+	stop()
+	if ctx.Err() != nil {
+		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, ctx.Err())
+	}
+	if err != nil {
+		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, err)
 	}
 	return nil
 }

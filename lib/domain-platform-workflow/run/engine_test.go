@@ -840,3 +840,73 @@ func TestRegistryKeepsEveryVersion(t *testing.T) {
 		t.Error("Latest(archive) found a workflow the registry hasn't")
 	}
 }
+
+// An owner written without its start time would look stopped to every
+// other process (process.Alive), so an engine without one claims nothing.
+func TestAnEngineWithoutAStartTimeClaimsNothing(t *testing.T) {
+	ran := false
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { ran = true; return nil, nil }},
+	}})
+	run := r.start("test", steps("a"))
+	r.o.Self = Owner{PID: 1001}
+
+	if _, err := r.execute(run.ID); errs.CodeOf(err) != errs.Internal || err.Error() != "the engine has no owner to claim run "+string(run.ID)+" as" {
+		t.Errorf("Execute = %v, want the internal error", err)
+	}
+	if got := r.get(run.ID); ran || got.Epoch != 0 || got.Owner != (Owner{}) {
+		t.Errorf("ran %v, epoch %d, owner %+v; want the run untouched", ran, got.Epoch, got.Owner)
+	}
+}
+
+// A claim never takes an ended run, even one that read it as parked at
+// the same epoch.
+func TestAClaimNeverTakesAnEndedRun(t *testing.T) {
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, nil }},
+	}})
+	run := r.start("test", steps("a"))
+	r.sql("UPDATE workflow_run SET state = 'failed', ended_at = ? WHERE id = ?", sqlite.Stamp(at), string(run.ID))
+	tx, err := r.st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if ok, err := claim(tx, run.ID, 0, self, Running, at); ok || err != nil {
+		t.Errorf("claim(an ended run at its epoch) = %v, %v; want false", ok, err)
+	}
+}
+
+// A claim and an abandon race for one parked run. Whichever wins, the run
+// ends once, in a state that agrees with its ended_at and its lock, and
+// is never running again once ended.
+func TestAClaimRacingAnAbandonLeavesOneEnd(t *testing.T) {
+	for i := range 20 {
+		r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+			"a": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, nil }},
+		}})
+		r.o.Alive = func(Owner) (bool, error) { return false, nil }
+		run := r.start("test", steps("a"))
+		r.sql("UPDATE workflow_run SET state = 'parked', reason = 'stopped' WHERE id = ?", string(run.ID))
+		one := r.engine()
+		r.o.Self = other
+		two := r.engine()
+
+		var wg sync.WaitGroup
+		var execErr, abandonErr error
+		wg.Add(2)
+		go func() { defer wg.Done(); _, execErr = one.Execute(context.Background(), run.ID, nil) }()
+		go func() { defer wg.Done(); _, abandonErr = two.Abandon(context.Background(), run.ID) }()
+		wg.Wait()
+
+		got := r.get(run.ID)
+		ended := !got.EndedAt.IsZero()
+		if ended != (got.State == Completed || got.State == Failed) || (ended && r.lockHeld(run.ID)) {
+			t.Fatalf("race %d: run %s, ended %v, lock held %v (Execute %v, Abandon %v); want a consistent end",
+				i, got.State, ended, r.lockHeld(run.ID), execErr, abandonErr)
+		}
+		if execErr == nil && abandonErr == nil {
+			t.Fatalf("race %d: both Execute and Abandon succeeded; want one", i)
+		}
+	}
+}

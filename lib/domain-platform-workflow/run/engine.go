@@ -9,6 +9,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"wisp/lib/common/actor"
@@ -81,10 +82,6 @@ func New(st *sqlite.Store, reg *Registry, o Options) *Engine {
 	return e
 }
 
-// Signal is what the process executing a run asks of it, between
-// activities.
-type Signal int
-
 // ErrLostClaim is Execute's error when another process claimed the run
 // while this one ran it: this one stopped and wrote nothing more.
 var ErrLostClaim error = errs.New(errs.Internal, "another process took over this workflow run; stopped")
@@ -109,10 +106,12 @@ func (e *BusyError) Error() string {
 func (e *BusyError) ErrCode() errs.Code { return errs.Conflict }
 
 // ParkedError is a parked run: Execute's when the run parked, and Start's
-// (Held) when a parked run holds the task.
+// (Held) when a parked run holds the task. At is the activity it parked
+// at when an undo parked it; "" is its first activity that isn't done.
 type ParkedError struct {
 	Run  Run
 	Held bool
+	At   string
 }
 
 func (e *ParkedError) Error() string {
@@ -120,7 +119,11 @@ func (e *ParkedError) Error() string {
 	if e.Held {
 		return fmt.Sprintf("%s has a parked %s run: wisp workflow show %s", r.Task, r.Workflow, r.DisplayID)
 	}
-	return fmt.Sprintf("%s: %s parked at %s: %s; wisp workflow show %s", r.Task, r.Workflow, parkedAt(r), r.Reason, r.DisplayID)
+	at := e.At
+	if at == "" {
+		at = parkedAt(r)
+	}
+	return fmt.Sprintf("%s: %s parked at %s: %s; wisp workflow show %s", r.Task, r.Workflow, at, r.Reason, r.DisplayID)
 }
 
 // ErrCode marks a parked run's error.
@@ -274,22 +277,39 @@ func toJSON(v any) (json.RawMessage, error) {
 
 // Execute claims the run and runs it until it ends or parks. It returns
 // nil when the run completes; the activity's error, as it was, when it
-// fails; a *ParkedError when it parks; ErrLostClaim when another process
-// takes it over; and a conflict when a live process owns it. Each
-// activity runs as the run's caller, never as ctx's. A parked run keeps
-// its lock: Execute releases it only at an end state. sig carries signals
-// from the process; none is acted on yet.
+// fails (after undoing it, before the pivot); a *ParkedError when it
+// parks; an error in ErrCancelled's chain when it is cancelled;
+// ErrReleased when a Release stopped it; ErrLostClaim when another
+// process takes it over; and a conflict when a live process owns it.
+// Each activity runs as the run's caller, never as ctx's. A parked run
+// keeps its lock: Execute releases it only at an end state. sig carries
+// the process's signals (nil for none); each is acted on after the
+// current activity. A run that was undoing goes on undoing.
 func (e *Engine) Execute(ctx context.Context, id ID, sig <-chan Signal) (Run, error) {
-	r, err := e.claim(id)
+	r, err := e.claim(id, nil)
 	if err != nil {
 		return r, err
 	}
-	x := &execution{e: e, ctx: log.WithRun(ctx, id.Qid()), run: r, outputs: map[string]json.RawMessage{}}
-	err = x.forward()
+	x := e.newExecution(ctx, r, sig)
+	if r.State == Undoing {
+		return x.result(x.undoRest())
+	}
+	return x.result(x.forward())
+}
+
+// newExecution is an execution of r, which this process has claimed.
+func (e *Engine) newExecution(ctx context.Context, r Run, sig <-chan Signal) *execution {
+	return &execution{e: e, ctx: log.WithRun(ctx, r.ID.Qid()), run: r, outputs: map[string]json.RawMessage{},
+		sig: sig, out: &syncWriter{w: e.o.Out}}
+}
+
+// result is the run as it now reads, with err; a *ParkedError gets that
+// run. After ErrLostClaim the run is another process's, and isn't read.
+func (x *execution) result(err error) (Run, error) {
 	if errors.Is(err, ErrLostClaim) {
 		return x.run, err
 	}
-	got, rerr := Get(e.st.DB, id)
+	got, rerr := Get(x.e.st.DB, x.run.ID)
 	if rerr != nil {
 		return x.run, errors.Join(err, rerr)
 	}
@@ -302,9 +322,13 @@ func (e *Engine) Execute(ctx context.Context, id ID, sig <-chan Signal) (Run, er
 
 // claim makes this process the run's owner by compare-and-set on its
 // epoch. It may claim a run with no owner, one it owns already, or one
-// whose owner has stopped. An owner alive can't check counts as live.
-func (e *Engine) claim(id ID) (Run, error) {
-	if e.o.Self.PID == 0 {
+// whose owner has stopped; never an ended one. An owner alive can't check
+// counts as live. check, when set, may refuse the run as read: the
+// compare-and-set then fails if the run changed after that read.
+func (e *Engine) claim(id ID, check func(Run) error) (Run, error) {
+	// process.Alive takes an owner with no start time as stopped, so
+	// another process could claim a run this one still runs.
+	if e.o.Self.PID == 0 || e.o.Self.Started == "" {
 		return Run{}, errs.New(errs.Internal, "the engine has no owner to claim run %s as", id)
 	}
 	// ps runs before the transaction, which then holds the write lock
@@ -313,12 +337,16 @@ func (e *Engine) claim(id ID) (Run, error) {
 	if err != nil {
 		return r, err
 	}
-	switch r.State {
-	case Completed, Cancelled, Failed:
-		return r, errs.New(errs.Conflict, "run %s has already ended: %s", r.DisplayID, r.State)
+	if ended(r) {
+		return r, endedError(r)
 	}
 	if err := e.ownerStopped(r); err != nil {
 		return r, err
+	}
+	if check != nil {
+		if err := check(r); err != nil {
+			return r, err
+		}
 	}
 	state := r.State
 	if state == Parked {
@@ -371,14 +399,29 @@ type execution struct {
 	ctx     context.Context // carries the run's id
 	run     Run
 	outputs map[string]json.RawMessage // done activities', by name
+	out     io.Writer                  // Options.Out, shared with the goroutine that handles signals
+	sig     <-chan Signal
+
+	// Set while the run runs, only by the goroutine that called Execute
+	// (which handles the signals), but undid: the goroutine an undo runs
+	// on sets it before watch returns.
+	current current
+	cancel  bool // a Cancel came while an activity before the pivot ran
+	stop    bool // a Park came
+	release bool // a Release came
+	undoing bool
+	undid   bool  // an Undo ran
+	cause   error // the failure being undone, as it was; nil when resumed, which reads it from the run
 }
 
 func (x *execution) printf(format string, args ...any) {
-	fmt.Fprintf(x.e.o.Out, "wisp: "+format+"\n", args...)
+	fmt.Fprintf(x.out, "wisp: "+format+"\n", args...)
 }
 
 // forward runs each activity that isn't done, in order, then completes
-// the run.
+// the run. Before each, it acts on what signals asked: a release, a park,
+// or a cancel, which undoes the run. A failure before the pivot, or at
+// it, undoes the run; after it, the run parks.
 func (x *execution) forward() error {
 	w, ok := x.e.reg.Get(x.run.Workflow, x.run.Version)
 	if !ok {
@@ -394,19 +437,55 @@ func (x *execution) forward() error {
 		if !ok {
 			return x.park(fmt.Sprintf("this build's %s v%d has no activity %s", w.Name, w.Version, a.Name))
 		}
+		if stop := x.between(a.Seq); stop != nil {
+			return stop
+		}
 		if x.e.o.Verbose {
 			x.printf("%s", a.Name)
 		}
-		if err := x.step(a, d); err != nil {
+		var failure, stop error
+		x.watch(a, func() { failure, stop = x.step(a, d) })
+		if stop != nil {
+			return stop
+		}
+		if failure != nil {
+			if err := x.failed(a, d, failure); err != nil {
+				return err
+			}
+		}
+	}
+	// A Park or a Release after the last activity has nothing left to
+	// stop; a cancel still undoes.
+	if cancel, err := x.cancelled(len(x.run.Activities) + 1); err != nil || cancel {
+		if err != nil {
 			return err
 		}
+		return x.undo(true, nil, nil)
 	}
 	return x.end(Completed, nil, nil)
 }
 
+// between acts on what signals and other processes asked, before the
+// activity at next: a release, a park or a cancel.
+func (x *execution) between(next int) error {
+	if stop := x.interrupt(); stop != nil {
+		return stop
+	}
+	cancel, err := x.cancelled(next)
+	if err != nil {
+		return err
+	}
+	if cancel {
+		return x.undo(true, nil, nil)
+	}
+	return nil
+}
+
 // step runs one activity that isn't done. A started one was cut short: a
-// checked one is probed first, and an unchecked one runs again.
-func (x *execution) step(a *activity.Row, d activity.Def) error {
+// checked one is probed first, and an unchecked one runs again. failure
+// is the activity's error after its tries; stop is the engine's own, or
+// a parked run's.
+func (x *execution) step(a *activity.Row, d activity.Def) (failure, stop error) {
 	again := false
 	if a.State == activity.Started {
 		switch d.Kind {
@@ -414,11 +493,11 @@ func (x *execution) step(a *activity.Row, d activity.Def) error {
 			outcome, err := x.probe(a, d)
 			switch {
 			case err != nil:
-				return x.park(fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err))
+				return nil, x.park(fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err))
 			case outcome == probe.Happened:
-				return x.done(a, nil, nil)
+				return nil, x.done(a, nil, nil)
 			case outcome != probe.NotHappened:
-				return x.park(fmt.Sprintf("couldn't tell whether %s happened", a.Name))
+				return nil, x.park(fmt.Sprintf("couldn't tell whether %s happened", a.Name))
 			}
 		case activity.Unchecked:
 			again = true
@@ -428,14 +507,14 @@ func (x *execution) step(a *activity.Row, d activity.Def) error {
 	for n := 1; ; n++ {
 		err, stop := x.try(a, d)
 		if stop != nil {
-			return stop
+			return nil, stop
 		}
 		if again {
 			x.printf("ran %s again: it may have run before", a.Name)
 			again = false
 		}
 		if err == nil {
-			return nil
+			return nil, nil
 		}
 		if n < tries && x.retryable(d, err) {
 			wait := x.e.o.Backoff[n-1]
@@ -443,17 +522,37 @@ func (x *execution) step(a *activity.Row, d activity.Def) error {
 			x.e.o.Sleep(wait)
 			continue
 		}
-		return x.failed(a, d, err)
+		return err, nil
 	}
 }
 
 // retryable reports whether a failure is tried again: only a local or
 // checked activity's, only with no code anywhere in its chain (a refusal,
-// ErrNoCaller and ErrLostClaim all have one), and not once ctx is done.
-// A script may not be safe to run twice in a row.
+// ErrNoCaller and ErrLostClaim all have one), not past its time limit,
+// and not once ctx is done. A script may not be safe to run twice in a
+// row.
 func (x *execution) retryable(d activity.Def, err error) bool {
 	var coded errs.Coded
-	return d.Kind != activity.Unchecked && !errors.As(err, &coded) && x.ctx.Err() == nil
+	var limit *pastLimit
+	return d.Kind != activity.Unchecked && !errors.As(err, &coded) && !errors.As(err, &limit) && x.ctx.Err() == nil
+}
+
+// pastLimit is the failure of an activity after the pivot that ran past
+// its time limit.
+type pastLimit struct{ limit time.Duration }
+
+func (e *pastLimit) Error() string { return fmt.Sprintf("ran past its %s limit", limitText(e.limit)) }
+
+// limitText is d as a person writes it: 10m, not 10m0s.
+func limitText(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // try makes one attempt at an activity. failure is the activity's;
@@ -467,8 +566,24 @@ func (x *execution) try(a *activity.Row, d activity.Def) (failure, stop error) {
 	if err != nil {
 		return err, nil
 	}
+	// After the pivot an activity can't be cancelled, so it has a time
+	// limit; past it, it fails and the run parks.
+	if x.pastPivot(a.Seq) {
+		limit := d.Limit
+		if limit == 0 {
+			limit = x.e.o.Limit
+		}
+		lctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		defer func() {
+			if failure != nil && errors.Is(lctx.Err(), context.DeadlineExceeded) && x.ctx.Err() == nil {
+				failure = &pastLimit{limit: limit}
+			}
+		}()
+		ctx = lctx
+	}
 	now := x.e.o.Now()
-	c := activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.e.o.Out}
+	c := activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.out}
 	if d.Kind != activity.Local {
 		row := *a
 		row.State, row.StartedAt, row.Error = activity.Started, now, ""
@@ -526,7 +641,7 @@ func (x *execution) probe(a *activity.Row, d activity.Def) (probe.Outcome, error
 	if err != nil {
 		return 0, err
 	}
-	return d.Probe(ctx, activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.e.o.Out})
+	return d.Probe(ctx, activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.out})
 }
 
 // done records an activity as done with output. tx is a local
@@ -557,10 +672,12 @@ func (x *execution) done(a *activity.Row, output json.RawMessage, tx *sql.Tx) er
 	return nil
 }
 
-// failed ends the run as failed with err, which it returns as it was. A
-// best-effort activity's failure is instead a warning, and the activity
-// counts as done. A local activity that failed stays pending: nothing of
-// it was committed.
+// failed handles an activity's failure after its tries. A best-effort
+// activity's is a warning, and the activity counts as done. Else, after
+// the pivot, the run parks with the error as its reason; before it, or
+// at it, the run is undone and ends failed, and failed returns err as it
+// was. A local activity that failed stays pending: nothing of it was
+// committed.
 func (x *execution) failed(a *activity.Row, d activity.Def, err error) error {
 	now := x.e.o.Now()
 	row := *a
@@ -580,10 +697,21 @@ func (x *execution) failed(a *activity.Row, d activity.Def, err error) error {
 	} else {
 		row.State, row.FinishedAt = activity.Failed, now
 	}
-	if stop := x.end(Failed, err, &row); stop != nil {
-		return stop
+	if x.pastPivot(a.Seq) {
+		stop := x.write(func(tx *sql.Tx) (bool, error) {
+			if ok, err := setActivity(tx, x.run.ID, x.run.Epoch, now, row); err != nil || !ok {
+				return ok, err
+			}
+			return park(tx, x.run.ID, x.run.Epoch, err.Error(), now)
+		})
+		if stop != nil {
+			return stop
+		}
+		*a = row
+		x.run.State, x.run.Reason = Parked, err.Error()
+		return &ParkedError{Run: x.run}
 	}
-	return err
+	return x.undo(false, err, &row)
 }
 
 // end puts the run in an end state in one transaction: the failed
@@ -614,13 +742,17 @@ func (x *execution) end(state State, cause error, row *activity.Row) error {
 
 // park parks the run with reason, keeping its lock, and returns the
 // *ParkedError Execute fills in.
-func (x *execution) park(reason string) error {
+func (x *execution) park(reason string) error { return x.parkAt("", reason) }
+
+// parkAt parks the run at the activity named at ("" for its first that
+// isn't done), with reason.
+func (x *execution) parkAt(at, reason string) error {
 	now := x.e.o.Now()
 	if stop := x.write(func(tx *sql.Tx) (bool, error) { return park(tx, x.run.ID, x.run.Epoch, reason, now) }); stop != nil {
 		return stop
 	}
 	x.run.State, x.run.Reason = Parked, reason
-	return &ParkedError{Run: x.run}
+	return &ParkedError{Run: x.run, At: at}
 }
 
 // write runs f in a transaction and commits it. f reports false when the
