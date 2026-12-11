@@ -685,21 +685,20 @@ func restorable(st *sqlite.Store) (map[qid.Qid]snapshot.Snapshot, map[string][]*
 	current, _ := tmux.DisplayMessage("", "#{start_time}")
 	lastDead := snapshot.LastDeadServer(saved, current)
 	all, _ := task.List(st)
-	bySession := map[task.ID]*task.Worktree{}
+	byTask := map[task.ID][]*task.Worktree{}
 	for _, w := range all {
-		if !w.Archived {
-			bySession[w.TaskID] = w
-		}
+		byTask[w.TaskID] = append(byTask[w.TaskID], w)
 	}
 	snaps := map[qid.Qid]snapshot.Snapshot{}
 	ws := map[string][]*task.Worktree{}
 	var skipped []string
 	for _, s := range sessions {
 		snap, ok := saved[s.ID]
-		w := bySession[task.ID(s.ID)]
-		if !ok || s.Stopped || snap.Server != lastDead || w == nil {
+		listed := byTask[task.ID(s.ID)]
+		if !ok || s.Stopped || snap.Server != lastDead || len(listed) == 0 || task.Archived(worktreeRows(listed)) {
 			continue
 		}
+		w := listed[0] // any of them: they share the task's session name
 		if tmux.SessionExists(s.Name) || tmux.SessionWithID(string(s.ID)) != "" {
 			continue // running, perhaps under a name you gave it in tmux
 		}

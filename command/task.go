@@ -423,14 +423,21 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 	if agent && len(old) > 0 && !tmux.SessionExists(name) {
 		// The agent's session stopped while this ran, as when the user
 		// archives the task. An agent's add doesn't bring it back; the new
-		// worktree is kept, archived when the task is.
+		// worktree is kept, archived when the task is. Archived is read
+		// again, over the worktrees the task had before this add.
+		isOld := map[worktree.ID]bool{}
+		for _, w := range old {
+			isOld[w.ID] = true
+		}
 		archived := false
 		if all, err := task.List(st); err == nil {
+			var rows []worktree.Worktree
 			for _, w := range all {
-				if w.ID == old[0].ID {
-					archived = w.Archived
+				if isOld[w.ID] {
+					rows = append(rows, w.WorktreeRow())
 				}
 			}
+			archived = task.Archived(rows)
 		}
 		what := "its session stopped meanwhile"
 		if archived {

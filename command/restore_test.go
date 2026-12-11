@@ -62,6 +62,46 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 	}
 }
 
+// resume --all skips an archived task: one whose every worktree is
+// archived. A task with one worktree archived and one not isn't.
+func TestResumeAllSkipsOnlyArchivedTasks(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	s.repo("backend")
+	s.repo("frontend")
+	for _, name := range []string{"part", "whole"} {
+		if out, err := s.wisp(s.path("src/backend"), "add", name, "--repos", "backend,frontend", "--no-attach"); err != nil {
+			t.Fatalf("wisp add: %v\n%s", err, out)
+		}
+		s.tmux("kill-session", "-t", "="+name)
+	}
+	archive := `UPDATE worktree SET archived = 1 WHERE id = (SELECT m.worktree_id FROM task_member m
+		JOIN task t ON t.id = m.task_id JOIN worktree w ON w.id = m.worktree_id WHERE t.name = ? AND w.repo_name = ?)`
+	s.sql(archive, "part", "backend")
+	s.sql(archive, "whole", "backend")
+	s.sql(archive, "whole", "frontend")
+	st := s.store()
+	defer st.Close()
+	for _, name := range []string{"part", "whole"} {
+		w, err := task.Resolve(st, "backend/"+name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := snapshot.Save(st, w.TaskID.Qid(), snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	snaps, ws, _ := restorable(st)
+	var got []string
+	for id := range snaps {
+		got = append(got, ws[string(id)][0].SessionName())
+	}
+	if len(got) != 1 || got[0] != "part" {
+		t.Errorf("restorable = %v, want only part", got)
+	}
+}
+
 // When building the session fails after its agents were planned (here,
 // tmux refuses to tag the rebuilt session), resume still starts them:
 // their records are already marked tried, so a second resume would start
