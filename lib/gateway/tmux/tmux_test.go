@@ -323,6 +323,35 @@ func TestListPanesWithNoServerIsErrNoServer(t *testing.T) {
 	}
 }
 
+// KillServer ends every session on the server; with no server, it says
+// so. The test removes the socket tmux leaves, once the server is gone.
+func TestKillServerEndsEverySession(t *testing.T) {
+	privateServer(t)
+	if err := CreateSession("a", t.TempDir()); err != nil {
+		t.Fatalf("CreateSession a: %v", err)
+	}
+	if err := CreateSession("b", t.TempDir()); err != nil {
+		t.Fatalf("CreateSession b: %v", err)
+	}
+	socket, err := DisplayMessage("a", "#{socket_path}")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := KillServer(); err != nil {
+		t.Fatalf("KillServer: %v", err)
+	}
+	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("removing the socket: %v", err)
+	}
+	if SessionExists("a") || SessionExists("b") {
+		t.Error("a session outlived KillServer")
+	}
+	if err := KillServer(); !errors.Is(err, ErrNoServer) {
+		t.Errorf("KillServer with no server = %v, want ErrNoServer", err)
+	}
+}
+
 // ListAllWindows' error says which tmux call failed, and still wraps why.
 func TestListAllWindowsErrorNamesTheCall(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())

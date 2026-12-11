@@ -145,6 +145,19 @@ func SessionOption(session, key string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// KillServer ends the server and every session on it. Its error wraps
+// ErrNoServer when no server runs. Tests call it on their own -L server.
+func KillServer() error {
+	_, err := output("kill-server")
+	if noServer(err) {
+		return fmt.Errorf("tmux kill-server: %w", ErrNoServer)
+	}
+	if err != nil {
+		return fmt.Errorf("tmux kill-server: %w", err)
+	}
+	return nil
+}
+
 func KillSession(name string) error {
 	if !SessionExists(name) {
 		return nil
@@ -285,8 +298,8 @@ func parsePane(line string) (Pane, bool) {
 	return Pane{ID: f[0], PID: pid, Window: f[2], Session: f[3], WsPane: f[4], WsSession: f[5], Active: f[6] == "1"}, true
 }
 
-// ErrNoServer is ListPanes or ListAllWindows failing because no tmux server
-// is running.
+// ErrNoServer is ListPanes, ListAllWindows or KillServer failing because
+// no tmux server is running.
 var ErrNoServer = errors.New("no tmux server running")
 
 // noServer reports whether a tmux command failed because no server runs:
