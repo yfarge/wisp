@@ -180,10 +180,15 @@ var exits = map[string][]string{
 }
 
 // TestOnlyMainExits parses every non-test .go file in the module, except
-// tools/ and prototype/ (programs of their own) and folders starting
-// with ".", and fails on a call to os.Exit, syscall.Exit, or the
-// standard library log's Fatal, Fatalf or Fatalln, outside main.go's
-// main. It names each by file:line.
+// tools/ and prototype/ (programs of their own), testdata/ (which Go
+// ignores) and folders starting with ".", and fails on a call to os.Exit,
+// syscall.Exit, or the standard library log's Fatal, Fatalf or Fatalln,
+// outside main.go's main. It names each by file:line.
+//
+// It reads only calls written as <package>.<name>, so it can't see an
+// exit through a dot import of os, syscall or log, a *log.Logger's
+// methods (log.New(…).Fatal, log.Default().Fatalf), or
+// golang.org/x/sys/unix.Exit. wisp uses none of these today.
 func TestOnlyMainExits(t *testing.T) {
 	fset := token.NewFileSet()
 	var found []string
@@ -192,7 +197,7 @@ func TestOnlyMainExits(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if path == "tools" || path == "prototype" || (path != "." && strings.HasPrefix(d.Name(), ".")) {
+			if path == "tools" || path == "prototype" || d.Name() == "testdata" || (path != "." && strings.HasPrefix(d.Name(), ".")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -243,6 +248,47 @@ func TestOnlyMainExits(t *testing.T) {
 	for _, f := range found {
 		t.Errorf("%s: only main.go's main exits; return an error instead", f)
 	}
+}
+
+// main exits with run's code, and nothing else: TestOnlyMainExits lets
+// main exit, so this checks it still passes on run's answer.
+func TestMainExitsWithRunsCode(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// isCall reports whether e calls pkg.name, or name when pkg is "".
+	isCall := func(e ast.Expr, pkg, name string) (*ast.CallExpr, bool) {
+		call, ok := e.(*ast.CallExpr)
+		if !ok {
+			return nil, false
+		}
+		switch fun := call.Fun.(type) {
+		case *ast.Ident:
+			return call, pkg == "" && fun.Name == name
+		case *ast.SelectorExpr:
+			x, ok := fun.X.(*ast.Ident)
+			return call, ok && x.Name == pkg && fun.Sel.Name == name
+		}
+		return call, false
+	}
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "main" {
+			continue
+		}
+		if len(fn.Body.List) == 1 {
+			if stmt, ok := fn.Body.List[0].(*ast.ExprStmt); ok {
+				if exit, ok := isCall(stmt.X, "os", "Exit"); ok && len(exit.Args) == 1 {
+					if _, ok := isCall(exit.Args[0], "", "run"); ok {
+						return
+					}
+				}
+			}
+		}
+		t.Fatal("main.go's main isn't just os.Exit(run(…))")
+	}
+	t.Fatal("main.go has no main")
 }
 
 // run's "hook" case returns through guardHook, so a panic in a hook exits 0,

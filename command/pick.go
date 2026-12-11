@@ -71,7 +71,7 @@ func RunPick(args []string) error {
 		},
 	})
 	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
-		return errs.New(errs.Internal, "%w", err)
+		return err
 	}
 	if m.Restart() {
 		st.Close()

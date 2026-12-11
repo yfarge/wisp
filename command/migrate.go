@@ -265,7 +265,8 @@ func takeValues(args []string, flag string) (rest, values []string, ok bool) {
 }
 
 // migrateLock takes the lock that keeps two migrates from moving at once,
-// waiting for it when wait is set. It's let go when this process exits.
+// waiting for it when wait is set. Closing it lets it go, and so does the
+// process ending; callers close it when they return.
 func migrateLock(wait bool) (*os.File, error) {
 	path := filepath.Join(filepath.Dir(sqlite.DefaultPath()), "migrate.lock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -724,13 +725,13 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 			return err
 		}
 		if !lexists(s.From) {
-			return fmt.Errorf("%v; its session starts again once wisp migrate moves it", err)
+			return fmt.Errorf("%w; its session starts again once wisp migrate moves it", err)
 		}
 		if rerr := restartSession(st, cfg, first.TaskID, *clients); rerr != nil {
-			return fmt.Errorf("%v; and starting its session again where it was: %v", err, rerr)
+			return fmt.Errorf("%w; and starting its session again where it was: %v", err, rerr)
 		}
 		*clients = nil
-		return fmt.Errorf("%v; its session is running again where it was", err)
+		return fmt.Errorf("%w; its session is running again where it was", err)
 	}
 
 	// The repos, found before the move while git still knows the old place.
@@ -767,7 +768,7 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 			*clients = append(*clients, c)
 		}
 		if err := tmux.KillSession(session); err != nil {
-			return fmt.Errorf("stopping its session: %v", err)
+			return fmt.Errorf("stopping its session: %w", err)
 		}
 		stopped = true
 	} else {
@@ -905,7 +906,7 @@ func migrateFinish(st *sqlite.Store, cfg *config.Config, taskID task.ID, clients
 	}
 	writeTaskSettings(cfg, t.Folder)
 	if err := restartSession(st, cfg, taskID, clients); err != nil {
-		return fmt.Errorf("moved, but starting its session again: %v; run wisp migrate again", err)
+		return fmt.Errorf("moved, but starting its session again: %w; run wisp migrate again", err)
 	}
 	return nil
 }

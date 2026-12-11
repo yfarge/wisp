@@ -57,36 +57,11 @@ func RunRemove(args []string) error {
 		return errs.UsageText(removeUsage)
 	}
 
-	st, err := openStore()
-	if err != nil {
-		return err
-	}
-	defer st.Close() // for the returns before it is closed below, once read
-	cfg, err := loadConfig()
-	if err != nil {
-		return err
-	}
-	t, err := lookupChange(st, cfg, args[0])
-	if err != nil {
-		return err
-	}
-	by := currentActor(st)
-	if force || allowUnpushed {
-		if err := refuseAgent(by, "worktree", "force-remove", policycheck.Facts{}); err != nil {
-			return err
-		}
-	}
-	// The last worktree takes the task with it.
-	if t.Worktree == nil || len(t.Members) <= 1 {
-		err = refuseAgent(by, "task", "remove", policycheck.Facts{Task: string(t.Task.ID)})
-	} else {
-		err = refuseAgent(by, "worktree", "remove", worktreeFacts(t.Worktree))
-	}
+	cfg, t, by, err := resolveRemove(args[0], force || allowUnpushed)
 	if err != nil {
 		return err
 	}
 	targets, remaining := t.Worktrees(), t.Members
-	st.Close()
 
 	// Checked here, for every worktree, before anything changes.
 	for _, w := range targets {
@@ -136,6 +111,42 @@ func RunRemove(args []string) error {
 		}
 	}
 	return nil
+}
+
+// resolveRemove reads what wisp remove <arg> removes, and who asks,
+// and checks the policy lets them: forced is --force or --allow-unpushed.
+// It closes the store before it returns, so the store isn't held open
+// while the worktrees are removed.
+func resolveRemove(arg string, forced bool) (*config.Config, target, actor.Actor, error) {
+	st, err := openStore()
+	if err != nil {
+		return nil, target{}, actor.Actor{}, err
+	}
+	defer st.Close()
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, target{}, actor.Actor{}, err
+	}
+	t, err := lookupChange(st, cfg, arg)
+	if err != nil {
+		return nil, target{}, actor.Actor{}, err
+	}
+	by := currentActor(st)
+	if forced {
+		if err := refuseAgent(by, "worktree", "force-remove", policycheck.Facts{}); err != nil {
+			return nil, target{}, actor.Actor{}, err
+		}
+	}
+	// The last worktree takes the task with it.
+	if t.Worktree == nil || len(t.Members) <= 1 {
+		err = refuseAgent(by, "task", "remove", policycheck.Facts{Task: string(t.Task.ID)})
+	} else {
+		err = refuseAgent(by, "worktree", "remove", worktreeFacts(t.Worktree))
+	}
+	if err != nil {
+		return nil, target{}, actor.Actor{}, err
+	}
+	return cfg, t, by, nil
 }
 
 // worktreeFacts are what the policy asks of a worktree to remove: its
