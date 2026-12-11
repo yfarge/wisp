@@ -516,6 +516,14 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 		records, _ := task.List(st)
 		removeTaskFolder(ws.Folder, records)
 	}
+	// The task stays: the links to this repo's skills go.
+	if ws.InTask && others > 0 {
+		if members, err := task.Members(st, ws.TaskID); err == nil {
+			linkTaskSkills(ws.Folder, members, true)
+		} else {
+			fmt.Fprintf(os.Stderr, "wisp: warning: not linking the task's skills: %v\n", err)
+		}
+	}
 	if trashed {
 		startPurge(cfg)
 		fmt.Printf("wisp: deleting its files in the background (log: %s)\n", purgeLog())
