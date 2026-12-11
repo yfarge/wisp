@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -42,7 +43,9 @@ type Owner struct {
 
 // Run is one run of a workflow on a task. Task is the task's name when the
 // run started. Input is JSON; nil is none. Caller is who started it, read
-// back without its scope. Env is NAME=value pairs, nil once the run ended.
+// back without its scope. Env is NAME=value pairs without secret-named
+// variables (Storable); the engine clears it in the transaction that ends
+// the run, and nil is none.
 // Pivot is the pivot activity's seq, 0 for none. An empty Reason or Error
 // and a zero time are none.
 type Run struct {
@@ -71,7 +74,7 @@ type Run struct {
 const keep = 30 * 24 * time.Hour
 
 // Insert writes a run and its activities. Env is stored as it is given:
-// the caller leaves out what mustn't be stored.
+// the engine's Start passes it through Storable first.
 func Insert(tx sqlite.Execer, r Run) error {
 	p, err := insertParams(r)
 	if err != nil {
@@ -176,11 +179,51 @@ func Sweep(tx sqlite.Execer, now time.Time) (int, error) {
 
 // Checkpoint sets a run's updated_at to at, only while the run's epoch is
 // epoch, and reports whether it did. false means another process claimed
-// the run (or it is gone): the caller writes nothing more in this
-// transaction.
-func Checkpoint(tx sqlite.Execer, id ID, epoch int64, at time.Time) (bool, error) {
+// the run (or it is gone): the caller writes nothing more in tx. It takes
+// only a transaction, because the writes it guards must share it.
+func Checkpoint(tx *sql.Tx, id ID, epoch int64, at time.Time) (bool, error) {
 	n, err := db.New(tx).CheckpointRun(background, db.CheckpointRunParams{
 		UpdatedAt: sqlite.Stamp(at), ID: string(id), Epoch: epoch,
+	})
+	return n > 0, err
+}
+
+// setActivity is the one way the engine writes an activity's row: in tx,
+// only after Checkpoint found the run's epoch still epoch. false means the
+// run was lost and nothing was written.
+func setActivity(tx *sql.Tx, id ID, epoch int64, at time.Time, r activity.Row) (bool, error) {
+	ok, err := Checkpoint(tx, id, epoch, at)
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, activity.Set(tx, id.Qid(), r)
+}
+
+// claim gives the run at epoch to owner, as state, and bumps its epoch.
+// false means another process claimed it first.
+func claim(tx *sql.Tx, id ID, epoch int64, owner Owner, state State, at time.Time) (bool, error) {
+	n, err := db.New(tx).ClaimRun(background, db.ClaimRunParams{
+		OwnerPid: nullInt(owner.PID), OwnerStarted: sqlite.NullText(owner.Started), State: string(state),
+		UpdatedAt: sqlite.Stamp(at), ID: string(id), Epoch: epoch,
+	})
+	return n > 0, err
+}
+
+// park parks the run at epoch with reason, and leaves it unowned. It keeps
+// its lock. false means the run was lost.
+func park(tx *sql.Tx, id ID, epoch int64, reason string, at time.Time) (bool, error) {
+	n, err := db.New(tx).ParkRun(background, db.ParkRunParams{
+		Reason: sqlite.NullText(reason), UpdatedAt: sqlite.Stamp(at), ID: string(id), Epoch: epoch,
+	})
+	return n > 0, err
+}
+
+// end puts the run at epoch in an end state, with errText ("" for none):
+// ended_at is at, and its owner and environment are cleared. false means
+// the run was lost.
+func end(tx *sql.Tx, id ID, epoch int64, state State, errText string, at time.Time) (bool, error) {
+	n, err := db.New(tx).EndRun(background, db.EndRunParams{
+		State: string(state), Error: sqlite.NullText(errText), EndedAt: sqlite.Stamp(at), ID: string(id), Epoch: epoch,
 	})
 	return n > 0, err
 }

@@ -812,8 +812,9 @@ CREATE INDEX pending_notification_due ON pending_notification(due_at);
 --
 -- task_id is a plain qid with no foreign key, so a run outlives its task;
 -- task is the task's name when the run started. caller is the actor's
--- JSON, without its scope. env is a JSON array of NAME=value, NULL once
--- the run ended. pivot is the pivot activity's seq, NULL for none. A run
+-- JSON, without its scope. env is a JSON array of NAME=value, without
+-- secret-named variables; the engine sets it NULL in the transaction that
+-- ends the run. pivot is the pivot activity's seq, NULL for none. A run
 -- with no owner has a NULL owner_pid and owner_started.
 CREATE TABLE workflow_run (
   id            TEXT PRIMARY KEY CHECK (id GLOB 'qid::run:*'),

@@ -28,6 +28,70 @@ func (q *Queries) CheckpointRun(ctx context.Context, arg CheckpointRunParams) (i
 	return result.RowsAffected()
 }
 
+const claimRun = `-- name: ClaimRun :execrows
+
+UPDATE workflow_run SET epoch = epoch + 1, owner_pid = ?1, owner_started = ?2,
+  state = ?3, reason = NULL, updated_at = ?4
+WHERE id = ?5 AND epoch = ?6
+`
+
+type ClaimRunParams struct {
+	OwnerPid     sql.NullInt64
+	OwnerStarted sql.NullString
+	State        string
+	UpdatedAt    string
+	ID           string
+	Epoch        int64
+}
+
+// Every write the engine makes after claiming a run carries its epoch:
+// a write that changes no row means another process took the run.
+// Claiming bumps the epoch, so the last claimant's writes are the only
+// ones that land.
+func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, claimRun,
+		arg.OwnerPid,
+		arg.OwnerStarted,
+		arg.State,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.Epoch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const endRun = `-- name: EndRun :execrows
+UPDATE workflow_run SET state = ?1, error = ?2, env = NULL, owner_pid = NULL,
+  owner_started = NULL, updated_at = ?3, ended_at = ?3
+WHERE id = ?4 AND epoch = ?5
+`
+
+type EndRunParams struct {
+	State   string
+	Error   sql.NullString
+	EndedAt string
+	ID      string
+	Epoch   int64
+}
+
+// An ended run has no owner and no environment.
+func (q *Queries) EndRun(ctx context.Context, arg EndRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, endRun,
+		arg.State,
+		arg.Error,
+		arg.EndedAt,
+		arg.ID,
+		arg.Epoch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const insertRun = `-- name: InsertRun :exec
 
 INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, input, caller, env,
@@ -140,6 +204,33 @@ func (q *Queries) ListRuns(ctx context.Context, all bool) ([]WorkflowRun, error)
 		return nil, err
 	}
 	return items, nil
+}
+
+const parkRun = `-- name: ParkRun :execrows
+UPDATE workflow_run SET state = 'parked', reason = ?1, owner_pid = NULL, owner_started = NULL,
+  updated_at = ?2
+WHERE id = ?3 AND epoch = ?4
+`
+
+type ParkRunParams struct {
+	Reason    sql.NullString
+	UpdatedAt string
+	ID        string
+	Epoch     int64
+}
+
+// A parked run keeps its lock and has no owner.
+func (q *Queries) ParkRun(ctx context.Context, arg ParkRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, parkRun,
+		arg.Reason,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.Epoch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const runByDisplayID = `-- name: RunByDisplayID :many

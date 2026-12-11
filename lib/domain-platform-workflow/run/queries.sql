@@ -32,4 +32,26 @@ DELETE FROM workflow_run WHERE ended_at IS NOT NULL AND ended_at < CAST(sqlc.arg
 -- name: CheckpointRun :execrows
 UPDATE workflow_run SET updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
 
+-- Every write the engine makes after claiming a run carries its epoch:
+-- a write that changes no row means another process took the run.
+
+-- Claiming bumps the epoch, so the last claimant's writes are the only
+-- ones that land.
+-- name: ClaimRun :execrows
+UPDATE workflow_run SET epoch = epoch + 1, owner_pid = sqlc.arg(owner_pid), owner_started = sqlc.arg(owner_started),
+  state = sqlc.arg(state), reason = NULL, updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+
+-- A parked run keeps its lock and has no owner.
+-- name: ParkRun :execrows
+UPDATE workflow_run SET state = 'parked', reason = sqlc.arg(reason), owner_pid = NULL, owner_started = NULL,
+  updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+
+-- An ended run has no owner and no environment.
+-- name: EndRun :execrows
+UPDATE workflow_run SET state = sqlc.arg(state), error = sqlc.narg(error), env = NULL, owner_pid = NULL,
+  owner_started = NULL, updated_at = sqlc.arg(ended_at), ended_at = sqlc.arg(ended_at)
+WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+
 -- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

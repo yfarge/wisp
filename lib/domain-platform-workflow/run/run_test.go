@@ -198,21 +198,34 @@ func TestCheckpointChecksTheEpoch(t *testing.T) {
 	r.Epoch = 2
 	insert(t, st, r)
 
-	ok, err := Checkpoint(st.DB, r.ID, 1, at.Add(time.Hour))
+	checkpoint := func(id ID, epoch int64, at time.Time) (bool, error) {
+		t.Helper()
+		tx, err := st.DB.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }() // a no-op once committed
+		ok, err := Checkpoint(tx, id, epoch, at)
+		if err == nil {
+			err = tx.Commit()
+		}
+		return ok, err
+	}
+	ok, err := checkpoint(r.ID, 1, at.Add(time.Hour))
 	if err != nil || ok {
 		t.Errorf("Checkpoint(stale epoch) = %v, %v; want false", ok, err)
 	}
 	if got, _ := Get(st.DB, r.ID); !got.UpdatedAt.Equal(r.UpdatedAt) {
 		t.Errorf("after a stale Checkpoint, updated_at = %v, want %v", got.UpdatedAt, r.UpdatedAt)
 	}
-	ok, err = Checkpoint(st.DB, r.ID, 2, at.Add(time.Hour))
+	ok, err = checkpoint(r.ID, 2, at.Add(time.Hour))
 	if err != nil || !ok {
 		t.Errorf("Checkpoint(its epoch) = %v, %v; want true", ok, err)
 	}
 	if got, _ := Get(st.DB, r.ID); !got.UpdatedAt.Equal(at.Add(time.Hour)) || got.Epoch != 2 {
 		t.Errorf("after Checkpoint, updated_at = %v and epoch %d, want %v and 2", got.UpdatedAt, got.Epoch, at.Add(time.Hour))
 	}
-	if ok, err := Checkpoint(st.DB, qidtest.ID[qid.Run](7), 0, at); err != nil || ok {
+	if ok, err := checkpoint(qidtest.ID[qid.Run](7), 0, at); err != nil || ok {
 		t.Errorf("Checkpoint(no such run) = %v, %v; want false", ok, err)
 	}
 }

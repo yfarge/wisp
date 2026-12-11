@@ -2,10 +2,12 @@ package activity
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-platform-workflow/activity/internal/db"
 	"wisp/lib/gateway/sqlite"
@@ -97,13 +99,14 @@ func ForRuns(q sqlite.Tx, ids []qid.Qid) (map[qid.Qid][]Row, error) {
 }
 
 // Set writes one row's state, attempts, output, error and times; its name,
-// kind and args stay as the plan saved them. A seq the run hasn't is an
-// error. Set doesn't check the run's epoch: the engine calls it only after
-// run.Checkpoint, in the same transaction, found the epoch still its own.
-func Set(tx sqlite.Execer, runID qid.Qid, r Row) error {
+// kind and args stay as the plan saved them. A seq the run hasn't is wisp's
+// bug, coded internal. Set doesn't check the run's epoch, so it takes only
+// a transaction: the engine calls it through run's checkpoint, which checks
+// the epoch first in the same transaction.
+func Set(tx *sql.Tx, runID qid.Qid, r Row) error {
 	n, err := db.New(tx).SetActivity(background, setParams(runID, r))
 	if err == nil && n == 0 {
-		err = fmt.Errorf("run %s has no activity %d", runID, r.Seq)
+		err = errs.New(errs.Internal, "run %s has no activity %d", runID, r.Seq)
 	}
 	return err
 }

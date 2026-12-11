@@ -2,9 +2,11 @@
 package process
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -60,16 +62,23 @@ func TestAliveNeedsTheSameStartTime(t *testing.T) {
 	if err != nil || started == "" {
 		t.Fatalf("Started(self) = %q, %v; want a start time", started, err)
 	}
-	if !Alive(self, started) {
+	alive := func(pid int, started string) bool {
+		t.Helper()
+		ok, err := Alive(pid, started)
+		if err != nil {
+			t.Fatalf("Alive(%d, %q): %v", pid, started, err)
+		}
+		return ok
+	}
+	if !alive(self, started) {
 		t.Errorf("Alive(self, %q) = false, want true", started)
 	}
-	if Alive(self, "Mon Jan  1 00:00:00 2001") {
+	if alive(self, "Mon Jan  1 00:00:00 2001") {
 		t.Error("Alive(self, another start time) = true, want false")
 	}
-	if Alive(self, "") {
+	if alive(self, "") {
 		t.Error(`Alive(self, "") = true, want false`)
 	}
-
 	child := exec.Command("true")
 	if err := child.Run(); err != nil {
 		t.Fatal(err)
@@ -78,9 +87,52 @@ func TestAliveNeedsTheSameStartTime(t *testing.T) {
 	if got, err := Started(pid); got != "" || err != nil {
 		t.Errorf("Started(finished child %d) = %q, %v; want \"\", nil", pid, got, err)
 	}
-	if Alive(pid, started) {
+	if alive(pid, started) {
 		t.Errorf("Alive(finished child %d) = true, want false", pid)
 	}
+}
+
+// fakePS puts a ps on PATH that prints stderr's text and exits with code.
+func fakePS(t *testing.T, stderr string, code int) {
+	t.Helper()
+	dir := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' '%s' >&2\nexit %d\n", stderr, code)
+	if err := os.WriteFile(filepath.Join(dir, "ps"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+}
+
+// A ps that can't run, or fails saying why, is an error, not a process
+// that stopped: the caller can't tell. ps's own words are kept.
+func TestAFailingPsIsAnError(t *testing.T) {
+	self := os.Getpid()
+	started, err := Started(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("no ps", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		if ok, err := Alive(self, started); err == nil || ok {
+			t.Errorf("Alive with no ps = %v, %v; want an error", ok, err)
+		}
+	})
+	t.Run("ps says why", func(t *testing.T) {
+		fakePS(t, "ps: out of memory", 1)
+		if _, err := Started(self); err == nil || !strings.Contains(err.Error(), "ps: out of memory") {
+			t.Errorf("Started = %v; want an error with ps's stderr", err)
+		}
+		if ok, err := Alive(self, started); err == nil || ok {
+			t.Errorf("Alive = %v, %v; want an error", ok, err)
+		}
+	})
+	t.Run("no such pid", func(t *testing.T) {
+		fakePS(t, "", 1)
+		if ok, err := Alive(self, started); err != nil || ok {
+			t.Errorf("Alive with ps finding nothing = %v, %v; want false, nil", ok, err)
+		}
+	})
 }
 
 // Started reads the time in UTC and the C locale, so the text doesn't

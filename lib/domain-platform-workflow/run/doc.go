@@ -1,6 +1,20 @@
-// Package run owns workflow runs: the workflow_run table, one row per run
-// of a workflow on a task, with its caller, its environment, its state and
-// its owner. A run's activities are activity's rows and its lock is lock's;
-// deleting a run deletes both. A run outlives its task: task_id has no
-// foreign key. The engine that executes runs comes in stage 6's next task.
+// Package run owns workflow runs and the engine that executes them.
+//
+// The workflow_run table holds one row per run of a workflow on a task,
+// with its caller, its environment, its state and its owner. A run's
+// activities are activity's rows and its lock is lock's; deleting a run
+// deletes both. A run outlives its task: task_id has no foreign key.
+//
+// The engine (Engine) starts a run with its whole plan, its caller and
+// its environment (less secret-named variables), then executes it: it
+// claims the run by compare-and-set on its epoch, runs each activity in
+// order as the run's caller, and checkpoints each one. Every write after
+// the claim carries the epoch; a write that changes no row means another
+// process took the run, and the engine stops (ErrLostClaim). A local
+// activity commits with its checkpoint. A checked or unchecked one is
+// marked started first; on resume a checked one is probed and an
+// unchecked one runs again. Failures with no code are tried again after
+// the backoff. A run parks, keeping its lock, when it can't go on by
+// itself; at an end state the engine clears its environment, releases its
+// lock and sweeps runs that ended more than 30 days ago.
 package run

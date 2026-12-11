@@ -2,12 +2,14 @@ package activity
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/gateway/sqlite"
@@ -101,7 +103,19 @@ func TestSetWritesOneRow(t *testing.T) {
 	}
 	set := Row{Seq: 1, Name: "ignored", Kind: Unchecked, State: Failed, Attempts: 3,
 		Output: json.RawMessage(`"x"`), Error: "boom", StartedAt: at, FinishedAt: at.Add(time.Minute)}
-	if err := Set(st.DB, run, set); err != nil {
+	set1 := func(r Row) error {
+		t.Helper()
+		tx, err := st.DB.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }() // a no-op once committed
+		if err := Set(tx, run, r); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if err := set1(set); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ForRun(st.DB, run)
@@ -116,14 +130,18 @@ func TestSetWritesOneRow(t *testing.T) {
 	}
 
 	// Back to pending clears what a NULL holds.
-	if err := Set(st.DB, run, one); err != nil {
+	if err := set1(one); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := ForRun(st.DB, run); !reflect.DeepEqual(got, []Row{one, two}) {
 		t.Errorf("after setting it back, rows = %+v, want %+v", got, []Row{one, two})
 	}
 
-	if err := Set(st.DB, run, Row{Seq: 9, State: Done}); err == nil {
-		t.Error("Set of a seq the run hasn't succeeded, want an error")
+	// A seq the run hasn't is wisp's bug: coded internal, so it isn't
+	// retried as an uncoded failure would be.
+	err = set1(Row{Seq: 9, State: Done})
+	var coded errs.Coded
+	if !errors.As(err, &coded) || coded.ErrCode() != errs.Internal {
+		t.Errorf("Set of a seq the run hasn't = %v, want a coded internal error", err)
 	}
 }

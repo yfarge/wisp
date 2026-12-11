@@ -3,5 +3,6 @@
 // run's plan is saved whole when it starts; each row then records how far
 // its activity got. Its queries touch only workflow_activity: whether a
 // write may happen (the run's epoch) is run's to check, in the same
-// transaction (run.Checkpoint).
+// transaction (run.Checkpoint). Def is what a workflow registers for each
+// activity: its kind, Do, Probe and Undo; Call is what each of them gets.
 package activity
