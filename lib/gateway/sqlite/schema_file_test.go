@@ -13,7 +13,7 @@ const schemaFileHeader = "-- Generated from the migrations in schema.go by: " +
 	"go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update. Do not edit.\n\n"
 
 // schemaDump is the schema a fresh database has after every migration: the
-// tables, then the indexes, each sorted by name. The runner's own tables are
+// tables, then the indexes, views and triggers, each sorted by name. The runner's own tables are
 // left out. sqlc reads the result.
 func schemaDump(t *testing.T) string {
 	t.Helper()
@@ -23,9 +23,9 @@ func schemaDump(t *testing.T) string {
 	}
 	defer st.Close()
 	rows, err := st.DB.Query(`SELECT sql FROM sqlite_master
-		WHERE type IN ('table', 'index') AND sql IS NOT NULL
+		WHERE type IN ('table', 'index', 'view', 'trigger') AND sql IS NOT NULL
 		AND name NOT IN ('migration', 'migrations')
-		ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name`)
+		ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, name`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +58,6 @@ func TestSchemaFileIsCurrent(t *testing.T) {
 		t.Fatalf("schema.sql: %v\nrun go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update", err)
 	}
 	if string(got) != want {
-		t.Error("schema.sql is stale: run go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update")
+		t.Error("schema.sql is stale: run go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update, then mise exec -- sqlc generate")
 	}
 }

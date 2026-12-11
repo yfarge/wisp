@@ -56,13 +56,3 @@ func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
 }
-
-// worktreeIDs types the ids that task_member holds, until domain-task/members
-// returns them typed.
-func worktreeIDs(ids []string) []worktree.ID {
-	out := make([]worktree.ID, len(ids))
-	for i, id := range ids {
-		out[i] = worktree.ID(id)
-	}
-	return out
-}

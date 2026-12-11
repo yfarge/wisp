@@ -32,7 +32,7 @@ func MovePath(p, from, to string) string {
 func RenameConflicts(st *sqlite.Store, ws []*Worktree, newName, newTaskName string) []string {
 	var out []string
 	for _, w := range ws {
-		taken, err := worktree.NameTaken(st.DB, w.Repo, w.RepoName, newName, w.ID)
+		taken, err := worktree.NameTaken(st.DB, w.Repo, w.RepoName, newName, worktree.ID(w.ID))
 		if err != nil {
 			// Can't tell, so refuse rather than risk a clash.
 			return append(out, fmt.Sprintf("couldn't check %s/%s for a clash: %v", w.RepoName, newName, err))

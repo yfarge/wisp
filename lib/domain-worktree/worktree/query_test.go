@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -148,6 +150,11 @@ func TestForIDsReadsOnlyTheNamedWorktrees(t *testing.T) {
 		t.Error("ForIDs has an entry for an unknown id")
 	}
 
+	two, err := ForIDs(st.DB, []ID{a.ID, c.ID})
+	if err != nil || len(two) != 2 || two[a.ID] != *a || two[c.ID] != *c {
+		t.Errorf("ForIDs of two ids = %+v, %v; want %s and %s", two, err, a.Qualified(), c.Qualified())
+	}
+
 	none, err := ForIDs(st.DB, nil)
 	if err != nil || none == nil || len(none) != 0 {
 		t.Errorf("ForIDs(nil) = %v, %v; want an empty map and no error", none, err)
@@ -181,16 +188,18 @@ func TestNameTakenFollowsTheRenameRule(t *testing.T) {
 	st := testStore(t)
 	w := mustInsert(t, st, newWorktree("backend", "ENG-1"))
 
+	other := qidtest.ID[qid.Worktree](1)
 	cases := []struct {
-		what                           string
-		repo, repoName, name, exceptID string
-		want                           bool
+		what                 string
+		repo, repoName, name string
+		exceptID             ID
+		want                 bool
 	}{
-		{"the same repo and name, another id", w.Repo, "backend", "ENG-1", "other123", true},
-		{"the same id", w.Repo, "backend", "ENG-1", string(w.ID), false},
-		{"an empty repo, the same repo_name", "", "backend", "ENG-1", "other123", true},
-		{"another name", w.Repo, "backend", "ENG-2", "other123", false},
-		{"another repo", "github.com/acme/frontend", "frontend", "ENG-1", "other123", false},
+		{"the same repo and name, another id", w.Repo, "backend", "ENG-1", other, true},
+		{"the same id", w.Repo, "backend", "ENG-1", w.ID, false},
+		{"an empty repo, the same repo_name", "", "backend", "ENG-1", other, true},
+		{"another name", w.Repo, "backend", "ENG-2", other, false},
+		{"another repo", "github.com/acme/frontend", "frontend", "ENG-1", other, false},
 	}
 	for _, c := range cases {
 		got, err := NameTaken(st.DB, c.repo, c.repoName, c.name, c.exceptID)
@@ -222,7 +231,7 @@ func TestByDisplayIDFindsTheWorktree(t *testing.T) {
 	st := testStore(t)
 	w := mustInsert(t, st, newWorktree("backend", "feat"))
 	got, err := ByDisplayID(st.DB, w.ID.DisplayID())
-	if err != nil || got != string(w.ID) {
+	if err != nil || got != w.ID {
 		t.Errorf("ByDisplayID = %q, %v; want %s", got, err, w.ID)
 	}
 	if got, err := ByDisplayID(st.DB, "zzzzzzzz"); err != nil || got != "" {

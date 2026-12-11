@@ -111,3 +111,53 @@ func TestTouchKeepsTheLatestActivity(t *testing.T) {
 		t.Errorf("a worktree not named has LastActivity %v, want none", got.LastActivity)
 	}
 }
+
+func TestTouchWithTwoIDsAndNone(t *testing.T) {
+	st := testStore(t)
+	a := mustInsert(t, st, newWorktree("backend", "a"))
+	b := mustInsert(t, st, newWorktree("backend", "b"))
+	c := mustInsert(t, st, newWorktree("backend", "c"))
+	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Hour)
+
+	if err := Touch(st.DB, []ID{a.ID, b.ID}, t1); err != nil {
+		t.Fatal(err)
+	}
+	// An older time reaches neither worktree: the repeated :at in the query
+	// must bind to the same value after the id list as before it.
+	if err := Touch(st.DB, []ID{a.ID, b.ID}, t1.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]time.Time{"backend/a": t1, "backend/b": t1, "backend/c": {}} {
+		if got := mustResolve(t, st, name); !got.LastActivity.Equal(want) {
+			t.Errorf("%s LastActivity = %v, want %v", name, got.LastActivity, want)
+		}
+	}
+	// A newer time reaches both.
+	if err := Touch(st.DB, []ID{a.ID, b.ID}, t2); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]time.Time{"backend/a": t2, "backend/b": t2, "backend/c": {}} {
+		if got := mustResolve(t, st, name); !got.LastActivity.Equal(want) {
+			t.Errorf("after a newer time: %s LastActivity = %v, want %v", name, got.LastActivity, want)
+		}
+	}
+
+	if err := Touch(st.DB, nil, t2); err != nil {
+		t.Errorf("Touch with no ids = %v, want nil", err)
+	}
+	if got := mustResolve(t, st, "backend/c"); !got.LastActivity.IsZero() || c.ID == "" {
+		t.Errorf("Touch with no ids changed backend/c to %v", got.LastActivity)
+	}
+}
+
+func TestSetArchivedWithNoIDsChangesNothing(t *testing.T) {
+	st := testStore(t)
+	mustInsert(t, st, newWorktree("backend", "a"))
+	if err := SetArchived(st.DB, nil, true); err != nil {
+		t.Errorf("SetArchived with no ids = %v, want nil", err)
+	}
+	if got := mustResolve(t, st, "backend/a"); got.Archived {
+		t.Error("SetArchived with no ids archived backend/a")
+	}
+}

@@ -42,3 +42,12 @@ UPDATE worktree SET archived = sqlc.arg(archived) WHERE id IN (sqlc.slice(ids));
 -- name: TouchWorktrees :exec
 UPDATE worktree SET last_activity_at = sqlc.arg(at)
 WHERE id IN (sqlc.slice(ids)) AND (last_activity_at IS NULL OR last_activity_at < sqlc.arg(at));
+
+-- Queries for the worktree table. sqlc turns each into Go in internal/db;
+-- after editing this file or schema.sql, run: mise exec -- sqlc generate.
+--
+-- Rule for a query with sqlc.slice: write every sqlc.arg before the first
+-- sqlc.slice. sqlc 1.31.1 numbers a ? after a slice as if the slice were one
+-- value, so an arg written after the list binds to the wrong parameter once
+-- the list has two or more ids. An arg used twice (TouchWorktrees' at) is
+-- numbered ?N and is safe, but only when its first use is before the slice.

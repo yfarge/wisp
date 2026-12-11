@@ -33,9 +33,9 @@ type InsertWorktreeParams struct {
 	RepoName  string
 	Name      string
 	Path      string
-	Archived  int64
-	Adopted   int64
-	Missing   int64
+	Archived  bool
+	Adopted   bool
+	Missing   bool
 	CreatedAt string
 }
 
@@ -125,7 +125,7 @@ UPDATE worktree SET archived = ?1 WHERE id IN (/*SLICE:ids*/?)
 `
 
 type SetWorktreesArchivedParams struct {
-	Archived int64
+	Archived bool
 	Ids      []string
 }
 

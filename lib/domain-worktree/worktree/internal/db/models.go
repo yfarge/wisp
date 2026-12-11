@@ -15,9 +15,9 @@ type Worktree struct {
 	RepoName       string
 	Name           string
 	Path           string
-	Archived       int64
-	Adopted        int64
-	Missing        int64
+	Archived       bool
+	Adopted        bool
+	Missing        bool
 	CreatedAt      string
 	LastActivityAt sql.NullString
 }

@@ -61,6 +61,19 @@
       ],
       "matchCurrentVersion": "/^v?0\\./",
       "automerge": false
+    },
+    {
+      "description": "sqlc on its own, never automerged: a bump needs a regenerate commit for the generated code. Last, so it overrides the CI group and the automerge rule above",
+      "matchManagers": [
+        "mise"
+      ],
+      "matchPackageNames": [
+        "sqlc",
+        "sqlc-dev/sqlc"
+      ],
+      "groupName": "sqlc",
+      "automerge": false,
+      "semanticCommitType": "ci"
     }
   ],
   "postUpdateOptions": [

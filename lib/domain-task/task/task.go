@@ -138,7 +138,7 @@ func isTask(q sqlite.Tx, taskID, folder string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rows, err := worktree.ForIDs(q, worktreeIDs(ids))
+	rows, err := worktree.ForIDs(q, qid.OfAll[qid.Worktree](ids))
 	if err != nil {
 		return false, err
 	}
@@ -171,15 +171,6 @@ func readTasks(q sqlite.Tx, where string, args ...any) (map[string]Task, error) 
 	return out, rows.Err()
 }
 
-// worktreeIDs types ids read from task_member, until members returns them typed.
-func worktreeIDs(ids []string) []worktree.ID {
-	out := make([]worktree.ID, len(ids))
-	for i, id := range ids {
-		out[i] = worktree.ID(id)
-	}
-	return out
-}
-
 // inTask is a worktree's record together with its task's.
 func inTask(r worktree.Worktree, t Task) *Worktree {
 	return &Worktree{
@@ -210,7 +201,7 @@ func Members(st *sqlite.Store, taskID string) ([]*Worktree, error) {
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		rows, err := worktree.ForIDs(q, worktreeIDs(ids))
+		rows, err := worktree.ForIDs(q, qid.OfAll[qid.Worktree](ids))
 		if err != nil {
 			return err
 		}
