@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"wisp/lib/common/actor"
 	"wisp/lib/common/probe"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-platform-policy/check"
@@ -55,15 +54,11 @@ func Stop(ctx context.Context, key qid.Qid, name string) error {
 // key's session, named name. A session not running has none. A window
 // that won't close doesn't stop the others; the error names each.
 //
-// It checks worktree/remove on the repo's worktree, worktreeID. session
-// doesn't know who added the worktree, so it counts as added by the
-// caller's task: a remove checked that first, with the worktree's record,
-// and an add's undo closes windows only of what that add made.
-func CloseRepoWindows(ctx context.Context, key qid.Qid, worktreeID qid.Qid, name, repo string) error {
-	f := check.Facts{Task: string(key), Worktree: string(worktreeID)}
-	if a, ok := actor.From(ctx); ok && a.Kind == actor.Agent {
-		f.AddedByTask = a.TaskID
-	}
+// It checks worktree/remove on the repo's worktree, worktreeID, added by
+// the task addedByTask ("" for the user): what the worktree's record says,
+// which session doesn't own, so the caller reads it.
+func CloseRepoWindows(ctx context.Context, key qid.Qid, worktreeID qid.Qid, addedByTask, name, repo string) error {
+	f := check.Facts{Task: string(key), Worktree: string(worktreeID), AddedByTask: addedByTask}
 	if err := check.Check(ctx, "worktree", "remove", f); err != nil {
 		return err
 	}

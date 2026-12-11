@@ -65,7 +65,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"DeleteRecord", func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, task2) }},
 		{"Stop", func(ctx context.Context) error { return Stop(ctx, task1, "ENG-1") }},
 		{"CloseRepoWindows", func(ctx context.Context) error {
-			return CloseRepoWindows(ctx, task1, worktree1, "ENG-1", "backend")
+			return CloseRepoWindows(ctx, task1, worktree1, "", "ENG-1", "backend")
 		}},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
@@ -99,7 +99,9 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 		{"DeleteRecord", "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user",
 			func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, task1) }},
 		{"CloseRepoWindows", "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user",
-			func(ctx context.Context) error { return CloseRepoWindows(ctx, task2, worktree1, "ENG-1", "backend") }},
+			func(ctx context.Context) error {
+				return CloseRepoWindows(ctx, task2, worktree1, string(task1), "ENG-1", "backend")
+			}},
 	} {
 		if err := c.call(asAgentOfT1); err == nil || err.Error() != c.want {
 			t.Errorf("%s as task1's agent = %v, want %q", c.name, err, c.want)
@@ -108,8 +110,16 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 	if s, err := Get(st, task1); err != nil || s.ID != task1 || !tmux.SessionExists("ENG-1") || len(windowNames(t, "ENG-1")) != 5 {
 		t.Errorf("a refused service changed something: session %+v (%v), running %v", s, err, tmux.SessionExists("ENG-1"))
 	}
+	// Nor of one in its own task that its task's agents didn't add.
+	const notAdded = "agents can't remove that worktree: their task's agents didn't add it; ask the user"
+	if err := CloseRepoWindows(asAgentOfT1, task1, worktree1, "", "ENG-1", "backend"); err == nil || err.Error() != notAdded {
+		t.Errorf("CloseRepoWindows of a worktree the user added = %v, want %q", err, notAdded)
+	}
+	if len(windowNames(t, "ENG-1")) != 5 {
+		t.Error("a refused CloseRepoWindows closed windows")
+	}
 	// It may close windows of a worktree its task added, in its own task.
-	if err := CloseRepoWindows(asAgentOfT1, task1, worktree1, "ENG-1", "backend"); err != nil {
+	if err := CloseRepoWindows(asAgentOfT1, task1, worktree1, string(task1), "ENG-1", "backend"); err != nil {
 		t.Errorf("CloseRepoWindows in its own task = %v, want nil", err)
 	}
 }
@@ -166,13 +176,13 @@ func TestIsRunningWithNoServer(t *testing.T) {
 func TestCloseRepoWindowsClosesOnlyThatRepos(t *testing.T) {
 	sandboxServer(t)
 	taskSession(t, "ENG-1")
-	if err := CloseRepoWindows(asUser, task1, worktree1, "ENG-1", "backend"); err != nil {
+	if err := CloseRepoWindows(asUser, task1, worktree1, "", "ENG-1", "backend"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := windowNames(t, "ENG-1"), []string{"agent", "frontend:terminal", "frontend:server"}; !slices.Equal(got, want) {
 		t.Errorf("windows = %q, want %q", got, want)
 	}
-	if err := CloseRepoWindows(asUser, task1, worktree1, "no-such-session", "backend"); err != nil {
+	if err := CloseRepoWindows(asUser, task1, worktree1, "", "no-such-session", "backend"); err != nil {
 		t.Errorf("CloseRepoWindows in a session not running = %v, want nil", err)
 	}
 }

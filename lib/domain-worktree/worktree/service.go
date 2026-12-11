@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 
-	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
 	"wisp/lib/common/qid"
@@ -41,9 +40,23 @@ type Made struct {
 // Checkout makes a worktree of the repo at repoDir, at path, on branch
 // (CreateIn): the branch when it exists, else a new one from baseRef. It
 // checks task/add-repo on the task taskID.
+//
+// It may be tried again after a try that made the worktree, then failed:
+// a worktree already at path on branch (CheckedOut) is given as it is,
+// at its HEAD, with BranchCreated false, since Checkout can no longer
+// tell whether that try made the branch, so an undo keeps it. An add's
+// worktree record, made before its checkout, keeps any other wisp add from
+// making one there meanwhile.
 func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRef string) (Made, error) {
 	if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(taskID)}); err != nil {
 		return Made{}, err
+	}
+	if CheckedOut(path, branch) == probe.Happened {
+		head, err := git.Commit(path, "HEAD")
+		if err != nil {
+			return Made{}, fmt.Errorf("reading the worktree %s's HEAD: %w", path, err)
+		}
+		return Made{Head: head}, nil
 	}
 	created := !git.LocalBranchExists(repoDir, branch)
 	if err := CreateIn(repoDir, path, branch, baseRef); err != nil {
@@ -75,13 +88,13 @@ func CheckedOut(path, branch string) probe.Outcome {
 // changes or its HEAD isn't m.Head; its branch only when m.BranchCreated
 // and the branch is still at m.Head.
 //
-// It checks worktree/remove on the worktree id of the task taskID. The
-// worktree is one its caller's add made, so it counts as added by the
-// caller's task: session and git don't record who added it, and the
-// worktree's record may be gone. A worktree already gone is undone: git
-// forgets it, and its branch goes as above.
-func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, repoDir, path, branch string, m Made) error {
-	if err := check.Check(ctx, "worktree", "remove", madeByCaller(ctx, taskID, id)); err != nil {
+// It checks worktree/remove on the worktree id of the task taskID, added
+// by the task addedByTask ("" for the user): what the worktree's record
+// says, which the caller reads while it has it. A worktree already gone is
+// undone: git forgets it, and its branch goes as above.
+func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir, path, branch string, m Made) error {
+	f := check.Facts{Task: string(taskID), Worktree: string(id), AddedByTask: addedByTask}
+	if err := check.Check(ctx, "worktree", "remove", f); err != nil {
 		return err
 	}
 	if Exists(path) {
@@ -131,15 +144,4 @@ func unchanged(path, branch string, m Made) error {
 		return errs.New(errs.Conflict, "%s has changes", path)
 	}
 	return nil
-}
-
-// madeByCaller is the facts for removing worktree id of the task taskID
-// that the caller's own add made: added by the caller's task when an
-// agent calls, by the user otherwise.
-func madeByCaller(ctx context.Context, taskID qid.Qid, id ID) check.Facts {
-	f := check.Facts{Task: string(taskID), Worktree: string(id)}
-	if a, ok := actor.From(ctx); ok && a.Kind == actor.Agent {
-		f.AddedByTask = a.TaskID
-	}
-	return f
 }

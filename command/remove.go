@@ -578,7 +578,7 @@ func findRepoOf(st *sqlite.Store, ws *task.Worktree) string {
 // as ctx's caller (session.CloseRepoWindows). A window that won't close
 // is said and passed over; a refusal stops the remove.
 func closeRepoWindows(ctx context.Context, w *task.Worktree, sessionName string) error {
-	err := session.CloseRepoWindows(ctx, w.TaskID.Qid(), w.ID.Qid(), sessionName, w.RepoName)
+	err := session.CloseRepoWindows(ctx, w.TaskID.Qid(), w.ID.Qid(), w.AddedBy.TaskID, sessionName, w.RepoName)
 	var refusal *policycheck.Refusal
 	if errors.As(err, &refusal) || errors.Is(err, policycheck.ErrNoCaller) {
 		return err
