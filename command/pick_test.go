@@ -11,6 +11,7 @@ import (
 
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/pick"
@@ -152,7 +153,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := func() pick.SetupState {
-		a := &pickActions{st: st, cache: map[string]setupCache{}}
+		a := &pickActions{st: st, cache: map[worktree.ID]setupCache{}}
 		return a.setupState(w)
 	}
 	failed := func() bool { return state().Failed }

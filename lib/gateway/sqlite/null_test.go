@@ -37,3 +37,24 @@ func TestNullTimeAndTimeRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestValueIsAlwaysValid(t *testing.T) {
+	for _, s := range []string{"", "x"} {
+		if got := Value(s); got != (sql.NullString{String: s, Valid: true}) {
+			t.Errorf("Value(%q) = %+v, want valid %q", s, got, s)
+		}
+		if got := Text(Value(s)); got != s {
+			t.Errorf("Text(Value(%q)) = %q", s, got)
+		}
+	}
+}
+
+func TestParseTimeReadsStamp(t *testing.T) {
+	at := time.Date(2026, 3, 13, 9, 30, 0, 123456789, time.UTC)
+	if got, err := ParseTime(Stamp(at)); err != nil || !got.Equal(at) {
+		t.Errorf("ParseTime(Stamp(at)) = %v, %v; want %v", got, err, at)
+	}
+	if _, err := ParseTime("yesterday"); err == nil {
+		t.Error("ParseTime(\"yesterday\") succeeded, want an error")
+	}
+}

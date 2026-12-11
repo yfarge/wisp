@@ -132,7 +132,7 @@ func TestARepoWindowWaitsForSetupOnlyWhenThereIsSetup(t *testing.T) {
 
 // openSandboxWindows opens windows in a new session on the sandbox's
 // tmux server.
-func openSandboxWindows(t *testing.T, s *sandbox, session, id string, env map[string]string, specs []winSpec) {
+func openSandboxWindows(t *testing.T, s *sandbox, session string, id task.ID, env map[string]string, specs []winSpec) {
 	t.Helper()
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
 	if err := openWindows(session, id, env, specs); err != nil {
@@ -198,7 +198,7 @@ func TestAddingASecondRepoKeepsTheTasksOneSession(t *testing.T) {
 	if err != nil || len(all) != 1 {
 		t.Fatalf("sessions = %+v (%v), want one", all, err)
 	}
-	if s := all[0]; s.ID != members[0].TaskID || s.Key != members[0].TaskID || s.Name != "ENG-1" || members[1].TaskID != s.ID {
+	if s := all[0]; s.ID != members[0].TaskID.Qid() || s.Key != members[0].TaskID.Qid() || s.Name != "ENG-1" || members[1].TaskID.Qid() != s.ID {
 		t.Errorf("session = %+v, want the task's %s, named ENG-1", s, members[0].TaskID)
 	}
 }
@@ -219,7 +219,7 @@ func TestAddRecordsWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
 	if err := addRecords(st, w, "/wt/ENG-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := qid.ParseOf[qid.Worktree](w.ID); err != nil || w.TaskName != "ENG-1" || w.Folder != "/wt/ENG-1" || !w.InTask {
+	if _, err := qid.ParseOf[qid.Worktree](string(w.ID)); err != nil || w.TaskName != "ENG-1" || w.Folder != "/wt/ENG-1" || !w.InTask {
 		t.Errorf("filled in: %+v, want a worktree qid, task ENG-1 at /wt/ENG-1, in a task", w)
 	}
 	if n := countRows(t, st, "SELECT COUNT(*) FROM task_member"); n != 1 {

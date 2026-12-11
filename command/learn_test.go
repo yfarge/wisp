@@ -28,7 +28,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -45,11 +45,11 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	}
 
 	a := claude.Agent{PID: 42, SessionID: "s1", Cwd: "/wt/a"}
-	learnAgent(st, fakePane(1), w.TaskID, a, projects, func(int) ([]string, string) {
+	learnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), a, projects, func(int) ([]string, string) {
 		return []string{"claude", "--permission-mode=auto"}, "Mon Dec 7 10:00:00 2026"
 	})
 
-	info, _ := agent.Get(st, fakePane(1))
+	info, _ := agent.Get(st, pane.ID(fakePane(1)))
 	if info.SessionID != "s1" || info.TranscriptPath != tr || info.Title != "Fix the flaky test" ||
 		info.LastPrompt != "why does it flake?" || info.LastReply != "A race in setup." {
 		t.Errorf("agent = %+v", info)
@@ -68,11 +68,11 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	if err := os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Something else"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	learnAgent(st, fakePane(1), w.TaskID, a, projects, func(int) ([]string, string) {
+	learnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), a, projects, func(int) ([]string, string) {
 		t.Error("looked up the process of an agent ws knows")
 		return nil, ""
 	})
-	if info, _ := agent.Get(st, fakePane(1)); info.Title != "Fix the flaky test" {
+	if info, _ := agent.Get(st, pane.ID(fakePane(1))); info.Title != "Fix the flaky test" {
 		t.Errorf("read again: %q", info.Title)
 	}
 }
@@ -89,17 +89,17 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, fakePane(1), w.TaskID, "claude", agent.SourceStartup, "s1"); err != nil {
+	if _, err := agent.Start(st, pane.ID(fakePane(1)), w.TaskID.Qid(), "claude", agent.SourceStartup, "s1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := conversation.New(st, fakePane(1), agent.Info{SessionID: "s1", Title: "From the hooks"}); err != nil {
+	if err := conversation.New(st, pane.ID(fakePane(1)), agent.Info{SessionID: "s1", Title: "From the hooks"}); err != nil {
 		t.Fatal(err)
 	}
 
-	learnAgent(st, fakePane(1), w.TaskID, claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {
+	learnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {
 		return []string{"claude"}, "t0"
 	})
 	var cmd string
@@ -109,7 +109,7 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	if !strings.Contains(cmd, `"--resume","s1"`) {
 		t.Errorf("resume = %q", cmd)
 	}
-	if info, _ := agent.Get(st, fakePane(1)); info.Title != "From the hooks" {
+	if info, _ := agent.Get(st, pane.ID(fakePane(1))); info.Title != "From the hooks" {
 		t.Errorf("re-read a known conversation: %q", info.Title)
 	}
 }

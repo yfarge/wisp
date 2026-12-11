@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/scripts"
@@ -29,8 +30,9 @@ func RunHookRouter(args []string) {
 
 // hookTask is the task a call was made in: its name, id and worktrees.
 type hookTask struct {
-	Name, ID string
-	Repos    []taskhook.RepoDir
+	Name  string
+	ID    qid.Qid
+	Repos []taskhook.RepoDir
 }
 
 // lookupHookTask, hookSettings and hookRecord are where the router finds
@@ -148,7 +150,7 @@ func taskOfCwd(cwd string) (*hookTask, error) {
 	if err != nil {
 		return nil, err
 	}
-	ht := &hookTask{Name: t.Name, ID: t.ID}
+	ht := &hookTask{Name: t.Name, ID: t.ID.Qid()}
 	for _, m := range members {
 		if m.Path != "" {
 			ht.Repos = append(ht.Repos, taskhook.RepoDir{Name: m.RepoName, Dir: m.Path})

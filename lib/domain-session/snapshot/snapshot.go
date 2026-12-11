@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-session/pane"
 )
 
 // Snapshot is a session's shape as last seen while tmux ran.
@@ -28,10 +31,10 @@ type Window struct {
 
 // Pane is one pane of a snapshot.
 type Pane struct {
-	ID      string `json:"id"` // @ws_pane
-	Dir     string `json:"dir"`
-	Command string `json:"command,omitempty"` // the foreground command line, "" for a shell
-	Active  bool   `json:"active,omitempty"`
+	ID      pane.ID `json:"id"` // @ws_pane
+	Dir     string  `json:"dir"`
+	Command string  `json:"command,omitempty"` // the foreground command line, "" for a shell
+	Active  bool    `json:"active,omitempty"`
 }
 
 // Same reports whether two snapshots describe the same session, ignoring
@@ -146,8 +149,8 @@ func Join(argv []string) string {
 }
 
 // Order sorts sessions to restore, most recently active first.
-func Order(snaps map[string]Snapshot) []string {
-	names := make([]string, 0, len(snaps))
+func Order(snaps map[qid.Qid]Snapshot) []qid.Qid {
+	names := make([]qid.Qid, 0, len(snaps))
 	for n := range snaps {
 		names = append(names, n)
 	}

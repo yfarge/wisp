@@ -51,3 +51,5 @@ WHERE id IN (sqlc.slice(ids)) AND (last_activity_at IS NULL OR last_activity_at 
 -- value, so an arg written after the list binds to the wrong parameter once
 -- the list has two or more ids. An arg used twice (TouchWorktrees' at) is
 -- numbered ?N and is safe, but only when its first use is before the slice.
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

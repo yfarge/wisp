@@ -10,6 +10,7 @@ import (
 	"sort"
 	"testing"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -56,7 +57,7 @@ func TestRealDatabaseRestorable(t *testing.T) {
 
 	var got []string
 	for id := range snaps {
-		got = append(got, id)
+		got = append(got, string(id))
 	}
 	sort.Strings(got)
 	t.Logf("old task columns: %d restorable %v", len(want), want)
@@ -99,7 +100,7 @@ func oldRestorable(t *testing.T, p, current string) []string {
 	}
 	defer rows.Close()
 	stopped := map[string]bool{}
-	snaps := map[string]snapshot.Snapshot{}
+	snaps := map[qid.Qid]snapshot.Snapshot{}
 	for rows.Next() {
 		var id, raw string
 		var stop bool
@@ -110,7 +111,7 @@ func oldRestorable(t *testing.T, p, current string) []string {
 		if err := json.Unmarshal([]byte(raw), &s); err != nil {
 			t.Fatal(err)
 		}
-		snaps[id], stopped[id] = s, stop
+		snaps[qid.Qid(id)], stopped[id] = s, stop
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
@@ -118,8 +119,8 @@ func oldRestorable(t *testing.T, p, current string) []string {
 	newest := snapshot.LastDeadServer(snaps, current)
 	var ids []string
 	for id, s := range snaps {
-		if !stopped[id] && s.Server == newest {
-			ids = append(ids, id)
+		if !stopped[string(id)] && s.Server == newest {
+			ids = append(ids, string(id))
 		}
 	}
 	sort.Strings(ids)

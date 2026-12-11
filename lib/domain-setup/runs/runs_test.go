@@ -2,6 +2,7 @@ package runs
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,7 +14,9 @@ import (
 
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-setup/ports"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 )
@@ -42,7 +45,7 @@ func addWorktree(t *testing.T, st *sqlite.Store, name, path string) *Target {
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, id.DisplayID(), "github.com/acme/backend", "backend", name, path, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	return &Target{ID: string(id), TaskID: string(taskID), Label: label, Path: path}
+	return &Target{ID: id, TaskID: qid.Qid(taskID), Label: label, Path: path}
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -118,6 +121,13 @@ func TestExecuteStopsAtTheFirstFailure(t *testing.T) {
 	}
 	if len(r.LockfileHashes) != 0 {
 		t.Error("a failed run recorded lockfile hashes")
+	}
+	var hashes sql.NullString
+	if err := f.st.DB.QueryRow(`SELECT lockfile_hashes FROM setup_run WHERE id = ?`, r.ID).Scan(&hashes); err != nil {
+		t.Fatal(err)
+	}
+	if hashes.Valid {
+		t.Errorf("a failed run stored lockfile_hashes %q, want NULL", hashes.String)
 	}
 }
 
@@ -228,7 +238,7 @@ func TestTheSetupLockIsNamedByTheDisplayID(t *testing.T) {
 	if err := os.MkdirAll(LogDir(f.st), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	old, err := os.OpenFile(filepath.Join(LogDir(f.st), "setup-"+qid.Qid(f.ws.ID).DisplayID()+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	old, err := os.OpenFile(filepath.Join(LogDir(f.st), "setup-"+f.ws.ID.DisplayID()+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,11 +397,11 @@ func TestSetPaneRecordsTheWindowARunsIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paneID := string(qidtest.ID[qid.Pane](1))
+	paneID := qidtest.ID[qid.Pane](1)
 	if err := SetPane(f.st, retry, paneID); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[int64]string{first: "", retry: paneID} {
+	for id, want := range map[int64]string{first: "", retry: string(paneID)} {
 		var pane string
 		if err := f.st.DB.QueryRow(`SELECT COALESCE(pane_id, '') FROM setup_run WHERE id = ?`, id).Scan(&pane); err != nil || pane != want {
 			t.Errorf("run %d's pane = %q, %v; want %q", id, pane, err, want)
@@ -400,7 +410,7 @@ func TestSetPaneRecordsTheWindowARunsIn(t *testing.T) {
 }
 
 // countRuns counts a worktree's runs.
-func countRuns(t *testing.T, st *sqlite.Store, worktreeID string) int {
+func countRuns(t *testing.T, st *sqlite.Store, worktreeID worktree.ID) int {
 	t.Helper()
 	var n int
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM setup_run WHERE worktree_id = ?`, worktreeID).Scan(&n); err != nil {
@@ -447,5 +457,41 @@ func TestDeleteForDeletesOnlyThatWorktreesRuns(t *testing.T) {
 	}
 	if n := countRuns(t, f.st, w2.ID); n != 2 {
 		t.Errorf("w2 has %d runs, want 2", n)
+	}
+}
+
+// A run is recorded in a pane by SetPane. The newest is the one with the
+// highest id, the same run domain-status shows for the pane, even when a
+// lower id started later.
+func TestLatestRunOfAPane(t *testing.T) {
+	f := newFixture(t)
+	inPane := qidtest.ID[qid.Pane](1)
+	elsewhere := qidtest.ID[qid.Pane](2)
+	add := func(w *Target, started time.Time, p pane.ID) int64 {
+		t.Helper()
+		res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, ?, NULLIF(?, ''))`,
+			w.ID, sqlite.Stamp(started), "/log", string(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		return id
+	}
+	t0 := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	add(f.ws, t0.Add(time.Hour), inPane) // lower id than the next, but started later
+	highest := add(f.ws, t0, inPane)
+	add(f.ws, t0.Add(2*time.Hour), elsewhere)
+	add(f.ws, t0.Add(3*time.Hour), "") // no pane
+
+	got, err := LatestInPane(f.st, inPane)
+	if err != nil || got == nil || got.ID != highest {
+		t.Fatalf("LatestInPane = %+v, %v; want run %d, the highest id", got, err, highest)
+	}
+	if got.PaneID != inPane || got.WorktreeID != f.ws.ID {
+		t.Errorf("LatestInPane read pane %q, worktree %q; want %q, %q", got.PaneID, got.WorktreeID, inPane, f.ws.ID)
+	}
+
+	if got, err := LatestInPane(f.st, qidtest.ID[qid.Pane](99)); err != nil || got != nil {
+		t.Errorf("LatestInPane of a pane with no run = %+v, %v; want nil", got, err)
 	}
 }

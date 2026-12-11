@@ -13,6 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/gateway/sqlite"
 	"wisp/taskhook"
@@ -132,7 +133,7 @@ func hookEvents(t *testing.T, kind string) []eventlog.Event {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	got, err := eventlog.Find(st.DB, kind, "", "")
+	got, err := eventlog.Find(st.DB, kind, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +149,7 @@ func TestARouterErrorLetsTheCallThroughAndIsLogged(t *testing.T) {
 	// A crash in the router, once it knows the task.
 	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
 	lookupHookTask = func(cwd string) (*hookTask, error) {
-		return &hookTask{Name: "ENG-1", ID: fakeTask(1), Repos: []taskhook.RepoDir{{Name: "backend", Dir: cwd}}}, nil
+		return &hookTask{Name: "ENG-1", ID: qid.Qid(fakeTask(1)), Repos: []taskhook.RepoDir{{Name: "backend", Dir: cwd}}}, nil
 	}
 	defer func(old func(string) ([]byte, error)) { hookSettings = old }(hookSettings)
 	hookSettings = func(string) ([]byte, error) { panic("boom") }
@@ -190,7 +191,7 @@ func TestBlocksAreRecorded(t *testing.T) {
 	}
 	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
 	lookupHookTask = func(cwd string) (*hookTask, error) {
-		return &hookTask{Name: "ENG-1", ID: fakeTask(1), Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
+		return &hookTask{Name: "ENG-1", ID: qid.Qid(fakeTask(1)), Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
 	}
 	run := func(call map[string]any) (int, string) {
 		t.Helper()
@@ -220,7 +221,7 @@ func TestBlocksAreRecorded(t *testing.T) {
 		{"event": "PreToolUse", "tool": "Edit", "hook": "echo no casting >&2; exit 2", "repo": "backend", "target": edit},
 	}
 	for i, e := range got {
-		if e.Task != "ENG-1" || e.TaskID != fakeTask(1) || e.Repo != "backend" || e.Actor.Kind != actor.Agent {
+		if e.Task != "ENG-1" || string(e.TaskID) != fakeTask(1) || e.Repo != "backend" || e.Actor.Kind != actor.Agent {
 			t.Errorf("event %d = %+v, want ENG-1's backend, by its agent", i, e)
 		}
 		if !reflect.DeepEqual(e.Detail, want[i]) {
@@ -257,7 +258,7 @@ func TestTheAnswerIsWrittenBeforeTheBlockIsRecorded(t *testing.T) {
 	}
 	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
 	lookupHookTask = func(cwd string) (*hookTask, error) {
-		return &hookTask{Name: "ENG-1", ID: fakeTask(1), Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
+		return &hookTask{Name: "ENG-1", ID: qid.Qid(fakeTask(1)), Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
 	}
 	defer func(old func(...eventlog.Event)) { hookRecord = old }(hookRecord)
 	hookRecord = func(...eventlog.Event) { panic("the store is gone") }
@@ -290,7 +291,7 @@ func TestAHookTheRouterCantRunIsLoggedAndRecorded(t *testing.T) {
 	}
 	defer func(old func(string) (*hookTask, error)) { lookupHookTask = old }(lookupHookTask)
 	lookupHookTask = func(cwd string) (*hookTask, error) {
-		return &hookTask{Name: "ENG-1", ID: fakeTask(1), Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
+		return &hookTask{Name: "ENG-1", ID: qid.Qid(fakeTask(1)), Repos: []taskhook.RepoDir{{Name: "backend", Dir: backend}}}, nil
 	}
 	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "make"}})
 	var out, errOut bytes.Buffer

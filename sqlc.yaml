@@ -9,6 +9,105 @@ sql:
         out: lib/domain-worktree/worktree/internal/db
         emit_empty_slices: true
         omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-session/session/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-session/session/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-session/pane/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-session/pane/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-session/snapshot/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-session/snapshot/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-setup/ports/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-setup/ports/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-setup/runs/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-setup/runs/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-task/task/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-task/task/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-task/members/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-task/members/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-agent/agent/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-agent/agent/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-agent/conversation/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-agent/conversation/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-status/status/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-status/status/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-platform-events/log/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-platform-events/log/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
 overrides:
   go:
     overrides:
@@ -18,4 +117,12 @@ overrides:
       - column: "*.adopted"
         go_type: bool
       - column: "*.missing"
+        go_type: bool
+      - column: "*.stopped"
+        go_type: bool
+      - column: "*.migrate_rebuild"
+        go_type: bool
+      - column: "*.migrate_finish"
+        go_type: bool
+      - column: "*.seen"
         go_type: bool

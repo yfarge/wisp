@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-session/pane"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
@@ -154,23 +154,23 @@ func runInWindow(id int64, name string) {
 	env := setupEnv(cfg, w)
 
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Address())
-	pane := os.Getenv("TMUX_PANE")
+	tmuxPane := os.Getenv("TMUX_PANE")
 	// Each run the window starts records the window's pane: the window
 	// shows the status of the newest run recorded in it. A pane that
 	// couldn't be registered is tried again at the next run.
-	var paneID string
+	var paneID pane.ID
 	resolvePane := func() {
-		if pane != "" && paneID == "" {
-			p, err := registerPane(st, pane)
+		if tmuxPane != "" && paneID == "" {
+			p, err := registerPane(st, tmuxPane)
 			logErr("registering the setup window's pane", err)
-			paneID = p.WsPane
+			paneID = pane.ID(p.WsPane)
 		}
 	}
 	// The status is the run's: a setup window has no agent. A retry is a
 	// new run, so it reads id as it is at each report.
 	setStatus := func(s status.Status, reason string) {
-		if pane != "" {
-			_, err := report(st, pane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup, SetupRunID: id}, s == status.NeedsYou)
+		if tmuxPane != "" {
+			_, err := report(st, tmuxPane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup, SetupRunID: id}, s == status.NeedsYou)
 			logErr("reporting setup status", err)
 		}
 	}
@@ -210,7 +210,7 @@ func recordSetup(st *sqlite.Store, w *task.Worktree, r *setupruns.Run, took time
 	if r == nil || r.ExitCode == nil {
 		return
 	}
-	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.SetupFinished, Task: w.TaskName, TaskID: w.TaskID, Repo: w.RepoName,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.SetupFinished, Task: w.TaskName, TaskID: w.TaskID.Qid(), Repo: w.RepoName,
 		Detail: map[string]any{"exit": *r.ExitCode, "seconds": took.Round(time.Millisecond).Seconds()}})
 }
 
@@ -255,7 +255,7 @@ func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) int64 {
 
 // setupTarget is the worktree as the setup runs see it.
 func setupTarget(w *task.Worktree) *setupruns.Target {
-	return &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path, Number: w.Number}
+	return &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path, Number: w.Number}
 }
 
 // beginSetupRun records a setup run for w. It copies the number the run
@@ -286,8 +286,8 @@ func setupEnv(cfg *config.Config, w *task.Worktree) scripts.Env {
 		SessionName:   w.SessionName(),
 		Exec:          cfg.Exec,
 		Number:        w.Number,
-		TaskQID:       w.TaskID,
-		TaskDisplayID: qid.Qid(w.TaskID).DisplayID(),
+		TaskQID:       string(w.TaskID),
+		TaskDisplayID: w.TaskID.DisplayID(),
 	}
 }
 

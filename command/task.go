@@ -106,12 +106,12 @@ func windowOwner(name string, members []*task.Worktree) (*task.Worktree, string)
 // first when it isn't running. Windows are addressed by id, since names
 // like backend:server read as targets. None of them gets CLAUDECODE: what
 // runs in them isn't the agent that may have run wisp.
-func openWindows(session, id string, env map[string]string, specs []winSpec) error {
+func openWindows(session string, id task.ID, env map[string]string, specs []winSpec) error {
 	for i, s := range specs {
 		var out string
 		var err error
 		if i == 0 && !tmux.SessionExists(session) {
-			out, err = tmux.NewSession(tmux.NewSessionOptions{Name: session, Window: s.name, Dir: s.dir, Format: "#{pane_id}", Env: env, ID: id})
+			out, err = tmux.NewSession(tmux.NewSessionOptions{Name: session, Window: s.name, Dir: s.dir, Format: "#{pane_id}", Env: env, ID: string(id)})
 			if err == nil {
 				err = keepAgentOut(session, out, s.dir)
 			}
@@ -201,18 +201,18 @@ func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
 	if err := worktree.Insert(tx, &row); err != nil {
 		return err
 	}
-	if err := taskmembers.Add(tx, taskID, string(row.ID)); err != nil {
+	if err := taskmembers.Add(tx, taskID, row.ID); err != nil {
 		return err
 	}
 	if newTask {
-		if _, err := session.Create(tx, taskID, w.Name); err != nil {
+		if _, err := session.Create(tx, taskID.Qid(), w.Name); err != nil {
 			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	w.ID, w.TaskID, w.TaskName, w.Folder, w.InTask = string(row.ID), taskID, w.Name, folder, true
+	w.ID, w.TaskID, w.TaskName, w.Folder, w.InTask = row.ID, taskID, w.Name, folder, true
 	return nil
 }
 
@@ -362,10 +362,10 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// Recorded once the worktree is there: a failure before it
 		// leaves no task or worktree behind.
 		if newTask {
-			recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskCreated, Task: name, TaskID: w.TaskID})
+			recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskCreated, Task: name, TaskID: w.TaskID.Qid()})
 			newTask = false
 		}
-		recordEvent(st, actor, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: w.TaskID, Repo: w.RepoName})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: w.TaskID.Qid(), Repo: w.RepoName})
 		members = append(members, w)
 	}
 	if opt.Brief != "" && len(added) > 0 {
@@ -430,9 +430,9 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		if err := setTaskArchived(st, old[0].TaskID, false); err != nil {
 			fatal("%v", err)
 		}
-		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID})
-		snap, _ := snapshot.Get(st, old[0].TaskID)
-		starts, err := buildSession(st, cfg, old, snap, loadRecords(st, []string{old[0].TaskID}))
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID.Qid()})
+		snap, _ := snapshot.Get(st, old[0].TaskID.Qid())
+		starts, err := buildSession(st, cfg, old, snap, loadRecords(st, []string{string(old[0].TaskID)}))
 		if err != nil {
 			fatal("%v", err)
 		}

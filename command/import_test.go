@@ -49,8 +49,8 @@ func TestImportGivesEachOldRecordASessionStoppedWhenArchived(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		s, err := session.Get(st, w.TaskID)
-		if err != nil || s.ID != w.TaskID || s.Name != name || s.Stopped != archived || w.Archived != archived {
+		s, err := session.Get(st, w.TaskID.Qid())
+		if err != nil || s.ID != w.TaskID.Qid() || s.Name != name || s.Stopped != archived || w.Archived != archived {
 			t.Errorf("%s (archived %v): session = %+v (%v), want %s, stopped %v", name, w.Archived, s, err, name, archived)
 		}
 	}

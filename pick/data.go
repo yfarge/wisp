@@ -47,7 +47,7 @@ type Repo struct {
 // task's worktrees.
 type Item struct {
 	Key       string // the tmux session name: repo/name, or the task name
-	SessionID string
+	SessionID task.ID
 	Live      bool // its tmux session is running
 	Archived  bool
 	Dormant   bool      // no session and nothing for 30 days
@@ -205,13 +205,13 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := map[string]string{} // session id → tmux name
+	names := map[task.ID]string{} // session id → tmux name
 	abouts, err := task.Abouts(st)
 	if err != nil {
 		return nil, err
 	}
-	// Read from session's table directly: pick may not import domain-session
-	// (root rules). The names match live tmux sessions, so the session's own
+	// Read from session's table directly until the composer (stage 5)
+	// replaces Load; pick may not import domain-session. The names match live tmux sessions, so the session's own
 	// name is the one wanted.
 	rows, err := st.DB.Query(`SELECT id, tmux_name FROM session`)
 	if err != nil {
@@ -223,7 +223,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			rows.Close()
 			return nil, err
 		}
-		names[id] = name
+		names[task.ID(id)] = name
 	}
 	rows.Close()
 
@@ -239,7 +239,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 		}
 	}
 
-	bySession := map[string]*Item{}
+	bySession := map[task.ID]*Item{}
 	var items []*Item
 	for _, w := range all {
 		it, ok := bySession[w.TaskID]
@@ -264,7 +264,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 		return nil, err
 	}
 	for _, a := range agents {
-		it := bySession[a.SessionID]
+		it := bySession[task.ID(a.SessionID)]
 		if it == nil || !it.Live {
 			continue
 		}
@@ -273,7 +273,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			name = a.Window
 		}
 		it.Agents = append(it.Agents, &Agent{
-			PaneID: a.ID, TmuxPane: a.TmuxPane, Window: name, Status: status.Status(a.Status), Reason: a.Reason,
+			PaneID: string(a.ID), TmuxPane: a.TmuxPane, Window: name, Status: status.Status(a.Status), Reason: a.Reason,
 			Since: a.StatusSince, Title: a.Info.Title, Recap: a.Info.Recap, RecapAt: a.Info.RecapAt,
 			LastPrompt: a.Info.LastPrompt, LastReply: a.Info.LastReply,
 		})

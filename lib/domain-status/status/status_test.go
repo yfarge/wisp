@@ -25,13 +25,13 @@ var paneNumbers = map[string]uint64{
 	"r1": 8, "s1": 9, "s2": 10, "old": 11, "new": 12,
 }
 
-func paneQid(t testing.TB, label string) string {
+func paneQid(t testing.TB, label string) pane.ID {
 	t.Helper()
 	n, ok := paneNumbers[label]
 	if !ok {
 		t.Fatalf("no pane labelled %q", label)
 	}
-	return string(qidtest.ID[qid.Pane](n))
+	return qidtest.ID[qid.Pane](n)
 }
 
 // fatalTB records a Fatalf and stops the goroutine, as testing.T does.
@@ -81,32 +81,32 @@ func (f *fixture) newTask(t *testing.T, name, repo string) *task.Worktree {
 	t.Helper()
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: t.TempDir()}
 	tasktest.MustAddOldLayout(t, f.st, w)
-	if _, err := session.Create(f.st.DB, w.TaskID, w.Qualified()); err != nil {
+	if _, err := session.Create(f.st.DB, w.TaskID.Qid(), w.Qualified()); err != nil {
 		t.Fatal(err)
 	}
 	return w
 }
 
-func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
+func (f *fixture) register(t *testing.T, id pane.ID, tmuxPane, window string) {
 	t.Helper()
-	if err := pane.Register(f.st, pane.Pane{ID: id, SessionID: f.ws.TaskID, TmuxPane: tmuxPane, Window: window}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: id, SessionID: f.ws.TaskID.Qid(), TmuxPane: tmuxPane, Window: window}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // start starts an agent in a pane, as its harness's first hook does, and
 // returns its id.
-func (f *fixture) start(t *testing.T, id, source string) string {
+func (f *fixture) start(t *testing.T, id pane.ID, source string) string {
 	t.Helper()
-	a, err := agent.Start(f.st, id, f.ws.TaskID, "claude", source, "")
+	a, err := agent.Start(f.st, id, f.ws.TaskID.Qid(), "claude", source, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a
+	return string(a)
 }
 
 // set reports a status from the pane's agent, starting one if it has none.
-func (f *fixture) set(t *testing.T, id string, s Status, reason string) bool {
+func (f *fixture) set(t *testing.T, id pane.ID, s Status, reason string) bool {
 	t.Helper()
 	f.start(t, id, agent.SourceHook)
 	changed, err := Set(f.st, Change{PaneID: id, Status: s, Reason: reason, Agent: "claude", Source: SourceHook})
@@ -116,7 +116,7 @@ func (f *fixture) set(t *testing.T, id string, s Status, reason string) bool {
 	return changed
 }
 
-func (f *fixture) events(t *testing.T, id string) []Event {
+func (f *fixture) events(t *testing.T, id pane.ID) []Event {
 	t.Helper()
 	ev, err := Events(f.st, id, 100)
 	if err != nil {
@@ -154,7 +154,7 @@ func TestSetRecordsAnEventOnlyWhenTheStatusChanges(t *testing.T) {
 
 // setupRun records a setup run of the fixture's worktree in a setup
 // window's pane, as domain-setup does, and returns its id.
-func (f *fixture) setupRun(t *testing.T, paneID string) int64 {
+func (f *fixture) setupRun(t *testing.T, paneID pane.ID) int64 {
 	t.Helper()
 	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', NULLIF(?, ''))`,
 		f.ws.ID, sqlite.Now(), paneID)
@@ -171,7 +171,7 @@ func (f *fixture) setupRun(t *testing.T, paneID string) int64 {
 // A setup window reports before anything registered its pane.
 func TestSetRegistersAnUnknownPane(t *testing.T) {
 	f := newFixture(t)
-	_, err := Set(f.st, Change{PaneID: paneQid(t, "p9"), SessionID: f.ws.TaskID, TmuxPane: "%9", Window: "@2", Status: Working,
+	_, err := Set(f.st, Change{PaneID: paneQid(t, "p9"), SessionID: f.ws.TaskID.Qid(), TmuxPane: "%9", Window: "@2", Status: Working,
 		Source: SourceSetup, SetupRunID: f.setupRun(t, paneQid(t, "p9"))})
 	if err != nil {
 		t.Fatal(err)
@@ -306,10 +306,10 @@ func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	f := newFixture(t)
 	other := f.newTask(t, "other", "frontend")
 	third := f.newTask(t, "third", "frontend")
-	if err := pane.Register(f.st, pane.Pane{ID: paneQid(t, "o1"), SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: paneQid(t, "o1"), SessionID: other.TaskID.Qid(), TmuxPane: "%5", Window: "@5"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(f.st, pane.Pane{ID: paneQid(t, "t1"), SessionID: third.TaskID, TmuxPane: "%6", Window: "@6"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: paneQid(t, "t1"), SessionID: third.TaskID.Qid(), TmuxPane: "%6", Window: "@6"}); err != nil {
 		t.Fatal(err)
 	}
 	f.register(t, paneQid(t, "a"), "%1", "@1")
@@ -477,7 +477,7 @@ func TestSetRecordsTheStatusOnTheCurrentAgent(t *testing.T) {
 	if err := f.st.DB.QueryRow(`SELECT agent_id, pane_id, origin, task FROM status_history`).Scan(&histAgent, &histPane, &origin, &task); err != nil {
 		t.Fatal(err)
 	}
-	if histAgent != a || histPane != paneQid(t, "p1") || origin != SourceHook || task != f.ws.TaskName {
+	if histAgent != a || pane.ID(histPane) != paneQid(t, "p1") || origin != SourceHook || task != f.ws.TaskName {
 		t.Errorf("history row = %s %s %s %s, want %s p1 hook %s", histAgent, histPane, origin, task, a, f.ws.TaskName)
 	}
 	if p, _ := Get(f.st, paneQid(t, "p1")); p.Status != Working {
@@ -613,7 +613,7 @@ func TestStatusesAcceptOneOwner(t *testing.T) {
 // window then has no run, and only the new window shows the new run.
 func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
 	f := newFixture(t)
-	setup := func(paneID string, run int64, s Status, reason string) {
+	setup := func(paneID pane.ID, run int64, s Status, reason string) {
 		t.Helper()
 		if _, err := Set(f.st, Change{PaneID: paneID, Status: s, Reason: reason, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
 			t.Fatal(err)
@@ -689,13 +689,13 @@ func TestANewSetupRunClearsTheEarlierRunsStatuses(t *testing.T) {
 }
 
 // panesOf lists the ids of a session's panes.
-func (f *fixture) panesOf(t *testing.T, sessionID string) []string {
+func (f *fixture) panesOf(t *testing.T, sessionID qid.Qid) []pane.ID {
 	t.Helper()
 	ps, err := SessionPanes(f.st, sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []string
+	var ids []pane.ID
 	for _, p := range ps {
 		if p.SessionID != sessionID {
 			t.Errorf("pane %s's session = %q, want %q", p.ID, p.SessionID, sessionID)
@@ -709,17 +709,17 @@ func (f *fixture) panesOf(t *testing.T, sessionID string) []string {
 func TestSessionPanesFollowsTheSessionColumn(t *testing.T) {
 	f := newFixture(t)
 	other := f.newTask(t, "other", "frontend")
-	if err := pane.Register(f.st, pane.Pane{ID: paneQid(t, "p1"), SessionID: other.TaskID, TmuxPane: "%1", Window: "@1"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: paneQid(t, "p1"), SessionID: other.TaskID.Qid(), TmuxPane: "%1", Window: "@1"}); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := f.panesOf(t, other.TaskID); len(got) != 1 || got[0] != paneQid(t, "p1") {
+	if got := f.panesOf(t, other.TaskID.Qid()); len(got) != 1 || got[0] != paneQid(t, "p1") {
 		t.Errorf("other's panes = %v, want p1", got)
 	}
-	if got := f.panesOf(t, f.ws.TaskID); len(got) != 0 {
+	if got := f.panesOf(t, f.ws.TaskID.Qid()); len(got) != 0 {
 		t.Errorf("feat's panes = %v, want none", got)
 	}
-	if p, _ := Get(f.st, paneQid(t, "p1")); p == nil || p.SessionID != other.TaskID {
+	if p, _ := Get(f.st, paneQid(t, "p1")); p == nil || p.SessionID != other.TaskID.Qid() {
 		t.Errorf("Get(p1) = %+v, want it in other's session", p)
 	}
 }
@@ -728,7 +728,7 @@ func TestSessionPanesFollowsTheSessionColumn(t *testing.T) {
 // its task's.
 func (f *fixture) renameSession(t *testing.T, name string) {
 	t.Helper()
-	if err := session.Rename(f.st.DB, f.ws.TaskID, name); err != nil {
+	if err := session.Rename(f.st.DB, f.ws.TaskID.Qid(), name); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -773,7 +773,7 @@ func TestSetAndRegisterOfANewPaneAtOnceLeaveOneRow(t *testing.T) {
 
 	const rounds = 20
 	for i := range rounds {
-		id := string(qidtest.ID[qid.Pane](uint64(100 + i)))
+		id := qidtest.ID[qid.Pane](uint64(100 + i))
 		run := f.setupRun(t, id)
 		start := make(chan struct{})
 		var setErr, registerErr error
@@ -782,13 +782,13 @@ func TestSetAndRegisterOfANewPaneAtOnceLeaveOneRow(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, setErr = Set(f.st, Change{PaneID: id, SessionID: f.ws.TaskID, TmuxPane: "%1", Window: "@1",
+			_, setErr = Set(f.st, Change{PaneID: id, SessionID: f.ws.TaskID.Qid(), TmuxPane: "%1", Window: "@1",
 				Status: Working, Source: SourceSetup, SetupRunID: run})
 		}()
 		go func() {
 			defer wg.Done()
 			<-start
-			registerErr = pane.Register(other, pane.Pane{ID: id, SessionID: f.ws.TaskID, TmuxPane: "%2", Window: "@1"})
+			registerErr = pane.Register(other, pane.Pane{ID: id, SessionID: f.ws.TaskID.Qid(), TmuxPane: "%2", Window: "@1"})
 		}()
 		close(start)
 		wg.Wait()

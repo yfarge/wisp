@@ -1,14 +1,13 @@
 package command
 
 import (
-	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -40,22 +39,20 @@ func currentActor(st *sqlite.Store) actor.Actor {
 	if tp == "" {
 		return a
 	}
-	pane, err := resolvePaneTag(st, tp, wsPaneOf(tp))
+	paneID, err := resolvePaneTag(st, tp, wsPaneOf(tp))
 	if err != nil {
 		logErr("reading the acting pane", err) // the event records without a pane
 	}
-	a.Pane = pane
+	a.Pane = paneID
 	if a.Pane == "" {
 		return a
 	}
-	// The acting task is named by the pane's session's tmux name. command
-	// joins pane's and session's tables, which domain-session owns, in SQL
-	// until the composer exists (stage 5).
-	err = st.DB.QueryRow(`SELECT s.tmux_name FROM pane p JOIN session s ON s.id = p.session_id
-		WHERE p.id = ?`, a.Pane).Scan(&a.Task)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	// The acting task is named by the pane's session's tmux name.
+	name, err := pane.SessionName(st.DB, pane.ID(a.Pane))
+	if err != nil {
 		logErr("reading the acting pane's task", err) // the event records without a task
 	}
+	a.Task = name
 	return a
 }
 

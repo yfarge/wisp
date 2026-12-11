@@ -8,6 +8,9 @@
 // schema.sql is the schema the migrations in schema.go build, written out for
 // sqlc. TestSchemaFileIsCurrent keeps it current: after a migration, run
 // go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update.
+//
+// The domains' SQL runs through sqlc. This package's own SQL stays hand-written:
+// the migration runner, backups and log moves.
 package sqlite
 
 import (

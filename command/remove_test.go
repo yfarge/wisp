@@ -5,10 +5,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"wisp/lib/common/actor"
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
+	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -63,7 +69,7 @@ func TestRemoveRefusesWhenGitCantSayWhatWouldBeLost(t *testing.T) {
 }
 
 // portBlocks counts the port blocks held for a task.
-func portBlocks(t *testing.T, st *sqlite.Store, taskID string) int {
+func portBlocks(t *testing.T, st *sqlite.Store, taskID task.ID) int {
 	t.Helper()
 	var n int
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM port_block WHERE task_id = ?`, taskID).Scan(&n); err != nil {
@@ -98,7 +104,7 @@ func addTaskWorktree(t *testing.T, st *sqlite.Store, repo, name string) *task.Wo
 func TestRemovingTheLastWorktreeFreesThePortBlock(t *testing.T) {
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "ENG-1")
-	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path}); err != nil {
 		t.Fatal(err)
 	}
 	if n := portBlocks(t, st, w.TaskID); n != 1 {
@@ -120,7 +126,7 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 	if err := addRecords(st, b, dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID, Label: a.Qualified(), Path: a.Path}); err != nil {
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID.Qid(), Label: a.Qualified(), Path: a.Path}); err != nil {
 		t.Fatal(err)
 	}
 	if err := deleteRecords(st, a); err != nil {
@@ -132,7 +138,7 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 }
 
 // setupRunCount counts a worktree's setup runs.
-func setupRunCount(t *testing.T, st *sqlite.Store, worktreeID string) int {
+func setupRunCount(t *testing.T, st *sqlite.Store, worktreeID worktree.ID) int {
 	t.Helper()
 	var n int
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM setup_run WHERE worktree_id = ?`, worktreeID).Scan(&n); err != nil {
@@ -150,7 +156,7 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, w := range []*task.Worktree{a, b} {
-		if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+		if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -175,7 +181,7 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 func TestDeleteRecordsKeepsEverythingWhenAPartFails(t *testing.T) {
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "ENG-1")
-	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`CREATE TRIGGER fail_session_delete BEFORE DELETE ON session
@@ -225,14 +231,14 @@ func tableCounts(t *testing.T, st *sqlite.Store, tables ...string) map[string]in
 func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) {
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "ENG-1")
-	runID, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path})
+	runID, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO status (setup_run_id, status, since) VALUES (?, 'working', ?)`, runID, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:setup"}}}); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID.Qid(), snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:setup"}}}); err != nil {
 		t.Fatal(err)
 	}
 	tables := []string{"setup_run", "status", "task_member", "worktree", "task", "session", "snapshot", "port_block"}
@@ -263,6 +269,62 @@ func TestAddsRollbackLeavesNoMemberRow(t *testing.T) {
 	for table, n := range tableCounts(t, st, "task_member", "worktree", "task", "session") {
 		if n != 0 {
 			t.Errorf("%d rows left in %s, want 0", n, table)
+		}
+	}
+}
+
+// An agent may remove a worktree only from its own task, and only when the
+// newest worktree_added event for that repo in the task was by an agent of
+// the task (under whatever the task was called then).
+func TestAgentMayRemoveOnlyWhatItsTaskAgentAdded(t *testing.T) {
+	task1, task2 := qidtest.ID[qid.Task](1), qidtest.ID[qid.Task](2)
+	agentOf := func(name string) actor.Actor { return actor.Actor{Kind: actor.Agent, Task: name} }
+	added := func(id qid.Qid, name string, by actor.Actor, at time.Time) eventlog.Event {
+		return eventlog.Event{At: at, Kind: eventlog.WorktreeAdded, Task: name, TaskID: id, Repo: "backend", Actor: by}
+	}
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name    string
+		by      actor.Actor
+		events  []eventlog.Event
+		wantErr string // "" allows the removal
+	}{
+		{"its task's agent added it", agentOf("feat"),
+			[]eventlog.Event{added(task1.Qid(), "feat", agentOf("feat"), t0)}, ""},
+		{"you added it", agentOf("feat"),
+			[]eventlog.Event{added(task1.Qid(), "feat", actor.Actor{Kind: actor.User}, t0)}, "its agent didn't add it"},
+		{"you added it after the agent did", agentOf("feat"),
+			[]eventlog.Event{added(task1.Qid(), "feat", agentOf("feat"), t0),
+				added(task1.Qid(), "feat", actor.Actor{Kind: actor.User}, t0.Add(time.Hour))}, "its agent didn't add it"},
+		{"another task's agent added it", agentOf("feat"),
+			[]eventlog.Event{added(task1.Qid(), "feat", agentOf("other"), t0)}, "its agent didn't add it"},
+		{"only another task has an add of the repo", agentOf("feat"),
+			[]eventlog.Event{added(task2.Qid(), "other", agentOf("other"), t0)}, "its agent didn't add it"},
+		{"the agent added it before the task was renamed", agentOf("feat"),
+			[]eventlog.Event{added(task1.Qid(), "old-name", agentOf("old-name"), t0)}, ""},
+		{"the agent is of another task", agentOf("other"),
+			[]eventlog.Event{added(task1.Qid(), "feat", agentOf("feat"), t0)}, "another task's worktree"},
+	} {
+		st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		for _, e := range c.events {
+			if err := eventlog.Record(st.DB, e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tgt := target{
+			Task:     &task.Task{ID: task1, Name: "feat"},
+			Worktree: &task.Worktree{RepoName: "backend", TaskName: "feat", InTask: true},
+		}
+		err = agentMayRemove(st, c.by, tgt)
+		if c.wantErr == "" && err != nil {
+			t.Errorf("%s: refused: %v", c.name, err)
+		}
+		if c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+			t.Errorf("%s: err = %v, want one mentioning %q", c.name, err, c.wantErr)
 		}
 	}
 }

@@ -245,23 +245,23 @@ func twoConversations(t *testing.T) (st *sqlite.Store, restoring string, w *task
 		}
 	}
 	for _, p := range []struct{ id, session, tmuxPane string }{{fakePane(1), s1, ""}, {fakePane(2), s2, "%5"}} {
-		if err := pane.Register(st, pane.Pane{ID: p.id, SessionID: p.session, TmuxPane: p.tmuxPane}); err != nil {
+		if err := pane.Register(st, pane.Pane{ID: pane.ID(p.id), SessionID: qid.Qid(p.session), TmuxPane: p.tmuxPane}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := agent.Start(st, p.id, p.session, "claude", agent.SourceStartup, ""); err != nil {
+		if _, err := agent.Start(st, pane.ID(p.id), qid.Qid(p.session), "claude", agent.SourceStartup, ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := agent.SetResume(st, p.id, agent.Resume{Command: []string{"claude", "--resume", "c"}}); err != nil {
+		if err := agent.SetResume(st, pane.ID(p.id), agent.Resume{Command: []string{"claude", "--resume", "c"}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := domainconv.New(st, p.id, agent.Info{SessionID: "c"}); err != nil {
+		if err := domainconv.New(st, pane.ID(p.id), agent.Info{SessionID: "c"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := status.Set(st, status.Change{PaneID: fakePane(2), Status: status.Working, Source: status.SourceHook}); err != nil {
+	if _, err := status.Set(st, status.Change{PaneID: pane.ID(fakePane(2)), Status: status.Working, Source: status.SourceHook}); err != nil {
 		t.Fatal(err)
 	}
-	return st, fakePane(1), &task.Worktree{TaskID: s2}
+	return st, fakePane(1), &task.Worktree{TaskID: task.ID(s2)}
 }
 
 // fakeTmuxPanes stands in for tmux's pane list, a fresh copy each time.

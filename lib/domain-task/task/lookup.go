@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 
+	"wisp/lib/domain-task/task/internal/db"
 	"wisp/lib/gateway/sqlite"
 )
 
 // Task is the container: a name, a folder, one tmux session and a port
 // number. Its worktrees are listed by Members.
 type Task struct {
-	ID     string
+	ID     ID
 	Name   string // its tmux session has the same name
 	Folder string
 	Number int    // WISP_NUMBER, from port_block; 0 until the first setup
@@ -20,66 +21,61 @@ type Task struct {
 
 // GetTask reads a task by its id. The number is read from ports' table,
 // port_block, until the composer (stage 5).
-func GetTask(st *sqlite.Store, id string) (*Task, error) {
-	t := &Task{ID: id}
-	err := st.DB.QueryRow("SELECT name, folder, COALESCE((SELECT number FROM port_block WHERE task_id = task.id), 0), COALESCE(about, '') FROM task WHERE id = ?", id).
-		Scan(&t.Name, &t.Folder, &t.Number, &t.About)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("no task with id %s: %w", id, err)
+func GetTask(st *sqlite.Store, id ID) (*Task, error) {
+	t, err := oneTask(st, byIDParams(id))
+	if err == nil && t == nil {
+		err = fmt.Errorf("no task with id %s: %w", id, sql.ErrNoRows)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return t, nil
+	return t, err
 }
 
 // FindTask reads a task by its name, which its tmux session is named after.
 // The number is read from ports' table, port_block, until the composer
 // (stage 5).
 func FindTask(st *sqlite.Store, name string) (*Task, error) {
-	t := &Task{Name: name}
-	err := st.DB.QueryRow("SELECT id, folder, COALESCE((SELECT number FROM port_block WHERE task_id = task.id), 0), COALESCE(about, '') FROM task WHERE name = ?", name).
-		Scan(&t.ID, &t.Folder, &t.Number, &t.About)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("no task called %s: %w", name, err)
+	t, err := oneTask(st, byNameParams(name))
+	if err == nil && t == nil {
+		err = fmt.Errorf("no task called %s: %w", name, sql.ErrNoRows)
 	}
-	if err != nil {
+	return t, err
+}
+
+// oneTask reads the task that which names, nil when none has that id or
+// name.
+func oneTask(st *sqlite.Store, which db.TasksWithNumberParams) (*Task, error) {
+	rows, err := db.New(st.DB).TasksWithNumber(background, which)
+	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	return t, nil
+	t := fromRow(rows[0])
+	return &t, nil
 }
 
 // SetAbout sets a task's outcome line; empty clears it.
-func SetAbout(st *sqlite.Store, taskID, about string) error {
-	_, err := st.DB.Exec("UPDATE task SET about = ? WHERE id = ?", sql.NullString{String: about, Valid: about != ""}, taskID)
-	return err
+func SetAbout(st *sqlite.Store, taskID ID, about string) error {
+	return db.New(st.DB).SetAbout(background, aboutParams(taskID, about))
 }
 
 // Abouts reads every task's outcome line, by task id; tasks with none are
 // left out.
-func Abouts(st *sqlite.Store) (map[string]string, error) {
-	rows, err := st.DB.Query("SELECT id, about FROM task WHERE about IS NOT NULL AND about != ''")
+func Abouts(st *sqlite.Store) (map[ID]string, error) {
+	rows, err := db.New(st.DB).Abouts(background)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var id, about string
-		if err := rows.Scan(&id, &about); err != nil {
-			return nil, err
-		}
-		out[id] = about
+	out := map[ID]string{}
+	for _, r := range rows {
+		out[ID(r.ID)] = sqlite.Text(r.About)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ByDisplayID is the id of the task with this display id, "" when none has
 // it. A tmux tag set before migration 16 holds a display id.
-func ByDisplayID(q sqlite.Tx, displayID string) (id string, err error) {
-	err = q.QueryRow("SELECT id FROM task WHERE display_id = ?", displayID).Scan(&id)
+func ByDisplayID(q sqlite.Tx, displayID string) (ID, error) {
+	id, err := db.New(q).TaskIDByDisplayID(background, displayID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return id, err
+	return ID(id), err
 }

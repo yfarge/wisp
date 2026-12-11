@@ -4,12 +4,13 @@ import (
 	"path/filepath"
 	"time"
 
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
 )
 
 // Record is a pane's resume command and what restore knows of it.
 type Record struct {
-	PaneID         string
+	PaneID         pane.ID
 	SessionID      string // the agent's conversation id
 	Command        []string
 	Cwd            string

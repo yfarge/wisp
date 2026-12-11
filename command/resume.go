@@ -42,7 +42,7 @@ func RunResume(args []string) {
 		writeTaskSettings(cfg, ws.Folder)
 	}
 	sessionName := ws.SessionName()
-	if renamed := tmux.SessionWithID(ws.TaskID); renamed != "" {
+	if renamed := tmux.SessionWithID(string(ws.TaskID)); renamed != "" {
 		sessionName = renamed // you renamed it in tmux: it's still this one
 	}
 	actor := currentActor(st)
@@ -58,8 +58,8 @@ func RunResume(args []string) {
 	// [[windows]] when it has none.
 	built := false
 	if !tmux.SessionExists(sessionName) {
-		snap, _ := snapshot.Get(st, ws.TaskID)
-		recs := loadRecords(st, []string{ws.TaskID})
+		snap, _ := snapshot.Get(st, ws.TaskID.Qid())
+		recs := loadRecords(st, []string{string(ws.TaskID)})
 		starts, err := buildSession(st, cfg, members, snap, recs)
 		// Started even when building failed partway: their records are
 		// marked tried, so the next resume would start them fresh.
@@ -73,7 +73,7 @@ func RunResume(args []string) {
 	// Resumed when it was archived or stopped; attaching to a running,
 	// unarchived task changes nothing.
 	if wasArchived || built {
-		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: ws.TaskName, TaskID: ws.TaskID})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: ws.TaskName, TaskID: ws.TaskID.Qid()})
 	}
 
 	// Tag sessions made before wisp.db, so they carry their id too.

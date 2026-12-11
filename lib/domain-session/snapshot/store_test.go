@@ -15,21 +15,21 @@ import (
 
 // setup opens a store holding one session, and returns the store and that
 // session's id.
-func setup(t *testing.T) (*sqlite.Store, string) {
+func setup(t *testing.T) (*sqlite.Store, qid.Qid) {
 	t.Helper()
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	id, err := session.Create(st.DB, string(qidtest.ID[qid.Task](1)), "backend/feat")
+	id, err := session.Create(st.DB, qidtest.ID[qid.Task](1).Qid(), "backend/feat")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return st, id
 }
 
-func stopped(t *testing.T, st *sqlite.Store, id string) bool {
+func stopped(t *testing.T, st *sqlite.Store, id qid.Qid) bool {
 	t.Helper()
 	s, err := session.Get(st, id)
 	if err != nil {
@@ -50,7 +50,7 @@ func TestGetIsNilWithoutASnapshot(t *testing.T) {
 
 func TestSaveWritesOnlyWhenTheSnapshotChanged(t *testing.T) {
 	st, id := setup(t)
-	snap := Snapshot{Server: "100", Windows: []Window{{Name: "claude", Layout: "l", Panes: []Pane{{ID: string(qidtest.ID[qid.Pane](1)), Dir: "/d"}}}}, Activity: time.Unix(5, 0)}
+	snap := Snapshot{Server: "100", Windows: []Window{{Name: "claude", Layout: "l", Panes: []Pane{{ID: qidtest.ID[qid.Pane](1), Dir: "/d"}}}}, Activity: time.Unix(5, 0)}
 	if changed, err := Save(st, id, snap); err != nil || !changed {
 		t.Fatalf("first save = %v, %v", changed, err)
 	}
@@ -100,14 +100,14 @@ func TestStoppedOnlyWhenTheSameServerLostTheSession(t *testing.T) {
 	}
 
 	// A new tmux server: the session died with the old one, not stopped.
-	if err := MarkGone(st, map[string]bool{}, "200"); err != nil {
+	if err := MarkGone(st, map[qid.Qid]bool{}, "200"); err != nil {
 		t.Fatal(err)
 	}
 	if stopped(t, st, id) {
 		t.Error("marked stopped after tmux restarted")
 	}
 	// The same server, session gone: stopped on purpose.
-	if err := MarkGone(st, map[string]bool{}, "100"); err != nil {
+	if err := MarkGone(st, map[qid.Qid]bool{}, "100"); err != nil {
 		t.Fatal(err)
 	}
 	if !stopped(t, st, id) {
@@ -129,7 +129,7 @@ func TestARenamedSessionIsntStopped(t *testing.T) {
 	if _, err := Save(st, id, Snapshot{Server: "100", Windows: []Window{{Name: "w"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := MarkGone(st, map[string]bool{id: true}, "100"); err != nil {
+	if err := MarkGone(st, map[qid.Qid]bool{id: true}, "100"); err != nil {
 		t.Fatal(err)
 	}
 	if stopped(t, st, id) {
@@ -140,7 +140,7 @@ func TestARenamedSessionIsntStopped(t *testing.T) {
 // Sessions lost in an earlier crash that you didn't restore are no longer
 // "the sessions running when tmux died" after the next one.
 func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {
-	snaps := map[string]Snapshot{"a": {Server: "100"}, "b": {Server: "100"}, "c": {Server: "200"}}
+	snaps := map[qid.Qid]Snapshot{"a": {Server: "100"}, "b": {Server: "100"}, "c": {Server: "200"}}
 	if got := LastDeadServer(snaps, "400"); got != "200" {
 		t.Errorf("LastDeadServer = %q, want 200", got)
 	}
@@ -149,7 +149,7 @@ func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {
 		t.Errorf("with 200 running, LastDeadServer = %q, want 100", got)
 	}
 	// Start times compare as numbers.
-	if got := LastDeadServer(map[string]Snapshot{"a": {Server: "999"}, "b": {Server: "1000"}}, ""); got != "1000" {
+	if got := LastDeadServer(map[qid.Qid]Snapshot{"a": {Server: "999"}, "b": {Server: "1000"}}, ""); got != "1000" {
 		t.Errorf("LastDeadServer = %q, want 1000", got)
 	}
 }
@@ -158,11 +158,11 @@ func TestLastDeadServerIsTheNewestOneThatIsntRunning(t *testing.T) {
 // died last: an older crash's sessions stay lost.
 func TestLastDeadServerCountsAServerWhoseSessionsWereStopped(t *testing.T) {
 	st, older := setup(t)
-	newer, err := session.Create(st.DB, string(qidtest.ID[qid.Task](2)), "backend/other")
+	newer, err := session.Create(st.DB, qidtest.ID[qid.Task](2).Qid(), "backend/other")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, server := range map[string]string{older: "100", newer: "200"} {
+	for id, server := range map[qid.Qid]string{older: "100", newer: "200"} {
 		if _, err := Save(st, id, Snapshot{Server: server}); err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +181,7 @@ func TestLastDeadServerCountsAServerWhoseSessionsWereStopped(t *testing.T) {
 
 func TestMoveDirsMovesEachPaneAndNamesWindowsAfresh(t *testing.T) {
 	st, id := setup(t)
-	agentPane, subPane, otherPane := string(qidtest.ID[qid.Pane](1)), string(qidtest.ID[qid.Pane](2)), string(qidtest.ID[qid.Pane](3))
+	agentPane, subPane, otherPane := qidtest.ID[qid.Pane](1), qidtest.ID[qid.Pane](2), qidtest.ID[qid.Pane](3)
 	snap := Snapshot{Server: "1", Windows: []Window{
 		{Name: "agent", Panes: []Pane{{ID: agentPane, Dir: "/old"}}},
 		{Name: "terminal", Panes: []Pane{{ID: subPane, Dir: "/old/sub"}, {ID: otherPane, Dir: "/other"}}},
@@ -223,7 +223,7 @@ func TestMoveDirsMovesEachPaneAndNamesWindowsAfresh(t *testing.T) {
 
 func TestMoveDirsKeepsNamesWithoutAWindowRename(t *testing.T) {
 	st, id := setup(t)
-	if _, err := Save(st, id, Snapshot{Windows: []Window{{Name: "w", Panes: []Pane{{ID: string(qidtest.ID[qid.Pane](1)), Dir: "/old"}}}}}); err != nil {
+	if _, err := Save(st, id, Snapshot{Windows: []Window{{Name: "w", Panes: []Pane{{ID: qidtest.ID[qid.Pane](1), Dir: "/old"}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := MoveDirs(st.DB, id, func(dir string, agent bool) string {
@@ -287,7 +287,7 @@ func TestSaveRacingTheSessionsDeleteNeverFails(t *testing.T) {
 
 	const rounds = 50
 	for i := range rounds {
-		id, err := session.Create(stores[0].DB, fmt.Sprintf("s%d", i), fmt.Sprintf("backend/s%d", i))
+		id, err := session.Create(stores[0].DB, qid.Qid(fmt.Sprintf("s%d", i)), fmt.Sprintf("backend/s%d", i))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -331,7 +331,7 @@ func TestMarkGoneSkipsASessionRemovedMeanwhile(t *testing.T) {
 	if err := session.Delete(st.DB, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := markGone(st.DB, sessions, snaps, map[string]bool{}, "100"); err != nil {
+	if err := markGone(st.DB, sessions, snaps, map[qid.Qid]bool{}, "100"); err != nil {
 		t.Errorf("markGone with a session removed meanwhile = %v, want nil", err)
 	}
 }

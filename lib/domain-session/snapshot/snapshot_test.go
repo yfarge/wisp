@@ -26,13 +26,13 @@ func TestForegroundCommand(t *testing.T) {
 }
 
 func TestSnapshotsEqualIgnoringWhenTaken(t *testing.T) {
-	a := Snapshot{Server: "1", Windows: []Window{{Name: "w", Layout: "l", Panes: []Pane{{ID: string(qidtest.ID[qid.Pane](1)), Dir: "/d"}}}}, Activity: time.Unix(1, 0)}
+	a := Snapshot{Server: "1", Windows: []Window{{Name: "w", Layout: "l", Panes: []Pane{{ID: qidtest.ID[qid.Pane](1), Dir: "/d"}}}}, Activity: time.Unix(1, 0)}
 	b := a
 	b.Activity = time.Unix(2, 0)
 	if !a.Same(b) {
 		t.Error("snapshots differing only in activity aren't the same")
 	}
-	b.Windows = []Window{{Name: "w2", Layout: "l", Panes: []Pane{{ID: string(qidtest.ID[qid.Pane](1)), Dir: "/d"}}}}
+	b.Windows = []Window{{Name: "w2", Layout: "l", Panes: []Pane{{ID: qidtest.ID[qid.Pane](1), Dir: "/d"}}}}
 	if a.Same(b) {
 		t.Error("a renamed window went unnoticed")
 	}

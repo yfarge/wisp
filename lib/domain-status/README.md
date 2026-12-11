@@ -8,7 +8,8 @@ A status belongs to an agent, or for a setup window, which has no agent, to its 
 `notify` waits 2 seconds after a change to needs you or done, drops it if a newer status or pane focus arrives, then raises `notification.requested`.
 It does not deliver notifications and does not own turns or agents.
 
-Pane registration lives in `domain-session/pane`. `status`'s readers (`Get`, `ByTmuxPane`, `Live`, `Placed`, `SessionPanes`, `Queue`) read the `pane`, `agent` and `setup_run` tables by joins until the composer exists (stage 5). `claude.go` maps Claude hook events and Claude's own report to statuses. That becomes `domain-agent/turn` (turn events status consumes) and the Claude adapter.
+Pane registration lives in `domain-session/pane`. `status`'s readers (`Get`, `ByTmuxPane`, `Live`, `Placed`, `SessionPanes`, `Queue`) read the `pane`, `agent` and `setup_run` tables by joins until the composer exists (stage 5).
+Its statements are in `status/queries.sql`, run through sqlc; `status/` also holds `internal/db` (generated, never edited) and `codec.go` (rows to values and back). Ids are typed: `agent.ID` and `pane.ID`, and a session's qid; a setup run's id stays an integer. A pane's latest agent is found by a copy of `domain-agent`'s subquery, which a test there keeps the same as agent's own. A setup window's latest run is its highest id, for the status it shows and for its history alike. `claude.go` maps Claude hook events and Claude's own report to statuses. That becomes `domain-agent/turn` (turn events status consumes) and the Claude adapter.
 
 ## Dependency diagram
 

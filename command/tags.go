@@ -25,22 +25,23 @@ const (
 // that pane, so a rollback loses nothing); a session tag that names no task
 // becomes "". A qid tag costs no query.
 func resolveTags(st *sqlite.Store, p tmux.Pane) (tmux.Pane, error) {
-	var err error
-	if p.WsSession, err = resolveSessionTag(st, p.WsSession); err != nil {
+	taskID, err := resolveSessionTag(st, p.WsSession)
+	if err != nil {
 		return p, err
 	}
+	p.WsSession = string(taskID)
 	p.WsPane, err = resolvePaneTag(st, p.ID, p.WsPane)
 	return p, err
 }
 
 // resolveSessionTag is the id of the task a @ws_session tag names, "" when
 // it names none.
-func resolveSessionTag(st *sqlite.Store, tag string) (string, error) {
+func resolveSessionTag(st *sqlite.Store, tag string) (task.ID, error) {
 	if tag == "" {
 		return "", nil
 	}
-	if _, err := qid.ParseOf[qid.Task](tag); err == nil {
-		return tag, nil
+	if id, err := task.ParseID(tag); err == nil {
+		return id, nil
 	}
 	return task.ByDisplayID(st.DB, tag)
 }
@@ -56,11 +57,11 @@ func resolvePaneTag(st *sqlite.Store, tmuxPane, tag string) (string, error) {
 	if _, err := qid.ParseOf[qid.Pane](tag); err == nil {
 		return tag, nil
 	}
-	id, err := pane.ByDisplayID(st.DB, tag)
-	if err != nil || id != "" {
-		return id, err
+	byDisplay, err := pane.ByDisplayID(st.DB, tag)
+	if err != nil || byDisplay != "" {
+		return string(byDisplay), err
 	}
-	id = string(qid.NewOf[qid.Pane](time.Now()))
+	id := string(qid.NewOf[qid.Pane](time.Now()))
 	if err := setPaneOption(tmuxPane, paneTag, id); err != nil {
 		logErr("tagging pane "+tmuxPane, err)
 		return "", nil
@@ -76,7 +77,8 @@ func paneArg(st *sqlite.Store, arg string) (string, error) {
 	if _, err := qid.ParseOf[qid.Pane](arg); err == nil {
 		return arg, nil
 	}
-	return pane.ByDisplayID(st.DB, arg)
+	id, err := pane.ByDisplayID(st.DB, arg)
+	return string(id), err
 }
 
 // paneInfo reads one pane, with its tags as qids.
@@ -121,8 +123,8 @@ var (
 )
 
 // setSessionTag tags a session with its task's id.
-func setSessionTag(session, taskID string) error {
-	return tmux.SetSessionOption(session, sessionTag, taskID)
+func setSessionTag(session string, taskID task.ID) error {
+	return tmux.SetSessionOption(session, sessionTag, string(taskID))
 }
 
 // sessionTagOf reads a session's @ws_session as tmux has it: "" when
@@ -131,8 +133,8 @@ func sessionTagOf(session string) string { return tmux.SessionOption(session, se
 
 // tagNames reports whether a session tag names the task: its qid, or the
 // display id a tag set before migration 16 holds.
-func tagNames(tag, taskID string) bool {
-	return tag != "" && (tag == taskID || tag == qid.Qid(taskID).DisplayID())
+func tagNames(tag string, taskID task.ID) bool {
+	return tag != "" && (tag == string(taskID) || tag == taskID.DisplayID())
 }
 
 // wsPaneOf reads a tmux pane's @ws_pane as tmux has it: "" outside wisp's

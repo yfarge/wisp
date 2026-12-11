@@ -118,10 +118,10 @@ func saveOldLayout(st *sqlite.Store) func(*task.Worktree) error {
 		if err := worktree.Insert(tx, &row); err != nil {
 			return err
 		}
-		if err := taskmembers.Add(tx, taskID, string(row.ID)); err != nil {
+		if err := taskmembers.Add(tx, taskID, row.ID); err != nil {
 			return err
 		}
-		id, err := session.Create(tx, taskID, w.Qualified())
+		id, err := session.Create(tx, taskID.Qid(), w.Qualified())
 		if err != nil {
 			return err
 		}
@@ -131,7 +131,7 @@ func saveOldLayout(st *sqlite.Store) func(*task.Worktree) error {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
-		w.ID, w.TaskID, w.TaskName, w.Folder = string(row.ID), taskID, w.Qualified(), w.Path
+		w.ID, w.TaskID, w.TaskName, w.Folder = row.ID, taskID, w.Qualified(), w.Path
 		return nil
 	}
 }

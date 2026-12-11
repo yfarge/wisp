@@ -72,7 +72,7 @@ func (s *sandbox) oldSession(name, dir string, windows ...string) {
 	for _, w := range windows[1:] {
 		s.tmux("new-window", "-d", "-t", "="+name+":", "-n", w, "-c", dir)
 	}
-	s.tmux("set-option", "-t", "="+name+":", "@ws_session", t.ID)
+	s.tmux("set-option", "-t", "="+name+":", "@ws_session", string(t.ID))
 }
 
 func (s *sandbox) migrate(args ...string) string {
@@ -238,16 +238,16 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	s.tmux("set-option", "-p", "-t", tmuxPane, "@ws_pane", fakePane(1))
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: tk.ID, TmuxPane: tmuxPane}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: tk.ID.Qid(), TmuxPane: tmuxPane}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, fakePane(1), tk.ID, "claude", agent.SourceStartup, ""); err != nil {
+	if _, err := agent.Start(st, pane.ID(fakePane(1)), tk.ID.Qid(), "claude", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.SetResume(st, fakePane(1), agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
+	if err := agent.SetResume(st, pane.ID(fakePane(1)), agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
 		t.Fatal(err)
 	}
-	if err := conversation.New(st, fakePane(1), agent.Info{SessionID: "abc", TranscriptPath: transcript}); err != nil {
+	if err := conversation.New(st, pane.ID(fakePane(1)), agent.Info{SessionID: "abc", TranscriptPath: transcript}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -344,7 +344,7 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
 	m := task.Move{Name: "feat", From: old, To: wt, Folder: folder, Repo: "backend", AgentWindow: func(string) bool { return false }}
-	if err := migrateRecords(st, tk.ID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: tk.ID, Actor: actor.Actor{Kind: actor.User}}); err != nil {
+	if err := migrateRecords(st, tk.ID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: tk.ID.Qid(), Actor: actor.Actor{Kind: actor.User}}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

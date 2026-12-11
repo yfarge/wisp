@@ -8,10 +8,11 @@ import (
 	"strings"
 
 	"wisp/config"
-	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-agent/conversation"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	taskmembers "wisp/lib/domain-task/members"
@@ -134,7 +135,7 @@ func RunRename(args []string) {
 		}
 	}
 
-	transcripts := sessionTranscripts(st, first.TaskID)
+	transcripts, _ := conversation.TranscriptsOf(st.DB, first.TaskID.Qid()) // best effort: with none read, no folder is linked
 	if err := renameRecords(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
 		if moved {
 			stuck := moveFolderBack(newFolder, oldFolder)
@@ -149,7 +150,7 @@ func RunRename(args []string) {
 		}
 		fatal("renaming the records: %v", err)
 	}
-	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskRenamed, Task: newSession, TaskID: first.TaskID,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskRenamed, Task: newSession, TaskID: first.TaskID.Qid(),
 		Detail: map[string]any{"from": session, "to": newSession}})
 	fmt.Printf("wisp: renamed %s to %s\n", session, newSession)
 
@@ -183,7 +184,7 @@ func RunRename(args []string) {
 // session's tmux name (session), its snapshot's pane folders (snapshot)
 // and its agents' resume folders (agent). The task and its session both
 // take newTaskName. A failure in any part leaves them all as they were.
-func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, newFolder string) error {
+func renameRecords(st *sqlite.Store, taskID task.ID, newName, newTaskName, oldFolder, newFolder string) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -198,14 +199,14 @@ func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, ne
 	if err := task.Rename(tx, taskID, newTaskName, newFolder); err != nil {
 		return err
 	}
-	if err := session.Rename(tx, taskID, newTaskName); err != nil {
+	if err := session.Rename(tx, taskID.Qid(), newTaskName); err != nil {
 		return err
 	}
 	move := func(p string) string { return task.MovePath(p, oldFolder, newFolder) }
-	if _, err := snapshot.MoveDirs(tx, taskID, func(dir string, _ bool) string { return move(dir) }, nil, nil); err != nil {
+	if _, err := snapshot.MoveDirs(tx, taskID.Qid(), func(dir string, _ bool) string { return move(dir) }, nil, nil); err != nil {
 		return err
 	}
-	if err := agent.MoveResumeDirs(tx, taskID, func(cwd, _ string) string { return move(cwd) }); err != nil {
+	if err := agent.MoveResumeDirs(tx, taskID.Qid(), func(cwd string, _ pane.ID) string { return move(cwd) }); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -213,12 +214,12 @@ func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, ne
 
 // moveMembers gives each of a task's worktrees the name and path to says,
 // in the caller's transaction.
-func moveMembers(tx sqlite.Tx, taskID string, to func(worktree.Worktree) (name, path string)) error {
+func moveMembers(tx sqlite.Tx, taskID task.ID, to func(worktree.Worktree) (name, path string)) error {
 	ids, err := taskmembers.WorktreesOf(tx, taskID)
 	if err != nil {
 		return err
 	}
-	rows, err := worktree.ForIDs(tx, qid.OfAll[qid.Worktree](ids))
+	rows, err := worktree.ForIDs(tx, ids)
 	if err != nil {
 		return err
 	}
@@ -243,26 +244,6 @@ func renamedFolder(w *task.Worktree, newName string) (string, string) {
 
 func gitRefExists(repoDir, ref string) bool {
 	return git.ShowRefExists(repoDir, ref)
-}
-
-// sessionTranscripts lists the conversation files of the session's agents.
-// It reads agent and conversation across their owners until the composer
-// exists (stage 5).
-func sessionTranscripts(st *sqlite.Store, sessionID string) []string {
-	rows, err := st.DB.Query(`SELECT DISTINCT c.transcript_path FROM conversation c JOIN agent a ON a.id = c.agent_id
-		WHERE a.task_id = ? AND COALESCE(c.transcript_path, '') != ''`, sessionID)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var p string
-		if rows.Scan(&p) == nil {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // linkClaudeProjects links each conversation's project folder, for a

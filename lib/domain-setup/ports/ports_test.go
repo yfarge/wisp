@@ -8,13 +8,14 @@ import (
 
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/domain-setup/ports/internal/db"
 	"wisp/lib/gateway/sqlite"
 )
 
 var (
-	taskA = string(qidtest.ID[qid.Task](1))
-	taskB = string(qidtest.ID[qid.Task](2))
-	taskC = string(qidtest.ID[qid.Task](3))
+	taskA = qid.Qid(qidtest.ID[qid.Task](1))
+	taskB = qid.Qid(qidtest.ID[qid.Task](2))
+	taskC = qid.Qid(qidtest.ID[qid.Task](3))
 )
 
 func open(t *testing.T, path string) *sqlite.Store {
@@ -27,7 +28,7 @@ func open(t *testing.T, path string) *sqlite.Store {
 	return st
 }
 
-func take(t *testing.T, st *sqlite.Store, taskID string, now time.Time) int {
+func take(t *testing.T, st *sqlite.Store, taskID qid.Qid, now time.Time) int {
 	t.Helper()
 	n, err := takeIn(st, taskID, now)
 	if err != nil {
@@ -38,7 +39,7 @@ func take(t *testing.T, st *sqlite.Store, taskID string, now time.Time) int {
 
 // takeIn runs Take in a transaction of its own. It reports errors rather
 // than failing the test, so goroutines can call it.
-func takeIn(st *sqlite.Store, taskID string, now time.Time) (int, error) {
+func takeIn(st *sqlite.Store, taskID qid.Qid, now time.Time) (int, error) {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return 0, err
@@ -74,7 +75,7 @@ func TestTakeKeepsATasksNumber(t *testing.T) {
 		t.Errorf("second Take gave %d, want %d", again, a)
 	}
 	var at string
-	if err := st.DB.QueryRow(`SELECT assigned_at FROM port_block WHERE task_id = ?`, taskA).Scan(&at); err != nil {
+	if err := st.DB.QueryRow(`SELECT assigned_at FROM port_block WHERE task_id = ?`, string(taskA)).Scan(&at); err != nil {
 		t.Fatal(err)
 	}
 	if want := sqlite.Stamp(first); at != want {
@@ -104,7 +105,7 @@ func TestTwoTakesAtOnceGetDifferentNumbers(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				got[n], errs[n] = takeIn(st, string(qidtest.ID[qid.Task](uint64(n*1000+i+10))), time.Now())
+				got[n], errs[n] = takeIn(st, qid.Qid(qidtest.ID[qid.Task](uint64(n*1000+i+10))), time.Now())
 			}()
 		}
 		close(start)
@@ -117,5 +118,22 @@ func TestTwoTakesAtOnceGetDifferentNumbers(t *testing.T) {
 		if got[0] == got[1] || got[0] < 1 || got[1] < 1 {
 			t.Fatalf("round %d: numbers = %d and %d, want two different ones", i, got[0], got[1])
 		}
+	}
+}
+
+func TestCodecPortBlockRoundTrips(t *testing.T) {
+	// port_block has no nullable column, so there is no NULL row to read.
+	st := open(t, filepath.Join(t.TempDir(), "ws.db"))
+	at := time.Date(2026, 3, 12, 10, 0, 0, 123456789, time.UTC)
+	if err := db.New(st.DB).TakePortBlock(background, takeParams(taskA, at)); err != nil {
+		t.Fatal(err)
+	}
+	var id, got string
+	var number int
+	if err := st.DB.QueryRow(`SELECT task_id, number, assigned_at FROM port_block`).Scan(&id, &number, &got); err != nil {
+		t.Fatal(err)
+	}
+	if id != string(taskA) || number != 1 || got != sqlite.Stamp(at) {
+		t.Errorf("row = (%s, %d, %s), want (%s, 1, %s)", id, number, got, taskA, sqlite.Stamp(at))
 	}
 }

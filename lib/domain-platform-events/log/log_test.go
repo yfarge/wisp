@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	taskID = string(qidtest.ID[qid.Task](1))
-	paneID = string(qidtest.ID[qid.Pane](1))
+	taskID  = qidtest.ID[qid.Task](1).Qid()
+	otherID = qidtest.ID[qid.Task](2).Qid()
+	paneID  = string(qidtest.ID[qid.Pane](1))
 )
 
 // eventsTable is the event table as wisp's store creates it.
@@ -60,7 +61,7 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 		}
 	}
 
-	all, err := Find(st, "", "", "")
+	all, err := Find(st, "", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 		t.Errorf("at = %v, want %v", all[3].At, at)
 	}
 
-	added, err := Find(st, WorktreeAdded, "feat", "")
+	added, err := Find(st, WorktreeAdded, "feat", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 		t.Errorf("actor = %+v, want %+v", added[0].Actor, want)
 	}
 
-	backend, err := Find(st, "", "", "backend")
+	backend, err := Find(st, "", "", "backend", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func TestRecordStampsNowWhenNoTimeIsGiven(t *testing.T) {
 	if err := Record(st, Event{Kind: TaskArchived, Task: "feat", Actor: Actor{Kind: "user"}}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Find(st, TaskArchived, "", "")
+	got, err := Find(st, TaskArchived, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,8 +133,62 @@ func TestRecordTakesARouterErrorWithNoTask(t *testing.T) {
 	if err := Record(st, Event{Kind: RouterError, Actor: Actor{Kind: Agent}, Detail: map[string]any{"error": "x"}}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Find(st, RouterError, "", "")
+	got, err := Find(st, RouterError, "", "", "")
 	if err != nil || len(got) != 1 || got[0].Task != "" {
 		t.Errorf("events = %+v (%v), want one with no task", got, err)
+	}
+}
+
+// A task keeps its qid across a rename, so its events are found by that
+// qid even though their task names differ. Newest first.
+func TestFindByTaskQid(t *testing.T) {
+	st := openDB(t)
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	for i, e := range []Event{
+		{At: at, Kind: TaskCreated, Task: "feat", TaskID: taskID, Actor: Actor{Kind: User}},
+		{At: at.Add(time.Second), Kind: TaskCreated, Task: "other", TaskID: otherID, Actor: Actor{Kind: User}},
+		{At: at.Add(2 * time.Second), Kind: TaskRenamed, Task: "feat2", TaskID: taskID, Actor: Actor{Kind: User}},
+	} {
+		if err := Record(st, e); err != nil {
+			t.Fatalf("event %d: %v", i, err)
+		}
+	}
+	got, err := Find(st, "", "", "", taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Task != "feat2" || got[1].Task != "feat" {
+		t.Errorf("events of %s = %+v, want feat2 then feat", taskID, got)
+	}
+	byName, err := Find(st, "", "feat", "", "")
+	if err != nil || len(byName) != 1 {
+		t.Errorf("events named feat = %+v (%v), want only the one before the rename", byName, err)
+	}
+	// A qid no event carries finds none, not every event.
+	none, err := Find(st, "", "", "", qidtest.ID[qid.Task](9).Qid())
+	if err != nil || len(none) != 0 {
+		t.Errorf("events of a task with none = %+v (%v), want none", none, err)
+	}
+}
+
+// Every filter given applies together: kind, task name, repo and task qid.
+func TestFindAppliesEveryFilterTogether(t *testing.T) {
+	st := openDB(t)
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	user := Actor{Kind: User}
+	for i, e := range []Event{
+		{At: at, Kind: WorktreeAdded, Task: "feat", TaskID: taskID, Repo: "backend", Actor: user}, // the match
+		{At: at.Add(time.Second), Kind: WorktreeRemoved, Task: "feat", TaskID: taskID, Repo: "backend", Actor: user},
+		{At: at.Add(2 * time.Second), Kind: WorktreeAdded, Task: "feat", TaskID: taskID, Repo: "frontend", Actor: user},
+		{At: at.Add(3 * time.Second), Kind: WorktreeAdded, Task: "feat", TaskID: otherID, Repo: "backend", Actor: user},
+		{At: at.Add(4 * time.Second), Kind: WorktreeAdded, Task: "renamed", TaskID: taskID, Repo: "backend", Actor: user},
+	} {
+		if err := Record(st, e); err != nil {
+			t.Fatalf("event %d: %v", i, err)
+		}
+	}
+	got, err := Find(st, WorktreeAdded, "feat", "backend", taskID)
+	if err != nil || len(got) != 1 || got[0].At != at {
+		t.Errorf("Find(kind, task, repo, taskID) = %+v (%v), want only the first event", got, err)
 	}
 }

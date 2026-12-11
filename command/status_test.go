@@ -194,19 +194,19 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, fakePane(1), w.TaskID, "claude", agent.SourceStartup, "A"); err != nil {
+	if _, err := agent.Start(st, pane.ID(fakePane(1)), w.TaskID.Qid(), "claude", agent.SourceStartup, "A"); err != nil {
 		t.Fatal(err)
 	}
-	if err := conversation.New(st, fakePane(1), agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
+	if err := conversation.New(st, pane.ID(fakePane(1)), agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
 		t.Fatal(err)
 	}
 
 	noProc := func(int) ([]string, string) { return nil, "" }
-	learnAgent(st, fakePane(1), w.TaskID, claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
-	if got, _ := agent.Get(st, fakePane(1)); got != (agent.Info{SessionID: "B"}) {
+	learnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), noProc)
+	if got, _ := agent.Get(st, pane.ID(fakePane(1))); got != (agent.Info{SessionID: "B"}) {
 		t.Errorf("agent = %+v, want only B's id", got)
 	}
 }
