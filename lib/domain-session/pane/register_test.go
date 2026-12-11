@@ -14,9 +14,9 @@ import (
 )
 
 var (
-	paneP1 = string(qidtest.ID[qid.Pane](1))
-	task1  = string(qidtest.ID[qid.Task](1))
-	task2  = string(qidtest.ID[qid.Task](2))
+	paneP1 = qidtest.ID[qid.Pane](1)
+	task1  = qidtest.ID[qid.Task](1).Qid()
+	task2  = qidtest.ID[qid.Task](2).Qid()
 )
 
 // open opens the database at path.
@@ -31,7 +31,7 @@ func open(t *testing.T, path string) *sqlite.Store {
 }
 
 // newSession records a session.
-func newSession(t *testing.T, st *sqlite.Store, id, tmuxName string) {
+func newSession(t *testing.T, st *sqlite.Store, id qid.Qid, tmuxName string) {
 	t.Helper()
 	if _, err := session.Create(st.DB, id, tmuxName); err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func newSession(t *testing.T, st *sqlite.Store, id, tmuxName string) {
 }
 
 // row reads a pane's session, creation time and place.
-func row(t *testing.T, st *sqlite.Store, id string) (sessionID string, createdAt time.Time, tmuxPane, window string) {
+func row(t *testing.T, st *sqlite.Store, id ID) (sessionID qid.Qid, createdAt time.Time, tmuxPane, window string) {
 	t.Helper()
 	var at string
 	if err := st.DB.QueryRow(`SELECT COALESCE(session_id, ''), COALESCE(created_at, ''), COALESCE(tmux_pane, ''), COALESCE(window, '')
@@ -75,7 +75,7 @@ func TestRegisterRecordsThePanesSessionAndCreationTime(t *testing.T) {
 func TestRegisterRefusesAnIDThatIsntAQid(t *testing.T) {
 	st := open(t, filepath.Join(t.TempDir(), "wisp.db"))
 	newSession(t, st, task1, "feat")
-	for _, id := range []string{"abcd1234", task1} {
+	for _, id := range []ID{"abcd1234", ID(task1)} {
 		err := Register(st, Pane{ID: id, SessionID: task1, TmuxPane: "%1", Window: "@1"})
 		want := fmt.Sprintf("pane id %q is not a qid", id)
 		if err == nil || err.Error() != want {
@@ -123,7 +123,7 @@ func TestTwoRegistrationsOfOnePaneAtOnceLeaveOneRow(t *testing.T) {
 
 	const rounds = 20
 	for i := range rounds {
-		id := string(qidtest.ID[qid.Pane](uint64(i + 1)))
+		id := qidtest.ID[qid.Pane](uint64(i + 1))
 		start := make(chan struct{})
 		errs := make([]error, len(stores))
 		var wg sync.WaitGroup
@@ -157,7 +157,7 @@ func TestTwoRegistrationsOfOnePaneAtOnceLeaveOneRow(t *testing.T) {
 		if err := rows.Scan(&id, &n, &createdAts, &sessionID); err != nil {
 			t.Fatal(err)
 		}
-		if n != 1 || createdAts != 1 || sessionID != task1 {
+		if n != 1 || createdAts != 1 || qid.Qid(sessionID) != task1 {
 			t.Errorf("pane %s: %d rows, %d creation times, session %q; want one row created once in s1", id, n, createdAts, sessionID)
 		}
 		seen++
@@ -183,5 +183,21 @@ func TestByDisplayIDFindsThePane(t *testing.T) {
 	}
 	if got, err := ByDisplayID(st.DB, "zzzzzzzz"); err != nil || got != "" {
 		t.Errorf("ByDisplayID of no pane = %q, %v; want none", got, err)
+	}
+}
+
+func TestSessionNameOfAPane(t *testing.T) {
+	st := open(t, filepath.Join(t.TempDir(), "wisp.db"))
+	newSession(t, st, task1, "feat")
+	newSession(t, st, task2, "other")
+	if err := Register(st, Pane{ID: paneP1, SessionID: task2}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := SessionName(st.DB, paneP1); err != nil || got != "other" {
+		t.Errorf("SessionName of a pane in session other = %q, %v; want %q", got, err, "other")
+	}
+	unknown := qidtest.ID[qid.Pane](99)
+	if got, err := SessionName(st.DB, unknown); err != nil || got != "" {
+		t.Errorf("SessionName of an unknown pane = %q, %v; want none", got, err)
 	}
 }

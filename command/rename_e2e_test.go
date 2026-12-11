@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
@@ -37,7 +38,7 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 
 	st = s.store()
 	defer st.Close()
-	snap, err := snapshot.Get(st, tk.ID)
+	snap, err := snapshot.Get(st, qid.Qid(tk.ID))
 	if err != nil || snap == nil {
 		t.Fatalf("the snapshot: %+v, %v", snap, err)
 	}

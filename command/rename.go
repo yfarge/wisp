@@ -198,11 +198,11 @@ func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, ne
 	if err := task.Rename(tx, taskID, newTaskName, newFolder); err != nil {
 		return err
 	}
-	if err := session.Rename(tx, taskID, newTaskName); err != nil {
+	if err := session.Rename(tx, qid.Qid(taskID), newTaskName); err != nil {
 		return err
 	}
 	move := func(p string) string { return task.MovePath(p, oldFolder, newFolder) }
-	if _, err := snapshot.MoveDirs(tx, taskID, func(dir string, _ bool) string { return move(dir) }, nil, nil); err != nil {
+	if _, err := snapshot.MoveDirs(tx, qid.Qid(taskID), func(dir string, _ bool) string { return move(dir) }, nil, nil); err != nil {
 		return err
 	}
 	if err := agent.MoveResumeDirs(tx, taskID, func(cwd, _ string) string { return move(cwd) }); err != nil {

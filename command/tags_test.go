@@ -245,7 +245,7 @@ func twoConversations(t *testing.T) (st *sqlite.Store, restoring string, w *task
 		}
 	}
 	for _, p := range []struct{ id, session, tmuxPane string }{{fakePane(1), s1, ""}, {fakePane(2), s2, "%5"}} {
-		if err := pane.Register(st, pane.Pane{ID: p.id, SessionID: p.session, TmuxPane: p.tmuxPane}); err != nil {
+		if err := pane.Register(st, pane.Pane{ID: pane.ID(p.id), SessionID: qid.Qid(p.session), TmuxPane: p.tmuxPane}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := agent.Start(st, p.id, p.session, "claude", agent.SourceStartup, ""); err != nil {

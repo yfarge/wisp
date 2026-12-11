@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/gateway/sqlite"
@@ -207,12 +208,12 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 		if c.SessionID == "" {
 			return false, fmt.Errorf("pane %s isn't registered", c.PaneID)
 		}
-		if err := pane.Insert(tx, pane.Pane{ID: c.PaneID, SessionID: c.SessionID, TmuxPane: c.TmuxPane, Window: c.Window}); err != nil {
+		if err := pane.Insert(tx, pane.Pane{ID: pane.ID(c.PaneID), SessionID: qid.Qid(c.SessionID), TmuxPane: c.TmuxPane, Window: c.Window}); err != nil {
 			return false, err
 		}
 	}
 	if c.TmuxPane != "" || c.Window != "" {
-		if err := pane.Place(tx, c.PaneID, c.TmuxPane, c.Window); err != nil {
+		if err := pane.Place(tx, pane.ID(c.PaneID), c.TmuxPane, c.Window); err != nil {
 			return false, err
 		}
 	}
@@ -331,7 +332,7 @@ func Detach(st *sqlite.Store, paneID, source string) error {
 			return err
 		}
 	}
-	return pane.Forget(st, paneID)
+	return pane.Forget(st, pane.ID(paneID))
 }
 
 // paneStatus is SQL, two common table expressions, for the status each

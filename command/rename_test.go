@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
@@ -66,8 +68,8 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
 	if err := addRecords(st, w, folder); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:terminal",
-		Panes: []snapshot.Pane{{ID: fakePane(1), Dir: w.Path}}}}}); err != nil {
+	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:terminal",
+		Panes: []snapshot.Pane{{ID: pane.ID(fakePane(1)), Dir: w.Path}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`INSERT INTO pane (id, display_id, session_id, created_at) VALUES (?, ?, ?, ?)`, fakePane(1), displayOf(fakePane(1)), w.TaskID, sqlite.Now()); err != nil {
@@ -195,7 +197,7 @@ func TestRenameWritesTheTasksNameAndTheSessionsTmuxName(t *testing.T) {
 // name, with its snapshot's pane folders moved, so wisp resume rebuilds it.
 func TestRenameKeepsAStoppedSessionStoppedWithItsSnapshot(t *testing.T) {
 	st, id, folder := movingTask(t)
-	if err := session.SetStopped(st.DB, id, true); err != nil {
+	if err := session.SetStopped(st.DB, qid.Qid(id), true); err != nil {
 		t.Fatal(err)
 	}
 	newFolder := filepath.Join(filepath.Dir(folder), "ENG-2")
@@ -207,10 +209,10 @@ func TestRenameKeepsAStoppedSessionStoppedWithItsSnapshot(t *testing.T) {
 	if tk, err := task.GetTask(st, id); err != nil || tk.Name != "ENG-2" || tk.Folder != newFolder {
 		t.Errorf("task = %+v (%v), want ENG-2 in %s", tk, err, newFolder)
 	}
-	if s, err := session.Get(st, id); err != nil || s.Name != "ENG-2" || !s.Stopped {
+	if s, err := session.Get(st, qid.Qid(id)); err != nil || s.Name != "ENG-2" || !s.Stopped {
 		t.Errorf("session = %+v (%v), want ENG-2, stopped", s, err)
 	}
-	snap, err := snapshot.Get(st, id)
+	snap, err := snapshot.Get(st, qid.Qid(id))
 	if err != nil || snap == nil {
 		t.Fatalf("snapshot = %+v, %v", snap, err)
 	}

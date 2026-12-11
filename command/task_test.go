@@ -198,7 +198,7 @@ func TestAddingASecondRepoKeepsTheTasksOneSession(t *testing.T) {
 	if err != nil || len(all) != 1 {
 		t.Fatalf("sessions = %+v (%v), want one", all, err)
 	}
-	if s := all[0]; s.ID != members[0].TaskID || s.Key != members[0].TaskID || s.Name != "ENG-1" || members[1].TaskID != s.ID {
+	if s := all[0]; string(s.ID) != members[0].TaskID || string(s.Key) != members[0].TaskID || s.Name != "ENG-1" || members[1].TaskID != string(s.ID) {
 		t.Errorf("session = %+v, want the task's %s, named ENG-1", s, members[0].TaskID)
 	}
 }

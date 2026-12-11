@@ -81,7 +81,7 @@ func (f *fixture) newTask(t *testing.T, name, repo string) *task.Worktree {
 	t.Helper()
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: t.TempDir()}
 	tasktest.MustAddOldLayout(t, f.st, w)
-	if _, err := session.Create(f.st.DB, w.TaskID, w.Qualified()); err != nil {
+	if _, err := session.Create(f.st.DB, qid.Qid(w.TaskID), w.Qualified()); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -89,7 +89,7 @@ func (f *fixture) newTask(t *testing.T, name, repo string) *task.Worktree {
 
 func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 	t.Helper()
-	if err := pane.Register(f.st, pane.Pane{ID: id, SessionID: f.ws.TaskID, TmuxPane: tmuxPane, Window: window}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: pane.ID(id), SessionID: qid.Qid(f.ws.TaskID), TmuxPane: tmuxPane, Window: window}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -306,10 +306,10 @@ func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	f := newFixture(t)
 	other := f.newTask(t, "other", "frontend")
 	third := f.newTask(t, "third", "frontend")
-	if err := pane.Register(f.st, pane.Pane{ID: paneQid(t, "o1"), SessionID: other.TaskID, TmuxPane: "%5", Window: "@5"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: pane.ID(paneQid(t, "o1")), SessionID: qid.Qid(other.TaskID), TmuxPane: "%5", Window: "@5"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(f.st, pane.Pane{ID: paneQid(t, "t1"), SessionID: third.TaskID, TmuxPane: "%6", Window: "@6"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: pane.ID(paneQid(t, "t1")), SessionID: qid.Qid(third.TaskID), TmuxPane: "%6", Window: "@6"}); err != nil {
 		t.Fatal(err)
 	}
 	f.register(t, paneQid(t, "a"), "%1", "@1")
@@ -709,7 +709,7 @@ func (f *fixture) panesOf(t *testing.T, sessionID string) []string {
 func TestSessionPanesFollowsTheSessionColumn(t *testing.T) {
 	f := newFixture(t)
 	other := f.newTask(t, "other", "frontend")
-	if err := pane.Register(f.st, pane.Pane{ID: paneQid(t, "p1"), SessionID: other.TaskID, TmuxPane: "%1", Window: "@1"}); err != nil {
+	if err := pane.Register(f.st, pane.Pane{ID: pane.ID(paneQid(t, "p1")), SessionID: qid.Qid(other.TaskID), TmuxPane: "%1", Window: "@1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -728,7 +728,7 @@ func TestSessionPanesFollowsTheSessionColumn(t *testing.T) {
 // its task's.
 func (f *fixture) renameSession(t *testing.T, name string) {
 	t.Helper()
-	if err := session.Rename(f.st.DB, f.ws.TaskID, name); err != nil {
+	if err := session.Rename(f.st.DB, qid.Qid(f.ws.TaskID), name); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -788,7 +788,7 @@ func TestSetAndRegisterOfANewPaneAtOnceLeaveOneRow(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			registerErr = pane.Register(other, pane.Pane{ID: id, SessionID: f.ws.TaskID, TmuxPane: "%2", Window: "@1"})
+			registerErr = pane.Register(other, pane.Pane{ID: pane.ID(id), SessionID: qid.Qid(f.ws.TaskID), TmuxPane: "%2", Window: "@1"})
 		}()
 		close(start)
 		wg.Wait()

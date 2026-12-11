@@ -1,5 +1,5 @@
 allow:
   session: ['-']
   pane: [session]
-  snapshot: [session]
+  snapshot: [session, pane]
   config: ['-']

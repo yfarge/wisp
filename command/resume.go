@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
@@ -58,7 +59,7 @@ func RunResume(args []string) {
 	// [[windows]] when it has none.
 	built := false
 	if !tmux.SessionExists(sessionName) {
-		snap, _ := snapshot.Get(st, ws.TaskID)
+		snap, _ := snapshot.Get(st, qid.Qid(ws.TaskID))
 		recs := loadRecords(st, []string{ws.TaskID})
 		starts, err := buildSession(st, cfg, members, snap, recs)
 		// Started even when building failed partway: their records are

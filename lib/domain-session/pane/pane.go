@@ -1,19 +1,26 @@
 package pane
 
 import (
+	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-session/pane/internal/db"
 	"wisp/lib/gateway/sqlite"
 )
+
+// Public functions take no context yet; stage 7 threads one through.
+var background = context.Background()
+
+// ID is a pane's id: a qid of entity pane. It is the tmux @ws_pane tag.
+type ID = qid.Of[qid.Pane]
 
 // Pane is a pane's registration: wisp's id for it, the session it belongs
 // to, and where it is in tmux.
 type Pane struct {
-	ID        string // tmux @ws_pane
-	SessionID string
+	ID        ID
+	SessionID qid.Qid
 	TmuxPane  string // %N while live
 	Window    string // tmux window id, @N
 }
@@ -27,13 +34,7 @@ func Register(st *sqlite.Store, p Pane) error {
 	if err != nil {
 		return err
 	}
-	_, err = st.DB.Exec(`
-		INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-		  tmux_pane = COALESCE(NULLIF(excluded.tmux_pane, ''), tmux_pane),
-		  window    = COALESCE(NULLIF(excluded.window, ''), window)`,
-		p.ID, displayID, p.SessionID, p.TmuxPane, p.Window, sqlite.Now())
-	return err
+	return db.New(st.DB).RegisterPane(background, registerParams(p, displayID, sqlite.Now()))
 }
 
 // Insert adds a pane that isn't registered yet to its session, created
@@ -44,44 +45,51 @@ func Insert(tx sqlite.Execer, p Pane) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		p.ID, displayID, p.SessionID, nullIfEmpty(p.TmuxPane), nullIfEmpty(p.Window), sqlite.Now())
-	return err
+	return db.New(tx).InsertPane(background, insertParams(p, displayID, sqlite.Now()))
 }
 
-// displayIDOf is a pane id's display id. A pane's id comes from its tmux
-// tag, which wisp sets to a new pane qid.
-func displayIDOf(id string) (string, error) {
-	q, err := qid.ParseOf[qid.Pane](id)
-	if err != nil {
-		return "", fmt.Errorf("pane id %q is not a qid", id)
+// Get reads one pane: the zero Pane when there's none.
+func Get(q sqlite.Tx, id ID) (Pane, error) {
+	r, err := db.New(q).GetPane(background, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Pane{}, nil
 	}
-	return q.DisplayID(), nil
+	if err != nil {
+		return Pane{}, err
+	}
+	return fromRow(r), nil
 }
 
 // ByDisplayID is the id of the pane with this display id, "" when none has
 // it. A tmux tag set before migration 16 holds a display id.
-func ByDisplayID(q sqlite.Tx, displayID string) (id string, err error) {
-	err = q.QueryRow("SELECT id FROM pane WHERE display_id = ?", displayID).Scan(&id)
+func ByDisplayID(q sqlite.Tx, displayID string) (ID, error) {
+	id, err := db.New(q).PaneIDByDisplayID(background, displayID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return id, err
+	return ID(id), err
+}
+
+// SessionName is the tmux name of the session a pane is in, "" when the
+// pane is unknown.
+func SessionName(q sqlite.Tx, id ID) (string, error) {
+	name, err := db.New(q).SessionNameOfPane(background, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
 }
 
 // Place updates where a pane is, inside the caller's transaction. An empty
 // tmux pane or window keeps the one recorded.
-func Place(tx sqlite.Execer, id, tmuxPane, window string) error {
-	_, err := tx.Exec(`UPDATE pane SET
-		tmux_pane = COALESCE(?, tmux_pane), window = COALESCE(?, window) WHERE id = ?`,
-		nullIfEmpty(tmuxPane), nullIfEmpty(window), id)
-	return err
+func Place(tx sqlite.Execer, id ID, tmuxPane, window string) error {
+	return db.New(tx).PlacePane(background, db.PlacePaneParams{
+		TmuxPane: sqlite.NullText(tmuxPane), Window: sqlite.NullText(window), ID: string(id)})
 }
 
 // Forget drops a pane's tmux place: it's gone.
-func Forget(st *sqlite.Store, id string) error {
-	_, err := st.DB.Exec(`UPDATE pane SET tmux_pane = NULL WHERE id = ?`, id)
-	return err
+func Forget(st *sqlite.Store, id ID) error {
+	return db.New(st.DB).ForgetPane(background, string(id))
 }
 
 // Of finds the tmux pane a process runs in by following its parents
@@ -95,11 +103,4 @@ func Of(pid int, parents map[int]int, panePids map[int]string) string {
 		pid = parents[pid]
 	}
 	return ""
-}
-
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }

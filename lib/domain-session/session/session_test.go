@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	task1 = string(qidtest.ID[qid.Task](1))
-	task2 = string(qidtest.ID[qid.Task](2))
+	task1 = qid.Qid(qidtest.ID[qid.Task](1))
+	task2 = qid.Qid(qidtest.ID[qid.Task](2))
 )
 
 func testStore(t *testing.T) *sqlite.Store {
@@ -62,7 +62,7 @@ func TestRenameChangesOnlyTheTmuxName(t *testing.T) {
 	if got, _ := Get(st, id); got != (Session{ID: task1, Key: task1, Name: "ENG-2", Stopped: true}) {
 		t.Errorf("after the rename: %+v", got)
 	}
-	if err := Rename(st.DB, "none", "ENG-3"); err == nil {
+	if err := Rename(st.DB, qid.Qid("none"), "ENG-3"); err == nil {
 		t.Error("renaming a session that doesn't exist succeeded")
 	}
 }
@@ -85,7 +85,7 @@ func TestSetStoppedAndGet(t *testing.T) {
 	if got, _ := Get(st, id); got.Stopped {
 		t.Error("still stopped after SetStopped(false)")
 	}
-	if got, err := Get(st, "none"); err != nil || got != (Session{}) {
+	if got, err := Get(st, qid.Qid("none")); err != nil || got != (Session{}) {
 		t.Errorf("Get of no session = %+v, %v; want the zero Session", got, err)
 	}
 }
@@ -94,7 +94,7 @@ func TestDeleteTakesTheSnapshotWithIt(t *testing.T) {
 	st := testStore(t)
 	id, _ := Create(st.DB, task1, "ENG-1")
 	keep, _ := Create(st.DB, task2, "ENG-2")
-	for _, sid := range []string{id, keep} {
+	for _, sid := range []qid.Qid{id, keep} {
 		if _, err := st.DB.Exec(`INSERT INTO snapshot (session_id, layout, taken_at) VALUES (?, '{}', ?)`, sid, sqlite.Now()); err != nil {
 			t.Fatal(err)
 		}

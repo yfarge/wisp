@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	taskmembers "wisp/lib/domain-task/members"
@@ -121,7 +122,7 @@ func saveOldLayout(st *sqlite.Store) func(*task.Worktree) error {
 		if err := taskmembers.Add(tx, taskID, string(row.ID)); err != nil {
 			return err
 		}
-		id, err := session.Create(tx, taskID, w.Qualified())
+		id, err := session.Create(tx, qid.Qid(taskID), w.Qualified())
 		if err != nil {
 			return err
 		}

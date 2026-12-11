@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	eventlog "wisp/lib/domain-platform-events/log"
@@ -238,7 +239,7 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	s.tmux("set-option", "-p", "-t", tmuxPane, "@ws_pane", fakePane(1))
 	st := s.store()
 	tk, _ := task.FindTask(st, "backend/feat")
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: tk.ID, TmuxPane: tmuxPane}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(tk.ID), TmuxPane: tmuxPane}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := agent.Start(st, fakePane(1), tk.ID, "claude", agent.SourceStartup, ""); err != nil {

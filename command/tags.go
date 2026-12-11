@@ -56,11 +56,11 @@ func resolvePaneTag(st *sqlite.Store, tmuxPane, tag string) (string, error) {
 	if _, err := qid.ParseOf[qid.Pane](tag); err == nil {
 		return tag, nil
 	}
-	id, err := pane.ByDisplayID(st.DB, tag)
-	if err != nil || id != "" {
-		return id, err
+	byDisplay, err := pane.ByDisplayID(st.DB, tag)
+	if err != nil || byDisplay != "" {
+		return string(byDisplay), err
 	}
-	id = string(qid.NewOf[qid.Pane](time.Now()))
+	id := string(qid.NewOf[qid.Pane](time.Now()))
 	if err := setPaneOption(tmuxPane, paneTag, id); err != nil {
 		logErr("tagging pane "+tmuxPane, err)
 		return "", nil
@@ -76,7 +76,8 @@ func paneArg(st *sqlite.Store, arg string) (string, error) {
 	if _, err := qid.ParseOf[qid.Pane](arg); err == nil {
 		return arg, nil
 	}
-	return pane.ByDisplayID(st.DB, arg)
+	id, err := pane.ByDisplayID(st.DB, arg)
+	return string(id), err
 }
 
 // paneInfo reads one pane, with its tags as qids.

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
@@ -28,7 +29,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(w.TaskID), TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,7 +90,7 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID, TmuxPane: "%1"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(w.TaskID), TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := agent.Start(st, fakePane(1), w.TaskID, "claude", agent.SourceStartup, "s1"); err != nil {

@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/harness/claude"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/status"
@@ -826,14 +828,14 @@ func migrateRecords(st *sqlite.Store, taskID string, m task.Move, e eventlog.Eve
 	if err := task.Migrate(tx, taskID, m, e); err != nil {
 		return err
 	}
-	if err := session.Rename(tx, taskID, m.Name); err != nil {
+	if err := session.Rename(tx, qid.Qid(taskID), m.Name); err != nil {
 		return err
 	}
-	agentPane, err := snapshot.MoveDirs(tx, taskID, m.Path, m.AgentWindow, m.Window)
+	agentPane, err := snapshot.MoveDirs(tx, qid.Qid(taskID), m.Path, m.AgentWindow, m.Window)
 	if err != nil {
 		return err
 	}
-	if err := agent.MoveResumeDirs(tx, taskID, func(cwd, paneID string) string { return m.Path(cwd, agentPane[paneID]) }); err != nil {
+	if err := agent.MoveResumeDirs(tx, taskID, func(cwd, paneID string) string { return m.Path(cwd, agentPane[pane.ID(paneID)]) }); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -906,7 +908,7 @@ func restartSession(st *sqlite.Store, cfg *config.Config, taskID string, clients
 		if gone := goneWorktrees(members); gone != "" {
 			fmt.Printf("wisp: %s's session isn't started again: the worktree of %s is gone\n", name, gone)
 		} else {
-			snap, _ := snapshot.Get(st, taskID)
+			snap, _ := snapshot.Get(st, qid.Qid(taskID))
 			recs := loadRecords(st, []string{taskID})
 			starts, err := buildSession(st, cfg, members, snap, recs)
 			startAgents(st, starts, &summary{})

@@ -39,7 +39,7 @@ func actorStore(t *testing.T) *sqlite.Store {
 	if err := addRecords(st, w, folder); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID, TmuxPane: "%5"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(w.TaskID), TmuxPane: "%5"}); err != nil {
 		t.Fatal(err)
 	}
 	return st
@@ -86,7 +86,7 @@ func TestActorTaskIsThePanesSessionName(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT id FROM session WHERE tmux_name = 'other'`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.Rename(st.DB, id, "other-session"); err != nil {
+	if err := session.Rename(st.DB, qid.Qid(id), "other-session"); err != nil {
 		t.Fatal(err)
 	}
 	fakePaneTags(t, map[string]string{"%5": fakePane(1)})

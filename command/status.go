@@ -138,7 +138,7 @@ func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
 		}
 		p.WsPane = id
 	}
-	return p, pane.Register(st, pane.Pane{ID: p.WsPane, SessionID: p.WsSession, TmuxPane: p.ID, Window: p.Window})
+	return p, pane.Register(st, pane.Pane{ID: pane.ID(p.WsPane), SessionID: qid.Qid(p.WsSession), TmuxPane: p.ID, Window: p.Window})
 }
 
 // tagPanes registers every pane of a session wisp just built.
@@ -521,7 +521,7 @@ func check(st *sqlite.Store, now time.Time) {
 		if lp.Window != row.Window {
 			// Moved to another window (break-pane, join-pane), which fires no
 			// hook wisp listens to: its icon goes along.
-			logErr("moving pane "+row.ID, pane.Register(st, pane.Pane{ID: row.ID, SessionID: row.SessionID, TmuxPane: lp.ID, Window: lp.Window}))
+			logErr("moving pane "+row.ID, pane.Register(st, pane.Pane{ID: pane.ID(row.ID), SessionID: qid.Qid(row.SessionID), TmuxPane: lp.ID, Window: lp.Window}))
 			refreshIcon(st, row.Window)
 			refreshIcon(st, lp.Window)
 		}
@@ -658,7 +658,7 @@ func RunExplain(args []string) {
 		// People see a pane's display id: it names the pane as its qid does.
 		id := arg
 		if byDisplay, _ := pane.ByDisplayID(st.DB, arg); byDisplay != "" {
-			id = byDisplay
+			id = string(byDisplay)
 		}
 		if p, _ := status.Get(st, id); p != nil {
 			panes = append(panes, p)

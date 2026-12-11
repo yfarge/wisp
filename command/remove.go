@@ -12,6 +12,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
@@ -549,7 +550,7 @@ func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
 		return err
 	}
 	if taskGone {
-		if err := session.Delete(tx, w.TaskID); err != nil {
+		if err := session.Delete(tx, qid.Qid(w.TaskID)); err != nil {
 			return err
 		}
 		if err := ports.Free(tx, w.TaskID); err != nil {

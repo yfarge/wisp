@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
@@ -232,7 +233,7 @@ func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) 
 	if _, err := st.DB.Exec(`INSERT INTO status (setup_run_id, status, since) VALUES (?, 'working', ?)`, runID, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:setup"}}}); err != nil {
+	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:setup"}}}); err != nil {
 		t.Fatal(err)
 	}
 	tables := []string{"setup_run", "status", "task_member", "worktree", "task", "session", "snapshot", "port_block"}

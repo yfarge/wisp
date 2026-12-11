@@ -1,28 +1,34 @@
 package snapshot
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-session/snapshot/internal/db"
 	"wisp/lib/gateway/sqlite"
 )
+
+// Public functions take no context yet; stage 7 threads one through.
+var background = context.Background()
 
 // activitySlack is how far the activity time may drift before an
 // otherwise unchanged snapshot is written again.
 const activitySlack = time.Minute
 
 // Get reads a session's snapshot: nil when it has none.
-func Get(st *sqlite.Store, sessionID string) (*Snapshot, error) {
+func Get(st *sqlite.Store, sessionID qid.Qid) (*Snapshot, error) {
 	return get(st.DB, sessionID)
 }
 
-func get(q sqlite.Tx, sessionID string) (*Snapshot, error) {
-	var layout string
-	err := q.QueryRow(`SELECT layout FROM snapshot WHERE session_id = ?`, sessionID).Scan(&layout)
+func get(q sqlite.Tx, sessionID qid.Qid) (*Snapshot, error) {
+	layout, err := db.New(q).GetSnapshotLayout(background, string(sessionID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -33,40 +39,26 @@ func get(q sqlite.Tx, sessionID string) (*Snapshot, error) {
 }
 
 // All reads every session's snapshot, by session id.
-func All(st *sqlite.Store) (map[string]Snapshot, error) {
-	rows, err := st.DB.Query(`SELECT session_id, layout FROM snapshot`)
+func All(st *sqlite.Store) (map[qid.Qid]Snapshot, error) {
+	rows, err := db.New(st.DB).ListSnapshots(background)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]Snapshot{}
-	for rows.Next() {
-		var id, layout string
-		if err := rows.Scan(&id, &layout); err != nil {
-			return nil, err
-		}
-		if s := decode(layout); s != nil {
-			out[id] = *s
+	out := map[qid.Qid]Snapshot{}
+	for _, r := range rows {
+		if s := decode(r.Layout); s != nil {
+			out[qid.Qid(r.SessionID)] = *s
 		}
 	}
-	return out, rows.Err()
-}
-
-// decode reads a stored layout; one that doesn't parse is no snapshot.
-func decode(layout string) *Snapshot {
-	var s Snapshot
-	if json.Unmarshal([]byte(layout), &s) != nil {
-		return nil
-	}
-	return &s
+	return out, nil
 }
 
 // Save stores a running session's snapshot when it changed, and clears
 // stopped (session.SetStopped), in one transaction that reads the session
 // and its snapshot too. It reports whether it wrote the snapshot. A
 // session wisp doesn't know, or that's removed meanwhile, gets none.
-func Save(st *sqlite.Store, sessionID string, snap Snapshot) (bool, error) {
-	data, err := json.Marshal(snap)
+func Save(st *sqlite.Store, sessionID qid.Qid, snap Snapshot) (bool, error) {
+	save, err := saveParams(sessionID, snap)
 	if err != nil {
 		return false, err
 	}
@@ -92,9 +84,7 @@ func Save(st *sqlite.Store, sessionID string, snap Snapshot) (bool, error) {
 		}
 		return false, tx.Commit()
 	}
-	if _, err := tx.Exec(`INSERT INTO snapshot (session_id, layout, taken_at) VALUES (?, ?, ?)
-		ON CONFLICT(session_id) DO UPDATE SET layout = excluded.layout, taken_at = excluded.taken_at`,
-		sessionID, string(data), sqlite.Now()); err != nil {
+	if err := db.New(tx).SaveSnapshot(background, save); err != nil {
 		return false, err
 	}
 	if err := session.SetStopped(tx, sessionID, false); err != nil {
@@ -108,7 +98,7 @@ func Save(st *sqlite.Store, sessionID string, snap Snapshot) (bool, error) {
 // session last seen by another server died with it and stays restorable.
 // live holds the running sessions' ids (@ws_session), not their names: a
 // session renamed in tmux still runs.
-func MarkGone(st *sqlite.Store, live map[string]bool, server string) error {
+func MarkGone(st *sqlite.Store, live map[qid.Qid]bool, server string) error {
 	sessions, err := session.All(st)
 	if err != nil {
 		return err
@@ -121,7 +111,7 @@ func MarkGone(st *sqlite.Store, live map[string]bool, server string) error {
 }
 
 // markGone is MarkGone on the sessions and snapshots it read.
-func markGone(db sqlite.Execer, sessions []session.Session, snaps map[string]Snapshot, live map[string]bool, server string) error {
+func markGone(db sqlite.Execer, sessions []session.Session, snaps map[qid.Qid]Snapshot, live map[qid.Qid]bool, server string) error {
 	for _, s := range sessions {
 		snap, ok := snaps[s.ID]
 		if !ok || s.Stopped || live[s.ID] || snap.Server != server {
@@ -139,7 +129,7 @@ func markGone(db sqlite.Execer, sessions []session.Session, snaps map[string]Sna
 // current, that left snapshots of sessions it was running: the server that
 // died last. Sessions an earlier server lost, and that weren't resumed
 // since, weren't running when tmux last died.
-func LastDeadServer(snaps map[string]Snapshot, current string) string {
+func LastDeadServer(snaps map[qid.Qid]Snapshot, current string) string {
 	last := ""
 	for _, s := range snaps {
 		// A stopped session's snapshot counts: its server still ran.
@@ -169,20 +159,19 @@ func newerServer(a, b string) bool {
 // window its new name. It returns, for each pane, whether it is in an
 // agent's window. agentWindow and window may be nil. A session with no
 // snapshot keeps none; a session that doesn't exist fails the move.
-func MoveDirs(tx sqlite.Tx, sessionID string, move func(dir string, agent bool) string,
-	agentWindow func(window string) bool, window func(name string) string) (map[string]bool, error) {
-	agentPane := map[string]bool{}
-	var layout *string
+func MoveDirs(tx sqlite.Tx, sessionID qid.Qid, move func(dir string, agent bool) string,
+	agentWindow func(window string) bool, window func(name string) string) (map[pane.ID]bool, error) {
+	agentPane := map[pane.ID]bool{}
 	// Reads session beside snapshot to tell no snapshot from no session,
 	// until the composer reads across owners (stage 5).
-	if err := tx.QueryRow(`SELECT snapshot.layout FROM session
-		LEFT JOIN snapshot ON snapshot.session_id = session.id WHERE session.id = ?`, sessionID).Scan(&layout); err != nil {
+	layout, err := db.New(tx).SnapshotLayoutOfSession(background, string(sessionID))
+	if err != nil {
 		return nil, err
 	}
-	if layout == nil {
+	if !layout.Valid {
 		return agentPane, nil
 	}
-	snap := decode(*layout)
+	snap := decode(layout.String)
 	if snap == nil {
 		return agentPane, nil
 	}
@@ -202,6 +191,6 @@ func MoveDirs(tx sqlite.Tx, sessionID string, move func(dir string, agent bool) 
 	if err != nil {
 		return nil, err
 	}
-	_, err = tx.Exec(`UPDATE snapshot SET layout = ? WHERE session_id = ?`, string(data), sessionID)
+	err = db.New(tx).SetSnapshotLayout(background, db.SetSnapshotLayoutParams{Layout: string(data), SessionID: string(sessionID)})
 	return agentPane, err
 }

@@ -9,6 +9,33 @@ sql:
         out: lib/domain-worktree/worktree/internal/db
         emit_empty_slices: true
         omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-session/session/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-session/session/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-session/pane/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-session/pane/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-session/snapshot/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-session/snapshot/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
 overrides:
   go:
     overrides:
@@ -18,4 +45,6 @@ overrides:
       - column: "*.adopted"
         go_type: bool
       - column: "*.missing"
+        go_type: bool
+      - column: "*.stopped"
         go_type: bool

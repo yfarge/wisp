@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
@@ -205,7 +206,7 @@ func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
 		return err
 	}
 	if newTask {
-		if _, err := session.Create(tx, taskID, w.Name); err != nil {
+		if _, err := session.Create(tx, qid.Qid(taskID), w.Name); err != nil {
 			return err
 		}
 	}
@@ -431,7 +432,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 			fatal("%v", err)
 		}
 		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID})
-		snap, _ := snapshot.Get(st, old[0].TaskID)
+		snap, _ := snapshot.Get(st, qid.Qid(old[0].TaskID))
 		starts, err := buildSession(st, cfg, old, snap, loadRecords(st, []string{old[0].TaskID}))
 		if err != nil {
 			fatal("%v", err)

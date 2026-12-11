@@ -10,7 +10,9 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
@@ -208,7 +210,7 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	}
 
 	var cwd string
-	snap, err := snapshot.Get(st, id)
+	snap, err := snapshot.Get(st, qid.Qid(id))
 	if err != nil || snap == nil {
 		t.Fatalf("snapshot = %+v, %v", snap, err)
 	}
@@ -230,13 +232,13 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 	st, cfg := migrateFixture(t)
 	w := oldLoneRecord(t, st, cfg, "backend", "feat")
-	if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Windows: []snapshot.Window{
-		{Name: "claude", Panes: []snapshot.Pane{{ID: fakePane(1), Dir: w.Path}}},
-		{Name: "terminal", Panes: []snapshot.Pane{{ID: fakePane(2), Dir: filepath.Join(w.Path, "sub")}}},
+	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snapshot.Snapshot{Windows: []snapshot.Window{
+		{Name: "claude", Panes: []snapshot.Pane{{ID: pane.ID(fakePane(1)), Dir: w.Path}}},
+		{Name: "terminal", Panes: []snapshot.Pane{{ID: pane.ID(fakePane(2)), Dir: filepath.Join(w.Path, "sub")}}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.SetStopped(st.DB, w.TaskID, true); err != nil {
+	if err := session.SetStopped(st.DB, qid.Qid(w.TaskID), true); err != nil {
 		t.Fatal(err)
 	}
 	folder := filepath.Join(cfg.TasksDir, "feat")
@@ -250,10 +252,10 @@ func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 	if tk, err := task.GetTask(st, w.TaskID); err != nil || tk.Name != "feat" || tk.Folder != folder {
 		t.Errorf("task = %+v (%v), want feat in %s", tk, err, folder)
 	}
-	if s, err := session.Get(st, w.TaskID); err != nil || s.Name != "feat" || !s.Stopped {
+	if s, err := session.Get(st, qid.Qid(w.TaskID)); err != nil || s.Name != "feat" || !s.Stopped {
 		t.Errorf("session = %+v (%v), want feat, stopped", s, err)
 	}
-	snap, err := snapshot.Get(st, w.TaskID)
+	snap, err := snapshot.Get(st, qid.Qid(w.TaskID))
 	if err != nil || snap == nil {
 		t.Fatalf("snapshot = %+v, %v", snap, err)
 	}

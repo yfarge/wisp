@@ -194,7 +194,7 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(w.TaskID)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := agent.Start(st, fakePane(1), w.TaskID, "claude", agent.SourceStartup, "A"); err != nil {

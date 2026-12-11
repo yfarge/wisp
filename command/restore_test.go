@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	domainconv "wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
@@ -40,7 +41,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := snapshot.Save(st, w.TaskID, snapshot.Snapshot{Server: server, Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
+		if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snapshot.Snapshot{Server: server, Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -48,7 +49,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 	snaps, ws, _ := restorable(st)
 	var got []string
 	for id := range snaps {
-		got = append(got, ws[id][0].Name)
+		got = append(got, ws[string(id)][0].Name)
 	}
 	if len(got) != 1 || got[0] != "a" {
 		t.Errorf("restorable = %v, want only a", got)
@@ -104,11 +105,11 @@ exec `+realTmux+` "$@"
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: fakePane(1), Dir: w.Path}}}}}
-	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
+	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: pane.ID(fakePane(1)), Dir: w.Path}}}}}
+	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snap); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: fakePane(1), SessionID: w.TaskID}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(w.TaskID)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := agent.Start(st, fakePane(1), w.TaskID, "agentx", agent.SourceStartup, ""); err != nil {
@@ -269,7 +270,7 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 		}
 	}
 	record := func(paneID, session, conversation string) {
-		if err := pane.Register(st, pane.Pane{ID: paneID, SessionID: session}); err != nil {
+		if err := pane.Register(st, pane.Pane{ID: pane.ID(paneID), SessionID: qid.Qid(session)}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := agent.Start(st, paneID, session, "claude", agent.SourceStartup, ""); err != nil {
@@ -344,11 +345,11 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	want := map[string]bool{}
 	for i := 1; i <= 6; i++ {
 		id := fakePane(uint64(i))
-		panes = append(panes, snapshot.Pane{ID: id, Dir: w.Path})
+		panes = append(panes, snapshot.Pane{ID: pane.ID(id), Dir: w.Path})
 		want[id] = true
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
-	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
+	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snap); err != nil {
 		t.Fatal(err)
 	}
 
@@ -398,7 +399,7 @@ func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, _ := session.Get(st, w.TaskID)
+	row, _ := session.Get(st, qid.Qid(w.TaskID))
 	st.Close()
 	if row.Stopped {
 		t.Error("the check marked the renamed session stopped")
@@ -434,15 +435,15 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{
-		{ID: fakePane(1), Dir: w.Path}, {ID: fakePane(2), Dir: w.Path}}}}}
-	if _, err := snapshot.Save(st, w.TaskID, snap); err != nil {
+		{ID: pane.ID(fakePane(1)), Dir: w.Path}, {ID: pane.ID(fakePane(2)), Dir: w.Path}}}}}
+	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snap); err != nil {
 		t.Fatal(err)
 	}
 	ids := map[string]string{}
 	for i, label := range []string{"p1", "p2"} {
 		p := fakePane(uint64(i + 1))
 		// Live before the reboot, at a %N tmux no longer has.
-		if err := pane.Register(st, pane.Pane{ID: p, SessionID: w.TaskID, TmuxPane: fmt.Sprintf("%%90%d", i), Window: "@90"}); err != nil {
+		if err := pane.Register(st, pane.Pane{ID: pane.ID(p), SessionID: qid.Qid(w.TaskID), TmuxPane: fmt.Sprintf("%%90%d", i), Window: "@90"}); err != nil {
 			t.Fatal(err)
 		}
 		id, err := agent.Start(st, p, w.TaskID, "agentx", agent.SourceStartup, "")
@@ -503,11 +504,11 @@ func TestCaptureSnapshotsKeepsSessionsTaggedBefore16Running(t *testing.T) {
 	if got := b.read("SELECT stopped FROM session WHERE id = '" + b.taskQid + "'"); got != "0" {
 		t.Errorf("session.stopped = %s, want 0", got)
 	}
-	snap, err := snapshot.Get(st, b.taskQid)
+	snap, err := snapshot.Get(st, qid.Qid(b.taskQid))
 	if err != nil || snap == nil || len(snap.Windows) != 1 || len(snap.Windows[0].Panes) != 1 {
 		t.Fatalf("the snapshot of %s = %+v, %v; want one window with one pane", b.taskQid, snap, err)
 	}
-	if w := snap.Windows[0]; w.Name != "backend:terminal" || w.Panes[0].ID != b.paneQid {
+	if w := snap.Windows[0]; w.Name != "backend:terminal" || string(w.Panes[0].ID) != b.paneQid {
 		t.Errorf("the snapshot's window %q holds pane %q; want backend:terminal with %s", w.Name, w.Panes[0].ID, b.paneQid)
 	}
 }
