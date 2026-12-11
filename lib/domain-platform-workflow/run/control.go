@@ -243,7 +243,9 @@ func (x *execution) pastPivot(seq int) bool {
 // as it comes, and returns once f has, so every signal received before f
 // returned has been handled.
 func (x *execution) watch(a *activity.Row, f func()) {
-	x.current = current{seq: a.Seq, name: a.Name} // f rewrites *a
+	// f rewrites *a and the run's activities, so what handle reads of them
+	// is taken now, before f starts.
+	x.current = current{seq: a.Seq, name: a.Name, passed: passedPivot(x.run)}
 	if x.sig == nil {
 		f()
 		return
@@ -276,9 +278,13 @@ func (x *execution) handle(s Signal) {
 	case Cancel:
 		switch {
 		case x.undoing || x.cancel:
-		case x.beforePivot(a.seq):
+		case x.beforePivot(a.seq) && !a.passed:
 			x.cancel = true
-			x.printf("cancelling: finishing %s, then undoing", a.name)
+			if a.name == "" { // before the first activity this process ran
+				x.printf("cancelling: undoing")
+			} else {
+				x.printf("cancelling: finishing %s, then undoing", a.name)
+			}
 		default:
 			x.printf("past the point of no return; finishing")
 		}
@@ -288,16 +294,38 @@ func (x *execution) handle(s Signal) {
 		}
 		x.stop = true
 		id := x.run.DisplayID
+		if a.name == "" { // before the first activity this process ran
+			x.printf("stopping; wisp workflow resume %s goes on", id)
+			return
+		}
 		switch {
 		case x.undoing:
 			x.printf("stopping after undoing %s; wisp workflow resume %s finishes the undo", a.name, id)
-		case x.beforePivot(a.seq):
+		case x.beforePivot(a.seq) && !a.passed:
 			x.printf("stopping after %s; wisp workflow resume %s goes on, wisp workflow cancel %s undoes it", a.name, id, id)
 		default:
 			x.printf("stopping after %s; wisp workflow resume %s goes on", a.name, id)
 		}
 	case Release:
 		x.release = true
+	}
+}
+
+// drain handles each signal already sent, without waiting for more. No
+// activity runs meanwhile, so it reads the run as it is now.
+func (x *execution) drain() {
+	x.current.passed = passedPivot(x.run)
+	for x.sig != nil {
+		select {
+		case s, ok := <-x.sig:
+			if !ok {
+				x.sig = nil
+				return
+			}
+			x.handle(s)
+		default:
+			return
+		}
 	}
 }
 
@@ -333,10 +361,11 @@ func (x *execution) cancelled() (bool, error) {
 }
 
 // current is the activity being run or undone, for the lines a signal
-// prints.
+// prints; passed is passedPivot of the run as it was when it began.
 type current struct {
-	seq  int
-	name string
+	seq    int
+	name   string
+	passed bool
 }
 
 // syncWriter is a writer several goroutines share: an activity's and the

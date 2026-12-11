@@ -882,3 +882,92 @@ func TestUndoRefusesARunPastItsPivot(t *testing.T) {
 		t.Errorf("reason = %q, want %q", got.Reason, want)
 	}
 }
+
+// A Ctrl-C that comes between activities, just before the pivot starts,
+// is acted on there: it cancels the run, as it would during an activity
+// before the pivot, rather than wait for the pivot and finish.
+func TestACtrlCJustBeforeThePivotCancels(t *testing.T) {
+	tp := &tape{}
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"p": tp.undoable("p"), "b": tp.undoable("b")}})
+	plan := steps("p", "b")
+	plan.Pivot = "p"
+	run := r.start("test", plan)
+	sig := make(chan Signal, 1)
+	sig <- Cancel // sent before the pivot starts
+
+	got, err := r.executeSig(run.ID, sig)
+	if !errors.Is(err, ErrCancelled) || got.State != Cancelled || len(tp.did) != 0 {
+		t.Errorf("Execute = %v, state %s, did %q; want cancelled before the pivot ran", err, got.State, tp.did)
+	}
+	if want := "wisp: cancelling: undoing\n"; r.out.String() != want {
+		t.Errorf("printed %q, want %q", r.out, want)
+	}
+}
+
+// A checked or unchecked activity's Undo runs only after a write that
+// checks the epoch: once another process has claimed the run, it doesn't.
+func TestAnUndoChecksTheEpochFirst(t *testing.T) {
+	tp := &tape{}
+	var r *rig
+	b := tp.undoable("b")
+	b.Probe = func(ctx context.Context, _ activity.Call) (probe.Outcome, error) {
+		_, err := r.st.DB.Exec("UPDATE workflow_run SET epoch = epoch + 1, owner_pid = ?, owner_started = ? WHERE id = ?",
+			other.PID, other.Started, string(runOf(ctx)))
+		return probe.Happened, err
+	}
+	r = newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": tp.undoable("a"), "b": b}})
+	run := r.start("test", steps("a", "b"))
+	r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
+	r.crashed(run, 2)
+
+	_, err := r.engine().CancelParked(context.Background(), run.ID)
+	if !errors.Is(err, ErrLostClaim) || len(tp.did) != 0 {
+		t.Errorf("CancelParked = %v, did %q; want ErrLostClaim, nothing undone", err, tp.did)
+	}
+}
+
+// A best-effort activity that failed counts as done, but did nothing to
+// undo: its Undo is skipped.
+func TestAFailedBestEffortActivityIsntUndone(t *testing.T) {
+	tp := &tape{}
+	b := tp.undoable("b")
+	b.BestEffort = true
+	b.Do = func(context.Context, activity.Call) (any, error) { return nil, errs.New(errs.Conflict, "b couldn't") }
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"), "b": b,
+		"c": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, errs.New(errs.Conflict, "c failed") }},
+	}})
+	run := r.start("test", steps("a", "b", "c"))
+
+	got, err := r.execute(run.ID)
+	if err == nil || got.State != Failed {
+		t.Fatalf("Execute = %v, state %s; want failed", err, got.State)
+	}
+	if want := []string{"do a", "undo a"}; !reflect.DeepEqual(tp.did, want) {
+		t.Errorf("did %q, want %q: b's Undo skipped", tp.did, want)
+	}
+	if b := got.Activities[1]; b.State != activity.Done || b.Error != "b couldn't" {
+		t.Errorf("b = %+v; want done with its warning's error, left as it is", b)
+	}
+}
+
+// Resumed past its pivot, a run told to cancel before its first activity
+// says it is past the point of no return, and finishes.
+func TestACtrlCBeforeAResumedRunPastItsPivotFinishes(t *testing.T) {
+	tp := &tape{}
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"p": tp.undoable("p"), "b": tp.undoable("b")}})
+	plan := steps("p", "b")
+	plan.Pivot = "p"
+	run := r.start("test", plan)
+	r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
+	sig := make(chan Signal, 1)
+	sig <- Cancel
+
+	got, err := r.executeSig(run.ID, sig)
+	if err != nil || got.State != Completed || !reflect.DeepEqual(tp.did, []string{"do b"}) {
+		t.Errorf("Execute = %v, state %s, did %q; want b run, completed", err, got.State, tp.did)
+	}
+	if want := "wisp: past the point of no return; finishing\n"; r.out.String() != want {
+		t.Errorf("printed %q, want %q", r.out, want)
+	}
+}

@@ -29,11 +29,17 @@ const pauseLimit = 20 * time.Second
 //     every other wisp would wait on.
 //
 // With the variable unset, or naming another activity, it does nothing.
+// Set without an =, it fails every activity with an internal error.
 func envFail(stateDir string) func(r Run, name string, kind activity.Kind) error {
 	spec := os.Getenv(failVar)
+	if spec == "" {
+		return nil
+	}
 	i := strings.LastIndex(spec, "=")
 	if i < 0 {
-		return nil
+		return func(Run, string, activity.Kind) error {
+			return errs.New(errs.Internal, "%s=%s: want <workflow>/<activity>=<fail|conflict|pause>", failVar, spec)
+		}
 	}
 	where, what := spec[:i], spec[i+1:]
 	return func(r Run, name string, kind activity.Kind) error {

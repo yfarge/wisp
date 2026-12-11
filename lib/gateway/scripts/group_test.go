@@ -3,6 +3,7 @@ package scripts
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -175,5 +176,29 @@ func TestRunContextReturnsWhenItsScriptDoes(t *testing.T) {
 	err := RunContext(ctx, "teardown", []string{`exec 3<&0; sleep 3 & exit 0`}, nil, t.TempDir(), Env{})
 	if err != nil || time.Since(start) > time.Second || len(signalled()) != 0 {
 		t.Errorf("RunContext = %v after %v, signalled %v; want nil at once, nothing signalled", err, time.Since(start), signalled())
+	}
+}
+
+// Where wisp can't wait for a leader's exit without reaping it, it fails
+// closed: it never signals the group, and waits for the command to end by
+// itself, past its deadline.
+func TestAGroupIsNeverSignalledWhenItsExitCantBeWaitedFor(t *testing.T) {
+	signalled, _ := watchSignals(t)
+	real := waitExited
+	waitExited = func(int) error { return errors.ErrUnsupported }
+	t.Cleanup(func() { waitExited = real })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := RunContext(ctx, "teardown", []string{"sleep 0.3"}, nil, t.TempDir(), Env{})
+	if err != nil || time.Since(start) < 300*time.Millisecond {
+		t.Errorf("RunContext = %v after %s; want the script to finish by itself", err, time.Since(start))
+	}
+	if code, _, stderr := RunHook(Hook{Command: "sleep 0.3", Dir: t.TempDir(), Timeout: 20 * time.Millisecond}); code != 0 {
+		t.Errorf("RunHook = %d (%s); want it finished by itself", code, stderr)
+	}
+	if s := signalled(); len(s) != 0 {
+		t.Errorf("signalled groups %v, want none", s)
 	}
 }

@@ -33,6 +33,13 @@ type Def struct {
 	// undo. A Local one gets c.Tx. It checks before it destroys anything,
 	// and returns a conflict when it finds changed or unexpected state:
 	// the run then parks rather than lose your work.
+	//
+	// It may run more than once: a process cut short after an Undo but
+	// before its checkpoint leaves the activity to be undone again, so an
+	// Undo treats already undone as done. An Unchecked activity cut short
+	// is undone without a probe, so its Undo may run when its Do never
+	// did, or stopped part way. A BestEffort activity whose Do failed
+	// counts as done, but its Undo is skipped: it did nothing to undo.
 	Undo       func(ctx context.Context, c Call) error
 	BestEffort bool          // a failure is a warning, and the activity counts as done
 	Limit      time.Duration // its deadline after the pivot; 0: the engine's

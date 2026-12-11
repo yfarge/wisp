@@ -159,7 +159,7 @@ type Begin struct {
 // undoing run, and a *ParkedError when it is held by a parked one. The
 // caller decides about an interrupted holder (Decision 12): the
 // *BusyError says whether it is. The environment is stored without its
-// secret-named variables (Storable).
+// secret-named variables (Insert applies Storable).
 func (e *Engine) Start(ctx context.Context, b Begin) (Run, error) {
 	a, ok := actor.From(ctx)
 	if !ok {
@@ -184,7 +184,7 @@ func (e *Engine) Start(ctx context.Context, b Begin) (Run, error) {
 	r := Run{
 		ID: id, DisplayID: id.DisplayID(), Workflow: w.Name, Version: w.Version, TaskID: b.TaskID, Task: b.Task,
 		Caller: actor.Actor{Kind: a.Kind, Task: a.Task, TaskID: a.TaskID, Pane: a.Pane},
-		Env:    Storable(b.Env), State: Running, Pivot: pivot, MakesTask: b.MakesTask, Owner: e.o.Self,
+		Env:    b.Env, State: Running, Pivot: pivot, MakesTask: b.MakesTask, Owner: e.o.Self,
 		StartedAt: now, UpdatedAt: now, Activities: acts,
 	}
 	if r.Input, err = toJSON(b.Input); err != nil {
@@ -229,8 +229,9 @@ func (e *Engine) Start(ctx context.Context, b Begin) (Run, error) {
 }
 
 // planRows is a plan's activities as rows, all pending, and the pivot's
-// seq (0 for none). A step the workflow hasn't, a checked activity with no
-// probe, a step named twice or a pivot that isn't a step is wisp's bug.
+// seq (0 for none). A step the workflow hasn't, an activity with no Do, a
+// checked activity with no probe, a step named twice or a pivot that
+// isn't a step is wisp's bug.
 func planRows(w Workflow, p Plan) ([]activity.Row, int, error) {
 	var rows []activity.Row
 	pivot := 0
@@ -240,6 +241,8 @@ func planRows(w Workflow, p Plan) ([]activity.Row, int, error) {
 		switch {
 		case !ok:
 			return nil, 0, errs.New(errs.Internal, "%s v%d has no activity %s", w.Name, w.Version, s.Name)
+		case d.Do == nil:
+			return nil, 0, errs.New(errs.Internal, "%s's activity %s has no Do", w.Name, s.Name)
 		case d.Kind == activity.Checked && d.Probe == nil:
 			return nil, 0, errs.New(errs.Internal, "%s's activity %s is checked but has no probe", w.Name, s.Name)
 		case seen[s.Name]:
@@ -474,8 +477,11 @@ func (x *execution) forward() error {
 }
 
 // between acts on what signals and other processes asked, before the
-// next activity: a release, a park or a cancel.
+// next activity: a release, a park or a cancel. A signal sent since the
+// last activity ended is handled first, as of that activity, so a Ctrl-C
+// just before the pivot cancels rather than wait for the pivot.
 func (x *execution) between() error {
+	x.drain()
 	if stop := x.interrupt(); stop != nil {
 		return stop
 	}

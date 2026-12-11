@@ -44,20 +44,29 @@ func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
 	s := taskSandbox(t, "")
 	// Port 64002, well away from the blocks of real worktrees.
 	s.sql(`INSERT INTO port_block (task_id, number, assigned_at) SELECT id, 4400, '2026-12-01T00:00:00.000000000Z' FROM task WHERE name = 'ENG-1'`)
-	server := exec.Command("python3", "-c", `import socket,time
+	// The server listens until its stdin closes, so the test ends it
+	// without a signal. Only the goroutine below waits for it.
+	server := exec.Command("python3", "-c", `import socket,sys
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); time.sleep(60)`)
-	stdout, _ := server.StdoutPipe()
+s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); sys.stdin.read()`)
+	stdin, err := server.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := server.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = server.Process.Kill(); _ = server.Wait() }) // teardown: it may be gone already
+	exited := make(chan struct{})
+	go func() { _ = server.Wait(); close(exited) }() // the exit status is irrelevant
+	t.Cleanup(func() { stdin.Close(); <-exited })
 	buf := make([]byte, 3)
 	if _, err := stdout.Read(buf); err != nil {
 		t.Fatalf("the test server didn't start: %v", err)
 	}
-	exited := make(chan struct{})
-	go func() { _ = server.Wait(); close(exited) }() // the exit status is irrelevant: it was killed
 
 	if out, err := s.wisp(s.home, "remove", "--force", "ENG-1/backend"); err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)

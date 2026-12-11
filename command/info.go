@@ -159,11 +159,11 @@ func printInfo(out io.Writer, it view.Item, only string) {
 }
 
 // runLine is info's run row (Decision 28): the workflow, where it stands,
-// the activity it is at, why it parked, and how to see it.
+// the activity it is at, why it parked (on one line), and how to see it.
 func runLine(r view.RunRow) string {
 	line := r.Workflow + " " + r.State + " at " + r.Activity
 	if r.Reason != "" {
-		line += ": " + r.Reason
+		line += ": " + oneLineText(r.Reason)
 	}
 	return line + "; wisp workflow show " + r.DisplayID
 }

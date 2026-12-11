@@ -221,14 +221,19 @@ func handOff(e *run.Engine, r run.Run) error {
 	return nil
 }
 
-// resumeInChild runs `wisp _run <id>` in the foreground, with the run's
+// resumeInChild is how a command finishes a run in a child: runInChild.
+// Tests replace it, so an in-process test never runs the test binary as
+// `wisp _run`.
+var resumeInChild = runInChild
+
+// runInChild runs `wisp _run <id>` in the foreground, with the run's
 // environment as ResumeEnv gives it, and waits. The terminal's signals
 // reach the child, which acts on them; this process ignores them while it
 // waits. It reads the run's state after: a completed run is nil. A child
 // that failed has said why, so its failure is errs.Quiet; one that exited
 // 0 without finishing the run (a background command stops quietly when
 // ws's state can't be moved) is an error saying so.
-func resumeInChild(r run.Run) error {
+func runInChild(r run.Run) error {
 	ignored := make(chan os.Signal, 1)
 	signal.Notify(ignored, os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 	childErr := process.RunSelfAttached([]string{"_run", string(r.ID)}, run.ResumeEnv(r.Env, os.Environ()))

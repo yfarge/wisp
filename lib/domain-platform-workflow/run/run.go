@@ -78,9 +78,12 @@ type Run struct {
 // keep is how long a run is kept after it ended.
 const keep = 30 * 24 * time.Hour
 
-// Insert writes a run and its activities. Env is stored as it is given:
-// the engine's Start passes it through Storable first.
+// Insert writes a run and its activities. Env is stored through
+// Storable, so no caller stores a secret-named variable.
 func Insert(tx sqlite.Execer, r Run) error {
+	if r.Env != nil {
+		r.Env = Storable(r.Env)
+	}
 	p, err := insertParams(r)
 	if err != nil {
 		return err

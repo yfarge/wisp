@@ -218,13 +218,14 @@ func (m *Model) viewDetail(rw, h int) string {
 			r = append(r, accent.Render(trunc(oneLine("ready to remove: "+it.DoneReason), rw-len(" · "+ago(it.DoneAt, now))))+dim.Render(" · "+ago(it.DoneAt, now)))
 		}
 		if run := it.Run; run.State != "" {
-			// info's run row, wrapped under its label so the command
-			// that shows the run isn't cut.
-			text := run.Workflow + " " + run.State + " at " + run.Activity
+			// info's run row, wrapped under its label to three lines at
+			// most. The command that shows the run comes before the
+			// reason, so a long reason can't cut it.
+			text := run.Workflow + " " + run.State + " at " + run.Activity + " (wisp workflow show " + run.DisplayID + ")"
 			if run.Reason != "" {
-				text += ": " + run.Reason
+				text += ": " + oneLine(run.Reason)
 			}
-			ls := wrap(text+"; wisp workflow show "+run.DisplayID, 11, 3, warn)
+			ls := wrap(text, 11, 3, warn)
 			ls[0] = dim.Render(pad("run", 10)) + " " + strings.TrimLeft(ls[0], " ")
 			r = append(r, ls...)
 		}

@@ -333,3 +333,36 @@ func TestHandOffReleasesTheRunFirst(t *testing.T) {
 		t.Errorf("at the spawn the run is %s, owned by %+v; want running, released", atSpawn.State, atSpawn.Owner)
 	}
 }
+
+// The user meeting an interrupted run finishes it first, in a child, then
+// starts theirs. Here the child is stubbed: the run is finished in this
+// process, as `wisp _run` would.
+func TestStartRunFinishesAnInterruptedRunFirst(t *testing.T) {
+	withWorkflow(t, twoSteps(false))
+	st, cfg := storeAndConfig(t)
+	held, err := startTwo(st, cfg, actor.Actor{Kind: actor.User})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE workflow_run SET owner_pid = NULL, owner_started = NULL WHERE id = ?", string(held.ID)); err != nil {
+		t.Fatal(err)
+	}
+	var finished []run.ID
+	saved := resumeInChild
+	resumeInChild = func(r run.Run) error {
+		finished = append(finished, r.ID)
+		e, err := newEngine(st, cfg, nil)
+		if err != nil {
+			return err
+		}
+		_, err = e.Execute(context.Background(), r.ID, nil)
+		return err
+	}
+	t.Cleanup(func() { resumeInChild = saved })
+
+	var started run.Run
+	stderrOf(t, func() { started, err = startTwo(st, cfg, actor.Actor{Kind: actor.User}) })
+	if err != nil || started.ID == held.ID || !slices.Equal(finished, []run.ID{held.ID}) {
+		t.Errorf("startRun = %v, %v; finished %v; want the held run finished first, then a new one", started.ID, err, finished)
+	}
+}

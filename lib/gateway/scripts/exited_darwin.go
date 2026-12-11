@@ -6,10 +6,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// waitExited waits for pid, a child of this process, to exit, without
+// leaderExited waits for pid, a child of this process, to exit, without
 // reaping it: kqueue's NOTE_EXIT. A child that is already a zombie can't
 // be registered (ESRCH), which also means it has exited.
-func waitExited(pid int) error {
+func leaderExited(pid int) error {
 	kq, err := unix.Kqueue()
 	if err != nil {
 		return err

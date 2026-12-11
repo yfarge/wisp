@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,5 +228,22 @@ func TestCheckpointChecksTheEpoch(t *testing.T) {
 	}
 	if ok, err := checkpoint(qidtest.ID[qid.Run](7), 0, at); err != nil || ok {
 		t.Errorf("Checkpoint(no such run) = %v, %v; want false", ok, err)
+	}
+}
+
+// Insert stores a run's environment without its secret-named variables,
+// whoever calls it.
+func TestInsertNeverStoresASecret(t *testing.T) {
+	st := openStore(t)
+	r := newRun(1, 0)
+	r.Env = []string{"PATH=/bin", "GH_TOKEN=sentinel-1", "db_password=sentinel-2", "HOME=/h"}
+	insert(t, st, r)
+	var raw string
+	if err := st.DB.QueryRow("SELECT env FROM workflow_run").Scan(&raw); err != nil || strings.Contains(raw, "sentinel") {
+		t.Errorf("env column = %s, %v; want no secret", raw, err)
+	}
+	got, err := Get(st.DB, r.ID)
+	if err != nil || !reflect.DeepEqual(got.Env, []string{"PATH=/bin", "HOME=/h"}) {
+		t.Errorf("env = %q, %v; want PATH and HOME", got.Env, err)
 	}
 }

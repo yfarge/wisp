@@ -1259,8 +1259,8 @@ $ wisp pick   [160×50, keys: none]
 exit 0
 --- stdout
  NO SESSION · 2                               │ W  no session                                                                                                   
- · W                                      2h  │ run        remove parked at trash:backend: conflict: W/backend has changes you haven't committed; wisp workflow 
-   ⚠ remove parked                            │            show aaaaaafr                                                                                        
+ · W                                      2h  │ run        remove parked at trash:backend (wisp workflow show aaaaaafr): conflict: W/backend has changes you    
+   ⚠ remove parked                            │            haven't committed                                                                                    
  · V                                      3h  │ backend    W                                                                                                    
    ⚠ add interrupted                          │                                                                                                                 
                                               │ No session. Enter starts it.                                                                                    
@@ -1315,8 +1315,8 @@ $ wisp pick   [160×50, keys: .]
 exit 0
 --- stdout
  NO SESSION · 2                               │ W  no session                                                                                                   
- · W                                      2h  │ run        remove parked at trash:backend: conflict: W/backend has changes you haven't committed; wisp workflow 
-   ⚠ remove parked                            │            show aaaaaafr                                                                                        
+ · W                                      2h  │ run        remove parked at trash:backend (wisp workflow show aaaaaafr): conflict: W/backend has changes you    
+   ⚠ remove parked                            │            haven't committed                                                                                    
  · V                                      3h  │ backend    W                                                                                                    
    ⚠ add interrupted                          │                                                                                                                 
                                               │ No session. Enter starts it.                                                                                    
@@ -1371,7 +1371,7 @@ $ wisp pick   [160×50, keys: . down×1]
 exit 0
 --- stdout
  NO SESSION · 2                               │ V  no session                                                                                                   
- · W                                      2h  │ run        add interrupted at checkout:backend; wisp workflow show aaaaaafs                                     
+ · W                                      2h  │ run        add interrupted at checkout:backend (wisp workflow show aaaaaafs)                                    
    ⚠ remove parked                            │ backend    V                                                                                                    
  · V                                      3h  │                                                                                                                 
    ⚠ add interrupted                          │ No session. Enter starts it.                                                                                    

@@ -4,6 +4,6 @@ package scripts
 
 import "errors"
 
-// waitExited can't wait for a child's exit without reaping it here, so
-// waitGroup guards its signal with a flag instead.
-func waitExited(int) error { return errors.ErrUnsupported }
+// leaderExited can't wait for a child's exit without reaping it here, so
+// waitGroup never signals the group: it only waits (guardedWait).
+func leaderExited(int) error { return errors.ErrUnsupported }

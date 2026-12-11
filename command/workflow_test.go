@@ -268,3 +268,17 @@ func TestCancelOutcome(t *testing.T) {
 		}
 	}
 }
+
+// list and show never print a run's environment: a sentinel value in it,
+// secret-named or not, appears nowhere in their output.
+func TestListAndShowNeverPrintTheEnvironment(t *testing.T) {
+	r := builtRun("aaaa1111", "add", "P", run.Parked, time.Minute, "records", "done", "checkout:backend", "pending")
+	r.Env = []string{"GH_TOKEN=sentinel-7f3a", "PLAIN=sentinel-7f3a"}
+	r.Reason = "stopped by Ctrl-C"
+	var b bytes.Buffer
+	printRuns(&b, []run.Run{r}, wfNow, aliveIfLive)
+	printRun(&b, r, wfNow, aliveIfLive)
+	if strings.Contains(b.String(), "sentinel") || !strings.Contains(b.String(), "aaaa1111") {
+		t.Errorf("list and show printed:\n%s\nwant the run, and no environment", b.String())
+	}
+}

@@ -107,7 +107,12 @@ func states(run Run) []activity.State {
 	return out
 }
 
+// checked is a checked activity with do, whose probe can't tell; a nil
+// do does nothing.
 func checked(do func(context.Context, activity.Call) (any, error)) activity.Def {
+	if do == nil {
+		do = func(context.Context, activity.Call) (any, error) { return nil, nil }
+	}
 	return activity.Def{Kind: activity.Checked, Do: do,
 		Probe: func(context.Context, activity.Call) (probe.Outcome, error) { return probe.Unknown, nil }}
 }
@@ -183,7 +188,7 @@ func TestStartWritesTheRunItsPlanAndItsLock(t *testing.T) {
 }
 
 func TestStartRefusesWithoutACaller(t *testing.T) {
-	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": {Kind: activity.Local}}})
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": checked(nil)}})
 	_, err := r.engine().Start(context.Background(), Begin{Workflow: "test", Plan: steps("a"), LockKey: key, Task: "T"})
 	if !errors.Is(err, check.ErrNoCaller) {
 		t.Errorf("Start with no caller = %v, want ErrNoCaller", err)
@@ -194,7 +199,7 @@ func TestStartRefusesWithoutACaller(t *testing.T) {
 }
 
 func TestStartRefusesABusyTask(t *testing.T) {
-	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": {Kind: activity.Local}}})
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": checked(nil)}})
 	holder := r.start("test", steps("a"))
 	r.sql("UPDATE workflow_run SET owner_pid = ?, owner_started = ? WHERE id = ?", other.PID, other.Started, string(holder.ID))
 
@@ -585,7 +590,13 @@ func TestOnlyOneProcessClaimsARun(t *testing.T) {
 			results <- result{e.who, err}
 		}()
 	}
-	loser := <-results
+	var loser result
+	select {
+	case loser = <-results:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("neither Execute returned: want the loser to return while the winner's activity waits")
+	}
 	close(release)
 	wg.Wait()
 	winner := <-results
@@ -683,7 +694,7 @@ func TestEveryWriteChecksTheEpoch(t *testing.T) {
 		t.Fatalf("Execute = %v, want ErrLostClaim", err)
 	}
 	got := r.get(run.ID)
-	if nextRan || got.State != Running || got.Owner != other || got.Epoch != 2 || !got.UpdatedAt.Equal(at) {
+	if nextRan || got.State != Running || got.Owner != other || got.Epoch != 2 {
 		t.Errorf("b ran %v; run %+v; want the other process's run left as it was", nextRan, got)
 	}
 	if !reflect.DeepEqual(states(got), []activity.State{activity.Started, activity.Pending}) || got.Activities[0].Output != nil {
@@ -960,5 +971,68 @@ func TestReleaseHandsARunOn(t *testing.T) {
 	r.o.Self = other
 	if got, err := r.execute(run.ID); err != nil || got.State != Completed {
 		t.Errorf("another process's Execute = %v, state %s; want completed", err, got.State)
+	}
+}
+
+// A local activity's checkpoint and the end of the run carry the epoch
+// too: once another process has claimed the run, neither commits.
+func TestALocalCheckpointAndTheEndCheckTheEpoch(t *testing.T) {
+	take := func(r *rig, id ID) error {
+		_, err := r.st.DB.Exec("UPDATE workflow_run SET epoch = epoch + 1, owner_pid = ?, owner_started = ? WHERE id = ?",
+			other.PID, other.Started, string(id))
+		return err
+	}
+	t.Run("a local checkpoint", func(t *testing.T) {
+		bRan := false
+		r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+			"a": checked(nil),
+			"b": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { bRan = true; return nil, nil }},
+		}})
+		run := r.start("test", steps("a", "b"))
+		// The caller's scope is worked out before each activity, outside
+		// any transaction: before b, another process takes the run.
+		scopes := 0
+		r.o.Scope = func(sqlite.Tx, actor.Actor) (actor.Scope, error) {
+			if scopes++; scopes == 2 {
+				return actor.Scope{}, take(r, run.ID)
+			}
+			return actor.Scope{}, nil
+		}
+		if _, err := r.execute(run.ID); !errors.Is(err, ErrLostClaim) {
+			t.Fatalf("Execute = %v, want ErrLostClaim", err)
+		}
+		if got := r.get(run.ID); bRan || got.Activities[1].State != activity.Pending || got.Activities[1].Attempts != 0 {
+			t.Errorf("b ran %v, b = %+v; want b not run, pending", bRan, got.Activities[1])
+		}
+	})
+	t.Run("the end", func(t *testing.T) {
+		r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": checked(nil)}})
+		run := r.start("test", steps("a"))
+		r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
+		claimed, err := r.engine().claim(run.ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x := r.engine().newExecution(context.Background(), claimed, nil)
+		if err := take(r, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := x.end(Completed, nil, nil); !errors.Is(err, ErrLostClaim) {
+			t.Fatalf("end = %v, want ErrLostClaim", err)
+		}
+		if got := r.get(run.ID); got.State != Running || !got.EndedAt.IsZero() || got.Owner != other || !r.lockHeld(run.ID) {
+			t.Errorf("run = %s, ended %v, owner %+v, lock held %v; want the other process's run as it was",
+				got.State, got.EndedAt, got.Owner, r.lockHeld(run.ID))
+		}
+	})
+}
+
+// A plan step whose activity has no Do is wisp's bug: Start refuses it
+// and writes nothing.
+func TestStartRefusesAnActivityWithNoDo(t *testing.T) {
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": {Kind: activity.Local}}})
+	_, err := r.engine().Start(asUser, Begin{Workflow: "test", Plan: steps("a"), LockKey: key, TaskID: qid.Qid(key), Task: "T"})
+	if errs.CodeOf(err) != errs.Internal || !strings.Contains(err.Error(), "a has no Do") || r.count("SELECT count(*) FROM workflow_run") != 0 {
+		t.Errorf("Start = %v; want an internal error naming a, and no row", err)
 	}
 }

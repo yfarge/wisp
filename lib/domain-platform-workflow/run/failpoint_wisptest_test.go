@@ -79,3 +79,19 @@ func TestTheFailpointDoesntPauseALocalActivity(t *testing.T) {
 		t.Errorf("it paused: %v", files)
 	}
 }
+
+// A WISP_FAIL_ACTIVITY with no = is a mistake in the test: every activity
+// fails with an internal error saying so, rather than the run go on.
+func TestAMalformedFailpointIsAnError(t *testing.T) {
+	ran := false
+	t.Setenv(failVar, "test/steps/one")
+	r := newRig(t, Workflow{Name: "test/steps", Version: 1, Activities: map[string]activity.Def{
+		"one": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { ran = true; return nil, nil }},
+	}})
+	run := r.start("test/steps", steps("one"))
+	_, err := r.execute(run.ID)
+	want := failVar + "=test/steps/one: want <workflow>/<activity>=<fail|conflict|pause>"
+	if errs.CodeOf(err) != errs.Internal || err.Error() != want {
+		t.Errorf("Execute = %v (ran %v), want the internal error %q", err, ran, want)
+	}
+}

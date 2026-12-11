@@ -53,13 +53,18 @@ func TestRealDatabaseMigrates(t *testing.T) {
 			t.Errorf("%s has %d rows, want %d", table, got, want)
 		}
 	}
-	for _, table := range []string{"workflow_run", "workflow_activity", "workflow_lock", "event WHERE run_id IS NOT NULL"} {
+	for _, table := range []string{"workflow_run", "workflow_activity", "workflow_lock"} {
 		n := count(t, st, table)
 		if n != 0 {
 			t.Errorf("%s has %d rows, want none", table, n)
 		}
 		t.Logf("after: %s: %d rows", table, n)
 	}
+	var named int
+	if err := st.DB.QueryRow("SELECT count(*) FROM event WHERE run_id IS NOT NULL").Scan(&named); err != nil || named != 0 {
+		t.Errorf("%d events name a run (%v), want none", named, err)
+	}
+	t.Logf("after: events naming a run: %d", named)
 
 	violations := count(t, st, "pragma_foreign_key_check")
 	if violations != 0 {

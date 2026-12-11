@@ -3,10 +3,13 @@ package scripts
 import (
 	"context"
 	"os/exec"
-	"sync"
 	"syscall"
 	"time"
 )
+
+// waitExited waits for a leader's exit without reaping it: leaderExited,
+// for this platform. Tests replace it.
+var waitExited = leaderExited
 
 // signalGroup ends the process group pgid. Only waitGroup calls it, while
 // the group's leader is unreaped. Tests wrap it.
@@ -34,9 +37,9 @@ const drainGrace = time.Second
 // leader to exit without reaping it (waitExited), decides whether to end
 // the group, and only then calls cmd.Wait: it never signals an id that
 // another process may have been given. Where waitExited can't wait
-// (another platform, or it fails), the signal is guarded by a flag set
-// once Wait returns, which leaves a window between Wait reaping the leader
-// and setting the flag.
+// (another platform, or it fails), waitGroup fails closed: it never
+// signals, and only waits (guardedWait), so a command past its deadline
+// runs on until it ends by itself.
 func waitGroup(ctx context.Context, cmd *exec.Cmd, drained <-chan struct{}) (killed bool, err error) {
 	pid := cmd.Process.Pid
 	exited := make(chan error, 1)
@@ -45,12 +48,16 @@ func waitGroup(ctx context.Context, cmd *exec.Cmd, drained <-chan struct{}) (kil
 	select {
 	case werr = <-exited:
 	case <-ctx.Done():
-		signalGroup(pid) // the leader is alive or a zombie: unreaped
-		killed = true
-		werr = <-exited
+		select {
+		case werr = <-exited: // waitExited answered first: act on that
+		default:
+			signalGroup(pid) // waitExited still waits, so the leader is unreaped
+			killed = true
+			werr = <-exited
+		}
 	}
 	if werr != nil && !killed {
-		return guardedWait(ctx, cmd, drained)
+		return false, guardedWait(cmd, drained)
 	}
 	outputLeft := false
 	if drained != nil {
@@ -79,24 +86,12 @@ func waitGroup(ctx context.Context, cmd *exec.Cmd, drained <-chan struct{}) (kil
 }
 
 // guardedWait is waitGroup where the leader's exit can't be waited for
-// without reaping it.
-func guardedWait(ctx context.Context, cmd *exec.Cmd, drained <-chan struct{}) (bool, error) {
-	pid := cmd.Process.Pid
-	var mu sync.Mutex
-	waited, killed := false, false
-	stop := context.AfterFunc(ctx, func() {
-		mu.Lock()
-		defer mu.Unlock()
-		if !waited {
-			signalGroup(pid)
-			killed = true
-		}
-	})
+// without reaping it. It fails closed: it never signals the group, since
+// it can't tell that the leader is still unreaped. It waits for cmd, and
+// then drainGrace for drained; a command that runs past ctx's deadline is
+// missed here.
+func guardedWait(cmd *exec.Cmd, drained <-chan struct{}) error {
 	err := cmd.Wait()
-	mu.Lock()
-	waited = true
-	mu.Unlock()
-	stop()
 	if drained != nil {
 		select {
 		case <-drained:
@@ -106,7 +101,5 @@ func guardedWait(ctx context.Context, cmd *exec.Cmd, drained <-chan struct{}) (b
 			}
 		}
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	return killed, err
+	return err
 }

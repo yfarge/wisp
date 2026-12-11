@@ -178,3 +178,12 @@ func TestInfoRunRow(t *testing.T) {
 		}
 	}
 }
+
+// info's run row keeps to one line: a reason's line breaks are spaces.
+func TestRunLineIsOneLine(t *testing.T) {
+	got := runLine(view.RunRow{DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend",
+		Reason: "conflict:\nbackend has\tchanges"})
+	if want := "remove parked at trash:backend: conflict: backend has changes; wisp workflow show ab12cd34"; got != want {
+		t.Errorf("runLine = %q, want %q", got, want)
+	}
+}

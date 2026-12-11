@@ -69,7 +69,8 @@ func (x *execution) undo(cancelled bool, cause error, row *activity.Row) error {
 // undo runs as the run's caller and checks before it destroys anything:
 // a conflict means it would lose work, and parks the run. A started
 // checked activity is probed first, and undone only if it happened. An
-// activity with no Undo has nothing to undo, and stays as it is.
+// activity with no Undo has nothing to undo, nor has a best-effort one
+// that failed: each stays as it is.
 func (x *execution) undoRest() error {
 	x.undoing = true
 	w, ok := x.e.reg.Get(x.run.Workflow, x.run.Version)
@@ -90,9 +91,11 @@ func (x *execution) undoRest() error {
 		if !ok {
 			return x.park(fmt.Sprintf("this build's %s v%d has no activity %s", w.Name, w.Version, a.Name))
 		}
-		if d.Undo == nil {
+		// A best-effort activity that failed did nothing to undo.
+		if d.Undo == nil || (d.BestEffort && a.State == activity.Done && a.Error != "") {
 			continue
 		}
+		x.drain()
 		if stop := x.interrupt(); stop != nil {
 			return stop
 		}
@@ -141,6 +144,12 @@ func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
 	}
 	c := activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.out}
 	if d.Kind != activity.Local {
+		// The run may have been taken since the last write (the probe
+		// above writes nothing): check the epoch before undoing anything.
+		now := x.e.o.Now()
+		if stop := x.write(func(tx *sql.Tx) (bool, error) { return Checkpoint(tx, x.run.ID, x.run.Epoch, now) }); stop != nil {
+			return stop
+		}
 		if err := d.Undo(ctx, c); err != nil {
 			return x.undoFailed(a, err)
 		}
