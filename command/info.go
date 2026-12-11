@@ -44,7 +44,6 @@ func RunInfo(args []string) {
 	if t.Task.About != "" {
 		row("about", t.Task.About)
 	}
-	// A task's `done` row goes here, before parent and sub task.
 	parentAndSubTaskRows(st, t.Task, row)
 	if t.Task.Folder != "" {
 		row("folder", t.Task.Folder)
@@ -96,22 +95,26 @@ func RunInfo(args []string) {
 }
 
 // parentAndSubTaskRows shows the task a task was made under, and the tasks
-// made directly under it, by name.
+// made directly under it, by name. A read that fails is reported on stderr,
+// and info goes on without these rows.
 func parentAndSubTaskRows(st *sqlite.Store, t *task.Task, row func(k, v string)) {
-	if t.ParentID != "" {
-		if p, err := task.GetTask(st, t.ParentID); err == nil {
-			row("parent", p.Name)
+	all, err := task.All(st.DB)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: reading sub tasks: %v\n", err)
+		return
+	}
+	parents := map[task.ID]task.ID{}
+	for id, x := range all {
+		if x.ParentID != "" {
+			parents[id] = x.ParentID
 		}
 	}
-	parents, err := task.Parents(st.DB)
-	if err != nil {
-		return
+	if p, ok := all[t.ParentID]; ok {
+		row("parent", p.Name)
 	}
 	var names []string
 	for _, id := range subtasks.Children(parents, t.ID) {
-		if c, err := task.GetTask(st, id); err == nil {
-			names = append(names, c.Name)
-		}
+		names = append(names, all[id].Name)
 	}
 	sort.Strings(names)
 	for _, n := range names {
