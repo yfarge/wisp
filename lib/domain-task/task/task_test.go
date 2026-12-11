@@ -513,6 +513,18 @@ func TestArchivedNeedsEveryWorktree(t *testing.T) {
 	}
 }
 
+func TestJoinIsAWorktreeInItsTask(t *testing.T) {
+	r := worktree.Worktree{ID: "w", RepoName: "backend", Name: "feat", Path: "/tasks/T/backend"}
+	inTask := task.Join(r, task.Task{ID: "t", Name: "T", Folder: "/tasks/T"})
+	if !inTask.InTask || inTask.TaskID != "t" || inTask.Address() != "T/backend" {
+		t.Errorf("in a task: InTask %v, TaskID %q, Address %q; want true, t, T/backend", inTask.InTask, inTask.TaskID, inTask.Address())
+	}
+	old := task.Join(r, task.Task{ID: "t", Name: "backend/feat", Folder: "/tasks/T/backend"})
+	if old.InTask || old.Address() != "backend/feat" {
+		t.Errorf("old layout: InTask %v, Address %q; want false, backend/feat", old.InTask, old.Address())
+	}
+}
+
 func TestInOldLayout(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

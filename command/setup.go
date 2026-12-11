@@ -155,7 +155,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 }
 
 // setupStateOf is where a worktree's latest setup stands, counting its
-// setup window: the picker, wisp info and wisp setup all ask this.
+// setup window: the picker and wisp setup ask this.
 func setupStateOf(st *sqlite.Store, w *task.Worktree) (setupruns.State, *setupruns.Run) {
 	return setupruns.StateOf(st, w.ID, func() bool {
 		return tmux.WindowExists(w.SessionName(), setupWindowName(w))

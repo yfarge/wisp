@@ -7,12 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/lib/gateway/sqlite"
-	"wisp/pick"
+	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/view"
+	"wisp/log"
 )
 
 // A worktree deleted by hand after wisp made it shows as gone in wisp
-// list, wisp info and the picker, which doesn't offer to start it.
+// list and wisp info.
 func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
@@ -33,30 +34,31 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	if out, _ := s.wisp(s.home, "info", "gone"); !strings.Contains(out, "worktree missing") {
 		t.Errorf("wisp info doesn't say the worktree is missing:\n%s", out)
 	}
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
-	if err != nil {
-		t.Fatal(err)
+	if out, _ := s.wisp(s.home, "list", "--all", "--json"); !strings.Contains(out, `"missing": true`) {
+		t.Errorf("wisp list --all --json doesn't say the worktree is missing:\n%s", out)
 	}
-	defer st.Close()
-	items, err := pick.Load(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 1 || !items[0].Repos[0].Gone {
-		t.Errorf("the picker's item doesn't know its worktree is gone: %+v", items[0].Repos)
+}
+
+// The table's "worktree gone" is the Item's Gone, which Assemble works
+// out: list doesn't work it out again from the repos.
+func TestListSaysGoneWhenTheItemIs(t *testing.T) {
+	var out bytes.Buffer
+	printTable(&out, listRows([]view.Item{{Name: "g", Gone: true, Repos: []view.RepoRow{{Repo: "r", Path: "/w/r"}}}}, false))
+	if !strings.Contains(out.String(), "worktree gone") {
+		t.Errorf("the table doesn't say the worktree is gone:\n%s", out.String())
 	}
 }
 
 func TestListMarksStateAndHidesArchived(t *testing.T) {
-	r := []listRepo{{Repo: "r"}}
-	entries := []listTask{
+	r := []view.RepoRow{{Repo: "r", Path: "/w/r"}}
+	items := []view.Item{
 		{Name: "live", Repos: r, Live: true},
 		{Name: "quiet", Repos: r},
 		{Name: "old", Repos: r, Dormant: true},
 		{Name: "away", Repos: r, Archived: true},
 	}
 	var out bytes.Buffer
-	printTable(&out, visible(entries, false))
+	printTable(&out, listRows(items, false))
 	got := out.String()
 	for _, want := range []string{"live", "active", "quiet", "no session", "old", "☾ dormant"} {
 		if !strings.Contains(got, want) {
@@ -67,9 +69,32 @@ func TestListMarksStateAndHidesArchived(t *testing.T) {
 		t.Errorf("an archived task shows by default:\n%s", got)
 	}
 	out.Reset()
-	printTable(&out, visible(entries, true))
+	printTable(&out, listRows(items, true))
 	if !strings.Contains(out.String(), "archived") {
 		t.Errorf("--all hides the archived one:\n%s", out.String())
+	}
+}
+
+// The rows are sorted by name, skip tasks with no worktree, and take the
+// folder from the first repo's path when the task has none.
+func TestListSkipsTasksWithNoWorktree(t *testing.T) {
+	items := []view.Item{
+		{Name: "b", Folder: "/t/b", Repos: []view.RepoRow{{Repo: "r", Path: "/t/b/r"}}},
+		{Name: "empty", Folder: "/t/empty"},
+		{Name: "a", Repos: []view.RepoRow{{Repo: "r", Path: "/w/a/r"}, {Repo: "s", Path: "/w/a/s"}}, OldLayout: true},
+	}
+	rows := listRows(items, true)
+	if len(rows) != 2 || rows[0].Name != "a" || rows[1].Name != "b" {
+		t.Fatalf("rows = %+v, want a then b", rows)
+	}
+	if rows[0].Folder != "/w/a/r" || rows[1].Folder != "/t/b" {
+		t.Errorf("folders = %q, %q", rows[0].Folder, rows[1].Folder)
+	}
+	if !rows[0].old || rows[1].old {
+		t.Errorf("old layout = %v, %v", rows[0].old, rows[1].old)
+	}
+	if len(listRows(nil, false)) != 0 || listRows(nil, false) == nil {
+		t.Errorf("no items give %#v, want an empty, non-nil slice", listRows(nil, false))
 	}
 }
 
@@ -121,39 +146,86 @@ func TestListShowsOneRowPerTaskWithItsRepos(t *testing.T) {
 }
 
 func TestListShowsTheFirstAgentsTitleWhenThereIsNoOutcome(t *testing.T) {
-	r := []listRepo{{Repo: "r"}}
+	r := []view.RepoRow{{Repo: "r", Path: "/w/r"}}
 	var out bytes.Buffer
-	printTable(&out, []listTask{
-		{Name: "titled", Repos: r, Title: "Fix the flaky login test"},
-		{Name: "outcome", Repos: r, About: "Ship it", Title: "ignored"},
-	})
+	printTable(&out, listRows([]view.Item{
+		{Name: "titled", Repos: r, Line: "Fix the flaky login test", LineIsTitle: true},
+		{Name: "outcome", Repos: r, Outcome: "Ship it", Line: "Ship it"},
+	}, false))
 	got := out.String()
-	if !strings.Contains(got, "(Fix the flaky login test)") || !strings.Contains(got, "Ship it") || strings.Contains(got, "ignored") {
+	if !strings.Contains(got, "(Fix the flaky login test)") || !strings.Contains(got, "Ship it") || strings.Contains(got, "(Ship it)") {
 		t.Errorf("table:\n%s", got)
 	}
 }
 
 func TestListJSONKeepsOnlyTheStoredOutcome(t *testing.T) {
-	b, _ := json.Marshal(listTask{Name: "x", Title: "from an agent"})
+	rows := listRows([]view.Item{{Name: "x", Repos: []view.RepoRow{{Repo: "r", Path: "/w/r"}}, Line: "from an agent", LineIsTitle: true}}, false)
+	b, _ := json.Marshal(rows[0])
 	if strings.Contains(string(b), "from an agent") || !strings.Contains(string(b), `"about":""`) {
 		t.Errorf("json = %s", b)
 	}
 }
 
-func TestListFindsTheFirstAgentsTitle(t *testing.T) {
-	items := []*pick.Item{
-		{Key: "feat", Agents: []*pick.Agent{{Title: "first"}, {Title: "second"}}},
-		{Key: "bare"},
+// A failing database fails the whole read: an internal error, and nothing
+// printed (Decision 14).
+func TestListFailsWhenTheDatabaseFails(t *testing.T) {
+	isolatedState(t)
+	st, err := openStore()
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := titlesByTask(items)
-	if got["feat"] != "first" || got["bare"] != "" {
-		t.Errorf("titles = %v", got)
+	if _, err := st.DB.Exec("DROP TABLE port_block"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	var runErr error
+	out := stdoutOf(t, func() { runErr = RunList(nil) })
+	const prefix = "failed to list tasks: reading task numbers: "
+	if runErr == nil || errs.CodeOf(runErr) != errs.Internal || !strings.HasPrefix(runErr.Error(), prefix) {
+		t.Errorf("RunList = %v, want an internal error starting %q", runErr, prefix)
+	}
+	if out != "" {
+		t.Errorf("RunList printed %q, want nothing", out)
+	}
+}
+
+// tmux failing reads as nothing running in list and info, and -v says
+// why on stderr. Without -v they say nothing of it.
+func TestListAndInfoLogATmuxErrorWhenVerbose(t *testing.T) {
+	isolatedState(t)
+	st, err := openStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addTaskWorktree(t, st, "backend", "a")
+	st.Close()
+	t.Setenv("PATH", t.TempDir()) // no tmux to run
+	t.Cleanup(func() { log.Init(false) })
+
+	for _, verbose := range []bool{true, false} {
+		for name, run := range map[string]func() error{
+			"list": func() error { return RunList(nil) },
+			"info": func() error { return RunInfo([]string{"a"}) },
+		} {
+			var runErr error
+			stderr := stderrOf(t, func() {
+				log.Init(verbose) // its handler writes to stderrOf's file
+				stdoutOf(t, func() { runErr = run() })
+			})
+			if runErr != nil {
+				t.Errorf("%s (verbose %v): %v, want no error", name, verbose, runErr)
+			}
+			if logged := strings.Contains(stderr, "tmux list-windows: "); logged != verbose {
+				t.Errorf("%s (verbose %v) wrote %q on stderr; want tmux's error only with -v", name, verbose, stderr)
+			}
+		}
 	}
 }
 
 func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 	var b strings.Builder
-	printTable(&b, []listTask{{Name: "ENG-1", Repos: []listRepo{{Repo: "backend"}}}})
+	printTable(&b, listRows([]view.Item{{Name: "ENG-1", Repos: []view.RepoRow{{Repo: "backend", Path: "/w/backend"}}}}, false))
 	printTable(&b, nil)
 	if strings.Contains(strings.ToLower(b.String()), "workspace") {
 		t.Errorf("wisp list says workspace:\n%s", b.String())

@@ -171,14 +171,22 @@ func TestInfoShowsTheMark(t *testing.T) {
 	}
 }
 
-// The done row comes before the parent and sub task rows.
+// The done row comes before the parent and sub task rows. An archived sub
+// task is still a task, so info still names it.
 func TestInfoShowsTheMarkBeforeParentAndSubTasks(t *testing.T) {
 	s := subTaskSandbox(t, []string{"P", "C", "G"}, map[string]string{"C": "P", "G": "C"})
 	if out, err := s.wisp(s.home, "done", "C", "merged in #31"); err != nil {
 		t.Fatalf("wisp done: %v\n%s", err, out)
 	}
-	keys := infoKeys(s.info("C"))
+	if out, err := s.wisp(s.home, "archive", "G"); err != nil {
+		t.Fatalf("wisp archive G: %v\n%s", err, out)
+	}
+	out := s.info("C")
+	keys := infoKeys(out)
 	if len(keys) < 4 || keys[0] != "task" || keys[1] != "done" || keys[2] != "parent" || keys[3] != "sub task" {
 		t.Errorf("info keys = %v, want task, done, parent, sub task first", keys)
+	}
+	if !hasRow(out, "parent", "P") || !hasRow(out, "sub task", "G") {
+		t.Errorf("wisp info C with G archived:\n%s\nwant a parent P row and a sub task G row", out)
 	}
 }

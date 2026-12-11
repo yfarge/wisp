@@ -5,8 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-task/task"
 )
 
 // wisp info says what the picker says of a setup: one that died with tmux
@@ -14,30 +17,37 @@ import (
 func TestInfoSaysWhereSetupStands(t *testing.T) {
 	started := time.Date(2026, 12, 1, 10, 3, 1, 0, time.Local)
 	ended := started.Add(90 * time.Second)
-	exit := 3
-	unfinished := &setupruns.Run{StartedAt: started}
-	failed := &setupruns.Run{StartedAt: started, FinishedAt: &ended, ExitCode: &exit}
 	cases := []struct {
-		state setupruns.State
-		run   *setupruns.Run
-		want  string
+		row  view.SetupRow
+		want string
 	}{
-		{setupruns.Running, unfinished, "running since Dec 1 10:03:01"},
-		{setupruns.Died, unfinished, "ended without finishing (started Dec 1 10:03:01)"},
-		{setupruns.Failed, failed, "failed (exit 3) after 1m30s, Dec 1 10:04"},
+		{view.SetupRow{State: setupruns.NotRun.String()}, "never run by wisp"},
+		{view.SetupRow{State: setupruns.Running.String(), Running: true, StartedAt: started}, "running since Dec 1 10:03:01"},
+		{view.SetupRow{State: setupruns.Died.String(), Failed: true, StartedAt: started}, "ended without finishing (started Dec 1 10:03:01)"},
+		{view.SetupRow{State: setupruns.Failed.String(), Failed: true, StartedAt: started, FinishedAt: ended, ExitCode: 3}, "failed (exit 3) after 1m30s, Dec 1 10:04"},
+		{view.SetupRow{State: setupruns.Succeeded.String(), StartedAt: started, FinishedAt: ended}, "ok in 1m30s, Dec 1 10:04"},
+		{view.SetupRow{State: setupruns.Succeeded.String(), Stale: true, StartedAt: started, FinishedAt: ended}, "ok in 1m30s, Dec 1 10:04; stale (a lockfile changed since)"},
+		{view.SetupRow{State: setupruns.Running.String(), Running: true, Stale: true, StartedAt: started}, "running since Dec 1 10:03:01; stale (a lockfile changed since)"},
 	}
 	for _, c := range cases {
-		if got := setupLine(c.state, c.run); !strings.HasPrefix(got, c.want) {
-			t.Errorf("%v: %q, want %q", c.state, got, c.want)
+		if got := setupLine(c.row); got != c.want {
+			t.Errorf("%s (stale %v): %q, want %q", c.row.State, c.row.Stale, got, c.want)
 		}
 	}
 }
 
 func TestNumberLineShowsThePortBlock(t *testing.T) {
-	cases := map[int]string{0: "none yet (given at first setup)", 1: "1, ports 20010–20019", 4: "4, ports 20040–20049"}
-	for n, want := range cases {
-		if got := numberLine(n); got != want {
-			t.Errorf("numberLine(%d) = %q, want %q", n, got, want)
+	cases := []struct {
+		n, first, last int
+		want           string
+	}{
+		{0, 0, 0, "none yet (given at first setup)"},
+		{1, 20010, 20019, "1, ports 20010–20019"},
+		{4, 20040, 20049, "4, ports 20040–20049"},
+	}
+	for _, c := range cases {
+		if got := numberLine(c.n, c.first, c.last); got != c.want {
+			t.Errorf("numberLine(%d, %d, %d) = %q, want %q", c.n, c.first, c.last, got, c.want)
 		}
 	}
 }
@@ -52,10 +62,83 @@ func TestATaskWhoseSetupNeverRanHasNoNumber(t *testing.T) {
 	if err != nil || n != 0 {
 		t.Fatalf("ports.Number = %d, %v; want 0", n, err)
 	}
-	if got := numberLine(n); got != "none yet (given at first setup)" {
+	if got := numberLine(n, 0, 0); got != "none yet (given at first setup)" {
 		t.Errorf("numberLine = %q", got)
 	}
 	if env := sessionEnv(n); env != nil {
 		t.Errorf("sessionEnv = %v, want no WISP_NUMBER", env)
+	}
+}
+
+// wisp info P/frontend names the worktree first and shows only its repo,
+// with the task's rows and its agents. Its state row's old layout is the
+// worktree's, not the task's.
+func TestInfoOfOneWorktreeShowsOnlyIt(t *testing.T) {
+	created := time.Date(2026, 11, 1, 10, 0, 0, 0, time.Local)
+	it := view.Item{
+		ID: "t1", Name: "P", Session: "P", Folder: "/w/P", Outcome: "ship it",
+		Number: 3, PortFirst: 20030, PortLast: 20039, OldLayout: true, Live: true,
+		Windows: []view.WindowRow{{Index: 0, Name: "backend:terminal"}, {Index: 1, Name: "frontend:terminal"}},
+		Repos: []view.RepoRow{
+			{ID: "w1", Repo: "backend", RepoURL: "/o/backend", Address: "P/backend", Path: "/old/backend", Branch: "P", Created: created, OldLayout: true, Setup: view.SetupRow{State: "not run"}},
+			{ID: "w2", Repo: "frontend", RepoURL: "/o/frontend", Address: "P/frontend", Path: "/w/P/frontend", Branch: "P", Created: created, Setup: view.SetupRow{State: "not run"}},
+		},
+		Agents: []view.AgentRow{{TmuxPane: "%91", Harness: "claude", Status: "needs_you", Reason: "approval", Title: "fix the parser"}},
+	}
+	var b strings.Builder
+	printInfo(&b, it, "w2")
+	want := `worktree   P/frontend
+task       P
+about      ship it
+folder     /w/P
+number     3, ports 20030–20039
+session    P (running)
+windows    0:backend:terminal  1:frontend:terminal
+
+repo       frontend (/o/frontend)
+path       /w/P/frontend
+branch     P
+created    Nov 1 2026 10:00
+setup      never run by wisp
+
+agent      claude needs you (approval) in %91: fix the parser
+`
+	if b.String() != want {
+		t.Errorf("printInfo of P/frontend:\n%s\nwant:\n%s", b.String(), want)
+	}
+
+	b.Reset()
+	printInfo(&b, it, "w1")
+	if out := b.String(); !hasRow(out, "worktree", "P/backend") || !hasRow(out, "state", "old layout (wisp migrate moves it)") ||
+		!hasRow(out, "repo", "backend (/o/backend)") || hasRow(out, "repo", "frontend (/o/frontend)") {
+		t.Errorf("printInfo of P/backend:\n%s\nwant its worktree row, the old layout and only its repo", out)
+	}
+}
+
+// info finds its target before Gather reads the Items. A task or a
+// worktree removed in between is not found, as lookupTarget says when it
+// finds none.
+func TestInfoOfATargetRemovedBeforeTheGather(t *testing.T) {
+	items := []view.Item{{ID: "t1", Name: "P", Repos: []view.RepoRow{{ID: "w1", Repo: "backend"}}}}
+	p := &task.Task{ID: "t1", Name: "P"}
+	cases := map[string]struct {
+		target target
+		want   string
+	}{
+		"the task":   {target{Task: &task.Task{ID: "t2", Name: "Q"}}, "no task called Q"},
+		"a worktree": {target{Task: p, Worktree: &task.Worktree{ID: "w2", TaskID: "t1", TaskName: "P", RepoName: "frontend"}}, "P has no frontend worktree"},
+	}
+	for name, c := range cases {
+		if _, err := infoItem(items, c.target); errs.CodeOf(err) != errs.NotFound || err == nil || err.Error() != c.want {
+			t.Errorf("%s removed: %v, want not_found %q", name, err, c.want)
+		}
+	}
+
+	it, err := infoItem(items, target{Task: p, Worktree: &task.Worktree{ID: "w1", TaskID: "t1", TaskName: "P", RepoName: "backend"}})
+	if err != nil || it.ID != "t1" {
+		t.Errorf("P/backend: %+v, %v; want P's Item", it, err)
+	}
+	if it, err := infoItem(items, target{Task: p}); err != nil || it.ID != "t1" {
+		t.Errorf("P: %+v, %v; want P's Item", it, err)
 	}
 }
