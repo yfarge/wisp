@@ -1087,7 +1087,7 @@ func spawnMigrate(s migrateStep) {
 		}
 		args = append(args, client)
 	}
-	if err := spawnDetached(args, migrateLog()); err != nil {
+	if err := spawnDetached(args, nil, migrateLog()); err != nil {
 		if client != "" && session != "" {
 			_ = tmux.SwitchClient(client, tmux.SessionTarget(session)) // the fatal below is the error that matters
 		}
@@ -1097,9 +1097,9 @@ func spawnMigrate(s migrateStep) {
 }
 
 // spawnDetached starts this wisp with args in a session of its own, so it
-// outlives the terminal and the tmux session it may stop, its output
-// appended to logPath.
-func spawnDetached(args []string, logPath string) error {
+// outlives the terminal and the tmux session it may stop, with env as its
+// environment (nil: this process's), its output appended to logPath.
+func spawnDetached(args, env []string, logPath string) error {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return err
 	}
@@ -1108,7 +1108,7 @@ func spawnDetached(args []string, logPath string) error {
 		return err
 	}
 	defer logFile.Close()
-	return process.SpawnSelfDetached(args, logFile)
+	return process.SpawnSelfDetached(args, env, logFile)
 }
 
 // RunMigrateTask is the internal `_migrate <task id> [client…]`: migrate's

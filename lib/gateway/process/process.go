@@ -109,19 +109,20 @@ func SpawnDetached(argv []string) error {
 	return cmd.Process.Release() // only errors if already released; the child runs on
 }
 
-// selfDetachedCmd is wisp itself with args in a session of its own, its
-// output going to log.
-func selfDetachedCmd(args []string, log *os.File) *exec.Cmd {
+// selfDetachedCmd is wisp itself with args in a session of its own, with
+// env as its environment (nil: this process's), its output going to log.
+func selfDetachedCmd(args, env []string, log *os.File) *exec.Cmd {
 	cmd := detachedCmd(append([]string{Self()}, args...))
+	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = log, log
 	return cmd
 }
 
 // SpawnSelfDetached starts wisp itself with args in a session of its own,
-// its output going to log, and lets it go. The caller may close log once
-// this returns.
-func SpawnSelfDetached(args []string, log *os.File) error {
-	cmd := selfDetachedCmd(args, log)
+// with env as its environment (nil: this process's), its output going to
+// log, and lets it go. The caller may close log once this returns.
+func SpawnSelfDetached(args, env []string, log *os.File) error {
+	cmd := selfDetachedCmd(args, env, log)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

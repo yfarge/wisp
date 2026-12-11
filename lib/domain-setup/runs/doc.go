@@ -5,4 +5,5 @@
 //
 // Begin also gives the task its number (WISP_NUMBER) at its first setup,
 // through ports. DeleteFor removes a worktree's runs when it is removed.
+// Get reads one run, which wisp setup --run checks is its worktree's.
 package runs

@@ -147,12 +147,22 @@ func setupStateOf(st *sqlite.Store, w *task.Worktree) (setupruns.State, *setupru
 func setupFailed(s setupruns.State) bool { return s == setupruns.Failed || s == setupruns.Died }
 
 // runInWindow is the setup window's process. On success it exits and the
-// window closes; on failure it waits for r (retry) or q (close).
+// window closes; on failure it waits for r (retry) or q (close). The run
+// must be name's. wisp opens the window without CLAUDECODE; an agent that
+// runs this itself is checked against the run's task, as wisp setup is.
 func runInWindow(id int64, name string) {
 	st := openStore()
 	defer st.Close()
 	cfg := loadConfig()
 	w := mustWorktree(st, cfg, name)
+	run, err := setupruns.Get(st, id)
+	if err != nil {
+		fatal("%v", err)
+	}
+	if run.WorktreeID != w.ID {
+		fatal("setup run %d isn't %s's", id, w.Address())
+	}
+	refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(w.TaskID)})
 	cmds := cfg.SetupFor(w.Repo)
 	env := setupEnv(cfg, w)
 

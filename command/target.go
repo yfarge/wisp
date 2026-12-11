@@ -283,7 +283,7 @@ func mustChange(st *sqlite.Store, cfg *config.Config, arg string) target {
 }
 
 // mustWorktree resolves an argument that names one worktree, as wisp's
-// own commands pass it (setup --wait, setup --run, _cleanup); a task with
+// own commands pass it (setup --wait, setup --run); a task with
 // one worktree names it too.
 func mustWorktree(st *sqlite.Store, cfg *config.Config, arg string) *task.Worktree {
 	t := mustTarget(st, cfg, arg)

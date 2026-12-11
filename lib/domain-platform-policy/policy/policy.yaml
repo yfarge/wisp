@@ -51,6 +51,11 @@ worktree/remove:
     - roles: [agent]
       when: own_task_not_added_here
       reason: their task's agents didn't add it
+worktree/cleanup:
+  what: remove worktrees by id
+  deny:
+    - roles: [agent]
+      reason: only wisp remove does, once it has checked them
 task/add-repo:
   what: add a repo to that task
   deny:

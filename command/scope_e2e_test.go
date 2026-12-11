@@ -267,3 +267,88 @@ func TestAnAgentMarksOnlyInScope(t *testing.T) {
 		t.Errorf("done_marked events for U = %+v, want none", got)
 	}
 }
+
+// idOf reads one id from the sandbox's database.
+func (s *sandbox) idOf(query string, args ...any) string {
+	s.t.Helper()
+	st := s.store()
+	defer st.Close()
+	var id string
+	if err := st.DB.QueryRow(query, args...).Scan(&id); err != nil {
+		s.t.Fatal(err)
+	}
+	return id
+}
+
+// worktreeID is a task's worktree's qid.
+func (s *sandbox) worktreeID(taskName, repo string) string {
+	s.t.Helper()
+	return s.idOf(`SELECT w.id FROM worktree w JOIN task_member m ON m.worktree_id = w.id
+		JOIN task t ON t.id = m.task_id WHERE t.name = ? AND w.repo_name = ?`, taskName, repo)
+}
+
+// latestRun is a task's worktree's newest setup run's id.
+func (s *sandbox) latestRun(taskName, repo string) string {
+	s.t.Helper()
+	return s.idOf(`SELECT MAX(id) FROM setup_run WHERE worktree_id = ?`, s.worktreeID(taskName, repo))
+}
+
+// wisp's internal commands follow the scope table too: setup --run is
+// checked against its run's task and must name that run's worktree, and
+// _cleanup, which only wisp remove starts, refuses an agent.
+func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
+	s, agent := scopeSandbox(t)
+	uRun := s.latestRun("U", "backend")
+	finished := len(s.events("setup_finished", "U", "backend"))
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"setup", "--run", uRun, "U/backend"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
+		{[]string{"setup", "--run", uRun, "C/backend"}, "setup run " + uRun + " isn't C/backend's"},
+		{[]string{"_cleanup", s.worktreeID("C", "frontend")}, "agents can't remove worktrees by id: only wisp remove does, once it has checked them; ask the user"},
+	} {
+		out, err := s.asAgentIn(agent, "", nil, c.args...)
+		refused(t, c.args, out, err, c.want)
+	}
+	if got := len(s.events("setup_finished", "U", "backend")); got != finished {
+		t.Errorf("U/backend has %d setup_finished events, want %d, as before", got, finished)
+	}
+	if got := s.reposOf("C"); fmt.Sprint(got) != "[backend frontend]" {
+		t.Errorf("C's repos = %v, want backend and frontend", got)
+	}
+}
+
+// An agent removing the repo whose window it runs in finishes in a
+// detached _cleanup, which has no CLAUDECODE; the event still names the
+// agent, its task and its pane.
+func TestAnAgentRemovesTheRepoItRunsIn(t *testing.T) {
+	s := newSandbox(t, agentShell)
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	if out, err := s.asAgentIn(s.pane("feat", "agent"), s.path("src/frontend"), nil, "add", "feat", "--repos", "frontend"); err != nil {
+		t.Fatalf("the agent's wisp add --repos frontend: %v\n%s", err, out)
+	}
+	pane := s.pane("feat", "frontend:terminal")
+	wsPane := s.tmux("show-options", "-p", "-v", "-t", pane, "@ws_pane")
+	frontend := s.path("worktrees/feat/frontend")
+
+	out, err := s.asAgentOutlivingItsPane(pane, "", nil, "remove", "feat/frontend")
+	if err != nil {
+		t.Fatalf("the agent's wisp remove feat/frontend: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "finishing in the background") {
+		t.Fatalf("the remove didn't finish in the background:\n%s", out)
+	}
+	s.waitFor("frontend's record to go", func() bool { return !s.hasRecord(frontend) })
+	got := s.events("worktree_removed", "feat", "frontend")
+	if len(got) != 1 || got[0].Actor.Kind != "agent" || got[0].Actor.Task != "feat" || wsPane == "" || got[0].Actor.Pane != wsPane {
+		t.Errorf("worktree_removed events = %+v, want one by feat's agent in pane %s", got, wsPane)
+	}
+	if !s.hasRecord(s.path("worktrees/feat/backend")) {
+		t.Error("backend went too")
+	}
+}

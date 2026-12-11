@@ -101,7 +101,7 @@ func SetPane(st *sqlite.Store, id int64, paneID pane.ID) error {
 // success it records the lockfile hashes. The returned error is for wisp's
 // own failures; a failing command shows in the run's exit code.
 func Execute(st *sqlite.Store, id int64, cmds []string, env scripts.Env, out io.Writer) (*Run, error) {
-	r, err := get(st, id)
+	r, err := Get(st, id)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func Execute(st *sqlite.Store, id int64, cmds []string, env scripts.Env, out io.
 	if err := prune(st, r.WorktreeID); err != nil {
 		fmt.Fprintf(out, "wisp: warning: pruning old setup runs: %v\n", err)
 	}
-	return get(st, id)
+	return Get(st, id)
 }
 
 func exitCode(err error, w io.Writer) int {
@@ -330,7 +330,8 @@ func Wait(st *sqlite.Store, worktreeID worktree.ID, poll time.Duration, out io.W
 	}
 }
 
-func get(st *sqlite.Store, id int64) (*Run, error) {
+// Get reads the run with this id.
+func Get(st *sqlite.Store, id int64) (*Run, error) {
 	row, err := db.New(st.DB).GetRun(background, id)
 	if err != nil {
 		return nil, fmt.Errorf("setup run %d: %w", id, err)

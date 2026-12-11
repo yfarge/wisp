@@ -173,7 +173,7 @@ func (s *sandbox) oldTask(name string, repos ...string) string {
 		path := filepath.Join(folder, r)
 		s.run(s.path("src/"+r), "git", "worktree", "add", "-q", "-b", name, path)
 		w := &task.Worktree{Name: name, Repo: repopkg.Of(path), RepoName: r, Path: path, CreatedAt: time.Now().UTC()}
-		if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}); err != nil {
+		if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 			s.t.Fatal(err)
 		}
 	}

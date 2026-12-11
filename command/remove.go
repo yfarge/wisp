@@ -1,10 +1,12 @@
 package command
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -106,16 +108,16 @@ func RunRemove(args []string) {
 				fatal("failed to switch away from session: %v", err)
 			}
 		}
-		var names []string
+		var ids []string
 		for _, w := range targets {
 			fmt.Printf("wisp: removing %s\n", w.Address())
-			names = append(names, w.Address())
+			ids = append(ids, string(w.ID))
 		}
-		spawnCleanup(names, flags) // one process, removing them in turn
+		spawnCleanup(ids, flags, by) // one process, removing them in turn
 		return
 	}
 	for _, w := range targets {
-		cleanup(cfg, w.Address(), deleteBranch)
+		cleanup(cfg, w.ID, deleteBranch, by)
 	}
 }
 
@@ -207,40 +209,128 @@ func closesOwnWindow(targets []*task.Worktree) bool {
 	return false
 }
 
-// RunCleanup is the internal _cleanup command: remove's work, detached
-// from the terminal that asked for it, with its output in cleanup.log.
-// Nobody watches that log, so a failure also shows in tmux.
+// RunCleanup is the internal `_cleanup <worktree id>… [--delete-branch]`:
+// remove's work, detached from the terminal that asked for it, with its
+// output in cleanup.log. Nobody watches that log, so a failure also shows
+// in tmux.
+//
+// Only wisp remove starts it, once it has checked each worktree against
+// the scope table, so an agent may not run it itself. remove starts it
+// without CLAUDECODE, and says who asked in WISP_REMOVED_BY, which the
+// events record. Anyone can set that, so it is never trusted for more.
 func RunCleanup(args []string) {
+	refuseAgent(caller(), "worktree", "cleanup", policycheck.Facts{})
 	args, deleteBranch := takeFlag(args, "--delete-branch")
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: wisp _cleanup <name>… [--delete-branch]")
+		fmt.Fprintln(os.Stderr, "usage: wisp _cleanup <worktree id>… [--delete-branch]")
 		os.Exit(1)
 	}
+	var ids []worktree.ID
+	for _, a := range args {
+		id, err := worktree.ParseID(a)
+		if err != nil {
+			fatal("not a worktree id: %s", a)
+		}
+		ids = append(ids, id)
+	}
 	cfg := loadConfig()
-	for _, name := range args {
+	st := openStore()
+	by, ok := removedBy()
+	if !ok {
+		by = currentActor(st) // run by hand: whoever runs it
+	}
+	// Named as remove names them, for the log and the message in tmux.
+	names := map[worktree.ID]string{}
+	for _, id := range ids {
+		names[id] = string(id)
+		if w, err := worktreeByID(st, id); err == nil {
+			names[id] = w.Address()
+		}
+	}
+	st.Close()
+	for _, id := range ids {
+		name := names[id]
 		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), name)
 		onFatal = func(msg string) {
 			_ = tmux.ShowMessageUntilKey("", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
 		}
-		cleanup(cfg, name, deleteBranch)
+		cleanup(cfg, id, deleteBranch, by)
 	}
+}
+
+// removedByVar names who asked wisp remove to remove the worktrees, for
+// the _cleanup it starts: the actor's JSON, without its scope.
+const removedByVar = "WISP_REMOVED_BY"
+
+// removedBy is the actor remove passed to this _cleanup, if any. It takes
+// it out of the environment, so teardown and _purge don't inherit it.
+func removedBy() (actor.Actor, bool) {
+	v, ok := os.LookupEnv(removedByVar)
+	if !ok {
+		return actor.Actor{}, false
+	}
+	_ = os.Unsetenv(removedByVar) // only fails for an invalid name
+	var a actor.Actor
+	if err := json.Unmarshal([]byte(v), &a); err != nil || (a.Kind != actor.User && a.Kind != actor.Agent) {
+		fmt.Fprintf(os.Stderr, "wisp: warning: %s=%q names no actor; recording whoever runs this\n", removedByVar, v)
+		return actor.Actor{}, false
+	}
+	return a, true
+}
+
+// worktreeByID is the worktree with this id, as task.List reads it.
+func worktreeByID(st *sqlite.Store, id worktree.ID) (*task.Worktree, error) {
+	all, err := task.List(st)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range all {
+		if w.ID == id {
+			return w, nil
+		}
+	}
+	return nil, fmt.Errorf("no worktree %s", id)
 }
 
 func cleanupLog() string { return stateLog("cleanup.log") }
 
-func spawnCleanup(names []string, flags []string) {
-	if err := spawnDetached(append(append([]string{"_cleanup"}, names...), flags...), cleanupLog()); err != nil {
+// spawnCleanup starts _cleanup for the worktrees with these ids. The
+// child has no CLAUDECODE, so the agent check it makes refuses only an
+// agent that runs _cleanup itself; by, who asked, goes along to be
+// recorded.
+func spawnCleanup(ids, flags []string, by actor.Actor) {
+	b, err := json.Marshal(by) // the scope isn't marshalled
+	if err != nil {
+		fatal("failed to spawn cleanup: %v", err)
+	}
+	env := append(envWithout(os.Environ(), "CLAUDECODE", removedByVar), removedByVar+"="+string(b))
+	if err := spawnDetached(append(append([]string{"_cleanup"}, ids...), flags...), env, cleanupLog()); err != nil {
 		fatal("failed to spawn cleanup: %v", err)
 	}
 	fmt.Printf("wisp: finishing in the background (log: %s)\n", cleanupLog())
 }
 
-func cleanup(cfg *config.Config, name string, deleteBranch bool) {
+// envWithout is env without the variables named.
+func envWithout(env []string, names ...string) []string {
+	var out []string
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(names, name) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// cleanup removes the worktree with this id, for by, who asked.
+func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Actor) {
 	st := openStore()
 	defer st.Close()
-	ws := mustWorktree(st, cfg, name)
-	// Before the session goes, and with it the pane this may run in.
-	by := currentActor(st)
+	ws, err := worktreeByID(st, id)
+	if err != nil {
+		fatal("%v", err)
+	}
+	name := ws.Address()
 	if err := refuseOldLayout(cfg, target{Worktree: ws}); err != nil {
 		fatal("%v", err)
 	}

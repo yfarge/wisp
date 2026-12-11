@@ -220,6 +220,7 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 		{"task", "resume", "resume a task", "resuming switches the user's terminal"},
 		{"worktree", "force-remove", "force a remove", "it throws away unsaved work"},
 		{"task", "remove", "remove a whole task, or its last worktree", "it deletes the task its agents work in"},
+		{"worktree", "cleanup", "remove worktrees by id", "only wisp remove does, once it has checked them"},
 	} {
 		t.Run(c.resource+"/"+c.action, func(t *testing.T) {
 			err := Check(actor.Actor{Kind: actor.Agent}, c.resource, c.action, Facts{})

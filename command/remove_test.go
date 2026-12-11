@@ -102,7 +102,7 @@ func addTaskWorktreeBy(t *testing.T, st *sqlite.Store, repo, name string, by act
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "tasks", name)
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(dir, repo)}
-	if err := addRecords(st, w, dir, by); err != nil {
+	if err := addRecords(st, w, dir, by, ""); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -215,7 +215,7 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	dir := filepath.Dir(a.Path)
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
-	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}); err != nil {
+	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID.Qid(), Label: a.Qualified(), Path: a.Path}); err != nil {
@@ -244,7 +244,7 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	dir := filepath.Dir(a.Path)
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
-	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}); err != nil {
+	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []*task.Worktree{a, b} {
