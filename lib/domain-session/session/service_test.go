@@ -63,7 +63,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	}{
 		{"CreateRecord", func(ctx context.Context) error { return CreateRecord(ctx, st.DB, task1, "ENG-1") }},
 		{"DeleteRecord", func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, task2) }},
-		{"Stop", func(ctx context.Context) error { return Stop(ctx, task1, "ENG-1") }},
+		{"Stop", func(ctx context.Context) error { return Stop(ctx, task1) }},
 		{"CloseRepoWindows", func(ctx context.Context) error {
 			return CloseRepoWindows(ctx, task1, worktree1, "", "ENG-1", "backend")
 		}},
@@ -95,7 +95,7 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 		call       func(context.Context) error
 	}{
 		{"Stop", "agents can't stop that task's session: it stops every agent in the task; ask the user",
-			func(ctx context.Context) error { return Stop(ctx, task1, "ENG-1") }},
+			func(ctx context.Context) error { return Stop(ctx, task1) }},
 		{"DeleteRecord", "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user",
 			func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, task1) }},
 		{"CloseRepoWindows", "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user",
@@ -142,34 +142,52 @@ func TestCreateAndDeleteRecord(t *testing.T) {
 	}
 }
 
-func TestStopEndsTheSession(t *testing.T) {
+// Stop ends the session tagged with its task, under whatever name it has
+// now, and no other: not one that only has the task's name, which wisp
+// can't tell is its own.
+func TestStopEndsTheTaggedSession(t *testing.T) {
 	sandboxServer(t)
-	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "ENG-1", Window: "agent", Dir: t.TempDir(), Format: "#{window_id}"}); err != nil {
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "renamed", Window: "agent", Dir: t.TempDir(),
+		Format: "#{window_id}", ID: string(task1)}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = tmux.KillSession("ENG-1") }) // when Stop didn't
-	// other keeps the server up, and Stop leaves it alone.
-	newSession(t, "other", "x")
-	if got := IsRunning("ENG-1"); got != probe.Happened {
+	t.Cleanup(func() { _ = tmux.KillSession("renamed") }) // when Stop didn't
+	// ENG-1 has task1's name but no tag; it keeps the server up.
+	newSession(t, "ENG-1", "x")
+	if got := Tagged(task1); got != "renamed" {
+		t.Errorf("Tagged = %q, want renamed", got)
+	}
+	if got := IsRunning(task1, "ENG-1"); got != probe.Happened {
 		t.Errorf("IsRunning before Stop = %s, want happened", got)
 	}
-	if err := Stop(asUser, task1, "ENG-1"); err != nil {
+	if err := Stop(asUser, task1); err != nil {
 		t.Fatal(err)
 	}
-	if tmux.SessionExists("ENG-1") || !tmux.SessionExists("other") {
-		t.Errorf("after Stop: ENG-1 running %v, other running %v; want only other", tmux.SessionExists("ENG-1"), tmux.SessionExists("other"))
+	if tmux.SessionExists("renamed") || !tmux.SessionExists("ENG-1") {
+		t.Errorf("after Stop: renamed running %v, ENG-1 running %v; want only ENG-1", tmux.SessionExists("renamed"), tmux.SessionExists("ENG-1"))
 	}
-	if got := IsRunning("ENG-1"); got != probe.NotHappened {
-		t.Errorf("IsRunning after Stop = %s, want not happened", got)
+	// A session of the task's name that isn't tagged may be wisp's or
+	// not: unknown.
+	if got := IsRunning(task1, "ENG-1"); got != probe.Unknown {
+		t.Errorf("IsRunning with only an untagged ENG-1 = %s, want unknown", got)
 	}
-	if err := Stop(asUser, task1, "ENG-1"); err != nil {
-		t.Errorf("Stop of a session not running = %v, want nil", err)
+	if got := IsRunning(task1, "ENG-9"); got != probe.NotHappened {
+		t.Errorf("IsRunning with no session of either = %s, want not happened", got)
+	}
+	if err := Stop(asUser, task1); err != nil {
+		t.Errorf("Stop with no tagged session = %v, want nil", err)
+	}
+	if !tmux.SessionExists("ENG-1") {
+		t.Error("Stop ended a session that only has the task's name")
 	}
 }
 
 func TestIsRunningWithNoServer(t *testing.T) {
-	if got := IsRunning("ENG-1"); got != probe.NotHappened {
+	if got := IsRunning(task1, "ENG-1"); got != probe.NotHappened {
 		t.Errorf("IsRunning with no server = %s, want not happened", got)
+	}
+	if got := Tagged(task1); got != "" {
+		t.Errorf("Tagged with no server = %q, want none", got)
 	}
 }
 
@@ -184,5 +202,11 @@ func TestCloseRepoWindowsClosesOnlyThatRepos(t *testing.T) {
 	}
 	if err := CloseRepoWindows(asUser, task1, worktree1, "", "no-such-session", "backend"); err != nil {
 		t.Errorf("CloseRepoWindows in a session not running = %v, want nil", err)
+	}
+	if err := CloseRepoWindows(asUser, task1, worktree1, "", "", "frontend"); err != nil {
+		t.Errorf("CloseRepoWindows with no session named = %v, want nil", err)
+	}
+	if got, want := windowNames(t, "ENG-1"), []string{"agent", "frontend:terminal", "frontend:server"}; !slices.Equal(got, want) {
+		t.Errorf("after closing in no session, windows = %q, want %q", got, want)
 	}
 }

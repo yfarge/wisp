@@ -38,11 +38,17 @@ func DeleteRecord(ctx context.Context, tx sqlite.Execer, key qid.Qid) error {
 	return Delete(tx, key)
 }
 
-// Stop ends the task key's tmux session, named name, and every agent in
-// it. It checks session/stop on that task. A session not running is nil.
-func Stop(ctx context.Context, key qid.Qid, name string) error {
+// Stop ends the session tagged with the task key (Tagged), under whatever
+// name it has now, and every agent in it. It checks session/stop on that
+// task. None running is nil: a session that only has the task's name may
+// not be wisp's, so Stop leaves it.
+func Stop(ctx context.Context, key qid.Qid) error {
 	if err := check.Check(ctx, "session", "stop", check.Facts{Task: string(key)}); err != nil {
 		return err
+	}
+	name := Tagged(key)
+	if name == "" {
+		return nil
 	}
 	if err := tmux.KillSession(name); err != nil {
 		return fmt.Errorf("stopping the session %s: %w", name, err)
@@ -51,8 +57,8 @@ func Stop(ctx context.Context, key qid.Qid, name string) error {
 }
 
 // CloseRepoWindows closes a repo's windows, repo:<window>, in the task
-// key's session, named name. A session not running has none. A window
-// that won't close doesn't stop the others; the error names each.
+// key's session, named name ("" for none). A session not running has none.
+// A window that won't close doesn't stop the others; the error names each.
 //
 // It checks worktree/remove on the repo's worktree, worktreeID, added by
 // the task addedByTask ("" for the user): what the worktree's record says,
@@ -62,7 +68,7 @@ func CloseRepoWindows(ctx context.Context, key qid.Qid, worktreeID qid.Qid, adde
 	if err := check.Check(ctx, "worktree", "remove", f); err != nil {
 		return err
 	}
-	if !tmux.SessionExists(name) {
+	if name == "" || !tmux.SessionExists(name) {
 		return nil
 	}
 	out, err := tmux.ListWindows(name, "#{window_id}\t#{window_name}")
@@ -85,15 +91,20 @@ func CloseRepoWindows(ctx context.Context, key qid.Qid, worktreeID qid.Qid, adde
 	return errors.Join(failed...)
 }
 
-// IsRunning is a probe of whether a tmux session called name runs:
-// Unknown when tmux can't say.
-func IsRunning(name string) probe.Outcome {
+// IsRunning is a probe of whether the task key's session runs: Happened
+// when one tagged with key does (Tagged). When none does, a session named
+// name may be wisp's, made before it was tagged, or someone else's:
+// Unknown. NotHappened when neither runs, and Unknown when tmux can't say.
+func IsRunning(key qid.Qid, name string) probe.Outcome {
 	running, err := Running()
 	if err != nil {
 		return probe.Unknown
 	}
-	if _, ok := running[name]; ok {
+	if Tagged(key) != "" {
 		return probe.Happened
+	}
+	if _, ok := running[name]; ok {
+		return probe.Unknown
 	}
 	return probe.NotHappened
 }

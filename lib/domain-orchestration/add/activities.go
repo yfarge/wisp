@@ -468,7 +468,9 @@ func settings(s Steps) activity.Def {
 }
 
 // resume brings your stopped task back (Steps.ResumeSession). Its probe
-// is whether the session runs; its undo stops the session again.
+// is whether the task's session runs (session.IsRunning); its undo stops
+// the session tagged with the task again, and no session that only has
+// the task's name (session.Stop).
 func resume(s Steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -487,14 +489,14 @@ func resume(s Steps) activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			return session.IsRunning(a.In.Name), nil
+			return session.IsRunning(a.In.TaskID.Qid(), a.In.Name), nil
 		},
 		Undo: func(ctx context.Context, c activity.Call) error {
 			a, err := argsOf(c)
 			if err != nil {
 				return err
 			}
-			return session.Stop(ctx, a.In.TaskID.Qid(), a.In.Name)
+			return session.Stop(ctx, a.In.TaskID.Qid())
 		},
 	}
 }
@@ -623,8 +625,11 @@ func setupRuns(c activity.Call, in Input) (map[string]int64, error) {
 
 // windows opens a new task's session (Steps.OpenSession), or each new
 // repo's windows in the task's session (Steps.OpenRepoWindows). Its probe
-// asks tmux; its undo stops a session it made, or closes each new repo's
-// windows (session.CloseRepoWindows).
+// asks tmux (windowsOpen). The task's session is the one tagged with its
+// id (session.Tagged), which OpenSession tags. Its undo stops that session
+// for a new task, or closes each new repo's windows in it for a task
+// joined (session.CloseRepoWindows). A session that only has the task's
+// name may not be wisp's: the undo leaves it, and its windows, alone.
 func windows(s Steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -665,15 +670,16 @@ func windows(s Steps) activity.Def {
 			}
 			in := a.In
 			if in.New {
-				return session.Stop(ctx, in.TaskID.Qid(), in.Name)
+				return session.Stop(ctx, in.TaskID.Qid())
 			}
 			recs, _, err := outputOf[recordsOutput](c, "records")
 			if err != nil {
 				return err
 			}
+			name := session.Tagged(in.TaskID.Qid())
 			var failed []error
 			for _, rp := range in.Repos {
-				err := session.CloseRepoWindows(ctx, in.TaskID.Qid(), rp.WorktreeID.Qid(), recs.AddedBy[rp.RepoName], in.Name, rp.RepoName)
+				err := session.CloseRepoWindows(ctx, in.TaskID.Qid(), rp.WorktreeID.Qid(), recs.AddedBy[rp.RepoName], name, rp.RepoName)
 				if errs.CodeOf(err) == errs.RefusedForAgent || errors.Is(err, check.ErrNoCaller) {
 					return err
 				}
@@ -686,20 +692,27 @@ func windows(s Steps) activity.Def {
 	}
 }
 
-// windowsOpen is windows' probe: whether the task's session runs with
-// each new repo's windows (repo:<window>, setup's aside). The config may
-// give a repo no windows, so for a new task a running session with none of
-// them happened too; for a task joined, none hasn't happened yet, and
-// opening them again opens nothing twice. Some of them is unknown.
+// windowsOpen is windows' probe: whether the task's session, the one
+// tagged with its id, runs with each new repo's windows (repo:<window>,
+// setup's aside). The config may give a repo no windows, so for a new
+// task a running session with none of them happened too; for a task
+// joined, none hasn't happened yet, and opening them again opens nothing
+// twice. Some of them is unknown. With no tagged session, one that only
+// has the task's name is unknown too: wisp can't tell whether it is its
+// own, or whether the windows in it are.
 func windowsOpen(in Input) probe.Outcome {
 	running, err := session.Running()
 	if err != nil {
 		return probe.Unknown
 	}
-	ws, ok := running[in.Name]
-	if !ok {
+	name := session.Tagged(in.TaskID.Qid())
+	if name == "" {
+		if _, ok := running[in.Name]; ok {
+			return probe.Unknown
+		}
 		return probe.NotHappened
 	}
+	ws := running[name]
 	open := 0
 	for _, rp := range in.Repos {
 		for _, w := range ws {
@@ -722,7 +735,8 @@ func windowsOpen(in Input) probe.Outcome {
 
 // setupWindow opens a repo's setup window, which runs the setup run its
 // setup step recorded (Steps.OpenSetupWindow). Its probe is whether the
-// window is there; windows' undo closes it with the rest.
+// window is there, in the session tagged with the task; windows' undo
+// closes it with the rest.
 func setupWindow(s Steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -754,7 +768,7 @@ func setupWindow(s Steps) activity.Def {
 				return probe.Unknown, nil
 			}
 			name := runs.WindowName(a.Repo, true)
-			for _, w := range running[a.In.Name] {
+			for _, w := range running[session.Tagged(a.In.TaskID.Qid())] {
 				if w.Name == name {
 					return probe.Happened, nil
 				}

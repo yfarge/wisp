@@ -89,6 +89,11 @@ type Window struct {
 	Name  string
 }
 
+// Tagged is the name of the running tmux session tagged with the task
+// key (its @ws_session), "" when none is: the session wisp made for the
+// task, under whatever name you gave it in tmux since.
+func Tagged(key qid.Qid) string { return tmux.SessionWithID(string(key)) }
+
 // Running is every running tmux session's windows in order, by session
 // name: one tmux call. No server running gives an empty map and no error.
 // Output where no window parses is an error.

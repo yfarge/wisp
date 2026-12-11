@@ -28,6 +28,7 @@ import (
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git/gittest"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 var (
@@ -44,6 +45,12 @@ type fakes struct {
 	// during is called inside OpenSession and OpenRepoWindows: what you
 	// do while wisp add opens windows.
 	during func()
+	// tmux makes the windows real, on the test's own server (tmuxServer):
+	// OpenSession starts a session of the task's name, tagged with its id,
+	// with an agent window and a repo:terminal window per repo, as wisp's
+	// command does; OpenRepoWindows opens a repo:terminal window in the
+	// session tagged with the task.
+	tmux bool
 }
 
 func (f *fakes) call(ctx context.Context, format string, args ...any) error {
@@ -80,6 +87,17 @@ func (f *fakes) steps() Steps {
 			if err := f.call(ctx, "open session %s, setup %v", in.Name, repos); err != nil {
 				return err
 			}
+			if f.tmux {
+				if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: in.Name, Window: "agent", Dir: in.Folder,
+					Format: "#{window_id}", ID: string(in.TaskID)}); err != nil {
+					return err
+				}
+				for _, rp := range in.Repos {
+					if _, err := tmux.NewWindow(in.Name, rp.RepoName+":terminal", rp.Path, "#{window_id}"); err != nil {
+						return err
+					}
+				}
+			}
 			if f.during != nil {
 				f.during()
 			}
@@ -88,6 +106,11 @@ func (f *fakes) steps() Steps {
 		OpenRepoWindows: func(ctx context.Context, in Input, repo string, setupRun int64) error {
 			if err := f.call(ctx, "open %s windows in %s", repo, in.Name); err != nil {
 				return err
+			}
+			if f.tmux {
+				if _, err := tmux.NewWindow(session.Tagged(in.TaskID.Qid()), repo+":terminal", in.Folder, "#{window_id}"); err != nil {
+					return err
+				}
 			}
 			if f.during != nil {
 				f.during()
