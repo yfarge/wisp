@@ -36,21 +36,6 @@ const (
 	SourceCheck = "check"
 )
 
-// LatestOf is, as SQL, the id of the agent of the pane whose id is paneID
-// (an SQL expression): its open agent, or when it has none (its task is
-// stopped, or its harness quit), the agent that left the pane last. An
-// agent reopened in a pane keeps its old started_at, so it's ordered by
-// when it ended. Status reads the pane's harness by it. It is the subquery
-// that queries.sql writes out in each of agent's own queries.
-//
-// TODO(Task 58): domain-status's queries.sql gets its own copy of this
-// subquery and status stops calling LatestOf. This function goes then, and
-// a test here checks that agent's copy and status's agree.
-func LatestOf(paneID string) string {
-	return `(SELECT l.id FROM agent l WHERE l.pane_id = ` + paneID + `
-		ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)`
-}
-
 // Current returns the pane's open agent: the one whose ended_at is NULL.
 func Current(st *sqlite.Store, paneID pane.ID) (id ID, ok bool, err error) {
 	return current(st.DB, paneID)
@@ -238,7 +223,7 @@ type Listed struct {
 // composer replaces it in stage 5.
 //
 // The setup_pane rule in its query is also written in domain-status's
-// paneStatus (domain-status/status/status.go): change both together.
+// Panes and Waiting (domain-status/status/queries.sql): change them together.
 func List(st *sqlite.Store) ([]Listed, error) {
 	rows, err := db.New(st.DB).ListedPanes(background)
 	if err != nil {

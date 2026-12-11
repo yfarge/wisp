@@ -1,6 +1,7 @@
 package status
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -11,8 +12,12 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-status/status/internal/db"
 	"wisp/lib/gateway/sqlite"
 )
+
+// Public functions take no context yet; stage 7 threads one through.
+var background = context.Background()
 
 // Status is a pane's status. None means the pane has no agent reporting.
 type Status string
@@ -47,8 +52,8 @@ const Retention = 90 * 24 * time.Hour
 
 // Pane is a pane's row.
 type Pane struct {
-	ID          string // tmux @ws_pane
-	SessionID   string
+	ID          pane.ID // tmux @ws_pane
+	SessionID   qid.Qid
 	TmuxPane    string // %N while live
 	Window      string // tmux window id, @N
 	Agent       string // the pane's agent's harness, or "setup" for a setup window
@@ -62,8 +67,8 @@ type Pane struct {
 // Change is a status report for one pane. SessionID, TmuxPane and Window
 // register the pane if it's new and keep its place current.
 type Change struct {
-	PaneID    string
-	SessionID string
+	PaneID    pane.ID
+	SessionID qid.Qid
 	TmuxPane  string
 	Window    string
 	Agent     string // the harness reporting; the pane's agent is kept by domain-agent
@@ -88,17 +93,16 @@ type Expect struct {
 
 // matches reports whether a stored status and its since are
 // still the ones expected.
-func (e Expect) matches(cur Status, since string) bool {
+func (e Expect) matches(cur Status, since time.Time) bool {
 	if cur != e.Status {
 		return false
 	}
-	at, _ := time.Parse(time.RFC3339Nano, since)
-	return e.Since.IsZero() || at.Equal(e.Since)
+	return e.Since.IsZero() || since.Equal(e.Since)
 }
 
 // Event is one status change.
 type Event struct {
-	PaneID string
+	PaneID pane.ID
 	At     time.Time
 	From   Status
 	To     Status
@@ -176,8 +180,8 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 	// The store begins every transaction immediate, holding the write lock,
 	// so a pane.Register from another process can't add the pane between
 	// this read and the Insert below.
-	var known int
-	err = tx.QueryRow(`SELECT 1 FROM pane WHERE id = ?`, c.PaneID).Scan(&known)
+	q := db.New(tx)
+	_, err = q.PaneRegistered(background, string(c.PaneID))
 	registered := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
@@ -185,22 +189,23 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 
 	o := owner{runID: c.SetupRunID}
 	if o.runID == 0 {
-		id, open, err := agent.CurrentIn(tx, pane.ID(c.PaneID))
+		id, open, err := agent.CurrentIn(tx, c.PaneID)
 		if err != nil {
 			return false, err
 		}
 		if !open {
 			return false, fmt.Errorf("pane %s has no agent to hold its status", c.PaneID)
 		}
-		o.agentID = string(id) // TODO(Task 58): status holds an agent.ID
+		o.agentID = id
 	}
 
-	var cur, reason, since sql.NullString
-	err = tx.QueryRow(`SELECT status, reason, since FROM status WHERE `+o.where(), o.key()).Scan(&cur, &reason, &since)
+	row, err := o.read(q)
+	found := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	if c.Expect != nil && !c.Expect.matches(Status(cur.String), since.String) {
+	cur := fromStatusRow(row)
+	if c.Expect != nil && !c.Expect.matches(cur.status, cur.since) {
 		return false, nil // changed since it was read
 	}
 
@@ -208,78 +213,72 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 		if c.SessionID == "" {
 			return false, fmt.Errorf("pane %s isn't registered", c.PaneID)
 		}
-		if err := pane.Insert(tx, pane.Pane{ID: pane.ID(c.PaneID), SessionID: qid.Qid(c.SessionID), TmuxPane: c.TmuxPane, Window: c.Window}); err != nil {
+		if err := pane.Insert(tx, pane.Pane{ID: c.PaneID, SessionID: c.SessionID, TmuxPane: c.TmuxPane, Window: c.Window}); err != nil {
 			return false, err
 		}
 	}
 	if c.TmuxPane != "" || c.Window != "" {
-		if err := pane.Place(tx, pane.ID(c.PaneID), c.TmuxPane, c.Window); err != nil {
+		if err := pane.Place(tx, c.PaneID, c.TmuxPane, c.Window); err != nil {
 			return false, err
 		}
 	}
 
-	from := Status(cur.String)
-	if from == c.Status && reason.String == c.Reason {
+	from := cur.status
+	if from == c.Status && cur.reason == c.Reason {
 		return false, tx.Commit()
 	}
 
-	now := sqlite.Now()
+	now := time.Now()
+	next := record{owner: o, status: c.Status, reason: c.Reason, since: now, seen: c.Status != Done}
 	switch {
 	case c.Status == None:
-		_, err = tx.Exec(`DELETE FROM status WHERE `+o.where(), o.key())
-	case cur.Valid:
-		_, err = tx.Exec(`UPDATE status SET status = ?, reason = ?, since = ?, seen = ? WHERE `+o.where(),
-			string(c.Status), nullIfEmpty(c.Reason), now, c.Status != Done, o.key())
+		err = o.delete(q)
+	case found:
+		err = o.update(q, next)
 	default:
-		_, err = tx.Exec(`INSERT INTO status (agent_id, setup_run_id, status, reason, since, seen) VALUES (?, ?, ?, ?, ?, ?)`,
-			nullIfEmpty(o.agentID), o.run(), string(c.Status), nullIfEmpty(c.Reason), now, c.Status != Done)
+		err = q.InsertStatus(background, insertParams(next))
 	}
 	if err != nil {
 		return false, err
 	}
-	// The event names the pane's session by its tmux name, read from
-	// session's table, which domain-session owns, until the composer reads
-	// across owners in stage 5.
-	if _, err := tx.Exec(`INSERT INTO status_history (agent_id, setup_run_id, pane_id, task, at, from_status, to_status, reason, origin)
-		VALUES (?, ?, ?, (SELECT s.tmux_name FROM pane p JOIN session s ON s.id = p.session_id WHERE p.id = ?), ?, ?, ?, ?, ?)`,
-		nullIfEmpty(o.agentID), o.run(), c.PaneID, c.PaneID, now,
-		nullIfEmpty(string(from)), nullIfEmpty(string(c.Status)), nullIfEmpty(c.Reason), c.Source); err != nil {
+	e := Event{PaneID: c.PaneID, At: now, From: from, To: c.Status, Reason: c.Reason, Source: c.Source}
+	if err := q.InsertHistory(background, historyParams(o, e)); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
 }
 
-// owner is whose status a change is: an agent's or a setup run's.
+// owner is whose status a change is: an agent's or a setup run's. Each
+// read and write of a status has one query for each.
 type owner struct {
-	agentID string
+	agentID agent.ID
 	runID   int64
 }
 
-func (o owner) where() string {
+func (o owner) read(q *db.Queries) (db.Status, error) {
 	if o.runID != 0 {
-		return `setup_run_id = ?`
+		return q.RunStatus(background, sql.NullInt64{Int64: o.runID, Valid: true})
 	}
-	return `agent_id = ?`
+	return q.AgentStatus(background, filter(string(o.agentID)))
 }
 
-func (o owner) key() any {
+func (o owner) update(q *db.Queries, r record) error {
 	if o.runID != 0 {
-		return o.runID
+		return q.UpdateRunStatus(background, updateRunParams(r))
 	}
-	return o.agentID
+	return q.UpdateAgentStatus(background, updateAgentParams(r))
 }
 
-// run is the setup run's id, or NULL for an agent's status.
-func (o owner) run() any {
-	if o.runID == 0 {
-		return nil
+func (o owner) delete(q *db.Queries) error {
+	if o.runID != 0 {
+		return q.DeleteRunStatus(background, sql.NullInt64{Int64: o.runID, Valid: true})
 	}
-	return o.runID
+	return q.DeleteAgentStatus(background, filter(string(o.agentID)))
 }
 
 // Seen marks a done pane idle once you've looked at it. needs you stays:
 // only answering clears it.
-func Seen(st *sqlite.Store, paneID string) (bool, error) {
+func Seen(st *sqlite.Store, paneID pane.ID) (bool, error) {
 	p, err := Get(st, paneID)
 	if err != nil || p == nil || p.Status != Done {
 		return false, err
@@ -289,17 +288,16 @@ func Seen(st *sqlite.Store, paneID string) (bool, error) {
 }
 
 // Get reads a pane, or nil when it isn't registered.
-func Get(st *sqlite.Store, paneID string) (*Pane, error) {
-	ps, err := query(st, `WHERE p.id = ?`, paneID)
-	if err != nil || len(ps) == 0 {
-		return nil, err
-	}
-	return ps[0], nil
+func Get(st *sqlite.Store, paneID pane.ID) (*Pane, error) {
+	return first(panes(st, db.PanesParams{ID: nullPane(paneID)}))
 }
 
 // ByTmuxPane finds the live pane with tmux id %N, or nil.
 func ByTmuxPane(st *sqlite.Store, tmuxPane string) (*Pane, error) {
-	ps, err := query(st, `WHERE p.tmux_pane = ?`, tmuxPane)
+	return first(panes(st, db.PanesParams{TmuxPane: filter(tmuxPane)}))
+}
+
+func first(ps []*Pane, err error) (*Pane, error) {
 	if err != nil || len(ps) == 0 {
 		return nil, err
 	}
@@ -308,21 +306,21 @@ func ByTmuxPane(st *sqlite.Store, tmuxPane string) (*Pane, error) {
 
 // Live lists the panes that have a status.
 func Live(st *sqlite.Store) ([]*Pane, error) {
-	return query(st, `WHERE ps.status IS NOT NULL`)
+	return panes(st, db.PanesParams{WithStatus: true})
 }
 
 // Placed lists the panes recorded at a tmux %N, with a status or not.
 func Placed(st *sqlite.Store) ([]*Pane, error) {
-	return query(st, `WHERE p.tmux_pane IS NOT NULL`)
+	return panes(st, db.PanesParams{Placed: true})
 }
 
 // SessionPanes lists a session's panes.
-func SessionPanes(st *sqlite.Store, sessionID string) ([]*Pane, error) {
-	return query(st, `WHERE p.session_id = ?`, sessionID)
+func SessionPanes(st *sqlite.Store, sessionID qid.Qid) ([]*Pane, error) {
+	return panes(st, db.PanesParams{SessionID: filter(string(sessionID))})
 }
 
 // Detach forgets a pane's tmux place (it's gone) and clears its status.
-func Detach(st *sqlite.Store, paneID, source string) error {
+func Detach(st *sqlite.Store, paneID pane.ID, source string) error {
 	p, err := Get(st, paneID)
 	if err != nil {
 		return err
@@ -332,65 +330,27 @@ func Detach(st *sqlite.Store, paneID, source string) error {
 			return err
 		}
 	}
-	return pane.Forget(st, pane.ID(paneID))
+	return pane.Forget(st, paneID)
 }
 
-// paneStatus is SQL, two common table expressions, for the status each
-// pane shows. setup_pane is each setup window's pane and its latest setup
-// run, the newest run recorded in the pane. pane_status is a pane's status:
-// its open agent's, or for a pane with no open agent, its latest setup
-// run's. status reads agent's and setup_run's tables by joins for it until
-// the composer reads across owners in stage 5. The setup_pane rule is also
-// written in domain-agent's List (domain-agent/agent/records.go): change
-// both together.
-const paneStatus = `setup_pane AS (
-		SELECT pane_id, MAX(id) AS run_id FROM setup_run
-		WHERE pane_id IS NOT NULL GROUP BY pane_id),
-	pane_status AS (
-		SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
-		FROM status s JOIN agent a ON a.id = s.agent_id
-		WHERE a.ended_at IS NULL
-		UNION ALL
-		SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
-		FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
-		WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))`
-
-// query reads panes (p) and their statuses (ps). A pane's Agent is its
-// agent's harness: the open agent's, else the one that left the pane last.
-// A setup window has no agent; its setup runs name it.
-func query(st *sqlite.Store, where string, args ...any) ([]*Pane, error) {
-	rows, err := st.DB.Query(`WITH `+paneStatus+`
-		SELECT p.id, COALESCE(p.session_id, ''), COALESCE(p.tmux_pane, ''), COALESCE(p.window, ''),
-			COALESCE(
-				(SELECT harness FROM agent WHERE id = `+agent.LatestOf("p.id")+`),
-				CASE WHEN sp.pane_id IS NOT NULL THEN 'setup' END,
-				''),
-			COALESCE(ps.status, ''), COALESCE(ps.reason, ''), COALESCE(ps.since, ''), COALESCE(ps.seen, 1),
-			COALESCE(ps.setup_run_id, 0)
-		FROM pane p
-		LEFT JOIN pane_status ps ON ps.pane_id = p.id
-		LEFT JOIN setup_pane sp ON sp.pane_id = p.id `+where+`
-		ORDER BY p.rowid`, args...)
+// panes reads the panes that pass f's filters, with their statuses, in the
+// order they were registered. It reads pane, agent and setup_run rows by
+// joins until the composer (stage 5).
+func panes(st *sqlite.Store, f db.PanesParams) ([]*Pane, error) {
+	rows, err := db.New(st.DB).Panes(background, f)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []*Pane
-	for rows.Next() {
-		var p Pane
-		var since string
-		if err := rows.Scan(&p.ID, &p.SessionID, &p.TmuxPane, &p.Window, &p.Agent, &p.Status, &p.Reason, &since, &p.Seen, &p.SetupRunID); err != nil {
-			return nil, err
-		}
-		p.StatusSince, _ = time.Parse(time.RFC3339Nano, since)
-		out = append(out, &p)
+	for _, r := range rows {
+		out = append(out, fromPaneRow(r))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // WindowIcon is the icon of a window's most urgent pane.
 func WindowIcon(st *sqlite.Store, window string) (string, error) {
-	ps, err := query(st, `WHERE p.window = ? AND p.tmux_pane IS NOT NULL`, window)
+	ps, err := panes(st, db.PanesParams{Window: filter(window), Placed: true})
 	if err != nil {
 		return "", err
 	}
@@ -418,25 +378,14 @@ type Entry struct {
 // session's table, which domain-session owns, until the composer reads
 // across owners in stage 5.
 func Queue(st *sqlite.Store) ([]Entry, error) {
-	rows, err := st.DB.Query(`WITH ` + paneStatus + `
-		SELECT s.tmux_name, ps.status, COALESCE(ps.reason, ''), ps.since, p.tmux_pane
-		FROM pane_status ps JOIN pane p ON p.id = ps.pane_id JOIN session s ON s.id = p.session_id
-		WHERE ps.status IN ('needs_you', 'done') AND p.tmux_pane IS NOT NULL
-		ORDER BY ps.since`)
+	rows, err := db.New(st.DB).Waiting(background)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	bySession := map[string]*Entry{}
 	var order []string
-	for rows.Next() {
-		var e Entry
-		var since string
-		if err := rows.Scan(&e.Session, &e.Status, &e.Reason, &since, &e.TmuxPane); err != nil {
-			return nil, err
-		}
-		e.Since, _ = time.Parse(time.RFC3339Nano, since)
-		e.Count = 1
+	for _, r := range rows {
+		e := fromWaitingRow(r)
 		cur, ok := bySession[e.Session]
 		switch {
 		case !ok:
@@ -447,9 +396,6 @@ func Queue(st *sqlite.Store) ([]Entry, error) {
 		case e.Status == cur.Status:
 			cur.Count++
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	out := make([]Entry, 0, len(order))
 	for _, s := range order {
@@ -470,57 +416,54 @@ func Queue(st *sqlite.Store) ([]Entry, error) {
 // latest setup run's rows in it, and a pane with neither the rows recorded
 // in it. A run's rows are also matched by pane: a run's id is freed when
 // its worktree is removed, and the history of the run that had it stays.
-func Events(st *sqlite.Store, paneID string, limit int) ([]Event, error) {
-	key, args := `pane_id = ?`, []any{paneID}
-	var agentID sql.NullString
-	if err := st.DB.QueryRow(`SELECT `+agent.LatestOf("?"), paneID).Scan(&agentID); err != nil {
-		return nil, err
-	}
-	if agentID.Valid {
-		key, args = `agent_id = ?`, []any{agentID.String}
-	} else {
-		// status reads setup_run's table, which domain-setup owns, until
-		// the composer reads across owners in stage 5.
-		var run int64
-		err := st.DB.QueryRow(`SELECT id FROM setup_run WHERE pane_id = ? ORDER BY id DESC LIMIT 1`, paneID).Scan(&run)
-		switch {
-		case err == nil:
-			key, args = `setup_run_id = ? AND pane_id = ?`, []any{run, paneID}
-		case !errors.Is(err, sql.ErrNoRows):
-			return nil, err
-		}
-	}
-	rows, err := st.DB.Query(`SELECT COALESCE(pane_id, ''), at, COALESCE(from_status, ''), COALESCE(to_status, ''),
-		COALESCE(reason, ''), origin FROM status_history WHERE `+key+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
+//
+// A setup window's latest run is the one with the highest id, as the
+// status it shows: setup_pane in queries.sql.
+func Events(st *sqlite.Store, paneID pane.ID, limit int) ([]Event, error) {
+	q := db.New(st.DB)
+	rows, err := history(q, paneID, int64(limit))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []Event
-	for rows.Next() {
-		var e Event
-		var at string
-		if err := rows.Scan(&e.PaneID, &at, &e.From, &e.To, &e.Reason, &e.Source); err != nil {
-			return nil, err
-		}
-		e.At, _ = time.Parse(time.RFC3339Nano, at)
-		out = append(out, e)
+	for _, r := range rows {
+		out = append(out, fromHistoryRow(r))
 	}
-	return out, rows.Err()
+	return out, nil
+}
+
+// history reads a pane's history rows: its latest agent's, else its latest
+// setup run's in it, else the rows recorded in it. It reads agent's and
+// setup_run's tables until the composer (stage 5).
+func history(q *db.Queries, paneID pane.ID, limit int64) ([]db.StatusHistory, error) {
+	agentID, err := q.LatestAgentOfPane(background, nullPane(paneID))
+	switch {
+	case err == nil:
+		return q.HistoryOfAgent(background, db.HistoryOfAgentParams{AgentID: filter(agentID), MaxRows: limit})
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
+	run, err := q.LatestRunOfPane(background, nullPane(paneID))
+	switch {
+	case err == nil:
+		return q.HistoryOfRun(background, db.HistoryOfRunParams{
+			SetupRunID: sql.NullInt64{Int64: run, Valid: true}, PaneID: nullPane(paneID), MaxRows: limit})
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
+	return q.HistoryOfPane(background, db.HistoryOfPaneParams{PaneID: nullPane(paneID), MaxRows: limit})
 }
 
 // LastUsed is when a pane's agent last reported through a hook or you last
 // looked at the pane, from the history of the last Retention; zero when
 // neither happened. Unlike a status's since it isn't moved by the check,
 // which clears every pane's status when tmux dies.
-func LastUsed(st *sqlite.Store, paneID string) time.Time {
-	var at sql.NullString
-	if err := st.DB.QueryRow(`SELECT MAX(at) FROM status_history WHERE pane_id = ? AND origin IN (?, ?)`,
-		paneID, SourceHook, SourceFocus).Scan(&at); err != nil {
-		return time.Time{} // unreadable counts as never used
+func LastUsed(st *sqlite.Store, paneID pane.ID) time.Time {
+	at, err := db.New(st.DB).LastUsed(background, db.LastUsedParams{PaneID: nullPane(paneID), Hook: SourceHook, Focus: SourceFocus})
+	if err != nil {
+		return time.Time{} // none, or unreadable, counts as never used
 	}
-	t, _ := time.Parse(time.RFC3339Nano, at.String)
-	return t
+	return sqlite.Time(sqlite.NullText(at))
 }
 
 // ClearEarlierRuns deletes the statuses of the setup runs of runID's
@@ -529,16 +472,12 @@ func LastUsed(st *sqlite.Store, paneID string) time.Time {
 // setup_run's table, which domain-setup owns, until the composer reads
 // across owners in stage 5.
 func ClearEarlierRuns(st *sqlite.Store, runID int64) error {
-	_, err := st.DB.Exec(`DELETE FROM status WHERE setup_run_id IN (
-		SELECT id FROM setup_run
-		WHERE worktree_id = (SELECT worktree_id FROM setup_run WHERE id = ?) AND id < ?)`, runID, runID)
-	return err
+	return db.New(st.DB).ClearEarlierRuns(background, runID)
 }
 
 // PruneEvents deletes status history older than Retention.
 func PruneEvents(st *sqlite.Store, now time.Time) error {
-	_, err := st.DB.Exec(`DELETE FROM status_history WHERE at < ?`, sqlite.Stamp(now.Add(-Retention)))
-	return err
+	return db.New(st.DB).PruneHistory(background, sqlite.Stamp(now.Add(-Retention)))
 }
 
 // Describe is a status in words, for wisp explain and the picker.
@@ -553,11 +492,4 @@ func Describe(s Status, reason string) string {
 		return "needs you"
 	}
 	return strings.ReplaceAll(string(s), "_", " ")
-}
-
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }

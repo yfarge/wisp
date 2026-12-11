@@ -45,7 +45,7 @@ func TestMigrateChecksAgainForAgentsBeforeStoppingASession(t *testing.T) {
 	if _, err := agent.Start(st, domainpane.ID(fakePane(1)), tk.ID.Qid(), "claude", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := status.Set(st, status.Change{PaneID: fakePane(1), Status: status.Working, Source: status.SourceHook}); err != nil {
+	if _, err := status.Set(st, status.Change{PaneID: domainpane.ID(fakePane(1)), Status: status.Working, Source: status.SourceHook}); err != nil {
 		t.Fatal(err)
 	}
 

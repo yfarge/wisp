@@ -182,7 +182,7 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 			return false, err // a pane with no agent has no status to clear
 		}
 	}
-	c.PaneID, c.SessionID, c.TmuxPane, c.Window = p.WsPane, p.WsSession, p.ID, p.Window
+	c.PaneID, c.SessionID, c.TmuxPane, c.Window = pane.ID(p.WsPane), qid.Qid(p.WsSession), p.ID, p.Window
 	if c.Status == status.Done && p.Looking {
 		c.Status = status.Idle // you watched it finish
 	}
@@ -193,7 +193,7 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 	logErr("touching task "+p.WsSession, touchTask(st, task.ID(p.WsSession), time.Now()))
 	refreshIcon(st, p.Window)
 	if notifyChange && (c.Status == status.NeedsYou || c.Status == status.Done) {
-		if cur, err := status.Get(st, p.WsPane); err == nil && cur != nil {
+		if cur, err := status.Get(st, pane.ID(p.WsPane)); err == nil && cur != nil {
 			spawnNotify(p.WsPane, cur.StatusSince)
 		}
 	}
@@ -237,7 +237,7 @@ func markSeen(st *sqlite.Store, target string) {
 		return
 	}
 	logErr("touching task "+p.WsSession, touchTask(st, task.ID(p.WsSession), time.Now())) // a focus is activity
-	if changed, _ := status.Seen(st, p.WsPane); changed {
+	if changed, _ := status.Seen(st, pane.ID(p.WsPane)); changed {
 		refreshIcon(st, p.Window)
 	}
 }
@@ -376,7 +376,7 @@ func RunNotify(args []string) {
 	if err != nil || paneID == "" {
 		return // it's gone
 	}
-	p, err := status.Get(st, paneID)
+	p, err := status.Get(st, pane.ID(paneID))
 	if err != nil || p == nil || sqlite.Stamp(p.StatusSince) != args[1] || p.TmuxPane == "" {
 		return // it changed since, or it's gone
 	}
@@ -388,7 +388,7 @@ func RunNotify(args []string) {
 		return
 	}
 	msg := status.Describe(p.Status, p.Reason)
-	if a, err := agent.Get(st, pane.ID(p.ID)); err == nil && a.Title != "" {
+	if a, err := agent.Get(st, p.ID); err == nil && a.Title != "" {
 		msg += " · " + a.Title
 	}
 	logErr("notifying", notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)}))
@@ -499,13 +499,13 @@ func check(st *sqlite.Store, now time.Time) {
 	// Only an agent started by now ends, not one started in the pane since
 	// tmux was listed.
 	detach := func(row *status.Pane) {
-		logErr("detaching pane "+row.ID, status.Detach(st, row.ID, status.SourceCheck))
-		logErr("ending the agent of "+row.ID, agent.End(st, pane.ID(row.ID), now))
+		logErr("detaching pane "+string(row.ID), status.Detach(st, row.ID, status.SourceCheck))
+		logErr("ending the agent of "+string(row.ID), agent.End(st, row.ID, now))
 		refreshIcon(st, row.Window)
 	}
 	placed, _ := status.Placed(st)
 	for _, row := range placed {
-		if lp, ok := live[row.TmuxPane]; !ok || lp.WsPane != row.ID {
+		if lp, ok := live[row.TmuxPane]; !ok || lp.WsPane != string(row.ID) {
 			detach(row)
 		}
 	}
@@ -514,7 +514,7 @@ func check(st *sqlite.Store, now time.Time) {
 	seen := map[string]bool{}
 	for _, row := range known {
 		lp, ok := live[row.TmuxPane]
-		if !ok || lp.WsPane != row.ID {
+		if !ok || lp.WsPane != string(row.ID) {
 			detach(row)
 			continue
 		}
@@ -522,7 +522,7 @@ func check(st *sqlite.Store, now time.Time) {
 		if lp.Window != row.Window {
 			// Moved to another window (break-pane, join-pane), which fires no
 			// hook wisp listens to: its icon goes along.
-			logErr("moving pane "+row.ID, pane.Register(st, pane.Pane{ID: pane.ID(row.ID), SessionID: qid.Qid(row.SessionID), TmuxPane: lp.ID, Window: lp.Window}))
+			logErr("moving pane "+string(row.ID), pane.Register(st, pane.Pane{ID: row.ID, SessionID: row.SessionID, TmuxPane: lp.ID, Window: lp.Window}))
 			refreshIcon(st, row.Window)
 			refreshIcon(st, lp.Window)
 		}
@@ -539,7 +539,7 @@ func check(st *sqlite.Store, now time.Time) {
 			changed, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
 			logErr("clearing pane "+lp.ID, err)
 			if changed {
-				logErr("ending the agent of "+row.ID, agent.End(st, pane.ID(row.ID), read.Since))
+				logErr("ending the agent of "+string(row.ID), agent.End(st, row.ID, read.Since))
 			}
 			continue
 		}
@@ -657,15 +657,15 @@ func RunExplain(args []string) {
 		}
 	default:
 		// People see a pane's display id: it names the pane as its qid does.
-		id := arg
+		id, _ := qid.ParseOf[qid.Pane](arg)
 		if byDisplay, _ := pane.ByDisplayID(st.DB, arg); byDisplay != "" {
-			id = string(byDisplay)
+			id = byDisplay
 		}
 		if p, _ := status.Get(st, id); p != nil {
 			panes = append(panes, p)
 		} else {
 			t := mustTarget(st, loadConfig(), arg)
-			panes, _ = status.SessionPanes(st, string(t.Task.ID))
+			panes, _ = status.SessionPanes(st, t.Task.ID.Qid())
 		}
 	}
 	if len(panes) == 0 {
@@ -680,7 +680,7 @@ func RunExplain(args []string) {
 		if agent == "" {
 			agent = "no agent"
 		}
-		fmt.Printf("pane %s (%s, window %s, %s): %s", qid.Qid(p.ID).DisplayID(), where, p.Window, agent, status.Describe(p.Status, p.Reason))
+		fmt.Printf("pane %s (%s, window %s, %s): %s", p.ID.DisplayID(), where, p.Window, agent, status.Describe(p.Status, p.Reason))
 		if !p.StatusSince.IsZero() {
 			fmt.Printf(" since %s", p.StatusSince.Local().Format("Jan 2 15:04:05"))
 		}

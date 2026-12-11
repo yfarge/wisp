@@ -258,7 +258,7 @@ func twoConversations(t *testing.T) (st *sqlite.Store, restoring string, w *task
 			t.Fatal(err)
 		}
 	}
-	if _, err := status.Set(st, status.Change{PaneID: fakePane(2), Status: status.Working, Source: status.SourceHook}); err != nil {
+	if _, err := status.Set(st, status.Change{PaneID: pane.ID(fakePane(2)), Status: status.Working, Source: status.SourceHook}); err != nil {
 		t.Fatal(err)
 	}
 	return st, fakePane(1), &task.Worktree{TaskID: task.ID(s2)}

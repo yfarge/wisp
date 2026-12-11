@@ -97,8 +97,9 @@ SELECT id FROM agent WHERE pane_id = ?1 AND ended_at IS NULL
 // it has none (its task is stopped, or its harness quit), the agent that
 // left the pane last. An agent reopened in a pane keeps its old started_at,
 // so it is ordered by when it ended. The subquery is written out in each
-// query, and LatestOf in records.go is the same one for domain-status to
-// splice in.
+// query. domain-status's queries.sql has copies of it, which read agent's
+// table until the composer (stage 5). TestEveryLatestAgentSubqueryIsTheSame
+// checks that every copy, here and there, is the same: change them together.
 func (q *Queries) CurrentAgent(ctx context.Context, paneID sql.NullString) (string, error) {
 	row := q.db.QueryRowContext(ctx, currentAgent, paneID)
 	var id string
@@ -237,7 +238,7 @@ type ListedPanesRow struct {
 	Status                string
 	Reason                sql.NullString
 	Since                 string
-	Seen                  int64
+	Seen                  bool
 	ConversationSessionID sql.NullString
 	TranscriptPath        sql.NullString
 	Name                  sql.NullString
@@ -251,7 +252,7 @@ type ListedPanesRow struct {
 // agent, its latest setup run's, the newest run recorded in the pane. This
 // reads pane, agent, conversation, status and setup_run across their owners
 // until the composer replaces it in stage 5. The setup_pane rule is also
-// written in domain-status's paneStatus: change both together.
+// written in domain-status's Panes and Waiting: change them together.
 func (q *Queries) ListedPanes(ctx context.Context) ([]ListedPanesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listedPanes)
 	if err != nil {

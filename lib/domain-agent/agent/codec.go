@@ -73,7 +73,7 @@ func listedFromRow(r db.ListedPanesRow) Listed {
 	return Listed{
 		ID: pane.ID(r.ID), SessionID: qid.Qid(r.SessionID), TmuxPane: sqlite.Text(r.TmuxPane),
 		Window: sqlite.Text(r.Window), Agent: r.Harness, Status: r.Status, Reason: sqlite.Text(r.Reason),
-		StatusSince: sqlite.Time(sqlite.NullText(r.Since)), Seen: r.Seen != 0,
+		StatusSince: sqlite.Time(sqlite.NullText(r.Since)), Seen: r.Seen,
 		Info: Info{
 			SessionID: sqlite.Text(r.ConversationSessionID), TranscriptPath: sqlite.Text(r.TranscriptPath),
 			Title: sqlite.Text(r.Name), Recap: sqlite.Text(r.Recap), RecapAt: sqlite.Time(r.RecapAt),

@@ -639,10 +639,10 @@ func runningSession(w *task.Worktree) string {
 func liveAgentStatuses(st *sqlite.Store) func(*task.Worktree) []string {
 	isLive := liveTest(st)
 	return func(w *task.Worktree) []string {
-		panes, _ := status.SessionPanes(st, string(w.TaskID))
+		panes, _ := status.SessionPanes(st, w.TaskID.Qid())
 		var out []string
 		for _, p := range panes {
-			if p.Status != status.None && isLive(agent.Resume{PaneID: pane.ID(p.ID), TmuxPane: p.TmuxPane}) {
+			if p.Status != status.None && isLive(agent.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}) {
 				out = append(out, string(p.Status))
 			}
 		}

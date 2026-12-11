@@ -283,8 +283,8 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hook := func(pane string, s status.Status) {
-		if _, err := status.Set(st, status.Change{PaneID: pane, Status: s, Source: status.SourceHook}); err != nil {
+	hook := func(paneID string, s status.Status) {
+		if _, err := status.Set(st, status.Change{PaneID: pane.ID(paneID), Status: s, Source: status.SourceHook}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -295,10 +295,10 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	record(p2, s1, "c")
 	hook(p1, status.Working)
 	hook(p2, status.Working)
-	if err := status.Detach(st, p2, status.SourceCheck); err != nil {
+	if err := status.Detach(st, pane.ID(p2), status.SourceCheck); err != nil {
 		t.Fatal(err)
 	}
-	if err := status.Detach(st, p1, status.SourceCheck); err != nil {
+	if err := status.Detach(st, pane.ID(p1), status.SourceCheck); err != nil {
 		t.Fatal(err)
 	}
 	// p3 (being restored) and p4 (running now, in s2) share conversation d.

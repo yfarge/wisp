@@ -90,6 +90,15 @@ sql:
         out: lib/domain-agent/conversation/internal/db
         emit_empty_slices: true
         omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-status/status/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-status/status/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
 overrides:
   go:
     overrides:
@@ -105,4 +114,6 @@ overrides:
       - column: "*.migrate_rebuild"
         go_type: bool
       - column: "*.migrate_finish"
+        go_type: bool
+      - column: "*.seen"
         go_type: bool

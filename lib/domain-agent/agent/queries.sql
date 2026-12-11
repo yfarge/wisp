@@ -5,8 +5,9 @@
 -- it has none (its task is stopped, or its harness quit), the agent that
 -- left the pane last. An agent reopened in a pane keeps its old started_at,
 -- so it is ordered by when it ended. The subquery is written out in each
--- query, and LatestOf in records.go is the same one for domain-status to
--- splice in.
+-- query. domain-status's queries.sql has copies of it, which read agent's
+-- table until the composer (stage 5). TestEveryLatestAgentSubqueryIsTheSame
+-- checks that every copy, here and there, is the same: change them together.
 
 -- name: CurrentAgent :one
 SELECT id FROM agent WHERE pane_id = sqlc.arg(pane_id) AND ended_at IS NULL;
@@ -107,7 +108,7 @@ WHERE a.resume_command IS NOT NULL AND p.session_id = sqlc.arg(session_id);
 -- agent, its latest setup run's, the newest run recorded in the pane. This
 -- reads pane, agent, conversation, status and setup_run across their owners
 -- until the composer replaces it in stage 5. The setup_pane rule is also
--- written in domain-status's paneStatus: change both together.
+-- written in domain-status's Panes and Waiting: change them together.
 -- name: ListedPanes :many
 WITH setup_pane AS (
   SELECT pane_id, MAX(id) AS run_id FROM setup_run

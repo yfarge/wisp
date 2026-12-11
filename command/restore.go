@@ -357,7 +357,7 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 					rec.TranscriptGone = true
 				}
 			}
-			rec.Active = status.LastUsed(st, string(r.PaneID))
+			rec.Active = status.LastUsed(st, r.PaneID)
 			recs[string(r.PaneID)] = rec
 			list = append(list, rec)
 		}
