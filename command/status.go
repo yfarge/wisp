@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
@@ -379,11 +380,11 @@ func spawnNotify() {
 //
 // Agents may run it: a status change starts it, and Claude Code's hooks
 // report the agent's status as the agent. Stage 7's caller check scopes it.
-func RunNotify(args []string) {
+func RunNotify(args []string) error {
 	time.Sleep(notify.Delay)
 	st, err := quietStore()
 	if err != nil {
-		return
+		return nil // a background command: it has no one to tell
 	}
 	defer st.Close()
 	look := func(tmuxPane string) (string, bool, error) {
@@ -391,6 +392,7 @@ func RunNotify(args []string) {
 		return p.Session, p.Looking, err
 	}
 	logErr("notifying", notify.Deliver(st, time.Now(), look, channel.New(desktop.New(gwnotify.FromEnv()))))
+	return nil
 }
 
 // RunStatusLine is `wisp status-line`, which tmux runs on every status-bar
@@ -398,19 +400,20 @@ func RunNotify(args []string) {
 // then prints the sessions waiting on you. Agents may run it: it only
 // brings statuses in line with Claude's own view. Stage 7's caller check
 // scopes it.
-func RunStatusLine(args []string) {
+func RunStatusLine(args []string) error {
 	st, err := quietStore()
 	if err != nil {
-		return
+		return nil // tmux draws this on every redraw: no errors in the bar
 	}
 	defer st.Close()
 	check(st, time.Now())
 	keepRestore(st)
 	q, err := status.Queue(st)
 	if err != nil {
-		return
+		return nil
 	}
 	fmt.Print(queueLine(q))
+	return nil
 }
 
 // queueLine renders the queue for the status bar, at most five sessions.
@@ -594,34 +597,38 @@ func claudeAgents() ([]claude.Agent, bool) {
 // RunJump is `wisp jump` (prefix + N): switch to the pane waiting longest.
 // It's the user's: prefix + N runs it without CLAUDECODE, so a tmux server
 // started under Claude Code doesn't make it an agent's.
-func RunJump(args []string) {
-	refuseAgent(caller(), "pane", "jump", policycheck.Facts{})
+func RunJump(args []string) error {
+	if err := refuseAgent(caller(), "pane", "jump", policycheck.Facts{}); err != nil {
+		return err
+	}
 	st, err := quietStore()
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	defer st.Close()
 	q, err := status.Queue(st)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if len(q) == 0 {
 		_ = tmux.ShowMessage("wisp: nothing is waiting on you") // cosmetic
-		return
+		return nil
 	}
-	if err := goToPane(q[0].TmuxPane); err != nil {
-		fatal("%v", err)
-	}
+	return goToPane(q[0].TmuxPane)
 }
+
+const explainUsage = "usage: wisp explain <task | %N | pane id>"
 
 // RunExplain is `wisp explain <task | %N | pane id>`: a pane's recent status
 // events and where they came from, for a status that looks wrong.
-func RunExplain(args []string) {
+func RunExplain(args []string) error {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: wisp explain <task | %N | pane id>")
-		os.Exit(1)
+		return errs.UsageText(explainUsage)
 	}
-	st := openStore()
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
 
 	var panes []*status.Pane
@@ -640,12 +647,19 @@ func RunExplain(args []string) {
 		if p, _ := status.Get(st, id); p != nil {
 			panes = append(panes, p)
 		} else {
-			t := mustTarget(st, loadConfig(), arg)
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			t, err := lookupTarget(st, cfg, arg)
+			if err != nil {
+				return err
+			}
 			panes, _ = status.SessionPanes(st, t.Task.ID.Qid())
 		}
 	}
 	if len(panes) == 0 {
-		fatal("no panes recorded for %s", arg)
+		return errs.New(errs.NotFound, "no panes recorded for %s", arg)
 	}
 	for _, p := range panes {
 		where := p.TmuxPane
@@ -667,6 +681,7 @@ func RunExplain(args []string) {
 				status.Describe(e.From, ""), status.Describe(e.To, e.Reason))
 		}
 	}
+	return nil
 }
 
 // RunTmuxInit is `wisp tmux-init`, run from tmux.conf with
@@ -677,48 +692,66 @@ func RunExplain(args []string) {
 // It's safe to run again. Agents may run it: it sets only wisp's own fixed
 // hooks and keys, and refusing it would stop tmux setting up on a server
 // started under Claude Code.
-func RunTmuxInit(args []string) {
+func RunTmuxInit(args []string) error {
 	if cfg, err := config.Load(); err == nil {
 		startPurge(cfg) // finishes deletions a remove left unfinished
 	}
 	ws := shellQuote(process.Self())
-	must := func(err error) {
-		if err != nil {
-			fatal("%v", err)
-		}
+	option := func(name, value string) func() error {
+		return func() error { return tmux.SetGlobalOption(name, value) }
 	}
-	must(tmux.SetGlobalOption("focus-events", "on"))
-	must(tmux.SetGlobalOption("status-interval", "5"))
-	must(tmux.SetGlobalHook("after-new-window[90]", `run-shell -b "`+ws+` pane register #{pane_id}"`))
-	must(tmux.SetGlobalHook("after-split-window[90]", `run-shell -b "`+ws+` pane register #{pane_id}"`))
-	must(tmux.SetGlobalHook("pane-focus-in[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
-	must(tmux.SetGlobalHook("client-session-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
-	must(tmux.SetGlobalHook("session-window-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`))
-	must(tmux.BindRunShell("N", "env -u CLAUDECODE "+ws+" jump"))
+	hook := func(name, command string) func() error {
+		return func() error { return tmux.SetGlobalHook(name, command) }
+	}
+	// The steps run in order, and the first failure stops them.
+	steps := []func() error{
+		option("focus-events", "on"),
+		option("status-interval", "5"),
+		hook("after-new-window[90]", `run-shell -b "`+ws+` pane register #{pane_id}"`),
+		hook("after-split-window[90]", `run-shell -b "`+ws+` pane register #{pane_id}"`),
+		hook("pane-focus-in[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
+		hook("client-session-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
+		hook("session-window-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
+		func() error { return tmux.BindRunShell("N", "env -u CLAUDECODE "+ws+" jump") },
+	}
 	// Snapshots are saved at once when windows and panes come, go or are
 	// renamed; the 5-second check catches the rest.
 	for _, h := range []string{"after-new-window", "after-split-window", "after-kill-pane", "pane-exited", "window-renamed", "window-unlinked", "after-select-layout"} {
-		must(tmux.SetGlobalHook(h+"[91]", `run-shell -b "`+ws+` snapshot"`))
+		steps = append(steps, hook(h+"[91]", `run-shell -b "`+ws+` snapshot"`))
 	}
 	const icon = "#{?@ws_icon,#{@ws_icon} ,}"
 	for _, opt := range []string{"window-status-format", "window-status-current-format"} {
-		cur, _ := tmux.ShowGlobalOption(opt)
-		if !strings.Contains(cur, "@ws_icon") {
-			must(tmux.SetGlobalOption(opt, icon+cur))
+		steps = append(steps, func() error {
+			cur, _ := tmux.ShowGlobalOption(opt)
+			if strings.Contains(cur, "@ws_icon") {
+				return nil
+			}
+			return tmux.SetGlobalOption(opt, icon+cur)
+		})
+	}
+	steps = append(steps,
+		func() error {
+			right, _ := tmux.ShowGlobalOption("status-right")
+			if strings.Contains(right, "status-line") {
+				return nil
+			}
+			return tmux.SetGlobalOption("status-right", "#("+ws+" status-line)"+right)
+		},
+		func() error {
+			if n, _ := tmux.ShowGlobalOption("status-right-length"); atoi(n) < 120 {
+				return tmux.SetGlobalOption("status-right-length", "120")
+			}
+			return nil
+		},
+	)
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
 		}
-	}
-	right, _ := tmux.ShowGlobalOption("status-right")
-	if !strings.Contains(right, "status-line") {
-		must(tmux.SetGlobalOption("status-right", "#("+ws+" status-line)"+right))
-	}
-	if n, _ := tmux.ShowGlobalOption("status-right-length"); atoi(n) < 120 {
-		must(tmux.SetGlobalOption("status-right-length", "120"))
 	}
 	replaceForeignPicker()
 	removeOldPicker()
-	if err := tmux.Source(pickBinding(ws)); err != nil {
-		fatal("%v", err)
-	}
+	return tmux.Source(pickBinding(ws))
 }
 
 func atoi(s string) int {

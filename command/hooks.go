@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/process"
 	"wisp/skill"
@@ -32,26 +33,32 @@ var claudeHooks = []struct{ event, matcher string }{
 // ourHook marks the hook commands wisp installed.
 const ourHook = " hook claude "
 
+const installHooksUsage = "usage: wisp install-hooks [--remove]"
+
 // RunInstallHooks handles `wisp install-hooks [--remove]`: it adds wisp's
 // status hooks to Claude Code's user settings, or takes them out.
-func RunInstallHooks(args []string) {
+func RunInstallHooks(args []string) error {
 	remove := false
 	for _, a := range args {
 		if a != "--remove" {
-			fmt.Fprintln(os.Stderr, "usage: wisp install-hooks [--remove]")
-			os.Exit(1)
+			return errs.UsageText(installHooksUsage)
 		}
 		remove = true
 	}
-	refuseAgent(caller(), "hooks", "install", policycheck.Facts{})
-	path := claudeSettingsPath()
+	if err := refuseAgent(caller(), "hooks", "install", policycheck.Facts{}); err != nil {
+		return err
+	}
+	path, err := claudeSettingsPath()
+	if err != nil {
+		return err
+	}
 	old, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		fatal("%v", err)
+		return err
 	}
 	updated, err := installHooks(old, process.Self(), remove)
 	if err != nil {
-		fatal("%s: %v", path, err)
+		return errs.New(errs.Internal, "%s: %w", path, err)
 	}
 	// What happened to the skill, said after the settings' lines.
 	skillLine := ""
@@ -82,32 +89,34 @@ func RunInstallHooks(args []string) {
 			trustLine = "wisp: Claude Code now trusts " + dir + ", so new tasks' agents start without the trust prompt"
 		}
 	}
-	defer func() {
+	// The skill and trust lines are said only when the command succeeds.
+	sayRest := func() {
 		if skillLine != "" {
 			fmt.Println(skillLine)
 		}
 		if trustLine != "" {
 			fmt.Println(trustLine)
 		}
-	}()
+	}
 	if bytes.Equal(old, updated) {
 		fmt.Printf("wisp: %s already up to date\n", path)
-		return
+		sayRest()
+		return nil
 	}
 	if len(old) > 0 {
 		if err := os.WriteFile(path+".wisp-bak", old, 0o600); err != nil {
-			fatal("backing up %s: %v", path, err)
+			return errs.New(errs.Internal, "backing up %s: %w", path, err)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	tmp := path + ".wisp-tmp"
 	if err := os.WriteFile(tmp, updated, 0o600); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if remove {
 		fmt.Printf("wisp: removed the status hooks from %s\n", path)
@@ -117,6 +126,8 @@ func RunInstallHooks(args []string) {
 	if len(old) > 0 {
 		fmt.Printf("wisp: the previous file is kept in %s.wisp-bak\n", path)
 	}
+	sayRest()
+	return nil
 }
 
 // claudeConfigDir is Claude Code's user config folder: CLAUDE_CONFIG_DIR, or
@@ -132,12 +143,12 @@ func claudeConfigDir() (string, error) {
 	return filepath.Join(home, ".claude"), nil
 }
 
-func claudeSettingsPath() string {
+func claudeSettingsPath() (string, error) {
 	dir, err := claudeConfigDir()
 	if err != nil {
-		fatal("%v", err)
+		return "", err
 	}
-	return filepath.Join(dir, "settings.json")
+	return filepath.Join(dir, "settings.json"), nil
 }
 
 // installHooks returns settings with wisp's hooks in (or out, with remove).

@@ -96,7 +96,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "resume":
 		command.RunResume(rest)
 	case "list":
-		command.RunList(rest)
+		err = command.RunList(rest)
 	case "setup":
 		command.RunSetup(rest)
 	case "pane":
@@ -104,45 +104,45 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "hook":
 		return guardHook(func() error { command.RunHook(rest); return nil }, stderr)
 	case "_notify":
-		command.RunNotify(rest)
+		err = command.RunNotify(rest)
 	case "_hook":
 		return command.RunHookRouter(rest)
 	case "status-line":
-		command.RunStatusLine(rest)
+		err = command.RunStatusLine(rest)
 	case "jump":
-		command.RunJump(rest)
+		err = command.RunJump(rest)
 	case "explain":
-		command.RunExplain(rest)
+		err = command.RunExplain(rest)
 	case "tmux-init":
-		command.RunTmuxInit(rest)
+		err = command.RunTmuxInit(rest)
 	case "install-hooks":
-		command.RunInstallHooks(rest)
+		err = command.RunInstallHooks(rest)
 	case "prune":
-		command.RunPrune(rest)
+		err = command.RunPrune(rest)
 	case "archive":
-		command.RunArchive(rest)
+		err = command.RunArchive(rest)
 	case "rename":
 		command.RunRename(rest)
 	case "about":
-		command.RunAbout(rest)
+		err = command.RunAbout(rest)
 	case "done":
-		command.RunDone(rest)
+		err = command.RunDone(rest)
 	case "title":
-		command.RunTitle(rest)
+		err = command.RunTitle(rest)
 	case "snapshot":
-		command.RunSnapshot(rest)
+		err = command.RunSnapshot(rest)
 	case "_watch-agent":
-		command.RunWatchAgent(rest)
+		err = command.RunWatchAgent(rest)
 	case "pick":
 		command.RunPick(rest)
 	case "info":
-		command.RunInfo(rest)
+		err = command.RunInfo(rest)
 	case "import":
-		command.RunImport(rest)
+		err = command.RunImport(rest)
 	case "db":
-		command.RunDB(rest)
+		err = command.RunDB(rest)
 	case "completion":
-		command.RunCompletion(rest)
+		err = command.RunCompletion(rest)
 	case "_purge":
 		command.RunPurge(rest)
 	case "migrate":

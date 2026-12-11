@@ -10,6 +10,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	repopkg "wisp/lib/domain-repo/repo"
@@ -241,9 +242,9 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	if err := task.ValidateName(name); err != nil {
 		fatal("%v", err)
 	}
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	briefText := ""
 	if opt.Brief != "" {
 		b, err := os.ReadFile(opt.Brief)
@@ -274,7 +275,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	} else if t != nil {
 		// An agent adds to its own task or a sub task, or starts one:
 		// adding to another would change someone else's work, or resume it.
-		refuseAgent(by, "task", "add-repo", policycheck.Facts{Task: string(t.ID)})
+		exitOn(refuseAgent(by, "task", "add-repo", policycheck.Facts{Task: string(t.ID)}))
 		checked = t.ID
 		if opt.Brief != "" {
 			fatal("--brief is only for a new task")
@@ -434,7 +435,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		}
 		for _, w := range added {
 			// Record a setup that never ran, so resume sets it up.
-			beginSetup(st, cfg, w)
+			orExit(beginSetup(st, cfg, w))
 			fmt.Printf("wisp: added %s, but %s; the user's wisp resume %s brings the task back\n", w.Address(), what, name)
 		}
 		return
@@ -458,7 +459,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	// Setup begins before the windows, so wait_for_setup windows wait.
 	runs := map[*task.Worktree]int64{}
 	for _, w := range added {
-		runs[w] = beginSetup(st, cfg, w)
+		runs[w] = orExit(beginSetup(st, cfg, w))
 	}
 	hasRun := func(w *task.Worktree) bool { return runs[w] != 0 }
 	if fresh {
@@ -562,7 +563,7 @@ func refuseRepoName(st *sqlite.Store, name string, repos []string) error {
 		}
 	}
 	if taken {
-		return fmt.Errorf("%s is a repo's name; name the task something else", name)
+		return errs.New(errs.Conflict, "%s is a repo's name; name the task something else", name)
 	}
 	return nil
 }

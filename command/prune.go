@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/process"
@@ -28,20 +29,22 @@ type pruneCandidate struct {
 	sizeKB          int64
 }
 
+const pruneUsage = "usage: wisp prune [--yes] [--older-than <days, or 8w>]"
+
 // RunPrune is `wisp prune [--yes] [--older-than <days>]`: it lists the
 // worktrees with no session untouched for 30 days, archived or not, and
 // the records whose worktree is gone, with what removing each would lose.
 // With --yes it asks about each in turn: archive, remove or skip. Agents
 // may run it: each answer runs wisp archive or wisp remove, which follow
 // the scope table.
-func RunPrune(args []string) {
+func RunPrune(args []string) error {
 	args, yes := takeFlag(args, "--yes")
 	age := task.DormantAfter
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--older-than" && i+1 < len(args) {
 			d, err := parseAge(args[i+1])
 			if err != nil {
-				fatal("%v", err)
+				return err
 			}
 			age = d
 			args = append(args[:i], args[i+2:]...)
@@ -49,15 +52,17 @@ func RunPrune(args []string) {
 		}
 	}
 	if len(args) > 0 {
-		fmt.Fprintln(os.Stderr, "usage: wisp prune [--yes] [--older-than <days, or 8w>]")
-		os.Exit(1)
+		return errs.UsageText(pruneUsage)
 	}
 
-	st := openStore()
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	all, err := task.List(st)
 	st.Close()
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	live := map[string]bool{}
 	if out, err := tmux.ListSessions("#{session_name}"); err == nil {
@@ -68,18 +73,19 @@ func RunPrune(args []string) {
 	cands := pruneCandidates(all, live, pick.LastCommit, worktree.IsWorktree, time.Now(), age)
 	if len(cands) == 0 {
 		fmt.Printf("wisp: nothing untouched for %s\n", days(age))
-		return
+		return nil
 	}
 	measure(cands)
 	printCandidates(os.Stdout, cands, time.Now())
 	if !yes {
 		fmt.Println("\nA dry run: wisp prune --yes asks about each, to archive, remove or skip it.")
-		return
+		return nil
 	}
 	fmt.Println()
 	askEach(os.Stdin, os.Stdout, cands, func(verb string, c pruneCandidate) error {
 		return runWs(pruneArgs(verb, c.w)...)
 	})
+	return nil
 }
 
 // pruneArgs is the wisp command prune runs for an answer: a task is
@@ -236,7 +242,7 @@ func parseAge(s string) (time.Duration, error) {
 	}
 	v, err := strconv.Atoi(n)
 	if err != nil || v <= 0 {
-		return 0, fmt.Errorf("--older-than takes days (45 or 45d) or weeks (8w), not %q", s)
+		return 0, errs.New(errs.Usage, "--older-than takes days (45 or 45d) or weeks (8w), not %q", s)
 	}
 	return time.Duration(v) * unit, nil
 }

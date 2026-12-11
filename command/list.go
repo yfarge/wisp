@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/tmux"
@@ -40,22 +41,29 @@ type listRepo struct {
 	Missing bool   `json:"missing"` // its worktree folder is gone
 }
 
+const listUsage = "usage: wisp list [--all] [--json]"
+
 // RunList is `wisp list [--all] [--json]`: a row per task. Archived tasks
 // show only with --all. Records from the old layout show too, marked.
-func RunList(args []string) {
+func RunList(args []string) error {
 	args, jsonOutput := takeFlag(args, "--json")
 	args, all := takeFlag(args, "--all")
 	if len(args) > 0 {
-		fmt.Fprintln(os.Stderr, "usage: wisp list [--all] [--json]")
-		os.Exit(1)
+		return errs.UsageText(listUsage)
 	}
 
-	st := openStore()
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := loadConfig()
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	worktrees, err := task.List(st)
 	if err != nil {
-		fatal("failed to list tasks: %v", err)
+		return errs.New(errs.Internal, "failed to list tasks: %w", err)
 	}
 	tasks := listTasks(cfg, worktrees, time.Now())
 	abouts, _ := task.Abouts(st)
@@ -70,10 +78,10 @@ func RunList(args []string) {
 	}
 	tasks = visible(tasks, all)
 	if jsonOutput {
-		printJSON(tasks)
-	} else {
-		printTable(os.Stdout, tasks)
+		return printJSON(tasks)
 	}
+	printTable(os.Stdout, tasks)
+	return nil
 }
 
 // listTasks gathers worktrees into their tasks, sorted by name.
@@ -158,12 +166,10 @@ func printTable(out io.Writer, tasks []listTask) {
 	w.Flush()
 }
 
-func printJSON(tasks []listTask) {
+func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(tasks); err != nil {
-		fatal("%v", err)
-	}
+	return enc.Encode(v)
 }
 
 // titlesByTask is each task's first agent's conversation title, in the

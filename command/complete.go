@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/process"
 )
@@ -98,14 +99,16 @@ func completionScript(shell, exe string) string {
 	return line
 }
 
+const completionUsage = "usage: wisp completion <zsh|bash>"
+
 // RunCompletion is `wisp completion <zsh|bash>`, for your shell's startup:
 // eval "$(wisp completion zsh)".
-func RunCompletion(args []string) {
+func RunCompletion(args []string) error {
 	if len(args) != 1 || (args[0] != "zsh" && args[0] != "bash") {
-		fmt.Fprintln(os.Stderr, "usage: wisp completion <zsh|bash>")
-		os.Exit(1)
+		return errs.UsageText(completionUsage)
 	}
 	fmt.Print(completionScript(args[0], process.Self()))
+	return nil
 }
 
 // HandleComplete answers the shell when it runs wisp to complete a word

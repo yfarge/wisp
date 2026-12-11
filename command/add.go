@@ -16,19 +16,27 @@ type addOptions struct {
 	Brief    string // a file to start the task's first agent with
 }
 
-// currentTaskName is the task the working directory is in, or "".
-func currentTaskName() string {
-	st := openStore()
+// currentTaskName is the task the working directory is in, or "". Its
+// error is only the store's or the config's.
+func currentTaskName() (string, error) {
+	st, err := openStore()
+	if err != nil {
+		return "", err
+	}
 	defer st.Close()
 	cwd, err := os.Getwd()
 	if err != nil {
-		return ""
+		return "", nil
 	}
-	t, err := currentTask(st, loadConfig(), cwd)
+	cfg, err := loadConfig()
+	if err != nil {
+		return "", err
+	}
+	t, err := currentTask(st, cfg, cwd)
 	if err != nil || t == nil {
-		return ""
+		return "", nil
 	}
-	return t.Name
+	return t.Name, nil
 }
 
 // RunAdd is `wisp add <task> [base-ref] [--repos a,b] [--no-attach]`: it
@@ -63,7 +71,7 @@ func RunAdd(args []string) {
 	}
 	// With --repos and no name, inside a task, the repos join that task.
 	if len(args) == 0 && len(repos) > 0 {
-		if name := currentTaskName(); name != "" {
+		if name := orExit(currentTaskName()); name != "" {
 			args = []string{name}
 		}
 	}

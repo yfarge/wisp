@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	claudeh "wisp/lib/domain-agent/harness/claude"
@@ -189,13 +190,14 @@ func keepRestore(st *sqlite.Store) {
 // RunSnapshot is `wisp snapshot`, which tmux hooks run when windows and
 // panes come, go or are renamed. Agents may run it: it only records what
 // tmux shows. Stage 7's caller check scopes it.
-func RunSnapshot(args []string) {
+func RunSnapshot(args []string) error {
 	st, err := quietStore()
 	if err != nil {
-		return
+		return nil // a background command: it has no one to tell
 	}
 	defer st.Close()
 	captureSnapshots(st, processes())
+	return nil
 }
 
 // recordClaude records `claude --resume <id>` for the pane on SessionStart.
@@ -592,22 +594,23 @@ func startAgents(st *sqlite.Store, starts []agentStart, sum *summary) {
 // RunWatchAgent is `wisp _watch-agent <pane id> <%N> <fresh command>`.
 // Agents may run it: it only watches a pane wisp restored, and records
 // what its agent does. Stage 7's caller check scopes it.
-func RunWatchAgent(args []string) {
+func RunWatchAgent(args []string) error {
 	if len(args) != 3 {
-		os.Exit(1)
+		return errs.Quiet(errs.Usage)
 	}
 	foreground := func() (string, error) {
 		return tmux.DisplayMessage(args[1], "#{pane_current_command}")
 	}
 	if !resumeFailed(foreground, time.Now, time.Sleep) {
-		return
+		return nil
 	}
 	st, err := quietStore()
 	if err != nil {
-		return
+		return nil // a background command: it has no one to tell
 	}
 	defer st.Close()
 	markResumeFailed(st, args[0], args[1], args[2])
+	return nil
 }
 
 // markResumeFailed marks a pane's restore failed, unless its agent was
@@ -719,9 +722,9 @@ func restorable(st *sqlite.Store) (map[qid.Qid]snapshot.Snapshot, map[string][]*
 // tmux died, most recently active first, starts their agents a few at a
 // time, switches to the latest and prints a summary.
 func resumeAll(noAttach bool) {
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	snaps, ws, skipped := restorable(st)
 	// Records from the old layout come back once wisp migrate moves them.
 	var old []string
@@ -797,7 +800,11 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 	runs := map[*task.Worktree]int64{}
 	for _, m := range members {
 		if setupruns.NeedsRerun(st, m.ID) {
-			runs[m] = beginSetup(st, cfg, m)
+			id, err := beginSetup(st, cfg, m)
+			if err != nil {
+				return nil, err
+			}
+			runs[m] = id
 		}
 	}
 	hasSetup := func(m *task.Worktree) bool { return len(cfg.SetupFor(m.Repo)) > 0 }

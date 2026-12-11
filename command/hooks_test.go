@@ -169,8 +169,8 @@ func TestClaudeConfigDirFollowsTheEnv(t *testing.T) {
 	if got, _ := claudeConfigDir(); got != "/elsewhere" {
 		t.Errorf("with CLAUDE_CONFIG_DIR = %q", got)
 	}
-	if got := claudeSettingsPath(); got != "/elsewhere/settings.json" {
-		t.Errorf("settings = %q", got)
+	if got, err := claudeSettingsPath(); err != nil || got != "/elsewhere/settings.json" {
+		t.Errorf("settings = %q, %v", got, err)
 	}
 }
 

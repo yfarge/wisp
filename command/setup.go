@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
@@ -42,8 +43,8 @@ func RunSetup(args []string) {
 		}
 		runInWindow(id, args[2])
 	case len(args) == 2 && args[0] == "--wait":
-		st := openStore()
-		w := mustWorktree(st, loadConfig(), args[1])
+		st := orExit(openStore())
+		w := orExit(lookupWorktree(st, orExit(loadConfig()), args[1]))
 		err := setupruns.Wait(st, w.ID, time.Second, os.Stdout)
 		st.Close()
 		if err != nil {
@@ -65,11 +66,11 @@ func RunSetup(args []string) {
 // another. It goes on past one that can't start, and fails if any did.
 // An agent reruns only its own task's and its sub tasks'.
 func rerun(name string) {
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
-	t := mustChange(st, cfg, name)
-	refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(t.Task.ID)})
+	cfg := orExit(loadConfig())
+	t := orExit(lookupChange(st, cfg, name))
+	exitOn(refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(t.Task.ID)}))
 	failed := false
 	for _, w := range t.Worktrees() {
 		if err := rerunOne(st, cfg, w); err != nil {
@@ -151,10 +152,10 @@ func setupFailed(s setupruns.State) bool { return s == setupruns.Failed || s == 
 // must be name's. wisp opens the window without CLAUDECODE; an agent that
 // runs this itself is checked against the run's task, as wisp setup is.
 func runInWindow(id int64, name string) {
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
-	w := mustWorktree(st, cfg, name)
+	cfg := orExit(loadConfig())
+	w := orExit(lookupWorktree(st, cfg, name))
 	run, err := setupruns.Get(st, id)
 	if err != nil {
 		fatal("%v", err)
@@ -162,7 +163,7 @@ func runInWindow(id int64, name string) {
 	if run.WorktreeID != w.ID {
 		fatal("setup run %d isn't %s's", id, w.Address())
 	}
-	refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(w.TaskID)})
+	exitOn(refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(w.TaskID)}))
 	cmds := cfg.SetupFor(w.Repo)
 	env := setupEnv(cfg, w)
 
@@ -255,15 +256,11 @@ func waitKey(keys string) byte {
 // beginSetup records a run before the session is built, for wisp add and wisp
 // resume (0 when no setup is configured). It comes before the session's
 // windows so wait_for_setup windows find the run and wait for it.
-func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) int64 {
+func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) (int64, error) {
 	if len(cfg.SetupFor(w.Repo)) == 0 {
-		return 0
+		return 0, nil
 	}
-	id, err := beginSetupRun(st, w)
-	if err != nil {
-		fatal("%v", err)
-	}
-	return id
+	return beginSetupRun(st, w)
 }
 
 // setupTarget is the worktree as the setup runs see it.
@@ -331,10 +328,10 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func loadConfig() *config.Config {
+func loadConfig() (*config.Config, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		fatal("failed to load config: %v", err)
+		return nil, errs.New(errs.Internal, "failed to load config: %w", err)
 	}
-	return cfg
+	return cfg, nil
 }

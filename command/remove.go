@@ -14,6 +14,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
@@ -57,18 +58,18 @@ func RunRemove(args []string) {
 		os.Exit(1)
 	}
 
-	st := openStore()
-	cfg := loadConfig()
-	t := mustChange(st, cfg, args[0])
+	st := orExit(openStore())
+	cfg := orExit(loadConfig())
+	t := orExit(lookupChange(st, cfg, args[0]))
 	by := currentActor(st)
 	if force || allowUnpushed {
-		refuseAgent(by, "worktree", "force-remove", policycheck.Facts{})
+		exitOn(refuseAgent(by, "worktree", "force-remove", policycheck.Facts{}))
 	}
 	// The last worktree takes the task with it.
 	if t.Worktree == nil || len(t.Members) <= 1 {
-		refuseAgent(by, "task", "remove", policycheck.Facts{Task: string(t.Task.ID)})
+		exitOn(refuseAgent(by, "task", "remove", policycheck.Facts{Task: string(t.Task.ID)}))
 	} else {
-		refuseAgent(by, "worktree", "remove", worktreeFacts(t.Worktree))
+		exitOn(refuseAgent(by, "worktree", "remove", worktreeFacts(t.Worktree)))
 	}
 	targets, remaining := t.Worktrees(), t.Members
 	st.Close()
@@ -139,7 +140,7 @@ func refuseMainCheckout(w *task.Worktree) error {
 	if !worktree.IsMainCheckout(w.Path) {
 		return nil
 	}
-	return fmt.Errorf("%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Address(), w.Path, w.Address())
+	return errs.New(errs.Conflict, "%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Address(), w.Path, w.Address())
 }
 
 // refuseRemove is remove's guard: work that only the worktree holds isn't
@@ -150,7 +151,7 @@ func refuseRemove(name string, dirty, unpushed int, checkErr error, force bool) 
 		return nil
 	}
 	if checkErr != nil {
-		return fmt.Errorf("couldn't check %s for unsaved work (%v); pass --force to remove it anyway", name, checkErr)
+		return errs.New(errs.Conflict, "couldn't check %s for unsaved work (%v); pass --force to remove it anyway", name, checkErr)
 	}
 	if dirty == 0 && unpushed == 0 {
 		return nil
@@ -162,7 +163,7 @@ func refuseRemove(name string, dirty, unpushed int, checkErr error, force bool) 
 	if unpushed > 0 {
 		what = append(what, fmt.Sprintf("%d %s on no remote", unpushed, plural(unpushed, "commit", "commits")))
 	}
-	return fmt.Errorf("%s has %s; push or commit them, archive it (wisp archive), or pass --force", name, strings.Join(what, " and "))
+	return errs.New(errs.Conflict, "%s has %s; push or commit them, archive it (wisp archive), or pass --force", name, strings.Join(what, " and "))
 }
 
 // gitUnsaved counts a worktree's uncommitted changes and its commits that
@@ -219,7 +220,7 @@ func closesOwnWindow(targets []*task.Worktree) bool {
 // without CLAUDECODE, and says who asked in WISP_REMOVED_BY, which the
 // events record. Anyone can set that, so it is never trusted for more.
 func RunCleanup(args []string) {
-	refuseAgent(caller(), "worktree", "cleanup", policycheck.Facts{})
+	exitOn(refuseAgent(caller(), "worktree", "cleanup", policycheck.Facts{}))
 	args, deleteBranch := takeFlag(args, "--delete-branch")
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: wisp _cleanup <worktree id>… [--delete-branch]")
@@ -233,8 +234,8 @@ func RunCleanup(args []string) {
 		}
 		ids = append(ids, id)
 	}
-	cfg := loadConfig()
-	st := openStore()
+	cfg := orExit(loadConfig())
+	st := orExit(openStore())
 	by, ok := removedBy()
 	if !ok {
 		by = currentActor(st) // run by hand: whoever runs it
@@ -324,7 +325,7 @@ func envWithout(env []string, names ...string) []string {
 
 // cleanup removes the worktree with this id, for by, who asked.
 func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Actor) {
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
 	ws, err := worktreeByID(st, id)
 	if err != nil {
