@@ -109,6 +109,22 @@ func TestAnAgentArchivesRenamesAndResumesOnlyItsSubTasks(t *testing.T) {
 		}
 	}
 
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"resume", "P"}, "agents can't resume a task: it restarts every agent in the task; ask the user"},
+		{[]string{"resume", "U"}, "agents can't resume a task: it restarts every agent in the task; ask the user"},
+		{[]string{"rename", "P", "P2"}, "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user"},
+		{[]string{"rename", "U", "U2"}, "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user"},
+	} {
+		out, err := s.asAgentIn(agent, "", nil, c.args...)
+		refused(t, c.args, out, err, c.want)
+	}
+	if fmt.Sprint(s.reposOf("P"), s.reposOf("U")) != "[backend tools frontend] [backend frontend]" {
+		t.Errorf("P's repos = %v and U's = %v, want them as they were", s.reposOf("P"), s.reposOf("U"))
+	}
+
 	if out, err := s.asAgentIn(agent, "", nil, "archive", "C"); err != nil {
 		t.Fatalf("P's agent's wisp archive C: %v\n%s", err, out)
 	}

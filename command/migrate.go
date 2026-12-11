@@ -1114,12 +1114,14 @@ func spawnDetached(args, env []string, logPath string) error {
 // RunMigrateTask is the internal `_migrate <task id> [client…]`: migrate's
 // move of the task it ran in, detached, once that migrate has finished.
 // Nobody watches its log, so a failure also shows on the terminals, which
-// go back to the task.
+// go back to the task. Only wisp migrate, which is the user's, starts it,
+// so it refuses an agent too.
 func RunMigrateTask(args []string) {
 	if len(args) < 1 {
 		fmt.Fprintln(os.Stderr, "usage: wisp _migrate <task id> [client…]")
 		os.Exit(1)
 	}
+	refuseAgent(caller(), "task", "migrate-one", policycheck.Facts{})
 	// An argument that isn't a task's qid names no task: refuse it.
 	id, err := task.ParseID(args[0])
 	if err != nil {

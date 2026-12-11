@@ -14,6 +14,31 @@ task/migrate:
   deny:
     - roles: [agent]
       reason: it moves every task's folders
+task/migrate-one:
+  what: move a task to the new layout
+  deny:
+    - roles: [agent]
+      reason: it stops the task's session and moves its folders
+database/restore:
+  what: restore the database
+  deny:
+    - roles: [agent]
+      reason: it replaces every task's records
+database/import:
+  what: import the old records
+  deny:
+    - roles: [agent]
+      reason: it adds records for the user's old worktrees
+hooks/install:
+  what: install or remove wisp's hooks
+  deny:
+    - roles: [agent]
+      reason: it changes the user's Claude Code settings
+pane/jump:
+  what: jump to the agent waiting longest
+  deny:
+    - roles: [agent]
+      reason: it switches the user's terminal
 picker/open:
   what: use the picker
   deny:
@@ -30,7 +55,7 @@ task/resume:
   deny:
     - roles: [agent]
       when: not_sub_task
-      reason: resuming switches the user's terminal
+      reason: it restarts every agent in the task
 worktree/force-remove:
   what: force a remove
   deny:

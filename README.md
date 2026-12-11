@@ -65,6 +65,7 @@ After installing, when you're upgrading:
   ```
 
   A rerun with the same `--name` once that worktree has moved warns and ignores it.
+- **Run `wisp tmux-init` again** (or restart tmux): `prefix + N` now runs `wisp jump` as you, which an agent may not run, and a running server keeps its old binding until then.
 - **Put guards that must apply everywhere in `[task] settings`**, such as backend's hook that stops writes to the production database. The router runs a repo's hooks only for work in that repo's worktree in the task: a command run from the task folder that names only a repo's main checkout (`~/work/backend/…`) targets no repo, so none of its hooks run.
 
 Add to `~/.tmux.conf`:
@@ -316,7 +317,7 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 
 `wisp install-hooks` also installs a skill for agents, `~/.claude/skills/wisp/SKILL.md` (and updates it; it leaves a file that isn't wisp's alone). It tells an agent working in a task how to set the task's outcome line (`wisp about`), name its own conversation (`wisp title`, which wisp's UserPromptSubmit hook applies on your next message, replacing a `/rename`; the hook also reminds the agent to rename with your first message and after the task's goal changes), add a repo (`wisp add --repos`), start a separate task, mark its task ready to remove when its work is merged or abandoned (`wisp done`), and read wisp's setup, ports and database. `wisp install-hooks --remove` takes it out with the hooks.
 
-An agent (a command run with `CLAUDECODE=1`) acts on its own task and its sub tasks, and on nothing else. Its task is the one its own process's tmux pane belongs to; an agent outside any wisp pane has none, so it may only start a new task. wisp refuses the rest, and says to ask you:
+An agent (a command run with `CLAUDECODE=1`) acts on its own task and its sub tasks, all the way down, and on nothing else. Its task is the one its own process's tmux pane belongs to; an agent outside any wisp pane has none, so it may only start a new task. Every command that changes a task follows this table, wisp's internal ones included (`setup --run`, and the `_cleanup` that `wisp remove` starts); wisp refuses the rest, and says to ask you:
 
 | | Its own task | Its sub tasks | Anything else |
 | --- | --- | --- | --- |
@@ -324,9 +325,10 @@ An agent (a command run with `CLAUDECODE=1`) acts on its own task and its sub ta
 | remove a worktree | only ones its task's agents added | yes | no |
 | archive, rename, resume, remove the whole task | no | yes | no |
 | lose work (`--force`, `--allow-unpushed`) | no | no | no |
-| switch your terminal (resume attaching, the picker), migrate | no | no | no |
 
-Reads such as `wisp list` and `wisp info` stay open.
+These are yours alone, and refuse every agent: the picker, `wisp jump`, `wisp migrate`, `wisp db restore`, `wisp import`, `wisp install-hooks` (with or without `--remove`), and `wisp daemon install` and `uninstall`. `prefix + s` and `prefix + N` run the picker and `wisp jump` as you, even on a tmux server started from Claude Code.
+
+Reads such as `wisp list` and `wisp info` stay open, and so does `wisp prune`, whose answers run `wisp archive` and `wisp remove`. So do `wisp tmux-init`, which sets only wisp's own hooks and keys, and the plumbing Claude Code's and tmux's hooks run as the agent: a pane's status, that you've seen it, and its resume command (`wisp pane`, `wisp hook`, `wisp snapshot`, `wisp status-line`). wisp doesn't check that plumbing against the table until stage 7, which checks who is calling.
 
 `wisp install-hooks` also tells Claude Code to trust your tasks folder (`tasks_dir`) by setting `hasTrustDialogAccepted` for it in `~/.claude.json`, or in `$CLAUDE_CONFIG_DIR/.claude.json`. Claude Code treats a trusted folder's subfolders as trusted too, so a new task's agent starts on its brief without stopping at the "do you trust this folder?" prompt. `--remove` leaves that trust in place, since you may have given it yourself.
 

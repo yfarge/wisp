@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"wisp/config"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/process"
 	"wisp/skill"
 )
@@ -42,6 +43,7 @@ func RunInstallHooks(args []string) {
 		}
 		remove = true
 	}
+	refuseAgent(caller(), "hooks", "install", policycheck.Facts{})
 	path := claudeSettingsPath()
 	old, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {

@@ -31,7 +31,9 @@ type pruneCandidate struct {
 // RunPrune is `wisp prune [--yes] [--older-than <days>]`: it lists the
 // worktrees with no session untouched for 30 days, archived or not, and
 // the records whose worktree is gone, with what removing each would lose.
-// With --yes it asks about each in turn: archive, remove or skip.
+// With --yes it asks about each in turn: archive, remove or skip. Agents
+// may run it: each answer runs wisp archive or wisp remove, which follow
+// the scope table.
 func RunPrune(args []string) {
 	args, yes := takeFlag(args, "--yes")
 	age := task.DormantAfter

@@ -99,13 +99,14 @@ The user sees it in the picker and gets notifications from it. Finishing your tu
 
 ## Ask the user
 
-You act on your own task and its sub tasks, the tasks its agents started, and on nothing else. wisp refuses the rest; ask the user instead.
+You act on your own task and its sub tasks, and on nothing else. Your sub tasks are the tasks your task's agents started, and theirs, all the way down. Every wisp command that changes a task follows these rules; wisp refuses the rest, so ask the user instead.
 
 - **Your task and its sub tasks:** add a repo, rerun setup, set the outcome line, mark the task ready to remove.
 - **Remove a worktree:** in your own task, only one your task's agents added; in a sub task, any.
 - **Archive, rename, resume or remove a whole task:** only a sub task, never your own task.
-- **Never:** anything in a task outside your task and its sub tasks; lose work with `--force` or `--allow-unpushed`; migrate; open the picker.
+- **Never:** anything in a task outside your task and its sub tasks; lose work with `--force` or `--allow-unpushed`.
+- **The user's alone:** the picker, `wisp jump`, `wisp migrate`, `wisp db restore`, `wisp import`, `wisp install-hooks` and `wisp daemon install` or `uninstall`.
 
-Reads such as `wisp list` and `wisp info` work for any task.
+Reads such as `wisp list` and `wisp info` work for any task. The commands your hooks run (`wisp pane`, `wisp hook`), which set your pane's status and resume command, aren't checked against these rules yet: leave them to your hooks.
 
 Never, though wisp won't stop you: switch the user's terminal; kill sessions or windows you didn't open; touch another task's folder.
