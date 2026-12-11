@@ -1,6 +1,5 @@
 -- Queries for the status and status_history tables. sqlc turns each into Go
--- in internal/db; after editing this file or schema.sql, run:
--- mise exec -- sqlc generate.
+-- in internal/db.
 --
 -- A pane's latest agent is its open agent, or when it has none (its task is
 -- stopped, or its harness quit), the agent that left the pane last. An agent
@@ -190,3 +189,5 @@ DELETE FROM status WHERE setup_run_id IN (
 
 -- name: PruneHistory :exec
 DELETE FROM status_history WHERE at < sqlc.arg(before);
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

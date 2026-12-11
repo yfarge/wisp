@@ -552,7 +552,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	if err := f.st.DB.QueryRow(`SELECT setup_run_id FROM status WHERE agent_id IS NULL`).Scan(&owner); err != nil || owner != run {
 		t.Errorf("the status row's setup run = %d, %v; want %d", owner, err, run)
 	}
-	if _, open, _ := agent.Current(f.st, (paneQid(t, "s1"))); open {
+	if _, open, _ := agent.Current(f.st, paneQid(t, "s1")); open {
 		t.Error("the setup window got an agent")
 	}
 	q, err := Queue(f.st)

@@ -111,14 +111,14 @@ func MarkGone(st *sqlite.Store, live map[qid.Qid]bool, server string) error {
 }
 
 // markGone is MarkGone on the sessions and snapshots it read.
-func markGone(db sqlite.Execer, sessions []session.Session, snaps map[qid.Qid]Snapshot, live map[qid.Qid]bool, server string) error {
+func markGone(tx sqlite.Execer, sessions []session.Session, snaps map[qid.Qid]Snapshot, live map[qid.Qid]bool, server string) error {
 	for _, s := range sessions {
 		snap, ok := snaps[s.ID]
 		if !ok || s.Stopped || live[s.ID] || snap.Server != server {
 			continue
 		}
 		// A session removed since it was read has nothing left to mark.
-		if err := session.SetStopped(db, s.ID, true); err != nil && !errors.Is(err, session.ErrNoSession) {
+		if err := session.SetStopped(tx, s.ID, true); err != nil && !errors.Is(err, session.ErrNoSession) {
 			return err
 		}
 	}

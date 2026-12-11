@@ -15,3 +15,5 @@ UPDATE session SET stopped = sqlc.arg(stopped) WHERE id = sqlc.arg(id);
 
 -- name: DeleteSession :exec
 DELETE FROM session WHERE id = sqlc.arg(id);
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

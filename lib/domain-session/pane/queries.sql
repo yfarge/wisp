@@ -25,3 +25,5 @@ UPDATE pane SET tmux_pane = NULL WHERE id = sqlc.arg(id);
 -- the composer reads across owners (stage 5).
 -- name: SessionNameOfPane :one
 SELECT s.tmux_name FROM pane p JOIN session s ON s.id = p.session_id WHERE p.id = sqlc.arg(id);
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

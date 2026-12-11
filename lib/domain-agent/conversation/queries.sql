@@ -1,6 +1,4 @@
--- Queries for the conversation table. sqlc turns each into Go in
--- internal/db; after editing this file or schema.sql, run:
--- mise exec -- sqlc generate.
+-- Queries for the conversation table. sqlc turns each into Go in internal/db.
 
 -- name: LatestSession :one
 SELECT session_id FROM conversation WHERE agent_id = sqlc.arg(agent_id)
@@ -59,3 +57,5 @@ WHERE agent_id = sqlc.arg(agent_id) AND session_id = sqlc.arg(session_id);
 -- name: TranscriptsOfTask :many
 SELECT DISTINCT c.transcript_path FROM conversation c JOIN agent a ON a.id = c.agent_id
 WHERE a.task_id = sqlc.arg(task_id) AND COALESCE(c.transcript_path, '') != '';
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

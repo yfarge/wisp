@@ -1119,8 +1119,11 @@ func RunMigrateTask(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp _migrate <task id> [client…]")
 		os.Exit(1)
 	}
-	// An argument that isn't a task's qid names no task, so nothing moves.
-	id, _ := task.ParseID(args[0])
+	// An argument that isn't a task's qid names no task: refuse it.
+	id, err := task.ParseID(args[0])
+	if err != nil {
+		fatal("not a task id: %s", args[0])
+	}
 	clients := args[1:]
 	fmt.Printf("%s migrating %s\n", time.Now().Format(time.RFC3339), args[0])
 	lock, err := migrateLock(true)

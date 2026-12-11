@@ -17,3 +17,5 @@ UPDATE snapshot SET layout = sqlc.arg(layout) WHERE session_id = sqlc.arg(sessio
 -- name: SnapshotLayoutOfSession :one
 SELECT snapshot.layout FROM session
 LEFT JOIN snapshot ON snapshot.session_id = session.id WHERE session.id = sqlc.arg(session_id);
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

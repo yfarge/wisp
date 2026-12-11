@@ -90,8 +90,7 @@ const currentAgent = `-- name: CurrentAgent :one
 SELECT id FROM agent WHERE pane_id = ?1 AND ended_at IS NULL
 `
 
-// Queries for the agent table. sqlc turns each into Go in internal/db; after
-// editing this file or schema.sql, run: mise exec -- sqlc generate.
+// Queries for the agent table. sqlc turns each into Go in internal/db.
 //
 // Several queries below find a pane's latest agent: its open agent, or when
 // it has none (its task is stopped, or its harness quit), the agent that

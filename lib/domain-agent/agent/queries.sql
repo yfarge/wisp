@@ -1,5 +1,4 @@
--- Queries for the agent table. sqlc turns each into Go in internal/db; after
--- editing this file or schema.sql, run: mise exec -- sqlc generate.
+-- Queries for the agent table. sqlc turns each into Go in internal/db.
 --
 -- Several queries below find a pane's latest agent: its open agent, or when
 -- it has none (its task is stopped, or its harness quit), the agent that
@@ -126,3 +125,5 @@ LEFT JOIN conversation c ON c.rowid = (SELECT rowid FROM conversation WHERE agen
   ORDER BY started_at DESC, rowid DESC LIMIT 1)
 WHERE p.tmux_pane IS NOT NULL
 ORDER BY p.rowid;
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

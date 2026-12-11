@@ -31,3 +31,5 @@ DELETE FROM setup_run WHERE worktree_id = sqlc.arg(worktree_id);
 
 -- name: LogPathsOf :many
 SELECT log_path FROM setup_run WHERE worktree_id = sqlc.arg(worktree_id);
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

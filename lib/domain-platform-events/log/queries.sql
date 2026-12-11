@@ -1,5 +1,4 @@
--- Queries for the event table. sqlc turns each into Go in internal/db;
--- after editing this file or schema.sql, run: mise exec -- sqlc generate.
+-- Queries for the event table. sqlc turns each into Go in internal/db.
 
 -- name: InsertEvent :exec
 INSERT INTO event (at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail)
@@ -14,3 +13,5 @@ WHERE (kind = sqlc.narg(kind) OR sqlc.narg(kind) IS NULL)
   AND (repo = sqlc.narg(repo) OR sqlc.narg(repo) IS NULL)
   AND (task_id = sqlc.narg(task_id) OR sqlc.narg(task_id) IS NULL)
 ORDER BY at DESC, id DESC;
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

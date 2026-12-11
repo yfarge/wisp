@@ -13,3 +13,5 @@ SELECT number FROM port_block WHERE task_id = sqlc.arg(task_id);
 
 -- name: FreePortBlock :exec
 DELETE FROM port_block WHERE task_id = sqlc.arg(task_id);
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

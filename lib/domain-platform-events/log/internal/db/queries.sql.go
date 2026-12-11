@@ -96,8 +96,7 @@ type InsertEventParams struct {
 	Detail    sql.NullString
 }
 
-// Queries for the event table. sqlc turns each into Go in internal/db;
-// after editing this file or schema.sql, run: mise exec -- sqlc generate.
+// Queries for the event table. sqlc turns each into Go in internal/db.
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error {
 	_, err := q.db.ExecContext(ctx, insertEvent,
 		arg.At,

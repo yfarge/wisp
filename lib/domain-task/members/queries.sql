@@ -15,3 +15,5 @@ SELECT * FROM task_member;
 
 -- Queries for the task_member table. sqlc turns each into Go in internal/db;
 -- after editing this file or schema.sql, run: mise exec -- sqlc generate.
+
+-- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

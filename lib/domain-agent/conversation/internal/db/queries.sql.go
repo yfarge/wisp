@@ -52,9 +52,7 @@ SELECT session_id FROM conversation WHERE agent_id = ?1
 ORDER BY started_at DESC, rowid DESC LIMIT 1
 `
 
-// Queries for the conversation table. sqlc turns each into Go in
-// internal/db; after editing this file or schema.sql, run:
-// mise exec -- sqlc generate.
+// Queries for the conversation table. sqlc turns each into Go in internal/db.
 func (q *Queries) LatestSession(ctx context.Context, agentID string) (string, error) {
 	row := q.db.QueryRowContext(ctx, latestSession, agentID)
 	var session_id string

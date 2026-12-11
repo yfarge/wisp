@@ -420,8 +420,7 @@ SELECT 1 FROM pane WHERE id = ?1
 `
 
 // Queries for the status and status_history tables. sqlc turns each into Go
-// in internal/db; after editing this file or schema.sql, run:
-// mise exec -- sqlc generate.
+// in internal/db.
 //
 // A pane's latest agent is its open agent, or when it has none (its task is
 // stopped, or its harness quit), the agent that left the pane last. An agent
