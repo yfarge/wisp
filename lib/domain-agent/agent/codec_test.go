@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"database/sql"
 	"reflect"
 	"testing"
 	"time"
@@ -82,6 +83,17 @@ func TestCodecAgentRoundTrips(t *testing.T) {
 	}
 	if cwd != nil || started != nil || state != nil || command != nil {
 		t.Errorf("an agent with no record stored %v %v %v %v; want all NULL", cwd, started, state, command)
+	}
+	// owner_pid is the pid as written, 0 included (as before sqlc), and NULL
+	// for an agent with no record.
+	for i, want := range []sql.NullInt64{{Int64: 4242, Valid: true}, {Int64: 0, Valid: true}, {}} {
+		var pid sql.NullInt64
+		if err := f.st.DB.QueryRow(`SELECT owner_pid FROM agent WHERE id = ?`, string(cases[i].id)).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		if pid != want {
+			t.Errorf("%s: stored owner_pid %+v, want %+v", cases[i].name, pid, want)
+		}
 	}
 }
 

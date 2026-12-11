@@ -164,4 +164,31 @@ func TestFindByTaskQid(t *testing.T) {
 	if err != nil || len(byName) != 1 {
 		t.Errorf("events named feat = %+v (%v), want only the one before the rename", byName, err)
 	}
+	// A qid no event carries finds none, not every event.
+	none, err := Find(st, "", "", "", qidtest.ID[qid.Task](9).Qid())
+	if err != nil || len(none) != 0 {
+		t.Errorf("events of a task with none = %+v (%v), want none", none, err)
+	}
+}
+
+// Every filter given applies together: kind, task name, repo and task qid.
+func TestFindAppliesEveryFilterTogether(t *testing.T) {
+	st := openDB(t)
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	user := Actor{Kind: User}
+	for i, e := range []Event{
+		{At: at, Kind: WorktreeAdded, Task: "feat", TaskID: taskID, Repo: "backend", Actor: user}, // the match
+		{At: at.Add(time.Second), Kind: WorktreeRemoved, Task: "feat", TaskID: taskID, Repo: "backend", Actor: user},
+		{At: at.Add(2 * time.Second), Kind: WorktreeAdded, Task: "feat", TaskID: taskID, Repo: "frontend", Actor: user},
+		{At: at.Add(3 * time.Second), Kind: WorktreeAdded, Task: "feat", TaskID: otherID, Repo: "backend", Actor: user},
+		{At: at.Add(4 * time.Second), Kind: WorktreeAdded, Task: "renamed", TaskID: taskID, Repo: "backend", Actor: user},
+	} {
+		if err := Record(st, e); err != nil {
+			t.Fatalf("event %d: %v", i, err)
+		}
+	}
+	got, err := Find(st, WorktreeAdded, "feat", "backend", taskID)
+	if err != nil || len(got) != 1 || got[0].At != at {
+		t.Errorf("Find(kind, task, repo, taskID) = %+v (%v), want only the first event", got, err)
+	}
 }

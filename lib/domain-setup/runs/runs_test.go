@@ -2,6 +2,7 @@ package runs
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -120,6 +121,13 @@ func TestExecuteStopsAtTheFirstFailure(t *testing.T) {
 	}
 	if len(r.LockfileHashes) != 0 {
 		t.Error("a failed run recorded lockfile hashes")
+	}
+	var hashes sql.NullString
+	if err := f.st.DB.QueryRow(`SELECT lockfile_hashes FROM setup_run WHERE id = ?`, r.ID).Scan(&hashes); err != nil {
+		t.Fatal(err)
+	}
+	if hashes.Valid {
+		t.Errorf("a failed run stored lockfile_hashes %q, want NULL", hashes.String)
 	}
 }
 

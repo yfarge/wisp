@@ -20,6 +20,7 @@ const latestAgent = `SELECT l.id FROM agent l WHERE l.pane_id = ? ` +
 var (
 	sqlComment = regexp.MustCompile(`--[^\n]*`)
 	space      = regexp.MustCompile(`\s+`)
+	limitOne   = regexp.MustCompile(` LIMIT 1\b`) // not LIMIT 10
 	copyHead   = regexp.MustCompile(`SELECT (\w+)\.id FROM agent (\w+) WHERE (\w+)\.pane_id = (\S+) ORDER BY `)
 )
 
@@ -38,11 +39,11 @@ func latestAgentCopies(t *testing.T, path string) []string {
 		if text[m[4]:m[5]] != alias || text[m[6]:m[7]] != alias {
 			t.Errorf("%s: a copy names its alias %q inconsistently: %s", path, alias, text[m[0]:m[1]])
 		}
-		end := strings.Index(text[m[0]:], " LIMIT 1")
-		if end < 0 {
+		end := limitOne.FindStringIndex(text[m[0]:])
+		if end == nil {
 			t.Fatalf("%s: a copy has no LIMIT 1: %s", path, text[m[0]:])
 		}
-		c := text[m[0] : m[0]+end+len(" LIMIT 1")]
+		c := text[m[0] : m[0]+end[1]]
 		c = strings.Replace(c, "pane_id = "+text[m[8]:m[9]], "pane_id = ?", 1)
 		c = strings.ReplaceAll(c, "agent "+alias+" ", "agent l ")
 		c = regexp.MustCompile(`\b`+regexp.QuoteMeta(alias)+`\.`).ReplaceAllString(c, "l.")

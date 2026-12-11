@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -184,6 +185,16 @@ func TestGetTitlesUsesTheGivenGoal(t *testing.T) {
 	}
 	if got, _ := GetTitles(f.st, paneP1, ""); got.Pending != "" || got.Shown != "Notification layout" || got.Goal != "" {
 		t.Errorf("after TitleSet: %+v", got)
+	}
+	// TitleSet records the name as set and clears the ask.
+	var name, nameSet, namePending sql.NullString
+	if err := f.st.DB.QueryRow(`SELECT name, name_set, name_pending FROM conversation WHERE session_id = 'A'`).
+		Scan(&name, &nameSet, &namePending); err != nil {
+		t.Fatal(err)
+	}
+	if name != sqlite.Value("Notification layout") || nameSet != sqlite.Value("Notification layout") || namePending.Valid {
+		t.Errorf("after TitleSet: name %+v, name_set %+v, name_pending %+v; want the title in name and name_set, name_pending NULL",
+			name, nameSet, namePending)
 	}
 }
 

@@ -33,5 +33,23 @@ func TestCodecSnapshotRoundTrips(t *testing.T) {
 		if !got.Same(snap) || !got.Activity.Equal(snap.Activity) {
 			t.Errorf("round trip of %+v = %+v", snap, *got)
 		}
+		if i == 0 {
+			var raw string
+			if err := st.DB.QueryRow(`SELECT layout FROM snapshot WHERE session_id = ?`, string(id)).Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			if raw != wantFullLayout {
+				t.Errorf("stored layout =\n  %s\nwant\n  %s", raw, wantFullLayout)
+			}
+		}
 	}
 }
+
+// wantFullLayout is what Save writes for the full snapshot: the JSON stored
+// in snapshot.layout, byte for byte.
+const wantFullLayout = `{"server":"1700000000","windows":[` +
+	`{"name":"claude","layout":"b25d,200x60,0,0,1","active":true,"panes":[` +
+	`{"id":"qid::pane:00000000-0000-7000-8000-000000000001","dir":"/wt","command":"claude --model opus","active":true},` +
+	`{"id":"qid::pane:00000000-0000-7000-8000-000000000002","dir":"/wt/sub"}]},` +
+	`{"name":"empty","layout":"l","panes":null}],` +
+	`"activity":"2026-03-12T10:00:00.123456789Z"}`
