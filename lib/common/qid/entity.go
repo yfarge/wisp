@@ -27,8 +27,12 @@ func entityName[E Entity]() string {
 }
 
 // NewOf returns a new qid of entity E: a UUIDv7 of now's millisecond and 74
-// random bits.
+// random bits. A time before 1970 or past the 48 bits, such as the zero
+// time, uses the current time instead of wrapping.
 func NewOf[E Entity](now time.Time) Of[E] {
+	if ms := now.UnixMilli(); ms < 0 || ms > maxMillis {
+		now = time.Now()
+	}
 	return Of[E](fmt.Sprintf("qid::%s:%s", entityName[E](), newUUIDv7(now, randomBytes())))
 }
 

@@ -94,3 +94,16 @@ func TestDisplayIDIsTheLastFiveBytes(t *testing.T) {
 		t.Errorf("DisplayID() of junk = %q, want empty", got)
 	}
 }
+
+// A time a UUIDv7 can't hold, such as the zero time an import may pass,
+// gives a qid of now rather than one whose milliseconds wrapped.
+func TestNewOfUsesNowForATimeOutsideItsRange(t *testing.T) {
+	for _, at := range []time.Time{{}, time.UnixMilli(maxMillis + 1)} {
+		before := time.Now().Truncate(time.Millisecond)
+		got := NewOf[Task](at).Qid().Time()
+		after := time.Now()
+		if got.Before(before) || got.After(after) {
+			t.Errorf("NewOf(%v).Time() = %v, want now, between %v and %v", at, got, before, after)
+		}
+	}
+}
