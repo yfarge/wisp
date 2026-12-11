@@ -148,7 +148,7 @@ A task its agent marked ready to remove (`wisp done`) shows `ready to remove: <r
 - `→` moves into the agents, and `enter` there goes straight to that agent's window.
 - `n` jumps to the longest wait.
 - `/` filters the side you're on.
-- `.` shows tasks with no session.
+- `.` shows tasks with no session, and archived ones. A task with an unfinished run shows without it.
 - `s` reruns setup in the session's setup window (start a task with no session first: `enter` starts it, and reruns setup that failed), `c` creates a task in the same repo, `a` archives one, and `x` removes one. Remove refuses when there are uncommitted changes. A task whose worktree folder is gone can't start, so `x` is what's left.
 - `?` lists every key, and `esc` goes back to where you were.
 
@@ -204,7 +204,7 @@ A command that changes several things at once runs as a **workflow run**: a save
 - `wisp workflow resume <id>` finishes a parked or interrupted run here, as whoever started it.
 - `wisp workflow cancel <id>` undoes a parked or interrupted run here. A running one is asked to cancel, and its process undoes it after its current activity; `show` follows it until it ends. Past its pivot a run can't be undone: `wisp workflow resume <id>` finishes it, or `wisp workflow cancel --abandon <id>` ends it as failed and leaves its work as it is.
 
-A task with an unfinished run shows it everywhere tasks show. `wisp list`'s state cell adds `, <workflow> <state>`, as in `no session, remove parked`. `wisp info` has a `run` row: `<workflow> <state> at <activity>: <reason>; wisp workflow show <display id>`. In the picker, the task's row shows `⚠ <workflow> <state>` in place of its outcome, and its detail pane shows the `run` row. `wisp list --json` doesn't change.
+A task with an unfinished run shows it everywhere tasks show. `wisp list`'s state cell adds `, <workflow> <state>`, as in `no session, remove parked`. `wisp info` has a `run` row: `<workflow> <state> at <activity>: <reason>; wisp workflow show <display id>`. In the picker, the task's row shows `⚠ <workflow> <state>` in place of its outcome, and its detail pane shows the `run` row. Such a task shows before `.` is pressed, though it has no session or is archived. `wisp list --json` doesn't change.
 
 An agent may resume or cancel only a run an agent of its own task started, and never abandon one.
 

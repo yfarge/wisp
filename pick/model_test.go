@@ -1105,3 +1105,27 @@ func TestAFailingReloadKeepsTheRowsAndSaysWhy(t *testing.T) {
 		t.Errorf("bottom line = %q, want the reload's error", line)
 	}
 }
+
+// A task with an unfinished run shows before . is pressed, though it has
+// no session or is archived: a parked remove, archive or migrate lives
+// there, and the picker is where you see it.
+func TestATaskWithARunIsNeverHidden(t *testing.T) {
+	items := sample()
+	parked := item("backend/parked", false)
+	parked.Run = view.RunRow{ID: "qid::run:1", DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend"}
+	archived := item("data/archiving", false)
+	archived.Archived = true
+	archived.Run = view.RunRow{ID: "qid::run:2", DisplayID: "ef56gh78", Workflow: "archive", State: "interrupted", Activity: "stop"}
+	settle(&archived)
+	items = sorted(append(items, parked, archived))
+	m, _ := newModel(t, items)
+	text := strings.Join(listText(m), "\n")
+	for _, want := range []string{"NO SESSION · 2", "backend/parked", "ARCHIVED · 1", "data/archiving", "1 more (. to show)"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("before . the list lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "backend/no-session") {
+		t.Errorf("a task with no session and no run shows before . is pressed:\n%s", text)
+	}
+}

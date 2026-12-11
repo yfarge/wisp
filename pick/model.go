@@ -319,14 +319,17 @@ func nest(sorted []*view.Item) []nested {
 func (m *Model) rows() []row {
 	placed := nest(m.visible())
 	// A row's section is its family's; an item with no session or archived
-	// stands alone, so those two come from the item.
+	// stands alone, so those two come from the item. They are hidden until
+	// . shows them, but one with an unfinished run: a parked remove,
+	// archive or migrate is there, and needs you.
 	sectionOfRow := func(n nested) (section, title string, style lipgloss.Style, hide bool) {
 		it := n.it
+		hide = it.Run.State == ""
 		if it.Archived {
-			return "archived", "ARCHIVED", dim.Bold(true), true
+			return "archived", "ARCHIVED", dim.Bold(true), hide
 		}
 		if n.section == status.None {
-			return "none", "NO SESSION", dim.Bold(true), true
+			return "none", "NO SESSION", dim.Bold(true), hide
 		}
 		return string(n.section), sectionNames[n.section], statusStyle(n.section).Bold(true), false
 	}
