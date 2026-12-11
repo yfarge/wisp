@@ -2,59 +2,34 @@ package sqlite
 
 import (
 	"database/sql"
-	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
-
-	"wisp/lib/common/qid"
 )
 
-// idColumns16 is every column migration 16 rewrites, as table.column, with
-// the entity whose id it holds.
-var idColumns16 = []struct{ table, column, entity string }{
-	{"task", "id", "task"},
-	{"worktree", "id", "worktree"},
-	{"pane", "id", "pane"},
-	{"agent", "id", "agent"},
-	{"agent", "task_id", "task"},
-	{"agent", "pane_id", "pane"},
-	{"pane", "session_id", "task"},
-	{"task_member", "task_id", "task"},
-	{"task_member", "worktree_id", "worktree"},
-	{"conversation", "agent_id", "agent"},
-	{"status", "agent_id", "agent"},
-	{"setup_run", "worktree_id", "worktree"},
-	{"setup_run", "pane_id", "pane"},
-	{"session", "id", "task"},
-	{"session", "key", "task"},
-	{"snapshot", "session_id", "task"},
-	{"port_block", "task_id", "task"},
-	{"status_history", "agent_id", "agent"},
-	{"status_history", "pane_id", "pane"},
-	{"event", "task_id", "task"},
-	{"event", "actor_pane", "pane"},
-}
+// mayRemove16 maps each worktree's id to today's decision on whether its
+// task's agents may remove it: the newest worktree_added event with its
+// member row's task_id and its repo_name is by an agent whose actor_task is
+// the event's task. It orders events as eventlog.Find does.
+const mayRemove16 = `SELECT w.id, COALESCE((SELECT e.actor = 'agent' AND e.actor_task IS NOT NULL AND e.actor_task = e.task
+	FROM task_member m JOIN event e ON e.kind = 'worktree_added' AND e.task_id = m.task_id AND e.repo = w.repo_name
+	WHERE m.worktree_id = w.id ORDER BY e.at DESC, e.id DESC LIMIT 1), 0) FROM worktree w`
 
-// The time column of each entity's own rows, which its qid is made from.
-var timeColumn16 = map[string]string{"task": "created_at", "worktree": "created_at", "pane": "created_at", "agent": "started_at"}
-
-// snapshotPanes16 lists each snapshot's pane ids in order, one row per
-// snapshot, by the snapshot's rowid.
-const snapshotPanes16 = `SELECT s.rowid, COALESCE((SELECT json_group_array(p.value ->> 'id') FROM json_each(s.layout, '$.windows') w,
-	json_each(w.value, '$.panes') p WHERE json_type(w.value, '$.panes') = 'array'), '[]') FROM snapshot s`
+// mayRemove17 is the same decision read from added_by: an agent's, whose
+// task_id is the worktree's task.
+const mayRemove17 = `SELECT w.id, COALESCE((SELECT w.added_by ->> '$.kind' = 'agent' AND w.added_by ->> '$.task_id' = m.task_id
+	FROM task_member m WHERE m.worktree_id = w.id), 0) FROM worktree w`
 
 // TestRealDatabaseMigrates migrates a copy of a real database: WISP_TEST_DB
-// names a file made with sqlite3's .backup, from before migration 16. The
-// named file is only read; the test opens a copy of it in a temporary
-// folder. It reads each table's count, each entity row's old id and time,
-// and each snapshot's pane ids before migrating. After, it checks that no
-// row was lost, that each row's id is the qid of its old id and time with
-// the old id as its display id, that no column holds an 8-character id,
-// that each snapshot names the same panes in the same order and is
-// otherwise unchanged, and that no reference is broken.
+// names a file made with sqlite3's .backup, at migration 16. The named file
+// is only read; the test opens a copy of it in a temporary folder. Before
+// migrating it reads each table's count and, for each worktree, today's
+// decision on whether its task's agents may remove it. After, it checks
+// that no row was lost or added (but migration 17's own), that added_by gives each worktree the same
+// decision, that every parent is older than its child and no task is its
+// own ancestor, and that no reference is broken.
 func TestRealDatabaseMigrates(t *testing.T) {
 	src := os.Getenv("WISP_TEST_DB")
 	if src == "" {
@@ -69,122 +44,73 @@ func TestRealDatabaseMigrates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if n, _ := schemaOf(t, p); n >= 16 {
-		t.Fatalf("the copy is at migration %d, want one from before 16", n)
+	if n, _ := schemaOf(t, p); n != 16 {
+		t.Fatalf("the copy is at migration %d, want 16", n)
 	}
-	old := readOld16(t, p)
-	for _, table := range tables16 {
-		t.Logf("before: %s: %d rows", table, old.counts[table])
+	counts, before := readOld17(t, p)
+	tables := slices.Sorted(maps.Keys(counts))
+	for _, table := range tables {
+		t.Logf("before: %s: %d rows", table, counts[table])
 	}
+	agents := 0
+	for _, may := range before {
+		if may == "1" {
+			agents++
+		}
+	}
+	t.Logf("before: %d of %d worktrees were added by their own task's agent", agents, len(before))
 
-	st, err := Open(p)
+	st, err := openAtPath(p, 17)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 
-	for _, table := range tables16 {
-		if got := count(t, st, table); got != old.counts[table] {
-			t.Errorf("%s has %d rows, want %d, as before migrating", table, got, old.counts[table])
+	for _, table := range tables {
+		want := counts[table]
+		if table == "migration" {
+			want++ // 17's own row
+		}
+		if got := count(t, st, table); got != want {
+			t.Errorf("%s has %d rows, want %d", table, got, want)
 		}
 	}
 
-	for entity, rows := range old.rows {
-		q, err := st.DB.Query("SELECT rowid, id, display_id FROM " + entity)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n := 0
-		for q.Next() {
-			var rowid int64
-			var id, display string
-			if err := q.Scan(&rowid, &id, &display); err != nil {
-				t.Fatal(err)
-			}
-			n++
-			was, ok := rows[rowid]
-			if !ok {
-				t.Errorf("%s row %d is new", entity, rowid)
-				continue
-			}
-			if parsed, err := qid.Parse(id); err != nil || parsed.Entity() != entity {
-				t.Errorf("%s row %d's id %q isn't a %s qid: %v", entity, rowid, id, entity, err)
-			}
-			at, err := time.Parse(time.RFC3339Nano, was.at)
-			if err != nil {
-				t.Fatalf("%s %s's %s: %v", entity, was.id, timeColumn16[entity], err)
-			}
-			if want, err := qid.FromLegacy(entity, was.id, at); err != nil || id != string(want) {
-				t.Errorf("%s %s's id = %q, want %q (%v)", entity, was.id, id, want, err)
-			}
-			if display != was.id {
-				t.Errorf("%s row %d's display_id = %q, want its old id %q", entity, rowid, display, was.id)
-			}
-		}
-		if err := q.Err(); err != nil {
-			t.Fatal(err)
-		}
-		q.Close()
-		t.Logf("after: %d %s rows, each with its qid and its old id as display_id", n, entity)
-	}
-
-	for _, c := range idColumns16 {
-		var short, notQid int
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM " + c.table + " WHERE length(" + c.column + ") = 8").Scan(&short); err != nil {
-			t.Fatal(err)
-		}
-		if err := st.DB.QueryRow("SELECT COUNT(*) FROM "+c.table+" WHERE "+c.column+" IS NOT NULL AND "+c.column+" NOT GLOB ?",
-			"qid::"+c.entity+":*").Scan(&notQid); err != nil {
-			t.Fatal(err)
-		}
-		if short != 0 || notQid != 0 {
-			t.Errorf("%s.%s: %d 8-character ids and %d that aren't %s qids, want none", c.table, c.column, short, notQid, c.entity)
+	after := readPairs(t, st.DB, mayRemove17)
+	for id, may := range before {
+		if after[id] != may {
+			t.Errorf("worktree %s: its agents may remove it = %s after migrating, want %s as before", id, after[id], may)
 		}
 	}
 
-	after := readPairs(t, st.DB, snapshotPanes16)
-	var short int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM snapshot s, json_each(s.layout, '$.windows') w, json_each(w.value, '$.panes') p
-		WHERE json_type(w.value, '$.panes') = 'array' AND length(p.value ->> 'id') = 8`).Scan(&short); err != nil || short != 0 {
-		t.Errorf("snapshot pane ids of 8 characters = %d, %v; want none", short, err)
+	for kind, n := range readPairs(t, st.DB, `SELECT COALESCE(added_by ->> '$.kind', 'NULL'), COUNT(*) FROM worktree GROUP BY 1`) {
+		t.Logf("after: added_by %s: %s worktrees", kind, n)
 	}
-	panes := 0
-	for rowid, was := range old.snapshotPanes {
-		var oldIDs, newIDs []string
-		mustUnmarshal(t, was, &oldIDs)
-		mustUnmarshal(t, after[rowid], &newIDs)
-		var displays []string
-		for _, id := range newIDs {
-			if _, err := qid.ParseOf[qid.Pane](id); err != nil {
-				t.Errorf("snapshot %s names pane %q: %v", rowid, id, err)
-			}
-			displays = append(displays, qid.Qid(id).DisplayID())
-		}
-		if !slices.Equal(displays, oldIDs) {
-			t.Errorf("snapshot %s's panes' display ids = %v, want its old pane ids in order, %v", rowid, displays, oldIDs)
-		}
-		panes += len(newIDs)
+	for addedBy, w := range readPairs(t, st.DB, `SELECT COALESCE(w.added_by, 'NULL') || ' in ' || t.name, group_concat(w.repo_name, ', ')
+		FROM worktree w JOIN task_member m ON m.worktree_id = w.id JOIN task t ON t.id = m.task_id GROUP BY 1`) {
+		t.Logf("after: %s: %s", addedBy, w)
 	}
-	t.Logf("after: %d snapshots naming %d panes, each a pane qid of its old id, in order", len(after), panes)
 
-	// Each layout, its pane ids read back as display ids, is the old one.
-	for rowid, layout := range readPairs(t, st.DB, "SELECT rowid, layout FROM snapshot") {
-		var got, want any
-		mustUnmarshal(t, layout, &got)
-		mustUnmarshal(t, old.layouts[rowid], &want)
-		windows, _ := got.(map[string]any)["windows"].([]any)
-		for _, w := range windows {
-			panes, _ := w.(map[string]any)["panes"].([]any)
-			for _, p := range panes {
-				pane := p.(map[string]any)
-				pane["id"] = qid.Qid(pane["id"].(string)).DisplayID()
-			}
-		}
-		g, _ := json.Marshal(got)
-		w, _ := json.Marshal(want)
-		if string(g) != string(w) {
-			t.Errorf("snapshot %s's layout, with display ids, =\n%s\nwant as before\n%s", rowid, g, w)
-		}
+	var parents, younger int
+	if err := st.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(p.created_at >= c.created_at), 0)
+		FROM task c JOIN task p ON p.id = c.parent_id`).Scan(&parents, &younger); err != nil {
+		t.Fatal(err)
+	}
+	if younger != 0 {
+		t.Errorf("%d tasks have a parent no older than they are, want none", younger)
+	}
+	t.Logf("after: %d tasks have a parent", parents)
+	var cycles int
+	if err := st.DB.QueryRow(`WITH RECURSIVE up(child, ancestor, depth) AS (
+			SELECT id, parent_id, 1 FROM task WHERE parent_id IS NOT NULL
+			UNION ALL
+			SELECT up.child, t.parent_id, up.depth + 1 FROM up JOIN task t ON t.id = up.ancestor
+			WHERE t.parent_id IS NOT NULL AND up.depth < (SELECT COUNT(*) FROM task))
+		SELECT COUNT(*) FROM up WHERE ancestor = child`).Scan(&cycles); err != nil {
+		t.Fatal(err)
+	}
+	if cycles != 0 {
+		t.Errorf("%d tasks are their own ancestor, want none", cycles)
 	}
 
 	violations := count(t, st, "pragma_foreign_key_check")
@@ -192,59 +118,31 @@ func TestRealDatabaseMigrates(t *testing.T) {
 		t.Errorf("foreign_key_check reports %d violations, want none", violations)
 	}
 	t.Logf("after: foreign_key_check reports %d violations", violations)
-	wantSchema16(t, st.DB)
+	var integrity string
+	if err := st.DB.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		t.Errorf("integrity_check = %q, %v; want ok", integrity, err)
+	}
+	t.Logf("after: integrity_check %s", integrity)
 }
 
-// old16 is what a database from before migration 16 holds: each table's
-// count, each entity row's old id and time by rowid, and each snapshot's
-// pane ids as a JSON array and its layout, by the snapshot's rowid.
-type old16 struct {
-	counts        map[string]int
-	rows          map[string]map[int64]oldRow
-	snapshotPanes map[string]string
-	layouts       map[string]string
-}
-
-type oldRow struct{ id, at string }
-
-// readOld16 reads the database at p, read-only, without migrating it.
-func readOld16(t *testing.T, p string) old16 {
+// readOld17 reads the database at p, read-only, without migrating it: each
+// table's count, and mayRemove16 for each worktree.
+func readOld17(t *testing.T, p string) (map[string]int, map[string]string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", fileURI(p, "mode=ro"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	old := old16{counts: map[string]int{}, rows: map[string]map[int64]oldRow{}}
-	for _, table := range tables16 {
+	counts := map[string]int{}
+	for _, table := range readPairs(t, db, "SELECT name, name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'") {
 		var n int
-		if err := db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM "` + table + `"`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		old.counts[table] = n
+		counts[table] = n
 	}
-	for entity, column := range timeColumn16 {
-		rows, err := db.Query("SELECT rowid, id, " + column + " FROM " + entity)
-		if err != nil {
-			t.Fatal(err)
-		}
-		old.rows[entity] = map[int64]oldRow{}
-		for rows.Next() {
-			var rowid int64
-			var r oldRow
-			if err := rows.Scan(&rowid, &r.id, &r.at); err != nil {
-				t.Fatal(err)
-			}
-			old.rows[entity][rowid] = r
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		rows.Close()
-	}
-	old.snapshotPanes = readPairs(t, db, snapshotPanes16)
-	old.layouts = readPairs(t, db, "SELECT rowid, layout FROM snapshot")
-	return old
+	return counts, readPairs(t, db, mayRemove16)
 }
 
 // readPairs maps each row's first column to its second.
@@ -267,11 +165,4 @@ func readPairs(t *testing.T, db *sql.DB, query string) map[string]string {
 		t.Fatal(err)
 	}
 	return pairs
-}
-
-func mustUnmarshal(t *testing.T, s string, v any) {
-	t.Helper()
-	if err := json.Unmarshal([]byte(s), v); err != nil {
-		t.Fatalf("%s: %v", s, err)
-	}
 }

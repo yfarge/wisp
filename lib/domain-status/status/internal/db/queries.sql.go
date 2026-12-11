@@ -396,7 +396,7 @@ type PaneByTmuxPaneRow struct {
 	SetupRunID  sql.NullInt64
 }
 
-// One pane by its tmux %N (no index on tmux_pane yet: it scans pane, as before). Same as PaneByID otherwise; the lowest rowid wins if two panes share it, as Panes did.
+// One pane by its tmux %N, through the pane_tmux_pane index. Same as PaneByID otherwise; the lowest rowid wins if two panes share it, as Panes did.
 func (q *Queries) PaneByTmuxPane(ctx context.Context, tmuxPane sql.NullString) (PaneByTmuxPaneRow, error) {
 	row := q.db.QueryRowContext(ctx, paneByTmuxPane, tmuxPane)
 	var i PaneByTmuxPaneRow

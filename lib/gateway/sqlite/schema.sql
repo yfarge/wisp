@@ -90,7 +90,7 @@ CREATE TABLE "task" (
   migrate_finish  INTEGER NOT NULL DEFAULT 0,
   migrate_name    TEXT,
   created_at      TEXT NOT NULL
-);
+, parent_id TEXT REFERENCES task(id) ON DELETE SET NULL, done_reason TEXT, done_at TEXT);
 
 CREATE TABLE task_member (
   worktree_id TEXT PRIMARY KEY REFERENCES worktree(id),  -- a worktree is in one task
@@ -108,7 +108,7 @@ CREATE TABLE "worktree" (
   adopted          INTEGER NOT NULL DEFAULT 0,
   missing          INTEGER NOT NULL DEFAULT 0,
   created_at       TEXT NOT NULL,
-  last_activity_at TEXT,
+  last_activity_at TEXT, added_by TEXT,
   UNIQUE (repo, name)
 );
 
@@ -124,6 +124,8 @@ CREATE INDEX events_task ON "event"(task, at);
 
 CREATE INDEX pane_session ON pane(session_id);
 
+CREATE INDEX pane_tmux_pane ON pane(tmux_pane);
+
 CREATE INDEX setup_runs_worktree ON "setup_run"(worktree_id, started_at);
 
 CREATE INDEX status_history_agent ON status_history(agent_id, at);
@@ -133,6 +135,8 @@ CREATE INDEX status_history_at ON status_history(at);
 CREATE INDEX status_history_pane ON status_history(pane_id, at);
 
 CREATE INDEX task_member_task ON task_member(task_id);
+
+CREATE INDEX task_parent ON task(parent_id);
 
 CREATE INDEX worktree_name ON worktree(name);
 

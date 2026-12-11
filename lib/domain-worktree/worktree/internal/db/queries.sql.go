@@ -56,7 +56,7 @@ func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) 
 }
 
 const listWorktrees = `-- name: ListWorktrees :many
-SELECT id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at FROM worktree ORDER BY repo_name, name
+SELECT id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at, added_by FROM worktree ORDER BY repo_name, name
 `
 
 func (q *Queries) ListWorktrees(ctx context.Context) ([]Worktree, error) {
@@ -80,6 +80,7 @@ func (q *Queries) ListWorktrees(ctx context.Context) ([]Worktree, error) {
 			&i.Missing,
 			&i.CreatedAt,
 			&i.LastActivityAt,
+			&i.AddedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -183,7 +184,7 @@ func (q *Queries) WorktreeIDByDisplayID(ctx context.Context, displayID string) (
 }
 
 const worktreeInRepoNamed = `-- name: WorktreeInRepoNamed :one
-SELECT id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at FROM worktree WHERE repo_name = ?1 AND name = ?2
+SELECT id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at, added_by FROM worktree WHERE repo_name = ?1 AND name = ?2
 `
 
 type WorktreeInRepoNamedParams struct {
@@ -206,6 +207,7 @@ func (q *Queries) WorktreeInRepoNamed(ctx context.Context, arg WorktreeInRepoNam
 		&i.Missing,
 		&i.CreatedAt,
 		&i.LastActivityAt,
+		&i.AddedBy,
 	)
 	return i, err
 }
@@ -253,7 +255,7 @@ func (q *Queries) WorktreeRecorded(ctx context.Context, arg WorktreeRecordedPara
 }
 
 const worktreesByID = `-- name: WorktreesByID :many
-SELECT id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at FROM worktree WHERE id IN (/*SLICE:ids*/?) ORDER BY repo_name, name
+SELECT id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at, added_by FROM worktree WHERE id IN (/*SLICE:ids*/?) ORDER BY repo_name, name
 `
 
 func (q *Queries) WorktreesByID(ctx context.Context, ids []string) ([]Worktree, error) {
@@ -287,6 +289,7 @@ func (q *Queries) WorktreesByID(ctx context.Context, ids []string) ([]Worktree, 
 			&i.Missing,
 			&i.CreatedAt,
 			&i.LastActivityAt,
+			&i.AddedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -302,7 +305,7 @@ func (q *Queries) WorktreesByID(ctx context.Context, ids []string) ([]Worktree, 
 }
 
 const worktreesNamed = `-- name: WorktreesNamed :many
-SELECT id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at FROM worktree WHERE name = ?1 ORDER BY repo_name, name
+SELECT id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at, added_by FROM worktree WHERE name = ?1 ORDER BY repo_name, name
 `
 
 func (q *Queries) WorktreesNamed(ctx context.Context, name string) ([]Worktree, error) {
@@ -326,6 +329,7 @@ func (q *Queries) WorktreesNamed(ctx context.Context, name string) ([]Worktree, 
 			&i.Missing,
 			&i.CreatedAt,
 			&i.LastActivityAt,
+			&i.AddedBy,
 		); err != nil {
 			return nil, err
 		}

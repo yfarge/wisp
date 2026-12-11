@@ -2173,10 +2173,7 @@ func wantSchema16(t *testing.T, db *sql.DB) {
 }
 
 func TestMigration16Schema(t *testing.T) {
-	st, err := Open(testPath(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := openAt(t, testPath(t), 16)
 	defer st.Close()
 	wantSchema16(t, st.DB)
 
@@ -2208,4 +2205,206 @@ func TestMigration16Schema(t *testing.T) {
 	if err := st.DB.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%\\_new' ESCAPE '\\' OR name = 'legacy_id'").Scan(&leftover); err != nil || leftover != 0 {
 		t.Errorf("tables left from the rebuild = %d, %v; want none", leftover, err)
 	}
+}
+
+// Migration 17's fixtures name each row by a short key: its id is
+// qid::<entity>:<key>, and a time hh:mm is on 2026-12-11.
+func id17(entity, key string) string { return "qid::" + entity + ":" + key }
+func at17(hhmm string) string        { return "2026-12-11T" + hhmm + ":00.000000000Z" }
+
+// task17 inserts task key, called name, created at hhmm.
+func task17(key, name, hhmm string) string {
+	return fmt.Sprintf("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('%s', '%08s', '%s', '/t/%s', '%s')",
+		id17("task", key), key, name, key, at17(hhmm))
+}
+
+// pane17 inserts task key's session and its pane, both live.
+func pane17(pane, task string) string {
+	return fmt.Sprintf("INSERT INTO session (id, key, tmux_name) VALUES ('%[1]s', '%[1]s', '%[2]s');"+
+		"INSERT INTO pane (id, display_id, session_id, tmux_pane, created_at) VALUES ('%[3]s', '%08[4]s', '%[1]s', '%%1', '%[5]s')",
+		id17("task", task), task, id17("pane", pane), pane, at17("08:00"))
+}
+
+// event17 inserts an event at hhmm. An empty taskID, repo, actorTask or
+// actorPane is NULL.
+func event17(hhmm, kind, task, taskID, repo, actor, actorTask, actorPane string) string {
+	return fmt.Sprintf(`INSERT INTO event (at, kind, task, task_id, repo, actor, actor_task, actor_pane)
+		VALUES ('%s', '%s', '%s', NULLIF('%s', ''), NULLIF('%s', ''), '%s', NULLIF('%s', ''), NULLIF('%s', ''))`,
+		at17(hhmm), kind, task, taskID, repo, actor, actorTask, actorPane)
+}
+
+// worktree17 inserts worktree key, of repo, as a member of task.
+func worktree17(key, repo, task string) string {
+	return fmt.Sprintf(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, created_at)
+		VALUES ('%[1]s', '%08[2]s', 'github.com/x/%[3]s', '%[3]s', '%[4]s', '/t/%[4]s/%[3]s', '%[5]s');
+		INSERT INTO task_member (worktree_id, task_id) VALUES ('%[1]s', '%[6]s')`,
+		id17("worktree", key), key, repo, task, at17("09:00"), id17("task", task))
+}
+
+// parents maps each task's key to its parent's key, or "" for none.
+func parents(t *testing.T, st *Store) map[string]string {
+	t.Helper()
+	return readPairs(t, st.DB, "SELECT substr(id, 11), COALESCE(substr(parent_id, 11), '') FROM task")
+}
+
+func TestMigration17Schema(t *testing.T) {
+	p := testPath(t)
+	openAt(t, p, 16).Close()
+	st := openAt(t, p, 17)
+	defer st.Close()
+
+	id, display := "id|TEXT|0||1", "display_id|TEXT|1||0"
+	wantColumns(t, st.DB, "task", []string{id, display,
+		"name|TEXT|1||0", "folder|TEXT|1||0", "about|TEXT|0||0", "migrate_rebuild|INTEGER|1|0|0",
+		"migrate_finish|INTEGER|1|0|0", "migrate_name|TEXT|0||0", "created_at|TEXT|1||0",
+		"parent_id|TEXT|0||0", "done_reason|TEXT|0||0", "done_at|TEXT|0||0"})
+	wantColumns(t, st.DB, "worktree", []string{id, display,
+		"repo|TEXT|1||0", "repo_name|TEXT|1||0", "name|TEXT|1||0", "path|TEXT|1||0", "archived|INTEGER|1|0|0",
+		"adopted|INTEGER|1|0|0", "missing|INTEGER|1|0|0", "created_at|TEXT|1||0", "last_activity_at|TEXT|0||0",
+		"added_by|TEXT|0||0"})
+
+	fks := readPairs(t, st.DB, `SELECT "from", "table" || '(' || "to" || ') ' || on_delete FROM pragma_foreign_key_list('task')`)
+	if want := map[string]string{"parent_id": "task(id) SET NULL"}; fmt.Sprint(fks) != fmt.Sprint(want) {
+		t.Errorf("task's foreign keys = %v, want %v", fks, want)
+	}
+	for _, index := range []string{"task_parent", "pane_tmux_pane"} {
+		if !indexExists(st, index) {
+			t.Errorf("no index %s", index)
+		}
+	}
+
+	execAll(t, st, task17("P", "P", "09:00"), task17("C", "C", "10:00"),
+		"UPDATE task SET parent_id = '"+id17("task", "P")+"' WHERE id = '"+id17("task", "C")+"'",
+		"DELETE FROM task WHERE id = '"+id17("task", "P")+"'")
+	if got := parents(t, st); fmt.Sprint(got) != fmt.Sprint(map[string]string{"C": ""}) {
+		t.Errorf("after deleting P, parents = %v, want C's parent cleared", got)
+	}
+	noViolations(t, st)
+}
+
+func TestMigration17FindsEachAgentMadeTasksParent(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 16)
+	P, U, C, R, D, X := id17("task", "P"), id17("task", "U"), id17("task", "C"), id17("task", "R"), id17("task", "D"), id17("task", "X")
+	E := id17("task", "E")
+	execAll(t, st,
+		task17("P", "P", "09:00"), task17("U", "U", "09:10"), task17("C", "C", "10:00"),
+		task17("R", "R", "11:00"), task17("D", "D", "12:00"), task17("E", "E", "08:30"),
+		pane17("p", "P"),
+		// X is removed: only events name it.
+		event17("08:00", "task_created", "X", X, "", "user", "", ""),
+		// P was called P0 until 11:30.
+		event17("09:00", "task_created", "P0", P, "", "user", "", ""),
+		event17("09:10", "task_created", "U", U, "", "user", "", ""),
+		// C's actor_task is P's name now, which no event before C bears:
+		// only its pane finds P.
+		event17("10:00", "task_created", "C", C, "", "agent", "P", id17("pane", "p")),
+		// R's agent ran in P while it was called P0, in a pane that's gone.
+		event17("11:00", "task_created", "R", R, "", "agent", "P0", id17("pane", "gone")),
+		event17("11:30", "task_renamed", "P", P, "", "user", "", ""),
+		event17("12:00", "task_created", "D", D, "", "agent", "X", ""),
+		// E says an agent in P made it, but E is older than P.
+		event17("12:30", "task_created", "E", E, "", "agent", "P", id17("pane", "p")))
+	st.Close()
+
+	st = openAt(t, p, 17)
+	defer st.Close()
+	want := map[string]string{"P": "", "U": "", "C": "P", "R": "P", "D": "", "E": ""}
+	if got := parents(t, st); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("parents = %v, want %v", got, want)
+	}
+	noViolations(t, st)
+}
+
+func TestMigration17TakesTheParentByItsNameAtTheTime(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 16)
+	C, X, Y := id17("task", "C"), id17("task", "X"), id17("task", "Y")
+	// Y is older than C, so only the name at the time keeps it from being
+	// C's parent.
+	execAll(t, st,
+		task17("Y", "N", "09:45"), task17("C", "C", "10:00"),
+		// Removed task X was called N until 09:30.
+		event17("09:00", "task_created", "N", X, "", "user", "", ""),
+		event17("09:30", "task_renamed", "X1", X, "", "user", "", ""),
+		event17("09:45", "task_created", "Y0", Y, "", "user", "", ""),
+		event17("10:00", "task_created", "C", C, "", "agent", "N", ""),
+		// Y has been called N since 10:30.
+		event17("10:30", "task_renamed", "N", Y, "", "user", "", ""))
+	st.Close()
+
+	st = openAt(t, p, 17)
+	defer st.Close()
+	want := map[string]string{"Y": "", "C": ""}
+	if got := parents(t, st); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("parents = %v, want %v: C's parent was X, now removed", got, want)
+	}
+	noViolations(t, st)
+}
+
+func TestMigration17RecordsWhoAddedEachWorktree(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 16)
+	T, P := id17("task", "T"), id17("task", "P")
+	paneT, paneP := id17("pane", "pt"), id17("pane", "pp")
+	added := func(hhmm, task, taskID, repo, actor, actorTask, actorPane string) string {
+		return event17(hhmm, "worktree_added", task, taskID, repo, actor, actorTask, actorPane)
+	}
+	execAll(t, st,
+		task17("P", "P", "08:00"), task17("T", "T", "09:00"),
+		pane17("pp", "P"), pane17("pt", "T"),
+		worktree17("w1", "r1", "T"), worktree17("w2", "r2", "T"), worktree17("w3", "r3", "T"),
+		worktree17("w4", "r4", "T"), worktree17("w5", "r5", "T"), worktree17("w6", "r6", "T"),
+		worktree17("w7", "r7", "T"), worktree17("w8", "r8", "T"),
+		// w1: T's own agent.
+		added("10:00", "T", T, "r1", "agent", "T", paneT),
+		// w2: an agent of P, in P's pane.
+		added("10:00", "T", T, "r2", "agent", "P", paneP),
+		// w3: the user, typing in T's pane.
+		added("10:00", "T", T, "r3", "user", "T", paneT),
+		// w4: no event of T's; another task added the same repo.
+		added("10:00", "P", P, "r4", "agent", "P", paneP),
+		// w5: T's agent, then the user.
+		added("10:00", "T", T, "r5", "agent", "T", paneT),
+		added("11:00", "T", T, "r5", "user", "", ""),
+		// w6: T's agent while T was called T0.
+		added("10:00", "T0", T, "r6", "agent", "T0", paneT),
+		// w7: an agent of a task nothing else names, with no pane.
+		added("10:00", "T", T, "r7", "agent", "Z", ""),
+		// w8: an agent whose actor_task names another task, in a pane of
+		// T's session. Names are unique, so it acted from another task.
+		added("10:00", "T", T, "r8", "agent", "T9", paneT))
+	st.Close()
+
+	st = openAt(t, p, 17)
+	defer st.Close()
+	for _, c := range []struct {
+		worktree, kind, taskID, pane string
+		keys                         int
+	}{
+		{"w1", "agent", T, paneT, 3},
+		{"w2", "agent", P, paneP, 3},
+		{"w3", "user", "", "", 1},
+		{"w5", "user", "", "", 1},
+		{"w6", "agent", T, paneT, 3},
+		{"w7", "agent", "", "", 1},
+		{"w8", "agent", "", paneT, 2},
+	} {
+		var kind, taskID, pane sql.NullString
+		var keys int
+		if err := st.DB.QueryRow(`SELECT added_by ->> '$.kind', added_by ->> '$.task_id', added_by ->> '$.pane',
+			(SELECT COUNT(*) FROM json_each(added_by)) FROM worktree WHERE id = ?`, id17("worktree", c.worktree)).
+			Scan(&kind, &taskID, &pane, &keys); err != nil {
+			t.Fatal(err)
+		}
+		if kind.String != c.kind || taskID.String != c.taskID || pane.String != c.pane || keys != c.keys {
+			t.Errorf("%s's added_by: kind %q, task_id %q, pane %q, %d keys; want %q, %q, %q, %d keys",
+				c.worktree, kind.String, taskID.String, pane.String, keys, c.kind, c.taskID, c.pane, c.keys)
+		}
+	}
+	var addedBy sql.NullString
+	if err := st.DB.QueryRow("SELECT added_by FROM worktree WHERE id = ?", id17("worktree", "w4")).Scan(&addedBy); err != nil || addedBy.Valid {
+		t.Errorf("w4's added_by = %v, %v; want NULL", addedBy, err)
+	}
+	noViolations(t, st)
 }
