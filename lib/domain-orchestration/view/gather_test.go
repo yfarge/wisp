@@ -462,19 +462,58 @@ func TestGatherWithNoTmuxServerShowsNothingRunning(t *testing.T) {
 	}
 }
 
+// Any database error fails Gather, with zero Facts: one before the reads
+// begin, and one part-way, after the tasks were read. The error names the
+// read that failed.
 func TestGatherFailsWhenTheDatabaseFails(t *testing.T) {
-	g := newGatherFixture(t)
-	g.add(t, "a", "backend", false)
-	if err := g.st.Close(); err != nil {
-		t.Fatal(err)
+	cases := map[string]struct {
+		breakDB func(t *testing.T, st *sqlite.Store)
+		prefix  string
+	}{
+		"a closed store": {func(t *testing.T, st *sqlite.Store) {
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		// Gather reads conversations last.
+		"the conversation table dropped": {func(t *testing.T, st *sqlite.Store) {
+			if _, err := st.DB.Exec("DROP TABLE conversation"); err != nil {
+				t.Fatal(err)
+			}
+		}, "reading conversations: "},
 	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			g := newGatherFixture(t)
+			g.add(t, "a", "backend", false)
+			c.breakDB(t, g.st)
 
-	f, err := g.c.Gather(context.Background())
-	if err == nil {
-		t.Error("Gather on a closed store gave no error")
+			f, err := g.c.Gather(context.Background())
+			if err == nil || !strings.HasPrefix(err.Error(), c.prefix) {
+				t.Errorf("Gather = %v, want an error starting %q", err, c.prefix)
+			}
+			if !reflect.DeepEqual(f, Facts{}) {
+				t.Errorf("Gather gave %+v, want zero Facts", f)
+			}
+		})
 	}
-	if !reflect.DeepEqual(f, Facts{}) {
-		t.Errorf("Gather on a closed store gave %+v, want zero Facts", f)
+}
+
+// An empty database gathers nothing, with no error, and assembles no
+// Items.
+func TestGatherOnAnEmptyDatabase(t *testing.T) {
+	g := newGatherFixture(t)
+
+	f := g.gather(t)
+
+	v := reflect.ValueOf(f)
+	for i := range v.NumField() {
+		if n := v.Field(i).Len(); n != 0 {
+			t.Errorf("Facts.%s has %d entries, want none", v.Type().Field(i).Name, n)
+		}
+	}
+	if items := Assemble(f, gatherStart); items == nil || len(items) != 0 {
+		t.Errorf("Assemble = %#v, want no Items", items)
 	}
 }
 

@@ -170,8 +170,9 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 
 	var runErr error
 	out := stdoutOf(t, func() { runErr = RunList(nil) })
-	if runErr == nil || errs.CodeOf(runErr) != errs.Internal {
-		t.Errorf("RunList = %v, want an internal error", runErr)
+	const prefix = "failed to list tasks: reading task numbers: "
+	if runErr == nil || errs.CodeOf(runErr) != errs.Internal || !strings.HasPrefix(runErr.Error(), prefix) {
+		t.Errorf("RunList = %v, want an internal error starting %q", runErr, prefix)
 	}
 	if out != "" {
 		t.Errorf("RunList printed %q, want nothing", out)

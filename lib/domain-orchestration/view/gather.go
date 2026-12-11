@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -148,15 +149,16 @@ func (c *Composer) read(ctx context.Context, f *Facts) error {
 }
 
 // readDB makes the database reads, in Gather's one read-only transaction.
+// Its error names the read that failed.
 func readDB(q sqlite.Tx, f *Facts) error {
 	var err error
 	if f.Tasks, err = task.All(q); err != nil {
-		return err
+		return fmt.Errorf("reading tasks: %w", err)
 	}
 
 	taskOf, err := members.All(q)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading task members: %w", err)
 	}
 	f.Members = map[task.ID][]worktree.ID{}
 	for wid, tid := range taskOf {
@@ -168,7 +170,7 @@ func readDB(q sqlite.Tx, f *Facts) error {
 
 	ws, err := worktree.List(q)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading worktrees: %w", err)
 	}
 	f.Worktrees = make(map[worktree.ID]worktree.Worktree, len(ws))
 	ids := make([]worktree.ID, len(ws))
@@ -179,7 +181,7 @@ func readDB(q sqlite.Tx, f *Facts) error {
 
 	sessions, err := session.AllIn(q)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading sessions: %w", err)
 	}
 	f.Sessions = make(map[task.ID]session.Session, len(sessions))
 	for _, s := range sessions {
@@ -188,7 +190,7 @@ func readDB(q sqlite.Tx, f *Facts) error {
 
 	numbers, err := ports.Numbers(q)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading task numbers: %w", err)
 	}
 	f.Ports = make(map[task.ID]int, len(numbers))
 	for id, n := range numbers {
@@ -197,11 +199,11 @@ func readDB(q sqlite.Tx, f *Facts) error {
 
 	latest, err := runs.LatestFor(q, ids)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading setup runs: %w", err)
 	}
 	succeeded, err := runs.LatestSuccessFor(q, ids)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading successful setup runs: %w", err)
 	}
 	f.Setup = make(map[worktree.ID]runs.Probe, len(ids))
 	for _, id := range ids {
@@ -217,7 +219,7 @@ func readDB(q sqlite.Tx, f *Facts) error {
 
 	panes, err := status.Reporting(q)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading panes: %w", err)
 	}
 	f.Panes = map[task.ID][]*status.Pane{}
 	var agents []agent.ID
@@ -228,8 +230,10 @@ func readDB(q sqlite.Tx, f *Facts) error {
 			agents = append(agents, p.AgentID)
 		}
 	}
-	f.Conversations, err = conversation.Latest(q, agents)
-	return err
+	if f.Conversations, err = conversation.Latest(q, agents); err != nil {
+		return fmt.Errorf("reading conversations: %w", err)
+	}
+	return nil
 }
 
 // readFiles reads, for each worktree of a task, what its folder says, and

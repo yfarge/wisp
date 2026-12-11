@@ -170,8 +170,9 @@ func TestInfoFailsWhenTheDatabaseFails(t *testing.T) {
 	var runErr error
 	var out string
 	stderr := stderrOf(t, func() { out = stdoutOf(t, func() { runErr = RunInfo([]string{"a"}) }) })
-	if runErr == nil || errs.CodeOf(runErr) != errs.Internal {
-		t.Errorf("RunInfo = %v, want an internal error", runErr)
+	const prefix = "reading a: reading task numbers: "
+	if runErr == nil || errs.CodeOf(runErr) != errs.Internal || !strings.HasPrefix(runErr.Error(), prefix) {
+		t.Errorf("RunInfo = %v, want an internal error starting %q", runErr, prefix)
 	}
 	if out != "" || stderr != "" {
 		t.Errorf("RunInfo printed %q on stdout and %q on stderr, want nothing", out, stderr)
