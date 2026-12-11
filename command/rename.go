@@ -43,11 +43,11 @@ func RunRename(args []string) {
 		fatal("%v", err)
 	}
 
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	t := mustChange(st, cfg, oldName)
-	refuseAgent(currentActor(st), "task", "rename", policycheck.Facts{Task: string(t.Task.ID)})
+	exitOn(refuseAgent(currentActor(st), "task", "rename", policycheck.Facts{Task: string(t.Task.ID)}))
 	if t.Worktree != nil {
 		fatal("a task is renamed whole; wisp rename %s <new> renames it", t.Task.Name)
 	}

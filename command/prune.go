@@ -53,7 +53,7 @@ func RunPrune(args []string) {
 		os.Exit(1)
 	}
 
-	st := openStore()
+	st := orExit(openStore())
 	all, err := task.List(st)
 	st.Close()
 	if err != nil {

@@ -26,9 +26,9 @@ func RunInfo(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp info [<task>[/<repo>]]")
 		os.Exit(1)
 	}
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	name := ""
 	if len(args) == 1 {
 		name = args[0]

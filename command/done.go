@@ -39,15 +39,15 @@ func RunDone(args []string) {
 		usage()
 	}
 
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	t := mustChange(st, cfg, arg)
 	if t.Worktree != nil {
 		fatal("a task is marked whole; wisp done <task> \"<reason>\" marks it")
 	}
 	by := currentActor(st)
-	refuseAgent(by, "task", "done", policycheck.Facts{Task: string(t.Task.ID)})
+	exitOn(refuseAgent(by, "task", "done", policycheck.Facts{Task: string(t.Task.ID)}))
 	if clear && t.Task.DoneReason == "" {
 		fmt.Printf("wisp: %s wasn't marked ready to remove\n", t.Task.Name)
 		return

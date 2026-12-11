@@ -21,7 +21,7 @@ func RunResume(args []string) {
 	}
 	if all && len(args) == 0 {
 		// It resumes every task, not only an agent's sub tasks.
-		refuseAgent(caller(), "task", "resume", policycheck.Facts{})
+		exitOn(refuseAgent(caller(), "task", "resume", policycheck.Facts{}))
 		resumeAll(noAttach)
 		return
 	}
@@ -32,12 +32,12 @@ func RunResume(args []string) {
 
 	name := args[0]
 
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	t := mustChange(st, cfg, name)
 	actor := currentActor(st)
-	refuseAgent(actor, "task", "resume", policycheck.Facts{Task: string(t.Task.ID)})
+	exitOn(refuseAgent(actor, "task", "resume", policycheck.Facts{Task: string(t.Task.ID)}))
 	members := t.Members
 	ws := members[0]
 	if gone := goneWorktrees(members); gone != "" {
@@ -96,7 +96,7 @@ func RunResume(args []string) {
 	// unless the failed one is still open with its retry key.
 	for _, m := range members {
 		if !built && setupruns.NeedsRerun(st, m.ID) && !tmux.WindowExists(sessionName, setupWindowName(m)) {
-			if id := beginSetup(st, cfg, m); id != 0 {
+			if id := orExit(beginSetup(st, cfg, m)); id != 0 {
 				if err := openSetupWindow(m, id); err != nil {
 					fatal("%v", err)
 				}

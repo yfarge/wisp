@@ -74,10 +74,10 @@ func RunMigrate(args []string) {
 		fmt.Fprintln(os.Stderr, migrateUsage)
 		os.Exit(1)
 	}
-	refuseAgent(caller(), "task", "migrate", policycheck.Facts{})
-	st := openStore()
+	exitOn(refuseAgent(caller(), "task", "migrate", policycheck.Facts{}))
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	if yes {
 		// Held until this exits; the detached move of your own task waits
 		// for it.
@@ -347,7 +347,11 @@ func migratePlanNamed(st *sqlite.Store, cfg *config.Config, statusOf func(*task.
 			s.Skip = fmt.Sprintf("a run cut short moved it as %s; run wisp migrate again without --name for it", r)
 			continue
 		}
-		s.Skip = migrateSkip(st, cfg, *s, statusOf)
+		skip, err := migrateSkip(st, cfg, *s, statusOf)
+		if err != nil {
+			return nil, err
+		}
+		s.Skip = skip
 	}
 
 	// Two that would become one task: migrate asks rather than merging.
@@ -509,39 +513,42 @@ func agentSkip(statuses []string) string {
 	return ""
 }
 
-// migrateSkip says why a step can't move now, or "".
-func migrateSkip(st *sqlite.Store, cfg *config.Config, s migrateStep, statusOf func(*task.Worktree) []string) string {
+// migrateSkip says why a step can't move now, or "", or what kept it from
+// telling.
+func migrateSkip(st *sqlite.Store, cfg *config.Config, s migrateStep, statusOf func(*task.Worktree) []string) (string, error) {
 	first := s.Worktrees[0]
 	if reason := agentSkip(statusOf(first)); reason != "" {
-		return reason
+		return reason, nil
 	}
 	for _, m := range s.Worktrees {
 		if !isOldLayout(cfg, m) {
-			return fmt.Sprintf("%s is in %s already, and the rest of its task isn't; move it by hand", m.Path, cfg.TasksDir)
+			return fmt.Sprintf("%s is in %s already, and the rest of its task isn't; move it by hand", m.Path, cfg.TasksDir), nil
 		}
 		if worktree.IsMainCheckout(m.Path) {
-			return fmt.Sprintf("%s is a repository's main checkout, not a worktree, and wisp doesn't move repositories: move it somewhere else yourself, and wisp migrate then moves only its record (wisp remove forgets it)", m.Path)
+			return fmt.Sprintf("%s is a repository's main checkout, not a worktree, and wisp doesn't move repositories: move it somewhere else yourself, and wisp migrate then moves only its record (wisp remove forgets it)", m.Path), nil
 		}
 		if first.InTask && !insideDir(m.Path, s.From) {
-			return fmt.Sprintf("its %s worktree, %s, is outside its folder %s", m.RepoName, m.Path, s.From)
+			return fmt.Sprintf("its %s worktree, %s, is outside its folder %s", m.RepoName, m.Path, s.From), nil
 		}
 	}
 	if task.ValidateName(s.Task) != nil {
-		return fmt.Sprintf("%s can't be a task's name (letters, digits, - and _ only); %s", s.Task, rerunWith(s))
+		return fmt.Sprintf("%s can't be a task's name (letters, digits, - and _ only); %s", s.Task, rerunWith(s)), nil
 	}
 	if t, _ := findTask(st, s.Task); t != nil && t.ID != first.TaskID {
-		return fmt.Sprintf("a task called %s already exists: rename one first; %s", s.Task, rerunWith(s))
+		return fmt.Sprintf("a task called %s already exists: rename one first; %s", s.Task, rerunWith(s)), nil
 	}
-	if isRepoName(st, s.Task) {
-		return fmt.Sprintf("%s is a repo's name, which a task can't have: rename it first; %s", s.Task, rerunWith(s))
+	if repo, err := isRepoName(st, s.Task); err != nil {
+		return "", err
+	} else if repo {
+		return fmt.Sprintf("%s is a repo's name, which a task can't have: rename it first; %s", s.Task, rerunWith(s)), nil
 	}
 	if reason := destinationTaken(s); reason != "" {
-		return reason
+		return reason, nil
 	}
 	if s.Task != first.SessionName() && tmux.SessionExists(s.Task) && !tagNames(sessionTagOf(s.Task), first.TaskID) {
-		return fmt.Sprintf("a tmux session called %s is running", s.Task)
+		return fmt.Sprintf("a tmux session called %s is running", s.Task), nil
 	}
-	return ""
+	return "", nil
 }
 
 // destinationTaken says what's in the way at the step's destination: a
@@ -1121,7 +1128,7 @@ func RunMigrateTask(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp _migrate <task id> [client…]")
 		os.Exit(1)
 	}
-	refuseAgent(caller(), "task", "migrate-one", policycheck.Facts{})
+	exitOn(refuseAgent(caller(), "task", "migrate-one", policycheck.Facts{}))
 	// An argument that isn't a task's qid names no task: refuse it.
 	id, err := task.ParseID(args[0])
 	if err != nil {
@@ -1134,9 +1141,9 @@ func RunMigrateTask(args []string) {
 		fatal("%v", err)
 	}
 	defer lock.Close()
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	back := func() {
 		w, err := task.Members(st, id)
 		if err != nil || len(w) == 0 {

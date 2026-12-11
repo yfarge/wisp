@@ -41,11 +41,11 @@ func RunPick(args []string) {
 		// under Claude Code; what it runs (remove, archive) is yours.
 		os.Unsetenv("CLAUDECODE")
 	}
-	refuseAgent(caller(), "picker", "open", policycheck.Facts{})
+	exitOn(refuseAgent(caller(), "picker", "open", policycheck.Facts{}))
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
 		fatal("wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
 	}
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
 
 	self := process.Self()

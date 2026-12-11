@@ -595,7 +595,7 @@ func claudeAgents() ([]claude.Agent, bool) {
 // It's the user's: prefix + N runs it without CLAUDECODE, so a tmux server
 // started under Claude Code doesn't make it an agent's.
 func RunJump(args []string) {
-	refuseAgent(caller(), "pane", "jump", policycheck.Facts{})
+	exitOn(refuseAgent(caller(), "pane", "jump", policycheck.Facts{}))
 	st, err := quietStore()
 	if err != nil {
 		fatal("%v", err)
@@ -621,7 +621,7 @@ func RunExplain(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp explain <task | %N | pane id>")
 		os.Exit(1)
 	}
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
 
 	var panes []*status.Pane
@@ -640,7 +640,7 @@ func RunExplain(args []string) {
 		if p, _ := status.Get(st, id); p != nil {
 			panes = append(panes, p)
 		} else {
-			t := mustTarget(st, loadConfig(), arg)
+			t := mustTarget(st, orExit(loadConfig()), arg)
 			panes, _ = status.SessionPanes(st, t.Task.ID.Qid())
 		}
 	}

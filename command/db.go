@@ -14,7 +14,7 @@ func RunDB(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: wisp db restore [backup]")
 		os.Exit(1)
 	}
-	refuseAgent(caller(), "database", "restore", policycheck.Facts{})
+	exitOn(refuseAgent(caller(), "database", "restore", policycheck.Facts{}))
 
 	path := sqlite.DefaultPath()
 	backup := ""

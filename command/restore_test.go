@@ -2,20 +2,26 @@ package command
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"wisp/config"
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	domainconv "wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
+	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -556,5 +562,118 @@ func TestWatchAgentStartedBeforeTheUpgradeFindsItsPane(t *testing.T) {
 	markResumeFailed(st, displayOf(restoring), "%1", "")
 	if r, err := agent.GetResume(st, pane.ID(restoring)); err != nil || r.RestoreState != agent.RestoreFailed {
 		t.Errorf("restore state = %q, %v; want %q", r.RestoreState, err, agent.RestoreFailed)
+	}
+}
+
+// failSetup records a setup run of w whose command failed.
+func failSetup(t *testing.T, st *sqlite.Store, w *task.Worktree) {
+	t.Helper()
+	if err := os.MkdirAll(w.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	id, err := setupruns.Begin(st, setupTarget(w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setupruns.Execute(st, id, []string{"exit 1"}, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !setupruns.NeedsRerun(st, w.ID) {
+		t.Fatalf("%s's setup needs no rerun, want its failed run rerun", w.Qualified())
+	}
+}
+
+// noSetupRuns makes recording a setup run fail, as a database that can't
+// be written would.
+func noSetupRuns(t *testing.T, st *sqlite.Store) {
+	t.Helper()
+	if _, err := st.DB.Exec(`CREATE TRIGGER no_runs BEFORE INSERT ON setup_run BEGIN SELECT RAISE(ABORT, 'no setup runs'); END`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// noTmux leaves no tmux on PATH: should a session be built after all, it
+// fails at once rather than start a tmux server.
+func noTmux(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", t.TempDir())
+}
+
+// Decision 8: a setup run that can't be recorded is buildSession's error,
+// returned before any window is made.
+func TestBuildSessionReturnsASetupRunThatCantBegin(t *testing.T) {
+	isolatedState(t)
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "A")
+	failSetup(t, st, w)
+	noSetupRuns(t, st)
+	noTmux(t)
+	cfg := &config.Config{Setup: []string{"true"}}
+	starts, err := buildSession(st, cfg, []*task.Worktree{w}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "no setup runs") {
+		t.Errorf("buildSession: %v, want the setup run's error, no setup runs", err)
+	}
+	if len(starts) != 0 {
+		t.Errorf("%d agents to start, want none", len(starts))
+	}
+}
+
+// Decision 8: resume --all lists a task whose setup run can't be recorded
+// as skipped, with why, and goes on to the next.
+func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
+	home := isolatedState(t, `setup = ["true"]`)
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"A", "B"} {
+		folder := filepath.Join(home, "tasks", name)
+		w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(folder, "backend")}
+		if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+			t.Fatal(err)
+		}
+		// Running when an earlier tmux server died; none runs now.
+		if _, err := snapshot.Save(st, w.TaskID.Qid(), snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
+			t.Fatal(err)
+		}
+		failSetup(t, st, w)
+	}
+	noSetupRuns(t, st)
+	st.Close()
+	noTmux(t)
+
+	out := stdoutOf(t, func() { resumeAll(true) })
+	skipped := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if rest, ok := strings.CutPrefix(line, "skipped: "); ok {
+			for _, s := range strings.Split(rest, "; ") {
+				name, why, _ := strings.Cut(s, ": ")
+				skipped[name] = why
+			}
+		}
+	}
+	for _, name := range []string{"A", "B"} {
+		if why, ok := skipped[name]; !ok || !strings.Contains(why, "no setup runs") {
+			t.Errorf("%s skipped for %q, want no setup runs; resume --all printed:\n%s", name, why, out)
+		}
+	}
+}
+
+// Decision 8: when migrate can't build a task's session again because its
+// setup run can't be recorded, that is the error of the task's last step,
+// which migrate reports as that task's failure.
+func TestMigrateFinishFailsOnASetupRunThatCantBegin(t *testing.T) {
+	isolatedState(t)
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "A")
+	failSetup(t, st, w)
+	if err := task.SetMigrateRebuild(st, w.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	noSetupRuns(t, st)
+	noTmux(t)
+	err := migrateFinish(st, &config.Config{Setup: []string{"true"}}, w.TaskID, nil)
+	if err == nil || !strings.HasPrefix(err.Error(), "moved, but starting its session again: ") || !strings.Contains(err.Error(), "no setup runs") {
+		t.Errorf("migrateFinish: %v, want moved, but starting its session again: …no setup runs…", err)
 	}
 }

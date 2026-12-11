@@ -50,9 +50,9 @@ func RunList(args []string) {
 		os.Exit(1)
 	}
 
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	worktrees, err := task.List(st)
 	if err != nil {
 		fatal("failed to list tasks: %v", err)
@@ -70,7 +70,7 @@ func RunList(args []string) {
 	}
 	tasks = visible(tasks, all)
 	if jsonOutput {
-		printJSON(tasks)
+		exitOn(printJSON(tasks))
 	} else {
 		printTable(os.Stdout, tasks)
 	}
@@ -158,12 +158,10 @@ func printTable(out io.Writer, tasks []listTask) {
 	w.Flush()
 }
 
-func printJSON(tasks []listTask) {
+func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(tasks); err != nil {
-		fatal("%v", err)
-	}
+	return enc.Encode(v)
 }
 
 // titlesByTask is each task's first agent's conversation title, in the

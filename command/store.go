@@ -12,22 +12,23 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// openStore opens wisp.db for a command, and stops with the recovery steps
-// when it's damaged. The first time, it imports the old JSON records and
-// moves them aside; once a day it writes a backup.
-func openStore() *sqlite.Store {
+// openStore opens wisp.db for a command; when it's damaged, the error
+// holds the recovery steps. The first time, it imports the old JSON
+// records and moves them aside; once a day it writes a backup.
+func openStore() (*sqlite.Store, error) {
 	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
-		fatal("%v", err)
+		return nil, err
 	}
 	if err := st.Check(); err != nil {
 		st.Close()
-		fatal("%v", err)
+		return nil, err
 	}
 	if dir := task.LegacyDir(); dirExists(dir) {
 		rep, err := task.Import(st, dir, worktree.IsWorktree, saveOldLayout(st), false)
 		if err != nil {
-			fatal("importing old records from %s: %v", dir, err)
+			st.Close()
+			return nil, fmt.Errorf("importing old records from %s: %w", dir, err)
 		}
 		// MovedTo is "" when another wisp imported them while this one
 		// waited; that one reports, and adopts.
@@ -49,7 +50,7 @@ func openStore() *sqlite.Store {
 	if _, err := st.Backup(time.Now()); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: daily backup failed: %v\n", err)
 	}
-	return st
+	return st, nil
 }
 
 func dirExists(p string) bool {

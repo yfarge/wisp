@@ -75,12 +75,10 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 }
 
 func TestRefuseAgentRefusesAgentsOnly(t *testing.T) {
-	old := onFatal
-	t.Cleanup(func() { onFatal = old })
-	refusal := func(by actor.Actor, f policycheck.Facts) (msg string) {
-		onFatal = func(m string) { panic(m) }
-		defer func() { msg, _ = recover().(string) }()
-		refuseAgent(by, "task", "archive", f)
+	refusal := func(by actor.Actor, f policycheck.Facts) string {
+		if err := refuseAgent(by, "task", "archive", f); err != nil {
+			return err.Error()
+		}
 		return ""
 	}
 	agentOfP := actor.Actor{Kind: actor.Agent, TaskID: "P", Scope: actor.Scope{Tasks: []string{"P", "C"}}}

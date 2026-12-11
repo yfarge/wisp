@@ -71,14 +71,18 @@ func resolveTarget(st *sqlite.Store, cfg *config.Config, arg, cwd string) (targe
 			tg.Worktree = w
 			return tg, nil
 		}
-		if isRepoName(st, arg) {
+		if repo, err := isRepoName(st, arg); err != nil {
+			return target{}, err
+		} else if repo {
 			return target{}, fmt.Errorf("%s has no %s worktree", cur.Name, arg)
 		}
 	}
 	if tg, ok, err := oldLayoutByName(st, arg); err != nil || ok {
 		return tg, err
 	}
-	if isRepoName(st, arg) {
+	if repo, err := isRepoName(st, arg); err != nil {
+		return target{}, err
+	} else if repo {
 		return target{}, fmt.Errorf("you're not in a task; name one, as <task>/%s", arg)
 	}
 	return target{}, fmt.Errorf("no task called %s", arg)
@@ -101,7 +105,9 @@ func resolveSlashed(st *sqlite.Store, arg, first, rest string) (target, error) {
 		}
 		return tg, nil
 	}
-	if isRepoName(st, first) {
+	if repo, err := isRepoName(st, first); err != nil {
+		return target{}, err
+	} else if repo {
 		if t, err := findTask(st, rest); err != nil {
 			return target{}, err
 		} else if t != nil {
@@ -181,12 +187,8 @@ func memberIn(members []*task.Worktree, repo string) *task.Worktree {
 }
 
 // isRepoName reports whether a recorded worktree is of a repo by this name.
-func isRepoName(st *sqlite.Store, name string) bool {
-	found, err := worktree.InRepo(st.DB, name)
-	if err != nil {
-		fatal("%v", err)
-	}
-	return found
+func isRepoName(st *sqlite.Store, name string) (bool, error) {
+	return worktree.InRepo(st.DB, name)
 }
 
 // currentTask is the task whose folder holds cwd, with symlinks resolved

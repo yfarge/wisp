@@ -719,9 +719,9 @@ func restorable(st *sqlite.Store) (map[qid.Qid]snapshot.Snapshot, map[string][]*
 // tmux died, most recently active first, starts their agents a few at a
 // time, switches to the latest and prints a summary.
 func resumeAll(noAttach bool) {
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	cfg := loadConfig()
+	cfg := orExit(loadConfig())
 	snaps, ws, skipped := restorable(st)
 	// Records from the old layout come back once wisp migrate moves them.
 	var old []string
@@ -797,7 +797,11 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 	runs := map[*task.Worktree]int64{}
 	for _, m := range members {
 		if setupruns.NeedsRerun(st, m.ID) {
-			runs[m] = beginSetup(st, cfg, m)
+			id, err := beginSetup(st, cfg, m)
+			if err != nil {
+				return nil, err
+			}
+			runs[m] = id
 		}
 	}
 	hasSetup := func(m *task.Worktree) bool { return len(cfg.SetupFor(m.Repo)) > 0 }

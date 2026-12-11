@@ -43,8 +43,8 @@ func RunInstallHooks(args []string) {
 		}
 		remove = true
 	}
-	refuseAgent(caller(), "hooks", "install", policycheck.Facts{})
-	path := claudeSettingsPath()
+	exitOn(refuseAgent(caller(), "hooks", "install", policycheck.Facts{}))
+	path := orExit(claudeSettingsPath())
 	old, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		fatal("%v", err)
@@ -132,12 +132,12 @@ func claudeConfigDir() (string, error) {
 	return filepath.Join(home, ".claude"), nil
 }
 
-func claudeSettingsPath() string {
+func claudeSettingsPath() (string, error) {
 	dir, err := claudeConfigDir()
 	if err != nil {
-		fatal("%v", err)
+		return "", err
 	}
-	return filepath.Join(dir, "settings.json")
+	return filepath.Join(dir, "settings.json"), nil
 }
 
 // installHooks returns settings with wisp's hooks in (or out, with remove).

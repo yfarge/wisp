@@ -23,14 +23,13 @@ import (
 // CLAUDECODE=1 in the commands it runs.
 func isAgent() bool { return os.Getenv("CLAUDECODE") == "1" }
 
-// refuseAgent stops a command an agent may not run on this target: it's
-// the user's call. The policy file says which resource/action pairs that
-// covers, and f says what the target is, for the rules that ask whether
-// it's in the agent's scope. Call it once the target is resolved.
-func refuseAgent(by actor.Actor, resource, action string, f policycheck.Facts) {
-	if err := policycheck.Check(by, resource, action, f); err != nil {
-		fatal("%v", err)
-	}
+// refuseAgent is the refusal of a command an agent may not run on this
+// target, as a *policycheck.Refusal, or nil: it's the user's call. The
+// policy file says which resource/action pairs that covers, and f says
+// what the target is, for the rules that ask whether it's in the agent's
+// scope. Call it once the target is resolved.
+func refuseAgent(by actor.Actor, resource, action string, f policycheck.Facts) error {
+	return policycheck.Check(by, resource, action, f)
 }
 
 // caller is who runs this command by kind alone, with no task or scope:

@@ -27,7 +27,7 @@ func RunImport(args []string) {
 			os.Exit(1)
 		}
 	}
-	refuseAgent(caller(), "database", "import", policycheck.Facts{})
+	exitOn(refuseAgent(caller(), "database", "import", policycheck.Facts{}))
 
 	// sqlite.Open directly: openStore would import before we could preview.
 	st, err := sqlite.Open(sqlite.DefaultPath())
@@ -45,7 +45,8 @@ func RunImport(args []string) {
 	if dryRun {
 		verb = "would import"
 	}
-	defer adoptWorktrees(st, dryRun)
+	// Run at return, so adoption prints after the import's lines.
+	defer func() { exitOn(adoptWorktrees(st, dryRun)) }()
 	if len(rep.Imported)+len(rep.Skipped) == 0 {
 		fmt.Printf("wisp: no JSON records in %s; nothing to import\n", dir)
 		return
@@ -72,14 +73,17 @@ func printNames(label string, names []string) {
 
 // adoptWorktrees records the worktrees under worktree_dir (the old root) that have no
 // record, as archived.
-func adoptWorktrees(st *sqlite.Store, dryRun bool) {
-	cfg := loadConfig()
+func adoptWorktrees(st *sqlite.Store, dryRun bool) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	if cfg.OldRoot == "" {
-		return
+		return nil
 	}
 	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repo.Of, saveOldLayout(st), dryRun)
 	if err != nil {
-		fatal("adopting worktrees: %v", err)
+		return fmt.Errorf("adopting worktrees: %w", err)
 	}
 	verb := "adopted"
 	if dryRun {
@@ -92,6 +96,7 @@ func adoptWorktrees(st *sqlite.Store, dryRun bool) {
 		}
 	}
 	printNames("not adopted: the folder name can't be a task name", rep.BadName)
+	return nil
 }
 
 // saveOldLayout records a worktree from the old layout in one

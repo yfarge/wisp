@@ -26,10 +26,10 @@ func RunArchive(args []string) {
 	if len(args) == 1 {
 		name = args[0]
 	}
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
-	t := mustChange(st, loadConfig(), name)
-	refuseAgent(currentActor(st), "task", "archive", policycheck.Facts{Task: string(t.Task.ID)})
+	t := mustChange(st, orExit(loadConfig()), name)
+	exitOn(refuseAgent(currentActor(st), "task", "archive", policycheck.Facts{Task: string(t.Task.ID)}))
 	if t.Worktree != nil {
 		fatal("a task is archived whole; wisp archive %s archives it", t.Task.Name)
 	}

@@ -26,7 +26,7 @@ func RunTitle(args []string) {
 	if !isAgent() {
 		fatal("wisp title is for an agent naming its conversation; name it yourself with /rename")
 	}
-	st := openStore()
+	st := orExit(openStore())
 	defer st.Close()
 	paneID := currentActor(st).Pane
 	if paneID == "" {
