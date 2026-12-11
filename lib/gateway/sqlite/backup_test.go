@@ -647,3 +647,39 @@ func TestOpeningAt16BacksUpBefore17(t *testing.T) {
 		t.Error("the backup's task has parent_id, want the table as it was at 16")
 	}
 }
+
+// Opening a database at 17 keeps it as it was in wisp-before-18.db, the
+// rollback to the build before.
+func TestOpeningAt17BacksUpBefore18(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 17)
+	const task = "qid::task:01a25518-857b-77ed-8d33-7757ed0d3377"
+	execAll(t, st, "INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('"+task+"', 'k7wq2m3x', 'ENG-1', '/t/a', '2026-12-08T10:00:00.123456789Z')")
+	st.Close()
+
+	st, err := openAtPath(p, 18)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tableExists(st, "pending_notification") {
+		t.Error("the migrated database has no pending_notification, want 18's table")
+	}
+	st.Close()
+
+	before := filepath.Join(BackupDir(p), "wisp-before-18.db")
+	if n, _ := schemaOf(t, before); n != 17 {
+		t.Errorf("wisp-before-18.db is at migration %d, want 17", n)
+	}
+	old, err := openAtPath(before, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var id string
+	if err := old.DB.QueryRow("SELECT id FROM task").Scan(&id); err != nil || id != task {
+		t.Errorf("the backup's task id = %q, %v; want %s", id, err, task)
+	}
+	if tableExists(old, "pending_notification") {
+		t.Error("the backup has pending_notification, want the database as it was at 17")
+	}
+}

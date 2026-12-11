@@ -2468,3 +2468,86 @@ func TestMigration17BreaksTiesByTheLaterEvent(t *testing.T) {
 	}
 	noViolations(t, st)
 }
+
+// pending18 inserts a pending notification in pane key, owned by agent key
+// or by the setup run whose id is run. An empty agent or run is NULL.
+func pending18(agent, run, pane string) string {
+	return fmt.Sprintf(`INSERT INTO pending_notification (agent_id, setup_run_id, pane_id, status_since, due_at)
+		VALUES (NULLIF('%s', 'qid::agent:'), NULLIF('%s', ''), '%s', '%s', '%s')`,
+		id17("agent", agent), run, id17("pane", pane), at17("10:00"), at17("10:01"))
+}
+
+// pendings maps each pending notification's pane key to its owner: agent
+// key, or run and the setup run's id.
+func pendings(t *testing.T, st *Store) map[string]string {
+	t.Helper()
+	return readPairs(t, st.DB, `SELECT substr(pane_id, 11), COALESCE(substr(agent_id, 12), 'run ' || setup_run_id)
+		FROM pending_notification`)
+}
+
+func TestMigration18Schema(t *testing.T) {
+	p := testPath(t)
+	openAt(t, p, 17).Close()
+	st := openAt(t, p, 18)
+	defer st.Close()
+
+	wantColumns(t, st.DB, "pending_notification", []string{
+		"agent_id|TEXT|0||0", "setup_run_id|INTEGER|0||0", "pane_id|TEXT|1||0",
+		"status_since|TEXT|1||0", "due_at|TEXT|1||0"})
+	fks := readPairs(t, st.DB, `SELECT "from", "table" || '(' || "to" || ') ' || on_delete
+		FROM pragma_foreign_key_list('pending_notification')`)
+	wantFKs := map[string]string{
+		"agent_id":     "agent(id) CASCADE",
+		"setup_run_id": "setup_run(id) CASCADE",
+		"pane_id":      "pane(id) CASCADE",
+	}
+	if fmt.Sprint(fks) != fmt.Sprint(wantFKs) {
+		t.Errorf("pending_notification's foreign keys = %v, want %v", fks, wantFKs)
+	}
+	if !indexExists(st, "pending_notification_due") {
+		t.Error("no index pending_notification_due")
+	}
+
+	// Task T's panes p, q and r; agent a in p and agent b in r; worktree
+	// w's setup run 1 in q.
+	newPane := func(key string) string {
+		return fmt.Sprintf("INSERT INTO pane (id, display_id, session_id, created_at) VALUES ('%s', '%08s', '%s', '%s')",
+			id17("pane", key), key, id17("task", "T"), at17("08:00"))
+	}
+	newAgent := func(key, pane string) string {
+		return fmt.Sprintf("INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES ('%s', '%08s', '%s', '%s', 'claude', '%s')",
+			id17("agent", key), key, id17("task", "T"), id17("pane", pane), at17("08:00"))
+	}
+	execAll(t, st, task17("T", "T", "08:00"), pane17("p", "T"), newPane("q"), newPane("r"),
+		newAgent("a", "p"), newAgent("b", "r"), worktree17("w", "repo", "T"),
+		"INSERT INTO setup_run (id, worktree_id, started_at, log_path, pane_id) VALUES (1, '"+id17("worktree", "w")+"', '"+at17("09:00")+"', '/l', '"+id17("pane", "q")+"')",
+		pending18("a", "", "p"), pending18("", "1", "q"), pending18("b", "", "r"))
+
+	for insert, want := range map[string]string{
+		pending18("", "", "p"):   "CHECK constraint failed",
+		pending18("a", "1", "p"): "CHECK constraint failed",
+		pending18("a", "", "q"):  "UNIQUE constraint failed: pending_notification.agent_id",
+		pending18("", "1", "p"):  "UNIQUE constraint failed: pending_notification.setup_run_id",
+	} {
+		if _, err := st.DB.Exec(insert); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s = %v, want %s", insert, err, want)
+		}
+	}
+
+	// Deleting a row's agent, setup run or pane deletes the row, and no
+	// other. Deleting pane r keeps agent b, whose pane_id is set to NULL.
+	for _, step := range []struct{ del, want string }{
+		{"DELETE FROM agent WHERE id = '" + id17("agent", "a") + "'", "map[q:run 1 r:b]"},
+		{"DELETE FROM setup_run WHERE id = 1", "map[r:b]"},
+		{"DELETE FROM pane WHERE id = '" + id17("pane", "r") + "'", "map[]"},
+	} {
+		execAll(t, st, step.del)
+		if got := fmt.Sprint(pendings(t, st)); got != step.want {
+			t.Errorf("after %s, pending notifications = %s, want %s", step.del, got, step.want)
+		}
+	}
+	if n := count(t, st, "agent"); n != 1 {
+		t.Errorf("%d agents left, want b", n)
+	}
+	noViolations(t, st)
+}

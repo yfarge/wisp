@@ -791,4 +791,18 @@ UPDATE worktree SET added_by = (
 
 DROP TABLE acting_task;
 `},
+	{18, "pending-notification", `
+-- The waiting room status/notify owns: each row is a notification waiting
+-- out its 2 seconds until due_at. Stage 7's timer reads the same rows. An
+-- agent or a setup run has one row at most, and a row is deleted with its
+-- agent, run or pane.
+CREATE TABLE pending_notification (
+  agent_id     TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
+  setup_run_id INTEGER UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
+  pane_id      TEXT NOT NULL REFERENCES pane(id) ON DELETE CASCADE,
+  status_since TEXT NOT NULL,   -- the status's since, as status.since holds it
+  due_at       TEXT NOT NULL,
+  CHECK ((agent_id IS NULL) <> (setup_run_id IS NULL)));
+CREATE INDEX pending_notification_due ON pending_notification(due_at);
+`},
 }
