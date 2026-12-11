@@ -390,3 +390,50 @@ func TestReconcileWritesNothingThroughALinkedFolder(t *testing.T) {
 		})
 	}
 }
+
+// Unlink removes the links wisp made, and the skills folder once that
+// leaves it empty; a link or a folder of yours stays, and so does the
+// skills folder that holds it.
+func TestUnlinkRemovesOnlyWispsLinks(t *testing.T) {
+	folder, repos := taskFolder(t, "backend", "frontend")
+	skill(t, repos[0], "psql")
+	skill(t, repos[1], "lint")
+	Reconcile(folder, repos)
+	dir := filepath.Join(folder, ".claude", "skills")
+
+	// Only wisp's links: the folder goes.
+	if got := Unlink(folder, repos); got.Changed != 2 || len(got.Errors) != 0 {
+		t.Errorf("Unlink = %+v, want 2 links removed, no error", got)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Errorf("%s is still there (%v); want it gone, as it held only wisp's links", dir, err)
+	}
+
+	// With one of yours beside them: it stays, with the folder.
+	Reconcile(folder, repos)
+	mkdir(t, filepath.Join(dir, "mine"))
+	symlink(t, "../../backend/.claude/skills/psql", filepath.Join(dir, "alias"))
+	if got := Unlink(folder, repos); got.Changed != 2 || len(got.Errors) != 0 {
+		t.Errorf("Unlink = %+v, want 2 links removed, no error", got)
+	}
+	if got, want := links(t, folder), map[string]string{"mine": "", "alias": "../../backend/.claude/skills/psql"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after Unlink, skills = %v, want %v: yours kept", got, want)
+	}
+	if got := Unlink(folder, repos); got.Changed != 0 || len(got.Errors) != 0 {
+		t.Errorf("Unlink again = %+v, want nothing to do", got)
+	}
+}
+
+// Unlink writes nothing through a linked .claude or skills folder.
+func TestUnlinkWritesNothingThroughALinkedFolder(t *testing.T) {
+	folder, repos := taskFolder(t, "backend")
+	skill(t, repos[0], "psql")
+	elsewhere := filepath.Join(t.TempDir(), "skills")
+	symlink(t, "../../backend/.claude/skills/psql", filepath.Join(elsewhere, "psql"))
+	symlink(t, elsewhere, filepath.Join(folder, ".claude", "skills"))
+
+	Unlink(folder, repos)
+	if _, err := os.Lstat(filepath.Join(elsewhere, "psql")); err != nil {
+		t.Errorf("Unlink removed a link through a linked skills folder: %v", err)
+	}
+}

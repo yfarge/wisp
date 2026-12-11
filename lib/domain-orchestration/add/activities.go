@@ -16,6 +16,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-task/skills"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 )
@@ -417,9 +418,12 @@ func aboutSet(in Input, text string) log.Event {
 	return log.Event{Kind: log.AboutSet, Task: in.Name, TaskID: in.TaskID.Qid(), Detail: map[string]any{"about": text}}
 }
 
-// settings writes the task's Claude settings (Steps.Settings). Its undo
-// removes a new task's settings file, and .claude when that leaves it
-// empty; a task joined had its settings before, as the add rewrote them.
+// settings writes the task's Claude settings and links its repos' skills
+// (Steps.Settings). Its undo removes a new task's settings file and the
+// skill links wisp made (skills.Unlink), and .claude when that leaves it
+// empty, so the folder's undo can remove the folder; anything else there
+// stays. A task joined had its settings before, as the add rewrote them;
+// wisp add links its skills again once a run completes.
 func settings(s Steps) activity.Def {
 	file := func(in Input) string { return filepath.Join(in.Folder, ".claude", "settings.json") }
 	return activity.Def{
@@ -457,6 +461,13 @@ func settings(s Steps) activity.Def {
 			}
 			if err := os.Remove(file(a.In)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
+			}
+			var repos []skills.Repo
+			for _, rp := range a.In.Repos {
+				repos = append(repos, skills.Repo{Name: rp.RepoName, Path: rp.Path})
+			}
+			if res := skills.Unlink(a.In.Folder, repos); len(res.Errors) > 0 {
+				return errors.New(strings.Join(res.Errors, "; "))
 			}
 			dir := filepath.Dir(file(a.In))
 			if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {

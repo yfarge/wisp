@@ -51,7 +51,7 @@ Workflow runs came this way (Decision 8): `run.Unfinished` in `readDB`, `Facts.R
 | `events` | local | `task_created` for a new task, `worktree_added` per repo | — | — (`records`' undo records the removal) |
 | `brief` (a brief) | checked | writes `BRIEF.md` | it holds the brief | removes it when unchanged; parks when you changed it |
 | `about` (an outcome line) | local | `task.SetAboutIn` and `about_set`; output the old line | — | sets the old line back |
-| `settings` | checked | `Steps.Settings` | `.claude/settings.json` is there | a new task's: removes it, and `.claude` when empty |
+| `settings` | checked | `Steps.Settings`: the settings, and the repos' skill links | `.claude/settings.json` is there | a new task's: removes it and wisp's skill links (`skills.Unlink`), and `.claude` when empty; anything else there stays |
 | `resume` (your add to a stopped task) | checked | `Steps.ResumeSession`: unarchives, records `task_resumed`, rebuilds the session | the session tagged with the task runs (`session.IsRunning`) | `session.Stop`, of the tagged session only |
 | `keep_stopped` (an agent's add to a stopped task) | local | archives the new worktrees when every worktree the task had is (`task.SetAddedArchivedIn`, under `task/add-repo`) | — | brings them back |
 | `setup:<repo>` (a repo with setup) | local | `runs.BeginIn`; output the run and whether it took the port block | — | `runs.DeleteRun`, giving the block back when it took it |

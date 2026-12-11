@@ -23,6 +23,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-task/skills"
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -74,7 +75,25 @@ func (f *fakes) steps() Steps {
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return err
 			}
-			return os.WriteFile(path, []byte("{}\n"), 0o644)
+			if err := os.WriteFile(path, []byte("{}\n"), 0o644); err != nil {
+				return err
+			}
+			// It links the repos' skills, as wisp's command does: each
+			// folder in the task's but .claude is a worktree.
+			entries, err := os.ReadDir(folder)
+			if err != nil {
+				return err
+			}
+			var repos []skills.Repo
+			for _, e := range entries {
+				if e.IsDir() && e.Name() != ".claude" {
+					repos = append(repos, skills.Repo{Name: e.Name(), Path: filepath.Join(folder, e.Name())})
+				}
+			}
+			if res := skills.Reconcile(folder, repos); len(res.Errors) > 0 {
+				return errors.New(strings.Join(res.Errors, "; "))
+			}
+			return nil
 		},
 		OpenSession: func(ctx context.Context, in Input, setupRuns map[string]int64) error {
 			repos := slices.Sorted(func(yield func(string) bool) {
@@ -395,6 +414,58 @@ func TestUndoKeepsAWorktreeTheCheckoutFound(t *testing.T) {
 	}
 	if !worktree.IsLinked(backend.Path) || r.branchAt("backend", "X") == "" {
 		t.Error("the undo removed a worktree or a branch it found there")
+	}
+}
+
+// The undo of a new task removes the links wisp made to its repos'
+// skills, so its folder goes; a skill of yours there stays, and so does
+// the folder that holds it.
+func TestUndoOfANewTaskRemovesItsSkillLinks(t *testing.T) {
+	for _, yours := range []bool{false, true} {
+		t.Run(fmt.Sprint("yours=", yours), func(t *testing.T) {
+			r := newRig(t)
+			dir := filepath.Join(r.repos["backend"], ".claude", "skills", "psql")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: psql\n---\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gittest.Run(t, r.repos["backend"], "add", ".")
+			gittest.Run(t, r.repos["backend"], "commit", "-q", "-m", "a skill")
+			in := r.newTask("X", "backend")
+			mine := filepath.Join(in.Folder, ".claude", "skills", "mine")
+			r.fail = func(_, name string) error {
+				switch {
+				case name == "settings" && yours:
+					return os.MkdirAll(mine, 0o755)
+				case name == "windows":
+					return errs.New(errs.Conflict, "failpoint: add/windows found a conflict")
+				}
+				return nil
+			}
+			linked := false
+			r.f.during = func() { _, err := os.Lstat(filepath.Join(in.Folder, ".claude", "skills", "psql")); linked = err == nil }
+
+			got, err := r.add(asUser, in)
+			if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed {
+				t.Fatalf("add = %v, state %s, reason %q; want the failpoint's conflict, failed", err, got.State, got.Reason)
+			}
+			if !linked {
+				t.Fatal("the add linked no skill, so this test tests nothing")
+			}
+			if yours {
+				_, err := os.Lstat(filepath.Join(in.Folder, ".claude", "skills", "psql"))
+				if !exists(mine) || err == nil {
+					t.Errorf("yours kept %v, wisp's link kept %v; want yours kept and wisp's gone", exists(mine), err == nil)
+				}
+				return
+			}
+			if exists(in.Folder) {
+				entries, _ := os.ReadDir(filepath.Join(in.Folder, ".claude", "skills"))
+				t.Errorf("the task folder was left behind; .claude/skills holds %v", entries)
+			}
+		})
 	}
 }
 
