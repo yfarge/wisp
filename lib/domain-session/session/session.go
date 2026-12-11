@@ -19,8 +19,8 @@ type Session struct {
 }
 
 // Create records a session for key, named tmuxName in tmux, in the
-// caller's transaction. Its id is its key until sessions get ids of their
-// own, so a session's @ws_session tag still names its task.
+// caller's transaction. Its id is its key, its task's qid: sessions get no
+// qid of their own, so a session's @ws_session tag names its task.
 func Create(tx sqlite.Execer, key, tmuxName string) (id string, err error) {
 	id = key
 	if _, err := tx.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, ?)`, id, key, tmuxName); err != nil {
