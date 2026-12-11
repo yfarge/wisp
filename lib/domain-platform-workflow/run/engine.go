@@ -268,7 +268,8 @@ func toJSON(v any) (json.RawMessage, error) {
 // Each activity runs as the run's caller, never as ctx's. A parked run
 // keeps its lock: Execute releases it only at an end state. sig carries
 // the process's signals (nil for none); each is acted on after the
-// current activity. A run that was undoing goes on undoing.
+// current activity. A run that was undoing, or parked while undoing,
+// goes on undoing, and ends as the undo would have.
 func (e *Engine) Execute(ctx context.Context, id ID, sig <-chan Signal) (Run, error) {
 	r, err := e.claim(id, nil)
 	if err != nil {
@@ -308,7 +309,8 @@ func (x *execution) result(err error) (Run, error) {
 // epoch. It may claim a run with no owner, one it owns already, or one
 // whose owner has stopped; never an ended one. An owner alive can't check
 // counts as live. check, when set, may refuse the run as read: the
-// compare-and-set then fails if the run changed after that read.
+// compare-and-set then fails if the run changed after that read. A run
+// parked while undoing is claimed undoing, keeping its cancel and error.
 func (e *Engine) claim(id ID, check func(Run) error) (Run, error) {
 	// process.Alive takes an owner with no start time as stopped, so
 	// another process could claim a run this one still runs.
@@ -332,8 +334,12 @@ func (e *Engine) claim(id ID, check func(Run) error) (Run, error) {
 			return r, err
 		}
 	}
+	// A parked run goes on as it was going: undoing, or forward.
 	state := r.State
-	if state == Parked {
+	switch {
+	case state == Parked && r.Undo:
+		state = Undoing
+	case state == Parked:
 		state = Running
 	}
 	tx, err := e.st.DB.Begin()

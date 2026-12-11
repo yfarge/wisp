@@ -29,7 +29,7 @@ func fromRow(r db.WorkflowRun) (Run, error) {
 		TaskID: qid.Qid(r.TaskID), Task: r.Task, State: State(r.State),
 		Pivot: int(r.Pivot.Int64), Reason: sqlite.Text(r.Reason), ParkedSeq: int(r.ParkedSeq.Int64), Error: sqlite.Text(r.Error),
 		Owner: Owner{PID: int(r.OwnerPid.Int64), Started: sqlite.Text(r.OwnerStarted)},
-		Epoch: r.Epoch, Cancel: r.Cancel, MakesTask: r.MakesTask, EndedAt: sqlite.Time(r.EndedAt),
+		Epoch: r.Epoch, Cancel: r.Cancel, Undo: r.Undo, MakesTask: r.MakesTask, EndedAt: sqlite.Time(r.EndedAt),
 	}
 	if r.Input.Valid {
 		out.Input = json.RawMessage(r.Input.String)
@@ -86,7 +86,7 @@ func insertParams(r Run) (db.InsertRunParams, error) {
 		TaskID: string(r.TaskID), Task: r.Task, Input: sqlite.NullText(string(r.Input)), Caller: string(c), Env: env,
 		State: string(r.State), Pivot: nullInt(r.Pivot), Reason: sqlite.NullText(r.Reason), ParkedSeq: nullInt(r.ParkedSeq),
 		Error: sqlite.NullText(r.Error), MakesTask: r.MakesTask, OwnerPid: nullInt(r.Owner.PID), OwnerStarted: sqlite.NullText(r.Owner.Started),
-		Epoch: r.Epoch, Cancel: r.Cancel,
+		Epoch: r.Epoch, Cancel: r.Cancel, Undo: r.Undo,
 		StartedAt: sqlite.Stamp(r.StartedAt), UpdatedAt: sqlite.Stamp(r.UpdatedAt), EndedAt: sqlite.NullTime(r.EndedAt),
 	}, nil
 }

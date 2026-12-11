@@ -48,7 +48,9 @@ type Owner struct {
 // the run, and nil is none.
 // Pivot is the pivot activity's seq, 0 for none; ParkedSeq is the seq of
 // the activity a parked run parked at, 0 when it isn't parked (At reads
-// it). An empty Reason or Error and a zero time are none.
+// it). Undo is set once the run has started undoing, and a park keeps
+// it: resuming a run parked with Undo set finishes its undo. An empty
+// Reason or Error and a zero time are none.
 type Run struct {
 	ID                            ID
 	DisplayID                     string
@@ -67,6 +69,7 @@ type Run struct {
 	Owner                         Owner // zero: none
 	Epoch                         int64
 	Cancel                        bool
+	Undo                          bool // it started undoing
 	MakesTask                     bool
 	StartedAt, UpdatedAt, EndedAt time.Time
 	Activities                    []activity.Row
@@ -261,16 +264,16 @@ func cancelRequested(q sqlite.Tx, id ID) (bool, error) {
 }
 
 // At is the activity the run is at: where a parked run parked; for an
-// undoing run, its last done or started activity, which it undoes next;
-// else its first that isn't done, which runs next. An ended run is at
-// none, "".
+// undoing run (or one parked while undoing), its last done or started
+// activity, which it undoes next; else its first that isn't done, which
+// runs next. An ended run is at none, "".
 func (r Run) At() string {
 	if ended(r) {
 		return ""
 	}
 	seq := r.ParkedSeq
 	if seq == 0 {
-		seq = nextSeq(r.Activities, r.State == Undoing)
+		seq = nextSeq(r.Activities, r.undoing())
 	}
 	for _, a := range r.Activities {
 		if a.Seq == seq {
@@ -278,6 +281,12 @@ func (r Run) At() string {
 		}
 	}
 	return "its start"
+}
+
+// undoing reports whether r is being undone: undoing, or parked while it
+// was undone.
+func (r Run) undoing() bool {
+	return r.State == Undoing || (r.State == Parked && r.Undo)
 }
 
 // nextSeq is the seq of the activity a run does next: undoing, its last

@@ -34,7 +34,7 @@ func (x *execution) undo(cancelled bool, cause error, row *activity.Row) error {
 	if row != nil {
 		x.run.Activities[row.Seq-1] = *row
 	}
-	x.run.State, x.run.Cancel, x.run.Error = Undoing, cancelled, errText
+	x.run.State, x.run.Undo, x.run.Cancel, x.run.Error = Undoing, true, cancelled, errText
 	x.cause = cause
 	return x.undoRest()
 }

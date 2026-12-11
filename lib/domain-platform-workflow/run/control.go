@@ -93,8 +93,11 @@ func pastPivotError(r Run) error {
 
 // CancelParked undoes a parked run that hasn't passed its pivot: a
 // conflict past it. An interrupted run (no live owner) is cancelled the
-// same way. It returns nil when the run is undone, and says so when it
-// undid something; a *ParkedError when an undo parks it again.
+// same way. A run that was being undone (undoing, or parked while
+// undoing) finishes that undo, and ends as it would have: failed with its
+// stored error after a failure. It returns nil when the run is undone,
+// and says so when it undid something; a *ParkedError when an undo parks
+// it again.
 func (e *Engine) CancelParked(ctx context.Context, id ID) (Run, error) {
 	r, err := e.claim(id, func(r Run) error {
 		if passedPivot(r) {
@@ -106,14 +109,23 @@ func (e *Engine) CancelParked(ctx context.Context, id ID) (Run, error) {
 		return r, err
 	}
 	x := e.newExecution(ctx, r, nil)
-	err = x.undo(true, nil, nil)
-	if errors.Is(err, ErrCancelled) {
+	if r.State == Undoing {
+		err = x.undoRest()
+	} else {
+		err = x.undo(true, nil, nil)
+	}
+	got, err := x.result(err)
+	switch {
+	case errors.Is(err, ErrLostClaim):
+	case got.State == Cancelled:
 		if x.undid {
 			x.printf("undid the %s of %s (run %s)", r.Workflow, r.Task, r.DisplayID)
 		}
 		err = nil
+	case got.State == Failed:
+		err = nil // a failure's undo, finished: undoRest said so
 	}
-	return x.result(err)
+	return got, err
 }
 
 // Abandon ends a parked run past its pivot as failed without undoing,
@@ -245,9 +257,12 @@ func (x *execution) handle(s Signal) {
 		}
 		x.stop = true
 		id := x.run.DisplayID
-		if x.beforePivot(a.seq) {
+		switch {
+		case x.undoing:
+			x.printf("stopping after undoing %s; wisp workflow resume %s finishes the undo", a.name, id)
+		case x.beforePivot(a.seq):
 			x.printf("stopping after %s; wisp workflow resume %s goes on, wisp workflow cancel %s undoes it", a.name, id, id)
-		} else {
+		default:
 			x.printf("stopping after %s; wisp workflow resume %s goes on", a.name, id)
 		}
 	case Release:

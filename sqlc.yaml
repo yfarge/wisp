@@ -166,3 +166,5 @@ overrides:
         go_type: bool
       - column: "workflow_run.cancel"
         go_type: bool
+      - column: "workflow_run.undo"
+        go_type: bool

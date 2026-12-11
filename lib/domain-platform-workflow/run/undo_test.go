@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -700,5 +701,108 @@ func TestReleaseDuringTheLastActivityReleases(t *testing.T) {
 	got, err := r.executeSig(run.ID, sig)
 	if !errors.Is(err, ErrReleased) || got.State != Running || got.Owner != (Owner{}) {
 		t.Errorf("Execute = %v, run %s, owner %+v; want ErrReleased, running, unowned", err, got.State, got.Owner)
+	}
+}
+
+// undoParks is test workflow a to d, with its pivot d. c fails when fail
+// is set. b's first Undo finds a change (a conflict) when conflict is
+// set; its later ones succeed. during[name] are sent on sig while that
+// activity's Do runs, and undoing[name] while its first Undo runs.
+func undoParks(tp *tape, sig chan<- Signal, fail, conflict bool, during, undoing map[string][]Signal) (Workflow, Plan) {
+	w := four(tp, sig, during)
+	if fail {
+		c := w.Activities["c"]
+		c.Do = func(context.Context, activity.Call) (any, error) {
+			tp.add("do c")
+			return nil, errs.New(errs.Conflict, "c failed")
+		}
+		w.Activities["c"] = c
+	}
+	for _, name := range []string{"a", "b", "c", "d"} {
+		d := w.Activities[name]
+		undo := d.Undo
+		tries := 0
+		d.Undo = func(ctx context.Context, c activity.Call) error {
+			tries++
+			if tries == 1 {
+				for _, s := range undoing[name] {
+					sig <- s
+				}
+			}
+			if name == "b" && conflict && tries == 1 {
+				return errs.New(errs.Conflict, "b has changes")
+			}
+			return undo(ctx, c)
+		}
+		w.Activities[name] = d
+	}
+	plan := steps("a", "b", "c", "d")
+	plan.Pivot = "d"
+	return w, plan
+}
+
+// A run that parks while it is undone, after a failure, a cancel or a
+// second Ctrl-C, keeps undoing when it is resumed: it never goes forward,
+// and it ends as the undo would have, failed with the first error or
+// cancelled.
+func TestAResumedUndoFinishesTheUndo(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		fail, conflict  bool
+		during, undoing map[string][]Signal
+		parkedAt, lines string
+		resumed         []string // what resuming did
+		state           State
+	}{
+		{name: "a failure's undo, parked by a conflict", fail: true, conflict: true,
+			parkedAt: "b", resumed: []string{"undo b", "undo a"}, state: Failed},
+		{name: "a cancel's undo, parked by a conflict", conflict: true, during: map[string][]Signal{"b": {Cancel}},
+			parkedAt: "b", resumed: []string{"undo b", "undo a"}, state: Cancelled},
+		{name: "a failure's undo, parked by Ctrl-C", fail: true, undoing: map[string][]Signal{"b": {Park}},
+			parkedAt: "a", resumed: []string{"undo a"}, state: Failed,
+			lines: "wisp: stopping after undoing b; wisp workflow resume %[1]s finishes the undo\n"},
+	} {
+		for _, how := range []string{"resume", "cancel"} {
+			t.Run(c.name+", then "+how, func(t *testing.T) {
+				tp, sig := &tape{}, make(chan Signal)
+				w, plan := undoParks(tp, sig, c.fail, c.conflict, c.during, c.undoing)
+				r := newRig(t, w)
+				run := r.start("test", plan)
+
+				parked, err := r.executeSig(run.ID, sig)
+				if errs.CodeOf(err) != errs.Parked || parked.At() != c.parkedAt {
+					t.Fatalf("Execute = %v, at %q; want parked at %s", err, parked.At(), c.parkedAt)
+				}
+				if c.lines != "" && !strings.Contains(r.out.String(), fmt.Sprintf(c.lines, run.DisplayID)) {
+					t.Errorf("printed %q\nwant it to say %q", r.out, fmt.Sprintf(c.lines, run.DisplayID))
+				}
+				tp.did = nil
+
+				var got Run
+				if how == "resume" {
+					got, err = r.execute(run.ID)
+					switch {
+					case c.state == Cancelled && !errors.Is(err, ErrCancelled):
+						t.Errorf("resuming = %v, want ErrCancelled", err)
+					case c.state == Failed && (err == nil || err.Error() != "c failed"):
+						t.Errorf("resuming = %v, want c's error", err)
+					}
+				} else {
+					got, err = r.engine().CancelParked(context.Background(), run.ID)
+					if err != nil {
+						t.Errorf("CancelParked = %v, want nil", err)
+					}
+				}
+				if !reflect.DeepEqual(tp.did, c.resumed) {
+					t.Errorf("did %q, want %q: the undo finished, nothing run", tp.did, c.resumed)
+				}
+				if got.State != c.state || got.Cancel != (c.state == Cancelled) || r.lockHeld(run.ID) {
+					t.Errorf("run = %s, cancel %v, lock held %v; want %s, the lock free", got.State, got.Cancel, r.lockHeld(run.ID), c.state)
+				}
+				if c.state == Failed && got.Error != "c failed" {
+					t.Errorf("error = %q, want c's", got.Error)
+				}
+			})
+		}
 	}
 }

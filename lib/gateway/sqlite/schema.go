@@ -816,8 +816,9 @@ CREATE INDEX pending_notification_due ON pending_notification(due_at);
 -- secret-named variables; the engine sets it NULL in the transaction that
 -- ends the run. pivot is the pivot activity's seq, NULL for none, and
 -- parked_seq the seq of the activity a parked run parked at, NULL when it
--- isn't parked. A run with no owner has a NULL owner_pid and
--- owner_started.
+-- isn't parked. undo is 1 once the run has started undoing: a run parked
+-- with it set finishes its undo when resumed. A run with no owner has a
+-- NULL owner_pid and owner_started.
 CREATE TABLE workflow_run (
   id            TEXT PRIMARY KEY CHECK (id GLOB 'qid::run:*'),
   display_id    TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
@@ -838,6 +839,7 @@ CREATE TABLE workflow_run (
   owner_started TEXT,
   epoch         INTEGER NOT NULL DEFAULT 0,
   cancel        INTEGER NOT NULL DEFAULT 0 CHECK (cancel IN (0, 1)),
+  undo          INTEGER NOT NULL DEFAULT 0 CHECK (undo IN (0, 1)),
   started_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL,
   ended_at      TEXT);

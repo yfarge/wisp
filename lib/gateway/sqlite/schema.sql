@@ -143,6 +143,7 @@ CREATE TABLE workflow_run (
   owner_started TEXT,
   epoch         INTEGER NOT NULL DEFAULT 0,
   cancel        INTEGER NOT NULL DEFAULT 0 CHECK (cancel IN (0, 1)),
+  undo          INTEGER NOT NULL DEFAULT 0 CHECK (undo IN (0, 1)),
   started_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL,
   ended_at      TEXT);

@@ -2,12 +2,12 @@
 
 -- name: InsertRun :exec
 INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, input, caller, env,
-  state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel,
+  state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel, undo,
   started_at, updated_at, ended_at)
 VALUES (sqlc.arg(id), sqlc.arg(display_id), sqlc.arg(workflow), sqlc.arg(version), sqlc.arg(task_id),
   sqlc.arg(task), sqlc.narg(input), sqlc.arg(caller), sqlc.narg(env), sqlc.arg(state), sqlc.narg(pivot),
   sqlc.narg(reason), sqlc.narg(parked_seq), sqlc.narg(error), sqlc.arg(makes_task), sqlc.narg(owner_pid), sqlc.narg(owner_started),
-  sqlc.arg(epoch), sqlc.arg(cancel), sqlc.arg(started_at), sqlc.arg(updated_at), sqlc.narg(ended_at));
+  sqlc.arg(epoch), sqlc.arg(cancel), sqlc.arg(undo), sqlc.arg(started_at), sqlc.arg(updated_at), sqlc.narg(ended_at));
 
 -- name: RunByID :many
 SELECT * FROM workflow_run WHERE id = sqlc.arg(id);
@@ -37,16 +37,18 @@ UPDATE workflow_run SET updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id
 
 -- Claiming bumps the epoch, so the last claimant's writes are the only
 -- ones that land. An ended run is never claimed. Claiming a parked run
--- forgets a cancel asked before it parked, and where it parked: resuming
--- it goes on.
+-- forgets where it parked. One parked going forward also forgets a cancel
+-- asked before it parked: resuming it goes on. One parked while it was
+-- undone (undo) keeps its cancel and its error: resuming it finishes the
+-- undo.
 -- name: ClaimRun :execrows
 UPDATE workflow_run SET epoch = epoch + 1, owner_pid = sqlc.arg(owner_pid), owner_started = sqlc.arg(owner_started),
-  cancel = CASE WHEN state = 'parked' THEN 0 ELSE cancel END,
+  cancel = CASE WHEN state = 'parked' AND undo = 0 THEN 0 ELSE cancel END,
   state = sqlc.arg(state), reason = NULL, parked_seq = NULL, updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch) AND ended_at IS NULL;
 
 -- A parked run keeps its lock and has no owner. parked_seq is the
--- activity it parked at.
+-- activity it parked at. It keeps undo, cancel and error.
 -- name: ParkRun :execrows
 UPDATE workflow_run SET state = 'parked', reason = sqlc.arg(reason), parked_seq = sqlc.arg(parked_seq),
   owner_pid = NULL, owner_started = NULL, updated_at = sqlc.arg(updated_at)
@@ -58,10 +60,11 @@ UPDATE workflow_run SET state = sqlc.arg(state), error = sqlc.narg(error), env =
   owner_started = NULL, updated_at = sqlc.arg(ended_at), ended_at = sqlc.arg(ended_at)
 WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
 
--- Undoing keeps the owner. cancel says whether the run ends cancelled
--- (a cancel) or failed (a failure, whose error is kept).
+-- Undoing keeps the owner, and sets undo, which a park keeps. cancel says
+-- whether the run ends cancelled (a cancel) or failed (a failure, whose
+-- error is kept).
 -- name: UndoRun :execrows
-UPDATE workflow_run SET state = 'undoing', cancel = sqlc.arg(cancel), error = sqlc.narg(error),
+UPDATE workflow_run SET state = 'undoing', undo = 1, cancel = sqlc.arg(cancel), error = sqlc.narg(error),
   updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
 

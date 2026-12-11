@@ -148,7 +148,8 @@ func cancelRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.
 }
 
 // cancelOutcome is nil when a run asked to cancel was cancelled; else the
-// error that says what became of it.
+// error that says what became of it. One cut short while it was undone
+// finishes that undo when cancelled or resumed.
 func cancelOutcome(r run.Run) error {
 	id := r.DisplayID
 	switch r.State {
@@ -156,8 +157,10 @@ func cancelOutcome(r run.Run) error {
 		return nil
 	case run.Parked:
 		return &run.ParkedError{Run: r}
-	case run.Running, run.Undoing:
+	case run.Running:
 		return errs.New(errs.Conflict, "run %[1]s was cut short before it was cancelled: wisp workflow cancel %[1]s cancels it", id)
+	case run.Undoing:
+		return errs.New(errs.Conflict, "run %[1]s was cut short while it was undone: wisp workflow cancel %[1]s finishes the undo", id)
 	}
 	return errs.New(errs.Conflict, "run %s wasn't cancelled: it ended %s", id, r.State)
 }

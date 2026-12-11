@@ -28,6 +28,7 @@ type WorkflowRun struct {
 	OwnerStarted sql.NullString
 	Epoch        int64
 	Cancel       bool
+	Undo         bool
 	StartedAt    string
 	UpdatedAt    string
 	EndedAt      sql.NullString

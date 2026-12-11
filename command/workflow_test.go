@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -250,4 +251,20 @@ func TestWorkflowUsage(t *testing.T) {
 		usageErr(t, RunWorkflow(args), workflowUsage)
 	}
 	codeErr(t, RunWorkflow([]string{"show", "nosuch"}), errs.NotFound, "no workflow run nosuch")
+}
+
+// A run asked to cancel that stopped before it ended says what became of
+// it: one cut short while undone finishes the undo when cancelled.
+func TestCancelOutcome(t *testing.T) {
+	for state, want := range map[run.State]string{
+		run.Cancelled: "",
+		run.Running:   "run aaaa1111 was cut short before it was cancelled: wisp workflow cancel aaaa1111 cancels it",
+		run.Undoing:   "run aaaa1111 was cut short while it was undone: wisp workflow cancel aaaa1111 finishes the undo",
+		run.Completed: "run aaaa1111 wasn't cancelled: it ended completed",
+	} {
+		err := cancelOutcome(builtRun("aaaa1111", "add", "P", state, time.Minute))
+		if got := fmt.Sprint(err); (want == "" && err != nil) || (want != "" && got != want) {
+			t.Errorf("%s: cancelOutcome = %v, want %q", state, err, want)
+		}
+	}
 }

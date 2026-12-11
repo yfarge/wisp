@@ -20,7 +20,8 @@
 // activity past its time limit, parks the run. The process's signals
 // (Signal) cancel, park or release the run after the current activity
 // (control.go); undo.go undoes. A run parks, keeping its lock, when it
-// can't go on by itself, and stores the activity it parked at (Run.At).
+// can't go on by itself, and stores the activity it parked at (Run.At);
+// a run parked while undoing finishes its undo when resumed (Run.Undo).
 // Another process may ask a running run to cancel (RequestCancel), undo
 // a parked or interrupted one before its pivot (CancelParked), or, as the
 // user, abandon one past its pivot (Abandon). At an end state the engine clears its

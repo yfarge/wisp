@@ -58,7 +58,7 @@ func TestARunReadsBackAsWritten(t *testing.T) {
 	full.Env = []string{"PATH=/bin", "HOME=/h"}
 	full.State, full.Pivot, full.ParkedSeq, full.Reason, full.Error = Parked, 2, 2, "couldn't tell", "boom"
 	full.Owner = Owner{PID: 42, Started: "Fri Dec 11 09:00:00 2026"}
-	full.Epoch, full.Cancel, full.MakesTask = 3, true, true
+	full.Epoch, full.Cancel, full.Undo, full.MakesTask = 3, true, true, true
 	full.UpdatedAt, full.EndedAt = at.Add(time.Minute), at.Add(2*time.Minute)
 	full.Activities = []activity.Row{
 		{Seq: 1, Name: "records", Kind: activity.Local, State: activity.Done, FinishedAt: at},
