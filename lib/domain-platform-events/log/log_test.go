@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	taskID = string(qidtest.ID[qid.Task](1))
-	paneID = string(qidtest.ID[qid.Pane](1))
+	taskID  = qidtest.ID[qid.Task](1).Qid()
+	otherID = qidtest.ID[qid.Task](2).Qid()
+	paneID  = string(qidtest.ID[qid.Pane](1))
 )
 
 // eventsTable is the event table as wisp's store creates it.
@@ -135,5 +136,34 @@ func TestRecordTakesARouterErrorWithNoTask(t *testing.T) {
 	got, err := Find(st, RouterError, "", "")
 	if err != nil || len(got) != 1 || got[0].Task != "" {
 		t.Errorf("events = %+v (%v), want one with no task", got, err)
+	}
+}
+
+// A task keeps its qid across a rename, so its events are found by that
+// qid even though their task names differ. Newest first.
+func TestFindByTaskQid(t *testing.T) {
+	st := openDB(t)
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	for i, e := range []Event{
+		{At: at, Kind: TaskCreated, Task: "feat", TaskID: taskID, Actor: Actor{Kind: User}},
+		{At: at.Add(time.Second), Kind: TaskCreated, Task: "other", TaskID: otherID, Actor: Actor{Kind: User}},
+		{At: at.Add(2 * time.Second), Kind: TaskRenamed, Task: "feat2", TaskID: taskID, Actor: Actor{Kind: User}},
+	} {
+		if err := Record(st, e); err != nil {
+			t.Fatalf("event %d: %v", i, err)
+		}
+	}
+	all, err := Find(st, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine []string
+	for _, e := range all {
+		if e.TaskID == taskID {
+			mine = append(mine, e.Task)
+		}
+	}
+	if len(all) != 3 || len(mine) != 2 || mine[0] != "feat2" || mine[1] != "feat" {
+		t.Errorf("events of %s = %v among %+v, want feat2 then feat", taskID, mine, all)
 	}
 }

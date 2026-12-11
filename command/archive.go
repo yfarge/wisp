@@ -38,7 +38,7 @@ func RunArchive(args []string) {
 	if err := setTaskArchived(st, w.TaskID, true); err != nil {
 		fatal("%v", err)
 	}
-	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskArchived, Task: session, TaskID: string(w.TaskID)})
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskArchived, Task: session, TaskID: w.TaskID.Qid()})
 	if tmux.SessionExists(session) {
 		captureSnapshots(st, processes())
 		if tmux.CurrentSession() == session {

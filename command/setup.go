@@ -210,7 +210,7 @@ func recordSetup(st *sqlite.Store, w *task.Worktree, r *setupruns.Run, took time
 	if r == nil || r.ExitCode == nil {
 		return
 	}
-	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.SetupFinished, Task: w.TaskName, TaskID: string(w.TaskID), Repo: w.RepoName,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.SetupFinished, Task: w.TaskName, TaskID: w.TaskID.Qid(), Repo: w.RepoName,
 		Detail: map[string]any{"exit": *r.ExitCode, "seconds": took.Round(time.Millisecond).Seconds()}})
 }
 

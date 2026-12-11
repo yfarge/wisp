@@ -362,10 +362,10 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// Recorded once the worktree is there: a failure before it
 		// leaves no task or worktree behind.
 		if newTask {
-			recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskCreated, Task: name, TaskID: string(w.TaskID)})
+			recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskCreated, Task: name, TaskID: w.TaskID.Qid()})
 			newTask = false
 		}
-		recordEvent(st, actor, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: string(w.TaskID), Repo: w.RepoName})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: w.TaskID.Qid(), Repo: w.RepoName})
 		members = append(members, w)
 	}
 	if opt.Brief != "" && len(added) > 0 {
@@ -430,7 +430,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		if err := setTaskArchived(st, old[0].TaskID, false); err != nil {
 			fatal("%v", err)
 		}
-		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: string(old[0].TaskID)})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID.Qid()})
 		snap, _ := snapshot.Get(st, old[0].TaskID.Qid())
 		starts, err := buildSession(st, cfg, old, snap, loadRecords(st, []string{string(old[0].TaskID)}))
 		if err != nil {

@@ -788,7 +788,7 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 	if !first.InTask {
 		m.Repo = first.RepoName
 	}
-	e := eventlog.Event{Kind: eventlog.Migrated, Task: s.Task, TaskID: string(first.TaskID), Actor: actor,
+	e := eventlog.Event{Kind: eventlog.Migrated, Task: s.Task, TaskID: first.TaskID.Qid(), Actor: actor,
 		Detail: map[string]any{"from": oldSession, "from_folder": s.From, "to_folder": s.To}}
 	if err := migrateRecords(st, first.TaskID, m, e); err != nil {
 		if moved && moveBack(s, repoDirs) {

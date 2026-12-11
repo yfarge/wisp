@@ -180,7 +180,7 @@ func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 	to := filepath.Join(filepath.Dir(folder), "ENG-2")
 	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
 
-	err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: string(id), Actor: actor.Actor{Kind: actor.User}})
+	err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id.Qid(), Actor: actor.Actor{Kind: actor.User}})
 
 	if err == nil || !strings.Contains(err.Error(), "wisp-test-abort") {
 		t.Fatalf("migrateRecords = %v, want the resume folders' failure", err)
@@ -204,7 +204,7 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	to := filepath.Join(filepath.Dir(folder), "ENG-2")
 	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
 
-	if err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: string(id), Actor: actor.Actor{Kind: actor.User}}); err != nil {
+	if err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id.Qid(), Actor: actor.Actor{Kind: actor.User}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -244,7 +244,7 @@ func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 	m := task.Move{Name: "feat", From: w.Path, To: filepath.Join(folder, "backend"), Folder: folder, Repo: "backend",
 		AgentWindow: func(name string) bool { return name == "claude" }}
 
-	if err := migrateRecords(st, w.TaskID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: string(w.TaskID), Actor: actor.Actor{Kind: actor.User}}); err != nil {
+	if err := migrateRecords(st, w.TaskID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: w.TaskID.Qid(), Actor: actor.Actor{Kind: actor.User}}); err != nil {
 		t.Fatal(err)
 	}
 

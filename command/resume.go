@@ -73,7 +73,7 @@ func RunResume(args []string) {
 	// Resumed when it was archived or stopped; attaching to a running,
 	// unarchived task changes nothing.
 	if wasArchived || built {
-		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: ws.TaskName, TaskID: string(ws.TaskID)})
+		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: ws.TaskName, TaskID: ws.TaskID.Qid()})
 	}
 
 	// Tag sessions made before wisp.db, so they carry their id too.

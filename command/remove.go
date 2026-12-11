@@ -133,7 +133,7 @@ func agentMayRemove(st *sqlite.Store, by actor.Actor, t target) error {
 		return err
 	}
 	for _, e := range added {
-		if e.TaskID != string(t.Task.ID) {
+		if e.TaskID != t.Task.ID.Qid() {
 			continue
 		}
 		// Its task's name then, whatever it's called now.
@@ -376,9 +376,9 @@ func cleanup(cfg *config.Config, name string, deleteBranch bool) {
 	if err := deleteRecords(st, ws); err != nil {
 		fatal("failed to delete worktree record: %v", err)
 	}
-	recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: string(ws.TaskID), Repo: ws.RepoName})
+	recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID.Qid(), Repo: ws.RepoName})
 	if others == 0 {
-		recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskRemoved, Task: ws.TaskName, TaskID: string(ws.TaskID)})
+		recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskRemoved, Task: ws.TaskName, TaskID: ws.TaskID.Qid()})
 	}
 
 	if ws.InTask && others == 0 && insideRoots(cfg, ws.Folder) {

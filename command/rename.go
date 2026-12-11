@@ -150,7 +150,7 @@ func RunRename(args []string) {
 		}
 		fatal("renaming the records: %v", err)
 	}
-	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskRenamed, Task: newSession, TaskID: string(first.TaskID),
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskRenamed, Task: newSession, TaskID: first.TaskID.Qid(),
 		Detail: map[string]any{"from": session, "to": newSession}})
 	fmt.Printf("wisp: renamed %s to %s\n", session, newSession)
 
