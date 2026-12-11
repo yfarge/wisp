@@ -158,12 +158,12 @@ func runInWindow(id int64, name string) {
 	// Each run the window starts records the window's pane: the window
 	// shows the status of the newest run recorded in it. A pane that
 	// couldn't be registered is tried again at the next run.
-	var paneID string
+	var paneID pane.ID
 	resolvePane := func() {
 		if tmuxPane != "" && paneID == "" {
 			p, err := registerPane(st, tmuxPane)
 			logErr("registering the setup window's pane", err)
-			paneID = p.WsPane
+			paneID = pane.ID(p.WsPane)
 		}
 	}
 	// The status is the run's: a setup window has no agent. A retry is a
@@ -177,7 +177,7 @@ func runInWindow(id int64, name string) {
 	for {
 		resolvePane()
 		if paneID != "" {
-			logErr("recording the setup window's pane", setupruns.SetPane(st, id, pane.ID(paneID)))
+			logErr("recording the setup window's pane", setupruns.SetPane(st, id, paneID))
 		}
 		setStatus(status.Working, "")
 		started := time.Now()

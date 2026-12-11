@@ -38,7 +38,7 @@ To see which migrations a database has, read `migration` (a database no wisp has
 sqlite3 -readonly ~/.local/state/wisp/wisp.db "select id from migration"
 ```
 
-Then build. The build itself needs only Go. `mise install` also installs the pinned `sqlc`. Query code for a table is generated from its `queries.sql` and from `lib/gateway/sqlite/schema.sql`, and CI's `lint` job fails when the generated code is stale. After you edit a migration, rewrite `schema.sql` first with `go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update`, then run `mise exec -- sqlc generate`, and commit what both write. After you edit only a `queries.sql`, run just `sqlc generate`. In a query with `sqlc.slice`, write every `sqlc.arg` before the first `sqlc.slice`: sqlc 1.31.1 renumbers a `?` that follows a slice, so an arg written after it binds wrongly once the list has two or more ids.
+Then build. The build itself needs only Go. `mise install` also installs the pinned `sqlc`. Query code for a table is generated from its `queries.sql` by sqlc, and CI's `lint` job fails when it is stale. The regeneration steps are under "SQL and sqlc" in "For contributors".
 
 ```bash
 go build -o ~/.local/bin/wisp .
@@ -324,7 +324,7 @@ The words in this README and in wisp's output map onto the code's types:
 
 ### SQL and sqlc
 
-Every domain's SQL is in a `queries.sql` next to its code, and sqlc turns it into `internal/db`, which nobody edits. After a migration, regenerate in this order: write the migration, run `go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update` to rewrite `schema.sql`, then `mise exec sqlc@1.31.1 -- sqlc generate`. `sqlc diff` must then exit 0.
+Every domain's SQL is in a `queries.sql` next to its code, and sqlc turns it into `internal/db`, which nobody edits. After a migration, regenerate in this order: write the migration, run `go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update` to rewrite `schema.sql`, then `mise exec sqlc@1.31.1 -- sqlc generate`. Commit what both write. `sqlc diff` must then exit 0.
 
 In a query, write every `sqlc.arg` before any `sqlc.slice`. For an optional filter, write `col = sqlc.narg(x) OR sqlc.narg(x) IS NULL`, in that order; the reverse makes sqlc type the argument `interface{}`. For an optional `IS NOT NULL` filter, use a boolean toggle, as `lib/domain-status/status/queries.sql` does: `(col IS NOT NULL OR NOT CAST(sqlc.arg(x) AS BOOLEAN))`.
 
