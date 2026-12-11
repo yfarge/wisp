@@ -4,6 +4,10 @@
 // Every wisp process opens the database itself; there is no server. The
 // settings, the migration history check and the damaged-database message
 // follow T3 Code's SQLite setup (see the wisp-next ERD).
+//
+// schema.sql is the schema the migrations in schema.go build, written out for
+// sqlc. TestSchemaFileIsCurrent keeps it current: after a migration, run
+// go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update.
 package sqlite
 
 import (
@@ -24,9 +28,19 @@ import (
 	"wisp/lib/common/timefmt"
 )
 
+// DBTX is what sqlc's generated code runs through. *sql.DB and *sql.Tx are
+// both one.
+type DBTX interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	PrepareContext(context.Context, string) (*sql.Stmt, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 // Execer is what a write runs through: the database, or a transaction the
 // write belongs to.
 type Execer interface {
+	DBTX
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
@@ -38,6 +52,11 @@ type Tx interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 	QueryRow(query string, args ...any) *sql.Row
 }
+
+var (
+	_ Tx = (*sql.DB)(nil)
+	_ Tx = (*sql.Tx)(nil)
+)
 
 // Store is an open wisp.db.
 type Store struct {
