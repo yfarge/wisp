@@ -3,5 +3,5 @@
 //   - the table maps each errs code to an exit code (every one is 1, and none may be 2, which Claude Code reads as "block");
 //   - Message is the text for stderr, and Finish writes it and returns the exit code.
 //
-// `main.go` calls `Finish` once per run, and is the only place that exits.
+// `main.go` calls `Finish` at most once per run, and is the only place that exits.
 package cli

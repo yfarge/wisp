@@ -347,9 +347,9 @@ The words in this README and in wisp's output map onto the code's types:
 
 ### Errors and exit codes
 
-Code below the apps returns `errs` errors (`lib/common/errs`), each with a code (`usage`, `not_found`, `refused_for_agent`, `conflict` or `internal`; an error with none is `internal`), and never exits. Nothing under `main.go` calls `os.Exit`, `syscall.Exit` or the standard library's `log.Fatal*`; `TestOnlyMainExits` in `main_test.go` fails on a call that does.
+Code below the apps returns `errs` errors (`lib/common/errs`), each with a code (`usage`, `not_found`, `refused_for_agent`, `conflict` or `internal`; an error with none is `internal`), and never exits. Nothing outside `main.go`'s `main` calls `os.Exit`, `syscall.Exit` or the standard library's `log.Fatal*`; `TestOnlyMainExits` in `main_test.go` fails on a call that does.
 
-`main.go`'s `run` returns each command's error to `cli.Finish` in `apps/cli`, which prints the text on stderr and gives the exit code. Commands don't print their final error themselves. A `Plain` error (a usage text) prints as is, a `Quiet` one prints nothing because the command already said what failed, and any other prints as `wisp: <message>`.
+`main.go`'s `run` returns each command's error to `cli.Finish` in `apps/cli`, which prints the text on stderr and gives the exit code. Commands don't print their final error themselves. A `Plain` error (a usage text) prints as is, a `Quiet` one prints nothing because the command already said what failed, and any other prints as `wisp: <message>`. Plain and Quiet count only on the outermost error: an error that wraps one prints as `wisp: <message>`.
 
 Every failure exits 1, whatever its code:
 
@@ -364,7 +364,7 @@ The exits that aren't a command's error stay in `main.go`:
 - An unknown command prints `unknown command: <x>` and a blank line on stderr, then the usage block on stdout, and exits 1.
 - `_daemon` exits with `wispd.ExitCode` (0, 75 or 1), which launchd reads. 75 means "start me again".
 - `_hook` exits with the router's answer to Claude Code: 0 for the router's own failures, or a repo hook's own code, so a repo hook's 2 still blocks, as that repo meant.
-- A background command (`status-line`, a hook, completion) whose move of ws's old state fails exits 0 and prints nothing.
+- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached (`hook`, `pane`, `status-line`, `snapshot`, `_notify`, `_watch-agent`, `_purge`, `_cleanup`, `_hook`, `_migrate` and `_daemon`, which moves nothing).
 
 Hooks never exit 2 except to pass on a repo hook's own answer. A panic in `wisp hook` exits 0 with the panic on stderr, so a bug in wisp can't block Claude Code; other commands keep Go's default for a panic.
 
