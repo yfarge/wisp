@@ -24,13 +24,15 @@ import (
 func isAgent() bool { return os.Getenv("CLAUDECODE") == "1" }
 
 // refuseAgent stops a command an agent may not run: it's the user's call.
-// The policy file says which resource/action pairs that covers.
+// The policy file says which resource/action pairs that covers. With no
+// facts, every condition that asks about a target task holds, so an agent
+// is refused as the file says.
 func refuseAgent(resource, action string) {
 	a := actor.Actor{Kind: actor.User}
 	if isAgent() {
 		a.Kind = actor.Agent
 	}
-	if err := policycheck.Check(a, resource, action); err != nil {
+	if err := policycheck.Check(a, resource, action, policycheck.Facts{}); err != nil {
 		fatal("%v", err)
 	}
 }

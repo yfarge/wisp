@@ -1,32 +1,44 @@
-# Which actor may not do which action on which resource, keyed resource/action.
-# An action that isn't listed is allowed. `what` names the action and `reason`
-# says why it's refused: "agents can't <what>: <reason>; ask the user".
-# Refusals that depend on the caller's task still live in command/ until conditions land.
+# What each role may not do, keyed resource/action. An action that isn't
+# listed is allowed. `what` names the action. A rule denies the roles it lists
+# (user, agent), when its condition holds; with no `when` it always denies.
+# Every rule that matches adds its `reason`: "agents can't <what>: <reason>;
+# ask the user". Conditions are named in lib/domain-platform-policy/check.
 task/archive:
-  deny: [agent]
   what: archive a task
-  reason: it stops every agent in the task
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it stops every agent in the task
 task/migrate:
-  deny: [agent]
   what: migrate tasks
-  reason: it moves every task's folders
+  deny:
+    - roles: [agent]
+      reason: it moves every task's folders
 picker/open:
-  deny: [agent]
   what: use the picker
-  reason: the picker switches the user's terminal
+  deny:
+    - roles: [agent]
+      reason: the picker switches the user's terminal
 task/rename:
-  deny: [agent]
   what: rename a task
-  reason: it moves the task's folder, branches and session under its agents
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it moves the task's folder, branches and session under its agents
 task/resume:
-  deny: [agent]
   what: resume a task
-  reason: resuming switches the user's terminal
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: resuming switches the user's terminal
 worktree/force-remove:
-  deny: [agent]
   what: force a remove
-  reason: it throws away unsaved work
+  deny:
+    - roles: [agent]
+      reason: it throws away unsaved work
 task/remove:
-  deny: [agent]
   what: remove a whole task, or its last worktree
-  reason: it deletes the task its agents work in
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it deletes the task its agents work in
