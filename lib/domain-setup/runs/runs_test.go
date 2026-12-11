@@ -453,11 +453,10 @@ func TestDeleteForDeletesOnlyThatWorktreesRuns(t *testing.T) {
 }
 
 // A run is recorded in a pane by SetPane. The newest is the one with the
-// latest started_at, and the higher id when two started together; a run's
-// id says nothing about its time once rows are copied or restored.
+// highest id, the same run domain-status shows for the pane, even when a
+// lower id started later.
 func TestLatestRunOfAPane(t *testing.T) {
 	f := newFixture(t)
-	other := addWorktree(t, f.st, "other", t.TempDir())
 	inPane := qidtest.ID[qid.Pane](1)
 	elsewhere := qidtest.ID[qid.Pane](2)
 	add := func(w *Target, started time.Time, p pane.ID) int64 {
@@ -471,23 +470,17 @@ func TestLatestRunOfAPane(t *testing.T) {
 		return id
 	}
 	t0 := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-	later := add(f.ws, t0.Add(time.Hour), inPane) // lower id than the next, but started later
-	add(f.ws, t0, inPane)
+	add(f.ws, t0.Add(time.Hour), inPane) // lower id than the next, but started later
+	highest := add(f.ws, t0, inPane)
 	add(f.ws, t0.Add(2*time.Hour), elsewhere)
 	add(f.ws, t0.Add(3*time.Hour), "") // no pane
 
 	got, err := LatestInPane(f.st, inPane)
-	if err != nil || got == nil || got.ID != later {
-		t.Fatalf("LatestInPane = %+v, %v; want run %d, the one started last", got, err, later)
+	if err != nil || got == nil || got.ID != highest {
+		t.Fatalf("LatestInPane = %+v, %v; want run %d, the highest id", got, err, highest)
 	}
 	if got.PaneID != inPane || got.WorktreeID != f.ws.ID {
 		t.Errorf("LatestInPane read pane %q, worktree %q; want %q, %q", got.PaneID, got.WorktreeID, inPane, f.ws.ID)
-	}
-
-	// Two runs that started together: the higher id is the newer.
-	tie := add(other, t0.Add(2*time.Hour), elsewhere)
-	if got, err := LatestInPane(f.st, elsewhere); err != nil || got == nil || got.ID != tie {
-		t.Errorf("LatestInPane(tie) = %+v, %v; want run %d, the higher id", got, err, tie)
 	}
 
 	if got, err := LatestInPane(f.st, qidtest.ID[qid.Pane](99)); err != nil || got != nil {

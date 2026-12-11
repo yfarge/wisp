@@ -179,8 +179,8 @@ func LatestSuccess(st *sqlite.Store, worktreeID worktree.ID) (*Run, error) {
 	return runOrNil(row, err)
 }
 
-// LatestInPane is the newest run recorded in a setup window's pane, by
-// started_at and then id, or nil.
+// LatestInPane is the newest run recorded in a setup window's pane, the
+// highest id (the run status shows), or nil.
 func LatestInPane(st *sqlite.Store, paneID pane.ID) (*Run, error) {
 	row, err := db.New(st.DB).LatestRunInPane(background, sql.NullString{String: string(paneID), Valid: true})
 	return runOrNil(row, err)

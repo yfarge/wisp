@@ -108,10 +108,10 @@ func (q *Queries) LatestRun(ctx context.Context, worktreeID string) (SetupRun, e
 }
 
 const latestRunInPane = `-- name: LatestRunInPane :one
-SELECT id, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id FROM setup_run WHERE pane_id = ?1 ORDER BY started_at DESC, id DESC LIMIT 1
+SELECT id, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id FROM setup_run WHERE pane_id = ?1 ORDER BY id DESC LIMIT 1
 `
 
-// The newest run recorded in a pane: the latest started_at, then the higher id.
+// The newest run recorded in a pane: the highest id, as domain-status reads it.
 func (q *Queries) LatestRunInPane(ctx context.Context, paneID sql.NullString) (SetupRun, error) {
 	row := q.db.QueryRowContext(ctx, latestRunInPane, paneID)
 	var i SetupRun
