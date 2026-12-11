@@ -100,14 +100,16 @@ const actingPID = 100
 
 // fakeProcesses stands in for ps and tmux: this process's parent is
 // actingPID, and tmux lists panes, or fails with err. It forgets the agent
-// actors read before and after.
+// actor read before and after.
 func fakeProcesses(t *testing.T, panes []tmux.Pane, err error) {
 	t.Helper()
 	oldParents, oldPanes := readProcessParents, listPanes
-	readProcessParents = func() map[int]int { return map[int]int{os.Getpid(): actingPID, actingPID: 1} }
+	readProcessParents = func() (map[int]int, error) {
+		return map[int]int{os.Getpid(): actingPID, actingPID: 1}, nil
+	}
 	listPanes = func() ([]tmux.Pane, error) { return panes, err }
-	clear(agentActors)
-	t.Cleanup(func() { readProcessParents, listPanes = oldParents, oldPanes; clear(agentActors) })
+	forgetAgentActor()
+	t.Cleanup(func() { readProcessParents, listPanes = oldParents, oldPanes; forgetAgentActor() })
 }
 
 // An agent's task, pane and scope come from the pane its process runs
@@ -160,22 +162,56 @@ func TestAnAgentsActorComesFromItsProcessesPane(t *testing.T) {
 	}
 }
 
-// An agent's actor is read once per store: one ps and one tmux list-panes
-// per command.
+// An agent's actor is read once per process, even when the command opens
+// the store again (remove opens one per worktree): one ps and one tmux
+// list-panes per command.
 func TestAnAgentsActorIsReadOnce(t *testing.T) {
 	st := actorStore(t)
 	other := taskNamed(t, st, "other")
+	again, err := sqlite.Open(st.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { again.Close() })
 	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
 	lists := 0
 	listed := listPanes
 	listPanes = func() ([]tmux.Pane, error) { lists++; return listed() }
 	t.Setenv("CLAUDECODE", "1")
 	first := currentActor(st)
-	if second := currentActor(st); !reflect.DeepEqual(first, second) || first.TaskID != other {
+	if second := currentActor(again); !reflect.DeepEqual(first, second) || first.TaskID != other {
 		t.Errorf("currentActor() = %+v, then %+v; want other's twice", first, second)
 	}
 	if lists != 1 {
 		t.Errorf("tmux listed panes %d times, want once", lists)
+	}
+}
+
+// When ps fails the agent has no pane, task or scope, and hook.log says
+// why.
+func TestAnAgentWhosePsFailsActsFromNoPane(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	st := actorStore(t)
+	other := taskNamed(t, st, "other")
+	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
+	readProcessParents = func() (map[int]int, error) { return nil, errors.New("ps: exit status 1") }
+	t.Setenv("CLAUDECODE", "1")
+	if got, want := currentActor(st), (actor.Actor{Kind: "agent"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("currentActor() = %+v, want %+v", got, want)
+	}
+	b, err := os.ReadFile(hookLog())
+	if err != nil || !strings.Contains(string(b), "reading this process's parents: ps: exit status 1") {
+		t.Errorf("hook.log = %q (%v), want it to say ps failed", b, err)
+	}
+}
+
+func TestProcessParentsFailsWhenPsListsNone(t *testing.T) {
+	if _, err := parseProcessParents(""); err == nil {
+		t.Error("an empty ps listing: got no error")
+	}
+	got, err := parseProcessParents("  1     0\n 42     1\n")
+	if err != nil || !reflect.DeepEqual(got, map[int]int{1: 0, 42: 1}) {
+		t.Errorf("parseProcessParents = %v, %v; want 1→0 and 42→1", got, err)
 	}
 }
 

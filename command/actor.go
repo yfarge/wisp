@@ -53,7 +53,8 @@ func caller() actor.Actor {
 // which it can set: its task decides its scope, what it may act on. The
 // scope is that task, its sub tasks and their worktrees; an agent with no
 // pane, or whose pane's session names no task, has an empty one. An
-// agent's actor is read once per store, so once per command.
+// agent's actor is read once per process, so once per command, however
+// often the command opens the store.
 func currentActor(st *sqlite.Store) actor.Actor {
 	if !isAgent() {
 		a := actor.Actor{Kind: actor.User}
@@ -65,17 +66,18 @@ func currentActor(st *sqlite.Store) actor.Actor {
 		a, _ = inPane(st, a, tp, wsPane, wsSession)
 		return a
 	}
-	a, ok := agentActors[st]
-	if !ok {
-		a = agentActor(st)
-		agentActors[st] = a
+	if agentRead == nil {
+		a := agentActor(st)
+		agentRead = &a
 	}
-	return a
+	return *agentRead
 }
 
-// agentActors holds the agent actor read for each store. A command opens
-// one store, so it holds this process's agent; tests clear it.
-var agentActors = map[*sqlite.Store]actor.Actor{}
+// agentRead is this process's agent actor, once read.
+var agentRead *actor.Actor
+
+// forgetAgentActor drops the agent actor read so far; tests call it.
+func forgetAgentActor() { agentRead = nil }
 
 // agentActor reads an agent's actor: its pane from its processes, then its
 // task and scope.
@@ -88,7 +90,12 @@ func agentActor(st *sqlite.Store) actor.Actor {
 		}
 		return a
 	}
-	p, ok := actingPane(os.Getpid(), readProcessParents(), panes)
+	parents, err := readProcessParents()
+	if err != nil {
+		logErr("reading this process's parents", err) // the agent has no pane, task or scope
+		return a
+	}
+	p, ok := actingPane(os.Getpid(), parents, panes)
 	if !ok {
 		return a
 	}
@@ -158,17 +165,30 @@ func actingPane(self int, parents map[int]int, panes []tmux.Pane) (tmux.Pane, bo
 	return tmux.Pane{}, false
 }
 
-// readProcessParents is processParents; tests stand in for it.
-var readProcessParents = processParents
+// readProcessParents is processTable; tests stand in for it.
+var readProcessParents = processTable
 
-// processParents maps each process's pid to its parent's, from ps.
+// processParents maps each process's pid to its parent's, from ps: none
+// when ps fails.
 func processParents() map[int]int {
+	m, _ := processTable()
+	return m
+}
+
+// processTable maps each process's pid to its parent's, from ps. A ps
+// that lists no process failed too.
+func processTable() (map[int]int, error) {
 	out, err := process.Table()
-	m := map[int]int{}
 	if err != nil {
-		return m
+		return nil, err
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	return parseProcessParents(string(out))
+}
+
+// parseProcessParents reads ps's "pid ppid" lines.
+func parseProcessParents(out string) (map[int]int, error) {
+	m := map[int]int{}
+	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) == 2 {
 			pid, _ := strconv.Atoi(f[0])
@@ -176,5 +196,8 @@ func processParents() map[int]int {
 			m[pid] = ppid
 		}
 	}
-	return m
+	if len(m) == 0 {
+		return nil, errors.New("ps listed no processes")
+	}
+	return m, nil
 }

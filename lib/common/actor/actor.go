@@ -20,7 +20,9 @@ const (
 )
 
 // Scope is the tasks and worktrees an agent may act on: its own task, the
-// sub tasks under it, and their worktrees. Both hold ids.
+// sub tasks under it, and their worktrees. Both hold ids. Every caller
+// names a target's task, so only the outside_scope condition reads
+// Worktrees, and only for a target that names a worktree and no task.
 type Scope struct{ Tasks, Worktrees []string }
 
 // HasTask reports whether the task id is in the scope.
