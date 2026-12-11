@@ -12,8 +12,11 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"wisp/config"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
+	"wisp/lib/gateway/sqlite"
+	"wisp/log"
 )
 
 // listTask is a task as wisp list shows it, and wisp list --json prints it.
@@ -57,7 +60,7 @@ func RunList(args []string) error {
 	if err != nil {
 		return err
 	}
-	f, err := view.New(st, cfg.TasksDir).Gather(context.Background())
+	f, err := composer(st, cfg).Gather(context.Background())
 	if err != nil {
 		return errs.New(errs.Internal, "failed to list tasks: %w", err)
 	}
@@ -67,6 +70,14 @@ func RunList(args []string) error {
 	}
 	printTable(os.Stdout, tasks)
 	return nil
+}
+
+// composer is list's and info's view.Composer. A tmux error it reads past
+// goes to the verbose log, which -v shows.
+func composer(st *sqlite.Store, cfg *config.Config) *view.Composer {
+	c := view.New(st, cfg.TasksDir)
+	c.Report = func(err error) { log.Debug("tmux failed; showing no task running", "error", err) }
+	return c
 }
 
 // listRows is list's table and JSON rows from Items: tasks with worktrees,

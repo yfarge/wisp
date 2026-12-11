@@ -34,6 +34,11 @@ const (
 // Composer gathers Facts. It holds the caches (Decision 5); keep one for
 // as long as a UI reloads.
 type Composer struct {
+	// Report, when not nil, is told each error Gather reads past rather
+	// than fails on: today, tmux's, which reads as nothing running. nil
+	// drops them.
+	Report func(error)
+
 	st       *sqlite.Store
 	tasksDir string
 
@@ -92,7 +97,8 @@ func New(st *sqlite.Store, tasksDir string) *Composer {
 }
 
 // Gather reads every fact (Decision 3). Any database error fails it; tmux,
-// git and file failures read as today (Decision 4).
+// git and file failures read as today (Decision 4), and a tmux error goes
+// to Report.
 //
 // It makes every database read in one read-only transaction, then asks
 // tmux once, then reads git and the files: each worktree's folder, branch
@@ -123,6 +129,9 @@ func (c *Composer) Gather(ctx context.Context) (Facts, error) {
 	if err != nil {
 		// tmux failing reads as nothing running, as it does today.
 		running = map[string][]session.Window{}
+		if c.Report != nil {
+			c.Report(err)
+		}
 	}
 	f.Running = running
 	if err := ctx.Err(); err != nil {

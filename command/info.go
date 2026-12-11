@@ -42,7 +42,7 @@ func RunInfo(args []string) error {
 	if err != nil {
 		return err
 	}
-	f, err := view.New(st, cfg.TasksDir).Gather(context.Background())
+	f, err := composer(st, cfg).Gather(context.Background())
 	if err != nil {
 		return errs.New(errs.Internal, "reading %s: %w", t.Name(), err)
 	}

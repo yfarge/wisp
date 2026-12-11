@@ -9,6 +9,7 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
+	"wisp/log"
 )
 
 // A worktree deleted by hand after wisp made it shows as gone in wisp
@@ -176,6 +177,39 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 	}
 	if out != "" {
 		t.Errorf("RunList printed %q, want nothing", out)
+	}
+}
+
+// tmux failing reads as nothing running in list and info, and -v says
+// why on stderr. Without -v they say nothing of it.
+func TestListAndInfoLogATmuxErrorWhenVerbose(t *testing.T) {
+	isolatedState(t)
+	st, err := openStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addTaskWorktree(t, st, "backend", "a")
+	st.Close()
+	t.Setenv("PATH", t.TempDir()) // no tmux to run
+	t.Cleanup(func() { log.Init(false) })
+
+	for _, verbose := range []bool{true, false} {
+		for name, run := range map[string]func() error{
+			"list": func() error { return RunList(nil) },
+			"info": func() error { return RunInfo([]string{"a"}) },
+		} {
+			var runErr error
+			stderr := stderrOf(t, func() {
+				log.Init(verbose) // its handler writes to stderrOf's file
+				stdoutOf(t, func() { runErr = run() })
+			})
+			if runErr != nil {
+				t.Errorf("%s (verbose %v): %v, want no error", name, verbose, runErr)
+			}
+			if logged := strings.Contains(stderr, "tmux list-windows: "); logged != verbose {
+				t.Errorf("%s (verbose %v) wrote %q on stderr; want tmux's error only with -v", name, verbose, stderr)
+			}
+		}
 	}
 }
 

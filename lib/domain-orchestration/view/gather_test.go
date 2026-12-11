@@ -444,12 +444,19 @@ func TestGatherWithNoTmuxServerShowsNothingRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var reported []error
+	g.c.Report = func(err error) { reported = append(reported, err) }
+
 	f, err := g.c.Gather(context.Background())
 	if err != nil {
 		t.Fatalf("Gather: %v, want no error", err)
 	}
 	if f.Running == nil || len(f.Running) != 0 {
 		t.Errorf("Running = %#v, want an empty map", f.Running)
+	}
+	// No server isn't an error: nothing runs.
+	if len(reported) != 0 {
+		t.Errorf("Gather reported %v, want nothing", reported)
 	}
 	items := Assemble(f, gatherStart)
 	if len(items) != 1 {
@@ -460,6 +467,28 @@ func TestGatherWithNoTmuxServerShowsNothingRunning(t *testing.T) {
 			t.Errorf("%s: Live %v, %d agents, attention %q; want not running, none, none", it.Name, it.Live, len(it.Agents), it.Attention)
 		}
 	}
+}
+
+// tmux failing reads as nothing running, and Gather tells Report why.
+// With no tmux to run, it fails.
+func TestGatherReportsATmuxError(t *testing.T) {
+	g := newGatherFixture(t)
+	t.Setenv("PATH", t.TempDir())
+	var reported []error
+	g.c.Report = func(err error) { reported = append(reported, err) }
+
+	f := g.gather(t)
+
+	if f.Running == nil || len(f.Running) != 0 {
+		t.Errorf("Running = %#v, want an empty map", f.Running)
+	}
+	if len(reported) != 1 || !strings.HasPrefix(reported[0].Error(), "tmux list-windows: ") {
+		t.Errorf("Gather reported %v, want tmux's one error", reported)
+	}
+
+	// With no Report, the error is dropped.
+	g.c.Report = nil
+	g.gather(t)
 }
 
 // Any database error fails Gather, with zero Facts: one before the reads
