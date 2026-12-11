@@ -40,6 +40,8 @@ const settle = 3 * time.Second
 // minute: no import, no backup, and no output when it fails.
 func quietStore() (*sqlite.Store, error) { return sqlite.Open(sqlite.DefaultPath()) }
 
+const paneUsage = "usage: wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       wisp pane register [%N]\n       wisp pane seen [%N]\n       wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear"
+
 // RunPane handles `wisp pane <register|status|seen>`, the agent-agnostic
 // status commands. Each finds its pane through --pane or $TMUX_PANE.
 //
@@ -49,31 +51,28 @@ func quietStore() (*sqlite.Store, error) { return sqlite.Open(sqlite.DefaultPath
 //
 // Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
 // caller check scopes it.
-func RunPane(args []string) {
-	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       wisp pane register [%N]\n       wisp pane seen [%N]\n       wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear")
-		os.Exit(1)
-	}
+func RunPane(args []string) error {
+	usage := errs.UsageText(paneUsage)
 	if len(args) < 1 {
-		usage()
+		return usage
 	}
 	target := os.Getenv("TMUX_PANE")
 	switch args[0] {
 	case "set-resume":
-		setResume(target, args[1:])
+		return setResume(target, args[1:])
 	case "register", "seen":
 		if len(args) > 2 {
-			usage()
+			return usage
 		}
 		if len(args) == 2 {
 			target = args[1]
 		}
 		if target == "" {
-			return
+			return nil
 		}
 		st, err := quietStore()
 		if err != nil {
-			return
+			return nil
 		}
 		defer st.Close()
 		if args[0] == "register" {
@@ -84,7 +83,7 @@ func RunPane(args []string) {
 		}
 	case "status":
 		if len(args) < 2 {
-			usage()
+			return usage
 		}
 		s := status.Status(args[1])
 		if s == "none" {
@@ -93,12 +92,12 @@ func RunPane(args []string) {
 		switch s {
 		case status.None, status.Working, status.NeedsYou, status.Done, status.Idle:
 		default:
-			usage()
+			return usage
 		}
 		reason, agent := "", ""
 		for i := 2; i < len(args); i++ {
 			if i+1 >= len(args) {
-				usage()
+				return usage
 			}
 			switch args[i] {
 			case "--reason":
@@ -108,24 +107,25 @@ func RunPane(args []string) {
 			case "--pane":
 				target = args[i+1]
 			default:
-				usage()
+				return usage
 			}
 			i++
 		}
 		if target == "" {
-			fatal("not in a tmux pane (no $TMUX_PANE); pass --pane")
+			return errs.New(errs.NotFound, "not in a tmux pane (no $TMUX_PANE); pass --pane")
 		}
 		st, err := quietStore()
 		if err != nil {
-			fatal("%v", err)
+			return err
 		}
 		defer st.Close()
 		if _, err := report(st, target, status.Change{Status: s, Reason: reason, Agent: agent, Source: status.SourceHook}, true); err != nil {
-			fatal("%v", err)
+			return err
 		}
 	default:
-		usage()
+		return usage
 	}
+	return nil
 }
 
 // registerPane tags a pane in a wisp session with @ws_pane and records it.
@@ -252,37 +252,38 @@ func markSeen(st *sqlite.Store, target string) {
 	}
 }
 
+const hookUsage = "usage: wisp hook claude <event>"
+
 // RunHook handles `wisp hook claude <event>`, which Claude Code's hooks
-// call with the event's JSON on stdin. It never fails the hook: a status
+// call with the event's JSON on stdin. It fails only on its usage: a status
 // problem must not get in the agent's way.
 //
 // Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
 // caller check scopes it.
-func RunHook(args []string) {
+func RunHook(args []string) error {
 	if len(args) != 2 || args[0] != "claude" {
-		fmt.Fprintln(os.Stderr, "usage: wisp hook claude <event>")
-		os.Exit(1)
+		return errs.UsageText(hookUsage)
 	}
 	event := args[1]
 	in, _ := claude.ParseInput(os.Stdin)
 	target := os.Getenv("TMUX_PANE")
 	if target == "" {
-		return
+		return nil
 	}
 	act := status.Map(event, in)
 	resume := event == "SessionStart" || event == "CwdChanged"
 	if act.Kind == status.KindIgnore && !resume {
-		return
+		return nil
 	}
 	// A `claude -p` run in the pane, started by its agent or a script, has
 	// the pane's $TMUX_PANE, so its hooks come here too. It isn't the pane's
 	// agent: its status and conversation aren't the pane's.
 	if claudeh.UnderPrintRun(os.Getppid(), processes()) {
-		return
+		return nil
 	}
 	st, err := quietStore()
 	if err != nil {
-		return
+		return nil
 	}
 	defer st.Close()
 
@@ -302,7 +303,7 @@ func RunHook(args []string) {
 		}
 	}
 	if act.Kind == status.KindIgnore {
-		return
+		return nil
 	}
 
 	c := status.Change{Status: act.Status, Reason: act.Reason, Agent: "claude", Source: status.SourceHook}
@@ -311,7 +312,7 @@ func RunHook(args []string) {
 	}
 	if _, err := report(st, target, c, true); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
-		return
+		return nil
 	}
 
 	// Claude quit: its agent ends. /clear and /resume end a session too,
@@ -331,7 +332,7 @@ func RunHook(args []string) {
 	if event == "SessionStart" || act.Kind == status.KindStop {
 		p, err := paneInfo(st, target)
 		if err != nil || p.WsPane == "" {
-			return
+			return nil
 		}
 		info := agent.Info{SessionID: in.SessionID, TranscriptPath: in.TranscriptPath}
 		// At SessionStart too: a resumed conversation has its title already.
@@ -349,6 +350,7 @@ func RunHook(args []string) {
 			logErr("recording the conversation", conversation.New(st, pane.ID(p.WsPane), info))
 		}
 	}
+	return nil
 }
 
 // startClaude records, on SessionStart, that Claude started in the pane:

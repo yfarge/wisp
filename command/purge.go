@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -34,8 +35,9 @@ func trashDirFor(cfg *config.Config, path string) string {
 	return trashDir(cfg)
 }
 
-// purgeAll purges each trash in turn, returning the first failure.
-func purgeAll(cfg *config.Config, log io.Writer) error {
+// purgeAll purges each trash in turn, returning the first failure. Tests
+// replace it.
+var purgeAll = func(cfg *config.Config, log io.Writer) error {
 	var first error
 	for _, d := range trashDirs(cfg) {
 		if _, err := trash.Purge(d, log); err != nil && first == nil {
@@ -84,20 +86,22 @@ func startPurge(cfg *config.Config) {
 // purgeLog. If another purge is running, that one finishes the job.
 // Agents may run it: it only deletes what a checked add or remove put in
 // the trash, and add and remove start it, an agent's with CLAUDECODE.
-func RunPurge(args []string) {
+// A purge that fails says why in its log, and fails quietly.
+func RunPurge(args []string) error {
 	cfg, err := config.Load()
 	if err != nil {
-		fatal("failed to load config: %v", err)
+		return errs.New(errs.Internal, "failed to load config: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(purgeLog()), 0o700); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	f, err := os.OpenFile(purgeLog(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	defer f.Close()
 	if err := purgeAll(cfg, f); err != nil {
-		os.Exit(1)
+		return errs.Quiet(errs.Internal)
 	}
+	return nil
 }
