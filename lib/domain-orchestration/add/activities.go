@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -75,6 +76,12 @@ func mayAdd(ctx context.Context, in Input) error {
 		return check.Check(ctx, "task", "create", check.Facts{})
 	}
 	return check.Check(ctx, "task", "add-repo", check.Facts{Task: string(in.TaskID)})
+}
+
+// unknown is a probe's Unknown, with what it found: a run that parks on
+// it says so.
+func unknown(format string, a ...any) (probe.Outcome, error) {
+	return probe.Unknown, fmt.Errorf(format, a...)
 }
 
 // recordsOutput is what records wrote: whether it made the task, and who
@@ -202,10 +209,13 @@ func folder() activity.Def {
 			switch fi, err := os.Stat(a.In.Folder); {
 			case err == nil && fi.IsDir():
 				return probe.Happened, nil
+			case err == nil:
+				return unknown("%s is there, but isn't a folder", a.In.Folder)
 			case errors.Is(err, fs.ErrNotExist):
 				return probe.NotHappened, nil
+			default:
+				return probe.Unknown, err
 			}
-			return probe.Unknown, nil
 		},
 		Undo: func(ctx context.Context, c activity.Call) error {
 			a, err := argsOf(c)
@@ -240,7 +250,13 @@ func checkout() activity.Def {
 				return nil, err
 			}
 			m, err := worktree.Checkout(ctx, a.In.TaskID.Qid(), rp.Dir, rp.Path, a.In.Name, a.In.BaseRef)
-			if err != nil {
+			var coded errs.Coded
+			switch {
+			case err != nil && !errors.As(err, &coded):
+				// git's error, as wisp add has always given it: naming the
+				// repo. Uncoded, so it is tried again.
+				return nil, fmt.Errorf("creating the %s worktree: %w", rp.RepoName, err)
+			case err != nil:
 				return nil, err
 			}
 			return m, nil
@@ -254,7 +270,10 @@ func checkout() activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			return worktree.CheckedOut(rp.Path, a.In.Name), nil
+			if outcome := worktree.CheckedOut(rp.Path, a.In.Name); outcome != probe.Unknown {
+				return outcome, nil
+			}
+			return unknown("%s holds something that isn't a worktree on %s", rp.Path, a.In.Name)
 		},
 		Undo: func(ctx context.Context, c activity.Call) error {
 			a, err := argsOf(c)
@@ -343,8 +362,11 @@ func brief() activity.Def {
 				return probe.NotHappened, nil
 			case err == nil && string(b) == a.In.Brief:
 				return probe.Happened, nil
+			case err == nil:
+				return unknown("%s holds something other than the brief", path(a.In))
+			default:
+				return probe.Unknown, err
 			}
-			return probe.Unknown, nil
 		},
 		Undo: func(ctx context.Context, c activity.Call) error {
 			a, err := argsOf(c)
@@ -449,8 +471,9 @@ func settings(s Steps) activity.Def {
 				return probe.Happened, nil
 			case errors.Is(err, fs.ErrNotExist):
 				return probe.NotHappened, nil
+			default:
+				return probe.Unknown, err
 			}
-			return probe.Unknown, nil
 		},
 		Undo: func(ctx context.Context, c activity.Call) error {
 			a, err := argsOf(c)
@@ -501,7 +524,7 @@ func resume(s Steps) activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			return session.IsRunning(a.In.TaskID.Qid(), a.In.Name), nil
+			return sessionRuns(a.In)
 		},
 		Undo: func(ctx context.Context, c activity.Call) error {
 			a, err := argsOf(c)
@@ -511,6 +534,26 @@ func resume(s Steps) activity.Def {
 			return session.Stop(ctx, a.In.TaskID.Qid())
 		},
 	}
+}
+
+// sessionRuns is a probe of whether the task's session runs: the one
+// tagged with its id (session.IsRunning). One that only has the task's
+// name may be wisp's or anyone's: Unknown, saying so.
+func sessionRuns(in Input) (probe.Outcome, error) {
+	if _, err := session.Running(); err != nil {
+		return probe.Unknown, err
+	}
+	outcome := session.IsRunning(in.TaskID.Qid(), in.Name)
+	if outcome == probe.Unknown {
+		return untagged(in)
+	}
+	return outcome, nil
+}
+
+// untagged is Unknown, for a session of the task's name that isn't tagged
+// with its id.
+func untagged(in Input) (probe.Outcome, error) {
+	return unknown("a session named %s runs, but it isn't tagged with %s's id", in.Name, in.Name)
 }
 
 // keptOutput says whether keep_stopped archived the new worktrees.
@@ -743,7 +786,7 @@ func windows(s Steps) activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			return windowsOpen(a.In), nil
+			return windowsOpen(a.In)
 		},
 		Undo: func(ctx context.Context, c activity.Call) error {
 			a, err := argsOf(c)
@@ -808,17 +851,17 @@ func unresume(ctx context.Context, s Steps, in Input, out windowsOutput) error {
 // twice. Some of them is unknown. With no tagged session, one that only
 // has the task's name is unknown too: wisp can't tell whether it is its
 // own, or whether the windows in it are.
-func windowsOpen(in Input) probe.Outcome {
+func windowsOpen(in Input) (probe.Outcome, error) {
 	running, err := session.Running()
 	if err != nil {
-		return probe.Unknown
+		return probe.Unknown, err
 	}
 	name := session.Tagged(in.TaskID.Qid())
 	if name == "" {
 		if _, ok := running[in.Name]; ok {
-			return probe.Unknown
+			return untagged(in)
 		}
-		return probe.NotHappened
+		return probe.NotHappened, nil
 	}
 	ws := running[name]
 	open := 0
@@ -832,13 +875,13 @@ func windowsOpen(in Input) probe.Outcome {
 	}
 	switch {
 	case open == len(in.Repos):
-		return probe.Happened
+		return probe.Happened, nil
 	case open == 0 && in.New:
-		return probe.Happened
+		return probe.Happened, nil
 	case open == 0:
-		return probe.NotHappened
+		return probe.NotHappened, nil
 	}
-	return probe.Unknown
+	return unknown("session %s has windows of %d of the %d new repos", name, open, len(in.Repos))
 }
 
 // setupWindow opens a repo's setup window, which runs the setup run its
@@ -876,7 +919,7 @@ func setupWindow(s Steps) activity.Def {
 			}
 			running, err := session.Running()
 			if err != nil {
-				return probe.Unknown, nil
+				return probe.Unknown, err
 			}
 			name := runs.WindowName(a.Repo, true)
 			for _, w := range running[session.Tagged(a.In.TaskID.Qid())] {

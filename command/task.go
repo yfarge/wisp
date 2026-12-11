@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -353,7 +352,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 	}
 	done, err := runForeground(ctx, e, r.ID)
 	if err != nil {
-		return checkoutFailed(done, err)
+		return err
 	}
 	relinkSkills(st, done)
 	res, err := add.ResultOf(done)
@@ -391,22 +390,6 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		return errs.New(errs.Internal, "failed to attach to tmux session: %w", err)
 	}
 	return nil
-}
-
-// checkoutFailed is a failed add's error, err: a checkout's, as git gave
-// it, names the repo whose worktree couldn't be made, as wisp add always
-// has. The failed activity keeps its error, undone or not.
-func checkoutFailed(r run.Run, err error) error {
-	var coded errs.Coded
-	if r.State != run.Failed || errors.As(err, &coded) {
-		return err
-	}
-	for _, a := range r.Activities {
-		if repo, ok := strings.CutPrefix(a.Name, "checkout:"); ok && a.Error == err.Error() {
-			return errs.New(errs.Internal, "creating the %s worktree: %w", repo, err)
-		}
-	}
-	return err
 }
 
 // settledTask is the task called name, nil for none, once no unfinished

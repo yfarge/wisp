@@ -146,8 +146,11 @@ func TestANewTasksUndoParksOnASessionWithOnlyItsName(t *testing.T) {
 	r.fail = failAtWindows
 
 	got, err := r.add(asUser, in)
-	if errs.CodeOf(err) != errs.Parked || got.State != run.Parked || !strings.HasPrefix(got.Reason, "couldn't tell whether windows happened: ") {
-		t.Fatalf("add = %v, state %s, reason %q; want parked at windows", err, got.State, got.Reason)
+	want := "couldn't tell whether windows happened: a session named X runs, but it isn't tagged with X's id " +
+		"(it failed: failpoint: add/windows found a conflict); clear it and run wisp workflow cancel " + got.DisplayID +
+		", or wisp workflow cancel --abandon " + got.DisplayID + " to leave things as they are"
+	if errs.CodeOf(err) != errs.Parked || got.State != run.Parked || got.Reason != want {
+		t.Fatalf("add = %v, state %s, reason %q; want parked at windows with %q", err, got.State, got.Reason, want)
 	}
 	if got, want := windowsOf(t, "X"), []string{"mine"}; !slices.Equal(got, want) {
 		t.Errorf("your session X has windows %q, want %q: it keeps running", got, want)

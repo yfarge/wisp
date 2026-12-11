@@ -513,6 +513,41 @@ func TestUndoOfANewTaskRemovesItsSkillLinks(t *testing.T) {
 	}
 }
 
+// A checkout that fails on something at its path that isn't a worktree
+// on the task's branch can't be told apart from one that made it: the
+// undo parks, saying what is there and git's error, and keeps it.
+func TestAFailedCheckoutParksSayingWhatItFound(t *testing.T) {
+	r := newRig(t)
+	in := r.newTask("X", "backend")
+	backend := in.Repos[0]
+	r.fail = func(_, name string) error {
+		if name == "folder" { // someone puts a folder of theirs there
+			if err := os.MkdirAll(backend.Path, 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(backend.Path, "notes"), nil, 0o644)
+		}
+		return nil
+	}
+
+	got, err := r.add(asUser, in)
+	if errs.CodeOf(err) != errs.Parked || got.State != run.Parked {
+		t.Fatalf("add = %v, state %s; want parked", err, got.State)
+	}
+	for _, part := range []string{
+		"couldn't tell whether checkout:backend happened: " + backend.Path + " holds something that isn't a worktree on X ",
+		"(it failed: creating the backend worktree: ",
+		"; clear it and run wisp workflow cancel " + got.DisplayID + ", or wisp workflow cancel --abandon " + got.DisplayID,
+	} {
+		if !strings.Contains(got.Reason, part) {
+			t.Errorf("reason %q\nsays no %q", got.Reason, part)
+		}
+	}
+	if !exists(filepath.Join(backend.Path, "notes")) {
+		t.Error("the undo removed what it found at the path")
+	}
+}
+
 // A failed checkout undoes the add: what each done activity made goes,
 // and so does the failed checkout's own worktree, which its probe finds.
 func TestAFailedCheckoutIsUndone(t *testing.T) {
