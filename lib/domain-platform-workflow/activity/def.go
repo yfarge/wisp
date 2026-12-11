@@ -17,8 +17,12 @@ type Call struct {
 	// found had happened is done with no output: its entry is nil, so an
 	// activity that reads it must not rely on it.
 	Outputs map[string]json.RawMessage
-	Tx      sqlite.Tx // Local only: the transaction its checkpoint commits in
-	Out     io.Writer // what the CLI shows
+	// Tx is, for a Local activity only, the transaction its checkpoint
+	// commits in. Its Do and Undo write only through Tx: Tx holds the
+	// database's write lock, so another transaction opened inside them
+	// waits on it, gets SQLITE_BUSY after 5s, and the activity is retried.
+	Tx  sqlite.Tx
+	Out io.Writer // what the CLI shows
 }
 
 // Def is a registered activity: how the engine runs it, finds out whether

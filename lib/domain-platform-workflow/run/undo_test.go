@@ -180,6 +180,33 @@ func TestAnInterruptedUndoGoesOnUndoing(t *testing.T) {
 	}
 }
 
+// A Park that comes before a resumed undo has undone anything stops it
+// there, and says resuming finishes the undo, not that it goes on.
+func TestAParkBeforeAResumedUndoSaysItFinishesTheUndo(t *testing.T) {
+	tp := &tape{}
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"), "b": tp.undoable("b"),
+	}})
+	run := r.start("test", steps("a", "b"))
+	r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ?", string(run.ID))
+	r.sql("UPDATE workflow_run SET state = 'undoing', undo = 1, cancel = 1, owner_pid = ?, owner_started = ?, epoch = 3 WHERE id = ?",
+		other.PID, other.Started, string(run.ID))
+	sig := make(chan Signal, 1)
+	sig <- Park
+
+	got, err := r.executeSig(run.ID, sig)
+	var p *ParkedError
+	if !errors.As(err, &p) || got.State != Parked || !got.Undo {
+		t.Fatalf("Execute = %v, state %s, undo %v; want parked while undoing", err, got.State, got.Undo)
+	}
+	if len(tp.did) != 0 {
+		t.Errorf("did %q, want nothing undone", tp.did)
+	}
+	if want := fmt.Sprintf("wisp: stopping; wisp workflow resume %s finishes the undo\n", run.DisplayID); r.out.String() != want {
+		t.Errorf("printed %q\nwant %q", r.out, want)
+	}
+}
+
 func TestAnUndoThatFindsChangedStateParks(t *testing.T) {
 	tp := &tape{}
 	a := tp.undoable("a")

@@ -294,11 +294,11 @@ func (x *execution) handle(s Signal) {
 		}
 		x.stop = true
 		id := x.run.DisplayID
-		if a.name == "" { // before the first activity this process ran
-			x.printf("stopping; wisp workflow resume %s goes on", id)
-			return
-		}
 		switch {
+		case x.undoing && a.name == "": // a resumed or cancelled undo, before its first
+			x.printf("stopping; wisp workflow resume %s finishes the undo", id)
+		case a.name == "": // before the first activity this process ran
+			x.printf("stopping; wisp workflow resume %s goes on", id)
 		case x.undoing:
 			x.printf("stopping after undoing %s; wisp workflow resume %s finishes the undo", a.name, id)
 		case x.beforePivot(a.seq) && !a.passed:

@@ -143,7 +143,7 @@ func Interrupted(r Run, alive func(Owner) (bool, error)) bool {
 type Begin struct {
 	Workflow  string // the latest version is used
 	Plan      Plan
-	LockKey   string // a task's qid
+	LockKey   string // a task's qid: TaskID's, which Start checks
 	TaskID    qid.Qid
 	Task      string
 	Input     any
@@ -174,6 +174,12 @@ func (e *Engine) Start(ctx context.Context, b Begin) (Run, error) {
 	}
 	if b.LockKey == "" {
 		return Run{}, errs.New(errs.Internal, "a %s run needs a key to lock", b.Workflow)
+	}
+	// The run locks the task it acts on: workflow_run allows one unfinished
+	// run per task, and another key would meet that as a raw error, not a
+	// *BusyError.
+	if b.LockKey != string(b.TaskID) {
+		return Run{}, errs.New(errs.Internal, "a %s run locks %s but acts on task %q", b.Workflow, b.LockKey, b.TaskID)
 	}
 	acts, pivot, err := planRows(w, b.Plan)
 	if err != nil {
