@@ -184,6 +184,12 @@ func (s *sandbox) run(dir, name string, args ...string) string {
 }
 
 func (s *sandbox) try(dir, name string, args ...string) (string, error) {
+	if name == "sqlite3" {
+		// A wisp process in the sandbox (a waker, a hook) may be writing:
+		// wait for it, as wisp's own connections do, instead of failing
+		// with "database is locked".
+		args = append([]string{"-cmd", ".timeout 5000"}, args...)
+	}
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = s.env
