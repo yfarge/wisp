@@ -222,8 +222,6 @@ func TestNoConversationIsNotFound(t *testing.T) {
 	}
 }
 
-// Latest gives each agent named its newest conversation by started_at, even
-// when an older one was recorded after it; an agent with none is left out.
 // With no ids, sqlc's query asks for IN (NULL), which matches no
 // conversation.
 func TestLatestWithNoIdsIsEmpty(t *testing.T) {
@@ -243,6 +241,8 @@ func TestLatestWithNoIdsIsEmpty(t *testing.T) {
 	}
 }
 
+// Latest gives each agent named its newest conversation by started_at, even
+// when an older one was recorded after it; an agent with none is left out.
 func TestLatestConversationPerAgent(t *testing.T) {
 	f := newFixture(t)
 	panes := []pane.ID{qidtest.ID[qid.Pane](1), qidtest.ID[qid.Pane](2), qidtest.ID[qid.Pane](3)}
