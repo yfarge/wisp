@@ -27,9 +27,10 @@ const mayRemove17 = `SELECT w.id, COALESCE((SELECT w.added_by ->> '$.kind' = 'ag
 // is only read; the test opens a copy of it in a temporary folder. Before
 // migrating it reads each table's count and, for each worktree, today's
 // decision on whether its task's agents may remove it. After, it checks
-// that no row was lost or added (but migration 17's own), that added_by gives each worktree the same
-// decision, that every parent is older than its child and no task is its
-// own ancestor, and that no reference is broken.
+// that no row was lost or added (but migration 17's own), that added_by
+// gives each worktree the same decision, that every parent is older than
+// its child and no task is its own ancestor, and that no reference is
+// broken.
 func TestRealDatabaseMigrates(t *testing.T) {
 	src := os.Getenv("WISP_TEST_DB")
 	if src == "" {

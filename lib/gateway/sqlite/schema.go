@@ -755,8 +755,8 @@ WHERE e.kind IN ('task_created', 'worktree_added') AND e.actor = 'agent'
 
 -- A task's parent is the task its newest task_created event's agent acted
 -- from. It is kept only if that task exists, is older than the child and
--- isn't the child: a parent no longer there means none. A task the user
--- made has none.
+-- isn't the child: a parent no longer there means none. A task whose
+-- newest task_created event is the user's has none.
 UPDATE task SET parent_id = (
   SELECT p.id FROM task p
   WHERE p.id = (SELECT a.task_id FROM event e LEFT JOIN acting_task a ON a.event_id = e.id
@@ -768,12 +768,14 @@ UPDATE task SET parent_id = (
 -- with its member row's task_id and its repo_name; NULL when there's none.
 -- The user is {"kind":"user"}. An agent is {"kind":"agent"} with its pane
 -- and its task_id: the event's own task_id when the agent was the task's
--- own, otherwise the task it acted from. That task is never the event's own:
--- names are unique, so an actor_task other than the event's task named
--- another task then. So the rule "only ones its task's agents added" (an
--- agent's, whose task_id is the worktree's task) allows exactly the
--- worktrees today's rule (actor_task = task) allows. json_patch adds no key
--- whose value is NULL, so keys with no value are left out.
+-- own (actor_task = task), otherwise the task it acted from. The task it
+-- acted from can still be the event's own: actor_task is the agent's
+-- session's tmux name, which can differ from its task's name, and its pane
+-- can be in the task's own session. NULLIF leaves task_id out then. So the
+-- rule "only ones its task's agents added" (an agent's, whose task_id is
+-- the worktree's task) allows exactly the worktrees today's rule
+-- (actor_task = task) allows. json_patch adds no key whose value is NULL,
+-- so keys with no value are left out.
 UPDATE worktree SET added_by = (
   SELECT CASE e.actor
     WHEN 'user' THEN json_object('kind', 'user')

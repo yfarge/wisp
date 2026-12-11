@@ -2296,7 +2296,7 @@ func TestMigration17FindsEachAgentMadeTasksParent(t *testing.T) {
 		// P was called P0 until 11:30.
 		event17("09:00", "task_created", "P0", P, "", "user", "", ""),
 		event17("09:10", "task_created", "U", U, "", "user", "", ""),
-		// C's actor_task is P's name now, which no event before C bears:
+		// C's actor_task is P's later name, which no event before C bears:
 		// only its pane finds P.
 		event17("10:00", "task_created", "C", C, "", "agent", "P", id17("pane", "p")),
 		// R's agent ran in P while it was called P0, in a pane that's gone.
@@ -2353,9 +2353,10 @@ func TestMigration17RecordsWhoAddedEachWorktree(t *testing.T) {
 	execAll(t, st,
 		task17("P", "P", "08:00"), task17("T", "T", "09:00"),
 		pane17("pp", "P"), pane17("pt", "T"),
+		event17("08:00", "task_created", "P", P, "", "user", "", ""),
 		worktree17("w1", "r1", "T"), worktree17("w2", "r2", "T"), worktree17("w3", "r3", "T"),
 		worktree17("w4", "r4", "T"), worktree17("w5", "r5", "T"), worktree17("w6", "r6", "T"),
-		worktree17("w7", "r7", "T"), worktree17("w8", "r8", "T"),
+		worktree17("w7", "r7", "T"), worktree17("w8", "r8", "T"), worktree17("w9", "r9", "T"),
 		// w1: T's own agent.
 		added("10:00", "T", T, "r1", "agent", "T", paneT),
 		// w2: an agent of P, in P's pane.
@@ -2373,7 +2374,9 @@ func TestMigration17RecordsWhoAddedEachWorktree(t *testing.T) {
 		added("10:00", "T", T, "r7", "agent", "Z", ""),
 		// w8: an agent whose actor_task names another task, in a pane of
 		// T's session. Names are unique, so it acted from another task.
-		added("10:00", "T", T, "r8", "agent", "T9", paneT))
+		added("10:00", "T", T, "r8", "agent", "T9", paneT),
+		// w9: an agent of P with no pane: P's name finds it.
+		added("10:00", "T", T, "r9", "agent", "P", ""))
 	st.Close()
 
 	st = openAt(t, p, 17)
@@ -2389,6 +2392,7 @@ func TestMigration17RecordsWhoAddedEachWorktree(t *testing.T) {
 		{"w6", "agent", T, paneT, 3},
 		{"w7", "agent", "", "", 1},
 		{"w8", "agent", "", paneT, 2},
+		{"w9", "agent", P, "", 2},
 	} {
 		var kind, taskID, pane sql.NullString
 		var keys int
@@ -2405,6 +2409,62 @@ func TestMigration17RecordsWhoAddedEachWorktree(t *testing.T) {
 	var addedBy sql.NullString
 	if err := st.DB.QueryRow("SELECT added_by FROM worktree WHERE id = ?", id17("worktree", "w4")).Scan(&addedBy); err != nil || addedBy.Valid {
 		t.Errorf("w4's added_by = %v, %v; want NULL", addedBy, err)
+	}
+	noViolations(t, st)
+}
+
+// Of two events at the same time, the one with the higher id is the newer.
+// Each pair below is written in both orders, so the test fails if the
+// earlier event won the tie in any of migration 17's three lookups.
+func TestMigration17BreaksTiesByTheLaterEvent(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 16)
+	P, X, Y, T := id17("task", "P"), id17("task", "X"), id17("task", "Y"), id17("task", "T")
+	paneP := id17("pane", "p")
+	created := func(task, taskID, actor, actorTask, actorPane string) string {
+		return event17("10:00", "task_created", task, taskID, "", actor, actorTask, actorPane)
+	}
+	added := func(repo, actor, actorTask, actorPane string) string {
+		return event17("10:00", "worktree_added", "T", T, repo, actor, actorTask, actorPane)
+	}
+	execAll(t, st,
+		task17("P", "P", "08:00"), task17("X", "X", "08:00"), task17("Y", "Y", "08:00"), task17("T", "T", "08:00"),
+		task17("C1", "C1", "10:00"), task17("C2", "C2", "10:00"), task17("C3", "C3", "10:00"), task17("C4", "C4", "10:00"),
+		pane17("p", "P"),
+		worktree17("w1", "r1", "T"), worktree17("w2", "r2", "T"),
+		// The newest task_created decides the parent: C1's is the user's,
+		// C2's an agent's in P.
+		created("C1", id17("task", "C1"), "agent", "P", paneP),
+		created("C1", id17("task", "C1"), "user", "", ""),
+		created("C2", id17("task", "C2"), "user", "", ""),
+		created("C2", id17("task", "C2"), "agent", "P", paneP),
+		// N was X's name, then Y's, at the same time; M was Y's, then X's.
+		event17("09:00", "task_renamed", "N", X, "", "user", "", ""),
+		event17("09:00", "task_renamed", "N", Y, "", "user", "", ""),
+		event17("09:00", "task_renamed", "M", Y, "", "user", "", ""),
+		event17("09:00", "task_renamed", "M", X, "", "user", "", ""),
+		created("C3", id17("task", "C3"), "agent", "N", ""),
+		created("C4", id17("task", "C4"), "agent", "M", ""),
+		// The newest worktree_added decides added_by: w1's is the user's,
+		// w2's an agent's in P.
+		added("r1", "agent", "P", paneP),
+		added("r1", "user", "", ""),
+		added("r2", "user", "", ""),
+		added("r2", "agent", "P", paneP))
+	st.Close()
+
+	st = openAt(t, p, 17)
+	defer st.Close()
+	got := parents(t, st)
+	for child, want := range map[string]string{"C1": "", "C2": "P", "C3": "Y", "C4": "X"} {
+		if got[child] != want {
+			t.Errorf("%s's parent = %q, want %q", child, got[child], want)
+		}
+	}
+	addedBy := readPairs(t, st.DB, "SELECT substr(id, 15), COALESCE(added_by, '') FROM worktree")
+	want := map[string]string{"w1": `{"kind":"user"}`, "w2": `{"kind":"agent","task_id":"` + P + `","pane":"` + paneP + `"}`}
+	if fmt.Sprint(addedBy) != fmt.Sprint(want) {
+		t.Errorf("added_by = %v, want %v", addedBy, want)
 	}
 	noViolations(t, st)
 }
