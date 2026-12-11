@@ -62,7 +62,7 @@ func RunInfo(args []string) error {
 	if t.Task.Folder != "" {
 		row("folder", t.Task.Folder)
 	}
-	number, err := ports.Number(st.DB, t.Task.ID.Qid())
+	number, err := taskNumber(st, t.Task.ID, t.Task.Name)
 	if err != nil {
 		return err
 	}

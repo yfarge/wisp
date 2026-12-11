@@ -16,7 +16,6 @@ import (
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
-	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
@@ -486,7 +485,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		if opt.Brief != "" && !withBrief(specs, cfg.Restore.Allow, filepath.Join(folder, "BRIEF.md")) {
 			fmt.Println("wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
 		}
-		number, err := ports.Number(st.DB, members[0].TaskID.Qid())
+		number, err := taskNumber(st, members[0].TaskID, name)
 		if err != nil {
 			return err
 		}

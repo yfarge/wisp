@@ -19,7 +19,6 @@ import (
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
-	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
@@ -811,7 +810,7 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 	}
 	// Read after the setup runs begin: the first one gives the task its
 	// number.
-	number, err := ports.Number(st.DB, w.TaskID.Qid())
+	number, err := taskNumber(st, w.TaskID, w.SessionName())
 	if err != nil {
 		return nil, err
 	}

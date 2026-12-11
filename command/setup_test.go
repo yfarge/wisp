@@ -11,12 +11,26 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
+
+// A failing database's error says whose number was being read.
+func TestTaskNumberSaysWhoseNumberItReads(t *testing.T) {
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	_, err = taskNumber(st, task.ID("qid::task:00000000-0000-7000-8000-000000000001"), "feat")
+	if err == nil || !strings.HasPrefix(err.Error(), "reading feat's port number: ") || errs.CodeOf(err) != errs.Internal {
+		t.Errorf("taskNumber on a closed database = %v, want an internal error starting reading feat's port number: ", err)
+	}
+}
 
 // beginSetupRun returns the number Begin gave the task, the one ports
 // keeps, and setupEnv passes it on as WISP_NUMBER.

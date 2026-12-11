@@ -419,7 +419,7 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	}
 	// The task's number, read before its block is freed with its last
 	// worktree.
-	number, err := ports.Number(st.DB, ws.TaskID.Qid())
+	number, err := taskNumber(st, ws.TaskID, ws.SessionName())
 	if err != nil {
 		return err
 	}

@@ -193,7 +193,7 @@ func runInWindow(id int64, name string) error {
 	}
 	// The run's number is the task's, which Begin gave it before the window
 	// opened; this process reads it from ports.
-	number, err := ports.Number(st.DB, w.TaskID.Qid())
+	number, err := taskNumber(st, w.TaskID, w.SessionName())
 	if err != nil {
 		return err
 	}
@@ -335,6 +335,16 @@ func setupEnv(cfg *config.Config, w *task.Worktree, number int) scripts.Env {
 		TaskQID:       string(w.TaskID),
 		TaskDisplayID: w.TaskID.DisplayID(),
 	}
+}
+
+// taskNumber is a task's number, from ports: 0 before its first setup.
+// name says whose number failed to read.
+func taskNumber(st *sqlite.Store, id task.ID, name string) (int, error) {
+	number, err := ports.Number(st.DB, id.Qid())
+	if err != nil {
+		return 0, errs.New(errs.Internal, "reading %s's port number: %w", name, err)
+	}
+	return number, nil
 }
 
 // sessionEnv is what a task's session carries in its environment: its
