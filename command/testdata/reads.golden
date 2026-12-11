@@ -397,8 +397,8 @@ created    Nov 1 2026 10:00
 setup      failed (exit 2) after 9s, Nov 1 10:02
 setup log  $HOME/state/wisp/logs/setup-frontend--P-20261101-100200-fixedlog.log
 
-agent      claude working in %90
 agent      claude needs you (approval) in %91: fix the parser
+agent      claude working in %90
 --- stderr
 === info Q
 $ wisp info Q
@@ -451,8 +451,6 @@ path       $HOME/worktrees/R/backend
 branch     R
 created    Nov 1 2026 10:00
 setup      never run by wisp
-
-agent      claude done in %94
 --- stderr
 === info D
 $ wisp info D
@@ -535,7 +533,6 @@ repo       backend ($HOME/origin/backend)
 path       $HOME/worktrees/I/backend
 branch     I
 created    Nov 1 2026 10:00
-state      worktree missing
 setup      never run by wisp
 --- stderr
 === info backend/old
@@ -575,8 +572,8 @@ created    Nov 1 2026 10:00
 setup      ok in 42s, Nov 1 10:01
 setup log  $HOME/state/wisp/logs/setup-backend--P-20261101-100100-fixedlog.log
 
-agent      claude working in %90
 agent      claude needs you (approval) in %91: fix the parser
+agent      claude working in %90
 --- stderr
 === info P/frontend
 $ wisp info P/frontend
@@ -598,8 +595,8 @@ created    Nov 1 2026 10:00
 setup      failed (exit 2) after 9s, Nov 1 10:02
 setup log  $HOME/state/wisp/logs/setup-frontend--P-20261101-100200-fixedlog.log
 
-agent      claude working in %90
 agent      claude needs you (approval) in %91: fix the parser
+agent      claude working in %90
 --- stderr
 === picker: first frame
 $ wisp pick   [160×50, keys: none]

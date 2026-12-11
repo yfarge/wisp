@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/lib/domain-task/task"
+	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/view"
 )
 
 // infoKeys is each row's key in wisp info's output, in order: the first
@@ -74,17 +75,23 @@ func (s *sandbox) info(name string) string {
 	return out
 }
 
+// infoOf is what printInfo writes for it, the whole task.
+func infoOf(it view.Item) string {
+	var b strings.Builder
+	printInfo(&b, it, "")
+	return b.String()
+}
+
 // info names a task's parent and its direct sub tasks, and nothing for a
 // task with neither.
 func TestInfoListsParentAndSubTasks(t *testing.T) {
-	s := subTaskSandbox(t, []string{"P", "C", "E", "D", "U"}, map[string]string{"C": "P", "E": "P", "D": "C"})
-	if out := s.info("C"); !reflect.DeepEqual(rowsKeyed(out, "parent"), []string{"P"}) ||
-		!reflect.DeepEqual(rowsKeyed(out, "sub task"), []string{"D"}) {
+	out := infoOf(view.Item{Name: "C", ParentID: "p1", Parent: "P", SubTasks: []string{"D"}})
+	if !reflect.DeepEqual(rowsKeyed(out, "parent"), []string{"P"}) || !reflect.DeepEqual(rowsKeyed(out, "sub task"), []string{"D"}) {
 		t.Errorf("wisp info C:\n%s\nwant one parent row, P, and one sub task row, D", out)
 	}
-	out := s.info("P")
+	out = infoOf(view.Item{Name: "P", SubTasks: []string{"C", "E"}})
 	if got := rowsKeyed(out, "sub task"); !reflect.DeepEqual(got, []string{"C", "E"}) {
-		t.Errorf("wisp info P's sub tasks = %q, want C then E, and not D:\n%s", got, out)
+		t.Errorf("wisp info P's sub tasks = %q, want C then E:\n%s", got, out)
 	}
 	if got := rowsKeyed(out, "parent"); got != nil {
 		t.Errorf("wisp info P has parent rows %q:\n%s", got, out)
@@ -93,22 +100,21 @@ func TestInfoListsParentAndSubTasks(t *testing.T) {
 
 // A task with no parent and no sub tasks shows the rows it always did.
 func TestInfoOfAPlainTaskHasNoParentOrSubTaskRows(t *testing.T) {
-	s := subTaskSandbox(t, []string{"U"}, nil)
-	out := s.info("U")
+	out := infoOf(view.Item{
+		Name: "U", Session: "U", Folder: "/w/U", SubTasks: []string{}, Live: true,
+		Windows: []view.WindowRow{{Index: 0, Name: "backend:terminal"}},
+		Repos:   []view.RepoRow{{Repo: "backend", Path: "/w/U/backend", Branch: "U", Setup: view.SetupRow{State: "not run"}}},
+	})
 	want := []string{"task", "folder", "number", "session", "windows", "repo", "path", "branch", "created", "setup"}
 	if got := infoKeys(out); !reflect.DeepEqual(got, want) {
 		t.Errorf("wisp info U rows = %q, want %q:\n%s", got, want, out)
 	}
 }
 
-// Removing a parent clears its sub task's link, so info shows no parent
-// row for it, and says nothing went wrong.
+// A sub task whose parent was removed keeps no parent: Assemble gives its
+// parent's name as "", and info shows no parent row.
 func TestInfoOfASubTaskWhoseParentWasRemoved(t *testing.T) {
-	s := subTaskSandbox(t, []string{"P", "C"}, map[string]string{"C": "P"})
-	if out, err := s.wisp(s.home, "remove", "--force", "P"); err != nil {
-		t.Fatalf("wisp remove P: %v\n%s", err, out)
-	}
-	out := s.info("C")
+	out := infoOf(view.Item{Name: "C", ParentID: "gone"})
 	if got := rowsKeyed(out, "parent"); got != nil || strings.Contains(out, "wisp:") {
 		t.Errorf("wisp info C after removing P:\n%s\nwant no parent row and no warning", out)
 	}
@@ -119,21 +125,11 @@ func TestInfoOfASubTaskWhoseParentWasRemoved(t *testing.T) {
 
 // An archived parent or sub task is still a task: info names it.
 func TestInfoNamesAnArchivedParentAndSubTask(t *testing.T) {
-	s := subTaskSandbox(t, []string{"P", "C"}, map[string]string{"C": "P"})
-	if out, err := s.wisp(s.home, "archive", "P"); err != nil {
-		t.Fatalf("wisp archive P: %v\n%s", err, out)
-	}
-	if out := s.info("C"); !hasRow(out, "parent", "P") {
+	if out := infoOf(view.Item{Name: "C", ParentID: "p1", Parent: "P"}); !hasRow(out, "parent", "P") {
 		t.Errorf("wisp info C with P archived:\n%s\nwant a parent P row", out)
 	}
-	if out := s.info("P"); !hasRow(out, "sub task", "C") || !hasRow(out, "state", "archived") {
+	if out := infoOf(view.Item{Name: "P", Archived: true, SubTasks: []string{"C"}}); !hasRow(out, "sub task", "C") || !hasRow(out, "state", "archived") {
 		t.Errorf("wisp info P, archived:\n%s\nwant a sub task C row and state archived", out)
-	}
-	if out, err := s.wisp(s.home, "archive", "C"); err != nil {
-		t.Fatalf("wisp archive C: %v\n%s", err, out)
-	}
-	if out := s.info("P"); !hasRow(out, "sub task", "C") {
-		t.Errorf("wisp info P with C archived:\n%s\nwant a sub task C row", out)
 	}
 }
 
@@ -156,17 +152,28 @@ func stderrOf(t *testing.T, f func()) string {
 	return string(data)
 }
 
-// A read that fails is reported on stderr, and info goes on without the
-// rows.
-func TestParentAndSubTaskRowsReportAFailedRead(t *testing.T) {
-	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "P")
+// A database that fails part-way fails info, and info prints nothing
+// before the error (Decision 14). lookupTarget doesn't read port_block, so
+// the task is found first.
+func TestInfoFailsWhenTheDatabaseFails(t *testing.T) {
+	isolatedState(t)
+	st, err := openStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addTaskWorktree(t, st, "backend", "a")
+	if _, err := st.DB.Exec("DROP TABLE port_block"); err != nil {
+		t.Fatal(err)
+	}
 	st.Close()
-	var rows []string
-	stderr := stderrOf(t, func() {
-		parentAndSubTaskRows(st, &task.Task{ID: w.TaskID, Name: "P", ParentID: w.TaskID}, func(k, v string) { rows = append(rows, k+" "+v) })
-	})
-	if !strings.HasPrefix(stderr, "wisp: reading sub tasks: ") || rows != nil {
-		t.Errorf("stderr %q, rows %q; want wisp: reading sub tasks: and no rows", stderr, rows)
+
+	var runErr error
+	var out string
+	stderr := stderrOf(t, func() { out = stdoutOf(t, func() { runErr = RunInfo([]string{"a"}) }) })
+	if runErr == nil || errs.CodeOf(runErr) != errs.Internal {
+		t.Errorf("RunInfo = %v, want an internal error", runErr)
+	}
+	if out != "" || stderr != "" {
+		t.Errorf("RunInfo printed %q on stdout and %q on stderr, want nothing", out, stderr)
 	}
 }

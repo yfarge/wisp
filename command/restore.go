@@ -22,6 +22,7 @@ import (
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -865,4 +866,13 @@ func sameStart(recorded, now string) bool {
 	}
 	t, err := time.ParseInLocation(startLayout, now, time.UTC)
 	return err == nil && t.In(time.Local).Format(startLayout) == recorded
+}
+
+// worktreeRows is each worktree's own record, as task.Archived takes it.
+func worktreeRows(ws []*task.Worktree) []worktree.Worktree {
+	rows := make([]worktree.Worktree, len(ws))
+	for i, w := range ws {
+		rows[i] = w.WorktreeRow()
+	}
+	return rows
 }
