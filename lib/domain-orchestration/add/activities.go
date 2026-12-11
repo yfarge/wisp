@@ -1,0 +1,760 @@
+package add
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"wisp/lib/common/errs"
+	"wisp/lib/common/probe"
+	"wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-setup/runs"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+)
+
+// Each activity's Do and Undo checks the policy first, as the run's
+// caller: through the service it calls, or with mayAdd when it writes a
+// file or an event itself. An undo reads what it needs from its args and
+// from local activities' outputs, which are always stored. A checked
+// activity's output is missing when its probe found it done after wisp
+// stopped, or when its Do failed: only checkout's undo needs its own, and
+// without it, it parks rather than guess (checkout).
+
+// stepArgs are every step's arguments: the add's input, and the repo a
+// per-repo step (checkout:, setup:, setup_window:) is for.
+type stepArgs struct {
+	In   Input  `json:"in"`
+	Repo string `json:"repo,omitempty"` // its RepoName
+}
+
+func argsOf(c activity.Call) (stepArgs, error) {
+	var a stepArgs
+	if err := json.Unmarshal(c.Args, &a); err != nil {
+		return a, errs.New(errs.Internal, "reading an add step's arguments: %w", err)
+	}
+	return a, nil
+}
+
+// repo is the Repo a per-repo step is for.
+func (a stepArgs) repo() (Repo, error) {
+	for _, r := range a.In.Repos {
+		if r.RepoName == a.Repo {
+			return r, nil
+		}
+	}
+	return Repo{}, errs.New(errs.Internal, "the add of %s has no repo %q", a.In.Name, a.Repo)
+}
+
+// outputOf reads the output of the done step named step; ok is false when
+// it has none.
+func outputOf[T any](c activity.Call, step string) (v T, ok bool, err error) {
+	raw := c.Outputs[step]
+	if len(raw) == 0 || string(raw) == "null" {
+		return v, false, nil
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return v, false, errs.New(errs.Internal, "reading %s's output: %w", step, err)
+	}
+	return v, true, nil
+}
+
+// mayAdd checks the add's own key as ctx's caller: task/create for a new
+// task, which every caller may, else task/add-repo on the task.
+func mayAdd(ctx context.Context, in Input) error {
+	if in.New {
+		return check.Check(ctx, "task", "create", check.Facts{})
+	}
+	return check.Check(ctx, "task", "add-repo", check.Facts{Task: string(in.TaskID)})
+}
+
+// recordsOutput is what records wrote: whether it made the task, and who
+// each new worktree's record says added it (the task of the agent, "" for
+// the user), by repo name, for the undos that check worktree/remove after
+// the record has gone, or while it is there.
+type recordsOutput struct {
+	Made    bool              `json:"made"`
+	AddedBy map[string]string `json:"added_by"`
+}
+
+// records writes the task (when new), its worktrees, their members and the
+// new task's session row, in the run's transaction. Its undo deletes them,
+// and records worktree_removed for each and task_removed for a task it
+// made, in the same transaction: the log says removed exactly when the
+// rows go, even when the events activity never ran.
+func records() activity.Def {
+	return activity.Def{
+		Kind: activity.Local,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			in := a.In
+			r := task.NewRecords{TaskID: in.TaskID, Name: in.Name, Folder: in.Folder, Parent: in.Parent,
+				CreatedAt: in.CreatedAt, Checked: in.Checked}
+			for _, rp := range in.Repos {
+				r.Worktrees = append(r.Worktrees, worktree.Worktree{ID: rp.WorktreeID, Repo: rp.Repo, RepoName: rp.RepoName,
+					Name: in.Name, Path: rp.Path, CreatedAt: in.CreatedAt})
+			}
+			made, err := task.CreateRecords(ctx, c.Tx, r)
+			if err != nil {
+				return nil, err
+			}
+			if made {
+				if err := session.CreateRecord(ctx, c.Tx, in.TaskID.Qid(), in.Name); err != nil {
+					return nil, err
+				}
+			}
+			rows, err := worktree.ForIDs(c.Tx, worktreeIDs(in))
+			if err != nil {
+				return nil, err
+			}
+			out := recordsOutput{Made: made, AddedBy: map[string]string{}}
+			for _, rp := range in.Repos {
+				out.AddedBy[rp.RepoName] = rows[rp.WorktreeID].AddedBy.TaskID
+			}
+			return out, nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil {
+				return err
+			}
+			in := a.In
+			out, ok, err := outputOf[recordsOutput](c, "records")
+			if err != nil {
+				return err
+			}
+			if !ok {
+				out.Made = in.New
+			}
+			if err := task.DeleteRecords(ctx, c.Tx, in.TaskID, worktreeIDs(in), out.Made); err != nil {
+				return err
+			}
+			if out.Made {
+				if err := session.DeleteRecord(ctx, c.Tx, in.TaskID.Qid()); err != nil {
+					return err
+				}
+			}
+			for _, rp := range in.Repos {
+				if err := log.RecordIn(ctx, c.Tx, log.Event{Kind: log.WorktreeRemoved, Task: in.Name, TaskID: in.TaskID.Qid(),
+					Repo: rp.RepoName}); err != nil {
+					return err
+				}
+			}
+			if out.Made {
+				return log.RecordIn(ctx, c.Tx, log.Event{Kind: log.TaskRemoved, Task: in.Name, TaskID: in.TaskID.Qid()})
+			}
+			return nil
+		},
+	}
+}
+
+func worktreeIDs(in Input) []worktree.ID {
+	var ids []worktree.ID
+	for _, r := range in.Repos {
+		ids = append(ids, r.WorktreeID)
+	}
+	return ids
+}
+
+// folderOutput says whether folder made the task's folder.
+type folderOutput struct {
+	Made bool `json:"made"`
+}
+
+// folder makes the task's folder. Its undo removes a new task's folder
+// when it is empty: wisp add refuses a new task whose folder is there, so
+// a new task's folder is the add's, and an empty folder holds nothing to
+// lose. A task joined keeps its folder.
+func folder() activity.Def {
+	return activity.Def{
+		Kind: activity.Checked,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			if err := mayAdd(ctx, a.In); err != nil {
+				return nil, err
+			}
+			made, err := task.MakeFolder(ctx, a.In.Folder)
+			if err != nil {
+				return nil, err
+			}
+			return folderOutput{Made: made}, nil
+		},
+		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return probe.Unknown, err
+			}
+			switch fi, err := os.Stat(a.In.Folder); {
+			case err == nil && fi.IsDir():
+				return probe.Happened, nil
+			case errors.Is(err, fs.ErrNotExist):
+				return probe.NotHappened, nil
+			}
+			return probe.Unknown, nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil || !a.In.New {
+				return err
+			}
+			return task.RemoveFolderIfEmpty(ctx, a.In.TaskID, a.In.Folder)
+		},
+	}
+}
+
+// checkout makes a repo's worktree on the task's branch (worktree.Checkout),
+// and gives what it made. Its probe is worktree.CheckedOut. Its undo
+// removes the worktree, and the branch when the checkout made it, but
+// parks on a worktree with changes or commits (worktree.Uncheckout). With
+// no output (a probe found it done after wisp stopped, or its Do failed
+// after making it) the undo can't tell the worktree it made from one
+// someone else made on the branch: a worktree there parks the run, so you
+// remove it yourself if it's the add's; a worktree gone is forgotten, and
+// its branch kept.
+func checkout() activity.Def {
+	return activity.Def{
+		Kind: activity.Checked,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			rp, err := a.repo()
+			if err != nil {
+				return nil, err
+			}
+			m, err := worktree.Checkout(ctx, a.In.TaskID.Qid(), rp.Dir, rp.Path, a.In.Name, a.In.BaseRef)
+			if err != nil {
+				return nil, err
+			}
+			return m, nil
+		},
+		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return probe.Unknown, err
+			}
+			rp, err := a.repo()
+			if err != nil {
+				return probe.Unknown, err
+			}
+			return worktree.CheckedOut(rp.Path, a.In.Name), nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil {
+				return err
+			}
+			rp, err := a.repo()
+			if err != nil {
+				return err
+			}
+			recs, _, err := outputOf[recordsOutput](c, "records")
+			if err != nil {
+				return err
+			}
+			m, ok, err := outputOf[worktree.Made](c, "checkout:"+rp.RepoName)
+			if err != nil {
+				return err
+			}
+			if !ok && worktree.Exists(rp.Path) {
+				return errs.New(errs.Conflict, "wisp can't tell whether %s is the worktree it made (it found the checkout done "+
+					"without what it made); remove it yourself if it is", rp.Path)
+			}
+			return worktree.Uncheckout(ctx, a.In.TaskID.Qid(), rp.WorktreeID, recs.AddedBy[rp.RepoName], rp.Dir, rp.Path, a.In.Name, m)
+		},
+	}
+}
+
+// events records task_created for a new task and worktree_added for each
+// repo, once the worktrees are there, in the run's transaction. records'
+// undo records their removal, with the rows.
+func events() activity.Def {
+	return activity.Def{
+		Kind: activity.Local,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			in := a.In
+			if err := mayAdd(ctx, in); err != nil {
+				return nil, err
+			}
+			if in.New {
+				if err := log.RecordIn(ctx, c.Tx, log.Event{Kind: log.TaskCreated, Task: in.Name, TaskID: in.TaskID.Qid()}); err != nil {
+					return nil, err
+				}
+			}
+			for _, rp := range in.Repos {
+				if err := log.RecordIn(ctx, c.Tx, log.Event{Kind: log.WorktreeAdded, Task: in.Name, TaskID: in.TaskID.Qid(),
+					Repo: rp.RepoName}); err != nil {
+					return nil, err
+				}
+			}
+			return nil, nil
+		},
+	}
+}
+
+// brief writes BRIEF.md in a new task's folder. Its undo removes it when
+// it still holds the brief, and parks when you have changed it.
+func brief() activity.Def {
+	path := func(in Input) string { return filepath.Join(in.Folder, "BRIEF.md") }
+	return activity.Def{
+		Kind: activity.Checked,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			if err := mayAdd(ctx, a.In); err != nil {
+				return nil, err
+			}
+			return nil, os.WriteFile(path(a.In), []byte(a.In.Brief), 0o644)
+		},
+		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return probe.Unknown, err
+			}
+			switch b, err := os.ReadFile(path(a.In)); {
+			case errors.Is(err, fs.ErrNotExist):
+				return probe.NotHappened, nil
+			case err == nil && string(b) == a.In.Brief:
+				return probe.Happened, nil
+			}
+			return probe.Unknown, nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil {
+				return err
+			}
+			if err := mayAdd(ctx, a.In); err != nil {
+				return err
+			}
+			b, err := os.ReadFile(path(a.In))
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				return nil
+			case err != nil:
+				return err
+			case string(b) != a.In.Brief:
+				return errs.New(errs.Conflict, "%s has changed since wisp wrote it", path(a.In))
+			}
+			return os.Remove(path(a.In))
+		},
+	}
+}
+
+// aboutOutput is the outcome line the task had before.
+type aboutOutput struct {
+	Old string `json:"old"`
+}
+
+// about sets the task's outcome line and records about_set, as wisp about
+// does. Its undo sets the old line back, and records that for a task it
+// didn't make.
+func about() activity.Def {
+	return activity.Def{
+		Kind: activity.Local,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			in := a.In
+			old, err := task.SetAboutIn(ctx, c.Tx, in.TaskID, in.About)
+			if err != nil {
+				return nil, err
+			}
+			if err := log.RecordIn(ctx, c.Tx, aboutSet(in, in.About)); err != nil {
+				return nil, err
+			}
+			return aboutOutput{Old: old}, nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil {
+				return err
+			}
+			in := a.In
+			out, _, err := outputOf[aboutOutput](c, "about")
+			if err != nil {
+				return err
+			}
+			if _, err := task.SetAboutIn(ctx, c.Tx, in.TaskID, out.Old); err != nil {
+				return err
+			}
+			if in.New {
+				return nil
+			}
+			return log.RecordIn(ctx, c.Tx, aboutSet(in, out.Old))
+		},
+	}
+}
+
+func aboutSet(in Input, text string) log.Event {
+	return log.Event{Kind: log.AboutSet, Task: in.Name, TaskID: in.TaskID.Qid(), Detail: map[string]any{"about": text}}
+}
+
+// settings writes the task's Claude settings (Steps.Settings). Its undo
+// removes a new task's settings file, and .claude when that leaves it
+// empty; a task joined had its settings before, as the add rewrote them.
+func settings(s Steps) activity.Def {
+	file := func(in Input) string { return filepath.Join(in.Folder, ".claude", "settings.json") }
+	return activity.Def{
+		Kind: activity.Checked,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			if err := mayAdd(ctx, a.In); err != nil {
+				return nil, err
+			}
+			return nil, s.Settings(ctx, a.In.TaskID, a.In.Folder)
+		},
+		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return probe.Unknown, err
+			}
+			switch _, err := os.Stat(file(a.In)); {
+			case err == nil:
+				return probe.Happened, nil
+			case errors.Is(err, fs.ErrNotExist):
+				return probe.NotHappened, nil
+			}
+			return probe.Unknown, nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil || !a.In.New {
+				return err
+			}
+			if err := mayAdd(ctx, a.In); err != nil {
+				return err
+			}
+			if err := os.Remove(file(a.In)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			dir := filepath.Dir(file(a.In))
+			if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {
+				return os.Remove(dir)
+			}
+			return nil
+		},
+	}
+}
+
+// resume brings your stopped task back (Steps.ResumeSession). Its probe
+// is whether the session runs; its undo stops the session again.
+func resume(s Steps) activity.Def {
+	return activity.Def{
+		Kind: activity.Checked,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			if err := mayAdd(ctx, a.In); err != nil {
+				return nil, err
+			}
+			return nil, s.ResumeSession(ctx, a.In.TaskID)
+		},
+		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return probe.Unknown, err
+			}
+			return session.IsRunning(a.In.Name), nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil {
+				return err
+			}
+			return session.Stop(ctx, a.In.TaskID.Qid(), a.In.Name)
+		},
+	}
+}
+
+// keptOutput says whether keep_stopped archived the new worktrees.
+type keptOutput struct {
+	Archived bool `json:"archived"`
+}
+
+// keepStopped is an agent's add to a stopped task: the task stays as it
+// is, and the new worktrees are archived when it is (every worktree it
+// had before is), in the run's transaction. An agent may not archive a
+// task, so this archives only what the add added (task.SetAddedArchivedIn,
+// under task/add-repo). Its undo brings them back.
+func keepStopped() activity.Def {
+	return activity.Def{
+		Kind: activity.Local,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			in := a.In
+			if err := mayAdd(ctx, in); err != nil {
+				return nil, err
+			}
+			rows, err := worktree.ForIDs(c.Tx, in.Existing)
+			if err != nil {
+				return nil, err
+			}
+			var had []worktree.Worktree
+			for _, w := range rows {
+				had = append(had, w)
+			}
+			if !task.Archived(had) {
+				return keptOutput{}, nil
+			}
+			if err := task.SetAddedArchivedIn(ctx, c.Tx, in.TaskID, worktreeIDs(in), true); err != nil {
+				return nil, err
+			}
+			return keptOutput{Archived: true}, nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil {
+				return err
+			}
+			out, _, err := outputOf[keptOutput](c, "keep_stopped")
+			if err != nil || !out.Archived {
+				return err
+			}
+			return task.SetAddedArchivedIn(ctx, c.Tx, a.In.TaskID, worktreeIDs(a.In), false)
+		},
+	}
+}
+
+// setupOutput is the setup run setup recorded, and whether it gave the
+// task its port block.
+type setupOutput struct {
+	Run       int64 `json:"run"`
+	TookBlock bool  `json:"took_block"`
+}
+
+// setupTarget is the repo's worktree as its setup runs see it.
+func setupTarget(in Input, rp Repo) runs.Target {
+	return runs.Target{ID: rp.WorktreeID, TaskID: in.TaskID.Qid(), Label: rp.RepoName + "/" + in.Name, Path: rp.Path, Logs: in.Logs}
+}
+
+// setup records a repo's setup run before its window starts it
+// (runs.BeginIn), so the windows that wait for setup wait. Its undo
+// deletes the run and its log, and gives the port block back when the run
+// took it (runs.DeleteRun).
+func setup() activity.Def {
+	return activity.Def{
+		Kind: activity.Local,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			rp, err := a.repo()
+			if err != nil {
+				return nil, err
+			}
+			t := setupTarget(a.In, rp)
+			id, took, err := runs.BeginIn(ctx, c.Tx, &t)
+			if err != nil {
+				return nil, err
+			}
+			return setupOutput{Run: id, TookBlock: took}, nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil {
+				return err
+			}
+			rp, err := a.repo()
+			if err != nil {
+				return err
+			}
+			out, ok, err := outputOf[setupOutput](c, "setup:"+rp.RepoName)
+			if err != nil || !ok {
+				return err
+			}
+			t := setupTarget(a.In, rp)
+			return runs.DeleteRun(ctx, c.Tx, &t, out.Run, out.TookBlock)
+		},
+	}
+}
+
+// setupRuns are the setup runs the setup steps recorded, by repo name.
+func setupRuns(c activity.Call, in Input) (map[string]int64, error) {
+	out := map[string]int64{}
+	for _, rp := range in.Repos {
+		if !rp.HasSetup {
+			continue
+		}
+		s, _, err := outputOf[setupOutput](c, "setup:"+rp.RepoName)
+		if err != nil {
+			return nil, err
+		}
+		out[rp.RepoName] = s.Run
+	}
+	return out, nil
+}
+
+// windows opens a new task's session (Steps.OpenSession), or each new
+// repo's windows in the task's session (Steps.OpenRepoWindows). Its probe
+// asks tmux; its undo stops a session it made, or closes each new repo's
+// windows (session.CloseRepoWindows).
+func windows(s Steps) activity.Def {
+	return activity.Def{
+		Kind: activity.Checked,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			in := a.In
+			if err := mayAdd(ctx, in); err != nil {
+				return nil, err
+			}
+			setups, err := setupRuns(c, in)
+			if err != nil {
+				return nil, err
+			}
+			if in.New {
+				return nil, s.OpenSession(ctx, in, setups)
+			}
+			for _, rp := range in.Repos {
+				if err := s.OpenRepoWindows(ctx, in, rp.RepoName, setups[rp.RepoName]); err != nil {
+					return nil, err
+				}
+			}
+			return nil, nil
+		},
+		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return probe.Unknown, err
+			}
+			return windowsOpen(a.In), nil
+		},
+		Undo: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil {
+				return err
+			}
+			in := a.In
+			if in.New {
+				return session.Stop(ctx, in.TaskID.Qid(), in.Name)
+			}
+			recs, _, err := outputOf[recordsOutput](c, "records")
+			if err != nil {
+				return err
+			}
+			var failed []error
+			for _, rp := range in.Repos {
+				err := session.CloseRepoWindows(ctx, in.TaskID.Qid(), rp.WorktreeID.Qid(), recs.AddedBy[rp.RepoName], in.Name, rp.RepoName)
+				if errs.CodeOf(err) == errs.RefusedForAgent || errors.Is(err, check.ErrNoCaller) {
+					return err
+				}
+				if err != nil {
+					failed = append(failed, err)
+				}
+			}
+			return errors.Join(failed...)
+		},
+	}
+}
+
+// windowsOpen is windows' probe: whether the task's session runs with
+// each new repo's windows (repo:<window>, setup's aside). The config may
+// give a repo no windows, so for a new task a running session with none of
+// them happened too; for a task joined, none hasn't happened yet, and
+// opening them again opens nothing twice. Some of them is unknown.
+func windowsOpen(in Input) probe.Outcome {
+	running, err := session.Running()
+	if err != nil {
+		return probe.Unknown
+	}
+	ws, ok := running[in.Name]
+	if !ok {
+		return probe.NotHappened
+	}
+	open := 0
+	for _, rp := range in.Repos {
+		for _, w := range ws {
+			if strings.HasPrefix(w.Name, rp.RepoName+":") && w.Name != runs.WindowName(rp.RepoName, true) {
+				open++
+				break
+			}
+		}
+	}
+	switch {
+	case open == len(in.Repos):
+		return probe.Happened
+	case open == 0 && in.New:
+		return probe.Happened
+	case open == 0:
+		return probe.NotHappened
+	}
+	return probe.Unknown
+}
+
+// setupWindow opens a repo's setup window, which runs the setup run its
+// setup step recorded (Steps.OpenSetupWindow). Its probe is whether the
+// window is there; windows' undo closes it with the rest.
+func setupWindow(s Steps) activity.Def {
+	return activity.Def{
+		Kind: activity.Checked,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return nil, err
+			}
+			if err := mayAdd(ctx, a.In); err != nil {
+				return nil, err
+			}
+			rp, err := a.repo()
+			if err != nil {
+				return nil, err
+			}
+			out, _, err := outputOf[setupOutput](c, "setup:"+rp.RepoName)
+			if err != nil {
+				return nil, err
+			}
+			return nil, s.OpenSetupWindow(ctx, a.In, rp.RepoName, out.Run)
+		},
+		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+			a, err := argsOf(c)
+			if err != nil {
+				return probe.Unknown, err
+			}
+			running, err := session.Running()
+			if err != nil {
+				return probe.Unknown, nil
+			}
+			name := runs.WindowName(a.Repo, true)
+			for _, w := range running[a.In.Name] {
+				if w.Name == name {
+					return probe.Happened, nil
+				}
+			}
+			return probe.NotHappened, nil
+		},
+	}
+}

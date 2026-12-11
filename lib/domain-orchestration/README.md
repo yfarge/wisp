@@ -2,7 +2,7 @@
 
 Only coordination: the workflows behind each command, and the read composer.
 
-Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, each with a pivot, and `view`, the read composer.
+Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add` runs on the workflow engine (`domain-platform-workflow`).
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 
@@ -38,6 +38,27 @@ Setup runs and workflow runs, and whether a workflow run's owner still runs, are
 A rule that derives the field lives in the domain that owns it, and `assembleTask` calls it.
 
 Workflow runs came this way (Decision 8): `run.Unfinished` in `readDB`, `Facts.Runs map[task.ID]run.Run` and `Facts.RunOwners map[run.ID]bool`, and `Item.Run`, a `RunRow` set in `assembleTask`. A task with no unfinished run has the zero `RunRow`, whose `State` is `""`. Its `State` is `running`, `undoing` or `parked`, or `interrupted` for a running or undoing run whose owner has stopped or that has no owner. A run that has just started is owned by the command that started it, so it reads `running`; one released by a hang-up, or handed off and not yet claimed by `wisp _run`, has no owner. `wisp list` adds `, <workflow> <state>` to its state cell, `wisp info` a `run` row, and the picker a `⚠ <workflow> <state>` line in place of the outcome and the `run` row in its detail pane (Decision 28).
+
+## `add`: the workflow behind wisp add
+
+`add` is a workflow the engine runs (`domain-platform-workflow`), Decision 18. `add.Plan` lays out a run's steps from the `Input` wisp add checked and planned (the task's id, planned when new; its name, folder and base ref; the task the scope table allowed; each repo with the worktree id the plan gives it and whether it has a setup; the task's worktrees before the add; whether its session ran; whether an agent asks; the outcome line and the brief's text; the setup logs' folder). `add.Workflow` registers its activities, with the `Steps` that stay in wisp's command until the daemon (Decision 16). It has no pivot: until it completes, a failure or a cancel undoes it, in reverse.
+
+| Step | Kind | Does | Probe | Undo |
+|---|---|---|---|---|
+| `records` | local | `task.CreateRecords` (the task when new, the worktrees, their members), and `session.CreateRecord` for a new task; output whether it made the task and who each worktree's record says added it | — | `task.DeleteRecords`, `session.DeleteRecord` for a task it made, and `worktree_removed` per repo and `task_removed` for a task it made, in the same transaction |
+| `folder` | checked | `task.MakeFolder` | the folder is a directory | a new task's folder, when empty (`task.RemoveFolderIfEmpty`) |
+| `checkout:<repo>` | checked | `worktree.Checkout`; output what it made | `worktree.CheckedOut` | `worktree.Uncheckout`, which parks on changes or commits; with no output, parks while a worktree is at the path |
+| `events` | local | `task_created` for a new task, `worktree_added` per repo | — | — (`records`' undo records the removal) |
+| `brief` (a brief) | checked | writes `BRIEF.md` | it holds the brief | removes it when unchanged; parks when you changed it |
+| `about` (an outcome line) | local | `task.SetAboutIn` and `about_set`; output the old line | — | sets the old line back |
+| `settings` | checked | `Steps.Settings` | `.claude/settings.json` is there | a new task's: removes it, and `.claude` when empty |
+| `resume` (your add to a stopped task) | checked | `Steps.ResumeSession`: unarchives, records `task_resumed`, rebuilds the session | the session runs | `session.Stop` |
+| `keep_stopped` (an agent's add to a stopped task) | local | archives the new worktrees when every worktree the task had is (`task.SetAddedArchivedIn`, under `task/add-repo`) | — | brings them back |
+| `setup:<repo>` (a repo with setup) | local | `runs.BeginIn`; output the run and whether it took the port block | — | `runs.DeleteRun`, giving the block back when it took it |
+| `windows` (not `keep_stopped`) | checked | `Steps.OpenSession` for a new task, else `Steps.OpenRepoWindows` per repo | the session runs with each new repo's windows | `session.Stop` for a new task, else `session.CloseRepoWindows` per repo |
+| `setup_window:<repo>` (not `keep_stopped`) | checked | `Steps.OpenSetupWindow` | the `<repo>:setup` window is there | — (the windows' undo) |
+
+Every step's arguments are the whole `Input` and, for a per-repo step, the repo's name. Each `Do` and `Undo` checks the policy first as the run's caller: through the service it calls, or with the add's own key (`task/create` for a new task, else `task/add-repo`) when it writes a file or an event itself. An undo reads what it needs from its arguments and from local steps' outputs, which are always stored. A checked step's output is missing when a probe found it done after wisp stopped, or when its `Do` failed; only `checkout`'s undo needs its own, and without it, a worktree at the path parks the run (wisp can't tell it from one someone else made on the branch) until you remove it, and the branch is kept. Undos that check `worktree/remove` (`Uncheckout`, `CloseRepoWindows`) pass who added the worktree as `records` read it from the record.
 
 ## Dependency diagram
 
