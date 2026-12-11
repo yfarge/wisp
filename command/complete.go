@@ -13,7 +13,7 @@ import (
 
 // completeCommands are the commands Tab offers; internal ones are left out.
 var completeCommands = []string{"about", "add", "archive", "completion", "daemon", "db", "done", "explain", "import", "info", "install-hooks",
-	"jump", "list", "pane", "pick", "prune", "remove", "rename", "resume", "setup", "tmux-init"}
+	"jump", "list", "pane", "pick", "prune", "remove", "rename", "resume", "setup", "tmux-init", "workflow"}
 
 // nameArg is the argument, counted from 1, that takes a task, or a
 // <task>/<repo>.
@@ -31,6 +31,7 @@ var completeFlags = map[string][]string{
 	"remove":        {"--delete-branch", "--force"},
 	"rename":        {"--branch"},
 	"resume":        {"--all", "--no-attach"},
+	"workflow":      {"--abandon", "--all"},
 }
 
 // subcommands are the words a command takes as its first argument.
@@ -39,6 +40,7 @@ var subcommands = map[string][]string{
 	"daemon":     {"install", "logs", "status", "uninstall"},
 	"db":         {"restore"},
 	"pane":       {"set-resume", "status"},
+	"workflow":   {"cancel", "list", "resume", "show"},
 }
 
 // complete gives what Tab offers for a command line typed so far.

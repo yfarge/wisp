@@ -8,7 +8,9 @@ import (
 	"io"
 	"sync"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/activity"
 )
 
@@ -40,25 +42,53 @@ func (e *cancelledError) Unwrap() error { return ErrCancelled }
 // it finishes it.
 var ErrReleased error = errs.New(errs.Internal, "stopped by a hang-up or shutdown; the next command finishes the run")
 
-// RequestCancel marks a run to be cancelled; its owner sees it between
-// activities. Past the pivot, it is ignored. An ended run is a conflict.
+// RequestCancel marks a running run to be cancelled; its owner sees it
+// between activities, and ignores it once the pivot has started. Any
+// other run is a conflict: a parked one is cancelled with CancelParked
+// (so a cancel that races a park isn't lost), an undoing one is being
+// undone already, and one past its pivot or ended can't be cancelled.
 func (e *Engine) RequestCancel(_ context.Context, id ID) error {
 	r, err := Get(e.st.DB, id)
 	if err != nil {
 		return err
 	}
-	if ended(r) {
-		return endedError(r)
-	}
-	ok, err := requestCancel(e.st.DB, id)
-	if err != nil {
+	if err := cancelConflict(r); err != nil {
 		return err
 	}
-	if !ok {
-		r, _ = Get(e.st.DB, id)
+	ok, err := requestCancel(e.st.DB, id)
+	if err != nil || ok {
+		return err
+	}
+	// It changed since the read.
+	if r, err = Get(e.st.DB, id); err != nil {
+		return err
+	}
+	if err := cancelConflict(r); err != nil {
+		return err
+	}
+	return errs.New(errs.Conflict, "run %s changed while wisp asked it to cancel; try again", r.DisplayID)
+}
+
+// cancelConflict is why RequestCancel can't ask r to cancel, or nil when
+// it can: r is running and hasn't passed its pivot.
+func cancelConflict(r Run) error {
+	switch {
+	case ended(r):
 		return endedError(r)
+	case r.State == Parked:
+		return errs.New(errs.Conflict, "run %[1]s is parked: wisp workflow cancel %[1]s cancels it", r.DisplayID)
+	case r.State == Undoing:
+		return errs.New(errs.Conflict, "run %s is being undone already", r.DisplayID)
+	case passedPivot(r):
+		return pastPivotError(r)
 	}
 	return nil
+}
+
+// pastPivotError is the conflict of a cancel past the pivot.
+func pastPivotError(r Run) error {
+	return errs.New(errs.Conflict, "run %[1]s is past the point of no return: wisp workflow resume %[1]s finishes it, "+
+		"or wisp workflow cancel --abandon %[1]s leaves it as it is", r.DisplayID)
 }
 
 // CancelParked undoes a parked run that hasn't passed its pivot: a
@@ -68,8 +98,7 @@ func (e *Engine) RequestCancel(_ context.Context, id ID) error {
 func (e *Engine) CancelParked(ctx context.Context, id ID) (Run, error) {
 	r, err := e.claim(id, func(r Run) error {
 		if passedPivot(r) {
-			return errs.New(errs.Conflict, "run %[1]s is past the point of no return: wisp workflow resume %[1]s finishes it, "+
-				"or wisp workflow cancel --abandon %[1]s leaves it as it is", r.DisplayID)
+			return pastPivotError(r)
 		}
 		return nil
 	})
@@ -87,10 +116,22 @@ func (e *Engine) CancelParked(ctx context.Context, id ID) (Run, error) {
 	return x.result(err)
 }
 
-// Abandon ends a parked run as failed without undoing, and frees its lock.
-// An interrupted run (no live owner) is abandoned the same way.
+// Abandon ends a parked run past its pivot as failed without undoing,
+// and frees its lock. An interrupted run (no live owner) is abandoned the
+// same way. It is the user's alone (workflow/abandon), checked as the
+// caller in ctx; before the pivot it is a conflict, since cancel undoes
+// the run.
 func (e *Engine) Abandon(ctx context.Context, id ID) (Run, error) {
-	r, err := e.claim(id, nil)
+	r, err := e.claim(id, func(r Run) error {
+		if err := check.Check(ctx, "workflow", "abandon", check.Facts{RunTask: RunTask(r)}); err != nil {
+			return err
+		}
+		if !passedPivot(r) {
+			return errs.New(errs.Conflict, "run %[1]s hasn't passed its point of no return: wisp workflow cancel %[1]s undoes it",
+				r.DisplayID)
+		}
+		return nil
+	})
 	if err != nil {
 		return r, err
 	}
@@ -104,7 +145,26 @@ func ended(r Run) bool {
 }
 
 func endedError(r Run) error {
-	return errs.New(errs.Conflict, "run %s has already ended: %s", r.DisplayID, r.State)
+	return errs.New(errs.Conflict, "run %s has ended (%s)", r.DisplayID, r.State)
+}
+
+// Claimable is nil when this process could claim r now; else the
+// conflict: r has ended, or a live process runs it. An owner alive can't
+// check counts as live.
+func (e *Engine) Claimable(r Run) error {
+	if ended(r) {
+		return endedError(r)
+	}
+	return e.ownerStopped(r)
+}
+
+// RunTask is the task id of the agent that started r, as the policy's
+// facts take it (check.Facts.RunTask): "" when the user did.
+func RunTask(r Run) string {
+	if r.Caller.Kind != actor.Agent {
+		return ""
+	}
+	return r.Caller.TaskID
 }
 
 // passedPivot reports whether r may have passed its pivot: an activity at

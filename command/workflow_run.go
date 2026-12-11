@@ -14,6 +14,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/qid"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/subtasks"
@@ -246,11 +247,12 @@ func resumeInChild(r run.Run) error {
 
 const runUsage = "usage: wisp _run <run id> [--detached]"
 
-// RunRunner is `wisp _run <run id> [--detached]`: it executes a run here,
-// under the caller stored with it, never this process's. Only wisp starts
-// it, once it has checked the run, so it refuses agents (workflow/run);
-// wisp starts it without CLAUDECODE. --detached is handOff's: nobody
-// watches its log, so a run that fails or parks also shows in tmux.
+// RunRunner is `wisp _run <run id> [--detached]`: it executes the run
+// its qid names here, under the caller stored with it, never this
+// process's. Only wisp starts it, once it has checked the run, so it
+// refuses agents (workflow/run); wisp starts it without CLAUDECODE.
+// --detached is handOff's: nobody watches its log, so a run that fails or
+// parks also shows in tmux.
 func RunRunner(args []string) error {
 	if err := refuseAgent(caller(), "workflow", "run", policycheck.Facts{}); err != nil {
 		return err
@@ -258,6 +260,10 @@ func RunRunner(args []string) error {
 	args, detached := takeFlag(args, "--detached")
 	if len(args) != 1 {
 		return errs.UsageText(runUsage)
+	}
+	id, err := qid.ParseOf[qid.Run](args[0])
+	if err != nil {
+		return errs.New(errs.Usage, "not a run id: %s", args[0])
 	}
 	cfg, err := loadConfig()
 	if err != nil {
@@ -268,7 +274,7 @@ func RunRunner(args []string) error {
 		return err
 	}
 	defer st.Close()
-	r, err := run.Find(st.DB, args[0])
+	r, err := run.Get(st.DB, id)
 	if err != nil {
 		return err
 	}

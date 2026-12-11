@@ -106,12 +106,10 @@ func (e *BusyError) Error() string {
 func (e *BusyError) ErrCode() errs.Code { return errs.Conflict }
 
 // ParkedError is a parked run: Execute's when the run parked, and Start's
-// (Held) when a parked run holds the task. At is the activity it parked
-// at when an undo parked it; "" is its first activity that isn't done.
+// (Held) when a parked run holds the task.
 type ParkedError struct {
 	Run  Run
 	Held bool
-	At   string
 }
 
 func (e *ParkedError) Error() string {
@@ -122,30 +120,11 @@ func (e *ParkedError) Error() string {
 	return fmt.Sprintf("%s: %s parked at %s: %s; wisp workflow show %s", r.Task, r.Workflow, e.Activity(), r.Reason, r.DisplayID)
 }
 
-// Activity is the activity the run parked at: At, or its first that
-// isn't done.
-func (e *ParkedError) Activity() string {
-	if e.At != "" {
-		return e.At
-	}
-	return parkedAt(e.Run)
-}
+// Activity is the activity the run parked at (Run.At).
+func (e *ParkedError) Activity() string { return e.Run.At() }
 
 // ErrCode marks a parked run's error.
 func (e *ParkedError) ErrCode() errs.Code { return errs.Parked }
-
-// parkedAt is the activity a run stopped at: its first that isn't done.
-func parkedAt(r Run) string {
-	for _, a := range r.Activities {
-		if a.State != activity.Done && a.State != activity.Skipped && a.State != activity.Undone {
-			return a.Name
-		}
-	}
-	if len(r.Activities) > 0 {
-		return r.Activities[len(r.Activities)-1].Name
-	}
-	return "its start"
-}
 
 // Interrupted reports whether a running or undoing run has no live owner.
 // An owner alive can't check counts as live.
@@ -704,13 +683,13 @@ func (x *execution) failed(a *activity.Row, d activity.Def, err error) error {
 			if ok, err := setActivity(tx, x.run.ID, x.run.Epoch, now, row); err != nil || !ok {
 				return ok, err
 			}
-			return park(tx, x.run.ID, x.run.Epoch, err.Error(), now)
+			return park(tx, x.run.ID, x.run.Epoch, err.Error(), a.Seq, now)
 		})
 		if stop != nil {
 			return stop
 		}
 		*a = row
-		x.run.State, x.run.Reason = Parked, err.Error()
+		x.run.State, x.run.Reason, x.run.ParkedSeq = Parked, err.Error(), a.Seq
 		return &ParkedError{Run: x.run}
 	}
 	return x.undo(false, err, &row)
@@ -742,19 +721,22 @@ func (x *execution) end(state State, cause error, row *activity.Row) error {
 	})
 }
 
-// park parks the run with reason, keeping its lock, and returns the
-// *ParkedError Execute fills in.
-func (x *execution) park(reason string) error { return x.parkAt("", reason) }
+// park parks the run with reason, keeping its lock, at the activity it
+// would do next: undoing, the one it undoes next; else the one it runs
+// next. It returns the *ParkedError Execute fills in.
+func (x *execution) park(reason string) error {
+	return x.parkAt(nextSeq(x.run.Activities, x.undoing), reason)
+}
 
-// parkAt parks the run at the activity named at ("" for its first that
-// isn't done), with reason.
-func (x *execution) parkAt(at, reason string) error {
+// parkAt parks the run at the activity whose seq is seq, with reason. The
+// run stores where, so it reads back parked there.
+func (x *execution) parkAt(seq int, reason string) error {
 	now := x.e.o.Now()
-	if stop := x.write(func(tx *sql.Tx) (bool, error) { return park(tx, x.run.ID, x.run.Epoch, reason, now) }); stop != nil {
+	if stop := x.write(func(tx *sql.Tx) (bool, error) { return park(tx, x.run.ID, x.run.Epoch, reason, seq, now) }); stop != nil {
 		return stop
 	}
-	x.run.State, x.run.Reason = Parked, reason
-	return &ParkedError{Run: x.run, At: at}
+	x.run.State, x.run.Reason, x.run.ParkedSeq = Parked, reason, seq
+	return &ParkedError{Run: x.run}
 }
 
 // write runs f in a transaction and commits it. f reports false when the

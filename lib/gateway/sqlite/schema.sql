@@ -136,6 +136,7 @@ CREATE TABLE workflow_run (
   state         TEXT NOT NULL CHECK (state IN ('running', 'undoing', 'parked', 'completed', 'cancelled', 'failed')),
   pivot         INTEGER,
   reason        TEXT,                                   -- why it parked
+  parked_seq    INTEGER,                                -- the activity it parked at
   error         TEXT,
   makes_task    INTEGER NOT NULL DEFAULT 0 CHECK (makes_task IN (0, 1)),
   owner_pid     INTEGER,

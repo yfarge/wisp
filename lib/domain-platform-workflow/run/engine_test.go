@@ -882,11 +882,15 @@ func TestAClaimNeverTakesAnEndedRun(t *testing.T) {
 // is never running again once ended.
 func TestAClaimRacingAnAbandonLeavesOneEnd(t *testing.T) {
 	for i := range 20 {
+		nop := func(context.Context, activity.Call) (any, error) { return nil, nil }
 		r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
-			"a": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, nil }},
+			"p": {Kind: activity.Local, Do: nop}, "a": {Kind: activity.Local, Do: nop},
 		}})
 		r.o.Alive = func(Owner) (bool, error) { return false, nil }
-		run := r.start("test", steps("a"))
+		plan := steps("p", "a")
+		plan.Pivot = "p" // abandon is only for a run past its pivot
+		run := r.start("test", plan)
+		r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
 		r.sql("UPDATE workflow_run SET state = 'parked', reason = 'stopped' WHERE id = ?", string(run.ID))
 		one := r.engine()
 		r.o.Self = other
@@ -896,7 +900,7 @@ func TestAClaimRacingAnAbandonLeavesOneEnd(t *testing.T) {
 		var execErr, abandonErr error
 		wg.Add(2)
 		go func() { defer wg.Done(); _, execErr = one.Execute(context.Background(), run.ID, nil) }()
-		go func() { defer wg.Done(); _, abandonErr = two.Abandon(context.Background(), run.ID) }()
+		go func() { defer wg.Done(); _, abandonErr = two.Abandon(asUser, run.ID) }()
 		wg.Wait()
 
 		got := r.get(run.ID)

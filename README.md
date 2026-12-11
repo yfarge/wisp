@@ -114,6 +114,11 @@ wisp info [<task>[/<repo>]]    a task, or one repo's worktree, in full: paths, b
 wisp explain <name | %N>       a pane's recent status changes, for a status that looks wrong
 wisp jump                      switch to the agent waiting on you longest (prefix + N)
 wisp pick                      the picker (prefix + s runs it, always open, in session _wisp)
+wisp workflow list [--all]     workflow runs that haven't ended (--all the ended ones too)
+wisp workflow show <id>        one run: its state and each activity's
+wisp workflow resume <id>      finish a parked or interrupted run
+wisp workflow cancel <id>      cancel a run, undoing what it did; --abandon leaves one past its
+                               point of no return as it is
 ```
 
 A task is named by its name, `ENG-1`; one repo's worktree in it by `ENG-1/backend`, or just `backend` when you're inside the task. With no name, a command takes the task you're in. The old order, `backend/ENG-1`, is refused with the new form. A record from before tasks (the old layout, under `worktree_dir`) still shows in `wisp list`, `wisp info` and the picker; every command that changes it says to run `wisp migrate` first.
@@ -189,6 +194,17 @@ The first run also adopts the worktrees under `worktree_dir` (the old root) that
   - a resume that fails starts a fresh agent once, and isn't tried again.
 
 Other agents can record their own resume command with `wisp pane set-resume -- <command…>` (`--clear` forgets it).
+
+### Workflows
+
+A command that changes several things at once runs as a **workflow run**: a saved plan of activities, done in order, each recorded as it finishes. A run that fails before its *pivot*, its point of no return, is undone in reverse; one that fails after it *parks*, keeping its task locked, until you resume or cancel it. A run whose process stopped (a closed terminal, a kill) is *interrupted*, and the next command on its task finishes it (see [Workflows run in-process](#workflows-run-in-process-until-the-daemon-runs-them)).
+
+- `wisp workflow list` has a row per run that hasn't ended: `RUN  WORKFLOW  TASK  STATE  AT  STARTED  BY`. STATE is `running`, `undoing`, `interrupted` or `parked`, AT the activity it is at, and BY `you` or `agent (<task>)`. `--all` adds the ended ones (`completed`, `cancelled`, `failed`), kept for 30 days.
+- `wisp workflow show <id>` shows one run, by its display id or qid: its state, why it parked, the activity it is at, then each activity with its state, its tries and its error. While another process runs it, it redraws every 250 ms until the run ends or parks; Ctrl-C stops watching.
+- `wisp workflow resume <id>` finishes a parked or interrupted run here, as whoever started it.
+- `wisp workflow cancel <id>` undoes a parked or interrupted run here. A running one is asked to cancel, and its process undoes it after its current activity; `show` follows it until it ends. Past its pivot a run can't be undone: `wisp workflow resume <id>` finishes it, or `wisp workflow cancel --abandon <id>` ends it as failed and leaves its work as it is.
+
+An agent may resume or cancel only a run an agent of its own task started, and never abandon one.
 
 ## Configuration
 
@@ -311,7 +327,7 @@ A run is *interrupted* when it is running or undoing and its owner process has s
 
 A run that has just started has no owner until its command claims it, a few milliseconds later, so for that moment it reads as interrupted: `wisp list` could show it so, and another command needing its task could finish it, after which the command that started it says the run is being run by another pid.
 
-`wisp _run` refuses agents. Wisp starts it without `CLAUDECODE`, and it runs the run as the caller stored with it, never as whoever runs it.
+`wisp _run` refuses agents. Wisp starts it without `CLAUDECODE`, with the run's qid, and it runs the run as the caller stored with it, never as whoever runs it.
 
 ## State
 
@@ -342,7 +358,7 @@ An agent (a command run with `CLAUDECODE=1`) acts on its own task and its sub ta
 | archive, rename, resume, remove the whole task | no | yes | no |
 | lose work (`--force`, `--allow-unpushed`) | no | no | no |
 
-These are yours alone, and refuse every agent: the picker, `wisp jump`, `wisp migrate`, `wisp db restore`, `wisp import`, `wisp install-hooks` (with or without `--remove`), and `wisp daemon install` and `uninstall`. `prefix + s` and `prefix + N` run the picker and `wisp jump` as you, even on a tmux server started from Claude Code.
+These are yours alone, and refuse every agent: the picker, `wisp jump`, `wisp migrate`, `wisp db restore`, `wisp import`, `wisp install-hooks` (with or without `--remove`), `wisp workflow cancel --abandon`, and `wisp daemon install` and `uninstall`. An agent may resume or cancel a workflow run only when an agent of its own task started it. `prefix + s` and `prefix + N` run the picker and `wisp jump` as you, even on a tmux server started from Claude Code.
 
 Reads such as `wisp list` and `wisp info` stay open, and so does `wisp prune`, whose answers run `wisp archive` and `wisp remove`. So do `wisp tmux-init`, which sets only wisp's own hooks and keys, and the plumbing Claude Code's and tmux's hooks run as the agent: a pane's status, that you've seen it, and its resume command (`wisp pane`, `wisp hook`, `wisp snapshot`, `wisp status-line`). wisp doesn't check that plumbing against the table until stage 7, which checks who is calling.
 

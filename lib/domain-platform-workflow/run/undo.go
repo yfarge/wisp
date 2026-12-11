@@ -103,16 +103,16 @@ func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
 		outcome, err := x.probe(a, d)
 		switch {
 		case err != nil:
-			return x.parkAt(a.Name, fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err))
+			return x.parkAt(a.Seq, fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err))
 		case outcome == probe.NotHappened:
 			return x.undone(a, nil)
 		case outcome != probe.Happened:
-			return x.parkAt(a.Name, fmt.Sprintf("couldn't tell whether %s happened", a.Name))
+			return x.parkAt(a.Seq, fmt.Sprintf("couldn't tell whether %s happened", a.Name))
 		}
 	}
 	ctx, err := x.callerCtx()
 	if err != nil {
-		return x.parkAt(a.Name, fmt.Sprintf("couldn't undo %s: %v", a.Name, err))
+		return x.parkAt(a.Seq, fmt.Sprintf("couldn't undo %s: %v", a.Name, err))
 	}
 	c := activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.out}
 	if d.Kind != activity.Local {
@@ -148,9 +148,9 @@ func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
 // work.
 func (x *execution) undoFailed(a *activity.Row, err error) error {
 	if errs.CodeOf(err) == errs.Conflict {
-		return x.parkAt(a.Name, fmt.Sprintf("undoing %s would lose work: %v", a.Name, err))
+		return x.parkAt(a.Seq, fmt.Sprintf("undoing %s would lose work: %v", a.Name, err))
 	}
-	return x.parkAt(a.Name, fmt.Sprintf("couldn't undo %s: %v", a.Name, err))
+	return x.parkAt(a.Seq, fmt.Sprintf("couldn't undo %s: %v", a.Name, err))
 }
 
 // undone marks a undone. tx is a local undo's open transaction, which it

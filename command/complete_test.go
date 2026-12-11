@@ -32,6 +32,8 @@ func TestCompleteOffersCommandsThenNames(t *testing.T) {
 		{"wisp daemon ", []string{"install", "logs", "status", "uninstall"}},
 		{"wisp daemon install --", []string{"--dry-run"}},
 		{"wisp daemon logs -", []string{"--dry-run", "-f", "-n"}},
+		{"wisp workflow ", []string{"cancel", "list", "resume", "show"}},
+		{"wisp workflow cancel x --", []string{"--abandon", "--all"}},
 	}
 	for _, c := range cases {
 		if got := complete(c.line, names); !reflect.DeepEqual(got, c.want) {

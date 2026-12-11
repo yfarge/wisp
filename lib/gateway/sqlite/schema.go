@@ -814,8 +814,10 @@ CREATE INDEX pending_notification_due ON pending_notification(due_at);
 -- task is the task's name when the run started. caller is the actor's
 -- JSON, without its scope. env is a JSON array of NAME=value, without
 -- secret-named variables; the engine sets it NULL in the transaction that
--- ends the run. pivot is the pivot activity's seq, NULL for none. A run
--- with no owner has a NULL owner_pid and owner_started.
+-- ends the run. pivot is the pivot activity's seq, NULL for none, and
+-- parked_seq the seq of the activity a parked run parked at, NULL when it
+-- isn't parked. A run with no owner has a NULL owner_pid and
+-- owner_started.
 CREATE TABLE workflow_run (
   id            TEXT PRIMARY KEY CHECK (id GLOB 'qid::run:*'),
   display_id    TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
@@ -829,6 +831,7 @@ CREATE TABLE workflow_run (
   state         TEXT NOT NULL CHECK (state IN ('running', 'undoing', 'parked', 'completed', 'cancelled', 'failed')),
   pivot         INTEGER,
   reason        TEXT,                                   -- why it parked
+  parked_seq    INTEGER,                                -- the activity it parked at
   error         TEXT,
   makes_task    INTEGER NOT NULL DEFAULT 0 CHECK (makes_task IN (0, 1)),
   owner_pid     INTEGER,

@@ -46,8 +46,9 @@ type Owner struct {
 // back without its scope. Env is NAME=value pairs without secret-named
 // variables (Storable); the engine clears it in the transaction that ends
 // the run, and nil is none.
-// Pivot is the pivot activity's seq, 0 for none. An empty Reason or Error
-// and a zero time are none.
+// Pivot is the pivot activity's seq, 0 for none; ParkedSeq is the seq of
+// the activity a parked run parked at, 0 when it isn't parked (At reads
+// it). An empty Reason or Error and a zero time are none.
 type Run struct {
 	ID                            ID
 	DisplayID                     string
@@ -61,6 +62,7 @@ type Run struct {
 	State                         State
 	Pivot                         int    // 0: none
 	Reason                        string // why it parked
+	ParkedSeq                     int    // 0: none
 	Error                         string
 	Owner                         Owner // zero: none
 	Epoch                         int64
@@ -209,11 +211,12 @@ func claim(tx *sql.Tx, id ID, epoch int64, owner Owner, state State, at time.Tim
 	return n > 0, err
 }
 
-// park parks the run at epoch with reason, and leaves it unowned. It keeps
-// its lock. false means the run was lost.
-func park(tx *sql.Tx, id ID, epoch int64, reason string, at time.Time) (bool, error) {
+// park parks the run at epoch with reason, at the activity whose seq is
+// seq, and leaves it unowned. It keeps its lock. false means the run was
+// lost.
+func park(tx *sql.Tx, id ID, epoch int64, reason string, seq int, at time.Time) (bool, error) {
 	n, err := db.New(tx).ParkRun(background, db.ParkRunParams{
-		Reason: sqlite.NullText(reason), UpdatedAt: sqlite.Stamp(at), ID: string(id), Epoch: epoch,
+		Reason: sqlite.NullText(reason), ParkedSeq: nullInt(seq), UpdatedAt: sqlite.Stamp(at), ID: string(id), Epoch: epoch,
 	})
 	return n > 0, err
 }
@@ -255,4 +258,47 @@ func requestCancel(q sqlite.Execer, id ID) (bool, error) {
 // cancelRequested reports whether the run is marked to be cancelled.
 func cancelRequested(q sqlite.Tx, id ID) (bool, error) {
 	return db.New(q).CancelRequested(background, string(id))
+}
+
+// At is the activity the run is at: where a parked run parked; for an
+// undoing run, its last done or started activity, which it undoes next;
+// else its first that isn't done, which runs next. An ended run is at
+// none, "".
+func (r Run) At() string {
+	if ended(r) {
+		return ""
+	}
+	seq := r.ParkedSeq
+	if seq == 0 {
+		seq = nextSeq(r.Activities, r.State == Undoing)
+	}
+	for _, a := range r.Activities {
+		if a.Seq == seq {
+			return a.Name
+		}
+	}
+	return "its start"
+}
+
+// nextSeq is the seq of the activity a run does next: undoing, its last
+// done or started one; else its first that isn't done, or its last when
+// every one is. 0 is none.
+func nextSeq(acts []activity.Row, undoing bool) int {
+	if undoing {
+		for i := len(acts) - 1; i >= 0; i-- {
+			if acts[i].State == activity.Done || acts[i].State == activity.Started {
+				return acts[i].Seq
+			}
+		}
+		return 0
+	}
+	for _, a := range acts {
+		if a.State != activity.Done && a.State != activity.Skipped && a.State != activity.Undone {
+			return a.Seq
+		}
+	}
+	if len(acts) > 0 {
+		return acts[len(acts)-1].Seq
+	}
+	return 0
 }

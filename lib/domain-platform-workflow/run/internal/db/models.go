@@ -21,6 +21,7 @@ type WorkflowRun struct {
 	State        string
 	Pivot        sql.NullInt64
 	Reason       sql.NullString
+	ParkedSeq    sql.NullInt64
 	Error        sql.NullString
 	MakesTask    bool
 	OwnerPid     sql.NullInt64

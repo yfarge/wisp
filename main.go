@@ -152,6 +152,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunCleanup(rest)
 	case "_migrate":
 		err = command.RunMigrateTask(rest)
+	case "workflow":
+		err = command.RunWorkflow(rest)
 	case "_run":
 		err = command.RunRunner(rest)
 	case "daemon":
@@ -217,6 +219,7 @@ Usage:
   wisp title "<name>"
   wisp pick
   wisp setup [<task>[/<repo>]]
+  wisp workflow list [--all] | show <id> | resume <id> | cancel <id> [--abandon]
   wisp jump
   wisp explain <task | %N>
   wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
@@ -254,6 +257,9 @@ Commands:
   pick       The task picker (prefix + s runs it, always open, in session _wisp)
   setup      Run setup again, for each repo in the task or one (in its setup window when the
              session is running)
+  workflow   Workflow runs: list the unfinished ones (--all the ended too), show one, resume
+             a parked or interrupted one, or cancel one, undoing it; past its point of no
+             return, --abandon leaves it as it is
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)

@@ -2,11 +2,11 @@
 
 -- name: InsertRun :exec
 INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, input, caller, env,
-  state, pivot, reason, error, makes_task, owner_pid, owner_started, epoch, cancel,
+  state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel,
   started_at, updated_at, ended_at)
 VALUES (sqlc.arg(id), sqlc.arg(display_id), sqlc.arg(workflow), sqlc.arg(version), sqlc.arg(task_id),
   sqlc.arg(task), sqlc.narg(input), sqlc.arg(caller), sqlc.narg(env), sqlc.arg(state), sqlc.narg(pivot),
-  sqlc.narg(reason), sqlc.narg(error), sqlc.arg(makes_task), sqlc.narg(owner_pid), sqlc.narg(owner_started),
+  sqlc.narg(reason), sqlc.narg(parked_seq), sqlc.narg(error), sqlc.arg(makes_task), sqlc.narg(owner_pid), sqlc.narg(owner_started),
   sqlc.arg(epoch), sqlc.arg(cancel), sqlc.arg(started_at), sqlc.arg(updated_at), sqlc.narg(ended_at));
 
 -- name: RunByID :many
@@ -37,17 +37,19 @@ UPDATE workflow_run SET updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id
 
 -- Claiming bumps the epoch, so the last claimant's writes are the only
 -- ones that land. An ended run is never claimed. Claiming a parked run
--- forgets a cancel asked before it parked: resuming it goes on.
+-- forgets a cancel asked before it parked, and where it parked: resuming
+-- it goes on.
 -- name: ClaimRun :execrows
 UPDATE workflow_run SET epoch = epoch + 1, owner_pid = sqlc.arg(owner_pid), owner_started = sqlc.arg(owner_started),
   cancel = CASE WHEN state = 'parked' THEN 0 ELSE cancel END,
-  state = sqlc.arg(state), reason = NULL, updated_at = sqlc.arg(updated_at)
+  state = sqlc.arg(state), reason = NULL, parked_seq = NULL, updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch) AND ended_at IS NULL;
 
--- A parked run keeps its lock and has no owner.
+-- A parked run keeps its lock and has no owner. parked_seq is the
+-- activity it parked at.
 -- name: ParkRun :execrows
-UPDATE workflow_run SET state = 'parked', reason = sqlc.arg(reason), owner_pid = NULL, owner_started = NULL,
-  updated_at = sqlc.arg(updated_at)
+UPDATE workflow_run SET state = 'parked', reason = sqlc.arg(reason), parked_seq = sqlc.arg(parked_seq),
+  owner_pid = NULL, owner_started = NULL, updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
 
 -- An ended run has no owner and no environment.
@@ -70,9 +72,11 @@ UPDATE workflow_run SET owner_pid = NULL, owner_started = NULL, updated_at = sql
 WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
 
 -- Asked by any process, not only the owner, so it carries no epoch; the
--- owner reads it between activities.
+-- owner reads it between activities. Only a running run is asked: a
+-- parked one has no owner to see it, so a cancel that raced a park is
+-- refused rather than lost.
 -- name: RequestCancel :execrows
-UPDATE workflow_run SET cancel = 1 WHERE id = sqlc.arg(id) AND ended_at IS NULL;
+UPDATE workflow_run SET cancel = 1 WHERE id = sqlc.arg(id) AND state = 'running' AND ended_at IS NULL;
 
 -- name: CancelRequested :one
 SELECT cancel FROM workflow_run WHERE id = sqlc.arg(id);

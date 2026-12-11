@@ -2592,7 +2592,7 @@ func TestMigration19AddsTheWorkflowTables(t *testing.T) {
 		"workflow|TEXT|1||0", "version|INTEGER|1||0",
 		"task_id|TEXT|1||0", "task|TEXT|1||0",
 		"input|TEXT|0||0", "caller|TEXT|1||0", "env|TEXT|0||0",
-		"state|TEXT|1||0", "pivot|INTEGER|0||0", "reason|TEXT|0||0", "error|TEXT|0||0",
+		"state|TEXT|1||0", "pivot|INTEGER|0||0", "reason|TEXT|0||0", "parked_seq|INTEGER|0||0", "error|TEXT|0||0",
 		"makes_task|INTEGER|1|0|0",
 		"owner_pid|INTEGER|0||0", "owner_started|TEXT|0||0", "epoch|INTEGER|1|0|0", "cancel|INTEGER|1|0|0",
 		"started_at|TEXT|1||0", "updated_at|TEXT|1||0", "ended_at|TEXT|0||0"})

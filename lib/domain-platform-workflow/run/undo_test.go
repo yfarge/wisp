@@ -431,7 +431,16 @@ func TestRequestCancelFromAnotherEngineIsSeen(t *testing.T) {
 			b.Do = func(ctx context.Context, call activity.Call) (any, error) {
 				o := r.o
 				o.Self = other
-				if err := New(r.st, r.reg, o).RequestCancel(context.Background(), runOf(ctx)); err != nil {
+				err := New(r.st, r.reg, o).RequestCancel(context.Background(), runOf(ctx))
+				if c.pivot == "b" {
+					// The pivot has started: RequestCancel refuses. A
+					// request that read the run before then lands anyway,
+					// and the owner ignores it.
+					if errs.CodeOf(err) != errs.Conflict {
+						t.Errorf("RequestCancel at the pivot = %v, want a conflict", err)
+					}
+					r.sql("UPDATE workflow_run SET cancel = 1 WHERE id = ?", string(runOf(ctx)))
+				} else if err != nil {
 					return nil, err
 				}
 				return do(ctx, call)
@@ -533,7 +542,7 @@ func TestAbandonEndsAsFailedWithoutUndo(t *testing.T) {
 	tp := &tape{}
 	r, run := parkedPastThePivot(t, tp)
 
-	got, err := r.engine().Abandon(context.Background(), run.ID)
+	got, err := r.engine().Abandon(asUser, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,14 +555,14 @@ func TestAbandonEndsAsFailedWithoutUndo(t *testing.T) {
 	if want := []activity.State{activity.Done, activity.Done, activity.Pending}; !reflect.DeepEqual(states(got), want) {
 		t.Errorf("activities = %v, want them left as they were", states(got))
 	}
-	if _, err := r.engine().Abandon(context.Background(), run.ID); errs.CodeOf(err) != errs.Conflict {
+	if _, err := r.engine().Abandon(asUser, run.ID); errs.CodeOf(err) != errs.Conflict {
 		t.Errorf("Abandon(an ended run) = %v, want a conflict", err)
 	}
 
 	run = r.start("test", steps("a"))
 	r.sql("UPDATE workflow_run SET owner_pid = ?, owner_started = ? WHERE id = ?", self.PID, self.Started, string(run.ID))
 	r.o.Self = other
-	if _, err := r.engine().Abandon(context.Background(), run.ID); errs.CodeOf(err) != errs.Conflict {
+	if _, err := r.engine().Abandon(asUser, run.ID); errs.CodeOf(err) != errs.Conflict {
 		t.Errorf("Abandon(a run a live process owns) = %v, want a conflict", err)
 	}
 }

@@ -27,7 +27,7 @@ func fromRow(r db.WorkflowRun) (Run, error) {
 	out := Run{
 		ID: ID(r.ID), DisplayID: r.DisplayID, Workflow: r.Workflow, Version: int(r.Version),
 		TaskID: qid.Qid(r.TaskID), Task: r.Task, State: State(r.State),
-		Pivot: int(r.Pivot.Int64), Reason: sqlite.Text(r.Reason), Error: sqlite.Text(r.Error),
+		Pivot: int(r.Pivot.Int64), Reason: sqlite.Text(r.Reason), ParkedSeq: int(r.ParkedSeq.Int64), Error: sqlite.Text(r.Error),
 		Owner: Owner{PID: int(r.OwnerPid.Int64), Started: sqlite.Text(r.OwnerStarted)},
 		Epoch: r.Epoch, Cancel: r.Cancel, MakesTask: r.MakesTask, EndedAt: sqlite.Time(r.EndedAt),
 	}
@@ -84,8 +84,8 @@ func insertParams(r Run) (db.InsertRunParams, error) {
 	return db.InsertRunParams{
 		ID: string(r.ID), DisplayID: r.DisplayID, Workflow: r.Workflow, Version: int64(r.Version),
 		TaskID: string(r.TaskID), Task: r.Task, Input: sqlite.NullText(string(r.Input)), Caller: string(c), Env: env,
-		State: string(r.State), Pivot: nullInt(r.Pivot), Reason: sqlite.NullText(r.Reason), Error: sqlite.NullText(r.Error),
-		MakesTask: r.MakesTask, OwnerPid: nullInt(r.Owner.PID), OwnerStarted: sqlite.NullText(r.Owner.Started),
+		State: string(r.State), Pivot: nullInt(r.Pivot), Reason: sqlite.NullText(r.Reason), ParkedSeq: nullInt(r.ParkedSeq),
+		Error: sqlite.NullText(r.Error), MakesTask: r.MakesTask, OwnerPid: nullInt(r.Owner.PID), OwnerStarted: sqlite.NullText(r.Owner.Started),
 		Epoch: r.Epoch, Cancel: r.Cancel,
 		StartedAt: sqlite.Stamp(r.StartedAt), UpdatedAt: sqlite.Stamp(r.UpdatedAt), EndedAt: sqlite.NullTime(r.EndedAt),
 	}, nil

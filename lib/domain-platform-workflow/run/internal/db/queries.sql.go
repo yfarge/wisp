@@ -43,7 +43,7 @@ const claimRun = `-- name: ClaimRun :execrows
 
 UPDATE workflow_run SET epoch = epoch + 1, owner_pid = ?1, owner_started = ?2,
   cancel = CASE WHEN state = 'parked' THEN 0 ELSE cancel END,
-  state = ?3, reason = NULL, updated_at = ?4
+  state = ?3, reason = NULL, parked_seq = NULL, updated_at = ?4
 WHERE id = ?5 AND epoch = ?6 AND ended_at IS NULL
 `
 
@@ -60,7 +60,8 @@ type ClaimRunParams struct {
 // a write that changes no row means another process took the run.
 // Claiming bumps the epoch, so the last claimant's writes are the only
 // ones that land. An ended run is never claimed. Claiming a parked run
-// forgets a cancel asked before it parked: resuming it goes on.
+// forgets a cancel asked before it parked, and where it parked: resuming
+// it goes on.
 func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, claimRun,
 		arg.OwnerPid,
@@ -108,12 +109,12 @@ func (q *Queries) EndRun(ctx context.Context, arg EndRunParams) (int64, error) {
 const insertRun = `-- name: InsertRun :exec
 
 INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, input, caller, env,
-  state, pivot, reason, error, makes_task, owner_pid, owner_started, epoch, cancel,
+  state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel,
   started_at, updated_at, ended_at)
 VALUES (?1, ?2, ?3, ?4, ?5,
   ?6, ?7, ?8, ?9, ?10, ?11,
-  ?12, ?13, ?14, ?15, ?16,
-  ?17, ?18, ?19, ?20, ?21)
+  ?12, ?13, ?14, ?15, ?16, ?17,
+  ?18, ?19, ?20, ?21, ?22)
 `
 
 type InsertRunParams struct {
@@ -129,6 +130,7 @@ type InsertRunParams struct {
 	State        string
 	Pivot        sql.NullInt64
 	Reason       sql.NullString
+	ParkedSeq    sql.NullInt64
 	Error        sql.NullString
 	MakesTask    bool
 	OwnerPid     sql.NullInt64
@@ -155,6 +157,7 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
 		arg.State,
 		arg.Pivot,
 		arg.Reason,
+		arg.ParkedSeq,
 		arg.Error,
 		arg.MakesTask,
 		arg.OwnerPid,
@@ -169,7 +172,7 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, error, makes_task, owner_pid, owner_started, epoch, cancel, started_at, updated_at, ended_at FROM workflow_run WHERE ended_at IS NULL OR CAST(?1 AS BOOLEAN)
+SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel, started_at, updated_at, ended_at FROM workflow_run WHERE ended_at IS NULL OR CAST(?1 AS BOOLEAN)
 ORDER BY started_at DESC, id DESC
 `
 
@@ -196,6 +199,7 @@ func (q *Queries) ListRuns(ctx context.Context, all bool) ([]WorkflowRun, error)
 			&i.State,
 			&i.Pivot,
 			&i.Reason,
+			&i.ParkedSeq,
 			&i.Error,
 			&i.MakesTask,
 			&i.OwnerPid,
@@ -220,22 +224,25 @@ func (q *Queries) ListRuns(ctx context.Context, all bool) ([]WorkflowRun, error)
 }
 
 const parkRun = `-- name: ParkRun :execrows
-UPDATE workflow_run SET state = 'parked', reason = ?1, owner_pid = NULL, owner_started = NULL,
-  updated_at = ?2
-WHERE id = ?3 AND epoch = ?4
+UPDATE workflow_run SET state = 'parked', reason = ?1, parked_seq = ?2,
+  owner_pid = NULL, owner_started = NULL, updated_at = ?3
+WHERE id = ?4 AND epoch = ?5
 `
 
 type ParkRunParams struct {
 	Reason    sql.NullString
+	ParkedSeq sql.NullInt64
 	UpdatedAt string
 	ID        string
 	Epoch     int64
 }
 
-// A parked run keeps its lock and has no owner.
+// A parked run keeps its lock and has no owner. parked_seq is the
+// activity it parked at.
 func (q *Queries) ParkRun(ctx context.Context, arg ParkRunParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, parkRun,
 		arg.Reason,
+		arg.ParkedSeq,
 		arg.UpdatedAt,
 		arg.ID,
 		arg.Epoch,
@@ -268,11 +275,13 @@ func (q *Queries) ReleaseRun(ctx context.Context, arg ReleaseRunParams) (int64, 
 }
 
 const requestCancel = `-- name: RequestCancel :execrows
-UPDATE workflow_run SET cancel = 1 WHERE id = ?1 AND ended_at IS NULL
+UPDATE workflow_run SET cancel = 1 WHERE id = ?1 AND state = 'running' AND ended_at IS NULL
 `
 
 // Asked by any process, not only the owner, so it carries no epoch; the
-// owner reads it between activities.
+// owner reads it between activities. Only a running run is asked: a
+// parked one has no owner to see it, so a cancel that raced a park is
+// refused rather than lost.
 func (q *Queries) RequestCancel(ctx context.Context, id string) (int64, error) {
 	result, err := q.db.ExecContext(ctx, requestCancel, id)
 	if err != nil {
@@ -282,7 +291,7 @@ func (q *Queries) RequestCancel(ctx context.Context, id string) (int64, error) {
 }
 
 const runByDisplayID = `-- name: RunByDisplayID :many
-SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, error, makes_task, owner_pid, owner_started, epoch, cancel, started_at, updated_at, ended_at FROM workflow_run WHERE display_id = ?1
+SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel, started_at, updated_at, ended_at FROM workflow_run WHERE display_id = ?1
 `
 
 func (q *Queries) RunByDisplayID(ctx context.Context, displayID string) ([]WorkflowRun, error) {
@@ -307,6 +316,7 @@ func (q *Queries) RunByDisplayID(ctx context.Context, displayID string) ([]Workf
 			&i.State,
 			&i.Pivot,
 			&i.Reason,
+			&i.ParkedSeq,
 			&i.Error,
 			&i.MakesTask,
 			&i.OwnerPid,
@@ -331,7 +341,7 @@ func (q *Queries) RunByDisplayID(ctx context.Context, displayID string) ([]Workf
 }
 
 const runByID = `-- name: RunByID :many
-SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, error, makes_task, owner_pid, owner_started, epoch, cancel, started_at, updated_at, ended_at FROM workflow_run WHERE id = ?1
+SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel, started_at, updated_at, ended_at FROM workflow_run WHERE id = ?1
 `
 
 func (q *Queries) RunByID(ctx context.Context, id string) ([]WorkflowRun, error) {
@@ -356,6 +366,7 @@ func (q *Queries) RunByID(ctx context.Context, id string) ([]WorkflowRun, error)
 			&i.State,
 			&i.Pivot,
 			&i.Reason,
+			&i.ParkedSeq,
 			&i.Error,
 			&i.MakesTask,
 			&i.OwnerPid,
@@ -423,7 +434,7 @@ func (q *Queries) UndoRun(ctx context.Context, arg UndoRunParams) (int64, error)
 }
 
 const unfinishedRuns = `-- name: UnfinishedRuns :many
-SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, error, makes_task, owner_pid, owner_started, epoch, cancel, started_at, updated_at, ended_at FROM workflow_run WHERE state IN ('running', 'undoing', 'parked')
+SELECT id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot, reason, parked_seq, error, makes_task, owner_pid, owner_started, epoch, cancel, started_at, updated_at, ended_at FROM workflow_run WHERE state IN ('running', 'undoing', 'parked')
 ORDER BY started_at, id
 `
 
@@ -450,6 +461,7 @@ func (q *Queries) UnfinishedRuns(ctx context.Context) ([]WorkflowRun, error) {
 			&i.State,
 			&i.Pivot,
 			&i.Reason,
+			&i.ParkedSeq,
 			&i.Error,
 			&i.MakesTask,
 			&i.OwnerPid,
