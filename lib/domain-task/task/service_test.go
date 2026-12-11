@@ -103,6 +103,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"RemoveFolderIfEmpty", func() error { return task.RemoveFolderIfEmpty(none, p.TaskID, folder) }},
 		{"SetAboutIn", func() error { _, err := task.SetAboutIn(none, st.DB, p.TaskID, "x"); return err }},
 		{"SetArchivedIn", func() error { return task.SetArchivedIn(none, st.DB, p.TaskID, true) }},
+		{"SetAddedArchivedIn", func() error { return task.SetAddedArchivedIn(none, st.DB, p.TaskID, ids(p), true) }},
 	} {
 		if err := c.call(); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -334,5 +335,47 @@ func TestSetArchivedInSetsEveryMemberAndNoOther(t *testing.T) {
 	}
 	if err := task.SetArchivedIn(asUser, st.DB, p.TaskID, false); err != nil || archived() != 0 {
 		t.Errorf("SetArchivedIn(P, false) = %v, %d archived; want none", err, archived())
+	}
+}
+
+// An agent's add to its own stopped, archived task archives what it added,
+// though the agent may not archive the task: SetAddedArchivedIn checks
+// task/add-repo, and changes only worktrees of that task its task added.
+func TestSetAddedArchivedInChangesOnlyWhatTheAddAdded(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	u := mustCreate(t, st, planned("U", "", "backend"))
+	agent := agentOf(p.TaskID)
+	join := planned("P", p.TaskID, "frontend")
+	if _, err := createRecords(st, agent, join); err != nil {
+		t.Fatal(err)
+	}
+	archived := func() int { return count(t, st, "SELECT count(*) FROM worktree WHERE archived = 1") }
+
+	for _, c := range []struct {
+		name, want string
+		ctx        context.Context
+		ids        []worktree.ID
+	}{
+		{"P's worktree the user added", "worktree backend/P wasn't added by this add's task", agent, ids(p)},
+		{"U's worktree", "worktree backend/U isn't in task " + p.TaskID.DisplayID(), agent, ids(u)},
+		{"as U's agent", "agents can't add a repo to that task: it's outside their task and its sub tasks; ask the user",
+			agentOf(u.TaskID), ids(join)},
+	} {
+		if err := task.SetAddedArchivedIn(c.ctx, st.DB, p.TaskID, c.ids, true); err == nil || err.Error() != c.want {
+			t.Errorf("%s: SetAddedArchivedIn = %v, want %q", c.name, err, c.want)
+		}
+	}
+	if archived() != 0 {
+		t.Fatalf("%d archived after refusals, want none", archived())
+	}
+	if err := task.SetAddedArchivedIn(agent, st.DB, p.TaskID, ids(join), true); err != nil || archived() != 1 {
+		t.Errorf("SetAddedArchivedIn(frontend, true) = %v, %d archived; want frontend alone", err, archived())
+	}
+	if n := count(t, st, "SELECT count(*) FROM worktree WHERE archived = 1 AND id = ?", string(join.Worktrees[0].ID)); n != 1 {
+		t.Error("frontend isn't the one archived")
+	}
+	if err := task.SetAddedArchivedIn(agent, st.DB, p.TaskID, ids(join), false); err != nil || archived() != 0 {
+		t.Errorf("SetAddedArchivedIn(frontend, false) = %v, %d archived; want none", err, archived())
 	}
 }

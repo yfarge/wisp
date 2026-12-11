@@ -269,3 +269,38 @@ func SetArchivedIn(ctx context.Context, tx sqlite.Tx, id ID, archived bool) erro
 	}
 	return worktree.SetArchived(tx, ids, archived)
 }
+
+// SetAddedArchivedIn archives, in tx, worktrees an add has just added to
+// the task id, or brings them back. An agent's add to its own stopped task
+// keeps the new worktrees archived when the task is, though the agent may
+// not archive a task (task/archive): so this checks task/add-repo on the
+// task, as the add did, and changes only the worktrees given, each of
+// which must be the task's and added by the caller's task (none for the
+// user). Any other is a conflict, and nothing changes.
+func SetAddedArchivedIn(ctx context.Context, tx sqlite.Tx, id ID, added []worktree.ID, archived bool) error {
+	if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(id)}); err != nil {
+		return err
+	}
+	a, _ := actor.From(ctx)
+	rows, err := worktree.ForIDs(tx, added)
+	if err != nil {
+		return err
+	}
+	for _, wid := range added {
+		w, ok := rows[wid]
+		if !ok {
+			return errs.New(errs.Conflict, "worktree %s isn't recorded", wid)
+		}
+		in, err := members.TaskOf(tx, wid)
+		if err != nil {
+			return err
+		}
+		if in != id {
+			return errs.New(errs.Conflict, "worktree %s isn't in task %s", w.Qualified(), id.DisplayID())
+		}
+		if w.AddedBy.TaskID != a.TaskID {
+			return errs.New(errs.Conflict, "worktree %s wasn't added by this add's task", w.Qualified())
+		}
+	}
+	return worktree.SetArchived(tx, added, archived)
+}
