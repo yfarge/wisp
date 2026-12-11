@@ -1,0 +1,145 @@
+package worktree
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+
+	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
+	"wisp/lib/common/probe"
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-platform-policy/check"
+	"wisp/lib/gateway/git"
+	"wisp/lib/gateway/sqlite"
+)
+
+// The services wisp add's workflow calls. Each checks the policy first, as
+// the caller ctx carries (actor.With), and refuses with no caller
+// (check.ErrNoCaller).
+
+// Record records w in tx as a worktree of the task taskID, with the id the
+// plan gave it (Insert). It checks task/add-repo on that task. Its member
+// row is domain-task's.
+func Record(ctx context.Context, tx sqlite.Tx, taskID qid.Qid, w *Worktree) error {
+	if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(taskID)}); err != nil {
+		return err
+	}
+	return Insert(tx, w)
+}
+
+// Made is what Checkout made: the commit the new worktree is at, and
+// whether its branch is new. Uncheckout reads it to undo only that.
+type Made struct {
+	Head          string `json:"head"`
+	BranchCreated bool   `json:"branch_created"`
+}
+
+// Checkout makes a worktree of the repo at repoDir, at path, on branch
+// (CreateIn): the branch when it exists, else a new one from baseRef. It
+// checks task/add-repo on the task taskID.
+func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRef string) (Made, error) {
+	if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(taskID)}); err != nil {
+		return Made{}, err
+	}
+	created := !git.LocalBranchExists(repoDir, branch)
+	if err := CreateIn(repoDir, path, branch, baseRef); err != nil {
+		return Made{}, err
+	}
+	head, err := git.Commit(path, "HEAD")
+	if err != nil {
+		return Made{BranchCreated: created}, fmt.Errorf("reading the new worktree %s's HEAD: %w", path, err)
+	}
+	return Made{Head: head, BranchCreated: created}, nil
+}
+
+// CheckedOut is Checkout's probe: Happened when path is a worktree on
+// branch, NotHappened when nothing is at path, and Unknown for anything
+// else (a plain folder, a worktree on another branch, a path it can't read).
+func CheckedOut(path, branch string) probe.Outcome {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return probe.NotHappened
+	} else if err != nil {
+		return probe.Unknown
+	}
+	if IsLinked(path) && Branch(path) == branch {
+		return probe.Happened
+	}
+	return probe.Unknown
+}
+
+// Uncheckout removes a worktree an add made: a conflict when it has
+// changes or its HEAD isn't m.Head; its branch only when m.BranchCreated
+// and the branch is still at m.Head.
+//
+// It checks worktree/remove on the worktree id of the task taskID. The
+// worktree is one its caller's add made, so it counts as added by the
+// caller's task: session and git don't record who added it, and the
+// worktree's record may be gone. A worktree already gone is undone: git
+// forgets it, and its branch goes as above.
+func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, repoDir, path, branch string, m Made) error {
+	if err := check.Check(ctx, "worktree", "remove", madeByCaller(ctx, taskID, id)); err != nil {
+		return err
+	}
+	if Exists(path) {
+		if err := unchanged(path, branch, m); err != nil {
+			return err
+		}
+		if err := git.WorktreeRemove(path); err != nil {
+			return fmt.Errorf("removing the worktree %s: %w", path, err)
+		}
+	} else {
+		ForgetMissing(repoDir, path)
+	}
+	if !m.BranchCreated {
+		return nil
+	}
+	if at, err := git.Commit(repoDir, "refs/heads/"+branch); err != nil || at != m.Head {
+		return nil // gone already, or it has commits since: kept
+	}
+	if out, err := git.DeleteBranch(repoDir, branch); err != nil {
+		return fmt.Errorf("deleting the branch %s: %w: %s", branch, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// unchanged is nil when the worktree at path is as Checkout made it: a
+// linked worktree on branch, at m.Head, with no changes. Else a conflict
+// saying what changed.
+func unchanged(path, branch string, m Made) error {
+	if !IsLinked(path) {
+		return errs.New(errs.Conflict, "%s isn't the worktree wisp made", path)
+	}
+	if got := Branch(path); got != branch {
+		return errs.New(errs.Conflict, "%s is on %s, not %s", path, got, branch)
+	}
+	head, err := git.Commit(path, "HEAD")
+	if err != nil {
+		return fmt.Errorf("reading %s's HEAD: %w", path, err)
+	}
+	if head != m.Head {
+		return errs.New(errs.Conflict, "%s has commits wisp didn't make", path)
+	}
+	changes, err := git.StatusPorcelain(path)
+	if err != nil {
+		return fmt.Errorf("reading %s's changes: %w", path, err)
+	}
+	if len(strings.TrimSpace(string(changes))) > 0 {
+		return errs.New(errs.Conflict, "%s has changes", path)
+	}
+	return nil
+}
+
+// madeByCaller is the facts for removing worktree id of the task taskID
+// that the caller's own add made: added by the caller's task when an
+// agent calls, by the user otherwise.
+func madeByCaller(ctx context.Context, taskID qid.Qid, id ID) check.Facts {
+	f := check.Facts{Task: string(taskID), Worktree: string(id)}
+	if a, ok := actor.From(ctx); ok && a.Kind == actor.Agent {
+		f.AddedByTask = a.TaskID
+	}
+	return f
+}

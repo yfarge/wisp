@@ -51,6 +51,40 @@ task/set-about:
     - roles: [agent]
       when: outside_scope
       reason: it belongs to that task's agents
+task/remove:
+  what: remove a whole task, or its last worktree
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it deletes the task its agents work in
+session/stop:
+  what: stop that task's session
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it stops every agent in the task
+workflow/resume:
+  what: resume that run
+  deny:
+    - roles: [agent]
+      when: not_its_run
+      reason: another caller started it
+workflow/cancel:
+  what: cancel that run
+  deny:
+    - roles: [agent]
+      when: not_its_run
+      reason: another caller started it
+workflow/abandon:
+  what: abandon a run past its pivot
+  deny:
+    - roles: [agent]
+      reason: it leaves the work half done
+workflow/run:
+  what: run a workflow by its id
+  deny:
+    - roles: [agent]
+      reason: only wisp starts it, once it has checked the run
 `
 
 // mustPolicy parses a policy file and checks its conditions, as the
@@ -102,6 +136,22 @@ func TestCheckFollowsTheScopeTable(t *testing.T) {
 		{"task/set-about", Facts{Task: "GC"}, ""},
 		{"task/set-about", Facts{Task: "U"}, "agents can't set another task's outcome line: it belongs to that task's agents; ask the user"},
 		{"task/migrate", Facts{}, "agents can't migrate tasks: it moves every task's folders; ask the user"},
+		// The keys the workflows' services and runs check (Decision 15).
+		{"task/remove", Facts{Task: "P"}, "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user"},
+		{"task/remove", Facts{Task: "C"}, ""},
+		{"task/remove", Facts{Task: "GC"}, ""},
+		{"task/remove", Facts{Task: "U"}, "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user"},
+		{"session/stop", Facts{Task: "P"}, "agents can't stop that task's session: it stops every agent in the task; ask the user"},
+		{"session/stop", Facts{Task: "C"}, ""},
+		{"session/stop", Facts{Task: "GC"}, ""},
+		{"session/stop", Facts{Task: "U"}, "agents can't stop that task's session: it stops every agent in the task; ask the user"},
+		{"workflow/resume", Facts{RunTask: "P"}, ""},
+		{"workflow/resume", Facts{RunTask: "C"}, "agents can't resume that run: another caller started it; ask the user"},
+		{"workflow/resume", Facts{}, "agents can't resume that run: another caller started it; ask the user"},
+		{"workflow/cancel", Facts{RunTask: "P"}, ""},
+		{"workflow/cancel", Facts{RunTask: "U"}, "agents can't cancel that run: another caller started it; ask the user"},
+		{"workflow/abandon", Facts{RunTask: "P"}, "agents can't abandon a run past its pivot: it leaves the work half done; ask the user"},
+		{"workflow/run", Facts{RunTask: "P"}, "agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user"},
 	} {
 		res, act, _ := strings.Cut(c.key, "/")
 		check := func(name string, err error, want string) {
@@ -228,6 +278,7 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 		{"database", "import", "import the old records", "it adds records for the user's old worktrees"},
 		{"hooks", "install", "install or remove wisp's hooks", "it changes the user's Claude Code settings"},
 		{"pane", "jump", "jump to the agent waiting longest", "it switches the user's terminal"},
+		{"session", "stop", "stop that task's session", "it stops every agent in the task"},
 	} {
 		t.Run(c.resource+"/"+c.action, func(t *testing.T) {
 			err := CheckActor(actor.Actor{Kind: actor.Agent}, c.resource, c.action, Facts{})

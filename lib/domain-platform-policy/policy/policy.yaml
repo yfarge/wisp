@@ -56,6 +56,12 @@ task/resume:
     - roles: [agent]
       when: not_sub_task
       reason: it restarts every agent in the task
+session/stop:
+  what: stop that task's session
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it stops every agent in the task
 worktree/force-remove:
   what: force a remove
   deny:

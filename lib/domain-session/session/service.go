@@ -1,0 +1,104 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"wisp/lib/common/actor"
+	"wisp/lib/common/probe"
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-platform-policy/check"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
+)
+
+// The services wisp's workflows call. Each checks the policy first, as the
+// caller ctx carries (actor.With), and refuses with no caller
+// (check.ErrNoCaller). key is the session's task's id.
+
+// CreateRecord records the session of a new task, key, named tmuxName, in
+// tx (Create). Starting a task is open to every caller: it checks
+// task/create, which the policy doesn't list.
+func CreateRecord(ctx context.Context, tx sqlite.Execer, key qid.Qid, tmuxName string) error {
+	if err := check.Check(ctx, "task", "create", check.Facts{}); err != nil {
+		return err
+	}
+	_, err := Create(tx, key, tmuxName)
+	return err
+}
+
+// DeleteRecord deletes the session of the task key, and its snapshot, in
+// tx (Delete). It checks task/remove on that task. A session already gone
+// is fine.
+func DeleteRecord(ctx context.Context, tx sqlite.Execer, key qid.Qid) error {
+	if err := check.Check(ctx, "task", "remove", check.Facts{Task: string(key)}); err != nil {
+		return err
+	}
+	return Delete(tx, key)
+}
+
+// Stop ends the task key's tmux session, named name, and every agent in
+// it. It checks session/stop on that task. A session not running is nil.
+func Stop(ctx context.Context, key qid.Qid, name string) error {
+	if err := check.Check(ctx, "session", "stop", check.Facts{Task: string(key)}); err != nil {
+		return err
+	}
+	if err := tmux.KillSession(name); err != nil {
+		return fmt.Errorf("stopping the session %s: %w", name, err)
+	}
+	return nil
+}
+
+// CloseRepoWindows closes a repo's windows, repo:<window>, in the task
+// key's session, named name. A session not running has none. A window
+// that won't close doesn't stop the others; the error names each.
+//
+// It checks worktree/remove on the repo's worktree, worktreeID. session
+// doesn't know who added the worktree, so it counts as added by the
+// caller's task: a remove checked that first, with the worktree's record,
+// and an add's undo closes windows only of what that add made.
+func CloseRepoWindows(ctx context.Context, key qid.Qid, worktreeID qid.Qid, name, repo string) error {
+	f := check.Facts{Task: string(key), Worktree: string(worktreeID)}
+	if a, ok := actor.From(ctx); ok && a.Kind == actor.Agent {
+		f.AddedByTask = a.TaskID
+	}
+	if err := check.Check(ctx, "worktree", "remove", f); err != nil {
+		return err
+	}
+	if !tmux.SessionExists(name) {
+		return nil
+	}
+	out, err := tmux.ListWindows(name, "#{window_id}\t#{window_name}")
+	if err != nil {
+		if !tmux.SessionExists(name) {
+			return nil // it ended meanwhile
+		}
+		return fmt.Errorf("listing %s's windows: %w", name, err)
+	}
+	var failed []error
+	for _, line := range strings.Split(out, "\n") {
+		id, window, _ := strings.Cut(line, "\t")
+		if !strings.HasPrefix(window, repo+":") {
+			continue
+		}
+		if err := tmux.KillWindow(id); err != nil {
+			failed = append(failed, fmt.Errorf("couldn't close window %s: %v", window, err))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// IsRunning is a probe of whether a tmux session called name runs:
+// Unknown when tmux can't say.
+func IsRunning(name string) probe.Outcome {
+	running, err := Running()
+	if err != nil {
+		return probe.Unknown
+	}
+	if _, ok := running[name]; ok {
+		return probe.Happened
+	}
+	return probe.NotHappened
+}

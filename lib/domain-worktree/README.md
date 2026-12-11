@@ -16,7 +16,8 @@ What it offers the composer (`domain-orchestration/view`): `worktree.List`, read
 - `internal/db/`: sqlc's generated functions and row structs. Never edit it; run `sqlc generate`.
 - `codec.go`: a row to a `Worktree`, and a `Worktree` to a new row, `added_by` as JSON both ways.
 - `worktree.go`: checks on a folder (`Exists`, `IsWorktree`, `IsLinked`), `Branch` and `LastCommit`, and creating and removing worktrees.
-- `query.go`, `mutate.go`: reads, and writes in the caller's transaction. They run every statement through `internal/db`.
+- `query.go`, `mutate.go`: reads, and writes in the caller's transaction. They run every statement through `internal/db`. `Insert` keeps a worktree's id when it has one, as a workflow's plan gives it, and makes one otherwise.
+- `service.go`: the services wisp add's workflow calls. Each checks the policy first, as the caller the context carries, and refuses with no caller (`check.ErrNoCaller`). `Record` records a worktree (`task/add-repo`). `Checkout` makes a worktree on its branch (`task/add-repo`) and says what it made (`Made`: its HEAD, and whether the branch is new). `CheckedOut` is its probe: a worktree on the branch happened, nothing at the path didn't, anything else is unknown. `Uncheckout` undoes it (`worktree/remove`): a conflict when the worktree has changes, or isn't at the HEAD it was made at; it deletes the branch only when `Checkout` made it and it hasn't moved. The worktree counts as added by the caller's task, as it is the caller's own add's.
 
 ## Dependency diagram
 

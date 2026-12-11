@@ -1,0 +1,338 @@
+package task_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
+)
+
+var (
+	at     = time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	asUser = actor.With(context.Background(), actor.Actor{Kind: actor.User})
+)
+
+// agentOf is the context of an agent of the task id, with that task and
+// sub alone in its scope.
+func agentOf(id task.ID, sub ...task.ID) context.Context {
+	scope := []string{string(id)}
+	for _, s := range sub {
+		scope = append(scope, string(s))
+	}
+	return actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(id), Pane: "qid::pane:p",
+		Scope: actor.Scope{Tasks: scope}})
+}
+
+// planned is an add's records for a task called name in /t/<name>, with a
+// worktree of each repo, each with the id a plan gives it.
+func planned(name string, checked task.ID, repos ...string) task.NewRecords {
+	r := task.NewRecords{TaskID: newTaskID(), Name: name, Folder: "/t/" + name, CreatedAt: at, Checked: checked}
+	for _, repo := range repos {
+		r.Worktrees = append(r.Worktrees, worktree.Worktree{ID: worktree.NewID(at), Repo: "github.com/acme/" + repo,
+			RepoName: repo, Name: name, Path: "/t/" + name + "/" + repo, CreatedAt: at})
+	}
+	return r
+}
+
+func newTaskID() task.ID { return qid.NewOf[qid.Task](time.Now()) }
+
+// createRecords is CreateRecords as ctx's caller, in a transaction of its
+// own.
+func createRecords(st *sqlite.Store, ctx context.Context, r task.NewRecords) (bool, error) {
+	return inTx(st, func(tx sqlite.Tx) (bool, error) { return task.CreateRecords(ctx, tx, r) })
+}
+
+func inTx(st *sqlite.Store, f func(tx sqlite.Tx) (bool, error)) (bool, error) {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	made, err := f(tx)
+	if err != nil {
+		return made, err
+	}
+	return made, tx.Commit()
+}
+
+// mustCreate makes a new task's records as the user.
+func mustCreate(t *testing.T, st *sqlite.Store, r task.NewRecords) task.NewRecords {
+	t.Helper()
+	if made, err := createRecords(st, asUser, r); err != nil || !made {
+		t.Fatalf("CreateRecords %s = %v, made %v; want the task made", r.Name, err, made)
+	}
+	return r
+}
+
+func ids(r task.NewRecords) []worktree.ID {
+	var out []worktree.ID
+	for _, w := range r.Worktrees {
+		out = append(out, w.ID)
+	}
+	return out
+}
+
+func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	folder := filepath.Join(t.TempDir(), "empty")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	none := context.Background()
+	for _, c := range []struct {
+		name string
+		call func() error
+	}{
+		{"CreateRecords of a new task", func() error { _, err := createRecords(st, none, planned("N", "", "backend")); return err }},
+		{"CreateRecords joining a task", func() error { _, err := createRecords(st, none, planned("P", p.TaskID, "frontend")); return err }},
+		{"DeleteRecords", func() error { return task.DeleteRecords(none, st.DB, p.TaskID, ids(p), true) }},
+		{"DeleteRecords of no worktree", func() error { return task.DeleteRecords(none, st.DB, p.TaskID, nil, false) }},
+		{"MakeFolder", func() error { _, err := task.MakeFolder(none, fresh); return err }},
+		{"RemoveFolderIfEmpty", func() error { return task.RemoveFolderIfEmpty(none, p.TaskID, folder) }},
+		{"SetAboutIn", func() error { _, err := task.SetAboutIn(none, st.DB, p.TaskID, "x"); return err }},
+		{"SetArchivedIn", func() error { return task.SetArchivedIn(none, st.DB, p.TaskID, true) }},
+	} {
+		if err := c.call(); !errors.Is(err, check.ErrNoCaller) {
+			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
+		}
+	}
+	if n := count(t, st, "SELECT count(*) FROM task"); n != 1 {
+		t.Errorf("%d tasks, want P alone", n)
+	}
+	if n := count(t, st, "SELECT count(*) FROM worktree WHERE archived = 0"); n != 1 {
+		t.Errorf("%d unarchived worktrees, want P's one", n)
+	}
+	if n := count(t, st, "SELECT count(*) FROM task_member"); n != 1 {
+		t.Errorf("%d member rows, want P's one", n)
+	}
+	if got, err := task.GetTask(st, p.TaskID); err != nil || got.About != "" {
+		t.Errorf("P = %+v, %v; want no outcome line", got, err)
+	}
+	if !exists(folder) || exists(fresh) {
+		t.Errorf("folders: the empty one kept %v, the fresh one made %v; want kept, not made", exists(folder), exists(fresh))
+	}
+}
+
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+// Each service checks its key as the caller in the context.
+func TestTheServicesCheckTheirKeys(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	u := mustCreate(t, st, planned("U", "", "backend"))
+	agent := agentOf(p.TaskID)
+	folder := filepath.Join(t.TempDir(), "empty")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, want string
+		call       func() error
+	}{
+		{"CreateRecords joining U", "agents can't add a repo to that task: it's outside their task and its sub tasks; ask the user",
+			func() error { _, err := createRecords(st, agent, planned("U", u.TaskID, "frontend")); return err }},
+		{"DeleteRecords of a worktree you added to P", "agents can't remove that worktree: their task's agents didn't add it; ask the user",
+			func() error { return task.DeleteRecords(agent, st.DB, p.TaskID, ids(p), false) }},
+		{"DeleteRecords of P itself", "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user",
+			func() error { return task.DeleteRecords(agent, st.DB, p.TaskID, nil, true) }},
+		{"RemoveFolderIfEmpty of P's", "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user",
+			func() error { return task.RemoveFolderIfEmpty(agent, p.TaskID, folder) }},
+		{"SetAboutIn U", "agents can't set another task's outcome line: it belongs to that task's agents; ask the user",
+			func() error { _, err := task.SetAboutIn(agent, st.DB, u.TaskID, "x"); return err }},
+		{"SetArchivedIn P", "agents can't archive a task: it stops every agent in the task; ask the user",
+			func() error { return task.SetArchivedIn(agent, st.DB, p.TaskID, true) }},
+	} {
+		if err := c.call(); err == nil || err.Error() != c.want {
+			t.Errorf("%s as P's agent = %v, want %q", c.name, err, c.want)
+		}
+	}
+	if n := count(t, st, "SELECT count(*) FROM task_member"); n != 2 || !exists(folder) {
+		t.Errorf("a refused service changed something: %d member rows, the folder kept %v", n, exists(folder))
+	}
+}
+
+func TestCreateRecordsMakesANewTaskWithThePlannedIDs(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	c := planned("C", "", "backend", "frontend")
+	c.Parent = p.TaskID
+
+	made, err := createRecords(st, agentOf(p.TaskID, c.TaskID), c)
+	if err != nil || !made {
+		t.Fatalf("CreateRecords C = %v, made %v; want the task made", err, made)
+	}
+	got, err := task.FindTask(st, "C")
+	if err != nil || got.ID != c.TaskID || got.ParentID != p.TaskID || got.Folder != "/t/C" {
+		t.Fatalf("C = %+v, %v; want id %s, parent P, folder /t/C", got, err, c.TaskID)
+	}
+	ms, err := task.Members(st, c.TaskID)
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("C's members = %+v, %v; want backend and frontend", ms, err)
+	}
+	wantBy := worktree.AddedBy{Kind: actor.Agent, TaskID: string(p.TaskID), Pane: "qid::pane:p"}
+	for i, m := range ms {
+		if m.ID != c.Worktrees[i].ID || m.AddedBy != wantBy {
+			t.Errorf("C's %s = id %s, added by %+v; want the planned id %s, added by P's agent", m.RepoName, m.ID, m.AddedBy, c.Worktrees[i].ID)
+		}
+	}
+}
+
+func TestCreateRecordsJoinsTheCheckedTask(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	j := planned("P", p.TaskID, "frontend")
+
+	made, err := createRecords(st, agentOf(p.TaskID), j)
+	if err != nil || made {
+		t.Fatalf("CreateRecords joining P = %v, made %v; want P joined, not made", err, made)
+	}
+	if ms, err := task.Members(st, p.TaskID); err != nil || len(ms) != 2 {
+		t.Errorf("P's members = %+v, %v; want backend and frontend", ms, err)
+	}
+	if n := count(t, st, "SELECT count(*) FROM task"); n != 1 {
+		t.Errorf("%d tasks, want P alone", n)
+	}
+}
+
+// A task of the add's name made, or removed and made again, after the add
+// was planned isn't the one its run locked: the add is refused, whoever
+// asked, and writes nothing. So is a worktree whose name is taken.
+func TestCreateRecordsRefusesATaskMadeMeanwhile(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	const changed = "task 'P' isn't the one wisp checked: it was made or replaced meanwhile; run wisp add again"
+	for _, c := range []struct {
+		name string
+		ctx  context.Context
+		r    task.NewRecords
+		want string
+	}{
+		{"an agent's, planned as a new task", agentOf(p.TaskID), planned("P", "", "frontend"), changed},
+		{"yours, planned as a new task", asUser, planned("P", "", "frontend"), changed},
+		{"planned to join a task that's gone", asUser, planned("P", newTaskID(), "frontend"), changed},
+		{"planned to join a task that's gone, of a name no task has", asUser, planned("Q", newTaskID(), "frontend"),
+			"task 'Q' isn't the one wisp checked: it was made or replaced meanwhile; run wisp add again"},
+		{"a worktree whose name is taken", asUser, planned("P", p.TaskID, "backend"), "worktree 'backend/P' already exists"},
+	} {
+		_, err := createRecords(st, c.ctx, c.r)
+		if err == nil || err.Error() != c.want || errs.CodeOf(err) != errs.Conflict {
+			t.Errorf("%s: CreateRecords = %v (%s), want a conflict: %q", c.name, err, errs.CodeOf(err), c.want)
+		}
+	}
+	if n := count(t, st, "SELECT count(*) FROM task"); n != 1 {
+		t.Errorf("%d tasks, want P alone", n)
+	}
+	if n := count(t, st, "SELECT count(*) FROM worktree"); n != 1 {
+		t.Errorf("%d worktrees, want P's backend alone", n)
+	}
+}
+
+func TestDeleteRecordsUndoesCreateRecords(t *testing.T) {
+	st := testStore(t)
+	n := mustCreate(t, st, planned("N", "", "backend", "frontend"))
+	for range 2 { // undone already is done
+		if err := task.DeleteRecords(asUser, st.DB, n.TaskID, ids(n), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range []string{"task", "worktree", "task_member"} {
+		if c := count(t, st, "SELECT count(*) FROM "+table); c != 0 {
+			t.Errorf("%d %s rows, want none", c, table)
+		}
+	}
+}
+
+// Undoing a join takes only the worktrees it added: the task and its
+// other worktree stay. An agent may undo its own join to its own task.
+func TestDeleteRecordsOfAJoinKeepsTheTask(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	j := planned("P", p.TaskID, "frontend")
+	agent := agentOf(p.TaskID)
+	if _, err := createRecords(st, agent, j); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.DeleteRecords(agent, st.DB, p.TaskID, ids(j), false); err != nil {
+		t.Fatalf("the agent's undo of its join = %v", err)
+	}
+	if ms, err := task.Members(st, p.TaskID); err != nil || len(ms) != 1 || ms[0].RepoName != "backend" {
+		t.Errorf("P's members = %+v, %v; want backend alone", ms, err)
+	}
+	// A task that has another worktree isn't deleted with what an add made.
+	if err := task.DeleteRecords(asUser, st.DB, p.TaskID, nil, true); errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("DeleteRecords of P, which has backend = %v, want a conflict", err)
+	}
+	if n := count(t, st, "SELECT count(*) FROM task"); n != 1 {
+		t.Errorf("%d tasks, want P kept", n)
+	}
+}
+
+func TestMakeFolderAndRemoveFolderIfEmpty(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks", "N")
+	for _, want := range []bool{true, false} {
+		if made, err := task.MakeFolder(asUser, dir); err != nil || made != want {
+			t.Fatalf("MakeFolder = %v, made %v; want made %v", err, made, want)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "BRIEF.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := newTaskID()
+	if err := task.RemoveFolderIfEmpty(asUser, id, dir); err != nil || !exists(dir) {
+		t.Errorf("RemoveFolderIfEmpty of a folder with a file = %v, kept %v; want nil, kept", err, exists(dir))
+	}
+	if err := os.Remove(filepath.Join(dir, "BRIEF.md")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // gone already is done
+		if err := task.RemoveFolderIfEmpty(asUser, id, dir); err != nil || exists(dir) {
+			t.Errorf("RemoveFolderIfEmpty of an empty folder = %v, kept %v; want nil, gone", err, exists(dir))
+		}
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := task.MakeFolder(asUser, file); errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("MakeFolder over a file = %v, want a conflict", err)
+	}
+}
+
+func TestSetAboutInGivesTheOldLine(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	for _, c := range []struct{ set, old string }{{"first", ""}, {"second", "first"}, {"", "second"}} {
+		old, err := task.SetAboutIn(asUser, st.DB, p.TaskID, c.set)
+		if err != nil || old != c.old {
+			t.Errorf("SetAboutIn(%q) = %q, %v; want %q", c.set, old, err, c.old)
+		}
+	}
+	if _, err := task.SetAboutIn(asUser, st.DB, newTaskID(), "x"); errs.CodeOf(err) != errs.NotFound {
+		t.Errorf("SetAboutIn of no task = %v, want not found", err)
+	}
+}
+
+func TestSetArchivedInSetsEveryMemberAndNoOther(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend", "frontend"))
+	mustCreate(t, st, planned("U", "", "backend"))
+	archived := func() int { return count(t, st, "SELECT count(*) FROM worktree WHERE archived = 1") }
+	if err := task.SetArchivedIn(asUser, st.DB, p.TaskID, true); err != nil || archived() != 2 {
+		t.Errorf("SetArchivedIn(P, true) = %v, %d archived; want P's two", err, archived())
+	}
+	if err := task.SetArchivedIn(asUser, st.DB, p.TaskID, false); err != nil || archived() != 0 {
+		t.Errorf("SetArchivedIn(P, false) = %v, %d archived; want none", err, archived())
+	}
+}

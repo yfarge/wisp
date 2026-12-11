@@ -84,7 +84,7 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 				args = append(args, s)
 			}
 			key := args[0] + "/" + args[1]
-			if _, ok := p[key]; !ok {
+			if _, ok := p[key]; !ok && !unlisted[key] {
 				t.Errorf("%s: %s(%q, %q) names no rule in policy.yaml", pos, name, args[0], args[1])
 			}
 			used[key] = true
@@ -101,6 +101,11 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 		}
 	}
 }
+
+// unlisted are the keys a check names that the policy file leaves out on
+// purpose: every caller may do them. Starting a task is in the scope table
+// for every agent (Decision 15).
+var unlisted = map[string]bool{"task/create": true}
 
 // importName is the name f imports path as, or "" when it doesn't.
 func importName(f *ast.File, path string) string {

@@ -61,7 +61,7 @@ func (q *Queries) PortBlockNumbers(ctx context.Context) ([]PortBlockNumbersRow, 
 	return items, nil
 }
 
-const takePortBlock = `-- name: TakePortBlock :exec
+const takePortBlock = `-- name: TakePortBlock :execrows
 INSERT INTO port_block (task_id, number, assigned_at)
 SELECT ?1, (
   SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM port_block)
@@ -77,7 +77,10 @@ type TakePortBlockParams struct {
 
 // WHERE true: SQLite needs a WHERE on an INSERT ... SELECT that has an upsert
 // clause.
-func (q *Queries) TakePortBlock(ctx context.Context, arg TakePortBlockParams) error {
-	_, err := q.db.ExecContext(ctx, takePortBlock, arg.TaskID, arg.AssignedAt)
-	return err
+func (q *Queries) TakePortBlock(ctx context.Context, arg TakePortBlockParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, takePortBlock, arg.TaskID, arg.AssignedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

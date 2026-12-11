@@ -11,6 +11,12 @@
 // or an agent with the task it acted from and its pane. NULL, the zero
 // AddedBy, means not known.
 //
+// service.go holds the services wisp add's workflow calls, each checking
+// the policy first as the caller ctx carries: Record, Checkout (which says
+// what it made, Made), its probe CheckedOut, and Uncheckout, which refuses
+// a worktree with changes or commits and deletes only a branch Checkout
+// made. Insert keeps an id a worktree already has.
+//
 // The SQL is in queries.sql. sqlc turns it into internal/db; after editing
 // queries.sql, run sqlc generate. codec.go reads a row into a Worktree,
 // and writes added_by as JSON.

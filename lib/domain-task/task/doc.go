@@ -12,5 +12,7 @@
 //
 // A task can be marked ready to remove, with why and when (done_reason, done_at). SetDone sets the mark, stamping now when given no time, or clears it with an empty reason; an id that names no task is an error.
 //
+// The services in service.go are what wisp add's workflow calls. Each checks the policy first, as the caller ctx carries, and refuses with no caller (check.ErrNoCaller). CreateRecords writes an add's task (when new, with its planned id), worktrees and members in the caller's transaction, and refuses, for any caller, a task of that name made or replaced since the add was planned; DeleteRecords undoes it. MakeFolder and RemoveFolderIfEmpty make and remove a task's folder; SetAboutIn and SetArchivedIn set its outcome line and archive it in the caller's transaction.
+//
 // Create, CreateInTask, Delete, Rename and Migrate write only the task row, in the caller's transaction. The commands that call them record or delete the worktree (worktree.Insert, Delete, SetPlace) and its member row (members.Add, Remove), create, delete or rename the task's session (session.Create, Delete, Rename), and move the snapshot's pane folders (snapshot.MoveDirs) and each agent's resume folder (agent.MoveResumeDirs), in that same transaction.
 package task

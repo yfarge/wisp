@@ -9,8 +9,9 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// Insert records a worktree in the caller's transaction and fills in its
-// ID. It refuses a name already recorded in the same repo.
+// Insert records a worktree in the caller's transaction, with the id it
+// has, or a new one it fills in. It refuses a name already recorded in the
+// same repo.
 func Insert(tx sqlite.Tx, w *Worktree) error {
 	taken, err := Recorded(tx, w.Repo, w.Name)
 	if err != nil {
@@ -19,7 +20,10 @@ func Insert(tx sqlite.Tx, w *Worktree) error {
 	if taken {
 		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
-	id := NewID(w.CreatedAt)
+	id := w.ID
+	if id == "" {
+		id = NewID(w.CreatedAt)
+	}
 	if err := db.New(tx).InsertWorktree(background, insertParams(id, *w)); err != nil {
 		return err
 	}

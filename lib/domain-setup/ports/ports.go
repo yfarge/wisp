@@ -15,14 +15,16 @@ import (
 var background = context.Background()
 
 // Take is the task's number, giving it the lowest free one first if it has
-// none, in the caller's transaction.
-func Take(tx sqlite.Tx, taskID qid.Qid, now time.Time) (int, error) {
+// none, in the caller's transaction. took says it gave it one now, so the
+// block is this caller's to give back.
+func Take(tx sqlite.Tx, taskID qid.Qid, now time.Time) (number int, took bool, err error) {
 	q := db.New(tx)
-	if err := q.TakePortBlock(background, takeParams(taskID, now)); err != nil {
-		return 0, err
+	rows, err := q.TakePortBlock(background, takeParams(taskID, now))
+	if err != nil {
+		return 0, false, err
 	}
 	n, err := q.PortBlockNumber(background, string(taskID))
-	return int(n), err
+	return int(n), rows > 0, err
 }
 
 // Free gives the task's block back; a task with none is fine.

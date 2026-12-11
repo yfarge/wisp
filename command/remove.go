@@ -1,7 +1,9 @@
 package command
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -245,7 +247,8 @@ const cleanupUsage = "usage: wisp _cleanup <worktree id>… [--delete-branch]"
 // Only wisp remove starts it, once it has checked each worktree against
 // the scope table, so an agent may not run it itself. remove starts it
 // without CLAUDECODE, and says who asked in WISP_REMOVED_BY, which the
-// events record. Anyone can set that, so it is never trusted for more.
+// events record and the services check as. Anyone can set that, so it is
+// never trusted for more: an agent named there may do less than you.
 func RunCleanup(args []string) error {
 	if err := refuseAgent(caller(), "worktree", "cleanup", policycheck.Facts{}); err != nil {
 		return err
@@ -273,6 +276,12 @@ func RunCleanup(args []string) error {
 	by, ok := removedBy()
 	if !ok {
 		by = currentActor(st) // run by hand: whoever runs it
+	} else {
+		// Its scope isn't passed along: an agent's is worked out again, as
+		// a run's is, for the services that check the scope table.
+		if by.Scope, err = runScope(st.DB, by); err != nil {
+			logErr("reading the remove's caller's scope", err) // an empty scope: the agent may act on nothing
+		}
 	}
 	// Named as remove names them, for the log and the message in tmux.
 	names := map[worktree.ID]string{}
@@ -435,7 +444,9 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	}
 	if tmux.SessionExists(sessionName) {
 		if others > 0 {
-			closeRepoWindows(sessionName, ws.RepoName)
+			if err := closeRepoWindows(actor.With(context.Background(), by), ws, sessionName); err != nil {
+				return err
+			}
 		} else if err := tmux.KillSession(sessionName); err != nil {
 			return errs.New(errs.Internal, "failed to kill tmux session: %w", err)
 		}
@@ -563,20 +574,23 @@ func findRepoOf(st *sqlite.Store, ws *task.Worktree) string {
 	return ""
 }
 
-// closeRepoWindows closes a repo's repo:window windows in a task's session.
-func closeRepoWindows(session, repo string) {
-	out, err := tmux.ListWindows(session, "#{window_id}\t#{window_name}")
-	if err != nil {
-		return
+// closeRepoWindows closes w's repo:window windows in its task's session,
+// as ctx's caller (session.CloseRepoWindows). A window that won't close
+// is said and passed over; a refusal stops the remove.
+func closeRepoWindows(ctx context.Context, w *task.Worktree, sessionName string) error {
+	err := session.CloseRepoWindows(ctx, w.TaskID.Qid(), w.ID.Qid(), sessionName, w.RepoName)
+	var refusal *policycheck.Refusal
+	if errors.As(err, &refusal) || errors.Is(err, policycheck.ErrNoCaller) {
+		return err
 	}
-	for _, line := range strings.Split(out, "\n") {
-		id, name, _ := strings.Cut(line, "\t")
-		if isRepoWindow(name, repo) {
-			if err := tmux.KillWindow(id); err != nil {
-				fmt.Printf("wisp: couldn't close window %s: %v\n", name, err)
-			}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range joined.Unwrap() {
+			fmt.Printf("wisp: %v\n", e)
 		}
+	} else if err != nil {
+		fmt.Printf("wisp: %v\n", err)
 	}
+	return nil
 }
 
 // isRepoWindow reports whether a task session's window belongs to a repo:

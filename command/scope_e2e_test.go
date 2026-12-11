@@ -337,7 +337,9 @@ func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 
 // An agent removing the repo whose window it runs in finishes in a
 // detached _cleanup, which has no CLAUDECODE; the event still names the
-// agent, its task and its pane.
+// agent, its task and its pane. _cleanup works out the agent's scope
+// again, so closing the repo's windows, which checks the scope table, is
+// allowed.
 func TestAnAgentRemovesTheRepoItRunsIn(t *testing.T) {
 	s := newSandbox(t, agentShell)
 	s.repo("backend")
@@ -360,6 +362,11 @@ func TestAnAgentRemovesTheRepoItRunsIn(t *testing.T) {
 		t.Fatalf("the remove didn't finish in the background:\n%s", out)
 	}
 	s.waitFor("frontend's record to go", func() bool { return !s.hasRecord(frontend) })
+	for w := range s.windowsOf("feat") {
+		if strings.HasPrefix(w, "frontend:") {
+			t.Errorf("feat's window %s is still open", w)
+		}
+	}
 	got := s.events("worktree_removed", "feat", "frontend")
 	if len(got) != 1 || got[0].Actor.Kind != "agent" || got[0].Actor.Task != "feat" || wsPane == "" || got[0].Actor.Pane != wsPane {
 		t.Errorf("worktree_removed events = %+v, want one by feat's agent in pane %s", got, wsPane)

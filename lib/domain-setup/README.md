@@ -8,7 +8,8 @@ Removing a worktree deletes its runs through `runs.DeleteFor`, before the worktr
 It stores the task's id without interpreting it.
 A run names its worktree by `worktree.ID` and its setup window's pane by `pane.ID`; `setup_run.id` stays an integer.
 Both tables run their statements through sqlc. Each folder holds `queries.sql` (read by sqlc), `internal/db` (generated, never edited) and `codec.go` (rows to values and back).
-The port block is the `port_block` table, taken by runs.Begin at a task's first setup and freed when the task goes.
+The port block is the `port_block` table, taken by runs.Begin at a task's first setup and freed when the task goes. `ports.Take` says whether it took the block, so whoever took it can give it back.
+The services wisp add's workflow calls are in `runs/service.go`. Each checks the policy first, as the caller the context carries, and refuses with no caller (`check.ErrNoCaller`). `runs.BeginIn` (`task/setup`) records a run in the caller's transaction, with its log in `Target.Logs`, and says whether it took the task's block; `runs.DeleteRun` (`worktree/remove`, as the worktree's record says who added it) deletes that run and its log, and gives the block back when the run took it.
 `ports.Number` and `ports.Numbers` read it; `ports.Block` is the one place a number becomes its ports (20000 + 10 × number, and the 9 after it).
 Where setup stands is `runs.StateFrom` (not run, succeeded, failed, running or died), and staleness is `runs.StaleFrom`; both are pure, over what was read (`runs.Probe`).
 `runs.StateOf` reads one worktree and calls `runs.StateFrom`; `runs.LatestFor` and `runs.LatestSuccessFor` read many worktrees' runs at once.

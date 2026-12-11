@@ -1,0 +1,178 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"wisp/lib/common/actor"
+	"wisp/lib/common/probe"
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/domain-platform-policy/check"
+	"wisp/lib/gateway/tmux"
+)
+
+var (
+	worktree1 = qid.Qid(qidtest.ID[qid.Worktree](1))
+
+	asUser = actor.With(context.Background(), actor.Actor{Kind: actor.User})
+	// asAgentOfT1 is task1's agent, whose scope is task1 alone.
+	asAgentOfT1 = actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(task1),
+		Scope: actor.Scope{Tasks: []string{string(task1)}}})
+)
+
+// windowNames lists a running session's window names, in order.
+func windowNames(t *testing.T, name string) []string {
+	t.Helper()
+	running, err := Running()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, w := range running[name] {
+		names = append(names, w.Name)
+	}
+	return names
+}
+
+// taskSession starts a session called name with an agent window and two
+// windows each of backend and frontend.
+func taskSession(t *testing.T, name string) {
+	t.Helper()
+	newSession(t, name, "agent")
+	for _, w := range []string{"backend:terminal", "frontend:terminal", "backend:server", "frontend:server"} {
+		if _, err := tmux.NewWindow(name, w, t.TempDir(), "#{window_id}"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
+	sandboxServer(t)
+	st := testStore(t)
+	if _, err := Create(st.DB, task2, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	taskSession(t, "ENG-1")
+	windows := windowNames(t, "ENG-1")
+	for _, c := range []struct {
+		name string
+		call func(context.Context) error
+	}{
+		{"CreateRecord", func(ctx context.Context) error { return CreateRecord(ctx, st.DB, task1, "ENG-1") }},
+		{"DeleteRecord", func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, task2) }},
+		{"Stop", func(ctx context.Context) error { return Stop(ctx, task1, "ENG-1") }},
+		{"CloseRepoWindows", func(ctx context.Context) error {
+			return CloseRepoWindows(ctx, task1, worktree1, "ENG-1", "backend")
+		}},
+	} {
+		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
+			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
+		}
+	}
+	if all, err := All(st); err != nil || len(all) != 1 || all[0].ID != task2 {
+		t.Errorf("sessions = %+v, %v; want task2's alone, as it was", all, err)
+	}
+	if got := windowNames(t, "ENG-1"); !slices.Equal(got, windows) {
+		t.Errorf("ENG-1's windows = %q, want %q, as they were", got, windows)
+	}
+}
+
+// Each service checks its key as the caller in the context: an agent may
+// not stop its own task's session, delete its record, or close windows
+// in a task outside its scope.
+func TestTheServicesCheckTheirKeys(t *testing.T) {
+	sandboxServer(t)
+	st := testStore(t)
+	if _, err := Create(st.DB, task1, "ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	taskSession(t, "ENG-1")
+	for _, c := range []struct {
+		name, want string
+		call       func(context.Context) error
+	}{
+		{"Stop", "agents can't stop that task's session: it stops every agent in the task; ask the user",
+			func(ctx context.Context) error { return Stop(ctx, task1, "ENG-1") }},
+		{"DeleteRecord", "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user",
+			func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, task1) }},
+		{"CloseRepoWindows", "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user",
+			func(ctx context.Context) error { return CloseRepoWindows(ctx, task2, worktree1, "ENG-1", "backend") }},
+	} {
+		if err := c.call(asAgentOfT1); err == nil || err.Error() != c.want {
+			t.Errorf("%s as task1's agent = %v, want %q", c.name, err, c.want)
+		}
+	}
+	if s, err := Get(st, task1); err != nil || s.ID != task1 || !tmux.SessionExists("ENG-1") || len(windowNames(t, "ENG-1")) != 5 {
+		t.Errorf("a refused service changed something: session %+v (%v), running %v", s, err, tmux.SessionExists("ENG-1"))
+	}
+	// It may close windows of a worktree its task added, in its own task.
+	if err := CloseRepoWindows(asAgentOfT1, task1, worktree1, "ENG-1", "backend"); err != nil {
+		t.Errorf("CloseRepoWindows in its own task = %v, want nil", err)
+	}
+}
+
+func TestCreateAndDeleteRecord(t *testing.T) {
+	st := testStore(t)
+	if err := CreateRecord(asUser, st.DB, task1, "ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Get(st, task1); err != nil || s != (Session{ID: task1, Key: task1, Name: "ENG-1"}) {
+		t.Errorf("Get after CreateRecord = %+v, %v", s, err)
+	}
+	for range 2 { // deleting one already gone is done
+		if err := DeleteRecord(asUser, st.DB, task1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := Get(st, task1); err != nil || s != (Session{}) {
+		t.Errorf("Get after DeleteRecord = %+v, %v; want none", s, err)
+	}
+}
+
+func TestStopEndsTheSession(t *testing.T) {
+	sandboxServer(t)
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "ENG-1", Window: "agent", Dir: t.TempDir(), Format: "#{window_id}"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tmux.KillSession("ENG-1") }) // when Stop didn't
+	// other keeps the server up, and Stop leaves it alone.
+	newSession(t, "other", "x")
+	if got := IsRunning("ENG-1"); got != probe.Happened {
+		t.Errorf("IsRunning before Stop = %s, want happened", got)
+	}
+	if err := Stop(asUser, task1, "ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	if tmux.SessionExists("ENG-1") || !tmux.SessionExists("other") {
+		t.Errorf("after Stop: ENG-1 running %v, other running %v; want only other", tmux.SessionExists("ENG-1"), tmux.SessionExists("other"))
+	}
+	if got := IsRunning("ENG-1"); got != probe.NotHappened {
+		t.Errorf("IsRunning after Stop = %s, want not happened", got)
+	}
+	if err := Stop(asUser, task1, "ENG-1"); err != nil {
+		t.Errorf("Stop of a session not running = %v, want nil", err)
+	}
+}
+
+func TestIsRunningWithNoServer(t *testing.T) {
+	if got := IsRunning("ENG-1"); got != probe.NotHappened {
+		t.Errorf("IsRunning with no server = %s, want not happened", got)
+	}
+}
+
+func TestCloseRepoWindowsClosesOnlyThatRepos(t *testing.T) {
+	sandboxServer(t)
+	taskSession(t, "ENG-1")
+	if err := CloseRepoWindows(asUser, task1, worktree1, "ENG-1", "backend"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := windowNames(t, "ENG-1"), []string{"agent", "frontend:terminal", "frontend:server"}; !slices.Equal(got, want) {
+		t.Errorf("windows = %q, want %q", got, want)
+	}
+	if err := CloseRepoWindows(asUser, task1, worktree1, "no-such-session", "backend"); err != nil {
+		t.Errorf("CloseRepoWindows in a session not running = %v, want nil", err)
+	}
+}
