@@ -21,9 +21,19 @@ func TestCodecTaskRoundTrips(t *testing.T) {
 	q := db.New(st.DB)
 	created := time.Date(2026, 3, 12, 10, 0, 0, 123456789, time.UTC)
 
-	every := Task{ID: qidtest.ID[qid.Task](1), Name: "ENG-1", Folder: "/tasks/ENG-1", About: "ship it", Number: 7}
+	parent := qidtest.ID[qid.Task](9)
+	if err := q.InsertTask(background, insertParams(parent, "PARENT", "/tasks/PARENT", created, "")); err != nil {
+		t.Fatal(err)
+	}
+	doneAt := time.Date(2026, 4, 1, 8, 30, 0, 5, time.UTC)
+
+	every := Task{
+		ID: qidtest.ID[qid.Task](1), Name: "ENG-1", Folder: "/tasks/ENG-1", About: "ship it", Number: 7,
+		ParentID: parent, DoneReason: "merged", DoneAt: doneAt,
+	}
 	everyMigrate := MigrateState{Rebuild: true, Finish: true, Name: "ENG-2"}
-	// Every nullable column NULL: no outcome line, no migrate name.
+	// Every nullable column NULL: no outcome line, no migrate name, no parent,
+	// no done mark.
 	none := Task{ID: qidtest.ID[qid.Task](2), Name: "ENG-3", Folder: "/tasks/ENG-3"}
 
 	for name, c := range map[string]struct {
@@ -31,11 +41,16 @@ func TestCodecTaskRoundTrips(t *testing.T) {
 		migrate MigrateState
 	}{"every column set": {every, everyMigrate}, "every nullable column NULL": {none, MigrateState{}}} {
 		want := c.task
-		if err := q.InsertTask(background, insertParams(want.ID, want.Name, want.Folder, created)); err != nil {
+		if err := q.InsertTask(background, insertParams(want.ID, want.Name, want.Folder, created, want.ParentID)); err != nil {
 			t.Fatal(err)
 		}
 		if err := q.SetAbout(background, aboutParams(want.ID, want.About)); err != nil {
 			t.Fatal(err)
+		}
+		if want.DoneReason != "" {
+			if err := q.SetDone(background, doneParams(want.ID, want.DoneReason, want.DoneAt)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		// A task never given a migrate name keeps NULL; SetMigrateName("") would
 		// write '' (see TestSetMigrateNameStoresAnEmptyNameAsText).
@@ -81,9 +96,9 @@ func TestCodecTaskRoundTrips(t *testing.T) {
 		}
 
 		var displayID, stamp string
-		var about, migrateName sql.NullString
-		if err := st.DB.QueryRow("SELECT display_id, created_at, about, migrate_name FROM task WHERE id = ?", string(want.ID)).
-			Scan(&displayID, &stamp, &about, &migrateName); err != nil {
+		var about, migrateName, parentID, doneReason, doneAtText sql.NullString
+		if err := st.DB.QueryRow("SELECT display_id, created_at, about, migrate_name, parent_id, done_reason, done_at FROM task WHERE id = ?", string(want.ID)).
+			Scan(&displayID, &stamp, &about, &migrateName, &parentID, &doneReason, &doneAtText); err != nil {
 			t.Fatal(err)
 		}
 		if displayID != want.ID.DisplayID() || stamp != sqlite.Stamp(created) {
@@ -91,6 +106,9 @@ func TestCodecTaskRoundTrips(t *testing.T) {
 		}
 		if about.Valid != (want.About != "") || migrateName.Valid != (c.migrate.Name != "") {
 			t.Errorf("%s: about, migrate_name = %+v, %+v; want NULL exactly when empty", name, about, migrateName)
+		}
+		if parentID.Valid != (want.ParentID != "") || doneReason.Valid != (want.DoneReason != "") || doneAtText.Valid != !want.DoneAt.IsZero() {
+			t.Errorf("%s: parent_id, done_reason, done_at = %+v, %+v, %+v; want NULL exactly when empty or zero", name, parentID, doneReason, doneAtText)
 		}
 	}
 }

@@ -19,6 +19,7 @@ graph TD
   subgraph " "
   config
   members
+  subtasks --> members
   subtasks --> task
   task --> members
   end

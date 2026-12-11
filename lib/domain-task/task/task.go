@@ -93,7 +93,7 @@ func (w *Worktree) WorktreeRow() worktree.Worktree {
 // member row (members.Add) and the task's session in the same
 // transaction.
 func Create(tx sqlite.Execer, name, folder string, createdAt time.Time) (taskID ID, err error) {
-	taskID, err = insert(tx, name, folder, createdAt)
+	taskID, err = insert(tx, name, folder, createdAt, "")
 	if err != nil {
 		return "", fmt.Errorf("task '%s': %w", name, err)
 	}
@@ -102,9 +102,9 @@ func Create(tx sqlite.Execer, name, folder string, createdAt time.Time) (taskID 
 
 // insert records a task with a new qid of createdAt's time, and that qid's
 // display id.
-func insert(tx sqlite.Execer, name, folder string, createdAt time.Time) (ID, error) {
+func insert(tx sqlite.Execer, name, folder string, createdAt time.Time, parent ID) (ID, error) {
 	id := qid.NewOf[qid.Task](createdAt)
-	if err := db.New(tx).InsertTask(background, insertParams(id, name, folder, createdAt)); err != nil {
+	if err := db.New(tx).InsertTask(background, insertParams(id, name, folder, createdAt, parent)); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -115,11 +115,22 @@ func insert(tx sqlite.Execer, name, folder string, createdAt time.Time) (ID, err
 // caller's transaction. A task is as old as its first worktree: newTask
 // says it was made now, and the caller creates its session with it. The
 // caller records the worktree and its member row in the same transaction.
-func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time) (taskID ID, newTask bool, err error) {
+// parent ("" for none) is recorded only when the task is made now; a parent
+// that isn't a task is an error.
+func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time, parent ID) (taskID ID, newTask bool, err error) {
 	r, err := db.New(tx).TaskNamed(background, name)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		taskID, err = insert(tx, name, folder, createdAt)
+		if parent != "" {
+			n, err := db.New(tx).TaskExists(background, string(parent))
+			if err != nil {
+				return "", false, err
+			}
+			if n == 0 {
+				return "", false, fmt.Errorf("parent task %q doesn't exist", parent)
+			}
+		}
+		taskID, err = insert(tx, name, folder, createdAt, parent)
 		if err != nil {
 			return "", false, err
 		}

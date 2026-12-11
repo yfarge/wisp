@@ -64,7 +64,7 @@ func (q *Queries) FinishMigrate(ctx context.Context, id string) error {
 }
 
 const insertTask = `-- name: InsertTask :exec
-INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?)
+INSERT INTO task (id, display_id, name, folder, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?)
 `
 
 type InsertTaskParams struct {
@@ -73,6 +73,7 @@ type InsertTaskParams struct {
 	Name      string
 	Folder    string
 	CreatedAt string
+	ParentID  sql.NullString
 }
 
 func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
@@ -82,6 +83,7 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 		arg.Name,
 		arg.Folder,
 		arg.CreatedAt,
+		arg.ParentID,
 	)
 	return err
 }
@@ -147,6 +149,22 @@ func (q *Queries) SetAbout(ctx context.Context, arg SetAboutParams) error {
 	return err
 }
 
+const setDone = `-- name: SetDone :exec
+UPDATE task SET done_reason = ?1, done_at = ?2 WHERE id = ?3
+`
+
+type SetDoneParams struct {
+	DoneReason sql.NullString
+	DoneAt     sql.NullString
+	ID         string
+}
+
+// A NULL reason and time clear the done mark.
+func (q *Queries) SetDone(ctx context.Context, arg SetDoneParams) error {
+	_, err := q.db.ExecContext(ctx, setDone, arg.DoneReason, arg.DoneAt, arg.ID)
+	return err
+}
+
 const setMigrateName = `-- name: SetMigrateName :exec
 UPDATE task SET migrate_name = ?1 WHERE id = ?2
 `
@@ -168,6 +186,17 @@ UPDATE task SET migrate_rebuild = 1 WHERE id = ?1
 func (q *Queries) SetMigrateRebuild(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, setMigrateRebuild, id)
 	return err
+}
+
+const taskExists = `-- name: TaskExists :one
+SELECT COUNT(*) FROM task WHERE id = ?1
+`
+
+func (q *Queries) TaskExists(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, taskExists, id)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const taskIDByDisplayID = `-- name: TaskIDByDisplayID :one
@@ -213,8 +242,40 @@ func (q *Queries) TaskNamed(ctx context.Context, name string) (TaskNamedRow, err
 	return i, err
 }
 
+const taskParents = `-- name: TaskParents :many
+SELECT id, parent_id FROM task WHERE parent_id IS NOT NULL
+`
+
+type TaskParentsRow struct {
+	ID       string
+	ParentID sql.NullString
+}
+
+func (q *Queries) TaskParents(ctx context.Context) ([]TaskParentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, taskParents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskParentsRow{}
+	for rows.Next() {
+		var i TaskParentsRow
+		if err := rows.Scan(&i.ID, &i.ParentID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const tasksWithNumber = `-- name: TasksWithNumber :many
-SELECT id, name, folder, about,
+SELECT id, name, folder, about, parent_id, done_reason, done_at,
   CAST(COALESCE((SELECT number FROM port_block WHERE port_block.task_id = task.id), 0) AS INTEGER) AS number
 FROM task
 WHERE (id = ?1 OR ?1 IS NULL)
@@ -227,11 +288,14 @@ type TasksWithNumberParams struct {
 }
 
 type TasksWithNumberRow struct {
-	ID     string
-	Name   string
-	Folder string
-	About  sql.NullString
-	Number int64
+	ID         string
+	Name       string
+	Folder     string
+	About      sql.NullString
+	ParentID   sql.NullString
+	DoneReason sql.NullString
+	DoneAt     sql.NullString
+	Number     int64
 }
 
 // A task's number is read from ports' table, port_block, until the composer
@@ -252,6 +316,9 @@ func (q *Queries) TasksWithNumber(ctx context.Context, arg TasksWithNumberParams
 			&i.Name,
 			&i.Folder,
 			&i.About,
+			&i.ParentID,
+			&i.DoneReason,
+			&i.DoneAt,
 			&i.Number,
 		); err != nil {
 			return nil, err

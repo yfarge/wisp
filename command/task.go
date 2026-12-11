@@ -193,7 +193,7 @@ func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
 	} else if taken {
 		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
-	taskID, newTask, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt)
+	taskID, newTask, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt, "")
 	if err != nil {
 		return err
 	}

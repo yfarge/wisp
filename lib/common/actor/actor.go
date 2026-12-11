@@ -11,3 +11,7 @@ const (
 	User  = "user"
 	Agent = "agent"
 )
+
+// Scope is the tasks and worktrees an agent may act on: its own task, the
+// sub tasks under it, and their worktrees. Both hold ids.
+type Scope struct{ Tasks, Worktrees []string }

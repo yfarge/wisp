@@ -1,16 +1,26 @@
 -- name: InsertTask :exec
-INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?);
+INSERT INTO task (id, display_id, name, folder, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?);
 
 -- A task's number is read from ports' table, port_block, until the composer
 -- (stage 5). id and name are optional filters: with neither it reads every
 -- task. Each is written col = narg before narg IS NULL, so sqlc types the
 -- parameter from the column.
 -- name: TasksWithNumber :many
-SELECT id, name, folder, about,
+SELECT id, name, folder, about, parent_id, done_reason, done_at,
   CAST(COALESCE((SELECT number FROM port_block WHERE port_block.task_id = task.id), 0) AS INTEGER) AS number
 FROM task
 WHERE (id = sqlc.narg(id) OR sqlc.narg(id) IS NULL)
   AND (name = sqlc.narg(name) OR sqlc.narg(name) IS NULL);
+
+-- name: TaskExists :one
+SELECT COUNT(*) FROM task WHERE id = sqlc.arg(id);
+
+-- name: TaskParents :many
+SELECT id, parent_id FROM task WHERE parent_id IS NOT NULL;
+
+-- A NULL reason and time clear the done mark.
+-- name: SetDone :exec
+UPDATE task SET done_reason = sqlc.arg(done_reason), done_at = sqlc.arg(done_at) WHERE id = sqlc.arg(id);
 
 -- name: TaskNamed :one
 SELECT id, folder FROM task WHERE name = sqlc.arg(name);
