@@ -91,7 +91,7 @@ The backend reaches the deps at fixed `localhost` addresses from a committed `.e
   - `createdb -T` is the CLI form.
   - Teardown is `DROP DATABASE IF EXISTS … WITH (FORCE)`. FORCE "attempt[s] to terminate all existing connections" ([DROP DATABASE](https://www.postgresql.org/docs/current/sql-dropdatabase.html)). That it was added in PG13 is from memory, not from that page, but local is 16.8 anyway.
 - **Schema per worktree.** Possible because the app reads `?schema=` from the URL. But there's no schema-level template copy in Postgres, so it would need migrate plus seed every time. A database per worktree is simpler.
-- **Containers per worktree** (Compose project per slot, as Open Food Facts does; worktrunk's DB recipe). This gives full isolation of the shared services. But the dev-containers Compose file pins `container_name` and fixed host ports, the stack is heavy (two services alone are capped at 8 GB), and a private registry login is needed. It isn't cheap here.
+- **Containers per worktree** (Compose project per slot, as Open Food Facts does; worktrunk's DB recipe). This gives full isolation of the shared services. But the shared dev containers' Compose file pins `container_name` and fixed host ports, the stack is heavy (two services alone are capped at 8 GB), and a private registry login is needed. It isn't cheap here.
 
 ## Recommended scheme: two worktrees per repo
 
@@ -108,7 +108,7 @@ Offset = `10 × slot`. A block of 10, like Conductor's, leaves room for later po
 | frontend Vite | today's port | + 10 | + 20 |
 | Storybook | today's port | + 10 | + 20 |
 
-None of these overlap the dev-containers ports for slots 1–9.
+None of these overlap the shared dev containers' ports for slots 1–9.
 
 ### Database
 

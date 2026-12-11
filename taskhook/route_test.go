@@ -78,11 +78,11 @@ func TestTargetsBashFromARepoAddsTheReposItNamesAsAPath(t *testing.T) {
 		"cd ../backend && echo 'select 1' | ./scripts/db_shell.sh": {"frontend", "backend"},
 		"../backend/scripts/db_shell_write.sh":                     {"frontend", "backend"},
 		"/tasks/feat/backend/scripts/db_shell_write.sh":            {"frontend", "backend"},
-		"cat /tasks/feat/backend/go.mod":                                         {"frontend", "backend"},
-		"pushd .. && ls backend/lib":                                             {"frontend", "backend"},
-		"pnpm test":                                                              {"frontend"},
-		"echo ../backendish backend":                                             {"frontend"},
-		"ls ../backend2 /tasks/feat/backends/x":                                  {"frontend"},
+		"cat /tasks/feat/backend/go.mod":                           {"frontend", "backend"},
+		"pushd .. && ls backend/lib":                               {"frontend", "backend"},
+		"pnpm test":                                                {"frontend"},
+		"echo ../backendish backend":                               {"frontend"},
+		"ls ../backend2 /tasks/feat/backends/x":                    {"frontend"},
 		"cat ~/work/backend/scripts/db_shell_write.sh":             {"frontend"},
 	}
 	for cmd, want := range cases {
@@ -102,7 +102,7 @@ func TestTargetsBashFromTheTaskFolderByNamedFolders(t *testing.T) {
 		"go test ./...;(cd backend; make)":         {"backend"},
 		"diff --from-file=backend/a frontend/a":    {"backend", "frontend"},
 		"cat /tasks/feat/frontend/package.json":    {"frontend"},
-		"cd backend && ./scripts/db_shell.sh":     {"backend"},
+		"cd backend && ./scripts/db_shell.sh":      {"backend"},
 		"ls":                                       nil,
 		"ls backend2 src/backend ../backend":       nil,
 		"echo hi > notes.txt && git -C . status":   nil,
@@ -472,8 +472,8 @@ func TestRouteAllowsByTheTargetReposRules(t *testing.T) {
 		{Name: "tools", Dir: "/tasks/feat/tools"},
 	}
 	f := &fakeRepos{settings: map[string]string{
-		"/tasks/feat/backend":    `{"permissions": {"allow": ["Bash(pnpm test:*)"], "deny": ["Bash(rm *)"]}}`,
-		"/tasks/feat/tools": `{"permissions": {"allow": ["Bash(sqlfluff lint:*)", "Bash(rm tmp/*)"]}}`,
+		"/tasks/feat/backend": `{"permissions": {"allow": ["Bash(pnpm test:*)"], "deny": ["Bash(rm *)"]}}`,
+		"/tasks/feat/tools":   `{"permissions": {"allow": ["Bash(sqlfluff lint:*)", "Bash(rm tmp/*)"]}}`,
 	}}
 	route := func(command, cwd string) Result {
 		t.Helper()

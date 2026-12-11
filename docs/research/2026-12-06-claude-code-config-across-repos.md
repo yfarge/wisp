@@ -40,7 +40,7 @@ The docs give the rule behind the table:
 
 ### What this means for three work repos
 
-None of the three repos has `.mcp.json`, `.claude/commands/` or `.claude/agents/`, so a parent folder loses only **hooks and permission rules**. Everything else arrives on demand: the long `CLAUDE.md` files, server's nested `CLAUDE.md` files, tools's `rules/`, and dozens of skills in two repos.
+None of the three repos has `.mcp.json`, `.claude/commands/` or `.claude/agents/`, so a parent folder loses only **hooks and permission rules**. Everything else arrives on demand: the long `CLAUDE.md` files, server's nested `CLAUDE.md` files, the tools repo's `rules/`, and dozens of skills in two repos.
 
 | Repo | Hooks lost at a parent folder | Permission rules lost |
 |---|---|---|

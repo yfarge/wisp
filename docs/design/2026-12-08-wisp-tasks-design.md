@@ -4,9 +4,9 @@
 
 ## Why
 
-An agent working on something often discovers it needs another repo: a backend change needs a frontend change, or a tools model. Today it can't get one. It runs in a lone workspace (`backend/ENG-1`) or a task folder that isn't a repo, `wisp add` can't find the other repo from there, a lone workspace can't become a task, and `wisp add` would switch the user's terminal. So the user stops and does it by hand.
+An agent working on something often discovers it needs another repo: a backend change needs a frontend change, or a model in the tools repo. Today it can't get one. It runs in a lone workspace (`backend/ENG-1`) or a task folder that isn't a repo, `wisp add` can't find the other repo from there, a lone workspace can't become a task, and `wisp add` would switch the user's terminal. So the user stops and does it by hand.
 
-A second pain: an agent working across several worktrees is blocked by the hooks of the folder it started in. Backend's TypeScript rules judge frontend files; tools's SQL and worktree checks block backend commands. The rules are right for their repo and wrong everywhere else.
+A second pain: an agent working across several worktrees is blocked by the hooks of the folder it started in. Backend's TypeScript rules judge frontend files; the tools repo's SQL and worktree checks block backend commands. The rules are right for their repo and wrong everywhere else.
 
 A third: a task's name is usually a ticket number. It scopes the task to an outcome, but the picker doesn't say what that outcome is, so the user has to open the task to find out.
 

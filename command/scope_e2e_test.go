@@ -121,7 +121,7 @@ func TestAnAgentArchivesRenamesAndResumesOnlyItsSubTasks(t *testing.T) {
 		out, err := s.asAgentIn(agent, "", nil, c.args...)
 		refused(t, c.args, out, err, c.want)
 	}
-	if fmt.Sprint(s.reposOf("P"), s.reposOf("U")) != "[backend tools frontend] [backend frontend]" {
+	if fmt.Sprint(s.reposOf("P"), s.reposOf("U")) != "[backend frontend tools] [backend frontend]" {
 		t.Errorf("P's repos = %v and U's = %v, want them as they were", s.reposOf("P"), s.reposOf("U"))
 	}
 
@@ -173,7 +173,7 @@ func TestAnAgentRemovesWorktreesByTheScopeTable(t *testing.T) {
 			t.Errorf("P's agent's wisp %v: %v\n%s", c.args, err, out)
 		}
 	}
-	for name, want := range map[string]string{"P": "[tools frontend]", "C": "[]", "U": "[backend frontend]"} {
+	for name, want := range map[string]string{"P": "[frontend tools]", "C": "[]", "U": "[backend frontend]"} {
 		if got := s.reposOf(name); fmt.Sprint(got) != want {
 			t.Errorf("%s's repos = %v, want %s", name, got, want)
 		}
@@ -200,8 +200,8 @@ func TestAnAgentAddsReposAndRerunsSetupOnlyInScope(t *testing.T) {
 	if out, err := s.asAgentIn(agent, "", nil, "add", "C", "--repos", "tools", "--no-attach"); err != nil {
 		t.Fatalf("P's agent's wisp add C --repos tools: %v\n%s", err, out)
 	}
-	if got := s.reposOf("C"); fmt.Sprint(got) != "[backend tools frontend]" {
-		t.Errorf("C's repos = %v, want backend, tools and frontend", got)
+	if got := s.reposOf("C"); fmt.Sprint(got) != "[backend frontend tools]" {
+		t.Errorf("C's repos = %v, want backend, frontend and tools", got)
 	}
 	s.waitForSetups("C", "tools")
 	before := s.setupRunsOf("C")
