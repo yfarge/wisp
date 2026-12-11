@@ -84,6 +84,11 @@ func infoOf(it view.Item) string {
 
 // info names a task's parent and its direct sub tasks, and nothing for a
 // task with neither.
+//
+// This and the next three tests render built Items. Assemble's
+// TestSubTasksAreDirectAndNamed works out Parent and SubTasks; the golden
+// file's info P and info Q, and TestInfoShowsTheMarkBeforeParentAndSubTasks,
+// run them end to end.
 func TestInfoListsParentAndSubTasks(t *testing.T) {
 	out := infoOf(view.Item{Name: "C", ParentID: "p1", Parent: "P", SubTasks: []string{"D"}})
 	if !reflect.DeepEqual(rowsKeyed(out, "parent"), []string{"P"}) || !reflect.DeepEqual(rowsKeyed(out, "sub task"), []string{"D"}) {
@@ -99,6 +104,7 @@ func TestInfoListsParentAndSubTasks(t *testing.T) {
 }
 
 // A task with no parent and no sub tasks shows the rows it always did.
+// The golden file's info S runs such a task end to end.
 func TestInfoOfAPlainTaskHasNoParentOrSubTaskRows(t *testing.T) {
 	out := infoOf(view.Item{
 		Name: "U", Session: "U", Folder: "/w/U", SubTasks: []string{}, Live: true,
@@ -112,7 +118,9 @@ func TestInfoOfAPlainTaskHasNoParentOrSubTaskRows(t *testing.T) {
 }
 
 // A sub task whose parent was removed keeps no parent: Assemble gives its
-// parent's name as "", and info shows no parent row.
+// parent's name as "", and info shows no parent row. Removing the parent
+// clears the link (TestRemovingAParentLeavesItsSubTasks), and Assemble
+// ignores a parent id that names no task (TestSubTasksAreDirectAndNamed).
 func TestInfoOfASubTaskWhoseParentWasRemoved(t *testing.T) {
 	out := infoOf(view.Item{Name: "C", ParentID: "gone"})
 	if got := rowsKeyed(out, "parent"); got != nil || strings.Contains(out, "wisp:") {
@@ -124,6 +132,8 @@ func TestInfoOfASubTaskWhoseParentWasRemoved(t *testing.T) {
 }
 
 // An archived parent or sub task is still a task: info names it.
+// TestInfoShowsTheMarkBeforeParentAndSubTasks archives a sub task end to
+// end.
 func TestInfoNamesAnArchivedParentAndSubTask(t *testing.T) {
 	if out := infoOf(view.Item{Name: "C", ParentID: "p1", Parent: "P"}); !hasRow(out, "parent", "P") {
 		t.Errorf("wisp info C with P archived:\n%s\nwant a parent P row", out)
