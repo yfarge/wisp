@@ -100,8 +100,9 @@ func runScope(q sqlite.Tx, a actor.Actor) (actor.Scope, error) {
 	return subtasks.Scope(q, id)
 }
 
-// startRun starts a run as by, unowned: execute it at once (runForeground
-// or handOff), since until then it reads as interrupted. b.Env, when nil,
+// startRun starts a run as by, owned by this process: execute it here
+// (runForeground) or hand it off (handOff), since once this process stops
+// it reads as interrupted. b.Env, when nil,
 // is this process's environment. A held lock is Decision 12's and 14's:
 // an interrupted holder is finished first, in resumeInChild, when by is
 // the user or the holder's own caller, and is a conflict otherwise; a
@@ -197,15 +198,23 @@ func relaySignals(in <-chan os.Signal, out chan<- run.Signal, done <-chan struct
 //nolint:unused // handOff's; see there
 func runsLog() string { return stateLog("runs.log") }
 
+// spawnRun is how handOff spawns `wisp _run`: spawnDetached, which a test
+// replaces so it never starts the test binary.
+var spawnRun = spawnDetached
+
 // handOff spawns `wisp _run <id> --detached` in a session of its own, with
 // the run's environment, its secrets and CLAUDECODE as ResumeEnv gives
-// them, its output appended to runs.log. A run it fails to spawn reads as
-// interrupted, and the next command finishes it.
+// them, its output appended to runs.log. It first releases the run, which
+// this process owns from Start, so the child may claim it. A run it fails
+// to spawn reads as interrupted, and the next command finishes it.
 //
 //nolint:unused // remove, archive and migrate hand off from Tasks 117, 119 and 120; until then only a test build's _test-run does
-func handOff(r run.Run) error {
+func handOff(e *run.Engine, r run.Run) error {
+	if err := e.Release(r.ID); err != nil {
+		return err
+	}
 	env := run.ResumeEnv(r.Env, os.Environ())
-	if err := spawnDetached([]string{"_run", string(r.ID), "--detached"}, env, runsLog()); err != nil {
+	if err := spawnRun([]string{"_run", string(r.ID), "--detached"}, env, runsLog()); err != nil {
 		return errs.New(errs.Internal, "starting the %s of %s in the background: %w", r.Workflow, r.Task, err)
 	}
 	fmt.Printf("wisp: finishing in the background (log: %s)\n", runsLog())

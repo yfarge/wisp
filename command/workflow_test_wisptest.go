@@ -123,12 +123,12 @@ func runTestRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	if off {
-		return handOff(r)
-	}
 	e, err := newEngine(st, cfg, os.Stderr)
 	if err != nil {
 		return err
+	}
+	if off {
+		return handOff(e, r)
 	}
 	_, err = runForeground(ctx, e, r.ID)
 	return err

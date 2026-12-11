@@ -151,6 +151,37 @@ func (e *Engine) Abandon(ctx context.Context, id ID) (Run, error) {
 	return x.result(x.end(Failed, errors.New("abandoned"), nil))
 }
 
+// Release leaves a run this process owns with no owner, in its state and
+// keeping its lock, so another process may claim it: what a hand-off does
+// before it spawns the process that runs the run. A run this process
+// doesn't own, or one that changed since it was read (the write carries
+// its epoch), is a conflict and stays as it is.
+func (e *Engine) Release(id ID) error {
+	r, err := Get(e.st.DB, id)
+	if err != nil {
+		return err
+	}
+	if ended(r) {
+		return endedError(r)
+	}
+	if r.Owner == (Owner{}) || r.Owner != e.o.Self {
+		return errs.New(errs.Conflict, "run %s isn't this process's to release", r.DisplayID)
+	}
+	tx, err := e.st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	ok, err := release(tx, id, r.Epoch, e.o.Now())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errs.New(errs.Conflict, "run %s changed while wisp released it", r.DisplayID)
+	}
+	return tx.Commit()
+}
+
 // ended reports whether r is in an end state.
 func ended(r Run) bool {
 	return r.State == Completed || r.State == Cancelled || r.State == Failed

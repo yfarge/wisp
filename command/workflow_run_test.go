@@ -71,9 +71,9 @@ func storeAndConfig(t *testing.T) (*sqlite.Store, *config.Config) {
 	return st, cfg
 }
 
-// A run nobody executes has no owner: it reads as interrupted. Only the
-// user or its own caller may finish it (Decision 12); anyone else gets a
-// conflict naming who started it, and the run is left as it is.
+// A run whose owner stopped before it finished reads as interrupted. Only
+// the user or its own caller may finish it (Decision 12); anyone else gets
+// a conflict naming who started it, and the run is left as it is.
 func TestStartRunLeavesAnotherCallersInterruptedRun(t *testing.T) {
 	withWorkflow(t, twoSteps(false))
 	agentOf := func(name string) actor.Actor {
@@ -92,6 +92,10 @@ func TestStartRunLeavesAnotherCallersInterruptedRun(t *testing.T) {
 			st, cfg := storeAndConfig(t)
 			held, err := startTwo(st, cfg, c.holder)
 			if err != nil {
+				t.Fatal(err)
+			}
+			// Its owner stopped: as a hang-up leaves it.
+			if _, err := st.DB.Exec("UPDATE workflow_run SET owner_pid = NULL, owner_started = NULL WHERE id = ?", string(held.ID)); err != nil {
 				t.Fatal(err)
 			}
 			_, err = startTwo(st, cfg, c.by)
@@ -277,5 +281,55 @@ func TestARunExecutesAsItsStoredAgentWithItsScope(t *testing.T) {
 				t.Errorf("setting C's outcome: %v, want it refused", refusal)
 			}
 		})
+	}
+}
+
+// A run that has just started is its starting process's: it reads as
+// running, never interrupted, until that process stops.
+func TestAJustStartedRunIsntInterrupted(t *testing.T) {
+	withWorkflow(t, twoSteps(false))
+	st, cfg := storeAndConfig(t)
+	r, err := startTwo(st, cfg, actor.Actor{Kind: actor.User})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := run.Get(st.DB, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stateText(got, liveOwner); s != "running" || got.Owner.PID != os.Getpid() {
+		t.Errorf("just started, the run reads %s, owner pid %d; want running, this process (%d)", s, got.Owner.PID, os.Getpid())
+	}
+}
+
+// A hand-off releases the run before it spawns `wisp _run`, so the child
+// can claim it while this process, its starter, still runs.
+func TestHandOffReleasesTheRunFirst(t *testing.T) {
+	withWorkflow(t, twoSteps(false))
+	st, cfg := storeAndConfig(t)
+	r, err := startTwo(st, cfg, actor.Actor{Kind: actor.User})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := newEngine(st, cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var atSpawn run.Run
+	saved := spawnRun
+	spawnRun = func(args, _ []string, _ string) error {
+		if want := []string{"_run", string(r.ID), "--detached"}; !slices.Equal(args, want) {
+			t.Errorf("spawned %q, want %q", args, want)
+		}
+		atSpawn, err = run.Get(st.DB, r.ID)
+		return err
+	}
+	t.Cleanup(func() { spawnRun = saved })
+	stdoutOf(t, func() { err = handOff(e, r) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if atSpawn.Owner != (run.Owner{}) || atSpawn.State != run.Running {
+		t.Errorf("at the spawn the run is %s, owned by %+v; want running, released", atSpawn.State, atSpawn.Owner)
 	}
 }

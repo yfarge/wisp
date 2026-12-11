@@ -327,7 +327,7 @@ Until stage 7b, the daemon runs no workflow. A command that starts a workflow ru
 
 A run is *interrupted* when it is running or undoing and its owner process has stopped. The next command that needs that task finishes it first, in a `wisp _run` child, under the run's own caller and environment, and says `wisp: finishing the <workflow> of <task> that was cut short (run <display id>)`. It does so only for you or for the run's own caller; an agent meeting your run gets `<task> has an unfinished <workflow> started by the user; ask the user`.
 
-A run that has just started has no owner until its command claims it, a few milliseconds later, so for that moment it reads as interrupted: `wisp list` could show it so, and another command needing its task could finish it, after which the command that started it says the run is being run by another pid.
+A run that has just started is its command's from the start, so it never reads as interrupted while that command runs. A run handed off has no owner for the few milliseconds before `wisp _run` claims it, so for that moment it reads as interrupted.
 
 `wisp _run` refuses agents. Wisp starts it without `CLAUDECODE`, with the run's qid, and it runs the run as the caller stored with it, never as whoever runs it.
 

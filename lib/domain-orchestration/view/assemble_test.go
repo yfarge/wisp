@@ -779,8 +779,10 @@ func TestRunRow(t *testing.T) {
 			run:  withRun(wfrun.Undoing, owner, "", 0),
 			want: row("interrupted", "trash:backend", ""),
 		},
-		// A run no process has claimed yet has no owner, so it reads as
-		// interrupted, as the engine reads it (README, "Daemon").
+		// A run with no owner (a hang-up released it, or it was handed off
+		// and wisp _run hasn't claimed it yet) reads as interrupted, as
+		// the engine reads it. A run that has just started is owned by
+		// the command that started it, so it doesn't.
 		"running with no owner": {
 			run:  withRun(wfrun.Running, wfrun.Owner{}, "", 0),
 			want: row("interrupted", "trash:backend", ""),

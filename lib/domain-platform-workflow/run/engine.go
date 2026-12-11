@@ -152,8 +152,10 @@ type Begin struct {
 }
 
 // Start writes the run, its whole plan and its lock in one transaction,
-// as the caller in ctx, unowned. It returns check.ErrNoCaller with no
-// actor, a *BusyError (a conflict) when the key is held by a running or
+// as the caller in ctx, owned by this process (Options.Self), so it never
+// reads as interrupted while this process lives: this process executes
+// it next, or releases it (Release) for another to. It returns
+// check.ErrNoCaller with no actor, a *BusyError (a conflict) when the key is held by a running or
 // undoing run, and a *ParkedError when it is held by a parked one. The
 // caller decides about an interrupted holder (Decision 12): the
 // *BusyError says whether it is. The environment is stored without its
@@ -162,6 +164,9 @@ func (e *Engine) Start(ctx context.Context, b Begin) (Run, error) {
 	a, ok := actor.From(ctx)
 	if !ok {
 		return Run{}, check.ErrNoCaller
+	}
+	if err := e.hasSelf(); err != nil {
+		return Run{}, err
 	}
 	w, ok := e.reg.Latest(b.Workflow)
 	if !ok {
@@ -179,7 +184,7 @@ func (e *Engine) Start(ctx context.Context, b Begin) (Run, error) {
 	r := Run{
 		ID: id, DisplayID: id.DisplayID(), Workflow: w.Name, Version: w.Version, TaskID: b.TaskID, Task: b.Task,
 		Caller: actor.Actor{Kind: a.Kind, Task: a.Task, TaskID: a.TaskID, Pane: a.Pane},
-		Env:    Storable(b.Env), State: Running, Pivot: pivot, MakesTask: b.MakesTask,
+		Env:    Storable(b.Env), State: Running, Pivot: pivot, MakesTask: b.MakesTask, Owner: e.o.Self,
 		StartedAt: now, UpdatedAt: now, Activities: acts,
 	}
 	if r.Input, err = toJSON(b.Input); err != nil {
@@ -312,10 +317,8 @@ func (x *execution) result(err error) (Run, error) {
 // compare-and-set then fails if the run changed after that read. A run
 // parked while undoing is claimed undoing, keeping its cancel and error.
 func (e *Engine) claim(id ID, check func(Run) error) (Run, error) {
-	// process.Alive takes an owner with no start time as stopped, so
-	// another process could claim a run this one still runs.
-	if e.o.Self.PID == 0 || e.o.Self.Started == "" {
-		return Run{}, errs.New(errs.Internal, "the engine has no owner to claim run %s as", id)
+	if err := e.hasSelf(); err != nil {
+		return Run{}, err
 	}
 	// ps runs before the transaction, which then holds the write lock
 	// only for the compare-and-set.
@@ -363,6 +366,16 @@ func (e *Engine) claim(id ID, check func(Run) error) (Run, error) {
 		return r, err
 	}
 	return Get(e.st.DB, id)
+}
+
+// hasSelf is nil when the engine knows this process's pid and start time.
+// process.Alive takes an owner with no start time as stopped, so another
+// process could claim a run this one starts or runs.
+func (e *Engine) hasSelf() error {
+	if e.o.Self.PID == 0 || e.o.Self.Started == "" {
+		return errs.New(errs.Internal, "the engine has no pid and start time to own a run as")
+	}
+	return nil
 }
 
 // ownerStopped is nil when the run has no owner but this process, or its

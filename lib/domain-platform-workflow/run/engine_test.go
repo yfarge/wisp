@@ -158,9 +158,9 @@ func TestStartWritesTheRunItsPlanAndItsLock(t *testing.T) {
 	if want := []string{"PATH=/bin", "HOME=/h"}; !reflect.DeepEqual(got.Env, want) {
 		t.Errorf("env = %q, want %q: no secret-named variable", got.Env, want)
 	}
-	if got.Workflow != "test" || got.Version != 2 || got.State != Running || got.Owner != (Owner{}) || got.Epoch != 0 ||
+	if got.Workflow != "test" || got.Version != 2 || got.State != Running || got.Owner != self || got.Epoch != 0 ||
 		got.Pivot != 2 || !got.MakesTask || got.Task != "T" || got.TaskID != qid.Qid(key) || string(got.Input) != `{"name":"T"}` {
-		t.Errorf("run = %+v; want test v2, running, unowned, epoch 0, pivot 2, making T", got)
+		t.Errorf("run = %+v; want test v2, running, owned by this process, epoch 0, pivot 2, making T", got)
 	}
 	wantActs := []activity.Row{
 		{Seq: 1, Name: "a", Kind: activity.Local, State: activity.Pending},
@@ -851,10 +851,10 @@ func TestAnEngineWithoutAStartTimeClaimsNothing(t *testing.T) {
 	run := r.start("test", steps("a"))
 	r.o.Self = Owner{PID: 1001}
 
-	if _, err := r.execute(run.ID); errs.CodeOf(err) != errs.Internal || err.Error() != "the engine has no owner to claim run "+string(run.ID)+" as" {
+	if _, err := r.execute(run.ID); errs.CodeOf(err) != errs.Internal || err.Error() != "the engine has no pid and start time to own a run as" {
 		t.Errorf("Execute = %v, want the internal error", err)
 	}
-	if got := r.get(run.ID); ran || got.Epoch != 0 || got.Owner != (Owner{}) {
+	if got := r.get(run.ID); ran || got.Epoch != 0 || got.Owner != self {
 		t.Errorf("ran %v, epoch %d, owner %+v; want the run untouched", ran, got.Epoch, got.Owner)
 	}
 }
@@ -912,5 +912,51 @@ func TestAClaimRacingAnAbandonLeavesOneEnd(t *testing.T) {
 		if execErr == nil && abandonErr == nil {
 			t.Fatalf("race %d: both Execute and Abandon succeeded; want one", i)
 		}
+	}
+}
+
+// Start records its process as the run's owner, so a run that has just
+// started never reads as interrupted; that process then claims it. An
+// engine without its own start time starts nothing.
+func TestStartRecordsItsProcessAsTheOwner(t *testing.T) {
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": checked(func(context.Context, activity.Call) (any, error) { return nil, nil })}})
+	run := r.start("test", steps("a"))
+	if got := r.get(run.ID); got.Owner != self || Interrupted(got, r.o.Alive) {
+		t.Errorf("owner %+v, interrupted %v; want this process, not interrupted", got.Owner, Interrupted(got, r.o.Alive))
+	}
+	r.o.Self = other
+	if _, err := r.execute(run.ID); errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("another process's Execute = %v, want a conflict while its starter lives", err)
+	}
+
+	r.o.Self = Owner{PID: 1001}
+	_, err := r.engine().Start(actor.With(context.Background(), user),
+		Begin{Workflow: "test", Plan: steps("a"), LockKey: "other", TaskID: "other", Task: "U"})
+	if errs.CodeOf(err) != errs.Internal || r.count("SELECT count(*) FROM workflow_run") != 1 {
+		t.Errorf("Start with no start time = %v; want an internal error and no row", err)
+	}
+}
+
+// Release leaves a run this process owns with no owner, so another
+// process may claim it: what a hand-off does before it spawns. A run this
+// process doesn't own is a conflict, and stays as it is.
+func TestReleaseHandsARunOn(t *testing.T) {
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": checked(func(context.Context, activity.Call) (any, error) { return nil, nil })}})
+	r.o.Alive = func(o Owner) (bool, error) { return o == self || o == other, nil }
+	run := r.start("test", steps("a"))
+	r.o.Self = other
+	if err := r.engine().Release(run.ID); errs.CodeOf(err) != errs.Conflict || r.get(run.ID).Owner != self {
+		t.Errorf("Release by another process = %v, owner %+v; want a conflict, the owner kept", err, r.get(run.ID).Owner)
+	}
+	r.o.Self = self
+	if err := r.engine().Release(run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.get(run.ID); got.Owner != (Owner{}) || got.State != Running || !r.lockHeld(run.ID) {
+		t.Errorf("released, owner %+v, state %s; want unowned, running, the lock held", got.Owner, got.State)
+	}
+	r.o.Self = other
+	if got, err := r.execute(run.ID); err != nil || got.State != Completed {
+		t.Errorf("another process's Execute = %v, state %s; want completed", err, got.State)
 	}
 }
