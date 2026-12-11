@@ -118,8 +118,10 @@ graph TD
   domain-worktree --> domain-repo
   gateway/* --> common/*
   log
+  main --> apps/cli
   main --> apps/wispd
   main --> command
+  main --> common/*
   main --> log
   pick --> domain-agent
   pick --> domain-status

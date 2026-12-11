@@ -31,7 +31,7 @@ allow:
   tools/deplint: ['-']
 
   # legacy: today's packages, as they are; each stage shortens this list
-  main: [command, log, apps/wispd]
+  main: [command, log, apps/wispd, apps/cli, common/*]
   command: [domain-agent, domain-session, domain-platform-events, domain-platform-notification, domain-platform-policy, domain-repo, config, log, pick, domain-setup, skill, domain-status, domain-task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
   config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree]
   log: ['-']
