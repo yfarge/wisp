@@ -208,6 +208,49 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	}
 }
 
+// Closing a failed setup window with q: the window says nothing more, its
+// process exits 1, and the run's needs you goes.
+func TestClosingAFailedSetupWindowExitsOneAndClearsItsStatus(t *testing.T) {
+	s := newSandbox(t, "setup = [\"exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.noClaude()
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.waitFor("the failed setup to need you", func() bool {
+		out, _ := s.wisp(s.home, "info", "feat")
+		return strings.Contains(out, "setup needs you (setup failed) in %")
+	})
+	paneID := ""
+	for _, line := range strings.Split(s.tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id} #{window_name}"), "\n") {
+		if id, name, _ := strings.Cut(line, " "); name == "backend:setup" {
+			paneID = id
+		}
+	}
+	if paneID == "" {
+		t.Fatal("no backend:setup window")
+	}
+	// Keep the pane after its process exits, to read how it exited.
+	s.tmux("set-option", "-w", "-t", paneID, "remain-on-exit", "on")
+	s.tmux("send-keys", "-t", paneID, "q")
+	var dead string
+	s.waitFor("the setup window's process to exit", func() bool {
+		dead = s.tmux("display-message", "-p", "-t", paneID, "#{pane_dead} #{pane_dead_status}")
+		return strings.HasPrefix(dead, "1 ")
+	})
+	if dead != "1 1" {
+		t.Errorf("pane_dead pane_dead_status = %q, want 1 1", dead)
+	}
+	screen := s.tmux("capture-pane", "-p", "-t", paneID)
+	if _, after, _ := strings.Cut(screen, "q close"); strings.Contains(after, "wisp:") {
+		t.Errorf("the window said more after q:\n%s", screen)
+	}
+	db := s.path("state/wisp/wisp.db")
+	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM status WHERE status = 'needs_you'"); got != "0" {
+		t.Errorf("%s needs_you statuses after q, want none", got)
+	}
+}
+
 // A new tmux server reads the user's tmux.conf. TestMain points HOME and
 // XDG_CONFIG_HOME at a folder whose tmux.conf sets @wisp_test_conf, so a
 // private server started without -f must report it. If it doesn't, the

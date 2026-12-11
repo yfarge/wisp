@@ -233,15 +233,24 @@ func TestRenameRejectsArgumentsWithAUsageError(t *testing.T) {
 // folder is never made, and returns it.
 func recordTask(t *testing.T, home, name string) string {
 	t.Helper()
+	return recordTaskOf(t, home, name, "backend")
+}
+
+// recordTaskOf records a task named name with a worktree of each repo,
+// whose folders are never made, and returns the task's folder.
+func recordTaskOf(t *testing.T, home, name string, repos ...string) string {
+	t.Helper()
 	st, err := sqlite.Open(sqlite.DefaultPath())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	folder := filepath.Join(home, "tasks", name)
-	w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(folder, "backend")}
-	if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
-		t.Fatal(err)
+	for _, r := range repos {
+		w := &task.Worktree{Name: name, Repo: "github.com/acme/" + r, RepoName: r, Path: filepath.Join(folder, r)}
+		if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return folder
 }
@@ -282,4 +291,46 @@ func TestRenameOfAWorktreeIsUsage(t *testing.T) {
 	t.Setenv("CLAUDECODE", "")
 	recordTask(t, home, "A")
 	codeErr(t, RunRename([]string{"A/backend", "C"}), errs.Usage, "a task is renamed whole; wisp rename A <new> renames it")
+}
+
+func TestSetupRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp setup [<task>[/<repo>]]"
+	usageErr(t, RunSetup([]string{"--bogus"}), want)
+	usageErr(t, RunSetup([]string{"--run", "x", "y"}), want)
+}
+
+func TestSetupWaitForATaskOfTwoIsUsage(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	recordTaskOf(t, home, "P", "backend", "frontend")
+	codeErr(t, RunSetup([]string{"--wait", "P"}), errs.Usage, "P has more than one worktree; name one, as P/backend")
+}
+
+// With no session, wisp setup runs each worktree's setup here. It goes on
+// past the first that fails, says why each failed, and then fails with
+// nothing more to say.
+func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
+	home := isolatedState(t, `setup = ["false"]`)
+	t.Setenv("CLAUDECODE", "")
+	folder := recordTaskOf(t, home, "P", "backend", "frontend")
+	for _, r := range []string{"backend", "frontend"} {
+		if err := os.MkdirAll(filepath.Join(folder, r), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var err error
+	stderr := stderrOf(t, func() { stdoutOf(t, func() { err = RunSetup([]string{"P"}) }) })
+	for _, r := range []string{"backend", "frontend"} {
+		if !strings.Contains(stderr, "wisp: setup failed for P/"+r+" (exit 1); log: ") {
+			t.Errorf("stderr %q, want a line saying P/%s's setup failed", stderr, r)
+		}
+	}
+	if n := strings.Count(stderr, "wisp: "); n != 2 {
+		t.Errorf("stderr %q has %d wisp: lines, want 2", stderr, n)
+	}
+	e, ok := err.(*errs.Error)
+	if !ok || !e.Quiet || e.Code != errs.Internal {
+		t.Errorf("error %v (%T), want a quiet internal error", err, err)
+	}
 }
