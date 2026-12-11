@@ -50,7 +50,7 @@ func RunPick(args []string) {
 	self := process.Self()
 	built := modTime(self)
 	db, _ := os.Stat(st.Path)
-	acts := &pickActions{serve: serve, st: st, cache: map[string]setupCache{}}
+	acts := &pickActions{serve: serve, st: st, cache: map[worktree.ID]setupCache{}}
 	m := pick.New(pick.Options{
 		Serve:      serve,
 		Actions:    acts,
@@ -100,7 +100,7 @@ type pickActions struct {
 	serve bool
 	st    *sqlite.Store
 	mu    sync.Mutex
-	cache map[string]setupCache
+	cache map[worktree.ID]setupCache
 }
 
 // setupState is a worktree's setup as the picker shows it. It's asked on

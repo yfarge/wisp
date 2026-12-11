@@ -12,7 +12,6 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
-	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
@@ -134,7 +133,7 @@ func agentMayRemove(st *sqlite.Store, by actor.Actor, t target) error {
 		return err
 	}
 	for _, e := range added {
-		if e.TaskID != t.Task.ID {
+		if e.TaskID != string(t.Task.ID) {
 			continue
 		}
 		// Its task's name then, whatever it's called now.
@@ -371,15 +370,15 @@ func cleanup(cfg *config.Config, name string, deleteBranch bool) {
 		fmt.Fprintf(os.Stderr, "wisp: kept branch: the worktree is gone, and git no longer records which branch it had\n")
 	}
 
-	if err := setupruns.RemoveLogs(st, worktree.ID(ws.ID)); err != nil {
+	if err := setupruns.RemoveLogs(st, ws.ID); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: removing setup logs: %v\n", err)
 	}
 	if err := deleteRecords(st, ws); err != nil {
 		fatal("failed to delete worktree record: %v", err)
 	}
-	recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID, Repo: ws.RepoName})
+	recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: string(ws.TaskID), Repo: ws.RepoName})
 	if others == 0 {
-		recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskRemoved, Task: ws.TaskName, TaskID: ws.TaskID})
+		recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskRemoved, Task: ws.TaskName, TaskID: string(ws.TaskID)})
 	}
 
 	if ws.InTask && others == 0 && insideRoots(cfg, ws.Folder) {
@@ -539,10 +538,10 @@ func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
 	if err := taskmembers.Remove(tx, w.ID); err != nil {
 		return err
 	}
-	if err := setupruns.DeleteFor(tx, worktree.ID(w.ID)); err != nil {
+	if err := setupruns.DeleteFor(tx, w.ID); err != nil {
 		return err
 	}
-	if err := worktree.Delete(tx, worktree.ID(w.ID)); err != nil {
+	if err := worktree.Delete(tx, w.ID); err != nil {
 		return err
 	}
 	taskGone, err := task.Delete(tx, w.TaskID)
@@ -550,10 +549,10 @@ func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
 		return err
 	}
 	if taskGone {
-		if err := session.Delete(tx, qid.Qid(w.TaskID)); err != nil {
+		if err := session.Delete(tx, w.TaskID.Qid()); err != nil {
 			return err
 		}
-		if err := ports.Free(tx, qid.Qid(w.TaskID)); err != nil {
+		if err := ports.Free(tx, w.TaskID.Qid()); err != nil {
 			return err
 		}
 	}

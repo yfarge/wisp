@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
@@ -547,7 +546,7 @@ func TestRemovingTheLastWorktreeRemovesTheTask(t *testing.T) {
 }
 
 // snapshotted is the task sandbox with a snapshot taken, and ENG-1's id.
-func snapshotted(t *testing.T) (*sandbox, string) {
+func snapshotted(t *testing.T) (*sandbox, task.ID) {
 	s := taskSandbox(t, "")
 	if out, err := s.wisp(s.home, "snapshot"); err != nil {
 		t.Fatalf("wisp snapshot: %v\n%s", err, out)
@@ -558,7 +557,7 @@ func snapshotted(t *testing.T) (*sandbox, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap, err := snapshot.Get(st, qid.Qid(tk.ID)); err != nil || snap == nil {
+	if snap, err := snapshot.Get(st, tk.ID.Qid()); err != nil || snap == nil {
 		t.Fatalf("no snapshot after wisp snapshot: %v", err)
 	}
 	return s, tk.ID
@@ -574,10 +573,10 @@ func TestRemovingTheLastWorktreeDeletesTheSessionAndSnapshot(t *testing.T) {
 	}
 	st := s.store()
 	defer st.Close()
-	if got, err := session.Get(st, qid.Qid(id)); err != nil || got.ID != "" {
+	if got, err := session.Get(st, id.Qid()); err != nil || got.ID != "" {
 		t.Errorf("the session is still recorded: %+v (%v)", got, err)
 	}
-	if snap, err := snapshot.Get(st, qid.Qid(id)); err != nil || snap != nil {
+	if snap, err := snapshot.Get(st, id.Qid()); err != nil || snap != nil {
 		t.Errorf("the snapshot is still recorded: %+v (%v)", snap, err)
 	}
 }
@@ -590,10 +589,10 @@ func TestRemovingOneOfTwoWorktreesKeepsTheSession(t *testing.T) {
 	}
 	st := s.store()
 	defer st.Close()
-	if got, err := session.Get(st, qid.Qid(id)); err != nil || string(got.ID) != id || got.Name != "ENG-1" {
+	if got, err := session.Get(st, id.Qid()); err != nil || got.ID != id.Qid() || got.Name != "ENG-1" {
 		t.Errorf("session = %+v (%v), want ENG-1's kept", got, err)
 	}
-	if snap, err := snapshot.Get(st, qid.Qid(id)); err != nil || snap == nil {
+	if snap, err := snapshot.Get(st, id.Qid()); err != nil || snap == nil {
 		t.Errorf("the snapshot went (%v)", err)
 	}
 }

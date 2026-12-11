@@ -71,7 +71,7 @@ func RunInfo(args []string) {
 	}
 
 	var agents []string
-	panes, _ := status.SessionPanes(st, t.Task.ID)
+	panes, _ := status.SessionPanes(st, string(t.Task.ID))
 	for _, p := range panes {
 		if p.Status == status.None || p.TmuxPane == "" {
 			continue

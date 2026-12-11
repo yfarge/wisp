@@ -29,7 +29,7 @@ type listTask struct {
 	Live     bool       `json:"live"` // its tmux session is running
 	Dormant  bool       `json:"dormant"`
 	old      bool       // from the old layout
-	id       string
+	id       task.ID
 }
 
 // listRepo is one repo's worktree in a task.
@@ -79,8 +79,8 @@ func RunList(args []string) {
 // listTasks gathers worktrees into their tasks, sorted by name.
 func listTasks(cfg *config.Config, worktrees []*task.Worktree, now time.Time) []listTask {
 	var out []listTask
-	byID := map[string]int{}
-	activity := map[string]time.Time{}
+	byID := map[task.ID]int{}
+	activity := map[task.ID]time.Time{}
 	for _, w := range worktrees {
 		i, ok := byID[w.TaskID]
 		if !ok {

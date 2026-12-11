@@ -148,7 +148,7 @@ func taskOfCwd(cwd string) (*hookTask, error) {
 	if err != nil {
 		return nil, err
 	}
-	ht := &hookTask{Name: t.Name, ID: t.ID}
+	ht := &hookTask{Name: t.Name, ID: string(t.ID)}
 	for _, m := range members {
 		if m.Path != "" {
 			ht.Repos = append(ht.Repos, taskhook.RepoDir{Name: m.RepoName, Dir: m.Path})

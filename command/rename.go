@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"wisp/config"
-	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
@@ -134,7 +133,7 @@ func RunRename(args []string) {
 		}
 	}
 
-	transcripts := sessionTranscripts(st, first.TaskID)
+	transcripts := sessionTranscripts(st, string(first.TaskID))
 	if err := renameRecords(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
 		if moved {
 			stuck := moveFolderBack(newFolder, oldFolder)
@@ -149,7 +148,7 @@ func RunRename(args []string) {
 		}
 		fatal("renaming the records: %v", err)
 	}
-	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskRenamed, Task: newSession, TaskID: first.TaskID,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskRenamed, Task: newSession, TaskID: string(first.TaskID),
 		Detail: map[string]any{"from": session, "to": newSession}})
 	fmt.Printf("wisp: renamed %s to %s\n", session, newSession)
 
@@ -183,7 +182,7 @@ func RunRename(args []string) {
 // session's tmux name (session), its snapshot's pane folders (snapshot)
 // and its agents' resume folders (agent). The task and its session both
 // take newTaskName. A failure in any part leaves them all as they were.
-func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, newFolder string) error {
+func renameRecords(st *sqlite.Store, taskID task.ID, newName, newTaskName, oldFolder, newFolder string) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -198,14 +197,14 @@ func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, ne
 	if err := task.Rename(tx, taskID, newTaskName, newFolder); err != nil {
 		return err
 	}
-	if err := session.Rename(tx, qid.Qid(taskID), newTaskName); err != nil {
+	if err := session.Rename(tx, taskID.Qid(), newTaskName); err != nil {
 		return err
 	}
 	move := func(p string) string { return task.MovePath(p, oldFolder, newFolder) }
-	if _, err := snapshot.MoveDirs(tx, qid.Qid(taskID), func(dir string, _ bool) string { return move(dir) }, nil, nil); err != nil {
+	if _, err := snapshot.MoveDirs(tx, taskID.Qid(), func(dir string, _ bool) string { return move(dir) }, nil, nil); err != nil {
 		return err
 	}
-	if err := agent.MoveResumeDirs(tx, taskID, func(cwd, _ string) string { return move(cwd) }); err != nil {
+	if err := agent.MoveResumeDirs(tx, string(taskID), func(cwd, _ string) string { return move(cwd) }); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -213,12 +212,12 @@ func renameRecords(st *sqlite.Store, taskID, newName, newTaskName, oldFolder, ne
 
 // moveMembers gives each of a task's worktrees the name and path to says,
 // in the caller's transaction.
-func moveMembers(tx sqlite.Tx, taskID string, to func(worktree.Worktree) (name, path string)) error {
+func moveMembers(tx sqlite.Tx, taskID task.ID, to func(worktree.Worktree) (name, path string)) error {
 	ids, err := taskmembers.WorktreesOf(tx, taskID)
 	if err != nil {
 		return err
 	}
-	rows, err := worktree.ForIDs(tx, qid.OfAll[qid.Worktree](ids))
+	rows, err := worktree.ForIDs(tx, ids)
 	if err != nil {
 		return err
 	}

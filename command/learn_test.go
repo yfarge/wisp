@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
@@ -29,7 +28,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(w.TaskID), TmuxPane: "%1"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -46,7 +45,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	}
 
 	a := claude.Agent{PID: 42, SessionID: "s1", Cwd: "/wt/a"}
-	learnAgent(st, fakePane(1), w.TaskID, a, projects, func(int) ([]string, string) {
+	learnAgent(st, fakePane(1), string(w.TaskID), a, projects, func(int) ([]string, string) {
 		return []string{"claude", "--permission-mode=auto"}, "Mon Dec 7 10:00:00 2026"
 	})
 
@@ -69,7 +68,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	if err := os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Something else"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	learnAgent(st, fakePane(1), w.TaskID, a, projects, func(int) ([]string, string) {
+	learnAgent(st, fakePane(1), string(w.TaskID), a, projects, func(int) ([]string, string) {
 		t.Error("looked up the process of an agent ws knows")
 		return nil, ""
 	})
@@ -90,17 +89,17 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	if err := saveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(w.TaskID), TmuxPane: "%1"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, fakePane(1), w.TaskID, "claude", agent.SourceStartup, "s1"); err != nil {
+	if _, err := agent.Start(st, fakePane(1), string(w.TaskID), "claude", agent.SourceStartup, "s1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := conversation.New(st, fakePane(1), agent.Info{SessionID: "s1", Title: "From the hooks"}); err != nil {
 		t.Fatal(err)
 	}
 
-	learnAgent(st, fakePane(1), w.TaskID, claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {
+	learnAgent(st, fakePane(1), string(w.TaskID), claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {
 		return []string{"claude"}, "t0"
 	})
 	var cmd string

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"wisp/lib/domain-task/task/internal/db"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
@@ -32,7 +33,7 @@ func MovePath(p, from, to string) string {
 func RenameConflicts(st *sqlite.Store, ws []*Worktree, newName, newTaskName string) []string {
 	var out []string
 	for _, w := range ws {
-		taken, err := worktree.NameTaken(st.DB, w.Repo, w.RepoName, newName, worktree.ID(w.ID))
+		taken, err := worktree.NameTaken(st.DB, w.Repo, w.RepoName, newName, w.ID)
 		if err != nil {
 			// Can't tell, so refuse rather than risk a clash.
 			return append(out, fmt.Sprintf("couldn't check %s/%s for a clash: %v", w.RepoName, newName, err))
@@ -41,8 +42,8 @@ func RenameConflicts(st *sqlite.Store, ws []*Worktree, newName, newTaskName stri
 			out = append(out, fmt.Sprintf("%s/%s already exists", w.RepoName, newName))
 		}
 	}
-	var n int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM task WHERE name = ? AND id != ?", newTaskName, ws[0].TaskID).Scan(&n); err != nil {
+	n, err := db.New(st.DB).TaskNameTaken(background, db.TaskNameTakenParams{Name: newTaskName, ExceptID: string(ws[0].TaskID)})
+	if err != nil {
 		return append(out, fmt.Sprintf("couldn't check %s for a clash: %v", newTaskName, err))
 	}
 	if n > 0 {
@@ -63,15 +64,14 @@ func RenameConflicts(st *sqlite.Store, ws []*Worktree, newName, newTaskName stri
 // taskCalled reports whether a task, not a record from the old layout, is
 // called name.
 func taskCalled(st *sqlite.Store, name string) (bool, error) {
-	var id, folder string
-	err := st.DB.QueryRow("SELECT id, folder FROM task WHERE name = ?", name).Scan(&id, &folder)
+	r, err := db.New(st.DB).TaskNamed(background, name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return isTask(st.DB, id, folder)
+	return isTask(st.DB, ID(r.ID), r.Folder)
 }
 
 // Rename records a task's new name and folder, in the caller's
@@ -79,7 +79,6 @@ func taskCalled(st *sqlite.Store, name string) (bool, error) {
 // the session to the same name (session.Rename) and moves the snapshot's
 // pane folders (snapshot.MoveDirs) and the resume folders
 // (agent.MoveResumeDirs) in the same transaction.
-func Rename(tx sqlite.Execer, taskID, newTaskName, newFolder string) error {
-	_, err := tx.Exec("UPDATE task SET name = ?, folder = ? WHERE id = ?", newTaskName, newFolder, taskID)
-	return err
+func Rename(tx sqlite.Execer, taskID ID, newTaskName, newFolder string) error {
+	return db.New(tx).RenameTask(background, db.RenameTaskParams{Name: newTaskName, Folder: newFolder, ID: string(taskID)})
 }

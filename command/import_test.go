@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
@@ -50,8 +49,8 @@ func TestImportGivesEachOldRecordASessionStoppedWhenArchived(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		s, err := session.Get(st, qid.Qid(w.TaskID))
-		if err != nil || string(s.ID) != w.TaskID || s.Name != name || s.Stopped != archived || w.Archived != archived {
+		s, err := session.Get(st, w.TaskID.Qid())
+		if err != nil || s.ID != w.TaskID.Qid() || s.Name != name || s.Stopped != archived || w.Archived != archived {
 			t.Errorf("%s (archived %v): session = %+v (%v), want %s, stopped %v", name, w.Archived, s, err, name, archived)
 		}
 	}

@@ -261,7 +261,7 @@ func twoConversations(t *testing.T) (st *sqlite.Store, restoring string, w *task
 	if _, err := status.Set(st, status.Change{PaneID: fakePane(2), Status: status.Working, Source: status.SourceHook}); err != nil {
 		t.Fatal(err)
 	}
-	return st, fakePane(1), &task.Worktree{TaskID: s2}
+	return st, fakePane(1), &task.Worktree{TaskID: task.ID(s2)}
 }
 
 // fakeTmuxPanes stands in for tmux's pane list, a fresh copy each time.

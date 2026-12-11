@@ -17,10 +17,10 @@ import (
 // worktree (worktree.Insert) and its member row (members.Add), in one
 // transaction. It fills in w.ID, TaskID, TaskName, Folder and InTask.
 func Add(st *sqlite.Store, w *task.Worktree, folder string) error {
-	return inTx(st, w, func(tx sqlite.Tx) (string, error) {
+	return inTx(st, w, func(tx sqlite.Tx) (task.ID, error) {
 		taskID, _, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt)
 		return taskID, err
-	}, func(taskID string) {
+	}, func(taskID task.ID) {
 		w.TaskID, w.TaskName, w.Folder, w.InTask = taskID, w.Name, folder, true
 	})
 }
@@ -30,9 +30,9 @@ func Add(st *sqlite.Store, w *task.Worktree, folder string) error {
 // worktree and its member row, in one transaction. It fills in w.ID,
 // TaskID, TaskName and Folder.
 func AddOldLayout(st *sqlite.Store, w *task.Worktree) error {
-	return inTx(st, w, func(tx sqlite.Tx) (string, error) {
+	return inTx(st, w, func(tx sqlite.Tx) (task.ID, error) {
 		return task.Create(tx, w.Qualified(), w.Path, w.CreatedAt)
-	}, func(taskID string) {
+	}, func(taskID task.ID) {
 		w.TaskID, w.TaskName, w.Folder = taskID, w.Qualified(), w.Path
 	})
 }
@@ -58,7 +58,7 @@ func MustAddOldLayout(t testing.TB, st *sqlite.Store, w *task.Worktree) *task.Wo
 // inTx makes the task with makeTask, then records w and its member row,
 // in one transaction. Once it commits, it fills in w.ID and calls filled
 // with the task's id.
-func inTx(st *sqlite.Store, w *task.Worktree, makeTask func(sqlite.Tx) (string, error), filled func(taskID string)) error {
+func inTx(st *sqlite.Store, w *task.Worktree, makeTask func(sqlite.Tx) (task.ID, error), filled func(taskID task.ID)) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -72,13 +72,13 @@ func inTx(st *sqlite.Store, w *task.Worktree, makeTask func(sqlite.Tx) (string, 
 	if err := worktree.Insert(tx, &row); err != nil {
 		return err
 	}
-	if err := members.Add(tx, taskID, string(row.ID)); err != nil {
+	if err := members.Add(tx, taskID, row.ID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	w.ID = string(row.ID)
+	w.ID = row.ID
 	filled(taskID)
 	return nil
 }

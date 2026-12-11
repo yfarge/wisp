@@ -39,7 +39,7 @@ func actorStore(t *testing.T) *sqlite.Store {
 	if err := addRecords(st, w, folder); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(w.TaskID), TmuxPane: "%5"}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%5"}); err != nil {
 		t.Fatal(err)
 	}
 	return st

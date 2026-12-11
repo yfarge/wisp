@@ -54,6 +54,24 @@ sql:
         out: lib/domain-setup/runs/internal/db
         emit_empty_slices: true
         omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-task/task/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-task/task/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-task/members/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-task/members/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
 overrides:
   go:
     overrides:
@@ -65,4 +83,8 @@ overrides:
       - column: "*.missing"
         go_type: bool
       - column: "*.stopped"
+        go_type: bool
+      - column: "*.migrate_rebuild"
+        go_type: bool
+      - column: "*.migrate_finish"
         go_type: bool

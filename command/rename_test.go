@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -55,7 +54,7 @@ func TestClaudeProjectLinkFollowsClaudesFolderNames(t *testing.T) {
 // movingTask is a store holding task ENG-1, in folder, with backend's
 // worktree, a snapshot whose pane is in that worktree, and pane p1, whose
 // agent's resume folder is the worktree too.
-func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
+func movingTask(t *testing.T) (st *sqlite.Store, taskID task.ID, folder string) {
 	t.Helper()
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
 	if err != nil {
@@ -68,7 +67,7 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID, folder string) {
 	if err := addRecords(st, w, folder); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:terminal",
+	if _, err := snapshot.Save(st, w.TaskID.Qid(), snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:terminal",
 		Panes: []snapshot.Pane{{ID: pane.ID(fakePane(1)), Dir: w.Path}}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +93,7 @@ func failResumeMoves(t *testing.T, st *sqlite.Store) {
 // recordsOf is what rename and migrate change of a task: its worktrees'
 // names and paths, its name and folder, its session's tmux name and
 // stopped, its snapshot, and its agents' resume folders.
-func recordsOf(t *testing.T, st *sqlite.Store, taskID string) string {
+func recordsOf(t *testing.T, st *sqlite.Store, taskID task.ID) string {
 	t.Helper()
 	var b strings.Builder
 	var name, folder string
@@ -149,7 +148,7 @@ func TestRenameRollsBackWhenAPartFails(t *testing.T) {
 // The task's name and its session's tmux name are renamed together: a
 // failure in either leaves both as they were.
 func TestRenameWritesTheTasksNameAndTheSessionsTmuxName(t *testing.T) {
-	names := func(st *sqlite.Store, id string) string {
+	names := func(st *sqlite.Store, id task.ID) string {
 		t.Helper()
 		var name, tmuxName string
 		if err := st.DB.QueryRow(`SELECT t.name, s.tmux_name FROM task t JOIN session s ON s.id = t.id WHERE t.id = ?`, id).Scan(&name, &tmuxName); err != nil {
@@ -197,7 +196,7 @@ func TestRenameWritesTheTasksNameAndTheSessionsTmuxName(t *testing.T) {
 // name, with its snapshot's pane folders moved, so wisp resume rebuilds it.
 func TestRenameKeepsAStoppedSessionStoppedWithItsSnapshot(t *testing.T) {
 	st, id, folder := movingTask(t)
-	if err := session.SetStopped(st.DB, qid.Qid(id), true); err != nil {
+	if err := session.SetStopped(st.DB, id.Qid(), true); err != nil {
 		t.Fatal(err)
 	}
 	newFolder := filepath.Join(filepath.Dir(folder), "ENG-2")
@@ -209,10 +208,10 @@ func TestRenameKeepsAStoppedSessionStoppedWithItsSnapshot(t *testing.T) {
 	if tk, err := task.GetTask(st, id); err != nil || tk.Name != "ENG-2" || tk.Folder != newFolder {
 		t.Errorf("task = %+v (%v), want ENG-2 in %s", tk, err, newFolder)
 	}
-	if s, err := session.Get(st, qid.Qid(id)); err != nil || s.Name != "ENG-2" || !s.Stopped {
+	if s, err := session.Get(st, id.Qid()); err != nil || s.Name != "ENG-2" || !s.Stopped {
 		t.Errorf("session = %+v (%v), want ENG-2, stopped", s, err)
 	}
-	snap, err := snapshot.Get(st, qid.Qid(id))
+	snap, err := snapshot.Get(st, id.Qid())
 	if err != nil || snap == nil {
 		t.Fatalf("snapshot = %+v, %v", snap, err)
 	}

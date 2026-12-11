@@ -63,11 +63,11 @@ func TestCreateGivesAnIDAndATaskRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := qid.ParseOf[qid.Task](taskID); err != nil {
+	if _, err := qid.ParseOf[qid.Task](string(taskID)); err != nil {
 		t.Fatal(err)
 	}
 	var name, folder, stamp string
-	err = st.DB.QueryRow("SELECT name, folder, created_at FROM task WHERE id = ?", taskID).Scan(&name, &folder, &stamp)
+	err = st.DB.QueryRow("SELECT name, folder, created_at FROM task WHERE id = ?", string(taskID)).Scan(&name, &folder, &stamp)
 	if err != nil {
 		t.Fatalf("task row: %v", err)
 	}
@@ -82,9 +82,9 @@ func TestCreateGivesAnIDAndATaskRow(t *testing.T) {
 func TestCreateGivesATaskQidAndDisplayID(t *testing.T) {
 	st := testStore(t)
 	created := time.Date(2026, 3, 12, 10, 0, 0, 123456789, time.UTC)
-	for name, create := range map[string]func(name string) (string, error){
-		"Create": func(name string) (string, error) { return task.Create(st.DB, name, "/t/"+name, created) },
-		"CreateInTask": func(name string) (string, error) {
+	for name, create := range map[string]func(name string) (task.ID, error){
+		"Create": func(name string) (task.ID, error) { return task.Create(st.DB, name, "/t/"+name, created) },
+		"CreateInTask": func(name string) (task.ID, error) {
 			id, _, err := task.CreateInTask(st.DB, name, "/t/"+name, created)
 			return id, err
 		},
@@ -93,12 +93,12 @@ func TestCreateGivesATaskQidAndDisplayID(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		id, err := qid.ParseOf[qid.Task](taskID)
+		id, err := qid.ParseOf[qid.Task](string(taskID))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		var display string
-		if err := st.DB.QueryRow("SELECT display_id FROM task WHERE id = ?", taskID).Scan(&display); err != nil || display != id.DisplayID() {
+		if err := st.DB.QueryRow("SELECT display_id FROM task WHERE id = ?", string(taskID)).Scan(&display); err != nil || display != id.DisplayID() {
 			t.Errorf("%s: display_id = %q, %v; want the qid's, %q", name, display, err, id.DisplayID())
 		}
 		if want := created.Truncate(time.Millisecond); !id.Qid().Time().Equal(want) {
@@ -111,8 +111,8 @@ func TestOldLayoutRecordsAreTasksOfTheirOwn(t *testing.T) {
 	st := testStore(t)
 	b := mustAddOldLayout(t, st, newWorktree("backend", "ENG-1"))
 	f := mustAddOldLayout(t, st, newWorktree("frontend", "ENG-1"))
-	_, werr := qid.ParseOf[qid.Worktree](b.ID)
-	_, terr := qid.ParseOf[qid.Task](b.TaskID)
+	_, werr := qid.ParseOf[qid.Worktree](string(b.ID))
+	_, terr := qid.ParseOf[qid.Task](string(b.TaskID))
 	if werr != nil || terr != nil || b.TaskID == f.TaskID {
 		t.Errorf("ids = %q/%q and %q/%q, want a worktree and task qid each and two tasks", b.ID, b.TaskID, f.ID, f.TaskID)
 	}
@@ -139,17 +139,17 @@ func TestResolveReturnsWhatWasCreated(t *testing.T) {
 
 // insertInTask records a worktree with a member row in memberOf, or none
 // when memberOf is empty.
-func insertInTask(t *testing.T, st *sqlite.Store, w *task.Worktree, memberOf string) {
+func insertInTask(t *testing.T, st *sqlite.Store, w *task.Worktree, memberOf task.ID) {
 	t.Helper()
 	row := w.WorktreeRow()
 	if err := worktree.Insert(st.DB, &row); err != nil {
 		t.Fatal(err)
 	}
-	w.ID = string(row.ID)
+	w.ID = row.ID
 	if memberOf == "" {
 		return
 	}
-	if err := members.Add(st.DB, memberOf, string(row.ID)); err != nil {
+	if err := members.Add(st.DB, memberOf, row.ID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -205,20 +205,20 @@ func TestDeleteKeepsATaskThatStillHasAMember(t *testing.T) {
 	if err != nil || gone {
 		t.Fatalf("Delete with a member: gone = %v, %v; want false", gone, err)
 	}
-	if n := count(t, st, "SELECT COUNT(*) FROM task WHERE id = ?", w.TaskID); n != 1 {
+	if n := count(t, st, "SELECT COUNT(*) FROM task WHERE id = ?", string(w.TaskID)); n != 1 {
 		t.Fatalf("tasks after Delete with a member = %d, want the task kept", n)
 	}
 	if err := members.Remove(st.DB, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := worktree.Delete(st.DB, worktree.ID(w.ID)); err != nil {
+	if err := worktree.Delete(st.DB, w.ID); err != nil {
 		t.Fatal(err)
 	}
 	gone, err = task.Delete(st.DB, w.TaskID)
 	if err != nil || !gone {
 		t.Fatalf("Delete with no members: gone = %v, %v; want true", gone, err)
 	}
-	if n := count(t, st, "SELECT COUNT(*) FROM task WHERE id = ?", w.TaskID); n != 0 {
+	if n := count(t, st, "SELECT COUNT(*) FROM task WHERE id = ?", string(w.TaskID)); n != 0 {
 		t.Errorf("tasks after Delete = %d, want 0", n)
 	}
 }

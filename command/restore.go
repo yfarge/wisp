@@ -21,7 +21,6 @@ import (
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -514,7 +513,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 			// process is gone: mark the record before the pane is live again,
 			// so the 5-second check doesn't clear it as exited.
 			if rec := recs[string(p.ID)]; rec != nil && plan.Kind == snapshot.Resume {
-				_, err := agent.Start(st, pid, w.TaskID, filepath.Base(rec.Command[0]), agent.SourceRestore, "")
+				_, err := agent.Start(st, pid, string(w.TaskID), filepath.Base(rec.Command[0]), agent.SourceRestore, "")
 				logErr("keeping the agent of "+pid, err)
 			}
 			switch plan.Kind {
@@ -526,7 +525,7 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, sna
 				logErr("clearing the resume of "+pid, agent.ClearResume(st, pid))
 			}
 			logErr("tagging pane "+tp, setPaneTag(tp, pid))
-			logErr("registering "+pid, pane.Register(st, pane.Pane{ID: p.ID, SessionID: qid.Qid(w.TaskID), TmuxPane: tp, Window: windowID}))
+			logErr("registering "+pid, pane.Register(st, pane.Pane{ID: p.ID, SessionID: w.TaskID.Qid(), TmuxPane: tp, Window: windowID}))
 			switch plan.Kind {
 			case snapshot.Run:
 				cmd := plan.Command
@@ -684,7 +683,7 @@ func restorable(st *sqlite.Store) (map[qid.Qid]snapshot.Snapshot, map[string][]*
 	current, _ := tmux.DisplayMessage("", "#{start_time}")
 	lastDead := snapshot.LastDeadServer(saved, current)
 	all, _ := task.List(st)
-	bySession := map[string]*task.Worktree{}
+	bySession := map[task.ID]*task.Worktree{}
 	for _, w := range all {
 		if !w.Archived {
 			bySession[w.TaskID] = w
@@ -695,14 +694,14 @@ func restorable(st *sqlite.Store) (map[qid.Qid]snapshot.Snapshot, map[string][]*
 	var skipped []string
 	for _, s := range sessions {
 		snap, ok := saved[s.ID]
-		w := bySession[string(s.ID)]
+		w := bySession[task.ID(s.ID)]
 		if !ok || s.Stopped || snap.Server != lastDead || w == nil {
 			continue
 		}
 		if tmux.SessionExists(s.Name) || tmux.SessionWithID(string(s.ID)) != "" {
 			continue // running, perhaps under a name you gave it in tmux
 		}
-		members, _ := task.Members(st, string(s.ID))
+		members, _ := task.Members(st, task.ID(s.ID))
 		if gone := goneWorktrees(members); gone != "" {
 			skipped = append(skipped, w.SessionName()+": worktree gone ("+gone+")")
 			continue
@@ -794,7 +793,7 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 	w := members[0]
 	runs := map[*task.Worktree]int64{}
 	for _, m := range members {
-		if setupruns.NeedsRerun(st, worktree.ID(m.ID)) {
+		if setupruns.NeedsRerun(st, m.ID) {
 			runs[m] = beginSetup(st, cfg, m)
 		}
 	}

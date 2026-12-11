@@ -18,6 +18,7 @@ import (
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/status"
 	taskmembers "wisp/lib/domain-task/members"
+	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/notify"
@@ -189,7 +190,7 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 	if err != nil || !changed {
 		return changed, err
 	}
-	logErr("touching task "+p.WsSession, touchTask(st, p.WsSession, time.Now()))
+	logErr("touching task "+p.WsSession, touchTask(st, task.ID(p.WsSession), time.Now()))
 	refreshIcon(st, p.Window)
 	if notifyChange && (c.Status == status.NeedsYou || c.Status == status.Done) {
 		if cur, err := status.Get(st, p.WsPane); err == nil && cur != nil {
@@ -202,7 +203,7 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 // touchTask records activity in a task's worktrees, in one transaction; an
 // older time than the one recorded changes nothing. A session id that names
 // no task touches nothing.
-func touchTask(st *sqlite.Store, taskID string, at time.Time) error {
+func touchTask(st *sqlite.Store, taskID task.ID, at time.Time) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -212,7 +213,7 @@ func touchTask(st *sqlite.Store, taskID string, at time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := worktree.Touch(tx, qid.OfAll[qid.Worktree](ids), at); err != nil {
+	if err := worktree.Touch(tx, ids, at); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -235,7 +236,7 @@ func markSeen(st *sqlite.Store, target string) {
 	if err != nil || p.WsPane == "" || !p.Looking {
 		return
 	}
-	logErr("touching task "+p.WsSession, touchTask(st, p.WsSession, time.Now())) // a focus is activity
+	logErr("touching task "+p.WsSession, touchTask(st, task.ID(p.WsSession), time.Now())) // a focus is activity
 	if changed, _ := status.Seen(st, p.WsPane); changed {
 		refreshIcon(st, p.Window)
 	}
@@ -310,7 +311,7 @@ func RunHook(args []string) {
 
 	if event == "UserPromptSubmit" {
 		if p, err := paneInfo(st, target); err == nil && p.WsPane != "" {
-			applyTitle(st, p.WsSession, p.WsPane, os.Stdout)
+			applyTitle(st, task.ID(p.WsSession), p.WsPane, os.Stdout)
 		}
 	}
 
@@ -664,7 +665,7 @@ func RunExplain(args []string) {
 			panes = append(panes, p)
 		} else {
 			t := mustTarget(st, loadConfig(), arg)
-			panes, _ = status.SessionPanes(st, t.Task.ID)
+			panes, _ = status.SessionPanes(st, string(t.Task.ID))
 		}
 	}
 	if len(panes) == 0 {

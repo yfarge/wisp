@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-task/task/internal/db"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -47,9 +48,8 @@ func (m Move) Window(name string) string {
 // (snapshot.MoveDirs) and its agents' folders (agent.MoveResumeDirs) in
 // that transaction too. The task is left marked unfinished (FinishMigrate
 // clears it): its settings and session are still to do.
-func Migrate(tx sqlite.Tx, taskID string, m Move, e eventlog.Event) error {
-	if _, err := tx.Exec(`UPDATE task SET name = ?, folder = ?, migrate_finish = 1 WHERE id = ?`,
-		m.Name, m.Folder, taskID); err != nil {
+func Migrate(tx sqlite.Tx, taskID ID, m Move, e eventlog.Event) error {
+	if err := db.New(tx).MigrateTask(background, db.MigrateTaskParams{Name: m.Name, Folder: m.Folder, ID: string(taskID)}); err != nil {
 		return err
 	}
 	return eventlog.Record(tx, e)
@@ -63,29 +63,27 @@ type MigrateState struct {
 }
 
 // GetMigrateState reads a task's migrate progress.
-func GetMigrateState(st *sqlite.Store, taskID string) (MigrateState, error) {
-	var m MigrateState
-	err := st.DB.QueryRow("SELECT migrate_rebuild, migrate_finish, COALESCE(migrate_name, '') FROM task WHERE id = ?", taskID).
-		Scan(&m.Rebuild, &m.Finish, &m.Name)
-	return m, err
+func GetMigrateState(st *sqlite.Store, taskID ID) (MigrateState, error) {
+	r, err := db.New(st.DB).MigrateState(background, string(taskID))
+	if err != nil {
+		return MigrateState{}, err
+	}
+	return migrateStateFromRow(r), nil
 }
 
 // SetMigrateName records the name a task is moving under, before anything
 // moves.
-func SetMigrateName(st *sqlite.Store, taskID, name string) error {
-	_, err := st.DB.Exec("UPDATE task SET migrate_name = ? WHERE id = ?", name, taskID)
-	return err
+func SetMigrateName(st *sqlite.Store, taskID ID, name string) error {
+	return db.New(st.DB).SetMigrateName(background, migrateNameParams(taskID, name))
 }
 
 // SetMigrateRebuild marks a task's session to be built again once the task
 // has moved: migrate is about to stop it.
-func SetMigrateRebuild(st *sqlite.Store, taskID string) error {
-	_, err := st.DB.Exec("UPDATE task SET migrate_rebuild = 1 WHERE id = ?", taskID)
-	return err
+func SetMigrateRebuild(st *sqlite.Store, taskID ID) error {
+	return db.New(st.DB).SetMigrateRebuild(background, string(taskID))
 }
 
 // FinishMigrate clears a task's migrate progress: its move is done.
-func FinishMigrate(st *sqlite.Store, taskID string) error {
-	_, err := st.DB.Exec("UPDATE task SET migrate_rebuild = 0, migrate_finish = 0, migrate_name = NULL WHERE id = ?", taskID)
-	return err
+func FinishMigrate(st *sqlite.Store, taskID ID) error {
+	return db.New(st.DB).FinishMigrate(background, string(taskID))
 }

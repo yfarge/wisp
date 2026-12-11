@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"wisp/lib/common/qid"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -48,13 +47,28 @@ func TestFindAndGetTaskWhenThereIsNone(t *testing.T) {
 	}
 }
 
-// A tmux tag set before migration 16 holds a task's display id.
-func TestByDisplayIDFindsTheTask(t *testing.T) {
+// An empty id or name names no task: neither reads some other task.
+func TestGetAndFindTaskOfNothingIsNone(t *testing.T) {
 	st := testStore(t)
+	mustAddOldLayout(t, st, newWorktree("backend", "feat"))
+	if got, err := task.GetTask(st, ""); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("GetTask(\"\") = %+v, %v; want no rows", got, err)
+	}
+	if got, err := task.FindTask(st, ""); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("FindTask(\"\") = %+v, %v; want no rows", got, err)
+	}
+}
+
+// task.ByDisplayID finds a task by its display id, which a tmux tag set
+// before migration 16 holds, and gives "" for none.
+func TestResolveByDisplayID(t *testing.T) {
+	st := testStore(t)
+	mustAddOldLayout(t, st, newWorktree("backend", "other"))
 	w := mustAddOldLayout(t, st, newWorktree("backend", "feat"))
-	got, err := task.ByDisplayID(st.DB, qid.Qid(w.TaskID).DisplayID())
+	var got task.ID
+	got, err := task.ByDisplayID(st.DB, w.TaskID.DisplayID())
 	if err != nil || got != w.TaskID {
-		t.Errorf("ByDisplayID = %q, %v; want %s", got, err, w.TaskID)
+		t.Errorf("ByDisplayID(%s) = %q, %v; want %s", w.TaskID.DisplayID(), got, err, w.TaskID)
 	}
 	if got, err := task.ByDisplayID(st.DB, "zzzzzzzz"); err != nil || got != "" {
 		t.Errorf("ByDisplayID of no task = %q, %v; want none", got, err)

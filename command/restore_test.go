@@ -41,7 +41,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snapshot.Snapshot{Server: server, Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
+		if _, err := snapshot.Save(st, w.TaskID.Qid(), snapshot.Snapshot{Server: server, Windows: []snapshot.Window{{Name: "backend:terminal"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -106,13 +106,13 @@ exec `+realTmux+` "$@"
 		t.Fatal(err)
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: pane.ID(fakePane(1)), Dir: w.Path}}}}}
-	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snap); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID.Qid(), snap); err != nil {
 		t.Fatal(err)
 	}
-	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: qid.Qid(w.TaskID)}); err != nil {
+	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, fakePane(1), w.TaskID, "agentx", agent.SourceStartup, ""); err != nil {
+	if _, err := agent.Start(st, fakePane(1), string(w.TaskID), "agentx", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := agent.SetResume(st, fakePane(1), agent.Resume{Command: []string{agentBin, "--resume", "abc"}, Cwd: w.Path}); err != nil {
@@ -349,7 +349,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 		want[id] = true
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Layout: "0000,200x60,0,0", Panes: panes}}}
-	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snap); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID.Qid(), snap); err != nil {
 		t.Fatal(err)
 	}
 
@@ -399,7 +399,7 @@ func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, _ := session.Get(st, qid.Qid(w.TaskID))
+	row, _ := session.Get(st, w.TaskID.Qid())
 	st.Close()
 	if row.Stopped {
 		t.Error("the check marked the renamed session stopped")
@@ -436,17 +436,17 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 	}
 	snap := snapshot.Snapshot{Server: "100", Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{
 		{ID: pane.ID(fakePane(1)), Dir: w.Path}, {ID: pane.ID(fakePane(2)), Dir: w.Path}}}}}
-	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snap); err != nil {
+	if _, err := snapshot.Save(st, w.TaskID.Qid(), snap); err != nil {
 		t.Fatal(err)
 	}
 	ids := map[string]string{}
 	for i, label := range []string{"p1", "p2"} {
 		p := fakePane(uint64(i + 1))
 		// Live before the reboot, at a %N tmux no longer has.
-		if err := pane.Register(st, pane.Pane{ID: pane.ID(p), SessionID: qid.Qid(w.TaskID), TmuxPane: fmt.Sprintf("%%90%d", i), Window: "@90"}); err != nil {
+		if err := pane.Register(st, pane.Pane{ID: pane.ID(p), SessionID: w.TaskID.Qid(), TmuxPane: fmt.Sprintf("%%90%d", i), Window: "@90"}); err != nil {
 			t.Fatal(err)
 		}
-		id, err := agent.Start(st, p, w.TaskID, "agentx", agent.SourceStartup, "")
+		id, err := agent.Start(st, p, string(w.TaskID), "agentx", agent.SourceStartup, "")
 		if err != nil {
 			t.Fatal(err)
 		}

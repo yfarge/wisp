@@ -11,13 +11,24 @@ import (
 
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-task/members"
+	"wisp/lib/domain-task/task/internal/db"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
 
+// Public functions take no context yet; stage 7 threads one through.
+var background = context.Background()
+
+// ID is a task's id: a qid of entity task. Its session, snapshot and port
+// block are keyed by it.
+type ID = qid.Of[qid.Task]
+
+// ParseID accepts a task's qid and refuses any other text.
+func ParseID(s string) (ID, error) { return qid.ParseOf[qid.Task](s) }
+
 type Worktree struct {
-	ID           string
-	TaskID       string
+	ID           worktree.ID
+	TaskID       ID
 	Name         string
 	Repo         string // github.com/acme/backend
 	RepoName     string // backend
@@ -67,7 +78,7 @@ func ValidateName(name string) error {
 // without its task.
 func (w *Worktree) WorktreeRow() worktree.Worktree {
 	return worktree.Worktree{
-		ID: worktree.ID(w.ID), Repo: w.Repo, RepoName: w.RepoName, Name: w.Name, Path: w.Path,
+		ID: w.ID, Repo: w.Repo, RepoName: w.RepoName, Name: w.Name, Path: w.Path,
 		CreatedAt: w.CreatedAt, LastActivity: w.LastActivity,
 		Archived: w.Archived, Adopted: w.Adopted, Missing: w.Missing,
 	}
@@ -81,7 +92,7 @@ func (w *Worktree) WorktreeRow() worktree.Worktree {
 // CreateInTask. The caller records the worktree (worktree.Insert), its
 // member row (members.Add) and the task's session in the same
 // transaction.
-func Create(tx sqlite.Execer, name, folder string, createdAt time.Time) (taskID string, err error) {
+func Create(tx sqlite.Execer, name, folder string, createdAt time.Time) (taskID ID, err error) {
 	taskID, err = insert(tx, name, folder, createdAt)
 	if err != nil {
 		return "", fmt.Errorf("task '%s': %w", name, err)
@@ -91,13 +102,12 @@ func Create(tx sqlite.Execer, name, folder string, createdAt time.Time) (taskID 
 
 // insert records a task with a new qid of createdAt's time, and that qid's
 // display id.
-func insert(tx sqlite.Execer, name, folder string, createdAt time.Time) (string, error) {
+func insert(tx sqlite.Execer, name, folder string, createdAt time.Time) (ID, error) {
 	id := qid.NewOf[qid.Task](createdAt)
-	if _, err := tx.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?)",
-		id, id.DisplayID(), name, folder, sqlite.Stamp(createdAt)); err != nil {
+	if err := db.New(tx).InsertTask(background, insertParams(id, name, folder, createdAt)); err != nil {
 		return "", err
 	}
-	return string(id), nil
+	return id, nil
 }
 
 // CreateInTask finds the task called name, whose folder holds a worktree
@@ -105,9 +115,8 @@ func insert(tx sqlite.Execer, name, folder string, createdAt time.Time) (string,
 // caller's transaction. A task is as old as its first worktree: newTask
 // says it was made now, and the caller creates its session with it. The
 // caller records the worktree and its member row in the same transaction.
-func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time) (taskID string, newTask bool, err error) {
-	var taskFolder string
-	err = tx.QueryRow("SELECT id, folder FROM task WHERE name = ?", name).Scan(&taskID, &taskFolder)
+func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time) (taskID ID, newTask bool, err error) {
+	r, err := db.New(tx).TaskNamed(background, name)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		taskID, err = insert(tx, name, folder, createdAt)
@@ -118,7 +127,8 @@ func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time) (taskI
 	case err != nil:
 		return "", false, err
 	}
-	ok, err := isTask(tx, taskID, taskFolder)
+	taskID = ID(r.ID)
+	ok, err := isTask(tx, taskID, r.Folder)
 	if err != nil {
 		return "", false, err
 	}
@@ -133,12 +143,12 @@ func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time) (taskI
 // isn't at its folder. A record in the old layout has its one worktree at
 // its folder; a task's worktrees sit inside it. A task with no worktrees
 // reads as not a task.
-func isTask(q sqlite.Tx, taskID, folder string) (bool, error) {
+func isTask(q sqlite.Tx, taskID ID, folder string) (bool, error) {
 	ids, err := members.WorktreesOf(q, taskID)
 	if err != nil {
 		return false, err
 	}
-	rows, err := worktree.ForIDs(q, qid.OfAll[qid.Worktree](ids))
+	rows, err := worktree.ForIDs(q, ids)
 	if err != nil {
 		return false, err
 	}
@@ -150,31 +160,29 @@ func isTask(q sqlite.Tx, taskID, folder string) (bool, error) {
 	return false, nil
 }
 
-// readTasks reads task rows, by id. The number is read from ports' table,
-// port_block, until the composer (stage 5).
-func readTasks(q sqlite.Tx, where string, args ...any) (map[string]Task, error) {
-	rows, err := q.Query(`SELECT id, name, folder,
-		COALESCE((SELECT number FROM port_block WHERE port_block.task_id = task.id), 0)
-		FROM task `+where, args...)
+// readTasks reads task rows, by id: the one byIDParams names, or every
+// task for allTasks. The number is read from ports' table, port_block,
+// until the composer (stage 5).
+func readTasks(q sqlite.Tx, which db.TasksWithNumberParams) (map[ID]Task, error) {
+	rows, err := db.New(q).TasksWithNumber(background, which)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]Task{}
-	for rows.Next() {
-		var t Task
-		if err := rows.Scan(&t.ID, &t.Name, &t.Folder, &t.Number); err != nil {
-			return nil, err
-		}
+	out := map[ID]Task{}
+	for _, r := range rows {
+		t := fromRow(r)
 		out[t.ID] = t
 	}
-	return out, rows.Err()
+	return out, nil
 }
+
+// allTasks names no id and no name, so TasksWithNumber reads every task.
+var allTasks = db.TasksWithNumberParams{}
 
 // inTask is a worktree's record together with its task's.
 func inTask(r worktree.Worktree, t Task) *Worktree {
 	return &Worktree{
-		ID: string(r.ID), TaskID: t.ID, Name: r.Name, Repo: r.Repo, RepoName: r.RepoName, Path: r.Path,
+		ID: r.ID, TaskID: t.ID, Name: r.Name, Repo: r.Repo, RepoName: r.RepoName, Path: r.Path,
 		CreatedAt: r.CreatedAt, Archived: r.Archived, Adopted: r.Adopted, Missing: r.Missing,
 		Number: t.Number, LastActivity: r.LastActivity,
 		TaskName: t.Name, Folder: t.Folder, InTask: t.Folder != r.Path,
@@ -184,7 +192,7 @@ func inTask(r worktree.Worktree, t Task) *Worktree {
 // read runs reads in one read transaction, so together they see the
 // database at one moment.
 func read(st *sqlite.Store, reads func(q sqlite.Tx) error) error {
-	tx, err := st.DB.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	tx, err := st.DB.BeginTx(background, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
@@ -194,18 +202,18 @@ func read(st *sqlite.Store, reads func(q sqlite.Tx) error) error {
 
 // Members lists the worktrees of one task, sorted by repo and name: one
 // for a lone worktree, each repo's for a task.
-func Members(st *sqlite.Store, taskID string) ([]*Worktree, error) {
+func Members(st *sqlite.Store, taskID ID) ([]*Worktree, error) {
 	var out []*Worktree
 	err := read(st, func(q sqlite.Tx) error {
 		ids, err := members.WorktreesOf(q, taskID)
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		rows, err := worktree.ForIDs(q, qid.OfAll[qid.Worktree](ids))
+		rows, err := worktree.ForIDs(q, ids)
 		if err != nil {
 			return err
 		}
-		tasks, err := readTasks(q, "WHERE id = ?", taskID)
+		tasks, err := readTasks(q, byIDParams(taskID))
 		if err != nil {
 			return err
 		}
@@ -236,14 +244,14 @@ func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 		if err != nil {
 			return err
 		}
-		taskID, err := members.TaskOf(q, string(r.ID))
+		taskID, err := members.TaskOf(q, r.ID)
 		if err != nil {
 			return err
 		}
 		if taskID == "" {
 			return fmt.Errorf("worktree '%s' not found", name)
 		}
-		tasks, err := readTasks(q, "WHERE id = ?", taskID)
+		tasks, err := readTasks(q, byIDParams(taskID))
 		if err != nil {
 			return err
 		}
@@ -268,12 +276,12 @@ func List(st *sqlite.Store) ([]*Worktree, error) {
 		if err != nil {
 			return err
 		}
-		tasks, err := readTasks(q, "")
+		tasks, err := readTasks(q, allTasks)
 		if err != nil {
 			return err
 		}
 		for _, r := range rows {
-			t, ok := tasks[taskOf[string(r.ID)]]
+			t, ok := tasks[taskOf[r.ID]]
 			if !ok {
 				continue
 			}
@@ -292,16 +300,12 @@ func List(st *sqlite.Store) ([]*Worktree, error) {
 // session with it. The caller removes the worktree's member row
 // (members.Remove), its setup runs (runs.DeleteFor) and its row
 // (worktree.Delete) first.
-func Delete(tx sqlite.Tx, taskID string) (gone bool, err error) {
+func Delete(tx sqlite.Tx, taskID ID) (gone bool, err error) {
 	ids, err := members.WorktreesOf(tx, taskID)
 	if err != nil || len(ids) > 0 {
 		return false, err
 	}
-	res, err := tx.Exec("DELETE FROM task WHERE id = ?", taskID)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
+	n, err := db.New(tx).DeleteTask(background, string(taskID))
 	return n > 0, err
 }
 

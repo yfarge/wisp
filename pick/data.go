@@ -47,7 +47,7 @@ type Repo struct {
 // task's worktrees.
 type Item struct {
 	Key       string // the tmux session name: repo/name, or the task name
-	SessionID string
+	SessionID task.ID
 	Live      bool // its tmux session is running
 	Archived  bool
 	Dormant   bool      // no session and nothing for 30 days
@@ -205,7 +205,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := map[string]string{} // session id → tmux name
+	names := map[task.ID]string{} // session id → tmux name
 	abouts, err := task.Abouts(st)
 	if err != nil {
 		return nil, err
@@ -223,7 +223,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			rows.Close()
 			return nil, err
 		}
-		names[id] = name
+		names[task.ID(id)] = name
 	}
 	rows.Close()
 
@@ -239,7 +239,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 		}
 	}
 
-	bySession := map[string]*Item{}
+	bySession := map[task.ID]*Item{}
 	var items []*Item
 	for _, w := range all {
 		it, ok := bySession[w.TaskID]
@@ -264,7 +264,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 		return nil, err
 	}
 	for _, a := range agents {
-		it := bySession[a.SessionID]
+		it := bySession[task.ID(a.SessionID)]
 		if it == nil || !it.Live {
 			continue
 		}

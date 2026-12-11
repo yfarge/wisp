@@ -10,7 +10,6 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
-	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
@@ -57,7 +56,7 @@ func TestMigratePlanSkipsTasksWithAgentsWorkingOrWaiting(t *testing.T) {
 	working := oldLoneRecord(t, st, cfg, "backend", "busy")
 	waiting := oldLoneRecord(t, st, cfg, "backend", "asking")
 	quiet := oldLoneRecord(t, st, cfg, "backend", "quiet")
-	statuses := map[string][]string{
+	statuses := map[task.ID][]string{
 		working.TaskID: {"idle", "working"},
 		waiting.TaskID: {"needs_you"},
 		quiet.TaskID:   {"done", "idle"},
@@ -181,7 +180,7 @@ func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 	to := filepath.Join(filepath.Dir(folder), "ENG-2")
 	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
 
-	err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id, Actor: actor.Actor{Kind: actor.User}})
+	err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: string(id), Actor: actor.Actor{Kind: actor.User}})
 
 	if err == nil || !strings.Contains(err.Error(), "wisp-test-abort") {
 		t.Fatalf("migrateRecords = %v, want the resume folders' failure", err)
@@ -205,12 +204,12 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	to := filepath.Join(filepath.Dir(folder), "ENG-2")
 	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
 
-	if err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id, Actor: actor.Actor{Kind: actor.User}}); err != nil {
+	if err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: string(id), Actor: actor.Actor{Kind: actor.User}}); err != nil {
 		t.Fatal(err)
 	}
 
 	var cwd string
-	snap, err := snapshot.Get(st, qid.Qid(id))
+	snap, err := snapshot.Get(st, id.Qid())
 	if err != nil || snap == nil {
 		t.Fatalf("snapshot = %+v, %v", snap, err)
 	}
@@ -232,30 +231,30 @@ func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 	st, cfg := migrateFixture(t)
 	w := oldLoneRecord(t, st, cfg, "backend", "feat")
-	if _, err := snapshot.Save(st, qid.Qid(w.TaskID), snapshot.Snapshot{Windows: []snapshot.Window{
+	if _, err := snapshot.Save(st, w.TaskID.Qid(), snapshot.Snapshot{Windows: []snapshot.Window{
 		{Name: "claude", Panes: []snapshot.Pane{{ID: pane.ID(fakePane(1)), Dir: w.Path}}},
 		{Name: "terminal", Panes: []snapshot.Pane{{ID: pane.ID(fakePane(2)), Dir: filepath.Join(w.Path, "sub")}}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.SetStopped(st.DB, qid.Qid(w.TaskID), true); err != nil {
+	if err := session.SetStopped(st.DB, w.TaskID.Qid(), true); err != nil {
 		t.Fatal(err)
 	}
 	folder := filepath.Join(cfg.TasksDir, "feat")
 	m := task.Move{Name: "feat", From: w.Path, To: filepath.Join(folder, "backend"), Folder: folder, Repo: "backend",
 		AgentWindow: func(name string) bool { return name == "claude" }}
 
-	if err := migrateRecords(st, w.TaskID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: w.TaskID, Actor: actor.Actor{Kind: actor.User}}); err != nil {
+	if err := migrateRecords(st, w.TaskID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: string(w.TaskID), Actor: actor.Actor{Kind: actor.User}}); err != nil {
 		t.Fatal(err)
 	}
 
 	if tk, err := task.GetTask(st, w.TaskID); err != nil || tk.Name != "feat" || tk.Folder != folder {
 		t.Errorf("task = %+v (%v), want feat in %s", tk, err, folder)
 	}
-	if s, err := session.Get(st, qid.Qid(w.TaskID)); err != nil || s.Name != "feat" || !s.Stopped {
+	if s, err := session.Get(st, w.TaskID.Qid()); err != nil || s.Name != "feat" || !s.Stopped {
 		t.Errorf("session = %+v (%v), want feat, stopped", s, err)
 	}
-	snap, err := snapshot.Get(st, qid.Qid(w.TaskID))
+	snap, err := snapshot.Get(st, w.TaskID.Qid())
 	if err != nil || snap == nil {
 		t.Fatalf("snapshot = %+v, %v", snap, err)
 	}

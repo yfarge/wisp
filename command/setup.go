@@ -9,13 +9,11 @@ import (
 	"time"
 
 	"wisp/config"
-	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
@@ -45,7 +43,7 @@ func RunSetup(args []string) {
 	case len(args) == 2 && args[0] == "--wait":
 		st := openStore()
 		w := mustWorktree(st, loadConfig(), args[1])
-		err := setupruns.Wait(st, worktree.ID(w.ID), time.Second, os.Stdout)
+		err := setupruns.Wait(st, w.ID, time.Second, os.Stdout)
 		st.Close()
 		if err != nil {
 			fatal("%v", err)
@@ -109,7 +107,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 
 	// No session: it runs right here, holding the lock so that a second
 	// wisp setup can't run beside it and the picker shows it running.
-	release, err := setupruns.Lock(st, worktree.ID(w.ID))
+	release, err := setupruns.Lock(st, w.ID)
 	if errors.Is(err, setupruns.ErrRunning) {
 		return fmt.Errorf("setup is already running for %s", w.Address())
 	}
@@ -136,7 +134,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 // setupStateOf is where a worktree's latest setup stands, counting its
 // setup window: the picker, wisp info and wisp setup all ask this.
 func setupStateOf(st *sqlite.Store, w *task.Worktree) (setupruns.State, *setupruns.Run) {
-	return setupruns.StateOf(st, worktree.ID(w.ID), func() bool {
+	return setupruns.StateOf(st, w.ID, func() bool {
 		return tmux.WindowExists(w.SessionName(), setupWindowName(w))
 	})
 }
@@ -212,7 +210,7 @@ func recordSetup(st *sqlite.Store, w *task.Worktree, r *setupruns.Run, took time
 	if r == nil || r.ExitCode == nil {
 		return
 	}
-	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.SetupFinished, Task: w.TaskName, TaskID: w.TaskID, Repo: w.RepoName,
+	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.SetupFinished, Task: w.TaskName, TaskID: string(w.TaskID), Repo: w.RepoName,
 		Detail: map[string]any{"exit": *r.ExitCode, "seconds": took.Round(time.Millisecond).Seconds()}})
 }
 
@@ -257,7 +255,7 @@ func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) int64 {
 
 // setupTarget is the worktree as the setup runs see it.
 func setupTarget(w *task.Worktree) *setupruns.Target {
-	return &setupruns.Target{ID: worktree.ID(w.ID), TaskID: qid.Qid(w.TaskID), Label: w.Qualified(), Path: w.Path, Number: w.Number}
+	return &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path, Number: w.Number}
 }
 
 // beginSetupRun records a setup run for w. It copies the number the run
@@ -288,8 +286,8 @@ func setupEnv(cfg *config.Config, w *task.Worktree) scripts.Env {
 		SessionName:   w.SessionName(),
 		Exec:          cfg.Exec,
 		Number:        w.Number,
-		TaskQID:       w.TaskID,
-		TaskDisplayID: qid.Qid(w.TaskID).DisplayID(),
+		TaskQID:       string(w.TaskID),
+		TaskDisplayID: w.TaskID.DisplayID(),
 	}
 }
 

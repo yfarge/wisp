@@ -153,7 +153,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := func() pick.SetupState {
-		a := &pickActions{st: st, cache: map[string]setupCache{}}
+		a := &pickActions{st: st, cache: map[worktree.ID]setupCache{}}
 		return a.setupState(w)
 	}
 	failed := func() bool { return state().Failed }
@@ -172,7 +172,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	}
 	// wisp setup on a worktree with no session runs in a terminal, with
 	// no window, holding the setup lock.
-	release, err := setupruns.Lock(st, worktree.ID(w.ID))
+	release, err := setupruns.Lock(st, w.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
