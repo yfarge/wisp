@@ -55,6 +55,23 @@ func RunPick(args []string) error {
 	}
 	defer st.Close()
 
+	m, _ := newPicker(st, serve, time.Now)
+	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+		return err
+	}
+	if m.Restart() {
+		st.Close()
+		// The binary on disk is the newer wisp; run it in this process's place.
+		if err := process.ReplaceSelf(); err != nil {
+			return errs.New(errs.Internal, "restarting the picker: %w", err)
+		}
+	}
+	return nil
+}
+
+// newPicker builds the picker RunPick runs: its loader, setup states and
+// actions. now is the clock it draws ages with.
+func newPicker(st *sqlite.Store, serve bool, now func() time.Time) (*pick.Model, *pickActions) {
 	self := process.Self()
 	built := modTime(self)
 	db, _ := os.Stat(st.Path)
@@ -69,18 +86,9 @@ func RunPick(args []string) error {
 		Restart: func() bool {
 			return st.NewerSchema() || !modTime(self).Equal(built) || replacedSince(st.Path, db)
 		},
+		Now: now,
 	})
-	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
-		return err
-	}
-	if m.Restart() {
-		st.Close()
-		// The binary on disk is the newer wisp; run it in this process's place.
-		if err := process.ReplaceSelf(); err != nil {
-			return errs.New(errs.Internal, "restarting the picker: %w", err)
-		}
-	}
-	return nil
+	return m, acts
 }
 
 // replacedSince reports whether the file at path is no longer the one
