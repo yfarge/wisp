@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -86,12 +87,8 @@ func runOneContext(ctx context.Context, label, cmdStr, workdir string, env Env) 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, err)
 	}
-	// The group's id is the pid of the process that leads it, which this
-	// call started.
-	stop := context.AfterFunc(ctx, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
-	err := cmd.Wait()
-	stop()
-	if ctx.Err() != nil {
+	killed, err := waitGroup(ctx, cmd, nil)
+	if killed {
 		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, ctx.Err())
 	}
 	if err != nil {
@@ -196,21 +193,53 @@ func RunHook(h Hook) (code int, stdout, stderr []byte) {
 	defer cancel()
 	var cmd *exec.Cmd
 	if h.Args != nil {
-		cmd = exec.CommandContext(ctx, h.Command, h.Args...)
+		cmd = exec.Command(h.Command, h.Args...)
 	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", h.Command)
+		cmd = exec.Command("sh", "-c", h.Command)
 	}
 	cmd.Dir = h.Dir
 	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+h.Dir)
 	cmd.Stdin = bytes.NewReader(h.Stdin)
 	var outBuf, errBuf bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
 	// Its own process group, so a timeout stops what it started too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
-	err := cmd.Run()
-	if ctx.Err() == context.DeadlineExceeded {
+	// Its output comes through pipes read here rather than exec's, so
+	// waitGroup can end the group while a process the hook left behind
+	// still holds them, before Wait reaps the hook.
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		return 1, nil, []byte(err.Error())
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		outR.Close()
+		outW.Close()
+		return 1, nil, []byte(err.Error())
+	}
+	cmd.Stdout, cmd.Stderr = outW, errW
+	err = cmd.Start()
+	outW.Close()
+	errW.Close()
+	if err != nil {
+		outR.Close()
+		errR.Close()
+		fmt.Fprintf(&errBuf, "%v", err)
+		return 1, nil, errBuf.Bytes()
+	}
+	drained := make(chan struct{})
+	var copies sync.WaitGroup
+	for _, p := range []struct {
+		r   *os.File
+		buf *bytes.Buffer
+	}{{outR, &outBuf}, {errR, &errBuf}} {
+		copies.Go(func() { _, _ = io.Copy(p.buf, p.r) })
+	}
+	go func() { copies.Wait(); close(drained) }()
+	killed, err := waitGroup(ctx, cmd, drained)
+	outR.Close() // ends a copy still waiting on a process that left the group
+	errR.Close()
+	<-drained
+	if killed {
 		fmt.Fprintf(&errBuf, "timed out after %v", h.Timeout)
 		return 1, outBuf.Bytes(), errBuf.Bytes()
 	}

@@ -459,13 +459,10 @@ func (x *execution) forward() error {
 			}
 		}
 	}
-	// A Park or a Release after the last activity has nothing left to
-	// stop; a cancel still undoes.
-	if cancel, err := x.cancelled(len(x.run.Activities) + 1); err != nil || cancel {
-		if err != nil {
-			return err
-		}
-		return x.undo(true, nil, nil)
+	// What came during the last activity is acted on as before any other:
+	// a Park parks the run, as its line said, and a cancel undoes it.
+	if stop := x.between(len(x.run.Activities) + 1); stop != nil {
+		return stop
 	}
 	return x.end(Completed, nil, nil)
 }

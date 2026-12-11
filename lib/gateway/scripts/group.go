@@ -1,0 +1,109 @@
+package scripts
+
+import (
+	"context"
+	"os/exec"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// signalGroup ends the process group pgid. Only waitGroup calls it, while
+// the group's leader is unreaped. Tests wrap it.
+var signalGroup = func(pgid int) { _ = syscall.Kill(-pgid, syscall.SIGKILL) }
+
+// drainGrace is how long waitGroup waits for a command's output to close
+// once its leader has exited, or once it ended the group: a process left
+// in the background, or one that left the group, may still hold it.
+// exec's WaitDelay gave the same second.
+const drainGrace = time.Second
+
+// waitGroup waits for cmd, which this process started as the leader of a
+// process group of its own, and ends that group if ctx ends first.
+// drained, when not nil, closes once cmd's output has all been read.
+// After the leader exits, waitGroup waits drainGrace for it; a process
+// left in the background that still holds the output then stays, and the
+// error is exec.ErrWaitDelay, as exec's WaitDelay gives it. The deadline
+// ends the group while waitGroup waits. killed says the group was ended.
+//
+// A group's id is its leader's pid, which stays reserved until the leader
+// is reaped, and only cmd.Wait here reaps it. So waitGroup waits for the
+// leader to exit without reaping it (waitExited), decides whether to end
+// the group, and only then calls cmd.Wait: it never signals an id that
+// another process may have been given. Where waitExited can't wait
+// (another platform, or it fails), the signal is guarded by a flag set
+// once Wait returns, which leaves a window between Wait reaping the leader
+// and setting the flag.
+func waitGroup(ctx context.Context, cmd *exec.Cmd, drained <-chan struct{}) (killed bool, err error) {
+	pid := cmd.Process.Pid
+	exited := make(chan error, 1)
+	go func() { exited <- waitExited(pid) }()
+	var werr error
+	select {
+	case werr = <-exited:
+	case <-ctx.Done():
+		signalGroup(pid) // the leader is alive or a zombie: unreaped
+		killed = true
+		werr = <-exited
+	}
+	if werr != nil && !killed {
+		return guardedWait(ctx, cmd, drained)
+	}
+	outputLeft := false
+	if drained != nil {
+		grace := time.NewTimer(drainGrace)
+		defer grace.Stop()
+		select {
+		case <-drained:
+		case <-grace.C:
+			outputLeft = true
+		case <-ctx.Done():
+			if !killed {
+				signalGroup(pid) // the leader is a zombie: unreaped
+				killed = true
+			}
+			select {
+			case <-drained:
+			case <-grace.C:
+			}
+		}
+	}
+	err = cmd.Wait()
+	if outputLeft && err == nil {
+		err = exec.ErrWaitDelay
+	}
+	return killed, err
+}
+
+// guardedWait is waitGroup where the leader's exit can't be waited for
+// without reaping it.
+func guardedWait(ctx context.Context, cmd *exec.Cmd, drained <-chan struct{}) (bool, error) {
+	pid := cmd.Process.Pid
+	var mu sync.Mutex
+	waited, killed := false, false
+	stop := context.AfterFunc(ctx, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !waited {
+			signalGroup(pid)
+			killed = true
+		}
+	})
+	err := cmd.Wait()
+	mu.Lock()
+	waited = true
+	mu.Unlock()
+	stop()
+	if drained != nil {
+		select {
+		case <-drained:
+		case <-time.After(drainGrace):
+			if err == nil {
+				err = exec.ErrWaitDelay
+			}
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return killed, err
+}

@@ -643,3 +643,53 @@ func TestResumingAParkedRunForgetsAnOldCancel(t *testing.T) {
 		})
 	}
 }
+
+// The second Ctrl-C during the last activity parks the run, as its line
+// says, rather than let it complete; resuming it then completes it.
+func TestParkDuringTheLastActivityParks(t *testing.T) {
+	for _, c := range []struct {
+		name, pivot, lines string
+	}{
+		{"no pivot", "",
+			"wisp: cancelling: finishing d, then undoing\n" +
+				"wisp: stopping after d; wisp workflow resume %[1]s goes on, wisp workflow cancel %[1]s undoes it\n"},
+		{"past the pivot", "b",
+			"wisp: past the point of no return; finishing\n" +
+				"wisp: stopping after d; wisp workflow resume %[1]s goes on\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tp, sig := &tape{}, make(chan Signal)
+			r := newRig(t, four(tp, sig, map[string][]Signal{"d": {Cancel, Park}}))
+			plan := steps("a", "b", "c", "d")
+			plan.Pivot = c.pivot
+			run := r.start("test", plan)
+
+			got, err := r.executeSig(run.ID, sig)
+			var p *ParkedError
+			if !errors.As(err, &p) || got.State != Parked || got.Reason != "stopped by Ctrl-C" || !r.lockHeld(run.ID) {
+				t.Fatalf("Execute = %v, run %s (%q); want parked, stopped by Ctrl-C, the lock held", err, got.State, got.Reason)
+			}
+			if want := []string{"do a", "do b", "do c", "do d"}; !reflect.DeepEqual(tp.did, want) {
+				t.Errorf("did %q, want %q: nothing undone", tp.did, want)
+			}
+			if want := fmt.Sprintf(c.lines, run.DisplayID); r.out.String() != want {
+				t.Errorf("printed %q\nwant %q", r.out, want)
+			}
+			if got, err := r.execute(run.ID); err != nil || got.State != Completed {
+				t.Errorf("resuming = %v, state %s; want completed", err, got.State)
+			}
+		})
+	}
+}
+
+// A hang-up during the last activity releases the run too.
+func TestReleaseDuringTheLastActivityReleases(t *testing.T) {
+	tp, sig := &tape{}, make(chan Signal)
+	r := newRig(t, four(tp, sig, map[string][]Signal{"d": {Release}}))
+	run := r.start("test", steps("a", "b", "c", "d"))
+
+	got, err := r.executeSig(run.ID, sig)
+	if !errors.Is(err, ErrReleased) || got.State != Running || got.Owner != (Owner{}) {
+		t.Errorf("Execute = %v, run %s, owner %+v; want ErrReleased, running, unowned", err, got.State, got.Owner)
+	}
+}
