@@ -15,13 +15,15 @@ SELECT at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail FROM
 WHERE (kind = ?1 OR ?1 IS NULL)
   AND (task = ?2 OR ?2 IS NULL)
   AND (repo = ?3 OR ?3 IS NULL)
+  AND (task_id = ?4 OR ?4 IS NULL)
 ORDER BY at DESC, id DESC
 `
 
 type FindEventsParams struct {
-	Kind sql.NullString
-	Task sql.NullString
-	Repo sql.NullString
+	Kind   sql.NullString
+	Task   sql.NullString
+	Repo   sql.NullString
+	TaskID sql.NullString
 }
 
 type FindEventsRow struct {
@@ -36,9 +38,14 @@ type FindEventsRow struct {
 	Detail    sql.NullString
 }
 
-// A NULL kind, task or repo matches any.
+// A NULL kind, task, repo or task_id matches any.
 func (q *Queries) FindEvents(ctx context.Context, arg FindEventsParams) ([]FindEventsRow, error) {
-	rows, err := q.db.QueryContext(ctx, findEvents, arg.Kind, arg.Task, arg.Repo)
+	rows, err := q.db.QueryContext(ctx, findEvents,
+		arg.Kind,
+		arg.Task,
+		arg.Repo,
+		arg.TaskID,
+	)
 	if err != nil {
 		return nil, err
 	}

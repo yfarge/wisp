@@ -188,7 +188,7 @@ func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 	if after := recordsOf(t, st, id); after != before {
 		t.Errorf("records after a failed migrate:\n%s\nwant them as they were:\n%s", after, before)
 	}
-	if evs, err := eventlog.Find(st.DB, eventlog.Migrated, "", ""); err != nil || len(evs) != 0 {
+	if evs, err := eventlog.Find(st.DB, eventlog.Migrated, "", "", ""); err != nil || len(evs) != 0 {
 		t.Errorf("migrated events = %+v (%v), want none", evs, err)
 	}
 	var unfinished bool

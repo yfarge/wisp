@@ -128,19 +128,13 @@ func agentMayRemove(st *sqlite.Store, by actor.Actor, t target) error {
 	if by.Task != t.Task.Name {
 		return fmt.Errorf("agents can't remove another task's worktree: it's outside their task; ask the user")
 	}
-	added, err := eventlog.Find(st.DB, eventlog.WorktreeAdded, "", w.RepoName)
+	added, err := eventlog.Find(st.DB, eventlog.WorktreeAdded, "", w.RepoName, t.Task.ID.Qid())
 	if err != nil {
 		return err
 	}
-	for _, e := range added {
-		if e.TaskID != t.Task.ID.Qid() {
-			continue
-		}
-		// Its task's name then, whatever it's called now.
-		if e.Actor.Kind == actor.Agent && e.Actor.Task == e.Task {
-			return nil
-		}
-		break
+	// The newest one decides; its task's name then, whatever it's called now.
+	if len(added) > 0 && added[0].Actor.Kind == actor.Agent && added[0].Actor.Task == added[0].Task {
+		return nil
 	}
 	return fmt.Errorf("agents can't remove %s: its agent didn't add it; ask the user", w.Address())
 }

@@ -84,10 +84,11 @@ func Record(tx sqlite.DBTX, e Event) error {
 	return db.New(tx).InsertEvent(background, insertParams(e, detail))
 }
 
-// Find lists events, newest first. An empty kind, task or repo matches
-// any.
-func Find(tx sqlite.DBTX, kind, task, repo string) ([]Event, error) {
-	rows, err := db.New(tx).FindEvents(background, findParams(kind, task, repo))
+// Find lists events, newest first. An empty kind, task, repo or taskID
+// matches any. taskID finds a task's events under every name it had; task
+// matches only the name recorded at the time.
+func Find(tx sqlite.DBTX, kind, task, repo string, taskID qid.Qid) ([]Event, error) {
+	rows, err := db.New(tx).FindEvents(background, findParams(kind, task, repo, taskID))
 	if err != nil {
 		return nil, err
 	}

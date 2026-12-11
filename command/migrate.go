@@ -470,7 +470,7 @@ func applyNames(st *sqlite.Store, steps []migrateStep, names []string) error {
 // the newest migrated event from it, or else the task named to, when
 // there is one. "" when neither says it moved.
 func movedAs(st *sqlite.Store, key, to string) string {
-	if evs, err := eventlog.Find(st.DB, eventlog.Migrated, "", ""); err == nil {
+	if evs, err := eventlog.Find(st.DB, eventlog.Migrated, "", "", ""); err == nil {
 		for _, e := range evs {
 			from, _ := e.Detail["from"].(string)
 			if from == key || (!strings.Contains(key, "/") && strings.HasSuffix(from, "/"+key)) {

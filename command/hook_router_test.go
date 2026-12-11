@@ -133,7 +133,7 @@ func hookEvents(t *testing.T, kind string) []eventlog.Event {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	got, err := eventlog.Find(st.DB, kind, "", "")
+	got, err := eventlog.Find(st.DB, kind, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

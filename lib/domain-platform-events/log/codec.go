@@ -24,8 +24,11 @@ func insertParams(e Event, detail sql.NullString) db.InsertEventParams {
 }
 
 // findParams is a Find's filters: an empty one is NULL, which matches any.
-func findParams(kind, task, repo string) db.FindEventsParams {
-	return db.FindEventsParams{Kind: sqlite.NullText(kind), Task: sqlite.NullText(task), Repo: sqlite.NullText(repo)}
+func findParams(kind, task, repo string, taskID qid.Qid) db.FindEventsParams {
+	return db.FindEventsParams{
+		Kind: sqlite.NullText(kind), Task: sqlite.NullText(task), Repo: sqlite.NullText(repo),
+		TaskID: sqlite.NullText(string(taskID)),
+	}
 }
 
 // eventFromRow reads an event. A NULL task id, repo, acting task or pane

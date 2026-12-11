@@ -61,7 +61,7 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 		}
 	}
 
-	all, err := Find(st, "", "", "")
+	all, err := Find(st, "", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 		t.Errorf("at = %v, want %v", all[3].At, at)
 	}
 
-	added, err := Find(st, WorktreeAdded, "feat", "")
+	added, err := Find(st, WorktreeAdded, "feat", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 		t.Errorf("actor = %+v, want %+v", added[0].Actor, want)
 	}
 
-	backend, err := Find(st, "", "", "backend")
+	backend, err := Find(st, "", "", "backend", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestRecordStampsNowWhenNoTimeIsGiven(t *testing.T) {
 	if err := Record(st, Event{Kind: TaskArchived, Task: "feat", Actor: Actor{Kind: "user"}}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Find(st, TaskArchived, "", "")
+	got, err := Find(st, TaskArchived, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestRecordTakesARouterErrorWithNoTask(t *testing.T) {
 	if err := Record(st, Event{Kind: RouterError, Actor: Actor{Kind: Agent}, Detail: map[string]any{"error": "x"}}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Find(st, RouterError, "", "")
+	got, err := Find(st, RouterError, "", "", "")
 	if err != nil || len(got) != 1 || got[0].Task != "" {
 		t.Errorf("events = %+v (%v), want one with no task", got, err)
 	}
@@ -153,17 +153,15 @@ func TestFindByTaskQid(t *testing.T) {
 			t.Fatalf("event %d: %v", i, err)
 		}
 	}
-	all, err := Find(st, "", "", "")
+	got, err := Find(st, "", "", "", taskID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mine []string
-	for _, e := range all {
-		if e.TaskID == taskID {
-			mine = append(mine, e.Task)
-		}
+	if len(got) != 2 || got[0].Task != "feat2" || got[1].Task != "feat" {
+		t.Errorf("events of %s = %+v, want feat2 then feat", taskID, got)
 	}
-	if len(all) != 3 || len(mine) != 2 || mine[0] != "feat2" || mine[1] != "feat" {
-		t.Errorf("events of %s = %v among %+v, want feat2 then feat", taskID, mine, all)
+	byName, err := Find(st, "", "feat", "", "")
+	if err != nil || len(byName) != 1 {
+		t.Errorf("events named feat = %+v (%v), want only the one before the rename", byName, err)
 	}
 }

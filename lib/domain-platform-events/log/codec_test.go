@@ -22,7 +22,7 @@ func TestCodecEventRoundTrips(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := Find(st.DB, "", "", "")
+	got, err := Find(st.DB, "", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

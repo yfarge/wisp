@@ -116,7 +116,7 @@ func (s *sandbox) events(kind, taskName, repo string) []eventlog.Event {
 		s.t.Fatal(err)
 	}
 	defer st.Close()
-	got, err := eventlog.Find(st.DB, kind, taskName, repo)
+	got, err := eventlog.Find(st.DB, kind, taskName, repo, "")
 	if err != nil {
 		s.t.Fatal(err)
 	}
