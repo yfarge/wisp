@@ -10,7 +10,7 @@
 // random bits, as NewDisplayID makes.
 //
 // A task, worktree, pane or agent is stored under its qid, with its display id in
-// the display_id column beside it. `wisp explain` prints and accepts a pane's
+// the display_id column beside it. Run is the entity of a workflow run's id. `wisp explain` prints and accepts a pane's
 // display id; a task's display id reaches scripts as WISP_TASK_DISPLAY_ID; tmux
 // tags set before migration 16 hold display ids. Tasks are still named by name.
 //

@@ -347,7 +347,7 @@ The words in this README and in wisp's output map onto the code's types:
 
 ### Errors and exit codes
 
-Code below the apps returns `errs` errors (`lib/common/errs`), each with a code (`usage`, `not_found`, `refused_for_agent`, `conflict` or `internal`; an error with none is `internal`), and never exits. Nothing outside `main.go`'s `main` calls `os.Exit`, `syscall.Exit` or the standard library's `log.Fatal*`; `TestOnlyMainExits` in `main_test.go` fails on a call that does.
+Code below the apps returns `errs` errors (`lib/common/errs`), each with a code (`usage`, `not_found`, `refused_for_agent`, `conflict`, `parked` or `internal`; an error with none is `internal`), and never exits. Nothing outside `main.go`'s `main` calls `os.Exit`, `syscall.Exit` or the standard library's `log.Fatal*`; `TestOnlyMainExits` in `main_test.go` fails on a call that does.
 
 `main.go`'s `run` returns each command's error to `cli.Finish` in `apps/cli`, which prints the text on stderr and gives the exit code. Commands don't print their final error themselves. A `Plain` error (a usage text) prints as is, a `Quiet` one prints nothing because the command already said what failed, and any other prints as `wisp: <message>`. Plain and Quiet count only on the outermost error: an error that wraps one prints as `wisp: <message>`.
 

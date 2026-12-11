@@ -1,6 +1,10 @@
 package actor
 
-import "testing"
+import (
+	"context"
+	"reflect"
+	"testing"
+)
 
 func TestScopeHas(t *testing.T) {
 	s := Scope{Tasks: []string{"a", "b"}, Worktrees: []string{"w"}}
@@ -16,5 +20,17 @@ func TestScopeHas(t *testing.T) {
 	var zero Scope
 	if zero.HasTask("a") || zero.HasTask("") || zero.HasWorktree("w") || zero.HasWorktree("") {
 		t.Error("the zero Scope has something")
+	}
+}
+
+func TestWithAndFrom(t *testing.T) {
+	if a, ok := From(context.Background()); ok {
+		t.Errorf("From(empty context) = %+v, true; want false", a)
+	}
+	want := Actor{Kind: Agent, Task: "t", TaskID: "qid::task:x", Pane: "p",
+		Scope: Scope{Tasks: []string{"qid::task:x"}, Worktrees: []string{"w"}}}
+	got, ok := From(With(context.Background(), want))
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("From(With(a)) = %+v, %v; want %+v, true", got, ok, want)
 	}
 }

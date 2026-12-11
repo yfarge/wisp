@@ -1,6 +1,7 @@
 package check
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -110,8 +111,8 @@ func TestCheckFollowsTheScopeTable(t *testing.T) {
 		}
 		check("agent", checkWith(p, parentAgent, res, act, c.f), c.want)
 		check("user", checkWith(p, user, res, act, c.f), "")
-		check("embedded agent", Check(parentAgent, res, act, c.f), c.want)
-		check("embedded user", Check(user, res, act, c.f), "")
+		check("embedded agent", CheckActor(parentAgent, res, act, c.f), c.want)
+		check("embedded user", CheckActor(user, res, act, c.f), "")
 	}
 }
 
@@ -170,8 +171,8 @@ func TestEveryConditionInThePolicyExists(t *testing.T) {
 			}
 		}
 	}
-	if len(known) != 3 {
-		t.Errorf("Conditions() = %v, want 3", known)
+	if len(known) != 4 {
+		t.Errorf("Conditions() = %v, want 4", known)
 	}
 }
 
@@ -204,10 +205,10 @@ func TestValidateNamesTheFirstBadRuleByKey(t *testing.T) {
 }
 
 func TestUnknownActionAllowed(t *testing.T) {
-	if err := Check(actor.Actor{Kind: actor.Agent}, "task", "no-such-action", Facts{}); err != nil {
+	if err := CheckActor(actor.Actor{Kind: actor.Agent}, "task", "no-such-action", Facts{}); err != nil {
 		t.Errorf("got %v, want nil", err)
 	}
-	if err := Check(actor.Actor{Kind: actor.Agent}, "nothing", "archive", Facts{}); err != nil {
+	if err := CheckActor(actor.Actor{Kind: actor.Agent}, "nothing", "archive", Facts{}); err != nil {
 		t.Errorf("got %v, want nil", err)
 	}
 }
@@ -229,7 +230,7 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 		{"pane", "jump", "jump to the agent waiting longest", "it switches the user's terminal"},
 	} {
 		t.Run(c.resource+"/"+c.action, func(t *testing.T) {
-			err := Check(actor.Actor{Kind: actor.Agent}, c.resource, c.action, Facts{})
+			err := CheckActor(actor.Actor{Kind: actor.Agent}, c.resource, c.action, Facts{})
 			want := "agents can't " + c.what + ": " + c.reason + "; ask the user"
 			if err == nil || err.Error() != want {
 				t.Errorf("agent: got %v, want %q", err, want)
@@ -239,7 +240,7 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 				len(r.Reasons) != 1 || r.Reasons[0] != c.reason {
 				t.Errorf("agent: refusal %+v, want %s/%s with reason %q", r, c.resource, c.action, c.reason)
 			}
-			if err := Check(actor.Actor{Kind: actor.User}, c.resource, c.action, Facts{}); err != nil {
+			if err := CheckActor(actor.Actor{Kind: actor.User}, c.resource, c.action, Facts{}); err != nil {
 				t.Errorf("user: got %v, want nil", err)
 			}
 		})
@@ -247,11 +248,83 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 }
 
 func TestARefusalIsRefusedForAgent(t *testing.T) {
-	err := Check(parentAgent, "task", "migrate", Facts{})
+	err := CheckActor(parentAgent, "task", "migrate", Facts{})
 	if got := errs.CodeOf(err); got != errs.RefusedForAgent {
 		t.Errorf("CodeOf = %q, want refused_for_agent", got)
 	}
 	if want := "agents can't migrate tasks: it moves every task's folders; ask the user"; err.Error() != want {
 		t.Errorf("text = %q, want %q", err.Error(), want)
+	}
+}
+
+// With no caller in the context Check refuses before it looks the key up,
+// so a key the file doesn't list (task/create) is refused too.
+func TestCheckFailsClosed(t *testing.T) {
+	for _, key := range []string{"task/archive", "task/create"} {
+		res, act, _ := strings.Cut(key, "/")
+		err := Check(context.Background(), res, act, Facts{Task: "C"})
+		if !errors.Is(err, ErrNoCaller) {
+			t.Errorf("%s with no caller: got %v, want ErrNoCaller", key, err)
+		}
+		if got := errs.CodeOf(err); got != errs.Internal {
+			t.Errorf("%s with no caller: code %q, want internal", key, got)
+		}
+		if err := Check(actor.With(context.Background(), user), res, act, Facts{Task: "U"}); err != nil {
+			t.Errorf("%s as the user: got %v, want nil", key, err)
+		}
+	}
+	if want := "no caller in the context; refused"; ErrNoCaller.Error() != want {
+		t.Errorf("ErrNoCaller = %q, want %q", ErrNoCaller.Error(), want)
+	}
+	ctx := actor.With(context.Background(), parentAgent)
+	var r *Refusal
+	if err := Check(ctx, "task", "archive", Facts{Task: "U"}); !errors.As(err, &r) {
+		t.Errorf("an agent outside its scope: got %v, want a *Refusal", err)
+	}
+	if err := Check(ctx, "task", "archive", Facts{Task: "C"}); err != nil {
+		t.Errorf("an agent on its sub task: got %v, want nil", err)
+	}
+	if err := Check(ctx, "task", "create", Facts{}); err != nil {
+		t.Errorf("an agent on an unlisted key: got %v, want nil", err)
+	}
+}
+
+func TestNotItsRun(t *testing.T) {
+	for _, c := range []struct {
+		action, what string
+	}{{"resume", "resume that run"}, {"cancel", "cancel that run"}} {
+		for _, f := range []struct {
+			runTask string
+			refused bool
+		}{{"P", false}, {"", true}, {"Q", true}} {
+			err := CheckActor(parentAgent, "workflow", c.action, Facts{RunTask: f.runTask})
+			want := ""
+			if f.refused {
+				want = "agents can't " + c.what + ": another caller started it; ask the user"
+			}
+			if want == "" && err != nil || want != "" && (err == nil || err.Error() != want) {
+				t.Errorf("agent of P, workflow/%s of a run by %q: got %v, want %q", c.action, f.runTask, err, want)
+			}
+			if err := CheckActor(user, "workflow", c.action, Facts{RunTask: f.runTask}); err != nil {
+				t.Errorf("user, workflow/%s of a run by %q: got %v, want nil", c.action, f.runTask, err)
+			}
+		}
+	}
+}
+
+func TestWorkflowAbandonAndRunRefuseEveryAgent(t *testing.T) {
+	for _, c := range []struct{ action, what, reason string }{
+		{"abandon", "abandon a run past its pivot", "it leaves the work half done"},
+		{"run", "run a workflow by its id", "only wisp starts it, once it has checked the run"},
+	} {
+		want := "agents can't " + c.what + ": " + c.reason + "; ask the user"
+		for _, f := range []Facts{{}, {RunTask: "P"}, {Task: "P", RunTask: "P"}} {
+			if err := CheckActor(parentAgent, "workflow", c.action, f); err == nil || err.Error() != want {
+				t.Errorf("agent, workflow/%s %+v: got %v, want %q", c.action, f, err, want)
+			}
+			if err := CheckActor(user, "workflow", c.action, f); err != nil {
+				t.Errorf("user, workflow/%s %+v: got %v, want nil", c.action, f, err)
+			}
+		}
 	}
 }

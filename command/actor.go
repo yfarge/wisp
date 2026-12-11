@@ -29,7 +29,7 @@ func isAgent() bool { return os.Getenv("CLAUDECODE") == "1" }
 // is, for the rules that ask whether it's in the agent's scope. Call it
 // once the target is resolved.
 func refuseAgent(by actor.Actor, resource, action string, f policycheck.Facts) error {
-	return policycheck.Check(by, resource, action, f)
+	return policycheck.CheckActor(by, resource, action, f)
 }
 
 // caller is who runs this command by kind alone, with no task or scope:

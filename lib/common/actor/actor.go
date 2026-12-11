@@ -1,7 +1,10 @@
 // Package actor is who is running a command: the user or an agent.
 package actor
 
-import "slices"
+import (
+	"context"
+	"slices"
+)
 
 // Actor is who did something: Kind "user" or "agent". When the command ran
 // in a pane of a wisp session, TaskID is that session's task (its qid) and
@@ -30,3 +33,18 @@ func (s Scope) HasTask(id string) bool { return slices.Contains(s.Tasks, id) }
 
 // HasWorktree reports whether the worktree id is in the scope.
 func (s Scope) HasWorktree(id string) bool { return slices.Contains(s.Worktrees, id) }
+
+// ctxKey is the context key the actor travels under.
+type ctxKey struct{}
+
+// With returns ctx carrying a as the caller, scope included, so a domain
+// service called deep inside a workflow checks the policy as a.
+func With(ctx context.Context, a Actor) context.Context {
+	return context.WithValue(ctx, ctxKey{}, a)
+}
+
+// From is the caller ctx carries, and whether it carries one.
+func From(ctx context.Context) (Actor, bool) {
+	a, ok := ctx.Value(ctxKey{}).(Actor)
+	return a, ok
+}

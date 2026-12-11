@@ -2,6 +2,7 @@
 package check
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,6 +31,7 @@ type Facts struct {
 	Task        string // the target task's qid
 	Worktree    string // the target worktree's qid
 	AddedByTask string // the task whose agent added the worktree; "" when the user did, or not known
+	RunTask     string // the task id of the agent that started a run; "" for the user
 }
 
 // conditions are the names a rule's `when` may use.
@@ -53,6 +55,11 @@ var conditions = map[string]func(a actor.Actor, f Facts) bool{
 	// The target is the actor's own task, and its agents didn't add the worktree.
 	"own_task_not_added_here": func(a actor.Actor, f Facts) bool {
 		return f.Task != "" && f.Task == a.TaskID && f.AddedByTask != a.TaskID
+	},
+	// The run wasn't started by an agent of the actor's task: the user
+	// started it, or another task's agent did.
+	"not_its_run": func(a actor.Actor, f Facts) bool {
+		return f.RunTask == "" || f.RunTask != a.TaskID
 	},
 }
 
@@ -85,9 +92,9 @@ func validate(p policy.Policy) error {
 	return nil
 }
 
-// Refusal is the error Check returns: who was refused, what, and the
-// reasons. Reasons is a list because more than one rule can refuse the
-// same action.
+// Refusal is the error Check and CheckActor return: who was refused, what,
+// and the reasons. Reasons is a list because more than one rule can refuse
+// the same action.
 type Refusal struct {
 	Kind     string // the actor kind refused, such as "agent"
 	Resource string
@@ -103,10 +110,25 @@ func (r *Refusal) Error() string {
 // ErrCode marks a refusal as one for an agent.
 func (r *Refusal) ErrCode() errs.Code { return errs.RefusedForAgent }
 
-// Check returns nil when a may do action on resource, else a *Refusal with
-// the reason of every rule that matches. A resource and action the policy
-// doesn't list are allowed.
-func Check(a actor.Actor, resource, action string, f Facts) error {
+// ErrNoCaller is Check's error for a context with no actor in it. It is a
+// bug in wisp, never the user's mistake, so its code is internal.
+var ErrNoCaller error = errs.New(errs.Internal, "no caller in the context; refused")
+
+// Check is CheckActor with the actor ctx carries (actor.With). It fails
+// closed: with no actor it returns ErrNoCaller, even for a resource and
+// action the policy doesn't list.
+func Check(ctx context.Context, resource, action string, f Facts) error {
+	a, ok := actor.From(ctx)
+	if !ok {
+		return ErrNoCaller
+	}
+	return CheckActor(a, resource, action, f)
+}
+
+// CheckActor returns nil when a may do action on resource, else a *Refusal
+// with the reason of every rule that matches. A resource and action the
+// policy doesn't list are allowed.
+func CheckActor(a actor.Actor, resource, action string, f Facts) error {
 	return checkWith(rules, a, resource, action, f)
 }
 

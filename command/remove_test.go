@@ -388,7 +388,7 @@ func TestAnAgentRemovesOnlyWhatItsTasksAgentsAdded(t *testing.T) {
 		{"the agent has no task", actor.Actor{Kind: actor.Agent}, feat, byAgentOf(feat), outside},
 	} {
 		w := &task.Worktree{ID: qidtest.ID[qid.Worktree](9), TaskID: c.in, RepoName: "backend", InTask: true, AddedBy: c.addedBy}
-		err := policycheck.Check(c.by, "worktree", "remove", worktreeFacts(w))
+		err := policycheck.CheckActor(c.by, "worktree", "remove", worktreeFacts(w))
 		if c.wantErr == "" && err != nil {
 			t.Errorf("%s: refused: %v", c.name, err)
 		}

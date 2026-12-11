@@ -2,10 +2,12 @@
 package process
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -24,9 +26,40 @@ func TableWithArgs() ([]byte, error) {
 // so the text doesn't change with the time zone or language. pids are
 // decimal strings.
 func StartTimes(pids []string) ([]byte, error) {
-	cmd := exec.Command("ps", "-o", "pid=,lstart=", "-p", strings.Join(pids, ","))
+	return psUTC("-o", "pid=,lstart=", "-p", strings.Join(pids, ",")).Output()
+}
+
+// psUTC is ps with args, in UTC and the C locale.
+func psUTC(args ...string) *exec.Cmd {
+	cmd := exec.Command("ps", args...)
 	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
-	return cmd.Output()
+	return cmd
+}
+
+// Started is a process's start time as ps prints it, in UTC and the C
+// locale; "" when none runs. A pid below 1 runs nothing wisp could own.
+func Started(pid int) (string, error) {
+	if pid < 1 {
+		return "", nil
+	}
+	out, err := psUTC("-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if s := strings.TrimSpace(string(out)); s != "" {
+		return s, nil
+	}
+	// ps exits non-zero when no process has the pid.
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		return "", err
+	}
+	return "", nil
+}
+
+// Alive reports whether pid runs and started at started, so a pid the
+// system has given to another process doesn't count. A failing ps counts
+// as not running.
+func Alive(pid int, started string) bool {
+	now, err := Started(pid)
+	return err == nil && started != "" && now == started
 }
 
 // Listening is the pids listening on TCP ports base to base+9, one per

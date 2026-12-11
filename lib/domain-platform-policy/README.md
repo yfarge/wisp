@@ -4,7 +4,9 @@ The policy file and its checker.
 
 Owns the policy file and the checker every domain calls before a change. The file is Cerbos-shaped and deny-only: each `resource/action` has a `what` and a list of `deny` rules. A rule has `roles` (user, agent), an optional `when` (the name of a condition) and a `reason`. Every rule that matches adds its reason; an action no rule matches is allowed.
 
-The conditions are `outside_scope`, `not_sub_task` and `own_task_not_added_here`. They read the actor's scope and the `check.Facts` the caller passes about the target. A file that names an unknown condition or role fails to load.
+The conditions are `outside_scope`, `not_sub_task`, `own_task_not_added_here` and `not_its_run`. They read the actor's scope and the `check.Facts` the caller passes about the target. `not_its_run` holds unless the run was started by an agent of the actor's own task (`Facts.RunTask`). A file that names an unknown condition or role fails to load.
+
+`check.Check(ctx, …)` checks the caller the context carries (`actor.With`). It fails closed: with no caller it returns `check.ErrNoCaller`, coded `internal`, even for an action the file doesn't list. `check.CheckActor` takes the actor itself; a command's early `refuseAgent` calls it.
 
 A refusal is a `*check.Refusal` carrying its reasons.
 

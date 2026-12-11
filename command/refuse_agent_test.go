@@ -16,9 +16,20 @@ import (
 	"wisp/lib/domain-platform-policy/policy"
 )
 
+// notYetCalled are rules the file has before the command that checks them
+// exists: the wisp workflow commands come later in stage 6. A rule there
+// that a call names fails, so the list empties as the commands land.
+var notYetCalled = map[string]bool{
+	"workflow/resume":  true,
+	"workflow/cancel":  true,
+	"workflow/abandon": true,
+	"workflow/run":     true,
+}
+
 // refuseAgent calls must name a rule in the policy file by string literals
 // (its second and third arguments), and every rule must be named by some
-// call. A typo would otherwise let agents through silently.
+// call, or be in notYetCalled. A typo would otherwise let agents through
+// silently.
 func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 	p, err := policy.Load()
 	if err != nil {
@@ -70,8 +81,16 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 		})
 	}
 	for key := range p {
-		if !used[key] {
+		switch {
+		case notYetCalled[key] && used[key]:
+			t.Errorf("policy rule %s is used by a refuseAgent call; take it out of notYetCalled", key)
+		case !notYetCalled[key] && !used[key]:
 			t.Errorf("policy rule %s is used by no refuseAgent call", key)
+		}
+	}
+	for key := range notYetCalled {
+		if _, ok := p[key]; !ok {
+			t.Errorf("notYetCalled names %s, which policy.yaml doesn't have", key)
 		}
 	}
 }

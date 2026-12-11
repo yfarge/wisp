@@ -14,6 +14,7 @@ var exitCodes = map[errs.Code]int{
 	errs.NotFound:        1,
 	errs.RefusedForAgent: 1,
 	errs.Conflict:        1,
+	errs.Parked:          1,
 	errs.Internal:        1,
 }
 

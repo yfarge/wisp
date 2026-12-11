@@ -17,12 +17,13 @@ const (
 	NotFound        Code = "not_found"
 	RefusedForAgent Code = "refused_for_agent"
 	Conflict        Code = "conflict"
+	Parked          Code = "parked" // a workflow run stopped where it can't go on by itself
 	Internal        Code = "internal"
 )
 
-// Codes returns the five codes, in this order.
+// Codes returns the six codes, in this order.
 func Codes() []Code {
-	return []Code{Usage, NotFound, RefusedForAgent, Conflict, Internal}
+	return []Code{Usage, NotFound, RefusedForAgent, Conflict, Parked, Internal}
 }
 
 // Coded is an error that names its code. *Error is one; so is policy's
