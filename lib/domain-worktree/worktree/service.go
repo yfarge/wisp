@@ -44,6 +44,10 @@ type Made struct {
 // (CreateIn): the branch when it exists, else a new one from baseRef. It
 // checks task/add-repo on the task taskID.
 //
+// A try whose git worktree add fails with the worktree made, as when a
+// post-checkout hook fails, gives what it made, and prints git's failure
+// as a warning.
+//
 // It may be tried again after a try that made the worktree, then failed:
 // a worktree already at path on branch (CheckedOut) is given as it is,
 // at its HEAD, with Found set and BranchCreated false: Checkout can't
@@ -64,7 +68,13 @@ func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRe
 	}
 	created := !git.LocalBranchExists(repoDir, branch)
 	if err := CreateIn(repoDir, path, branch, baseRef); err != nil {
-		return Made{}, err
+		// git worktree add exits non-zero when a post-checkout hook fails,
+		// with the worktree made: this try made it, so it is given as made,
+		// and git's failure is a warning.
+		if !Exists(path) || CheckedOut(path, branch) != probe.Happened {
+			return Made{}, err
+		}
+		fmt.Fprintf(os.Stderr, "wisp: warning: git made the worktree %s, but failed after: %v\n", path, err)
 	}
 	head, err := git.Commit(path, "HEAD")
 	if err != nil {

@@ -3,6 +3,7 @@ package worktree
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,6 +191,53 @@ func TestCheckoutCanBeTriedAgain(t *testing.T) {
 	if _, err := Checkout(asUser, taskP, repo, path, "other", ""); err == nil {
 		t.Error("Checkout over a worktree on another branch = nil, want git's error")
 	}
+}
+
+// git worktree add exits non-zero when a post-checkout hook fails, with
+// the worktree made. Checkout then gives what this try made, the branch
+// counted as new, and says git's failure as a warning: a later undo
+// removes the worktree and branch it made, rather than parking on them as
+// found.
+func TestCheckoutWithAFailingPostCheckoutHookGivesWhatItMade(t *testing.T) {
+	repo, dir := gitRepo(t)
+	hook := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho the hook failed >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "feat")
+
+	var m Made
+	var err error
+	warned := stderrOf(t, func() { m, err = Checkout(asUser, taskP, repo, path, "feat", "") })
+	if err != nil || m != (Made{Head: branchAt(repo, "feat"), BranchCreated: true}) || m.Head == "" {
+		t.Fatalf("Checkout = %+v, %v; want what it made: head %s, the branch new", m, err, branchAt(repo, "feat"))
+	}
+	if !strings.Contains(warned, "wisp: warning: ") || !strings.Contains(warned, path) {
+		t.Errorf("it warned %q; want a warning naming %s", warned, path)
+	}
+	if err := Uncheckout(asUser, taskP, "", "", repo, path, "feat", m); err != nil {
+		t.Fatalf("Uncheckout = %v", err)
+	}
+	if Exists(path) || branchAt(repo, "feat") != "" {
+		t.Errorf("after Uncheckout: worktree there %v, branch at %q; want both gone", Exists(path), branchAt(repo, "feat"))
+	}
+}
+
+// stderrOf runs f and gives what it wrote to stderr.
+func stderrOf(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	f()
+	os.Stderr = saved
+	w.Close()
+	return <-done
 }
 
 func TestCheckedOut(t *testing.T) {
