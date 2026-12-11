@@ -2,13 +2,16 @@ package command
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	policycheck "wisp/lib/domain-platform-policy/check"
@@ -410,4 +413,56 @@ func TestAnAgentRemovesOnlyWhatItsTasksAgentsAdded(t *testing.T) {
 			t.Errorf("%s: err = %v, want one saying %q", c.name, err, c.wantErr)
 		}
 	}
+}
+
+// _cleanup removes its worktrees in turn and stops at the first that
+// fails, telling the tmux clients, since nobody watches its log.
+func TestRemoveEachStopsAtTheFirstFailureAndTellsTmux(t *testing.T) {
+	isolatedState(t)
+	ids := []worktree.ID{"a", "b", "c"}
+	names := map[worktree.ID]string{"a": "A", "b": "B", "c": "C"}
+	var removed []worktree.ID
+	var told []string
+	err := removeEach(ids, names, func(id worktree.ID) error {
+		removed = append(removed, id)
+		if id == "b" {
+			return errors.New("boom")
+		}
+		return nil
+	}, func(m string) { told = append(told, m) })
+	if !slices.Equal(removed, []worktree.ID{"a", "b"}) {
+		t.Errorf("removed %v, want [a b]", removed)
+	}
+	want := "wisp: couldn't remove B: boom (log: " + cleanupLog() + ")"
+	if !slices.Equal(told, []string{want}) {
+		t.Errorf("told %q, want [%q]", told, want)
+	}
+	if err == nil || err.Error() != "boom" {
+		t.Errorf("error %v, want boom", err)
+	}
+}
+
+func TestRemoveEachTellsNothingWhenAllGo(t *testing.T) {
+	isolatedState(t)
+	ids := []worktree.ID{"a", "b"}
+	var removed []worktree.ID
+	var told []string
+	err := removeEach(ids, map[worktree.ID]string{"a": "A", "b": "B"}, func(id worktree.ID) error {
+		removed = append(removed, id)
+		return nil
+	}, func(m string) { told = append(told, m) })
+	if err != nil || len(told) != 0 || !slices.Equal(removed, ids) {
+		t.Errorf("error %v, told %q, removed %v; want nil, nothing, [a b]", err, told, removed)
+	}
+}
+
+// A worktree _cleanup is given that has no record is not found.
+func TestCleanupOfAnUnknownWorktreeIsNotFound(t *testing.T) {
+	isolatedState(t)
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := qidtest.ID[qid.Worktree](7)
+	codeErr(t, cleanup(cfg, id, false, actor.Actor{Kind: actor.User}), errs.NotFound, "no worktree "+string(id))
 }

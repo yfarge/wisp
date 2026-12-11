@@ -46,7 +46,7 @@ const removeUsage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpus
 // branch (as the remote has it), its upstream or the remote's default
 // branch. --task, which removing a whole task once needed, is taken and
 // ignored.
-func RunRemove(args []string) {
+func RunRemove(args []string) error {
 	args, force := takeFlag(args, "--force")
 	// The picker's: you confirmed the unpushed commits, which stay on the
 	// branch. Uncommitted changes are still checked for here, at removal.
@@ -54,22 +54,36 @@ func RunRemove(args []string) {
 	args, deleteBranch := takeFlag(args, "--delete-branch")
 	args, _ = takeFlag(args, "--task")
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, removeUsage)
-		os.Exit(1)
+		return errs.UsageText(removeUsage)
 	}
 
-	st := orExit(openStore())
-	cfg := orExit(loadConfig())
-	t := orExit(lookupChange(st, cfg, args[0]))
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close() // for the returns before it is closed below, once read
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	t, err := lookupChange(st, cfg, args[0])
+	if err != nil {
+		return err
+	}
 	by := currentActor(st)
 	if force || allowUnpushed {
-		exitOn(refuseAgent(by, "worktree", "force-remove", policycheck.Facts{}))
+		if err := refuseAgent(by, "worktree", "force-remove", policycheck.Facts{}); err != nil {
+			return err
+		}
 	}
 	// The last worktree takes the task with it.
 	if t.Worktree == nil || len(t.Members) <= 1 {
-		exitOn(refuseAgent(by, "task", "remove", policycheck.Facts{Task: string(t.Task.ID)}))
+		err = refuseAgent(by, "task", "remove", policycheck.Facts{Task: string(t.Task.ID)})
 	} else {
-		exitOn(refuseAgent(by, "worktree", "remove", worktreeFacts(t.Worktree)))
+		err = refuseAgent(by, "worktree", "remove", worktreeFacts(t.Worktree))
+	}
+	if err != nil {
+		return err
 	}
 	targets, remaining := t.Worktrees(), t.Members
 	st.Close()
@@ -77,19 +91,19 @@ func RunRemove(args []string) {
 	// Checked here, for every worktree, before anything changes.
 	for _, w := range targets {
 		if err := refuseMainCheckout(w); err != nil {
-			fatal("%v", err)
+			return err
 		}
 		if worktree.IsWorktree(w.Path) {
 			dirty, unpushed, checkErr := gitUnsaved(w.Path)
 			if allowUnpushed && !force && checkErr == nil && unpushed > 0 {
 				// Only a branch keeps them once the worktree goes.
 				if !onBranch(w.Path) {
-					fatal("%s has %d %s on a detached HEAD, which no branch keeps; check out a branch, or pass --force", w.Address(), unpushed, plural(unpushed, "commit", "commits"))
+					return errs.New(errs.Conflict, "%s has %d %s on a detached HEAD, which no branch keeps; check out a branch, or pass --force", w.Address(), unpushed, plural(unpushed, "commit", "commits"))
 				}
 				unpushed = 0
 			}
 			if err := refuseRemove(w.Address(), dirty, unpushed, checkErr, force); err != nil {
-				fatal("%v", err)
+				return err
 			}
 		}
 	}
@@ -106,7 +120,7 @@ func RunRemove(args []string) {
 	if tmux.CurrentSession() == sessionName && (sessionGoes || closesOwnWindow(targets)) {
 		if sessionGoes {
 			if err := tmux.SwitchToLast(""); err != nil {
-				fatal("failed to switch away from session: %v", err)
+				return errs.New(errs.Internal, "failed to switch away from session: %w", err)
 			}
 		}
 		var ids []string
@@ -114,12 +128,14 @@ func RunRemove(args []string) {
 			fmt.Printf("wisp: removing %s\n", w.Address())
 			ids = append(ids, string(w.ID))
 		}
-		spawnCleanup(ids, flags, by) // one process, removing them in turn
-		return
+		return spawnCleanup(ids, flags, by) // one process, removing them in turn
 	}
 	for _, w := range targets {
-		cleanup(cfg, w.ID, deleteBranch, by)
+		if err := cleanup(cfg, w.ID, deleteBranch, by); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // worktreeFacts are what the policy asks of a worktree to remove: its
@@ -210,32 +226,41 @@ func closesOwnWindow(targets []*task.Worktree) bool {
 	return false
 }
 
+const cleanupUsage = "usage: wisp _cleanup <worktree id>… [--delete-branch]"
+
 // RunCleanup is the internal `_cleanup <worktree id>… [--delete-branch]`:
 // remove's work, detached from the terminal that asked for it, with its
-// output in cleanup.log. Nobody watches that log, so a failure also shows
-// in tmux.
+// output in cleanup.log. Nobody watches that log, so a worktree that fails
+// to go also shows in tmux; a failure before then is only in the log.
 //
 // Only wisp remove starts it, once it has checked each worktree against
 // the scope table, so an agent may not run it itself. remove starts it
 // without CLAUDECODE, and says who asked in WISP_REMOVED_BY, which the
 // events record. Anyone can set that, so it is never trusted for more.
-func RunCleanup(args []string) {
-	exitOn(refuseAgent(caller(), "worktree", "cleanup", policycheck.Facts{}))
+func RunCleanup(args []string) error {
+	if err := refuseAgent(caller(), "worktree", "cleanup", policycheck.Facts{}); err != nil {
+		return err
+	}
 	args, deleteBranch := takeFlag(args, "--delete-branch")
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: wisp _cleanup <worktree id>… [--delete-branch]")
-		os.Exit(1)
+		return errs.UsageText(cleanupUsage)
 	}
 	var ids []worktree.ID
 	for _, a := range args {
 		id, err := worktree.ParseID(a)
 		if err != nil {
-			fatal("not a worktree id: %s", a)
+			return errs.New(errs.Usage, "not a worktree id: %s", a)
 		}
 		ids = append(ids, id)
 	}
-	cfg := orExit(loadConfig())
-	st := orExit(openStore())
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	by, ok := removedBy()
 	if !ok {
 		by = currentActor(st) // run by hand: whoever runs it
@@ -249,14 +274,23 @@ func RunCleanup(args []string) {
 		}
 	}
 	st.Close()
+	return removeEach(ids, names, func(id worktree.ID) error {
+		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), names[id])
+		return cleanup(cfg, id, deleteBranch, by)
+	}, func(m string) { _ = tmux.ShowMessageUntilKey("", m) })
+}
+
+// removeEach removes ids in turn. At the first failure it tells the tmux
+// client "wisp: couldn't remove <name>: <err> (log: <cleanupLog>)" and
+// returns that error; the rest aren't tried.
+func removeEach(ids []worktree.ID, names map[worktree.ID]string, remove func(worktree.ID) error, tell func(string)) error {
 	for _, id := range ids {
-		name := names[id]
-		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), name)
-		onFatal = func(msg string) {
-			_ = tmux.ShowMessageUntilKey("", fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", name, msg, cleanupLog()))
+		if err := remove(id); err != nil {
+			tell(fmt.Sprintf("wisp: couldn't remove %s: %s (log: %s)", names[id], err, cleanupLog()))
+			return err
 		}
-		cleanup(cfg, id, deleteBranch, by)
 	}
+	return nil
 }
 
 // removedByVar names who asked wisp remove to remove the worktrees, for
@@ -290,7 +324,7 @@ func worktreeByID(st *sqlite.Store, id worktree.ID) (*task.Worktree, error) {
 			return w, nil
 		}
 	}
-	return nil, fmt.Errorf("no worktree %s", id)
+	return nil, errs.New(errs.NotFound, "no worktree %s", id)
 }
 
 func cleanupLog() string { return stateLog("cleanup.log") }
@@ -299,16 +333,17 @@ func cleanupLog() string { return stateLog("cleanup.log") }
 // child has no CLAUDECODE, so the agent check it makes refuses only an
 // agent that runs _cleanup itself; by, who asked, goes along to be
 // recorded.
-func spawnCleanup(ids, flags []string, by actor.Actor) {
+func spawnCleanup(ids, flags []string, by actor.Actor) error {
 	b, err := json.Marshal(by) // the scope isn't marshalled
 	if err != nil {
-		fatal("failed to spawn cleanup: %v", err)
+		return errs.New(errs.Internal, "failed to spawn cleanup: %w", err)
 	}
 	env := append(envWithout(os.Environ(), "CLAUDECODE", removedByVar), removedByVar+"="+string(b))
 	if err := spawnDetached(append(append([]string{"_cleanup"}, ids...), flags...), env, cleanupLog()); err != nil {
-		fatal("failed to spawn cleanup: %v", err)
+		return errs.New(errs.Internal, "failed to spawn cleanup: %w", err)
 	}
 	fmt.Printf("wisp: finishing in the background (log: %s)\n", cleanupLog())
+	return nil
 }
 
 // envWithout is env without the variables named.
@@ -324,19 +359,22 @@ func envWithout(env []string, names ...string) []string {
 }
 
 // cleanup removes the worktree with this id, for by, who asked.
-func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Actor) {
-	st := orExit(openStore())
+func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Actor) error {
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
 	ws, err := worktreeByID(st, id)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	name := ws.Address()
 	if err := refuseOldLayout(cfg, target{Worktree: ws}); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if err := refuseMainCheckout(ws); err != nil {
-		fatal("%v", err)
+		return err
 	}
 	sessionName := ws.SessionName()
 	log.Debug("cleaning up worktree", "name", name, "session", sessionName, "worktree", ws.Path)
@@ -369,7 +407,7 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 		}
 	}
 	if err := scripts.Run("teardown", cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws)); err != nil {
-		fatal("%v", err)
+		return err // internal: teardown's error has no code
 	}
 	// A task's session stays while other repos are in it; only this repo's
 	// windows close. Either way, what ran in the worktree stops before it
@@ -384,7 +422,7 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 		if others > 0 {
 			closeRepoWindows(sessionName, ws.RepoName)
 		} else if err := tmux.KillSession(sessionName); err != nil {
-			fatal("failed to kill tmux session: %v", err)
+			return errs.New(errs.Internal, "failed to kill tmux session: %w", err)
 		}
 	}
 
@@ -409,7 +447,7 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	if !trashed {
 		if isWorktree {
 			if err := worktree.Remove(ws.Path); err != nil {
-				fatal("failed to remove worktree: %v", err)
+				return errs.New(errs.Internal, "failed to remove worktree: %w", err)
 			}
 		}
 		// git leaves ignored files (node_modules, .cert) behind; the folder
@@ -450,7 +488,7 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 		fmt.Fprintf(os.Stderr, "wisp: warning: removing setup logs: %v\n", err)
 	}
 	if err := deleteRecords(st, ws); err != nil {
-		fatal("failed to delete worktree record: %v", err)
+		return errs.New(errs.Internal, "failed to delete worktree record: %w", err)
 	}
 	recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID.Qid(), Repo: ws.RepoName})
 	if others == 0 {
@@ -466,6 +504,7 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 		fmt.Printf("wisp: deleting its files in the background (log: %s)\n", purgeLog())
 	}
 	fmt.Printf("wisp: removed %s\n", name)
+	return nil
 }
 
 // insideDir reports whether path is strictly inside root.

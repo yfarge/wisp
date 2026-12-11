@@ -92,7 +92,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "add":
 		err = command.RunAdd(rest)
 	case "remove":
-		command.RunRemove(rest)
+		err = command.RunRemove(rest)
 	case "resume":
 		err = command.RunResume(rest)
 	case "list":
@@ -148,7 +148,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "migrate":
 		command.RunMigrate(rest)
 	case "_cleanup":
-		command.RunCleanup(rest)
+		err = command.RunCleanup(rest)
 	case "_migrate":
 		command.RunMigrateTask(rest)
 	case "daemon":

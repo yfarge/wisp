@@ -350,3 +350,17 @@ func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
 		t.Errorf("error %v (%T), want a quiet internal error", err, err)
 	}
 }
+
+func TestRemoveRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"
+	usageErr(t, RunRemove(nil), want)
+	usageErr(t, RunRemove([]string{"a", "b", "--force"}), want)
+}
+
+func TestCleanupOfABadIdIsUsage(t *testing.T) {
+	isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	usageErr(t, RunCleanup([]string{"--delete-branch"}), "usage: wisp _cleanup <worktree id>… [--delete-branch]")
+	codeErr(t, RunCleanup([]string{"nosuch"}), errs.Usage, "not a worktree id: nosuch")
+}
