@@ -5,7 +5,7 @@
 //
 // service.go holds what wisp remove calls. Worktree checks the policy as
 // the caller ctx carries (worktree/remove, and worktree/force-remove when
-// forced), checks the worktree's unsaved work again unless forced, then
+// forced or letting unpushed commits through), checks the worktree's unsaved work again unless forced, then
 // trashes it, or removes it with git where the trash refuses. StartPurge
 // starts a purge when a trash holds anything.
 package trash

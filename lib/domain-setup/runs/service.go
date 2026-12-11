@@ -111,3 +111,19 @@ func DeleteRunsFor(ctx context.Context, tx sqlite.Execer, w TeardownTarget) erro
 	}
 	return db.New(tx).DeleteRunsOf(background, string(w.Worktree.ID))
 }
+
+// RemoveLogFiles deletes w's worktree's setup files, as LogFiles named
+// them before its runs' rows went; a file gone already is done. It checks
+// worktree/remove on w's worktree, as w.Worktree.AddedBy says.
+func RemoveLogFiles(ctx context.Context, w TeardownTarget, files []string) error {
+	if err := check.Check(ctx, "worktree", "remove", w.facts()); err != nil {
+		return err
+	}
+	var failed []error
+	for _, f := range files {
+		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
+}

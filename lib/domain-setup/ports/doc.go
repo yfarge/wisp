@@ -10,5 +10,6 @@
 // service.go holds the services wisp remove calls, each checking task/remove
 // on the task as the caller ctx carries: FreeIn gives the task's block back
 // in the caller's transaction, and StopListeners stops the processes
-// listening in its block that run in the task's folders, and no others.
+// listening in its block that run in the task's folders, and no others; a
+// task with no number has no block to look in.
 package ports

@@ -137,8 +137,9 @@ func addedBy(ctx context.Context) worktree.AddedBy {
 }
 
 // DeleteRecords deletes what CreateRecords wrote, in tx: the worktrees'
-// rows and members, and the task too when taskToo (the add made it). A
-// worktree already gone is done, and so is a task. It checks
+// rows and members, and the task too when taskToo (the add made it, or a
+// remove takes its last worktrees). A worktree already gone is done, and
+// so is a task. It checks
 // worktree/remove on each worktree, as its record says who added it, so an
 // agent may undo its own add to its own task; and task/remove on the task
 // when taskToo. A worktree in another task, or a task that has worktrees
@@ -193,7 +194,7 @@ func DeleteRecords(ctx context.Context, tx sqlite.Tx, taskID ID, worktrees []wor
 		return err
 	}
 	if len(left) > 0 {
-		return errs.New(errs.Conflict, "task %s has worktrees this add didn't make", taskID.DisplayID())
+		return errs.New(errs.Conflict, "task %s has other worktrees now", taskID.DisplayID())
 	}
 	_, err = db.New(tx).DeleteTask(background, string(taskID))
 	return err
@@ -247,19 +248,25 @@ func RemoveFolderIfEmpty(ctx context.Context, taskID ID, path string) error {
 // line on stderr says why: a git checkout two levels down at most, or one
 // of others, every other record's worktree path. A folder gone already is
 // done. It checks task/remove on the task.
-func RemoveFolder(ctx context.Context, taskID ID, folder string, others []string) error {
+//
+// wisp deletes only inside root, the tasks folder (or the old root) that
+// holds the folder: a folder anywhere else, or root itself, is left where
+// it is, and a line on stderr says so.
+func RemoveFolder(ctx context.Context, taskID ID, folder, root string, others []string) error {
 	if err := check.Check(ctx, "task", "remove", check.Facts{Task: string(taskID)}); err != nil {
 		return err
+	}
+	if !paths.Inside(folder, root) {
+		fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", folder, root)
+		return nil
 	}
 	if !holdsOtherWork(folder, others) {
 		return os.RemoveAll(folder)
 	}
-	if err := os.RemoveAll(filepath.Join(folder, ".claude")); err != nil {
-		return err
-	}
+	err := os.RemoveAll(filepath.Join(folder, ".claude"))
 	removeEmptyDirs(folder)
 	fmt.Fprintf(os.Stderr, "wisp: left %s: it holds a worktree that isn't the task's\n", folder)
-	return nil
+	return err
 }
 
 // holdsOtherWork reports whether one of others lies in folder, or a git

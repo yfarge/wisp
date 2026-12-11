@@ -496,7 +496,8 @@ func cleanup(cfg *config.Config, id worktree.ID, asked removeFlags, by actor.Act
 		}
 		// Best effort, as the trash is: what's left is .claude and empty
 		// folders.
-		if err := task.RemoveFolder(ctx, ws.TaskID, ws.Folder, paths); policyRefused(err) {
+		root := filepath.Dir(trashDirFor(cfg, ws.Folder))
+		if err := task.RemoveFolder(ctx, ws.TaskID, ws.Folder, root, paths); policyRefused(err) {
 			return err
 		}
 	}

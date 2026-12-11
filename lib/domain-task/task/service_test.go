@@ -101,7 +101,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"DeleteRecords of no worktree", func() error { return task.DeleteRecords(none, st.DB, p.TaskID, nil, false) }},
 		{"MakeFolder", func() error { _, err := task.MakeFolder(none, fresh); return err }},
 		{"RemoveFolderIfEmpty", func() error { return task.RemoveFolderIfEmpty(none, p.TaskID, folder) }},
-		{"RemoveFolder", func() error { return task.RemoveFolder(none, p.TaskID, folder, nil) }},
+		{"RemoveFolder", func() error { return task.RemoveFolder(none, p.TaskID, folder, filepath.Dir(folder), nil) }},
 		{"SetAboutIn", func() error { _, err := task.SetAboutIn(none, st.DB, p.TaskID, "x"); return err }},
 		{"SetArchivedIn", func() error { return task.SetArchivedIn(none, st.DB, p.TaskID, true) }},
 		{"SetAddedArchivedIn", func() error { return task.SetAddedArchivedIn(none, st.DB, p.TaskID, ids(p), true) }},
@@ -152,7 +152,7 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 		{"RemoveFolderIfEmpty of P's", "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user",
 			func() error { return task.RemoveFolderIfEmpty(agent, p.TaskID, folder) }},
 		{"RemoveFolder of P's", "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user",
-			func() error { return task.RemoveFolder(agent, p.TaskID, folder, nil) }},
+			func() error { return task.RemoveFolder(agent, p.TaskID, folder, filepath.Dir(folder), nil) }},
 		{"SetAboutIn U", "agents can't set another task's outcome line: it belongs to that task's agents; ask the user",
 			func() error { _, err := task.SetAboutIn(agent, st.DB, u.TaskID, "x"); return err }},
 		{"SetArchivedIn P", "agents can't archive a task: it stops every agent in the task; ask the user",
@@ -338,7 +338,7 @@ func TestRemoveFolderKeepsWorktreesThatArentItsOwn(t *testing.T) {
 	write(filepath.Join(stray, ".git"), "gitdir: /elsewhere\n")
 	write(filepath.Join(stray, "work.txt"), "unsaved")
 
-	if err := task.RemoveFolder(asUser, id, folder, nil); err != nil {
+	if err := task.RemoveFolder(asUser, id, folder, filepath.Dir(folder), nil); err != nil {
 		t.Fatal(err)
 	}
 	if !exists(filepath.Join(stray, "work.txt")) {
@@ -351,7 +351,7 @@ func TestRemoveFolderKeepsWorktreesThatArentItsOwn(t *testing.T) {
 	// Another record's worktree in it, though not a checkout now, stays too.
 	recorded := t.TempDir()
 	write(filepath.Join(recorded, "other", "notes.md"), "its notes")
-	if err := task.RemoveFolder(asUser, id, recorded, []string{"/elsewhere", filepath.Join(recorded, "other")}); err != nil {
+	if err := task.RemoveFolder(asUser, id, recorded, filepath.Dir(recorded), []string{"/elsewhere", filepath.Join(recorded, "other")}); err != nil {
 		t.Fatal(err)
 	}
 	if !exists(filepath.Join(recorded, "other", "notes.md")) {
@@ -361,12 +361,34 @@ func TestRemoveFolderKeepsWorktreesThatArentItsOwn(t *testing.T) {
 	plain := t.TempDir()
 	write(filepath.Join(plain, "notes.md"), "an agent's notes")
 	for range 2 { // gone already is done
-		if err := task.RemoveFolder(asUser, id, plain, []string{"/elsewhere"}); err != nil {
+		if err := task.RemoveFolder(asUser, id, plain, filepath.Dir(plain), []string{"/elsewhere"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if exists(plain) {
 		t.Error("a task folder holding no worktree stays")
+	}
+}
+
+// wisp deletes only inside the tasks folder (or the old root): a task
+// folder anywhere else, or the root itself, is left where it is.
+func TestRemoveFolderLeavesAFolderOutsideItsRoot(t *testing.T) {
+	id := newTaskID()
+	tasks := t.TempDir()
+	elsewhere := filepath.Join(t.TempDir(), "P")
+	for _, folder := range []string{elsewhere, tasks} {
+		if err := os.MkdirAll(filepath.Join(folder, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "notes.md"), []byte("mine"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := task.RemoveFolder(asUser, id, folder, tasks, nil); err != nil {
+			t.Errorf("RemoveFolder(%s) = %v, want nil", folder, err)
+		}
+		if !exists(filepath.Join(folder, "notes.md")) || !exists(filepath.Join(folder, ".claude")) {
+			t.Errorf("RemoveFolder deleted in %s, outside %s", folder, tasks)
+		}
 	}
 }
 

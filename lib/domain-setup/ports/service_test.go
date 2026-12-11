@@ -110,3 +110,19 @@ func TestListenersToStopResolvesSymlinks(t *testing.T) {
 		t.Errorf("real folder: stops %v, want [10 20]", got)
 	}
 }
+
+// A task with no number has no block: StopListeners looks for nothing,
+// so it never meets what listens on the first block, 20000–20009.
+func TestStopListenersWithNoNumberLooksForNothing(t *testing.T) {
+	looked := false
+	defer func(f func(int) ([]byte, error)) { listening = f }(listening)
+	listening = func(int) ([]byte, error) { looked = true; return nil, nil }
+	for _, n := range []int{0, -1} {
+		if err := StopListeners(asUser, taskA, n, "A", []string{t.TempDir()}); err != nil {
+			t.Errorf("StopListeners(number %d) = %v, want nil", n, err)
+		}
+	}
+	if looked {
+		t.Error("StopListeners looked for listeners for a task with no number")
+	}
+}

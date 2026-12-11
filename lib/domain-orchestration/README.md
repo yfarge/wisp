@@ -2,7 +2,7 @@
 
 Only coordination: the workflows behind each command, and the read composer.
 
-Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add` runs on the workflow engine (`domain-platform-workflow`).
+Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add` runs on the workflow engine (`domain-platform-workflow`); `remove`'s workflow is there too, and wisp remove moves onto it next.
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 
@@ -61,6 +61,25 @@ Workflow runs came this way (Decision 8): `run.Unfinished` in `readDB`, `Facts.R
 Every step's arguments are the whole `Input` and, for a per-repo step, the repo's name. Each `Do` and `Undo` checks the policy first as the run's caller: through the service it calls, or with the add's own key (`task/create` for a new task, else `task/add-repo`) when it writes a file or an event itself. An undo reads what it needs from its arguments and from local steps' outputs, which are always stored. A checked step's output is missing when a probe found it done after wisp stopped, or when its `Do` failed; only `checkout`'s undo needs its own, and without it, a worktree at the path parks the run (wisp can't tell it from one someone else made on the branch) until you remove it, and the branch is kept. Undos that check `worktree/remove` (`Uncheckout`, `CloseRepoWindows`) pass who added the worktree as `records` read it from the record. A probe that can't tell says what it found (a path holding something wisp didn't make, a session of the task's name with no tag, a tmux error), so a run that parks there names it.
 
 wisp's command fills `Steps` (`command/add_steps.go`), each checking the policy first, as Decision 15's second table says, and naming the tmux session it acts on: a resumed run's environment holds its starter's `TMUX_PANE`. `ResumeSession` reads the add's `Input` from the run its ctx names, and reports whether it started the session. `InTx` gives a checked activity a transaction, under `task/add-repo`. `OpenSession` and `OpenRepoWindows` open only the windows the session hasn't got yet, as `windows` may be tried again after it opened some. `add.ResultOf` reads a completed run's `Result`: its setup runs, and whether an agent's add kept its stopped task stopped (`keep_stopped`, or `windows` finding it stopped), with the new worktrees archived, for what wisp add tells an agent. wisp add plans from the task as it is: before it plans, an unfinished run that holds the task, or that makes a task of the new name, is finished first, or is the error.
+
+## `remove`: the workflow behind wisp remove
+
+`remove` is a workflow the engine runs, Decision 19. `remove.Plan` lays out a run's steps from the `Input` wisp remove checked and read before anything changes: the task's id, name, folder (`""` for a record of the old layout) and session name, whether its session ran, whether these are its last worktrees, its port block's number, each worktree (`Target`: its record, its address, its repo's main checkout, its branch, the folder teardown runs in, its teardown commands and variables, its setup files), the flags, the trash and the purge's log, the base ref, and every other task's worktree paths. Its pivot is the first `trash:<repo>`: until then a failure or a cancel undoes it; after it, a failure parks it.
+
+| Step | Kind | Does | Probe | Undo |
+|---|---|---|---|---|
+| `teardown:<repo>` | unchecked | checks every key the run needs, then `runs.Teardown` | — | says teardown ran, and that `wisp setup <task>` sets it up again |
+| `stop` | checked | in the session tagged with the task's id: when the task goes, `Steps.CaptureSnapshot`, then `session.Stop`; else `session.CloseRepoWindows` per repo; output what it closed. A session that only has the task's name is left, and a line says so | the tagged session isn't running (the task goes), or has none of the repos' windows | `Steps.ResumeSession`, or `Steps.OpenRepoWindows` per repo it closed; with no output, when the session ran when planned |
+| `trash:<repo>` (the first is the pivot) | checked | `trash.Worktree`: unsaved work again unless forced, then the trash, or git where the trash refuses; output `{entry}`; says the purge deletes its files | the path is gone | — |
+| `forget:<repo>` | checked | `worktree.Forget` | `worktree.Forgotten` | — |
+| `branch:<repo>` (`--delete-branch`) | checked, best effort | `worktree.DeleteBranch`, merged only; says what it deleted or kept | the branch is gone | — |
+| `logs:<repo>` | checked, best effort | `runs.RemoveLogFiles` | none of its setup files is there | — |
+| `records:<repo>` | local | `runs.DeleteRunsFor`, `task.DeleteRecords`, and for the last, `session.DeleteRecord` and `ports.FreeIn`; `worktree_removed`, and `task_removed` for the last; says `removed <address>` | — | — |
+| `listeners` (the task goes) | unchecked, best effort | `ports.StopListeners` | — | — |
+| `folder` (the task goes, not the old layout) | checked | `task.RemoveFolder`, inside the folder that holds the trash | the folder is gone | — |
+| `purge` | unchecked, best effort | `trash.StartPurge`, which calls `Steps.Purge` | — | — |
+
+Every step's arguments are the whole `Input` and, for a per-repo step, the repo's name. Each `Do` checks first, as the run's caller, every key the run needs (`worktree/remove` on each worktree, `worktree/force-remove` when forced or letting unpushed commits through, `task/remove` and `session/stop` when the task goes), so a remove its caller may not finish is refused at teardown, before anything changes; the services it calls check their own key again. Steps that print say what wisp remove always said, each in its own step: a two-repo remove prints the same lines in a new order: each repo's `deleting its files` line as it is trashed, then each `removed` line as its records go.
 
 ## Dependency diagram
 

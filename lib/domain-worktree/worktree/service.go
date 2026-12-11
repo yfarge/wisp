@@ -197,6 +197,16 @@ func Forget(ctx context.Context, taskID qid.Qid, w Worktree, repoDir string) err
 	return nil
 }
 
+// Forgotten is Forget's probe: NotHappened while git in the repo at
+// repoDir still records a worktree at path whose folder is gone, else
+// Happened. A repo not found ("") has nothing to forget.
+func Forgotten(repoDir, path string) probe.Outcome {
+	if repoDir != "" && missingRegistration(repoDir, path) != "" {
+		return probe.NotHappened
+	}
+	return probe.Happened
+}
+
 // DeleteBranch deletes branch, w's, from the repo at repoDir, but only
 // when it's merged (DeleteMergedBranch); the error says why it was kept.
 // w is a worktree of the task taskID. It checks worktree/remove on w, as

@@ -18,7 +18,7 @@ import (
 // It checks the policy first, as the caller ctx carries (actor.With), and
 // refuses with no caller (check.ErrNoCaller): worktree/remove on w, a
 // worktree of the task taskID, as w.AddedBy says; and worktree/force-remove
-// too when force.
+// too when force or allowUnpushed, as wisp remove checks them.
 //
 // Unless force, a worktree with unsaved work is a conflict
 // (worktree.RefuseUnsaved, which names it name), checked again now, since
@@ -37,12 +37,15 @@ func Worktree(ctx context.Context, taskID qid.Qid, w worktree.Worktree, name, tr
 	if err := check.Check(ctx, "worktree", "remove", f); err != nil {
 		return "", err
 	}
-	if force {
+	if force || allowUnpushed {
 		if err := check.Check(ctx, "worktree", "force-remove", check.Facts{}); err != nil {
 			return "", err
 		}
-	} else if err := worktree.RefuseUnsaved(w.Path, name, allowUnpushed); err != nil {
-		return "", err
+	}
+	if !force {
+		if err := worktree.RefuseUnsaved(w.Path, name, allowUnpushed); err != nil {
+			return "", err
+		}
 	}
 	root := filepath.Dir(trashDir)
 	if worktree.Exists(w.Path) && paths.Inside(w.Path, root) {

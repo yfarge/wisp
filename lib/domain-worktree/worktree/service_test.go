@@ -477,6 +477,32 @@ func TestGone(t *testing.T) {
 	}
 }
 
+// Forgotten is Forget's probe: whether git still records a worktree whose
+// folder is gone.
+func TestForgotten(t *testing.T) {
+	repo, dir := gitRepo(t)
+	path := filepath.Join(dir, "feat")
+	checkout(t, repo, path, "feat")
+	if got := Forgotten(repo, path); got != probe.Happened {
+		t.Errorf("a worktree that is there: Forgotten = %s, want %s: Forget leaves it", got, probe.Happened)
+	}
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := Forgotten(repo, path); got != probe.NotHappened {
+		t.Errorf("a worktree deleted by hand: Forgotten = %s, want %s", got, probe.NotHappened)
+	}
+	if got := Forgotten("", path); got != probe.Happened {
+		t.Errorf("no repo: Forgotten = %s, want %s: there is nothing to forget", got, probe.Happened)
+	}
+	if err := Forget(asUser, taskP, Worktree{ID: NewID(time.Now()), Path: path}, repo); err != nil {
+		t.Fatal(err)
+	}
+	if got := Forgotten(repo, path); got != probe.Happened {
+		t.Errorf("after Forget: Forgotten = %s, want %s", got, probe.Happened)
+	}
+}
+
 // remoteWorktree makes a worktree on branch feat of a clone with a remote,
 // so a commit in it is on no remote until pushed.
 func remoteWorktree(t *testing.T) string {

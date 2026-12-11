@@ -444,13 +444,23 @@ func prune(st *sqlite.Store, worktreeID worktree.ID) error {
 // RemoveLogs deletes the logs of all a worktree's runs, for wisp remove
 // (which deletes the rows through DeleteRunsFor).
 func RemoveLogs(st *sqlite.Store, worktreeID worktree.ID) error {
-	paths, err := db.New(st.DB).LogPathsOf(background, string(worktreeID))
+	files, err := LogFiles(st, worktreeID)
 	if err != nil {
 		return err
 	}
-	for _, p := range paths {
-		os.Remove(p)
+	for _, f := range files {
+		os.Remove(f)
 	}
-	os.Remove(lockPath(st, worktreeID))
 	return nil
+}
+
+// LogFiles names the files of a worktree's setup that go with it: each of
+// its runs' logs, then its setup lock file. Read them while its runs are
+// recorded.
+func LogFiles(st *sqlite.Store, worktreeID worktree.ID) ([]string, error) {
+	paths, err := db.New(st.DB).LogPathsOf(background, string(worktreeID))
+	if err != nil {
+		return nil, err
+	}
+	return append(paths, lockPath(st, worktreeID)), nil
 }

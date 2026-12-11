@@ -29,19 +29,25 @@ func FreeIn(ctx context.Context, tx sqlite.Execer, taskID qid.Qid) error {
 	return Free(tx, taskID)
 }
 
+// listening is process.Listening; a test replaces it.
+var listening = process.Listening
+
 // StopListeners stops the processes listening in number's block that run
 // in one of folders: the removed task's folder, and the removed worktree's
 // path for a worktree of the old layout. A process listening there that
 // runs anywhere else isn't the task's, so it keeps running, and a line on
-// stderr says so, naming the task taskName. It checks task/remove on the
-// task taskID; past that it is best effort, so the only error is a
-// refusal.
+// stderr says so, naming the task taskName. A number of 0 or less is no
+// block: nothing is looked for. It checks task/remove on the task taskID;
+// past that it is best effort, so the only error is a refusal.
 func StopListeners(ctx context.Context, taskID qid.Qid, number int, taskName string, folders []string) error {
 	if err := check.Check(ctx, "task", "remove", check.Facts{Task: string(taskID)}); err != nil {
 		return err
 	}
+	if number <= 0 {
+		return nil
+	}
 	first, last := Block(number)
-	out, err := process.Listening(first)
+	out, err := listening(first)
 	if err != nil {
 		return nil // nothing listens
 	}

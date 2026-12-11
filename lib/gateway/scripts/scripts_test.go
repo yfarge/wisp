@@ -346,3 +346,57 @@ func TestRunContextRunsLikeRunWithNoInput(t *testing.T) {
 		t.Error("a command ran after one failed")
 	}
 }
+
+// In the foreground (InForeground), RunContext runs its commands as Run
+// does: in this process's group, with its stdin, so a command can prompt
+// and a terminal's Ctrl-C reaches it.
+func TestRunContextInTheForegroundSharesWispsGroupAndStdin(t *testing.T) {
+	dir := t.TempDir()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err := w.WriteString("yes\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	stdin := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = stdin }()
+
+	script := `read answer; echo "$answer" > answer; ps -o pgid= -p $$ | tr -d ' ' > pgid`
+	if err := RunContext(InForeground(context.Background()), "teardown", []string{script}, nil, dir, Env{Name: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "answer")); err != nil || string(b) != "yes\n" {
+		t.Errorf("the command read %q, %v; want this process's stdin, yes", b, err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "pgid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pgid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pgid != syscall.Getpgrp() {
+		t.Errorf("the command's group is %d, want this process's, %d", pgid, syscall.Getpgrp())
+	}
+}
+
+// In the foreground, a command past ctx's deadline is ended, and no later
+// one runs; only the command's own process is signalled, never the group
+// it shares with wisp.
+func TestRunContextInTheForegroundEndsTheCommandAtTheDeadline(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(InForeground(context.Background()), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := RunContext(ctx, "teardown", []string{"exec sleep 30", "touch never"}, nil, dir, Env{})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), "teardown command failed") {
+		t.Errorf("RunContext = %v, want a teardown failure wrapping the deadline", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("RunContext took %v; want it to end at the deadline", took)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "never")); err == nil {
+		t.Error("a command ran after the deadline")
+	}
+}

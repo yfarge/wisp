@@ -16,7 +16,8 @@
 // what it made, Made), its probe CheckedOut, and Uncheckout, which refuses
 // a worktree with changes or commits and deletes only a branch Checkout
 // made; and Forget, DeleteBranch and DeleteRecord, which check
-// worktree/remove, and Gone, the probe that a worktree's folder went.
+// worktree/remove, Gone, the probe that a worktree's folder went, and
+// Forgotten, the probe that git forgot it.
 // Insert keeps an id a worktree already has.
 //
 // unsaved.go counts a worktree's unsaved work (UnsavedIn) and holds

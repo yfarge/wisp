@@ -69,6 +69,11 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 	if _, err := Worktree(asAgentOfP, taskP, w, "P/backend", trashDir, true, false, trashNow); err == nil || err.Error() != forced {
 		t.Errorf("Worktree forced = %v, want %q", err, forced)
 	}
+	// Letting unpushed commits through is forcing too, as wisp remove
+	// --allow-unpushed is.
+	if _, err := Worktree(asAgentOfP, taskP, w, "P/backend", trashDir, false, true, trashNow); err == nil || err.Error() != forced {
+		t.Errorf("Worktree allowing unpushed commits = %v, want %q", err, forced)
+	}
 	if !worktree.IsWorktree(w.Path) {
 		t.Fatal("a refused Worktree moved the worktree")
 	}

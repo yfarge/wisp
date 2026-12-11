@@ -54,6 +54,15 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	files, err := LogFiles(f.st, f.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range files {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, c := range []struct {
 		name string
 		call func(context.Context) error
@@ -62,6 +71,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"DeleteRun", func(ctx context.Context) error { return DeleteRun(ctx, f.st.DB, f.ws, id, true) }},
 		{"Teardown", func(ctx context.Context) error { return Teardown(ctx, teardownOf(f.ws, "touch torn-down")) }},
 		{"DeleteRunsFor", func(ctx context.Context) error { return DeleteRunsFor(ctx, f.st.DB, teardownOf(f.ws)) }},
+		{"RemoveLogFiles", func(ctx context.Context) error { return RemoveLogFiles(ctx, teardownOf(f.ws), files) }},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -75,6 +85,43 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.ws.Path, "torn-down")); !os.IsNotExist(err) {
 		t.Errorf("Teardown with no caller ran its command: %v", err)
+	}
+	for _, p := range files {
+		if !exists(p) {
+			t.Errorf("RemoveLogFiles with no caller deleted %s", p)
+		}
+	}
+}
+
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+// LogFiles names each of a worktree's setup logs and its setup lock file,
+// read while its runs are recorded; RemoveLogFiles deletes them, and a
+// file gone already is done.
+func TestRemoveLogFilesDeletesTheWorktreesLogs(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Logs = LogDir(f.st)
+	if _, _, err := f.beginIn(t, asUser, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	files, err := LogFiles(f.st, f.ws.ID)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("log files %q, %v; want the run's log and the lock file", files, err)
+	}
+	for _, p := range files {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := RemoveLogFiles(asUser, teardownOf(f.ws), files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range files {
+		if exists(f) {
+			t.Errorf("%s is still there", f)
+		}
 	}
 }
 
@@ -196,6 +243,9 @@ func TestTheRemoveServicesCheckTheirKey(t *testing.T) {
 	}
 	if err := DeleteRunsFor(agentOf(f.ws), f.st.DB, teardownOf(f.ws)); err == nil || err.Error() != remove {
 		t.Errorf("DeleteRunsFor of a worktree you added = %v, want %q", err, remove)
+	}
+	if err := RemoveLogFiles(agentOf(f.ws), teardownOf(f.ws), nil); err == nil || err.Error() != remove {
+		t.Errorf("RemoveLogFiles of a worktree you added = %v, want %q", err, remove)
 	}
 	if _, err := os.Stat(filepath.Join(f.ws.Path, "torn-down")); !os.IsNotExist(err) {
 		t.Errorf("a refused Teardown ran its command: %v", err)
