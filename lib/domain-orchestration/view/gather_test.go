@@ -77,16 +77,32 @@ func (g *gatherFixture) gather(t *testing.T) Facts {
 	return f
 }
 
-// sandboxServer points tmux at a -L server of the test's own.
+// sandboxServer points tmux at a -L server of the test's own. When the
+// test ends, it kills that server, if one runs, and then removes the
+// socket file tmux leaves behind. A server it can't kill keeps its socket,
+// so it can still be reached by its -L name.
 func sandboxServer(t *testing.T) {
 	t.Helper()
-	t.Setenv("WISP_TMUX_SOCKET", fmt.Sprintf("wisp-view-%d-%s", os.Getpid(), t.Name()))
+	label := fmt.Sprintf("wisp-view-%d-%s", os.Getpid(), t.Name())
+	t.Setenv("WISP_TMUX_SOCKET", label)
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		dir = "/tmp"
+	}
+	socket := filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), label)
+	t.Cleanup(func() {
+		if err := tmux.KillServer(); err != nil && !errors.Is(err, tmux.ErrNoServer) {
+			t.Errorf("killing the test's tmux server: %v; its socket %s stays", err, socket)
+			return
+		}
+		if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("removing the test's tmux socket: %v", err)
+		}
+	})
 }
 
 // run records w's task's session, named after the task, and starts it on
-// the test's server with one window, which it returns. The session ends
-// with the test; once every session ends, the server exits. tmux leaves
-// the server's socket file behind, so the test removes it.
+// the test's server (sandboxServer's) with one window, which it returns.
 func (g *gatherFixture) run(t *testing.T, w *task.Worktree) string {
 	t.Helper()
 	if _, err := session.Create(g.st.DB, w.TaskID.Qid(), w.TaskName); err != nil {
@@ -100,14 +116,6 @@ func (g *gatherFixture) run(t *testing.T, w *task.Worktree) string {
 	if filepath.Base(socket) != os.Getenv("WISP_TMUX_SOCKET") {
 		t.Fatalf("the server's socket is %q, want the test's own", socket)
 	}
-	t.Cleanup(func() {
-		if err := tmux.KillSession(w.TaskName); err != nil {
-			t.Errorf("kill session %s: %v", w.TaskName, err)
-		}
-		if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("removing the server's socket: %v", err)
-		}
-	})
 	return window
 }
 
