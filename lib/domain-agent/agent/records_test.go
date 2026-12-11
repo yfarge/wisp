@@ -15,9 +15,8 @@ import (
 )
 
 var (
-	taskID1   = qidtest.ID[qid.Task](1).Qid()
-	taskID2   = qidtest.ID[qid.Task](2).Qid()
-	worktree1 = string(qidtest.ID[qid.Worktree](1))
+	taskID1 = qidtest.ID[qid.Task](1).Qid()
+	taskID2 = qidtest.ID[qid.Task](2).Qid()
 )
 
 // paneNumbers gives each pane its own qid; the tests name panes by a short
@@ -97,34 +96,6 @@ func (f *fixture) registerIn(t *testing.T, id pane.ID, sessionID qid.Qid, tmuxPa
 		VALUES (?, ?, ?, NULLIF(?, ''), ?, ?)`, string(id), id.DisplayID(), string(sessionID), tmuxPane, window, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// setStatus gives an agent a status, as domain-status does.
-func (f *fixture) setStatus(t *testing.T, agentID ID, status string) {
-	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO status (agent_id, status, since) VALUES (?, ?, ?)`, string(agentID), status, sqlite.Now()); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// setupStatus gives a pane a setup window's status: a setup run recorded
-// in the pane, as domain-setup writes, and the run's status, as
-// domain-status writes. It returns the run's id.
-func (f *fixture) setupStatus(t *testing.T, paneID pane.ID, status string) int64 {
-	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT OR IGNORE INTO worktree (id, display_id, name, repo, repo_name, path, created_at) VALUES (?, ?, 'feat', 'r', 'r', '/w', '2026-01-01T00:00:00Z')`,
-		worktree1, qid.Qid(worktree1).DisplayID()); err != nil {
-		t.Fatal(err)
-	}
-	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/l', ?)`, worktree1, sqlite.Now(), string(paneID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, _ := res.LastInsertId()
-	if _, err := f.st.DB.Exec(`INSERT INTO status (setup_run_id, status, since) VALUES (?, ?, ?)`, run, status, sqlite.Now()); err != nil {
-		t.Fatal(err)
-	}
-	return run
 }
 
 // start starts an agent in a pane and returns its id.
@@ -322,61 +293,6 @@ func TestGetReadsTheAgentsLatestConversation(t *testing.T) {
 	f.converse(t, id, "B", "New")
 	if got, err := Get(f.st, paneOf(t, "p1")); err != nil || got.SessionID != "B" || got.Title != "New" {
 		t.Errorf("Get = %+v, %v, want B's", got, err)
-	}
-}
-
-func TestListListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
-	f := newFixture(t)
-	f.register(t, paneOf(t, "a"), "%1", "@1")
-	f.register(t, paneOf(t, "b"), "%2", "@1")
-	f.register(t, paneOf(t, "gone"), "%3", "@1")
-	f.register(t, paneOf(t, "setup"), "%4", "@2")
-	f.register(t, paneOf(t, "ended"), "%5", "@1")
-	id := f.start(t, paneOf(t, "a"), SourceStartup, "s1")
-	f.setStatus(t, id, "working")
-	f.setStatus(t, f.start(t, paneOf(t, "gone"), SourceStartup, ""), "done")
-	run := f.setupStatus(t, paneOf(t, "setup"), "working")
-	// A window whose history names the run, but which the run wasn't
-	// recorded in (its id was reused), doesn't show it.
-	f.register(t, paneOf(t, "oldsetup"), "%6", "@3")
-	if _, err := f.st.DB.Exec(`INSERT INTO status_history (setup_run_id, pane_id, at, to_status, origin) VALUES (?, ?, ?, 'needs_you', 'setup')`,
-		run, paneOf(t, "oldsetup"), sqlite.Now()); err != nil {
-		t.Fatal(err)
-	}
-	// An agent that ended no longer shows its status.
-	f.setStatus(t, f.start(t, paneOf(t, "ended"), SourceStartup, ""), "idle")
-	if err := End(f.st, paneOf(t, "ended"), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.st.DB.Exec(`UPDATE pane SET tmux_pane = NULL WHERE id = ?`, paneOf(t, "gone")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.st.DB.Exec(`UPDATE status SET reason = 'question', seen = 1,
-		since = ? WHERE agent_id = ?`, time.Now().UTC().Format(time.RFC3339Nano), id); err != nil {
-		t.Fatal(err)
-	}
-	at := time.Date(2026, 11, 19, 16, 10, 37, 0, time.UTC)
-	if _, err := f.st.DB.Exec(`INSERT INTO conversation (agent_id, session_id, transcript_path, name, recap, recap_at,
-		last_prompt, last_reply, started_at) VALUES (?, 's1', '/t.jsonl', 'Fix it', 'Recap.', ?, 'why?', 'because', ?)`,
-		id, sqlite.Stamp(at), sqlite.Now()); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := List(f.st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got[0].ID != paneOf(t, "a") || got[1].ID != paneOf(t, "setup") {
-		t.Fatalf("List = %+v, want a and the setup window", got)
-	}
-	a := got[0]
-	want := Info{SessionID: "s1", TranscriptPath: "/t.jsonl", Title: "Fix it", Recap: "Recap.", RecapAt: at, LastPrompt: "why?", LastReply: "because"}
-	if a.Status != "working" || a.Reason != "question" || a.StatusSince.IsZero() || !a.Seen ||
-		a.Window != "@1" || a.TmuxPane != "%1" || a.Agent != "claude" || a.SessionID != f.taskID || a.Info != want {
-		t.Errorf("List[0] = %+v, want the pane's status, reason, since, seen, window, tmux pane, task, harness and conversation", a)
-	}
-	if s := got[1]; s.Agent != "" || s.Info != (Info{}) || s.Status != "working" {
-		t.Errorf("the setup window = %+v, want its status with no agent", s)
 	}
 }
 
@@ -632,11 +548,10 @@ func TestSessionResumesFollowsTheSessionColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.registerIn(t, paneOf(t, "p1"), taskID2, "%1", "@1")
-	id := f.start(t, paneOf(t, "p1"), SourceStartup, "")
+	f.start(t, paneOf(t, "p1"), SourceStartup, "")
 	if err := SetResume(f.st, paneOf(t, "p1"), Resume{Command: []string{"claude", "--resume", "S"}}); err != nil {
 		t.Fatal(err)
 	}
-	f.setStatus(t, id, "working")
 
 	rs, err := SessionResumes(f.st, taskID2)
 	if err != nil {
@@ -647,9 +562,6 @@ func TestSessionResumesFollowsTheSessionColumn(t *testing.T) {
 	}
 	if rs, err := SessionResumes(f.st, f.taskID); err != nil || len(rs) != 0 {
 		t.Errorf("SessionResumes(%s) = %+v, %v; want none", f.taskID, rs, err)
-	}
-	if got, err := List(f.st); err != nil || len(got) != 1 || got[0].SessionID != taskID2 {
-		t.Errorf("List = %+v, %v; want p1 in session t2", got, err)
 	}
 }
 

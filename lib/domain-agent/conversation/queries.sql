@@ -61,8 +61,8 @@ WHERE agent_id = sqlc.arg(agent_id) AND session_id = sqlc.arg(session_id);
 UPDATE conversation SET name = sqlc.arg(title), name_set = sqlc.arg(title), name_pending = NULL
 WHERE agent_id = sqlc.arg(agent_id) AND session_id = sqlc.arg(session_id);
 
--- conversation reads agent's table for the task of each agent, until the
--- composer exists (stage 5).
+-- conversation reads agent's table for the task of each agent: a join of two
+-- folders of domain-agent.
 -- name: TranscriptsOfTask :many
 SELECT DISTINCT c.transcript_path FROM conversation c JOIN agent a ON a.id = c.agent_id
 WHERE a.task_id = sqlc.arg(task_id) AND COALESCE(c.transcript_path, '') != '';

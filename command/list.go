@@ -73,8 +73,8 @@ func RunList(args []string) error {
 	return nil
 }
 
-// composer is list's and info's view.Composer. A tmux error it reads past
-// goes to the verbose log, which -v shows.
+// composer is the view.Composer of list, info and the picker. A tmux error
+// it reads past goes to the verbose log, which -v shows.
 func composer(st *sqlite.Store, cfg *config.Config) *view.Composer {
 	c := view.New(st, cfg.TasksDir)
 	c.Report = func(err error) { log.Debug("tmux failed; showing no task running", "error", err) }

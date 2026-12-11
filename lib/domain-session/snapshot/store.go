@@ -162,8 +162,8 @@ func newerServer(a, b string) bool {
 func MoveDirs(tx sqlite.Tx, sessionID qid.Qid, move func(dir string, agent bool) string,
 	agentWindow func(window string) bool, window func(name string) string) (map[pane.ID]bool, error) {
 	agentPane := map[pane.ID]bool{}
-	// Reads session beside snapshot to tell no snapshot from no session,
-	// until the composer reads across owners (stage 5).
+	// Reads session beside snapshot to tell no snapshot from no session: a
+	// join of two folders of domain-session.
 	layout, err := db.New(tx).SnapshotLayoutOfSession(background, string(sessionID))
 	if err != nil {
 		return nil, err

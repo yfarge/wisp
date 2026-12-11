@@ -222,9 +222,9 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 	}
 }
 
-// tmux failing reads as nothing running in list and info, and -v says
-// why on stderr. Without -v they say nothing of it.
-func TestListAndInfoLogATmuxErrorWhenVerbose(t *testing.T) {
+// tmux failing reads as nothing running in list, info and the picker, and
+// -v says why on stderr. Without -v they say nothing of it.
+func TestListInfoAndThePickerLogATmuxErrorWhenVerbose(t *testing.T) {
 	isolatedState(t)
 	st, err := openStore()
 	if err != nil {
@@ -239,6 +239,20 @@ func TestListAndInfoLogATmuxErrorWhenVerbose(t *testing.T) {
 		for name, run := range map[string]func() error{
 			"list": func() error { return RunList(nil) },
 			"info": func() error { return RunInfo([]string{"a"}) },
+			"picker": func() error {
+				st, err := openStore()
+				if err != nil {
+					return err
+				}
+				defer st.Close()
+				cfg, err := loadConfig()
+				if err != nil {
+					return err
+				}
+				m, _ := newPicker(st, cfg, false, time.Now)
+				m.Init() // its first load
+				return nil
+			},
 		} {
 			var runErr error
 			stderr := stderrOf(t, func() {

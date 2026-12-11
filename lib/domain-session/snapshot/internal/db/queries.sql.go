@@ -89,8 +89,8 @@ LEFT JOIN snapshot ON snapshot.session_id = session.id WHERE session.id = ?1
 `
 
 // The layout of a session's snapshot, NULL when it has none; no row when the
-// session doesn't exist. Reads session beside snapshot, until the composer
-// reads across owners (stage 5).
+// session doesn't exist. Reads session beside snapshot: a join of two folders
+// of domain-session.
 func (q *Queries) SnapshotLayoutOfSession(ctx context.Context, sessionID string) (sql.NullString, error) {
 	row := q.db.QueryRowContext(ctx, snapshotLayoutOfSession, sessionID)
 	var layout sql.NullString

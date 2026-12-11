@@ -12,8 +12,8 @@ ON CONFLICT(session_id) DO UPDATE SET layout = excluded.layout, taken_at = exclu
 UPDATE snapshot SET layout = sqlc.arg(layout) WHERE session_id = sqlc.arg(session_id);
 
 -- The layout of a session's snapshot, NULL when it has none; no row when the
--- session doesn't exist. Reads session beside snapshot, until the composer
--- reads across owners (stage 5).
+-- session doesn't exist. Reads session beside snapshot: a join of two folders
+-- of domain-session.
 -- name: SnapshotLayoutOfSession :one
 SELECT snapshot.layout FROM session
 LEFT JOIN snapshot ON snapshot.session_id = session.id WHERE session.id = sqlc.arg(session_id);

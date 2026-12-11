@@ -368,6 +368,14 @@ The exits that aren't a command's error stay in `main.go`:
 
 Hooks never exit 2 except to pass on a repo hook's own answer. A panic in `wisp hook` exits 0 with the panic on stderr, so a bug in wisp can't block Claude Code; other commands keep Go's default for a panic.
 
+### Reading: the composer
+
+Every UI reads tasks the same way. `wisp list`, `wisp info` and the picker call `view.Composer.Gather` (`lib/domain-orchestration/view`), which makes every database read in one read-only transaction, then asks tmux once, then reads git and the files. `view.Assemble` turns what it read into one `view.Item` per task, with no I/O, and the UI renders those Items. A database error fails the whole read: `list` and `info` exit 1 with it, and the picker keeps its rows and shows `reload: <error>`. tmux, git and file failures read as nothing running, no commit, or no branch, as before.
+
+Each rule an Item shows stays in the domain that owns it (`task.Dormant`, `task.Archived`, `status.Before`, `runs.WantsRerun`, `ports.Block`, …), and `Assemble` is its only caller for display, so the three UIs can't disagree. The picker keeps one `Composer` for its life, whose caches keep the reload each second from running git or hashing lockfiles every time; `list` and `info` make one per run. To show something new, add a read to `Gather`, a field to `Facts` and the `Item` field `Assemble` sets: `lib/domain-orchestration/README.md`, "Adding a fact", has the steps.
+
+Hooks, the status line, `wisp explain`, `wisp jump`, restore and notify still read through their own joins in `domain-status` and `domain-agent` until stage 7, when the daemon serves `Gather` and `Item` moves into `wire`.
+
 ### SQL and sqlc
 
 Every domain's SQL is in a `queries.sql` next to its code, and sqlc turns it into `internal/db`, which nobody edits. After a migration, regenerate in this order: write the migration, run `go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update` to rewrite `schema.sql`, then `mise exec sqlc@1.31.1 -- sqlc generate`. Commit what both write. `sqlc diff` must then exit 0.

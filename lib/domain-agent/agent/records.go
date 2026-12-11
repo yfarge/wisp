@@ -147,7 +147,8 @@ func End(st *sqlite.Store, paneID pane.ID, startedBy time.Time) error {
 
 // conversationAgent finds the agent that was last in the conversation
 // sessionID, and whether it has ended. agent reads conversation's table
-// here until the composer exists (stage 5): conversation sits above agent.
+// here, a join of two folders of domain-agent: conversation sits above
+// agent.
 func conversationAgent(tx sqlite.Tx, sessionID string) (id ID, ended, found bool, err error) {
 	if sessionID == "" {
 		return "", false, false, nil
@@ -176,7 +177,7 @@ func reopen(tx *sql.Tx, id ID, paneID pane.ID, taskID qid.Qid) error {
 }
 
 // Info is what wisp knows of the conversation a pane's agent is in, for the
-// picker and for restore.
+// composer (through conversation.Latest), restore and notify.
 type Info struct {
 	SessionID      string
 	TranscriptPath string
@@ -189,7 +190,7 @@ type Info struct {
 
 // Get reads the conversation the pane's agent is in, or was in last when
 // its task is stopped; empty when there's none. agent reads conversation's
-// table here until the composer exists (stage 5).
+// table here, a join of two folders of domain-agent.
 func Get(st *sqlite.Store, paneID pane.ID) (Info, error) {
 	row, err := db.New(st.DB).ConversationOfPane(background, sqlite.Value(string(paneID)))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -199,41 +200,6 @@ func Get(st *sqlite.Store, paneID pane.ID) (Info, error) {
 		return Info{}, err
 	}
 	return infoFromRow(row), nil
-}
-
-// Listed is a live pane with a status and what wisp knows of its agent.
-type Listed struct {
-	ID          pane.ID // the pane's id
-	SessionID   qid.Qid // the pane's session
-	TmuxPane    string
-	Window      string
-	Agent       string // the agent's harness
-	Status      string // the pane's status, kept by domain-status
-	Reason      string
-	StatusSince time.Time
-	Seen        bool
-	Info        Info
-}
-
-// List lists every live pane that has a status, with its agent's harness
-// and conversation. A pane's status is its open agent's, or for a setup
-// window, which has no agent, its latest setup run's, the newest run
-// recorded in the pane: the rule domain-status reads by. List reads pane,
-// agent, conversation, status and setup_run across their owners until the
-// composer replaces it in stage 5.
-//
-// The setup_pane rule in its query is also written in domain-status's
-// Panes and Waiting (domain-status/status/queries.sql): change them together.
-func List(st *sqlite.Store) ([]Listed, error) {
-	rows, err := db.New(st.DB).ListedPanes(background)
-	if err != nil {
-		return nil, err
-	}
-	var out []Listed
-	for _, r := range rows {
-		out = append(out, listedFromRow(r))
-	}
-	return out, nil
 }
 
 // Restore states of a resume record.

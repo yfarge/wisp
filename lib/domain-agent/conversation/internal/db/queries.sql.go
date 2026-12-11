@@ -278,8 +278,8 @@ SELECT DISTINCT c.transcript_path FROM conversation c JOIN agent a ON a.id = c.a
 WHERE a.task_id = ?1 AND COALESCE(c.transcript_path, '') != ''
 `
 
-// conversation reads agent's table for the task of each agent, until the
-// composer exists (stage 5).
+// conversation reads agent's table for the task of each agent: a join of two
+// folders of domain-agent.
 func (q *Queries) TranscriptsOfTask(ctx context.Context, taskID string) ([]sql.NullString, error) {
 	rows, err := q.db.QueryContext(ctx, transcriptsOfTask, taskID)
 	if err != nil {
