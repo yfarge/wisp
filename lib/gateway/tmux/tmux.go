@@ -299,14 +299,15 @@ func noServer(err error) bool {
 	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to")
 }
 
-// ListPanes lists every pane on the server.
+// ListPanes lists every pane on the server. Its error wraps ErrNoServer
+// when no server runs, and exec.ErrNotFound when there's no tmux binary.
 func ListPanes() ([]Pane, error) {
 	out, err := ListAllPanes(paneFormat)
 	if err != nil {
 		if noServer(err) {
 			return nil, fmt.Errorf("tmux list-panes: %w", ErrNoServer)
 		}
-		return nil, fmt.Errorf("tmux list-panes: %v", err)
+		return nil, fmt.Errorf("tmux list-panes: %w", err)
 	}
 	var panes []Pane
 	for _, line := range strings.Split(out, "\n") {

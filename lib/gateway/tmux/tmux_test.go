@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -319,5 +320,14 @@ func TestListPanesWithNoServerIsErrNoServer(t *testing.T) {
 	privateServer(t) // nothing starts it
 	if _, err := ListPanes(); !errors.Is(err, ErrNoServer) {
 		t.Errorf("ListPanes with no server = %v, want ErrNoServer", err)
+	}
+}
+
+// With no tmux binary, ListPanes's error says so: a caller can tell it
+// from tmux running and failing.
+func TestListPanesWithNoTmuxBinary(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := ListPanes(); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("ListPanes with no tmux binary = %v, want exec.ErrNotFound", err)
 	}
 }

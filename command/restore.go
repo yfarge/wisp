@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -377,14 +378,14 @@ func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record
 
 // liveTest lists tmux's panes once, and returns whether a recorded pane is
 // one of them now: the same %N, carrying the same @ws_pane (a new tmux
-// server reuses %N). With no tmux server, none is. When tmux runs but its
-// panes can't be listed, every pane recorded at a %N counts as live: an
-// agent taken for gone could have its conversation resumed twice, or its
-// worktree moved under it.
+// server reuses %N). With no tmux server, or no tmux binary, none is. When
+// tmux runs but its panes can't be listed, every pane recorded at a %N
+// counts as live: an agent taken for gone could have its conversation
+// resumed twice, or its worktree moved under it.
 func liveTest(st *sqlite.Store) func(agent.Resume) bool {
 	panes, err := livePanes(st)
 	switch {
-	case errors.Is(err, tmux.ErrNoServer):
+	case errors.Is(err, tmux.ErrNoServer), errors.Is(err, exec.ErrNotFound):
 		return func(agent.Resume) bool { return false }
 	case err != nil:
 		logErr("listing tmux's panes", err)

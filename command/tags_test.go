@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -329,5 +330,19 @@ func TestListingPanesFailsKeepsRunningAgentsConversations(t *testing.T) {
 	if _, err := os.Stat(hookLog()); err == nil {
 		b, _ := os.ReadFile(hookLog())
 		t.Errorf("no tmux server was logged:\n%s", b)
+	}
+}
+
+// With no tmux binary there's no tmux server either: no agent is live,
+// and that isn't logged.
+func TestNoTmuxBinaryMeansNoAgentIsLive(t *testing.T) {
+	st, restoring, w := twoConversations(t)
+	fakeTmuxPanes(t, nil, fmt.Errorf("tmux list-panes: %w", &exec.Error{Name: "tmux", Err: exec.ErrNotFound}))
+	if inRecords, inMigrate := runningAgentIsLive(t, st, restoring, w); inRecords || inMigrate {
+		t.Errorf("with no tmux binary, the running agent is live to loadRecords: %v, to liveAgentStatuses: %v; want neither", inRecords, inMigrate)
+	}
+	if _, err := os.Stat(hookLog()); err == nil {
+		b, _ := os.ReadFile(hookLog())
+		t.Errorf("no tmux binary was logged:\n%s", b)
 	}
 }
