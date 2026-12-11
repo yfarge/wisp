@@ -79,7 +79,7 @@ func Record(tx sqlite.DBTX, e Event) error {
 		if err != nil {
 			return fmt.Errorf("a %s event's detail: %v", e.Kind, err)
 		}
-		detail = sql.NullString{String: string(b), Valid: true}
+		detail = sqlite.Value(string(b))
 	}
 	return db.New(tx).InsertEvent(background, insertParams(e, detail))
 }

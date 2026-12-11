@@ -11,17 +11,11 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// nullPane is a pane id as the nullable pane_id column. An empty id is
-// still a filter, which no agent matches.
-func nullPane(paneID pane.ID) sql.NullString {
-	return sql.NullString{String: string(paneID), Valid: true}
-}
-
 // insertParams is a new agent's row: its qid, that qid's display id, its
 // task and pane, and when it started.
 func insertParams(id ID, taskID qid.Qid, paneID pane.ID, harness string, startedAt time.Time) db.InsertAgentParams {
 	return db.InsertAgentParams{
-		ID: string(id), DisplayID: id.DisplayID(), TaskID: string(taskID), PaneID: nullPane(paneID),
+		ID: string(id), DisplayID: id.DisplayID(), TaskID: string(taskID), PaneID: sqlite.Value(string(paneID)),
 		Harness: harness, StartedAt: sqlite.Stamp(startedAt),
 	}
 }

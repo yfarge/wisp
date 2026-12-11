@@ -1,7 +1,6 @@
 package task
 
 import (
-	"database/sql"
 	"time"
 
 	"wisp/lib/domain-task/task/internal/db"
@@ -32,19 +31,19 @@ func migrateStateFromRow(r db.MigrateStateRow) MigrateState {
 	return MigrateState{Rebuild: r.MigrateRebuild, Finish: r.MigrateFinish, Name: sqlite.Text(r.MigrateName)}
 }
 
-// migrateNameParams records the name a task is moving under: empty is NULL.
+// migrateNameParams records the name a task is moving under, as given (even empty).
 func migrateNameParams(id ID, name string) db.SetMigrateNameParams {
-	return db.SetMigrateNameParams{MigrateName: sqlite.NullText(name), ID: string(id)}
+	return db.SetMigrateNameParams{MigrateName: sqlite.Value(name), ID: string(id)}
 }
 
 // byIDParams reads the task with this id. An empty id is still a filter,
 // which no task matches; only allTasks leaves the filters NULL.
 func byIDParams(id ID) db.TasksWithNumberParams {
-	return db.TasksWithNumberParams{ID: sql.NullString{String: string(id), Valid: true}}
+	return db.TasksWithNumberParams{ID: sqlite.Value(string(id))}
 }
 
 // byNameParams reads the task with this name. An empty name matches no
 // task.
 func byNameParams(name string) db.TasksWithNumberParams {
-	return db.TasksWithNumberParams{Name: sql.NullString{String: name, Valid: true}}
+	return db.TasksWithNumberParams{Name: sqlite.Value(name)}
 }

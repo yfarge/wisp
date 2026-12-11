@@ -37,3 +37,14 @@ func TestNullTimeAndTimeRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestValueIsAlwaysValid(t *testing.T) {
+	for _, s := range []string{"", "x"} {
+		if got := Value(s); got != (sql.NullString{String: s, Valid: true}) {
+			t.Errorf("Value(%q) = %+v, want valid %q", s, got, s)
+		}
+		if got := Text(Value(s)); got != s {
+			t.Errorf("Text(Value(%q)) = %q", s, got)
+		}
+	}
+}

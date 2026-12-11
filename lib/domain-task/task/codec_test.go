@@ -37,8 +37,12 @@ func TestCodecTaskRoundTrips(t *testing.T) {
 		if err := q.SetAbout(background, aboutParams(want.ID, want.About)); err != nil {
 			t.Fatal(err)
 		}
-		if err := q.SetMigrateName(background, migrateNameParams(want.ID, c.migrate.Name)); err != nil {
-			t.Fatal(err)
+		// A task never given a migrate name keeps NULL; SetMigrateName("") would
+		// write '' (see TestSetMigrateNameStoresAnEmptyNameAsText).
+		if c.migrate.Name != "" {
+			if err := q.SetMigrateName(background, migrateNameParams(want.ID, c.migrate.Name)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if c.migrate.Rebuild {
 			if err := q.SetMigrateRebuild(background, string(want.ID)); err != nil {

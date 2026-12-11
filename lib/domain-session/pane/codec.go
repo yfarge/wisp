@@ -1,7 +1,6 @@
 package pane
 
 import (
-	"database/sql"
 	"fmt"
 
 	"wisp/lib/common/qid"
@@ -23,8 +22,8 @@ func fromRow(r db.Pane) Pane {
 func registerParams(p Pane, displayID string, createdAt string) db.RegisterPaneParams {
 	return db.RegisterPaneParams{
 		ID: string(p.ID), DisplayID: displayID, SessionID: string(p.SessionID),
-		TmuxPane:  sql.NullString{String: p.TmuxPane, Valid: true},
-		Window:    sql.NullString{String: p.Window, Valid: true},
+		TmuxPane:  sqlite.Value(p.TmuxPane),
+		Window:    sqlite.Value(p.Window),
 		CreatedAt: createdAt,
 	}
 }

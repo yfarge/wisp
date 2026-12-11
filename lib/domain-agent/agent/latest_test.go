@@ -9,6 +9,7 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent/internal/db"
+	"wisp/lib/gateway/sqlite"
 )
 
 // latestAgent is the subquery that finds a pane's latest agent, as every
@@ -111,7 +112,7 @@ func TestLatestAgentOfAPane(t *testing.T) {
 
 	q := db.New(f.st.DB)
 	for label, want := range map[string]ID{"p1": open, "p2": endedLast, "p3": startedLast, "p": recordedLast} {
-		got, err := q.LatestAgentOfPane(background, nullPane(paneOf(t, label)))
+		got, err := q.LatestAgentOfPane(background, sqlite.Value(string(paneOf(t, label))))
 		if err != nil || ID(got) != want {
 			t.Errorf("latest agent of %s = %s, %v; want %s", label, got, err, want)
 		}

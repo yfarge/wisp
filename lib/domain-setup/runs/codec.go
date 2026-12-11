@@ -42,19 +42,19 @@ func beginParams(worktreeID worktree.ID, started time.Time, logPath string) db.B
 
 // setPaneParams is the pane a run is recorded in.
 func setPaneParams(id int64, paneID pane.ID) db.SetRunPaneParams {
-	return db.SetRunPaneParams{ID: id, PaneID: sql.NullString{String: string(paneID), Valid: true}}
+	return db.SetRunPaneParams{ID: id, PaneID: sqlite.Value(string(paneID))}
 }
 
 // finishParams is how a run ended. Hashes are recorded only on success; nil
 // stores NULL.
 func finishParams(id int64, finished time.Time, code int, hashes map[string]string) db.FinishRunParams {
 	p := db.FinishRunParams{
-		ID: id, FinishedAt: sql.NullString{String: sqlite.Stamp(finished), Valid: true},
+		ID: id, FinishedAt: sqlite.Value(sqlite.Stamp(finished)),
 		ExitCode: sql.NullInt64{Int64: int64(code), Valid: true},
 	}
 	if hashes != nil {
 		b, _ := json.Marshal(hashes)
-		p.LockfileHashes = sql.NullString{String: string(b), Valid: true}
+		p.LockfileHashes = sqlite.Value(string(b))
 	}
 	return p
 }

@@ -48,7 +48,7 @@ func CurrentIn(q sqlite.Tx, paneID pane.ID) (id ID, ok bool, err error) {
 }
 
 func current(q sqlite.Tx, paneID pane.ID) (ID, bool, error) {
-	id, err := db.New(q).CurrentAgent(background, nullPane(paneID))
+	id, err := db.New(q).CurrentAgent(background, sqlite.Value(string(paneID)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -91,7 +91,7 @@ func Start(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, harness, source, se
 		if open {
 			return cur, nil
 		}
-		last, err := db.New(tx).LatestAgentOfPane(background, nullPane(paneID))
+		last, err := db.New(tx).LatestAgentOfPane(background, sqlite.Value(string(paneID)))
 		switch {
 		case err == nil:
 			return ID(last), reopen(tx, ID(last), paneID, taskID)
@@ -141,7 +141,7 @@ func Start(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, harness, source, se
 // is left alone.
 func End(st *sqlite.Store, paneID pane.ID, startedBy time.Time) error {
 	return db.New(st.DB).EndPaneAgent(background, db.EndPaneAgentParams{
-		EndedAt: sqlite.NullText(sqlite.Now()), PaneID: nullPane(paneID), StartedBy: sqlite.Stamp(startedBy),
+		EndedAt: sqlite.NullText(sqlite.Now()), PaneID: sqlite.Value(string(paneID)), StartedBy: sqlite.Stamp(startedBy),
 	})
 }
 
@@ -168,7 +168,7 @@ func end(tx sqlite.Tx, id ID) error {
 // task, and commits.
 func reopen(tx *sql.Tx, id ID, paneID pane.ID, taskID qid.Qid) error {
 	if err := db.New(tx).ReopenAgent(background, db.ReopenAgentParams{
-		PaneID: nullPane(paneID), TaskID: string(taskID), ID: string(id),
+		PaneID: sqlite.Value(string(paneID)), TaskID: string(taskID), ID: string(id),
 	}); err != nil {
 		return err
 	}
@@ -191,7 +191,7 @@ type Info struct {
 // its task is stopped; empty when there's none. agent reads conversation's
 // table here until the composer exists (stage 5).
 func Get(st *sqlite.Store, paneID pane.ID) (Info, error) {
-	row, err := db.New(st.DB).ConversationOfPane(background, nullPane(paneID))
+	row, err := db.New(st.DB).ConversationOfPane(background, sqlite.Value(string(paneID)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Info{}, nil
 	}
@@ -277,7 +277,7 @@ func SetResume(st *sqlite.Store, paneID pane.ID, r Resume) error {
 
 // HasResume reports whether a pane's agent has a resume command recorded.
 func HasResume(st *sqlite.Store, paneID pane.ID) bool {
-	n, err := db.New(st.DB).CountResumes(background, nullPane(paneID))
+	n, err := db.New(st.DB).CountResumes(background, sqlite.Value(string(paneID)))
 	if err != nil {
 		return false // unreadable counts as none recorded
 	}
@@ -288,7 +288,7 @@ func HasResume(st *sqlite.Store, paneID pane.ID) bool {
 // has a resume command.
 func SetResumeCwd(st *sqlite.Store, paneID pane.ID, cwd string) error {
 	return db.New(st.DB).SetOpenResumeCwd(background, db.SetOpenResumeCwdParams{
-		ResumeCwd: sql.NullString{String: cwd, Valid: true}, PaneID: nullPane(paneID),
+		ResumeCwd: sqlite.Value(cwd), PaneID: sqlite.Value(string(paneID)),
 	})
 }
 
@@ -304,7 +304,7 @@ func MoveResumeDirs(tx sqlite.Tx, taskID qid.Qid, move func(cwd string, paneID p
 	for _, r := range rows {
 		cwd := move(sqlite.Text(r.ResumeCwd), pane.ID(sqlite.Text(r.PaneID)))
 		if err := q.SetResumeCwd(background, db.SetResumeCwdParams{
-			ResumeCwd: sql.NullString{String: cwd, Valid: true}, ID: r.ID,
+			ResumeCwd: sqlite.Value(cwd), ID: r.ID,
 		}); err != nil {
 			return err
 		}
@@ -314,7 +314,7 @@ func MoveResumeDirs(tx sqlite.Tx, taskID qid.Qid, move func(cwd string, paneID p
 
 // ClearResume forgets a pane's agent's resume command.
 func ClearResume(st *sqlite.Store, paneID pane.ID) error {
-	return db.New(st.DB).ClearResume(background, nullPane(paneID))
+	return db.New(st.DB).ClearResume(background, sqlite.Value(string(paneID)))
 }
 
 // DeclineResume forgets a pane's agent's resume command because the agent
@@ -323,7 +323,7 @@ func ClearResume(st *sqlite.Store, paneID pane.ID) error {
 // recorded (a new conversation's) replaces the mark.
 func DeclineResume(st *sqlite.Store, paneID pane.ID) error {
 	return db.New(st.DB).DeclineResume(background, db.DeclineResumeParams{
-		RestoreState: sqlite.NullText(RestoreDeclined), PaneID: nullPane(paneID),
+		RestoreState: sqlite.NullText(RestoreDeclined), PaneID: sqlite.Value(string(paneID)),
 	})
 }
 
@@ -331,7 +331,7 @@ func DeclineResume(st *sqlite.Store, paneID pane.ID) error {
 // command.
 func ResumeDeclined(st *sqlite.Store, paneID pane.ID) bool {
 	n, err := db.New(st.DB).CountDeclinedResumes(background, db.CountDeclinedResumesParams{
-		PaneID: nullPane(paneID), RestoreState: sqlite.NullText(RestoreDeclined),
+		PaneID: sqlite.Value(string(paneID)), RestoreState: sqlite.NullText(RestoreDeclined),
 	})
 	if err != nil {
 		return false // unreadable counts as not declined
@@ -344,7 +344,7 @@ func ResumeDeclined(st *sqlite.Store, paneID pane.ID) bool {
 // one being started records itself on SessionStart.
 func MarkRestore(st *sqlite.Store, paneID pane.ID, state string) error {
 	return db.New(st.DB).MarkRestore(background, db.MarkRestoreParams{
-		RestoreState: sqlite.NullText(state), PaneID: nullPane(paneID),
+		RestoreState: sqlite.Value(state), PaneID: sqlite.Value(string(paneID)),
 	})
 }
 

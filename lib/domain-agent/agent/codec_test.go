@@ -111,7 +111,7 @@ func TestCodecConversationInfoRoundTrips(t *testing.T) {
 			LastPrompt: "why?", LastReply: "because"}},
 		{"every nullable column NULL", p2, Info{SessionID: "N"}},
 	} {
-		row, err := q.ConversationOfPane(background, nullPane(c.pane))
+		row, err := q.ConversationOfPane(background, sqlite.Value(string(c.pane)))
 		if err != nil {
 			t.Fatal(err)
 		}

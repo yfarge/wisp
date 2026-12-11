@@ -10,6 +10,13 @@ func NullText(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
 }
 
+// Value is s as a nullable column that is never NULL: an empty s is the
+// text ”, not NULL. Use it where "" is a value (or a filter that matches
+// nothing); use NullText where "" means no value.
+func Value(s string) sql.NullString {
+	return sql.NullString{String: s, Valid: true}
+}
+
 // Text is a nullable column as a string: empty for NULL.
 func Text(n sql.NullString) string {
 	if !n.Valid {

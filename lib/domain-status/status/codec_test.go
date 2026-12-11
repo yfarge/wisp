@@ -113,11 +113,11 @@ func TestCodecStatusHistoryRoundTrips(t *testing.T) {
 			t.Errorf("%s: read back %+v\nwant %+v", name, got, want)
 		}
 	}
-	rows, err := q.HistoryOfAgent(background, db.HistoryOfAgentParams{AgentID: filter(string(a1)), MaxRows: 10})
+	rows, err := q.HistoryOfAgent(background, db.HistoryOfAgentParams{AgentID: sqlite.Value(string(a1)), MaxRows: 10})
 	read("every column set", rows, err, full)
-	rows, err = q.HistoryOfRun(background, db.HistoryOfRunParams{SetupRunID: sql.NullInt64{Int64: 7, Valid: true}, PaneID: nullPane(paneQid(t, "s1")), MaxRows: 10})
+	rows, err = q.HistoryOfRun(background, db.HistoryOfRunParams{SetupRunID: sql.NullInt64{Int64: 7, Valid: true}, PaneID: sqlite.Value(string(paneQid(t, "s1"))), MaxRows: 10})
 	read("a setup run's row", rows, err, setup)
-	rows, err = q.HistoryOfAgent(background, db.HistoryOfAgentParams{AgentID: filter(string(a2)), MaxRows: 10})
+	rows, err = q.HistoryOfAgent(background, db.HistoryOfAgentParams{AgentID: sqlite.Value(string(a2)), MaxRows: 10})
 	read("every nullable column NULL", rows, err, sparse)
 
 	// The full row names its pane's session, and leaves the run NULL.

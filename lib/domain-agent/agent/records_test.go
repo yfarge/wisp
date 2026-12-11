@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -671,5 +672,26 @@ func TestStartGivesAnAgentQid(t *testing.T) {
 	}
 	if want := started.Truncate(time.Millisecond); !q.Qid().Time().Equal(want) {
 		t.Errorf("the qid's time = %v, want started_at's millisecond, %v", q.Qid().Time(), want)
+	}
+}
+
+// An empty restore state is a value, not "no state": MarkRestore stores ”
+// (not NULL), as it did before sqlc.
+func TestMarkRestoreStoresAnEmptyStateAsText(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "", "@1")
+	f.start(t, paneOf(t, "p1"), SourceStartup, "S")
+	if err := MarkRestore(f.st, paneOf(t, "p1"), RestoreTried); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkRestore(f.st, paneOf(t, "p1"), ""); err != nil {
+		t.Fatal(err)
+	}
+	var state sql.NullString
+	if err := f.st.DB.QueryRow(`SELECT restore_state FROM agent`).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if !state.Valid || state.String != "" {
+		t.Errorf("restore_state after MarkRestore(\"\") = %+v, want '' (not NULL)", state)
 	}
 }

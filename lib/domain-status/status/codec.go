@@ -11,15 +11,6 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// filter is a value to match a column against. An empty value is still a
-// filter, which matches nothing, as it did before sqlc.
-func filter(s string) sql.NullString {
-	return sql.NullString{String: s, Valid: true}
-}
-
-// nullPane is a pane id to match a pane_id column against.
-func nullPane(id pane.ID) sql.NullString { return filter(string(id)) }
-
 // record is a status row: whose status it is, the status, and whether you
 // have seen it.
 type record struct {

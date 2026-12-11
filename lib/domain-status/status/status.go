@@ -259,7 +259,7 @@ func (o owner) read(q *db.Queries) (db.Status, error) {
 	if o.runID != 0 {
 		return q.RunStatus(background, sql.NullInt64{Int64: o.runID, Valid: true})
 	}
-	return q.AgentStatus(background, filter(string(o.agentID)))
+	return q.AgentStatus(background, sqlite.Value(string(o.agentID)))
 }
 
 func (o owner) update(q *db.Queries, r record) error {
@@ -273,7 +273,7 @@ func (o owner) delete(q *db.Queries) error {
 	if o.runID != 0 {
 		return q.DeleteRunStatus(background, sql.NullInt64{Int64: o.runID, Valid: true})
 	}
-	return q.DeleteAgentStatus(background, filter(string(o.agentID)))
+	return q.DeleteAgentStatus(background, sqlite.Value(string(o.agentID)))
 }
 
 // Seen marks a done pane idle once you've looked at it. needs you stays:
@@ -295,7 +295,7 @@ func Get(st *sqlite.Store, paneID pane.ID) (*Pane, error) {
 
 // ByTmuxPane finds the live pane with tmux id %N, or nil.
 func ByTmuxPane(st *sqlite.Store, tmuxPane string) (*Pane, error) {
-	row, err := db.New(st.DB).PaneByTmuxPane(background, filter(tmuxPane))
+	row, err := db.New(st.DB).PaneByTmuxPane(background, sqlite.Value(tmuxPane))
 	return paneOrNil(db.PanesRow(row), err)
 }
 
@@ -322,7 +322,7 @@ func Placed(st *sqlite.Store) ([]*Pane, error) {
 
 // SessionPanes lists a session's panes.
 func SessionPanes(st *sqlite.Store, sessionID qid.Qid) ([]*Pane, error) {
-	return panes(st, db.PanesParams{SessionID: filter(string(sessionID))})
+	return panes(st, db.PanesParams{SessionID: sqlite.Value(string(sessionID))})
 }
 
 // Detach forgets a pane's tmux place (it's gone) and clears its status.
@@ -356,7 +356,7 @@ func panes(st *sqlite.Store, f db.PanesParams) ([]*Pane, error) {
 
 // WindowIcon is the icon of a window's most urgent pane.
 func WindowIcon(st *sqlite.Store, window string) (string, error) {
-	ps, err := panes(st, db.PanesParams{Window: filter(window), Placed: true})
+	ps, err := panes(st, db.PanesParams{Window: sqlite.Value(window), Placed: true})
 	if err != nil {
 		return "", err
 	}
@@ -442,22 +442,22 @@ func Events(st *sqlite.Store, paneID pane.ID, limit int) ([]Event, error) {
 // setup run's in it, else the rows recorded in it. It reads agent's and
 // setup_run's tables until the composer (stage 5).
 func history(q *db.Queries, paneID pane.ID, limit int64) ([]db.StatusHistory, error) {
-	agentID, err := q.LatestAgentOfPane(background, nullPane(paneID))
+	agentID, err := q.LatestAgentOfPane(background, sqlite.Value(string(paneID)))
 	switch {
 	case err == nil:
-		return q.HistoryOfAgent(background, db.HistoryOfAgentParams{AgentID: filter(agentID), MaxRows: limit})
+		return q.HistoryOfAgent(background, db.HistoryOfAgentParams{AgentID: sqlite.Value(agentID), MaxRows: limit})
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
 	}
-	run, err := q.LatestRunOfPane(background, nullPane(paneID))
+	run, err := q.LatestRunOfPane(background, sqlite.Value(string(paneID)))
 	switch {
 	case err == nil:
 		return q.HistoryOfRun(background, db.HistoryOfRunParams{
-			SetupRunID: sql.NullInt64{Int64: run, Valid: true}, PaneID: nullPane(paneID), MaxRows: limit})
+			SetupRunID: sql.NullInt64{Int64: run, Valid: true}, PaneID: sqlite.Value(string(paneID)), MaxRows: limit})
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
 	}
-	return q.HistoryOfPane(background, db.HistoryOfPaneParams{PaneID: nullPane(paneID), MaxRows: limit})
+	return q.HistoryOfPane(background, db.HistoryOfPaneParams{PaneID: sqlite.Value(string(paneID)), MaxRows: limit})
 }
 
 // LastUsed is when a pane's agent last reported through a hook or you last
@@ -465,7 +465,7 @@ func history(q *db.Queries, paneID pane.ID, limit int64) ([]db.StatusHistory, er
 // neither happened. Unlike a status's since it isn't moved by the check,
 // which clears every pane's status when tmux dies.
 func LastUsed(st *sqlite.Store, paneID pane.ID) time.Time {
-	at, err := db.New(st.DB).LastUsed(background, db.LastUsedParams{PaneID: nullPane(paneID), Hook: SourceHook, Focus: SourceFocus})
+	at, err := db.New(st.DB).LastUsed(background, db.LastUsedParams{PaneID: sqlite.Value(string(paneID)), Hook: SourceHook, Focus: SourceFocus})
 	if err != nil {
 		return time.Time{} // none, or unreadable, counts as never used
 	}

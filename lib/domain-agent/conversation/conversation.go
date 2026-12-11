@@ -137,7 +137,7 @@ func TitleChecked(st *sqlite.Store, paneID pane.ID, goal string) error {
 		return err
 	}
 	return db.New(st.DB).SetTitleChecked(background, db.SetTitleCheckedParams{
-		Goal: sql.NullString{String: goal, Valid: true}, AgentID: string(agentID), SessionID: sessionID,
+		Goal: sqlite.Value(goal), AgentID: string(agentID), SessionID: sessionID,
 	})
 }
 
@@ -148,7 +148,7 @@ func AskTitle(st *sqlite.Store, paneID pane.ID, title string) error {
 		return err
 	}
 	return db.New(st.DB).SetTitleAsked(background, db.SetTitleAskedParams{
-		Title: sql.NullString{String: title, Valid: true}, AgentID: string(agentID), SessionID: sessionID,
+		Title: sqlite.Value(title), AgentID: string(agentID), SessionID: sessionID,
 	})
 }
 
@@ -160,7 +160,7 @@ func TitleSet(st *sqlite.Store, paneID pane.ID, title string) error {
 		return err
 	}
 	return db.New(st.DB).SetTitle(background, db.SetTitleParams{
-		Title: sql.NullString{String: title, Valid: true}, AgentID: string(agentID), SessionID: sessionID,
+		Title: sqlite.Value(title), AgentID: string(agentID), SessionID: sessionID,
 	})
 }
 
