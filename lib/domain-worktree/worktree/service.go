@@ -90,7 +90,9 @@ func CheckedOut(path, branch string) probe.Outcome {
 
 // Uncheckout removes a worktree an add made: a conflict when it has
 // changes or its HEAD isn't m.Head; its branch only when m.BranchCreated
-// and the branch is still at m.Head.
+// and the branch is still at m.Head. It removes the worktree with git
+// worktree remove --force, so files that .gitignore lists inside it,
+// which no change check sees, go with it.
 //
 // It checks worktree/remove on the worktree id of the task taskID, added
 // by the task addedByTask ("" for the user): what the worktree's record
