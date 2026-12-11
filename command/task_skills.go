@@ -12,10 +12,13 @@ import (
 )
 
 // linkTaskSkills links the skills of a task's worktrees into its folder
-// (skills.Reconcile), the repos taken in the order they joined the task,
-// and says on stderr what it couldn't link. It never fails the command.
-// A record from the old layout is its own folder: nothing is linked.
-func linkTaskSkills(folder string, members []*task.Worktree) taskskills.Result {
+// (skills.Reconcile), the repos taken in the order they joined the task.
+// It says on stderr what failed, always, and which skills it didn't link
+// (a clash, or something else at the name) when reposChanged, as after
+// add, remove and migrate, or when a link changed: a resume that changes
+// nothing stays quiet. It never fails the command. A record from the old
+// layout is its own folder: nothing is linked.
+func linkTaskSkills(folder string, members []*task.Worktree, reposChanged bool) taskskills.Result {
 	ws := slices.Clone(members)
 	slices.SortStableFunc(ws, func(a, b *task.Worktree) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	var repos []taskskills.Repo
@@ -28,7 +31,11 @@ func linkTaskSkills(folder string, members []*task.Worktree) taskskills.Result {
 		return taskskills.Result{}
 	}
 	res := taskskills.Reconcile(folder, repos)
-	for _, line := range res.Warnings {
+	lines := res.Errors
+	if reposChanged || res.Changed > 0 {
+		lines = slices.Concat(res.Skipped, res.Errors)
+	}
+	for _, line := range lines {
 		fmt.Fprintf(os.Stderr, "wisp: %s\n", line)
 	}
 	return res
@@ -65,7 +72,7 @@ func linkEveryTaskSkills() {
 	})
 	for _, id := range ids {
 		first := byTask[id][0]
-		if res := linkTaskSkills(first.Folder, byTask[id]); res.Changed > 0 {
+		if res := linkTaskSkills(first.Folder, byTask[id], false); res.Changed > 0 {
 			fmt.Printf("wisp: linked %d %s in %s\n", res.Linked, plural(res.Linked, "skill", "skills"), first.TaskName)
 		}
 	}

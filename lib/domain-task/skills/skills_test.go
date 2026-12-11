@@ -86,8 +86,8 @@ func TestReconcileLinksARepoSkillsWithARelativeTarget(t *testing.T) {
 	if l := links(t, folder); !reflect.DeepEqual(l, want) {
 		t.Fatalf("links: %v, want %v", l, want)
 	}
-	if got.Linked != 2 || got.Changed != 2 || len(got.Warnings) != 0 {
-		t.Errorf("result: %+v, want 2 linked, 2 changed, no warnings", got)
+	if got.Linked != 2 || got.Changed != 2 || len(got.Skipped) != 0 || len(got.Errors) != 0 {
+		t.Errorf("result: %+v, want 2 linked, 2 changed, nothing else", got)
 	}
 	// The link reaches the skill's own file.
 	data, err := os.ReadFile(filepath.Join(folder, ".claude", "skills", "unit-test", "SKILL.md"))
@@ -140,8 +140,8 @@ func TestReconcileKeepsTheFirstRepoOfTwoWithASkillOfOneName(t *testing.T) {
 		t.Fatalf("links: %v, want %v", l, want)
 	}
 	clash := []string{"skill psql in backend isn't linked: frontend has one by that name"}
-	if !reflect.DeepEqual(got.Warnings, clash) {
-		t.Errorf("warnings: %q, want %q", got.Warnings, clash)
+	if !reflect.DeepEqual(got.Skipped, clash) || len(got.Errors) != 0 {
+		t.Errorf("result: %+v, want skipped %q", got, clash)
 	}
 }
 
@@ -160,7 +160,7 @@ func TestReconcileKeepsTheSkillAlreadyLinked(t *testing.T) {
 		t.Fatalf("links: %v, want %v", l, want)
 	}
 	clash := []string{"skill psql in frontend isn't linked: backend has one by that name"}
-	if !reflect.DeepEqual(got.Warnings, clash) || got.Changed != 0 {
+	if !reflect.DeepEqual(got.Skipped, clash) || got.Changed != 0 {
 		t.Errorf("result: %+v, want no change and %q", got, clash)
 	}
 }
@@ -180,7 +180,7 @@ func TestReconcileLeavesARealFolderAtASkillsName(t *testing.T) {
 		t.Errorf("the real folder changed: %v %q", err, data)
 	}
 	warn := []string{"skill psql in backend isn't linked: " + mine + " isn't a link wisp made"}
-	if !reflect.DeepEqual(got.Warnings, warn) || got.Changed != 0 || got.Linked != 0 {
+	if !reflect.DeepEqual(got.Skipped, warn) || got.Changed != 0 || got.Linked != 0 {
 		t.Errorf("result: %+v, want nothing linked and %q", got, warn)
 	}
 }
@@ -202,8 +202,8 @@ func TestReconcileLeavesALinkItDidntMake(t *testing.T) {
 		t.Fatalf("links: %v, want %v", l, want)
 	}
 	warn := []string{"skill psql in backend isn't linked: " + mine + " isn't a link wisp made"}
-	if !reflect.DeepEqual(got.Warnings, warn) {
-		t.Errorf("warnings: %q, want %q", got.Warnings, warn)
+	if !reflect.DeepEqual(got.Skipped, warn) {
+		t.Errorf("skipped: %q, want %q", got.Skipped, warn)
 	}
 }
 
@@ -224,8 +224,8 @@ func TestReconcileRemovesTheLinksOfARepoThatLeft(t *testing.T) {
 	if l := links(t, folder); !reflect.DeepEqual(l, want) {
 		t.Fatalf("links: %v, want %v", l, want)
 	}
-	if got.Changed != 1 || got.Linked != 1 || len(got.Warnings) != 0 {
-		t.Errorf("result: %+v, want 1 changed, 1 linked, no warnings", got)
+	if got.Changed != 1 || got.Linked != 1 || len(got.Skipped) != 0 || len(got.Errors) != 0 {
+		t.Errorf("result: %+v, want 1 changed, 1 linked, nothing else", got)
 	}
 }
 
@@ -296,7 +296,7 @@ func TestReconcileTwiceChangesNothingTheSecondTime(t *testing.T) {
 	if l := links(t, folder); !reflect.DeepEqual(l, before) {
 		t.Errorf("links: %v, then %v", before, l)
 	}
-	if got.Changed != 0 || got.Linked != 2 || len(got.Warnings) != 0 {
+	if got.Changed != 0 || got.Linked != 2 || len(got.Skipped) != 0 || len(got.Errors) != 0 {
 		t.Errorf("second run: %+v, want 2 linked and nothing else", got)
 	}
 }
@@ -309,5 +309,84 @@ func TestReconcileMakesNoFolderWithoutSkills(t *testing.T) {
 
 	if _, err := os.Lstat(filepath.Join(folder, ".claude", "skills")); !os.IsNotExist(err) {
 		t.Errorf("a skills folder was made: %v", err)
+	}
+}
+
+// A clash is skipped again on every run, but changes nothing the second
+// time: the caller decides whether to say it again.
+func TestReconcileTwiceWithAClashChangesNothingTheSecondTime(t *testing.T) {
+	folder, repos := taskFolder(t, "backend", "mobile")
+	skill(t, repos[0], "psql")
+	skill(t, repos[1], "psql")
+	Reconcile(folder, repos)
+
+	got := Reconcile(folder, repos)
+
+	clash := []string{"skill psql in mobile isn't linked: backend has one by that name"}
+	if got.Changed != 0 || got.Linked != 1 || len(got.Errors) != 0 || !reflect.DeepEqual(got.Skipped, clash) {
+		t.Errorf("second run: %+v, want 1 linked, no change, skipped %q", got, clash)
+	}
+}
+
+// A link named other than the skill it points at is someone's alias, not
+// wisp's, even into a worktree's skills.
+func TestReconcileLeavesAnAliasLink(t *testing.T) {
+	folder, repos := taskFolder(t, "backend")
+	skill(t, repos[0], "psql")
+	symlink(t, "../../backend/.claude/skills/psql", filepath.Join(folder, ".claude", "skills", "alias"))
+
+	got := Reconcile(folder, repos)
+
+	want := map[string]string{"alias": "../../backend/.claude/skills/psql", "psql": "../../backend/.claude/skills/psql"}
+	if l := links(t, folder); !reflect.DeepEqual(l, want) {
+		t.Fatalf("links: %v, want %v", l, want)
+	}
+	if got.Changed != 1 || got.Linked != 1 {
+		t.Errorf("result: %+v, want only psql linked", got)
+	}
+}
+
+// A link into a folder of the task that isn't one of its worktrees is
+// yours: it stays, though no skill of that name is in the repos.
+func TestReconcileLeavesALinkIntoAFolderThatIsntAWorktree(t *testing.T) {
+	folder, repos := taskFolder(t, "backend")
+	mkdir(t, filepath.Join(folder, "docs", ".claude", "skills", "notes"))
+	symlink(t, "../../docs/.claude/skills/notes", filepath.Join(folder, ".claude", "skills", "notes"))
+	// Written another way than wisp writes it, into a worktree.
+	skill(t, repos[0], "psql")
+	abs := filepath.Join(repos[0].Path, ".claude", "skills", "psql")
+	symlink(t, abs, filepath.Join(folder, ".claude", "skills", "psql"))
+
+	got := Reconcile(folder, repos)
+
+	want := map[string]string{"notes": "../../docs/.claude/skills/notes", "psql": abs}
+	if l := links(t, folder); !reflect.DeepEqual(l, want) {
+		t.Fatalf("links: %v, want %v", l, want)
+	}
+	skipped := []string{"skill psql in backend isn't linked: " + filepath.Join(folder, ".claude", "skills", "psql") + " isn't a link wisp made"}
+	if got.Changed != 0 || !reflect.DeepEqual(got.Skipped, skipped) {
+		t.Errorf("result: %+v, want no change and skipped %q", got, skipped)
+	}
+}
+
+// When <task>/.claude/skills, or <task>/.claude, is a link, wisp would
+// write into the folder it points at: it links nothing, and says so.
+func TestReconcileWritesNothingThroughALinkedFolder(t *testing.T) {
+	for _, linked := range []string{".claude/skills", ".claude"} {
+		t.Run(linked, func(t *testing.T) {
+			folder, repos := taskFolder(t, "backend")
+			skill(t, repos[0], "psql")
+			shared := t.TempDir()
+			symlink(t, shared, filepath.Join(folder, linked))
+
+			got := Reconcile(folder, repos)
+
+			if entries, _ := os.ReadDir(shared); len(entries) != 0 {
+				t.Errorf("wrote into the linked folder: %v", entries)
+			}
+			if got.Changed != 0 || got.Linked != 0 || len(got.Errors) != 1 || !strings.Contains(got.Errors[0], filepath.Join(folder, linked)) {
+				t.Errorf("result: %+v, want nothing linked and one error naming %s", got, linked)
+			}
+		})
 	}
 }

@@ -519,7 +519,9 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	// The task stays: the links to this repo's skills go.
 	if ws.InTask && others > 0 {
 		if members, err := task.Members(st, ws.TaskID); err == nil {
-			linkTaskSkills(ws.Folder, members)
+			linkTaskSkills(ws.Folder, members, true)
+		} else {
+			fmt.Fprintf(os.Stderr, "wisp: warning: not linking the task's skills: %v\n", err)
 		}
 	}
 	if trashed {

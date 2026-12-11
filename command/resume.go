@@ -59,7 +59,7 @@ func RunResume(args []string) error {
 	// its agent starts.
 	if ws.Folder != "" {
 		writeTaskSettings(cfg, ws.Folder)
-		linkTaskSkills(ws.Folder, members)
+		linkTaskSkills(ws.Folder, members, false)
 	}
 	sessionName := ws.SessionName()
 	if renamed := tmux.SessionWithID(string(ws.TaskID)); renamed != "" {

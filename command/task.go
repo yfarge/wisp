@@ -408,7 +408,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		return nil
 	}
 	writeTaskSettings(cfg, folder)
-	linkTaskSkills(folder, members)
+	linkTaskSkills(folder, members, true)
 
 	isAdded := map[*task.Worktree]bool{}
 	for _, w := range added {

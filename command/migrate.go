@@ -909,7 +909,9 @@ func migrateFinish(st *sqlite.Store, cfg *config.Config, taskID task.ID, clients
 	}
 	writeTaskSettings(cfg, t.Folder)
 	if members, err := task.Members(st, taskID); err == nil {
-		linkTaskSkills(t.Folder, members)
+		linkTaskSkills(t.Folder, members, true)
+	} else {
+		fmt.Fprintf(os.Stderr, "wisp: warning: not linking the task's skills: %v\n", err)
 	}
 	if err := restartSession(st, cfg, taskID, clients); err != nil {
 		return fmt.Errorf("moved, but starting its session again: %w; run wisp migrate again", err)

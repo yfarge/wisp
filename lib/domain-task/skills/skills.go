@@ -16,9 +16,10 @@ type Repo struct {
 
 // Result is what one Reconcile did.
 type Result struct {
-	Linked   int      // the skill links the task folder holds afterwards
-	Changed  int      // the links made, pointed elsewhere or removed
-	Warnings []string // one line each, for stderr after "wisp: "
+	Linked  int      // the skill links the task folder holds afterwards
+	Changed int      // the links made, pointed elsewhere or removed
+	Skipped []string // the skills not linked: a clash, or something else at the name
+	Errors  []string // what failed, as warnings
 }
 
 // Reconcile makes <folder>/.claude/skills hold a link to each skill of
@@ -31,23 +32,39 @@ type Result struct {
 // .claude/skills. Its link is ../../<repo>/.claude/skills/<name>, relative
 // so it survives a rename of the task, and to the entry itself, never to
 // what the entry resolves to. When two repos have a skill of one name,
-// the one already linked stays, else the first repo's. Only links into
-// <folder>/<repo>/.claude/skills are wisp's: anything else there is left
-// as it is. In the old layout the worktree is the task's folder, and
-// nothing is linked.
+// the one already linked stays, else the first repo's; the other is in
+// Skipped, as is a skill whose name something else holds. Only the links
+// wisp makes are wisp's (wispLink): anything else there is left as it is.
+// Nothing is written when .claude or .claude/skills is a link. In the old
+// layout the worktree is the task's folder, and nothing is linked.
 func Reconcile(folder string, repos []Repo) Result {
 	var res Result
-	warn := func(format string, a ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, a...)) }
+	warn := func(format string, a ...any) { res.Errors = append(res.Errors, fmt.Sprintf(format, a...)) }
+	skip := func(format string, a ...any) { res.Skipped = append(res.Skipped, fmt.Sprintf(format, a...)) }
 	folder = filepath.Clean(folder)
 	for _, r := range repos {
 		if filepath.Clean(r.Path) == folder {
 			return res
 		}
 	}
+	// A link at .claude or .claude/skills would have wisp write into the
+	// folder it points at.
 	dir := filepath.Join(folder, ".claude", "skills")
-	if fi, err := os.Lstat(dir); err == nil && !fi.IsDir() {
-		warn("warning: %s isn't a folder: no skills linked", dir)
-		return res
+	for _, p := range []string{filepath.Dir(dir), dir} {
+		if fi, err := os.Lstat(p); err == nil && !fi.IsDir() {
+			warn("warning: %s is a link or a file, not a folder: no skills linked", p)
+			return res
+		}
+	}
+
+	// The worktrees' folders, each <folder>/<repo>: wisp links only these.
+	worktrees := map[string]Repo{}
+	for _, r := range repos {
+		rel, err := filepath.Rel(folder, filepath.Clean(r.Path))
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.ContainsRune(rel, filepath.Separator) {
+			continue // not a folder of the task's own
+		}
+		worktrees[rel] = r
 	}
 
 	// The links wisp made: each one's target as written, and where it points.
@@ -60,7 +77,7 @@ func Reconcile(folder string, repos []Repo) Result {
 	}
 	for _, e := range entries {
 		p := filepath.Join(dir, e.Name())
-		if target, points, ok := wispLink(folder, p); ok {
+		if target, points, ok := wispLink(folder, p, worktrees); ok {
 			made[e.Name()] = link{target, points}
 		}
 	}
@@ -71,8 +88,8 @@ func Reconcile(folder string, repos []Repo) Result {
 	var names []string
 	for _, r := range repos {
 		rel, err := filepath.Rel(folder, filepath.Clean(r.Path))
-		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-			continue // not in the task's folder
+		if _, ok := worktrees[rel]; err != nil || !ok {
+			continue
 		}
 		found, err := skillsIn(filepath.Join(r.Path, ".claude", "skills"))
 		if err != nil {
@@ -103,13 +120,13 @@ func Reconcile(folder string, repos []Repo) Result {
 		}
 		for _, c := range cs {
 			if c != win {
-				warn("skill %s in %s isn't linked: %s has one by that name", name, c.repo, win.repo)
+				skip("skill %s in %s isn't linked: %s has one by that name", name, c.repo, win.repo)
 			}
 		}
 		p := filepath.Join(dir, name)
 		if !isMade {
 			if _, err := os.Lstat(p); err == nil {
-				warn("skill %s in %s isn't linked: %s isn't a link wisp made", name, win.repo, p)
+				skip("skill %s in %s isn't linked: %s isn't a link wisp made", name, win.repo, p)
 				continue
 			}
 		}
@@ -139,10 +156,12 @@ func Reconcile(folder string, repos []Repo) Result {
 	return res
 }
 
-// wispLink reports whether p is a link wisp made: one whose target,
-// read as written, is <folder>/<repo>/.claude/skills/<name>. It returns
-// the target and where it points.
-func wispLink(folder, p string) (target, points string, ok bool) {
+// wispLink reports whether p is a link wisp made: its target is written
+// as wisp writes one, ../../<repo>/.claude/skills/<its own name>, and
+// <repo> is one of the task's worktrees or a folder that is gone, as a
+// repo's that left the task. A link you made, as one under another name
+// or into another folder, isn't. It returns the target and where it points.
+func wispLink(folder, p string, worktrees map[string]Repo) (target, points string, ok bool) {
 	fi, err := os.Lstat(p)
 	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		return "", "", false
@@ -151,19 +170,21 @@ func wispLink(folder, p string) (target, points string, ok bool) {
 	if err != nil {
 		return "", "", false
 	}
-	points = target
-	if !filepath.IsAbs(points) {
-		points = filepath.Join(filepath.Dir(p), points)
-	}
-	rel, err := filepath.Rel(folder, points)
-	if err != nil {
+	name := filepath.Base(p)
+	parts := strings.Split(target, string(filepath.Separator))
+	if len(parts) != 6 || parts[0] != ".." || parts[1] != ".." || parts[3] != ".claude" || parts[4] != "skills" || parts[5] != name {
 		return "", "", false
 	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) != 4 || parts[0] == ".." || parts[1] != ".claude" || parts[2] != "skills" {
+	repo := parts[2]
+	if repo == "" || repo == "." || repo == ".." || repo == ".claude" {
 		return "", "", false
 	}
-	return target, points, true
+	if _, isWorktree := worktrees[repo]; !isWorktree {
+		if _, err := os.Lstat(filepath.Join(folder, repo)); !os.IsNotExist(err) {
+			return "", "", false // a folder of yours, or one wisp can't read
+		}
+	}
+	return target, filepath.Join(folder, repo, ".claude", "skills", name), true
 }
 
 // skillsIn lists the skills in a worktree's .claude/skills: the entries

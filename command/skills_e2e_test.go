@@ -160,3 +160,48 @@ func TestMigrateLinksTheSkillsOfAWorktreeItMoves(t *testing.T) {
 		t.Errorf("skill links: %v, want %v", got, want)
 	}
 }
+
+// Two repos with a skill of one name: add says which isn't linked, since
+// the task's repos just changed; a resume or install-hooks that changes no
+// link says nothing.
+func TestASkillClashIsSaidOnlyWhenTheTaskChanges(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	s.repo("mobile")
+	s.commitSkill("backend", "psql")
+	s.commitSkill("mobile", "psql")
+	clash := "wisp: skill psql in mobile isn't linked: backend has one by that name\n"
+
+	_, stderr, code := s.wispSplit("add", s.path("src/backend"), nil, "", "add", "T", "--repos", "backend,mobile", "--no-attach")
+	if code != 0 || !strings.Contains(stderr, clash) {
+		t.Fatalf("wisp add: exit %d, stderr:\n%s\nwant %q", code, stderr, clash)
+	}
+
+	stdout, stderr, code := s.wispSplit("resume", s.home, nil, "", "resume", "T", "--no-attach")
+	if code != 0 || stderr != "" {
+		t.Errorf("wisp resume: exit %d, stdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	env := []string{"CLAUDE_CONFIG_DIR=" + s.path("claude")}
+	stdout, stderr, code = s.wispSplit("install-hooks", s.home, env, "", "install-hooks")
+	if code != 0 || stderr != "" || strings.Contains(stdout, "linked") {
+		t.Errorf("wisp install-hooks: exit %d, stdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	want := map[string]string{"psql": "../../backend/.claude/skills/psql"}
+	if got := s.skillLinks("T"); !reflect.DeepEqual(got, want) {
+		t.Errorf("skill links: %v, want %v", got, want)
+	}
+}
+
+// install-hooks on a machine with no wisp state yet makes no database.
+func TestInstallHooksWithNoDatabaseMakesNone(t *testing.T) {
+	s := newSandbox(t, "")
+	env := []string{"CLAUDE_CONFIG_DIR=" + s.path("claude")}
+
+	if out, err := s.wispWith(env, s.home, "install-hooks"); err != nil {
+		t.Fatalf("install-hooks: %v\n%s", err, out)
+	}
+
+	if _, err := os.Lstat(s.path("state/wisp/wisp.db")); !os.IsNotExist(err) {
+		t.Errorf("install-hooks made a database: %v", err)
+	}
+}
