@@ -3,12 +3,14 @@ package command
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
 	"wisp/lib/domain-agent/agent"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
@@ -42,6 +44,8 @@ func RunInfo(args []string) {
 	if t.Task.About != "" {
 		row("about", t.Task.About)
 	}
+	// A task's `done` row goes here, before parent and sub task.
+	parentAndSubTaskRows(st, t.Task, row)
 	if t.Task.Folder != "" {
 		row("folder", t.Task.Folder)
 	}
@@ -88,6 +92,30 @@ func RunInfo(args []string) {
 		for _, a := range agents {
 			row("agent", a)
 		}
+	}
+}
+
+// parentAndSubTaskRows shows the task a task was made under, and the tasks
+// made directly under it, by name.
+func parentAndSubTaskRows(st *sqlite.Store, t *task.Task, row func(k, v string)) {
+	if t.ParentID != "" {
+		if p, err := task.GetTask(st, t.ParentID); err == nil {
+			row("parent", p.Name)
+		}
+	}
+	parents, err := task.Parents(st.DB)
+	if err != nil {
+		return
+	}
+	var names []string
+	for _, id := range subtasks.Children(parents, t.ID) {
+		if c, err := task.GetTask(st, id); err == nil {
+			names = append(names, c.Name)
+		}
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		row("sub task", n)
 	}
 }
 
