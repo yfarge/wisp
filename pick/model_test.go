@@ -1052,3 +1052,56 @@ func TestEnterAndRemoveActOnANestedRow(t *testing.T) {
 		t.Errorf("calls = %q, want %q", acts.calls, want)
 	}
 }
+
+// rowNames is the names of the items with a row, top to bottom.
+func rowNames(m *Model) []string {
+	var out []string
+	for _, r := range m.rows() {
+		if r.it != nil {
+			out = append(out, r.it.Name)
+		}
+	}
+	return out
+}
+
+// A task with no worktree has no row, as in wisp list (Decision 6).
+func TestATaskWithNoWorktreeHasNoRow(t *testing.T) {
+	bare := view.Item{Name: "bare", Session: "bare", Live: true}
+	settle(&bare)
+	m, _ := newModel(t, append(sample(), bare))
+	m.showAll = true
+	names := rowNames(m)
+	if slices.Contains(names, "bare") {
+		t.Errorf("rows = %v, want none for a task with no worktree", names)
+	}
+	if len(names) != len(sample()) {
+		t.Errorf("rows = %v, want every task of sample()", names)
+	}
+}
+
+// A reload that fails keeps the rows the picker has and says why.
+func TestAFailingReloadKeepsTheRowsAndSaysWhy(t *testing.T) {
+	var loadErr error
+	m := New(Options{Actions: &fakeActions{}, Now: func() time.Time { return now },
+		Load: func() ([]view.Item, error) {
+			if loadErr != nil {
+				return nil, loadErr
+			}
+			return sample(), nil
+		}})
+	m.Init()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	before := rowNames(m)
+	if len(before) == 0 {
+		t.Fatal("no rows after the first load")
+	}
+
+	loadErr = errors.New("reading tasks: database is locked")
+	m.Update(reloadMsg{})
+	if after := rowNames(m); !reflect.DeepEqual(after, before) {
+		t.Errorf("rows after a failing reload = %v, want %v", after, before)
+	}
+	if line := bottomLine(m); !strings.Contains(line, "reload: reading tasks: database is locked") {
+		t.Errorf("bottom line = %q, want the reload's error", line)
+	}
+}
