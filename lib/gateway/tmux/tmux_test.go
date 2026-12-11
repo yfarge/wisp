@@ -323,6 +323,15 @@ func TestListPanesWithNoServerIsErrNoServer(t *testing.T) {
 	}
 }
 
+// ListAllWindows' error says which tmux call failed, and still wraps why.
+func TestListAllWindowsErrorNamesTheCall(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, err := ListAllWindows("#{window_id}")
+	if !errors.Is(err, exec.ErrNotFound) || !strings.HasPrefix(err.Error(), "tmux list-windows: ") {
+		t.Errorf("ListAllWindows with no tmux binary = %v, want tmux list-windows: wrapping exec.ErrNotFound", err)
+	}
+}
+
 // With no tmux binary, ListPanes's error says so: a caller can tell it
 // from tmux running and failing.
 func TestListPanesWithNoTmuxBinary(t *testing.T) {

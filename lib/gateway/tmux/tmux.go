@@ -479,7 +479,10 @@ func ListAllWindows(format string) (string, error) {
 	if noServer(err) {
 		return "", fmt.Errorf("tmux list-windows: %w", ErrNoServer)
 	}
-	return out, err
+	if err != nil {
+		return "", fmt.Errorf("tmux list-windows: %w", err)
+	}
+	return out, nil
 }
 
 // ListAllPanes prints format for each pane on the server.

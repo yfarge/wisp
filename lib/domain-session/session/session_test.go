@@ -158,10 +158,18 @@ func TestAllInReadsEverySessionInTheTransaction(t *testing.T) {
 }
 
 // sandboxServer points tmux at a server of this test's own, which no other
-// test or run shares.
+// test or run shares. tmux leaves the server's socket file behind when it
+// exits, so the test removes it at its end, after newSession's sessions end.
 func sandboxServer(t *testing.T) {
 	t.Helper()
-	t.Setenv("WISP_TMUX_SOCKET", fmt.Sprintf("wisp-session-%d-%s", os.Getpid(), t.Name()))
+	label := fmt.Sprintf("wisp-session-%d-%s", os.Getpid(), t.Name())
+	t.Setenv("WISP_TMUX_SOCKET", label)
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		dir = "/tmp"
+	}
+	socket := filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), label)
+	t.Cleanup(func() { _ = os.Remove(socket) }) // none when no server started
 }
 
 // newSession starts a detached session whose first window is named window,
@@ -204,7 +212,7 @@ func TestRunningListsWindowsInOrder(t *testing.T) {
 }
 
 func TestRunningWithNoServerIsEmpty(t *testing.T) {
-	t.Setenv("WISP_TMUX_SOCKET", filepath.Join(t.TempDir(), "tmux"))
+	t.Setenv("WISP_TMUX_SOCKET", fmt.Sprintf("wisp-no-server-%d-%s", os.Getpid(), t.Name()))
 	got, err := Running()
 	if err != nil || len(got) != 0 {
 		t.Errorf("Running = %+v, %v; want an empty map and no error", got, err)

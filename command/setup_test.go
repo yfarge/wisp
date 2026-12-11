@@ -287,7 +287,14 @@ func TestPrivateTmuxServerReadsTheTestConfig(t *testing.T) {
 		t.Skip("no tmux")
 	}
 	sock := fmt.Sprintf("ws-test-conf-%d", os.Getpid())
-	t.Cleanup(func() { _ = exec.Command("tmux", "-L", sock, "kill-server").Run() }) // the server may be gone already
+	t.Cleanup(func() {
+		// tmux leaves the socket file when the server exits.
+		socket, err := exec.Command("tmux", "-L", sock, "display-message", "-p", "#{socket_path}").Output()
+		_ = exec.Command("tmux", "-L", sock, "kill-server").Run() // the server may be gone already
+		if err == nil {
+			_ = os.Remove(strings.TrimSpace(string(socket)))
+		}
+	})
 	if err := exec.Command("tmux", "-L", sock, "new-session", "-d", "-s", "keep", "sleep 60").Run(); err != nil {
 		t.Fatal(err)
 	}
