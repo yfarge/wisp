@@ -1,10 +1,10 @@
 package runs
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,10 +15,16 @@ import (
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-setup/ports"
+	"wisp/lib/domain-setup/runs/internal/db"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 )
+
+// Public functions take no context yet; stage 7 threads one through.
+var background = context.Background()
 
 // Keep is how many runs (and their logs) are kept per worktree.
 const Keep = 20
@@ -29,7 +35,8 @@ var Lockfiles = []string{"pnpm-lock.yaml", "uv.lock"}
 // Run is one setup run.
 type Run struct {
 	ID             int64
-	WorktreeID     string
+	WorktreeID     worktree.ID
+	PaneID         pane.ID // the setup window's pane, once SetPane recorded it
 	StartedAt      time.Time
 	FinishedAt     *time.Time
 	ExitCode       *int
@@ -48,9 +55,9 @@ func LogDir(st *sqlite.Store) string { return filepath.Join(filepath.Dir(st.Path
 
 // Target is the worktree a run is for.
 type Target struct {
-	ID     string // the worktree's id
-	TaskID string
-	Label  string // <repo>/<name>, as task.Worktree.Qualified()
+	ID     worktree.ID
+	TaskID qid.Qid // stored without being interpreted
+	Label  string  // <repo>/<name>, as task.Worktree.Qualified()
 	Path   string
 	Number int // WISP_NUMBER; Begin fills it in
 }
@@ -75,13 +82,7 @@ func Begin(st *sqlite.Store, t *Target) (int64, error) {
 	if t.Number, err = ports.Take(tx, t.TaskID, now); err != nil {
 		return 0, err
 	}
-	res, err := tx.Exec(
-		`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES (?, ?, ?)`,
-		t.ID, sqlite.Stamp(now), logPath)
-	if err != nil {
-		return 0, err
-	}
-	id, err := res.LastInsertId()
+	id, err := db.New(tx).BeginRun(background, beginParams(t.ID, now, logPath))
 	if err != nil {
 		return 0, err
 	}
@@ -91,9 +92,8 @@ func Begin(st *sqlite.Store, t *Target) (int64, error) {
 // SetPane records the pane of the setup window run id runs in, as the
 // window starts it. A setup window's status shows the newest run recorded
 // in its pane.
-func SetPane(st *sqlite.Store, id int64, paneID string) error {
-	_, err := st.DB.Exec(`UPDATE setup_run SET pane_id = ? WHERE id = ?`, paneID, id)
-	return err
+func SetPane(st *sqlite.Store, id int64, paneID pane.ID) error {
+	return db.New(st.DB).SetRunPane(background, setPaneParams(id, paneID))
 }
 
 // Execute runs the commands of run id in order, each under a heading,
@@ -126,14 +126,11 @@ func Execute(st *sqlite.Store, id int64, cmds []string, env scripts.Env, out io.
 		fmt.Fprintf(w, "\n\033[32m✓ setup done in %s\033[0m\n", time.Since(started).Round(time.Second))
 	}
 
-	var hashes sql.NullString
+	var hashes map[string]string
 	if code == 0 {
-		b, _ := json.Marshal(LockfileHashes(env.WorktreePath))
-		hashes = sql.NullString{String: string(b), Valid: true}
+		hashes = LockfileHashes(env.WorktreePath)
 	}
-	if _, err := st.DB.Exec(
-		`UPDATE setup_run SET finished_at = ?, exit_code = ?, lockfile_hashes = ? WHERE id = ?`,
-		sqlite.Now(), code, hashes, id); err != nil {
+	if err := db.New(st.DB).FinishRun(background, finishParams(id, time.Now(), code, hashes)); err != nil {
 		return nil, err
 	}
 	if err := prune(st, r.WorktreeID); err != nil {
@@ -171,31 +168,34 @@ func LockfileHashes(dir string) map[string]string {
 }
 
 // Latest is the worktree's most recent run, or nil.
-func Latest(st *sqlite.Store, worktreeID string) (*Run, error) {
-	var id int64
-	err := st.DB.QueryRow(
-		`SELECT id FROM setup_run WHERE worktree_id = ? ORDER BY id DESC LIMIT 1`, worktreeID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return get(st, id)
+func Latest(st *sqlite.Store, worktreeID worktree.ID) (*Run, error) {
+	row, err := db.New(st.DB).LatestRun(background, string(worktreeID))
+	return runOrNil(row, err)
 }
 
 // LatestSuccess is the worktree's most recent successful run, or nil.
-func LatestSuccess(st *sqlite.Store, worktreeID string) (*Run, error) {
-	var id int64
-	err := st.DB.QueryRow(
-		`SELECT id FROM setup_run WHERE worktree_id = ? AND exit_code = 0 ORDER BY id DESC LIMIT 1`, worktreeID).Scan(&id)
+func LatestSuccess(st *sqlite.Store, worktreeID worktree.ID) (*Run, error) {
+	row, err := db.New(st.DB).LatestSuccessfulRun(background, string(worktreeID))
+	return runOrNil(row, err)
+}
+
+// LatestInPane is the newest run recorded in a setup window's pane, by
+// started_at and then id, or nil.
+func LatestInPane(st *sqlite.Store, paneID pane.ID) (*Run, error) {
+	row, err := db.New(st.DB).LatestRunInPane(background, sql.NullString{String: string(paneID), Valid: true})
+	return runOrNil(row, err)
+}
+
+// runOrNil reads a run's row, or gives nil when the query found none.
+func runOrNil(row db.SetupRun, err error) (*Run, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return get(st, id)
+	r := fromRow(row)
+	return &r, nil
 }
 
 // State is where a worktree's latest setup stands.
@@ -219,7 +219,7 @@ func (s State) String() string {
 // moment before the window's process starts) or a process holding Lock.
 // Otherwise it Died, with tmux or the machine. This is the one place the
 // picker, wisp info and resume learn it from.
-func StateOf(st *sqlite.Store, worktreeID string, windowOpen func() bool) (State, *Run) {
+func StateOf(st *sqlite.Store, worktreeID worktree.ID, windowOpen func() bool) (State, *Run) {
 	r, err := Latest(st, worktreeID)
 	switch {
 	case err != nil || r == nil:
@@ -237,7 +237,7 @@ func StateOf(st *sqlite.Store, worktreeID string, windowOpen func() bool) (State
 // NeedsRerun reports whether the latest run failed or died, leaving the
 // setup window to the caller. A worktree with no runs doesn't: imported
 // ones were set up by the old hooks.
-func NeedsRerun(st *sqlite.Store, worktreeID string) bool {
+func NeedsRerun(st *sqlite.Store, worktreeID worktree.ID) bool {
 	s, _ := StateOf(st, worktreeID, func() bool { return false })
 	return s == Failed || s == Died
 }
@@ -249,7 +249,7 @@ var ErrRunning = errors.New("setup is already running")
 // the process exits (the kernel drops the lock with it), so a second wisp
 // setup can't start beside it, and StateOf can tell a run still going
 // from one that died. Whoever runs the commands holds it.
-func Lock(st *sqlite.Store, worktreeID string) (release func(), err error) {
+func Lock(st *sqlite.Store, worktreeID worktree.ID) (release func(), err error) {
 	if err := os.MkdirAll(LogDir(st), 0o700); err != nil {
 		return nil, err
 	}
@@ -268,7 +268,7 @@ func Lock(st *sqlite.Store, worktreeID string) (release func(), err error) {
 }
 
 // running reports whether a process holds the worktree's setup lock.
-func running(st *sqlite.Store, worktreeID string) bool {
+func running(st *sqlite.Store, worktreeID worktree.ID) bool {
 	release, err := Lock(st, worktreeID)
 	if err != nil {
 		return errors.Is(err, ErrRunning)
@@ -280,10 +280,10 @@ func running(st *sqlite.Store, worktreeID string) bool {
 // lockPath is named by the worktree's display id, which is the id a build
 // from before qids named it by, so a setup running across an upgrade keeps
 // its lock. An id that isn't a qid has no display id and names it itself.
-func lockPath(st *sqlite.Store, worktreeID string) string {
-	name := qid.Qid(worktreeID).DisplayID()
+func lockPath(st *sqlite.Store, worktreeID worktree.ID) string {
+	name := worktreeID.DisplayID()
 	if name == "" {
-		name = worktreeID
+		name = string(worktreeID)
 	}
 	return filepath.Join(LogDir(st), "setup-"+name+".lock")
 }
@@ -308,7 +308,7 @@ func Stale(st *sqlite.Store, t *Target) (bool, error) {
 
 // Wait blocks until the worktree's latest run succeeds. With no runs it
 // returns at once. A failed run keeps it waiting for the retry.
-func Wait(st *sqlite.Store, worktreeID string, poll time.Duration, out io.Writer) error {
+func Wait(st *sqlite.Store, worktreeID worktree.ID, poll time.Duration, out io.Writer) error {
 	said := ""
 	for {
 		r, err := Latest(st, worktreeID)
@@ -331,62 +331,26 @@ func Wait(st *sqlite.Store, worktreeID string, poll time.Duration, out io.Writer
 }
 
 func get(st *sqlite.Store, id int64) (*Run, error) {
-	var (
-		r                Run
-		started          string
-		finished, hashes sql.NullString
-		code             sql.NullInt64
-	)
-	err := st.DB.QueryRow(
-		`SELECT id, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes
-		 FROM setup_run WHERE id = ?`, id).
-		Scan(&r.ID, &r.WorktreeID, &started, &finished, &code, &r.LogPath, &hashes)
+	row, err := db.New(st.DB).GetRun(background, id)
 	if err != nil {
 		return nil, fmt.Errorf("setup run %d: %w", id, err)
 	}
-	r.StartedAt, _ = time.Parse(time.RFC3339Nano, started)
-	if finished.Valid {
-		t, _ := time.Parse(time.RFC3339Nano, finished.String)
-		r.FinishedAt = &t
-	}
-	if code.Valid {
-		c := int(code.Int64)
-		r.ExitCode = &c
-	}
-	r.LockfileHashes = map[string]string{}
-	if hashes.Valid {
-		_ = json.Unmarshal([]byte(hashes.String), &r.LockfileHashes)
-	}
+	r := fromRow(row)
 	return &r, nil
 }
 
 // prune keeps the last Keep runs of a worktree and deletes older logs.
-func prune(st *sqlite.Store, worktreeID string) error {
-	rows, err := st.DB.Query(
-		`SELECT id, log_path FROM setup_run WHERE worktree_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?`,
-		worktreeID, Keep)
+func prune(st *sqlite.Store, worktreeID worktree.ID) error {
+	q := db.New(st.DB)
+	olds, err := q.RunsPastKeep(background, db.RunsPastKeepParams{WorktreeID: string(worktreeID), Keep: Keep})
 	if err != nil {
 		return err
 	}
-	type old struct {
-		id  int64
-		log string
-	}
-	var olds []old
-	for rows.Next() {
-		var o old
-		if err := rows.Scan(&o.id, &o.log); err != nil {
-			rows.Close()
-			return err
-		}
-		olds = append(olds, o)
-	}
-	rows.Close()
 	for _, o := range olds {
-		if _, err := st.DB.Exec(`DELETE FROM setup_run WHERE id = ?`, o.id); err != nil {
+		if err := q.DeleteRun(background, o.ID); err != nil {
 			return err
 		}
-		os.Remove(o.log)
+		os.Remove(o.LogPath)
 	}
 	return nil
 }
@@ -394,28 +358,17 @@ func prune(st *sqlite.Store, worktreeID string) error {
 // DeleteFor deletes a worktree's runs in the caller's transaction; their
 // status rows go with them (status.setup_run_id cascades). Logs are
 // RemoveLogs' job, before the transaction.
-func DeleteFor(tx sqlite.Execer, worktreeID string) error {
-	_, err := tx.Exec(`DELETE FROM setup_run WHERE worktree_id = ?`, worktreeID)
-	return err
+func DeleteFor(tx sqlite.Execer, worktreeID worktree.ID) error {
+	return db.New(tx).DeleteRunsOf(background, string(worktreeID))
 }
 
 // RemoveLogs deletes the logs of all a worktree's runs, for wisp remove
 // (which deletes the rows through DeleteFor).
-func RemoveLogs(st *sqlite.Store, worktreeID string) error {
-	rows, err := st.DB.Query(`SELECT log_path FROM setup_run WHERE worktree_id = ?`, worktreeID)
+func RemoveLogs(st *sqlite.Store, worktreeID worktree.ID) error {
+	paths, err := db.New(st.DB).LogPathsOf(background, string(worktreeID))
 	if err != nil {
 		return err
 	}
-	var paths []string
-	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil {
-			rows.Close()
-			return err
-		}
-		paths = append(paths, p)
-	}
-	rows.Close()
 	for _, p := range paths {
 		os.Remove(p)
 	}

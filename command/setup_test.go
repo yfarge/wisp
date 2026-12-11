@@ -12,6 +12,7 @@ import (
 	"wisp/lib/common/qid"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -42,7 +43,7 @@ func TestBeginSetupRunFillsInTheWorktreesNumber(t *testing.T) {
 		t.Errorf("number %d after Begin, want 1", w.Number)
 	}
 	// The log lands at logs/setup-<repo>--<name>-<time>-<id>.log.
-	r, err := setupruns.Latest(st, w.ID)
+	r, err := setupruns.Latest(st, worktree.ID(w.ID))
 	if err != nil {
 		t.Fatal(err)
 	}

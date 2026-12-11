@@ -11,9 +11,11 @@ import (
 	"wisp/config"
 	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-session/pane"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
@@ -43,7 +45,7 @@ func RunSetup(args []string) {
 	case len(args) == 2 && args[0] == "--wait":
 		st := openStore()
 		w := mustWorktree(st, loadConfig(), args[1])
-		err := setupruns.Wait(st, w.ID, time.Second, os.Stdout)
+		err := setupruns.Wait(st, worktree.ID(w.ID), time.Second, os.Stdout)
 		st.Close()
 		if err != nil {
 			fatal("%v", err)
@@ -107,7 +109,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 
 	// No session: it runs right here, holding the lock so that a second
 	// wisp setup can't run beside it and the picker shows it running.
-	release, err := setupruns.Lock(st, w.ID)
+	release, err := setupruns.Lock(st, worktree.ID(w.ID))
 	if errors.Is(err, setupruns.ErrRunning) {
 		return fmt.Errorf("setup is already running for %s", w.Address())
 	}
@@ -134,7 +136,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 // setupStateOf is where a worktree's latest setup stands, counting its
 // setup window: the picker, wisp info and wisp setup all ask this.
 func setupStateOf(st *sqlite.Store, w *task.Worktree) (setupruns.State, *setupruns.Run) {
-	return setupruns.StateOf(st, w.ID, func() bool {
+	return setupruns.StateOf(st, worktree.ID(w.ID), func() bool {
 		return tmux.WindowExists(w.SessionName(), setupWindowName(w))
 	})
 }
@@ -154,14 +156,14 @@ func runInWindow(id int64, name string) {
 	env := setupEnv(cfg, w)
 
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Address())
-	pane := os.Getenv("TMUX_PANE")
+	tmuxPane := os.Getenv("TMUX_PANE")
 	// Each run the window starts records the window's pane: the window
 	// shows the status of the newest run recorded in it. A pane that
 	// couldn't be registered is tried again at the next run.
 	var paneID string
 	resolvePane := func() {
-		if pane != "" && paneID == "" {
-			p, err := registerPane(st, pane)
+		if tmuxPane != "" && paneID == "" {
+			p, err := registerPane(st, tmuxPane)
 			logErr("registering the setup window's pane", err)
 			paneID = p.WsPane
 		}
@@ -169,15 +171,15 @@ func runInWindow(id int64, name string) {
 	// The status is the run's: a setup window has no agent. A retry is a
 	// new run, so it reads id as it is at each report.
 	setStatus := func(s status.Status, reason string) {
-		if pane != "" {
-			_, err := report(st, pane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup, SetupRunID: id}, s == status.NeedsYou)
+		if tmuxPane != "" {
+			_, err := report(st, tmuxPane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup, SetupRunID: id}, s == status.NeedsYou)
 			logErr("reporting setup status", err)
 		}
 	}
 	for {
 		resolvePane()
 		if paneID != "" {
-			logErr("recording the setup window's pane", setupruns.SetPane(st, id, paneID))
+			logErr("recording the setup window's pane", setupruns.SetPane(st, id, pane.ID(paneID)))
 		}
 		setStatus(status.Working, "")
 		started := time.Now()
@@ -255,7 +257,7 @@ func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) int64 {
 
 // setupTarget is the worktree as the setup runs see it.
 func setupTarget(w *task.Worktree) *setupruns.Target {
-	return &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path, Number: w.Number}
+	return &setupruns.Target{ID: worktree.ID(w.ID), TaskID: qid.Qid(w.TaskID), Label: w.Qualified(), Path: w.Path, Number: w.Number}
 }
 
 // beginSetupRun records a setup run for w. It copies the number the run

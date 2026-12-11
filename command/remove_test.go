@@ -10,6 +10,7 @@ import (
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -99,7 +100,7 @@ func addTaskWorktree(t *testing.T, st *sqlite.Store, repo, name string) *task.Wo
 func TestRemovingTheLastWorktreeFreesThePortBlock(t *testing.T) {
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "ENG-1")
-	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: worktree.ID(w.ID), TaskID: qid.Qid(w.TaskID), Label: w.Qualified(), Path: w.Path}); err != nil {
 		t.Fatal(err)
 	}
 	if n := portBlocks(t, st, w.TaskID); n != 1 {
@@ -121,7 +122,7 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 	if err := addRecords(st, b, dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID, Label: a.Qualified(), Path: a.Path}); err != nil {
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: worktree.ID(a.ID), TaskID: qid.Qid(a.TaskID), Label: a.Qualified(), Path: a.Path}); err != nil {
 		t.Fatal(err)
 	}
 	if err := deleteRecords(st, a); err != nil {
@@ -151,7 +152,7 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, w := range []*task.Worktree{a, b} {
-		if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+		if _, err := setupruns.Begin(st, &setupruns.Target{ID: worktree.ID(w.ID), TaskID: qid.Qid(w.TaskID), Label: w.Qualified(), Path: w.Path}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -176,7 +177,7 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 func TestDeleteRecordsKeepsEverythingWhenAPartFails(t *testing.T) {
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "ENG-1")
-	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path}); err != nil {
+	if _, err := setupruns.Begin(st, &setupruns.Target{ID: worktree.ID(w.ID), TaskID: qid.Qid(w.TaskID), Label: w.Qualified(), Path: w.Path}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`CREATE TRIGGER fail_session_delete BEFORE DELETE ON session
@@ -226,7 +227,7 @@ func tableCounts(t *testing.T, st *sqlite.Store, tables ...string) map[string]in
 func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) {
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "ENG-1")
-	runID, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID, Label: w.Qualified(), Path: w.Path})
+	runID, err := setupruns.Begin(st, &setupruns.Target{ID: worktree.ID(w.ID), TaskID: qid.Qid(w.TaskID), Label: w.Qualified(), Path: w.Path})
 	if err != nil {
 		t.Fatal(err)
 	}

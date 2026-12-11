@@ -36,6 +36,24 @@ sql:
         out: lib/domain-session/snapshot/internal/db
         emit_empty_slices: true
         omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-setup/ports/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-setup/ports/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-setup/runs/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-setup/runs/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
 overrides:
   go:
     overrides:

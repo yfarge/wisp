@@ -21,6 +21,7 @@ import (
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -793,7 +794,7 @@ func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree
 	w := members[0]
 	runs := map[*task.Worktree]int64{}
 	for _, m := range members {
-		if setupruns.NeedsRerun(st, m.ID) {
+		if setupruns.NeedsRerun(st, worktree.ID(m.ID)) {
 			runs[m] = beginSetup(st, cfg, m)
 		}
 	}

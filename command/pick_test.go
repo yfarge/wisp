@@ -11,6 +11,7 @@ import (
 
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/pick"
@@ -171,7 +172,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	}
 	// wisp setup on a worktree with no session runs in a terminal, with
 	// no window, holding the setup lock.
-	release, err := setupruns.Lock(st, w.ID)
+	release, err := setupruns.Lock(st, worktree.ID(w.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
