@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"testing"
 	"time"
+	"wisp/lib/domain-session/pane"
 
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
@@ -13,8 +14,8 @@ import (
 )
 
 var (
-	taskID1   = string(qidtest.ID[qid.Task](1))
-	taskID2   = string(qidtest.ID[qid.Task](2))
+	taskID1   = qidtest.ID[qid.Task](1).Qid()
+	taskID2   = qidtest.ID[qid.Task](2).Qid()
 	worktree1 = string(qidtest.ID[qid.Worktree](1))
 )
 
@@ -25,13 +26,13 @@ var paneNumbers = map[string]uint64{
 	"a": 6, "b": 7, "gone": 8, "setup": 9, "ended": 10, "oldsetup": 11,
 }
 
-func pane(t testing.TB, label string) string {
+func paneOf(t testing.TB, label string) pane.ID {
 	t.Helper()
 	n, ok := paneNumbers[label]
 	if !ok {
 		t.Fatalf("no pane labelled %q", label)
 	}
-	return string(qidtest.ID[qid.Pane](n))
+	return qidtest.ID[qid.Pane](n)
 }
 
 // fatalTB records a Fatalf and stops the goroutine, as testing.T does.
@@ -50,7 +51,7 @@ func TestPaneHelperFailsOnAnUnknownLabel(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		pane(f, "nope")
+		paneOf(f, "nope")
 	}()
 	<-done
 	if f.failed == "" {
@@ -63,7 +64,7 @@ func TestPaneHelperFailsOnAnUnknownLabel(t *testing.T) {
 // the domains that normally do.
 type fixture struct {
 	st     *sqlite.Store
-	taskID string
+	taskID qid.Qid
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -74,33 +75,33 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { st.Close() })
 	if _, err := st.DB.Exec(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'feat', ?, ?)`,
-		taskID1, qid.Qid(taskID1).DisplayID(), t.TempDir(), sqlite.Now()); err != nil {
+		string(taskID1), taskID1.DisplayID(), t.TempDir(), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'feat')`, taskID1, taskID1); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'feat')`, string(taskID1), string(taskID1)); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st, taskID: taskID1}
 }
 
-func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
+func (f *fixture) register(t *testing.T, id pane.ID, tmuxPane, window string) {
 	t.Helper()
 	f.registerIn(t, id, f.taskID, tmuxPane, window)
 }
 
 // registerIn writes a pane in session sessionID.
-func (f *fixture) registerIn(t *testing.T, id, sessionID, tmuxPane, window string) {
+func (f *fixture) registerIn(t *testing.T, id pane.ID, sessionID qid.Qid, tmuxPane, window string) {
 	t.Helper()
 	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at)
-		VALUES (?, ?, ?, NULLIF(?, ''), ?, ?)`, id, qid.Qid(id).DisplayID(), sessionID, tmuxPane, window, sqlite.Now()); err != nil {
+		VALUES (?, ?, ?, NULLIF(?, ''), ?, ?)`, string(id), id.DisplayID(), string(sessionID), tmuxPane, window, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // setStatus gives an agent a status, as domain-status does.
-func (f *fixture) setStatus(t *testing.T, agentID, status string) {
+func (f *fixture) setStatus(t *testing.T, agentID ID, status string) {
 	t.Helper()
-	if _, err := f.st.DB.Exec(`INSERT INTO status (agent_id, status, since) VALUES (?, ?, ?)`, agentID, status, sqlite.Now()); err != nil {
+	if _, err := f.st.DB.Exec(`INSERT INTO status (agent_id, status, since) VALUES (?, ?, ?)`, string(agentID), status, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -108,13 +109,13 @@ func (f *fixture) setStatus(t *testing.T, agentID, status string) {
 // setupStatus gives a pane a setup window's status: a setup run recorded
 // in the pane, as domain-setup writes, and the run's status, as
 // domain-status writes. It returns the run's id.
-func (f *fixture) setupStatus(t *testing.T, paneID, status string) int64 {
+func (f *fixture) setupStatus(t *testing.T, paneID pane.ID, status string) int64 {
 	t.Helper()
 	if _, err := f.st.DB.Exec(`INSERT OR IGNORE INTO worktree (id, display_id, name, repo, repo_name, path, created_at) VALUES (?, ?, 'feat', 'r', 'r', '/w', '2026-01-01T00:00:00Z')`,
 		worktree1, qid.Qid(worktree1).DisplayID()); err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/l', ?)`, worktree1, sqlite.Now(), paneID)
+	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/l', ?)`, worktree1, sqlite.Now(), string(paneID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func (f *fixture) setupStatus(t *testing.T, paneID, status string) int64 {
 }
 
 // start starts an agent in a pane and returns its id.
-func (f *fixture) start(t *testing.T, paneID, source, sessionID string) string {
+func (f *fixture) start(t *testing.T, paneID pane.ID, source, sessionID string) ID {
 	t.Helper()
 	id, err := Start(f.st, paneID, f.taskID, "claude", source, sessionID)
 	if err != nil {
@@ -137,15 +138,15 @@ func (f *fixture) start(t *testing.T, paneID, source, sessionID string) string {
 
 // converse records that an agent is in a conversation, as conversation.New
 // does.
-func (f *fixture) converse(t *testing.T, agentID, sessionID, title string) {
+func (f *fixture) converse(t *testing.T, agentID ID, sessionID, title string) {
 	t.Helper()
 	if _, err := f.st.DB.Exec(`INSERT INTO conversation (agent_id, session_id, name, started_at) VALUES (?, ?, NULLIF(?, ''), ?)`,
-		agentID, sessionID, title, sqlite.Now()); err != nil {
+		string(agentID), sessionID, title, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (f *fixture) current(t *testing.T, paneID string) string {
+func (f *fixture) current(t *testing.T, paneID pane.ID) ID {
 	t.Helper()
 	id, ok, err := Current(f.st, paneID)
 	if err != nil {
@@ -158,9 +159,9 @@ func (f *fixture) current(t *testing.T, paneID string) string {
 }
 
 // ended reads an agent's ended_at and pane.
-func (f *fixture) ended(t *testing.T, agentID string) (endedAt, paneID string) {
+func (f *fixture) ended(t *testing.T, agentID ID) (endedAt string, paneID pane.ID) {
 	t.Helper()
-	if err := f.st.DB.QueryRow(`SELECT COALESCE(ended_at, ''), COALESCE(pane_id, '') FROM agent WHERE id = ?`, agentID).
+	if err := f.st.DB.QueryRow(`SELECT COALESCE(ended_at, ''), COALESCE(pane_id, '') FROM agent WHERE id = ?`, string(agentID)).
 		Scan(&endedAt, &paneID); err != nil {
 		t.Fatal(err)
 	}
@@ -169,17 +170,17 @@ func (f *fixture) ended(t *testing.T, agentID string) (endedAt, paneID string) {
 
 func TestStartKeepsTheAgentOnClearAndCompact(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	id := f.start(t, pane(t, "p1"), SourceStartup, "A")
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	id := f.start(t, paneOf(t, "p1"), SourceStartup, "A")
 	f.converse(t, id, "A", "")
 
 	for _, source := range []string{SourceClear, SourceCompact, SourceRestore, SourceResume} {
 		// A resume of its own conversation keeps it too.
-		if got := f.start(t, pane(t, "p1"), source, "A"); got != id {
+		if got := f.start(t, paneOf(t, "p1"), source, "A"); got != id {
 			t.Errorf("%s started agent %s, want the pane's agent %s kept", source, got, id)
 		}
 	}
-	if got := f.current(t, pane(t, "p1")); got != id {
+	if got := f.current(t, paneOf(t, "p1")); got != id {
 		t.Errorf("the pane's agent = %q, want %s", got, id)
 	}
 	if at, _ := f.ended(t, id); at != "" {
@@ -189,18 +190,18 @@ func TestStartKeepsTheAgentOnClearAndCompact(t *testing.T) {
 
 func TestStartBeginsANewAgentOnAFreshStart(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	if got := f.current(t, pane(t, "p1")); got != "" {
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	if got := f.current(t, paneOf(t, "p1")); got != "" {
 		t.Fatalf("a new pane has agent %s", got)
 	}
-	old := f.start(t, pane(t, "p1"), SourceStartup, "A")
+	old := f.start(t, paneOf(t, "p1"), SourceStartup, "A")
 	before := time.Now().UTC()
-	fresh := f.start(t, pane(t, "p1"), SourceStartup, "B")
+	fresh := f.start(t, paneOf(t, "p1"), SourceStartup, "B")
 
 	if fresh == old || fresh == "" {
 		t.Fatalf("the fresh start's agent = %q, want a new one (old %s)", fresh, old)
 	}
-	if got := f.current(t, pane(t, "p1")); got != fresh {
+	if got := f.current(t, paneOf(t, "p1")); got != fresh {
 		t.Errorf("the pane's agent = %q, want %s", got, fresh)
 	}
 	at, _ := f.ended(t, old)
@@ -217,48 +218,48 @@ func TestStartBeginsANewAgentOnAFreshStart(t *testing.T) {
 	}
 
 	// A pane with no open agent starts one, whatever the source.
-	f.register(t, pane(t, "p2"), "%2", "@1")
-	if id := f.start(t, pane(t, "p2"), SourceClear, ""); id == "" || f.current(t, pane(t, "p2")) != id {
-		t.Errorf("a /clear in a pane with no agent: agent %q, current %q", id, f.current(t, pane(t, "p2")))
+	f.register(t, paneOf(t, "p2"), "%2", "@1")
+	if id := f.start(t, paneOf(t, "p2"), SourceClear, ""); id == "" || f.current(t, paneOf(t, "p2")) != id {
+		t.Errorf("a /clear in a pane with no agent: agent %q, current %q", id, f.current(t, paneOf(t, "p2")))
 	}
 }
 
 func TestStartReopensAnEndedAgentOnResume(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	f.register(t, pane(t, "p2"), "%2", "@1")
-	quit := f.start(t, pane(t, "p1"), SourceStartup, "S")
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	f.register(t, paneOf(t, "p2"), "%2", "@1")
+	quit := f.start(t, paneOf(t, "p1"), SourceStartup, "S")
 	f.converse(t, quit, "S", "")
-	f.start(t, pane(t, "p1"), SourceStartup, "T") // you quit it: a fresh start in its pane ended it
-	other := f.start(t, pane(t, "p2"), SourceStartup, "U")
+	f.start(t, paneOf(t, "p1"), SourceStartup, "T") // you quit it: a fresh start in its pane ended it
+	other := f.start(t, paneOf(t, "p2"), SourceStartup, "U")
 
-	got := f.start(t, pane(t, "p2"), SourceResume, "S")
+	got := f.start(t, paneOf(t, "p2"), SourceResume, "S")
 	if got != quit {
 		t.Fatalf("resuming S started agent %s, want its agent %s reopened", got, quit)
 	}
-	if at, paneID := f.ended(t, quit); at != "" || paneID != pane(t, "p2") {
+	if at, paneID := f.ended(t, quit); at != "" || paneID != paneOf(t, "p2") {
 		t.Errorf("the reopened agent: ended_at %q, pane %q, want open in p2", at, paneID)
 	}
 	if at, _ := f.ended(t, other); at == "" {
 		t.Errorf("p2's agent %s is still open", other)
 	}
-	if got := f.current(t, pane(t, "p2")); got != quit {
+	if got := f.current(t, paneOf(t, "p2")); got != quit {
 		t.Errorf("p2's agent = %q, want %s", got, quit)
 	}
 }
 
 func TestStartBeginsANewAgentWhenTheResumedConversationIsOpenElsewhere(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	f.register(t, pane(t, "p2"), "%2", "@1")
-	running := f.start(t, pane(t, "p1"), SourceStartup, "S")
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	f.register(t, paneOf(t, "p2"), "%2", "@1")
+	running := f.start(t, paneOf(t, "p1"), SourceStartup, "S")
 	f.converse(t, running, "S", "")
 
-	got := f.start(t, pane(t, "p2"), SourceResume, "S")
+	got := f.start(t, paneOf(t, "p2"), SourceResume, "S")
 	if got == running || got == "" {
 		t.Fatalf("resuming S in p2 gave agent %q, want a new one (S's agent %s still runs in p1)", got, running)
 	}
-	if at, paneID := f.ended(t, running); at != "" || paneID != pane(t, "p1") {
+	if at, paneID := f.ended(t, running); at != "" || paneID != paneOf(t, "p1") {
 		t.Errorf("S's agent: ended_at %q, pane %q, want it left open in p1", at, paneID)
 	}
 }
@@ -267,15 +268,18 @@ func TestStartBeginsANewAgentWhenTheResumedConversationIsOpenElsewhere(t *testin
 // their resume records, one per pane, and keeps each pane's agent.
 func TestRestoreFindsResumesOfStoppedTasks(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "", "@1")
+	f.register(t, paneOf(t, "p1"), "", "@1")
 	stamp := func(min int) string { return sqlite.Stamp(time.Date(2026, 12, 1, 9, min, 0, 0, time.UTC)) }
-	older, last := string(qidtest.ID[qid.Agent](1)), string(qidtest.ID[qid.Agent](2))
-	for _, a := range []struct{ id, cmd, started string }{
+	older, last := qidtest.ID[qid.Agent](1), qidtest.ID[qid.Agent](2)
+	for _, a := range []struct {
+		id           ID
+		cmd, started string
+	}{
 		{older, `["claude","--resume","old"]`, stamp(0)},
 		{last, `["claude","--resume","S"]`, stamp(5)},
 	} {
 		if _, err := f.st.DB.Exec(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, resume_command, resume_cwd,
-			started_at, ended_at) VALUES (?, ?, ?, ?, 'claude', ?, '/wt', ?, ?)`, a.id, qid.Qid(a.id).DisplayID(), f.taskID, pane(t, "p1"), a.cmd, a.started, stamp(30)); err != nil {
+			started_at, ended_at) VALUES (?, ?, ?, ?, 'claude', ?, '/wt', ?, ?)`, string(a.id), a.id.DisplayID(), string(f.taskID), string(paneOf(t, "p1")), a.cmd, a.started, stamp(30)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -284,66 +288,66 @@ func TestRestoreFindsResumesOfStoppedTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs) != 1 || rs[0].PaneID != pane(t, "p1") || len(rs[0].Command) != 3 || rs[0].Command[2] != "S" || rs[0].Cwd != "/wt" {
+	if len(rs) != 1 || rs[0].PaneID != paneOf(t, "p1") || len(rs[0].Command) != 3 || rs[0].Command[2] != "S" || rs[0].Cwd != "/wt" {
 		t.Fatalf("SessionResumes = %+v, want p1's last agent's record only", rs)
 	}
-	if !HasResume(f.st, pane(t, "p1")) {
+	if !HasResume(f.st, paneOf(t, "p1")) {
 		t.Error("HasResume = false")
 	}
-	if err := MarkRestore(f.st, pane(t, "p1"), RestoreTried); err != nil {
+	if err := MarkRestore(f.st, paneOf(t, "p1"), RestoreTried); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := GetResume(f.st, pane(t, "p1")); err != nil || r.RestoreState != RestoreTried || r.Command[2] != "S" {
+	if r, err := GetResume(f.st, paneOf(t, "p1")); err != nil || r.RestoreState != RestoreTried || r.Command[2] != "S" {
 		t.Errorf("GetResume = %+v, %v", r, err)
 	}
 
 	// Restore keeps the pane's agent: the last one is reopened.
-	if got := f.start(t, pane(t, "p1"), SourceRestore, ""); got != last {
+	if got := f.start(t, paneOf(t, "p1"), SourceRestore, ""); got != last {
 		t.Errorf("restore gave agent %s, want %s", got, last)
 	}
-	if got := f.current(t, pane(t, "p1")); got != last {
+	if got := f.current(t, paneOf(t, "p1")); got != last {
 		t.Errorf("the pane's agent = %q, want %s", got, last)
 	}
 }
 
 func TestGetReadsTheAgentsLatestConversation(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	if got, err := Get(f.st, pane(t, "p1")); err != nil || got != (Info{}) {
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	if got, err := Get(f.st, paneOf(t, "p1")); err != nil || got != (Info{}) {
 		t.Errorf("a pane with no agent: %+v, %v", got, err)
 	}
-	id := f.start(t, pane(t, "p1"), SourceStartup, "A")
+	id := f.start(t, paneOf(t, "p1"), SourceStartup, "A")
 	f.converse(t, id, "A", "Old")
 	f.converse(t, id, "B", "New")
-	if got, err := Get(f.st, pane(t, "p1")); err != nil || got.SessionID != "B" || got.Title != "New" {
+	if got, err := Get(f.st, paneOf(t, "p1")); err != nil || got.SessionID != "B" || got.Title != "New" {
 		t.Errorf("Get = %+v, %v, want B's", got, err)
 	}
 }
 
 func TestListListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "a"), "%1", "@1")
-	f.register(t, pane(t, "b"), "%2", "@1")
-	f.register(t, pane(t, "gone"), "%3", "@1")
-	f.register(t, pane(t, "setup"), "%4", "@2")
-	f.register(t, pane(t, "ended"), "%5", "@1")
-	id := f.start(t, pane(t, "a"), SourceStartup, "s1")
+	f.register(t, paneOf(t, "a"), "%1", "@1")
+	f.register(t, paneOf(t, "b"), "%2", "@1")
+	f.register(t, paneOf(t, "gone"), "%3", "@1")
+	f.register(t, paneOf(t, "setup"), "%4", "@2")
+	f.register(t, paneOf(t, "ended"), "%5", "@1")
+	id := f.start(t, paneOf(t, "a"), SourceStartup, "s1")
 	f.setStatus(t, id, "working")
-	f.setStatus(t, f.start(t, pane(t, "gone"), SourceStartup, ""), "done")
-	run := f.setupStatus(t, pane(t, "setup"), "working")
+	f.setStatus(t, f.start(t, paneOf(t, "gone"), SourceStartup, ""), "done")
+	run := f.setupStatus(t, paneOf(t, "setup"), "working")
 	// A window whose history names the run, but which the run wasn't
 	// recorded in (its id was reused), doesn't show it.
-	f.register(t, pane(t, "oldsetup"), "%6", "@3")
+	f.register(t, paneOf(t, "oldsetup"), "%6", "@3")
 	if _, err := f.st.DB.Exec(`INSERT INTO status_history (setup_run_id, pane_id, at, to_status, origin) VALUES (?, ?, ?, 'needs_you', 'setup')`,
-		run, pane(t, "oldsetup"), sqlite.Now()); err != nil {
+		run, paneOf(t, "oldsetup"), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	// An agent that ended no longer shows its status.
-	f.setStatus(t, f.start(t, pane(t, "ended"), SourceStartup, ""), "idle")
-	if err := End(f.st, pane(t, "ended"), time.Now()); err != nil {
+	f.setStatus(t, f.start(t, paneOf(t, "ended"), SourceStartup, ""), "idle")
+	if err := End(f.st, paneOf(t, "ended"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.DB.Exec(`UPDATE pane SET tmux_pane = NULL WHERE id = ?`, pane(t, "gone")); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE pane SET tmux_pane = NULL WHERE id = ?`, paneOf(t, "gone")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.st.DB.Exec(`UPDATE status SET reason = 'question', seen = 1,
@@ -361,7 +365,7 @@ func TestListListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].ID != pane(t, "a") || got[1].ID != pane(t, "setup") {
+	if len(got) != 2 || got[0].ID != paneOf(t, "a") || got[1].ID != paneOf(t, "setup") {
 		t.Fatalf("List = %+v, want a and the setup window", got)
 	}
 	a := got[0]
@@ -377,19 +381,19 @@ func TestListListsLivePanesWithAStatusAndTheirDetails(t *testing.T) {
 
 func TestResumeRecordRoundTripAndClear(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	f.start(t, pane(t, "p1"), SourceStartup, "")
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	f.start(t, paneOf(t, "p1"), SourceStartup, "")
 	rec := Resume{Command: []string{"claude", "--resume", "S"}, Cwd: "/wt", OwnerPID: 42, OwnerStarted: "Mon Dec  7 09:00:00 2026"}
-	if err := SetResume(f.st, pane(t, "p1"), rec); err != nil {
+	if err := SetResume(f.st, paneOf(t, "p1"), rec); err != nil {
 		t.Fatal(err)
 	}
-	if err := MarkRestore(f.st, pane(t, "p1"), RestoreTried); err != nil {
+	if err := MarkRestore(f.st, paneOf(t, "p1"), RestoreTried); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetResume(f.st, pane(t, "p1"), rec); err != nil { // re-recorded: the try succeeded
+	if err := SetResume(f.st, paneOf(t, "p1"), rec); err != nil { // re-recorded: the try succeeded
 		t.Fatal(err)
 	}
-	got, err := GetResume(f.st, pane(t, "p1"))
+	got, err := GetResume(f.st, paneOf(t, "p1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,69 +401,69 @@ func TestResumeRecordRoundTripAndClear(t *testing.T) {
 		got.SessionID != f.taskID || got.TmuxPane != "%1" {
 		t.Errorf("resume = %+v", got)
 	}
-	if err := SetResumeCwd(f.st, pane(t, "p1"), "/wt/sub"); err != nil {
+	if err := SetResumeCwd(f.st, paneOf(t, "p1"), "/wt/sub"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := GetResume(f.st, pane(t, "p1")); got.Cwd != "/wt/sub" {
+	if got, _ := GetResume(f.st, paneOf(t, "p1")); got.Cwd != "/wt/sub" {
 		t.Errorf("cwd = %q", got.Cwd)
 	}
-	if err := ClearResume(f.st, pane(t, "p1")); err != nil {
+	if err := ClearResume(f.st, paneOf(t, "p1")); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := GetResume(f.st, pane(t, "p1")); got.Command != nil {
+	if got, _ := GetResume(f.st, paneOf(t, "p1")); got.Command != nil {
 		t.Errorf("after clear = %+v", got)
 	}
 }
 
 func TestSetResumeNeedsAnOpenAgent(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	if err := SetResume(f.st, pane(t, "p1"), Resume{Command: []string{"claude"}}); err == nil {
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	if err := SetResume(f.st, paneOf(t, "p1"), Resume{Command: []string{"claude"}}); err == nil {
 		t.Error("recorded a resume command for a pane with no agent")
 	}
 }
 
 func TestDeclineResumeIsRemembered(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	f.start(t, pane(t, "p1"), SourceStartup, "")
-	if err := SetResume(f.st, pane(t, "p1"), Resume{Command: []string{"claude"}}); err != nil {
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	f.start(t, paneOf(t, "p1"), SourceStartup, "")
+	if err := SetResume(f.st, paneOf(t, "p1"), Resume{Command: []string{"claude"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := DeclineResume(f.st, pane(t, "p1")); err != nil {
+	if err := DeclineResume(f.st, paneOf(t, "p1")); err != nil {
 		t.Fatal(err)
 	}
-	if HasResume(f.st, pane(t, "p1")) || !ResumeDeclined(f.st, pane(t, "p1")) {
-		t.Errorf("after decline: has %v, declined %v", HasResume(f.st, pane(t, "p1")), ResumeDeclined(f.st, pane(t, "p1")))
+	if HasResume(f.st, paneOf(t, "p1")) || !ResumeDeclined(f.st, paneOf(t, "p1")) {
+		t.Errorf("after decline: has %v, declined %v", HasResume(f.st, paneOf(t, "p1")), ResumeDeclined(f.st, paneOf(t, "p1")))
 	}
 }
 
 func TestRecordedListsTheLivePanesWithAnOwner(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	f.register(t, pane(t, "p2"), "%2", "@1")
-	f.start(t, pane(t, "p1"), SourceStartup, "")
-	f.start(t, pane(t, "p2"), SourceStartup, "")
-	if err := SetResume(f.st, pane(t, "p1"), Resume{Command: []string{"claude"}, OwnerPID: 7}); err != nil {
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	f.register(t, paneOf(t, "p2"), "%2", "@1")
+	f.start(t, paneOf(t, "p1"), SourceStartup, "")
+	f.start(t, paneOf(t, "p2"), SourceStartup, "")
+	if err := SetResume(f.st, paneOf(t, "p1"), Resume{Command: []string{"claude"}, OwnerPID: 7}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Recorded(f.st)
-	if err != nil || len(got) != 1 || got[0].PaneID != pane(t, "p1") || got[0].TmuxPane != "%1" {
+	if err != nil || len(got) != 1 || got[0].PaneID != paneOf(t, "p1") || got[0].TmuxPane != "%1" {
 		t.Errorf("Recorded = %+v, %v", got, err)
 	}
 }
 
 func TestMarkRestoreDropsTheDeadOwner(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	f.start(t, pane(t, "p1"), SourceStartup, "")
-	if err := SetResume(f.st, pane(t, "p1"), Resume{Command: []string{"claude", "--resume", "S"}, OwnerPID: 42, OwnerStarted: "x"}); err != nil {
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	f.start(t, paneOf(t, "p1"), SourceStartup, "")
+	if err := SetResume(f.st, paneOf(t, "p1"), Resume{Command: []string{"claude", "--resume", "S"}, OwnerPID: 42, OwnerStarted: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := MarkRestore(f.st, pane(t, "p1"), RestoreTried); err != nil {
+	if err := MarkRestore(f.st, paneOf(t, "p1"), RestoreTried); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := GetResume(f.st, pane(t, "p1"))
+	got, _ := GetResume(f.st, paneOf(t, "p1"))
 	if got.OwnerPID != 0 || got.OwnerStarted != "" || got.RestoreState != RestoreTried || len(got.Command) != 3 {
 		t.Errorf("after MarkRestore = %+v, want the command kept, tried and no owner", got)
 	}
@@ -467,37 +471,37 @@ func TestMarkRestoreDropsTheDeadOwner(t *testing.T) {
 
 func TestMoveResumeDirsMovesEachAgentsFolder(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "agent")
-	f.register(t, pane(t, "p2"), "%2", "terminal")
-	f.start(t, pane(t, "p1"), SourceStartup, "")
-	f.start(t, pane(t, "p2"), SourceStartup, "")
-	if err := SetResume(f.st, pane(t, "p1"), Resume{Command: []string{"claude"}, Cwd: "/old"}); err != nil {
+	f.register(t, paneOf(t, "p1"), "%1", "agent")
+	f.register(t, paneOf(t, "p2"), "%2", "terminal")
+	f.start(t, paneOf(t, "p1"), SourceStartup, "")
+	f.start(t, paneOf(t, "p2"), SourceStartup, "")
+	if err := SetResume(f.st, paneOf(t, "p1"), Resume{Command: []string{"claude"}, Cwd: "/old"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetResume(f.st, pane(t, "p2"), Resume{Command: []string{"claude"}}); err != nil { // no folder
+	if err := SetResume(f.st, paneOf(t, "p2"), Resume{Command: []string{"claude"}}); err != nil { // no folder
 		t.Fatal(err)
 	}
 	tx, err := f.st.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var seen []string
-	if err := MoveResumeDirs(tx, f.taskID, func(cwd, paneID string) string {
+	var seen []pane.ID
+	if err := MoveResumeDirs(tx, f.taskID, func(cwd string, paneID pane.ID) string {
 		seen = append(seen, paneID)
-		return "/new/" + paneID
+		return "/new/" + string(paneID)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if len(seen) != 1 || seen[0] != pane(t, "p1") {
+	if len(seen) != 1 || seen[0] != paneOf(t, "p1") {
 		t.Errorf("moved the folders of %v, want p1's only", seen)
 	}
-	if r, _ := GetResume(f.st, pane(t, "p1")); r.Cwd != "/new/"+pane(t, "p1") {
+	if r, _ := GetResume(f.st, paneOf(t, "p1")); r.Cwd != "/new/"+string(paneOf(t, "p1")) {
 		t.Errorf("p1's resume folder = %q", r.Cwd)
 	}
-	if r, _ := GetResume(f.st, pane(t, "p2")); r.Cwd != "" {
+	if r, _ := GetResume(f.st, paneOf(t, "p2")); r.Cwd != "" {
 		t.Errorf("p2's resume folder = %q, want none", r.Cwd)
 	}
 }
@@ -506,30 +510,30 @@ func TestMoveResumeDirsMovesEachAgentsFolder(t *testing.T) {
 // pane has no open agent until the next start.
 func TestEndEndsTheOpenAgentAndKeepsItsResume(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	if err := End(f.st, pane(t, "p1"), time.Now()); err != nil { // no agent: nothing to end
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	if err := End(f.st, paneOf(t, "p1"), time.Now()); err != nil { // no agent: nothing to end
 		t.Fatal(err)
 	}
-	id := f.start(t, pane(t, "p1"), SourceStartup, "S")
-	if err := SetResume(f.st, pane(t, "p1"), Resume{Command: []string{"claude", "--resume", "S"}, Cwd: "/wt"}); err != nil {
+	id := f.start(t, paneOf(t, "p1"), SourceStartup, "S")
+	if err := SetResume(f.st, paneOf(t, "p1"), Resume{Command: []string{"claude", "--resume", "S"}, Cwd: "/wt"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := End(f.st, pane(t, "p1"), time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+	if err := End(f.st, paneOf(t, "p1"), time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.current(t, pane(t, "p1")); got != id {
+	if got := f.current(t, paneOf(t, "p1")); got != id {
 		t.Errorf("End for a status older than the agent ended it")
 	}
-	if err := End(f.st, pane(t, "p1"), time.Now()); err != nil {
+	if err := End(f.st, paneOf(t, "p1"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.current(t, pane(t, "p1")); got != "" {
+	if got := f.current(t, paneOf(t, "p1")); got != "" {
 		t.Errorf("after End, the pane's agent = %q, want none", got)
 	}
-	if at, paneID := f.ended(t, id); at == "" || paneID != pane(t, "p1") {
+	if at, paneID := f.ended(t, id); at == "" || paneID != paneOf(t, "p1") {
 		t.Errorf("the ended agent: ended_at %q, pane %q", at, paneID)
 	}
-	if r, _ := GetResume(f.st, pane(t, "p1")); len(r.Command) != 3 || r.Cwd != "/wt" {
+	if r, _ := GetResume(f.st, paneOf(t, "p1")); len(r.Command) != 3 || r.Cwd != "/wt" {
 		t.Errorf("after End, the resume record = %+v, want it kept", r)
 	}
 }
@@ -538,12 +542,12 @@ func TestEndEndsTheOpenAgentAndKeepsItsResume(t *testing.T) {
 // pane with none.
 func TestStartFromAHookKeepsTheOpenAgent(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	id := f.start(t, pane(t, "p1"), SourceHook, "")
-	if id == "" || f.current(t, pane(t, "p1")) != id {
-		t.Fatalf("a hook in a pane with no agent: agent %q, current %q", id, f.current(t, pane(t, "p1")))
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	id := f.start(t, paneOf(t, "p1"), SourceHook, "")
+	if id == "" || f.current(t, paneOf(t, "p1")) != id {
+		t.Fatalf("a hook in a pane with no agent: agent %q, current %q", id, f.current(t, paneOf(t, "p1")))
 	}
-	if got := f.start(t, pane(t, "p1"), SourceHook, ""); got != id {
+	if got := f.start(t, paneOf(t, "p1"), SourceHook, ""); got != id {
 		t.Errorf("a second hook gave agent %s, want %s kept", got, id)
 	}
 }
@@ -552,27 +556,27 @@ func TestStartFromAHookKeepsTheOpenAgent(t *testing.T) {
 // agent is the one that left it last, not the one that started last.
 func TestTheLatestAgentIsTheOneThatLeftThePaneLast(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p"), "%1", "@1")
-	f.register(t, pane(t, "q"), "", "@1")
-	a := f.start(t, pane(t, "p"), SourceStartup, "S") // 09:00 in P
+	f.register(t, paneOf(t, "p"), "%1", "@1")
+	f.register(t, paneOf(t, "q"), "", "@1")
+	a := f.start(t, paneOf(t, "p"), SourceStartup, "S") // 09:00 in P
 	f.converse(t, a, "S", "")
-	if err := SetResume(f.st, pane(t, "p"), Resume{Command: []string{"claude", "--resume", "S"}}); err != nil {
+	if err := SetResume(f.st, paneOf(t, "p"), Resume{Command: []string{"claude", "--resume", "S"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := End(f.st, pane(t, "p"), time.Now()); err != nil {
+	if err := End(f.st, paneOf(t, "p"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	b := f.start(t, pane(t, "q"), SourceStartup, "T") // 10:00 in Q
-	if err := SetResume(f.st, pane(t, "q"), Resume{Command: []string{"claude", "--resume", "T"}}); err != nil {
+	b := f.start(t, paneOf(t, "q"), SourceStartup, "T") // 10:00 in Q
+	if err := SetResume(f.st, paneOf(t, "q"), Resume{Command: []string{"claude", "--resume", "T"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := End(f.st, pane(t, "q"), time.Now()); err != nil {
+	if err := End(f.st, paneOf(t, "q"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.start(t, pane(t, "q"), SourceResume, "S"); got != a { // A reopened in Q
+	if got := f.start(t, paneOf(t, "q"), SourceResume, "S"); got != a { // A reopened in Q
 		t.Fatalf("resuming S gave agent %s, want %s", got, a)
 	}
-	if err := End(f.st, pane(t, "q"), time.Now()); err != nil { // and ends after B
+	if err := End(f.st, paneOf(t, "q"), time.Now()); err != nil { // and ends after B
 		t.Fatal(err)
 	}
 
@@ -580,10 +584,10 @@ func TestTheLatestAgentIsTheOneThatLeftThePaneLast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs) != 1 || rs[0].PaneID != pane(t, "q") || rs[0].Command[2] != "S" {
+	if len(rs) != 1 || rs[0].PaneID != paneOf(t, "q") || rs[0].Command[2] != "S" {
 		t.Errorf("SessionResumes = %+v, want Q's record from A, the agent that left it last", rs)
 	}
-	if got := f.start(t, pane(t, "q"), SourceRestore, ""); got != a {
+	if got := f.start(t, paneOf(t, "q"), SourceRestore, ""); got != a {
 		t.Errorf("restore reopened %s in Q, want A (%s), not B (%s)", got, a, b)
 	}
 }
@@ -593,29 +597,29 @@ func TestTheLatestAgentIsTheOneThatLeftThePaneLast(t *testing.T) {
 // harness is in: a conversation whose agent ended reopens that agent.
 func TestStartFromTheCheckKeepsTheOpenAgentOrResumes(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	f.register(t, pane(t, "p2"), "%2", "@1")
-	quit := f.start(t, pane(t, "p1"), SourceStartup, "S")
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	f.register(t, paneOf(t, "p2"), "%2", "@1")
+	quit := f.start(t, paneOf(t, "p1"), SourceStartup, "S")
 	f.converse(t, quit, "S", "")
-	other := f.start(t, pane(t, "p2"), SourceStartup, "T")
+	other := f.start(t, paneOf(t, "p2"), SourceStartup, "T")
 	f.converse(t, other, "T", "")
-	for _, p := range []string{pane(t, "p1"), pane(t, "p2")} {
+	for _, p := range []pane.ID{paneOf(t, "p1"), paneOf(t, "p2")} {
 		if err := End(f.st, p, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	if got := f.start(t, pane(t, "p1"), SourceCheck, "S"); got != quit {
+	if got := f.start(t, paneOf(t, "p1"), SourceCheck, "S"); got != quit {
 		t.Fatalf("the check in a pane with no agent gave %s, want S's agent %s reopened", got, quit)
 	}
-	if got := f.start(t, pane(t, "p1"), SourceCheck, "T"); got != quit {
+	if got := f.start(t, paneOf(t, "p1"), SourceCheck, "T"); got != quit {
 		t.Errorf("the check gave %s, want the pane's open agent %s kept", got, quit)
 	}
 	if at, _ := f.ended(t, other); at == "" {
 		t.Errorf("T's agent was reopened though the pane had an open agent")
 	}
-	f.register(t, pane(t, "p3"), "%3", "@1")
-	if got := f.start(t, pane(t, "p3"), SourceCheck, "unknown"); got == "" || got == quit || got == other {
+	f.register(t, paneOf(t, "p3"), "%3", "@1")
+	if got := f.start(t, paneOf(t, "p3"), SourceCheck, "unknown"); got == "" || got == quit || got == other {
 		t.Errorf("the check in a pane with no agent, in a conversation wisp doesn't know, gave %q, want a new agent", got)
 	}
 }
@@ -626,9 +630,9 @@ func TestSessionResumesFollowsTheSessionColumn(t *testing.T) {
 	if _, err := f.st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'other')`, taskID2, taskID2); err != nil {
 		t.Fatal(err)
 	}
-	f.registerIn(t, pane(t, "p1"), taskID2, "%1", "@1")
-	id := f.start(t, pane(t, "p1"), SourceStartup, "")
-	if err := SetResume(f.st, pane(t, "p1"), Resume{Command: []string{"claude", "--resume", "S"}}); err != nil {
+	f.registerIn(t, paneOf(t, "p1"), taskID2, "%1", "@1")
+	id := f.start(t, paneOf(t, "p1"), SourceStartup, "")
+	if err := SetResume(f.st, paneOf(t, "p1"), Resume{Command: []string{"claude", "--resume", "S"}}); err != nil {
 		t.Fatal(err)
 	}
 	f.setStatus(t, id, "working")
@@ -637,7 +641,7 @@ func TestSessionResumesFollowsTheSessionColumn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs) != 1 || rs[0].PaneID != pane(t, "p1") || rs[0].SessionID != taskID2 {
+	if len(rs) != 1 || rs[0].PaneID != paneOf(t, "p1") || rs[0].SessionID != taskID2 {
 		t.Errorf("SessionResumes(t2) = %+v, want p1's record in session t2", rs)
 	}
 	if rs, err := SessionResumes(f.st, f.taskID); err != nil || len(rs) != 0 {
@@ -650,15 +654,12 @@ func TestSessionResumesFollowsTheSessionColumn(t *testing.T) {
 
 func TestStartGivesAnAgentQid(t *testing.T) {
 	f := newFixture(t)
-	f.register(t, pane(t, "p1"), "%1", "@1")
-	id := f.start(t, pane(t, "p1"), SourceStartup, "A")
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	id := f.start(t, paneOf(t, "p1"), SourceStartup, "A")
 
-	q, err := qid.ParseOf[qid.Agent](id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	q := id
 	var display, startedAt string
-	if err := f.st.DB.QueryRow(`SELECT display_id, started_at FROM agent WHERE id = ?`, id).Scan(&display, &startedAt); err != nil {
+	if err := f.st.DB.QueryRow(`SELECT display_id, started_at FROM agent WHERE id = ?`, string(id)).Scan(&display, &startedAt); err != nil {
 		t.Fatal(err)
 	}
 	if display != q.DisplayID() {

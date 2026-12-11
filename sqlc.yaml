@@ -72,6 +72,24 @@ sql:
         out: lib/domain-task/members/internal/db
         emit_empty_slices: true
         omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-agent/agent/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-agent/agent/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-agent/conversation/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-agent/conversation/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
 overrides:
   go:
     overrides:

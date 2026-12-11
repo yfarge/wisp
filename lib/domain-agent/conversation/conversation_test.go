@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"wisp/lib/domain-session/pane"
 
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
@@ -13,8 +14,8 @@ import (
 )
 
 var (
-	taskID = string(qidtest.ID[qid.Task](1))
-	paneP1 = string(qidtest.ID[qid.Pane](1))
+	taskID = qidtest.ID[qid.Task](1).Qid()
+	paneP1 = qidtest.ID[qid.Pane](1)
 )
 
 type fixture struct {
@@ -29,20 +30,20 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { st.Close() })
 	if _, err := st.DB.Exec(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'feat', ?, ?)`,
-		taskID, qid.Qid(taskID).DisplayID(), t.TempDir(), sqlite.Now()); err != nil {
+		string(taskID), taskID.DisplayID(), t.TempDir(), sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'feat')`, taskID, taskID); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'feat')`, string(taskID), string(taskID)); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{st: st}
 }
 
 // register records a pane with an agent in it.
-func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
+func (f *fixture) register(t *testing.T, id pane.ID, tmuxPane, window string) {
 	t.Helper()
 	if _, err := f.st.DB.Exec(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, qid.Qid(id).DisplayID(), taskID, tmuxPane, window, sqlite.Now()); err != nil {
+		string(id), id.DisplayID(), string(taskID), tmuxPane, window, sqlite.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := agent.Start(f.st, id, taskID, "claude", agent.SourceStartup, ""); err != nil {
@@ -151,7 +152,7 @@ func TestConversationsBelongToTheirAgent(t *testing.T) {
 	if got, _ := agent.Get(f.st, paneP1); got != (agent.Info{}) {
 		t.Errorf("the new agent's conversation = %+v, want none yet", got)
 	}
-	var owner string
+	var owner agent.ID
 	if err := f.st.DB.QueryRow(`SELECT agent_id FROM conversation WHERE session_id = 'A'`).Scan(&owner); err != nil || owner != old {
 		t.Errorf("A belongs to %q (%v), want the old agent %s", owner, err, old)
 	}

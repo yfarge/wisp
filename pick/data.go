@@ -273,7 +273,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			name = a.Window
 		}
 		it.Agents = append(it.Agents, &Agent{
-			PaneID: a.ID, TmuxPane: a.TmuxPane, Window: name, Status: status.Status(a.Status), Reason: a.Reason,
+			PaneID: string(a.ID), TmuxPane: a.TmuxPane, Window: name, Status: status.Status(a.Status), Reason: a.Reason,
 			Since: a.StatusSince, Title: a.Info.Title, Recap: a.Info.Recap, RecapAt: a.Info.RecapAt,
 			LastPrompt: a.Info.LastPrompt, LastReply: a.Info.LastReply,
 		})

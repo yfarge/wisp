@@ -13,6 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-agent/harness/claude"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
@@ -641,7 +642,7 @@ func liveAgentStatuses(st *sqlite.Store) func(*task.Worktree) []string {
 		panes, _ := status.SessionPanes(st, string(w.TaskID))
 		var out []string
 		for _, p := range panes {
-			if p.Status != status.None && isLive(agent.Resume{PaneID: p.ID, TmuxPane: p.TmuxPane}) {
+			if p.Status != status.None && isLive(agent.Resume{PaneID: pane.ID(p.ID), TmuxPane: p.TmuxPane}) {
 				out = append(out, string(p.Status))
 			}
 		}
@@ -777,7 +778,7 @@ func migrateMove(st *sqlite.Store, cfg *config.Config, s migrateStep, clients *[
 		return fail(fmt.Errorf("git couldn't follow the move of %s, so it's back where it was: %s", m.Path, msg))
 	}
 
-	transcripts := sessionTranscripts(st, string(first.TaskID))
+	transcripts, _ := conversation.TranscriptsOf(st.DB, first.TaskID.Qid()) // best effort: with none read, no folder is linked
 	linkClaudeProjects(transcripts, s.From, s.Folder)
 	if s.To != s.Folder {
 		linkClaudeProjects(transcripts, s.From, s.To) // agents that ran in a repo's window
@@ -834,7 +835,7 @@ func migrateRecords(st *sqlite.Store, taskID task.ID, m task.Move, e eventlog.Ev
 	if err != nil {
 		return err
 	}
-	if err := agent.MoveResumeDirs(tx, string(taskID), func(cwd, paneID string) string { return m.Path(cwd, agentPane[pane.ID(paneID)]) }); err != nil {
+	if err := agent.MoveResumeDirs(tx, taskID.Qid(), func(cwd string, paneID pane.ID) string { return m.Path(cwd, agentPane[paneID]) }); err != nil {
 		return err
 	}
 	return tx.Commit()

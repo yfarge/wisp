@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -27,11 +28,11 @@ func RunTitle(args []string) {
 	}
 	st := openStore()
 	defer st.Close()
-	pane := currentActor(st).Pane
-	if pane == "" {
+	paneID := currentActor(st).Pane
+	if paneID == "" {
 		fatal("wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
 	}
-	if err := conversation.AskTitle(st, pane, title); err != nil {
+	if err := conversation.AskTitle(st, pane.ID(paneID), title); err != nil {
 		fatal("%v", err)
 	}
 	fmt.Printf("wisp: this conversation is named %q from the user's next message\n", title)
@@ -55,7 +56,7 @@ func titleReminder(shown, goal string) string {
 // agent asked: the hook's answer to Claude Code sets it, as /rename would.
 // With no name asked for, it reminds the agent to name it with the first
 // message of a conversation and the first after the task's goal changes.
-func applyTitle(st *sqlite.Store, taskID task.ID, paneID string, w io.Writer) {
+func applyTitle(st *sqlite.Store, taskID task.ID, paneID pane.ID, w io.Writer) {
 	t, err := task.GetTask(st, taskID)
 	if err != nil {
 		return

@@ -241,13 +241,13 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: tk.ID.Qid(), TmuxPane: tmuxPane}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, fakePane(1), string(tk.ID), "claude", agent.SourceStartup, ""); err != nil {
+	if _, err := agent.Start(st, pane.ID(fakePane(1)), tk.ID.Qid(), "claude", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.SetResume(st, fakePane(1), agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
+	if err := agent.SetResume(st, pane.ID(fakePane(1)), agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: old}); err != nil {
 		t.Fatal(err)
 	}
-	if err := conversation.New(st, fakePane(1), agent.Info{SessionID: "abc", TranscriptPath: transcript}); err != nil {
+	if err := conversation.New(st, pane.ID(fakePane(1)), agent.Info{SessionID: "abc", TranscriptPath: transcript}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

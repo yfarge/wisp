@@ -112,10 +112,10 @@ exec `+realTmux+` "$@"
 	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, fakePane(1), string(w.TaskID), "agentx", agent.SourceStartup, ""); err != nil {
+	if _, err := agent.Start(st, pane.ID(fakePane(1)), w.TaskID.Qid(), "agentx", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.SetResume(st, fakePane(1), agent.Resume{Command: []string{agentBin, "--resume", "abc"}, Cwd: w.Path}); err != nil {
+	if err := agent.SetResume(st, pane.ID(fakePane(1)), agent.Resume{Command: []string{agentBin, "--resume", "abc"}, Cwd: w.Path}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -273,13 +273,13 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 		if err := pane.Register(st, pane.Pane{ID: pane.ID(paneID), SessionID: qid.Qid(session)}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := agent.Start(st, paneID, session, "claude", agent.SourceStartup, ""); err != nil {
+		if _, err := agent.Start(st, pane.ID(paneID), qid.Qid(session), "claude", agent.SourceStartup, ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := agent.SetResume(st, paneID, agent.Resume{Command: []string{"claude", "--resume", conversation}}); err != nil {
+		if err := agent.SetResume(st, pane.ID(paneID), agent.Resume{Command: []string{"claude", "--resume", conversation}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := domainconv.New(st, paneID, agent.Info{SessionID: conversation}); err != nil {
+		if err := domainconv.New(st, pane.ID(paneID), agent.Info{SessionID: conversation}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -446,15 +446,15 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 		if err := pane.Register(st, pane.Pane{ID: pane.ID(p), SessionID: w.TaskID.Qid(), TmuxPane: fmt.Sprintf("%%90%d", i), Window: "@90"}); err != nil {
 			t.Fatal(err)
 		}
-		id, err := agent.Start(st, p, string(w.TaskID), "agentx", agent.SourceStartup, "")
+		id, err := agent.Start(st, pane.ID(p), w.TaskID.Qid(), "agentx", agent.SourceStartup, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		ids[p] = id
-		if err := agent.SetResume(st, p, agent.Resume{Command: []string{agentBin, "--resume", "c-" + label}, Cwd: w.Path}); err != nil {
+		ids[p] = string(id)
+		if err := agent.SetResume(st, pane.ID(p), agent.Resume{Command: []string{agentBin, "--resume", "c-" + label}, Cwd: w.Path}); err != nil {
 			t.Fatal(err)
 		}
-		if err := domainconv.New(st, p, agent.Info{SessionID: "c-" + label}); err != nil {
+		if err := domainconv.New(st, pane.ID(p), agent.Info{SessionID: "c-" + label}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -550,11 +550,11 @@ func TestRestoreFromASnapshotTakenBefore16(t *testing.T) {
 // failed.
 func TestWatchAgentStartedBeforeTheUpgradeFindsItsPane(t *testing.T) {
 	st, restoring, _ := twoConversations(t)
-	if err := agent.MarkRestore(st, restoring, agent.RestoreTried); err != nil {
+	if err := agent.MarkRestore(st, pane.ID(restoring), agent.RestoreTried); err != nil {
 		t.Fatal(err)
 	}
 	markResumeFailed(st, displayOf(restoring), "%1", "")
-	if r, err := agent.GetResume(st, restoring); err != nil || r.RestoreState != agent.RestoreFailed {
+	if r, err := agent.GetResume(st, pane.ID(restoring)); err != nil || r.RestoreState != agent.RestoreFailed {
 		t.Errorf("restore state = %q, %v; want %q", r.RestoreState, err, agent.RestoreFailed)
 	}
 }

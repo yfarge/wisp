@@ -185,14 +185,14 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 
 	o := owner{runID: c.SetupRunID}
 	if o.runID == 0 {
-		id, open, err := agent.CurrentIn(tx, c.PaneID)
+		id, open, err := agent.CurrentIn(tx, pane.ID(c.PaneID))
 		if err != nil {
 			return false, err
 		}
 		if !open {
 			return false, fmt.Errorf("pane %s has no agent to hold its status", c.PaneID)
 		}
-		o.agentID = id
+		o.agentID = string(id) // TODO(Task 58): status holds an agent.ID
 	}
 
 	var cur, reason, since sql.NullString

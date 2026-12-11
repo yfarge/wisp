@@ -9,8 +9,10 @@ import (
 
 	"wisp/config"
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-agent/conversation"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	taskmembers "wisp/lib/domain-task/members"
@@ -133,7 +135,7 @@ func RunRename(args []string) {
 		}
 	}
 
-	transcripts := sessionTranscripts(st, string(first.TaskID))
+	transcripts, _ := conversation.TranscriptsOf(st.DB, first.TaskID.Qid()) // best effort: with none read, no folder is linked
 	if err := renameRecords(st, first.TaskID, newName, newSession, oldFolder, newFolder); err != nil {
 		if moved {
 			stuck := moveFolderBack(newFolder, oldFolder)
@@ -204,7 +206,7 @@ func renameRecords(st *sqlite.Store, taskID task.ID, newName, newTaskName, oldFo
 	if _, err := snapshot.MoveDirs(tx, taskID.Qid(), func(dir string, _ bool) string { return move(dir) }, nil, nil); err != nil {
 		return err
 	}
-	if err := agent.MoveResumeDirs(tx, string(taskID), func(cwd, _ string) string { return move(cwd) }); err != nil {
+	if err := agent.MoveResumeDirs(tx, taskID.Qid(), func(cwd string, _ pane.ID) string { return move(cwd) }); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -242,26 +244,6 @@ func renamedFolder(w *task.Worktree, newName string) (string, string) {
 
 func gitRefExists(repoDir, ref string) bool {
 	return git.ShowRefExists(repoDir, ref)
-}
-
-// sessionTranscripts lists the conversation files of the session's agents.
-// It reads agent and conversation across their owners until the composer
-// exists (stage 5).
-func sessionTranscripts(st *sqlite.Store, sessionID string) []string {
-	rows, err := st.DB.Query(`SELECT DISTINCT c.transcript_path FROM conversation c JOIN agent a ON a.id = c.agent_id
-		WHERE a.task_id = ? AND COALESCE(c.transcript_path, '') != ''`, sessionID)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var p string
-		if rows.Scan(&p) == nil {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // linkClaudeProjects links each conversation's project folder, for a

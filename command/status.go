@@ -175,10 +175,10 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 	}
 	if c.SetupRunID == 0 {
 		if c.Status != status.None {
-			if _, err := agent.Start(st, p.WsPane, p.WsSession, c.Agent, source, conversationID); err != nil {
+			if _, err := agent.Start(st, pane.ID(p.WsPane), qid.Qid(p.WsSession), c.Agent, source, conversationID); err != nil {
 				return false, err
 			}
-		} else if _, open, err := agent.Current(st, p.WsPane); err != nil || !open {
+		} else if _, open, err := agent.Current(st, pane.ID(p.WsPane)); err != nil || !open {
 			return false, err // a pane with no agent has no status to clear
 		}
 	}
@@ -285,7 +285,7 @@ func RunHook(args []string) {
 			if cwd == "" {
 				cwd = in.Cwd
 			}
-			logErr("recording the working folder", agent.SetResumeCwd(st, p.WsPane, cwd))
+			logErr("recording the working folder", agent.SetResumeCwd(st, pane.ID(p.WsPane), cwd))
 		}
 	}
 	if act.Kind == status.KindIgnore {
@@ -305,13 +305,13 @@ func RunHook(args []string) {
 	// but the same agent goes on in another conversation.
 	if event == "SessionEnd" && in.Reason != "clear" && in.Reason != "resume" && in.AgentType == "" {
 		if p, err := paneInfo(st, target); err == nil && p.WsPane != "" {
-			logErr("ending the agent of "+p.WsPane, agent.End(st, p.WsPane, time.Now()))
+			logErr("ending the agent of "+p.WsPane, agent.End(st, pane.ID(p.WsPane), time.Now()))
 		}
 	}
 
 	if event == "UserPromptSubmit" {
 		if p, err := paneInfo(st, target); err == nil && p.WsPane != "" {
-			applyTitle(st, task.ID(p.WsSession), p.WsPane, os.Stdout)
+			applyTitle(st, task.ID(p.WsSession), pane.ID(p.WsPane), os.Stdout)
 		}
 	}
 
@@ -329,11 +329,11 @@ func RunHook(args []string) {
 		}
 		switch {
 		case event == "SessionStart":
-			logErr("recording the conversation", conversation.New(st, p.WsPane, info))
+			logErr("recording the conversation", conversation.New(st, pane.ID(p.WsPane), info))
 		case in.TranscriptPath != "":
-			logErr("saving the transcript", conversation.SaveTranscript(st, p.WsPane, info))
+			logErr("saving the transcript", conversation.SaveTranscript(st, pane.ID(p.WsPane), info))
 		default:
-			logErr("recording the conversation", conversation.New(st, p.WsPane, info))
+			logErr("recording the conversation", conversation.New(st, pane.ID(p.WsPane), info))
 		}
 	}
 }
@@ -350,7 +350,7 @@ func startClaude(st *sqlite.Store, target string, in claude.Input) {
 	if err != nil || p.WsPane == "" {
 		return
 	}
-	_, err = agent.Start(st, p.WsPane, p.WsSession, "claude", in.Source, in.SessionID)
+	_, err = agent.Start(st, pane.ID(p.WsPane), qid.Qid(p.WsSession), "claude", in.Source, in.SessionID)
 	logErr("starting the agent of "+p.WsPane, err)
 }
 
@@ -388,7 +388,7 @@ func RunNotify(args []string) {
 		return
 	}
 	msg := status.Describe(p.Status, p.Reason)
-	if a, err := agent.Get(st, p.ID); err == nil && a.Title != "" {
+	if a, err := agent.Get(st, pane.ID(p.ID)); err == nil && a.Title != "" {
 		msg += " · " + a.Title
 	}
 	logErr("notifying", notify.FromEnv().Notify(notify.Note{Title: info.Session, Message: msg, Pane: p.TmuxPane, Mood: noteMood(p.Status, p.Reason)}))
@@ -500,7 +500,7 @@ func check(st *sqlite.Store, now time.Time) {
 	// tmux was listed.
 	detach := func(row *status.Pane) {
 		logErr("detaching pane "+row.ID, status.Detach(st, row.ID, status.SourceCheck))
-		logErr("ending the agent of "+row.ID, agent.End(st, row.ID, now))
+		logErr("ending the agent of "+row.ID, agent.End(st, pane.ID(row.ID), now))
 		refreshIcon(st, row.Window)
 	}
 	placed, _ := status.Placed(st)
@@ -539,7 +539,7 @@ func check(st *sqlite.Store, now time.Time) {
 			changed, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
 			logErr("clearing pane "+lp.ID, err)
 			if changed {
-				logErr("ending the agent of "+row.ID, agent.End(st, row.ID, read.Since))
+				logErr("ending the agent of "+row.ID, agent.End(st, pane.ID(row.ID), read.Since))
 			}
 			continue
 		}
@@ -574,7 +574,7 @@ func check(st *sqlite.Store, now time.Time) {
 		projects := claudeProjectsDir()
 		for id, a := range byPane {
 			if lp := live[id]; lp.WsPane != "" {
-				learnAgent(st, lp.WsPane, lp.WsSession, a, projects, procOf)
+				learnAgent(st, pane.ID(lp.WsPane), qid.Qid(lp.WsSession), a, projects, procOf)
 			}
 		}
 	}
@@ -753,7 +753,7 @@ func atoi(s string) int {
 // reads the conversation, for the picker, and records how to resume it. An
 // agent whose conversation wisp knows is left to its hooks. proc gives a
 // process's command line and start time.
-func learnAgent(st *sqlite.Store, paneID, taskID string, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
+func learnAgent(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, a claude.Agent, projectsDir string, proc func(pid int) ([]string, string)) {
 	if a.SessionID == "" {
 		return
 	}
@@ -761,7 +761,7 @@ func learnAgent(st *sqlite.Store, paneID, taskID string, a claude.Agent, project
 	// of its conversation, an ended agent's conversation brings that agent
 	// back.
 	if _, err := agent.Start(st, paneID, taskID, "claude", agent.SourceCheck, a.SessionID); err != nil {
-		logErr("starting the agent of "+paneID, err)
+		logErr("starting the agent of "+string(paneID), err)
 		return
 	}
 	known, err := agent.Get(st, paneID)
@@ -788,7 +788,7 @@ func learnAgent(st *sqlite.Store, paneID, taskID string, a claude.Agent, project
 
 // recordRunning records a running Claude's resume command from its
 // process's command line.
-func recordRunning(st *sqlite.Store, paneID string, a claude.Agent, proc func(pid int) ([]string, string)) {
+func recordRunning(st *sqlite.Store, paneID pane.ID, a claude.Agent, proc func(pid int) ([]string, string)) {
 	args, started := proc(a.PID)
 	if cmd, ok := claudeh.ClaudeResume(args, a.SessionID); ok && len(args) > 0 {
 		logErr("recording the resume command", agent.SetResume(st, paneID, agent.Resume{Command: cmd, Cwd: a.Cwd, OwnerPID: a.PID, OwnerStarted: started}))

@@ -98,11 +98,11 @@ func (f *fixture) register(t *testing.T, id, tmuxPane, window string) {
 // returns its id.
 func (f *fixture) start(t *testing.T, id, source string) string {
 	t.Helper()
-	a, err := agent.Start(f.st, id, string(f.ws.TaskID), "claude", source, "")
+	a, err := agent.Start(f.st, pane.ID(id), f.ws.TaskID.Qid(), "claude", source, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a
+	return string(a)
 }
 
 // set reports a status from the pane's agent, starting one if it has none.
@@ -485,7 +485,7 @@ func TestSetRecordsTheStatusOnTheCurrentAgent(t *testing.T) {
 	}
 
 	// An agent that ended no longer shows: the pane has no status.
-	if err := agent.End(f.st, paneQid(t, "p1"), time.Now()); err != nil {
+	if err := agent.End(f.st, pane.ID(paneQid(t, "p1")), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := Get(f.st, paneQid(t, "p1")); p.Status != None {
@@ -552,7 +552,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	if err := f.st.DB.QueryRow(`SELECT setup_run_id FROM status WHERE agent_id IS NULL`).Scan(&owner); err != nil || owner != run {
 		t.Errorf("the status row's setup run = %d, %v; want %d", owner, err, run)
 	}
-	if _, open, _ := agent.Current(f.st, paneQid(t, "s1")); open {
+	if _, open, _ := agent.Current(f.st, pane.ID(paneQid(t, "s1"))); open {
 		t.Error("the setup window got an agent")
 	}
 	q, err := Queue(f.st)

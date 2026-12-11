@@ -42,7 +42,7 @@ func TestMigrateChecksAgainForAgentsBeforeStoppingASession(t *testing.T) {
 	if err := domainpane.Register(st, domainpane.Pane{ID: domainpane.ID(fakePane(1)), SessionID: tk.ID.Qid(), TmuxPane: pane}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agent.Start(st, fakePane(1), string(tk.ID), "claude", agent.SourceStartup, ""); err != nil {
+	if _, err := agent.Start(st, domainpane.ID(fakePane(1)), tk.ID.Qid(), "claude", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := status.Set(st, status.Change{PaneID: fakePane(1), Status: status.Working, Source: status.SourceHook}); err != nil {
