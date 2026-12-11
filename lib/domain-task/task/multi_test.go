@@ -2,9 +2,7 @@ package task_test
 
 import (
 	"testing"
-	"time"
 
-	"wisp/lib/common/qid"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-task/task/tasktest"
 )
@@ -44,27 +42,6 @@ func TestALoneWorktreeIsItsOwnSession(t *testing.T) {
 	}
 }
 
-func TestCreateInTaskSaysWhenItMadeTheTask(t *testing.T) {
-	st := testStore(t)
-	tx, err := st.DB.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, newTask, err := task.CreateInTask(tx, "ENG-1", "/tmp/worktrees/ENG-1", time.Now(), "")
-	if _, perr := qid.ParseOf[qid.Task](string(taskID)); err != nil || !newTask || perr != nil {
-		t.Errorf("the first repo: %q, newTask = %v, %v; want a new task", taskID, newTask, err)
-	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-
-	b := mustAdd(t, st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
-	taskID, newTask, err = task.CreateInTask(st.DB, "ENG-1", "/tmp/worktrees/ENG-1", time.Now(), "")
-	if err != nil || newTask || taskID != b.TaskID {
-		t.Errorf("the second repo: %q, newTask = %v, %v; want %q, false", taskID, newTask, err, b.TaskID)
-	}
-}
-
 // A worktree is in a task when its task's folder isn't the worktree: an
 // old-layout record's folder is its worktree; a task's holds its worktrees.
 
@@ -86,14 +63,15 @@ func TestAnOldLayoutRecordIsNotInATask(t *testing.T) {
 	}
 }
 
-func TestCreateInTaskRefusesASessionThatIsntATask(t *testing.T) {
+func TestCreateRecordsRefusesASessionThatIsntATask(t *testing.T) {
 	st := testStore(t)
 	w := mustAddOldLayout(t, st, newWorktree("backend", "x"))
 	// An old-layout record named like the task: its folder is its worktree.
 	if _, err := st.DB.Exec("UPDATE task SET name = 'ENG-1' WHERE id = ?", w.TaskID); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := task.CreateInTask(st.DB, "ENG-1", "/tmp/worktrees/ENG-1", w.CreatedAt, "")
+	_, err := createRecords(st, asUser, task.NewRecords{TaskID: newTaskID(), Name: "ENG-1", Folder: "/tmp/worktrees/ENG-1",
+		CreatedAt: w.CreatedAt, Checked: w.TaskID})
 	if err == nil || err.Error() != "a session called 'ENG-1' exists and isn't a task" {
 		t.Errorf("err = %v, want a refusal", err)
 	}

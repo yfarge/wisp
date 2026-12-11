@@ -1,19 +1,21 @@
 package command
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"wisp/config"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
@@ -193,7 +195,7 @@ func TestAddingASecondRepoKeepsTheTasksOneSession(t *testing.T) {
 	defer st.Close()
 	members := taskMembers()
 	for _, w := range members {
-		if err := addRecords(st, w, w.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+		if err := recordAdd(st, w, w.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 			t.Fatalf("adding %s: %v", w.RepoName, err)
 		}
 	}
@@ -216,10 +218,10 @@ func countRows(t *testing.T, st *sqlite.Store, query string, args ...any) int {
 	return n
 }
 
-func TestAddRecordsWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
+func TestRecordAddWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
 	st := openTestStore(t)
 	w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/ENG-1/backend", CreatedAt: time.Now().UTC()}
-	if err := addRecords(st, w, "/wt/ENG-1", actor.Actor{Kind: actor.User}, ""); err != nil {
+	if err := recordAdd(st, w, "/wt/ENG-1", actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := qid.ParseOf[qid.Worktree](string(w.ID)); err != nil || w.TaskName != "ENG-1" || w.Folder != "/wt/ENG-1" || !w.InTask {
@@ -236,63 +238,70 @@ func TestAddRecordsWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
 	}
 }
 
-// Two wisp adds into one new task, from two processes, make one task with
-// one session and both worktrees.
-func TestTwoAddsIntoANewTaskAtOnceMakeOneTask(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "wisp.db")
-	stores := make([]*sqlite.Store, 2)
-	for i := range stores {
-		st, err := sqlite.Open(path)
+// recordAdd records w in the task named by its name, with folder as the
+// task's folder, as wisp add's records step does, in one transaction:
+// task.CreateRecords as by, with by's scope, and the new task's session.
+// checked is the task by was allowed to add to, "" for a new task; for
+// you, "" joins the task of that name when there is one, as wisp add finds
+// it. It fills in w.ID, TaskID, TaskName, Folder, InTask and AddedBy.
+func recordAdd(st *sqlite.Store, w *task.Worktree, folder string, by actor.Actor, checked task.ID) error {
+	if checked == "" && by.Kind == actor.User {
+		t, err := findTask(st, w.Name)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
-		t.Cleanup(func() { st.Close() })
-		stores[i] = st
+		if t != nil {
+			checked = t.ID
+		}
 	}
-	repos := []string{"backend", "frontend"}
-	for round := range 20 {
-		name := fmt.Sprintf("ENG-%d", round)
-		folder := filepath.Join("/wt", name)
-		start := make(chan struct{})
-		errs := make([]error, 2)
-		var wg sync.WaitGroup
-		for i, repo := range repos {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(folder, repo), CreatedAt: time.Now().UTC()}
-				<-start
-				errs[i] = addRecords(stores[i], w, folder, actor.Actor{Kind: actor.User}, "")
-			}()
-		}
-		close(start)
-		wg.Wait()
-		for i, err := range errs {
+	r := task.NewRecords{TaskID: checked, Name: w.Name, Folder: folder, CreatedAt: w.CreatedAt, Checked: checked}
+	if r.TaskID == "" {
+		r.TaskID = qid.NewOf[qid.Task](w.CreatedAt)
+	}
+	if by.Kind == actor.Agent {
+		r.Parent = task.ID(by.TaskID)
+		if by.TaskID != "" {
+			scope, err := subtasks.Scope(st.DB, task.ID(by.TaskID))
 			if err != nil {
-				t.Fatalf("round %d, %s: %v", round, repos[i], err)
+				return err
 			}
-		}
-		st := stores[0]
-		if n := countRows(t, st, "SELECT COUNT(*) FROM task WHERE name = ?", name); n != 1 {
-			t.Errorf("round %d: %d tasks, want 1", round, n)
-		}
-		if n := countRows(t, st, "SELECT COUNT(*) FROM session WHERE tmux_name = ?", name); n != 1 {
-			t.Errorf("round %d: %d sessions, want 1", round, n)
-		}
-		if n := countRows(t, st, "SELECT COUNT(*) FROM task_member WHERE task_id = (SELECT id FROM task WHERE name = ?)", name); n != 2 {
-			t.Errorf("round %d: %d member rows in the task, want 2", round, n)
+			by.Scope = scope
 		}
 	}
-	if n := countRows(t, stores[0], "SELECT COUNT(*) FROM task_member"); n != 40 {
-		t.Errorf("%d member rows in all, want 2 in each of 20 tasks", n)
+	w.ID = worktree.NewID(w.CreatedAt)
+	row := w.WorktreeRow()
+	r.Worktrees = []worktree.Worktree{row}
+	ctx := actor.With(context.Background(), by)
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
 	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	made, err := task.CreateRecords(ctx, tx, r)
+	if err != nil {
+		return err
+	}
+	if made {
+		if err := session.CreateRecord(ctx, tx, r.TaskID.Qid(), w.Name); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	w.TaskID, w.TaskName, w.Folder, w.InTask = r.TaskID, w.Name, folder, true
+	w.AddedBy = worktree.AddedBy{Kind: by.Kind}
+	if by.Kind == actor.Agent {
+		w.AddedBy = worktree.AddedBy{Kind: by.Kind, TaskID: by.TaskID, Pane: by.Pane}
+	}
+	return nil
 }
 
 func TestSetTaskArchivedSetsEveryMemberAndNoOther(t *testing.T) {
 	st := openTestStore(t)
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(a.Folder, "frontend")}
-	if err := addRecords(st, b, a.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+	if err := recordAdd(st, b, a.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	other := addTaskWorktree(t, st, "backend", "ENG-2")
@@ -364,25 +373,31 @@ func TestYourNewTaskHasNoParent(t *testing.T) {
 	}
 }
 
-// Adding a repo to a task never changes its parent, whoever adds it.
+// Adding a repo to a task never changes its parent, whoever adds it. An
+// agent of another task is refused: the records check the policy.
 func TestAddingARepoKeepsTheTasksParent(t *testing.T) {
 	st := openTestStore(t)
 	p := addTaskWorktree(t, st, "backend", "P")
 	q := addTaskWorktree(t, st, "backend", "Q")
 	c := addTaskWorktreeBy(t, st, "backend", "C", agentOf(p))
 	for _, c2 := range []struct {
-		repo string
-		by   actor.Actor
+		repo    string
+		by      actor.Actor
+		refused bool
 	}{
-		{"frontend", actor.Actor{Kind: actor.User}},
-		{"api", agentOf(c)},
-		{"web", agentOf(q)},
+		{"frontend", actor.Actor{Kind: actor.User}, false},
+		{"api", agentOf(c), false},
+		{"web", agentOf(q), true},
 	} {
 		w := &task.Worktree{Name: "C", Repo: "github.com/acme/" + c2.repo, RepoName: c2.repo, Path: filepath.Join(c.Folder, c2.repo)}
-		if err := addRecords(st, w, c.Folder, c2.by, c.TaskID); err != nil {
+		err := recordAdd(st, w, c.Folder, c2.by, c.TaskID)
+		switch {
+		case c2.refused && errs.CodeOf(err) != errs.RefusedForAgent:
+			t.Errorf("add C --repos %s by %+v: %v, want it refused", c2.repo, c2.by, err)
+		case c2.refused:
+		case err != nil:
 			t.Fatal(err)
-		}
-		if w.TaskID != c.TaskID {
+		case w.TaskID != c.TaskID:
 			t.Fatalf("add C --repos %s made task %s, want C's, %s", c2.repo, w.TaskID, c.TaskID)
 		}
 		if got := parentOf(t, st, c.TaskID); got != string(p.TaskID) {
@@ -391,10 +406,10 @@ func TestAddingARepoKeepsTheTasksParent(t *testing.T) {
 	}
 }
 
-// An agent's worktree goes only into the task the scope table was checked
-// against: a task of that name made, or removed and made again, after the
-// check refuses it. Your adds join the task of that name, as before.
-func TestAnAgentsAddGoesOnlyIntoTheCheckedTask(t *testing.T) {
+// A worktree goes only into the task wisp checked (Decision 30): a task
+// of that name made, or removed and made again, after the check refuses
+// it, whoever adds it. Adds that checked the task of that name join it.
+func TestAnAddGoesOnlyIntoTheCheckedTask(t *testing.T) {
 	st := openTestStore(t)
 	p := addTaskWorktree(t, st, "backend", "P")
 	agent := agentOf(p)
@@ -404,22 +419,23 @@ func TestAnAgentsAddGoesOnlyIntoTheCheckedTask(t *testing.T) {
 	const changed = "task 'P' isn't the one wisp checked: it was made or replaced meanwhile; run wisp add again"
 	for _, c := range []struct {
 		name    string
+		by      actor.Actor
 		checked task.ID
 	}{
-		{"checked as a new task", ""},
-		{"checked as a task that's gone", task.ID(fakeTask(9))},
+		{"the agent's, checked as a new task", agent, ""},
+		{"yours, checked as a task that's gone", actor.Actor{Kind: actor.User}, task.ID(fakeTask(9))},
 	} {
-		if err := addRecords(st, worktreeIn("frontend"), p.Folder, agent, c.checked); err == nil || err.Error() != changed {
+		if err := recordAdd(st, worktreeIn("frontend"), p.Folder, c.by, c.checked); err == nil || err.Error() != changed {
 			t.Errorf("%s: err = %v, want %q", c.name, err, changed)
 		}
 	}
 	if got, err := task.Members(st, p.TaskID); err != nil || len(got) != 1 {
 		t.Fatalf("P's members = %d (%v), want backend alone", len(got), err)
 	}
-	if err := addRecords(st, worktreeIn("frontend"), p.Folder, agent, p.TaskID); err != nil {
+	if err := recordAdd(st, worktreeIn("frontend"), p.Folder, agent, p.TaskID); err != nil {
 		t.Errorf("checked as P: %v", err)
 	}
-	if err := addRecords(st, worktreeIn("data"), p.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+	if err := recordAdd(st, worktreeIn("data"), p.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Errorf("your add: %v", err)
 	}
 }

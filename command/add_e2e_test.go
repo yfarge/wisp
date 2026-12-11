@@ -6,8 +6,12 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -316,15 +320,18 @@ func TestTwoAddsToOneTaskLeaveOneWorktreeEach(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Whichever got there second either found it in the task or lost the
-	// insert; both say so. At least one must have succeeded.
+	// Whichever got there second either found it in the task, found the
+	// task busy with the other's run, or lost the insert; each says so. At
+	// least one must have succeeded.
 	ok := 0
 	for _, r := range results {
 		if r.err == nil {
 			ok++
 			continue
 		}
-		if !strings.Contains(r.out, "already") {
+		// Or, since its run started after the winner's, it found the task
+		// busy (Decision 29).
+		if !strings.Contains(r.out, "already") && !strings.Contains(r.out, "wisp: feat is busy: add run ") {
 			t.Errorf("the losing add failed for another reason: %v\n%s", r.err, r.out)
 		}
 	}
@@ -396,5 +403,228 @@ func TestAFailedWorktreeLeavesNoRecord(t *testing.T) {
 	}
 	if exists(s.path("worktrees/X")) {
 		t.Error("the task folder was left behind")
+	}
+}
+
+// pauseAdd is the failpoint that pauses wisp add's run after this step.
+func pauseAdd(step string) string { return "WISP_FAIL_ACTIVITY=add/" + step + "=pause" }
+
+// countWhere counts the rows of table whose name is name.
+func (s *sandbox) countWhere(table, name string) string {
+	s.t.Helper()
+	return s.query("SELECT count(*) FROM " + table + " WHERE name = '" + name + "'")
+}
+
+// Ctrl-C before an add completes undoes it (Decisions 13 and 24): no
+// worktree, branch, record, folder or session is left.
+func TestCtrlCDuringAddUndoesIt(t *testing.T) {
+	s := newSandbox(t, "")
+	src := s.repo("backend")
+	w := s.startIn(src, []string{pauseAdd("windows")}, "add", "X", "--no-attach")
+	pause := s.waitForPause()
+	if !s.hasSession("X") {
+		t.Fatal("paused after windows, but X's session isn't running")
+	}
+	w.signal(os.Interrupt)
+	w.waitForLine("wisp: cancelling: finishing windows, then undoing")
+	os.Remove(pause)
+	out, code := w.wait()
+	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: add of X undone\n") {
+		t.Errorf("exit %d, want 1 ending with the cancelled line:\n%s", code, out)
+	}
+	if exists(s.path("worktrees/X/backend")) {
+		t.Error("the worktree is still there")
+	}
+	if b := s.run(src, "git", "branch", "--list", "X"); b != "" {
+		t.Errorf("branch X is still there: %q", b)
+	}
+	for _, table := range []string{"task", "worktree"} {
+		if n := s.countWhere(table, "X"); n != "0" {
+			t.Errorf("%s %s rows for X, want none", n, table)
+		}
+	}
+	if n := s.query("SELECT count(*) FROM session WHERE tmux_name = 'X'"); n != "0" {
+		t.Errorf("%s session rows for X, want none", n)
+	}
+	if exists(s.path("worktrees/X")) {
+		t.Error("the task folder is still there")
+	}
+	if s.hasSession("X") {
+		t.Error("X's session is still running")
+	}
+	if got := s.query("SELECT state FROM workflow_run"); got != "cancelled" {
+		t.Errorf("the run is %q, want cancelled", got)
+	}
+}
+
+// An add killed half way is finished by the next command that needs its
+// task (Decision 12), which then does its own work.
+func TestAnAddCutShortIsFinishedByTheNextCommand(t *testing.T) {
+	s := newSandbox(t, "")
+	src := s.repo("backend")
+	s.repo("frontend")
+	w := s.startIn(src, []string{pauseAdd("checkout:backend")}, "add", "X", "--no-attach")
+	s.waitForPause()
+	w.signal(syscall.SIGKILL)
+	if _, code := w.wait(); code != -1 {
+		t.Fatalf("the killed wisp exited %d", code)
+	}
+	s.removePauses()
+	id := s.query("SELECT display_id FROM workflow_run")
+
+	_, stderr, code := s.wispSplit("the next add", s.home, nil, "", "add", "X", "--repos", "frontend", "--no-attach")
+	if code != 0 {
+		t.Fatalf("the next add exited %d:\n%s", code, stderr)
+	}
+	if want := "wisp: finishing the add of X that was cut short (run " + id + ")\n"; !strings.Contains(stderr, want) {
+		t.Errorf("the next add said:\n%s\nwant %q", stderr, want)
+	}
+	for _, repo := range []string{"backend", "frontend"} {
+		if !s.hasRecord(s.path("worktrees/X/" + repo)) {
+			t.Errorf("no record for X's %s: %v", repo, s.listAll())
+		}
+	}
+	if !s.hasSession("X") {
+		t.Error("X's session isn't running")
+	}
+	windows := s.windowsOf("X")
+	if len(windows) != 2 || windows["backend:terminal"] == "" || windows["frontend:terminal"] == "" {
+		t.Errorf("X's windows are %v, want one terminal for each repo", windows)
+	}
+	if got := s.query("SELECT group_concat(state) FROM workflow_run"); got != "completed,completed" {
+		t.Errorf("the runs are %q, want both completed", got)
+	}
+}
+
+// addRunOn records an add run on the task name in state, with its lock,
+// as one cut short would leave it: n numbers its fixed id, and owner is
+// its owner (zero for none). It returns the run's display id.
+func (s *sandbox) addRunOn(n int, name, state string, owner run.Owner) string {
+	s.t.Helper()
+	id := fmt.Sprintf("qid::run:01937000-0000-7000-8000-0000000000c%d", n)
+	reason, parkedSeq := any(nil), any(nil)
+	if state == "parked" {
+		reason, parkedSeq = "conflict: something changed", 2
+	}
+	pid, started := any(nil), any(nil)
+	if owner != (run.Owner{}) {
+		pid, started = owner.PID, owner.Started
+	}
+	at := sqlite.Stamp(time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC))
+	s.sql(`INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, caller, state, reason, parked_seq,
+			owner_pid, owner_started, epoch, started_at, updated_at)
+		VALUES (?, ?, 'add', 1, (SELECT id FROM task WHERE name = ?), ?, '{"kind":"user"}', ?, ?, ?, ?, ?, 1, ?, ?)`,
+		id, qid.Qid(id).DisplayID(), name, name, state, reason, parkedSeq, pid, started, at, at)
+	for i, step := range []string{"records", "windows"} {
+		s.sql(`INSERT INTO workflow_activity (run_id, seq, name, kind, state, attempts) VALUES (?, ?, ?, 'local', ?, ?)`,
+			id, i+1, step, map[int]string{0: "done", 1: "pending"}[i], 1-i)
+	}
+	s.sql(`INSERT INTO workflow_lock (key, run_id) VALUES ((SELECT id FROM task WHERE name = ?), ?)`, name, id)
+	return qid.Qid(id).DisplayID()
+}
+
+// taskWithRun makes the task name with a worktree of backend, and gives it
+// an add run in state, owned by owner; it gives the run's display id.
+func (s *sandbox) taskWithRun(n int, name, state string, owner run.Owner) string {
+	s.t.Helper()
+	if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+		s.t.Fatalf("wisp add %s: %v\n%s", name, err, out)
+	}
+	return s.addRunOn(n, name, state, owner)
+}
+
+// A task whose run parked takes no other run until you act on it
+// (Decision 14): the add says so and changes nothing.
+func TestAddToATaskWithAParkedRunSaysSo(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	s.repo("frontend")
+	id := s.taskWithRun(1, "K", "parked", run.Owner{})
+	_, stderr, code := s.wispSplit("add to K", s.home, nil, "", "add", "K", "--repos", "frontend", "--no-attach")
+	if want := "wisp: K has a parked add run: wisp workflow show " + id + "\n"; code != 1 || stderr != want {
+		t.Errorf("exit %d, said:\n%s\nwant exit 1 saying %q", code, stderr, want)
+	}
+	if s.hasRecord(s.path("worktrees/K/frontend")) || exists(s.path("worktrees/K/frontend")) {
+		t.Error("the add went on: K has a frontend")
+	}
+	if n := s.query("SELECT count(*) FROM workflow_run"); n != "2" {
+		t.Errorf("%s runs, want two: the add that made K and the parked one", n)
+	}
+}
+
+// Two adds of one new name at once (Decision 30): one makes the task, the
+// other fails at records with today's message and undoes nothing, so the
+// winner's worktree and records stay. Which of them gets to records first
+// is a race; a second add that checks after the winner's records is
+// stopped, or finds the repo in the task, before its run starts, so this
+// tries a few names until a loser fails at records.
+func TestTwoAddsOfOneNewNameDontUndoEachOther(t *testing.T) {
+	s := newSandbox(t, "")
+	src := s.repo("backend")
+	// The database is made first: two wisps making it at once is another race.
+	if out, err := s.wisp(s.home, "list"); err != nil {
+		t.Fatalf("wisp list: %v\n%s", err, out)
+	}
+	atRecords := false
+	for round := 0; round < 5 && !atRecords; round++ {
+		name := fmt.Sprintf("Y%d", round)
+		type result struct {
+			stderr string
+			code   int
+		}
+		results := make([]result, 2)
+		var wg sync.WaitGroup
+		for i := range results {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, stderr, code := s.wispSplit("add "+name, src, nil, "", "add", name, "--no-attach")
+				results[i] = result{stderr, code}
+			}()
+		}
+		wg.Wait()
+		var lost []result
+		for _, r := range results {
+			if r.code != 0 {
+				lost = append(lost, r)
+			}
+		}
+		if len(lost) > 1 {
+			t.Fatalf("%s: both adds failed: %+v", name, results)
+		}
+		wt := s.path("worktrees/" + name + "/backend")
+		if !s.hasRecord(wt) {
+			t.Fatalf("%s: the winner's record is gone: %v", name, s.listAll())
+		}
+		if b := s.run(wt, "git", "branch", "--show-current"); b != name {
+			t.Errorf("%s: the winner's worktree is on %q", name, b)
+		}
+		if n := s.countWhere("task", name); n != "1" {
+			t.Errorf("%s: %s tasks, want 1", name, n)
+		}
+		if !s.hasSession(name) {
+			t.Errorf("%s: the winner's session isn't running", name)
+		}
+		// A local activity that failed stays pending, with its error.
+		failed := s.query("SELECT a.name FROM workflow_run r JOIN workflow_activity a ON a.run_id = r.id " +
+			"WHERE r.task = '" + name + "' AND r.state = 'failed' AND coalesce(a.error, '') != ''")
+		want := "wisp: worktree 'backend/" + name + "' already exists\n"
+		switch {
+		case len(lost) == 0:
+			// It checked after the winner's records: backend was in the task.
+			t.Logf("%s: the second add found backend in the task already: %+v", name, results)
+		case failed == "records":
+			atRecords = true
+			if lost[0].stderr != want {
+				t.Errorf("%s: the loser said:\n%s\nwant %q", name, lost[0].stderr, want)
+			}
+		case failed == "":
+			t.Logf("%s: the loser was stopped before its run: %s", name, lost[0].stderr)
+		default:
+			t.Errorf("%s: the loser failed at %s, want records:\n%s", name, failed, lost[0].stderr)
+		}
+	}
+	if !atRecords {
+		t.Error("no loser reached records in 5 tries")
 	}
 }

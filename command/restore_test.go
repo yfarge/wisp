@@ -670,7 +670,7 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 	for _, name := range []string{"A", "B"} {
 		folder := filepath.Join(home, "tasks", name)
 		w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(folder, "backend")}
-		if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+		if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 			t.Fatal(err)
 		}
 		// Running when an earlier tmux server died; none runs now.

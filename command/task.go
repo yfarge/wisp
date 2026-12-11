@@ -1,6 +1,8 @@
 package command
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,13 +13,12 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-orchestration/add"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-platform-workflow/run"
 	repopkg "wisp/lib/domain-repo/repo"
-	"wisp/lib/domain-session/session"
-	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
-	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/process"
@@ -176,65 +177,16 @@ func findRepo(name, cwdRepo string, memberRepos []string, known map[string]strin
 	return "", fmt.Errorf("can't find the %s repo: looked beside %s", name, strings.Join(dirs, ", "))
 }
 
-// addRecords records a worktree in the task named by its name, in one
-// transaction: the task with folder as its folder, when this is its first
-// worktree (task), the worktree (worktree), its member row (taskmembers),
-// and the new task's session (session). by is who adds it: an agent's new
-// task is a sub task of the task it acts from, and the worktree records
-// by as who added it, with a task and pane only for an agent. checked is
-// the task the scope table allowed by to add to, "" for a new task: an
-// agent's worktree goes only there, so a task of that name made, or
-// removed and made again, since the check is refused. It fills in w.ID,
-// TaskID, TaskName, Folder, InTask and AddedBy.
-func addRecords(st *sqlite.Store, w *task.Worktree, folder string, by actor.Actor, checked task.ID) error {
-	var parent task.ID
-	w.AddedBy = worktree.AddedBy{Kind: by.Kind}
-	if by.Kind == actor.Agent {
-		parent = task.ID(by.TaskID)
-		w.AddedBy = worktree.AddedBy{Kind: by.Kind, TaskID: by.TaskID, Pane: by.Pane}
-	}
-	tx, err := st.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	// Before the task, so a taken name is refused as that first.
-	if taken, err := worktree.Recorded(tx, w.Repo, w.Name); err != nil {
-		return err
-	} else if taken {
-		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
-	}
-	taskID, newTask, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt, parent)
-	if err != nil {
-		return err
-	}
-	if by.Kind == actor.Agent && taskID != checked && (checked != "" || !newTask) {
-		return fmt.Errorf("task '%s' isn't the one wisp checked: it was made or replaced meanwhile; run wisp add again", w.Name)
-	}
-	row := w.WorktreeRow()
-	if err := worktree.Insert(tx, &row); err != nil {
-		return err
-	}
-	if err := taskmembers.Add(tx, taskID, row.ID); err != nil {
-		return err
-	}
-	if newTask {
-		if _, err := session.Create(tx, taskID.Qid(), w.Name); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	w.ID, w.TaskID, w.TaskName, w.Folder, w.InTask = row.ID, taskID, w.Name, folder, true
-	return nil
-}
-
 // addTask is wisp add: a task folder holding a worktree of each repo, one
 // session named after the task with the agent at the task folder and each
 // repo's windows, and each repo's setup in its own window, side by side.
 // Repos already in the task are skipped, so this also adds a repo to a
 // task, running or not.
+//
+// Its checks run here, before anything is made; then it plans the add
+// (add.Plan), starts its run as you or the agent (startRun), which locks
+// the task, and runs it here (runForeground). Until it completes, a
+// failure or a Ctrl-C undoes it.
 func addTask(name string, repos []string, baseRef string, opt addOptions) error {
 	if err := task.ValidateName(name); err != nil {
 		return err
@@ -270,12 +222,24 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		opt.NoAttach = true // an agent's add never takes over your screen
 	}
 
+	t, err := findTask(st, name)
+	if err != nil {
+		return err
+	}
+	if t == nil {
+		// An add of this name cut short before its records is finished
+		// first, and may have made the task.
+		if err := meetAddOfName(st, by, name); err != nil {
+			return err
+		}
+		if t, err = findTask(st, name); err != nil {
+			return err
+		}
+	}
 	var members []*task.Worktree
 	newTask := false
 	var checked task.ID // the task the scope table allowed; none for a new one
-	if t, err := findTask(st, name); err != nil {
-		return err
-	} else if t != nil {
+	if t != nil {
 		// An agent adds to its own task or a sub task, or starts one:
 		// adding to another would change someone else's work, or resume it.
 		if err := refuseAgent(by, "task", "add-repo", policycheck.Facts{Task: string(t.ID)}); err != nil {
@@ -325,8 +289,8 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 	}
 
 	// Every repo is found and checked before anything is made.
-	var added []*task.Worktree
-	dirs := map[*task.Worktree]string{}
+	now := time.Now().UTC()
+	var added []add.Repo
 	for _, repo := range repos {
 		if inTask[repo] {
 			fmt.Printf("wisp: %s is already in %s\n", repo, name)
@@ -337,10 +301,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		if err != nil {
 			return err
 		}
-		w := &task.Worktree{
-			Name: name, Repo: repopkg.Of(dir), RepoName: repo, Path: filepath.Join(folder, repo),
-			CreatedAt: time.Now().UTC(), TaskName: name, Folder: folder, InTask: true,
-		}
+		w := &task.Worktree{Name: name, Repo: repopkg.Of(dir), RepoName: repo, Path: filepath.Join(folder, repo)}
 		// The repo's worktree of the same name from the old layout holds
 		// the branch; it joins the task when wisp migrate moves it. A record
 		// already in this task is another add's that got there first, after
@@ -355,170 +316,140 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		if exists(w.Path) {
 			return errs.New(errs.Conflict, "%s already exists", w.Path)
 		}
-		added = append(added, w)
-		dirs[w] = dir
+		added = append(added, add.Repo{Repo: w.Repo, RepoName: repo, Dir: dir, Path: w.Path,
+			WorktreeID: worktree.NewID(now), HasSetup: len(cfg.SetupFor(w.Repo)) > 0})
 	}
-	for _, w := range added {
-		dir := dirs[w]
-		// The record comes before the worktree: a record that can't be
-		// saved then leaves no worktree or branch behind, and once both
-		// exist, wisp remove can clean up after any later step that fails.
-		// If the worktree can't be made, the record goes again, so none
-		// points at nothing, and so does a task folder left empty.
-		if err := addRecords(st, w, folder, by, checked); err != nil {
-			return err
-		}
-		checked = w.TaskID // the next repo joins the task this one is in
-		if err := os.MkdirAll(folder, 0o755); err != nil {
-			if derr := deleteRecords(st, w); derr != nil {
-				return errs.New(errs.Internal, "%w (and removing its record failed: %w)", err, derr)
-			}
-			return err
-		}
-		if err := worktree.CreateIn(dir, w.Path, name, baseRef); err != nil {
-			if derr := deleteRecords(st, w); derr != nil {
-				return errs.New(errs.Internal, "creating the %s worktree: %w (and removing its record failed: %w)", w.RepoName, err, derr)
-			}
-			_ = os.Remove(folder) // only when empty
-			return errs.New(errs.Internal, "creating the %s worktree: %w", w.RepoName, err)
-		}
-		// Recorded once the worktree is there: a failure before it
-		// leaves no task or worktree behind.
-		if newTask {
-			recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskCreated, Task: name, TaskID: w.TaskID.Qid()})
-			newTask = false
-		}
-		recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: w.TaskID.Qid(), Repo: w.RepoName})
-		members = append(members, w)
+	if opt.Brief != "" && len(added) > 0 && opt.About == "" {
+		opt.About = briefOutcome(briefText)
 	}
-	if opt.Brief != "" && len(added) > 0 {
-		if err := os.WriteFile(filepath.Join(folder, "BRIEF.md"), []byte(briefText), 0o644); err != nil {
-			return err
+	running := tmux.SessionExists(name)
+	if len(added) == 0 && running {
+		// Nothing to add to a running task: at most its outcome line.
+		if opt.About != "" {
+			return setAbout(st, t, opt.About)
 		}
-		if opt.About == "" {
-			opt.About = briefOutcome(briefText)
-		}
-	}
-	if opt.About != "" && len(members) > 0 {
-		if err := setAbout(st, &task.Task{ID: members[0].TaskID, Name: name}, opt.About); err != nil {
-			return err
-		}
-	}
-	if len(added) == 0 && tmux.SessionExists(name) {
 		return nil
 	}
-	writeTaskSettings(cfg, folder)
-	linkTaskSkills(folder, members, true)
 
-	isAdded := map[*task.Worktree]bool{}
-	for _, w := range added {
-		isAdded[w] = true
+	in := add.Input{
+		Name: name, Folder: folder, BaseRef: baseRef, New: newTask, Checked: checked, Repos: added,
+		Running: running, Agent: agent, About: opt.About, CreatedAt: now, Logs: setupruns.LogDir(st),
 	}
-	var old []*task.Worktree
+	if newTask {
+		in.TaskID = qid.NewOf[qid.Task](now)
+		if by.Kind == actor.Agent {
+			in.Parent = task.ID(by.TaskID) // an agent's new task is a sub task of its own
+		}
+		if opt.Brief != "" {
+			in.Brief = briefText
+		}
+	} else {
+		in.TaskID = t.ID
+	}
 	for _, m := range members {
-		if !isAdded[m] {
-			old = append(old, m)
-		}
+		in.Existing = append(in.Existing, m.ID)
 	}
-	if agent && len(old) > 0 && !tmux.SessionExists(name) {
-		// The agent's session stopped while this ran, as when the user
-		// archives the task. An agent's add doesn't bring it back; the new
-		// worktree is kept, archived when the task is. Archived is read
-		// again, over the worktrees the task had before this add.
-		isOld := map[worktree.ID]bool{}
-		for _, w := range old {
-			isOld[w.ID] = true
-		}
-		archived := false
-		if all, err := task.List(st); err == nil {
-			var rows []worktree.Worktree
-			for _, w := range all {
-				if isOld[w.ID] {
-					rows = append(rows, w.WorktreeRow())
-				}
-			}
-			archived = task.Archived(rows)
-		}
+	ctx := context.Background()
+	r, err := startRun(ctx, st, cfg, by, run.Begin{
+		Workflow: add.Name, Plan: add.Plan(in), LockKey: string(in.TaskID), TaskID: in.TaskID.Qid(), Task: name,
+		Input: in, MakesTask: newTask,
+	})
+	if err != nil {
+		return err
+	}
+	e, err := newEngine(st, cfg, os.Stderr)
+	if err != nil {
+		return err
+	}
+	done, err := runForeground(ctx, e, r.ID)
+	if err != nil {
+		return checkoutFailed(done, err)
+	}
+	relinkSkills(st, done)
+	res, err := add.ResultOf(done)
+	if err != nil {
+		return err
+	}
+	worktrees := make([]*task.Worktree, len(added))
+	runs := map[*task.Worktree]int64{}
+	for i, rp := range added {
+		worktrees[i] = &task.Worktree{ID: rp.WorktreeID, TaskID: in.TaskID, Name: name, Repo: rp.Repo, RepoName: rp.RepoName,
+			Path: rp.Path, TaskName: name, Folder: folder, InTask: true}
+		runs[worktrees[i]] = res.SetupRuns[rp.RepoName]
+	}
+	if agent && !newTask && !tmux.SessionExists(name) {
+		// The agent's task was stopped, before the add or while it ran,
+		// as when the user archives it. An agent's add doesn't bring it
+		// back; the new worktree is kept, archived when the task is, with
+		// a setup that never ran, so resume sets it up.
 		what := "its session stopped meanwhile"
-		if archived {
-			if err := setTaskArchived(st, old[0].TaskID, true); err != nil {
-				return err
-			}
+		if res.Archived || addedArchived(st, in) {
 			what = "it was archived meanwhile, and the new worktree is archived with it"
 		}
-		for _, w := range added {
-			// Record a setup that never ran, so resume sets it up.
-			if _, err := beginSetup(st, cfg, w); err != nil {
-				return err
-			}
+		for _, w := range worktrees {
 			fmt.Printf("wisp: added %s, but %s; the user's wisp resume %s brings the task back\n", w.Address(), what, name)
 		}
 		return nil
 	}
-	fresh := !tmux.SessionExists(name) && len(old) == 0
-	if !tmux.SessionExists(name) && len(old) > 0 {
-		// A stopped task comes back as it was before the new repo joins.
-		// Archiving applies to the whole task, so a task brought back is
-		// no longer archived, as wisp resume does.
-		if err := setTaskArchived(st, old[0].TaskID, false); err != nil {
-			return err
-		}
-		recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID.Qid()})
-		snap, _ := snapshot.Get(st, old[0].TaskID.Qid())
-		starts, err := buildSession(st, cfg, old, snap, loadRecords(st, []string{string(old[0].TaskID)}))
-		if err != nil {
-			return err
-		}
-		startAgents(st, starts, &summary{})
-	}
-	// Setup begins before the windows, so wait_for_setup windows wait.
-	runs := map[*task.Worktree]int64{}
-	for _, w := range added {
-		run, err := beginSetup(st, cfg, w)
-		if err != nil {
-			return err
-		}
-		runs[w] = run
-	}
-	hasRun := func(w *task.Worktree) bool { return runs[w] != 0 }
-	if fresh {
-		specs := taskWindows(cfg, members, process.Self(), hasRun)
-		if opt.Brief != "" && !withBrief(specs, cfg.Restore.Allow, filepath.Join(folder, "BRIEF.md")) {
-			fmt.Println("wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
-		}
-		number, err := taskNumber(st, members[0].TaskID, name)
-		if err != nil {
-			return err
-		}
-		if err := openWindows(name, members[0].TaskID, sessionEnv(number), specs); err != nil {
-			return err
-		}
-		if err := setSessionTag(name, members[0].TaskID); err != nil {
-			return err
-		}
-	} else {
-		for _, w := range added {
-			if err := openWindows(name, w.TaskID, nil, repoWindows(cfg, w, process.Self(), hasRun(w))); err != nil {
-				return err
-			}
-		}
-	}
-	tagPanes(st, name)
-	for _, w := range added {
-		if runs[w] != 0 {
-			if err := openSetupWindow(w, runs[w]); err != nil {
-				return err
-			}
-		}
-	}
 	if agent {
-		tellAgent(added, runs)
+		tellAgent(worktrees, runs)
 	}
 	if opt.NoAttach {
 		return nil
 	}
 	if err := tmux.AttachOrSwitch(name); err != nil {
 		return errs.New(errs.Internal, "failed to attach to tmux session: %w", err)
+	}
+	return nil
+}
+
+// addedArchived reports whether the worktrees in's add made are archived,
+// as an agent's add to a task archived meanwhile leaves them.
+func addedArchived(st *sqlite.Store, in add.Input) bool {
+	added, err := addedWorktrees(st, in)
+	if err != nil || len(added) == 0 {
+		return false
+	}
+	for _, w := range added {
+		if !w.Archived {
+			return false
+		}
+	}
+	return true
+}
+
+// checkoutFailed is a failed add's error, err: a checkout's, as git gave
+// it, names the repo whose worktree couldn't be made, as wisp add always
+// has. The failed activity keeps its error, undone or not.
+func checkoutFailed(r run.Run, err error) error {
+	var coded errs.Coded
+	if r.State != run.Failed || errors.As(err, &coded) {
+		return err
+	}
+	for _, a := range r.Activities {
+		if repo, ok := strings.CutPrefix(a.Name, "checkout:"); ok && a.Error == err.Error() {
+			return errs.New(errs.Internal, "creating the %s worktree: %w", repo, err)
+		}
+	}
+	return err
+}
+
+// meetAddOfName is Decisions 12 and 14 for an add of a task that doesn't
+// exist yet. Its run locks the id its own plan gives the task, which no
+// other add knows: an add of the same name cut short before its records
+// holds a lock nobody else meets. So an unfinished add that makes a task
+// of this name counts as the holder (meetHolder): parked or live, it is
+// the error; interrupted, it is finished first, by the user or its own
+// caller.
+func meetAddOfName(st *sqlite.Store, by actor.Actor, name string) error {
+	unfinished, err := run.Unfinished(st.DB)
+	if err != nil {
+		return err
+	}
+	for _, h := range unfinished {
+		if h.Workflow == add.Name && h.MakesTask && h.Task == name {
+			return meetHolder(by, h)
+		}
 	}
 	return nil
 }

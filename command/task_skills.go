@@ -19,14 +19,7 @@ import (
 // nothing stays quiet. It never fails the command. A record from the old
 // layout is its own folder: nothing is linked.
 func linkTaskSkills(folder string, members []*task.Worktree, reposChanged bool) taskskills.Result {
-	ws := slices.Clone(members)
-	slices.SortStableFunc(ws, func(a, b *task.Worktree) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	var repos []taskskills.Repo
-	for _, w := range ws {
-		if w.InTask {
-			repos = append(repos, taskskills.Repo{Name: w.RepoName, Path: w.Path})
-		}
-	}
+	repos := skillRepos(members)
 	if folder == "" || len(repos) == 0 {
 		return taskskills.Result{}
 	}
@@ -39,6 +32,20 @@ func linkTaskSkills(folder string, members []*task.Worktree, reposChanged bool) 
 		fmt.Fprintf(os.Stderr, "wisp: %s\n", line)
 	}
 	return res
+}
+
+// skillRepos are a task's worktrees as skills.Reconcile takes them: in the
+// order they joined the task, and only those in a task's folder.
+func skillRepos(members []*task.Worktree) []taskskills.Repo {
+	ws := slices.Clone(members)
+	slices.SortStableFunc(ws, func(a, b *task.Worktree) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	var repos []taskskills.Repo
+	for _, w := range ws {
+		if w.InTask {
+			repos = append(repos, taskskills.Repo{Name: w.RepoName, Path: w.Path})
+		}
+	}
+	return repos
 }
 
 // linkEveryTaskSkills runs linkTaskSkills for every task, so tasks made

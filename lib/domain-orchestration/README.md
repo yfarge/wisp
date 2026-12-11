@@ -60,6 +60,8 @@ Workflow runs came this way (Decision 8): `run.Unfinished` in `readDB`, `Facts.R
 
 Every step's arguments are the whole `Input` and, for a per-repo step, the repo's name. Each `Do` and `Undo` checks the policy first as the run's caller: through the service it calls, or with the add's own key (`task/create` for a new task, else `task/add-repo`) when it writes a file or an event itself. An undo reads what it needs from its arguments and from local steps' outputs, which are always stored. A checked step's output is missing when a probe found it done after wisp stopped, or when its `Do` failed; only `checkout`'s undo needs its own, and without it, a worktree at the path parks the run (wisp can't tell it from one someone else made on the branch) until you remove it, and the branch is kept. Undos that check `worktree/remove` (`Uncheckout`, `CloseRepoWindows`) pass who added the worktree as `records` read it from the record.
 
+wisp's command fills `Steps` (`command/add_steps.go`), each checking the policy first, as Decision 15's second table says, and naming the tmux session it acts on: a resumed run's environment holds its starter's `TMUX_PANE`. `ResumeSession` reads the add's `Input` from the run its ctx names. A task joined whose session stopped while the add ran gets no windows from an agent's add, which archives the new worktrees when the task's others are, as `keep_stopped` does; your add brings the task back first, as `resume` does. `add.ResultOf` reads a completed run's setup runs and whether `keep_stopped` archived the new worktrees, for what wisp add tells an agent.
+
 ## Dependency diagram
 
 ```mermaid

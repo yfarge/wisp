@@ -756,3 +756,15 @@ exit 1
 --- stdout
 --- stderr
 wisp: setup run 1 isn't P/frontend's
+=== parked: add to a task with a parked run
+$ wisp add K --repos frontend --no-attach
+exit 1
+--- stdout
+--- stderr
+wisp: K has a parked add run: wisp workflow show aaaaaagb
+=== conflict: a busy task
+$ wisp add B --repos frontend --no-attach
+exit 1
+--- stdout
+--- stderr
+wisp: B is busy: add run aaaaaagc (pid $PID)
