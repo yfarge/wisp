@@ -168,6 +168,28 @@ func TestAStatusNotifiesOnceAfterTwoSeconds(t *testing.T) {
 	}
 }
 
+// A failed setup needs you and is notified once, with the failed text.
+func TestAFailedSetupNotifiesOnce(t *testing.T) {
+	s := newSandbox(t, "setup = [\"exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.noClaude()
+	s.repo("backend")
+	log, _ := s.notesLog()
+	s.tmux("set-environment", "-g", "WISP_NOTIFIER", "log:"+log)
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.waitFor("the failed setup's notification", func() bool { return len(notes(log)) > 0 })
+	time.Sleep(notify.Delay + time.Second)
+	got := notes(log)
+	t.Logf("notifications: %q", got)
+	if len(got) != 1 {
+		t.Fatalf("notifications = %q, want exactly one", got)
+	}
+	if _, fields, _ := strings.Cut(got[0], "\t"); !strings.HasPrefix(fields, "feat\tneeds you (setup failed)\t") {
+		t.Errorf("notification = %q, want feat and needs you (setup failed)", fields)
+	}
+}
+
 // Decision 16: looking at the pane before the notification is due drops
 // it, even if you look away again before then.
 func TestLookingAtThePaneMeanwhileDropsIt(t *testing.T) {

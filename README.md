@@ -27,10 +27,10 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 Upgrading: the new binary migrates the state database the first time it opens it, and any running agent's status hook opens it within seconds. Install when no `wisp migrate` or `wisp setup` is running. Before it applies a migration, `wisp` copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
 
 ```bash
-wisp db restore ~/.local/state/wisp/backups/wisp-before-17.db
+wisp db restore ~/.local/state/wisp/backups/wisp-before-18.db
 ```
 
-Anything recorded after the migration is lost: the copy is the database as it was before. After restoring, restart tmux: panes rebuilt after the upgrade carry qids the previous build can't match, and its check would end their agents. `wisp resume` re-tags the session only. The copy is written only once: after a rollback and a second upgrade, `wisp-before-17.db` is still the first copy.
+Anything recorded after the migration is lost: the copy is the database as it was before. After restoring, restart tmux: panes rebuilt after the upgrade carry qids the previous build can't match, and its check would end their agents. `wisp resume` re-tags the session only. The copy is written only once: after a rollback and a second upgrade, `wisp-before-18.db` is still the first copy. A notification still pending when you install may be lost, as one pending at a reboot is.
 
 To see which migrations a database has, read `migration` (a database no wisp has migrated past 8 keeps them in `migrations`):
 
@@ -307,7 +307,8 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 - each task's tmux session and its snapshot, and each task's port block (its `WISP_NUMBER`);
 - the event log: who did what to each task, and every hook block;
 - each agent's conversations, status, status history (90 days kept) and resume command;
-- setup runs (the last 20 per worktree), and each setup window's status.
+- setup runs (the last 20 per worktree), and each setup window's status;
+- pending notifications: each needs you or done waits 2 s in `pending_notification`, and is dropped if you look at the pane first.
 
 `wisp` writes a backup each day to `backups/` beside it and keeps 7. Before it migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open.
 
