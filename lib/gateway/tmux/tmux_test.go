@@ -369,3 +369,14 @@ func TestListPanesWithNoTmuxBinary(t *testing.T) {
 		t.Errorf("ListPanes with no tmux binary = %v, want exec.ErrNotFound", err)
 	}
 }
+
+// KillServer refuses to run without WISP_TMUX_SOCKET, so it can never end
+// the user's default server. PATH is emptied too, so no tmux could run.
+func TestKillServerRefusesTheDefaultServer(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("WISP_TMUX_SOCKET", "")
+	err := KillServer()
+	if err == nil || !strings.Contains(err.Error(), "WISP_TMUX_SOCKET") {
+		t.Fatalf("KillServer() with no socket = %v, want a refusal naming WISP_TMUX_SOCKET", err)
+	}
+}

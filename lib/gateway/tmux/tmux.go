@@ -146,8 +146,12 @@ func SessionOption(session, key string) string {
 }
 
 // KillServer ends the server and every session on it. Its error wraps
-// ErrNoServer when no server runs. Tests call it on their own -L server.
+// ErrNoServer when no server runs. Tests call it on their own -L server;
+// without WISP_TMUX_SOCKET it refuses, so it never ends the user's server.
 func KillServer() error {
+	if os.Getenv("WISP_TMUX_SOCKET") == "" {
+		return errors.New("tmux kill-server: refusing without WISP_TMUX_SOCKET, which names the test's own server")
+	}
 	_, err := output("kill-server")
 	if noServer(err) {
 		return fmt.Errorf("tmux kill-server: %w", ErrNoServer)
