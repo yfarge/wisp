@@ -42,8 +42,13 @@ type Def struct {
 	// before its checkpoint leaves the activity to be undone again, so an
 	// Undo treats already undone as done. An Unchecked activity cut short
 	// is undone without a probe, so its Undo may run when its Do never
-	// did, or stopped part way. A BestEffort activity whose Do failed
-	// counts as done, but its Undo is skipped: it did nothing to undo.
+	// did, or stopped part way. A Checked activity that failed is undone
+	// when its Probe says it happened: its Do may have done its work
+	// before it failed. Its Call.Outputs entry is then what its Do gave
+	// before a test's failpoint failed it, and nil after its own error, so
+	// an Undo that needs it checks for nil. A BestEffort activity whose Do
+	// failed counts as done, but its Undo is skipped: it did nothing to
+	// undo.
 	Undo       func(ctx context.Context, c Call) error
 	BestEffort bool          // a failure is a warning, and the activity counts as done
 	Limit      time.Duration // its deadline after the pivot; 0: the engine's

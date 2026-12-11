@@ -432,6 +432,10 @@ type execution struct {
 	undoing bool
 	undid   bool  // an Undo ran
 	cause   error // the failure being undone, as it was; nil when resumed, which reads it from the run
+	// failedOutput is the output of the last try of a checked or
+	// unchecked activity whose Do gave one before the failpoint failed
+	// it; failed stores it with the failure, for the undo.
+	failedOutput json.RawMessage
 }
 
 func (x *execution) printf(format string, args ...any) {
@@ -603,6 +607,7 @@ func (x *execution) try(a *activity.Row, d activity.Def) (failure, stop error) {
 		ctx = lctx
 	}
 	now := x.e.o.Now()
+	x.failedOutput = nil
 	c := activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.out}
 	if d.Kind != activity.Local {
 		row := *a
@@ -613,6 +618,7 @@ func (x *execution) try(a *activity.Row, d activity.Def) (failure, stop error) {
 		*a = row
 		out, err := x.do(ctx, a, d, c)
 		if err != nil {
+			x.failedOutput = out
 			return err, nil
 		}
 		return nil, x.done(a, out, nil)
@@ -638,18 +644,22 @@ func (x *execution) try(a *activity.Row, d activity.Def) (failure, stop error) {
 	return nil, x.done(a, out, tx)
 }
 
-// do is the activity's Do, then the failpoint, then its output as JSON.
+// do is the activity's Do, its output as JSON, then the failpoint. When
+// the failpoint fails it, the output is given with the failure: the Do
+// did its work.
 func (x *execution) do(ctx context.Context, a *activity.Row, d activity.Def, c activity.Call) (json.RawMessage, error) {
 	out, err := d.Do(ctx, c)
-	if err == nil && x.e.fail != nil {
-		err = x.e.fail(x.run, a.Name, d.Kind)
-	}
 	if err != nil {
 		return nil, err
 	}
 	j, err := toJSON(out)
 	if err != nil {
 		return nil, errs.New(errs.Internal, "%s's output: %w", a.Name, err)
+	}
+	if x.e.fail != nil {
+		if err := x.e.fail(x.run, a.Name, d.Kind); err != nil {
+			return j, err
+		}
 	}
 	return j, nil
 }
@@ -715,7 +725,7 @@ func (x *execution) failed(a *activity.Row, d activity.Def, err error) error {
 	if d.Kind == activity.Local {
 		row.State = activity.Pending
 	} else {
-		row.State, row.FinishedAt = activity.Failed, now
+		row.State, row.FinishedAt, row.Output = activity.Failed, now, x.failedOutput
 	}
 	if x.pastPivot(a.Seq) {
 		stop := x.write(func(tx *sql.Tx) (bool, error) {

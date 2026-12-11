@@ -998,3 +998,60 @@ func TestACtrlCBeforeAResumedRunPastItsPivotFinishes(t *testing.T) {
 		t.Errorf("printed %q, want %q", r.out, want)
 	}
 }
+
+// A checked activity that failed may have done its work, or part of it:
+// the undo probes it, and undoes it only when it happened, with the output
+// its Do gave before the failpoint failed it. A failed one whose probe
+// says it didn't happen, or can't tell, stays failed: its Do said it
+// failed, and nothing says otherwise.
+func TestUndoProbesAFailedCheckedActivity(t *testing.T) {
+	for _, c := range []struct {
+		outcome probe.Outcome
+		undid   []string
+		bState  activity.State
+	}{
+		{probe.Happened, []string{`undo b {"made":true}`, "undo a"}, activity.Undone},
+		{probe.NotHappened, []string{"undo a"}, activity.Failed},
+		{probe.Unknown, []string{"undo a"}, activity.Failed},
+	} {
+		t.Run(c.outcome.String(), func(t *testing.T) {
+			tp := &tape{}
+			b := activity.Def{Kind: activity.Checked,
+				Do: func(context.Context, activity.Call) (any, error) { return map[string]bool{"made": true}, nil },
+				Probe: func(ctx context.Context, _ activity.Call) (probe.Outcome, error) {
+					if _, ok := actor.From(ctx); !ok {
+						t.Error("the probe ran with no caller")
+					}
+					return c.outcome, nil
+				},
+				Undo: func(_ context.Context, call activity.Call) error {
+					tp.add("undo b " + string(call.Outputs["b"]))
+					return nil
+				},
+			}
+			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+				"a": tp.undoable("a"), "b": b, "c": tp.undoable("c"),
+			}})
+			boom := errs.New(errs.Conflict, "failpoint: b failed")
+			r.o.Fail = func(_, name string) error {
+				if name == "b" {
+					return boom
+				}
+				return nil
+			}
+			run := r.start("test", steps("a", "b", "c"))
+
+			got, err := r.execute(run.ID)
+			if err != boom || got.State != Failed {
+				t.Fatalf("Execute = %v, state %s; want b's failure, failed", err, got.State)
+			}
+			want := append([]string{"do a"}, c.undid...)
+			if !reflect.DeepEqual(tp.did, want) {
+				t.Errorf("did %q\nwant %q", tp.did, want)
+			}
+			if s := got.Activities[1].State; s != c.bState {
+				t.Errorf("b is %s, want %s", s, c.bState)
+			}
+		})
+	}
+}
