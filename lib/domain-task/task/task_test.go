@@ -154,6 +154,23 @@ func insertInTask(t *testing.T, st *sqlite.Store, w *task.Worktree, memberOf tas
 	}
 }
 
+// A worktree's AddedBy is written through WorktreeRow and read back with
+// its task.
+func TestAWorktreeCarriesWhoAddedIt(t *testing.T) {
+	st := testStore(t)
+	id, err := task.Create(st.DB, "A", "/tmp/worktrees/A", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorktree("backend", "x")
+	w.Path = "/tmp/worktrees/A/backend"
+	w.AddedBy = worktree.AddedBy{Kind: "agent", TaskID: "qid::task:p", Pane: "qid::pane:q"}
+	insertInTask(t, st, w, id)
+	if got, err := task.Members(st, id); err != nil || len(got) != 1 || got[0].AddedBy != w.AddedBy {
+		t.Errorf("Members(A) = %+v, %v; want the worktree, added by %+v", got, err, w.AddedBy)
+	}
+}
+
 // Which task a worktree is in is task_member's to say.
 func TestMembersFollowsTaskMember(t *testing.T) {
 	st := testStore(t)

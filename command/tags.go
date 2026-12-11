@@ -147,6 +147,16 @@ var wsPaneOf = func(tmuxPane string) string {
 	return out
 }
 
+// wsSessionOf reads the @ws_session of a tmux pane's session as tmux has
+// it: "" outside wisp's sessions or tmux.
+var wsSessionOf = func(tmuxPane string) string {
+	out, err := tmux.DisplayMessage(tmuxPane, "#{"+sessionTag+"}")
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
 // snapshotFormat is what captureSnapshots lists of each pane, its tags
 // among them. It resolves them with resolveTags.
 const snapshotFormat = "#{session_name}\t#{" + sessionTag + "}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{window_active}\t" +

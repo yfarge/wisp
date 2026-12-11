@@ -27,8 +27,8 @@ SELECT id FROM worktree WHERE display_id = sqlc.arg(display_id);
 
 -- name: InsertWorktree :exec
 INSERT INTO worktree
-  (id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+  (id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, added_by)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: DeleteWorktree :exec
 DELETE FROM worktree WHERE id = sqlc.arg(id);

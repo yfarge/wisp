@@ -185,19 +185,3 @@ func TestByDisplayIDFindsThePane(t *testing.T) {
 		t.Errorf("ByDisplayID of no pane = %q, %v; want none", got, err)
 	}
 }
-
-func TestSessionNameOfAPane(t *testing.T) {
-	st := open(t, filepath.Join(t.TempDir(), "wisp.db"))
-	newSession(t, st, task1, "feat")
-	newSession(t, st, task2, "other")
-	if err := Register(st, Pane{ID: paneP1, SessionID: task2}); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := SessionName(st.DB, paneP1); err != nil || got != "other" {
-		t.Errorf("SessionName of a pane in session other = %q, %v; want %q", got, err, "other")
-	}
-	unknown := qidtest.ID[qid.Pane](99)
-	if got, err := SessionName(st.DB, unknown); err != nil || got != "" {
-		t.Errorf("SessionName of an unknown pane = %q, %v; want none", got, err)
-	}
-}

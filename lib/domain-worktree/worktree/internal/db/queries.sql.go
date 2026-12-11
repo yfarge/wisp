@@ -22,8 +22,8 @@ func (q *Queries) DeleteWorktree(ctx context.Context, id string) error {
 
 const insertWorktree = `-- name: InsertWorktree :exec
 INSERT INTO worktree
-  (id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  (id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at, added_by)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorktreeParams struct {
@@ -37,6 +37,7 @@ type InsertWorktreeParams struct {
 	Adopted   bool
 	Missing   bool
 	CreatedAt string
+	AddedBy   sql.NullString
 }
 
 func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) error {
@@ -51,6 +52,7 @@ func (q *Queries) InsertWorktree(ctx context.Context, arg InsertWorktreeParams) 
 		arg.Adopted,
 		arg.Missing,
 		arg.CreatedAt,
+		arg.AddedBy,
 	)
 	return err
 }

@@ -21,6 +21,17 @@ type Worktree struct {
 	Repo, RepoName, Name, Path string    // Repo: github.com/acme/backend; RepoName: backend
 	CreatedAt, LastActivity    time.Time // LastActivity is zero when none
 	Archived, Adopted, Missing bool      // Missing: its folder is gone
+	AddedBy                    AddedBy   // zero when not known
+}
+
+// AddedBy is who added a worktree, as added_by records it: Kind "user" or
+// "agent", and for an agent the task it acted from and its pane, each when
+// known. The zero AddedBy is "not known" (NULL): a worktree from before the
+// event log, or one imported.
+type AddedBy struct {
+	Kind   string `json:"kind"`
+	TaskID string `json:"task_id,omitempty"`
+	Pane   string `json:"pane,omitempty"`
 }
 
 // Qualified is the name that always works: repo/name, or name when the

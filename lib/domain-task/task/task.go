@@ -36,12 +36,13 @@ type Worktree struct {
 	CreatedAt    time.Time
 	Archived     bool
 	Adopted      bool
-	Missing      bool      // its worktree folder is gone
-	Number       int       // WISP_NUMBER, given at first setup; 0 until then
-	LastActivity time.Time // the last status change or focus in its session
-	TaskName     string    // its task's name, which its tmux session is named after
-	Folder       string    // its task's folder (the worktree itself in the old layout)
-	InTask       bool      // false only for a record from the old layout, its own session
+	Missing      bool             // its worktree folder is gone
+	Number       int              // WISP_NUMBER, given at first setup; 0 until then
+	LastActivity time.Time        // the last status change or focus in its session
+	TaskName     string           // its task's name, which its tmux session is named after
+	Folder       string           // its task's folder (the worktree itself in the old layout)
+	InTask       bool             // false only for a record from the old layout, its own session
+	AddedBy      worktree.AddedBy // who added the worktree; zero when not known
 }
 
 // Qualified is the name that always works: repo/name.
@@ -80,7 +81,7 @@ func (w *Worktree) WorktreeRow() worktree.Worktree {
 	return worktree.Worktree{
 		ID: w.ID, Repo: w.Repo, RepoName: w.RepoName, Name: w.Name, Path: w.Path,
 		CreatedAt: w.CreatedAt, LastActivity: w.LastActivity,
-		Archived: w.Archived, Adopted: w.Adopted, Missing: w.Missing,
+		Archived: w.Archived, Adopted: w.Adopted, Missing: w.Missing, AddedBy: w.AddedBy,
 	}
 }
 
@@ -196,7 +197,7 @@ func inTask(r worktree.Worktree, t Task) *Worktree {
 		ID: r.ID, TaskID: t.ID, Name: r.Name, Repo: r.Repo, RepoName: r.RepoName, Path: r.Path,
 		CreatedAt: r.CreatedAt, Archived: r.Archived, Adopted: r.Adopted, Missing: r.Missing,
 		Number: t.Number, LastActivity: r.LastActivity,
-		TaskName: t.Name, Folder: t.Folder, InTask: t.Folder != r.Path,
+		TaskName: t.Name, Folder: t.Folder, InTask: t.Folder != r.Path, AddedBy: r.AddedBy,
 	}
 }
 

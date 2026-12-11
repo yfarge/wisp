@@ -1,13 +1,16 @@
 package command
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -28,8 +31,11 @@ func refuseAgent(resource, action string) {
 }
 
 // currentActor is who is running this command: the user or an agent, and
-// the task and pane it runs from when that's a wisp pane. For the user it
-// says where the command was typed.
+// the task and pane it runs from when that's a pane in a wisp session. For
+// the user it says where the command was typed. The task is the one the
+// pane's session is tagged with, so a pane wisp never tagged still has its
+// task; a tag whose task is gone gives none, so that agent's new task has
+// no parent.
 func currentActor(st *sqlite.Store) actor.Actor {
 	a := actor.Actor{Kind: actor.User}
 	if isAgent() {
@@ -44,15 +50,25 @@ func currentActor(st *sqlite.Store) actor.Actor {
 		logErr("reading the acting pane", err) // the event records without a pane
 	}
 	a.Pane = paneID
-	if a.Pane == "" {
+	taskID, err := resolveSessionTag(st, wsSessionOf(tp))
+	if err != nil || taskID == "" {
+		if err != nil {
+			logErr("reading the acting task", err) // the event records without a task
+		}
 		return a
 	}
-	// The acting task is named by the pane's session's tmux name.
-	name, err := pane.SessionName(st.DB, pane.ID(a.Pane))
-	if err != nil {
-		logErr("reading the acting pane's task", err) // the event records without a task
+	if _, err := task.GetTask(st, taskID); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			logErr("reading the acting task", err) // the event records without a task
+		}
+		return a
 	}
-	a.Task = name
+	// The acting task is named by its session's tmux name.
+	s, err := session.Get(st, taskID.Qid())
+	if err != nil {
+		logErr("reading the acting task's session", err) // the event records the task without its name
+	}
+	a.TaskID, a.Task = string(taskID), s.Name
 	return a
 }
 

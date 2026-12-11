@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
@@ -179,9 +180,17 @@ func findRepo(name, cwdRepo string, memberRepos []string, known map[string]strin
 // addRecords records a worktree in the task named by its name, in one
 // transaction: the task with folder as its folder, when this is its first
 // worktree (task), the worktree (worktree), its member row (taskmembers),
-// and the new task's session (session). It fills in w.ID, TaskID,
-// TaskName, Folder and InTask.
-func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
+// and the new task's session (session). by is who adds it: an agent's new
+// task is a sub task of the task it acts from, and the worktree records
+// by as who added it, with a task and pane only for an agent. It fills in
+// w.ID, TaskID, TaskName, Folder, InTask and AddedBy.
+func addRecords(st *sqlite.Store, w *task.Worktree, folder string, by actor.Actor) error {
+	var parent task.ID
+	w.AddedBy = worktree.AddedBy{Kind: by.Kind}
+	if by.Kind == actor.Agent {
+		parent = task.ID(by.TaskID)
+		w.AddedBy = worktree.AddedBy{Kind: by.Kind, TaskID: by.TaskID, Pane: by.Pane}
+	}
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -193,7 +202,7 @@ func addRecords(st *sqlite.Store, w *task.Worktree, folder string) error {
 	} else if taken {
 		return fmt.Errorf("worktree '%s' already exists", w.Qualified())
 	}
-	taskID, newTask, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt, "")
+	taskID, newTask, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt, parent)
 	if err != nil {
 		return err
 	}
@@ -244,7 +253,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	if err := refuseRepoName(st, name, repos); err != nil {
 		fatal("%v", err)
 	}
-	actor := currentActor(st)
+	by := currentActor(st)
 	agent := isAgent()
 	if agent {
 		opt.NoAttach = true // an agent's add never takes over your screen
@@ -257,7 +266,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 	} else if t != nil {
 		// An agent adds to its own task or starts one: adding to another
 		// would change someone else's work, or resume it.
-		if agent && t.Name != actor.Task {
+		if agent && t.Name != by.Task {
 			fatal("%s already exists; ask the user", name)
 		}
 		if opt.Brief != "" {
@@ -343,7 +352,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// exist, wisp remove can clean up after any later step that fails.
 		// If the worktree can't be made, the record goes again, so none
 		// points at nothing, and so does a task folder left empty.
-		if err := addRecords(st, w, folder); err != nil {
+		if err := addRecords(st, w, folder, by); err != nil {
 			fatal("%v", err)
 		}
 		if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -362,10 +371,10 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		// Recorded once the worktree is there: a failure before it
 		// leaves no task or worktree behind.
 		if newTask {
-			recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskCreated, Task: name, TaskID: w.TaskID.Qid()})
+			recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskCreated, Task: name, TaskID: w.TaskID.Qid()})
 			newTask = false
 		}
-		recordEvent(st, actor, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: w.TaskID.Qid(), Repo: w.RepoName})
+		recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeAdded, Task: name, TaskID: w.TaskID.Qid(), Repo: w.RepoName})
 		members = append(members, w)
 	}
 	if opt.Brief != "" && len(added) > 0 {
@@ -430,7 +439,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) {
 		if err := setTaskArchived(st, old[0].TaskID, false); err != nil {
 			fatal("%v", err)
 		}
-		recordEvent(st, actor, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID.Qid()})
+		recordEvent(st, by, eventlog.Event{Kind: eventlog.TaskResumed, Task: name, TaskID: old[0].TaskID.Qid()})
 		snap, _ := snapshot.Get(st, old[0].TaskID.Qid())
 		starts, err := buildSession(st, cfg, old, snap, loadRecords(st, []string{string(old[0].TaskID)}))
 		if err != nil {

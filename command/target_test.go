@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/actor"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -39,7 +40,7 @@ func newTargetFixture(t *testing.T, tasks map[string][]string) *targetFixture {
 		folder := filepath.Join(f.cfg.TasksDir, name)
 		for _, r := range repos {
 			w := &task.Worktree{Name: name, Repo: "github.com/acme/" + r, RepoName: r, Path: filepath.Join(folder, r), CreatedAt: time.Now().UTC()}
-			if err := addRecords(st, w, folder); err != nil {
+			if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.MkdirAll(filepath.Join(w.Path, "lib"), 0o755); err != nil {

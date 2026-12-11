@@ -1,10 +1,11 @@
 // Package actor is who is running a command: the user or an agent.
 package actor
 
-// Actor is who did something: Kind "user" or "agent", with the task and
-// pane (@ws_pane) the command ran from, when it ran in a wisp pane. Task is
-// the acting task's name (tmux_name), not its id.
-type Actor struct{ Kind, Task, Pane string }
+// Actor is who did something: Kind "user" or "agent". When the command ran
+// in a pane of a wisp session, TaskID is that session's task (its qid) and
+// Task its name (the session's tmux_name), and Pane is the pane's id
+// (@ws_pane), when wisp tagged it.
+type Actor struct{ Kind, Task, TaskID, Pane string }
 
 // Actor kinds.
 const (

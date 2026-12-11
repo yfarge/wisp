@@ -36,7 +36,7 @@ func actorStore(t *testing.T) *sqlite.Store {
 	folder := filepath.Join(t.TempDir(), "other")
 	w := &task.Worktree{Name: "other", Repo: "github.com/acme/backend", RepoName: "backend",
 		Path: filepath.Join(folder, "backend"), CreatedAt: time.Now()}
-	if err := addRecords(st, w, folder); err != nil {
+	if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%5"}); err != nil {
@@ -53,20 +53,46 @@ func fakePaneTags(t *testing.T, tags map[string]string) {
 	t.Cleanup(func() { wsPaneOf = old })
 }
 
+// fakeSessionTags stands in for tmux: tmux pane → its session's
+// @ws_session.
+func fakeSessionTags(t *testing.T, tags map[string]string) {
+	t.Helper()
+	old := wsSessionOf
+	wsSessionOf = func(tmuxPane string) string { return tags[tmuxPane] }
+	t.Cleanup(func() { wsSessionOf = old })
+}
+
+// taskNamed is the id of the task called name.
+func taskNamed(t *testing.T, st *sqlite.Store, name string) string {
+	t.Helper()
+	var id string
+	if err := st.DB.QueryRow(`SELECT id FROM task WHERE name = ?`, name).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func TestCurrentActor(t *testing.T) {
 	st := actorStore(t)
-	fakePaneTags(t, map[string]string{"%5": fakePane(1), "%6": fakePane(2), "%7": displayOf(fakePane(1))})
+	other := taskNamed(t, st, "other")
+	fakePaneTags(t, map[string]string{"%5": fakePane(1), "%6": fakePane(2), "%7": displayOf(fakePane(1)), "%11": fakePane(1)})
+	fakeSessionTags(t, map[string]string{"%5": other, "%6": other, "%7": displayOf(other), "%8": other, "%10": fakeTask(9), "%11": fakeTask(9)})
 	for _, c := range []struct {
 		name, claudeCode, tmuxPane string
 		want                       actor.Actor
 	}{
-		{"an agent in a wisp pane", "1", "%5", actor.Actor{Kind: "agent", Task: "other", Pane: fakePane(1)}},
-		{"you in a wisp pane", "", "%5", actor.Actor{Kind: "user", Task: "other", Pane: fakePane(1)}},
+		{"an agent in a wisp pane", "1", "%5", actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(1)}},
+		{"you in a wisp pane", "", "%5", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
 		{"an agent outside tmux", "1", "", actor.Actor{Kind: "agent"}},
 		{"you outside tmux", "", "", actor.Actor{Kind: "user"}},
 		{"a pane outside wisp", "", "%9", actor.Actor{Kind: "user"}},
-		{"a tagged pane with no record", "1", "%6", actor.Actor{Kind: "agent", Pane: fakePane(2)}},
-		{"a pane tagged before migration 16", "", "%7", actor.Actor{Kind: "user", Task: "other", Pane: fakePane(1)}},
+		{"a tagged pane with no record", "1", "%6", actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(2)}},
+		{"a pane wisp never tagged", "1", "%8", actor.Actor{Kind: "agent", Task: "other", TaskID: other}},
+		{"a pane tagged before migration 16", "", "%7", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
+		// Its task's row is gone, so it has no task, and its new task gets
+		// no parent rather than being refused.
+		{"a session whose task is gone", "1", "%10", actor.Actor{Kind: "agent"}},
+		{"a pane in a session whose task is gone", "1", "%11", actor.Actor{Kind: "agent", Pane: fakePane(1)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("CLAUDECODE", c.claudeCode)
@@ -78,21 +104,19 @@ func TestCurrentActor(t *testing.T) {
 	}
 }
 
-// The acting pane's task is named by its session's tmux name, which can
-// differ from its task's name.
+// The acting task is named by its session's tmux name, which can differ
+// from its task's name.
 func TestActorTaskIsThePanesSessionName(t *testing.T) {
 	st := actorStore(t)
-	var id string
-	if err := st.DB.QueryRow(`SELECT id FROM session WHERE tmux_name = 'other'`).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	if err := session.Rename(st.DB, qid.Qid(id), "other-session"); err != nil {
+	other := taskNamed(t, st, "other")
+	if err := session.Rename(st.DB, qid.Qid(other), "other-session"); err != nil {
 		t.Fatal(err)
 	}
 	fakePaneTags(t, map[string]string{"%5": fakePane(1)})
+	fakeSessionTags(t, map[string]string{"%5": other})
 	t.Setenv("CLAUDECODE", "")
 	t.Setenv("TMUX_PANE", "%5")
-	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", Pane: fakePane(1)}); got != want {
+	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", TaskID: other, Pane: fakePane(1)}); got != want {
 		t.Errorf("currentActor() = %+v, want %+v", got, want)
 	}
 }
