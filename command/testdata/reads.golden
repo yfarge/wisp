@@ -6,7 +6,7 @@ TASK         REPOS              OUTCOME            STATE                      FO
 D            backend            -                  ☾ dormant                  $HOME/worktrees/D
 G            backend            -                  worktree gone              $HOME/worktrees/G
 I            backend            -                  no session                 $HOME/worktrees/I
-M            backend, frontend  -                  ☾ dormant                  $HOME/worktrees/M
+M            backend, frontend  -                  no session                 $HOME/worktrees/M
 P            backend, frontend  ship the importer  active                     $HOME/worktrees/P
 Q            backend            (write the tests)  active                     $HOME/worktrees/Q
 R            backend            -                  no session                 $HOME/worktrees/R
@@ -22,7 +22,7 @@ A            backend            -                  archived                   $H
 D            backend            -                  ☾ dormant                  $HOME/worktrees/D
 G            backend            -                  worktree gone              $HOME/worktrees/G
 I            backend            -                  no session                 $HOME/worktrees/I
-M            backend, frontend  -                  ☾ dormant                  $HOME/worktrees/M
+M            backend, frontend  -                  no session                 $HOME/worktrees/M
 P            backend, frontend  ship the importer  active                     $HOME/worktrees/P
 Q            backend            (write the tests)  active                     $HOME/worktrees/Q
 R            backend            -                  no session                 $HOME/worktrees/R
@@ -102,7 +102,7 @@ exit 0
     ],
     "archived": false,
     "live": false,
-    "dormant": true
+    "dormant": false
   },
   {
     "name": "P",
@@ -281,7 +281,7 @@ exit 0
     ],
     "archived": false,
     "live": false,
-    "dormant": true
+    "dormant": false
   },
   {
     "name": "P",

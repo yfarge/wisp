@@ -26,6 +26,7 @@ graph TD
   command --> common/*
   command --> config
   command --> domain-agent
+  command --> domain-orchestration
   command --> domain-platform-events
   command --> domain-platform-notification
   command --> domain-platform-policy

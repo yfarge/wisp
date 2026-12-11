@@ -57,20 +57,6 @@ func SetAbout(st *sqlite.Store, taskID ID, about string) error {
 	return db.New(st.DB).SetAbout(background, aboutParams(taskID, about))
 }
 
-// Abouts reads every task's outcome line, by task id; tasks with none are
-// left out.
-func Abouts(st *sqlite.Store) (map[ID]string, error) {
-	rows, err := db.New(st.DB).Abouts(background)
-	if err != nil {
-		return nil, err
-	}
-	out := map[ID]string{}
-	for _, r := range rows {
-		out[ID(r.ID)] = sqlite.Text(r.About)
-	}
-	return out, nil
-}
-
 // ByDisplayID is the id of the task with this display id, "" when none has
 // it. A tmux tag set before migration 16 holds a display id.
 func ByDisplayID(q sqlite.Tx, displayID string) (ID, error) {

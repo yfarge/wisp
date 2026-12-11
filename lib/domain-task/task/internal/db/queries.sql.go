@@ -10,38 +10,6 @@ import (
 	"database/sql"
 )
 
-const abouts = `-- name: Abouts :many
-SELECT id, about FROM task WHERE about IS NOT NULL AND about != ''
-`
-
-type AboutsRow struct {
-	ID    string
-	About sql.NullString
-}
-
-func (q *Queries) Abouts(ctx context.Context) ([]AboutsRow, error) {
-	rows, err := q.db.QueryContext(ctx, abouts)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AboutsRow{}
-	for rows.Next() {
-		var i AboutsRow
-		if err := rows.Scan(&i.ID, &i.About); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const deleteTask = `-- name: DeleteTask :execrows
 DELETE FROM task WHERE id = ?1
 `

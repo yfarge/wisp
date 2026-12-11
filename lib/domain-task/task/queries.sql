@@ -29,9 +29,6 @@ SELECT COUNT(*) FROM task WHERE name = sqlc.arg(name) AND id != sqlc.arg(except_
 -- name: TaskIDByDisplayID :one
 SELECT id FROM task WHERE display_id = sqlc.arg(display_id);
 
--- name: Abouts :many
-SELECT id, about FROM task WHERE about IS NOT NULL AND about != '';
-
 -- name: SetAbout :exec
 UPDATE task SET about = sqlc.arg(about) WHERE id = sqlc.arg(id);
 
