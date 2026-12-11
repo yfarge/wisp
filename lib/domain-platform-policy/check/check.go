@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-platform-policy/policy"
 )
 
@@ -98,6 +99,9 @@ type Refusal struct {
 func (r *Refusal) Error() string {
 	return fmt.Sprintf("%ss can't %s: %s; ask the user", r.Kind, r.What, strings.Join(r.Reasons, ", and "))
 }
+
+// ErrCode marks a refusal as one for an agent.
+func (r *Refusal) ErrCode() errs.Code { return errs.RefusedForAgent }
 
 // Check returns nil when a may do action on resource, else a *Refusal with
 // the reason of every rule that matches. A resource and action the policy

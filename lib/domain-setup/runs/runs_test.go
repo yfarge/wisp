@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-session/pane"
@@ -493,5 +494,21 @@ func TestLatestRunOfAPane(t *testing.T) {
 
 	if got, err := LatestInPane(f.st, qidtest.ID[qid.Pane](99)); err != nil || got != nil {
 		t.Errorf("LatestInPane of a pane with no run = %+v, %v; want nil", got, err)
+	}
+}
+
+func TestErrRunningIsAConflict(t *testing.T) {
+	f := newFixture(t)
+	release, err := Lock(f.st, f.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	_, err = Lock(f.st, f.ws.ID)
+	if !errors.Is(err, ErrRunning) {
+		t.Fatalf("a second Lock: %v, want ErrRunning", err)
+	}
+	if got := errs.CodeOf(err); got != errs.Conflict {
+		t.Errorf("CodeOf = %q, want conflict", got)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task/internal/db"
@@ -70,7 +71,7 @@ var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func ValidateName(name string) error {
 	if !validName.MatchString(name) {
-		return fmt.Errorf("invalid name '%s': must contain only alphanumeric characters, hyphens, and underscores", name)
+		return errs.New(errs.Usage, "invalid name '%s': must contain only alphanumeric characters, hyphens, and underscores", name)
 	}
 	return nil
 }

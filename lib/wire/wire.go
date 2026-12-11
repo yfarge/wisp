@@ -3,6 +3,8 @@ package wire
 import (
 	"fmt"
 	"time"
+
+	"wisp/lib/common/errs"
 )
 
 const (
@@ -41,8 +43,8 @@ type Version struct {
 const (
 	CodeNotOwner    = "not_owner"
 	CodeAPIMismatch = "api_mismatch"
-	CodeNotFound    = "not_found"
-	CodeInternal    = "internal"
+	CodeNotFound    = string(errs.NotFound)
+	CodeInternal    = string(errs.Internal)
 )
 
 // Error is the body of every failed reply.

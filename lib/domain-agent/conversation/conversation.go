@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation/internal/db"
@@ -19,7 +20,7 @@ var background = context.Background()
 
 // ErrNoConversation is returned when the pane's agent has no conversation
 // wisp knows of, so there's nothing to name.
-var ErrNoConversation = errors.New("this pane's agent has no conversation to name")
+var ErrNoConversation = errs.New(errs.NotFound, "this pane's agent has no conversation to name")
 
 // openAgent is the pane's open agent, which every write here is for.
 func openAgent(st *sqlite.Store, paneID pane.ID) (agent.ID, error) {

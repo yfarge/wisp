@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-platform-policy/policy"
 )
 
@@ -242,5 +243,15 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 				t.Errorf("user: got %v, want nil", err)
 			}
 		})
+	}
+}
+
+func TestARefusalIsRefusedForAgent(t *testing.T) {
+	err := Check(parentAgent, "task", "migrate", Facts{})
+	if got := errs.CodeOf(err); got != errs.RefusedForAgent {
+		t.Errorf("CodeOf = %q, want refused_for_agent", got)
+	}
+	if want := "agents can't migrate tasks: it moves every task's folders; ask the user"; err.Error() != want {
+		t.Errorf("text = %q, want %q", err.Error(), want)
 	}
 }

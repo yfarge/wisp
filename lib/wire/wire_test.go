@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"wisp/lib/common/errs"
 )
 
 func TestAcceptsAClientInsideTheDaemonsRange(t *testing.T) {
@@ -42,5 +44,14 @@ func TestHealthAndVersionKeepTheirJSONNames(t *testing.T) {
 	want := `{"build":"abc","api":1,"min_api":1,"pid":42,"started":"2026-12-11T01:02:03Z","exe":"/bin/wisp"}`
 	if string(v) != want {
 		t.Errorf("Version = %s, want %s", v, want)
+	}
+}
+
+func TestWireCodesAreErrsCodes(t *testing.T) {
+	if CodeNotFound != "not_found" || CodeInternal != "internal" {
+		t.Errorf("CodeNotFound = %q, CodeInternal = %q; want not_found, internal", CodeNotFound, CodeInternal)
+	}
+	if CodeNotFound != string(errs.NotFound) || CodeInternal != string(errs.Internal) {
+		t.Error("wire's codes differ from errs'")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 	"wisp/lib/domain-session/pane"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
@@ -203,5 +204,20 @@ func TestAskTitleNeedsAConversation(t *testing.T) {
 	f.register(t, paneP1, "%1", "@1")
 	if err := AskTitle(f.st, paneP1, "Mine"); !errors.Is(err, ErrNoConversation) {
 		t.Errorf("AskTitle with no conversation: %v, want ErrNoConversation", err)
+	}
+}
+
+func TestNoConversationIsNotFound(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneP1, "%1", "@1")
+	err := AskTitle(f.st, paneP1, "Mine")
+	if !errors.Is(err, ErrNoConversation) {
+		t.Fatalf("AskTitle with no conversation: %v, want ErrNoConversation", err)
+	}
+	if got := errs.CodeOf(err); got != errs.NotFound {
+		t.Errorf("CodeOf = %q, want not_found", got)
+	}
+	if want := "this pane's agent has no conversation to name"; err.Error() != want {
+		t.Errorf("text = %q, want %q", err.Error(), want)
 	}
 }
