@@ -7,6 +7,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -29,7 +30,7 @@ func trashDirs(cfg *config.Config) []string {
 
 // trashDirFor is the trash a path is moved into: the one in its own root.
 func trashDirFor(cfg *config.Config, path string) string {
-	if insideDir(path, cfg.OldRoot) && !insideDir(path, cfg.TasksDir) {
+	if paths.Inside(path, cfg.OldRoot) && !paths.Inside(path, cfg.TasksDir) {
 		return filepath.Join(cfg.OldRoot, ".trash")
 	}
 	return trashDir(cfg)

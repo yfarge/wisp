@@ -16,7 +16,6 @@ import (
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
-	"wisp/pick"
 )
 
 // pruneCandidate is a worktree wisp prune offers to put away.
@@ -70,7 +69,7 @@ func RunPrune(args []string) error {
 			live[s] = true
 		}
 	}
-	cands := pruneCandidates(all, live, pick.LastCommit, worktree.IsWorktree, time.Now(), age)
+	cands := pruneCandidates(all, live, worktree.LastCommit, worktree.IsWorktree, time.Now(), age)
 	if len(cands) == 0 {
 		fmt.Printf("wisp: nothing untouched for %s\n", days(age))
 		return nil

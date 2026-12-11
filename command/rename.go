@@ -24,7 +24,6 @@ import (
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
-	"wisp/pick"
 )
 
 const renameUsage = "usage: wisp rename <old> <new> [--branch]"
@@ -108,7 +107,7 @@ func RunRename(args []string) error {
 			mv.repoDir = repo.MainCheckout(m.Path)
 		}
 		if branch && mv.repoDir != "" {
-			switch b := pick.Branch(m.Path); {
+			switch b := worktree.Branch(m.Path); {
 			case b != oldName:
 				fmt.Fprintf(os.Stderr, "wisp: %s's branch is %s, not %s; it keeps it\n", m.Qualified(), b, oldName)
 			case gitRefExists(mv.repoDir, "refs/heads/"+newName):

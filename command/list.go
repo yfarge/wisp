@@ -101,12 +101,12 @@ func listTasks(cfg *config.Config, worktrees []*task.Worktree, now time.Time) []
 			byID[w.TaskID] = i
 		}
 		t := &out[i]
-		t.Repos = append(t.Repos, listRepo{Repo: w.RepoName, Path: w.Path, Branch: pick.Branch(w.Path), Missing: !worktree.IsWorktree(w.Path)})
+		t.Repos = append(t.Repos, listRepo{Repo: w.RepoName, Path: w.Path, Branch: worktree.Branch(w.Path), Missing: !worktree.IsWorktree(w.Path)})
 		t.Archived = t.Archived && w.Archived
 		t.old = t.old || isOldLayout(cfg, w)
 		latest := w.LastActivity
 		if !t.Live && !w.Archived {
-			if c := pick.LastCommit(w.Path); c.After(latest) {
+			if c := worktree.LastCommit(w.Path); c.After(latest) {
 				latest = c
 			}
 		}

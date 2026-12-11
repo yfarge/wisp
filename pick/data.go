@@ -3,10 +3,7 @@
 package pick
 
 import (
-	"os"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +12,6 @@ import (
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
-	"wisp/lib/gateway/git"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -129,20 +125,15 @@ type cachedCommit struct {
 	at, read time.Time
 }
 
-// LastCommit is when a worktree's HEAD was committed; zero when unknown.
-func LastCommit(path string) time.Time {
+// lastCommit is when a worktree's HEAD was committed, kept for 5 minutes.
+func lastCommit(path string) time.Time {
 	commitCache.Lock()
 	c, ok := commitCache.m[path]
 	commitCache.Unlock()
 	if ok && time.Since(c.read) < 5*time.Minute {
 		return c.at
 	}
-	var at time.Time
-	if out, err := git.LastCommitUnix(path); err == nil {
-		if n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil {
-			at = time.Unix(n, 0)
-		}
-	}
+	at := worktree.LastCommit(path)
 	commitCache.Lock()
 	commitCache.m[path] = cachedCommit{at, time.Now()}
 	commitCache.Unlock()
@@ -255,7 +246,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			bySession[w.TaskID] = it
 			items = append(items, it)
 		}
-		it.Repos = append(it.Repos, Repo{Worktree: w, Branch: Branch(w.Path), Gone: !worktree.IsWorktree(w.Path)})
+		it.Repos = append(it.Repos, Repo{Worktree: w, Branch: worktree.Branch(w.Path), Gone: !worktree.IsWorktree(w.Path)})
 		it.Archived = it.Archived && w.Archived
 		if w.CreatedAt.After(it.Created) {
 			it.Created = w.CreatedAt
@@ -284,36 +275,10 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 	now := time.Now()
 	for _, it := range items {
 		sortAgents(it.Agents)
-		rollUp(it, now, LastCommit)
+		rollUp(it, now, lastCommit)
 	}
 	Sort(items)
 	return items, nil
-}
-
-// Branch reads a worktree's current branch from its files, without git.
-func Branch(worktree string) string {
-	gitPath := filepath.Join(worktree, ".git")
-	dir := gitPath
-	if data, err := os.ReadFile(gitPath); err == nil {
-		if d, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: "); ok {
-			dir = d
-			if !filepath.IsAbs(dir) { // worktree.useRelativePaths
-				dir = filepath.Join(worktree, dir)
-			}
-		}
-	}
-	head, err := os.ReadFile(filepath.Join(dir, "HEAD"))
-	if err != nil {
-		return ""
-	}
-	h := strings.TrimSpace(string(head))
-	if ref, ok := strings.CutPrefix(h, "ref: refs/heads/"); ok {
-		return ref
-	}
-	if len(h) > 8 {
-		return h[:8] // detached
-	}
-	return h
 }
 
 // aboutOrFallback is the text the list shows after a task's name: its

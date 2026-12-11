@@ -4,11 +4,11 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"wisp/config"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
@@ -201,7 +201,7 @@ func currentTask(st *sqlite.Store, cfg *config.Config, cwd string) (*task.Task, 
 	if err != nil {
 		return nil, err
 	}
-	here := realPath(cwd)
+	here := paths.Real(cwd)
 	var best *task.Worktree
 	bestLen := -1
 	for _, w := range all {
@@ -209,8 +209,8 @@ func currentTask(st *sqlite.Store, cfg *config.Config, cwd string) (*task.Task, 
 			if dir == "" {
 				continue
 			}
-			d := realPath(dir)
-			if (here == d || insideDir(here, d)) && len(d) > bestLen {
+			d := paths.Real(dir)
+			if (here == d || paths.Inside(here, d)) && len(d) > bestLen {
 				best, bestLen = w, len(d)
 			}
 		}
@@ -227,7 +227,7 @@ func isOldLayout(cfg *config.Config, w *task.Worktree) bool {
 	if w.Path == "" {
 		return true
 	}
-	return !insideDir(realPath(w.Path), realPath(cfg.TasksDir))
+	return !paths.Inside(paths.Real(w.Path), paths.Real(cfg.TasksDir))
 }
 
 // refuseOldLayout is the gate for the commands that change things: a
@@ -239,20 +239,6 @@ func refuseOldLayout(cfg *config.Config, t target) error {
 		}
 	}
 	return nil
-}
-
-// realPath is p with symlinks resolved, as far as it exists: a missing
-// worktree is judged by the folder it was in.
-func realPath(p string) string {
-	p = filepath.Clean(p)
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	parent := filepath.Dir(p)
-	if parent == p {
-		return p
-	}
-	return filepath.Join(realPath(parent), filepath.Base(p))
 }
 
 // lookupTarget resolves a command's argument. With none, it's the task

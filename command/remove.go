@@ -15,6 +15,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
@@ -31,7 +32,6 @@ import (
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/log"
-	"wisp/pick"
 )
 
 const removeUsage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"
@@ -409,7 +409,7 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 			repoDir = findRepoOf(st, ws) // git has lost track of the worktree
 		}
 		if deleteBranch {
-			branch = pick.Branch(ws.Path)
+			branch = worktree.Branch(ws.Path)
 		}
 	} else {
 		repoDir = findRepoOf(st, ws)
@@ -518,19 +518,10 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	return nil
 }
 
-// insideDir reports whether path is strictly inside root.
 // insideRoots reports whether path is inside the tasks folder or the old
 // root: the only places wisp deletes from.
 func insideRoots(cfg *config.Config, path string) bool {
-	return insideDir(path, cfg.TasksDir) || insideDir(path, cfg.OldRoot)
-}
-
-func insideDir(path, root string) bool {
-	if path == "" || root == "" {
-		return false
-	}
-	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../")
+	return paths.Inside(path, cfg.TasksDir) || paths.Inside(path, cfg.OldRoot)
 }
 
 // findRepoOf finds the main checkout of a worktree whose folder is gone:
@@ -615,7 +606,7 @@ func removeTaskFolder(folder string, records []*task.Worktree) {
 // git checkout does, two levels down at most.
 func holdsOtherWork(folder string, records []*task.Worktree) bool {
 	for _, w := range records {
-		if insideDir(w.Path, folder) {
+		if paths.Inside(w.Path, folder) {
 			return true
 		}
 	}

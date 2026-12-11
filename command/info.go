@@ -16,7 +16,6 @@ import (
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
-	"wisp/pick"
 )
 
 const infoUsage = "usage: wisp info [<task>[/<repo>]]"
@@ -141,7 +140,7 @@ func parentAndSubTaskRows(st *sqlite.Store, t *task.Task, row func(k, v string))
 func worktreeInfo(st *sqlite.Store, w *task.Worktree, row func(k, v string)) {
 	row("repo", w.RepoName+" ("+w.Repo+")")
 	row("path", w.Path)
-	row("branch", pick.Branch(w.Path))
+	row("branch", worktree.Branch(w.Path))
 	row("created", w.CreatedAt.Local().Format("Jan 2 2006 15:04"))
 	// Missing is recorded only at import; a worktree deleted since is
 	// found on disk.
