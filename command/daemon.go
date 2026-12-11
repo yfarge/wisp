@@ -15,6 +15,7 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
+	"wisp/lib/common/errs"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/process"
 	"wisp/lib/wire"
@@ -41,11 +42,14 @@ var (
 )
 
 // RunDaemon handles `wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]`.
-func RunDaemon(args []string) {
+// daemonMain has already said what failed, so a failure is quiet.
+func RunDaemon(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	code := daemonMain(ctx, args, os.Stdout, os.Stderr)
-	stop()
-	os.Exit(code)
+	defer stop()
+	if daemonMain(ctx, args, os.Stdout, os.Stderr) != 0 {
+		return errs.Quiet(errs.Internal)
+	}
+	return nil
 }
 
 func daemonMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {

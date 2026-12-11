@@ -27,8 +27,10 @@ import (
 //
 // Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
 // caller check scopes it.
-func RunHookRouter(args []string) {
-	os.Exit(hookRouter(args, os.Stdin, os.Stdout, os.Stderr))
+//
+// It returns the exit code for Claude Code: a repo hook's 2 still blocks.
+func RunHookRouter(args []string) int {
+	return hookRouter(args, os.Stdin, os.Stdout, os.Stderr)
 }
 
 // hookTask is the task a call was made in: its name, id and worktrees.
