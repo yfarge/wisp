@@ -3,8 +3,10 @@ package command
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1057,16 +1059,11 @@ var handStartedClaudes = func(dir, session string) []int {
 	// lsof fails for any pid that has exited meanwhile, and still lists
 	// the rest.
 	out, _ := process.Cwds(pids)
+	cwds := parseCwds(out)
 	var found []int
-	pid := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		switch {
-		case strings.HasPrefix(line, "p"):
-			pid, _ = strconv.Atoi(line[1:])
-		case strings.HasPrefix(line, "n") && pid > 0:
-			if cwd := line[1:]; paths.Real(cwd) == paths.Real(dir) || paths.Inside(paths.Real(cwd), paths.Real(dir)) {
-				found = append(found, pid)
-			}
+	for _, pid := range slices.Sorted(maps.Keys(cwds)) {
+		if cwd := cwds[pid]; paths.Real(cwd) == paths.Real(dir) || paths.Inside(paths.Real(cwd), paths.Real(dir)) {
+			found = append(found, pid)
 		}
 	}
 	return found
