@@ -109,8 +109,9 @@ func newSandbox(t *testing.T, config string) *sandbox {
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		// CLAUDECODE too: the developer's shell may run under Claude Code,
-		// and wisp would record the sandbox's commands as an agent's.
-		if name == "HOME" || name == "TMUX" || name == "TMUX_PANE" || name == "CLAUDECODE" || strings.HasPrefix(name, "WISP_") || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "GIT_") {
+		// and wisp would record the sandbox's commands as an agent's. And
+		// CLAUDE_CONFIG_DIR, or install-hooks would write the real config.
+		if name == "HOME" || name == "TMUX" || name == "TMUX_PANE" || name == "CLAUDECODE" || name == "CLAUDE_CONFIG_DIR" || strings.HasPrefix(name, "WISP_") || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "GIT_") {
 			continue
 		}
 		s.env = append(s.env, kv)
@@ -378,5 +379,17 @@ func (s *sandbox) sql(query string, args ...any) {
 	defer st.Close()
 	if _, err := st.DB.Exec(query, args...); err != nil {
 		s.t.Fatal(err)
+	}
+}
+
+// A sandbox's commands never see the developer's Claude Code config
+// folder, so install-hooks and trust can't write to it.
+func TestSandboxDropsClaudeConfigDir(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	s := newSandbox(t, "")
+	for _, kv := range s.env {
+		if strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
+			t.Errorf("the sandbox's environment has %s", kv)
+		}
 	}
 }
