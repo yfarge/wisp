@@ -721,10 +721,16 @@ func restorable(st *sqlite.Store) (map[qid.Qid]snapshot.Snapshot, map[string][]*
 // resumeAll is `wisp resume --all`: it rebuilds the sessions running when
 // tmux died, most recently active first, starts their agents a few at a
 // time, switches to the latest and prints a summary.
-func resumeAll(noAttach bool) {
-	st := orExit(openStore())
+func resumeAll(noAttach bool) error {
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	snaps, ws, skipped := restorable(st)
 	// Records from the old layout come back once wisp migrate moves them.
 	var old []string
@@ -743,7 +749,7 @@ func resumeAll(noAttach bool) {
 		if len(skipped) > 0 {
 			fmt.Println(sum)
 		}
-		return
+		return nil
 	}
 	var order []string
 	for _, sid := range snapshot.Order(snaps) {
@@ -769,15 +775,16 @@ func resumeAll(noAttach bool) {
 	startAgents(st, starts, &sum)
 	fmt.Println("wisp:", sum)
 	if noAttach {
-		return
+		return nil
 	}
 	first := firstRestored(order, ws)
 	if first == "" {
-		return
+		return nil
 	}
 	if err := tmux.AttachOrSwitch(first); err != nil {
-		fatal("failed to attach to tmux session: %v", err)
+		return errs.New(errs.Internal, "failed to attach to tmux session: %w", err)
 	}
+	return nil
 }
 
 // firstRestored is the most recently active session resume --all brought

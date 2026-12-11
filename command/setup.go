@@ -24,53 +24,70 @@ import (
 
 const setupWindow = "setup"
 
+const setupUsage = "usage: wisp setup [<task>[/<repo>]]"
+
 // RunSetup handles `wisp setup [<task>[/<repo>]]`, which reruns the setup of
 // one repo's worktree, or of every worktree in the task, and the two forms
 // wisp uses inside the session:
 //
 //	wisp setup --run <id> <task>/<repo>   the setup window's process
 //	wisp setup --wait <task>/<repo>       holds a wait_for_setup window until setup succeeds
-func RunSetup(args []string) {
-	usage := func() {
-		fmt.Fprintln(os.Stderr, "usage: wisp setup [<task>[/<repo>]]")
-		os.Exit(1)
-	}
+func RunSetup(args []string) error {
 	switch {
 	case len(args) == 3 && args[0] == "--run":
 		id, err := strconv.ParseInt(args[1], 10, 64)
 		if err != nil {
-			usage()
+			return errs.UsageText(setupUsage)
 		}
-		runInWindow(id, args[2])
+		return runInWindow(id, args[2])
 	case len(args) == 2 && args[0] == "--wait":
-		st := orExit(openStore())
-		w := orExit(lookupWorktree(st, orExit(loadConfig()), args[1]))
-		err := setupruns.Wait(st, w.ID, time.Second, os.Stdout)
-		st.Close()
+		st, err := openStore()
 		if err != nil {
-			fatal("%v", err)
+			return err
 		}
+		defer st.Close()
+		cfg, err := loadConfig()
+		if err != nil {
+			return err
+		}
+		w, err := lookupWorktree(st, cfg, args[1])
+		if err != nil {
+			return err
+		}
+		return setupruns.Wait(st, w.ID, time.Second, os.Stdout)
 	case len(args) <= 1 && (len(args) == 0 || !strings.HasPrefix(args[0], "-")):
 		name := ""
 		if len(args) == 1 {
 			name = args[0]
 		}
-		rerun(name)
+		return rerun(name)
 	default:
-		usage()
+		return errs.UsageText(setupUsage)
 	}
 }
 
 // rerun is `wisp setup [<task>[/<repo>]]`: each worktree's in its setup
 // window when the session is running, otherwise right here, one after
-// another. It goes on past one that can't start, and fails if any did.
+// another. It goes on past one that can't start, and fails if any did,
+// having said why for each.
 // An agent reruns only its own task's and its sub tasks'.
-func rerun(name string) {
-	st := orExit(openStore())
+func rerun(name string) error {
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
-	t := orExit(lookupChange(st, cfg, name))
-	exitOn(refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(t.Task.ID)}))
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	t, err := lookupChange(st, cfg, name)
+	if err != nil {
+		return err
+	}
+	if err := refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(t.Task.ID)}); err != nil {
+		return err
+	}
 	failed := false
 	for _, w := range t.Worktrees() {
 		if err := rerunOne(st, cfg, w); err != nil {
@@ -79,8 +96,9 @@ func rerun(name string) {
 		}
 	}
 	if failed {
-		os.Exit(1)
+		return errs.Quiet(errs.Internal)
 	}
+	return nil
 }
 
 func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
@@ -96,7 +114,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 			return fmt.Errorf("the setup window is already open in %s:%s (press r there to retry)", session, setupWindowName(w))
 		}
 		if state, _ := setupStateOf(st, w); state == setupruns.Running {
-			return fmt.Errorf("setup is already running for %s (wisp setup in a terminal)", w.Address())
+			return fmt.Errorf("%w for %s (wisp setup in a terminal)", setupruns.ErrRunning, w.Address())
 		}
 		id, err := beginSetupRun(st, w)
 		if err != nil {
@@ -113,7 +131,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 	// wisp setup can't run beside it and the picker shows it running.
 	release, err := setupruns.Lock(st, w.ID)
 	if errors.Is(err, setupruns.ErrRunning) {
-		return fmt.Errorf("setup is already running for %s", w.Address())
+		return fmt.Errorf("%w for %s", setupruns.ErrRunning, w.Address())
 	}
 	if err != nil {
 		return err
@@ -147,23 +165,35 @@ func setupStateOf(st *sqlite.Store, w *task.Worktree) (setupruns.State, *setupru
 // run ended without finishing.
 func setupFailed(s setupruns.State) bool { return s == setupruns.Failed || s == setupruns.Died }
 
-// runInWindow is the setup window's process. On success it exits and the
-// window closes; on failure it waits for r (retry) or q (close). The run
-// must be name's. wisp opens the window without CLAUDECODE; an agent that
-// runs this itself is checked against the run's task, as wisp setup is.
-func runInWindow(id int64, name string) {
-	st := orExit(openStore())
+// runInWindow is the setup window's process. On success it returns and the
+// window closes; on failure it waits for r (retry) or q (close), and then
+// fails quietly: the window already shows why. The run must be name's.
+// wisp opens the window without CLAUDECODE; an agent that runs this itself
+// is checked against the run's task, as wisp setup is.
+func runInWindow(id int64, name string) error {
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
-	w := orExit(lookupWorktree(st, cfg, name))
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	w, err := lookupWorktree(st, cfg, name)
+	if err != nil {
+		return err
+	}
 	run, err := setupruns.Get(st, id)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	if run.WorktreeID != w.ID {
-		fatal("setup run %d isn't %s's", id, w.Address())
+		return errs.New(errs.Usage, "setup run %d isn't %s's", id, w.Address())
 	}
-	exitOn(refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(w.TaskID)}))
+	if err := refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(w.TaskID)}); err != nil {
+		return err
+	}
 	cmds := cfg.SetupFor(w.Repo)
 	env := setupEnv(cfg, w)
 
@@ -199,21 +229,21 @@ func runInWindow(id int64, name string) {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 			waitKey("q close")
-			os.Exit(1)
+			return errs.Quiet(errs.Internal)
 		}
 		recordSetup(st, w, r, time.Since(started))
 		if r.Succeeded() {
 			setStatus(status.None, "")
-			return
+			return nil
 		}
 		setStatus(status.NeedsYou, status.ReasonSetupFailed)
 		fmt.Printf("\nlog: %s\n", r.LogPath)
 		if waitKey("r retry · q close") != 'r' {
 			setStatus(status.None, "")
-			os.Exit(1)
+			return errs.Quiet(errs.Internal)
 		}
 		if id, err = beginSetupRun(st, w); err != nil {
-			fatal("%v", err)
+			return err
 		}
 	}
 }

@@ -2,12 +2,14 @@
 package command
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-repo/repo"
 )
+
+const addUsage = `usage: wisp add <task> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]`
 
 // addOptions are wisp add's flags beyond the task, repos and base ref.
 type addOptions struct {
@@ -42,7 +44,7 @@ func currentTaskName() (string, error) {
 // RunAdd is `wisp add <task> [base-ref] [--repos a,b] [--no-attach]`: it
 // makes the task with the repo you're in, or the --repos, or adds them to
 // the task when it exists.
-func RunAdd(args []string) {
+func RunAdd(args []string) error {
 	var opt addOptions
 	args, opt.NoAttach = takeFlag(args, "--no-attach")
 	var repos []string
@@ -71,13 +73,16 @@ func RunAdd(args []string) {
 	}
 	// With --repos and no name, inside a task, the repos join that task.
 	if len(args) == 0 && len(repos) > 0 {
-		if name := orExit(currentTaskName()); name != "" {
+		name, err := currentTaskName()
+		if err != nil {
+			return err
+		}
+		if name != "" {
 			args = []string{name}
 		}
 	}
 	if len(args) < 1 || len(args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: wisp add <task> [base-ref] [--repos a,b] [--about \"<outcome>\"] [--brief <file>] [--no-attach]")
-		os.Exit(1)
+		return errs.UsageText(addUsage)
 	}
 
 	name := args[0]
@@ -88,11 +93,11 @@ func RunAdd(args []string) {
 	if len(repos) == 0 {
 		repoName, err := repo.DetectRepoName()
 		if err != nil {
-			fatal("wisp add must be run from within a git repository, or name repos with --repos")
+			return errs.New(errs.Usage, "wisp add must be run from within a git repository, or name repos with --repos")
 		}
 		repos = []string{repoName}
 	}
-	addTask(name, repos, baseRef, opt)
+	return addTask(name, repos, baseRef, opt)
 }
 
 // briefOutcome is a brief's outcome line: its first non-empty line, with

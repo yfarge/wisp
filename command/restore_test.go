@@ -643,7 +643,11 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 	st.Close()
 	noTmux(t)
 
-	out := stdoutOf(t, func() { resumeAll(true) })
+	var resumeErr error
+	out := stdoutOf(t, func() { resumeErr = resumeAll(true) })
+	if resumeErr != nil {
+		t.Errorf("resume --all: %v, want the tasks skipped and no error", resumeErr)
+	}
 	skipped := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		if rest, ok := strings.CutPrefix(line, "skipped: "); ok {

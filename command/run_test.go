@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 // isolatedState is stateDir with a HOME of its own, for a test that runs a
@@ -169,4 +172,181 @@ func TestDoneOutsideATaskIsNotFound(t *testing.T) {
 	t.Setenv("CLAUDECODE", "")
 	t.Chdir(t.TempDir())
 	codeErr(t, RunDone([]string{"x"}), errs.NotFound, "you're not in a task; name one")
+}
+
+func TestAddRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	t.Chdir(t.TempDir())
+	usageErr(t, RunAdd(nil), `usage: wisp add <task> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]`)
+}
+
+func TestAddOutsideARepoWithoutReposIsUsage(t *testing.T) {
+	isolatedState(t)
+	dir := t.TempDir()
+	// git must never look above dir, so a repo around the temp folder can't be found.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Chdir(dir)
+	codeErr(t, RunAdd([]string{"X"}), errs.Usage, "wisp add must be run from within a git repository, or name repos with --repos")
+}
+
+func TestAddingToAFolderThatIsntATaskIsAConflict(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	t.Chdir(t.TempDir())
+	folder := filepath.Join(home, "tasks", "Z")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codeErr(t, RunAdd([]string{"Z", "--repos", "backend", "--no-attach"}), errs.Conflict, folder+" exists and isn't a task's folder")
+
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, table := range []string{"task", "worktree"} {
+		var n int
+		if err := st.DB.QueryRow(`SELECT count(*) FROM ` + table + ` WHERE name = 'Z'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%d %s rows for Z, want none", n, table)
+		}
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("the refused add left %d entries in %s, want none", len(entries), folder)
+	}
+}
+
+func TestResumeRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp resume <task> [--no-attach]\n       wisp resume --all [--no-attach]"
+	usageErr(t, RunResume(nil), want)
+	usageErr(t, RunResume([]string{"a", "--all"}), want)
+}
+
+func TestResumeOfAGoneWorktreeIsNotFound(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	// Recorded, but its folder was never made: as if it were deleted.
+	recordTask(t, home, "A")
+	codeErr(t, RunResume([]string{"A", "--no-attach"}), errs.NotFound, "the worktree of backend/A no longer exists")
+}
+
+func TestRenameRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp rename <old> <new> [--branch]"
+	usageErr(t, RunRename([]string{"x"}), want)
+	usageErr(t, RunRename([]string{"a", "b", "c"}), want)
+	codeErr(t, RunRename([]string{"x", "bad.name"}), errs.Usage, "invalid name 'bad.name': must contain only alphanumeric characters, hyphens, and underscores")
+}
+
+// recordTask records a task named name with one worktree of backend whose
+// folder is never made.
+func recordTask(t *testing.T, home, name string) {
+	t.Helper()
+	recordTaskOf(t, home, name, "backend")
+}
+
+// recordTaskOf records a task named name with a worktree of each repo,
+// whose folders are never made, and returns the task's folder.
+func recordTaskOf(t *testing.T, home, name string, repos ...string) string {
+	t.Helper()
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	folder := filepath.Join(home, "tasks", name)
+	for _, r := range repos {
+		w := &task.Worktree{Name: name, Repo: "github.com/acme/" + r, RepoName: r, Path: filepath.Join(folder, r)}
+		if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return folder
+}
+
+func TestRenameCollisionsListEveryOne(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	recordTask(t, home, "A")
+	recordTask(t, home, "B")
+	if err := os.MkdirAll(filepath.Join(home, "tasks", "B"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codeErr(t, RunRename([]string{"A", "B"}), errs.Conflict, "can't rename A to B:\n  backend/B already exists\n  a session called B already exists\n  "+
+		filepath.Join(home, "tasks", "B")+" already exists")
+	// The refused rename changed nothing.
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := task.FindTask(st, "A"); err != nil {
+		t.Errorf("task A is gone after a refused rename: %v", err)
+	}
+	if _, err := task.FindTask(st, "B"); err != nil {
+		t.Errorf("task B is gone after a refused rename: %v", err)
+	}
+}
+
+func TestRenameToTheSameNameIsAConflict(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	recordTask(t, home, "A")
+	codeErr(t, RunRename([]string{"A", "A"}), errs.Conflict, "A is already called A")
+}
+
+func TestRenameOfAWorktreeIsUsage(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	recordTask(t, home, "A")
+	codeErr(t, RunRename([]string{"A/backend", "C"}), errs.Usage, "a task is renamed whole; wisp rename A <new> renames it")
+}
+
+func TestSetupRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp setup [<task>[/<repo>]]"
+	usageErr(t, RunSetup([]string{"--bogus"}), want)
+	usageErr(t, RunSetup([]string{"--run", "x", "y"}), want)
+}
+
+func TestSetupWaitForATaskOfTwoIsUsage(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	recordTaskOf(t, home, "P", "backend", "frontend")
+	codeErr(t, RunSetup([]string{"--wait", "P"}), errs.Usage, "P has more than one worktree; name one, as P/backend")
+}
+
+// With no session, wisp setup runs each worktree's setup here. It goes on
+// past the first that fails, says why each failed, and then fails with
+// nothing more to say.
+func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
+	home := isolatedState(t, `setup = ["false"]`)
+	t.Setenv("CLAUDECODE", "")
+	folder := recordTaskOf(t, home, "P", "backend", "frontend")
+	for _, r := range []string{"backend", "frontend"} {
+		if err := os.MkdirAll(filepath.Join(folder, r), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var err error
+	stderr := stderrOf(t, func() { stdoutOf(t, func() { err = RunSetup([]string{"P"}) }) })
+	for _, r := range []string{"backend", "frontend"} {
+		if !strings.Contains(stderr, "wisp: setup failed for P/"+r+" (exit 1); log: ") {
+			t.Errorf("stderr %q, want a line saying P/%s's setup failed", stderr, r)
+		}
+	}
+	if n := strings.Count(stderr, "wisp: "); n != 2 {
+		t.Errorf("stderr %q has %d wisp: lines, want 2", stderr, n)
+	}
+	e, ok := err.(*errs.Error)
+	if !ok || !e.Quiet || e.Code != errs.Internal {
+		t.Errorf("error %v (%T), want a quiet internal error", err, err)
+	}
 }

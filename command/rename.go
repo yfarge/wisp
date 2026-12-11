@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"wisp/config"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	eventlog "wisp/lib/domain-platform-events/log"
@@ -26,41 +27,53 @@ import (
 	"wisp/pick"
 )
 
+const renameUsage = "usage: wisp rename <old> <new> [--branch]"
+
 // RunRename is `wisp rename <task> <new> [--branch]`: it moves a task's
 // folder and renames its records and session, and
 // with --branch its branch too. Every collision is checked before anything
 // changes. The session must be stopped: its agents and servers hold the
 // old paths. The after-worktree-rename hook gets WISP_OLD_NAME, to rename
 // what's named after the task, such as its database.
-func RunRename(args []string) {
+func RunRename(args []string) error {
 	args, branch := takeFlag(args, "--branch")
 	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: wisp rename <old> <new> [--branch]")
-		os.Exit(1)
+		return errs.UsageText(renameUsage)
 	}
 	oldName, newName := args[0], args[1]
 	if err := task.ValidateName(newName); err != nil {
-		fatal("%v", err)
+		return err
 	}
 
-	st := orExit(openStore())
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
-	t := orExit(lookupChange(st, cfg, oldName))
-	exitOn(refuseAgent(currentActor(st), "task", "rename", policycheck.Facts{Task: string(t.Task.ID)}))
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	t, err := lookupChange(st, cfg, oldName)
+	if err != nil {
+		return err
+	}
+	if err := refuseAgent(currentActor(st), "task", "rename", policycheck.Facts{Task: string(t.Task.ID)}); err != nil {
+		return err
+	}
 	if t.Worktree != nil {
-		fatal("a task is renamed whole; wisp rename %s <new> renames it", t.Task.Name)
+		return errs.New(errs.Usage, "a task is renamed whole; wisp rename %s <new> renames it", t.Task.Name)
 	}
 	members := t.Members
 	first := members[0]
 	oldName = first.Name
 	if newName == oldName {
-		fatal("%s is already called %s", first.SessionName(), newName)
+		return errs.New(errs.Conflict, "%s is already called %s", first.SessionName(), newName)
 	}
 
 	session := first.SessionName()
 	if tmux.SessionExists(session) {
-		fatal("%s is running, and its agents and servers hold the old paths. Stop it first with wisp archive %s; wisp resume %s brings it back after the rename",
+		return errs.New(errs.Conflict, "%s is running, and its agents and servers hold the old paths. Stop it first with wisp archive %s; wisp resume %s brings it back after the rename",
 			session, oldName, newName)
 	}
 
@@ -107,14 +120,14 @@ func RunRename(args []string) {
 		moves = append(moves, mv)
 	}
 	if len(conflicts) > 0 {
-		fatal("can't rename %s to %s:\n  %s", session, newName, strings.Join(conflicts, "\n  "))
+		return errs.New(errs.Conflict, "can't rename %s to %s:\n  %s", session, newName, strings.Join(conflicts, "\n  "))
 	}
 
 	// Move the folder, then tell git where each worktree went.
 	moved := false
 	if _, err := os.Stat(oldFolder); err == nil {
 		if err := os.Rename(oldFolder, newFolder); err != nil {
-			fatal("moving %s: %v", oldFolder, err)
+			return errs.New(errs.Internal, "moving %s: %w", oldFolder, err)
 		}
 		moved = true
 		for _, mv := range moves {
@@ -125,13 +138,13 @@ func RunRename(args []string) {
 				stuck := moveFolderBack(newFolder, oldFolder)
 				for _, back := range moves {
 					if back.repoDir != "" {
-						_, _ = git.WorktreeRepair(back.repoDir, back.w.Path) // best-effort: the fatal below is the error that matters
+						_, _ = git.WorktreeRepair(back.repoDir, back.w.Path) // best-effort: the error returned below is the one that matters
 					}
 				}
 				if stuck != "" {
-					fatal("git couldn't follow the move of %s: %s; %s", mv.w.Qualified(), strings.TrimSpace(string(out)), stuck)
+					return errs.New(errs.Internal, "git couldn't follow the move of %s: %s; %s", mv.w.Qualified(), strings.TrimSpace(string(out)), stuck)
 				}
-				fatal("git couldn't follow the move of %s, so it's back where it was: %s", mv.w.Qualified(), strings.TrimSpace(string(out)))
+				return errs.New(errs.Internal, "git couldn't follow the move of %s, so it's back where it was: %s", mv.w.Qualified(), strings.TrimSpace(string(out)))
 			}
 		}
 	}
@@ -142,14 +155,14 @@ func RunRename(args []string) {
 			stuck := moveFolderBack(newFolder, oldFolder)
 			for _, mv := range moves {
 				if mv.repoDir != "" {
-					_, _ = git.WorktreeRepair(mv.repoDir, mv.w.Path) // best-effort: the fatal below is the error that matters
+					_, _ = git.WorktreeRepair(mv.repoDir, mv.w.Path) // best-effort: the error returned below is the one that matters
 				}
 			}
 			if stuck != "" {
-				fatal("renaming the records: %v; %s", err, stuck)
+				return errs.New(errs.Internal, "renaming the records: %w; %s", err, stuck)
 			}
 		}
-		fatal("renaming the records: %v", err)
+		return errs.New(errs.Internal, "renaming the records: %w", err)
 	}
 	recordEvent(st, currentActor(st), eventlog.Event{Kind: eventlog.TaskRenamed, Task: newSession, TaskID: first.TaskID.Qid(),
 		Detail: map[string]any{"from": session, "to": newSession}})
@@ -178,6 +191,7 @@ func RunRename(args []string) {
 		}
 	}
 	fmt.Printf("wisp: bring it back with wisp resume %s\n", newName)
+	return nil
 }
 
 // renameRecords renames a task's records in one transaction: its

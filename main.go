@@ -90,15 +90,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var err error
 	switch filtered[0] {
 	case "add":
-		command.RunAdd(rest)
+		err = command.RunAdd(rest)
 	case "remove":
 		command.RunRemove(rest)
 	case "resume":
-		command.RunResume(rest)
+		err = command.RunResume(rest)
 	case "list":
 		err = command.RunList(rest)
 	case "setup":
-		command.RunSetup(rest)
+		err = command.RunSetup(rest)
 	case "pane":
 		command.RunPane(rest)
 	case "hook":
@@ -122,7 +122,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "archive":
 		err = command.RunArchive(rest)
 	case "rename":
-		command.RunRename(rest)
+		err = command.RunRename(rest)
 	case "about":
 		err = command.RunAbout(rest)
 	case "done":

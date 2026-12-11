@@ -2,9 +2,7 @@
 package command
 
 import (
-	"fmt"
-	"os"
-
+	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
@@ -13,7 +11,9 @@ import (
 	"wisp/log"
 )
 
-func RunResume(args []string) {
+const resumeUsage = "usage: wisp resume <task> [--no-attach]\n       wisp resume --all [--no-attach]"
+
+func RunResume(args []string) error {
 	args, noAttach := takeFlag(args, "--no-attach")
 	args, all := takeFlag(args, "--all")
 	if isAgent() {
@@ -21,27 +21,38 @@ func RunResume(args []string) {
 	}
 	if all && len(args) == 0 {
 		// It resumes every task, not only an agent's sub tasks.
-		exitOn(refuseAgent(caller(), "task", "resume", policycheck.Facts{}))
-		resumeAll(noAttach)
-		return
+		if err := refuseAgent(caller(), "task", "resume", policycheck.Facts{}); err != nil {
+			return err
+		}
+		return resumeAll(noAttach)
 	}
 	if len(args) != 1 || all {
-		fmt.Fprintln(os.Stderr, "usage: wisp resume <task> [--no-attach]\n       wisp resume --all [--no-attach]")
-		os.Exit(1)
+		return errs.UsageText(resumeUsage)
 	}
 
 	name := args[0]
 
-	st := orExit(openStore())
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
 	defer st.Close()
-	cfg := orExit(loadConfig())
-	t := orExit(lookupChange(st, cfg, name))
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	t, err := lookupChange(st, cfg, name)
+	if err != nil {
+		return err
+	}
 	actor := currentActor(st)
-	exitOn(refuseAgent(actor, "task", "resume", policycheck.Facts{Task: string(t.Task.ID)}))
+	if err := refuseAgent(actor, "task", "resume", policycheck.Facts{Task: string(t.Task.ID)}); err != nil {
+		return err
+	}
 	members := t.Members
 	ws := members[0]
 	if gone := goneWorktrees(members); gone != "" {
-		fatal("the worktree of %s no longer exists", gone)
+		return errs.New(errs.NotFound, "the worktree of %s no longer exists", gone)
 	}
 	// Written again on every resume, so a change to [task] settings (or
 	// to wisp's path) reaches the task before its agent starts.
@@ -55,7 +66,7 @@ func RunResume(args []string) {
 	wasArchived := ws.Archived
 	if ws.Archived {
 		if err := setTaskArchived(st, ws.TaskID, false); err != nil {
-			fatal("%v", err)
+			return err
 		}
 	}
 	log.Debug("resuming", "name", name, "session", sessionName)
@@ -72,7 +83,7 @@ func RunResume(args []string) {
 		var sum summary
 		startAgents(st, starts, &sum)
 		if err != nil {
-			fatal("%v", err)
+			return err
 		}
 		built = true
 	}
@@ -87,7 +98,7 @@ func RunResume(args []string) {
 	// as it is.
 	if !tagNames(sessionTagOf(sessionName), ws.TaskID) {
 		if err := setSessionTag(sessionName, ws.TaskID); err != nil {
-			fatal("%v", err)
+			return err
 		}
 	}
 	tagPanes(st, sessionName)
@@ -96,18 +107,23 @@ func RunResume(args []string) {
 	// unless the failed one is still open with its retry key.
 	for _, m := range members {
 		if !built && setupruns.NeedsRerun(st, m.ID) && !tmux.WindowExists(sessionName, setupWindowName(m)) {
-			if id := orExit(beginSetup(st, cfg, m)); id != 0 {
+			id, err := beginSetup(st, cfg, m)
+			if err != nil {
+				return err
+			}
+			if id != 0 {
 				if err := openSetupWindow(m, id); err != nil {
-					fatal("%v", err)
+					return err
 				}
 			}
 		}
 	}
 
 	if noAttach {
-		return
+		return nil
 	}
 	if err := tmux.AttachOrSwitch(sessionName); err != nil {
-		fatal("failed to attach to tmux session: %v", err)
+		return errs.New(errs.Internal, "failed to attach to tmux session: %w", err)
 	}
+	return nil
 }
