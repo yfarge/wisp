@@ -14,9 +14,9 @@ type Item struct {
 	Outcome     string      `json:"outcome"` // the outcome line as stored
 	Line        string      `json:"line"`    // Outcome, else the first agent's conversation title
 	LineIsTitle bool        `json:"line_is_title"`
-	ParentID    string      `json:"parent_id,omitempty"`
-	Parent      string      `json:"parent,omitempty"` // its parent's name, "" when none or gone
-	SubTasks    []string    `json:"sub_tasks"`        // direct sub tasks' names, sorted
+	ParentID    string      `json:"parent_id,omitempty"` // as stored; may name no task
+	Parent      string      `json:"parent,omitempty"`    // its parent's name, "" when none or gone
+	SubTasks    []string    `json:"sub_tasks"`           // direct sub tasks' names, sorted
 	DoneReason  string      `json:"done_reason,omitempty"`
 	DoneAt      time.Time   `json:"done_at,omitzero"`
 	Live        bool        `json:"live"` // its tmux session is running

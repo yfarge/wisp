@@ -295,6 +295,14 @@ func TestSince(t *testing.T) {
 		"no worktrees": {func(f view.Facts) {
 			addTask(f, "a")
 		}, time.Time{}},
+		// Gather reads commits only for tasks not running: one in Facts
+		// for a running task is ignored.
+		"running, no agents: the activity, not a commit": {func(f view.Facts) {
+			w := addTask(f, "a", "backend")
+			f.Worktrees[w[0]] = touched(f.Worktrees[w[0]], ago(3*day))
+			f.LastCommit[w[0]] = ago(day)
+			run(f, "a")
+		}, ago(3 * day)},
 	}
 	for name, c := range cases {
 		f := newFacts()
@@ -480,10 +488,13 @@ func TestSubTasksAreDirectAndNamed(t *testing.T) {
 	child("4", "orphan", "gone")
 	child("a", "cycle-a", "b")
 	child("b", "cycle-b", "a")
+	// A task that is its own parent names itself both ways, as info did
+	// before Items.
+	child("s", "self", "s")
 
 	items := view.Assemble(f, now)
-	if len(items) != 7 {
-		t.Fatalf("got %d items, want 7", len(items))
+	if len(items) != 8 {
+		t.Fatalf("got %d items, want 8", len(items))
 	}
 	cases := []struct {
 		name, parentID, parent string
@@ -496,6 +507,7 @@ func TestSubTasksAreDirectAndNamed(t *testing.T) {
 		{"orphan", "gone", "", []string{}},
 		{"cycle-a", "b", "cycle-b", []string{"cycle-b"}},
 		{"cycle-b", "a", "cycle-a", []string{"cycle-a"}},
+		{"self", "s", "self", []string{"self"}},
 	}
 	for _, c := range cases {
 		it := item(t, items, c.name)
