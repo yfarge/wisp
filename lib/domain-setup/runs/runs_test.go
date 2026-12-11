@@ -313,21 +313,26 @@ func TestWaitReturnsOnceTheRunSucceeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Wait may return before Execute does, so the test waits for both:
+	// the store and folders go when it ends.
+	executed := make(chan error, 1)
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		if _, err := Execute(f.st, id, []string{"true"}, scripts.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{}); err != nil {
-			t.Error(err)
-		}
+		_, err := Execute(f.st, id, []string{"true"}, scripts.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{})
+		executed <- err
 	}()
 	done := make(chan error)
 	go func() { done <- Wait(f.st, f.ws.ID, 10*time.Millisecond, &bytes.Buffer{}) }()
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("Wait didn't return after the run succeeded")
+		t.Error("Wait didn't return after the run succeeded")
+	}
+	if err := <-executed; err != nil {
+		t.Error(err)
 	}
 }
 
