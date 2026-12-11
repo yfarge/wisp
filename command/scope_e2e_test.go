@@ -247,3 +247,20 @@ func TestAnAgentWithNoTaskCanStillStartOne(t *testing.T) {
 		t.Errorf("N's parent = %q, want none", parent)
 	}
 }
+
+func TestAnAgentMarksOnlyInScope(t *testing.T) {
+	s, agent := scopeSandbox(t)
+	for _, name := range []string{"P", "C"} {
+		if out, err := s.asAgentIn(agent, "", nil, "done", name, "x"); err != nil {
+			t.Errorf("P's agent's wisp done %s x: %v\n%s", name, err, out)
+		}
+	}
+	args := []string{"done", "U", "x"}
+	out, err := s.asAgentIn(agent, "", nil, args...)
+	refused(t, args, out, err, "agents can't mark that task ready to remove: it's outside their task and its sub tasks; ask the user")
+	for name, want := range map[string]string{"P": "x", "C": "x", "U": "NULL"} {
+		if got, _ := s.doneColumnsOf(name); got != want {
+			t.Errorf("%s's done_reason = %q, want %q", name, got, want)
+		}
+	}
+}

@@ -11,17 +11,18 @@ import (
 )
 
 // completeCommands are the commands Tab offers; internal ones are left out.
-var completeCommands = []string{"about", "add", "archive", "completion", "daemon", "db", "explain", "import", "info", "install-hooks",
+var completeCommands = []string{"about", "add", "archive", "completion", "daemon", "db", "done", "explain", "import", "info", "install-hooks",
 	"jump", "list", "pane", "pick", "prune", "remove", "rename", "resume", "setup", "tmux-init"}
 
 // nameArg is the argument, counted from 1, that takes a task, or a
 // <task>/<repo>.
-var nameArg = map[string]int{"about": 1, "archive": 1, "explain": 1, "info": 1, "remove": 1, "rename": 1, "resume": 1, "setup": 1}
+var nameArg = map[string]int{"about": 1, "archive": 1, "done": 1, "explain": 1, "info": 1, "remove": 1, "rename": 1, "resume": 1, "setup": 1}
 
 var completeFlags = map[string][]string{
 	"about":         {"--clear"},
 	"add":           {"--about", "--no-attach", "--repos"},
 	"daemon":        {"--dry-run", "-f", "-n"},
+	"done":          {"--clear"},
 	"import":        {"--dry-run"},
 	"install-hooks": {"--remove"},
 	"list":          {"--all", "--json"},

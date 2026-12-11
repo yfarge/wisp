@@ -43,6 +43,16 @@ wisp about "<goal> · <state>"
 
 You may set only your own task's line and your sub tasks'; `wisp about --clear` removes it.
 
+## When your work is done
+
+When your task's work is merged or abandoned, tell the user and mark the task:
+
+```
+wisp done "<reason>"
+```
+
+The reason is one line, such as `merged in #31` or `abandoned: the ticket was closed`. It only marks the task; the user removes it (`x` in the picker, or `wisp remove`). You can't remove your own task. If you marked it too soon or work continues, `wisp done --clear` withdraws the mark. You may mark your own task and your sub tasks, `wisp done <sub task> "<reason>"`.
+
 ## Your conversation's name
 
 The picker and every notification name your conversation, which tells the task's agents apart. Claude Code names it once, from the first prompt, so it goes stale when the work moves on. Name it yourself:
@@ -91,7 +101,7 @@ The user sees it in the picker and gets notifications from it. Finishing your tu
 
 You act on your own task and its sub tasks, the tasks its agents started, and on nothing else. wisp refuses the rest; ask the user instead.
 
-- **Your task and its sub tasks:** add a repo, rerun setup, set the outcome line.
+- **Your task and its sub tasks:** add a repo, rerun setup, set the outcome line, mark the task ready to remove.
 - **Remove a worktree:** in your own task, only one your task's agents added; in a sub task, any.
 - **Archive, rename, resume or remove a whole task:** only a sub task, never your own task.
 - **Never:** anything in a task outside your task and its sub tasks; lose work with `--force` or `--allow-unpushed`; migrate; open the picker.

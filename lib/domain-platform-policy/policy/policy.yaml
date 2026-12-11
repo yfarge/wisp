@@ -63,6 +63,12 @@ task/setup:
     - roles: [agent]
       when: outside_scope
       reason: it's outside their task and its sub tasks
+task/done:
+  what: mark that task ready to remove
+  deny:
+    - roles: [agent]
+      when: outside_scope
+      reason: it's outside their task and its sub tasks
 task/set-about:
   what: set another task's outcome line
   deny:

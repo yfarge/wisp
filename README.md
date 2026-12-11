@@ -94,6 +94,8 @@ wisp add <name> --repos a,b    create a task: a worktree of each repo, in one se
                                its first agent on the file's text (copied to <task>/BRIEF.md)
 wisp add <task> --repos <repo> add a repo to a task (from inside it, `wisp add --repos <repo>`)
 wisp about [<task>] "<outcome>" set a task's one-line outcome (--clear removes it)
+wisp done [<task>] "<reason>"   an agent marks its task ready to remove, with why; you remove it
+                               (x in the picker, or wisp remove); --clear withdraws the mark
 wisp title "<name>"             an agent names its own conversation, from your next message
 wisp migrate [--yes] [--name <old>=<new>]
                                move every lone worktree and task from the old layout into tasks_dir;
@@ -310,13 +312,13 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 
 ## For agents
 
-`wisp install-hooks` also installs a skill for agents, `~/.claude/skills/wisp/SKILL.md` (and updates it; it leaves a file that isn't wisp's alone). It tells an agent working in a task how to set the task's outcome line (`wisp about`), name its own conversation (`wisp title`, which wisp's UserPromptSubmit hook applies on your next message, replacing a `/rename`; the hook also reminds the agent to rename with your first message and after the task's goal changes), add a repo (`wisp add --repos`), start a separate task, and read wisp's setup, ports and database. `wisp install-hooks --remove` takes it out with the hooks.
+`wisp install-hooks` also installs a skill for agents, `~/.claude/skills/wisp/SKILL.md` (and updates it; it leaves a file that isn't wisp's alone). It tells an agent working in a task how to set the task's outcome line (`wisp about`), name its own conversation (`wisp title`, which wisp's UserPromptSubmit hook applies on your next message, replacing a `/rename`; the hook also reminds the agent to rename with your first message and after the task's goal changes), add a repo (`wisp add --repos`), start a separate task, mark its task ready to remove when its work is merged or abandoned (`wisp done`), and read wisp's setup, ports and database. `wisp install-hooks --remove` takes it out with the hooks.
 
 An agent (a command run with `CLAUDECODE=1`) acts on its own task and its sub tasks, and on nothing else. Its task is the one its own process's tmux pane belongs to; an agent outside any wisp pane has none, so it may only start a new task. wisp refuses the rest, and says to ask you:
 
 | | Its own task | Its sub tasks | Anything else |
 | --- | --- | --- | --- |
-| add a repo, rerun setup, set the outcome line, name its conversation | yes | yes | no |
+| add a repo, rerun setup, set the outcome line, name its conversation, mark it ready to remove | yes | yes | no |
 | remove a worktree | only ones its task's agents added | yes | no |
 | archive, rename, resume, remove the whole task | no | yes | no |
 | lose work (`--force`, `--allow-unpushed`) | no | no | no |
