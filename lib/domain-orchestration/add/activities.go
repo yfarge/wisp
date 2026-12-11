@@ -875,12 +875,12 @@ func unresume(ctx context.Context, s Steps, in Input, out windowsOutput) error {
 	return s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error { return task.SetArchivedIn(ctx, tx, in.TaskID, true) })
 }
 
-// windowsOpen is windows' probe: whether the task's session, the one
-// tagged with its id, runs with each new repo's windows (repo:<window>,
-// setup's aside). The config may give a repo no windows, so for a new
-// task a running session with none of them happened too; for a task
-// joined, none hasn't happened yet, and opening them again opens nothing
-// twice. Some of them is unknown. With no tagged session, one that only
+// windowsOpen is windows' probe. For a new task it is whether the
+// session tagged with its id runs: that session is this run's alone, with
+// any of its windows. For a task joined it is whether the task's session,
+// the one tagged with its id, runs with each new repo's windows
+// (repo:<window>, setup's aside); none hasn't happened yet, and opening
+// them again opens nothing twice. Some of them is unknown. With no tagged session, one that only
 // has the task's name is unknown too: wisp can't tell whether it is its
 // own, or whether the windows in it are.
 func windowsOpen(in Input) (probe.Outcome, error) {
@@ -895,6 +895,11 @@ func windowsOpen(in Input) (probe.Outcome, error) {
 		}
 		return probe.NotHappened, nil
 	}
+	if in.New {
+		// The session tagged with a new task is this run's alone, however
+		// many of its windows a try opened before it failed.
+		return probe.Happened, nil
+	}
 	ws := running[name]
 	open := 0
 	for _, rp := range in.Repos {
@@ -907,8 +912,6 @@ func windowsOpen(in Input) (probe.Outcome, error) {
 	}
 	switch {
 	case open == len(in.Repos):
-		return probe.Happened, nil
-	case open == 0 && in.New:
 		return probe.Happened, nil
 	case open == 0:
 		return probe.NotHappened, nil

@@ -15,6 +15,7 @@ import (
 	"wisp/lib/domain-orchestration/add"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
@@ -125,4 +126,58 @@ func TestAnAddOfANewNameMeetsAnUnfinishedAddOfThatName(t *testing.T) {
 			t.Errorf("with no add of Y: %v", err)
 		}
 	})
+}
+
+// windows' Do may be tried again after it opened some windows (Decision
+// 5): OpenSession and OpenRepoWindows open only the windows that aren't
+// open yet, so a try again opens none twice.
+func TestTheAddStepsOpenNoWindowTwice(t *testing.T) {
+	s := newSandbox(t, "")
+	for k, v := range map[string]string{"WISP_TMUX_SOCKET": s.sock, "HOME": s.home, "XDG_STATE_HOME": s.path("state"),
+		"CLAUDE_CONFIG_DIR": ""} {
+		t.Setenv(k, v)
+	}
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--repos", "backend,frontend", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	before := s.tmux("list-windows", "-t", "=X:", "-F", "#{window_name}")
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := openStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	x, err := findTask(st, "X")
+	if err != nil || x == nil {
+		t.Fatalf("task X: %v, %v", x, err)
+	}
+	members, err := task.Members(st, x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := add.Input{TaskID: x.ID, Name: "X", Folder: x.Folder, New: true}
+	for _, m := range members {
+		in.Repos = append(in.Repos, add.Repo{Repo: m.Repo, RepoName: m.RepoName, Path: m.Path, WorktreeID: m.ID})
+	}
+	steps, ctx := addSteps(st, cfg), actor.With(context.Background(), actor.Actor{Kind: actor.User})
+
+	if err := steps.OpenSession(ctx, in, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.tmux("list-windows", "-t", "=X:", "-F", "#{window_name}"); got != before {
+		t.Errorf("OpenSession again: X's windows are\n%s\nwant them as they were:\n%s", got, before)
+	}
+	in.New = false
+	if err := steps.OpenRepoWindows(ctx, in, "frontend", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.tmux("list-windows", "-t", "=X:", "-F", "#{window_name}"); got != before {
+		t.Errorf("OpenRepoWindows again: X's windows are\n%s\nwant them as they were:\n%s", got, before)
+	}
 }

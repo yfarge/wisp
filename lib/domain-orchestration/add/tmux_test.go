@@ -396,3 +396,36 @@ func TestTheWindowsUndoKeepsASessionYouResumedMeanwhile(t *testing.T) {
 		t.Error("P's backend is archived again; you had brought it back")
 	}
 }
+
+// A new task's windows step that failed part way, its session made with
+// some of the repos' windows and not all, happened as far as its undo
+// goes: the session tagged with the new task is this run's alone, so the
+// undo stops it, and doesn't park.
+func TestANewTasksUndoStopsItsSessionOpenedPartWay(t *testing.T) {
+	tmuxServer(t)
+	r := newRig(t)
+	r.f.tmux = true
+	in := r.newTask("X", "backend", "frontend")
+	r.f.during = func() {
+		running, err := session.Running()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range running["X"] {
+			if w.Name == "frontend:terminal" {
+				if err := tmux.KillWindow(w.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	r.fail = failAt("windows")
+
+	got, err := r.add(asUser, in)
+	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed {
+		t.Fatalf("add = %v, state %s, reason %q; want the failpoint's conflict, failed", err, got.State, got.Reason)
+	}
+	if name := session.Tagged(in.TaskID.Qid()); name != "" {
+		t.Errorf("X's session %s still runs, want it stopped", name)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"wisp/config"
 	"wisp/lib/common/errs"
@@ -50,7 +51,9 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 		// OpenSession lays out a new task's session: its agent windows and
 		// each repo's, the first agent on the brief, tagged with the task.
 		// A session of the task's name that wisp didn't make gets the repos'
-		// windows alone, as before.
+		// windows alone, as before. It may be tried again after it opened
+		// some: the session tagged with the task, or the one of its name,
+		// gets only the windows it hasn't got yet (unopened).
 		OpenSession: func(ctx context.Context, in add.Input, setupRuns map[string]int64) error {
 			if err := policycheck.Check(ctx, "task", "add-repo", policycheck.Facts{Task: string(in.TaskID)}); err != nil {
 				return err
@@ -60,9 +63,16 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 				return err
 			}
 			hasRun := func(w *task.Worktree) bool { return setupRuns[w.RepoName] != 0 }
+			if name := session.Tagged(in.TaskID.Qid()); name != "" {
+				if err := openWindows(name, in.TaskID, nil, unopened(name, taskWindows(cfg, added, process.Self(), hasRun))); err != nil {
+					return err
+				}
+				tagPanes(st, name)
+				return nil
+			}
 			if tmux.SessionExists(in.Name) {
 				for _, w := range added {
-					if err := openWindows(in.Name, in.TaskID, nil, repoWindows(cfg, w, process.Self(), hasRun(w))); err != nil {
+					if err := openWindows(in.Name, in.TaskID, nil, unopened(in.Name, repoWindows(cfg, w, process.Self(), hasRun(w)))); err != nil {
 						return err
 					}
 				}
@@ -88,7 +98,8 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 		},
 		// OpenRepoWindows opens a repo's windows in the task's session,
 		// that is, the one tagged with the task (session.Tagged), else the
-		// one of its name.
+		// one of its name: only those it hasn't got yet (unopened), as it
+		// may be tried again.
 		OpenRepoWindows: func(ctx context.Context, in add.Input, repo string, setupRun int64) error {
 			if err := policycheck.Check(ctx, "task", "add-repo", policycheck.Facts{Task: string(in.TaskID)}); err != nil {
 				return err
@@ -101,7 +112,7 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 			if name == "" {
 				name = in.Name
 			}
-			if err := openWindows(name, in.TaskID, nil, repoWindows(cfg, w, process.Self(), setupRun != 0)); err != nil {
+			if err := openWindows(name, in.TaskID, nil, unopened(name, repoWindows(cfg, w, process.Self(), setupRun != 0))); err != nil {
 				return err
 			}
 			tagPanes(st, name)
@@ -150,6 +161,27 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 			return tx.Commit()
 		},
 	}
+}
+
+// unopened are the windows of specs the session name hasn't got, by name:
+// what a step tried again still has to open. A session not running has
+// none.
+func unopened(name string, specs []winSpec) []winSpec {
+	out, err := tmux.ListWindows(name, "#{window_name}")
+	if err != nil {
+		return specs
+	}
+	open := map[string]bool{}
+	for _, w := range strings.Split(out, "\n") {
+		open[w] = true
+	}
+	var missing []winSpec
+	for _, s := range specs {
+		if !open[s.name] {
+			missing = append(missing, s)
+		}
+	}
+	return missing
 }
 
 // resumeOld brings the task in's add joins back as it was before the add,
