@@ -33,6 +33,14 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// The developer's shell may run under Claude Code, or in tmux: a test
+	// that reads the actor would then ask the developer's tmux server.
+	// Tests that want either set it themselves.
+	for _, name := range []string{"CLAUDECODE", "TMUX_PANE"} {
+		if err := os.Unsetenv(name); err != nil {
+			panic(err)
+		}
+	}
 	code := testenv.Run(m)
 	if wispBin != "" {
 		os.RemoveAll(filepath.Dir(wispBin))
@@ -245,12 +253,14 @@ const agentShell = "[restore]\nallow = [\"sh\"]\n" +
 
 // asAgentIn runs wisp args… as an agent in pane runs it: typed into the
 // pane, which must be a shell, with CLAUDECODE=1 and then env's VAR=value
-// pairs set for it. So it runs in the pane's folder (an agent window opens
-// at its task's folder), under the pane's own processes. It waits for the
-// command with tmux wait-for, and gives its output, and an error when it
-// exits non-zero. When the wait times out it fails the test with what the
-// pane shows.
-func (s *sandbox) asAgentIn(pane string, env []string, args ...string) (string, error) {
+// pairs set for it, and no input. So it runs under the pane's own
+// processes, in dir, or in the pane's folder when dir is "" (an agent
+// window opens at its task's folder). It runs in the background, deaf to
+// the hangup a pane's end sends, so a command whose task's session stops
+// meanwhile still finishes. It waits for the command with tmux wait-for,
+// and gives its output, and an error when it exits non-zero. When the wait
+// times out it fails the test with what the pane shows.
+func (s *sandbox) asAgentIn(pane, dir string, env []string, args ...string) (string, error) {
 	s.t.Helper()
 	n := agentRuns.Add(1)
 	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
@@ -259,20 +269,26 @@ func (s *sandbox) asAgentIn(pane string, env []string, args ...string) (string, 
 	for _, w := range slices.Concat(env, []string{s.bin}, args) {
 		words = append(words, shellQuote(w))
 	}
-	s.typeIn(pane, fmt.Sprintf("%s >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
-		strings.Join(words, " "), shellQuote(outFile), shellQuote(codeFile), shellQuote(s.sock), channel))
+	command := strings.Join(words, " ")
+	if dir != "" {
+		command = "cd " + shellQuote(dir) + " && " + command
+	}
+	script := fmt.Sprintf("%s >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
+		command, shellQuote(outFile), shellQuote(codeFile), shellQuote(s.sock), channel)
+	s.typeIn(pane, "nohup sh -c "+shellQuote(script)+" </dev/null >/dev/null 2>&1 &")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	wait := exec.CommandContext(ctx, "tmux", "-L", s.sock, "wait-for", channel)
 	wait.Env = s.env
 	if err := wait.Run(); err != nil {
-		// What the pane shows says why: the command still running, or the
-		// shell's error.
+		// What the pane shows, and wisp's output so far, say why: the
+		// shell's error, or the command still running.
 		screen, cerr := s.try(s.home, "tmux", "-L", s.sock, "capture-pane", "-p", "-t", pane)
 		if cerr != nil {
 			screen = "(capturing the pane: " + cerr.Error() + ")"
 		}
-		s.t.Fatalf("waiting for wisp %v in %s: %v\nthe pane shows:\n%s", args, pane, err, screen)
+		out, _ := os.ReadFile(outFile) // none when it never started
+		s.t.Fatalf("waiting for wisp %v in %s: %v\nthe pane shows:\n%s\nwisp's output so far:\n%s", args, pane, err, screen, out)
 	}
 	out, err := os.ReadFile(outFile)
 	if err != nil {

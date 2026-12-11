@@ -3,6 +3,7 @@ package log
 import (
 	"database/sql"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -82,7 +83,7 @@ func TestFindFiltersAndListsNewestFirst(t *testing.T) {
 	if len(added) != 2 || added[0].Repo != "frontend" {
 		t.Fatalf("feat's worktree_added = %+v, want frontend then backend", added)
 	}
-	if want := (Actor{Kind: "agent", Task: "other", Pane: paneID}); added[0].Actor != want {
+	if want := (Actor{Kind: "agent", Task: "other", Pane: paneID}); !reflect.DeepEqual(added[0].Actor, want) {
 		t.Errorf("actor = %+v, want %+v", added[0].Actor, want)
 	}
 

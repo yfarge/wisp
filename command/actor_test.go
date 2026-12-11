@@ -1,7 +1,10 @@
 package command
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 // fakeTask, fakePane and fakeAgent make the ids that fixtures give rows and
@@ -67,32 +71,110 @@ func taskNamed(t *testing.T, st *sqlite.Store, name string) string {
 func TestCurrentActor(t *testing.T) {
 	st := actorStore(t)
 	other := taskNamed(t, st, "other")
-	fakeTags(t, map[string]string{"%5": fakePane(1), "%6": fakePane(2), "%7": displayOf(fakePane(1)), "%11": fakePane(1)},
-		map[string]string{"%5": other, "%6": other, "%7": displayOf(other), "%8": other, "%10": fakeTask(9), "%11": fakeTask(9)})
+	fakeTags(t, map[string]string{"%5": fakePane(1), "%7": displayOf(fakePane(1))},
+		map[string]string{"%5": other, "%7": displayOf(other)})
+	// The user's pane is $TMUX_PANE's: listing panes would fail.
+	fakeProcesses(t, nil, errors.New("tmux listed panes for the user"))
 	for _, c := range []struct {
-		name, claudeCode, tmuxPane string
-		want                       actor.Actor
+		name, tmuxPane string
+		want           actor.Actor
 	}{
-		{"an agent in a wisp pane", "1", "%5", actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(1)}},
-		{"you in a wisp pane", "", "%5", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
-		{"an agent outside tmux", "1", "", actor.Actor{Kind: "agent"}},
-		{"you outside tmux", "", "", actor.Actor{Kind: "user"}},
-		{"a pane outside wisp", "", "%9", actor.Actor{Kind: "user"}},
-		{"a tagged pane with no record", "1", "%6", actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(2)}},
-		{"a pane wisp never tagged", "1", "%8", actor.Actor{Kind: "agent", Task: "other", TaskID: other}},
-		{"a pane tagged before migration 16", "", "%7", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
-		// Its task's row is gone, so it has no task, and its new task gets
-		// no parent rather than being refused.
-		{"a session whose task is gone", "1", "%10", actor.Actor{Kind: "agent"}},
-		{"a pane in a session whose task is gone", "1", "%11", actor.Actor{Kind: "agent", Pane: fakePane(1)}},
+		{"you in a wisp pane", "%5", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
+		{"you outside tmux", "", actor.Actor{Kind: "user"}},
+		{"a pane outside wisp", "%9", actor.Actor{Kind: "user"}},
+		{"a pane tagged before migration 16", "%7", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("CLAUDECODE", c.claudeCode)
+			t.Setenv("CLAUDECODE", "")
 			t.Setenv("TMUX_PANE", c.tmuxPane)
-			if got := currentActor(st); got != c.want {
+			if got := currentActor(st); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
 			}
 		})
+	}
+}
+
+// actingPID is the pane PID this test process runs under in fakeProcesses.
+const actingPID = 100
+
+// fakeProcesses stands in for ps and tmux: this process's parent is
+// actingPID, and tmux lists panes, or fails with err. It forgets the agent
+// actors read before and after.
+func fakeProcesses(t *testing.T, panes []tmux.Pane, err error) {
+	t.Helper()
+	oldParents, oldPanes := readProcessParents, listPanes
+	readProcessParents = func() map[int]int { return map[int]int{os.Getpid(): actingPID, actingPID: 1} }
+	listPanes = func() ([]tmux.Pane, error) { return panes, err }
+	clear(agentActors)
+	t.Cleanup(func() { readProcessParents, listPanes = oldParents, oldPanes; clear(agentActors) })
+}
+
+// An agent's task, pane and scope come from the pane its process runs
+// under; $TMUX_PANE, which names another pane, plays no part.
+func TestAnAgentsActorComesFromItsProcessesPane(t *testing.T) {
+	st := actorStore(t)
+	other := taskNamed(t, st, "other")
+	var worktree string
+	if err := st.DB.QueryRow(`SELECT worktree_id FROM task_member WHERE task_id = ?`, other).Scan(&worktree); err != nil {
+		t.Fatal(err)
+	}
+	scope := actor.Scope{Tasks: []string{other}, Worktrees: []string{worktree}}
+	// $TMUX_PANE's pane is other's, with its tags, in every case.
+	fakeTags(t, map[string]string{"%5": fakePane(1)}, map[string]string{"%5": other})
+	acting := func(id, wsPane, wsSession string) []tmux.Pane {
+		return []tmux.Pane{{ID: "%5", PID: 200, WsPane: fakePane(1), WsSession: other}, {ID: id, PID: actingPID, WsPane: wsPane, WsSession: wsSession}}
+	}
+	for _, c := range []struct {
+		name  string
+		panes []tmux.Pane
+		err   error
+		want  actor.Actor
+	}{
+		{"an agent in a wisp pane", acting("%6", fakePane(1), other), nil,
+			actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(1), Scope: scope}},
+		{"an agent outside tmux", nil, tmux.ErrNoServer, actor.Actor{Kind: "agent"}},
+		{"tmux failing", nil, errors.New("tmux list-panes: exit 1"), actor.Actor{Kind: "agent"}},
+		{"an agent outside any pane", acting("%6", fakePane(1), other)[:1], nil, actor.Actor{Kind: "agent"}},
+		{"a pane outside wisp", acting("%9", "", ""), nil, actor.Actor{Kind: "agent"}},
+		{"a tagged pane with no record", acting("%6", fakePane(2), other), nil,
+			actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(2), Scope: scope}},
+		{"a pane wisp never tagged", acting("%8", "", other), nil,
+			actor.Actor{Kind: "agent", Task: "other", TaskID: other, Scope: scope}},
+		{"a pane tagged before migration 16", acting("%7", displayOf(fakePane(1)), displayOf(other)), nil,
+			actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(1), Scope: scope}},
+		// Its task's row is gone, so it has no task and no scope, and its
+		// new task gets no parent rather than being refused.
+		{"a session whose task is gone", acting("%10", "", fakeTask(9)), nil, actor.Actor{Kind: "agent"}},
+		{"a pane in a session whose task is gone", acting("%11", fakePane(1), fakeTask(9)), nil,
+			actor.Actor{Kind: "agent", Pane: fakePane(1)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fakeProcesses(t, c.panes, c.err)
+			t.Setenv("CLAUDECODE", "1")
+			t.Setenv("TMUX_PANE", "%5")
+			if got := currentActor(st); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+// An agent's actor is read once per store: one ps and one tmux list-panes
+// per command.
+func TestAnAgentsActorIsReadOnce(t *testing.T) {
+	st := actorStore(t)
+	other := taskNamed(t, st, "other")
+	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
+	lists := 0
+	listed := listPanes
+	listPanes = func() ([]tmux.Pane, error) { lists++; return listed() }
+	t.Setenv("CLAUDECODE", "1")
+	first := currentActor(st)
+	if second := currentActor(st); !reflect.DeepEqual(first, second) || first.TaskID != other {
+		t.Errorf("currentActor() = %+v, then %+v; want other's twice", first, second)
+	}
+	if lists != 1 {
+		t.Errorf("tmux listed panes %d times, want once", lists)
 	}
 }
 
@@ -107,8 +189,33 @@ func TestActorTaskIsThePanesSessionName(t *testing.T) {
 	fakeTags(t, map[string]string{"%5": fakePane(1)}, map[string]string{"%5": other})
 	t.Setenv("CLAUDECODE", "")
 	t.Setenv("TMUX_PANE", "%5")
-	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", TaskID: other, Pane: fakePane(1)}); got != want {
+	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", TaskID: other, Pane: fakePane(1)}); !reflect.DeepEqual(got, want) {
 		t.Errorf("currentActor() = %+v, want %+v", got, want)
+	}
+}
+
+func TestActingPaneIsTheNearestPaneAncestor(t *testing.T) {
+	chain := map[int]int{500: 400, 400: 300, 300: 1}
+	p3, p4 := tmux.Pane{ID: "%3", PID: 300}, tmux.Pane{ID: "%4", PID: 400}
+	for _, c := range []struct {
+		name    string
+		self    int
+		parents map[int]int
+		panes   []tmux.Pane
+		want    string // "" for none
+	}{
+		{"a process under two panes", 500, chain, []tmux.Pane{p3, p4}, "%4"},
+		{"a pane's own process", 400, chain, []tmux.Pane{p3, p4}, "%4"},
+		{"one pane up the chain", 500, chain, []tmux.Pane{p3}, "%3"},
+		{"no pane on the chain", 500, chain, []tmux.Pane{{ID: "%9", PID: 900}}, ""},
+		{"a process its own parent", 500, map[int]int{500: 500}, []tmux.Pane{p3, p4}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := actingPane(c.self, c.parents, c.panes)
+			if want := c.want != ""; ok != want || got.ID != c.want {
+				t.Errorf("actingPane(%d) = %q, %v; want %q, %v", c.self, got.ID, ok, c.want, want)
+			}
+		})
 	}
 }
 
@@ -160,7 +267,7 @@ func TestEventsOutliveTheTask(t *testing.T) {
 	if len(created) != 1 {
 		t.Fatalf("task_created events for feat = %+v, want 1", created)
 	}
-	if want := (actor.Actor{Kind: "user"}); created[0].Actor != want {
+	if want := (actor.Actor{Kind: "user"}); !reflect.DeepEqual(created[0].Actor, want) {
 		t.Errorf("actor = %+v, want %+v", created[0].Actor, want)
 	}
 	if created[0].TaskID == "" {
@@ -177,7 +284,7 @@ func TestEventsOutliveTheTask(t *testing.T) {
 }
 
 func TestAnAgentsAddIsRecordedAsTheAgents(t *testing.T) {
-	s := newSandbox(t, agentAndShell)
+	s := newSandbox(t, agentShell)
 	s.repo("backend")
 	s.repo("frontend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "other", "--no-attach"); err != nil {
@@ -190,14 +297,14 @@ func TestAnAgentsAddIsRecordedAsTheAgents(t *testing.T) {
 	}
 
 	// As other's agent would run it from its pane.
-	if out, err := s.wispWith([]string{"CLAUDECODE=1", "TMUX_PANE=" + pane}, s.path("src/frontend"), "add", "feat", "--no-attach"); err != nil {
+	if out, err := s.asAgentIn(pane, s.path("src/frontend"), nil, "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add feat: %v\n%s", err, out)
 	}
 
 	want := actor.Actor{Kind: "agent", Task: "other", Pane: wsPane}
 	for _, kind := range []string{eventlog.TaskCreated, eventlog.WorktreeAdded} {
 		got := s.events(kind, "feat", "")
-		if len(got) != 1 || got[0].Actor != want {
+		if len(got) != 1 || !reflect.DeepEqual(got[0].Actor, want) {
 			t.Errorf("%s events for feat = %+v, want one by %+v", kind, got, want)
 		}
 	}

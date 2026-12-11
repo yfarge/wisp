@@ -396,7 +396,7 @@ func TestMigrateIsRefusedForAgents(t *testing.T) {
 	old := s.oldLone("backend", "feat")
 
 	for _, args := range [][]string{{"migrate"}, {"migrate", "--yes"}} {
-		out, err := s.asAgent("", s.home, args...)
+		out, err := s.asAgent(s.home, args...)
 		if err == nil || !strings.Contains(out, "agents can't") || !strings.Contains(out, "ask the user") {
 			t.Errorf("an agent's wisp %v: err = %v, want a refusal\n%s", args, err, out)
 		}

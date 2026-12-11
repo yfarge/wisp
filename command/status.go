@@ -601,23 +601,6 @@ func claudeAgents() ([]claude.Agent, bool) {
 	return agents, err == nil
 }
 
-func processParents() map[int]int {
-	out, err := process.Table()
-	m := map[int]int{}
-	if err != nil {
-		return m
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) == 2 {
-			pid, _ := strconv.Atoi(f[0])
-			ppid, _ := strconv.Atoi(f[1])
-			m[pid] = ppid
-		}
-	}
-	return m
-}
-
 // RunJump is `wisp jump` (prefix + N): switch to the pane waiting longest.
 func RunJump(args []string) {
 	st, err := quietStore()

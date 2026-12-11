@@ -12,12 +12,12 @@ import (
 // the given transcript.
 func titleSandbox(t *testing.T, transcript string) (*sandbox, string) {
 	t.Helper()
-	s := newSandbox(t, "")
+	s := newSandbox(t, agentShell)
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("feat", "backend:terminal")
+	pane := s.pane("feat", "agent")
 	s.write("c.jsonl", transcript)
 	s.claudeHook(pane, "SessionStart", `"source":"startup"`)
 	return s, pane
@@ -62,7 +62,7 @@ func sessionTitle(t *testing.T, answer string) string {
 func TestAnAgentNamesItsConversationOnTheUsersNextMessage(t *testing.T) {
 	s, pane := titleSandbox(t, `{"type":"ai-title","aiTitle":"Wayfinder map"}`+"\n")
 
-	out, err := s.asAgent(pane, s.home, "title", "Notification layout")
+	out, err := s.asAgentIn(pane, s.home, nil, "title", "Notification layout")
 	if err != nil || !strings.Contains(out, "next message") {
 		t.Fatalf("wisp title: %v\n%s", err, out)
 	}
@@ -83,7 +83,7 @@ func TestAnAgentsNameReplacesARename(t *testing.T) {
 	s, pane := titleSandbox(t, `{"type":"custom-title","customTitle":"fix-redis-flag-server-setup"}`+"\n")
 	s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`) // the first message's reminder
 
-	out, err := s.asAgent(pane, s.home, "title", "Notification layout")
+	out, err := s.asAgentIn(pane, s.home, nil, "title", "Notification layout")
 	if err != nil || !strings.Contains(out, "next message") {
 		t.Fatalf("wisp title: %v\n%s", err, out)
 	}
@@ -124,7 +124,7 @@ func TestWispRemindsTheAgentToNameItsConversation(t *testing.T) {
 		t.Errorf("reminded twice: %s", again)
 	}
 
-	if out, err := s.asAgent(pane, s.home, "about", "feat", "Fix export timeouts · exploring"); err != nil {
+	if out, err := s.asAgentIn(pane, s.home, nil, "about", "feat", "Fix export timeouts · exploring"); err != nil {
 		t.Fatalf("wisp about: %v\n%s", err, out)
 	}
 	changed := reminder(t, s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`))
@@ -132,7 +132,7 @@ func TestWispRemindsTheAgentToNameItsConversation(t *testing.T) {
 		t.Errorf("the reminder after the goal changed: %q", changed)
 	}
 
-	if out, err := s.asAgent(pane, s.home, "about", "feat", "Fix export timeouts · PR open"); err != nil {
+	if out, err := s.asAgentIn(pane, s.home, nil, "about", "feat", "Fix export timeouts · PR open"); err != nil {
 		t.Fatalf("wisp about: %v\n%s", err, out)
 	}
 	if again := s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`); again != "" {
@@ -147,7 +147,7 @@ func TestOnlyAnAgentInATaskNamesItsConversation(t *testing.T) {
 	if out, err := s.wisp(s.home, "title", "Mine"); err == nil || !strings.Contains(out, "/rename") {
 		t.Errorf("the user ran wisp title: %v\n%s", err, out)
 	}
-	if out, err := s.asAgent("", s.home, "title", "Mine"); err == nil {
+	if out, err := s.asAgent(s.home, "title", "Mine"); err == nil {
 		t.Errorf("an agent outside a task's pane ran wisp title: %s", out)
 	}
 }

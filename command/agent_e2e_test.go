@@ -10,17 +10,21 @@ import (
 )
 
 // These run wisp as Claude Code would run it for an agent: with
-// CLAUDECODE=1 and, for an agent with a task of its own, the TMUX_PANE of
-// its pane.
+// CLAUDECODE=1. An agent with a task of its own runs in its task's pane
+// (asAgentIn), as its task comes from the pane its process runs under.
 
-// asAgent runs wisp as an agent; pane is its tmux pane, "" for an agent
-// that isn't in a task's pane.
-func (s *sandbox) asAgent(pane, dir string, args ...string) (string, error) {
-	env := []string{"CLAUDECODE=1"}
-	if pane != "" {
-		env = append(env, "TMUX_PANE="+pane)
+// asAgent runs wisp, from dir, as an agent that isn't in any pane.
+func (s *sandbox) asAgent(dir string, args ...string) (string, error) {
+	return s.wispWith([]string{"CLAUDECODE=1"}, dir, args...)
+}
+
+// asAgentOf runs wisp as the agent in pane, from dir; pane "" is an agent
+// that isn't in any pane.
+func (s *sandbox) asAgentOf(pane, dir string, args ...string) (string, error) {
+	if pane == "" {
+		return s.asAgent(dir, args...)
 	}
-	return s.wispWith(env, dir, args...)
+	return s.asAgentIn(pane, dir, nil, args...)
 }
 
 func TestAnAgentsAddNeverSwitchesTheClient(t *testing.T) {
@@ -52,7 +56,7 @@ func TestAgentsCantArchiveRemoveRenameResumeOrPick(t *testing.T) {
 		{"resume", "--all", "--no-attach"},
 		{"pick"},
 	} {
-		out, err := s.asAgent("", s.home, args...)
+		out, err := s.asAgent(s.home, args...)
 		if err == nil || !strings.Contains(out, "agents can't") || !strings.Contains(out, "ask the user") {
 			t.Errorf("an agent's wisp %v: err = %v, want a refusal saying agents can't\n%s", args, err, out)
 		}
@@ -66,14 +70,14 @@ func TestAgentsCantArchiveRemoveRenameResumeOrPick(t *testing.T) {
 }
 
 func TestAnAgentCanRemoveOnlyAWorktreeItAdded(t *testing.T) {
-	s := newSandbox(t, agentAndShell)
+	s := newSandbox(t, agentShell)
 	s.repo("backend")
 	s.repo("frontend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	agent := s.pane("feat", "agent")
-	if out, err := s.asAgent(agent, s.path("src/frontend"), "add", "feat", "--repos", "frontend"); err != nil {
+	if out, err := s.asAgentIn(agent, s.path("src/frontend"), nil, "add", "feat", "--repos", "frontend"); err != nil {
 		t.Fatalf("the agent's wisp add --repos frontend: %v\n%s", err, out)
 	}
 	backend, frontend := s.path("worktrees/feat/backend"), s.path("worktrees/feat/frontend")
@@ -90,7 +94,7 @@ func TestAnAgentCanRemoveOnlyAWorktreeItAdded(t *testing.T) {
 		{"its own worktree, forced", agent, []string{"remove", "--force", "feat/frontend"}},
 		{"another agent's worktree", "", []string{"remove", "feat/frontend"}},
 	} {
-		if out, err := s.asAgent(c.pane, s.home, c.args...); err == nil {
+		if out, err := s.asAgentOf(c.pane, s.home, c.args...); err == nil {
 			t.Errorf("%s: an agent's wisp %v succeeded, want a refusal\n%s", c.name, c.args, out)
 		}
 	}
@@ -98,7 +102,7 @@ func TestAnAgentCanRemoveOnlyAWorktreeItAdded(t *testing.T) {
 		t.Fatal("a refused remove removed a worktree")
 	}
 
-	if out, err := s.asAgent(agent, s.home, "remove", "feat/frontend"); err != nil {
+	if out, err := s.asAgentIn(agent, s.home, nil, "remove", "feat/frontend"); err != nil {
 		t.Fatalf("the agent's wisp remove feat/frontend: %v\n%s", err, out)
 	}
 	if s.hasRecord(frontend) {
@@ -110,7 +114,7 @@ func TestAnAgentCanRemoveOnlyAWorktreeItAdded(t *testing.T) {
 }
 
 func TestAnAgentCantAddIntoAnotherExistingTask(t *testing.T) {
-	s := newSandbox(t, agentAndShell)
+	s := newSandbox(t, agentShell)
 	s.repo("backend")
 	s.repo("frontend")
 	for _, args := range [][]string{
@@ -124,7 +128,7 @@ func TestAnAgentCantAddIntoAnotherExistingTask(t *testing.T) {
 	}
 
 	for _, pane := range []string{"", s.pane("other", "agent")} {
-		out, err := s.asAgent(pane, s.path("src/frontend"), "add", "ENG-5", "--no-attach")
+		out, err := s.asAgentOf(pane, s.path("src/frontend"), "add", "ENG-5", "--no-attach")
 		if err == nil || !strings.Contains(out, "ENG-5 already exists; ask the user") {
 			t.Errorf("an agent's wisp add ENG-5 (pane %q): err = %v, want ENG-5 already exists; ask the user\n%s", pane, err, out)
 		}
@@ -140,7 +144,7 @@ func TestAnAgentCantAddIntoAnotherExistingTask(t *testing.T) {
 func TestAnAgentsAddSaysWhatToDoNext(t *testing.T) {
 	s := newSandbox(t, "setup = [\"true\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.repo("frontend")
-	out, err := s.asAgent("", s.path("src/frontend"), "add", "feat")
+	out, err := s.asAgent(s.path("src/frontend"), "add", "feat")
 	if err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
@@ -166,7 +170,7 @@ func TestWindowsOpenedByAnAgentDontCountAsTheAgent(t *testing.T) {
 			s := newSandbox(t, twoShells)
 			s.repo("backend")
 			c.server(s)
-			if out, err := s.asAgent("", s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+			if out, err := s.asAgent(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 				t.Fatalf("wisp add: %v\n%s", err, out)
 			}
 			// The session's first window and one opened in it after.
@@ -214,14 +218,14 @@ func (s *sandbox) noClaudeCode(session string, windows ...string) {
 // Removing a task's last worktree removes the task, which is the user's
 // call, even when the agent added that worktree.
 func TestAnAgentCantRemoveItsTasksLastWorktree(t *testing.T) {
-	s := newSandbox(t, agentAndShell)
+	s := newSandbox(t, agentShell)
 	s.repo("backend")
 	s.repo("frontend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	agent := s.pane("feat", "agent")
-	if out, err := s.asAgent(agent, s.path("src/frontend"), "add", "feat", "--repos", "frontend"); err != nil {
+	if out, err := s.asAgentIn(agent, s.path("src/frontend"), nil, "add", "feat", "--repos", "frontend"); err != nil {
 		t.Fatalf("the agent's wisp add --repos frontend: %v\n%s", err, out)
 	}
 	if out, err := s.wisp(s.home, "remove", "feat/backend"); err != nil {
@@ -229,7 +233,7 @@ func TestAnAgentCantRemoveItsTasksLastWorktree(t *testing.T) {
 	}
 	frontend := s.path("worktrees/feat/frontend")
 
-	out, err := s.asAgent(agent, s.home, "remove", "feat/frontend")
+	out, err := s.asAgentIn(agent, s.home, nil, "remove", "feat/frontend")
 	if err == nil || !strings.Contains(out, "agents can't") {
 		t.Errorf("an agent's wisp remove feat/frontend: err = %v, want a refusal saying agents can't\n%s", err, out)
 	}
@@ -250,10 +254,12 @@ func TestAnAgentCantRemoveItsTasksLastWorktree(t *testing.T) {
 // back.
 func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
 	s := newSandbox(t, "")
-	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+agentAndShell)
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+agentShell)
 	s.repo("backend")
 	s.repo("frontend")
-	s.write("src/frontend/.git/hooks/post-checkout", "#!/bin/sh\ntest -e $HOME/archive-now && rm $HOME/archive-now && env -u CLAUDECODE -u TMUX_PANE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE "+s.bin+" archive feat; true\n")
+	// The hook runs under the agent's pane; the user's archive is made as
+	// from outside tmux, so it stops the session rather than switch a client.
+	s.write("src/frontend/.git/hooks/post-checkout", "#!/bin/sh\ntest -e $HOME/archive-now && rm $HOME/archive-now && env -u CLAUDECODE -u TMUX -u TMUX_PANE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE "+s.bin+" archive feat; true\n")
 	if err := os.Chmod(s.path("src/frontend/.git/hooks/post-checkout"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +269,7 @@ func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
 	pane := s.pane("feat", "agent")
 	s.write("archive-now", "")
 
-	out, err := s.asAgent(pane, s.path("worktrees/feat"), "add", "--repos", "frontend")
+	out, err := s.asAgentIn(pane, s.path("worktrees/feat"), nil, "add", "--repos", "frontend")
 	if err != nil {
 		t.Fatalf("the agent's add: %v\n%s", err, out)
 	}
