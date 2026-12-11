@@ -273,23 +273,27 @@ Until you do, each time the config loads, wisp warns on stderr:
 
 Each worktree gets a **number** at its first setup: the lowest one free, kept until `wisp remove`. `wisp` passes it as `WISP_NUMBER` to setup, teardown, the rename hook and the tmux session, and `wisp info` shows it. Nothing else about ports or databases is built into `wisp`: per-repo setup scripts turn the number into them.
 
-`scripts/setup/` has Acme's, to copy to `~/.config/wisp/scripts/`. They give each worktree a block of 10 ports at `20000 + 10 × number` (API +0, consumer +1, Vite +2, Storybook +3), written to its untracked `mise.local.toml`:
-- `backend.sh` clones the task's database `appdb_<task id>` (from `WISP_TASK_DISPLAY_ID`, so a task rename never touches it) from `appdb_template`, migrates it to the branch, and sets `APP_DEV_NO_ASYNC=true` so only the main checkout runs background work.
-- `backend-remove.sh` drops that database, as teardown.
-- `backend-rename.sh` renames it to the new name and runs `backend.sh` again, as an `after-worktree-rename` hook.
-- `frontend.sh` sets the Vite and Storybook ports and the backend URL in the same block. Start Vite with `pnpm exec vite --port $WISP_VITE_PORT --strictPort`.
-- `refresh-template.sh` copies `appdb` to `appdb_template`. Run it by hand, with the main checkout's backend stopped.
+Keep the scripts outside the repo, such as in `~/.config/wisp/scripts/`, and have them write what they choose to the worktree's untracked `mise.local.toml`, where the dev server and the agents read it. A common scheme gives each worktree a block of 10 ports at `20000 + 10 × number`, and its own Postgres database, cloned from a template and named by `WISP_TASK_DISPLAY_ID` so a task rename never touches it:
+
+```bash
+#!/usr/bin/env bash
+# backend.sh: a worktree's ports and its own database.
+set -euo pipefail
+base=$((20000 + 10 * WISP_NUMBER))
+db="appdb_$WISP_TASK_DISPLAY_ID"
+if [ "$(psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'")" != 1 ]; then
+	psql -d postgres -c "CREATE DATABASE \"$db\" TEMPLATE appdb_template"
+fi
+printf '[env]\nPORT = "%s"\nDATABASE_NAME = "%s"\n' "$base" "$db" >"$WISP_WORKTREE_PATH/mise.local.toml"
+```
+
+A teardown script drops the database, with `DROP DATABASE IF EXISTS ... WITH (FORCE)`:
 
 ```toml
 [repos."github.com/acme/backend"]
-setup    = ["pnpm install", "pnpm --filter @acme/backend run setup:cert", "~/.config/wisp/scripts/backend.sh"]
+setup    = ["pnpm install", "~/.config/wisp/scripts/backend.sh"]
 teardown = ["~/.config/wisp/scripts/backend-remove.sh"]
-
-[repos."github.com/acme/backend".hooks]
-after-worktree-rename = ["~/.config/wisp/scripts/backend-rename.sh"]
 ```
-
-Two backends at once also need the backend to take its port from `APP_PORT`, and the frontend its API URL from `VITE_APP_DEV_API_URL`; until then a worktree's frontend runs against the main checkout's backend.
 
 ## Daemon
 
