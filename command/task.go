@@ -222,19 +222,9 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		opt.NoAttach = true // an agent's add never takes over your screen
 	}
 
-	t, err := findTask(st, name)
+	t, err := settledTask(st, by, name)
 	if err != nil {
 		return err
-	}
-	if t == nil {
-		// An add of this name cut short before its records is finished
-		// first, and may have made the task.
-		if err := meetAddOfName(st, by, name); err != nil {
-			return err
-		}
-		if t, err = findTask(st, name); err != nil {
-			return err
-		}
 	}
 	var members []*task.Worktree
 	newTask := false
@@ -377,13 +367,13 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 			Path: rp.Path, TaskName: name, Folder: folder, InTask: true}
 		runs[worktrees[i]] = res.SetupRuns[rp.RepoName]
 	}
-	if agent && !newTask && !tmux.SessionExists(name) {
+	if res.KeptStopped {
 		// The agent's task was stopped, before the add or while it ran,
 		// as when the user archives it. An agent's add doesn't bring it
 		// back; the new worktree is kept, archived when the task is, with
 		// a setup that never ran, so resume sets it up.
 		what := "its session stopped meanwhile"
-		if res.Archived || addedArchived(st, in) {
+		if res.Archived {
 			what = "it was archived meanwhile, and the new worktree is archived with it"
 		}
 		for _, w := range worktrees {
@@ -403,21 +393,6 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 	return nil
 }
 
-// addedArchived reports whether the worktrees in's add made are archived,
-// as an agent's add to a task archived meanwhile leaves them.
-func addedArchived(st *sqlite.Store, in add.Input) bool {
-	added, err := addedWorktrees(st, in)
-	if err != nil || len(added) == 0 {
-		return false
-	}
-	for _, w := range added {
-		if !w.Archived {
-			return false
-		}
-	}
-	return true
-}
-
 // checkoutFailed is a failed add's error, err: a checkout's, as git gave
 // it, names the repo whose worktree couldn't be made, as wisp add always
 // has. The failed activity keeps its error, undone or not.
@@ -432,6 +407,42 @@ func checkoutFailed(r run.Run, err error) error {
 		}
 	}
 	return err
+}
+
+// settledTask is the task called name, nil for none, once no unfinished
+// run holds it: wisp add plans from the task as it is, so a run cut short
+// is finished first, and a parked or busy one is the error, as Start would
+// meet it (Decisions 12, 14 and 29). An agent is refused a task outside
+// its scope first, as it may not finish or wait on a run there.
+func settledTask(st *sqlite.Store, by actor.Actor, name string) (*task.Task, error) {
+	t, err := findTask(st, name)
+	if err != nil {
+		return nil, err
+	}
+	if t == nil {
+		// An add of this name cut short before its records is finished
+		// first, and may have made the task.
+		err = meetAddOfName(st, by, name)
+	} else if err = refuseAgent(by, "task", "add-repo", policycheck.Facts{Task: string(t.ID)}); err == nil {
+		err = meetTaskHolder(st, by, t.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return findTask(st, name)
+}
+
+// meetTaskHolder meets the unfinished run that holds the task id, if any
+// (meetHolder): its lock key is the task's id.
+func meetTaskHolder(st *sqlite.Store, by actor.Actor, id task.ID) error {
+	unfinished, err := run.Unfinished(st.DB)
+	if err != nil {
+		return err
+	}
+	if h, ok := unfinished[id.Qid()]; ok {
+		return meetHolder(by, h)
+	}
+	return nil
 }
 
 // meetAddOfName is Decisions 12 and 14 for an add of a task that doesn't

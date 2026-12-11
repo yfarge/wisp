@@ -14,6 +14,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/tmux"
 )
 
@@ -150,5 +151,141 @@ func TestANewTasksUndoParksOnASessionWithOnlyItsName(t *testing.T) {
 	}
 	if got, want := windowsOf(t, "X"), []string{"mine"}; !slices.Equal(got, want) {
 		t.Errorf("your session X has windows %q, want %q: it keeps running", got, want)
+	}
+}
+
+// archiveMeanwhile is you archiving the task p, made by an earlier add,
+// once an add to it is planned: its worktrees are archived and its
+// session stopped.
+func (r *rig) archiveMeanwhile(p Input) {
+	r.t.Helper()
+	if err := worktree.SetArchived(r.st.DB, worktreeIDs(p), true); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := tmux.KillSession(p.Name); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// archived reports whether the worktree id is archived.
+func (r *rig) archived(id worktree.ID) bool {
+	r.t.Helper()
+	return r.count("SELECT archived FROM worktree WHERE id = ?", string(id)) == 1
+}
+
+func failAt(step string) func(_, name string) error {
+	return func(_, name string) error {
+		if name == step {
+			return errs.New(errs.Conflict, "failpoint: add/%s found a conflict", step)
+		}
+		return nil
+	}
+}
+
+// Your add to a task whose session stopped while it ran (you archived
+// it) brings the task back, as resume does, and opens the new repo's
+// windows in it. Undone, it stops the session again and archives the
+// task again, as it found it.
+func TestYourJoinToATaskStoppedMeanwhileBringsItBack(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("undone %t", fail), func(t *testing.T) {
+			tmuxServer(t)
+			r := newRig(t)
+			r.f.tmux = true
+			p := r.made(r.newTask("P", "backend"))
+			in := r.join(p, "frontend")
+			in.Repos[0].HasSetup = true
+			r.archiveMeanwhile(p)
+			if fail {
+				r.fail = failAt("setup_window:frontend")
+			}
+
+			got, err := r.add(asUser, in)
+			backend := p.Repos[0].WorktreeID
+			if fail {
+				if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed {
+					t.Fatalf("add = %v, state %s, reason %q; want the failpoint's conflict, failed", err, got.State, got.Reason)
+				}
+				if name := session.Tagged(p.TaskID.Qid()); name != "" {
+					t.Errorf("P's session %s still runs, want it stopped again", name)
+				}
+				if !r.archived(backend) {
+					t.Error("P's backend isn't archived, want it archived again")
+				}
+				return
+			}
+			if err != nil || got.State != run.Completed {
+				t.Fatalf("add = %v, state %s; want completed", err, got.State)
+			}
+			if !slices.Contains(r.f.calls, "resume as user") {
+				t.Errorf("calls %q, want P resumed", r.f.calls)
+			}
+			if got, want := windowsOf(t, "P"), []string{"agent", "frontend:terminal"}; !slices.Equal(got, want) {
+				t.Errorf("P's windows = %q, want %q", got, want)
+			}
+			if r.archived(backend) {
+				t.Error("P's backend is still archived")
+			}
+			if res, err := ResultOf(got); err != nil || res.KeptStopped {
+				t.Errorf("ResultOf = %+v, %v; want the task not kept stopped", res, err)
+			}
+		})
+	}
+}
+
+// An agent's add to its task whose session stopped while it ran keeps the
+// task stopped, as keep_stopped does: no windows, no setup window, and the
+// new worktree archived with the task. Undone, nothing is left of it, and
+// the task stays archived.
+func TestAnAgentsJoinToATaskStoppedMeanwhileKeepsItStopped(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("undone %t", fail), func(t *testing.T) {
+			tmuxServer(t)
+			r := newRig(t)
+			r.f.tmux = true
+			p := r.made(r.newTask("P", "backend"))
+			by := actor.Actor{Kind: actor.Agent, Task: "P", TaskID: string(p.TaskID), Pane: "qid::pane:p"}
+			in := r.join(p, "frontend")
+			in.Agent = true
+			in.Repos[0].HasSetup = true
+			r.archiveMeanwhile(p)
+			if fail {
+				r.fail = failAt("setup_window:frontend")
+			}
+			before := len(r.f.calls)
+
+			got, err := r.add(by, in)
+			if fail {
+				if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed {
+					t.Fatalf("add = %v, state %s, reason %q; want the failpoint's conflict, failed", err, got.State, got.Reason)
+				}
+				for _, a := range got.Activities {
+					if a.Name == "windows" && a.State != activity.Undone {
+						t.Errorf("windows is %s, want undone", a.State)
+					}
+				}
+			} else {
+				if err != nil || got.State != run.Completed {
+					t.Fatalf("add = %v, state %s; want completed", err, got.State)
+				}
+				if !r.archived(in.Repos[0].WorktreeID) {
+					t.Error("the new worktree isn't archived with the task")
+				}
+				if res, err := ResultOf(got); err != nil || !res.KeptStopped || !res.Archived {
+					t.Errorf("ResultOf = %+v, %v; want kept stopped, archived", res, err)
+				}
+			}
+			for _, c := range r.f.calls[before:] {
+				if strings.HasPrefix(c, "open") || strings.HasPrefix(c, "resume") {
+					t.Errorf("the agent's add called %q: it brought the task back or opened windows", c)
+				}
+			}
+			if name := session.Tagged(p.TaskID.Qid()); name != "" || tmux.SessionExists("P") {
+				t.Errorf("P's session runs (%q), want it kept stopped", name)
+			}
+			if !r.archived(p.Repos[0].WorktreeID) {
+				t.Error("P's backend isn't archived")
+			}
+		})
 	}
 }

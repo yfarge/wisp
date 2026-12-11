@@ -90,7 +90,7 @@ func TestAMalformedFailpointIsAnError(t *testing.T) {
 	}})
 	run := r.start("test/steps", steps("one"))
 	_, err := r.execute(run.ID)
-	want := failVar + "=test/steps/one: want <workflow>/<activity>=<fail|conflict|pause>"
+	want := failVar + "=test/steps/one: want <workflow>/<activity>=<fail|conflict|pause|die>"
 	if errs.CodeOf(err) != errs.Internal || err.Error() != want {
 		t.Errorf("Execute = %v (ran %v), want the internal error %q", err, ran, want)
 	}

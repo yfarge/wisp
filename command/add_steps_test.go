@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,10 +16,11 @@ import (
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
 )
 
 // Every add step wisp's command fills checks the policy first (Decision
-// 16): with no caller it does nothing and returns ErrNoCaller.
+// 15): with no caller it does nothing and returns ErrNoCaller.
 func TestEveryAddStepChecksThePolicy(t *testing.T) {
 	st, cfg := storeAndConfig(t)
 	s := addSteps(st, cfg)
@@ -36,6 +38,9 @@ func TestEveryAddStepChecksThePolicy(t *testing.T) {
 		"OpenRepoWindows": func() error { return s.OpenRepoWindows(ctx, in, "backend", 1) },
 		"ResumeSession":   func() error { return s.ResumeSession(ctx, in.TaskID) },
 		"OpenSetupWindow": func() error { return s.OpenSetupWindow(ctx, in, "backend", 1) },
+		"InTx": func() error {
+			return s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error { return os.MkdirAll(folder, 0o755) })
+		},
 	} {
 		if err := step(); !errors.Is(err, policycheck.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", name, err)

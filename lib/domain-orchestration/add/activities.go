@@ -19,6 +19,7 @@ import (
 	"wisp/lib/domain-task/skills"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
 )
 
 // Each activity's Do and Undo checks the policy first, as the run's
@@ -519,9 +520,8 @@ type keptOutput struct {
 
 // keepStopped is an agent's add to a stopped task: the task stays as it
 // is, and the new worktrees are archived when it is (every worktree it
-// had before is), in the run's transaction. An agent may not archive a
-// task, so this archives only what the add added (task.SetAddedArchivedIn,
-// under task/add-repo). Its undo brings them back.
+// had before is), in the run's transaction (keepStoppedIn). Its undo
+// brings them back.
 func keepStopped() activity.Def {
 	return activity.Def{
 		Kind: activity.Local,
@@ -530,25 +530,14 @@ func keepStopped() activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			in := a.In
-			if err := mayAdd(ctx, in); err != nil {
+			if err := mayAdd(ctx, a.In); err != nil {
 				return nil, err
 			}
-			rows, err := worktree.ForIDs(c.Tx, in.Existing)
+			archived, err := keepStoppedIn(ctx, c.Tx, a.In)
 			if err != nil {
 				return nil, err
 			}
-			var had []worktree.Worktree
-			for _, w := range rows {
-				had = append(had, w)
-			}
-			if !task.Archived(had) {
-				return keptOutput{}, nil
-			}
-			if err := task.SetAddedArchivedIn(ctx, c.Tx, in.TaskID, worktreeIDs(in), true); err != nil {
-				return nil, err
-			}
-			return keptOutput{Archived: true}, nil
+			return keptOutput{Archived: archived}, nil
 		},
 		Undo: func(ctx context.Context, c activity.Call) error {
 			a, err := argsOf(c)
@@ -562,6 +551,37 @@ func keepStopped() activity.Def {
 			return task.SetAddedArchivedIn(ctx, c.Tx, a.In.TaskID, worktreeIDs(a.In), false)
 		},
 	}
+}
+
+// keepStoppedIn is what an agent's add to a stopped task does, in tx,
+// whether it found the task stopped when planned (keep_stopped) or while
+// it ran (windows): it archives the new worktrees when every worktree the
+// task had before is archived, and says whether it did. An agent may not
+// archive a task, so this archives only what the add added
+// (task.SetAddedArchivedIn, under task/add-repo).
+func keepStoppedIn(ctx context.Context, tx sqlite.Tx, in Input) (bool, error) {
+	archived, err := wasArchived(tx, in)
+	if err != nil || !archived {
+		return false, err
+	}
+	if err := task.SetAddedArchivedIn(ctx, tx, in.TaskID, worktreeIDs(in), true); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// wasArchived reports whether every worktree the task had before the add
+// is archived: the task is.
+func wasArchived(tx sqlite.Tx, in Input) (bool, error) {
+	rows, err := worktree.ForIDs(tx, in.Existing)
+	if err != nil {
+		return false, err
+	}
+	var had []worktree.Worktree
+	for _, w := range rows {
+		had = append(had, w)
+	}
+	return task.Archived(had), nil
 }
 
 // setupOutput is the setup run setup recorded, and whether it gave the
@@ -634,13 +654,33 @@ func setupRuns(c activity.Call, in Input) (map[string]int64, error) {
 	return out, nil
 }
 
+// windowsOutput is what windows did besides opening windows, for a task
+// joined whose session stopped while the add ran: your add resumed it
+// (Resumed; WasArchived says the task was archived), or an agent's kept it
+// stopped (Kept; Archived says the new worktrees were archived with it).
+type windowsOutput struct {
+	Resumed     bool `json:"resumed,omitempty"`
+	WasArchived bool `json:"was_archived,omitempty"`
+	Kept        bool `json:"kept,omitempty"`
+	Archived    bool `json:"archived,omitempty"`
+}
+
 // windows opens a new task's session (Steps.OpenSession), or each new
 // repo's windows in the task's session (Steps.OpenRepoWindows). Its probe
 // asks tmux (windowsOpen). The task's session is the one tagged with its
-// id (session.Tagged), which OpenSession tags. Its undo stops that session
-// for a new task, or closes each new repo's windows in it for a task
-// joined (session.CloseRepoWindows). A session that only has the task's
-// name may not be wisp's: the undo leaves it, and its windows, alone.
+// id (session.Tagged), which OpenSession tags.
+//
+// A task joined may have stopped since the add was planned, as when you
+// archive it. Then an agent's add keeps it stopped, as keep_stopped does
+// (keepStoppedIn), and opens no windows; your add brings it back, as
+// resume does (Steps.ResumeSession), and opens the windows in it. Its
+// output says which.
+//
+// Its undo stops the session for a new task; for a task joined it closes
+// each new repo's windows in it (session.CloseRepoWindows), or stops the
+// session it resumed and archives the task again if it was, or brings
+// back the worktrees it archived. A session that only has the task's name
+// may not be wisp's: the undo leaves it, and its windows, alone.
 func windows(s Steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -660,12 +700,43 @@ func windows(s Steps) activity.Def {
 			if in.New {
 				return nil, s.OpenSession(ctx, in, setups)
 			}
+			var out windowsOutput
+			if session.IsRunning(in.TaskID.Qid(), in.Name) == probe.NotHappened {
+				if in.Agent {
+					err := s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error {
+						archived, err := keepStoppedIn(ctx, tx, in)
+						out = windowsOutput{Kept: true, Archived: archived}
+						return err
+					})
+					if err != nil {
+						return nil, err
+					}
+					return out, nil
+				}
+				if err := s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error {
+					was, err := wasArchived(tx, in)
+					out = windowsOutput{Resumed: true, WasArchived: was}
+					return err
+				}); err != nil {
+					return nil, err
+				}
+				if err := s.ResumeSession(ctx, in.TaskID); err != nil {
+					return nil, errors.Join(err, unresume(ctx, s, in, out))
+				}
+			}
 			for _, rp := range in.Repos {
 				if err := s.OpenRepoWindows(ctx, in, rp.RepoName, setups[rp.RepoName]); err != nil {
+					// A try again starts from the task as it found it.
+					if out.Resumed {
+						err = errors.Join(err, unresume(ctx, s, in, out))
+					}
 					return nil, err
 				}
 			}
-			return nil, nil
+			if out == (windowsOutput{}) {
+				return nil, nil
+			}
+			return out, nil
 		},
 		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
 			a, err := argsOf(c)
@@ -682,6 +753,20 @@ func windows(s Steps) activity.Def {
 			in := a.In
 			if in.New {
 				return session.Stop(ctx, in.TaskID.Qid())
+			}
+			out, _, err := outputOf[windowsOutput](c, "windows")
+			if err != nil {
+				return err
+			}
+			switch {
+			case out.Kept && out.Archived:
+				return s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error {
+					return task.SetAddedArchivedIn(ctx, tx, in.TaskID, worktreeIDs(in), false)
+				})
+			case out.Kept:
+				return nil
+			case out.Resumed:
+				return unresume(ctx, s, in, out)
 			}
 			recs, _, err := outputOf[recordsOutput](c, "records")
 			if err != nil {
@@ -701,6 +786,18 @@ func windows(s Steps) activity.Def {
 			return errors.Join(failed...)
 		},
 	}
+}
+
+// unresume undoes windows' resume of your stopped task: it stops the
+// session tagged with the task, and archives the task again if it was.
+func unresume(ctx context.Context, s Steps, in Input, out windowsOutput) error {
+	if err := session.Stop(ctx, in.TaskID.Qid()); err != nil {
+		return err
+	}
+	if !out.WasArchived {
+		return nil
+	}
+	return s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error { return task.SetArchivedIn(ctx, tx, in.TaskID, true) })
 }
 
 // windowsOpen is windows' probe: whether the task's session, the one
@@ -762,6 +859,9 @@ func setupWindow(s Steps) activity.Def {
 			rp, err := a.repo()
 			if err != nil {
 				return nil, err
+			}
+			if w, _, err := outputOf[windowsOutput](c, "windows"); err != nil || w.Kept {
+				return nil, err // kept stopped: your wisp resume runs the setup
 			}
 			out, _, err := outputOf[setupOutput](c, "setup:"+rp.RepoName)
 			if err != nil {

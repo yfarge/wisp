@@ -355,3 +355,51 @@ func (s *sandbox) succeededSetups(taskName, repo string) int {
 	}
 	return n
 }
+
+// An agent's add of a new sub task is cut short after its checkout (its
+// wisp dies). The agent's next add to that task finishes it first, then
+// plans its own from the task as the finish left it (Decision 12):
+// running, so the new repo's windows open in its session, and the agent
+// is told of no window that isn't there.
+func TestAnAgentsNextAddFinishesItsAddCutShortBeforePlanning(t *testing.T) {
+	s := newSandbox(t, "")
+	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+agentShell)
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+		t.Fatalf("wisp add P: %v\n%s", err, out)
+	}
+	agent := s.pane("P", "agent")
+	if out, err := s.asAgentIn(agent, s.path("src/backend"), []string{"WISP_FAIL_ACTIVITY=add/checkout:backend=die"}, "add", "C"); err == nil {
+		t.Fatalf("the agent's add of C didn't die at its checkout:\n%s", out)
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE task = 'C'"); got != "running" {
+		t.Fatalf("C's add is %q, want running: cut short", got)
+	}
+	if s.hasSession("C") {
+		t.Fatal("C's session runs: the add wasn't cut short before its windows")
+	}
+
+	out, err := s.asAgentIn(agent, s.path("src/frontend"), nil, "add", "C", "--repos", "frontend")
+	if err != nil {
+		t.Fatalf("the agent's add of frontend to C: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "wisp: finishing the add of C that was cut short (run ") {
+		t.Errorf("the add doesn't say it finished the one cut short:\n%s", out)
+	}
+	if strings.Contains(out, "stopped meanwhile") {
+		t.Errorf("the add kept C stopped, from what it read before the finish:\n%s", out)
+	}
+	windows := s.windowsOf("C")
+	for _, w := range []string{"agent", "backend:terminal", "frontend:terminal"} {
+		if _, ok := windows[w]; !ok {
+			t.Errorf("C has no %s window: %v", w, windows)
+		}
+	}
+	if !strings.Contains(out, "setup: running in the frontend:setup window") {
+		t.Errorf("the add doesn't tell the agent of frontend's setup window:\n%s", out)
+	}
+	if got := s.query("SELECT group_concat(state) FROM workflow_run WHERE task = 'C'"); got != "completed,completed" {
+		t.Errorf("C's runs are %q, want both completed", got)
+	}
+}

@@ -23,6 +23,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/skills"
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
@@ -52,6 +53,11 @@ type fakes struct {
 	// command does; OpenRepoWindows opens a repo:terminal window in the
 	// session tagged with the task.
 	tmux bool
+	// st is the store InTx writes in.
+	st *sqlite.Store
+	// names are the sessions OpenSession opened, by task, for
+	// ResumeSession to open again.
+	names map[task.ID]string
 }
 
 func (f *fakes) call(ctx context.Context, format string, args ...any) error {
@@ -111,6 +117,9 @@ func (f *fakes) steps() Steps {
 					Format: "#{window_id}", ID: string(in.TaskID)}); err != nil {
 					return err
 				}
+				f.mu.Lock()
+				f.names[in.TaskID] = in.Name
+				f.mu.Unlock()
 				for _, rp := range in.Repos {
 					if _, err := tmux.NewWindow(in.Name, rp.RepoName+":terminal", rp.Path, "#{window_id}"); err != nil {
 						return err
@@ -136,9 +145,44 @@ func (f *fakes) steps() Steps {
 			}
 			return nil
 		},
-		ResumeSession: func(ctx context.Context, taskID task.ID) error { return f.call(ctx, "resume") },
+		// ResumeSession unarchives the task, as wisp's command does, and
+		// with tmux opens its session again, tagged, with an agent window.
+		ResumeSession: func(ctx context.Context, taskID task.ID) error {
+			if err := f.call(ctx, "resume"); err != nil {
+				return err
+			}
+			ids, err := members.WorktreesOf(f.st.DB, taskID)
+			if err != nil {
+				return err
+			}
+			if err := worktree.SetArchived(f.st.DB, ids, false); err != nil {
+				return err
+			}
+			if f.tmux {
+				f.mu.Lock()
+				name := f.names[taskID]
+				f.mu.Unlock()
+				_, err := tmux.NewSession(tmux.NewSessionOptions{Name: name, Window: "agent", Dir: "/", Format: "#{window_id}", ID: string(taskID)})
+				return err
+			}
+			return nil
+		},
 		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun int64) error {
 			return f.call(ctx, "open %s's setup window, run set %t", repo, setupRun != 0)
+		},
+		InTx: func(ctx context.Context, taskID task.ID, fn func(tx sqlite.Tx) error) error {
+			if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(taskID)}); err != nil {
+				return err
+			}
+			tx, err := f.st.DB.Begin()
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }() // a no-op once committed
+			if err := fn(tx); err != nil {
+				return err
+			}
+			return tx.Commit()
 		},
 	}
 }
@@ -163,7 +207,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	r := &rig{t: t, st: st, root: root, repos: map[string]string{}, f: &fakes{}, sig: make(chan run.Signal, 4)}
+	r := &rig{t: t, st: st, root: root, repos: map[string]string{}, f: &fakes{st: st, names: map[task.ID]string{}}, sig: make(chan run.Signal, 4)}
 	for _, name := range []string{"backend", "frontend"} {
 		dir := filepath.Join(root, "repos", name)
 		gittest.Run(t, root, "init", "-q", "-b", "main", dir)

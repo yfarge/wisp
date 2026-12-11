@@ -10,5 +10,7 @@
 // when it finds your work: a worktree with changes or commits, a brief you
 // edited. Plan lays out a run's steps from its Input; Workflow is the
 // registered workflow, with the Steps that stay in wisp's command until the
-// daemon (Decision 16).
+// daemon (Decision 16). ResultOf reads a completed run's Result: each
+// repo's setup run, and whether an agent's add kept its stopped task
+// stopped, with the new worktrees archived.
 package add

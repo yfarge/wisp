@@ -10,17 +10,23 @@ import (
 )
 
 // Result is what a completed add tells its caller, read from its steps'
-// outputs: each repo's setup run, by repo name, and whether keep_stopped
-// archived the new worktrees with their stopped task.
+// outputs: each repo's setup run, by repo name; whether an agent's add
+// kept its task stopped, as it found it when planned (keep_stopped) or
+// while it ran (windows); and whether the new worktrees were archived
+// with that stopped task.
 type Result struct {
-	SetupRuns map[string]int64
-	Archived  bool
+	SetupRuns   map[string]int64
+	KeptStopped bool
+	Archived    bool
 }
 
 // ResultOf reads r's Result. A step not done gives nothing.
 func ResultOf(r run.Run) (Result, error) {
 	res := Result{SetupRuns: map[string]int64{}}
 	for _, a := range r.Activities {
+		if a.State == activity.Done && a.Name == "keep_stopped" {
+			res.KeptStopped = true // even with no output, as a probe can't find one
+		}
 		if a.State != activity.Done || len(a.Output) == 0 || string(a.Output) == "null" {
 			continue
 		}
@@ -33,7 +39,11 @@ func ResultOf(r run.Run) (Result, error) {
 		case a.Name == "keep_stopped":
 			var k keptOutput
 			err = json.Unmarshal(a.Output, &k)
-			res.Archived = k.Archived
+			res.KeptStopped, res.Archived = true, k.Archived
+		case a.Name == "windows":
+			var w windowsOutput
+			err = json.Unmarshal(a.Output, &w)
+			res.KeptStopped, res.Archived = w.Kept, w.Archived
 		}
 		if err != nil {
 			return res, errs.New(errs.Internal, "reading %s's output: %w", a.Name, err)

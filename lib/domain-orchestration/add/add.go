@@ -8,6 +8,7 @@ import (
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
 )
 
 // Name and Version are the workflow's, as runs store them.
@@ -62,6 +63,11 @@ type Steps struct {
 	ResumeSession func(ctx context.Context, taskID task.ID) error
 	// OpenSetupWindow opens the repo's setup window, which runs setupRun.
 	OpenSetupWindow func(ctx context.Context, in Input, repo string, setupRun int64) error
+	// InTx runs f in one transaction of wisp's database, for the add to
+	// the task taskID, and commits it when f returns nil: a checked
+	// activity has no transaction of its own. It checks task/add-repo on
+	// the task first; what f calls checks its own key.
+	InTx func(ctx context.Context, taskID task.ID, f func(tx sqlite.Tx) error) error
 }
 
 // Plan is Decision 18's table for in: which rows appear depends on New,

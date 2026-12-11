@@ -14,6 +14,7 @@ import (
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	taskmembers "wisp/lib/domain-task/members"
 	taskskills "wisp/lib/domain-task/skills"
@@ -86,22 +87,24 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 			return nil
 		},
 		// OpenRepoWindows opens a repo's windows in the task's session,
-		// unless it stopped meanwhile (stoppedMeanwhile).
+		// that is, the one tagged with the task (session.Tagged), else the
+		// one of its name.
 		OpenRepoWindows: func(ctx context.Context, in add.Input, repo string, setupRun int64) error {
 			if err := policycheck.Check(ctx, "task", "add-repo", policycheck.Facts{Task: string(in.TaskID)}); err != nil {
-				return err
-			}
-			if stopped, err := stoppedMeanwhile(ctx, st, cfg, in); err != nil || stopped {
 				return err
 			}
 			w, err := addedWorktree(st, in, repo)
 			if err != nil {
 				return err
 			}
-			if err := openWindows(in.Name, in.TaskID, nil, repoWindows(cfg, w, process.Self(), setupRun != 0)); err != nil {
+			name := session.Tagged(in.TaskID.Qid())
+			if name == "" {
+				name = in.Name
+			}
+			if err := openWindows(name, in.TaskID, nil, repoWindows(cfg, w, process.Self(), setupRun != 0)); err != nil {
 				return err
 			}
-			tagPanes(st, in.Name)
+			tagPanes(st, name)
 			return nil
 		},
 		// ResumeSession brings your stopped task back as it was before
@@ -120,20 +123,31 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 			}
 			return resumeOld(ctx, st, cfg, in)
 		},
-		// OpenSetupWindow opens a repo's setup window, running setupRun;
-		// for an agent whose task stopped meanwhile, none.
+		// OpenSetupWindow opens a repo's setup window, running setupRun.
 		OpenSetupWindow: func(ctx context.Context, in add.Input, repo string, setupRun int64) error {
 			if err := policycheck.Check(ctx, "task", "setup", policycheck.Facts{Task: string(in.TaskID)}); err != nil {
 				return err
-			}
-			if in.Agent && !in.New && !tmux.SessionExists(in.Name) {
-				return nil // stopped meanwhile: the user's resume sets it up
 			}
 			w, err := addedWorktree(st, in, repo)
 			if err != nil {
 				return err
 			}
 			return openSetupWindow(w, setupRun)
+		},
+		// InTx runs f in one transaction, for the add to the task taskID.
+		InTx: func(ctx context.Context, taskID task.ID, f func(tx sqlite.Tx) error) error {
+			if err := policycheck.Check(ctx, "task", "add-repo", policycheck.Facts{Task: string(taskID)}); err != nil {
+				return err
+			}
+			tx, err := st.DB.Begin()
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }() // a no-op once committed
+			if err := f(tx); err != nil {
+				return err
+			}
+			return tx.Commit()
 		},
 	}
 }
@@ -170,48 +184,6 @@ func resumeOld(ctx context.Context, st *sqlite.Store, cfg *config.Config, in add
 	}
 	startAgents(st, starts, &summary{})
 	return nil
-}
-
-// stoppedMeanwhile is what an add to a running task does when its session
-// stopped while it ran, as when the user archives the task, before its
-// windows open. An agent's add doesn't bring it back: the new worktrees
-// are kept, archived when the task's others are, as keep_stopped does,
-// and stoppedMeanwhile reports true (no windows to open). Your add brings
-// the task back as it was (resumeOld), as the resume step does, and the
-// windows open in it.
-func stoppedMeanwhile(ctx context.Context, st *sqlite.Store, cfg *config.Config, in add.Input) (bool, error) {
-	if in.New || tmux.SessionExists(in.Name) {
-		return false, nil
-	}
-	if !in.Agent {
-		if err := policycheck.Check(ctx, "task", "resume", policycheck.Facts{Task: string(in.TaskID)}); err != nil {
-			return false, err
-		}
-		return false, resumeOld(ctx, st, cfg, in)
-	}
-	tx, err := st.DB.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	rows, err := worktree.ForIDs(tx, in.Existing)
-	if err != nil {
-		return false, err
-	}
-	var had []worktree.Worktree
-	for _, w := range rows {
-		had = append(had, w)
-	}
-	if task.Archived(had) {
-		var added []worktree.ID
-		for _, rp := range in.Repos {
-			added = append(added, rp.WorktreeID)
-		}
-		if err := task.SetAddedArchivedIn(ctx, tx, in.TaskID, added, true); err != nil {
-			return false, err
-		}
-	}
-	return true, tx.Commit()
 }
 
 // addedWorktrees are the worktrees in's add made, as recorded, in its
@@ -291,9 +263,9 @@ func unarchiveResumed(ctx context.Context, st *sqlite.Store, taskID task.ID, nam
 // relinkSkills links a completed add's task's skills again. Its settings
 // step links them, but a resumed run skips that step when the task's
 // settings file is there, as it is for a task joined. So once an add
-// completes, wherever it ran, the links are made again: after a run that
-// linked them this changes nothing and says nothing; else it says what
-// linkTaskSkills says when the links change.
+// completes, wherever it ran, the links are made again. It says what
+// failed, always, and which skills it didn't link when a link changed:
+// after a run that linked them, nothing changes, and that stays quiet.
 func relinkSkills(st *sqlite.Store, r run.Run) {
 	var in add.Input
 	if err := json.Unmarshal(r.Input, &in); err != nil {
@@ -310,10 +282,11 @@ func relinkSkills(st *sqlite.Store, r run.Run) {
 		return
 	}
 	res := taskskills.Reconcile(in.Folder, repos)
-	if res.Changed == 0 {
-		return
+	lines := res.Errors
+	if res.Changed > 0 {
+		lines = slices.Concat(res.Skipped, res.Errors)
 	}
-	for _, line := range slices.Concat(res.Skipped, res.Errors) {
+	for _, line := range lines {
 		fmt.Fprintf(os.Stderr, "wisp: %s\n", line)
 	}
 }
