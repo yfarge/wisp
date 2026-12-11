@@ -56,6 +56,12 @@ task/resume:
     - roles: [agent]
       when: not_sub_task
       reason: it restarts every agent in the task
+session/stop:
+  what: stop that task's session
+  deny:
+    - roles: [agent]
+      when: not_sub_task
+      reason: it stops every agent in the task
 worktree/force-remove:
   what: force a remove
   deny:
@@ -118,7 +124,7 @@ workflow/cancel:
       when: not_its_run
       reason: another caller started it
 workflow/abandon:
-  what: abandon a run past its pivot
+  what: abandon a run
   deny:
     - roles: [agent]
       reason: it leaves the work half done

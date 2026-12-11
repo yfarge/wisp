@@ -1,0 +1,345 @@
+package worktree
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
+	"wisp/lib/common/probe"
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/domain-platform-policy/check"
+	"wisp/lib/gateway/git/gittest"
+	"wisp/lib/gateway/sqlite"
+)
+
+var (
+	taskP = qid.Qid(qidtest.ID[qid.Task](1))
+	taskU = qid.Qid(qidtest.ID[qid.Task](2))
+
+	asUser = actor.With(context.Background(), actor.Actor{Kind: actor.User})
+	// asAgentOfP is P's agent, whose scope is P alone.
+	asAgentOfP = actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(taskP),
+		Scope: actor.Scope{Tasks: []string{string(taskP)}}})
+)
+
+// gitRepo makes a repo on main with one commit, in a folder of its own,
+// and gives its path and that folder.
+func gitRepo(t *testing.T) (repo, dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	repo = filepath.Join(dir, "repo")
+	gittest.Run(t, dir, "init", "-q", "-b", "main", repo)
+	gittest.Run(t, repo, "commit", "-q", "--allow-empty", "-m", "first")
+	return repo, dir
+}
+
+// branchAt is the commit a branch is at, "" when there's no such branch.
+func branchAt(repo, branch string) string {
+	out, err := gittest.Try(repo, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
+	if err != nil {
+		return ""
+	}
+	return string(out[:len(out)-1])
+}
+
+// checkout makes a worktree of repo at path on branch, as the user.
+func checkout(t *testing.T, repo, path, branch string) Made {
+	t.Helper()
+	m, err := Checkout(asUser, taskP, repo, path, branch, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
+	st := testStore(t)
+	repo, dir := gitRepo(t)
+	made := filepath.Join(dir, "made")
+	m := checkout(t, repo, made, "made")
+	fresh := filepath.Join(dir, "fresh")
+	for _, c := range []struct {
+		name string
+		call func(context.Context) error
+	}{
+		{"Record", func(ctx context.Context) error { return Record(ctx, st.DB, taskP, newWorktree("backend", "P")) }},
+		{"Checkout", func(ctx context.Context) error {
+			_, err := Checkout(ctx, taskP, repo, fresh, "fresh", "")
+			return err
+		}},
+		{"Uncheckout", func(ctx context.Context) error {
+			return Uncheckout(ctx, taskP, NewID(time.Now()), "", repo, made, "made", m)
+		}},
+	} {
+		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
+			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
+		}
+	}
+	if n := countWorktrees(t, st); n != 0 {
+		t.Errorf("%d worktree rows, want none", n)
+	}
+	if Exists(fresh) || branchAt(repo, "fresh") != "" {
+		t.Error("Checkout with no caller made a worktree or a branch")
+	}
+	if !IsWorktree(made) || branchAt(repo, "made") != m.Head {
+		t.Error("Uncheckout with no caller removed the worktree or its branch")
+	}
+}
+
+// Each service checks its key as the caller in the context: P's agent
+// may add to P, and not to U, nor remove U's worktree.
+func TestTheServicesCheckTheirKeys(t *testing.T) {
+	st := testStore(t)
+	repo, dir := gitRepo(t)
+	made := filepath.Join(dir, "made")
+	m := checkout(t, repo, made, "made")
+	const addRepo = "agents can't add a repo to that task: it's outside their task and its sub tasks; ask the user"
+	const remove = "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user"
+
+	if err := Record(asAgentOfP, st.DB, taskU, newWorktree("backend", "U")); err == nil || err.Error() != addRepo {
+		t.Errorf("Record in U = %v, want %q", err, addRepo)
+	}
+	if _, err := Checkout(asAgentOfP, taskU, repo, filepath.Join(dir, "u"), "u", ""); err == nil || err.Error() != addRepo {
+		t.Errorf("Checkout in U = %v, want %q", err, addRepo)
+	}
+	if err := Uncheckout(asAgentOfP, taskU, NewID(time.Now()), string(taskP), repo, made, "made", m); err == nil || err.Error() != remove {
+		t.Errorf("Uncheckout in U = %v, want %q", err, remove)
+	}
+	if n := countWorktrees(t, st); n != 0 || Exists(filepath.Join(dir, "u")) || !IsWorktree(made) {
+		t.Errorf("a refused service changed something: %d rows, u made %v, made kept %v", n, Exists(filepath.Join(dir, "u")), IsWorktree(made))
+	}
+
+	// In its own task it may, and Record keeps the id the plan gave.
+	w := newWorktree("backend", "P")
+	w.ID = NewID(time.Now())
+	planned := w.ID
+	if err := Record(asAgentOfP, st.DB, taskP, w); err != nil || w.ID != planned {
+		t.Fatalf("Record in P = %v, id %s; want nil, the planned %s", err, w.ID, planned)
+	}
+	if got := mustResolve(t, st, "backend/P"); got.ID != planned {
+		t.Errorf("recorded id = %s, want the planned %s", got.ID, planned)
+	}
+	// Not one its task's agents added, though in its own task.
+	const notAdded = "agents can't remove that worktree: their task's agents didn't add it; ask the user"
+	if err := Uncheckout(asAgentOfP, taskP, planned, "", repo, made, "made", m); err == nil || err.Error() != notAdded {
+		t.Errorf("Uncheckout in P of a worktree the user added = %v, want %q", err, notAdded)
+	}
+	if !IsWorktree(made) {
+		t.Fatal("a refused Uncheckout removed the worktree")
+	}
+	if err := Uncheckout(asAgentOfP, taskP, planned, string(taskP), repo, made, "made", m); err != nil {
+		t.Errorf("Uncheckout in P = %v, want nil", err)
+	}
+}
+
+func countWorktrees(t *testing.T, st *sqlite.Store) int {
+	t.Helper()
+	var n int
+	if err := st.DB.QueryRow("SELECT count(*) FROM worktree").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestCheckoutSaysWhatItMade(t *testing.T) {
+	repo, dir := gitRepo(t)
+	head := branchAt(repo, "main")
+
+	m := checkout(t, repo, filepath.Join(dir, "new"), "new")
+	if m != (Made{Head: head, BranchCreated: true}) {
+		t.Errorf("a new branch: Made = %+v, want head %s, the branch created", m, head)
+	}
+	gittest.Run(t, repo, "branch", "old")
+	m = checkout(t, repo, filepath.Join(dir, "old"), "old")
+	if m != (Made{Head: head}) {
+		t.Errorf("an existing branch: Made = %+v, want head %s, no branch created", m, head)
+	}
+}
+
+// A Checkout tried again after one that made the worktree, then failed,
+// gives the worktree it finds on the branch: its HEAD, and the branch as
+// not made by it, so an undo keeps the branch.
+func TestCheckoutCanBeTriedAgain(t *testing.T) {
+	repo, dir := gitRepo(t)
+	head := branchAt(repo, "main")
+	path := filepath.Join(dir, "feat")
+	checkout(t, repo, path, "feat")
+
+	m, err := Checkout(asUser, taskP, repo, path, "feat", "")
+	if err != nil || m != (Made{Head: head, Found: true}) {
+		t.Errorf("Checkout again = %+v, %v; want head %s, found there, no branch created", m, err, head)
+	}
+	// Anything else at the path is still git's error.
+	plain := filepath.Join(dir, "plain")
+	if err := os.Mkdir(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, "x"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Checkout(asUser, taskP, repo, plain, "plain", ""); err == nil {
+		t.Error("Checkout over a folder with a file in it = nil, want git's error")
+	}
+	if _, err := Checkout(asUser, taskP, repo, path, "other", ""); err == nil {
+		t.Error("Checkout over a worktree on another branch = nil, want git's error")
+	}
+}
+
+// git worktree add exits non-zero when a post-checkout hook fails, with
+// the worktree made. Checkout then gives what this try made, the branch
+// counted as new, and says git's failure as a warning: a later undo
+// removes the worktree and branch it made, rather than parking on them as
+// found.
+func TestCheckoutWithAFailingPostCheckoutHookGivesWhatItMade(t *testing.T) {
+	repo, dir := gitRepo(t)
+	hook := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho the hook failed >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "feat")
+
+	var m Made
+	var err error
+	warned := stderrOf(t, func() { m, err = Checkout(asUser, taskP, repo, path, "feat", "") })
+	if err != nil || m != (Made{Head: branchAt(repo, "feat"), BranchCreated: true}) || m.Head == "" {
+		t.Fatalf("Checkout = %+v, %v; want what it made: head %s, the branch new", m, err, branchAt(repo, "feat"))
+	}
+	if !strings.Contains(warned, "wisp: warning: ") || !strings.Contains(warned, path) {
+		t.Errorf("it warned %q; want a warning naming %s", warned, path)
+	}
+	if err := Uncheckout(asUser, taskP, "", "", repo, path, "feat", m); err != nil {
+		t.Fatalf("Uncheckout = %v", err)
+	}
+	if Exists(path) || branchAt(repo, "feat") != "" {
+		t.Errorf("after Uncheckout: worktree there %v, branch at %q; want both gone", Exists(path), branchAt(repo, "feat"))
+	}
+}
+
+// stderrOf runs f and gives what it wrote to stderr.
+func stderrOf(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	f()
+	os.Stderr = saved
+	w.Close()
+	return <-done
+}
+
+func TestCheckedOut(t *testing.T) {
+	repo, dir := gitRepo(t)
+	on := filepath.Join(dir, "on")
+	checkout(t, repo, on, "feat")
+	plain := filepath.Join(dir, "plain")
+	if err := os.Mkdir(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, path string
+		want       probe.Outcome
+	}{
+		{"a worktree on the branch", on, probe.Happened},
+		{"nothing", filepath.Join(dir, "none"), probe.NotHappened},
+		{"a plain folder", plain, probe.Unknown},
+		{"the main checkout, on another branch", repo, probe.Unknown},
+	} {
+		if got := CheckedOut(c.path, "feat"); got != c.want {
+			t.Errorf("%s: CheckedOut = %s, want %s", c.name, got, c.want)
+		}
+	}
+	other := filepath.Join(dir, "other")
+	checkout(t, repo, other, "other")
+	if got := CheckedOut(other, "feat"); got != probe.Unknown {
+		t.Errorf("a worktree on another branch: CheckedOut = %s, want unknown", got)
+	}
+}
+
+func TestUncheckoutRemovesWhatAddMade(t *testing.T) {
+	repo, dir := gitRepo(t)
+	path := filepath.Join(dir, "feat")
+	m := checkout(t, repo, path, "feat")
+	// Setup's files, which git ignores, go with it.
+	if err := os.WriteFile(filepath.Join(path, ".gitignore"), []byte("node_modules\n.gitignore\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "node_modules", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m); err != nil {
+		t.Fatal(err)
+	}
+	if Exists(path) || branchAt(repo, "feat") != "" {
+		t.Errorf("after Uncheckout: the folder is there %v, the branch is at %q; want both gone", Exists(path), branchAt(repo, "feat"))
+	}
+	if out := gittest.Run(t, repo, "worktree", "list", "--porcelain"); strings.Contains(out+"\n", "/feat\n") {
+		t.Errorf("git still lists the worktree:\n%s", out)
+	}
+	// Undone already is done.
+	if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m); err != nil {
+		t.Errorf("Uncheckout again = %v, want nil", err)
+	}
+}
+
+func TestUncheckoutRefusesAChangedWorktree(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(t *testing.T, path string)
+	}{
+		{"an edited file", func(t *testing.T, path string) {
+			if err := os.WriteFile(filepath.Join(path, "notes.txt"), []byte("mine"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a new commit", func(t *testing.T, path string) {
+			gittest.Run(t, path, "commit", "-q", "--allow-empty", "-m", "mine")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo, dir := gitRepo(t)
+			path := filepath.Join(dir, "feat")
+			m := checkout(t, repo, path, "feat")
+			c.change(t, path)
+			head := branchAt(repo, "feat")
+
+			err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m)
+			if errs.CodeOf(err) != errs.Conflict {
+				t.Errorf("Uncheckout = %v, want a conflict", err)
+			}
+			if !IsWorktree(path) || branchAt(repo, "feat") != head {
+				t.Errorf("after a refused Uncheckout: worktree kept %v, branch at %q; want both as they were (%s)",
+					IsWorktree(path), branchAt(repo, "feat"), head)
+			}
+		})
+	}
+}
+
+func TestUncheckoutKeepsABranchThatExistedBefore(t *testing.T) {
+	repo, dir := gitRepo(t)
+	gittest.Run(t, repo, "branch", "feat")
+	head := branchAt(repo, "feat")
+	path := filepath.Join(dir, "feat")
+	m := checkout(t, repo, path, "feat")
+
+	if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m); err != nil {
+		t.Fatal(err)
+	}
+	if Exists(path) || branchAt(repo, "feat") != head {
+		t.Errorf("after Uncheckout: the folder is there %v, the branch at %q; want the folder gone, the branch kept at %s",
+			Exists(path), branchAt(repo, "feat"), head)
+	}
+}

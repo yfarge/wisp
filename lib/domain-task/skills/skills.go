@@ -47,25 +47,12 @@ func Reconcile(folder string, repos []Repo) Result {
 			return res
 		}
 	}
-	// A link at .claude or .claude/skills would have wisp write into the
-	// folder it points at.
 	dir := filepath.Join(folder, ".claude", "skills")
-	for _, p := range []string{filepath.Dir(dir), dir} {
-		if fi, err := os.Lstat(p); err == nil && !fi.IsDir() {
-			warn("warning: %s is a link or a file, not a folder: no skills linked", p)
-			return res
-		}
+	if p := linkedFolder(dir); p != "" {
+		warn("warning: %s is a link or a file, not a folder: no skills linked", p)
+		return res
 	}
-
-	// The worktrees' folders, each <folder>/<repo>: wisp links only these.
-	worktrees := map[string]Repo{}
-	for _, r := range repos {
-		rel, err := filepath.Rel(folder, filepath.Clean(r.Path))
-		if err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.ContainsRune(rel, filepath.Separator) {
-			continue // not a folder of the task's own
-		}
-		worktrees[rel] = r
-	}
+	worktrees := worktreesIn(folder, repos)
 
 	// The links wisp made: each one's target as written, and where it points.
 	type link struct{ target, points string }
@@ -154,6 +141,81 @@ func Reconcile(folder string, repos []Repo) Result {
 		res.Changed++
 	}
 	return res
+}
+
+// Unlink removes the links to repos' skills that Reconcile made in
+// <folder>/.claude/skills (wispLink), and that folder when it is left
+// empty: undoing a new task's links, so its folder can go. Anything else
+// there is left as it is, and so is the folder holding it. Like Reconcile
+// it never fails: a link it can't remove is in Errors. Nothing is removed
+// when .claude or .claude/skills is a link, or in the old layout.
+func Unlink(folder string, repos []Repo) Result {
+	var res Result
+	folder = filepath.Clean(folder)
+	for _, r := range repos {
+		if filepath.Clean(r.Path) == folder {
+			return res
+		}
+	}
+	dir := filepath.Join(folder, ".claude", "skills")
+	if linkedFolder(dir) != "" {
+		return res
+	}
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return res
+	}
+	if err != nil {
+		res.Errors = append(res.Errors, fmt.Sprintf("warning: reading %s: %v", dir, err))
+		return res
+	}
+	worktrees := worktreesIn(folder, repos)
+	left := 0
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if _, _, ok := wispLink(folder, p, worktrees); !ok {
+			left++
+			continue
+		}
+		if err := os.Remove(p); err != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("warning: removing the link to skill %s: %v", e.Name(), err))
+			left++
+			continue
+		}
+		res.Changed++
+	}
+	if left == 0 {
+		if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+			res.Errors = append(res.Errors, fmt.Sprintf("warning: removing %s: %v", dir, err))
+		}
+	}
+	return res
+}
+
+// linkedFolder is .claude or .claude/skills, given the skills folder dir,
+// when it is a link or a file, not a folder, "" when neither is: wisp
+// would write into the folder a link points at.
+func linkedFolder(dir string) string {
+	for _, p := range []string{filepath.Dir(dir), dir} {
+		if fi, err := os.Lstat(p); err == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// worktreesIn are the repos' worktree folders, each <folder>/<repo>, by
+// that folder's name: wisp links only these.
+func worktreesIn(folder string, repos []Repo) map[string]Repo {
+	worktrees := map[string]Repo{}
+	for _, r := range repos {
+		rel, err := filepath.Rel(folder, filepath.Clean(r.Path))
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.ContainsRune(rel, filepath.Separator) {
+			continue // not a folder of the task's own
+		}
+		worktrees[rel] = r
+	}
+	return worktrees
 }
 
 // wispLink reports whether p is a link wisp made: its target is written

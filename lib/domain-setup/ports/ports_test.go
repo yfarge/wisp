@@ -45,11 +45,23 @@ func takeIn(st *sqlite.Store, taskID qid.Qid, now time.Time) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	n, err := Take(tx, taskID, now)
+	n, _, err := Take(tx, taskID, now)
 	if err != nil {
 		return 0, err
 	}
 	return n, tx.Commit()
+}
+
+// Take says whether it gave the task its number, so whoever took the
+// block can give it back.
+func TestTakeSaysWhetherItTookTheBlock(t *testing.T) {
+	st := open(t, filepath.Join(t.TempDir(), "ws.db"))
+	for _, want := range []bool{true, false} {
+		n, took, err := Take(st.DB, taskA, time.Now())
+		if err != nil || n != 1 || took != want {
+			t.Errorf("Take = %d, %v, %v; want 1, took %v", n, took, err, want)
+		}
+	}
 }
 
 func TestTakeGivesTheLowestFreeNumber(t *testing.T) {
@@ -125,7 +137,7 @@ func TestCodecPortBlockRoundTrips(t *testing.T) {
 	// port_block has no nullable column, so there is no NULL row to read.
 	st := open(t, filepath.Join(t.TempDir(), "ws.db"))
 	at := time.Date(2026, 3, 12, 10, 0, 0, 123456789, time.UTC)
-	if err := db.New(st.DB).TakePortBlock(background, takeParams(taskA, at)); err != nil {
+	if _, err := db.New(st.DB).TakePortBlock(background, takeParams(taskA, at)); err != nil {
 		t.Fatal(err)
 	}
 	var id, got string

@@ -12,6 +12,7 @@ import (
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
@@ -69,7 +70,7 @@ func testStore(t *testing.T) *sqlite.Store {
 func addTask(t *testing.T, st *sqlite.Store, name string, parent task.ID) (task.ID, worktree.ID) {
 	t.Helper()
 	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-	taskID, _, err := task.CreateInTask(st.DB, name, "/t/"+name, at, parent)
+	taskID, err := tasktest.MakeTask(st, name, "/t/"+name, at, parent)
 	if err != nil {
 		t.Fatal(err)
 	}

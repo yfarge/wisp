@@ -17,8 +17,12 @@ type Call struct {
 	// found had happened is done with no output: its entry is nil, so an
 	// activity that reads it must not rely on it.
 	Outputs map[string]json.RawMessage
-	Tx      sqlite.Tx // Local only: the transaction its checkpoint commits in
-	Out     io.Writer // what the CLI shows
+	// Tx is, for a Local activity only, the transaction its checkpoint
+	// commits in. Its Do and Undo write only through Tx: Tx holds the
+	// database's write lock, so another transaction opened inside them
+	// waits on it, gets SQLITE_BUSY after 5s, and the activity is retried.
+	Tx  sqlite.Tx
+	Out io.Writer // what the CLI shows
 }
 
 // Def is a registered activity: how the engine runs it, finds out whether
@@ -27,7 +31,10 @@ type Def struct {
 	Kind Kind
 	Do   func(ctx context.Context, c Call) (output any, err error)
 	// Probe is required for Checked. When it answers Happened, the
-	// activity is marked done without its output (Call.Outputs).
+	// activity is marked done without its output (Call.Outputs). When it
+	// answers Unknown it returns an error too, saying what it found (the
+	// path, file or session it couldn't judge): a run that parks on it
+	// gives that as its reason.
 	Probe func(ctx context.Context, c Call) (probe.Outcome, error)
 	// Undo reverses a done activity before the pivot; nil is nothing to
 	// undo. A Local one gets c.Tx. It checks before it destroys anything,
@@ -38,8 +45,14 @@ type Def struct {
 	// before its checkpoint leaves the activity to be undone again, so an
 	// Undo treats already undone as done. An Unchecked activity cut short
 	// is undone without a probe, so its Undo may run when its Do never
-	// did, or stopped part way. A BestEffort activity whose Do failed
-	// counts as done, but its Undo is skipped: it did nothing to undo.
+	// did, or stopped part way. A Checked activity that failed is probed:
+	// its Do may have done its work before it failed. It is undone when its
+	// Probe says it happened, stays failed when it didn't, and parks the
+	// run when the Probe can't tell or fails. Its Call.Outputs entry is then what its Do gave
+	// before a test's failpoint failed it, and nil after its own error, so
+	// an Undo that needs it checks for nil. A BestEffort activity whose Do
+	// failed counts as done, but its Undo is skipped: it did nothing to
+	// undo.
 	Undo       func(ctx context.Context, c Call) error
 	BestEffort bool          // a failure is a warning, and the activity counts as done
 	Limit      time.Duration // its deadline after the pivot; 0: the engine's

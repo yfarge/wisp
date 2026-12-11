@@ -15,6 +15,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-orchestration/add"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/subtasks"
@@ -44,10 +45,10 @@ func Hidden(name string) (func(args []string) error, bool) {
 	return f, ok
 }
 
-// workflows is the registry every command uses; Tasks 113, 114, 116, 117,
-// 118, 119, 120 and 121 add theirs.
+// workflows is the registry every command uses: add, and from Tasks 117,
+// 119, 120 and 121 remove, migrate, archive and rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
-	var ws []run.Workflow
+	ws := []run.Workflow{add.Workflow(addSteps(st, cfg))}
 	for _, w := range testWorkflows {
 		ws = append(ws, w(st, cfg))
 	}
@@ -78,13 +79,16 @@ func newEngine(st *sqlite.Store, cfg *config.Config, out io.Writer) (*run.Engine
 		return nil, err
 	}
 	return run.New(st, workflows(st, cfg), run.Options{
-		Self: me,
-		// An error is "can't tell": the owner counts as live.
-		Alive: func(w run.Owner) (bool, error) { return process.Alive(w.PID, w.Started) },
+		Self:  me,
+		Alive: ownerAlive,
 		Scope: runScope,
 		Out:   out,
 	}), nil
 }
+
+// ownerAlive reports whether a run's owner still runs. An error is "can't
+// tell": the owner counts as live.
+func ownerAlive(w run.Owner) (bool, error) { return process.Alive(w.PID, w.Started) }
 
 // runScope is a run's caller's scope, worked out again: an agent's task
 // and its sub tasks, and none for the user.
@@ -121,15 +125,36 @@ func startRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, by acto
 	if !errors.As(err, &busy) || !busy.Interrupted {
 		return r, err
 	}
-	h := busy.Holder
-	if !mayFinish(by, h.Caller) {
-		return run.Run{}, errs.New(errs.Conflict, "%s has an unfinished %s started by %s; ask the user", h.Task, h.Workflow, callerName(h.Caller))
-	}
-	fmt.Fprintf(os.Stderr, "wisp: finishing the %s of %s that was cut short (run %s)\n", h.Workflow, h.Task, h.DisplayID)
-	if err := resumeInChild(h); err != nil {
+	if err := finishInterrupted(by, busy.Holder); err != nil {
 		return run.Run{}, err
 	}
 	return e.Start(ctx, b)
+}
+
+// meetHolder is what a new run does about h, an unfinished run that holds
+// what it needs, as Start would meet it (Decisions 12 and 14): a parked
+// h is a *run.ParkedError, one whose owner runs a *run.BusyError, and an
+// interrupted one is finished first (finishInterrupted). nil means h is
+// finished.
+func meetHolder(by actor.Actor, h run.Run) error {
+	switch {
+	case h.State == run.Parked:
+		return &run.ParkedError{Run: h, Held: true}
+	case !run.Interrupted(h, ownerAlive):
+		return &run.BusyError{Holder: h}
+	}
+	return finishInterrupted(by, h)
+}
+
+// finishInterrupted finishes h, an interrupted run, in resumeInChild,
+// saying so, when by is the user or h's own caller; anyone else gets a
+// conflict naming who started it.
+func finishInterrupted(by actor.Actor, h run.Run) error {
+	if !mayFinish(by, h.Caller) {
+		return errs.New(errs.Conflict, "%s has an unfinished %s started by %s; ask the user", h.Task, h.Workflow, callerName(h.Caller))
+	}
+	fmt.Fprintf(os.Stderr, "wisp: finishing the %s of %s that was cut short (run %s)\n", h.Workflow, h.Task, h.DisplayID)
+	return resumeInChild(h)
 }
 
 // mayFinish reports whether by may finish a run caller started: the user
@@ -302,6 +327,14 @@ func RunRunner(args []string) error {
 	got, err := runForeground(context.Background(), e, r.ID)
 	if err != nil && detached && (got.State == run.Failed || got.State == run.Parked) {
 		_ = tmux.ShowMessageUntilKey("", couldntFinish(got, err)) // the log has the error too
+	}
+	if err == nil && got.Workflow == add.Name {
+		relinkSkills(st, got)
+		// The agent that started it may be running the command that
+		// finished it: tell it what its add made, as wisp add would.
+		if _, err := tellAdded(got); err != nil {
+			return err
+		}
 	}
 	return err
 }

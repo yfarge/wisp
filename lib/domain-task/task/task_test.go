@@ -89,9 +89,8 @@ func TestCreateGivesATaskQidAndDisplayID(t *testing.T) {
 	created := time.Date(2026, 3, 12, 10, 0, 0, 123456789, time.UTC)
 	for name, create := range map[string]func(name string) (task.ID, error){
 		"Create": func(name string) (task.ID, error) { return task.Create(st.DB, name, "/t/"+name, created) },
-		"CreateInTask": func(name string) (task.ID, error) {
-			id, _, err := task.CreateInTask(st.DB, name, "/t/"+name, created, "")
-			return id, err
+		"CreateRecords": func(name string) (task.ID, error) {
+			return tasktest.MakeTask(st, name, "/t/"+name, created, "")
 		},
 	} {
 		taskID, err := create(name)
@@ -306,39 +305,30 @@ func TestDormantMeansNoSessionAndNothingFor30Days(t *testing.T) {
 	}
 }
 
-func TestCreateInTaskRecordsTheParentOnlyWhenItMakesTheTask(t *testing.T) {
+func TestCreateRecordsRecordsTheParentOnlyWhenItMakesTheTask(t *testing.T) {
 	st := testStore(t)
 	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-	p, _, err := task.CreateInTask(st.DB, "P", "/t/P", at, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, _, err := task.CreateInTask(st.DB, "U", "/t/U", at, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, isNew, err := task.CreateInTask(st.DB, "C", "/t/C", at, p)
-	if err != nil || !isNew {
-		t.Fatalf("CreateInTask C = %v, new %v, %v; want a new task", c, isNew, err)
-	}
+	p := tasktest.MustMakeTask(t, st, "P", "/t/P", at, "")
+	u := tasktest.MustMakeTask(t, st, "U", "/t/U", at, "")
+	c := tasktest.MustMakeTask(t, st, "C", "/t/C", at, p)
 	if got, err := task.GetTask(st, c); err != nil || got.ParentID != p {
 		t.Fatalf("GetTask(C).ParentID = %v, %v; want %v", got, err, p)
 	}
 	// C has no worktree, so it reads as not a task; give it one.
 	mustAddIn(t, st, c, "C")
-	again, isNew, err := task.CreateInTask(st.DB, "C", "/t/C", at, u)
-	if err != nil || isNew || again != c {
-		t.Fatalf("CreateInTask C again = %v, new %v, %v; want the same task, not new", again, isNew, err)
+	made, err := createRecords(st, asUser, task.NewRecords{TaskID: newTaskID(), Name: "C", Folder: "/t/C", Parent: u, CreatedAt: at, Checked: c})
+	if err != nil || made {
+		t.Fatalf("CreateRecords joining C = %v, made %v; want C joined, not made", err, made)
 	}
 	if got, err := task.FindTask(st, "C"); err != nil || got.ParentID != p {
 		t.Errorf("FindTask(C).ParentID = %v, %v; want it still %v", got, err, p)
 	}
 }
 
-func TestCreateInTaskRefusesAParentThatIsntATask(t *testing.T) {
+func TestCreateRecordsRefusesAParentThatIsntATask(t *testing.T) {
 	st := testStore(t)
 	ghost := qid.NewOf[qid.Task](time.Now())
-	_, _, err := task.CreateInTask(st.DB, "C", "/t/C", time.Now(), ghost)
+	_, err := tasktest.MakeTask(st, "C", "/t/C", time.Now(), ghost)
 	want := `parent task "` + string(ghost) + `" doesn't exist`
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v; want %q", err, want)
@@ -351,7 +341,7 @@ func TestCreateInTaskRefusesAParentThatIsntATask(t *testing.T) {
 func TestSetDoneMarksAndClears(t *testing.T) {
 	st := testStore(t)
 	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", at, "")
+	id, err := tasktest.MakeTask(st, "C", "/t/C", at, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,11 +367,11 @@ func TestSetDoneMarksAndClears(t *testing.T) {
 func TestSetDoneReplacesTheMarkAndNothingElse(t *testing.T) {
 	st := testStore(t)
 	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-	p, _, err := task.CreateInTask(st.DB, "P", "/t/P", at, "")
+	p, err := tasktest.MakeTask(st, "P", "/t/P", at, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", at, p)
+	id, err := tasktest.MakeTask(st, "C", "/t/C", at, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +405,7 @@ func TestSetDoneReplacesTheMarkAndNothingElse(t *testing.T) {
 // A mark with no time is stamped with the time it's set.
 func TestSetDoneWithNoTimeStampsNow(t *testing.T) {
 	st := testStore(t)
-	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC), "")
+	id, err := tasktest.MakeTask(st, "C", "/t/C", time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +431,7 @@ func TestSetDoneOnAnUnknownTaskFails(t *testing.T) {
 
 func TestExists(t *testing.T) {
 	st := testStore(t)
-	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC), "")
+	id, err := tasktest.MakeTask(st, "C", "/t/C", time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,8 +446,8 @@ func TestExists(t *testing.T) {
 func TestParentsAndAllReadEveryTask(t *testing.T) {
 	st := testStore(t)
 	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-	p, _, _ := task.CreateInTask(st.DB, "P", "/t/P", at, "")
-	c, _, err := task.CreateInTask(st.DB, "C", "/t/C", at, p)
+	p, _ := tasktest.MakeTask(st, "P", "/t/P", at, "")
+	c, err := tasktest.MakeTask(st, "C", "/t/C", at, p)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,8 @@
 // WindowName names the setup window.
 //
 // Begin also gives the task its number (WISP_NUMBER) at its first setup,
-// through ports. DeleteFor removes a worktree's runs when it is removed.
+// through ports. BeginIn is Begin in the caller's transaction, checking
+// the policy as the caller ctx carries, and says whether it took the
+// task's block; DeleteRun undoes it. DeleteFor removes a worktree's runs when it is removed.
 // Get reads one run, which wisp setup --run checks is its worktree's.
 package runs

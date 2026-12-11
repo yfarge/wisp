@@ -50,6 +50,13 @@ func RefExists(repoDir, ref string) bool {
 	return err == nil
 }
 
+// Commit is the full id of the commit ref names in the repo or worktree
+// at dir ("" for the current folder).
+func Commit(dir, ref string) (string, error) {
+	out, err := output(dir, "rev-parse", "--verify", "-q", ref+"^{commit}")
+	return strings.TrimSpace(string(out)), err
+}
+
 // ShowRefExists reports whether ref, spelled out in full (refs/heads/x),
 // is a ref in the repo at repoDir.
 func ShowRefExists(repoDir, ref string) bool {

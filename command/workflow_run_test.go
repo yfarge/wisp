@@ -18,6 +18,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -244,11 +245,11 @@ func TestARunExecutesAsItsStoredAgentWithItsScope(t *testing.T) {
 			t.Cleanup(func() { testWorkflows = saved })
 			st, cfg := storeAndConfig(t)
 			now := time.Now()
-			p, _, err := task.CreateInTask(st.DB, "P", "/tmp/P", now, "")
+			p, err := tasktest.MakeTask(st, "P", "/tmp/P", now, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			child, _, err := task.CreateInTask(st.DB, "C", "/tmp/C", now, p)
+			child, err := tasktest.MakeTask(st, "C", "/tmp/C", now, p)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -267,7 +267,7 @@ func recordTaskOf(t *testing.T, home, name string, repos ...string) string {
 	folder := filepath.Join(home, "tasks", name)
 	for _, r := range repos {
 		w := &task.Worktree{Name: name, Repo: "github.com/acme/" + r, RepoName: r, Path: filepath.Join(folder, r)}
-		if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+		if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

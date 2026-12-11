@@ -60,34 +60,45 @@ type Target struct {
 	TaskID qid.Qid // stored without being interpreted
 	Label  string  // <repo>/<name>, as task.Worktree.Qualified()
 	Path   string
-	Number int // WISP_NUMBER; Begin fills it in
+	Number int    // WISP_NUMBER; Begin fills it in
+	Logs   string // the folder its log goes in, LogDir; Begin fills it in, BeginIn needs it
 }
 
 // Begin records a new run before it starts, so a run that dies half way
 // still shows as unfinished.
 func Begin(st *sqlite.Store, t *Target) (int64, error) {
-	dir := LogDir(st)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return 0, err
-	}
-	now := time.Now()
-	name := strings.ReplaceAll(t.Label, "/", "--")
-	logPath := filepath.Join(dir, fmt.Sprintf("setup-%s-%s-%s.log", name, now.Format("20060102-150405"), qid.NewDisplayID()))
+	t.Logs = LogDir(st)
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	// The first setup gives the task the lowest free number; Take picks and
-	// writes it in this transaction so two setups can't take the same one.
-	if t.Number, err = ports.Take(tx, t.TaskID, now); err != nil {
-		return 0, err
-	}
-	id, err := db.New(tx).BeginRun(background, beginParams(t.ID, now, logPath))
+	id, _, err := begin(tx, t)
 	if err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()
+}
+
+// begin records a new run in tx, with its log in t.Logs. took says it
+// gave the task its number now.
+func begin(tx sqlite.Tx, t *Target) (id int64, took bool, err error) {
+	if err := os.MkdirAll(t.Logs, 0o700); err != nil {
+		return 0, false, err
+	}
+	now := time.Now()
+	name := strings.ReplaceAll(t.Label, "/", "--")
+	logPath := filepath.Join(t.Logs, fmt.Sprintf("setup-%s-%s-%s.log", name, now.Format("20060102-150405"), qid.NewDisplayID()))
+	// The first setup gives the task the lowest free number; Take picks and
+	// writes it in this transaction so two setups can't take the same one.
+	if t.Number, took, err = ports.Take(tx, t.TaskID, now); err != nil {
+		return 0, false, err
+	}
+	id, err = db.New(tx).BeginRun(background, beginParams(t.ID, now, logPath))
+	if err != nil {
+		return 0, false, err
+	}
+	return id, took, nil
 }
 
 // SetPane records the pane of the setup window run id runs in, as the

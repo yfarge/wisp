@@ -41,7 +41,7 @@ func actorStore(t *testing.T) *sqlite.Store {
 	folder := filepath.Join(t.TempDir(), "other")
 	w := &task.Worktree{Name: "other", Repo: "github.com/acme/backend", RepoName: "backend",
 		Path: filepath.Join(folder, "backend"), CreatedAt: time.Now()}
-	if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+	if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%5"}); err != nil {

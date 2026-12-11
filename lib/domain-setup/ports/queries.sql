@@ -1,6 +1,6 @@
 -- WHERE true: SQLite needs a WHERE on an INSERT ... SELECT that has an upsert
 -- clause.
--- name: TakePortBlock :exec
+-- name: TakePortBlock :execrows
 INSERT INTO port_block (task_id, number, assigned_at)
 SELECT sqlc.arg(task_id), (
   SELECT MIN(n) FROM (SELECT 1 AS n UNION ALL SELECT number + 1 FROM port_block)

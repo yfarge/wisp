@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/gateway/process"
 )
 
 // exits.golden pins what every exit path prints, and its exit code. It
@@ -167,6 +170,30 @@ var exitCases = []exitCase{
 	// can't run it. These come last: the window runs on after its case.
 	{name: "setup: start a run", env: setupHomeEnv, prep: setupHome, args: []string{"setup", "P/backend"}},
 	{name: "usage: another worktree's setup run", args: []string{"setup", "--run", "1", "P/frontend"}},
+	// A task's unfinished run holds it (Decisions 14, 22 and 29). Each case
+	// makes a task of its own, with backend, for its run, and comes after
+	// the rest, which its task and run would change. The busy run's owner
+	// is this test, which runs on past the case.
+	{
+		name: "parked: add to a task with a parked run",
+		prep: func(s *sandbox) { s.taskWithRun(1, "K", "parked", run.Owner{}) },
+		args: []string{"add", "K", "--repos", "frontend", "--no-attach"},
+	},
+	{
+		name: "conflict: a busy task",
+		prep: func(s *sandbox) { s.taskWithRun(2, "B", "running", thisTest(s.t)) },
+		args: []string{"add", "B", "--repos", "frontend", "--no-attach"},
+	},
+}
+
+// thisTest is this test process as a run's owner, alive while it runs.
+func thisTest(t *testing.T) run.Owner {
+	t.Helper()
+	started, err := process.Started(os.Getpid())
+	if err != nil || started == "" {
+		t.Fatalf("this process's start time: %q, %v", started, err)
+	}
+	return run.Owner{PID: os.Getpid(), Started: started}
 }
 
 // setupHome writes a second home, $HOME/setuphome, whose config is the
@@ -290,7 +317,8 @@ func (s *sandbox) caseText(name, command string, code int, stdout, stderr string
 
 // normalise replaces what differs between runs and machines: the
 // sandbox's home (as /private/tmp/… and /tmp/… on macOS) becomes $HOME,
-// the binary's path $WISP, and the tmux socket's name $SOCK. Longest first,
+// the binary's path $WISP, the tmux socket's name $SOCK, and this test's
+// pid, as a run's owner, $PID. Longest first,
 // so one never eats part of another.
 func (s *sandbox) normalise(text string) string {
 	pairs := [][2]string{
@@ -299,6 +327,8 @@ func (s *sandbox) normalise(text string) string {
 		{s.bin, "$WISP"},
 		{strings.TrimPrefix(s.bin, "/private"), "$WISP"},
 		{s.sock, "$SOCK"},
+		// A run this test owns names it: conflict: a busy task.
+		{fmt.Sprintf("(pid %d)", os.Getpid()), "(pid $PID)"},
 	}
 	slices.SortStableFunc(pairs, func(a, b [2]string) int { return len(b[0]) - len(a[0]) })
 	for _, p := range pairs {

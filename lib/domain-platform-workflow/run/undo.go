@@ -68,7 +68,10 @@ func (x *execution) undo(cancelled bool, cause error, row *activity.Row) error {
 // short, then ends the run: cancelled, or failed with its error. Each
 // undo runs as the run's caller and checks before it destroys anything:
 // a conflict means it would lose work, and parks the run. A started
-// checked activity is probed first, and undone only if it happened. An
+// checked activity is probed first, and undone only if it happened. So is
+// a checked one that failed, whose Do may have done its work, or part of
+// it; one whose probe says it didn't stays failed. A probe that can't
+// tell, or fails, parks the run. An
 // activity with no Undo has nothing to undo, nor has a best-effort one
 // that failed: each stays as it is.
 func (x *execution) undoRest() error {
@@ -78,13 +81,13 @@ func (x *execution) undoRest() error {
 		return x.park(fmt.Sprintf("this build has no %s v%d", x.run.Workflow, x.run.Version))
 	}
 	for _, a := range x.run.Activities {
-		if a.State == activity.Done || a.State == activity.Skipped {
+		if a.State == activity.Done || a.State == activity.Skipped || failedChecked(a) {
 			x.outputs[a.Name] = a.Output
 		}
 	}
 	for i := len(x.run.Activities) - 1; i >= 0; i-- {
 		a := &x.run.Activities[i]
-		if a.State != activity.Done && a.State != activity.Started {
+		if a.State != activity.Done && a.State != activity.Started && !failedChecked(*a) {
 			continue
 		}
 		d, ok := w.def(a.Name)
@@ -124,18 +127,44 @@ func (x *execution) undoRest() error {
 	return cause
 }
 
+// cantTell is the reason an undo parks when a's probe can't tell whether
+// it happened: what the probe found (its error), the error a failed a
+// stored, and the two ways out: clear what it found and cancel again,
+// which finishes the undo, or abandon the run, leaving things as they are.
+func (x *execution) cantTell(a *activity.Row, err error) string {
+	found := "its probe can't say"
+	if err != nil {
+		found = err.Error()
+	}
+	if a.State == activity.Failed && a.Error != "" {
+		found += " (it failed: " + a.Error + ")"
+	}
+	return fmt.Sprintf("couldn't tell whether %s happened: %s; clear it and run wisp workflow cancel %[3]s, "+
+		"or wisp workflow cancel --abandon %[3]s to leave things as they are", a.Name, found, x.run.DisplayID)
+}
+
+// failedChecked reports whether a is a checked activity that failed: its
+// Do may have done its work, so the undo probes it.
+func failedChecked(a activity.Row) bool {
+	return a.State == activity.Failed && a.Kind == activity.Checked
+}
+
 // undoOne undoes one activity and marks it undone; an error is the
-// engine's own, or the *ParkedError of a run it parked.
+// engine's own, or the *ParkedError of a run it parked. A started or
+// failed checked activity is probed first: it is undone when it happened.
+// When it didn't, a started one is marked undone and a failed one stays
+// failed. When the probe can't tell, or fails, the run parks there
+// (cantTell).
 func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
-	if a.State == activity.Started && d.Kind == activity.Checked {
+	if (a.State == activity.Started && d.Kind == activity.Checked) || failedChecked(*a) {
 		outcome, err := x.probe(a, d)
 		switch {
-		case err != nil:
-			return x.parkAt(a.Seq, fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err))
-		case outcome == probe.NotHappened:
+		case err == nil && outcome == probe.NotHappened && a.State == activity.Failed:
+			return nil
+		case err == nil && outcome == probe.NotHappened:
 			return x.undone(a, nil)
-		case outcome != probe.Happened:
-			return x.parkAt(a.Seq, fmt.Sprintf("couldn't tell whether %s happened", a.Name))
+		case err != nil || outcome != probe.Happened:
+			return x.parkAt(a.Seq, x.cantTell(a, err))
 		}
 	}
 	ctx, err := x.callerCtx()

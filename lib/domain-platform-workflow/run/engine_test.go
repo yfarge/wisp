@@ -28,6 +28,8 @@ var (
 	other = Owner{PID: 2002, Started: "Fri Dec 11 08:00:00 2026"}
 	user  = actor.Actor{Kind: actor.User}
 	key   = string(qidtest.ID[qid.Task](1))
+
+	otherKey = string(qidtest.ID[qid.Task](2))
 )
 
 // rig is an engine over a temp store, with a stopped clock, a Sleep that
@@ -181,15 +183,35 @@ func TestStartWritesTheRunItsPlanAndItsLock(t *testing.T) {
 
 	// A plan naming an activity the workflow hasn't is wisp's bug, and
 	// writes nothing.
-	_, err = r.engine().Start(actor.With(context.Background(), user), Begin{Workflow: "test", Plan: steps("zzz"), LockKey: "other", Task: "T"})
+	_, err = r.engine().Start(actor.With(context.Background(), user), Begin{Workflow: "test", Plan: steps("zzz"), LockKey: otherKey, TaskID: qid.Qid(otherKey), Task: "T"})
 	if err == nil || r.count("SELECT count(*) FROM workflow_run") != 1 {
 		t.Errorf("Start(unknown activity) = %v; want an error and no row", err)
 	}
 }
 
+// A run locks the task it acts on. Another key would let a second run on
+// that task past the lock, to fail on the table's one-unfinished-run-per-
+// task index with a raw error rather than a *BusyError.
+func TestStartRefusesALockKeyThatIsntItsTask(t *testing.T) {
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": checked(nil)}})
+	for _, b := range []Begin{
+		{LockKey: otherKey, TaskID: qid.Qid(key)},
+		{LockKey: key},
+	} {
+		b.Workflow, b.Plan, b.Task = "test", steps("a"), "T"
+		_, err := r.engine().Start(actor.With(context.Background(), user), b)
+		if errs.CodeOf(err) != errs.Internal || err.Error() != fmt.Sprintf("a test run locks %s but acts on task %q", b.LockKey, b.TaskID) {
+			t.Errorf("Start(key %s, task %q) = %v; want an internal error naming both", b.LockKey, b.TaskID, err)
+		}
+	}
+	if n := r.count("SELECT count(*) FROM workflow_run"); n != 0 {
+		t.Errorf("%d runs written, want none", n)
+	}
+}
+
 func TestStartRefusesWithoutACaller(t *testing.T) {
 	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": checked(nil)}})
-	_, err := r.engine().Start(context.Background(), Begin{Workflow: "test", Plan: steps("a"), LockKey: key, Task: "T"})
+	_, err := r.engine().Start(context.Background(), Begin{Workflow: "test", Plan: steps("a"), LockKey: key, TaskID: qid.Qid(key), Task: "T"})
 	if !errors.Is(err, check.ErrNoCaller) {
 		t.Errorf("Start with no caller = %v, want ErrNoCaller", err)
 	}

@@ -3,7 +3,6 @@ package task
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -91,7 +90,7 @@ func (w *Worktree) WorktreeRow() worktree.Worktree {
 // task is as old as its first worktree, so createdAt is the worktree's.
 // Only records brought in from before tasks are made this way (Import,
 // Adopt), for wisp migrate to move; wisp add makes tasks through
-// CreateInTask. The caller records the worktree (worktree.Insert), its
+// CreateRecords. The caller records the worktree (worktree.Insert), its
 // member row (members.Add) and the task's session in the same
 // transaction.
 func Create(tx sqlite.Execer, name, folder string, createdAt time.Time) (taskID ID, err error) {
@@ -110,45 +109,6 @@ func insert(tx sqlite.Execer, name, folder string, createdAt time.Time, parent I
 		return "", err
 	}
 	return id, nil
-}
-
-// CreateInTask finds the task called name, whose folder holds a worktree
-// of each of its repos, or makes it with folder as its folder, in the
-// caller's transaction. A task is as old as its first worktree: newTask
-// says it was made now, and the caller creates its session with it. The
-// caller records the worktree and its member row in the same transaction.
-// parent ("" for none) is recorded only when the task is made now; a parent
-// that isn't a task is an error.
-func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time, parent ID) (taskID ID, newTask bool, err error) {
-	r, err := db.New(tx).TaskNamed(background, name)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		if parent != "" {
-			ok, err := Exists(tx, parent)
-			if err != nil {
-				return "", false, err
-			}
-			if !ok {
-				return "", false, fmt.Errorf("parent task %q doesn't exist", parent)
-			}
-		}
-		taskID, err = insert(tx, name, folder, createdAt, parent)
-		if err != nil {
-			return "", false, err
-		}
-		return taskID, true, nil
-	case err != nil:
-		return "", false, err
-	}
-	taskID = ID(r.ID)
-	ok, err := isTask(tx, taskID, r.Folder)
-	if err != nil {
-		return "", false, err
-	}
-	if !ok {
-		return "", false, fmt.Errorf("a session called '%s' exists and isn't a task", name)
-	}
-	return taskID, false, nil
 }
 
 // isTask reports whether the task taskID, whose folder is folder, is a

@@ -49,14 +49,20 @@ func (w *runningWisp) output() string {
 	return w.out.String()
 }
 
-// start starts wisp args… with env added to the sandbox's. When the test
-// ends, the pause files go, and a wisp still running after a while is
-// killed, by its own pid, and waited for.
+// start starts wisp args… in the sandbox's home with env added to the
+// sandbox's. When the test ends, the pause files go, and a wisp still
+// running after a while is killed, by its own pid, and waited for.
 func (s *sandbox) start(env []string, args ...string) *runningWisp {
+	s.t.Helper()
+	return s.startIn(s.home, env, args...)
+}
+
+// startIn is start, in dir.
+func (s *sandbox) startIn(dir string, env []string, args ...string) *runningWisp {
 	s.t.Helper()
 	w := &runningWisp{s: s, exited: make(chan struct{})}
 	w.cmd = exec.Command(s.bin, args...)
-	w.cmd.Dir = s.home
+	w.cmd.Dir = dir
 	w.cmd.Env = slices.Concat(s.env, env)
 	w.cmd.Stdout, w.cmd.Stderr = w, w
 	if err := w.cmd.Start(); err != nil {
@@ -189,7 +195,8 @@ func killedAtStep2(t *testing.T, s *sandbox, env ...string) string {
 		t.Fatalf("the killed wisp exited %d", code)
 	}
 	s.removePauses()
-	if got := s.query("SELECT state FROM workflow_run"); got != "running" {
+	// wisp add's own runs may be there too: the killed one is K's.
+	if got := s.query("SELECT state FROM workflow_run WHERE task = 'K'"); got != "running" {
 		t.Fatalf("the killed run is %q, want running", got)
 	}
 	return dir

@@ -45,7 +45,7 @@ func TestSetupStillGetsItsNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: dir}
-	if err := addRecords(st, w, filepath.Dir(dir), actor.Actor{Kind: actor.User}, ""); err != nil {
+	if err := recordAdd(st, w, filepath.Dir(dir), actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := ports.Number(st.DB, w.TaskID.Qid()); err != nil || n != 0 {

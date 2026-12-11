@@ -39,6 +39,12 @@ func (t *tape) undoable(name string) activity.Def {
 	}
 }
 
+// didntHappen is the probe of a test activity whose Do failed having
+// done nothing: the undo passes it over, failed.
+func didntHappen(context.Context, activity.Call) (probe.Outcome, error) {
+	return probe.NotHappened, nil
+}
+
 // executeSig executes run with sig as its signals.
 func (r *rig) executeSig(id ID, sig <-chan Signal) (Run, error) {
 	return r.engine().Execute(context.Background(), id, sig)
@@ -140,7 +146,9 @@ func TestUndoProbesAStartedActivityFirst(t *testing.T) {
 				return
 			}
 			var p *ParkedError
-			if !errors.As(err, &p) || got.Reason != "couldn't tell whether b happened" || !r.lockHeld(run.ID) {
+			want := fmt.Sprintf("couldn't tell whether b happened: its probe can't say; clear it and run wisp workflow cancel %[1]s, "+
+				"or wisp workflow cancel --abandon %[1]s to leave things as they are", run.DisplayID)
+			if !errors.As(err, &p) || got.Reason != want || !r.lockHeld(run.ID) {
 				t.Errorf("CancelParked = %v, reason %q; want parked, couldn't tell, the lock held", err, got.Reason)
 			}
 		})
@@ -153,8 +161,10 @@ func TestAnInterruptedUndoGoesOnUndoing(t *testing.T) {
 	for _, cancel := range []bool{true, false} {
 		t.Run(fmt.Sprint("cancel=", cancel), func(t *testing.T) {
 			tp := &tape{}
+			c := tp.undoable("c")
+			c.Probe = didntHappen // it failed having done nothing
 			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
-				"a": tp.undoable("a"), "b": tp.undoable("b"), "c": tp.undoable("c"),
+				"a": tp.undoable("a"), "b": tp.undoable("b"), "c": c,
 			}})
 			run := r.start("test", steps("a", "b", "c"))
 			r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
@@ -177,6 +187,33 @@ func TestAnInterruptedUndoGoesOnUndoing(t *testing.T) {
 				t.Errorf("Execute = %v, state %s (%q); want the run's error, failed", err, got.State, got.Error)
 			}
 		})
+	}
+}
+
+// A Park that comes before a resumed undo has undone anything stops it
+// there, and says resuming finishes the undo, not that it goes on.
+func TestAParkBeforeAResumedUndoSaysItFinishesTheUndo(t *testing.T) {
+	tp := &tape{}
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"), "b": tp.undoable("b"),
+	}})
+	run := r.start("test", steps("a", "b"))
+	r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ?", string(run.ID))
+	r.sql("UPDATE workflow_run SET state = 'undoing', undo = 1, cancel = 1, owner_pid = ?, owner_started = ?, epoch = 3 WHERE id = ?",
+		other.PID, other.Started, string(run.ID))
+	sig := make(chan Signal, 1)
+	sig <- Park
+
+	got, err := r.executeSig(run.ID, sig)
+	var p *ParkedError
+	if !errors.As(err, &p) || got.State != Parked || !got.Undo {
+		t.Fatalf("Execute = %v, state %s, undo %v; want parked while undoing", err, got.State, got.Undo)
+	}
+	if len(tp.did) != 0 {
+		t.Errorf("did %q, want nothing undone", tp.did)
+	}
+	if want := fmt.Sprintf("wisp: stopping; wisp workflow resume %s finishes the undo\n", run.DisplayID); r.out.String() != want {
+		t.Errorf("printed %q\nwant %q", r.out, want)
 	}
 }
 
@@ -716,6 +753,7 @@ func undoParks(tp *tape, sig chan<- Signal, fail, conflict bool, during, undoing
 			tp.add("do c")
 			return nil, errs.New(errs.Conflict, "c failed")
 		}
+		c.Probe = didntHappen // it failed having done nothing
 		w.Activities["c"] = c
 	}
 	for _, name := range []string{"a", "b", "c", "d"} {
@@ -969,5 +1007,80 @@ func TestACtrlCBeforeAResumedRunPastItsPivotFinishes(t *testing.T) {
 	}
 	if want := "wisp: past the point of no return; finishing\n"; r.out.String() != want {
 		t.Errorf("printed %q, want %q", r.out, want)
+	}
+}
+
+// A checked activity that failed may have done its work, or part of it:
+// the undo probes it, and undoes it only when it happened, with the output
+// its Do gave before the failpoint failed it. One whose probe says it
+// didn't happen stays failed, and the undo goes on. One whose probe can't
+// tell, or fails, parks the run there, as a started one does (Decision 6):
+// wisp won't guess what it left.
+func TestUndoProbesAFailedCheckedActivity(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		outcome  probe.Outcome
+		probeErr error
+		undid    []string
+		bState   activity.State
+		state    State
+		reason   string
+	}{
+		{name: "happened", outcome: probe.Happened, undid: []string{`undo b {"made":true}`, "undo a"}, bState: activity.Undone, state: Failed},
+		{name: "not happened", outcome: probe.NotHappened, undid: []string{"undo a"}, bState: activity.Failed, state: Failed},
+		{name: "unknown", outcome: probe.Unknown, bState: activity.Failed, state: Parked,
+			reason: "couldn't tell whether b happened: its probe can't say (it failed: failpoint: b failed)"},
+		{name: "unknown, saying what it found", outcome: probe.Unknown, probeErr: errors.New("/x isn't a worktree"), bState: activity.Failed,
+			state: Parked, reason: "couldn't tell whether b happened: /x isn't a worktree (it failed: failpoint: b failed)"},
+		{name: "a probe error", probeErr: errors.New("no git"), bState: activity.Failed, state: Parked,
+			reason: "couldn't tell whether b happened: no git (it failed: failpoint: b failed)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tp := &tape{}
+			b := activity.Def{Kind: activity.Checked,
+				Do: func(context.Context, activity.Call) (any, error) { return map[string]bool{"made": true}, nil },
+				Probe: func(ctx context.Context, _ activity.Call) (probe.Outcome, error) {
+					if _, ok := actor.From(ctx); !ok {
+						t.Error("the probe ran with no caller")
+					}
+					return c.outcome, c.probeErr
+				},
+				Undo: func(_ context.Context, call activity.Call) error {
+					tp.add("undo b " + string(call.Outputs["b"]))
+					return nil
+				},
+			}
+			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+				"a": tp.undoable("a"), "b": b, "c": tp.undoable("c"),
+			}})
+			boom := errs.New(errs.Conflict, "failpoint: b failed")
+			r.o.Fail = func(_, name string) error {
+				if name == "b" {
+					return boom
+				}
+				return nil
+			}
+			run := r.start("test", steps("a", "b", "c"))
+
+			got, err := r.execute(run.ID)
+			if got.State != c.state {
+				t.Fatalf("Execute = %v, state %s; want %s", err, got.State, c.state)
+			}
+			if c.state == Failed && err != boom {
+				t.Errorf("Execute = %v, want b's failure", err)
+			}
+			reason := c.reason + fmt.Sprintf("; clear it and run wisp workflow cancel %[1]s, "+
+				"or wisp workflow cancel --abandon %[1]s to leave things as they are", run.DisplayID)
+			if c.state == Parked && (errs.CodeOf(err) != errs.Parked || got.Reason != reason || got.At() != "b") {
+				t.Errorf("Execute = %v, reason %q, at %q; want parked at b with %q", err, got.Reason, got.At(), reason)
+			}
+			want := append([]string{"do a"}, c.undid...)
+			if !reflect.DeepEqual(tp.did, want) {
+				t.Errorf("did %q\nwant %q", tp.did, want)
+			}
+			if s := got.Activities[1].State; s != c.bState {
+				t.Errorf("b is %s, want %s", s, c.bState)
+			}
+		})
 	}
 }

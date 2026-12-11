@@ -128,19 +128,21 @@ func (e *Engine) CancelParked(ctx context.Context, id ID) (Run, error) {
 	return got, err
 }
 
-// Abandon ends a parked run past its pivot as failed without undoing,
-// and frees its lock. An interrupted run (no live owner) is abandoned the
-// same way. It is the user's alone (workflow/abandon), checked as the
-// caller in ctx; before the pivot it is a conflict, since cancel undoes
-// the run.
+// Abandon ends a parked run past its pivot, or one parked in its undo
+// (Run.Undo), as failed without undoing, and frees its lock: it deletes
+// nothing, and leaves every activity as it is. An interrupted run (no live
+// owner) past its pivot is abandoned the same way. It is the user's alone
+// (workflow/abandon), checked as the caller in ctx. Any other run before
+// its pivot is a conflict, since cancel undoes it; an undo that parks
+// because it can't tell what an activity left is the way out it gives.
 func (e *Engine) Abandon(ctx context.Context, id ID) (Run, error) {
 	r, err := e.claim(id, func(r Run) error {
 		if err := check.Check(ctx, "workflow", "abandon", check.Facts{RunTask: RunTask(r)}); err != nil {
 			return err
 		}
-		if !passedPivot(r) {
-			return errs.New(errs.Conflict, "run %[1]s hasn't passed its point of no return: wisp workflow cancel %[1]s undoes it",
-				r.DisplayID)
+		if !passedPivot(r) && (r.State != Parked || !r.Undo) {
+			return errs.New(errs.Conflict, "run %[1]s hasn't passed its point of no return and isn't parked in its undo: "+
+				"wisp workflow cancel %[1]s undoes it", r.DisplayID)
 		}
 		return nil
 	})
@@ -294,11 +296,11 @@ func (x *execution) handle(s Signal) {
 		}
 		x.stop = true
 		id := x.run.DisplayID
-		if a.name == "" { // before the first activity this process ran
-			x.printf("stopping; wisp workflow resume %s goes on", id)
-			return
-		}
 		switch {
+		case x.undoing && a.name == "": // a resumed or cancelled undo, before its first
+			x.printf("stopping; wisp workflow resume %s finishes the undo", id)
+		case a.name == "": // before the first activity this process ran
+			x.printf("stopping; wisp workflow resume %s goes on", id)
 		case x.undoing:
 			x.printf("stopping after undoing %s; wisp workflow resume %s finishes the undo", a.name, id)
 		case x.beforePivot(a.seq) && !a.passed:
