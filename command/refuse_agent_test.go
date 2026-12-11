@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,46 +17,67 @@ import (
 	"wisp/lib/domain-platform-policy/policy"
 )
 
-// refuseAgent calls must name a rule in the policy file by string literals
-// (its second and third arguments), and every rule must be named by some
-// call. A typo would otherwise let agents through silently.
+// The policy keys every check names, read from wisp's source: the
+// refuseAgent(by, resource, action, facts) calls in this package, and the
+// check.Check(ctx, resource, action, facts) calls anywhere, by whatever
+// name a file imports check as. Each must name a rule in the policy file
+// by string literals, and every rule must be named by some check. A typo
+// would otherwise let agents through silently.
 func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 	p, err := policy.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	names, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	used := map[string]bool{}
-	for _, name := range names {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
+	err = filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "testdata", "prototype":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		checkName := importName(f, "wisp/lib/domain-platform-policy/check")
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
-			if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "refuseAgent" {
+			name := ""
+			switch fun := call.Fun.(type) {
+			case *ast.Ident:
+				if fun.Name == "refuseAgent" {
+					name = "refuseAgent"
+				}
+			case *ast.SelectorExpr:
+				if x, ok := fun.X.(*ast.Ident); ok && checkName != "" && x.Name == checkName && fun.Sel.Name == "Check" {
+					name = checkName + ".Check"
+				}
+			}
+			if name == "" {
 				return true
 			}
 			pos := fset.Position(call.Pos())
 			if len(call.Args) != 4 {
-				t.Errorf("%s: refuseAgent wants (by, resource, action, facts)", pos)
+				t.Errorf("%s: %s wants 4 arguments: the caller, resource, action and facts", pos, name)
 				return true
 			}
 			var args []string
 			for _, a := range call.Args[1:3] {
 				lit, ok := a.(*ast.BasicLit)
 				if !ok || lit.Kind != token.STRING {
-					t.Errorf("%s: refuseAgent's resource and action must be string literals", pos)
+					t.Errorf("%s: %s's resource and action must be string literals", pos, name)
 					return true
 				}
 				s, _ := strconv.Unquote(lit.Value)
@@ -63,17 +85,35 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 			}
 			key := args[0] + "/" + args[1]
 			if _, ok := p[key]; !ok {
-				t.Errorf("%s: refuseAgent(%q, %q) names no rule in policy.yaml", pos, args[0], args[1])
+				t.Errorf("%s: %s(%q, %q) names no rule in policy.yaml", pos, name, args[0], args[1])
 			}
 			used[key] = true
 			return true
 		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	for key := range p {
 		if !used[key] {
-			t.Errorf("policy rule %s is used by no refuseAgent call", key)
+			t.Errorf("policy rule %s is checked by no refuseAgent or check.Check call", key)
 		}
 	}
+}
+
+// importName is the name f imports path as, or "" when it doesn't.
+func importName(f *ast.File, path string) string {
+	for _, imp := range f.Imports {
+		if p, _ := strconv.Unquote(imp.Path.Value); p != path {
+			continue
+		}
+		if imp.Name != nil {
+			return imp.Name.Name
+		}
+		return path[strings.LastIndex(path, "/")+1:]
+	}
+	return ""
 }
 
 func TestRefuseAgentRefusesAgentsOnly(t *testing.T) {

@@ -1,6 +1,8 @@
 // Package scripts builds and runs the commands wisp starts for setup,
 // teardown and hooks: global and repo commands, and the repo hook
-// commands that Claude Code events route to.
+// commands that Claude Code events route to. A workflow runs its scripts
+// through RunContext, under the run's deadline, in a process group of
+// their own.
 package scripts
 
 import (
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -55,6 +58,41 @@ func Run(label string, globalCmds, repoCmds []string, workdir string, env Env) e
 		if err := runOne(label, cmdStr, workdir, env); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// RunContext is Run under ctx's deadline, in its own process group, with
+// no terminal input; past the deadline it ends that group, which it
+// started. A terminal's Ctrl-C reaches its foreground group, so a script
+// in a group of its own isn't stopped by it, and finishes. Past the
+// deadline the error wraps ctx's, and no later command runs.
+func RunContext(ctx context.Context, label string, globalCmds, repoCmds []string, workdir string, env Env) error {
+	for _, cmdStr := range slices.Concat(globalCmds, repoCmds) {
+		if err := runOneContext(ctx, label, cmdStr, workdir, env); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runOneContext(ctx context.Context, label, cmdStr, workdir string, env Env) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%s command not run (%s): %w", label, cmdStr, err)
+	}
+	cmd := command(cmdStr, workdir, env)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdin = nil // /dev/null
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, err)
+	}
+	killed, err := waitGroup(ctx, cmd, nil)
+	if killed {
+		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, ctx.Err())
+	}
+	if err != nil {
+		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, err)
 	}
 	return nil
 }
@@ -155,21 +193,53 @@ func RunHook(h Hook) (code int, stdout, stderr []byte) {
 	defer cancel()
 	var cmd *exec.Cmd
 	if h.Args != nil {
-		cmd = exec.CommandContext(ctx, h.Command, h.Args...)
+		cmd = exec.Command(h.Command, h.Args...)
 	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", h.Command)
+		cmd = exec.Command("sh", "-c", h.Command)
 	}
 	cmd.Dir = h.Dir
 	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+h.Dir)
-	cmd.Stdin = bytes.NewReader(h.Stdin)
 	var outBuf, errBuf bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
 	// Its own process group, so a timeout stops what it started too.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
-	err := cmd.Run()
-	if ctx.Err() == context.DeadlineExceeded {
+	// Its stdin and output go through pipes this call owns, so exec copies
+	// nothing and Wait waits on no copy. waitGroup can then end the group
+	// while a process the hook left behind still holds any of them, before
+	// Wait reaps the hook; and closing them here ends a copy still waiting
+	// on such a process.
+	var pipes [3][2]*os.File // stdin, stdout, stderr: read end, write end
+	for i := range pipes {
+		r, w, err := os.Pipe()
+		if err != nil {
+			closeAll(pipes[:i])
+			return 1, nil, []byte(err.Error())
+		}
+		pipes[i] = [2]*os.File{r, w}
+	}
+	defer closeAll(pipes[:])
+	inR, inW := pipes[0][0], pipes[0][1]
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, pipes[1][1], pipes[2][1]
+	err := cmd.Start()
+	for _, f := range []*os.File{inR, pipes[1][1], pipes[2][1]} {
+		f.Close() // the hook's ends
+	}
+	if err != nil {
+		fmt.Fprintf(&errBuf, "%v", err)
+		return 1, nil, errBuf.Bytes()
+	}
+	drained := make(chan struct{})
+	var copies sync.WaitGroup
+	copies.Go(func() {
+		_, _ = inW.Write(h.Stdin)
+		inW.Close()
+	})
+	copies.Go(func() { _, _ = io.Copy(&outBuf, pipes[1][0]) })
+	copies.Go(func() { _, _ = io.Copy(&errBuf, pipes[2][0]) })
+	go func() { copies.Wait(); close(drained) }()
+	killed, err := waitGroup(ctx, cmd, drained)
+	closeAll(pipes[:]) // ends a copy still waiting on a process that left the group, or outlived the hook
+	<-drained
+	if killed {
 		fmt.Fprintf(&errBuf, "timed out after %v", h.Timeout)
 		return 1, outBuf.Bytes(), errBuf.Bytes()
 	}
@@ -182,6 +252,17 @@ func RunHook(h Hook) (code int, stdout, stderr []byte) {
 	}
 	fmt.Fprintf(&errBuf, "%v", err)
 	return 1, outBuf.Bytes(), errBuf.Bytes()
+}
+
+// closeAll closes each pipe's two ends; one closed already is left so.
+func closeAll(pipes [][2]*os.File) {
+	for _, p := range pipes {
+		for _, f := range p {
+			if f != nil {
+				_ = f.Close()
+			}
+		}
+	}
 }
 
 // ExitCode is the exit code of a command that ran and failed. ok is false

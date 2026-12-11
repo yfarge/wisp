@@ -14,10 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-setup/runs"
@@ -158,6 +161,29 @@ func writeLockfile(t *testing.T, w *task.Worktree, content string, at time.Time)
 	}
 }
 
+// startRun records run n of the task w is in, in state, owned by owner,
+// with one activity, and returns it.
+func (g *gatherFixture) startRun(t *testing.T, n uint64, w *task.Worktree, state run.State, owner run.Owner) run.Run {
+	t.Helper()
+	id := qidtest.ID[qid.Run](n)
+	r := run.Run{
+		ID: id, DisplayID: id.DisplayID(), Workflow: "remove", Version: 1,
+		TaskID: w.TaskID.Qid(), Task: w.TaskName, Caller: actor.Actor{Kind: actor.User},
+		State: state, Owner: owner, StartedAt: gatherStart, UpdatedAt: gatherStart,
+		Activities: []activity.Row{{Seq: 1, Name: "trash:" + w.RepoName, Kind: activity.Checked, State: activity.Pending}},
+	}
+	switch state {
+	case run.Parked:
+		r.Reason, r.ParkedSeq = "conflict", 1
+	case run.Completed, run.Cancelled, run.Failed:
+		r.EndedAt = gatherStart
+	}
+	if err := run.Insert(g.st.DB, r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 // counter counts calls by key; it's safe from several goroutines.
 type counter struct {
 	mu sync.Mutex
@@ -206,6 +232,9 @@ func TestGatherReadsEveryFact(t *testing.T) {
 	if err := conversation.New(g.st, paneID, agent.Info{SessionID: "conv-1", Title: "Fixing the build"}); err != nil {
 		t.Fatal(err)
 	}
+	owner := run.Owner{PID: 7, Started: "Fri Dec 11 11:00:00 2026"}
+	removing := g.startRun(t, 1, stopped, run.Running, owner)
+	g.c.alive = func(pid int, started string) (bool, error) { return pid == 7, nil }
 
 	f := g.gather(t)
 
@@ -259,6 +288,71 @@ func TestGatherReadsEveryFact(t *testing.T) {
 	}
 	if got := f.Conversations[agentID]; got.Title != "Fixing the build" {
 		t.Errorf("Conversations[%s] = %+v", agentID, got)
+	}
+	if got := f.Runs[stopped.TaskID]; got.ID != removing.ID || len(got.Activities) != 1 {
+		t.Errorf("Runs[stopped] = %+v, want run %s with its activity", got, removing.ID)
+	}
+	if !f.RunOwners[removing.ID] {
+		t.Errorf("RunOwners[%s] = false, want its owner live", removing.ID)
+	}
+}
+
+// Gather reads the unfinished runs, by task, with their activities, and
+// asks once whether each distinct owner still runs: a run with no owner
+// asks nothing, and an owner that can't be checked counts as live, as the
+// engine counts it. With no runs it asks nothing.
+func TestGatherReadsRunsAndTheirOwners(t *testing.T) {
+	g := newGatherFixture(t)
+	calls := newCounter()
+	g.c.alive = func(pid int, started string) (bool, error) {
+		calls.add(fmt.Sprintf("%d %s", pid, started))
+		switch pid {
+		case 1:
+			return true, nil
+		case 3:
+			return false, errors.New("ps failed")
+		}
+		return false, nil
+	}
+	a := g.add(t, "a", "backend", false)
+	b := g.add(t, "b", "backend", false)
+	c := g.add(t, "c", "backend", false)
+	d := g.add(t, "d", "backend", false)
+	e := g.add(t, "e", "backend", false)
+
+	f := g.gather(t)
+	if len(f.Runs) != 0 || len(f.RunOwners) != 0 || len(calls.n) != 0 {
+		t.Fatalf("with no runs: Runs %v, RunOwners %v, %d Alive calls; want none", f.Runs, f.RunOwners, len(calls.n))
+	}
+
+	live, dead, unsure := run.Owner{PID: 1, Started: "s1"}, run.Owner{PID: 2, Started: "s2"}, run.Owner{PID: 3, Started: "s3"}
+	ra := g.startRun(t, 1, a, run.Running, live)
+	rb := g.startRun(t, 2, b, run.Undoing, live) // the same owner as a's
+	rc := g.startRun(t, 3, c, run.Running, dead)
+	rd := g.startRun(t, 4, d, run.Running, unsure)
+	re := g.startRun(t, 5, e, run.Parked, run.Owner{})
+	ended := g.startRun(t, 6, e, run.Completed, run.Owner{})
+
+	f = g.gather(t)
+	for _, r := range []run.Run{ra, rb, rc, rd, re} {
+		if got := f.Runs[task.ID(r.TaskID)]; got.ID != r.ID || len(got.Activities) != 1 {
+			t.Errorf("Runs[%s] = %+v, want run %s with its activity", r.Task, got, r.ID)
+		}
+	}
+	if len(f.Runs) != 5 {
+		t.Errorf("Runs has %d runs, want 5: the ended run %s isn't unfinished", len(f.Runs), ended.ID)
+	}
+	want := map[run.ID]bool{ra.ID: true, rb.ID: true, rc.ID: false, rd.ID: true}
+	if !reflect.DeepEqual(f.RunOwners, want) {
+		t.Errorf("RunOwners = %v, want %v", f.RunOwners, want)
+	}
+	for _, key := range []string{"1 s1", "2 s2", "3 s3"} {
+		if n := calls.get(key); n != 1 {
+			t.Errorf("Alive(%s) was called %d times, want once", key, n)
+		}
+	}
+	if len(calls.n) != 3 {
+		t.Errorf("Alive was called for %v, want only the three owners", calls.n)
 	}
 }
 

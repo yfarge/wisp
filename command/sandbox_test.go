@@ -17,7 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/testenv"
+	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -51,6 +53,12 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("WISP_TMUX_SOCKET", filepath.Join(sockDir, "tmux")); err != nil {
 		panic(err)
 	}
+	// os.Executable is this test binary: a test that reached runInChild
+	// would run it again as `wisp _run`. A test that wants a child stubs
+	// resumeInChild itself.
+	resumeInChild = func(r run.Run) error {
+		return errs.New(errs.Internal, "test: resumeInChild would run the test binary as wisp _run %s", r.DisplayID)
+	}
 	code := testenv.Run(m)
 	os.RemoveAll(sockDir)
 	if wispBin != "" {
@@ -71,7 +79,9 @@ func builtWisp(t *testing.T) string {
 		// /var to /private/var), so waitForDetached can find them.
 		dir, _ = filepath.EvalSymlinks(dir)
 		wispBin = filepath.Join(dir, "wisp")
-		out, err := exec.Command("go", "build", "-o", wispBin, "wisp").CombinedOutput()
+		// The test build: WISP_FAIL_ACTIVITY's failpoints, and the
+		// test/steps workflow with its _test-run command.
+		out, err := exec.Command("go", "build", "-tags", "wisptest", "-o", wispBin, "wisp").CombinedOutput()
 		if err != nil {
 			buildErr = fmt.Errorf("go build: %v\n%s", err, out)
 		}
@@ -145,17 +155,21 @@ func newSandbox(t *testing.T, config string) *sandbox {
 }
 
 // waitForDetached waits for the wisp processes a test left running
-// (_purge, _cleanup, _notify, _watch-agent), which would write into the sandbox
-// after it's gone, and stops those still running after a while. Tests
-// run one at a time, so every one running the binary is this sandbox's.
+// (_purge, _cleanup, _run, _notify, _watch-agent), which would write into
+// the sandbox after it's gone. It never signals them: one still running
+// after a while fails the test, naming its pid. Tests run one at a time,
+// so every one running the binary is this sandbox's.
 func (s *sandbox) waitForDetached() {
+	s.t.Helper()
 	pattern := "^" + regexp.QuoteMeta(s.bin) + " "
-	deadline := time.Now().Add(10 * time.Second)
-	for exec.Command("pgrep", "-f", pattern).Run() == nil {
+	deadline := time.Now().Add(25 * time.Second) // past a paused run's limit, 20s
+	for {
+		out, err := exec.Command("pgrep", "-f", pattern).Output()
+		if err != nil {
+			return // none: pgrep exits 1
+		}
 		if time.Now().After(deadline) {
-			if err := exec.Command("pkill", "-f", pattern).Run(); err != nil {
-				panic(err)
-			}
+			s.t.Errorf("wisp processes still running after the test, pids %s", strings.Join(strings.Fields(string(out)), ", "))
 			return
 		}
 		time.Sleep(100 * time.Millisecond)

@@ -15,6 +15,7 @@ func TestCodecEventRoundTrips(t *testing.T) {
 		At: at, Kind: WorktreeAdded, Task: "feat", TaskID: taskID, Repo: "backend",
 		Actor:  Actor{Kind: Agent, Task: "other", Pane: paneID},
 		Detail: map[string]any{"from": "a", "to": "b"},
+		RunID:  runID,
 	}
 	bare := Event{At: at.Add(time.Second), Kind: TaskArchived, Task: "feat", Actor: Actor{Kind: User}}
 	for _, e := range []Event{full, bare} {

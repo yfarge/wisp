@@ -1,0 +1,23 @@
+package qid
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRunQid(t *testing.T) {
+	id := NewOf[Run](time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC))
+	if !strings.HasPrefix(string(id), "qid::run:") {
+		t.Errorf("NewOf[Run] = %q, want qid::run:…", id)
+	}
+	if _, err := ParseOf[Run](string(id)); err != nil {
+		t.Errorf("ParseOf[Run](%q): %v", id, err)
+	}
+	if _, err := ParseOf[Task](string(id)); err == nil {
+		t.Errorf("ParseOf[Task](%q) took a run id", id)
+	}
+	if n := len(id.DisplayID()); n != 8 {
+		t.Errorf("DisplayID() = %q, want 8 characters", id.DisplayID())
+	}
+}

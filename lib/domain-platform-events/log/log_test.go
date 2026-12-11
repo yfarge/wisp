@@ -17,6 +17,7 @@ var (
 	taskID  = qidtest.ID[qid.Task](1).Qid()
 	otherID = qidtest.ID[qid.Task](2).Qid()
 	paneID  = string(qidtest.ID[qid.Pane](1))
+	runID   = qidtest.ID[qid.Run](1).Qid()
 )
 
 // eventsTable is the event table as wisp's store creates it.
@@ -30,7 +31,8 @@ const eventsTable = `CREATE TABLE event (
   actor      TEXT NOT NULL,
   actor_task TEXT,
   actor_pane TEXT,
-  detail     TEXT
+  detail     TEXT,
+  run_id     TEXT
 )`
 
 func openDB(t *testing.T) *sql.DB {

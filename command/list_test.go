@@ -107,6 +107,43 @@ func TestListMarksStateAndHidesArchived(t *testing.T) {
 	}
 }
 
+// A task with an unfinished run names it in its state cell (Decision 28):
+// its workflow and where it stands, after the task's own state. list
+// --json keeps its shape.
+func TestListStateNamesARun(t *testing.T) {
+	r := []view.RepoRow{{Repo: "backend", Path: "/w/backend"}}
+	items := []view.Item{
+		{Name: "W", Repos: r, Run: view.RunRow{Workflow: "remove", State: "parked", Activity: "trash:backend"}},
+		{Name: "V", Repos: r, Live: true, Run: view.RunRow{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
+		{Name: "O", Repos: r, OldLayout: true, Run: view.RunRow{Workflow: "migrate", State: "running", Activity: "move:backend"}},
+		{Name: "Q", Repos: r},
+	}
+	var out bytes.Buffer
+	printTable(&out, listRows(items, false))
+	for name, want := range map[string]string{
+		"W": "no session, remove parked", "V": "active, add interrupted",
+		"O": "no session, old layout, migrate running", "Q": "no session",
+	} {
+		var row string
+		for _, line := range strings.Split(out.String(), "\n") {
+			if strings.HasPrefix(line, name+" ") {
+				row = line
+			}
+		}
+		if !strings.Contains(row, "  "+want+"  ") {
+			t.Errorf("%s's row: %q, want the state %q", name, row, want)
+		}
+	}
+
+	data, err := json.Marshal(listRows(items, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "remove") || strings.Contains(string(data), "parked") {
+		t.Errorf("list --json names the run: %s", data)
+	}
+}
+
 // The rows are sorted by name, skip tasks with no worktree, and take the
 // folder from the first repo's path when the task has none.
 func TestListSkipsTasksWithNoWorktree(t *testing.T) {

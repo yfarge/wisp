@@ -34,6 +34,13 @@ var commandClass = map[string]string{
 	// CLAUDECODE; an agent may not run it itself.
 	"_cleanup": userOnly,
 
+	// wisp starts it, once it has checked the run, without CLAUDECODE;
+	// an agent may not run it itself.
+	"_run": userOnly,
+	// list and show read; an agent may resume or cancel only its own
+	// task's runs, and never abandon one.
+	"workflow": scoped,
+
 	"migrate":       userOnly,
 	"_migrate":      userOnly,
 	"pick":          userOnly, // prefix + s runs it as you (--serve drops CLAUDECODE)
@@ -122,7 +129,8 @@ func mainCommands(t *testing.T) map[string]string {
 }
 
 // calls maps each function in this package to the functions it calls by
-// name.
+// name, and to policycheck.Check, the policy's check with the caller in a
+// context.
 func calls(t *testing.T) map[string][]string {
 	t.Helper()
 	names, err := filepath.Glob("*.go")
@@ -145,9 +153,16 @@ func calls(t *testing.T) map[string][]string {
 				continue
 			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if id, ok := call.Fun.(*ast.Ident); ok {
-						out[fn.Name.Name] = append(out[fn.Name.Name], id.Name)
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				switch fun := call.Fun.(type) {
+				case *ast.Ident:
+					out[fn.Name.Name] = append(out[fn.Name.Name], fun.Name)
+				case *ast.SelectorExpr:
+					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "policycheck" && fun.Sel.Name == "Check" {
+						out[fn.Name.Name] = append(out[fn.Name.Name], "policycheck.Check")
 					}
 				}
 				return true
@@ -186,11 +201,11 @@ func TestEveryCommandHasAClass(t *testing.T) {
 			t.Errorf("wisp %s has no class in commandClass: read, scoped, user only or open", name)
 			continue
 		}
-		checks := run != "" && reaches(graph, run, "refuseAgent", "refuseAgentDaemon")
+		checks := run != "" && reaches(graph, run, "refuseAgent", "refuseAgentDaemon", "policycheck.Check")
 		switch class {
 		case scoped, userOnly:
 			if !checks {
-				t.Errorf("wisp %s is %s, but %s never asks the policy (refuseAgent)", name, class, run)
+				t.Errorf("wisp %s is %s, but %s never asks the policy (refuseAgent or policycheck.Check)", name, class, run)
 			}
 		case read, open:
 			if checks {

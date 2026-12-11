@@ -31,6 +31,18 @@ jobs:
         with:
           # renovate: datasource=github-releases depName=golangci/golangci-lint
           version: v2.15.0
+      - name: golangci-lint, test build (-tags wisptest)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          # renovate: datasource=github-releases depName=golangci/golangci-lint
+          version: v2.15.0
+          args: --build-tags wisptest
+      - name: go vet, both builds, for Linux too
+        env:
+          GOOS: linux
+        run: |
+          go vet ./...
+          go vet -tags wisptest ./...
       - name: deplint (imports follow the rules, diagrams are current)
         # The job sets GOOS=darwin so golangci-lint checks darwin code. deplint
         # lists packages as darwin itself, so this step builds for the runner.

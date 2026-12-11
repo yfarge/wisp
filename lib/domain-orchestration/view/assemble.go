@@ -4,6 +4,7 @@ import (
 	"sort"
 	"time"
 
+	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-setup/ports"
 	"wisp/lib/domain-setup/runs"
@@ -31,8 +32,7 @@ type lookups struct {
 	windowNames map[string]string   // every running window's name, by its id
 }
 
-// assembleTask makes the Item of one task in f.Tasks. Stage 6 sets
-// Item.Run here.
+// assembleTask makes the Item of one task in f.Tasks.
 func assembleTask(f Facts, l lookups, id task.ID, now time.Time) Item {
 	t := f.Tasks[id]
 	it := Item{
@@ -102,7 +102,24 @@ func assembleTask(f Facts, l lookups, id task.ID, now time.Time) Item {
 	if it.Line == "" && len(it.Agents) > 0 && it.Agents[0].Title != "" {
 		it.Line, it.LineIsTitle = it.Agents[0].Title, true
 	}
+	if r, ok := f.Runs[id]; ok {
+		it.Run = runRow(r, f.RunOwners)
+	}
 	return it
+}
+
+// runRow is where a task's unfinished run stands, by run's rules: a
+// running or undoing run whose owner has stopped, or that has no owner,
+// is interrupted (run.Interrupted).
+func runRow(r run.Run, owners map[run.ID]bool) RunRow {
+	state := string(r.State)
+	if run.Interrupted(r, func(run.Owner) (bool, error) { return owners[r.ID], nil }) {
+		state = "interrupted"
+	}
+	return RunRow{
+		ID: string(r.ID), DisplayID: r.DisplayID, Workflow: r.Workflow, State: state,
+		Activity: r.At(), Reason: r.Reason, Since: r.UpdatedAt,
+	}
 }
 
 // sessionName is the task's session's tmux name, or the task's name when

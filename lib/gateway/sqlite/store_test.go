@@ -2551,3 +2551,123 @@ func TestMigration18Schema(t *testing.T) {
 	}
 	noViolations(t, st)
 }
+
+// run19 inserts workflow run key, of task, in state.
+func run19(key, task, state string) string {
+	return fmt.Sprintf(`INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, caller, state, started_at, updated_at)
+		VALUES ('%s', '%08s', 'add', 1, '%s', '%s', '{"kind":"user"}', '%s', '%s', '%s')`,
+		id17("run", key), key, id17("task", task), task, state, at17("09:00"), at17("09:00"))
+}
+
+// activity19 inserts run key's activity seq, of kind.
+func activity19(run string, seq int, kind string) string {
+	return fmt.Sprintf(`INSERT INTO workflow_activity (run_id, seq, name, kind, state)
+		VALUES ('%s', %d, 'step%d', '%s', 'pending')`, id17("run", run), seq, seq, kind)
+}
+
+// lock19 gives task's lock to run key.
+func lock19(task, run string) string {
+	return fmt.Sprintf("INSERT INTO workflow_lock (key, run_id) VALUES ('%s', '%s')", id17("task", task), id17("run", run))
+}
+
+func TestMigration19AddsTheWorkflowTables(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 18)
+	execAll(t, st, task17("T", "T", "08:00"), event17("08:00", "task_created", "T", id17("task", "T"), "", "user", "", ""))
+	st.Close()
+
+	st, err := openAtPath(p, 19)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	before := filepath.Join(BackupDir(p), "wisp-before-19.db")
+	if n, _ := schemaOf(t, before); n != 18 {
+		t.Errorf("wisp-before-19.db is at migration %d, want 18", n)
+	}
+
+	wantColumns(t, st.DB, "workflow_run", []string{
+		"id|TEXT|0||1", "display_id|TEXT|1||0",
+		"workflow|TEXT|1||0", "version|INTEGER|1||0",
+		"task_id|TEXT|1||0", "task|TEXT|1||0",
+		"input|TEXT|0||0", "caller|TEXT|1||0", "env|TEXT|0||0",
+		"state|TEXT|1||0", "pivot|INTEGER|0||0", "reason|TEXT|0||0", "parked_seq|INTEGER|0||0", "error|TEXT|0||0",
+		"makes_task|INTEGER|1|0|0",
+		"owner_pid|INTEGER|0||0", "owner_started|TEXT|0||0", "epoch|INTEGER|1|0|0", "cancel|INTEGER|1|0|0", "undo|INTEGER|1|0|0",
+		"started_at|TEXT|1||0", "updated_at|TEXT|1||0", "ended_at|TEXT|0||0"})
+	wantColumns(t, st.DB, "workflow_activity", []string{
+		"run_id|TEXT|1||1", "seq|INTEGER|1||2", "name|TEXT|1||0", "kind|TEXT|1||0", "args|TEXT|0||0",
+		"state|TEXT|1||0", "attempts|INTEGER|1|0|0", "output|TEXT|0||0", "error|TEXT|0||0",
+		"started_at|TEXT|0||0", "finished_at|TEXT|0||0"})
+	wantColumns(t, st.DB, "workflow_lock", []string{"key|TEXT|0||1", "run_id|TEXT|1||0"})
+	if !columnExists(st, "event", "run_id") {
+		t.Error("event has no run_id")
+	}
+	var runID sql.NullString
+	if err := st.DB.QueryRow("SELECT run_id FROM event").Scan(&runID); err != nil || runID.Valid {
+		t.Errorf("the old event's run_id = %v, %v; want NULL", runID, err)
+	}
+	for _, table := range []string{"workflow_activity", "workflow_lock"} {
+		fks := readPairs(t, st.DB, `SELECT "from", "table" || '(' || "to" || ') ' || on_delete
+			FROM pragma_foreign_key_list('`+table+`')`)
+		if want := "map[run_id:workflow_run(id) CASCADE]"; fmt.Sprint(fks) != want {
+			t.Errorf("%s's foreign keys = %v, want %s", table, fks, want)
+		}
+	}
+
+	execAll(t, st, run19("r", "T", "running"), activity19("r", 1, "local"), lock19("T", "r"))
+	for insert, want := range map[string]string{
+		strings.Replace(run19("x", "T", "running"), "qid::run:", "qid::task:", 1): "CHECK constraint failed",
+		run19("x", "T", "sleeping"):                                              "CHECK constraint failed",
+		strings.Replace(run19("x", "T", "running"), "'0000000x'", "'x'", 1):      "CHECK constraint failed",
+		activity19("r", 2, "remote"):                                             "CHECK constraint failed",
+		strings.Replace(activity19("r", 2, "local"), "'pending'", "'asleep'", 1): "CHECK constraint failed",
+		activity19("r", 1, "local"):                                              "UNIQUE constraint failed",
+		lock19("T", "r"):                                                         "UNIQUE constraint failed",
+		activity19("gone", 1, "local"):                                           "FOREIGN KEY constraint failed",
+		// One unfinished run per task; unfinished is exactly a NULL ended_at.
+		run19("x", "T", "parked"):    "UNIQUE constraint failed",
+		run19("y", "U", "completed"): "CHECK constraint failed",
+		ended19("z", "U", "running"): "CHECK constraint failed",
+	} {
+		if _, err := st.DB.Exec(insert); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s = %v, want %s", insert, err, want)
+		}
+	}
+	// An ended run doesn't count against its task's one unfinished run.
+	execAll(t, st, ended19("e", "T", "failed"), run19("f", "U", "running"))
+	var where string
+	if err := st.DB.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'workflow_run_unfinished_task'`).
+		Scan(&where); err != nil || !strings.Contains(where, "WHERE ended_at IS NULL") {
+		t.Errorf("workflow_run_unfinished_task = %q, %v; want a partial index on unfinished runs", where, err)
+	}
+	noViolations(t, st)
+}
+
+// ended19 inserts workflow run key, of task, in state, ended.
+func ended19(key, task, state string) string {
+	return strings.Replace(strings.Replace(run19(key, task, state), "started_at, updated_at)", "started_at, updated_at, ended_at)", 1),
+		"')", "', '"+at17("09:30")+"')", 1)
+}
+
+// A run outlives its task (task_id has no foreign key); deleting the run
+// deletes its activities and its lock, and no other run's.
+func TestDeletingARunDeletesItsActivitiesAndLock(t *testing.T) {
+	st := openAt(t, testPath(t), 19)
+	defer st.Close()
+	execAll(t, st, task17("T", "T", "08:00"),
+		run19("r", "T", "running"), activity19("r", 1, "local"), activity19("r", 2, "checked"), lock19("T", "r"),
+		run19("s", "U", "parked"), activity19("s", 1, "unchecked"), lock19("U", "s"),
+		"DELETE FROM task WHERE id = '"+id17("task", "T")+"'")
+	if n := count(t, st, "workflow_run"); n != 2 {
+		t.Errorf("%d runs after their task was deleted, want 2", n)
+	}
+	execAll(t, st, "DELETE FROM workflow_run WHERE id = '"+id17("run", "r")+"'")
+	for table, want := range map[string]int{"workflow_run": 1, "workflow_activity": 1, "workflow_lock": 1} {
+		if n := count(t, st, table); n != want {
+			t.Errorf("%s has %d rows, want %d: run s's", table, n, want)
+		}
+	}
+	noViolations(t, st)
+}

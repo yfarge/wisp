@@ -33,6 +33,8 @@ type Item struct {
 	Windows     []WindowRow `json:"windows"` // while running, in order
 	Repos       []RepoRow   `json:"repos"`   // by repo, then name
 	Agents      []AgentRow  `json:"agents"`  // while running; most urgent first
+	// Run is its unfinished workflow run; the zero RunRow for none.
+	Run RunRow `json:"run,omitzero"`
 }
 
 // WindowRow is a window of a running task's session.
@@ -85,4 +87,16 @@ type AgentRow struct {
 	RecapAt    time.Time `json:"recap_at,omitzero"`
 	LastPrompt string    `json:"last_prompt,omitempty"`
 	LastReply  string    `json:"last_reply,omitempty"`
+}
+
+// RunRow is a task's unfinished workflow run: running, undoing or parked.
+// State is "" when the task has none.
+type RunRow struct {
+	ID        string    `json:"id"`         // the run's qid
+	DisplayID string    `json:"display_id"` // what wisp workflow takes
+	Workflow  string    `json:"workflow"`
+	State     string    `json:"state"`            // running, undoing, interrupted (run.Interrupted) or parked
+	Activity  string    `json:"activity"`         // the one it is at (run.Run.At)
+	Reason    string    `json:"reason,omitempty"` // why it parked
+	Since     time.Time `json:"since"`            // its last checkpoint: updated_at
 }

@@ -142,3 +142,48 @@ func TestInfoOfATargetRemovedBeforeTheGather(t *testing.T) {
 		t.Errorf("P: %+v, %v; want P's Item", it, err)
 	}
 }
+
+// wisp info has a run row for a task with an unfinished run (Decision 28):
+// the workflow, where it stands, the activity it is at, why it parked,
+// and the command that shows it. It sits after the task's state, and a
+// task with no run has none.
+func TestInfoRunRow(t *testing.T) {
+	it := view.Item{ID: "t1", Name: "W", Session: "W", Folder: "/w/W", Archived: true,
+		Repos: []view.RepoRow{{ID: "w1", Repo: "backend", Setup: view.SetupRow{State: "not run"}}}}
+	cases := map[string]struct {
+		run  view.RunRow
+		want string // the rows from number to session
+	}{
+		"no run": {want: "number     none yet (given at first setup)\nstate      archived\nsession    W (not running)\n"},
+		"parked": {
+			run: view.RunRow{DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend",
+				Reason: "conflict: backend has changes you haven't pushed"},
+			want: "number     none yet (given at first setup)\nstate      archived\n" +
+				"run        remove parked at trash:backend: conflict: backend has changes you haven't pushed; wisp workflow show ab12cd34\n" +
+				"session    W (not running)\n",
+		},
+		"interrupted": {
+			run:  view.RunRow{DisplayID: "ef56ab78", Workflow: "add", State: "interrupted", Activity: "checkout:backend"},
+			want: "number     none yet (given at first setup)\nstate      archived\nrun        add interrupted at checkout:backend; wisp workflow show ef56ab78\nsession    W (not running)\n",
+		},
+	}
+	for name, c := range cases {
+		it.Run = c.run
+		var b strings.Builder
+		printInfo(&b, it, "")
+		out := b.String()
+		start, end := strings.Index(out, "number"), strings.Index(out, "\n\n")
+		if start < 0 || end < 0 || out[start:end+1] != c.want {
+			t.Errorf("%s: printInfo:\n%s\nwant these rows:\n%s", name, out, c.want)
+		}
+	}
+}
+
+// info's run row keeps to one line: a reason's line breaks are spaces.
+func TestRunLineIsOneLine(t *testing.T) {
+	got := runLine(view.RunRow{DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend",
+		Reason: "conflict:\nbackend has\tchanges"})
+	if want := "remove parked at trash:backend: conflict: backend has changes; wisp workflow show ab12cd34"; got != want {
+		t.Errorf("runLine = %q, want %q", got, want)
+	}
+}

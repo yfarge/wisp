@@ -114,6 +114,11 @@ wisp info [<task>[/<repo>]]    a task, or one repo's worktree, in full: paths, b
 wisp explain <name | %N>       a pane's recent status changes, for a status that looks wrong
 wisp jump                      switch to the agent waiting on you longest (prefix + N)
 wisp pick                      the picker (prefix + s runs it, always open, in session _wisp)
+wisp workflow list [--all]     workflow runs that haven't ended (--all the ended ones too)
+wisp workflow show <id>        one run: its state and each activity's
+wisp workflow resume <id>      finish a parked or interrupted run
+wisp workflow cancel <id>      cancel a run, undoing what it did; --abandon leaves one past its
+                               point of no return as it is
 ```
 
 A task is named by its name, `ENG-1`; one repo's worktree in it by `ENG-1/backend`, or just `backend` when you're inside the task. With no name, a command takes the task you're in. The old order, `backend/ENG-1`, is refused with the new form. A record from before tasks (the old layout, under `worktree_dir`) still shows in `wisp list`, `wisp info` and the picker; every command that changes it says to run `wisp migrate` first.
@@ -143,7 +148,7 @@ A task its agent marked ready to remove (`wisp done`) shows `ready to remove: <r
 - `→` moves into the agents, and `enter` there goes straight to that agent's window.
 - `n` jumps to the longest wait.
 - `/` filters the side you're on.
-- `.` shows tasks with no session.
+- `.` shows tasks with no session, and archived ones. A task with an unfinished run shows without it.
 - `s` reruns setup in the session's setup window (start a task with no session first: `enter` starts it, and reruns setup that failed), `c` creates a task in the same repo, `a` archives one, and `x` removes one. Remove refuses when there are uncommitted changes. A task whose worktree folder is gone can't start, so `x` is what's left.
 - `?` lists every key, and `esc` goes back to where you were.
 
@@ -189,6 +194,19 @@ The first run also adopts the worktrees under `worktree_dir` (the old root) that
   - a resume that fails starts a fresh agent once, and isn't tried again.
 
 Other agents can record their own resume command with `wisp pane set-resume -- <command…>` (`--clear` forgets it).
+
+### Workflows
+
+A command that changes several things at once runs as a **workflow run**: a saved plan of activities, done in order, each recorded as it finishes. A run that fails before its *pivot*, its point of no return, is undone in reverse; one that fails after it *parks*, keeping its task locked, until you resume or cancel it. A run whose process stopped (a closed terminal, a kill) is *interrupted*, and the next command on its task finishes it (see [Workflows run in-process](#workflows-run-in-process-until-the-daemon-runs-them)).
+
+- `wisp workflow list` has a row per run that hasn't ended: `RUN  WORKFLOW  TASK  STATE  AT  STARTED  BY`. STATE is `running`, `undoing`, `interrupted` or `parked`, AT the activity it is at, and BY `you` or `agent (<task>)`. `--all` adds the ended ones (`completed`, `cancelled`, `failed`), kept for 30 days.
+- `wisp workflow show <id>` shows one run, by its display id or qid: its state, why it parked, the activity it is at, then each activity with its state, its tries and its error. While another process runs it, it redraws every 250 ms until the run ends or parks; Ctrl-C stops watching.
+- `wisp workflow resume <id>` finishes a parked or interrupted run here, as whoever started it.
+- `wisp workflow cancel <id>` undoes a parked or interrupted run here. A running one is asked to cancel, and its process undoes it after its current activity; `show` follows it until it ends. Past its pivot a run can't be undone: `wisp workflow resume <id>` finishes it, or `wisp workflow cancel --abandon <id>` ends it as failed and leaves its work as it is.
+
+A task with an unfinished run shows it everywhere tasks show. `wisp list`'s state cell adds `, <workflow> <state>`, as in `no session, remove parked`. `wisp info` has a `run` row: `<workflow> <state> at <activity>: <reason>; wisp workflow show <display id>`. In the picker, the task's row shows `⚠ <workflow> <state>` in place of its outcome, and its detail pane shows the `run` row as `<workflow> <state> at <activity> (wisp workflow show <display id>): <reason>`, the command first so a long reason can't cut it. Such a task shows before `.` is pressed, though it has no session or is archived. `wisp list --json` doesn't change.
+
+An agent may resume or cancel only a run an agent of its own task started, and never abandon one.
 
 ## Configuration
 
@@ -298,6 +316,21 @@ To ask it by hand:
 curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/version
 ```
 
+### Workflows run in-process until the daemon runs them
+
+Until stage 7b, the daemon runs no workflow. A command that starts a workflow run executes it itself, in the foreground:
+
+- The first Ctrl-C before the run's pivot finishes the current activity, then undoes the done ones (`wisp: cancelled: <workflow> of <task> undone`). At or after the pivot it says `wisp: past the point of no return; finishing`, and the run goes on.
+- A second Ctrl-C stops the run after the current activity and parks it. A third is Go's default: the process ends, and the run is interrupted.
+- A hang-up or a shutdown (SIGHUP, SIGTERM) stops the run after the current activity, with no owner.
+- A run that would stop the session the command runs in is handed off to `wisp _run <run id>`, detached, with its output in `~/.local/state/wisp/logs/runs.log`. When that run fails or parks, tmux shows `wisp: couldn't finish <workflow> of <task>: <err>; wisp workflow show <display id>` until you press a key.
+
+A run is *interrupted* when it is running or undoing and its owner process has stopped. The next command that needs that task finishes it first, in a `wisp _run` child, under the run's own caller and environment, and says `wisp: finishing the <workflow> of <task> that was cut short (run <display id>)`. It does so only for you or for the run's own caller; an agent meeting your run gets `<task> has an unfinished <workflow> started by the user; ask the user`.
+
+A run that has just started is its command's from the start, so it never reads as interrupted while that command runs. A run handed off has no owner for the few milliseconds before `wisp _run` claims it, so for that moment it reads as interrupted.
+
+`wisp _run` refuses agents. Wisp starts it without `CLAUDECODE`, with the run's qid, and it runs the run as the caller stored with it, never as whoever runs it.
+
 ## State
 
 Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
@@ -327,7 +360,7 @@ An agent (a command run with `CLAUDECODE=1`) acts on its own task and its sub ta
 | archive, rename, resume, remove the whole task | no | yes | no |
 | lose work (`--force`, `--allow-unpushed`) | no | no | no |
 
-These are yours alone, and refuse every agent: the picker, `wisp jump`, `wisp migrate`, `wisp db restore`, `wisp import`, `wisp install-hooks` (with or without `--remove`), and `wisp daemon install` and `uninstall`. `prefix + s` and `prefix + N` run the picker and `wisp jump` as you, even on a tmux server started from Claude Code.
+These are yours alone, and refuse every agent: the picker, `wisp jump`, `wisp migrate`, `wisp db restore`, `wisp import`, `wisp install-hooks` (with or without `--remove`), `wisp workflow cancel --abandon`, and `wisp daemon install` and `uninstall`. An agent may resume or cancel a workflow run only when an agent of its own task started it. `prefix + s` and `prefix + N` run the picker and `wisp jump` as you, even on a tmux server started from Claude Code.
 
 Reads such as `wisp list` and `wisp info` stay open, and so does `wisp prune`, whose answers run `wisp archive` and `wisp remove`. So do `wisp tmux-init`, which sets only wisp's own hooks and keys, and the plumbing Claude Code's and tmux's hooks run as the agent: a pane's status, that you've seen it, and its resume command (`wisp pane`, `wisp hook`, `wisp snapshot`, `wisp status-line`). wisp doesn't check that plumbing against the table until stage 7, which checks who is calling.
 
@@ -347,7 +380,7 @@ The words in this README and in wisp's output map onto the code's types:
 
 ### Errors and exit codes
 
-Code below the apps returns `errs` errors (`lib/common/errs`), each with a code (`usage`, `not_found`, `refused_for_agent`, `conflict` or `internal`; an error with none is `internal`), and never exits. Nothing outside `main.go`'s `main` calls `os.Exit`, `syscall.Exit` or the standard library's `log.Fatal*`; `TestOnlyMainExits` in `main_test.go` fails on a call that does.
+Code below the apps returns `errs` errors (`lib/common/errs`), each with a code (`usage`, `not_found`, `refused_for_agent`, `conflict`, `parked` or `internal`; an error with none is `internal`), and never exits. Nothing outside `main.go`'s `main` calls `os.Exit`, `syscall.Exit` or the standard library's `log.Fatal*`; `TestOnlyMainExits` in `main_test.go` fails on a call that does.
 
 `main.go`'s `run` returns each command's error to `cli.Finish` in `apps/cli`, which prints the text on stderr and gives the exit code. Commands don't print their final error themselves. A `Plain` error (a usage text) prints as is, a `Quiet` one prints nothing because the command already said what failed, and any other prints as `wisp: <message>`. Plain and Quiet count only on the outermost error: an error that wraps one prints as `wisp: <message>`.
 
@@ -364,13 +397,13 @@ The exits that aren't a command's error stay in `main.go`:
 - An unknown command prints `unknown command: <x>` and a blank line on stderr, then the usage block on stdout, and exits 1.
 - `_daemon` exits with `wispd.ExitCode` (0, 75 or 1), which launchd reads. 75 means "start me again".
 - `_hook` exits with the router's answer to Claude Code: 0 for the router's own failures, or a repo hook's own code, so a repo hook's 2 still blocks, as that repo meant.
-- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached (`hook`, `pane`, `status-line`, `snapshot`, `_notify`, `_watch-agent`, `_purge`, `_cleanup`, `_hook`, `_migrate` and `_daemon`, which moves nothing).
+- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached or in a child (`hook`, `pane`, `status-line`, `snapshot`, `_notify`, `_watch-agent`, `_purge`, `_cleanup`, `_hook`, `_migrate`, `_run`, a test build's `_test-run`, and `_daemon`, which moves nothing). A command that finishes an interrupted run reads the run's state after its `_run` child exits, so a child that stops quietly this way doesn't pass for one that finished.
 
 Hooks never exit 2 except to pass on a repo hook's own answer. A panic in `wisp hook` exits 0 with the panic on stderr, so a bug in wisp can't block Claude Code; other commands keep Go's default for a panic.
 
 ### Reading: the composer
 
-Every UI reads tasks the same way. `wisp list`, `wisp info` and the picker call `view.Composer.Gather` (`lib/domain-orchestration/view`), which makes every database read in one read-only transaction, then asks tmux once, then reads git and the files. `view.Assemble` turns what it read into one `view.Item` per task, with no I/O, and the UI renders those Items. A database error fails the whole read: `list` and `info` exit 1 with it, and the picker keeps its rows and shows `reload: <error>`. tmux, git and file failures read as nothing running, no commit, or no branch, as before.
+Every UI reads tasks the same way. `wisp list`, `wisp info` and the picker call `view.Composer.Gather` (`lib/domain-orchestration/view`), which makes every database read in one read-only transaction, then asks `ps` once per owner of an unfinished workflow run, then asks tmux once, then reads git and the files. `view.Assemble` turns what it read into one `view.Item` per task, with no I/O, and the UI renders those Items. A database error fails the whole read: `list` and `info` exit 1 with it, and the picker keeps its rows and shows `reload: <error>`. tmux, git and file failures read as nothing running, no commit, or no branch, as before.
 
 Each rule an Item shows stays in the domain that owns it (`task.Dormant`, `task.Archived`, `status.Before`, `runs.WantsRerun`, `ports.Block`, …), and `Assemble` is its only caller for display, so the three UIs can't disagree. The picker keeps one `Composer` for its life, whose caches keep the reload each second from running git or hashing lockfiles every time; `list` and `info` make one per run. To show something new, add a read to `Gather`, a field to `Facts` and the `Item` field `Assemble` sets: `lib/domain-orchestration/README.md`, "Adding a fact", has the steps.
 

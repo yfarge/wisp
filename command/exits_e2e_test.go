@@ -11,17 +11,14 @@ import (
 	"testing"
 )
 
-// exits.golden pins what every exit path prints today, and its exit code.
-// It was written from the a1fbdd7 build, by two commits (456e330 and ff21a29),
-// and a later build never writes it again: a diff in it is a bug in the
-// change, not a reason to update the file.
+// exits.golden pins what every exit path prints, and its exit code. It
+// was first written from the a1fbdd7 build (456e330 and ff21a29). Since
+// then only a Decision's commit writes it again, from this build: it
+// removes the file, runs this test with -update-exits, and checks that
+// git diff shows only the cases the Decision names. Any other diff is a
+// bug in the change, not a reason to update the file.
 
-var updateExits = flag.Bool("update-exits", false, "write testdata/exits.golden; only with WISP_EXITS_BIN naming an a1fbdd7 binary, and only when the file is gone")
-
-// exitsBinEnv names a wisp binary to write the golden file from, such as
-// one built from a1fbdd7, instead of this tree's. It is read only with
-// -update-exits: a check always runs this tree's binary.
-const exitsBinEnv = "WISP_EXITS_BIN"
+var updateExits = flag.Bool("update-exits", false, "write testdata/exits.golden from this build, once the file is removed: only in a Decision's commit")
 
 const exitsGolden = "testdata/exits.golden"
 
@@ -157,6 +154,13 @@ var exitCases = []exitCase{
 		},
 		args: []string{"add", "P", "--repos", "api", "--no-attach"},
 	},
+	// wisp workflow and _run (Decision 23).
+	{name: "usage workflow", args: []string{"workflow"}},
+	{name: "not found: run", args: []string{"workflow", "show", "nosuch"}},
+	{name: "refused: workflow abandon", env: []string{"CLAUDECODE=1"}, args: []string{"workflow", "cancel", "--abandon", "x"}},
+	{name: "usage _run", args: []string{"_run"}},
+	{name: "refused: _run", env: []string{"CLAUDECODE=1"}, args: []string{"_run", "x"}},
+	{name: "usage: _run's id", args: []string{"_run", "nosuch"}},
 	// The fixture configures no setup, so no setup run exists. With a
 	// second home whose config has one, wisp setup starts run 1 for
 	// P/backend in its setup window; a setup window for P/frontend then
@@ -176,14 +180,10 @@ func setupHome(s *sandbox) {
 var setupHomeEnv = []string{"HOME=$HOME/setuphome"}
 
 // exitSandbox is a sandbox with repos backend and frontend, and a running
-// task P with a worktree of each. bin, when set, is the binary it runs
-// instead of this tree's.
-func exitSandbox(t *testing.T, bin string) *sandbox {
+// task P with a worktree of each.
+func exitSandbox(t *testing.T) *sandbox {
 	t.Helper()
 	s := newSandbox(t, "")
-	if bin != "" {
-		s.bin = bin
-	}
 	s.repo("backend")
 	s.repo("frontend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
@@ -199,21 +199,17 @@ func exitSandbox(t *testing.T, bin string) *sandbox {
 }
 
 func TestExitsMatchTheGoldenFile(t *testing.T) {
-	bin := ""
-	if *updateExits {
-		bin = os.Getenv(exitsBinEnv)
-	}
-	s := exitSandbox(t, bin)
+	s := exitSandbox(t)
 	var got []string
 	for _, c := range exitCases {
 		got = append(got, s.runExitCase(c))
 	}
 
 	if *updateExits {
-		// Written once: refuse to overwrite, so a stray -update-exits can't
-		// change what every later commit is checked against.
+		// Refuse to overwrite: a Decision's commit removes the file and
+		// writes it again, so a stray -update-exits can't change it.
 		if _, err := os.Stat(exitsGolden); err == nil {
-			t.Fatalf("%s exists and is never written again; a diff is a bug in the change", exitsGolden)
+			t.Fatalf("%s exists: remove it first, and only in a Decision's commit; any other diff is a bug in the change", exitsGolden)
 		}
 		if err := os.WriteFile(exitsGolden, []byte(strings.Join(got, "")), 0o644); err != nil {
 			t.Fatal(err)

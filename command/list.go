@@ -31,6 +31,7 @@ type listTask struct {
 	Dormant  bool       `json:"dormant"`
 	old      bool       // from the old layout
 	gone     bool       // a worktree's folder is gone (view.Item.Gone)
+	run      string     // its unfinished run's "<workflow> <state>", "" for none (Decision 28)
 }
 
 // listRepo is one repo's worktree in a task.
@@ -100,6 +101,9 @@ func listRows(items []view.Item, all bool) []listTask {
 		if it.LineIsTitle {
 			t.Title = it.Line
 		}
+		if it.Run.State != "" {
+			t.run = it.Run.Workflow + " " + it.Run.State
+		}
 		for _, r := range it.Repos {
 			t.Repos = append(t.Repos, listRepo{Repo: r.Repo, Path: r.Path, Branch: r.Branch, Missing: r.Gone})
 		}
@@ -134,6 +138,9 @@ func printTable(out io.Writer, tasks []listTask) {
 		}
 		if t.old {
 			state += ", old layout"
+		}
+		if t.run != "" {
+			state += ", " + t.run
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, strings.Join(repos, ", "), aboutCell(t), state, t.Folder)
 	}

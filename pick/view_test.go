@@ -314,3 +314,59 @@ func TestConfirmingRemoveCutsALongReason(t *testing.T) {
 		t.Errorf("line = %q, want the reason cut and [y/N] within 100 columns", got)
 	}
 }
+
+// A task with an unfinished run shows `⚠ <workflow> <state>` in place of
+// its outcome line, and its detail pane has the run row (Decision 28).
+func TestPickerRowShowsAParkedRun(t *testing.T) {
+	it := item("feat", false)
+	it.Outcome = "Retire the exclusion"
+	settle(&it)
+	it.Run = view.RunRow{ID: "qid::run:1", DisplayID: "ab12cd34", Workflow: "remove", State: "parked",
+		Activity: "trash:backend", Reason: "conflict: backend has changes", Since: now.Add(-time.Hour)}
+	m, _ := newModel(t, []view.Item{it})
+	press(m, ".") // a task with no session is under "more"
+	if sel := m.Selected(); sel == nil || sel.Name != "feat" {
+		t.Fatalf("selected %+v, want feat", sel)
+	}
+	lines := listText(m)
+	name := -1
+	for i, l := range lines {
+		if strings.Contains(l, "feat") && name < 0 {
+			name = i
+		}
+	}
+	if name < 0 || name+1 >= len(lines) || strings.TrimSpace(lines[name+1]) != "⚠ remove parked" {
+		t.Errorf("want ⚠ remove parked on the second line:\n%s", strings.Join(lines, "\n"))
+	}
+	if rowWith(m, "Retire the exclusion") != "" {
+		t.Errorf("the run replaces the outcome line:\n%s", strings.Join(lines, "\n"))
+	}
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 30}) // so the run row fits one line
+	frame := ansi.Strip(m.View())
+	if want := "run        remove parked at trash:backend (wisp workflow show ab12cd34): conflict: backend has changes"; !strings.Contains(frame, want) {
+		t.Errorf("the detail pane lacks %q:\n%s", want, frame)
+	}
+
+	// A task with no run shows its outcome, and no run row.
+	it.Run = view.RunRow{}
+	m, _ = newModel(t, []view.Item{it})
+	press(m, ".")
+	if rowWith(m, "Retire the exclusion") == "" || strings.Contains(ansi.Strip(m.View()), "⚠") {
+		t.Errorf("with no run:\n%s", ansi.Strip(m.View()))
+	}
+}
+
+// The detail pane's run row wraps to three lines at most: the command
+// that shows the run comes before the reason, so a long reason can't cut
+// it, and a reason's line breaks are spaces.
+func TestTheRunRowKeepsItsCommandBeforeALongReason(t *testing.T) {
+	it := item("feat", false)
+	it.Run = view.RunRow{ID: "qid::run:1", DisplayID: "ab12cd34", Workflow: "remove", State: "parked",
+		Activity: "trash:backend", Reason: "conflict:\n" + strings.Repeat("backend has changes you haven't committed ", 12),
+		Since: now.Add(-time.Hour)}
+	m, _ := newModel(t, []view.Item{it})
+	frame := ansi.Strip(m.View())
+	if !strings.Contains(frame, "(wisp workflow show ab12cd34): conflict:") {
+		t.Errorf("the run row lacks its command, then the reason on one line:\n%s", frame)
+	}
+}

@@ -117,6 +117,33 @@ sql:
         out: lib/domain-platform-events/log/internal/db
         emit_empty_slices: true
         omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-platform-workflow/run/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-platform-workflow/run/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-platform-workflow/activity/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-platform-workflow/activity/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: lib/gateway/sqlite/schema.sql
+    queries: lib/domain-platform-workflow/lock/queries.sql
+    gen:
+      go:
+        package: db
+        out: lib/domain-platform-workflow/lock/internal/db
+        emit_empty_slices: true
+        omit_unused_structs: true
 overrides:
   go:
     overrides:
@@ -134,4 +161,10 @@ overrides:
       - column: "*.migrate_finish"
         go_type: bool
       - column: "*.seen"
+        go_type: bool
+      - column: "workflow_run.makes_task"
+        go_type: bool
+      - column: "workflow_run.cancel"
+        go_type: bool
+      - column: "workflow_run.undo"
         go_type: bool

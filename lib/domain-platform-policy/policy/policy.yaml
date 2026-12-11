@@ -105,3 +105,25 @@ task/set-about:
     - roles: [agent]
       when: outside_scope
       reason: it belongs to that task's agents
+workflow/resume:
+  what: resume that run
+  deny:
+    - roles: [agent]
+      when: not_its_run
+      reason: another caller started it
+workflow/cancel:
+  what: cancel that run
+  deny:
+    - roles: [agent]
+      when: not_its_run
+      reason: another caller started it
+workflow/abandon:
+  what: abandon a run past its pivot
+  deny:
+    - roles: [agent]
+      reason: it leaves the work half done
+workflow/run:
+  what: run a workflow by its id
+  deny:
+    - roles: [agent]
+      reason: only wisp starts it, once it has checked the run

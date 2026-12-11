@@ -2,10 +2,13 @@
 package process
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -24,9 +27,54 @@ func TableWithArgs() ([]byte, error) {
 // so the text doesn't change with the time zone or language. pids are
 // decimal strings.
 func StartTimes(pids []string) ([]byte, error) {
-	cmd := exec.Command("ps", "-o", "pid=,lstart=", "-p", strings.Join(pids, ","))
+	return psUTC("-o", "pid=,lstart=", "-p", strings.Join(pids, ",")).Output()
+}
+
+// psUTC is ps with args, in UTC and the C locale.
+func psUTC(args ...string) *exec.Cmd {
+	cmd := exec.Command("ps", args...)
 	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
-	return cmd.Output()
+	return cmd
+}
+
+// Started is a process's start time as ps prints it, in UTC and the C
+// locale; "" when none runs. A pid below 1 runs nothing wisp could own. ps
+// exits non-zero, saying nothing, when no process has the pid; any other
+// failure is an error that keeps what ps said.
+func Started(pid int) (string, error) {
+	if pid < 1 {
+		return "", nil
+	}
+	out, err := psUTC("-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if s := strings.TrimSpace(string(out)); s != "" {
+		return s, nil
+	}
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return "", nil
+	case errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) == 0:
+		return "", nil
+	case errors.As(err, &exit):
+		return "", fmt.Errorf("ps: %w: %s", err, bytes.TrimSpace(exit.Stderr))
+	}
+	return "", fmt.Errorf("ps: %w", err)
+}
+
+// Alive reports whether pid runs and started at started, so a pid the
+// system has given to another process doesn't count. lstart has one-second
+// resolution, so a pid reused within the owner's start second still
+// matches. When ps fails, Alive returns its error: it can't tell, and the
+// caller mustn't take the process for stopped.
+func Alive(pid int, started string) (bool, error) {
+	if started == "" {
+		return false, nil
+	}
+	now, err := Started(pid)
+	if err != nil {
+		return false, err
+	}
+	return now == started, nil
 }
 
 // Listening is the pids listening on TCP ports base to base+9, one per
@@ -83,6 +131,16 @@ func RunSelfIn(dir string, args ...string) ([]byte, error) {
 	cmd := exec.Command(Self(), args...)
 	cmd.Dir = dir
 	return cmd.CombinedOutput()
+}
+
+// RunSelfAttached runs wisp itself with args and env as its environment,
+// on this process's stdin, stdout and stderr, and waits for it. Its error
+// is an *exec.ExitError when wisp ran and failed.
+func RunSelfAttached(args, env []string) error {
+	cmd := exec.Command(Self(), args...)
+	cmd.Env = env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
 }
 
 // ReplaceSelf runs this wisp binary again in this process's place, with the

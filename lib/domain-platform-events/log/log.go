@@ -31,13 +31,15 @@ const (
 
 // Event is one thing that happened to a task. Task is its name at the
 // time; TaskID ties together a task's events across renames. Repo is the
-// repo's short name (backend), for events about one worktree.
+// repo's short name (backend), for events about one worktree. RunID is the
+// workflow run it was written in; "" outside a run.
 type Event struct {
 	At               time.Time
 	Kind, Task, Repo string
 	TaskID           qid.Qid
 	Actor            Actor
 	Detail           map[string]any
+	RunID            qid.Qid
 }
 
 // Kinds of events.
@@ -84,6 +86,37 @@ func Record(tx sqlite.DBTX, e Event) error {
 		detail = sqlite.Value(string(b))
 	}
 	return db.New(tx).InsertEvent(background, insertParams(e, detail))
+}
+
+// runKey is the context key the run's id travels under.
+type runKey struct{}
+
+// WithRun returns ctx carrying the id of the workflow run it executes in,
+// so RecordIn writes it to the event.
+func WithRun(ctx context.Context, id qid.Qid) context.Context {
+	return context.WithValue(ctx, runKey{}, id)
+}
+
+// RunOf is the run ctx carries; "" outside a run.
+func RunOf(ctx context.Context) qid.Qid {
+	id, _ := ctx.Value(runKey{}).(qid.Qid)
+	return id
+}
+
+// RecordIn is Record in tx with the actor from ctx (when e.Actor is
+// empty) and the run from ctx (when e.RunID is). An activity writes its
+// events this way, so they commit with its checkpoint and name its run
+// and caller.
+func RecordIn(ctx context.Context, tx sqlite.DBTX, e Event) error {
+	if e.Actor.Kind == "" {
+		if a, ok := actor.From(ctx); ok {
+			e.Actor = a
+		}
+	}
+	if e.RunID == "" {
+		e.RunID = RunOf(ctx)
+	}
+	return Record(tx, e)
 }
 
 // Find lists events, newest first. An empty kind, task, repo or taskID

@@ -32,7 +32,7 @@ CREATE TABLE "event" (
   actor_task TEXT,                          -- the task whose pane ran it
   actor_pane TEXT,                          -- that pane's @ws_pane
   detail     TEXT                           -- JSON
-);
+, run_id TEXT);
 
 CREATE TABLE "pane" (
   id         TEXT PRIMARY KEY CHECK (id GLOB 'qid::pane:*'),  -- tmux option @ws_pane
@@ -105,6 +105,50 @@ CREATE TABLE task_member (
   task_id     TEXT NOT NULL REFERENCES task(id)
 );
 
+CREATE TABLE workflow_activity (
+  run_id      TEXT NOT NULL REFERENCES workflow_run(id) ON DELETE CASCADE,
+  seq         INTEGER NOT NULL,
+  name        TEXT NOT NULL,
+  kind        TEXT NOT NULL CHECK (kind IN ('local', 'checked', 'unchecked')),
+  args        TEXT,                                     -- JSON
+  state       TEXT NOT NULL CHECK (state IN ('pending', 'started', 'done', 'failed', 'undone', 'skipped')),
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  output      TEXT,                                     -- JSON
+  error       TEXT,
+  started_at  TEXT,
+  finished_at TEXT,
+  PRIMARY KEY (run_id, seq));
+
+CREATE TABLE workflow_lock (
+  key    TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL UNIQUE REFERENCES workflow_run(id) ON DELETE CASCADE);
+
+CREATE TABLE workflow_run (
+  id            TEXT PRIMARY KEY CHECK (id GLOB 'qid::run:*'),
+  display_id    TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
+  workflow      TEXT NOT NULL,
+  version       INTEGER NOT NULL,
+  task_id       TEXT NOT NULL,
+  task          TEXT NOT NULL,
+  input         TEXT,                                   -- JSON
+  caller        TEXT NOT NULL,                          -- JSON
+  env           TEXT,                                   -- JSON
+  state         TEXT NOT NULL CHECK (state IN ('running', 'undoing', 'parked', 'completed', 'cancelled', 'failed')),
+  pivot         INTEGER,
+  reason        TEXT,                                   -- why it parked
+  parked_seq    INTEGER,                                -- the activity it parked at
+  error         TEXT,
+  makes_task    INTEGER NOT NULL DEFAULT 0 CHECK (makes_task IN (0, 1)),
+  owner_pid     INTEGER,
+  owner_started TEXT,
+  epoch         INTEGER NOT NULL DEFAULT 0,
+  cancel        INTEGER NOT NULL DEFAULT 0 CHECK (cancel IN (0, 1)),
+  undo          INTEGER NOT NULL DEFAULT 0 CHECK (undo IN (0, 1)),
+  started_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  ended_at      TEXT,
+  CHECK ((ended_at IS NULL) = (state IN ('running', 'undoing', 'parked'))));
+
 CREATE TABLE "worktree" (
   id               TEXT PRIMARY KEY CHECK (id GLOB 'qid::worktree:*'),
   display_id       TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
@@ -147,6 +191,8 @@ CREATE INDEX status_history_pane ON status_history(pane_id, at);
 CREATE INDEX task_member_task ON task_member(task_id);
 
 CREATE INDEX task_parent ON task(parent_id);
+
+CREATE UNIQUE INDEX workflow_run_unfinished_task ON workflow_run(task_id) WHERE ended_at IS NULL;
 
 CREATE INDEX worktree_name ON worktree(name);
 

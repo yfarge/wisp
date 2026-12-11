@@ -12,13 +12,13 @@ import (
 )
 
 // insertParams is what Record stores of an event. An empty task id, repo,
-// acting task or pane is NULL.
+// acting task, pane or run id is NULL.
 func insertParams(e Event, detail sql.NullString) db.InsertEventParams {
 	return db.InsertEventParams{
 		At: timefmt.Stamp(e.At), Kind: e.Kind, Task: e.Task,
 		TaskID: sqlite.NullText(string(e.TaskID)), Repo: sqlite.NullText(e.Repo),
 		Actor: e.Actor.Kind, ActorTask: sqlite.NullText(e.Actor.Task),
-		ActorPane: sqlite.NullText(e.Actor.Pane), Detail: detail,
+		ActorPane: sqlite.NullText(e.Actor.Pane), Detail: detail, RunID: sqlite.NullText(string(e.RunID)),
 	}
 }
 
@@ -30,12 +30,13 @@ func findParams(kind, task, repo string, taskID qid.Qid) db.FindEventsParams {
 	}
 }
 
-// eventFromRow reads an event. A NULL task id, repo, acting task or pane
-// reads as "", and a NULL detail as none.
+// eventFromRow reads an event. A NULL task id, repo, acting task, pane or
+// run id reads as "", and a NULL detail as none.
 func eventFromRow(r db.FindEventsRow) (Event, error) {
 	e := Event{
 		Kind: r.Kind, Task: r.Task, TaskID: qid.Qid(sqlite.Text(r.TaskID)), Repo: sqlite.Text(r.Repo),
 		Actor: Actor{Kind: r.Actor, Task: sqlite.Text(r.ActorTask), Pane: sqlite.Text(r.ActorPane)},
+		RunID: qid.Qid(sqlite.Text(r.RunID)),
 	}
 	e.At, _ = sqlite.ParseTime(r.At) // an at that isn't a time reads as the zero time, as the old code did
 	if r.Detail.Valid {

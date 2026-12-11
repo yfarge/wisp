@@ -168,6 +168,7 @@ Usage:
   wisp title "<name>"
   wisp pick
   wisp setup [<task>[/<repo>]]
+  wisp workflow list [--all] | show <id> | resume <id> | cancel <id> [--abandon]
   wisp jump
   wisp explain <task | %N>
   wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
@@ -205,6 +206,9 @@ Commands:
   pick       The task picker (prefix + s runs it, always open, in session _wisp)
   setup      Run setup again, for each repo in the task or one (in its setup window when the
              session is running)
+  workflow   Workflow runs: list the unfinished ones (--all the ended too), show one, resume
+             a parked or interrupted one, or cancel one, undoing it; past its point of no
+             return, --abandon leaves it as it is
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)
@@ -260,6 +264,7 @@ Usage:
   wisp title "<name>"
   wisp pick
   wisp setup [<task>[/<repo>]]
+  wisp workflow list [--all] | show <id> | resume <id> | cancel <id> [--abandon]
   wisp jump
   wisp explain <task | %N>
   wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
@@ -297,6 +302,9 @@ Commands:
   pick       The task picker (prefix + s runs it, always open, in session _wisp)
   setup      Run setup again, for each repo in the task or one (in its setup window when the
              session is running)
+  workflow   Workflow runs: list the unfinished ones (--all the ended too), show one, resume
+             a parked or interrupted one, or cancel one, undoing it; past its point of no
+             return, --abandon leaves it as it is
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)
@@ -352,6 +360,7 @@ Usage:
   wisp title "<name>"
   wisp pick
   wisp setup [<task>[/<repo>]]
+  wisp workflow list [--all] | show <id> | resume <id> | cancel <id> [--abandon]
   wisp jump
   wisp explain <task | %N>
   wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
@@ -389,6 +398,9 @@ Commands:
   pick       The task picker (prefix + s runs it, always open, in session _wisp)
   setup      Run setup again, for each repo in the task or one (in its setup window when the
              session is running)
+  workflow   Workflow runs: list the unfinished ones (--all the ended too), show one, resume
+             a parked or interrupted one, or cancel one, undoing it; past its point of no
+             return, --abandon leaves it as it is
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)
@@ -696,6 +708,42 @@ exit 1
 --- stdout
 --- stderr
 wisp: $HOME/worktrees/P/api already exists
+=== usage workflow
+$ wisp workflow
+exit 1
+--- stdout
+--- stderr
+usage: wisp workflow list [--all] | show <id> | resume <id> | cancel <id> [--abandon]
+=== not found: run
+$ wisp workflow show nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: no workflow run nosuch
+=== refused: workflow abandon
+$ wisp workflow cancel --abandon x   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't abandon a run past its pivot: it leaves the work half done; ask the user
+=== usage _run
+$ wisp _run
+exit 1
+--- stdout
+--- stderr
+usage: wisp _run <run id> [--detached]
+=== refused: _run
+$ wisp _run x   [env: CLAUDECODE=1]
+exit 1
+--- stdout
+--- stderr
+wisp: agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user
+=== usage: _run's id
+$ wisp _run nosuch
+exit 1
+--- stdout
+--- stderr
+wisp: not a run id: nosuch
 === setup: start a run
 $ wisp setup P/backend   [env: HOME=$HOME/setuphome]
 exit 0

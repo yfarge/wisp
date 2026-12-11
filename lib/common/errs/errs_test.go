@@ -62,8 +62,8 @@ func TestSentinelsStillMatch(t *testing.T) {
 	}
 }
 
-func TestCodesAreTheFive(t *testing.T) {
-	want := []Code{"usage", "not_found", "refused_for_agent", "conflict", "internal"}
+func TestCodes(t *testing.T) {
+	want := []Code{"usage", "not_found", "refused_for_agent", "conflict", "parked", "internal"}
 	if got := Codes(); !slices.Equal(got, want) {
 		t.Errorf("Codes() = %v, want %v", got, want)
 	}

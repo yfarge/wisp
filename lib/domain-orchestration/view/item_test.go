@@ -56,7 +56,7 @@ func TestItemCarriesNoDomainTypes(t *testing.T) {
 		}
 	}
 	walk(reflect.TypeOf(view.Item{}), "Item")
-	for _, row := range []string{"Item", "WindowRow", "RepoRow", "SetupRow", "AgentRow"} {
+	for _, row := range []string{"Item", "WindowRow", "RepoRow", "SetupRow", "AgentRow", "RunRow"} {
 		found := false
 		for typ := range seen {
 			if typ.Name() == row {
