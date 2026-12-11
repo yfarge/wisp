@@ -70,7 +70,8 @@ func (x *execution) undo(cancelled bool, cause error, row *activity.Row) error {
 // a conflict means it would lose work, and parks the run. A started
 // checked activity is probed first, and undone only if it happened. So is
 // a checked one that failed, whose Do may have done its work, or part of
-// it; one whose probe says it didn't, or can't tell, stays failed. An
+// it; one whose probe says it didn't stays failed. A probe that can't
+// tell, or fails, parks the run. An
 // activity with no Undo has nothing to undo, nor has a best-effort one
 // that failed: each stays as it is.
 func (x *execution) undoRest() error {
@@ -133,20 +134,18 @@ func failedChecked(a activity.Row) bool {
 }
 
 // undoOne undoes one activity and marks it undone; an error is the
-// engine's own, or the *ParkedError of a run it parked. A failed checked
-// activity is undone only when its probe says it happened; else it stays
-// failed.
+// engine's own, or the *ParkedError of a run it parked. A started or
+// failed checked activity is probed first: it is undone when it happened.
+// When it didn't, a started one is marked undone and a failed one stays
+// failed. When the probe can't tell, or fails, the run parks there.
 func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
-	if failedChecked(*a) {
-		if outcome, err := x.probe(a, d); err != nil || outcome != probe.Happened {
-			return nil
-		}
-	}
-	if a.State == activity.Started && d.Kind == activity.Checked {
+	if (a.State == activity.Started && d.Kind == activity.Checked) || failedChecked(*a) {
 		outcome, err := x.probe(a, d)
 		switch {
 		case err != nil:
 			return x.parkAt(a.Seq, fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err))
+		case outcome == probe.NotHappened && a.State == activity.Failed:
+			return nil
 		case outcome == probe.NotHappened:
 			return x.undone(a, nil)
 		case outcome != probe.Happened:

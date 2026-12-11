@@ -39,6 +39,12 @@ func (t *tape) undoable(name string) activity.Def {
 	}
 }
 
+// didntHappen is the probe of a test activity whose Do failed having
+// done nothing: the undo passes it over, failed.
+func didntHappen(context.Context, activity.Call) (probe.Outcome, error) {
+	return probe.NotHappened, nil
+}
+
 // executeSig executes run with sig as its signals.
 func (r *rig) executeSig(id ID, sig <-chan Signal) (Run, error) {
 	return r.engine().Execute(context.Background(), id, sig)
@@ -153,8 +159,10 @@ func TestAnInterruptedUndoGoesOnUndoing(t *testing.T) {
 	for _, cancel := range []bool{true, false} {
 		t.Run(fmt.Sprint("cancel=", cancel), func(t *testing.T) {
 			tp := &tape{}
+			c := tp.undoable("c")
+			c.Probe = didntHappen // it failed having done nothing
 			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
-				"a": tp.undoable("a"), "b": tp.undoable("b"), "c": tp.undoable("c"),
+				"a": tp.undoable("a"), "b": tp.undoable("b"), "c": c,
 			}})
 			run := r.start("test", steps("a", "b", "c"))
 			r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
@@ -743,6 +751,7 @@ func undoParks(tp *tape, sig chan<- Signal, fail, conflict bool, during, undoing
 			tp.add("do c")
 			return nil, errs.New(errs.Conflict, "c failed")
 		}
+		c.Probe = didntHappen // it failed having done nothing
 		w.Activities["c"] = c
 	}
 	for _, name := range []string{"a", "b", "c", "d"} {
@@ -1001,20 +1010,27 @@ func TestACtrlCBeforeAResumedRunPastItsPivotFinishes(t *testing.T) {
 
 // A checked activity that failed may have done its work, or part of it:
 // the undo probes it, and undoes it only when it happened, with the output
-// its Do gave before the failpoint failed it. A failed one whose probe
-// says it didn't happen, or can't tell, stays failed: its Do said it
-// failed, and nothing says otherwise.
+// its Do gave before the failpoint failed it. One whose probe says it
+// didn't happen stays failed, and the undo goes on. One whose probe can't
+// tell, or fails, parks the run there, as a started one does (Decision 6):
+// wisp won't guess what it left.
 func TestUndoProbesAFailedCheckedActivity(t *testing.T) {
 	for _, c := range []struct {
-		outcome probe.Outcome
-		undid   []string
-		bState  activity.State
+		name     string
+		outcome  probe.Outcome
+		probeErr error
+		undid    []string
+		bState   activity.State
+		state    State
+		reason   string
 	}{
-		{probe.Happened, []string{`undo b {"made":true}`, "undo a"}, activity.Undone},
-		{probe.NotHappened, []string{"undo a"}, activity.Failed},
-		{probe.Unknown, []string{"undo a"}, activity.Failed},
+		{name: "happened", outcome: probe.Happened, undid: []string{`undo b {"made":true}`, "undo a"}, bState: activity.Undone, state: Failed},
+		{name: "not happened", outcome: probe.NotHappened, undid: []string{"undo a"}, bState: activity.Failed, state: Failed},
+		{name: "unknown", outcome: probe.Unknown, bState: activity.Failed, state: Parked, reason: "couldn't tell whether b happened"},
+		{name: "a probe error", probeErr: errors.New("no git"), bState: activity.Failed, state: Parked,
+			reason: "couldn't tell whether b happened: no git"},
 	} {
-		t.Run(c.outcome.String(), func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			tp := &tape{}
 			b := activity.Def{Kind: activity.Checked,
 				Do: func(context.Context, activity.Call) (any, error) { return map[string]bool{"made": true}, nil },
@@ -1022,7 +1038,7 @@ func TestUndoProbesAFailedCheckedActivity(t *testing.T) {
 					if _, ok := actor.From(ctx); !ok {
 						t.Error("the probe ran with no caller")
 					}
-					return c.outcome, nil
+					return c.outcome, c.probeErr
 				},
 				Undo: func(_ context.Context, call activity.Call) error {
 					tp.add("undo b " + string(call.Outputs["b"]))
@@ -1042,8 +1058,14 @@ func TestUndoProbesAFailedCheckedActivity(t *testing.T) {
 			run := r.start("test", steps("a", "b", "c"))
 
 			got, err := r.execute(run.ID)
-			if err != boom || got.State != Failed {
-				t.Fatalf("Execute = %v, state %s; want b's failure, failed", err, got.State)
+			if got.State != c.state {
+				t.Fatalf("Execute = %v, state %s; want %s", err, got.State, c.state)
+			}
+			if c.state == Failed && err != boom {
+				t.Errorf("Execute = %v, want b's failure", err)
+			}
+			if c.state == Parked && (errs.CodeOf(err) != errs.Parked || got.Reason != c.reason || got.At() != "b") {
+				t.Errorf("Execute = %v, reason %q, at %q; want parked at b with %q", err, got.Reason, got.At(), c.reason)
 			}
 			want := append([]string{"do a"}, c.undid...)
 			if !reflect.DeepEqual(tp.did, want) {
