@@ -136,6 +136,8 @@ When an agent starts a task with `wisp add` from inside one, the new task is a *
 
 A sub task is nested, indented under its parent, while both are running and not archived. A parent and the sub tasks nested under it sit in the section of the most urgent of them. A sub task whose parent has no session, or is archived or gone, is a row of its own, and so is one whose parent `/` filters out.
 
+A task its agent marked ready to remove (`wisp done`) shows `ready to remove: <reason>` under its name in place of its outcome, and first in the detail with how long ago. `x` on it says why in the confirmation. The mark changes nothing else: the task stays where it is until you remove it.
+
 - `enter` switches, or starts a task with no session.
 - `→` moves into the agents, and `enter` there goes straight to that agent's window.
 - `n` jumps to the longest wait.

@@ -136,7 +136,9 @@ func (m *Model) viewList(lw, h int) string {
 			// The outcome (or, with none, the first agent's title) is a
 			// second line under the name, so a long name doesn't crowd
 			// it out. A row with neither stays one line.
-			if text, dimmed := aboutOrFallback(it); text != "" {
+			if it.Done != "" {
+				second = "   " + indent + accent.Render(trunc(oneLine("ready to remove: "+it.Done), lw-4-2*r.depth))
+			} else if text, dimmed := aboutOrFallback(it); text != "" {
 				text = trunc(oneLine(text), lw-4-2*r.depth)
 				if dimmed {
 					text = dim.Render(text)
@@ -208,6 +210,9 @@ func (m *Model) viewDetail(rw, h int) string {
 			head += dim.Render("  ☾ dormant")
 		}
 		r = append(r, head)
+		if it.Done != "" {
+			r = append(r, accent.Render(trunc(oneLine("ready to remove: "+it.Done), rw-len(" · "+ago(it.DoneAt, now))))+dim.Render(" · "+ago(it.DoneAt, now)))
+		}
 		for _, repo := range it.Repos {
 			line := dim.Render(pad(repo.Worktree.RepoName, 10)) + " " + trunc(repo.Branch, rw-26)
 			// Each repo's own setup: a task's repos set up separately.
@@ -297,7 +302,11 @@ func (m *Model) bottomLine() string {
 		if n := m.confirmUnpushed; n > 0 {
 			branch = fmt.Sprintf("the branch stays, with %d unpushed %s", n, plural(n, "commit", "commits"))
 		}
-		return trunc(warn.Render(" remove "+m.confirm.Key+"? its worktree and session go; "+branch+"  [y/N]"), m.w)
+		ready := ""
+		if m.confirm.Done != "" {
+			ready = " ready: " + oneLine(m.confirm.Done) + ";"
+		}
+		return trunc(warn.Render(" remove "+m.confirm.Key+"?"+ready+" its worktree and session go; "+branch+"  [y/N]"), m.w)
 	case m.creating != nil:
 		return trunc(dim.Render(" new task in "+m.creating.Repos[0].Worktree.RepoName+": ")+m.name+"█", m.w)
 	case m.typingAgents:
