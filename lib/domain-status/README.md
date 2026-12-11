@@ -3,9 +3,9 @@
 What needs you.
 
 Derives each agent's status from its turns and from setup failures, and decides when to notify you.
-Owns the `status` and `status_history` tables: each agent's status, reason, since and seen, the ranking, the history of status changes (the target is 7 days; today `status_history` is kept 90 days, read by `wisp explain`), and `notify`.
+Owns the `status`, `status_history` and `pending_notification` tables: each agent's status, reason, since and seen, the ranking, the history of status changes (the target is 7 days; today `status_history` is kept 90 days, read by `wisp explain`), and the notifications waiting to be sent.
 A status belongs to an agent, or for a setup window, which has no agent, to its setup run. A pane shows its open agent's status, or a setup window its latest run's: the newest run recorded in its pane (`setup_run.pane_id`, which `domain-setup` writes as the window starts each run). A new setup run clears the statuses of its worktree's earlier runs. A fresh start in a pane is a new agent, with a fresh history.
-`notify` waits 2 seconds after a change to needs you or done, drops it if a newer status or pane focus arrives, then raises `notification.requested`.
+`notify` owns `pending_notification`. `Schedule` records a change to needs you or done as pending for 2 seconds (`notify.Delay`), keyed by its agent or setup run, and keeps a pending row whose since is newer. `Drop` deletes a pane's row when you look at the pane. `Deliver` claims the rows due by now with one `DELETE … RETURNING`, so two wakers at once deliver each row once. It requests a note through `domain-platform-notification` for each row that is no more than 30 seconds late (`notify.Late`), whose pane's status still has the row's owner and since, and whose pane has a tmux pane you aren't looking at. A newer status drops a row by that comparison, not by a write. `Mood` picks the note's face. Its statements are in `notify/queries.sql`, run through sqlc, with `notify/internal/db` and `notify/codec.go` as in `status/`.
 It does not deliver notifications and does not own turns or agents.
 
 Pane registration lives in `domain-session/pane`. `status`'s readers (`Get`, `ByTmuxPane`, `Live`, `Placed`, `SessionPanes`, `Queue`) read the `pane`, `agent` and `setup_run` tables by joins until the composer exists (stage 5).

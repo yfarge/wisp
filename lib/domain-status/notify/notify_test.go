@@ -1,0 +1,399 @@
+package notify
+
+import (
+	"database/sql"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-platform-notification/channel"
+	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-task/task/tasktest"
+	"wisp/lib/gateway/sqlite"
+)
+
+// recorder is a channel that keeps every note it's given.
+type recorder struct {
+	mu    sync.Mutex
+	notes []channel.Note
+}
+
+func (r *recorder) Deliver(n channel.Note) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.notes = append(r.notes, n)
+	return nil
+}
+
+func (r *recorder) got() []channel.Note {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]channel.Note(nil), r.notes...)
+}
+
+// lookAt is a Look for a pane in the session named session, which you are
+// or aren't looking at.
+func lookAt(session string, looking bool) Look {
+	return func(string) (string, bool, error) { return session, looking, nil }
+}
+
+type fixture struct {
+	path string
+	st   *sqlite.Store
+	ws   *task.Worktree
+	rec  *recorder
+	r    *channel.Requests
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{path: filepath.Join(t.TempDir(), "ws.db"), rec: &recorder{}}
+	f.st = f.open(t)
+	f.r = channel.New(f.rec)
+	f.ws = &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: t.TempDir()}
+	tasktest.MustAddOldLayout(t, f.st, f.ws)
+	if _, err := session.Create(f.st.DB, f.ws.TaskID.Qid(), f.ws.Qualified()); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// open opens another store on the fixture's database file.
+func (f *fixture) open(t *testing.T) *sqlite.Store {
+	t.Helper()
+	st, err := sqlite.Open(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// pane registers pane n of the fixture's session at tmux pane %N.
+func (f *fixture) pane(t *testing.T, n uint64, tmuxPane string) pane.ID {
+	t.Helper()
+	id := qidtest.ID[qid.Pane](n)
+	if err := pane.Register(f.st, pane.Pane{ID: id, SessionID: f.ws.TaskID.Qid(), TmuxPane: tmuxPane, Window: "@1"}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// say reports a status from the pane's agent, starting one if it has none,
+// and returns the status's since.
+func (f *fixture) say(t *testing.T, id pane.ID, s status.Status, reason string) time.Time {
+	t.Helper()
+	if _, err := agent.Start(f.st, id, f.ws.TaskID.Qid(), "claude", agent.SourceHook, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := status.Set(f.st, status.Change{PaneID: id, Status: s, Reason: reason, Agent: "claude", Source: status.SourceHook}); err != nil {
+		t.Fatal(err)
+	}
+	return f.since(t, id)
+}
+
+func (f *fixture) since(t *testing.T, id pane.ID) time.Time {
+	t.Helper()
+	p, err := status.Get(f.st, id)
+	if err != nil || p == nil {
+		t.Fatalf("status.Get = %v, %v", p, err)
+	}
+	return p.StatusSince
+}
+
+func (f *fixture) schedule(t *testing.T, id pane.ID) {
+	t.Helper()
+	if err := Schedule(f.st, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *fixture) deliver(t *testing.T, now time.Time, look Look) {
+	t.Helper()
+	if err := Deliver(f.st, now, look, f.r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pendingRow is a pending_notification row as stored.
+type pendingRow struct {
+	agentID sql.NullString
+	runID   sql.NullInt64
+	paneID  string
+	since   string
+	due     string
+}
+
+func (f *fixture) pending(t *testing.T) []pendingRow {
+	t.Helper()
+	rows, err := f.st.DB.Query(`SELECT agent_id, setup_run_id, pane_id, status_since, due_at FROM pending_notification ORDER BY rowid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []pendingRow
+	for rows.Next() {
+		var r pendingRow
+		if err := rows.Scan(&r.agentID, &r.runID, &r.paneID, &r.since, &r.due); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// mustBePending fails the test unless exactly one row is pending.
+func (f *fixture) mustBePending(t *testing.T) pendingRow {
+	t.Helper()
+	rows := f.pending(t)
+	if len(rows) != 1 {
+		t.Fatalf("pending rows = %+v, want one", rows)
+	}
+	return rows[0]
+}
+
+func (f *fixture) wantNothingPending(t *testing.T) {
+	t.Helper()
+	if rows := f.pending(t); len(rows) != 0 {
+		t.Errorf("pending rows = %+v, want none", rows)
+	}
+}
+
+func (f *fixture) wantNoNotes(t *testing.T) {
+	t.Helper()
+	if got := f.rec.got(); len(got) != 0 {
+		t.Errorf("notes = %+v, want none", got)
+	}
+}
+
+func TestDeliverWaitsTwoSeconds(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.NeedsYou, status.ReasonApproval)
+	if err := conversation.New(f.st, id, agent.Info{SessionID: "c1", Title: "Fix login"}); err != nil {
+		t.Fatal(err)
+	}
+	f.schedule(t, id)
+
+	f.deliver(t, since.Add(1900*time.Millisecond), lookAt("feat", false))
+	f.wantNoNotes(t)
+	f.mustBePending(t)
+
+	f.deliver(t, since.Add(2*time.Second), lookAt("feat", false))
+	want := []channel.Note{{Title: "feat", Message: "needs you (approval) · Fix login", Mood: "needs-you", Pane: "%3"}}
+	if got := f.rec.got(); !reflect.DeepEqual(got, want) {
+		t.Errorf("notes = %+v, want %+v", got, want)
+	}
+	f.wantNothingPending(t)
+}
+
+func TestANewerStatusDropsIt(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.NeedsYou, status.ReasonApproval)
+	f.schedule(t, id)
+	f.mustBePending(t)
+	f.say(t, id, status.Working, "") // in the real flow, a second later
+	f.schedule(t, id)
+
+	f.deliver(t, since.Add(2*time.Second), lookAt("feat", false))
+	f.wantNoNotes(t)
+	f.wantNothingPending(t)
+}
+
+func TestAnOlderScheduleNeverReplacesANewerOne(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	a, err := agent.Start(f.st, id, f.ws.TaskID.Qid(), "claude", agent.SourceHook, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2 := time.Date(2026, 12, 11, 10, 0, 1, 0, time.UTC)
+	s1 := s2.Add(-time.Second)
+	if err := schedule(f.st.DB, owner{agentID: a}, id, s2); err != nil {
+		t.Fatal(err)
+	}
+	if err := schedule(f.st.DB, owner{agentID: a}, id, s1); err != nil {
+		t.Fatal(err)
+	}
+	row := f.mustBePending(t)
+	if row.since != sqlite.Stamp(s2) || row.due != sqlite.Stamp(s2.Add(Delay)) {
+		t.Errorf("row = %+v, want since %s, due %s", row, sqlite.Stamp(s2), sqlite.Stamp(s2.Add(Delay)))
+	}
+}
+
+func TestTwoDeliversRequestOnce(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.Done, "")
+	f.schedule(t, id)
+	f.mustBePending(t)
+
+	stores := []*sqlite.Store{f.open(t), f.open(t)}
+	start := make(chan struct{})
+	errs := make(chan error, len(stores))
+	var wg sync.WaitGroup
+	for _, st := range stores {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs <- Deliver(st, since.Add(2*time.Second), lookAt("feat", false), f.r)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if got := f.rec.got(); len(got) != 1 {
+		t.Errorf("notes = %+v, want exactly one", got)
+	}
+}
+
+func TestFocusDropsIt(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.NeedsYou, status.ReasonQuestion)
+	f.schedule(t, id)
+	f.mustBePending(t)
+
+	if err := Drop(f.st, id); err != nil {
+		t.Fatal(err)
+	}
+	f.wantNothingPending(t)
+	f.deliver(t, since.Add(2*time.Second), lookAt("feat", false))
+	f.wantNoNotes(t)
+}
+
+func TestLookingAtThePaneDropsIt(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.Done, "")
+	f.schedule(t, id)
+	f.mustBePending(t)
+
+	f.deliver(t, since.Add(2*time.Second), lookAt("feat", true))
+	f.wantNoNotes(t)
+	f.wantNothingPending(t)
+}
+
+func TestAGonePaneIsntNotified(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.Done, "")
+	f.schedule(t, id)
+	f.mustBePending(t)
+	if err := pane.Forget(f.st, id); err != nil { // tmux lost it
+		t.Fatal(err)
+	}
+
+	look := func(string) (string, bool, error) {
+		t.Error("looked at a pane with no tmux pane")
+		return "", false, nil
+	}
+	f.deliver(t, since.Add(2*time.Second), look)
+	f.wantNoNotes(t)
+	f.wantNothingPending(t)
+}
+
+func TestALateRowIsDroppedUndelivered(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.Done, "")
+	f.schedule(t, id)
+	f.mustBePending(t)
+
+	due := since.Add(Delay)
+	f.deliver(t, due.Add(31*time.Second), lookAt("feat", false))
+	f.wantNoNotes(t)
+	f.wantNothingPending(t)
+}
+
+// setupRun records a setup run of the fixture's worktree in a setup
+// window's pane, as domain-setup does, and returns its id.
+func (f *fixture) setupRun(t *testing.T, paneID pane.ID) int64 {
+	t.Helper()
+	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', ?)`,
+		f.ws.ID, sqlite.Now(), paneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestAFailedSetupIsNotifiedByItsRun(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	run := f.setupRun(t, id)
+	if _, err := status.Set(f.st, status.Change{PaneID: id, Status: status.NeedsYou, Reason: status.ReasonSetupFailed,
+		Agent: "setup", Source: status.SourceSetup, SetupRunID: run}); err != nil {
+		t.Fatal(err)
+	}
+	since := f.since(t, id)
+	f.schedule(t, id)
+
+	row := f.mustBePending(t)
+	if row.agentID.Valid || !row.runID.Valid || row.runID.Int64 != run {
+		t.Errorf("row = %+v, want setup run %d and no agent", row, run)
+	}
+
+	f.deliver(t, since.Add(Delay), lookAt("feat", false))
+	want := []channel.Note{{Title: "feat", Message: "needs you (setup failed)", Mood: "failed", Pane: "%3"}}
+	if got := f.rec.got(); !reflect.DeepEqual(got, want) {
+		t.Errorf("notes = %+v, want %+v", got, want)
+	}
+}
+
+func TestScheduleIgnoresWorkingAndIdle(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	for _, s := range []status.Status{status.Working, status.Idle} {
+		f.say(t, id, s, "")
+		f.schedule(t, id)
+		f.wantNothingPending(t)
+	}
+	f.say(t, id, status.NeedsYou, status.ReasonApproval)
+	f.schedule(t, id)
+	f.mustBePending(t)
+}
+
+func TestMood(t *testing.T) {
+	cases := []struct {
+		s      status.Status
+		reason string
+		want   string
+	}{
+		{status.Done, "", channel.MoodDone},
+		{status.NeedsYou, status.ReasonApproval, channel.MoodNeedsYou},
+		{status.NeedsYou, status.ReasonQuestion, channel.MoodNeedsYou},
+		{status.NeedsYou, "permission", channel.MoodNeedsYou},
+		{status.NeedsYou, status.ReasonFailed, channel.MoodFailed},
+		{status.NeedsYou, status.ReasonFailed + ": rate_limit", channel.MoodFailed},
+		{status.NeedsYou, status.ReasonSetupFailed, channel.MoodFailed},
+	}
+	for _, c := range cases {
+		if got := Mood(c.s, c.reason); got != c.want {
+			t.Errorf("Mood(%s, %q) = %q, want %q", c.s, c.reason, got, c.want)
+		}
+	}
+}

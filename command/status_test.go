@@ -14,10 +14,8 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
-	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/claude"
-	"wisp/lib/gateway/notify"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -65,19 +63,6 @@ func TestADonePaneIsSeenOnlyWhenYouLookAtIt(t *testing.T) {
 	}
 	if got := s.paneStatus(pane); got != "idle" {
 		t.Errorf("after looking, status = %q, want idle", got)
-	}
-}
-
-func TestAFailedTurnGetsTheFailedFace(t *testing.T) {
-	for reason, want := range map[string]string{
-		status.ReasonFailed:                  notify.MoodFailed,
-		status.ReasonFailed + ": rate_limit": notify.MoodFailed,
-		status.ReasonSetupFailed:             notify.MoodFailed,
-		"permission":                         notify.MoodNeedsYou,
-	} {
-		if got := noteMood(status.NeedsYou, reason); got != want {
-			t.Errorf("noteMood(needs_you, %q) = %s, want %s", reason, got, want)
-		}
 	}
 }
 
