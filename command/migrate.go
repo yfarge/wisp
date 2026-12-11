@@ -908,6 +908,9 @@ func migrateFinish(st *sqlite.Store, cfg *config.Config, taskID task.ID, clients
 		return err
 	}
 	writeTaskSettings(cfg, t.Folder)
+	if members, err := task.Members(st, taskID); err == nil {
+		linkTaskSkills(t.Folder, members)
+	}
 	if err := restartSession(st, cfg, taskID, clients); err != nil {
 		return fmt.Errorf("moved, but starting its session again: %w; run wisp migrate again", err)
 	}

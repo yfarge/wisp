@@ -55,9 +55,11 @@ func RunResume(args []string) error {
 		return errs.New(errs.NotFound, "the worktree of %s no longer exists", gone)
 	}
 	// Written again on every resume, so a change to [task] settings (or
-	// to wisp's path) reaches the task before its agent starts.
+	// to wisp's path), or a skill a repo gained, reaches the task before
+	// its agent starts.
 	if ws.Folder != "" {
 		writeTaskSettings(cfg, ws.Folder)
+		linkTaskSkills(ws.Folder, members)
 	}
 	sessionName := ws.SessionName()
 	if renamed := tmux.SessionWithID(string(ws.TaskID)); renamed != "" {

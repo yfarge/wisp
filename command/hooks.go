@@ -97,6 +97,10 @@ func RunInstallHooks(args []string) error {
 		if trustLine != "" {
 			fmt.Println(trustLine)
 		}
+		// Tasks made before wisp linked their repos' skills get them.
+		if !remove {
+			linkEveryTaskSkills()
+		}
 	}
 	if bytes.Equal(old, updated) {
 		fmt.Printf("wisp: %s already up to date\n", path)
