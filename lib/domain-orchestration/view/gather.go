@@ -158,7 +158,8 @@ func (c *Composer) read(ctx context.Context, f *Facts) error {
 }
 
 // readDB makes the database reads, in Gather's one read-only transaction.
-// Its error names the read that failed.
+// Its error names the read that failed. Stage 6 adds the read of
+// unfinished and parked workflow runs here, into Facts.Runs (Decision 8).
 func readDB(q sqlite.Tx, f *Facts) error {
 	var err error
 	if f.Tasks, err = task.All(q); err != nil {

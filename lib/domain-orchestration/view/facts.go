@@ -15,6 +15,9 @@ import (
 // what the database, tmux, git and the files said, in each domain's own
 // types and keyed by its ids (Decision 1). A fact keyed by a task or
 // worktree with no row in Tasks or Worktrees is ignored.
+//
+// Stage 6 adds Runs, the unfinished and parked workflow runs by task,
+// read in readDB (Decision 8).
 type Facts struct {
 	Tasks         map[task.ID]task.Task
 	Members       map[task.ID][]worktree.ID
