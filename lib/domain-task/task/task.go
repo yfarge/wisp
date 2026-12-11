@@ -271,7 +271,7 @@ func List(st *sqlite.Store) ([]*Worktree, error) {
 // Delete removes a task's row, in the caller's transaction, once it has
 // no worktrees: gone says it went, and the caller deletes the task's
 // session with it. The caller removes the worktree's member row
-// (members.Remove), its setup runs (runs.DeleteFor) and its row
+// (members.Remove), its setup runs (runs.DeleteRunsFor) and its row
 // (worktree.Delete) first.
 func Delete(tx sqlite.Tx, taskID ID) (gone bool, err error) {
 	ids, err := members.WorktreesOf(tx, taskID)

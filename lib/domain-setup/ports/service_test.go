@@ -1,15 +1,56 @@
-package command
+package ports
 
 import (
+	"context"
+	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"testing"
+	"time"
 
-	"wisp/lib/gateway/process"
+	"wisp/lib/common/actor"
+	"wisp/lib/domain-platform-policy/check"
 )
+
+var (
+	asUser = actor.With(context.Background(), actor.Actor{Kind: actor.User})
+	// asAgentOfA is task A's agent, whose scope is A alone.
+	asAgentOfA = actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(taskA),
+		Scope: actor.Scope{Tasks: []string{string(taskA)}}})
+)
+
+// The services refuse with no caller, and an agent on its own task, and
+// change nothing. A refused StopListeners never looks for listeners.
+func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
+	st := open(t, filepath.Join(t.TempDir(), "ws.db"))
+	take(t, st, taskA, time.Now())
+	folder := t.TempDir()
+	const remove = "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user"
+	for _, c := range []struct {
+		name string
+		call func(context.Context) error
+	}{
+		{"FreeIn", func(ctx context.Context) error { return FreeIn(ctx, st.DB, taskA) }},
+		{"StopListeners", func(ctx context.Context) error { return StopListeners(ctx, taskA, 0, "A", []string{folder}) }},
+	} {
+		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
+			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
+		}
+		if err := c.call(asAgentOfA); err == nil || err.Error() != remove {
+			t.Errorf("%s as A's agent = %v, want %q", c.name, err, remove)
+		}
+	}
+	if n, err := Number(st.DB, taskA); err != nil || n != 1 {
+		t.Errorf("A's number = %d, %v; want its block kept", n, err)
+	}
+	if err := FreeIn(asUser, st.DB, taskA); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := Number(st.DB, taskA); err != nil || n != 0 {
+		t.Errorf("A's number = %d, %v; want its block freed", n, err)
+	}
+}
 
 func TestListenersToStopOnlyTheTasks(t *testing.T) {
 	folders := []string{"/w/tasks/feat", "/w/old/backend/feat"}
@@ -67,59 +108,5 @@ func TestListenersToStopResolvesSymlinks(t *testing.T) {
 	}
 	if got := listenersToStop(cwds, []string{filepath.Join(real, "feat")}); !slices.Equal(got, []int{10, 20}) {
 		t.Errorf("real folder: stops %v, want [10 20]", got)
-	}
-}
-
-func TestParseCwdsReadsLsofFields(t *testing.T) {
-	out := "p123\nfcwd\nn/w/tasks/feat\np456\nfcwd\nn/Users/me/code app\np789\n"
-	want := map[int]string{123: "/w/tasks/feat", 456: "/Users/me/code app"}
-	got := parseCwds([]byte(out))
-	if len(got) != len(want) {
-		t.Fatalf("parseCwds = %v, want %v", got, want)
-	}
-	for pid, cwd := range want {
-		if got[pid] != cwd {
-			t.Errorf("pid %d: %q, want %q", pid, got[pid], cwd)
-		}
-	}
-	if got := parseCwds(nil); len(got) != 0 {
-		t.Errorf("no output: %v", got)
-	}
-}
-
-// The test reads the folder of a cat it starts itself in a temp folder,
-// then closes its input so it exits; it signals nothing.
-func TestParseCwdsOfAProcess(t *testing.T) {
-	if _, err := exec.LookPath("lsof"); err != nil {
-		t.Skip("no lsof")
-	}
-	dir := t.TempDir()
-	cmd := exec.Command("cat")
-	cmd.Dir = dir
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	pid := cmd.Process.Pid
-	out, err := process.Cwds([]string{strconv.Itoa(pid)})
-	in.Close()
-	if werr := cmd.Wait(); werr != nil {
-		t.Errorf("cat: %v", werr)
-	}
-	if err != nil {
-		t.Fatalf("lsof: %v", err)
-	}
-	real, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := parseCwds(out)[pid]; got != real {
-		t.Errorf("cwd of %d = %q, want %q", pid, got, real)
-	}
-	if got := listenersToStop(parseCwds(out), []string{dir}); !slices.Equal(got, []int{pid}) {
-		t.Errorf("listenersToStop = %v, want [%d]", got, pid)
 	}
 }

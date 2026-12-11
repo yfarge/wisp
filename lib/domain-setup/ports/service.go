@@ -1,6 +1,7 @@
-package command
+package ports
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -9,19 +10,40 @@ import (
 	"syscall"
 
 	"wisp/lib/common/paths"
-	"wisp/lib/domain-setup/ports"
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/process"
+	"wisp/lib/gateway/sqlite"
 )
 
-// stopListeners stops the processes listening in a number's port block
-// that run in one of folders: the removed task's folder, and the removed
-// worktree's path for a worktree of the old layout. A process listening
-// there that runs anywhere else isn't the task's, so it keeps running.
-func stopListeners(number int, taskName string, folders []string) {
-	first, last := ports.Block(number)
+// The services wisp remove calls. Each checks the policy first, as the
+// caller ctx carries (actor.With), and refuses with no caller
+// (check.ErrNoCaller).
+
+// FreeIn gives the task taskID's block back in tx (Free), as its last
+// worktree goes. It checks task/remove on the task.
+func FreeIn(ctx context.Context, tx sqlite.Execer, taskID qid.Qid) error {
+	if err := check.Check(ctx, "task", "remove", check.Facts{Task: string(taskID)}); err != nil {
+		return err
+	}
+	return Free(tx, taskID)
+}
+
+// StopListeners stops the processes listening in number's block that run
+// in one of folders: the removed task's folder, and the removed worktree's
+// path for a worktree of the old layout. A process listening there that
+// runs anywhere else isn't the task's, so it keeps running, and a line on
+// stderr says so, naming the task taskName. It checks task/remove on the
+// task taskID; past that it is best effort, so the only error is a
+// refusal.
+func StopListeners(ctx context.Context, taskID qid.Qid, number int, taskName string, folders []string) error {
+	if err := check.Check(ctx, "task", "remove", check.Facts{Task: string(taskID)}); err != nil {
+		return err
+	}
+	first, last := Block(number)
 	out, err := process.Listening(first)
 	if err != nil {
-		return // nothing listens
+		return nil // nothing listens
 	}
 	var pids []string
 	for _, f := range strings.Fields(string(out)) {
@@ -30,12 +52,12 @@ func stopListeners(number int, taskName string, folders []string) {
 		}
 	}
 	if len(pids) == 0 {
-		return
+		return nil
 	}
 	// lsof fails for any pid that has exited meanwhile, and still lists
 	// the rest.
 	cwds, _ := process.Cwds(pids)
-	stop := listenersToStop(parseCwds(cwds), folders)
+	stop := listenersToStop(process.ParseCwds(cwds), folders)
 	for _, f := range pids {
 		pid, _ := strconv.Atoi(f)
 		if !slices.Contains(stop, pid) {
@@ -46,6 +68,7 @@ func stopListeners(number int, taskName string, folders []string) {
 			fmt.Printf("wisp: stopped process %d, listening on ports %d–%d\n", pid, first, last)
 		}
 	}
+	return nil
 }
 
 // listenersToStop is the pids, in order, whose working folder is one of
@@ -75,20 +98,4 @@ func listenersToStop(pidCwds map[int]string, folders []string) []int {
 	}
 	slices.Sort(stop)
 	return stop
-}
-
-// parseCwds reads process.Cwds's output, lsof's -F fields: a p line names
-// a pid, and the n line after it is that pid's working folder.
-func parseCwds(out []byte) map[int]string {
-	cwds := map[int]string{}
-	pid := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		switch {
-		case strings.HasPrefix(line, "p"):
-			pid, _ = strconv.Atoi(line[1:])
-		case strings.HasPrefix(line, "n") && pid > 0:
-			cwds[pid] = line[1:]
-		}
-	}
-	return cwds
 }

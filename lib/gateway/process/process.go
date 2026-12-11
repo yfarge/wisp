@@ -89,6 +89,22 @@ func Cwds(pids []string) ([]byte, error) {
 	return exec.Command("lsof", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
 }
 
+// ParseCwds reads Cwds's output, lsof's -F fields: a p line names a pid,
+// and the n line after it is that pid's working folder.
+func ParseCwds(out []byte) map[int]string {
+	cwds := map[int]string{}
+	pid := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			pid, _ = strconv.Atoi(line[1:])
+		case strings.HasPrefix(line, "n") && pid > 0:
+			cwds[pid] = line[1:]
+		}
+	}
+	return cwds
+}
+
 // DiskKB is the disk use of path in kilobytes, as du prints it.
 func DiskKB(path string) ([]byte, error) {
 	return exec.Command("du", "-sk", path).Output()

@@ -441,15 +441,8 @@ func prune(st *sqlite.Store, worktreeID worktree.ID) error {
 	return nil
 }
 
-// DeleteFor deletes a worktree's runs in the caller's transaction; their
-// status rows go with them (status.setup_run_id cascades). Logs are
-// RemoveLogs' job, before the transaction.
-func DeleteFor(tx sqlite.Execer, worktreeID worktree.ID) error {
-	return db.New(tx).DeleteRunsOf(background, string(worktreeID))
-}
-
 // RemoveLogs deletes the logs of all a worktree's runs, for wisp remove
-// (which deletes the rows through DeleteFor).
+// (which deletes the rows through DeleteRunsFor).
 func RemoveLogs(st *sqlite.Store, worktreeID worktree.ID) error {
 	paths, err := db.New(st.DB).LogPathsOf(background, string(worktreeID))
 	if err != nil {

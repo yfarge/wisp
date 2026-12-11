@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -28,7 +26,6 @@ import (
 	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git"
-	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/log"
@@ -68,24 +65,13 @@ func RunRemove(args []string) error {
 		if err := refuseMainCheckout(w); err != nil {
 			return err
 		}
-		if worktree.IsWorktree(w.Path) {
-			dirty, unpushed, checkErr := gitUnsaved(w.Path)
-			if allowUnpushed && !force && checkErr == nil && unpushed > 0 {
-				// Only a branch keeps them once the worktree goes.
-				if !onBranch(w.Path) {
-					return errs.New(errs.Conflict, "%s has %d %s on a detached HEAD, which no branch keeps; check out a branch, or pass --force", w.Address(), unpushed, plural(unpushed, "commit", "commits"))
-				}
-				unpushed = 0
-			}
-			if err := refuseRemove(w.Address(), dirty, unpushed, checkErr, force); err != nil {
+		if !force {
+			if err := worktree.RefuseUnsaved(w.Path, w.Address(), allowUnpushed); err != nil {
 				return err
 			}
 		}
 	}
-	flags := []string{}
-	if deleteBranch {
-		flags = append(flags, "--delete-branch")
-	}
+	asked := removeFlags{force: force, allowUnpushed: allowUnpushed, deleteBranch: deleteBranch}
 
 	// Removing closes windows: the whole session if it goes, else each
 	// repo's own. When the window this runs in is one of them, the rest
@@ -103,10 +89,10 @@ func RunRemove(args []string) error {
 			fmt.Printf("wisp: removing %s\n", w.Address())
 			ids = append(ids, string(w.ID))
 		}
-		return spawnCleanup(ids, flags, by) // one process, removing them in turn
+		return spawnCleanup(ids, asked.args(), by) // one process, removing them in turn
 	}
 	for _, w := range targets {
-		if err := cleanup(cfg, w.ID, deleteBranch, by); err != nil {
+		if err := cleanup(cfg, w.ID, asked, by); err != nil {
 			return err
 		}
 	}
@@ -170,46 +156,12 @@ func refuseMainCheckout(w *task.Worktree) error {
 	return errs.New(errs.Conflict, "%s is a repository's main checkout, not a worktree, and wisp doesn't delete repositories; move %s somewhere else, and wisp remove %s then forgets it", w.Address(), w.Path, w.Address())
 }
 
-// refuseRemove is remove's guard: work that only the worktree holds isn't
-// thrown away without --force, and neither is a worktree git couldn't
-// check (checkErr).
-func refuseRemove(name string, dirty, unpushed int, checkErr error, force bool) error {
-	if force {
-		return nil
-	}
-	if checkErr != nil {
-		return errs.New(errs.Conflict, "couldn't check %s for unsaved work (%v); pass --force to remove it anyway", name, checkErr)
-	}
-	if dirty == 0 && unpushed == 0 {
-		return nil
-	}
-	var what []string
-	if dirty > 0 {
-		what = append(what, fmt.Sprintf("%d uncommitted %s", dirty, plural(dirty, "change", "changes")))
-	}
-	if unpushed > 0 {
-		what = append(what, fmt.Sprintf("%d %s on no remote", unpushed, plural(unpushed, "commit", "commits")))
-	}
-	return errs.New(errs.Conflict, "%s has %s; push or commit them, archive it (wisp archive), or pass --force", name, strings.Join(what, " and "))
-}
-
 // gitUnsaved counts a worktree's uncommitted changes and its commits that
-// no remote has. err says git couldn't tell, which is no reason to think
-// nothing would be lost.
+// no remote has (worktree.UnsavedIn). err says git couldn't tell, which is
+// no reason to think nothing would be lost.
 func gitUnsaved(path string) (dirty, unpushed int, err error) {
-	out, err := git.StatusPorcelain(path)
-	if err != nil {
-		return 0, 0, fmt.Errorf("git status: %v", gitErr(err))
-	}
-	dirty = countLines(string(out))
-	out, err = git.UnpushedCount(path)
-	if err != nil {
-		return 0, 0, fmt.Errorf("git rev-list: %v", gitErr(err))
-	}
-	if unpushed, err = strconv.Atoi(strings.TrimSpace(string(out))); err != nil {
-		return 0, 0, fmt.Errorf("git rev-list: %v", err)
-	}
-	return dirty, unpushed, nil
+	u, err := worktree.UnsavedIn(path)
+	return u.Dirty, u.Unpushed, err
 }
 
 // onBranch reports whether a worktree's HEAD is on a branch, not detached.
@@ -217,20 +169,12 @@ func onBranch(path string) bool {
 	return git.OnBranch(path)
 }
 
-// gitErr is git's own message when it gave one.
-func gitErr(err error) string {
-	if msg := lastLine(git.Stderr(err)); msg != "" {
-		return msg
-	}
-	return err.Error()
-}
-
 // closesOwnWindow reports whether removing these worktrees from a task
 // whose session stays closes the window wisp runs in.
 func closesOwnWindow(targets []*task.Worktree) bool {
 	own := tmux.CurrentWindowName()
 	for _, w := range targets {
-		if w.InTask && isRepoWindow(own, w.RepoName) {
+		if w.InTask && session.IsRepoWindow(own, w.RepoName) {
 			return true
 		}
 	}
@@ -238,6 +182,26 @@ func closesOwnWindow(targets []*task.Worktree) bool {
 }
 
 const cleanupUsage = "usage: wisp _cleanup <worktree id>… [--delete-branch]"
+
+// removeFlags are what wisp remove was asked to do, which cleanup does for
+// each worktree.
+type removeFlags struct {
+	force, allowUnpushed, deleteBranch bool
+}
+
+// args are the flags _cleanup takes for these.
+func (f removeFlags) args() []string {
+	args := []string{}
+	for _, a := range []struct {
+		on   bool
+		flag string
+	}{{f.force, "--force"}, {f.allowUnpushed, "--allow-unpushed"}, {f.deleteBranch, "--delete-branch"}} {
+		if a.on {
+			args = append(args, a.flag)
+		}
+	}
+	return args
+}
 
 // RunCleanup is the internal `_cleanup <worktree id>… [--delete-branch]`:
 // remove's work, detached from the terminal that asked for it, with its
@@ -249,11 +213,18 @@ const cleanupUsage = "usage: wisp _cleanup <worktree id>… [--delete-branch]"
 // without CLAUDECODE, and says who asked in WISP_REMOVED_BY, which the
 // events record and the services check as. Anyone can set that, so it is
 // never trusted for more: an agent named there may do less than you.
+//
+// remove also passes on --force and --allow-unpushed, which the usage
+// doesn't name: the services check each worktree's unsaved work again as
+// they trash it, unless forced.
 func RunCleanup(args []string) error {
 	if err := refuseAgent(caller(), "worktree", "cleanup", policycheck.Facts{}); err != nil {
 		return err
 	}
-	args, deleteBranch := takeFlag(args, "--delete-branch")
+	var asked removeFlags
+	args, asked.force = takeFlag(args, "--force")
+	args, asked.allowUnpushed = takeFlag(args, "--allow-unpushed")
+	args, asked.deleteBranch = takeFlag(args, "--delete-branch")
 	if len(args) == 0 {
 		return errs.UsageText(cleanupUsage)
 	}
@@ -294,7 +265,7 @@ func RunCleanup(args []string) error {
 	st.Close()
 	return removeEach(ids, names, func(id worktree.ID) error {
 		fmt.Printf("%s removing %s\n", time.Now().Format(time.RFC3339), names[id])
-		return cleanup(cfg, id, deleteBranch, by)
+		return cleanup(cfg, id, asked, by)
 	}, func(m string) { _ = tmux.ShowMessageUntilKey("", m) })
 }
 
@@ -376,8 +347,12 @@ func envWithout(env []string, names ...string) []string {
 	return out
 }
 
-// cleanup removes the worktree with this id, for by, who asked.
-func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Actor) error {
+// cleanup removes the worktree with this id, as asked, for by, who asked.
+// Each step goes through its owner's service, which checks the policy as
+// by; cleanup checks the same keys first (checkCleanup), so a remove the
+// services would refuse stops before teardown, with nothing half done.
+func cleanup(cfg *config.Config, id worktree.ID, asked removeFlags, by actor.Actor) error {
+	ctx := actor.With(context.Background(), by)
 	st, err := openStore()
 	if err != nil {
 		return err
@@ -415,12 +390,12 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 		if repoDir == "" {
 			repoDir = findRepoOf(st, ws) // git has lost track of the worktree
 		}
-		if deleteBranch {
+		if asked.deleteBranch {
 			branch = worktree.Branch(ws.Path)
 		}
 	} else {
 		repoDir = findRepoOf(st, ws)
-		if deleteBranch && repoDir != "" {
+		if asked.deleteBranch && repoDir != "" {
 			branch = worktree.MissingBranch(repoDir, ws.Path)
 		}
 	}
@@ -430,24 +405,30 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	if err != nil {
 		return err
 	}
-	if err := scripts.Run("teardown", cfg.TeardownFor(ws.Repo), nil, teardownDir, setupEnv(cfg, ws, number)); err != nil {
-		return err // internal: teardown's error has no code
-	}
 	// A task's session stays while other repos are in it; only this repo's
-	// windows close. Either way, what ran in the worktree stops before it
-	// moves.
+	// windows close.
 	others := 0
 	if ws.InTask {
 		if members, err := task.Members(st, ws.TaskID); err == nil {
 			others = len(members) - 1
 		}
 	}
-	if tmux.SessionExists(sessionName) {
-		if others > 0 {
-			if err := closeRepoWindows(actor.With(context.Background(), by), ws, sessionName); err != nil {
-				return err
-			}
-		} else if err := tmux.KillSession(sessionName); err != nil {
+	if err := checkCleanup(ctx, ws, others, asked.force); err != nil {
+		return err
+	}
+	row, key := ws.WorktreeRow(), ws.TaskID.Qid()
+	if err := setupruns.Teardown(ctx, setupruns.TeardownTarget{
+		Worktree: row, TaskID: key, Dir: teardownDir, Commands: cfg.TeardownFor(ws.Repo), Env: setupEnv(cfg, ws, number),
+	}); err != nil {
+		return err // internal: teardown's error has no code
+	}
+	// What ran in the worktree stops before it moves.
+	if others > 0 {
+		if err := closeRepoWindows(ctx, ws, sessionName); err != nil {
+			return err
+		}
+	} else if tmux.SessionExists(sessionName) {
+		if err := tmux.KillSession(sessionName); err != nil {
 			return errs.New(errs.Internal, "failed to kill tmux session: %w", err)
 		}
 	}
@@ -458,50 +439,32 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	// those running in its folder, or in this worktree's path in the old
 	// layout.
 	if number > 0 && others == 0 {
-		stopListeners(number, ws.TaskName, []string{ws.Folder, ws.Path})
+		if err := ports.StopListeners(ctx, key, number, ws.TaskName, []string{ws.Folder, ws.Path}); err != nil {
+			return err
+		}
 	}
 
 	// Deleting a worktree's files takes about a minute (node_modules), so
 	// the folder moves into the trash, which is instant, and _purge
 	// deletes it in the background.
-	trashed := false
-	if worktree.Exists(ws.Path) && insideRoots(cfg, ws.Path) {
-		if _, err := trash.Trash(ws.Path, trashDirFor(cfg, ws.Path), ws.RepoName+"-"+ws.Name, time.Now()); err != nil {
-			fmt.Fprintf(os.Stderr, "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", ws.Path, err)
-		} else {
-			trashed = true
-		}
-	}
-	if !trashed {
-		if isWorktree {
-			if err := worktree.Remove(ws.Path); err != nil {
-				return errs.New(errs.Internal, "failed to remove worktree: %w", err)
-			}
-		}
-		// git leaves ignored files (node_modules, .cert) behind; the folder
-		// goes too, so no record points at an empty folder again.
-		if worktree.Exists(ws.Path) {
-			if insideRoots(cfg, ws.Path) {
-				if err := os.RemoveAll(ws.Path); err != nil {
-					fmt.Fprintf(os.Stderr, "wisp: warning: removing %s: %v\n", ws.Path, err)
-				}
-			} else {
-				fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", ws.Path, cfg.TasksDir)
-			}
-		}
+	entry, err := trash.Worktree(ctx, key, row, name, trashDirFor(cfg, ws.Path), asked.force, asked.allowUnpushed, time.Now())
+	if err != nil {
+		return err
 	}
 
 	// git forgets a worktree deleted by hand, or one trashed while its .git
 	// file pointed elsewhere, so its branch is free and a worktree of the
 	// same name can be made again.
-	if repoDir != "" {
-		worktree.ForgetMissing(repoDir, ws.Path)
+	if err := worktree.Forget(ctx, key, row, repoDir); err != nil {
+		return err
 	}
 
 	switch {
-	case !deleteBranch:
+	case !asked.deleteBranch:
 	case branch != "" && repoDir != "":
-		if err := worktree.DeleteMergedBranch(repoDir, branch, cfg.DefaultBaseRef); err != nil {
+		if err := worktree.DeleteBranch(ctx, key, row, repoDir, branch, cfg.DefaultBaseRef); policyRefused(err) {
+			return err
+		} else if err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: kept branch %s: %v\n", branch, err)
 		} else {
 			fmt.Printf("wisp: deleted branch %s\n", branch)
@@ -515,7 +478,9 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 	if err := setupruns.RemoveLogs(st, ws.ID); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: removing setup logs: %v\n", err)
 	}
-	if err := deleteRecords(st, ws); err != nil {
+	if err := deleteRecords(ctx, st, ws); policyRefused(err) {
+		return err
+	} else if err != nil {
 		return errs.New(errs.Internal, "failed to delete worktree record: %w", err)
 	}
 	recordEvent(st, by, eventlog.Event{Kind: eventlog.WorktreeRemoved, Task: ws.TaskName, TaskID: ws.TaskID.Qid(), Repo: ws.RepoName})
@@ -525,7 +490,15 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 
 	if ws.InTask && others == 0 && insideRoots(cfg, ws.Folder) {
 		records, _ := task.List(st)
-		removeTaskFolder(ws.Folder, records)
+		var paths []string
+		for _, w := range records {
+			paths = append(paths, w.Path)
+		}
+		// Best effort, as the trash is: what's left is .claude and empty
+		// folders.
+		if err := task.RemoveFolder(ctx, ws.TaskID, ws.Folder, paths); policyRefused(err) {
+			return err
+		}
 	}
 	// The task stays: the links to this repo's skills go.
 	if ws.InTask && others > 0 {
@@ -535,12 +508,36 @@ func cleanup(cfg *config.Config, id worktree.ID, deleteBranch bool, by actor.Act
 			fmt.Fprintf(os.Stderr, "wisp: warning: not linking the task's skills: %v\n", err)
 		}
 	}
-	if trashed {
+	if entry != "" {
 		startPurge(cfg)
 		fmt.Printf("wisp: deleting its files in the background (log: %s)\n", purgeLog())
 	}
 	fmt.Printf("wisp: removed %s\n", name)
 	return nil
+}
+
+// checkCleanup checks, as ctx's caller, the keys the services cleanup
+// calls check: worktree/remove on ws, worktree/force-remove when forced,
+// and task/remove when ws is its task's last worktree (others is 0).
+func checkCleanup(ctx context.Context, ws *task.Worktree, others int, force bool) error {
+	if err := policycheck.Check(ctx, "worktree", "remove", worktreeFacts(ws)); err != nil {
+		return err
+	}
+	if force {
+		if err := policycheck.Check(ctx, "worktree", "force-remove", policycheck.Facts{}); err != nil {
+			return err
+		}
+	}
+	if others == 0 {
+		return policycheck.Check(ctx, "task", "remove", policycheck.Facts{Task: string(ws.TaskID)})
+	}
+	return nil
+}
+
+// policyRefused reports whether err is the policy's: a refusal, or no caller.
+func policyRefused(err error) bool {
+	var refusal *policycheck.Refusal
+	return errors.As(err, &refusal) || errors.Is(err, policycheck.ErrNoCaller)
 }
 
 // insideRoots reports whether path is inside the tasks folder or the old
@@ -575,12 +572,16 @@ func findRepoOf(st *sqlite.Store, ws *task.Worktree) string {
 }
 
 // closeRepoWindows closes w's repo:window windows in its task's session,
-// as ctx's caller (session.CloseRepoWindows). A window that won't close
-// is said and passed over; a refusal stops the remove.
-func closeRepoWindows(ctx context.Context, w *task.Worktree, sessionName string) error {
-	err := session.CloseRepoWindows(ctx, w.TaskID.Qid(), w.ID.Qid(), w.AddedBy.TaskID, sessionName, w.RepoName)
-	var refusal *policycheck.Refusal
-	if errors.As(err, &refusal) || errors.Is(err, policycheck.ErrNoCaller) {
+// as ctx's caller (session.CloseRepoWindows): the session tagged with the
+// task's id, under whatever name it has now, or, when none is, one called
+// name, which a session made before sessions were tagged is. A window
+// that won't close is said and passed over; a refusal stops the remove.
+func closeRepoWindows(ctx context.Context, w *task.Worktree, name string) error {
+	if tagged := session.Tagged(w.TaskID.Qid()); tagged != "" {
+		name = tagged
+	}
+	err := session.CloseRepoWindows(ctx, w.TaskID.Qid(), w.ID.Qid(), w.AddedBy.TaskID, name, w.RepoName)
+	if policyRefused(err) {
 		return err
 	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
@@ -593,95 +594,35 @@ func closeRepoWindows(ctx context.Context, w *task.Worktree, sessionName string)
 	return nil
 }
 
-// isRepoWindow reports whether a task session's window belongs to a repo:
-// its name is repo:window, such as backend:server.
-func isRepoWindow(window, repo string) bool {
-	return strings.HasPrefix(window, repo+":")
-}
-
-// removeTaskFolder deletes a task's folder once its last worktree went.
-// Its worktrees are in the trash by then, so what's left is its .claude
-// settings and whatever was made at its top. But when it holds a worktree
-// that isn't the task's, or another record's path, only .claude and empty
-// folders go.
-func removeTaskFolder(folder string, records []*task.Worktree) {
-	if !holdsOtherWork(folder, records) {
-		os.RemoveAll(folder)
-		return
-	}
-	os.RemoveAll(filepath.Join(folder, ".claude"))
-	removeEmptyDirs(folder)
-	fmt.Fprintf(os.Stderr, "wisp: left %s: it holds a worktree that isn't the task's\n", folder)
-}
-
-// holdsOtherWork reports whether a record's worktree lies in folder, or a
-// git checkout does, two levels down at most.
-func holdsOtherWork(folder string, records []*task.Worktree) bool {
-	for _, w := range records {
-		if paths.Inside(w.Path, folder) {
-			return true
-		}
-	}
-	found := false
-	_ = filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return nil
-		case d.Name() == ".git":
-			found = true
-			return filepath.SkipAll
-		case d.IsDir() && strings.Count(strings.TrimPrefix(p, folder), string(filepath.Separator)) >= 2:
-			return filepath.SkipDir
-		}
-		return nil
-	})
-	return found
-}
-
-// removeEmptyDirs removes the empty folders under dir, and dir if it ends
-// up empty.
-func removeEmptyDirs(dir string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			removeEmptyDirs(filepath.Join(dir, e.Name()))
-		}
-	}
-	os.Remove(dir) // fails, as it should, unless it's empty
-}
-
-// deleteRecords removes a worktree's records in one transaction: its
-// member row (taskmembers), its setup runs and their status (runs), the
-// worktree (worktree), and when it was the task's last, the task (task),
-// its session and so its snapshot (session), and its port block (ports).
-// A failure in any part leaves them all as they were.
-func deleteRecords(st *sqlite.Store, w *task.Worktree) error {
+// deleteRecords removes a worktree's records in one transaction, as ctx's
+// caller, each through its owner's service: its setup runs and their status
+// (runs), its member row and the worktree (task, through worktree), and
+// when it was the task's last, the task (task), its session and so its
+// snapshot (session), and its port block (ports). A failure in any part
+// leaves them all as they were.
+func deleteRecords(ctx context.Context, st *sqlite.Store, w *task.Worktree) error {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	if err := taskmembers.Remove(tx, w.ID); err != nil {
+	key := w.TaskID.Qid()
+	if err := setupruns.DeleteRunsFor(ctx, tx, setupruns.TeardownTarget{Worktree: w.WorktreeRow(), TaskID: key}); err != nil {
 		return err
 	}
-	if err := setupruns.DeleteFor(tx, w.ID); err != nil {
-		return err
-	}
-	if err := worktree.Delete(tx, w.ID); err != nil {
-		return err
-	}
-	taskGone, err := task.Delete(tx, w.TaskID)
+	left, err := taskmembers.WorktreesOf(tx, w.TaskID)
 	if err != nil {
 		return err
 	}
+	taskGone := !slices.ContainsFunc(left, func(id worktree.ID) bool { return id != w.ID })
+	if err := task.DeleteRecords(ctx, tx, w.TaskID, []worktree.ID{w.ID}, taskGone); err != nil {
+		return err
+	}
 	if taskGone {
-		if err := session.Delete(tx, w.TaskID.Qid()); err != nil {
+		if err := session.DeleteRecord(ctx, tx, key); err != nil {
 			return err
 		}
-		if err := ports.Free(tx, w.TaskID.Qid()); err != nil {
+		if err := ports.FreeIn(ctx, tx, key); err != nil {
 			return err
 		}
 	}

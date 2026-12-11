@@ -440,7 +440,7 @@ func countRuns(t *testing.T, st *sqlite.Store, worktreeID worktree.ID) int {
 	return n
 }
 
-func TestDeleteForDeletesOnlyThatWorktreesRuns(t *testing.T) {
+func TestDeleteRunsForDeletesOnlyThatWorktreesRuns(t *testing.T) {
 	f := newFixture(t)
 	w1 := f.ws
 	w2 := addWorktree(t, f.st, "other", t.TempDir())
@@ -462,7 +462,7 @@ func TestDeleteForDeletesOnlyThatWorktreesRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := DeleteFor(tx, w1.ID); err != nil {
+	if err := DeleteRunsFor(asUser, tx, TeardownTarget{Worktree: worktree.Worktree{ID: w1.ID}, TaskID: w1.TaskID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

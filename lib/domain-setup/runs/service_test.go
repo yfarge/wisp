@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-setup/ports"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/scripts"
 )
 
 var asUser = actor.With(context.Background(), actor.Actor{Kind: actor.User})
@@ -57,6 +60,8 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	}{
 		{"BeginIn", func(ctx context.Context) error { _, _, err := BeginIn(ctx, f.st.DB, f.ws); return err }},
 		{"DeleteRun", func(ctx context.Context) error { return DeleteRun(ctx, f.st.DB, f.ws, id, true) }},
+		{"Teardown", func(ctx context.Context) error { return Teardown(ctx, teardownOf(f.ws, "touch torn-down")) }},
+		{"DeleteRunsFor", func(ctx context.Context) error { return DeleteRunsFor(ctx, f.st.DB, teardownOf(f.ws)) }},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -67,6 +72,9 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	}
 	if n := f.count(t, "SELECT count(*) FROM port_block"); n != 1 {
 		t.Errorf("%d port blocks, want the one taken", n)
+	}
+	if _, err := os.Stat(filepath.Join(f.ws.Path, "torn-down")); !os.IsNotExist(err) {
+		t.Errorf("Teardown with no caller ran its command: %v", err)
 	}
 }
 
@@ -160,5 +168,68 @@ func TestDeleteRunRefusesAnotherWorktreesRun(t *testing.T) {
 	}
 	if n := f.count(t, "SELECT count(*) FROM setup_run"); n != 1 {
 		t.Errorf("%d setup runs, want it kept", n)
+	}
+}
+
+// teardownOf is the teardown of t's worktree, in its folder, running cmds.
+func teardownOf(t *Target, cmds ...string) TeardownTarget {
+	return TeardownTarget{
+		Worktree: worktree.Worktree{ID: t.ID, RepoName: "backend", Name: "feat", Path: t.Path},
+		TaskID:   t.TaskID,
+		Dir:      t.Path,
+		Commands: cmds,
+		Env:      scripts.Env{Name: "feat", WorktreePath: t.Path, Number: 3},
+	}
+}
+
+// An agent may tear down, and delete the runs of, only a worktree its
+// task's agents added: the worktree's record says who did.
+func TestTheRemoveServicesCheckTheirKey(t *testing.T) {
+	f := newFixture(t)
+	f.ws.Logs = LogDir(f.st)
+	if _, _, err := f.beginIn(t, asUser, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	const remove = "agents can't remove that worktree: their task's agents didn't add it; ask the user"
+	if err := Teardown(agentOf(f.ws), teardownOf(f.ws, "touch torn-down")); err == nil || err.Error() != remove {
+		t.Errorf("Teardown of a worktree you added = %v, want %q", err, remove)
+	}
+	if err := DeleteRunsFor(agentOf(f.ws), f.st.DB, teardownOf(f.ws)); err == nil || err.Error() != remove {
+		t.Errorf("DeleteRunsFor of a worktree you added = %v, want %q", err, remove)
+	}
+	if _, err := os.Stat(filepath.Join(f.ws.Path, "torn-down")); !os.IsNotExist(err) {
+		t.Errorf("a refused Teardown ran its command: %v", err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM setup_run"); n != 1 {
+		t.Errorf("%d setup runs, want the one begun", n)
+	}
+
+	added := teardownOf(f.ws, "touch torn-down")
+	added.Worktree.AddedBy = worktree.AddedBy{Kind: actor.Agent, TaskID: string(f.ws.TaskID)}
+	if err := Teardown(agentOf(f.ws), added); err != nil {
+		t.Errorf("Teardown of a worktree its task added = %v", err)
+	}
+	if err := DeleteRunsFor(agentOf(f.ws), f.st.DB, added); err != nil {
+		t.Errorf("DeleteRunsFor of a worktree its task added = %v", err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM setup_run"); n != 0 {
+		t.Errorf("%d setup runs, want none", n)
+	}
+}
+
+// Teardown runs each command in turn in its folder, with the worktree's
+// variables, and stops at the first that fails, naming it.
+func TestTeardownRunsItsCommandsInItsFolder(t *testing.T) {
+	f := newFixture(t)
+	tg := teardownOf(f.ws, `printf '%s %s' "$WISP_NAME" "$WISP_NUMBER" > first`, "exit 3", "touch never")
+	err := Teardown(asUser, tg)
+	if err == nil || err.Error() != "teardown command failed (exit 3): exit status 3" {
+		t.Errorf("Teardown = %v, want the failing command named", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(f.ws.Path, "first")); err != nil || string(b) != "feat 3" {
+		t.Errorf("the first command wrote %q, %v; want \"feat 3\"", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.ws.Path, "never")); !os.IsNotExist(err) {
+		t.Errorf("a command after the failure ran: %v", err)
 	}
 }

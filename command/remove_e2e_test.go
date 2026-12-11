@@ -179,45 +179,6 @@ func TestATaskCantBeNamedLikeARepoInAnotherTask(t *testing.T) {
 	}
 }
 
-// Removing a task's last worktree deletes its folder, but never a
-// worktree in it that wisp didn't put there.
-func TestRemovingATaskFolderKeepsWorktreesThatArentItsOwn(t *testing.T) {
-	folder := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(folder, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(folder, "backend"), 0o755); err != nil { // emptied by the trash
-		t.Fatal(err)
-	}
-	stray := filepath.Join(folder, "feat")
-	if err := os.MkdirAll(stray, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stray, ".git"), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stray, "work.txt"), []byte("unsaved"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	removeTaskFolder(folder, nil)
-	if !exists(filepath.Join(stray, "work.txt")) {
-		t.Fatal("deleted another worktree in the task folder")
-	}
-	if exists(filepath.Join(folder, ".claude")) || exists(filepath.Join(folder, "backend")) {
-		t.Error("left the task's own .claude link or an empty folder")
-	}
-
-	plain := t.TempDir()
-	if err := os.WriteFile(filepath.Join(plain, "notes.md"), []byte("an agent's notes"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	removeTaskFolder(plain, nil)
-	if exists(plain) {
-		t.Error("a task folder holding no worktree stays")
-	}
-}
-
 func TestATaskCantBeRenamedLikeARepo(t *testing.T) {
 	s := taskSandbox(t, "")
 	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {

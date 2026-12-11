@@ -81,7 +81,7 @@ func CloseRepoWindows(ctx context.Context, key qid.Qid, worktreeID qid.Qid, adde
 	var failed []error
 	for _, line := range strings.Split(out, "\n") {
 		id, window, _ := strings.Cut(line, "\t")
-		if !strings.HasPrefix(window, repo+":") {
+		if !IsRepoWindow(window, repo) {
 			continue
 		}
 		if err := tmux.KillWindow(id); err != nil {
@@ -89,6 +89,12 @@ func CloseRepoWindows(ctx context.Context, key qid.Qid, worktreeID qid.Qid, adde
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// IsRepoWindow reports whether a task session's window belongs to a repo:
+// its name is repo:window, such as backend:server.
+func IsRepoWindow(window, repo string) bool {
+	return strings.HasPrefix(window, repo+":")
 }
 
 // IsRunning is a probe of whether the task key's session runs: Happened

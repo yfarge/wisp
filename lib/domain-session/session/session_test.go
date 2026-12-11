@@ -258,3 +258,22 @@ func TestOutputWhereNoWindowParsesIsAnError(t *testing.T) {
 		t.Errorf("parseWindows of one window = %+v, %v; want session a", got, err)
 	}
 }
+
+// A task session's window is a repo's when it's named repo:window.
+func TestIsRepoWindow(t *testing.T) {
+	for _, c := range []struct {
+		window, repo string
+		want         bool
+	}{
+		{"backend:server", "backend", true},
+		{"backend:setup", "backend", true},
+		{"backend", "backend", false},
+		{"backend-api:server", "backend", false},
+		{"frontend:server", "backend", false},
+		{"claude", "backend", false},
+	} {
+		if got := IsRepoWindow(c.window, c.repo); got != c.want {
+			t.Errorf("IsRepoWindow(%q, %q) = %v, want %v", c.window, c.repo, got, c.want)
+		}
+	}
+}

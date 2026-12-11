@@ -4,12 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task/internal/db"
@@ -177,7 +181,7 @@ func DeleteRecords(ctx context.Context, tx sqlite.Tx, taskID ID, worktrees []wor
 		if err := members.Remove(tx, id); err != nil {
 			return err
 		}
-		if err := worktree.Delete(tx, id); err != nil {
+		if err := worktree.DeleteRecord(ctx, tx, taskID.Qid(), rows[id]); err != nil {
 			return err
 		}
 	}
@@ -234,6 +238,67 @@ func RemoveFolderIfEmpty(ctx context.Context, taskID ID, path string) error {
 		return nil
 	}
 	return os.Remove(path)
+}
+
+// RemoveFolder deletes the task taskID's folder once its last worktree
+// went: its worktrees are in the trash by then, so what's left is its
+// .claude settings and whatever was made at its top. But when it holds a
+// worktree that isn't the task's, only .claude and empty folders go, and a
+// line on stderr says why: a git checkout two levels down at most, or one
+// of others, every other record's worktree path. A folder gone already is
+// done. It checks task/remove on the task.
+func RemoveFolder(ctx context.Context, taskID ID, folder string, others []string) error {
+	if err := check.Check(ctx, "task", "remove", check.Facts{Task: string(taskID)}); err != nil {
+		return err
+	}
+	if !holdsOtherWork(folder, others) {
+		return os.RemoveAll(folder)
+	}
+	if err := os.RemoveAll(filepath.Join(folder, ".claude")); err != nil {
+		return err
+	}
+	removeEmptyDirs(folder)
+	fmt.Fprintf(os.Stderr, "wisp: left %s: it holds a worktree that isn't the task's\n", folder)
+	return nil
+}
+
+// holdsOtherWork reports whether one of others lies in folder, or a git
+// checkout does, two levels down at most.
+func holdsOtherWork(folder string, others []string) bool {
+	for _, p := range others {
+		if paths.Inside(p, folder) {
+			return true
+		}
+	}
+	found := false
+	_ = filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil
+		case d.Name() == ".git":
+			found = true
+			return filepath.SkipAll
+		case d.IsDir() && strings.Count(strings.TrimPrefix(p, folder), string(filepath.Separator)) >= 2:
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return found
+}
+
+// removeEmptyDirs removes the empty folders under dir, and dir if it ends
+// up empty.
+func removeEmptyDirs(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			removeEmptyDirs(filepath.Join(dir, e.Name()))
+		}
+	}
+	_ = os.Remove(dir) // fails, as it should, unless it's empty
 }
 
 // SetAboutIn sets the task id's outcome line in tx, empty clearing it, and

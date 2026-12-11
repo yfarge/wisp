@@ -4,12 +4,13 @@ What a task needs before its code runs.
 
 Owns the task's port block, and each worktree's setup and teardown runs, their state and staleness.
 A run in a setup window records the window's pane (`setup_run.pane_id`), which `domain-status` reads to find a setup window's run (`runs.LatestInPane` is the same read: status's "highest id" rule).
-Removing a worktree deletes its runs through `runs.DeleteFor`, before the worktree row goes.
+Removing a worktree deletes its runs through `runs.DeleteRunsFor`, before the worktree row goes.
 It stores the task's id without interpreting it.
 A run names its worktree by `worktree.ID` and its setup window's pane by `pane.ID`; `setup_run.id` stays an integer.
 Both tables run their statements through sqlc. Each folder holds `queries.sql` (read by sqlc), `internal/db` (generated, never edited) and `codec.go` (rows to values and back).
 The port block is the `port_block` table, taken by runs.Begin at a task's first setup and freed when the task goes. `ports.Take` says whether it took the block, so whoever took it can give it back.
 The services wisp add's workflow calls are in `runs/service.go`. Each checks the policy first, as the caller the context carries, and refuses with no caller (`check.ErrNoCaller`). `runs.BeginIn` (`task/setup`) records a run in the caller's transaction, with its log in `Target.Logs`, and says whether it took the task's block; `runs.DeleteRun` (`worktree/remove`, as the worktree's record says who added it) deletes that run and its log, and gives the block back when the run took it.
+The services wisp remove calls are there too, and in `ports/service.go`. `runs.Teardown` (`worktree/remove`, as `TeardownTarget.Worktree.AddedBy` says) runs a worktree's teardown commands in turn through `scripts.RunContext`: in a process group of their own, with no terminal input, stopping at the first that fails. `runs.DeleteRunsFor` (`worktree/remove`) deletes a worktree's runs in the caller's transaction. `ports.FreeIn` (`task/remove`) gives the task's block back in the caller's transaction, and `ports.StopListeners` (`task/remove`) stops the processes listening in a number's block that run in the removed task's folder, or the removed worktree's path in the old layout, and says which it left running.
 `ports.Number` and `ports.Numbers` read it; `ports.Block` is the one place a number becomes its ports (20000 + 10 × number, and the 9 after it).
 Where setup stands is `runs.StateFrom` (not run, succeeded, failed, running or died), and staleness is `runs.StaleFrom`; both are pure, over what was read (`runs.Probe`).
 `runs.StateOf` reads one worktree and calls `runs.StateFrom`; `runs.LatestFor` and `runs.LatestSuccessFor` read many worktrees' runs at once.

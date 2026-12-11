@@ -68,19 +68,9 @@ func purgeCommand(exe string, lookPath func(string) (string, error)) []string {
 // startPurge starts _purge, detached so it outlives this command and the
 // terminal, when the trash holds anything.
 func startPurge(cfg *config.Config) {
-	pending := false
-	for _, d := range trashDirs(cfg) {
-		es, _ := os.ReadDir(d)
-		for _, e := range es {
-			if e.Name() != ".lock" {
-				pending = true
-			}
-		}
-	}
-	if !pending {
-		return
-	}
-	_ = process.SpawnDetached(purgeCommand(process.Self(), process.LookPath)) // best effort; the next remove tries again
+	_ = trash.StartPurge(trashDirs(cfg), func() error { // best effort; the next remove tries again
+		return process.SpawnDetached(purgeCommand(process.Self(), process.LookPath))
+	})
 }
 
 // RunPurge is the internal _purge: it empties the trash, logging to

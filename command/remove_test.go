@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -22,38 +23,8 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-func TestRemoveRefusesToLoseWorkWithoutForce(t *testing.T) {
-	if err := refuseRemove("backend/x", 0, 0, nil, false); err != nil {
-		t.Errorf("clean: %v", err)
-	}
-	if err := refuseRemove("backend/x", 3, 2, nil, true); err != nil {
-		t.Errorf("forced: %v", err)
-	}
-	err := refuseRemove("backend/x", 3, 2, nil, false)
-	if err == nil || !strings.Contains(err.Error(), "3 uncommitted changes") || !strings.Contains(err.Error(), "2 commits on no remote") || !strings.Contains(err.Error(), "--force") {
-		t.Errorf("dirty: %v", err)
-	}
-	if err := refuseRemove("backend/x", 0, 1, nil, false); err == nil || strings.Contains(err.Error(), "uncommitted") {
-		t.Errorf("unpushed only: %v", err)
-	}
-}
-
-func TestRemoveRefusesWhenGitCantSayWhatWouldBeLost(t *testing.T) {
-	broken := t.TempDir()
-	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err := gitUnsaved(broken)
-	if err == nil {
-		t.Fatal("gitUnsaved on a broken worktree: no error")
-	}
-	if err := refuseRemove("backend/x", 0, 0, err, false); err == nil || !strings.Contains(err.Error(), "couldn't check") || !strings.Contains(err.Error(), "--force") {
-		t.Errorf("refuseRemove = %v", err)
-	}
-	if err := refuseRemove("backend/x", 0, 0, err, true); err != nil {
-		t.Errorf("forced: %v", err)
-	}
-}
+// asUser is the context of the user, the caller remove's services check.
+var asUser = actor.With(context.Background(), actor.Actor{Kind: actor.User})
 
 // portBlocks counts the port blocks held for a task.
 func portBlocks(t *testing.T, st *sqlite.Store, taskID task.ID) int {
@@ -162,7 +133,7 @@ func TestRemovingAParentLeavesItsSubTasks(t *testing.T) {
 		t.Fatalf("parents before: C's %q, D's %q; want P's, C's", parentOf(t, st, c.TaskID), parentOf(t, st, d.TaskID))
 	}
 
-	if err := deleteRecords(st, p); err != nil {
+	if err := deleteRecords(asUser, st, p); err != nil {
 		t.Fatal(err)
 	}
 	if n := countRows(t, st, `SELECT COUNT(*) FROM task WHERE id = ?`, p.TaskID); n != 0 {
@@ -188,7 +159,7 @@ func TestRemovingTheLastWorktreeFreesThePortBlock(t *testing.T) {
 	if n := portBlocks(t, st, w.TaskID); n != 1 {
 		t.Fatalf("%d port blocks after setup began, want 1", n)
 	}
-	if err := deleteRecords(st, w); err != nil {
+	if err := deleteRecords(asUser, st, w); err != nil {
 		t.Fatal(err)
 	}
 	if n := portBlocks(t, st, w.TaskID); n != 0 {
@@ -207,7 +178,7 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID.Qid(), Label: a.Qualified(), Path: a.Path}); err != nil {
 		t.Fatal(err)
 	}
-	if err := deleteRecords(st, a); err != nil {
+	if err := deleteRecords(asUser, st, a); err != nil {
 		t.Fatal(err)
 	}
 	if n := portBlocks(t, st, a.TaskID); n != 1 {
@@ -239,13 +210,13 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 		}
 	}
 	// Deleting the worktree row would cascade to its runs, so this fails the
-	// remove unless the runs were deleted first, through runs.DeleteFor.
+	// remove unless the runs were deleted first, through runs.DeleteRunsFor.
 	if _, err := st.DB.Exec(`CREATE TRIGGER runs_left_behind BEFORE DELETE ON worktree
 		WHEN EXISTS (SELECT 1 FROM setup_run WHERE worktree_id = OLD.id)
 		BEGIN SELECT RAISE(ABORT, 'runs left behind'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := deleteRecords(st, a); err != nil {
+	if err := deleteRecords(asUser, st, a); err != nil {
 		t.Fatal(err)
 	}
 	if n := setupRunCount(t, st, a.ID); n != 0 {
@@ -287,7 +258,7 @@ func TestDeleteRecordsKeepsEverythingWhenAPartFails(t *testing.T) {
 	if before != [5]int{1, 1, 1, 1, 1} {
 		t.Fatalf("setup: run, member, worktree, task, port block counts = %v", before)
 	}
-	err := deleteRecords(st, w)
+	err := deleteRecords(asUser, st, w)
 	if err == nil || !strings.Contains(err.Error(), "wisp-test-abort") {
 		t.Fatalf("deleteRecords error = %v, want the session delete's wisp-test-abort", err)
 	}
@@ -326,7 +297,7 @@ func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) 
 		}
 	}
 
-	if err := deleteRecords(st, w); err != nil {
+	if err := deleteRecords(asUser, st, w); err != nil {
 		t.Fatal(err)
 	}
 	for table, n := range tableCounts(t, st, tables...) {
@@ -336,12 +307,11 @@ func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) 
 	}
 }
 
-// When creating the worktree fails, wisp add undoes its records with
-// deleteRecords: nothing of it is left.
+// Removing an add's only worktree leaves nothing of it.
 func TestAddsRollbackLeavesNoMemberRow(t *testing.T) {
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "ENG-1")
-	if err := deleteRecords(st, w); err != nil {
+	if err := deleteRecords(asUser, st, w); err != nil {
 		t.Fatal(err)
 	}
 	for table, n := range tableCounts(t, st, "task_member", "worktree", "task", "session") {
@@ -447,5 +417,69 @@ func TestCleanupOfAnUnknownWorktreeIsNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := qidtest.ID[qid.Worktree](7)
-	codeErr(t, cleanup(cfg, id, false, actor.Actor{Kind: actor.User}), errs.NotFound, "no worktree "+string(id))
+	codeErr(t, cleanup(cfg, id, removeFlags{}, actor.Actor{Kind: actor.User}), errs.NotFound, "no worktree "+string(id))
+}
+
+// cleanup checks the policy before it runs teardown, so a remove the
+// services would refuse leaves nothing half done. P's agent may not remove
+// a worktree you added to P, nor P's last worktree, though its agent added
+// it, since that removes P: either way, teardown doesn't run and the
+// worktree stays.
+func TestARefusedCleanupRunsNoTeardown(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		repos []string
+		by    func(p *task.Worktree) actor.Actor // who added the worktrees
+		want  string
+	}{
+		{"a worktree you added", []string{"backend", "frontend"}, func(*task.Worktree) actor.Actor { return actor.Actor{Kind: actor.User} },
+			"agents can't remove that worktree: their task's agents didn't add it; ask the user"},
+		{"its task's last worktree", []string{"backend"}, nil,
+			"agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := isolatedState(t, `teardown = ["touch $HOME/torn-down"]`)
+			cfg, err := loadConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := openStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			folder := filepath.Join(home, "tasks", "P")
+			var p *task.Worktree
+			for _, repo := range c.repos {
+				w := &task.Worktree{Name: "P", Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(folder, repo)}
+				if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(w.Path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if p == nil {
+					p = w
+				}
+			}
+			agent := actor.Actor{Kind: actor.Agent, TaskID: string(p.TaskID), Scope: actor.Scope{Tasks: []string{string(p.TaskID)}}}
+			if c.by == nil { // P's agent added it
+				if _, err := st.DB.Exec(`UPDATE worktree SET added_by = json_object('kind', 'agent', 'task_id', ?) WHERE id = ?`,
+					string(p.TaskID), string(p.ID)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st.Close()
+
+			err = cleanup(cfg, p.ID, removeFlags{}, agent)
+			if err == nil || err.Error() != c.want {
+				t.Errorf("cleanup = %v, want %q", err, c.want)
+			}
+			if exists(filepath.Join(home, "torn-down")) {
+				t.Error("teardown ran for a refused remove")
+			}
+			if !exists(p.Path) {
+				t.Error("the worktree's folder went")
+			}
+		})
+	}
 }

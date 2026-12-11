@@ -364,14 +364,6 @@ func runWs(args ...string) error {
 	return nil
 }
 
-func countLines(s string) int {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return 0
-	}
-	return strings.Count(s, "\n") + 1
-}
-
 func lastLine(s string) string {
 	ls := strings.Split(strings.TrimSpace(s), "\n")
 	return strings.TrimPrefix(ls[len(ls)-1], "wisp: ")

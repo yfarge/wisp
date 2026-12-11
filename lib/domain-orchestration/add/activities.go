@@ -948,7 +948,7 @@ func windowsOpen(in Input) (probe.Outcome, error) {
 	open := 0
 	for _, rp := range in.Repos {
 		for _, w := range ws {
-			if strings.HasPrefix(w.Name, rp.RepoName+":") && w.Name != runs.WindowName(rp.RepoName, true) {
+			if session.IsRepoWindow(w.Name, rp.RepoName) && w.Name != runs.WindowName(rp.RepoName, true) {
 				open++
 				break
 			}
