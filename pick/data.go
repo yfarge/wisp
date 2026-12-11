@@ -211,10 +211,6 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 		return nil, err
 	}
 	names := map[task.ID]string{} // session id → tmux name
-	abouts, err := task.Abouts(st)
-	if err != nil {
-		return nil, err
-	}
 	// Read from session's table directly until the composer (stage 5)
 	// replaces Load; pick may not import domain-session. The names match live tmux sessions, so the session's own
 	// name is the one wanted.
@@ -253,7 +249,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			if key == "" {
 				key = w.SessionName()
 			}
-			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt, About: abouts[w.TaskID], ParentID: tasks[w.TaskID].ParentID}
+			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt, About: tasks[w.TaskID].About, ParentID: tasks[w.TaskID].ParentID}
 			bySession[w.TaskID] = it
 			items = append(items, it)
 		}

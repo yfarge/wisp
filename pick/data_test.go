@@ -77,7 +77,7 @@ func TestLoadNamesSessionsByTheirTmuxName(t *testing.T) {
 	}
 }
 
-func TestLoadReadsEachTasksParent(t *testing.T) {
+func TestLoadReadsEachTasksParentAndOutcome(t *testing.T) {
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -90,15 +90,21 @@ func TestLoadReadsEachTasksParent(t *testing.T) {
 	if _, err := st.DB.Exec(`UPDATE task SET parent_id = ? WHERE id = ?`, p.TaskID, c.TaskID); err != nil {
 		t.Fatal(err)
 	}
+	if err := task.SetAbout(st, c.TaskID, "Ship the fix"); err != nil {
+		t.Fatal(err)
+	}
 	items, err := Load(st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[task.ID]task.ID{}
+	got, abouts := map[task.ID]task.ID{}, map[task.ID]string{}
 	for _, it := range items {
-		got[it.SessionID] = it.ParentID
+		got[it.SessionID], abouts[it.SessionID] = it.ParentID, it.About
 	}
 	if got[c.TaskID] != p.TaskID || got[p.TaskID] != "" {
 		t.Errorf("parents = %v, want c under p and p with none", got)
+	}
+	if abouts[c.TaskID] != "Ship the fix" || abouts[p.TaskID] != "" {
+		t.Errorf("outcomes = %v, want c's Ship the fix and p's none", abouts)
 	}
 }

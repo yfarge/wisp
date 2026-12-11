@@ -132,7 +132,7 @@ When an agent starts a task with `wisp add` from inside one, the new task is a *
 
 `prefix + s` shows every task grouped by status: *needs you*, *done*, *working*, *idle*. On the right are the selected task's agents, each with its title, what it waits on, and its recap or last exchange.
 
-A sub task is nested, indented under its parent, while both are running and not archived. The pair sits in the section of its most urgent member. A sub task whose parent has no session, or is archived or gone, is a row of its own.
+A sub task is nested, indented under its parent, while both are running and not archived. A parent and the sub tasks nested under it sit in the section of the most urgent of them. A sub task whose parent has no session, or is archived or gone, is a row of its own, and so is one whose parent `/` filters out.
 
 - `enter` switches, or starts a task with no session.
 - `→` moves into the agents, and `enter` there goes straight to that agent's window.
