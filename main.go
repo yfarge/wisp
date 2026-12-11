@@ -258,8 +258,8 @@ Commands:
   setup      Run setup again, for each repo in the task or one (in its setup window when the
              session is running)
   workflow   Workflow runs: list the unfinished ones (--all the ended too), show one, resume
-             a parked or interrupted one, or cancel one, undoing it; past its point of no
-             return, --abandon leaves it as it is
+             a parked or interrupted one, or cancel one, undoing it; --abandon leaves one
+             past its point of no return, or parked in its undo, as it is
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)

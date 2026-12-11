@@ -127,6 +127,22 @@ func (x *execution) undoRest() error {
 	return cause
 }
 
+// cantTell is the reason an undo parks when a's probe can't tell whether
+// it happened: what the probe found (its error), the error a failed a
+// stored, and the two ways out: clear what it found and cancel again,
+// which finishes the undo, or abandon the run, leaving things as they are.
+func (x *execution) cantTell(a *activity.Row, err error) string {
+	found := "its probe can't say"
+	if err != nil {
+		found = err.Error()
+	}
+	if a.State == activity.Failed && a.Error != "" {
+		found += " (it failed: " + a.Error + ")"
+	}
+	return fmt.Sprintf("couldn't tell whether %s happened: %s; clear it and run wisp workflow cancel %[3]s, "+
+		"or wisp workflow cancel --abandon %[3]s to leave things as they are", a.Name, found, x.run.DisplayID)
+}
+
 // failedChecked reports whether a is a checked activity that failed: its
 // Do may have done its work, so the undo probes it.
 func failedChecked(a activity.Row) bool {
@@ -137,19 +153,18 @@ func failedChecked(a activity.Row) bool {
 // engine's own, or the *ParkedError of a run it parked. A started or
 // failed checked activity is probed first: it is undone when it happened.
 // When it didn't, a started one is marked undone and a failed one stays
-// failed. When the probe can't tell, or fails, the run parks there.
+// failed. When the probe can't tell, or fails, the run parks there
+// (cantTell).
 func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
 	if (a.State == activity.Started && d.Kind == activity.Checked) || failedChecked(*a) {
 		outcome, err := x.probe(a, d)
 		switch {
-		case err != nil:
-			return x.parkAt(a.Seq, fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err))
-		case outcome == probe.NotHappened && a.State == activity.Failed:
+		case err == nil && outcome == probe.NotHappened && a.State == activity.Failed:
 			return nil
-		case outcome == probe.NotHappened:
+		case err == nil && outcome == probe.NotHappened:
 			return x.undone(a, nil)
-		case outcome != probe.Happened:
-			return x.parkAt(a.Seq, fmt.Sprintf("couldn't tell whether %s happened", a.Name))
+		case err != nil || outcome != probe.Happened:
+			return x.parkAt(a.Seq, x.cantTell(a, err))
 		}
 	}
 	ctx, err := x.callerCtx()

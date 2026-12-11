@@ -118,7 +118,7 @@ wisp workflow list [--all]     workflow runs that haven't ended (--all the ended
 wisp workflow show <id>        one run: its state and each activity's
 wisp workflow resume <id>      finish a parked or interrupted run
 wisp workflow cancel <id>      cancel a run, undoing what it did; --abandon leaves one past its
-                               point of no return as it is
+                               point of no return, or parked in its undo, as it is
 ```
 
 A task is named by its name, `ENG-1`; one repo's worktree in it by `ENG-1/backend`, or just `backend` when you're inside the task. With no name, a command takes the task you're in. The old order, `backend/ENG-1`, is refused with the new form. A record from before tasks (the old layout, under `worktree_dir`) still shows in `wisp list`, `wisp info` and the picker; every command that changes it says to run `wisp migrate` first.
@@ -203,7 +203,7 @@ A command that changes several things at once runs as a **workflow run**: a save
 - `wisp workflow list` has a row per run that hasn't ended: `RUN  WORKFLOW  TASK  STATE  AT  STARTED  BY`. STATE is `running`, `undoing`, `interrupted` or `parked`, AT the activity it is at, and BY `you` or `agent (<task>)`. `--all` adds the ended ones (`completed`, `cancelled`, `failed`), kept for 30 days.
 - `wisp workflow show <id>` shows one run, by its display id or qid: its state, why it parked, the activity it is at, then each activity with its state, its tries and its error. While another process runs it, it redraws every 250 ms until the run ends or parks; Ctrl-C stops watching.
 - `wisp workflow resume <id>` finishes a parked or interrupted run here, as whoever started it.
-- `wisp workflow cancel <id>` undoes a parked or interrupted run here. A running one is asked to cancel, and its process undoes it after its current activity; `show` follows it until it ends. Past its pivot a run can't be undone: `wisp workflow resume <id>` finishes it, or `wisp workflow cancel --abandon <id>` ends it as failed and leaves its work as it is.
+- `wisp workflow cancel <id>` undoes a parked or interrupted run here. A running one is asked to cancel, and its process undoes it after its current activity; `show` follows it until it ends. Past its pivot a run can't be undone: `wisp workflow resume <id>` finishes it, or `wisp workflow cancel --abandon <id>` ends it as failed and leaves its work as it is. An undo parks when it can't tell whether an activity happened, as when a path holds something wisp didn't make; its reason says what it found. Clear that and `wisp workflow cancel <id>` finishes the undo, or `wisp workflow cancel --abandon <id>` ends the run as failed, deleting nothing and freeing its task.
 
 A task with an unfinished run shows it everywhere tasks show. `wisp list`'s state cell adds `, <workflow> <state>`, as in `no session, remove parked`. `wisp info` has a `run` row: `<workflow> <state> at <activity>: <reason>; wisp workflow show <display id>`. In the picker, the task's row shows `⚠ <workflow> <state>` in place of its outcome, and its detail pane shows the `run` row as `<workflow> <state> at <activity> (wisp workflow show <display id>): <reason>`, the command first so a long reason can't cut it. Such a task shows before `.` is pressed, though it has no session or is archived. `wisp list --json` doesn't change.
 

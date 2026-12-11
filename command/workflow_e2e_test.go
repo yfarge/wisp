@@ -25,7 +25,7 @@ func TestAnAgentCantResumeTheUsersRun(t *testing.T) {
 	}{
 		{[]string{"workflow", "resume", id}, "agents can't resume that run: another caller started it; ask the user"},
 		{[]string{"workflow", "cancel", id}, "agents can't cancel that run: another caller started it; ask the user"},
-		{[]string{"workflow", "cancel", "--abandon", id}, "agents can't abandon a run past its pivot: it leaves the work half done; ask the user"},
+		{[]string{"workflow", "cancel", "--abandon", id}, "agents can't abandon a run: it leaves the work half done; ask the user"},
 	} {
 		out, err := s.asAgentIn(agent, s.home, nil, c.args...)
 		refused(t, c.args, out, err, c.want)

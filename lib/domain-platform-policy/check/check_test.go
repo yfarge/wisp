@@ -76,7 +76,7 @@ workflow/cancel:
       when: not_its_run
       reason: another caller started it
 workflow/abandon:
-  what: abandon a run past its pivot
+  what: abandon a run
   deny:
     - roles: [agent]
       reason: it leaves the work half done
@@ -150,7 +150,7 @@ func TestCheckFollowsTheScopeTable(t *testing.T) {
 		{"workflow/resume", Facts{}, "agents can't resume that run: another caller started it; ask the user"},
 		{"workflow/cancel", Facts{RunTask: "P"}, ""},
 		{"workflow/cancel", Facts{RunTask: "U"}, "agents can't cancel that run: another caller started it; ask the user"},
-		{"workflow/abandon", Facts{RunTask: "P"}, "agents can't abandon a run past its pivot: it leaves the work half done; ask the user"},
+		{"workflow/abandon", Facts{RunTask: "P"}, "agents can't abandon a run: it leaves the work half done; ask the user"},
 		{"workflow/run", Facts{RunTask: "P"}, "agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user"},
 	} {
 		res, act, _ := strings.Cut(c.key, "/")
@@ -365,7 +365,7 @@ func TestNotItsRun(t *testing.T) {
 
 func TestWorkflowAbandonAndRunRefuseEveryAgent(t *testing.T) {
 	for _, c := range []struct{ action, what, reason string }{
-		{"abandon", "abandon a run past its pivot", "it leaves the work half done"},
+		{"abandon", "abandon a run", "it leaves the work half done"},
 		{"run", "run a workflow by its id", "only wisp starts it, once it has checked the run"},
 	} {
 		want := "agents can't " + c.what + ": " + c.reason + "; ask the user"

@@ -146,7 +146,9 @@ func TestUndoProbesAStartedActivityFirst(t *testing.T) {
 				return
 			}
 			var p *ParkedError
-			if !errors.As(err, &p) || got.Reason != "couldn't tell whether b happened" || !r.lockHeld(run.ID) {
+			want := fmt.Sprintf("couldn't tell whether b happened: its probe can't say; clear it and run wisp workflow cancel %[1]s, "+
+				"or wisp workflow cancel --abandon %[1]s to leave things as they are", run.DisplayID)
+			if !errors.As(err, &p) || got.Reason != want || !r.lockHeld(run.ID) {
 				t.Errorf("CancelParked = %v, reason %q; want parked, couldn't tell, the lock held", err, got.Reason)
 			}
 		})
@@ -1026,9 +1028,12 @@ func TestUndoProbesAFailedCheckedActivity(t *testing.T) {
 	}{
 		{name: "happened", outcome: probe.Happened, undid: []string{`undo b {"made":true}`, "undo a"}, bState: activity.Undone, state: Failed},
 		{name: "not happened", outcome: probe.NotHappened, undid: []string{"undo a"}, bState: activity.Failed, state: Failed},
-		{name: "unknown", outcome: probe.Unknown, bState: activity.Failed, state: Parked, reason: "couldn't tell whether b happened"},
+		{name: "unknown", outcome: probe.Unknown, bState: activity.Failed, state: Parked,
+			reason: "couldn't tell whether b happened: its probe can't say (it failed: failpoint: b failed)"},
+		{name: "unknown, saying what it found", outcome: probe.Unknown, probeErr: errors.New("/x isn't a worktree"), bState: activity.Failed,
+			state: Parked, reason: "couldn't tell whether b happened: /x isn't a worktree (it failed: failpoint: b failed)"},
 		{name: "a probe error", probeErr: errors.New("no git"), bState: activity.Failed, state: Parked,
-			reason: "couldn't tell whether b happened: no git"},
+			reason: "couldn't tell whether b happened: no git (it failed: failpoint: b failed)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tp := &tape{}
@@ -1064,8 +1069,10 @@ func TestUndoProbesAFailedCheckedActivity(t *testing.T) {
 			if c.state == Failed && err != boom {
 				t.Errorf("Execute = %v, want b's failure", err)
 			}
-			if c.state == Parked && (errs.CodeOf(err) != errs.Parked || got.Reason != c.reason || got.At() != "b") {
-				t.Errorf("Execute = %v, reason %q, at %q; want parked at b with %q", err, got.Reason, got.At(), c.reason)
+			reason := c.reason + fmt.Sprintf("; clear it and run wisp workflow cancel %[1]s, "+
+				"or wisp workflow cancel --abandon %[1]s to leave things as they are", run.DisplayID)
+			if c.state == Parked && (errs.CodeOf(err) != errs.Parked || got.Reason != reason || got.At() != "b") {
+				t.Errorf("Execute = %v, reason %q, at %q; want parked at b with %q", err, got.Reason, got.At(), reason)
 			}
 			want := append([]string{"do a"}, c.undid...)
 			if !reflect.DeepEqual(tp.did, want) {

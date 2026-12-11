@@ -31,7 +31,10 @@ type Def struct {
 	Kind Kind
 	Do   func(ctx context.Context, c Call) (output any, err error)
 	// Probe is required for Checked. When it answers Happened, the
-	// activity is marked done without its output (Call.Outputs).
+	// activity is marked done without its output (Call.Outputs). When it
+	// answers Unknown it returns an error too, saying what it found (the
+	// path, file or session it couldn't judge): a run that parks on it
+	// gives that as its reason.
 	Probe func(ctx context.Context, c Call) (probe.Outcome, error)
 	// Undo reverses a done activity before the pivot; nil is nothing to
 	// undo. A Local one gets c.Tx. It checks before it destroys anything,

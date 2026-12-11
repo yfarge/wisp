@@ -146,7 +146,7 @@ func TestANewTasksUndoParksOnASessionWithOnlyItsName(t *testing.T) {
 	r.fail = failAtWindows
 
 	got, err := r.add(asUser, in)
-	if errs.CodeOf(err) != errs.Parked || got.State != run.Parked || got.Reason != "couldn't tell whether windows happened" {
+	if errs.CodeOf(err) != errs.Parked || got.State != run.Parked || !strings.HasPrefix(got.Reason, "couldn't tell whether windows happened: ") {
 		t.Fatalf("add = %v, state %s, reason %q; want parked at windows", err, got.State, got.Reason)
 	}
 	if got, want := windowsOf(t, "X"), []string{"mine"}; !slices.Equal(got, want) {

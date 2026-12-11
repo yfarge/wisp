@@ -24,7 +24,8 @@
 // a run parked while undoing finishes its undo when resumed (Run.Undo).
 // Another process may ask a running run to cancel (RequestCancel), undo
 // a parked or interrupted one before its pivot (CancelParked), or, as the
-// user, abandon one past its pivot (Abandon). At an end state the engine clears its
+// user, abandon one past its pivot or parked in its undo (Abandon). At an
+// end state the engine clears its
 // environment, releases its lock and sweeps runs that ended more than 30
 // days ago.
 package run

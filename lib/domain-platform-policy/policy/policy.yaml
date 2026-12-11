@@ -124,7 +124,7 @@ workflow/cancel:
       when: not_its_run
       reason: another caller started it
 workflow/abandon:
-  what: abandon a run past its pivot
+  what: abandon a run
   deny:
     - roles: [agent]
       reason: it leaves the work half done

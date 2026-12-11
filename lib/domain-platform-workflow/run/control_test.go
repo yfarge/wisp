@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/probe"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/activity"
 )
@@ -180,7 +182,8 @@ func TestAbandonIsTheUsersOnlyPastThePivot(t *testing.T) {
 	r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ? AND seq = 1", string(run.ID))
 	r.sql("UPDATE workflow_run SET state = 'parked', reason = 'stopped' WHERE id = ?", string(run.ID))
 	_, err := r.engine().Abandon(asUser, run.ID)
-	want := fmt.Sprintf("run %[1]s hasn't passed its point of no return: wisp workflow cancel %[1]s undoes it", run.DisplayID)
+	want := fmt.Sprintf("run %[1]s hasn't passed its point of no return and isn't parked in its undo: "+
+		"wisp workflow cancel %[1]s undoes it", run.DisplayID)
 	if errs.CodeOf(err) != errs.Conflict || err.Error() != want {
 		t.Errorf("Abandon(before its pivot) = %v, want the conflict %q", err, want)
 	}
@@ -207,5 +210,46 @@ func TestClaimable(t *testing.T) {
 	want = fmt.Sprintf("run %s has ended (failed)", run.DisplayID)
 	if err := r.engine().Claimable(r.get(run.ID)); errs.CodeOf(err) != errs.Conflict || err.Error() != want {
 		t.Errorf("Claimable(an ended run) = %v, want %q", err, want)
+	}
+}
+
+// A run parked in its undo, as when a probe can't tell whether an
+// activity happened, may be abandoned before its pivot: by you, not an
+// agent. Abandon undoes nothing more and deletes nothing: the run ends
+// failed, abandoned, its activities as they were, its lock free.
+func TestAbandonEndsARunParkedInItsUndo(t *testing.T) {
+	tp := &tape{}
+	b := tp.undoable("b")
+	b.Probe = func(context.Context, activity.Call) (probe.Outcome, error) {
+		return probe.Unknown, errors.New("/x is odd")
+	}
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": tp.undoable("a"), "b": b}})
+	run := r.start("test", steps("a", "b"))
+	r.sql("UPDATE workflow_activity SET state = 'done', attempts = 1 WHERE run_id = ? AND seq = 1", string(run.ID))
+	r.crashed(run, 2)
+	if got, err := r.engine().CancelParked(asUser, run.ID); got.State != Parked || !got.Undo {
+		t.Fatalf("CancelParked = %v, state %s, undo %v; want parked in its undo", err, got.State, got.Undo)
+	}
+	tp.did = nil
+
+	agent := actor.With(context.Background(), actor.Actor{Kind: actor.Agent, Task: "T", TaskID: key})
+	var refusal *check.Refusal
+	if _, err := r.engine().Abandon(agent, run.ID); !errors.As(err, &refusal) {
+		t.Errorf("Abandon as an agent = %v, want a refusal", err)
+	}
+	if got := r.get(run.ID); got.State != Parked {
+		t.Fatalf("after the agent's Abandon the run is %s, want parked still", got.State)
+	}
+
+	got, err := r.engine().Abandon(asUser, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Failed || got.Error != "abandoned" || r.lockHeld(run.ID) || len(tp.did) != 0 {
+		t.Errorf("run %s (%q), lock held %v, did %q; want failed, abandoned, the lock free, nothing undone",
+			got.State, got.Error, r.lockHeld(run.ID), tp.did)
+	}
+	if want := []activity.State{activity.Done, activity.Started}; !reflect.DeepEqual(states(got), want) {
+		t.Errorf("activities = %v, want %v, as they were", states(got), want)
 	}
 }

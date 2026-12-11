@@ -245,6 +245,38 @@ func TestCancelUndoesAParkedRunBeforeItsPivot(t *testing.T) {
 	codeErr(t, RunWorkflow([]string{"cancel", "--abandon", r.DisplayID}), errs.Conflict, "run "+r.DisplayID+" has ended (cancelled)")
 }
 
+// Before its pivot, a run parked going forward can't be abandoned: cancel
+// undoes it. Once its undo parks, as when a probe can't tell what an
+// activity left, --abandon ends it, undoing and deleting nothing.
+func TestAbandonEndsARunParkedInItsUndo(t *testing.T) {
+	withWorkflow(t, twoSteps(false))
+	st, cfg := storeAndConfig(t)
+	r, err := startTwo(st, cfg, actor.Actor{Kind: actor.User})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE workflow_run SET state = 'parked', reason = 'stopped by Ctrl-C' WHERE id = ?", string(r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	id := r.DisplayID
+	codeErr(t, RunWorkflow([]string{"cancel", "--abandon", id}), errs.Conflict, "run "+id+" hasn't passed its point of no return "+
+		"and isn't parked in its undo: wisp workflow cancel "+id+" undoes it")
+
+	if _, err := st.DB.Exec("UPDATE workflow_run SET undo = 1, reason = 'couldn''t tell whether b happened' WHERE id = ?", string(r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	out := stdoutOf(t, func() { err = RunWorkflow([]string{"cancel", "--abandon", id}) })
+	if err != nil {
+		t.Fatalf("cancel --abandon = %v", err)
+	}
+	if got := stateOf(t, r.ID); got != run.Failed {
+		t.Errorf("abandoned, the run is %s, want failed", got)
+	}
+	if !strings.Contains(out, "error     abandoned\n") {
+		t.Errorf("cancel --abandon printed:\n%s", out)
+	}
+}
+
 func TestWorkflowUsage(t *testing.T) {
 	isolatedState(t)
 	for _, args := range [][]string{nil, {"bogus"}, {"list", "x"}, {"show"}, {"resume", "a", "b"}, {"cancel"}, {"show", "--all", "x"}} {
