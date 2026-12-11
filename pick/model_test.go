@@ -2,6 +2,8 @@ package pick
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -671,5 +673,122 @@ func TestOpeningThePickerSelectsWhereYouCameFrom(t *testing.T) {
 	}
 	if got := m.Selected(); got == nil || got.Key != first {
 		t.Errorf("selected %v, want the first row, %s", got, first)
+	}
+}
+
+// family makes a live item for the nesting tests: id is its task id, key its
+// name, parent its parent's id.
+func family(id, parent string, agents ...*Agent) *Item {
+	it := item(id, true, agents...)
+	it.SessionID, it.ParentID = task.ID(id), task.ID(parent)
+	return it
+}
+
+type rowKey struct {
+	key   string
+	depth int
+}
+
+func rowKeys(m *Model) []rowKey {
+	var out []rowKey
+	for _, r := range m.rows() {
+		if r.it != nil {
+			out = append(out, rowKey{r.it.Key, r.depth})
+		}
+	}
+	return out
+}
+
+func nestItems() []*Item {
+	items := []*Item{
+		family("P", ""),
+		family("C", "P", agent("c", status.NeedsYou, 2*time.Hour)),
+		family("D", "C", agent("d", status.Working, time.Minute)),
+		family("E", "P", agent("e", status.Done, time.Minute)),
+		family("U", "", agent("u", status.NeedsYou, 3*time.Hour)),
+	}
+	Sort(items)
+	return items
+}
+
+func TestRowsNestSubTasksUnderTheirLiveParent(t *testing.T) {
+	m, _ := newModel(t, nestItems(), nil)
+	rows := m.rows()
+	if rows[0].header != "NEEDS YOU · 5" {
+		t.Errorf("header = %q, want NEEDS YOU · 5", rows[0].header)
+	}
+	want := []rowKey{{"U", 0}, {"P", 0}, {"C", 1}, {"D", 2}, {"E", 1}}
+	if got := rowKeys(m); !reflect.DeepEqual(got, want) {
+		t.Errorf("rows = %v, want %v", got, want)
+	}
+}
+
+func sectionOf(m *Model, key string) string {
+	section := ""
+	for _, r := range m.rows() {
+		if r.header != "" {
+			section = r.header
+		}
+		if r.it != nil && r.it.Key == key {
+			return section
+		}
+	}
+	return ""
+}
+
+func TestASubTaskOfAStoppedParentStandsAlone(t *testing.T) {
+	items := nestItems()
+	for _, it := range items {
+		if it.Key == "P" {
+			it.Live = false
+		}
+	}
+	Sort(items)
+	m, _ := newModel(t, items, nil)
+	if got := rowKeys(m); !slices.Contains(got, rowKey{"C", 0}) {
+		t.Errorf("C should stand alone at depth 0: %v", got)
+	}
+	if s := sectionOf(m, "C"); !strings.HasPrefix(s, "NEEDS YOU") {
+		t.Errorf("C is under %q, want NEEDS YOU", s)
+	}
+	press(m, ".")
+	if s := sectionOf(m, "P"); !strings.HasPrefix(s, "NO SESSION") {
+		t.Errorf("P is under %q, want NO SESSION", s)
+	}
+}
+
+func TestAnArchivedSubTaskStandsAlone(t *testing.T) {
+	items := nestItems()
+	for _, it := range items {
+		if it.Key == "E" {
+			it.Archived = true
+		}
+	}
+	Sort(items)
+	m, _ := newModel(t, items, nil)
+	press(m, ".")
+	if got := rowKeys(m); !slices.Contains(got, rowKey{"E", 0}) {
+		t.Errorf("E should stand alone at depth 0: %v", got)
+	}
+	if s := sectionOf(m, "E"); !strings.HasPrefix(s, "ARCHIVED") {
+		t.Errorf("E is under %q, want ARCHIVED", s)
+	}
+}
+
+func TestASubTaskWhoseParentIsFilteredOutStandsAlone(t *testing.T) {
+	m, _ := newModel(t, nestItems(), nil)
+	m.filter = "C"
+	if got, want := rowKeys(m), []rowKey{{"C", 0}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("rows = %v, want %v", got, want)
+	}
+}
+
+func TestNestSurvivesACycle(t *testing.T) {
+	a, b := family("A", "B", agent("a", status.Working, time.Minute)), family("B", "A", agent("b", status.Working, time.Hour))
+	items := []*Item{a, b}
+	Sort(items)
+	got := nest(items)
+	if len(got) != 2 || got[0].it == got[1].it {
+		t.Errorf("nest = %v, want each of A and B once", got)
 	}
 }

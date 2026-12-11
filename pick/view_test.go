@@ -147,3 +147,36 @@ func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 		t.Error("the empty picker says workspace")
 	}
 }
+
+func TestViewIndentsASubTask(t *testing.T) {
+	p := family("P", "", agent("p", status.Working, time.Minute))
+	c := family("C", "P", agent("c", status.Working, 5*time.Minute))
+	p.About, c.About = "parent outcome", "child outcome"
+	items := []*Item{p, c}
+	Sort(items)
+	m, _ := newModel(t, items, nil)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
+	lines := listText(m)
+	pi, ci := -1, -1
+	for i, l := range lines {
+		switch {
+		case strings.Contains(l, " P "):
+			pi = i
+		case strings.Contains(l, " C "):
+			ci = i
+		}
+	}
+	if pi < 0 || ci < 0 {
+		t.Fatalf("rows missing:\n%s", strings.Join(lines, "\n"))
+	}
+	pl, cl := lines[pi], lines[ci]
+	if strings.Index(cl, "C")-strings.Index(pl, "P") != 2 {
+		t.Errorf("C should be two columns right of P:\n%s\n%s", pl, cl)
+	}
+	if len([]rune(pl)) != len([]rune(cl)) {
+		t.Errorf("age columns out of line:\n%s\n%s", pl, cl)
+	}
+	if strings.Index(lines[ci+1], "child") != strings.Index(lines[pi+1], "parent")+2 {
+		t.Errorf("second line should sit two more columns in:\n%s\n%s", lines[pi+1], lines[ci+1])
+	}
+}

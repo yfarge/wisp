@@ -3,6 +3,7 @@ package pick
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -178,6 +179,7 @@ type row struct {
 	style  lipgloss.Style
 	more   int // the collapsed line: how many are hidden
 	it     *Item
+	depth  int // how many parents it is nested under
 }
 
 func (r row) id() string {
@@ -216,42 +218,132 @@ var sectionNames = map[status.Status]string{
 	status.NeedsYou: "NEEDS YOU", status.Done: "DONE", status.Working: "WORKING", status.Idle: "IDLE",
 }
 
+// nested is an item placed in its family.
+type nested struct {
+	it      *Item
+	depth   int           // 0 for a row that stands alone
+	section status.Status // its family's: the most urgent status among the family's members
+}
+
+// nest orders sorted items into families (Decision 12). Every item appears once.
+// A sub task is nested under its parent when both are live (running, not
+// archived) and both are in sorted; otherwise it stands alone. Families keep
+// Sort's order, by their first member, and a sub task follows its parent in
+// Sort's order. A family's section is its most urgent member's.
+func nest(sorted []*Item) []nested {
+	live := func(it *Item) bool { return it.Live && !it.Archived }
+	byID := map[task.ID]*Item{}
+	for _, it := range sorted {
+		if it.SessionID != "" && live(it) {
+			byID[it.SessionID] = it
+		}
+	}
+	parentOf := func(it *Item) *Item {
+		if it.ParentID == "" || !live(it) {
+			return nil
+		}
+		if p := byID[it.ParentID]; p != it {
+			return p
+		}
+		return nil
+	}
+	kids := map[*Item][]*Item{}
+	var roots []*Item
+	for _, it := range sorted {
+		if p := parentOf(it); p != nil {
+			kids[p] = append(kids[p], it)
+		} else {
+			roots = append(roots, it)
+		}
+	}
+	index := map[*Item]int{}
+	for i, it := range sorted {
+		index[it] = i
+	}
+	seen := map[*Item]bool{}
+	type block struct {
+		first   int // the sorted position of its earliest member
+		members []nested
+	}
+	var blocks []block
+	// family lists root's family depth first, skipping anything already
+	// placed, which is what ends a cyclic parent chain.
+	family := func(root *Item) {
+		b := block{first: len(sorted)}
+		var statuses []status.Status
+		var walk func(it *Item, depth int)
+		walk = func(it *Item, depth int) {
+			if seen[it] {
+				return
+			}
+			seen[it] = true
+			b.members = append(b.members, nested{it: it, depth: depth})
+			b.first = min(b.first, index[it])
+			statuses = append(statuses, it.Status())
+			for _, k := range kids[it] {
+				walk(k, depth+1)
+			}
+		}
+		walk(root, 0)
+		if len(b.members) == 0 {
+			return
+		}
+		section := status.MostUrgent(statuses...)
+		for i := range b.members {
+			b.members[i].section = section
+		}
+		blocks = append(blocks, b)
+	}
+	for _, r := range roots {
+		family(r)
+	}
+	// Items left over are in a cycle, with no root above them.
+	for _, it := range sorted {
+		family(it)
+	}
+	sort.SliceStable(blocks, func(i, j int) bool { return blocks[i].first < blocks[j].first })
+	out := make([]nested, 0, len(sorted))
+	for _, b := range blocks {
+		out = append(out, b.members...)
+	}
+	return out
+}
+
 func (m *Model) rows() []row {
-	vis := m.visible()
+	placed := nest(m.visible())
+	// A row's section is its family's; an item with no session or archived
+	// stands alone, so those two come from the item.
+	sectionOfRow := func(n nested) (section, title string, style lipgloss.Style, hide bool) {
+		it := n.it
+		if it.Archived {
+			return "archived", "ARCHIVED", dim.Bold(true), true
+		}
+		if n.section == status.None {
+			return "none", "NO SESSION", dim.Bold(true), true
+		}
+		return string(n.section), sectionNames[n.section], statusStyle(n.section).Bold(true), false
+	}
 	count := map[string]int{}
 	hidden := 0
-	for _, it := range vis {
-		switch {
-		case it.Archived:
-			count["archived"]++
-		case it.Status() == status.None:
-			count["none"]++
-		default:
-			count[string(it.Status())]++
-		}
-		if it.Archived || it.Status() == status.None {
+	for _, n := range placed {
+		section, _, _, hide := sectionOfRow(n)
+		count[section]++
+		if hide {
 			hidden++
 		}
 	}
 	var rows []row
 	last := "-"
-	for _, it := range vis {
-		section, title := string(it.Status()), sectionNames[it.Status()]
-		style := statusStyle(it.Status()).Bold(true)
-		if it.Archived || it.Status() == status.None {
-			if !m.showAll {
-				continue
-			}
-			section, title, style = "none", "NO SESSION", dim.Bold(true)
-			if it.Archived {
-				section, title = "archived", "ARCHIVED"
-			}
+	for _, n := range placed {
+		section, title, style, hide := sectionOfRow(n)
+		if hide && !m.showAll {
+			continue
 		}
 		if section != last {
 			last = section
 			rows = append(rows, row{header: fmt.Sprintf("%s · %d", title, count[section]), style: style})
 		}
-		rows = append(rows, row{it: it})
+		rows = append(rows, row{it: n.it, depth: n.depth})
 	}
 	if hidden > 0 && !m.showAll {
 		rows = append(rows, row{more: hidden})

@@ -48,7 +48,8 @@ type Repo struct {
 type Item struct {
 	Key       string // the tmux session name: repo/name, or the task name
 	SessionID task.ID
-	Live      bool // its tmux session is running
+	ParentID  task.ID // its parent task's id, "" for none
+	Live      bool    // its tmux session is running
 	Archived  bool
 	Dormant   bool      // no session and nothing for 30 days
 	Active    time.Time // last status change, focus or (with no session) commit
@@ -205,6 +206,10 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	tasks, err := task.All(st.DB)
+	if err != nil {
+		return nil, err
+	}
 	names := map[task.ID]string{} // session id → tmux name
 	abouts, err := task.Abouts(st)
 	if err != nil {
@@ -248,7 +253,7 @@ func Load(st *sqlite.Store) ([]*Item, error) {
 			if key == "" {
 				key = w.SessionName()
 			}
-			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt, About: abouts[w.TaskID]}
+			it = &Item{Key: key, SessionID: w.TaskID, Live: live[key], Archived: true, Created: w.CreatedAt, About: abouts[w.TaskID], ParentID: tasks[w.TaskID].ParentID}
 			bySession[w.TaskID] = it
 			items = append(items, it)
 		}

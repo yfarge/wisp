@@ -76,3 +76,29 @@ func TestLoadNamesSessionsByTheirTmuxName(t *testing.T) {
 		t.Errorf("Load = %+v, %v; want key the-session (task.tmux_name is backend/a)", items, err)
 	}
 }
+
+func TestLoadReadsEachTasksParent(t *testing.T) {
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	p := &task.Worktree{Name: "p", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/p", CreatedAt: now}
+	c := &task.Worktree{Name: "c", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/c", CreatedAt: now}
+	tasktest.MustAddOldLayout(t, st, p)
+	tasktest.MustAddOldLayout(t, st, c)
+	if _, err := st.DB.Exec(`UPDATE task SET parent_id = ? WHERE id = ?`, p.TaskID, c.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	items, err := Load(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[task.ID]task.ID{}
+	for _, it := range items {
+		got[it.SessionID] = it.ParentID
+	}
+	if got[c.TaskID] != p.TaskID || got[p.TaskID] != "" {
+		t.Errorf("parents = %v, want c under p and p with none", got)
+	}
+}
