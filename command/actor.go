@@ -1,8 +1,6 @@
 package command
 
 import (
-	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 
@@ -45,22 +43,21 @@ func currentActor(st *sqlite.Store) actor.Actor {
 	if tp == "" {
 		return a
 	}
-	paneID, err := resolvePaneTag(st, tp, wsPaneOf(tp))
+	wsPane, wsSession := wsTagsOf(tp)
+	paneID, err := resolvePaneTag(st, tp, wsPane)
 	if err != nil {
 		logErr("reading the acting pane", err) // the event records without a pane
 	}
 	a.Pane = paneID
-	taskID, err := resolveSessionTag(st, wsSessionOf(tp))
+	taskID, err := resolveSessionTag(st, wsSession)
 	if err != nil || taskID == "" {
 		if err != nil {
 			logErr("reading the acting task", err) // the event records without a task
 		}
 		return a
 	}
-	if _, err := task.GetTask(st, taskID); err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			logErr("reading the acting task", err) // the event records without a task
-		}
+	if ok, err := task.Exists(st.DB, taskID); !ok {
+		logErr("reading the acting task", err) // the event records without a task
 		return a
 	}
 	// The acting task is named by its session's tmux name.

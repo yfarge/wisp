@@ -1,6 +1,9 @@
 package worktree
 
 import (
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,5 +113,20 @@ func TestCodecReadsAddedBy(t *testing.T) {
 		if got := mustResolve(t, st, in.Qualified()); got != *in {
 			t.Errorf("Insert with AddedBy %+v read back %+v, want %+v", c.by, got, *in)
 		}
+	}
+}
+
+// An added_by that isn't JSON is an error that names the worktree and
+// keeps the parser's error.
+func TestCodecRefusesABadAddedBy(t *testing.T) {
+	st := testStore(t)
+	w := mustInsert(t, st, newWorktree("backend", "a"))
+	if _, err := st.DB.Exec("UPDATE worktree SET added_by = '{bad' WHERE id = ?", string(w.ID)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Resolve(st.DB, "backend/a", "")
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) || !strings.Contains(err.Error(), "worktree "+string(w.ID)+": bad added_by") {
+		t.Errorf("Resolve with a bad added_by = %v; want a bad added_by error for %s that wraps the JSON error", err, w.ID)
 	}
 }

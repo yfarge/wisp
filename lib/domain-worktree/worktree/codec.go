@@ -28,7 +28,7 @@ func fromRow(r db.Worktree) (Worktree, error) {
 	w.CreatedAt = t
 	if r.AddedBy.Valid {
 		if err := json.Unmarshal([]byte(r.AddedBy.String), &w.AddedBy); err != nil {
-			return Worktree{}, fmt.Errorf("worktree %s: bad added_by %q", w.ID, r.AddedBy.String)
+			return Worktree{}, fmt.Errorf("worktree %s: bad added_by %q: %w", w.ID, r.AddedBy.String, err)
 		}
 	}
 	return w, nil

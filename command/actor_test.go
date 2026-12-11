@@ -45,21 +45,13 @@ func actorStore(t *testing.T) *sqlite.Store {
 	return st
 }
 
-// fakePaneTags stands in for tmux: tmux pane → its @ws_pane.
-func fakePaneTags(t *testing.T, tags map[string]string) {
+// fakeTags stands in for tmux: tmux pane → its @ws_pane, and tmux pane →
+// its session's @ws_session.
+func fakeTags(t *testing.T, panes, sessions map[string]string) {
 	t.Helper()
-	old := wsPaneOf
-	wsPaneOf = func(tmuxPane string) string { return tags[tmuxPane] }
-	t.Cleanup(func() { wsPaneOf = old })
-}
-
-// fakeSessionTags stands in for tmux: tmux pane → its session's
-// @ws_session.
-func fakeSessionTags(t *testing.T, tags map[string]string) {
-	t.Helper()
-	old := wsSessionOf
-	wsSessionOf = func(tmuxPane string) string { return tags[tmuxPane] }
-	t.Cleanup(func() { wsSessionOf = old })
+	old := wsTagsOf
+	wsTagsOf = func(tmuxPane string) (string, string) { return panes[tmuxPane], sessions[tmuxPane] }
+	t.Cleanup(func() { wsTagsOf = old })
 }
 
 // taskNamed is the id of the task called name.
@@ -75,8 +67,8 @@ func taskNamed(t *testing.T, st *sqlite.Store, name string) string {
 func TestCurrentActor(t *testing.T) {
 	st := actorStore(t)
 	other := taskNamed(t, st, "other")
-	fakePaneTags(t, map[string]string{"%5": fakePane(1), "%6": fakePane(2), "%7": displayOf(fakePane(1)), "%11": fakePane(1)})
-	fakeSessionTags(t, map[string]string{"%5": other, "%6": other, "%7": displayOf(other), "%8": other, "%10": fakeTask(9), "%11": fakeTask(9)})
+	fakeTags(t, map[string]string{"%5": fakePane(1), "%6": fakePane(2), "%7": displayOf(fakePane(1)), "%11": fakePane(1)},
+		map[string]string{"%5": other, "%6": other, "%7": displayOf(other), "%8": other, "%10": fakeTask(9), "%11": fakeTask(9)})
 	for _, c := range []struct {
 		name, claudeCode, tmuxPane string
 		want                       actor.Actor
@@ -112,8 +104,7 @@ func TestActorTaskIsThePanesSessionName(t *testing.T) {
 	if err := session.Rename(st.DB, qid.Qid(other), "other-session"); err != nil {
 		t.Fatal(err)
 	}
-	fakePaneTags(t, map[string]string{"%5": fakePane(1)})
-	fakeSessionTags(t, map[string]string{"%5": other})
+	fakeTags(t, map[string]string{"%5": fakePane(1)}, map[string]string{"%5": other})
 	t.Setenv("CLAUDECODE", "")
 	t.Setenv("TMUX_PANE", "%5")
 	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", TaskID: other, Pane: fakePane(1)}); got != want {

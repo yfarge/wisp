@@ -248,7 +248,8 @@ const agentShell = "[restore]\nallow = [\"sh\"]\n" +
 // pairs set for it. So it runs in the pane's folder (an agent window opens
 // at its task's folder), under the pane's own processes. It waits for the
 // command with tmux wait-for, and gives its output, and an error when it
-// exits non-zero.
+// exits non-zero. When the wait times out it fails the test with what the
+// pane shows.
 func (s *sandbox) asAgentIn(pane string, env []string, args ...string) (string, error) {
 	s.t.Helper()
 	n := agentRuns.Add(1)
@@ -265,7 +266,13 @@ func (s *sandbox) asAgentIn(pane string, env []string, args ...string) (string, 
 	wait := exec.CommandContext(ctx, "tmux", "-L", s.sock, "wait-for", channel)
 	wait.Env = s.env
 	if err := wait.Run(); err != nil {
-		s.t.Fatalf("waiting for wisp %v in %s: %v", args, pane, err)
+		// What the pane shows says why: the command still running, or the
+		// shell's error.
+		screen, cerr := s.try(s.home, "tmux", "-L", s.sock, "capture-pane", "-p", "-t", pane)
+		if cerr != nil {
+			screen = "(capturing the pane: " + cerr.Error() + ")"
+		}
+		s.t.Fatalf("waiting for wisp %v in %s: %v\nthe pane shows:\n%s", args, pane, err, screen)
 	}
 	out, err := os.ReadFile(outFile)
 	if err != nil {
