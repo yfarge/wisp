@@ -48,7 +48,7 @@ func TestCodecTaskRoundTrips(t *testing.T) {
 			t.Fatal(err)
 		}
 		if want.DoneReason != "" {
-			if err := q.SetDone(background, doneParams(want.ID, want.DoneReason, want.DoneAt)); err != nil {
+			if _, err := q.SetDone(background, doneParams(want.ID, want.DoneReason, want.DoneAt)); err != nil {
 				t.Fatal(err)
 			}
 		}

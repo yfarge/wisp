@@ -1,6 +1,8 @@
 package task_test
 
 import (
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -364,6 +366,87 @@ func TestSetDoneMarksAndClears(t *testing.T) {
 	got, err = task.GetTask(st, id)
 	if err != nil || got.DoneReason != "" || !got.DoneAt.IsZero() {
 		t.Errorf("after clearing: %+v, %v; want both zero", got, err)
+	}
+}
+
+// A new mark replaces the old one, and SetDone leaves the task's other
+// fields as they were.
+func TestSetDoneReplacesTheMarkAndNothingElse(t *testing.T) {
+	st := testStore(t)
+	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	p, _, err := task.CreateInTask(st.DB, "P", "/t/P", at, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", at, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := task.SetAbout(st, id, "Ship the fix"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := task.GetTask(st, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := time.Date(2026, 4, 2, 9, 0, 0, 0, time.UTC), time.Date(2026, 4, 3, 9, 0, 0, 0, time.UTC)
+	if err := task.SetDone(st.DB, id, "merged", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.SetDone(st.DB, id, "abandoned", second); err != nil {
+		t.Fatal(err)
+	}
+	got, err := task.GetTask(st, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DoneReason != "abandoned" || !got.DoneAt.Equal(second) {
+		t.Errorf("mark = %q at %v; want abandoned at %v", got.DoneReason, got.DoneAt, second)
+	}
+	got.DoneReason, got.DoneAt = "", time.Time{}
+	if *got != *before {
+		t.Errorf("after SetDone: %+v; want the rest as before, %+v", *got, *before)
+	}
+}
+
+// A mark with no time is stamped with the time it's set.
+func TestSetDoneWithNoTimeStampsNow(t *testing.T) {
+	st := testStore(t)
+	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	if err := task.SetDone(st.DB, id, "merged", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+	got, err := task.GetTask(st, id)
+	if err != nil || got.DoneReason != "merged" || got.DoneAt.Before(before) || got.DoneAt.After(after) {
+		t.Errorf("after SetDone with no time: %+v, %v; want merged, stamped between %v and %v", got, err, before, after)
+	}
+}
+
+func TestSetDoneOnAnUnknownTaskFails(t *testing.T) {
+	st := testStore(t)
+	unknown := qid.NewOf[qid.Task](time.Now())
+	err := task.SetDone(st.DB, unknown, "merged", time.Now())
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("SetDone(unknown) = %v; want an error wrapping sql.ErrNoRows", err)
+	}
+}
+
+func TestExists(t *testing.T) {
+	st := testStore(t)
+	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := task.Exists(st.DB, id); err != nil || !ok {
+		t.Errorf("Exists(C) = %v, %v; want true", ok, err)
+	}
+	if ok, err := task.Exists(st.DB, qid.NewOf[qid.Task](time.Now())); err != nil || ok {
+		t.Errorf("Exists(unknown) = %v, %v; want false", ok, err)
 	}
 }
 

@@ -19,7 +19,7 @@ SELECT COUNT(*) FROM task WHERE id = sqlc.arg(id);
 SELECT id, parent_id FROM task WHERE parent_id IS NOT NULL;
 
 -- A NULL reason and time clear the done mark.
--- name: SetDone :exec
+-- name: SetDone :execrows
 UPDATE task SET done_reason = sqlc.arg(done_reason), done_at = sqlc.arg(done_at) WHERE id = sqlc.arg(id);
 
 -- name: TaskNamed :one

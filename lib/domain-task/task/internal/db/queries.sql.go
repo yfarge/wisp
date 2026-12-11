@@ -149,7 +149,7 @@ func (q *Queries) SetAbout(ctx context.Context, arg SetAboutParams) error {
 	return err
 }
 
-const setDone = `-- name: SetDone :exec
+const setDone = `-- name: SetDone :execrows
 UPDATE task SET done_reason = ?1, done_at = ?2 WHERE id = ?3
 `
 
@@ -160,9 +160,12 @@ type SetDoneParams struct {
 }
 
 // A NULL reason and time clear the done mark.
-func (q *Queries) SetDone(ctx context.Context, arg SetDoneParams) error {
-	_, err := q.db.ExecContext(ctx, setDone, arg.DoneReason, arg.DoneAt, arg.ID)
-	return err
+func (q *Queries) SetDone(ctx context.Context, arg SetDoneParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setDone, arg.DoneReason, arg.DoneAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setMigrateName = `-- name: SetMigrateName :exec

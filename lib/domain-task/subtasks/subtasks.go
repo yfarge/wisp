@@ -45,12 +45,9 @@ func Descendants(parents map[task.ID]task.ID, root task.ID) []task.ID {
 // Scope is id, its descendants, and their worktrees. An id with no task row
 // gives an empty Scope.
 func Scope(q sqlite.Tx, id task.ID) (actor.Scope, error) {
-	all, err := task.All(q)
-	if err != nil {
+	ok, err := task.Exists(q, id)
+	if err != nil || !ok {
 		return actor.Scope{}, err
-	}
-	if _, ok := all[id]; !ok {
-		return actor.Scope{}, nil
 	}
 	parents, err := task.Parents(q)
 	if err != nil {

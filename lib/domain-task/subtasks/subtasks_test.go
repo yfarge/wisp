@@ -32,15 +32,10 @@ func TestDescendantsWalksTheTree(t *testing.T) {
 		"descendants of U": {subtasks.Descendants(tree, u), []task.ID{}},
 		"children of P":    {subtasks.Children(tree, p), []task.ID{c, e}},
 	} {
-		if len(tc.got) == 0 && len(tc.want) == 0 {
-			continue
-		}
+		// U's want is an empty slice, not nil: DeepEqual tells them apart.
 		if !reflect.DeepEqual(tc.got, tc.want) {
-			t.Errorf("%s = %v; want %v", name, tc.got, tc.want)
+			t.Errorf("%s = %#v; want %#v", name, tc.got, tc.want)
 		}
-	}
-	if got := subtasks.Descendants(tree, u); got == nil || len(got) != 0 {
-		t.Errorf("descendants of U = %#v; want an empty, non-nil slice", got)
 	}
 }
 
@@ -127,5 +122,36 @@ func TestScopeIsTheTaskItsSubTasksAndTheirWorktrees(t *testing.T) {
 	got, err = subtasks.Scope(st.DB, qid.NewOf[qid.Task](time.Now()))
 	if err != nil || !reflect.DeepEqual(got, actor.Scope{}) {
 		t.Errorf("Scope(unknown) = %+v, %v; want Scope{}", got, err)
+	}
+}
+
+// A cycle in the parent links still gives each task and worktree once.
+func TestScopeStopsOnACycle(t *testing.T) {
+	st := testStore(t)
+	aID, aw := addTask(t, st, "A", "")
+	bID, bw := addTask(t, st, "B", aID)
+	if _, err := st.DB.Exec(`UPDATE task SET parent_id = ? WHERE id = ?`, string(bID), string(aID)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan actor.Scope)
+	go func() {
+		got, err := subtasks.Scope(st.DB, aID)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- got
+	}()
+	select {
+	case got := <-done:
+		wantW := []string{string(aw), string(bw)}
+		if wantW[1] < wantW[0] {
+			wantW[0], wantW[1] = wantW[1], wantW[0]
+		}
+		want := actor.Scope{Tasks: []string{string(aID), string(bID)}, Worktrees: wantW}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("Scope(A) = %+v; want %+v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Scope didn't return on a cycle")
 	}
 }

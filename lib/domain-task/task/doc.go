@@ -4,5 +4,9 @@
 //
 // A worktree is in a task when its task's folder isn't its path.
 //
+// A task has a parent (parent_id), the task an agent started it from: CreateInTask records it when it makes the task, and removing the parent sets it to NULL. Parents maps each task that has one to it, and All reads every task with its parent and done mark; subtasks walks those links (Children, Descendants) and computes an agent's Scope. Exists reports whether an id names a task.
+//
+// A task can be marked ready to remove, with why and when (done_reason, done_at). SetDone sets the mark, stamping now when given no time, or clears it with an empty reason; an id that names no task is an error.
+//
 // Create, CreateInTask, Delete, Rename and Migrate write only the task row, in the caller's transaction. The commands that call them record or delete the worktree (worktree.Insert, Delete, SetPlace) and its member row (members.Add, Remove), create, delete or rename the task's session (session.Create, Delete, Rename), and move the snapshot's pane folders (snapshot.MoveDirs) and each agent's resume folder (agent.MoveResumeDirs), in that same transaction.
 package task

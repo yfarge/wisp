@@ -123,11 +123,11 @@ func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time, parent
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if parent != "" {
-			n, err := db.New(tx).TaskExists(background, string(parent))
+			ok, err := Exists(tx, parent)
 			if err != nil {
 				return "", false, err
 			}
-			if n == 0 {
+			if !ok {
 				return "", false, fmt.Errorf("parent task %q doesn't exist", parent)
 			}
 		}
