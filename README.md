@@ -321,3 +321,11 @@ The words in this README and in wisp's output map onto the code's types:
 | repo | `Worktree.Repo`, `RepoName` | the repository the worktree is a checkout of |
 
 "Workspace" is a retired word: don't use it in code, comments or messages. It survives only in the old migrations' SQL and in the old JSON folder that `wisp import` reads.
+
+### SQL and sqlc
+
+Every domain's SQL is in a `queries.sql` next to its code, and sqlc turns it into `internal/db`, which nobody edits. After a migration, regenerate in this order: write the migration, run `go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update` to rewrite `schema.sql`, then `mise exec sqlc@1.31.1 -- sqlc generate`. `sqlc diff` must then exit 0.
+
+In a query, write every `sqlc.arg` before any `sqlc.slice`. For an optional filter, write `col = sqlc.narg(x) OR sqlc.narg(x) IS NULL`, in that order; the reverse makes sqlc type the argument `interface{}`. For an optional `IS NOT NULL` filter, use a boolean toggle, as `lib/domain-status/status/queries.sql` does: `(col IS NOT NULL OR NOT CAST(sqlc.arg(x) AS BOOLEAN))`.
+
+The latest-agent subquery is copied into each query that needs it, and `lib/domain-agent/agent/latest_test.go` fails if a copy drifts. A package may keep SQL that sqlc cannot express in a `raw.go`, listed in its README; no package has one today.

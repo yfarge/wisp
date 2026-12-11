@@ -9,7 +9,7 @@ Whether a worktree is in a task is derived too: its task's folder isn't its path
 
 `Create`, `CreateInTask`, `Delete`, `Rename` and `Migrate` write only the `task` row, in the caller's transaction. The commands that call them write the worktree rows (`domain-worktree/worktree`), the task link (`members`), and the task's session (`session.Create`, `Delete`, `Rename`), its snapshot's pane folders (`snapshot.MoveDirs`) and each agent's resume folder (`agent.MoveResumeDirs`) in that same transaction. `task.Worktree` is a worktree's row together with its task's, read through `members`.
 A task is named by `task.ID`, a task qid; `members` takes the task's qid and `worktree.ID`, and `task.Worktree`'s `ID` and `TaskID` are typed.
-Both tables run their statements through sqlc (`queries.sql`, `internal/db` in each folder). `task` reads each task's number from `port_block`, ports' table, until the composer (stage 5). The `task` row holds only the task's own columns. Its tmux session and snapshot are in domain-session, and its port block in domain-setup/ports, each keyed by the task's id.
+Both tables run their statements through sqlc. Each folder holds `queries.sql` (read by sqlc), `internal/db` (generated, never edited) and `codec.go` (rows to values and back). `task` reads each task's number from `port_block`, ports' table, until the composer (stage 5). The `task` row holds only the task's own columns. Its tmux session and snapshot are in domain-session, and its port block in domain-setup/ports, each keyed by the task's id.
 
 ## Dependency diagram
 
