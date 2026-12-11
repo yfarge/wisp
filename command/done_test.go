@@ -71,6 +71,46 @@ func TestDoneMarksAndClears(t *testing.T) {
 	}
 }
 
+// Clearing a task that isn't marked changes nothing, records nothing, and
+// says so.
+func TestClearingAnUnmarkedTaskSaysSo(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	out, err := s.wisp(s.home, "done", "P", "--clear")
+	if err != nil {
+		t.Fatalf("wisp done --clear: %v\n%s", err, out)
+	}
+	if want := "wisp: P wasn't marked ready to remove"; out != want {
+		t.Errorf("wisp done --clear printed %q, want %q", out, want)
+	}
+	if got := s.events("done_cleared", "P", ""); len(got) != 0 {
+		t.Errorf("done_cleared events = %+v, want none", got)
+	}
+	if reason, at := s.doneColumnsOf("P"); reason != "NULL" || at != "NULL" {
+		t.Errorf("done_reason = %s, done_at = %s, want both NULL", reason, at)
+	}
+}
+
+// With one argument outside any task, done has no task to mark.
+func TestDoneOutsideATaskSaysSo(t *testing.T) {
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	out, err := s.wisp(s.home, "done", "x")
+	const want = "wisp: you're not in a task; name one"
+	if err == nil || err.Error() != "exit status 1" || out != want {
+		t.Errorf("wisp done x outside a task: err = %v, output %q, want exit 1 saying %q", err, out, want)
+	}
+	if got := s.events("done_marked", "", ""); len(got) != 0 {
+		t.Errorf("done_marked events = %+v, want none", got)
+	}
+}
+
 func TestDoneRefusesAWorktreeAndAnEmptyReason(t *testing.T) {
 	s := newSandbox(t, "")
 	s.repo("backend")
@@ -128,5 +168,17 @@ func TestInfoShowsTheMark(t *testing.T) {
 	keys := infoKeys(out)
 	if len(keys) < 3 || keys[0] != "task" || keys[1] != "about" || keys[2] != "done" {
 		t.Errorf("info keys = %v, want task, about, done first", keys)
+	}
+}
+
+// The done row comes before the parent and sub task rows.
+func TestInfoShowsTheMarkBeforeParentAndSubTasks(t *testing.T) {
+	s := subTaskSandbox(t, []string{"P", "C", "G"}, map[string]string{"C": "P", "G": "C"})
+	if out, err := s.wisp(s.home, "done", "C", "merged in #31"); err != nil {
+		t.Fatalf("wisp done: %v\n%s", err, out)
+	}
+	keys := infoKeys(s.info("C"))
+	if len(keys) < 4 || keys[0] != "task" || keys[1] != "done" || keys[2] != "parent" || keys[3] != "sub task" {
+		t.Errorf("info keys = %v, want task, done, parent, sub task first", keys)
 	}
 }

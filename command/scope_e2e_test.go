@@ -263,4 +263,7 @@ func TestAnAgentMarksOnlyInScope(t *testing.T) {
 			t.Errorf("%s's done_reason = %q, want %q", name, got, want)
 		}
 	}
+	if got := s.events("done_marked", "U", ""); len(got) != 0 {
+		t.Errorf("done_marked events for U = %+v, want none", got)
+	}
 }

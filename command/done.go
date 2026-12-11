@@ -13,7 +13,8 @@ import (
 // RunDone is `wisp done [<task>] "<reason>"` and `wisp done [<task>]
 // --clear`: an agent proposes that its task be removed, with why. It only
 // marks the task; the user removes it. With one argument it's the task
-// you're in. An agent marks only its own task and its sub tasks.
+// you're in. An agent marks only its own task and its sub tasks. Clearing
+// a task that isn't marked changes and records nothing.
 func RunDone(args []string) {
 	args, clear := takeFlag(args, "--clear")
 	usage := func() {
@@ -47,6 +48,10 @@ func RunDone(args []string) {
 	}
 	by := currentActor(st)
 	refuseAgent(by, "task", "done", policycheck.Facts{Task: string(t.Task.ID)})
+	if clear && t.Task.DoneReason == "" {
+		fmt.Printf("wisp: %s wasn't marked ready to remove\n", t.Task.Name)
+		return
+	}
 
 	kind := eventlog.DoneMarked
 	var detail map[string]any

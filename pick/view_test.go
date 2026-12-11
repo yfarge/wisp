@@ -260,3 +260,43 @@ func TestAnUnmarkedTasksConfirmationIsUnchanged(t *testing.T) {
 		t.Errorf("line = %q, want %q", got, want)
 	}
 }
+
+// A marked sub task's reason sits under its name, indented with it, and is
+// cut within the list.
+func TestAMarkedSubTaskShowsWhyItsReadyIndented(t *testing.T) {
+	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
+	c := nestedItem("C", "P", agent("c", status.Working, 5*time.Minute))
+	c.Done, c.DoneAt = "merged "+strings.Repeat("reason ", 20), now.Add(-time.Hour)
+	items := []*Item{p, c}
+	Sort(items)
+	m, _ := newModel(t, items, nil)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	lw := m.listWidth()
+	lines := listText(m)
+	ci := -1
+	for i, l := range lines {
+		if strings.Contains(l, " C ") {
+			ci = i
+		}
+	}
+	if ci < 0 || ci+1 >= len(lines) {
+		t.Fatalf("C's row is missing:\n%s", strings.Join(lines, "\n"))
+	}
+	second := lines[ci+1]
+	if !strings.HasPrefix(second, "     ready to remove: merged") || !strings.HasSuffix(second, "…") || ansi.StringWidth(second) > lw {
+		t.Errorf("C's reason should sit two columns in and be cut within %d:\n%s", lw, second)
+	}
+}
+
+// A long reason is cut so the confirmation still ends in [y/N].
+func TestConfirmingRemoveCutsALongReason(t *testing.T) {
+	it := item("feat", true)
+	it.Done, it.DoneAt = "the PR merged "+strings.Repeat("and more ", 30), now.Add(-time.Hour)
+	m, _ := newModel(t, []*Item{it}, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	press(m, "x")
+	got := strings.TrimRight(bottomLine(m), " ")
+	if !strings.HasPrefix(got, " remove feat? ready: the PR merged and more") || !strings.HasSuffix(got, "…; its worktree and session go; the branch stays  [y/N]") || ansi.StringWidth(got) > 100 {
+		t.Errorf("line = %q, want the reason cut and [y/N] within 100 columns", got)
+	}
+}

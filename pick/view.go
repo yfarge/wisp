@@ -302,11 +302,13 @@ func (m *Model) bottomLine() string {
 		if n := m.confirmUnpushed; n > 0 {
 			branch = fmt.Sprintf("the branch stays, with %d unpushed %s", n, plural(n, "commit", "commits"))
 		}
-		ready := ""
-		if m.confirm.Done != "" {
-			ready = " ready: " + oneLine(m.confirm.Done) + ";"
+		head, tail := " remove "+m.confirm.Key+"?", " its worktree and session go; "+branch+"  [y/N]"
+		// The reason is cut first, so [y/N] stays in view; with no room
+		// for any of it, it goes.
+		if room := m.w - lipgloss.Width(head+" ready: ;"+tail); m.confirm.Done != "" && room > 1 {
+			head += " ready: " + trunc(oneLine(m.confirm.Done), room) + ";"
 		}
-		return trunc(warn.Render(" remove "+m.confirm.Key+"?"+ready+" its worktree and session go; "+branch+"  [y/N]"), m.w)
+		return trunc(warn.Render(head+tail), m.w)
 	case m.creating != nil:
 		return trunc(dim.Render(" new task in "+m.creating.Repos[0].Worktree.RepoName+": ")+m.name+"█", m.w)
 	case m.typingAgents:
