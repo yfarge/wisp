@@ -86,3 +86,24 @@ func TestRunSelfInReturnsExitFailure(t *testing.T) {
 		t.Errorf("err = %v, out = %q, want an exit error and its output", err, out)
 	}
 }
+
+// RunSelfAttached waits for wisp, which writes to this process's own
+// stdout and stderr and gets only the environment given.
+func TestRunSelfAttachedSharesThisProcesssOutput(t *testing.T) {
+	out, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = out, out
+	err = RunSelfAttached([]string{"_run", "x"}, []string{"WISP_GATEWAY_TEST_SELF=1"})
+	os.Stdout, os.Stderr = stdout, stderr
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(out.Name())
+	if !strings.Contains(string(b), "args=_run x wd=") || !strings.Contains(string(b), "to stderr\n") {
+		t.Errorf("wisp wrote %q, want its arguments and its stderr line", b)
+	}
+}

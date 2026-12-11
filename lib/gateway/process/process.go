@@ -133,6 +133,16 @@ func RunSelfIn(dir string, args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+// RunSelfAttached runs wisp itself with args and env as its environment,
+// on this process's stdin, stdout and stderr, and waits for it. Its error
+// is an *exec.ExitError when wisp ran and failed.
+func RunSelfAttached(args, env []string) error {
+	cmd := exec.Command(Self(), args...)
+	cmd.Env = env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
 // ReplaceSelf runs this wisp binary again in this process's place, with the
 // same arguments and environment. It returns only if that fails.
 func ReplaceSelf() error {

@@ -298,6 +298,21 @@ To ask it by hand:
 curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/version
 ```
 
+### Workflows run in-process until the daemon runs them
+
+Until stage 7b, the daemon runs no workflow. A command that starts a workflow run executes it itself, in the foreground:
+
+- The first Ctrl-C before the run's pivot finishes the current activity, then undoes the done ones (`wisp: cancelled: <workflow> of <task> undone`). At or after the pivot it says `wisp: past the point of no return; finishing`, and the run goes on.
+- A second Ctrl-C stops the run after the current activity and parks it. A third is Go's default: the process ends, and the run is interrupted.
+- A hang-up or a shutdown (SIGHUP, SIGTERM) stops the run after the current activity, with no owner.
+- A run that would stop the session the command runs in is handed off to `wisp _run <run id>`, detached, with its output in `~/.local/state/wisp/logs/runs.log`. When that run fails or parks, tmux shows `wisp: couldn't finish <workflow> of <task>: <err>; wisp workflow show <display id>` until you press a key.
+
+A run is *interrupted* when it is running or undoing and its owner process has stopped. The next command that needs that task finishes it first, in a `wisp _run` child, under the run's own caller and environment, and says `wisp: finishing the <workflow> of <task> that was cut short (run <display id>)`. It does so only for you or for the run's own caller; an agent meeting your run gets `<task> has an unfinished <workflow> started by the user; ask the user`.
+
+A run that has just started has no owner until its command claims it, a few milliseconds later, so for that moment it reads as interrupted: `wisp list` could show it so, and another command needing its task could finish it, after which the command that started it says the run is being run by another pid.
+
+`wisp _run` refuses agents. Wisp starts it without `CLAUDECODE`, and it runs the run as the caller stored with it, never as whoever runs it.
+
 ## State
 
 Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
@@ -364,7 +379,7 @@ The exits that aren't a command's error stay in `main.go`:
 - An unknown command prints `unknown command: <x>` and a blank line on stderr, then the usage block on stdout, and exits 1.
 - `_daemon` exits with `wispd.ExitCode` (0, 75 or 1), which launchd reads. 75 means "start me again".
 - `_hook` exits with the router's answer to Claude Code: 0 for the router's own failures, or a repo hook's own code, so a repo hook's 2 still blocks, as that repo meant.
-- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached (`hook`, `pane`, `status-line`, `snapshot`, `_notify`, `_watch-agent`, `_purge`, `_cleanup`, `_hook`, `_migrate` and `_daemon`, which moves nothing).
+- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached or in a child (`hook`, `pane`, `status-line`, `snapshot`, `_notify`, `_watch-agent`, `_purge`, `_cleanup`, `_hook`, `_migrate`, `_run`, a test build's `_test-run`, and `_daemon`, which moves nothing). A command that finishes an interrupted run reads the run's state after its `_run` child exits, so a child that stops quietly this way doesn't pass for one that finished.
 
 Hooks never exit 2 except to pass on a repo hook's own answer. A panic in `wisp hook` exits 0 with the panic on stderr, so a bug in wisp can't block Claude Code; other commands keep Go's default for a panic.
 

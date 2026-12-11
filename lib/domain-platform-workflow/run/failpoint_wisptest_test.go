@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/common/probe"
 	"wisp/lib/domain-platform-workflow/activity"
 )
 
@@ -21,8 +22,9 @@ func TestTheFailpointComesFromTheEnvironment(t *testing.T) {
 	do := func(name string) func(context.Context, activity.Call) (any, error) {
 		return func(context.Context, activity.Call) (any, error) { ran[name] = true; return nil, nil }
 	}
+	notYet := func(context.Context, activity.Call) (probe.Outcome, error) { return probe.NotHappened, nil }
 	w := Workflow{Name: "test/steps", Version: 1, Activities: map[string]activity.Def{
-		"one": {Kind: activity.Local, Do: do("one")},
+		"one": {Kind: activity.Checked, Do: do("one"), Probe: notYet},
 		"two": {Kind: activity.Local, Do: do("two")},
 	}}
 
@@ -56,5 +58,24 @@ func TestTheFailpointComesFromTheEnvironment(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Errorf("Execute after the pause = %v, want completed", err)
+	}
+}
+
+// A paused local activity would hold the database's write lock, so every
+// other wisp would wait on it: pause is refused there.
+func TestTheFailpointDoesntPauseALocalActivity(t *testing.T) {
+	w := Workflow{Name: "test/steps", Version: 1, Activities: map[string]activity.Def{
+		"local": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, nil }},
+	}}
+	t.Setenv(failVar, "test/steps/local=pause")
+	r := newRig(t, w)
+	run := r.start("test/steps", steps("local"))
+	_, err := r.execute(run.ID)
+	const want = "failpoint: test/steps/local is a local activity: pausing it would hold the database's write lock; pause a checked or unchecked one"
+	if err == nil || err.Error() != want {
+		t.Errorf("Execute = %v, want %q", err, want)
+	}
+	if files, _ := filepath.Glob(filepath.Join(filepath.Dir(r.st.Path), "paused-*")); len(files) != 0 {
+		t.Errorf("it paused: %v", files)
 	}
 }

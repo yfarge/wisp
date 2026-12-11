@@ -30,6 +30,7 @@ graph TD
   command --> domain-platform-events
   command --> domain-platform-notification
   command --> domain-platform-policy
+  command --> domain-platform-workflow
   command --> domain-repo
   command --> domain-session
   command --> domain-setup

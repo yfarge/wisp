@@ -29,7 +29,8 @@ Deleting a run deletes its activities and its lock.
 - **From another process.** `RequestCancel` marks a run to be cancelled; its owner sees it before each activity, and ignores it once the pivot has started. Resuming a parked run forgets a cancel asked before it parked. `CancelParked` undoes a parked or interrupted run, and is a conflict once it may have passed its pivot. `Abandon` ends a parked or interrupted run as failed (`abandoned`) without undoing, and frees its lock. A run interrupted while undoing goes on undoing when executed again, and ends as it would have.
 - A run whose version this build hasn't parks. A parked run keeps its lock and has no owner. A claim never takes an ended run, and an engine without its own start time claims nothing.
 - At an end state the engine, in one transaction, sets `ended_at`, clears `env` and the owner, releases the lock and deletes runs that ended more than 30 days ago.
-- `Options.Fail` is a failpoint tests set; a build with `-tags wisptest` maps `WISP_FAIL_ACTIVITY=<workflow>/<activity>=<fail|conflict|pause>` onto it.
+- `Options.Fail` is a failpoint tests set; a build with `-tags wisptest` maps `WISP_FAIL_ACTIVITY=<workflow>/<activity>=<fail|conflict|pause>` onto it. `pause` writes `paused-<display id>` beside `wisp.db` and waits until a test removes it, for 20 s at most. It refuses a local activity, whose open transaction would hold the database's write lock while it waited.
+- `ParkedError.Activity` is the activity a run parked at, for a message of its own (`wisp _run`'s in tmux).
 
 ## Dependency diagram
 

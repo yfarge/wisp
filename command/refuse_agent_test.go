@@ -23,7 +23,6 @@ var notYetCalled = map[string]bool{
 	"workflow/resume":  true,
 	"workflow/cancel":  true,
 	"workflow/abandon": true,
-	"workflow/run":     true,
 }
 
 // refuseAgent calls must name a rule in the policy file by string literals

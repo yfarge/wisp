@@ -52,7 +52,7 @@ type Engine struct {
 	st   *sqlite.Store
 	reg  *Registry
 	o    Options
-	fail func(r Run, activity string) error // nil: no failpoint
+	fail func(r Run, name string, kind activity.Kind) error // nil: no failpoint
 }
 
 // New is an engine over st that runs reg's workflows.
@@ -77,7 +77,7 @@ func New(st *sqlite.Store, reg *Registry, o Options) *Engine {
 	}
 	e := &Engine{st: st, reg: reg, o: o, fail: envFail(filepath.Dir(st.Path))}
 	if o.Fail != nil {
-		e.fail = func(r Run, name string) error { return o.Fail(r.Workflow, name) }
+		e.fail = func(r Run, name string, _ activity.Kind) error { return o.Fail(r.Workflow, name) }
 	}
 	return e
 }
@@ -119,11 +119,16 @@ func (e *ParkedError) Error() string {
 	if e.Held {
 		return fmt.Sprintf("%s has a parked %s run: wisp workflow show %s", r.Task, r.Workflow, r.DisplayID)
 	}
-	at := e.At
-	if at == "" {
-		at = parkedAt(r)
+	return fmt.Sprintf("%s: %s parked at %s: %s; wisp workflow show %s", r.Task, r.Workflow, e.Activity(), r.Reason, r.DisplayID)
+}
+
+// Activity is the activity the run parked at: At, or its first that
+// isn't done.
+func (e *ParkedError) Activity() string {
+	if e.At != "" {
+		return e.At
 	}
-	return fmt.Sprintf("%s: %s parked at %s: %s; wisp workflow show %s", r.Task, r.Workflow, at, r.Reason, r.DisplayID)
+	return parkedAt(e.Run)
 }
 
 // ErrCode marks a parked run's error.
@@ -622,7 +627,7 @@ func (x *execution) try(a *activity.Row, d activity.Def) (failure, stop error) {
 func (x *execution) do(ctx context.Context, a *activity.Row, d activity.Def, c activity.Call) (json.RawMessage, error) {
 	out, err := d.Do(ctx, c)
 	if err == nil && x.e.fail != nil {
-		err = x.e.fail(x.run, a.Name)
+		err = x.e.fail(x.run, a.Name, d.Kind)
 	}
 	if err != nil {
 		return nil, err

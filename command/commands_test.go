@@ -34,6 +34,10 @@ var commandClass = map[string]string{
 	// CLAUDECODE; an agent may not run it itself.
 	"_cleanup": userOnly,
 
+	// wisp starts it, once it has checked the run, without CLAUDECODE;
+	// an agent may not run it itself.
+	"_run": userOnly,
+
 	"migrate":       userOnly,
 	"_migrate":      userOnly,
 	"pick":          userOnly, // prefix + s runs it as you (--serve drops CLAUDECODE)
