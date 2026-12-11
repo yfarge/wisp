@@ -58,7 +58,8 @@ VALUES (sqlc.narg(agent_id), sqlc.narg(setup_run_id), sqlc.narg(pane_id),
 --
 -- A pane's harness is its latest agent's; a setup window has no agent, and
 -- its setup runs name it. Its filters are optional: each given one applies,
--- and with none it reads every pane.
+-- and with none it reads every pane. PaneByID and PaneByTmuxPane below are
+-- copies for one pane; change all three together.
 -- name: Panes :many
 WITH setup_pane AS (
   SELECT pane_id, MAX(id) AS run_id FROM setup_run
@@ -78,13 +79,56 @@ LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
   ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
 LEFT JOIN pane_status ps ON ps.pane_id = p.id
 LEFT JOIN setup_pane sp ON sp.pane_id = p.id
-WHERE (p.id = sqlc.narg(id) OR sqlc.narg(id) IS NULL)
-  AND (p.tmux_pane = sqlc.narg(tmux_pane) OR sqlc.narg(tmux_pane) IS NULL)
-  AND (p.session_id = sqlc.narg(session_id) OR sqlc.narg(session_id) IS NULL)
+WHERE (p.session_id = sqlc.narg(session_id) OR sqlc.narg(session_id) IS NULL)
   AND (p.window = sqlc.narg(window) OR sqlc.narg(window) IS NULL)
   AND (ps.status IS NOT NULL OR NOT CAST(sqlc.arg(with_status) AS BOOLEAN))
   AND (p.tmux_pane IS NOT NULL OR NOT CAST(sqlc.arg(placed) AS BOOLEAN))
 ORDER BY p.rowid;
+
+-- One pane by its id, which is the pane table's primary key. Panes without the
+-- filters, so a lookup doesn't scan every pane. Same columns and joins.
+-- name: PaneByID :one
+WITH setup_pane AS (
+  SELECT pane_id, MAX(id) AS run_id FROM setup_run
+  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+pane_status AS (
+  SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
+  FROM status s JOIN agent a ON a.id = s.agent_id
+  WHERE a.ended_at IS NULL
+  UNION ALL
+  SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
+  FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
+  WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+  ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
+FROM pane p
+LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
+  ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
+LEFT JOIN pane_status ps ON ps.pane_id = p.id
+LEFT JOIN setup_pane sp ON sp.pane_id = p.id
+WHERE p.id = sqlc.arg(id);
+
+-- One pane by its tmux %N, which has an index. Same as PaneByID otherwise.
+-- name: PaneByTmuxPane :one
+WITH setup_pane AS (
+  SELECT pane_id, MAX(id) AS run_id FROM setup_run
+  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+pane_status AS (
+  SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
+  FROM status s JOIN agent a ON a.id = s.agent_id
+  WHERE a.ended_at IS NULL
+  UNION ALL
+  SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
+  FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
+  WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+  ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
+FROM pane p
+LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
+  ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
+LEFT JOIN pane_status ps ON ps.pane_id = p.id
+LEFT JOIN setup_pane sp ON sp.pane_id = p.id
+WHERE p.tmux_pane = sqlc.arg(tmux_pane);
 
 -- The sessions waiting on you read each pane's session's tmux name from
 -- session's table, which domain-session owns, and pane, agent and setup_run

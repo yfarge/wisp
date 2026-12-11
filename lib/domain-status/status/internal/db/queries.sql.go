@@ -301,6 +301,119 @@ func (q *Queries) LatestRunOfPane(ctx context.Context, paneID sql.NullString) (i
 	return id, err
 }
 
+const paneByID = `-- name: PaneByID :one
+WITH setup_pane AS (
+  SELECT pane_id, MAX(id) AS run_id FROM setup_run
+  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+pane_status AS (
+  SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
+  FROM status s JOIN agent a ON a.id = s.agent_id
+  WHERE a.ended_at IS NULL
+  UNION ALL
+  SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
+  FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
+  WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+  ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
+FROM pane p
+LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
+  ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
+LEFT JOIN pane_status ps ON ps.pane_id = p.id
+LEFT JOIN setup_pane sp ON sp.pane_id = p.id
+WHERE p.id = ?1
+`
+
+type PaneByIDRow struct {
+	ID          string
+	SessionID   string
+	TmuxPane    sql.NullString
+	Window      sql.NullString
+	Harness     sql.NullString
+	SetupWindow bool
+	Status      sql.NullString
+	Reason      sql.NullString
+	Since       sql.NullString
+	Seen        bool
+	SetupRunID  sql.NullInt64
+}
+
+// One pane by its id, which is the pane table's primary key. Panes without the
+// filters, so a lookup doesn't scan every pane. Same columns and joins.
+func (q *Queries) PaneByID(ctx context.Context, id string) (PaneByIDRow, error) {
+	row := q.db.QueryRowContext(ctx, paneByID, id)
+	var i PaneByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.SessionID,
+		&i.TmuxPane,
+		&i.Window,
+		&i.Harness,
+		&i.SetupWindow,
+		&i.Status,
+		&i.Reason,
+		&i.Since,
+		&i.Seen,
+		&i.SetupRunID,
+	)
+	return i, err
+}
+
+const paneByTmuxPane = `-- name: PaneByTmuxPane :one
+WITH setup_pane AS (
+  SELECT pane_id, MAX(id) AS run_id FROM setup_run
+  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+pane_status AS (
+  SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
+  FROM status s JOIN agent a ON a.id = s.agent_id
+  WHERE a.ended_at IS NULL
+  UNION ALL
+  SELECT sp.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
+  FROM setup_pane sp JOIN status s ON s.setup_run_id = sp.run_id
+  WHERE NOT EXISTS (SELECT 1 FROM agent a WHERE a.pane_id = sp.pane_id AND a.ended_at IS NULL))
+SELECT p.id, p.session_id, p.tmux_pane, p.window, a.harness, sp.pane_id IS NOT NULL AS setup_window,
+  ps.status, ps.reason, ps.since, COALESCE(ps.seen, 1) AS seen, ps.setup_run_id
+FROM pane p
+LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
+  ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
+LEFT JOIN pane_status ps ON ps.pane_id = p.id
+LEFT JOIN setup_pane sp ON sp.pane_id = p.id
+WHERE p.tmux_pane = ?1
+`
+
+type PaneByTmuxPaneRow struct {
+	ID          string
+	SessionID   string
+	TmuxPane    sql.NullString
+	Window      sql.NullString
+	Harness     sql.NullString
+	SetupWindow bool
+	Status      sql.NullString
+	Reason      sql.NullString
+	Since       sql.NullString
+	Seen        bool
+	SetupRunID  sql.NullInt64
+}
+
+// One pane by its tmux %N, which has an index. Same as PaneByID otherwise.
+func (q *Queries) PaneByTmuxPane(ctx context.Context, tmuxPane sql.NullString) (PaneByTmuxPaneRow, error) {
+	row := q.db.QueryRowContext(ctx, paneByTmuxPane, tmuxPane)
+	var i PaneByTmuxPaneRow
+	err := row.Scan(
+		&i.ID,
+		&i.SessionID,
+		&i.TmuxPane,
+		&i.Window,
+		&i.Harness,
+		&i.SetupWindow,
+		&i.Status,
+		&i.Reason,
+		&i.Since,
+		&i.Seen,
+		&i.SetupRunID,
+	)
+	return i, err
+}
+
 const paneRegistered = `-- name: PaneRegistered :one
 
 SELECT 1 FROM pane WHERE id = ?1
@@ -346,18 +459,14 @@ LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
   ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
 LEFT JOIN pane_status ps ON ps.pane_id = p.id
 LEFT JOIN setup_pane sp ON sp.pane_id = p.id
-WHERE (p.id = ?1 OR ?1 IS NULL)
-  AND (p.tmux_pane = ?2 OR ?2 IS NULL)
-  AND (p.session_id = ?3 OR ?3 IS NULL)
-  AND (p.window = ?4 OR ?4 IS NULL)
-  AND (ps.status IS NOT NULL OR NOT CAST(?5 AS BOOLEAN))
-  AND (p.tmux_pane IS NOT NULL OR NOT CAST(?6 AS BOOLEAN))
+WHERE (p.session_id = ?1 OR ?1 IS NULL)
+  AND (p.window = ?2 OR ?2 IS NULL)
+  AND (ps.status IS NOT NULL OR NOT CAST(?3 AS BOOLEAN))
+  AND (p.tmux_pane IS NOT NULL OR NOT CAST(?4 AS BOOLEAN))
 ORDER BY p.rowid
 `
 
 type PanesParams struct {
-	ID         sql.NullString
-	TmuxPane   sql.NullString
 	SessionID  sql.NullString
 	Window     sql.NullString
 	WithStatus bool
@@ -387,11 +496,10 @@ type PanesRow struct {
 //
 // A pane's harness is its latest agent's; a setup window has no agent, and
 // its setup runs name it. Its filters are optional: each given one applies,
-// and with none it reads every pane.
+// and with none it reads every pane. PaneByID and PaneByTmuxPane below are
+// copies for one pane; change all three together.
 func (q *Queries) Panes(ctx context.Context, arg PanesParams) ([]PanesRow, error) {
 	rows, err := q.db.QueryContext(ctx, panes,
-		arg.ID,
-		arg.TmuxPane,
 		arg.SessionID,
 		arg.Window,
 		arg.WithStatus,

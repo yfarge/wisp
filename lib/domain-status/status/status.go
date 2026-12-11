@@ -289,19 +289,25 @@ func Seen(st *sqlite.Store, paneID pane.ID) (bool, error) {
 
 // Get reads a pane, or nil when it isn't registered.
 func Get(st *sqlite.Store, paneID pane.ID) (*Pane, error) {
-	return first(panes(st, db.PanesParams{ID: nullPane(paneID)}))
+	row, err := db.New(st.DB).PaneByID(background, string(paneID))
+	return paneOrNil(db.PanesRow(row), err)
 }
 
 // ByTmuxPane finds the live pane with tmux id %N, or nil.
 func ByTmuxPane(st *sqlite.Store, tmuxPane string) (*Pane, error) {
-	return first(panes(st, db.PanesParams{TmuxPane: filter(tmuxPane)}))
+	row, err := db.New(st.DB).PaneByTmuxPane(background, filter(tmuxPane))
+	return paneOrNil(db.PanesRow(row), err)
 }
 
-func first(ps []*Pane, err error) (*Pane, error) {
-	if err != nil || len(ps) == 0 {
+// paneOrNil reads a pane's row, or gives nil when the query found none.
+func paneOrNil(row db.PanesRow, err error) (*Pane, error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	return ps[0], nil
+	return fromPaneRow(row), nil
 }
 
 // Live lists the panes that have a status.

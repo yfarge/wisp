@@ -61,7 +61,7 @@ func latestAgentCopies(t *testing.T, path string) []string {
 func TestEveryLatestAgentSubqueryIsTheSame(t *testing.T) {
 	for path, want := range map[string]int{
 		"queries.sql":                            11,
-		"../../domain-status/status/queries.sql": 2,
+		"../../domain-status/status/queries.sql": 4,
 	} {
 		copies := latestAgentCopies(t, path)
 		if len(copies) != want {
