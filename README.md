@@ -374,7 +374,7 @@ Every UI reads tasks the same way. `wisp list`, `wisp info` and the picker call 
 
 Each rule an Item shows stays in the domain that owns it (`task.Dormant`, `task.Archived`, `status.Before`, `runs.WantsRerun`, `ports.Block`, …), and `Assemble` is its only caller for display, so the three UIs can't disagree. The picker keeps one `Composer` for its life, whose caches keep the reload each second from running git or hashing lockfiles every time; `list` and `info` make one per run. To show something new, add a read to `Gather`, a field to `Facts` and the `Item` field `Assemble` sets: `lib/domain-orchestration/README.md`, "Adding a fact", has the steps.
 
-Hooks, the status line, `wisp explain`, `wisp jump`, restore and notify still read through their own joins in `domain-status` and `domain-agent` until stage 7, when the daemon serves `Gather` and `Item` moves into `wire`.
+Hooks, the status line, `wisp explain`, `wisp jump`, restore and notify still read through their own joins in `domain-status` and `domain-agent` until stage 7, when the daemon serves `Gather` and `Item` moves into `wire`. So does `wisp prune`, which isn't a UI: it reads `task.List` and tmux's sessions itself, and calls `task.Dormant` with the age you give it, to decide what to offer to archive or remove.
 
 ### SQL and sqlc
 
