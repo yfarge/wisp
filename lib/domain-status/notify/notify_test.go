@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -396,4 +397,96 @@ func TestMood(t *testing.T) {
 			t.Errorf("Mood(%s, %q) = %q, want %q", c.s, c.reason, got, c.want)
 		}
 	}
+}
+
+func TestOwed(t *testing.T) {
+	for s, want := range map[status.Status]bool{
+		status.NeedsYou: true, status.Done: true,
+		status.Working: false, status.Idle: false, status.None: false,
+	} {
+		if got := Owed(s); got != want {
+			t.Errorf("Owed(%s) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+// otherAgent starts an agent in a second pane and returns its id.
+func (f *fixture) otherAgent(t *testing.T) agent.ID {
+	t.Helper()
+	other := f.pane(t, 2, "%4")
+	a, err := agent.Start(f.st, other, f.ws.TaskID.Qid(), "claude", agent.SourceHook, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestARowOfAnotherAgentIsntDelivered(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.Done, "")
+	// A row for the pane and its status, held by an agent that isn't the
+	// pane's current one.
+	if err := schedule(f.st.DB, owner{agentID: f.otherAgent(t)}, id, since); err != nil {
+		t.Fatal(err)
+	}
+	f.mustBePending(t)
+
+	f.deliver(t, since.Add(2*time.Second), lookAt("feat", false))
+	f.wantNoNotes(t)
+	f.wantNothingPending(t)
+}
+
+func TestAnOlderRunScheduleNeverReplacesANewerOne(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	run := f.setupRun(t, id)
+	s2 := time.Date(2026, 12, 11, 10, 0, 1, 0, time.UTC)
+	s1 := s2.Add(-time.Second)
+	for _, since := range []time.Time{s2, s1} {
+		if err := schedule(f.st.DB, owner{runID: run}, id, since); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := f.mustBePending(t)
+	if row.since != sqlite.Stamp(s2) || row.due != sqlite.Stamp(s2.Add(Delay)) {
+		t.Errorf("row = %+v, want since %s, due %s", row, sqlite.Stamp(s2), sqlite.Stamp(s2.Add(Delay)))
+	}
+}
+
+func TestDropLeavesAnotherPanesRow(t *testing.T) {
+	f := newFixture(t)
+	a := f.pane(t, 1, "%3")
+	b := f.pane(t, 2, "%4")
+	f.say(t, a, status.Done, "")
+	f.say(t, b, status.Done, "")
+	f.schedule(t, a)
+	f.schedule(t, b)
+	if rows := f.pending(t); len(rows) != 2 {
+		t.Fatalf("pending rows = %+v, want two", rows)
+	}
+
+	if err := Drop(f.st, a); err != nil {
+		t.Fatal(err)
+	}
+	if row := f.mustBePending(t); row.paneID != string(b) {
+		t.Errorf("pending row is for pane %s, want %s", row.paneID, b)
+	}
+}
+
+func TestARowWithAnUnreadableDueTimeIsReportedNotNotified(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.Done, "")
+	f.schedule(t, id)
+	if _, err := f.st.DB.Exec(`UPDATE pending_notification SET due_at = '0 soon'`); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Deliver(f.st, since.Add(2*time.Second), lookAt("feat", false), f.r)
+	if err == nil || !strings.Contains(err.Error(), "0 soon") {
+		t.Errorf("Deliver error = %v, want one naming the due time %q", err, "0 soon")
+	}
+	f.wantNoNotes(t)
+	f.wantNothingPending(t)
 }

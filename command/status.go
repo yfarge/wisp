@@ -197,7 +197,7 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 	}
 	logErr("touching task "+p.WsSession, touchTask(st, task.ID(p.WsSession), time.Now()))
 	refreshIcon(st, p.Window)
-	if notifyChange && (c.Status == status.NeedsYou || c.Status == status.Done) {
+	if notifyChange && notify.Owed(c.Status) {
 		if err := notify.Schedule(st, pane.ID(p.WsPane)); err != nil {
 			logErr("scheduling a notification for "+p.WsPane, err)
 		} else {

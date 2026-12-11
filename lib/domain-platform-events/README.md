@@ -4,7 +4,7 @@ The event log, in the usual event-log style.
 
 Owns typed payloads, partition keys, and consumers with saved positions.
 It does not define the domains' event types.
-The event envelope and the consumers with saved positions wait for stages 6 and 7. Until then `log` is the only part in use, and `notification.requested` is a call into `domain-platform-notification`, not an event.
+The event envelope comes in stage 6, and consumers with saved positions in stage 7. Until then `log` is the only part in use, and `notification.requested` is a call into `domain-platform-notification`, not an event.
 The `log/` folder runs its statements through sqlc: `queries.sql`, `internal/db` (generated, never edited) and `codec.go` (rows to values and back).
 
 ## Dependency diagram

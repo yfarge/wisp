@@ -2,6 +2,7 @@ package notify
 
 import (
 	"database/sql"
+	"fmt"
 	"time"
 
 	"wisp/lib/domain-agent/agent"
@@ -19,15 +20,19 @@ type pending struct {
 	due    time.Time
 }
 
-// fromRow reads a pending row. A NULL owner column reads as no agent or run,
-// and a due_at that isn't a time as the zero time, which is long past due.
-func fromRow(r db.PendingNotification) pending {
+// fromRow reads a pending row. A NULL owner column reads as no agent or run.
+// A due_at that isn't a time is an error that names it.
+func fromRow(r db.PendingNotification) (pending, error) {
 	p := pending{
 		owner:  owner{agentID: agent.ID(sqlite.Text(r.AgentID)), runID: r.SetupRunID.Int64},
 		paneID: pane.ID(r.PaneID), since: r.StatusSince,
 	}
-	p.due, _ = sqlite.ParseTime(r.DueAt)
-	return p
+	due, err := sqlite.ParseTime(r.DueAt)
+	if err != nil {
+		return pending{}, fmt.Errorf("pending notification for pane %s has due_at %q, which isn't a time: %w", r.PaneID, r.DueAt, err)
+	}
+	p.due = due
+	return p, nil
 }
 
 // agentParams is an agent's pending row, due Delay after since.

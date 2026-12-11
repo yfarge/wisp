@@ -29,3 +29,18 @@ func TestDesktopPassesTheNoteThrough(t *testing.T) {
 		t.Errorf("notifier got %v, want %v", rec.got, want)
 	}
 }
+
+// channel's moods are copies of the gateway's, since channel may not import
+// it. They must stay equal, or a note shows the wrong face.
+func TestChannelMoodsMatchTheGatewaysMoods(t *testing.T) {
+	pairs := []struct{ name, channel, gateway string }{
+		{"needs you", channel.MoodNeedsYou, notify.MoodNeedsYou},
+		{"done", channel.MoodDone, notify.MoodDone},
+		{"failed", channel.MoodFailed, notify.MoodFailed},
+	}
+	for _, p := range pairs {
+		if p.channel != p.gateway {
+			t.Errorf("%s: channel has %q, gateway has %q", p.name, p.channel, p.gateway)
+		}
+	}
+}

@@ -29,7 +29,7 @@ const Late = 30 * time.Second
 // setup run. It keeps a pending row whose status_since is newer.
 func Schedule(st *sqlite.Store, paneID pane.ID) error {
 	p, err := status.Get(st, paneID)
-	if err != nil || p == nil || !owed(p.Status) {
+	if err != nil || p == nil || !Owed(p.Status) {
 		return err
 	}
 	o, ok, err := ownerOf(st, p)
@@ -72,7 +72,12 @@ func Deliver(st *sqlite.Store, now time.Time, look Look, r *channel.Requests) er
 	}
 	var errs []error
 	for _, row := range rows {
-		n, ok, err := note(st, now, look, fromRow(row))
+		pend, err := fromRow(row)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		n, ok, err := note(st, now, look, pend)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -90,7 +95,7 @@ func note(st *sqlite.Store, now time.Time, look Look, row pending) (channel.Note
 		return channel.Note{}, false, nil // its waker never ran
 	}
 	p, err := status.Get(st, row.paneID)
-	if err != nil || p == nil || !owed(p.Status) || sqlite.Stamp(p.StatusSince) != row.since || p.TmuxPane == "" {
+	if err != nil || p == nil || !Owed(p.Status) || sqlite.Stamp(p.StatusSince) != row.since || p.TmuxPane == "" {
 		return channel.Note{}, false, err // it changed since, or it's gone
 	}
 	o, ok, err := ownerOf(st, p)
@@ -119,8 +124,8 @@ func Mood(s status.Status, reason string) string {
 	return channel.MoodNeedsYou
 }
 
-// owed reports whether a status is one you're notified of.
-func owed(s status.Status) bool { return s == status.NeedsYou || s == status.Done }
+// Owed reports whether a status is one you're notified of.
+func Owed(s status.Status) bool { return s == status.NeedsYou || s == status.Done }
 
 // owner is whose status a pending row is: an agent's or a setup run's.
 type owner struct {

@@ -308,7 +308,7 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 - the event log: who did what to each task, and every hook block;
 - each agent's conversations, status, status history (90 days kept) and resume command;
 - setup runs (the last 20 per worktree), and each setup window's status;
-- pending notifications: each needs you or done waits 2 s in `pending_notification`, and is dropped if you look at the pane first.
+- pending notifications: each needs you or done that notifies waits 2 s in `pending_notification`, and is dropped if you look at the pane first.
 
 `wisp` writes a backup each day to `backups/` beside it and keeps 7. Before it migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open.
 
