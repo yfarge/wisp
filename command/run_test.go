@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 )
 
 // isolatedState is stateDir with a HOME of its own, for a test that runs a
@@ -192,4 +195,28 @@ func TestAddingToAFolderThatIsntATaskIsAConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	codeErr(t, RunAdd([]string{"Z", "--repos", "backend", "--no-attach"}), errs.Conflict, folder+" exists and isn't a task's folder")
+}
+
+func TestResumeRejectsArgumentsWithAUsageError(t *testing.T) {
+	isolatedState(t)
+	const want = "usage: wisp resume <task> [--no-attach]\n       wisp resume --all [--no-attach]"
+	usageErr(t, RunResume(nil), want)
+	usageErr(t, RunResume([]string{"a", "--all"}), want)
+}
+
+func TestResumeOfAGoneWorktreeIsNotFound(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("CLAUDECODE", "")
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recorded, but its folder was never made: as if it were deleted.
+	folder := filepath.Join(home, "tasks", "A")
+	w := &task.Worktree{Name: "A", Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(folder, "backend")}
+	if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	codeErr(t, RunResume([]string{"A", "--no-attach"}), errs.NotFound, "the worktree of backend/A no longer exists")
 }

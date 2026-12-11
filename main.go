@@ -94,7 +94,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "remove":
 		command.RunRemove(rest)
 	case "resume":
-		command.RunResume(rest)
+		err = command.RunResume(rest)
 	case "list":
 		err = command.RunList(rest)
 	case "setup":
