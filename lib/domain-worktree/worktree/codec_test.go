@@ -1,6 +1,9 @@
 package worktree
 
 import (
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,5 +63,70 @@ func TestCodecWorktreeRoundTrips(t *testing.T) {
 		if got != w {
 			t.Errorf("round trip of %+v = %+v", w, got)
 		}
+	}
+}
+
+func TestCodecReadsAddedBy(t *testing.T) {
+	st := testStore(t)
+	w := mustInsert(t, st, newWorktree("backend", "a"))
+	agent := AddedBy{Kind: "agent", TaskID: "qid::task:t", Pane: "qid::pane:p"}
+	for _, c := range []struct {
+		name string
+		row  any // added_by as written; nil is NULL
+		want AddedBy
+	}{
+		{"NULL", nil, AddedBy{}},
+		{"the user", `{"kind":"user"}`, AddedBy{Kind: "user"}},
+		{"a null key", `{"kind":"agent","task_id":null,"pane":"qid::pane:p"}`, AddedBy{Kind: "agent", Pane: "qid::pane:p"}},
+		{"every key", `{"kind":"agent","task_id":"qid::task:t","pane":"qid::pane:p"}`, agent},
+	} {
+		if _, err := st.DB.Exec("UPDATE worktree SET added_by = ? WHERE id = ?", c.row, string(w.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if got := mustResolve(t, st, "backend/a").AddedBy; got != c.want {
+			t.Errorf("%s: AddedBy = %+v, want %+v", c.name, got, c.want)
+		}
+	}
+
+	for i, c := range []struct {
+		by   AddedBy
+		want any // added_by as stored; nil is NULL
+	}{
+		{AddedBy{}, nil},
+		{AddedBy{Kind: "user"}, `{"kind":"user"}`},
+		{AddedBy{Kind: "agent", TaskID: "qid::task:t"}, `{"kind":"agent","task_id":"qid::task:t"}`},
+		{agent, `{"kind":"agent","task_id":"qid::task:t","pane":"qid::pane:p"}`},
+	} {
+		in := newWorktree("frontend", "w"+string(rune('a'+i)))
+		in.AddedBy = c.by
+		mustInsert(t, st, in)
+		var stored any
+		if err := st.DB.QueryRow("SELECT added_by FROM worktree WHERE id = ?", string(in.ID)).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if b, ok := stored.([]byte); ok {
+			stored = string(b)
+		}
+		if stored != c.want {
+			t.Errorf("Insert with AddedBy %+v stored %v, want %v", c.by, stored, c.want)
+		}
+		if got := mustResolve(t, st, in.Qualified()); got != *in {
+			t.Errorf("Insert with AddedBy %+v read back %+v, want %+v", c.by, got, *in)
+		}
+	}
+}
+
+// An added_by that isn't JSON is an error that names the worktree and
+// keeps the parser's error.
+func TestCodecRefusesABadAddedBy(t *testing.T) {
+	st := testStore(t)
+	w := mustInsert(t, st, newWorktree("backend", "a"))
+	if _, err := st.DB.Exec("UPDATE worktree SET added_by = '{bad' WHERE id = ?", string(w.ID)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Resolve(st.DB, "backend/a", "")
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) || !strings.Contains(err.Error(), "worktree "+string(w.ID)+": bad added_by") {
+		t.Errorf("Resolve with a bad added_by = %v; want a bad added_by error for %s that wraps the JSON error", err, w.ID)
 	}
 }

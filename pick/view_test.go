@@ -147,3 +147,72 @@ func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 		t.Error("the empty picker says workspace")
 	}
 }
+
+func TestViewIndentsASubTask(t *testing.T) {
+	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
+	c := nestedItem("C", "P", agent("c", status.Working, 5*time.Minute))
+	p.About, c.About = "parent outcome", "child outcome"
+	items := []*Item{p, c}
+	Sort(items)
+	m, _ := newModel(t, items, nil)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
+	lines := listText(m)
+	pi, ci := -1, -1
+	for i, l := range lines {
+		switch {
+		case strings.Contains(l, " P "):
+			pi = i
+		case strings.Contains(l, " C "):
+			ci = i
+		}
+	}
+	if pi < 0 || ci < 0 {
+		t.Fatalf("rows missing:\n%s", strings.Join(lines, "\n"))
+	}
+	pl, cl := lines[pi], lines[ci]
+	if strings.Index(cl, "C")-strings.Index(pl, "P") != 2 {
+		t.Errorf("C should be two columns right of P:\n%s\n%s", pl, cl)
+	}
+	if len([]rune(pl)) != len([]rune(cl)) {
+		t.Errorf("age columns out of line:\n%s\n%s", pl, cl)
+	}
+	if strings.Index(lines[ci+1], "child") != strings.Index(lines[pi+1], "parent")+2 {
+		t.Errorf("second line should sit two more columns in:\n%s\n%s", lines[pi+1], lines[ci+1])
+	}
+}
+
+// A sub task's long name and outcome are cut to the list's width, with the
+// indent counted, so neither wraps and the age stays in its column.
+func TestViewCutsALongSubTaskToTheList(t *testing.T) {
+	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
+	c := nestedItem("C-"+strings.Repeat("n", 70), "P", agent("c", status.Working, 5*time.Minute))
+	c.About = "child " + strings.Repeat("outcome ", 20)
+	items := []*Item{p, c}
+	Sort(items)
+	m, _ := newModel(t, items, nil)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	lw := m.listWidth()
+	if lw != 40 {
+		t.Fatalf("listWidth = %d, want the cap, half of 80", lw)
+	}
+	lines := listText(m)
+	pi, ci := -1, -1
+	for i, l := range lines {
+		switch {
+		case strings.Contains(l, " P "):
+			pi = i
+		case strings.Contains(l, " C-n"):
+			ci = i
+		}
+	}
+	if pi < 0 || ci < 0 || ci+1 >= len(lines) {
+		t.Fatalf("rows missing:\n%s", strings.Join(lines, "\n"))
+	}
+	name, outcome := lines[ci], lines[ci+1]
+	if !strings.Contains(name, "…") || ansi.StringWidth(name) > lw || ansi.StringWidth(name) != ansi.StringWidth(lines[pi]) {
+		t.Errorf("C's name line should be cut, within %d, its age under P's:\n%s\n%s", lw, lines[pi], name)
+	}
+	if !strings.HasPrefix(outcome, "     child") || !strings.HasSuffix(outcome, "…") || ansi.StringWidth(outcome) > lw {
+		t.Errorf("C's outcome should sit two columns in and be cut within %d:\n%s", lw, outcome)
+	}
+}

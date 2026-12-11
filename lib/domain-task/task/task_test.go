@@ -1,6 +1,8 @@
 package task_test
 
 import (
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -85,7 +87,7 @@ func TestCreateGivesATaskQidAndDisplayID(t *testing.T) {
 	for name, create := range map[string]func(name string) (task.ID, error){
 		"Create": func(name string) (task.ID, error) { return task.Create(st.DB, name, "/t/"+name, created) },
 		"CreateInTask": func(name string) (task.ID, error) {
-			id, _, err := task.CreateInTask(st.DB, name, "/t/"+name, created)
+			id, _, err := task.CreateInTask(st.DB, name, "/t/"+name, created, "")
 			return id, err
 		},
 	} {
@@ -151,6 +153,23 @@ func insertInTask(t *testing.T, st *sqlite.Store, w *task.Worktree, memberOf tas
 	}
 	if err := members.Add(st.DB, memberOf, row.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A worktree's AddedBy is written through WorktreeRow and read back with
+// its task.
+func TestAWorktreeCarriesWhoAddedIt(t *testing.T) {
+	st := testStore(t)
+	id, err := task.Create(st.DB, "A", "/tmp/worktrees/A", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorktree("backend", "x")
+	w.Path = "/tmp/worktrees/A/backend"
+	w.AddedBy = worktree.AddedBy{Kind: "agent", TaskID: "qid::task:p", Pane: "qid::pane:q"}
+	insertInTask(t, st, w, id)
+	if got, err := task.Members(st, id); err != nil || len(got) != 1 || got[0].AddedBy != w.AddedBy {
+		t.Errorf("Members(A) = %+v, %v; want the worktree, added by %+v", got, err, w.AddedBy)
 	}
 }
 
@@ -281,5 +300,186 @@ func TestDormantMeansNoSessionAndNothingFor30Days(t *testing.T) {
 		if got := task.Dormant(now, 30*24*time.Hour, c.live, c.activity, c.commit); got != c.want {
 			t.Errorf("%s: Dormant = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestCreateInTaskRecordsTheParentOnlyWhenItMakesTheTask(t *testing.T) {
+	st := testStore(t)
+	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	p, _, err := task.CreateInTask(st.DB, "P", "/t/P", at, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _, err := task.CreateInTask(st.DB, "U", "/t/U", at, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, isNew, err := task.CreateInTask(st.DB, "C", "/t/C", at, p)
+	if err != nil || !isNew {
+		t.Fatalf("CreateInTask C = %v, new %v, %v; want a new task", c, isNew, err)
+	}
+	if got, err := task.GetTask(st, c); err != nil || got.ParentID != p {
+		t.Fatalf("GetTask(C).ParentID = %v, %v; want %v", got, err, p)
+	}
+	// C has no worktree, so it reads as not a task; give it one.
+	mustAddIn(t, st, c, "C")
+	again, isNew, err := task.CreateInTask(st.DB, "C", "/t/C", at, u)
+	if err != nil || isNew || again != c {
+		t.Fatalf("CreateInTask C again = %v, new %v, %v; want the same task, not new", again, isNew, err)
+	}
+	if got, err := task.FindTask(st, "C"); err != nil || got.ParentID != p {
+		t.Errorf("FindTask(C).ParentID = %v, %v; want it still %v", got, err, p)
+	}
+}
+
+func TestCreateInTaskRefusesAParentThatIsntATask(t *testing.T) {
+	st := testStore(t)
+	ghost := qid.NewOf[qid.Task](time.Now())
+	_, _, err := task.CreateInTask(st.DB, "C", "/t/C", time.Now(), ghost)
+	want := `parent task "` + string(ghost) + `" doesn't exist`
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v; want %q", err, want)
+	}
+	if n := count(t, st, "SELECT COUNT(*) FROM task"); n != 0 {
+		t.Errorf("%d task rows written; want none", n)
+	}
+}
+
+func TestSetDoneMarksAndClears(t *testing.T) {
+	st := testStore(t)
+	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", at, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := time.Date(2026, 4, 2, 9, 0, 0, 7, time.UTC)
+	if err := task.SetDone(st.DB, id, "merged", done); err != nil {
+		t.Fatal(err)
+	}
+	got, err := task.GetTask(st, id)
+	if err != nil || got.DoneReason != "merged" || !got.DoneAt.Equal(done) {
+		t.Fatalf("after SetDone: %+v, %v; want merged at %v", got, err, done)
+	}
+	if err := task.SetDone(st.DB, id, "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = task.GetTask(st, id)
+	if err != nil || got.DoneReason != "" || !got.DoneAt.IsZero() {
+		t.Errorf("after clearing: %+v, %v; want both zero", got, err)
+	}
+}
+
+// A new mark replaces the old one, and SetDone leaves the task's other
+// fields as they were.
+func TestSetDoneReplacesTheMarkAndNothingElse(t *testing.T) {
+	st := testStore(t)
+	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	p, _, err := task.CreateInTask(st.DB, "P", "/t/P", at, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", at, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := task.SetAbout(st, id, "Ship the fix"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := task.GetTask(st, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := time.Date(2026, 4, 2, 9, 0, 0, 0, time.UTC), time.Date(2026, 4, 3, 9, 0, 0, 0, time.UTC)
+	if err := task.SetDone(st.DB, id, "merged", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.SetDone(st.DB, id, "abandoned", second); err != nil {
+		t.Fatal(err)
+	}
+	got, err := task.GetTask(st, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DoneReason != "abandoned" || !got.DoneAt.Equal(second) {
+		t.Errorf("mark = %q at %v; want abandoned at %v", got.DoneReason, got.DoneAt, second)
+	}
+	got.DoneReason, got.DoneAt = "", time.Time{}
+	if *got != *before {
+		t.Errorf("after SetDone: %+v; want the rest as before, %+v", *got, *before)
+	}
+}
+
+// A mark with no time is stamped with the time it's set.
+func TestSetDoneWithNoTimeStampsNow(t *testing.T) {
+	st := testStore(t)
+	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	if err := task.SetDone(st.DB, id, "merged", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+	got, err := task.GetTask(st, id)
+	if err != nil || got.DoneReason != "merged" || got.DoneAt.Before(before) || got.DoneAt.After(after) {
+		t.Errorf("after SetDone with no time: %+v, %v; want merged, stamped between %v and %v", got, err, before, after)
+	}
+}
+
+func TestSetDoneOnAnUnknownTaskFails(t *testing.T) {
+	st := testStore(t)
+	unknown := qid.NewOf[qid.Task](time.Now())
+	err := task.SetDone(st.DB, unknown, "merged", time.Now())
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("SetDone(unknown) = %v; want an error wrapping sql.ErrNoRows", err)
+	}
+}
+
+func TestExists(t *testing.T) {
+	st := testStore(t)
+	id, _, err := task.CreateInTask(st.DB, "C", "/t/C", time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := task.Exists(st.DB, id); err != nil || !ok {
+		t.Errorf("Exists(C) = %v, %v; want true", ok, err)
+	}
+	if ok, err := task.Exists(st.DB, qid.NewOf[qid.Task](time.Now())); err != nil || ok {
+		t.Errorf("Exists(unknown) = %v, %v; want false", ok, err)
+	}
+}
+
+func TestParentsAndAllReadEveryTask(t *testing.T) {
+	st := testStore(t)
+	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	p, _, _ := task.CreateInTask(st.DB, "P", "/t/P", at, "")
+	c, _, err := task.CreateInTask(st.DB, "C", "/t/C", at, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("INSERT INTO port_block (task_id, number, assigned_at) VALUES (?, 4, ?)", string(c), sqlite.Now()); err != nil {
+		t.Fatal(err)
+	}
+	parents, err := task.Parents(st.DB)
+	if err != nil || len(parents) != 1 || parents[c] != p {
+		t.Errorf("Parents = %v, %v; want only C -> P", parents, err)
+	}
+	all, err := task.All(st.DB)
+	if err != nil || len(all) != 2 || all[c].ParentID != p || all[c].Number != 4 || all[p].Name != "P" {
+		t.Errorf("All = %+v, %v; want both tasks, C under P with number 4", all, err)
+	}
+}
+
+// mustAddIn gives an existing task a worktree at a path inside its folder.
+func mustAddIn(t *testing.T, st *sqlite.Store, taskID task.ID, name string) {
+	t.Helper()
+	w := newWorktree("backend", name)
+	row := w.WorktreeRow()
+	if err := worktree.Insert(st.DB, &row); err != nil {
+		t.Fatal(err)
+	}
+	if err := members.Add(st.DB, taskID, row.ID); err != nil {
+		t.Fatal(err)
 	}
 }

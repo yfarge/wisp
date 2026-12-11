@@ -70,16 +70,6 @@ func ByDisplayID(q sqlite.Tx, displayID string) (ID, error) {
 	return ID(id), err
 }
 
-// SessionName is the tmux name of the session a pane is in, "" when the
-// pane is unknown.
-func SessionName(q sqlite.Tx, id ID) (string, error) {
-	name, err := db.New(q).SessionNameOfPane(background, string(id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return name, err
-}
-
 // Place updates where a pane is, inside the caller's transaction. An empty
 // tmux pane or window keeps the one recorded.
 func Place(tx sqlite.Execer, id ID, tmuxPane, window string) error {

@@ -1,6 +1,7 @@
 package command
 
 import (
+	"strings"
 	"time"
 
 	"wisp/lib/common/qid"
@@ -137,14 +138,16 @@ func tagNames(tag string, taskID task.ID) bool {
 	return tag != "" && (tag == string(taskID) || tag == taskID.DisplayID())
 }
 
-// wsPaneOf reads a tmux pane's @ws_pane as tmux has it: "" outside wisp's
-// panes or tmux.
-var wsPaneOf = func(tmuxPane string) string {
-	out, err := tmux.DisplayMessage(tmuxPane, "#{"+paneTag+"}")
+// wsTagsOf reads a tmux pane's @ws_pane and its session's @ws_session as
+// tmux has them, in one call: each is "" outside wisp's panes and sessions,
+// and both are outside tmux.
+var wsTagsOf = func(tmuxPane string) (wsPane, wsSession string) {
+	out, err := tmux.DisplayMessage(tmuxPane, "#{"+paneTag+"}\t#{"+sessionTag+"}")
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return out
+	wsPane, wsSession, _ = strings.Cut(out, "\t")
+	return wsPane, wsSession
 }
 
 // snapshotFormat is what captureSnapshots lists of each pane, its tags

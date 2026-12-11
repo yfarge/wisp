@@ -7,16 +7,22 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// fromRow reads a task's row with its number. A NULL about reads as "".
+// fromRow reads a task's row with its number. A NULL about, parent or done
+// reason reads as "", and a NULL done time as the zero time.
 func fromRow(r db.TasksWithNumberRow) Task {
-	return Task{ID: ID(r.ID), Name: r.Name, Folder: r.Folder, Number: int(r.Number), About: sqlite.Text(r.About)}
+	return Task{
+		ID: ID(r.ID), Name: r.Name, Folder: r.Folder, Number: int(r.Number), About: sqlite.Text(r.About),
+		ParentID: ID(sqlite.Text(r.ParentID)), DoneReason: sqlite.Text(r.DoneReason), DoneAt: sqlite.Time(r.DoneAt),
+	}
 }
 
 // insertParams is a new task's row: its qid, that qid's display id, and the
-// time it was made. It has no outcome line and no migrate progress yet.
-func insertParams(id ID, name, folder string, createdAt time.Time) db.InsertTaskParams {
+// time it was made, and its parent ("" for none). It has no outcome line
+// and no migrate progress yet.
+func insertParams(id ID, name, folder string, createdAt time.Time, parent ID) db.InsertTaskParams {
 	return db.InsertTaskParams{
 		ID: string(id), DisplayID: id.DisplayID(), Name: name, Folder: folder, CreatedAt: sqlite.Stamp(createdAt),
+		ParentID: sqlite.NullText(string(parent)),
 	}
 }
 
@@ -46,4 +52,10 @@ func byIDParams(id ID) db.TasksWithNumberParams {
 // task.
 func byNameParams(name string) db.TasksWithNumberParams {
 	return db.TasksWithNumberParams{Name: sqlite.Value(name)}
+}
+
+// doneParams sets a task's done mark: an empty reason and a zero time are
+// NULL, which clears it.
+func doneParams(id ID, reason string, at time.Time) db.SetDoneParams {
+	return db.SetDoneParams{DoneReason: sqlite.NullText(reason), DoneAt: sqlite.NullTime(at), ID: string(id)}
 }

@@ -724,4 +724,71 @@ WHERE json_type(layout, '$.windows') = 'array';
 
 DROP TABLE legacy_id;
 `},
+	{17, "parent-done-added-by", `
+-- Sub tasks, the done mark, and who added each worktree.
+--
+-- task.parent_id is a new foreign key, from task to itself: removing a task
+-- sets its sub tasks' parent_id to NULL. SQLite adds a REFERENCES column in
+-- place when its default is NULL, so no table is rebuilt, and every
+-- reference to task and worktree stays as it is (Decision 2).
+ALTER TABLE task ADD COLUMN parent_id TEXT REFERENCES task(id) ON DELETE SET NULL;
+ALTER TABLE task ADD COLUMN done_reason TEXT;   -- why it's ready to remove; NULL when not marked
+ALTER TABLE task ADD COLUMN done_at TEXT;
+CREATE INDEX task_parent ON task(parent_id);
+ALTER TABLE worktree ADD COLUMN added_by TEXT;  -- the actor's JSON (Decision 5); NULL when not known
+-- PaneByTmuxPane looks a pane up by its %N on every hook.
+CREATE INDEX pane_tmux_pane ON pane(tmux_pane);
+
+-- The task an agent acted from, for each agent's task_created and
+-- worktree_added event whose actor_task isn't the event's own task. It is
+-- the first of: the task whose session holds the event's actor_pane; the
+-- task_id of the newest event at or before it whose task is the actor_task
+-- name, which is the task called that then. NULL when neither is known.
+CREATE TABLE acting_task (event_id INTEGER PRIMARY KEY, task_id TEXT);
+INSERT INTO acting_task (event_id, task_id)
+SELECT e.id, COALESCE(
+  (SELECT p.session_id FROM pane p WHERE p.id = e.actor_pane),
+  (SELECT o.task_id FROM event o WHERE o.task = e.actor_task AND o.at <= e.at ORDER BY o.at DESC, o.id DESC LIMIT 1))
+FROM event e
+WHERE e.kind IN ('task_created', 'worktree_added') AND e.actor = 'agent'
+  AND e.actor_task IS NOT NULL AND e.actor_task <> e.task;
+
+-- A task's parent is the task its newest task_created event's agent acted
+-- from. It is kept only if that task exists, is older than the child and
+-- isn't the child: a parent no longer there means none. A task whose
+-- newest task_created event is the user's has none.
+UPDATE task SET parent_id = (
+  SELECT p.id FROM task p
+  WHERE p.id = (SELECT a.task_id FROM event e LEFT JOIN acting_task a ON a.event_id = e.id
+      WHERE e.kind = 'task_created' AND e.task_id = task.id
+      ORDER BY e.at DESC, e.id DESC LIMIT 1)
+    AND p.id <> task.id AND p.created_at < task.created_at);
+
+-- A worktree's added_by is the actor of the newest worktree_added event
+-- with its member row's task_id and its repo_name; NULL when there's none.
+-- The user is {"kind":"user"}. An agent is {"kind":"agent"} with its pane
+-- and its task_id: the event's own task_id when the agent was the task's
+-- own (actor_task = task), otherwise the task it acted from. The task it
+-- acted from can still be the event's own: actor_task is the agent's
+-- session's tmux name, which can differ from its task's name, and its pane
+-- can be in the task's own session. NULLIF leaves task_id out then. So the
+-- rule "only ones its task's agents added" (an agent's, whose task_id is
+-- the worktree's task) allows exactly the worktrees today's rule
+-- (actor_task = task) allows. json_patch adds no key whose value is NULL,
+-- so keys with no value are left out.
+UPDATE worktree SET added_by = (
+  SELECT CASE e.actor
+    WHEN 'user' THEN json_object('kind', 'user')
+    WHEN 'agent' THEN json_patch(json_object('kind', 'agent'), json_object(
+      'task_id', CASE WHEN e.actor_task = e.task THEN e.task_id ELSE NULLIF(a.task_id, e.task_id) END,
+      'pane', e.actor_pane))
+    END
+  FROM task_member m
+  JOIN event e ON e.kind = 'worktree_added' AND e.task_id = m.task_id AND e.repo = worktree.repo_name
+  LEFT JOIN acting_task a ON a.event_id = e.id
+  WHERE m.worktree_id = worktree.id
+  ORDER BY e.at DESC, e.id DESC LIMIT 1);
+
+DROP TABLE acting_task;
+`},
 }

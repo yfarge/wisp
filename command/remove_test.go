@@ -1,6 +1,8 @@
 package command
 
 import (
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,15 +92,106 @@ func openTestStore(t *testing.T) *sqlite.Store {
 }
 
 // addTaskWorktree records a worktree in the task called name, in a folder
-// of its own.
+// of its own, added by you.
 func addTaskWorktree(t *testing.T, st *sqlite.Store, repo, name string) *task.Worktree {
+	t.Helper()
+	return addTaskWorktreeBy(t, st, repo, name, actor.Actor{Kind: actor.User})
+}
+
+// addTaskWorktreeBy is addTaskWorktree, added by by.
+func addTaskWorktreeBy(t *testing.T, st *sqlite.Store, repo, name string, by actor.Actor) *task.Worktree {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "tasks", name)
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(dir, repo)}
-	if err := addRecords(st, w, dir); err != nil {
+	if err := addRecords(st, w, dir, by); err != nil {
 		t.Fatal(err)
 	}
 	return w
+}
+
+// agentOf is an agent acting from w's task.
+func agentOf(w *task.Worktree) actor.Actor {
+	return actor.Actor{Kind: actor.Agent, Task: w.TaskName, TaskID: string(w.TaskID)}
+}
+
+// parentOf is a task's parent_id, "" when NULL.
+func parentOf(t *testing.T, st *sqlite.Store, taskID task.ID) string {
+	t.Helper()
+	var parent sql.NullString
+	if err := st.DB.QueryRow(`SELECT parent_id FROM task WHERE id = ?`, taskID).Scan(&parent); err != nil {
+		t.Fatal(err)
+	}
+	return parent.String
+}
+
+// rowsOf is every row a query reads, as text, to compare before and after.
+func rowsOf(t *testing.T, st *sqlite.Store, query string, args ...any) string {
+	t.Helper()
+	rows, err := st.DB.Query(query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			t.Fatal(err)
+		}
+		for i, v := range vals {
+			if b, ok := v.([]byte); ok {
+				vals[i] = string(b)
+			}
+		}
+		out = append(out, fmt.Sprint(vals...))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(out, "\n")
+}
+
+// Removing a parent's last worktree removes the parent; its sub tasks stay
+// as they were, with no parent, and their own sub tasks stay theirs.
+func TestRemovingAParentLeavesItsSubTasks(t *testing.T) {
+	st := openTestStore(t)
+	p := addTaskWorktree(t, st, "backend", "P")
+	c := addTaskWorktreeBy(t, st, "backend", "C", agentOf(p))
+	d := addTaskWorktreeBy(t, st, "backend", "D", agentOf(c))
+	kept := func() string {
+		t.Helper()
+		return rowsOf(t, st, `SELECT * FROM worktree WHERE id IN (?, ?) ORDER BY id`, c.ID, d.ID) + "\n" +
+			rowsOf(t, st, `SELECT * FROM task_member WHERE task_id IN (?, ?) ORDER BY task_id`, c.TaskID, d.TaskID) + "\n" +
+			rowsOf(t, st, `SELECT * FROM session WHERE id IN (?, ?) ORDER BY id`, c.TaskID, d.TaskID)
+	}
+	before := kept()
+	if parentOf(t, st, c.TaskID) != string(p.TaskID) || parentOf(t, st, d.TaskID) != string(c.TaskID) {
+		t.Fatalf("parents before: C's %q, D's %q; want P's, C's", parentOf(t, st, c.TaskID), parentOf(t, st, d.TaskID))
+	}
+
+	if err := deleteRecords(st, p); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, st, `SELECT COUNT(*) FROM task WHERE id = ?`, p.TaskID); n != 0 {
+		t.Errorf("P is still there")
+	}
+	if got := parentOf(t, st, c.TaskID); got != "" {
+		t.Errorf("C's parent = %q, want none", got)
+	}
+	if got := parentOf(t, st, d.TaskID); got != string(c.TaskID) {
+		t.Errorf("D's parent = %q, want C's, %q", got, c.TaskID)
+	}
+	if after := kept(); after != before {
+		t.Errorf("C's and D's worktree, member and session rows changed:\n%s\nwant\n%s", after, before)
+	}
 }
 
 func TestRemovingTheLastWorktreeFreesThePortBlock(t *testing.T) {
@@ -123,7 +216,7 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	dir := filepath.Dir(a.Path)
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
-	if err := addRecords(st, b, dir); err != nil {
+	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID.Qid(), Label: a.Qualified(), Path: a.Path}); err != nil {
@@ -152,7 +245,7 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	dir := filepath.Dir(a.Path)
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
-	if err := addRecords(st, b, dir); err != nil {
+	if err := addRecords(st, b, dir, actor.Actor{Kind: actor.User}); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []*task.Worktree{a, b} {

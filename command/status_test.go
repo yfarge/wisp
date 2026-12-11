@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
@@ -667,7 +668,7 @@ func TestTouchTaskTouchesOnlyItsMembers(t *testing.T) {
 	st := openTestStore(t)
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(a.Folder, "frontend")}
-	if err := addRecords(st, b, a.Folder); err != nil {
+	if err := addRecords(st, b, a.Folder, actor.Actor{Kind: actor.User}); err != nil {
 		t.Fatal(err)
 	}
 	addTaskWorktree(t, st, "backend", "ENG-2")

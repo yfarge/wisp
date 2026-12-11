@@ -50,7 +50,7 @@ func TestCreateInTaskSaysWhenItMadeTheTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskID, newTask, err := task.CreateInTask(tx, "ENG-1", "/tmp/worktrees/ENG-1", time.Now())
+	taskID, newTask, err := task.CreateInTask(tx, "ENG-1", "/tmp/worktrees/ENG-1", time.Now(), "")
 	if _, perr := qid.ParseOf[qid.Task](string(taskID)); err != nil || !newTask || perr != nil {
 		t.Errorf("the first repo: %q, newTask = %v, %v; want a new task", taskID, newTask, err)
 	}
@@ -59,7 +59,7 @@ func TestCreateInTaskSaysWhenItMadeTheTask(t *testing.T) {
 	}
 
 	b := mustAdd(t, st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
-	taskID, newTask, err = task.CreateInTask(st.DB, "ENG-1", "/tmp/worktrees/ENG-1", time.Now())
+	taskID, newTask, err = task.CreateInTask(st.DB, "ENG-1", "/tmp/worktrees/ENG-1", time.Now(), "")
 	if err != nil || newTask || taskID != b.TaskID {
 		t.Errorf("the second repo: %q, newTask = %v, %v; want %q, false", taskID, newTask, err, b.TaskID)
 	}
@@ -93,7 +93,7 @@ func TestCreateInTaskRefusesASessionThatIsntATask(t *testing.T) {
 	if _, err := st.DB.Exec("UPDATE task SET name = 'ENG-1' WHERE id = ?", w.TaskID); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := task.CreateInTask(st.DB, "ENG-1", "/tmp/worktrees/ENG-1", w.CreatedAt)
+	_, _, err := task.CreateInTask(st.DB, "ENG-1", "/tmp/worktrees/ENG-1", w.CreatedAt, "")
 	if err == nil || err.Error() != "a session called 'ENG-1' exists and isn't a task" {
 		t.Errorf("err = %v, want a refusal", err)
 	}

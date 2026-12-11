@@ -594,7 +594,7 @@ func TestOpeningAt15BacksUpBefore16(t *testing.T) {
 	execAll(t, st, "INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'ENG-1', '/t/a', '2026-12-08T10:00:00.123456789Z')")
 	st.Close()
 
-	st, err := Open(p)
+	st, err := openAtPath(p, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -612,5 +612,38 @@ func TestOpeningAt15BacksUpBefore16(t *testing.T) {
 	var id string
 	if err := old.DB.QueryRow("SELECT id FROM task").Scan(&id); err != nil || id != "k7wq2m3x" {
 		t.Errorf("the backup's task id = %q, %v; want k7wq2m3x", id, err)
+	}
+}
+
+// Opening a database at 16 keeps it as it was in wisp-before-17.db, the
+// rollback to the build before.
+func TestOpeningAt16BacksUpBefore17(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 16)
+	const task = "qid::task:01a25518-857b-77ed-8d33-7757ed0d3377"
+	execAll(t, st, "INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('"+task+"', 'k7wq2m3x', 'ENG-1', '/t/a', '2026-12-08T10:00:00.123456789Z')")
+	st.Close()
+
+	st, err := openAtPath(p, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	before := filepath.Join(BackupDir(p), "wisp-before-17.db")
+	if n, _ := schemaOf(t, before); n != 16 {
+		t.Errorf("wisp-before-17.db is at migration %d, want 16", n)
+	}
+	old, err := openAtPath(before, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var id string
+	if err := old.DB.QueryRow("SELECT id FROM task").Scan(&id); err != nil || id != task {
+		t.Errorf("the backup's task id = %q, %v; want %s", id, err, task)
+	}
+	if columnExists(old, "task", "parent_id") {
+		t.Error("the backup's task has parent_id, want the table as it was at 16")
 	}
 }

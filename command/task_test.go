@@ -1,6 +1,7 @@
 package command
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,9 +11,11 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -190,7 +193,7 @@ func TestAddingASecondRepoKeepsTheTasksOneSession(t *testing.T) {
 	defer st.Close()
 	members := taskMembers()
 	for _, w := range members {
-		if err := addRecords(st, w, w.Folder); err != nil {
+		if err := addRecords(st, w, w.Folder, actor.Actor{Kind: actor.User}); err != nil {
 			t.Fatalf("adding %s: %v", w.RepoName, err)
 		}
 	}
@@ -216,7 +219,7 @@ func countRows(t *testing.T, st *sqlite.Store, query string, args ...any) int {
 func TestAddRecordsWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
 	st := openTestStore(t)
 	w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/ENG-1/backend", CreatedAt: time.Now().UTC()}
-	if err := addRecords(st, w, "/wt/ENG-1"); err != nil {
+	if err := addRecords(st, w, "/wt/ENG-1", actor.Actor{Kind: actor.User}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := qid.ParseOf[qid.Worktree](string(w.ID)); err != nil || w.TaskName != "ENG-1" || w.Folder != "/wt/ENG-1" || !w.InTask {
@@ -259,7 +262,7 @@ func TestTwoAddsIntoANewTaskAtOnceMakeOneTask(t *testing.T) {
 				defer wg.Done()
 				w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(folder, repo), CreatedAt: time.Now().UTC()}
 				<-start
-				errs[i] = addRecords(stores[i], w, folder)
+				errs[i] = addRecords(stores[i], w, folder, actor.Actor{Kind: actor.User})
 			}()
 		}
 		close(start)
@@ -289,7 +292,7 @@ func TestSetTaskArchivedSetsEveryMemberAndNoOther(t *testing.T) {
 	st := openTestStore(t)
 	a := addTaskWorktree(t, st, "backend", "ENG-1")
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(a.Folder, "frontend")}
-	if err := addRecords(st, b, a.Folder); err != nil {
+	if err := addRecords(st, b, a.Folder, actor.Actor{Kind: actor.User}); err != nil {
 		t.Fatal(err)
 	}
 	other := addTaskWorktree(t, st, "backend", "ENG-2")
@@ -319,5 +322,71 @@ func TestSetTaskArchivedSetsEveryMemberAndNoOther(t *testing.T) {
 	}
 	if got := archived(); got != "" {
 		t.Errorf("archived after bringing it back: %q, want none", got)
+	}
+}
+
+// addedByOf is a worktree's added_by as stored, "" when NULL.
+func addedByOf(t *testing.T, st *sqlite.Store, w *task.Worktree) string {
+	t.Helper()
+	var by sql.NullString
+	if err := st.DB.QueryRow(`SELECT added_by FROM worktree WHERE id = ?`, w.ID).Scan(&by); err != nil {
+		t.Fatal(err)
+	}
+	return by.String
+}
+
+func TestAnAgentsNewTaskIsItsSubTask(t *testing.T) {
+	st := openTestStore(t)
+	p := addTaskWorktree(t, st, "backend", "P")
+	c := addTaskWorktreeBy(t, st, "backend", "C", agentOf(p))
+	if got := parentOf(t, st, c.TaskID); got != string(p.TaskID) {
+		t.Errorf("C's parent = %q, want P's, %q", got, p.TaskID)
+	}
+	if got, want := addedByOf(t, st, c), `{"kind":"agent","task_id":"`+string(p.TaskID)+`"}`; got != want {
+		t.Errorf("C's worktree's added_by = %s, want %s", got, want)
+	}
+	if c.AddedBy != (worktree.AddedBy{Kind: actor.Agent, TaskID: string(p.TaskID)}) {
+		t.Errorf("C's worktree's AddedBy = %+v, want P's agent's", c.AddedBy)
+	}
+}
+
+// Your wisp add, typed in a task's pane, makes a top-level task.
+func TestYourNewTaskHasNoParent(t *testing.T) {
+	st := openTestStore(t)
+	p := addTaskWorktree(t, st, "backend", "P")
+	you := actor.Actor{Kind: actor.User, Task: "P", TaskID: string(p.TaskID), Pane: fakePane(1)}
+	c := addTaskWorktreeBy(t, st, "backend", "C", you)
+	if got := parentOf(t, st, c.TaskID); got != "" {
+		t.Errorf("C's parent = %q, want none", got)
+	}
+	if got, want := addedByOf(t, st, c), `{"kind":"user"}`; got != want {
+		t.Errorf("C's worktree's added_by = %s, want %s", got, want)
+	}
+}
+
+// Adding a repo to a task never changes its parent, whoever adds it.
+func TestAddingARepoKeepsTheTasksParent(t *testing.T) {
+	st := openTestStore(t)
+	p := addTaskWorktree(t, st, "backend", "P")
+	q := addTaskWorktree(t, st, "backend", "Q")
+	c := addTaskWorktreeBy(t, st, "backend", "C", agentOf(p))
+	for _, c2 := range []struct {
+		repo string
+		by   actor.Actor
+	}{
+		{"frontend", actor.Actor{Kind: actor.User}},
+		{"api", agentOf(c)},
+		{"web", agentOf(q)},
+	} {
+		w := &task.Worktree{Name: "C", Repo: "github.com/acme/" + c2.repo, RepoName: c2.repo, Path: filepath.Join(c.Folder, c2.repo)}
+		if err := addRecords(st, w, c.Folder, c2.by); err != nil {
+			t.Fatal(err)
+		}
+		if w.TaskID != c.TaskID {
+			t.Fatalf("add C --repos %s made task %s, want C's, %s", c2.repo, w.TaskID, c.TaskID)
+		}
+		if got := parentOf(t, st, c.TaskID); got != string(p.TaskID) {
+			t.Errorf("after add C --repos %s by %+v: C's parent = %q, want P's, %q", c2.repo, c2.by, got, p.TaskID)
+		}
 	}
 }

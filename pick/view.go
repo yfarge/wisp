@@ -78,9 +78,9 @@ func (m *Model) listWidth() int {
 		if r.it == nil {
 			continue
 		}
-		need = max(need, lipgloss.Width(r.it.Key)+9) // icon, name, age
+		need = max(need, lipgloss.Width(r.it.Key)+9+2*r.depth) // icon, indent, name, age
 		if text, _ := aboutOrFallback(r.it); text != "" {
-			need = max(need, lipgloss.Width(oneLine(text))+4) // indent, outcome
+			need = max(need, lipgloss.Width(oneLine(text))+4+2*r.depth) // indent, outcome
 		}
 	}
 	return max(lw, min(need, m.w/2))
@@ -131,16 +131,17 @@ func (m *Model) viewList(lw, h int) string {
 			}
 			// The age is padded before it's styled, so colour codes can't
 			// shift its column.
-			line = fmt.Sprintf(" %s %s %s", ico, pad(name, lw-9), dim.Render(fmt.Sprintf("%4s", when)))
+			indent := strings.Repeat("  ", r.depth)
+			line = fmt.Sprintf(" %s %s%s %s", ico, indent, pad(name, lw-9-2*r.depth), dim.Render(fmt.Sprintf("%4s", when)))
 			// The outcome (or, with none, the first agent's title) is a
 			// second line under the name, so a long name doesn't crowd
 			// it out. A row with neither stays one line.
 			if text, dimmed := aboutOrFallback(it); text != "" {
-				text = trunc(oneLine(text), lw-4)
+				text = trunc(oneLine(text), lw-4-2*r.depth)
 				if dimmed {
 					text = dim.Render(text)
 				}
-				second = "   " + text
+				second = "   " + indent + text
 			}
 		}
 		if i == sel {

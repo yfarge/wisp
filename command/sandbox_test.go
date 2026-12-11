@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +29,7 @@ var (
 	wispBin   string
 	buildErr  error
 	sockSeq   atomic.Int32
+	agentRuns atomic.Int32 // numbers asAgentIn's runs
 )
 
 func TestMain(m *testing.M) {
@@ -232,6 +235,57 @@ func (s *sandbox) typeIn(pane, command string) {
 	s.t.Helper()
 	s.tmux("send-keys", "-t", pane, "-l", command)
 	s.tmux("send-keys", "-t", pane, "Enter")
+}
+
+// agentShell is a config whose agent window is a shell (sh stands in for
+// the agent), so asAgentIn can type into it, and a shell window.
+const agentShell = "[restore]\nallow = [\"sh\"]\n" +
+	"[[windows]]\nname = \"agent\"\ncommand = \"sh\"\n" +
+	"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"
+
+// asAgentIn runs wisp args… as an agent in pane runs it: typed into the
+// pane, which must be a shell, with CLAUDECODE=1 and then env's VAR=value
+// pairs set for it. So it runs in the pane's folder (an agent window opens
+// at its task's folder), under the pane's own processes. It waits for the
+// command with tmux wait-for, and gives its output, and an error when it
+// exits non-zero. When the wait times out it fails the test with what the
+// pane shows.
+func (s *sandbox) asAgentIn(pane string, env []string, args ...string) (string, error) {
+	s.t.Helper()
+	n := agentRuns.Add(1)
+	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
+	channel := fmt.Sprintf("wisp-agent-%d", n)
+	words := []string{"env", "CLAUDECODE=1"}
+	for _, w := range slices.Concat(env, []string{s.bin}, args) {
+		words = append(words, shellQuote(w))
+	}
+	s.typeIn(pane, fmt.Sprintf("%s >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
+		strings.Join(words, " "), shellQuote(outFile), shellQuote(codeFile), shellQuote(s.sock), channel))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	wait := exec.CommandContext(ctx, "tmux", "-L", s.sock, "wait-for", channel)
+	wait.Env = s.env
+	if err := wait.Run(); err != nil {
+		// What the pane shows says why: the command still running, or the
+		// shell's error.
+		screen, cerr := s.try(s.home, "tmux", "-L", s.sock, "capture-pane", "-p", "-t", pane)
+		if cerr != nil {
+			screen = "(capturing the pane: " + cerr.Error() + ")"
+		}
+		s.t.Fatalf("waiting for wisp %v in %s: %v\nthe pane shows:\n%s", args, pane, err, screen)
+	}
+	out, err := os.ReadFile(outFile)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	code, err := os.ReadFile(codeFile)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if c := strings.TrimSpace(string(code)); c != "0" {
+		return strings.TrimSpace(string(out)), fmt.Errorf("exit status %s", c)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func (s *sandbox) waitFor(what string, ok func() bool) {

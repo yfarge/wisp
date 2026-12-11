@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"wisp/lib/domain-task/task/internal/db"
 	"wisp/lib/gateway/sqlite"
@@ -17,6 +18,10 @@ type Task struct {
 	Folder string
 	Number int    // WISP_NUMBER, from port_block; 0 until the first setup
 	About  string // the one-line outcome; empty until set
+
+	ParentID   ID        // the task this one was made under; "" for none
+	DoneReason string    // why it is marked ready to remove; "" when not marked
+	DoneAt     time.Time // when it was marked; zero when not marked
 }
 
 // GetTask reads a task by its id. The number is read from ports' table,
@@ -78,4 +83,44 @@ func ByDisplayID(q sqlite.Tx, displayID string) (ID, error) {
 		return "", nil
 	}
 	return ID(id), err
+}
+
+// Parents maps each task that has a parent to it. A task with none is left
+// out.
+func Parents(q sqlite.Tx) (map[ID]ID, error) {
+	rows, err := db.New(q).TaskParents(background)
+	if err != nil {
+		return nil, err
+	}
+	out := map[ID]ID{}
+	for _, r := range rows {
+		out[ID(r.ID)] = ID(sqlite.Text(r.ParentID))
+	}
+	return out, nil
+}
+
+// Exists reports whether id names a task.
+func Exists(q sqlite.Tx, id ID) (bool, error) {
+	n, err := db.New(q).TaskExists(background, string(id))
+	return n > 0, err
+}
+
+// All reads every task, by id, with its number.
+func All(q sqlite.Tx) (map[ID]Task, error) { return readTasks(q, allTasks) }
+
+// SetDone marks a task ready to remove, with the reason and the time; a
+// zero time is now. An empty reason clears the mark, and the time with it.
+// An id that names no task is an error.
+func SetDone(tx sqlite.Execer, id ID, reason string, at time.Time) error {
+	switch {
+	case reason == "":
+		at = time.Time{}
+	case at.IsZero():
+		at = time.Now()
+	}
+	n, err := db.New(tx).SetDone(background, doneParams(id, reason, at))
+	if err == nil && n == 0 {
+		err = fmt.Errorf("no task with id %s: %w", id, sql.ErrNoRows)
+	}
+	return err
 }

@@ -3,12 +3,14 @@ package command
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
 	"wisp/lib/domain-agent/agent"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
+	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
@@ -42,6 +44,7 @@ func RunInfo(args []string) {
 	if t.Task.About != "" {
 		row("about", t.Task.About)
 	}
+	parentAndSubTaskRows(st, t.Task, row)
 	if t.Task.Folder != "" {
 		row("folder", t.Task.Folder)
 	}
@@ -88,6 +91,34 @@ func RunInfo(args []string) {
 		for _, a := range agents {
 			row("agent", a)
 		}
+	}
+}
+
+// parentAndSubTaskRows shows the task a task was made under, and the tasks
+// made directly under it, by name. A read that fails is reported on stderr,
+// and info goes on without these rows.
+func parentAndSubTaskRows(st *sqlite.Store, t *task.Task, row func(k, v string)) {
+	all, err := task.All(st.DB)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: reading sub tasks: %v\n", err)
+		return
+	}
+	parents := map[task.ID]task.ID{}
+	for id, x := range all {
+		if x.ParentID != "" {
+			parents[id] = x.ParentID
+		}
+	}
+	if p, ok := all[t.ParentID]; ok {
+		row("parent", p.Name)
+	}
+	var names []string
+	for _, id := range subtasks.Children(parents, t.ID) {
+		names = append(names, all[id].Name)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		row("sub task", n)
 	}
 }
 

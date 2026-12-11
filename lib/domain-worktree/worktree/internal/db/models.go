@@ -20,4 +20,5 @@ type Worktree struct {
 	Missing        bool
 	CreatedAt      string
 	LastActivityAt sql.NullString
+	AddedBy        sql.NullString
 }

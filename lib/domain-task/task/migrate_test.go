@@ -21,7 +21,7 @@ func TestSetMigrateNameStoresAnEmptyNameAsText(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	id := qidtest.ID[qid.Task](1)
-	if err := db.New(st.DB).InsertTask(background, insertParams(id, "ENG-1", "/tasks/ENG-1", time.Now())); err != nil {
+	if err := db.New(st.DB).InsertTask(background, insertParams(id, "ENG-1", "/tasks/ENG-1", time.Now(), "")); err != nil {
 		t.Fatal(err)
 	}
 	if err := SetMigrateName(st, id, ""); err != nil {

@@ -107,7 +107,7 @@ LEFT JOIN pane_status ps ON ps.pane_id = p.id
 LEFT JOIN setup_pane sp ON sp.pane_id = p.id
 WHERE p.id = sqlc.arg(id);
 
--- One pane by its tmux %N (no index on tmux_pane yet: it scans pane, as before). Same as PaneByID otherwise; the lowest rowid wins if two panes share it, as Panes did.
+-- One pane by its tmux %N, through the pane_tmux_pane index. Same as PaneByID otherwise; the lowest rowid wins if two panes share it, as Panes did.
 -- name: PaneByTmuxPane :one
 WITH setup_pane AS (
   SELECT pane_id, MAX(id) AS run_id FROM setup_run

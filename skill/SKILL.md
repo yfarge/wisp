@@ -72,7 +72,7 @@ Added by mistake: `wisp remove <task>/<repo>`. It works only for a worktree you 
 1. Name it after the Linear ticket if there is one, else a short slug. It can't be an existing task's name or a repo's.
 2. Write a brief to a file: what you found, where, what done looks like. Its first line becomes the new task's outcome line, so write it in the shape above.
 3. `wisp add <name> --repos <repo> --brief <file>`. The new task's agent starts on the brief, saved as `BRIEF.md` in its folder.
-4. Say in your reply that you started it, and why it's separate.
+4. Say in your reply that you started it, and why it's separate. wisp records it as a sub task of your task: your `wisp info` lists it, and it stays when your task is removed.
 
 If you can't tell which it is, ask the user.
 

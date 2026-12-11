@@ -36,12 +36,13 @@ type Worktree struct {
 	CreatedAt    time.Time
 	Archived     bool
 	Adopted      bool
-	Missing      bool      // its worktree folder is gone
-	Number       int       // WISP_NUMBER, given at first setup; 0 until then
-	LastActivity time.Time // the last status change or focus in its session
-	TaskName     string    // its task's name, which its tmux session is named after
-	Folder       string    // its task's folder (the worktree itself in the old layout)
-	InTask       bool      // false only for a record from the old layout, its own session
+	Missing      bool             // its worktree folder is gone
+	Number       int              // WISP_NUMBER, given at first setup; 0 until then
+	LastActivity time.Time        // the last status change or focus in its session
+	TaskName     string           // its task's name, which its tmux session is named after
+	Folder       string           // its task's folder (the worktree itself in the old layout)
+	InTask       bool             // false only for a record from the old layout, its own session
+	AddedBy      worktree.AddedBy // who added the worktree; zero when not known
 }
 
 // Qualified is the name that always works: repo/name.
@@ -80,7 +81,7 @@ func (w *Worktree) WorktreeRow() worktree.Worktree {
 	return worktree.Worktree{
 		ID: w.ID, Repo: w.Repo, RepoName: w.RepoName, Name: w.Name, Path: w.Path,
 		CreatedAt: w.CreatedAt, LastActivity: w.LastActivity,
-		Archived: w.Archived, Adopted: w.Adopted, Missing: w.Missing,
+		Archived: w.Archived, Adopted: w.Adopted, Missing: w.Missing, AddedBy: w.AddedBy,
 	}
 }
 
@@ -93,7 +94,7 @@ func (w *Worktree) WorktreeRow() worktree.Worktree {
 // member row (members.Add) and the task's session in the same
 // transaction.
 func Create(tx sqlite.Execer, name, folder string, createdAt time.Time) (taskID ID, err error) {
-	taskID, err = insert(tx, name, folder, createdAt)
+	taskID, err = insert(tx, name, folder, createdAt, "")
 	if err != nil {
 		return "", fmt.Errorf("task '%s': %w", name, err)
 	}
@@ -102,9 +103,9 @@ func Create(tx sqlite.Execer, name, folder string, createdAt time.Time) (taskID 
 
 // insert records a task with a new qid of createdAt's time, and that qid's
 // display id.
-func insert(tx sqlite.Execer, name, folder string, createdAt time.Time) (ID, error) {
+func insert(tx sqlite.Execer, name, folder string, createdAt time.Time, parent ID) (ID, error) {
 	id := qid.NewOf[qid.Task](createdAt)
-	if err := db.New(tx).InsertTask(background, insertParams(id, name, folder, createdAt)); err != nil {
+	if err := db.New(tx).InsertTask(background, insertParams(id, name, folder, createdAt, parent)); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -115,11 +116,22 @@ func insert(tx sqlite.Execer, name, folder string, createdAt time.Time) (ID, err
 // caller's transaction. A task is as old as its first worktree: newTask
 // says it was made now, and the caller creates its session with it. The
 // caller records the worktree and its member row in the same transaction.
-func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time) (taskID ID, newTask bool, err error) {
+// parent ("" for none) is recorded only when the task is made now; a parent
+// that isn't a task is an error.
+func CreateInTask(tx sqlite.Tx, name, folder string, createdAt time.Time, parent ID) (taskID ID, newTask bool, err error) {
 	r, err := db.New(tx).TaskNamed(background, name)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		taskID, err = insert(tx, name, folder, createdAt)
+		if parent != "" {
+			ok, err := Exists(tx, parent)
+			if err != nil {
+				return "", false, err
+			}
+			if !ok {
+				return "", false, fmt.Errorf("parent task %q doesn't exist", parent)
+			}
+		}
+		taskID, err = insert(tx, name, folder, createdAt, parent)
 		if err != nil {
 			return "", false, err
 		}
@@ -185,7 +197,7 @@ func inTask(r worktree.Worktree, t Task) *Worktree {
 		ID: r.ID, TaskID: t.ID, Name: r.Name, Repo: r.Repo, RepoName: r.RepoName, Path: r.Path,
 		CreatedAt: r.CreatedAt, Archived: r.Archived, Adopted: r.Adopted, Missing: r.Missing,
 		Number: t.Number, LastActivity: r.LastActivity,
-		TaskName: t.Name, Folder: t.Folder, InTask: t.Folder != r.Path,
+		TaskName: t.Name, Folder: t.Folder, InTask: t.Folder != r.Path, AddedBy: r.AddedBy,
 	}
 }
 

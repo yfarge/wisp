@@ -27,10 +27,10 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 Upgrading: the new binary migrates the state database the first time it opens it, and any running agent's status hook opens it within seconds. Install when no `wisp migrate` or `wisp setup` is running. Before it applies a migration, `wisp` copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
 
 ```bash
-wisp db restore ~/.local/state/wisp/backups/wisp-before-16.db
+wisp db restore ~/.local/state/wisp/backups/wisp-before-17.db
 ```
 
-Anything recorded after the migration is lost: the copy is the database as it was before. After restoring, restart tmux: panes rebuilt after the upgrade carry qids the previous build can't match, and its check would end their agents. `wisp resume` re-tags the session only. The copy is written only once: after a rollback and a second upgrade, `wisp-before-16.db` is still the first copy.
+Anything recorded after the migration is lost: the copy is the database as it was before. After restoring, restart tmux: panes rebuilt after the upgrade carry qids the previous build can't match, and its check would end their agents. `wisp resume` re-tags the session only. The copy is written only once: after a rollback and a second upgrade, `wisp-before-17.db` is still the first copy.
 
 To see which migrations a database has, read `migration` (a database no wisp has migrated past 8 keeps them in `migrations`):
 
@@ -124,11 +124,15 @@ A task is work under one name, in one repo or several. `wisp add ENG-1` makes on
 
 `wisp add ENG-1` from another repo, such as `tools`, adds that repo to the task, and to its session if it's running. `wisp archive`, `wisp resume` and `wisp rename` take the task's name and act on the whole task; `wisp setup` and `wisp info` take the task, or one repo's worktree, such as `ENG-1/backend`. In the picker, a task is one row: `a` and `x` act on the whole task, `s` reruns setup for its repos whose setup failed or is stale, and `c` makes a new task with its first repo. `wisp remove ENG-1` removes every repo and the folder; `wisp remove ENG-1/frontend` removes one repo and closes only its windows, and removing the last repo removes the task.
 
+When an agent starts a task with `wisp add` from inside one, the new task is a **sub task** of the agent's task, and `wisp info` shows each as the other's `parent` and `sub task`. A sub task outlives its parent: removing the parent leaves its sub tasks as tasks of their own. A task you start yourself has no parent. A worktree records who added it, the user or an agent and the task it acted from (`worktree.added_by`).
+
 `wisp rename ENG-1 ENG-2` moves the task folder, or a lone task's worktree, and renames the session and the records. With `--branch`, it also renames each branch still called `ENG-1`. It checks every collision (names, folder, branches, sessions) before changing anything. The session must be stopped (`wisp archive` first) because its agents and servers hold the old paths. Agents resume in their conversations afterwards: `wisp` links Claude's conversation folder for the new path to the old one. The `after-worktree-rename` hook gets `WISP_OLD_NAME`, to rename what's named after the worktree.
 
 ### The picker
 
 `prefix + s` shows every task grouped by status: *needs you*, *done*, *working*, *idle*. On the right are the selected task's agents, each with its title, what it waits on, and its recap or last exchange.
+
+A sub task is nested, indented under its parent, while both are running and not archived. A parent and the sub tasks nested under it sit in the section of the most urgent of them. A sub task whose parent has no session, or is archived or gone, is a row of its own, and so is one whose parent `/` filters out.
 
 - `enter` switches, or starts a task with no session.
 - `→` moves into the agents, and `enter` there goes straight to that agent's window.

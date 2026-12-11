@@ -117,16 +117,3 @@ func (q *Queries) RegisterPane(ctx context.Context, arg RegisterPaneParams) erro
 	)
 	return err
 }
-
-const sessionNameOfPane = `-- name: SessionNameOfPane :one
-SELECT s.tmux_name FROM pane p JOIN session s ON s.id = p.session_id WHERE p.id = ?1
-`
-
-// The tmux name of the session a pane is in. Reads session beside pane, until
-// the composer reads across owners (stage 5).
-func (q *Queries) SessionNameOfPane(ctx context.Context, id string) (string, error) {
-	row := q.db.QueryRowContext(ctx, sessionNameOfPane, id)
-	var tmux_name string
-	err := row.Scan(&tmux_name)
-	return tmux_name, err
-}

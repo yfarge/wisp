@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -64,7 +65,7 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID task.ID, folder string) 
 	folder = filepath.Join(t.TempDir(), "ENG-1")
 	w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend",
 		Path: filepath.Join(folder, "backend"), CreatedAt: time.Now().UTC()}
-	if err := addRecords(st, w, folder); err != nil {
+	if err := addRecords(st, w, folder, actor.Actor{Kind: actor.User}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := snapshot.Save(st, w.TaskID.Qid(), snapshot.Snapshot{Windows: []snapshot.Window{{Name: "backend:terminal",

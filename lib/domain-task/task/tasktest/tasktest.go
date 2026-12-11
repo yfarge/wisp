@@ -18,7 +18,7 @@ import (
 // transaction. It fills in w.ID, TaskID, TaskName, Folder and InTask.
 func Add(st *sqlite.Store, w *task.Worktree, folder string) error {
 	return inTx(st, w, func(tx sqlite.Tx) (task.ID, error) {
-		taskID, _, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt)
+		taskID, _, err := task.CreateInTask(tx, w.Name, folder, w.CreatedAt, "")
 		return taskID, err
 	}, func(taskID task.ID) {
 		w.TaskID, w.TaskName, w.Folder, w.InTask = taskID, w.Name, folder, true
