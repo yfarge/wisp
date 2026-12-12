@@ -98,11 +98,15 @@ func (c *Client) Check(ctx context.Context, budget time.Duration) (wire.Version,
 	return v, nil
 }
 
-// Do sends one JSON request within budget and decodes the reply into out.
-// A 426 is a *SkewError; any other non-2xx reply is a *wire.Error.
+// Do sends one JSON request within budget and decodes the reply into out;
+// a budget of 0 has no cap, and waits for as long as ctx does. A 426 is a
+// *SkewError; any other non-2xx reply is a *wire.Error.
 func (c *Client) Do(ctx context.Context, budget time.Duration, method, path string, in, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
+	if budget > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
 
 	var body io.Reader
 	if in != nil {
