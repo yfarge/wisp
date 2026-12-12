@@ -253,7 +253,7 @@ The root `config` package, `taskhook` and `restore.go` sit above the domains, an
     | `folder` (the task goes) | checked | `task.RemoveFolder` (today's `removeTaskFolder`) | the folder is gone, or holds only other work | — |
     | `purge` | unchecked, best effort | `trash.StartPurge` | — | — |
 
-    `listeners` moves from before the trash to after the pivot: it can't be undone, so it waits until the remove can't be either.
+    `listeners` moves from before the trash to after the pivot: it can't be undone, so it waits until the remove can't be either. By then each worktree is in the trash, and a server started in one runs in its trash entry, so `listeners` matches the trash entries too: the one `trash:<repo>` gave, or, when a probe found the trash done, the entries `trash.EntriesOf` names for the worktree.
 20. **`migrate` plans the same seven activities for every task, and its pivot is `records`.**
 
     | Activity | Kind | Does | Probe | Undo |

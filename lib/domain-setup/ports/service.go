@@ -33,8 +33,9 @@ func FreeIn(ctx context.Context, tx sqlite.Execer, taskID qid.Qid) error {
 var listening = process.Listening
 
 // StopListeners stops the processes listening in number's block that run
-// in one of folders: the removed task's folder, and the removed worktree's
-// path for a worktree of the old layout. A process listening there that
+// in one of folders: the removed task's folder, each removed worktree's
+// path, and the trash entry each moved to, where a process started in the
+// worktree runs once it is in the trash. A process listening there that
 // runs anywhere else isn't the task's, so it keeps running, and a line on
 // stderr says so, naming the task taskName. A number of 0 or less is no
 // block: nothing is looked for. It checks task/remove on the task taskID;

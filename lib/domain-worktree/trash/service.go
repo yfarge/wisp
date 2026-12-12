@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"wisp/lib/common/errs"
@@ -49,7 +51,7 @@ func Worktree(ctx context.Context, taskID qid.Qid, w worktree.Worktree, name, tr
 	}
 	root := filepath.Dir(trashDir)
 	if worktree.Exists(w.Path) && paths.Inside(w.Path, root) {
-		entry, err := Trash(w.Path, trashDir, w.RepoName+"-"+w.Name, now)
+		entry, err := Trash(w.Path, trashDir, label(w), now)
 		if err == nil {
 			return entry, nil
 		}
@@ -70,6 +72,31 @@ func Worktree(ctx context.Context, taskID qid.Qid, w worktree.Worktree, name, tr
 		}
 	}
 	return "", nil
+}
+
+// label is what Worktree names w's trash entries by: <repo>-<name>.
+func label(w worktree.Worktree) string { return w.RepoName + "-" + w.Name }
+
+// stamp is what Trash puts after an entry's label and a dash: the time,
+// and -<n> when an entry of that second is there already.
+var stamp = regexp.MustCompile(`^\d{8}-\d{6}(-\d+)?$`)
+
+// EntriesOf are the entries in trashDir that Worktree would have made for
+// w, whether or not it made them: its label, then Trash's stamp. A
+// worktree of the same repo and name removed before has entries there
+// too, until the purge deletes them.
+func EntriesOf(trashDir string, w worktree.Worktree) []string {
+	entries, err := os.ReadDir(trashDir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if rest, ok := strings.CutPrefix(e.Name(), label(w)+"-"); ok && stamp.MatchString(rest) {
+			out = append(out, filepath.Join(trashDir, e.Name()))
+		}
+	}
+	return out
 }
 
 // StartPurge calls start, which starts a purge of the trashes dirs

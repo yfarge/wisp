@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -41,15 +42,23 @@ func TestRemovingARepoFromItsOwnWindowInATaskFinishes(t *testing.T) {
 	s.pane("ENG-1", "frontend:terminal")
 }
 
-func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
-	s := taskSandbox(t, "")
-	// Port 64002, well away from the blocks of real worktrees.
+// offRangeBlock gives ENG-1 the port block numbered 4400, ports
+// 64000–64009, well away from the blocks of real worktrees, so the test's
+// lsof never looks at them.
+func (s *sandbox) offRangeBlock() {
 	s.sql(`INSERT INTO port_block (task_id, number, assigned_at) SELECT id, 4400, '2026-12-01T00:00:00.000000000Z' FROM task WHERE name = 'ENG-1'`)
-	// The server listens until its stdin closes, so the test ends it
-	// without a signal. Only the goroutine below waits for it.
+}
+
+// listenOn starts a server listening on port 64002, in dir ("" for the
+// test's own folder), and gives a channel closed once it exits. It
+// listens until its stdin closes, so the test ends it without a signal.
+// Only the goroutine here waits for it.
+func listenOn(t *testing.T, dir string) <-chan struct{} {
+	t.Helper()
 	server := exec.Command("python3", "-c", `import socket,sys
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); sys.stdin.read()`)
+	server.Dir = dir
 	stdin, err := server.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +77,13 @@ s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); sys.stdin.rea
 	if _, err := stdout.Read(buf); err != nil {
 		t.Fatalf("the test server didn't start: %v", err)
 	}
+	return exited
+}
+
+func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
+	s := taskSandbox(t, "")
+	s.offRangeBlock()
+	exited := listenOn(t, "")
 
 	if out, err := s.wisp(s.home, "remove", "--force", "ENG-1/backend"); err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
@@ -76,6 +92,29 @@ s.bind(("127.0.0.1", 64002)); s.listen(); print("up", flush=True); sys.stdin.rea
 	case <-exited:
 		t.Error("removing backend stopped a server in the task's port block, which frontend still uses")
 	default:
+	}
+}
+
+// A server started in a worktree runs there still when the remove's
+// listeners step looks for it, though the worktree has moved into the
+// trash: removing the whole task stops it, and frees the block for the
+// next task.
+func TestRemovingATaskStopsAServerInItsWorktree(t *testing.T) {
+	s := taskSandbox(t, "")
+	s.offRangeBlock()
+	exited := listenOn(t, s.path("worktrees/ENG-1/backend"))
+
+	out, err := s.wisp(s.home, "remove", "--force", "ENG-1")
+	if err != nil {
+		t.Fatalf("wisp remove: %v\n%s", err, out)
+	}
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the server in ENG-1's backend worktree still runs after the remove:\n%s", out)
+	}
+	if strings.Contains(out, "left process") {
+		t.Errorf("the remove says it left the task's own server running:\n%s", out)
 	}
 }
 

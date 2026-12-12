@@ -6,11 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-platform-policy/check"
+	"wisp/lib/gateway/process"
 )
 
 var (
@@ -124,5 +127,52 @@ func TestStopListenersWithNoNumberLooksForNothing(t *testing.T) {
 	}
 	if looked {
 		t.Error("StopListeners looked for listeners for a task with no number")
+	}
+}
+
+// A real process's folder, as lsof reads it, is one listenersToStop
+// matches: this test's own process, which runs in a worktree for the
+// while. Once remove has moved the worktree into the trash, the process
+// runs in the trash entry, as lsof reads it: only the entry matches it,
+// not the worktree's old path nor the task's folder.
+func TestListenersToStopMatchesAProcessAsLsofSeesIt(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(dir, "tasks", "X")
+	wt := filepath.Join(folder, "backend")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(wt)
+	pid := os.Getpid()
+	cwds := func() map[int]string {
+		t.Helper()
+		out, err := process.Cwds([]string{strconv.Itoa(pid)})
+		if err != nil && strings.Contains(err.Error(), "executable file not found") {
+			t.Skip("no lsof")
+		}
+		if err != nil {
+			t.Fatalf("lsof: %v", err)
+		}
+		return process.ParseCwds(out)
+	}
+
+	if got := listenersToStop(cwds(), []string{folder, wt}); !slices.Equal(got, []int{pid}) {
+		t.Errorf("in the worktree: listenersToStop = %v, want [%d]", got, pid)
+	}
+	entry := filepath.Join(dir, "tasks", ".trash", "backend-X-20261211-090000")
+	if err := os.MkdirAll(filepath.Dir(entry), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(wt, entry); err != nil {
+		t.Fatal(err)
+	}
+	if got := listenersToStop(cwds(), []string{folder, wt}); got != nil {
+		t.Errorf("in the trash, by the old paths: listenersToStop = %v, want none", got)
+	}
+	if got := listenersToStop(cwds(), []string{folder, wt, entry}); !slices.Equal(got, []int{pid}) {
+		t.Errorf("in the trash, by its entry: listenersToStop = %v, want [%d]", got, pid)
 	}
 }

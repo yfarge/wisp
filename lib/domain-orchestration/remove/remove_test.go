@@ -620,3 +620,38 @@ func TestAnAgentRemovesItsSubTaskWhole(t *testing.T) {
 	}
 	r.kept(p, "backend")
 }
+
+// listeners looks for the task's servers in its folder, each worktree's
+// path, and each worktree's trash entry: by the time it runs, a server
+// started in a worktree runs in the entry trash moved it to. A trash step
+// a probe found done has no output: its entries are those in the trash
+// named for the worktree's repo and name, followed by trash's stamp.
+func TestListenersLookInTheTrashEntries(t *testing.T) {
+	r := newRig(t)
+	x := r.makeTask("X", "backend", "frontend")
+	in := r.input(x, "backend", "frontend")
+	backendEntry := filepath.Join(in.TrashDir, "backend-X-20261211-090000")
+	for _, name := range []string{"frontend-X-20261211-090001", "frontend-X-20261211-090001-2",
+		"frontend-X-2-20261211-090002", "frontend-Xy-20261211-090003", "backend-Y-20261211-090004"} {
+		if err := os.MkdirAll(filepath.Join(in.TrashDir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := json.Marshal(trashOutput{Entry: backendEntry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := activity.Call{Outputs: map[string]json.RawMessage{"trash:backend": out}}
+
+	got, err := listenerFolders(c, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{x.folder,
+		x.worktrees["backend"].Path, backendEntry,
+		x.worktrees["frontend"].Path, filepath.Join(in.TrashDir, "frontend-X-20261211-090001"),
+		filepath.Join(in.TrashDir, "frontend-X-20261211-090001-2")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("folders\n%q\nwant\n%q", got, want)
+	}
+}

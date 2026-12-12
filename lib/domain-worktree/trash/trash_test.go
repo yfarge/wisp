@@ -3,11 +3,13 @@ package trash
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git/gittest"
 )
 
@@ -318,5 +320,34 @@ func TestTrashRefusesAMainCheckout(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(clone, ".git", "HEAD")); err != nil {
 		t.Errorf("the repository moved: %v", err)
+	}
+}
+
+// EntriesOf finds the entries trash made for a worktree, the second one
+// of a second included, and none of another worktree whose name starts
+// the same.
+func TestEntriesOfFindsAWorktreesEntries(t *testing.T) {
+	dir := t.TempDir()
+	trash := filepath.Join(dir, ".trash")
+	var want []string
+	for _, label := range []string{"backend-X", "backend-X", "backend-X-2"} {
+		p := filepath.Join(dir, "plain")
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Trash(p, trash, label, trashNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if label == "backend-X" {
+			want = append(want, got)
+		}
+	}
+	got := EntriesOf(trash, worktree.Worktree{RepoName: "backend", Name: "X"})
+	if !slices.Equal(got, want) {
+		t.Errorf("EntriesOf = %q, want %q", got, want)
+	}
+	if got := EntriesOf(filepath.Join(dir, "none"), worktree.Worktree{RepoName: "backend", Name: "X"}); got != nil {
+		t.Errorf("EntriesOf with no trash = %q, want none", got)
 	}
 }

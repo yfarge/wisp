@@ -596,8 +596,9 @@ func records() activity.Def {
 
 // listeners stops the task's own servers listening in its port block, as
 // its last worktree goes (ports.StopListeners): those running in its
-// folder, or in a removed worktree's path in the old layout. Best effort,
-// and not undone: it comes after the pivot.
+// folder, in a removed worktree's path, or in the trash entry that
+// worktree moved to (listenerFolders), where a server started in it runs
+// by now. Best effort, and not undone: it comes after the pivot.
 func listeners() activity.Def {
 	return activity.Def{
 		Kind:       activity.Unchecked,
@@ -611,13 +612,36 @@ func listeners() activity.Def {
 			if err := mayRemove(ctx, in); err != nil {
 				return nil, err
 			}
-			folders := []string{in.Folder}
-			for _, t := range in.Targets {
-				folders = append(folders, t.Worktree.Path)
+			folders, err := listenerFolders(c, in)
+			if err != nil {
+				return nil, err
 			}
 			return nil, ports.StopListeners(ctx, in.TaskID.Qid(), in.Number, in.Task, folders)
 		},
 	}
+}
+
+// listenerFolders are the folders the task's own servers run in: its
+// folder, and each worktree's path and trash entry. The entry is the one
+// trash:<repo> gave; a trash step a probe found done gave none, so its
+// entries are those trash.EntriesOf finds for the worktree.
+func listenerFolders(c activity.Call, in Input) ([]string, error) {
+	folders := []string{in.Folder}
+	for _, t := range in.Targets {
+		folders = append(folders, t.Worktree.Path)
+		out, ok, err := outputOf[trashOutput](c, "trash:"+t.Worktree.RepoName)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			if out.Entry != "" {
+				folders = append(folders, out.Entry)
+			}
+			continue
+		}
+		folders = append(folders, trash.EntriesOf(in.TrashDir, t.Worktree)...)
+	}
+	return folders, nil
 }
 
 // folder deletes the task's folder as its last worktree goes

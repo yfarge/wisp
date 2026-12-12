@@ -74,7 +74,7 @@ wisp's command fills `Steps` (`command/add_steps.go`), each checking the policy 
 | `forget:<repo>` | checked | `worktree.Forget` | `worktree.Forgotten` | — |
 | `branch:<repo>` (`--delete-branch`) | checked, best effort | `worktree.DeleteBranch`, merged only; says what it deleted or kept | the branch is gone | — |
 | `logs:<repo>` | checked, best effort | `runs.RemoveLogFiles` | none of its setup files is there | — |
-| `listeners` (the task goes) | unchecked, best effort | `ports.StopListeners` | — | — |
+| `listeners` (the task goes) | unchecked, best effort | `ports.StopListeners`, for the servers running in the task's folder, a worktree's path, or the trash entry each worktree moved to (`trash:<repo>`'s output, or `trash.EntriesOf` when a probe found the trash done): a server started in a worktree runs in its entry by now | — | — |
 | `folder` (the task goes, not the old layout) | checked | `task.RemoveFolder`, inside the folder that holds the trash | the folder is gone | — |
 | `purge` | unchecked, best effort | `trash.StartPurge`, which calls `Steps.Purge` | — | — |
 | `records:<repo>` | local | `runs.DeleteRunsFor`, `task.DeleteRecords`, and for the last, `session.DeleteRecord` and `ports.FreeIn`; `worktree_removed`, and `task_removed` for the last; says `removed <address>` | — | — |
