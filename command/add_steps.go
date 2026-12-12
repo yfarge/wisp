@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,11 +37,11 @@ func addSteps(st *sqlite.Store, cfg *config.Config) add.Steps {
 	return add.Steps{
 		// Settings writes the task's Claude settings, then links its repos'
 		// skills, as the task's repos just changed.
-		Settings: func(ctx context.Context, taskID task.ID, folder string) error {
+		Settings: func(ctx context.Context, taskID task.ID, folder string, out io.Writer) error {
 			if err := policycheck.Check(ctx, "task", "add-repo", policycheck.Facts{Task: string(taskID)}); err != nil {
 				return err
 			}
-			writeTaskSettings(cfg, folder)
+			writeTaskSettings(cfg, folder, out)
 			members, err := task.Members(st, taskID)
 			if err != nil {
 				return err

@@ -114,7 +114,7 @@ func migrateSteps(st *sqlite.Store, cfg *config.Config) migrate.Steps {
 			if err := policycheck.CheckWhy(ctx, policycheck.Migrate, string(taskID)); err != nil {
 				return err
 			}
-			writeTaskSettings(cfg, folder)
+			writeTaskSettings(cfg, folder, os.Stderr)
 			if members, err := task.Members(st, taskID); err == nil {
 				linkTaskSkills(folder, members, true)
 			} else {

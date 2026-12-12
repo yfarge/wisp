@@ -100,7 +100,7 @@ func TestTaskSettingsReplaceALinkAndLeaveItsTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeTaskSettings(&config.Config{Task: config.Task{Settings: base}}, folder)
+	writeTaskSettings(&config.Config{Task: config.Task{Settings: base}}, folder, os.Stderr)
 
 	fi, err := os.Lstat(link)
 	if err != nil {

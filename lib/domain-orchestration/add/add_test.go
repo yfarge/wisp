@@ -1,10 +1,12 @@
 package add
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -60,6 +62,9 @@ type fakes struct {
 	names map[task.ID]string
 	// resuming is called as ResumeSession starts: what you do meanwhile.
 	resuming func()
+	// unwritable makes Settings write no file, warning on out as wisp's
+	// command does when it can't.
+	unwritable bool
 }
 
 func (f *fakes) call(ctx context.Context, format string, args ...any) error {
@@ -75,11 +80,15 @@ func (f *fakes) call(ctx context.Context, format string, args ...any) error {
 
 func (f *fakes) steps() Steps {
 	return Steps{
-		Settings: func(ctx context.Context, taskID task.ID, folder string) error {
+		Settings: func(ctx context.Context, taskID task.ID, folder string, out io.Writer) error {
 			if err := f.call(ctx, "settings"); err != nil {
 				return err
 			}
 			path := filepath.Join(folder, ".claude", "settings.json")
+			if f.unwritable {
+				fmt.Fprintf(out, "wisp: warning: writing %s: permission denied\n", path)
+				return nil
+			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return err
 			}
@@ -207,6 +216,7 @@ type rig struct {
 	f     *fakes
 	fail  func(workflow, activity string) error
 	sig   chan run.Signal
+	out   bytes.Buffer // the engine's and the steps' lines
 }
 
 func newRig(t *testing.T) *rig {
@@ -236,6 +246,7 @@ func (r *rig) engine() *run.Engine {
 		Scope:   scope,
 		Backoff: []time.Duration{},
 		Fail:    r.fail,
+		Out:     &r.out,
 	})
 }
 
@@ -440,6 +451,37 @@ func TestAddCompletes(t *testing.T) {
 	}
 	if !exists(filepath.Join(in.Folder, ".claude", "settings.json")) {
 		t.Error("no task settings")
+	}
+}
+
+// Settings that can't write the task's settings file warn, and the add
+// goes on: the task is made without them. An undo then finds no file of
+// wisp's to remove.
+func TestSettingsItCantWriteAreAWarning(t *testing.T) {
+	r := newRig(t)
+	r.f.unwritable = true
+	in := r.newTask("X", "backend")
+	file := filepath.Join(in.Folder, ".claude", "settings.json")
+
+	got, err := r.add(asUser, in)
+	if err != nil || got.State != run.Completed {
+		t.Fatalf("add = %v, state %s; want completed", err, got.State)
+	}
+	if want := "wisp: warning: writing " + file + ": permission denied\n"; !strings.Contains(r.out.String(), want) {
+		t.Errorf("add said %q, want %q", r.out.String(), want)
+	}
+	if exists(file) {
+		t.Error("a settings file, want none")
+	}
+
+	r.fail = failAt("windows")
+	y := r.newTask("Y", "backend")
+	got, err = r.add(asUser, y)
+	if got.State != run.Failed {
+		t.Fatalf("add with windows failing = %v, state %s; want failed, undone", err, got.State)
+	}
+	if exists(y.Folder) {
+		t.Errorf("the undo left %s", y.Folder)
 	}
 }
 

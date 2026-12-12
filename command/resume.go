@@ -2,6 +2,8 @@
 package command
 
 import (
+	"os"
+
 	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
@@ -73,7 +75,7 @@ func RunResume(args []string) error {
 	// to wisp's path), or a skill a repo gained, reaches the task before
 	// its agent starts.
 	if ws.Folder != "" {
-		writeTaskSettings(cfg, ws.Folder)
+		writeTaskSettings(cfg, ws.Folder, os.Stderr)
 		linkTaskSkills(ws.Folder, members, false)
 	}
 	sessionName := ws.SessionName()

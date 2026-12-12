@@ -2,6 +2,7 @@ package add
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"wisp/lib/domain-platform-workflow/activity"
@@ -52,8 +53,9 @@ type Input struct {
 // Claude settings. Each checks the policy first, as the caller ctx
 // carries.
 type Steps struct {
-	// Settings writes the task's .claude/settings.json in folder.
-	Settings func(ctx context.Context, taskID task.ID, folder string) error
+	// Settings writes the task's .claude/settings.json in folder. A file
+	// it can't write is a warning on out, not an error.
+	Settings func(ctx context.Context, taskID task.ID, folder string, out io.Writer) error
 	// OpenSession opens a new task's session and its windows; setupRuns
 	// are the setup runs by repo name, for the windows that wait for setup.
 	OpenSession func(ctx context.Context, in Input, setupRuns map[string]int64) error

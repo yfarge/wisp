@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,7 @@ func TestEveryAddStepChecksThePolicy(t *testing.T) {
 	}
 	ctx := context.Background()
 	for name, step := range map[string]func() error{
-		"Settings":        func() error { return s.Settings(ctx, in.TaskID, in.Folder) },
+		"Settings":        func() error { return s.Settings(ctx, in.TaskID, in.Folder, io.Discard) },
 		"OpenSession":     func() error { return s.OpenSession(ctx, in, map[string]int64{"backend": 1}) },
 		"OpenRepoWindows": func() error { return s.OpenRepoWindows(ctx, in, "backend", 1) },
 		"ResumeSession":   func() error { _, err := s.ResumeSession(ctx, in.TaskID); return err },
@@ -51,6 +52,27 @@ func TestEveryAddStepChecksThePolicy(t *testing.T) {
 		if exists(folder) {
 			t.Fatalf("%s with no caller made %s", name, folder)
 		}
+	}
+}
+
+// An add's Settings that can't write the task's settings file warns on
+// the step's out, and the add goes on.
+func TestAnAddsSettingsItCantWriteAreAWarning(t *testing.T) {
+	st, cfg := storeAndConfig(t)
+	folder := filepath.Join(t.TempDir(), "X")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// .claude is a file, so no settings.json can go in it.
+	if err := os.WriteFile(filepath.Join(folder, ".claude"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := addSteps(st, cfg).Settings(asUser, qid.NewOf[qid.Task](time.Now()), folder, &out); err != nil {
+		t.Fatalf("Settings = %v, want nil: a warning", err)
+	}
+	if want := "wisp: warning: writing " + filepath.Join(folder, ".claude", "settings.json") + ": "; !strings.HasPrefix(out.String(), want) {
+		t.Errorf("Settings said %q, want %q...", out.String(), want)
 	}
 }
 
