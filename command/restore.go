@@ -801,12 +801,21 @@ func settleRestorable(st *sqlite.Store) map[string]string {
 	_, ws, _ := restorable(st)
 	by := currentActor(st)
 	held := map[string]string{}
-	for sid := range ws {
+	for sid, members := range ws {
 		if _, err := meetTaskHolder(st, by, task.ID(sid)); err != nil {
-			held[sid] = err.Error()
+			held[sid] = skipLine(members[0].SessionName(), err)
 		}
 	}
 	return held
+}
+
+// skipLine says why a task is skipped. The busy, parked and conflict
+// errors already start with the task's name; any other error doesn't.
+func skipLine(name string, err error) string {
+	if strings.HasPrefix(err.Error(), name+" ") {
+		return err.Error()
+	}
+	return name + ": " + err.Error()
 }
 
 // firstRestored is the most recently active session resume --all brought
