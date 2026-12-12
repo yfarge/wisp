@@ -890,9 +890,10 @@ ALTER TABLE event ADD COLUMN run_id TEXT;
 -- A task has one unfinished run at most: one that another unfinished run
 -- holds already (a run of the task, or the task's lock) keeps that run.
 -- Its progress is dropped, and it gets an ended migrate run instead, as a
--- trace: cancelled, holding nothing, its reason naming the progress
--- dropped and the backup that keeps it, so wisp workflow list --all and
--- wisp workflow show keep a record until ended runs are pruned.
+-- trace: cancelled, its seven activities pending, holding nothing, its
+-- reason naming the progress dropped and the backup that keeps it, so
+-- wisp workflow list --all and wisp workflow show keep a record until
+-- ended runs are pruned.
 --
 -- A run's qid is wisp_legacy_qid('run', <its task's display id>, <the
 -- migration's time>) (legacy.go): each run has its task's display id,
@@ -929,8 +930,8 @@ WITH plan (seq, name, kind) AS (VALUES
   (1, 'stop', 'checked'), (2, 'move', 'checked'), (3, 'repair', 'checked'), (4, 'links', 'unchecked'),
   (5, 'records', 'local'), (6, 'settings', 'checked'), (7, 'rebuild', 'checked')),
 step AS (
-  SELECT c.run_id, c.rebuild, c.at, p.seq, p.name, p.kind,
-    (c.finish AND p.seq <= 5) OR (c.rebuild AND p.seq = 1) AS done
+  SELECT c.run_id, c.rebuild, c.held, c.at, p.seq, p.name, p.kind,
+    NOT c.held AND ((c.finish AND p.seq <= 5) OR (c.rebuild AND p.seq = 1)) AS done
   FROM converted c CROSS JOIN plan p)
 INSERT INTO workflow_activity (run_id, seq, name, kind, state, attempts, output, started_at, finished_at)
 SELECT run_id, seq, name, kind, CASE WHEN done THEN 'done' ELSE 'pending' END, done,

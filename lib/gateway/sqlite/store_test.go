@@ -2812,6 +2812,13 @@ func TestMigration20ConvertsTheProgressColumns(t *testing.T) {
 		if wantInput := fmt.Sprintf(`{"task_id":"%s","name":"%s"}`, want.task, want.name); input != wantInput {
 			t.Errorf("%s's trace's input = %s, want %s", want.name, input, wantInput)
 		}
+		// Its progress is in its reason alone: a cancelled run did nothing.
+		var states string
+		var outputs int
+		if err := st.DB.QueryRow(`SELECT group_concat(state, ','), count(output) FROM (SELECT * FROM workflow_activity WHERE run_id = ? ORDER BY seq)`, id).
+			Scan(&states, &outputs); err != nil || states != "pending,pending,pending,pending,pending,pending,pending" || outputs != 0 {
+			t.Errorf("%s's trace's activities are %s with %d outputs (%v), want seven pending, none", want.name, states, outputs, err)
+		}
 		var lock string
 		if err := st.DB.QueryRow("SELECT run_id FROM workflow_lock WHERE key = ?", string(want.task)).Scan(&lock); err != nil || lock != want.lock {
 			t.Errorf("%s's lock is held by %q (%v), want %s still", want.name, lock, err, want.lock)
