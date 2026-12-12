@@ -41,9 +41,9 @@ type Target struct {
 }
 
 // Input is what wisp remove checked and read before the run starts:
-//   - Folder: the task's folder, "" for a record of the old layout, whose
-//     folder is its worktree, and for a folder outside the tasks folder
-//     and the old root, which wisp never deletes;
+//   - Folder: the task's folder, "" for a folder outside the tasks folder
+//     and the old root, which wisp never deletes (wisp remove refuses a
+//     record of the old layout before it plans);
 //   - Session: the name of the task's tmux session, which wisp finds by
 //     the task's id; Running says it ran when planned;
 //   - TrashDir: the trash the worktrees move into, in the folder (the

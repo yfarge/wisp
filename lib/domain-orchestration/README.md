@@ -64,7 +64,7 @@ wisp's command fills `Steps` (`command/add_steps.go`), each checking the policy 
 
 ## `remove`: the workflow behind wisp remove
 
-`remove` is a workflow the engine runs, Decision 19. `remove.Plan` lays out a run's steps from the `Input` wisp remove checked and read before anything changes: the task's id, name, folder (`""` for a record of the old layout) and session name, whether its session ran, whether these are its last worktrees, its port block's number, each worktree (`Target`: its record, its address, its repo's main checkout, its branch, the folder teardown runs in, its teardown commands and variables, its setup files), the flags, the trash and the purge's log, the base ref, and every other task's worktree paths. Its pivot is the first `trash:<repo>`: until then a failure or a cancel undoes it; after it, a failure parks it. The records go last: every step checks the caller's scope, worked out again from the records before each, so once an agent's sub task's records are gone, a later step would be refused.
+`remove` is a workflow the engine runs, Decision 19. `remove.Plan` lays out a run's steps from the `Input` wisp remove checked and read before anything changes: the task's id, name, folder (`""` for a folder outside the tasks folder and the old root, which wisp never deletes; wisp remove refuses a record of the old layout before it plans) and session name, whether its session ran, whether these are its last worktrees, its port block's number, each worktree (`Target`: its record, its address, its repo's main checkout, its branch, the folder teardown runs in, its teardown commands and variables, its setup files), the flags, the trash and the purge's log, the base ref, and every other task's worktree paths. Its pivot is the first `trash:<repo>`: until then a failure or a cancel undoes it; after it, a failure parks it. The records go last: every step checks the caller's scope, worked out again from the records before each, so once an agent's sub task's records are gone, a later step would be refused.
 
 | Step | Kind | Does | Probe | Undo |
 |---|---|---|---|---|
@@ -75,7 +75,7 @@ wisp's command fills `Steps` (`command/add_steps.go`), each checking the policy 
 | `branch:<repo>` (`--delete-branch`) | checked, best effort | `worktree.DeleteBranch`, merged only; says what it deleted or kept | the branch is gone | — |
 | `logs:<repo>` | checked, best effort | `runs.RemoveLogFiles` | none of its setup files is there | — |
 | `listeners` (the task goes) | unchecked, best effort | `ports.StopListeners`, for the servers running in the task's folder, a worktree's path, or the trash entry each worktree moved to (`trash:<repo>`'s output, or `trash.EntriesOf` when a probe found the trash done): a server started in a worktree runs in its entry by now | — | — |
-| `folder` (the task goes, not the old layout) | checked | `task.RemoveFolder`, inside the folder that holds the trash | the folder is gone | — |
+| `folder` (the task goes, its folder inside the roots) | checked | `task.RemoveFolder`, inside the folder that holds the trash | the folder is gone | — |
 | `purge` | unchecked, best effort | `trash.StartPurge`, which calls `Steps.Purge` | — | — |
 | `records:<repo>` | local | `runs.DeleteRunsFor`, `task.DeleteRecords`, and for the last, `session.DeleteRecord` and `ports.FreeIn`; `worktree_removed`, and `task_removed` for the last; says `removed <address>` | — | — |
 

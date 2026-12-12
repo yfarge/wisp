@@ -245,9 +245,9 @@ type removeFlags struct {
 //   - the task's session, the one tagged with its id, else the one of
 //     its name, and whether the tagged one runs;
 //   - its port block's number, read before the block is freed;
-//   - its folder, "" for a record of the old layout, whose folder is its
-//     worktree, and for a folder outside the tasks folder and the old
-//     root, the only places wisp deletes from;
+//   - its folder, "" for a folder outside the tasks folder and the old
+//     root, the only places wisp deletes from (a record of the old
+//     layout is refused before this);
 //   - the trash, in the root that holds the worktrees, and every other
 //     worktree's path, which the task's folder keeps if it holds one.
 func removeInput(st *sqlite.Store, cfg *config.Config, t *target, f removeFlags) (remove.Input, error) {
