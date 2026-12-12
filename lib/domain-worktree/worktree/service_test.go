@@ -92,6 +92,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"DeleteBranch", func(ctx context.Context) error { return DeleteBranch(ctx, taskP, *w, repo, "merged", "main") }},
 		{"DeleteRecord", func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, taskP, *w) }},
 		{"Repair", func(ctx context.Context) error { return Repair(ctx, check.Migrate, taskP, made, moved) }},
+		{"RenameBranch", func(ctx context.Context) error { return RenameBranch(ctx, taskP, repo, "merged", "renamed") }},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -103,8 +104,8 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	if MissingBranch(repo, gone) != "gone" {
 		t.Error("Forget with no caller made git forget the worktree")
 	}
-	if branchAt(repo, "merged") == "" {
-		t.Error("DeleteBranch with no caller deleted the branch")
+	if branchAt(repo, "merged") == "" || branchAt(repo, "renamed") != "" {
+		t.Error("DeleteBranch or RenameBranch with no caller deleted or renamed the branch")
 	}
 	if Exists(fresh) || branchAt(repo, "fresh") != "" {
 		t.Error("Checkout with no caller made a worktree or a branch")
@@ -143,6 +144,40 @@ func TestRepairChecksItsWhy(t *testing.T) {
 
 // A worktree moved by hand is still git's: SameWorktree tells it from
 // another checkout, LinkedAt says git has it at its old place until
+// RenameBranch checks task/rename, as the caller in the context: an
+// agent may rename its sub task's branch, not its own task's. It renames
+// a branch checked out in a worktree, from the repo's main checkout; a
+// branch renamed already is nothing to do, and its error is git's first
+// line.
+func TestRenameBranch(t *testing.T) {
+	repo, dir := gitRepo(t)
+	wt := filepath.Join(dir, "feat")
+	checkout(t, repo, wt, "feat")
+	const refused = "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user"
+	if err := RenameBranch(asAgentOfP, taskP, repo, "feat", "feat2"); err == nil || err.Error() != refused {
+		t.Errorf("RenameBranch of P's as P's agent = %v, want %q", err, refused)
+	}
+	if branchAt(repo, "feat") == "" {
+		t.Fatal("a refused RenameBranch renamed the branch")
+	}
+	asAgentOfPWithU := actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(taskP),
+		Scope: actor.Scope{Tasks: []string{string(taskP), string(taskU)}}})
+	if err := RenameBranch(asAgentOfPWithU, taskU, repo, "feat", "feat2"); err != nil {
+		t.Fatalf("RenameBranch of a sub task's = %v", err)
+	}
+	if branchAt(repo, "feat") != "" || branchAt(repo, "feat2") == "" || Branch(wt) != "feat2" {
+		t.Errorf("after the rename: feat %q, feat2 %q, the worktree on %q; want feat2, checked out", branchAt(repo, "feat"), branchAt(repo, "feat2"), Branch(wt))
+	}
+	// Run again, it finds the branch renamed already: nothing to do.
+	if err := RenameBranch(asUser, taskP, repo, "feat", "feat2"); err != nil {
+		t.Errorf("RenameBranch again = %v, want nil: feat is feat2 already", err)
+	}
+	err := RenameBranch(asUser, taskP, repo, "none", "other")
+	if err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "none") {
+		t.Errorf("RenameBranch of no branch = %v, want git's one line naming it", err)
+	}
+}
+
 // Repair tells git where it is now.
 func TestRepairFollowsAMove(t *testing.T) {
 	for _, relative := range []bool{false, true} {

@@ -109,6 +109,9 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"MoveRecords", func() error {
 			return task.MoveRecords(none, st.DB, check.Migrate, p.TaskID, task.Move{Name: "Q", From: "/t/P", To: "/t/Q", Folder: "/t/Q"})
 		}},
+		{"RenameRecords", func() error {
+			return task.RenameRecords(none, st.DB, p.TaskID, "Q", "Q", "/t/Q", map[worktree.ID]string{p.Worktrees[0].ID: "/t/Q/backend"})
+		}},
 	} {
 		if err := c.call(); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -170,6 +173,10 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 			func() error {
 				return task.MoveRecords(agent, st.DB, check.Rename, p.TaskID, task.Move{Name: "Q", From: "/t/P", To: "/t/Q", Folder: "/t/Q"})
 			}},
+		{"RenameRecords of P", "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user",
+			func() error {
+				return task.RenameRecords(agent, st.DB, p.TaskID, "Q", "Q", "/t/Q", map[worktree.ID]string{p.Worktrees[0].ID: "/t/Q/backend"})
+			}},
 	} {
 		if err := c.call(); err == nil || err.Error() != c.want {
 			t.Errorf("%s as P's agent = %v, want %q", c.name, err, c.want)
@@ -179,7 +186,7 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 		t.Errorf("a refused service changed something: %d member rows, the folder kept %v", n, exists(folder))
 	}
 	if n := count(t, st, "SELECT count(*) FROM task WHERE name = 'P' AND folder = '/t/P'"); n != 1 {
-		t.Error("a refused MoveRecords moved P")
+		t.Error("a refused MoveRecords or RenameRecords moved P")
 	}
 }
 
@@ -551,5 +558,34 @@ func TestSetAddedArchivedInChangesOnlyWhatTheAddAdded(t *testing.T) {
 	}
 	if err := task.SetAddedArchivedIn(agent, st.DB, p.TaskID, ids(join), false); err != nil || archived() != 0 {
 		t.Errorf("SetAddedArchivedIn(frontend, false) = %v, %d archived; want none", err, archived())
+	}
+}
+
+// RenameRecords renames a task's own records in tx: each worktree's name,
+// and its path as moves gives it, and the task's name and folder. An
+// agent may rename a sub task in its scope; another task is left as it
+// was.
+func TestRenameRecordsRenamesWorktreesAndTheTask(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend"))
+	c := mustCreate(t, st, planned("C", "", "backend", "frontend"))
+	moves := map[worktree.ID]string{}
+	for _, w := range c.Worktrees {
+		moves[w.ID] = "/t/D/" + w.RepoName
+	}
+	if err := task.RenameRecords(agentOf(p.TaskID, c.TaskID), st.DB, c.TaskID, "D", "D", "/t/D", moves); err != nil {
+		t.Fatal(err)
+	}
+	got, err := task.MembersIn(st.DB, c.TaskID)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("C's members = %+v, %v", got, err)
+	}
+	for _, w := range got {
+		if w.Path != "/t/D/"+w.RepoName || w.Name != "D" || w.TaskName != "D" || w.Folder != "/t/D" {
+			t.Errorf("%s after the rename = %+v", w.RepoName, w)
+		}
+	}
+	if others, _ := task.MembersIn(st.DB, p.TaskID); others[0].Path != "/t/P/backend" || others[0].Name != "P" || others[0].TaskName != "P" {
+		t.Errorf("P was renamed too: %+v", others[0])
 	}
 }

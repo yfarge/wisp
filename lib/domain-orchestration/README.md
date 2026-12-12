@@ -2,7 +2,7 @@
 
 Only coordination: the workflows behind each command, and the read composer.
 
-Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add`, `remove`, `migrate` and `archive` run on the workflow engine (`domain-platform-workflow`).
+Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add`, `remove`, `migrate`, `archive` and `rename` run on the workflow engine (`domain-platform-workflow`).
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 
@@ -110,6 +110,21 @@ A `stop` whose output is missing (a probe found it done) was cut short: it is ta
 | `stop` (pivot) | checked | a conflict, `<task> was resumed while it was being archived`, when `Steps.Archived` finds the task no longer archived (wisp resume doesn't take the task's lock), so the run is undone and the session runs on; else `session.Stop` of the tagged session; a tmux error, or an error from the check, is its error | no tagged session runs (`session.IsRunning`); an untagged one of the task's name, or a tmux error, is unknown | — |
 
 Each `Do` and `Undo` checks `task/archive` and `session/stop` first, as the run's caller: an agent's archive of its own task is refused at `archive`, before anything changes, and an agent may archive its sub tasks. wisp's command fills `Steps` (`command/archive_steps.go`): `CaptureSnapshot`, shared with remove, saves the running sessions under `session/stop`; `Archived` reads whether every worktree of the task is archived now, under `task/archive`. Before it plans, wisp archive finishes an unfinished run that holds the task, or gives it as the error; when the run it finished was an archive of the task, nothing is left to do, and it starts no other. It tags an untagged session of the task's name with its id, as wisp migrate does (`tagIfUntagged`), so the run stops it. From inside that session it switches the terminal away, then releases the run to a detached `wisp _run` and says so (Decision 27); else it runs the run in the foreground.
+
+## `rename`: the workflow behind wisp rename
+
+`rename` is a workflow the engine runs. wisp rename checks every collision first, as it always has, and the session must be stopped. Its `Input` is the task's id, its worktrees' name now and after, the name the task and its session take (`<repo>/<new>` for a lone worktree), its folder now and the new one beside it, and each worktree's `Move`: its record, its repo's name and main checkout (none for a folder that isn't a git worktree), where it is and where it goes, and whether `--branch` renames its branch. `rename.Plan` lays out `move`, `repair` and `records`, then a `branch:<repo>` per branch to rename, then `links` and `hooks`. Each step reads the run's input; a branch step's args name its repo. Its pivot is `records`: until then a failure or a cancel undoes it; the steps after it are best effort, so a failure is a warning and the run completes.
+
+| Step | Kind | Does | Probe | Undo |
+|---|---|---|---|---|
+| `move` | checked | a conflict when the task's session runs (tagged with its id, or of its name), as wisp rename says; `task.MoveFolder`, never over what is there and never to another disk; a folder not there isn't moved; output `{moved}` | the old folder there and the new one not, or neither → not happened; the new one the task's (`movedHere`, through `worktree.SameWorktree`) → happened; else unknown, naming the paths | moves it back (`task.MoveFolder`), and tells git (`worktree.Repair`, a warning when it can't); a conflict when the old place is taken again, or the new one is gone |
+| `repair` | checked | `worktree.Repair` for each git worktree | git has each at its new place (`worktree.LinkedAt`); a new place it can't look at (`worktree.Linked`) is unknown | — (`move`'s undo tells git) |
+| `records` (pivot) | local | `task.RenameRecords`, `session.RenameIn`, `snapshot.MoveDirsIn`, `agent.MoveResumeDirsIn`, and the `task_renamed` event; says `renamed <old> to <new>` | — | — |
+| `branch:<repo>` (`--branch`) | unchecked, best effort | `worktree.RenameBranch`, which finds a branch renamed already done; says it renamed it, or kept it and why | — | — |
+| `links` | unchecked, best effort | `Steps.LinkConversations` | — | — |
+| `hooks` | unchecked, best effort | `Steps.RunRenameHooks` | — | — |
+
+Each `Do` and `Undo` checks `task/rename` first, as the run's caller: an agent may rename a sub task of its own, and its rename of its own task is refused at `move`, before anything changes. The services it calls check `task/rename` again. wisp's command fills `Steps` (`command/rename_steps.go`): `LinkConversations` links Claude's folders for the task's conversations to the new folder; `RunRenameHooks` runs the `after-worktree-rename` hooks in each worktree, with `WISP_OLD_NAME`, through `scripts.RunContext`, so they run under the run's deadline and, from wisp rename, in a process group of their own: a Ctrl-C past the pivot doesn't stop them. A hook that fails is a warning, worded as it always was. Before it plans, wisp rename finishes an unfinished run that holds the task, or gives it as the error; when the run it finished was a rename of the task to the same new name, nothing is left to do, and it starts no other.
 
 ## Dependency diagram
 

@@ -458,3 +458,35 @@ func MoveRecords(ctx context.Context, tx sqlite.Tx, why check.Why, taskID ID, m 
 	}
 	return db.New(tx).RenameTask(background, db.RenameTaskParams{Name: m.Name, Folder: m.Folder, ID: string(taskID)})
 }
+
+// RenameRecords records, in tx, wisp rename's new names for the task id:
+// each of its worktrees takes newName and the path moves gives it (one
+// moves leaves out keeps its path), and the task takes newSession and
+// newFolder. The session's name, the snapshot's folders
+// and the agents' resume folders are their own domains'
+// (session.RenameIn, snapshot.MoveDirsIn, agent.MoveResumeDirsIn), which
+// the caller renames in the same transaction. It checks task/rename on
+// the task.
+func RenameRecords(ctx context.Context, tx sqlite.Tx, id ID, newName, newSession, newFolder string, moves map[worktree.ID]string) error {
+	if err := check.CheckWhy(ctx, check.Rename, string(id)); err != nil {
+		return err
+	}
+	ids, err := members.WorktreesOf(tx, id)
+	if err != nil {
+		return err
+	}
+	rows, err := worktree.ForIDs(tx, ids)
+	if err != nil {
+		return err
+	}
+	for _, w := range rows {
+		path, ok := moves[w.ID]
+		if !ok {
+			path = w.Path
+		}
+		if err := worktree.SetPlace(tx, w.ID, newName, path); err != nil {
+			return err
+		}
+	}
+	return Rename(tx, id, newSession, newFolder)
+}

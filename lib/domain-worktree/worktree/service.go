@@ -269,3 +269,25 @@ func Repair(ctx context.Context, why check.Why, taskID qid.Qid, from, to string)
 	}
 	return nil
 }
+
+// RenameBranch renames the branch from to to in the repo at repoDir (git
+// branch -m), as wisp rename --branch renames a task's branch; git moves
+// a worktree that has it checked out to the new name. A branch to with
+// no branch from is renamed already, so it is safe to run again. Its
+// error is git's first line. It checks task/rename on the task taskID.
+func RenameBranch(ctx context.Context, taskID qid.Qid, repoDir, from, to string) error {
+	if err := check.CheckWhy(ctx, check.Rename, string(taskID)); err != nil {
+		return err
+	}
+	if !git.ShowRefExists(repoDir, "refs/heads/"+from) && git.ShowRefExists(repoDir, "refs/heads/"+to) {
+		return nil
+	}
+	out, err := git.RenameBranch(repoDir, from, to)
+	if err == nil {
+		return nil
+	}
+	if msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); msg != "" {
+		return errors.New(msg)
+	}
+	return err
+}

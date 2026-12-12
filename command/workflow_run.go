@@ -19,6 +19,7 @@ import (
 	"wisp/lib/domain-orchestration/archive"
 	"wisp/lib/domain-orchestration/migrate"
 	"wisp/lib/domain-orchestration/remove"
+	"wisp/lib/domain-orchestration/rename"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/subtasks"
@@ -49,11 +50,12 @@ func Hidden(name string) (func(args []string) error, bool) {
 	return f, ok
 }
 
-// workflows is the registry every command uses: add, remove, migrate and
-// archive, and from Task 121 rename.
+// workflows is the registry every command uses: add, remove, migrate,
+// archive and rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
 	ws := []run.Workflow{add.Workflow(addSteps(st, cfg)), remove.Workflow(removeSteps(st, cfg)),
-		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg)), archive.Workflow(archiveSteps(st))}
+		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg)), archive.Workflow(archiveSteps(st)),
+		rename.Workflow(renameSteps(st, cfg))}
 	for _, w := range testWorkflows {
 		ws = append(ws, w(st, cfg))
 	}
