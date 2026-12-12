@@ -589,3 +589,15 @@ func TestRenameRecordsRenamesWorktreesAndTheTask(t *testing.T) {
 		t.Errorf("P was renamed too: %+v", others[0])
 	}
 }
+
+// MoveFolder's refusal to move to another disk is a conflict that says
+// only what's wrong: each caller says what to do about it.
+func TestOtherDiskError(t *testing.T) {
+	var err error = &task.OtherDiskError{From: "/a/feat", Dir: "/b"}
+	if want := "/a/feat and /b are on different disks, and wisp moves a folder only by renaming it"; err.Error() != want {
+		t.Errorf("the error is %q, want %q", err, want)
+	}
+	if errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("its code is %s, want conflict", errs.CodeOf(err))
+	}
+}

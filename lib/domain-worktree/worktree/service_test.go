@@ -142,8 +142,6 @@ func TestRepairChecksItsWhy(t *testing.T) {
 	}
 }
 
-// A worktree moved by hand is still git's: SameWorktree tells it from
-// another checkout, LinkedAt says git has it at its old place until
 // RenameBranch checks task/rename, as the caller in the context: an
 // agent may rename its sub task's branch, not its own task's. It renames
 // a branch checked out in a worktree, from the repo's main checkout; a
@@ -178,6 +176,8 @@ func TestRenameBranch(t *testing.T) {
 	}
 }
 
+// A worktree moved by hand is still git's: SameWorktree tells it from
+// another checkout, LinkedAt says git has it at its old place until
 // Repair tells git where it is now.
 func TestRepairFollowsAMove(t *testing.T) {
 	for _, relative := range []bool{false, true} {

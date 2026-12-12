@@ -34,10 +34,12 @@ func renameSteps(st *sqlite.Store, cfg *config.Config) rename.Steps {
 		},
 		// RunRenameHooks runs the after-worktree-rename hooks in each of
 		// the task's worktrees, renamed, with WISP_OLD_NAME, through
-		// scripts.RunContext: under the run's deadline, and, unless ctx is
-		// InForeground's, in a process group of their own with no terminal
-		// input, so a Ctrl-C past the pivot doesn't stop them. A hook that
-		// fails is a warning, as it always was, and the others run.
+		// scripts.RunContext: under the run's deadline, in a process group
+		// of their own with no terminal input (scripts.InBackground), even
+		// in a foreground wisp _run finishing a rename cut short, so a
+		// Ctrl-C past the pivot doesn't stop them and they never read the
+		// terminal, as they never did. A hook that fails is a warning, as
+		// it always was, and the others run.
 		RunRenameHooks: func(ctx context.Context, taskID task.ID, oldName string) error {
 			if err := policycheck.CheckWhy(ctx, policycheck.Rename, string(taskID)); err != nil {
 				return err
@@ -53,7 +55,7 @@ func renameSteps(st *sqlite.Store, cfg *config.Config) rename.Steps {
 				env := setupEnv(cfg, w, number)
 				env.OldName = oldName
 				global, repo := scripts.Resolve(event, cfg.Hooks, cfg.RepoHooks(w.Repo))
-				if err := scripts.RunContext(ctx, event, global, repo, w.Path, env); err != nil {
+				if err := scripts.RunContext(scripts.InBackground(ctx), event, global, repo, w.Path, env); err != nil {
 					fmt.Fprintf(os.Stderr, "wisp: warning: %s: %v\n", w.Qualified(), err)
 				}
 			}

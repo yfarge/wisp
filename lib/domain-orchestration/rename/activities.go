@@ -102,12 +102,14 @@ type moveOutput struct {
 	Moved bool `json:"moved"`
 }
 
-// movedHere reports whether the folder at in.NewFolder is the task's
-// own, moved there by a run cut short before git or the records
-// followed: each of its git worktrees found there is the one git knows
-// at its old place (worktree.SameWorktree), and at least one is. A
+// movedHere tells whether the folder at in.NewFolder is the task's own,
+// moved there by a run cut short before git or the records followed:
+// Happened when each of its git worktrees found there is the one git
+// knows at its old place (worktree.SameWorktree), and at least one is;
+// NotHappened when one found there isn't; Unknown when none of them is
+// there to check, as when no folder of the task is a git worktree. A
 // worktree's new place it can't look at is an error: it can't tell.
-func movedHere(in Input) (bool, error) {
+func movedHere(in Input) (probe.Outcome, error) {
 	found := false
 	for _, mv := range in.Moves {
 		if mv.RepoDir == "" {
@@ -115,17 +117,20 @@ func movedHere(in Input) (bool, error) {
 		}
 		there, err := lexists(mv.To)
 		if err != nil {
-			return false, err
+			return probe.Unknown, err
 		}
 		if !there {
 			continue
 		}
 		if !worktree.SameWorktree(mv.From, mv.To) {
-			return false, nil
+			return probe.NotHappened, nil
 		}
 		found = true
 	}
-	return found, nil
+	if !found {
+		return probe.Unknown, nil
+	}
+	return probe.Happened, nil
 }
 
 // move renames the task's folder to its new place beside it
@@ -135,8 +140,10 @@ func movedHere(in Input) (bool, error) {
 //
 // Its probe: the old folder there and the new one not, or neither →
 // NotHappened; the new one there, the task's own (movedHere) →
-// Happened; anything else is Unknown. Its undo moves the folder back and
-// tells git (worktree.Repair).
+// Happened; anything else is Unknown, saying whether the new folder
+// isn't the task's or wisp can't tell. Its undo moves the folder back and
+// tells git (worktree.Repair); a folder back already, git is told still,
+// as it may have the worktrees at the new place.
 func move() activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -150,7 +157,7 @@ func move() activity.Def {
 			}
 			moved, err := task.MoveFolder(ctx, check.Rename, in.TaskID, in.OldFolder, in.NewFolder)
 			if err != nil {
-				return nil, err
+				return nil, otherDisk(err)
 			}
 			return moveOutput{Moved: moved}, nil
 		},
@@ -174,8 +181,10 @@ func move() activity.Def {
 			switch {
 			case err != nil:
 				return unknown("couldn't tell whether %s is the task's folder moved from %s: %v", in.NewFolder, in.OldFolder, err)
-			case !here:
+			case here == probe.NotHappened:
 				return unknown("%s is there, and isn't the task's folder moved from %s", in.NewFolder, in.OldFolder)
+			case here == probe.Unknown:
+				return unknown("wisp can't tell whether %s is the task's folder moved from %s: it holds none of the task's git worktrees to check", in.NewFolder, in.OldFolder)
 			}
 			return probe.Happened, nil
 		},
@@ -202,14 +211,16 @@ func move() activity.Def {
 			case err != nil:
 				return err
 			case from && !to:
-				return nil // moved back already
+				// Moved back already, by hand or by an undo cut short
+				// before it told git: git is told below.
 			case from:
 				return errs.New(errs.Conflict, "%s is there again; wisp won't move %s back over it", in.OldFolder, in.NewFolder)
 			case !to:
 				return errs.New(errs.Conflict, "%s is gone; wisp can't move it back to %s", in.NewFolder, in.OldFolder)
-			}
-			if _, err := task.MoveFolder(ctx, check.Rename, in.TaskID, in.NewFolder, in.OldFolder); err != nil {
-				return err
+			default:
+				if _, err := task.MoveFolder(ctx, check.Rename, in.TaskID, in.NewFolder, in.OldFolder); err != nil {
+					return err
+				}
 			}
 			for _, mv := range in.Moves {
 				if mv.RepoDir == "" {
@@ -354,7 +365,7 @@ func branch() activity.Def {
 			case policyErr(err):
 				return nil, err
 			case err != nil:
-				fmt.Fprintf(os.Stderr, "wisp: kept %s's branch %s: %v\n", mv.Repo, in.OldName, err)
+				fmt.Fprintf(call.Out, "wisp: kept %s's branch %s: %v\n", mv.Repo, in.OldName, err)
 			default:
 				fmt.Printf("wisp: renamed %s's branch to %s\n", mv.Repo, in.NewName)
 			}
@@ -395,4 +406,14 @@ func hooks(s Steps) activity.Def {
 			return nil, s.RunRenameHooks(ctx, in.TaskID, in.OldName)
 		},
 	}
+}
+
+// otherDisk is err, but for a move to another disk (task.OtherDiskError),
+// which it gives as the conflict it is, saying what to do: the new folder has to be on the same disk as the task's folder.
+func otherDisk(err error) error {
+	var od *task.OtherDiskError
+	if errors.As(err, &od) {
+		return errs.New(errs.Conflict, "%v: the new folder has to be on the same disk as the task's folder", od)
+	}
+	return err
 }

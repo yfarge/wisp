@@ -400,11 +400,26 @@ func SetAddedArchivedIn(ctx context.Context, tx sqlite.Tx, id ID, added []worktr
 	return worktree.SetArchived(tx, added, archived)
 }
 
+// OtherDiskError is MoveFolder's refusal to move a folder to another
+// disk, as wisp moves a folder only by renaming it. It is a conflict, and
+// says only what's wrong: each caller says what to do about it.
+type OtherDiskError struct {
+	From string // the folder
+	Dir  string // where it was to go
+}
+
+func (e *OtherDiskError) Error() string {
+	return fmt.Sprintf("%s and %s are on different disks, and wisp moves a folder only by renaming it", e.From, e.Dir)
+}
+
+// ErrCode makes it a conflict (errs.Coded).
+func (e *OtherDiskError) ErrCode() errs.Code { return errs.Conflict }
+
 // MoveFolder renames the task taskID's folder from to to, as wisp migrate
 // and wisp rename move it, making the folders above to. moved is false
 // when from isn't there: a move cut short made it already, or it's gone.
-// Nothing is moved over what's at to, and nothing is copied: a move to
-// another disk is refused. Both are conflicts. It checks task/<why> on
+// Nothing is moved over what's at to, a conflict, and nothing is copied:
+// a move to another disk is an *OtherDiskError. It checks task/<why> on
 // the task.
 func MoveFolder(ctx context.Context, why check.Why, taskID ID, from, to string) (moved bool, err error) {
 	if err := check.CheckWhy(ctx, why, string(taskID)); err != nil {
@@ -426,7 +441,7 @@ func MoveFolder(ctx context.Context, why check.Why, taskID ID, from, to string) 
 	}
 	if err := os.Rename(from, to); err != nil {
 		if errors.Is(err, syscall.EXDEV) {
-			return false, errs.New(errs.Conflict, "%s and %s are on different disks, and wisp moves a folder only by renaming it: put tasks_dir on the old one's disk", from, filepath.Dir(to))
+			return false, &OtherDiskError{From: from, Dir: filepath.Dir(to)}
 		}
 		return false, err
 	}

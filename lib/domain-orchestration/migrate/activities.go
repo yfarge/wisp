@@ -265,7 +265,8 @@ type moveOutput struct {
 // (movedHere) → Happened; the old one there and the new one not →
 // NotHappened; anything else, such as both there, is Unknown. Its undo
 // moves the folder back, tells git (worktree.Repair), and removes the
-// task folder a lone worktree's move made, once empty.
+// task folder a lone worktree's move made, once empty. A folder back
+// already is told to git still, as git may have it at the new place.
 func move(c Config) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -287,7 +288,7 @@ func move(c Config) activity.Def {
 			}
 			moved, err := task.MoveFolder(ctx, check.Migrate, in.TaskID, p.From, p.To)
 			if err != nil {
-				return nil, err
+				return nil, otherDisk(err)
 			}
 			if moved && p.Lone && paths.Inside(filepath.Dir(p.From), c.OldRoot) {
 				_ = os.Remove(filepath.Dir(p.From)) // only when empty
@@ -348,14 +349,16 @@ func move(c Config) activity.Def {
 			case err != nil:
 				return err
 			case from && !to:
-				return nil // moved back already
+				// Moved back already, by hand or by an undo cut short
+				// before it told git: git is told below.
 			case from:
 				return errs.New(errs.Conflict, "%s is there again; wisp won't move %s back over it", p.From, p.To)
 			case !to:
 				return errs.New(errs.Conflict, "%s is gone; wisp can't move it back to %s", p.To, p.From)
-			}
-			if _, err := task.MoveFolder(ctx, check.Migrate, in.TaskID, p.To, p.From); err != nil {
-				return err
+			default:
+				if _, err := task.MoveFolder(ctx, check.Migrate, in.TaskID, p.To, p.From); err != nil {
+					return err
+				}
 			}
 			for _, w := range ws {
 				// The folder is back either way: a link git can't mend
@@ -569,4 +572,14 @@ func rebuild(s Steps) activity.Def {
 			return probe.NotHappened, nil
 		},
 	}
+}
+
+// otherDisk is err, but for a move to another disk (task.OtherDiskError),
+// which it gives as the conflict it is, saying what to do: put tasks_dir on the old one's disk.
+func otherDisk(err error) error {
+	var od *task.OtherDiskError
+	if errors.As(err, &od) {
+		return errs.New(errs.Conflict, "%v: put tasks_dir on the old one's disk", od)
+	}
+	return err
 }

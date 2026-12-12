@@ -517,6 +517,10 @@ func TestABranchThatCantBeRenamedIsKept(t *testing.T) {
 	if b := worktree.Branch(in.Moves[0].To); b != "other" {
 		t.Errorf("the branch is %s, want other, as it was", b)
 	}
+	// The line is the one wisp rename always printed, among the run's.
+	if want := "wisp: kept mobile's branch X: "; !strings.Contains(r.out.String(), want) {
+		t.Errorf("the run's lines\n%s\nhave no %q", r.out.String(), want)
+	}
 }
 
 // A rename cut short during move, found with both the old folder and the
@@ -671,5 +675,69 @@ func TestEveryRenameActivityRefusesWithoutACaller(t *testing.T) {
 	r.kept(m, in)
 	if len(r.f.called()) != 0 {
 		t.Errorf("steps called %q, want none", r.f.called())
+	}
+}
+
+// An undo that finds the folder back already, moved by hand or by an
+// undo cut short before it told git, still tells git where each worktree
+// is: git may still have them at the new place.
+func TestAnUndoFindingTheFolderBackTellsGit(t *testing.T) {
+	r := newRig(t)
+	m := r.makeTask("X", "mobile", "tools")
+	in := r.input(m, "Y", false)
+	r.fail = func(_, name string) error {
+		if name != "repair" {
+			return nil
+		}
+		// git has the worktrees at Y by now; the folder goes back by hand.
+		if err := os.Rename(in.NewFolder, in.OldFolder); err != nil {
+			return err
+		}
+		return errors.New("failpoint: rename/repair failed")
+	}
+
+	got, err := r.rename(asUser, m, in)
+	if err == nil || got.State != run.Failed {
+		t.Fatalf("rename = %v, state %s; want failed", err, got.State)
+	}
+	r.kept(m, in)
+}
+
+// A run cut short during move, found with only the new folder there,
+// when none of the task's folders is a git worktree, has nothing to tell
+// the task's folder by: it parks, saying it can't tell, not that the
+// folder isn't the task's.
+func TestAMoveWithNoWorktreeToCheckCantTell(t *testing.T) {
+	r := newRig(t)
+	m := r.makeTask("X", "mobile")
+	in := r.input(m, "Y", false)
+	for i := range in.Moves {
+		in.Moves[i].RepoDir = "" // as for a folder that isn't a git worktree
+	}
+	started := r.start(asUser, m, in)
+	r.cutShort(started)
+	if err := os.Rename(in.OldFolder, in.NewFolder); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.execute(started)
+	var parked *run.ParkedError
+	want := "wisp can't tell whether " + in.NewFolder + " is the task's folder moved from " + in.OldFolder
+	if !errors.As(err, &parked) || got.State != run.Parked || !strings.Contains(got.Reason, want) {
+		t.Fatalf("rename = %v, state %s, reason %q; want parked, saying %q", err, got.State, got.Reason, want)
+	}
+}
+
+// A move to another disk is a conflict saying the new folder has to be on
+// the task's folder's disk, not migrate's advice; any other error is as it
+// was.
+func TestOtherDiskSaysTheNewFolderMustBeOnTheSameDisk(t *testing.T) {
+	err := otherDisk(&task.OtherDiskError{From: "/a/X", Dir: "/b"})
+	if want := "/a/X and /b are on different disks, and wisp moves a folder only by renaming it: the new folder has to be on the same disk as the task's folder"; err == nil || err.Error() != want || errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("otherDisk = %v, want the conflict %q", err, want)
+	}
+	other := errors.New("other")
+	if got := otherDisk(other); got != other {
+		t.Errorf("otherDisk of another error = %v, want it as it was", got)
 	}
 }

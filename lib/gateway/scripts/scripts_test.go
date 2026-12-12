@@ -381,6 +381,41 @@ func TestRunContextInTheForegroundSharesWispsGroupAndStdin(t *testing.T) {
 	}
 }
 
+// InBackground undoes InForeground: RunContext runs its commands in a
+// group of their own, with no stdin, though the ctx it was given was in
+// the foreground.
+func TestRunContextInBackgroundUndoesInForeground(t *testing.T) {
+	dir := t.TempDir()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err := w.WriteString("yes\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	stdin := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = stdin }()
+
+	script := `cat > answer; ps -o pgid= -p $$ | tr -d ' ' > pgid`
+	ctx := InBackground(InForeground(context.Background()))
+	if err := RunContext(ctx, "after-worktree-rename", []string{script}, nil, dir, Env{Name: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "answer")); err != nil || len(b) != 0 {
+		t.Errorf("the command read %q, %v; want no stdin", b, err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "pgid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pgid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pgid == syscall.Getpgrp() {
+		t.Errorf("the command's group is this process's, %d; want one of its own", pgid)
+	}
+}
+
 // In the foreground, a command past ctx's deadline is ended, and no later
 // one runs; only the command's own process is signalled, never the group
 // it shares with wisp.
