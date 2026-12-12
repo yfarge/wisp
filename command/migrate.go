@@ -431,7 +431,7 @@ func migratePlanNamed(st *sqlite.Store, cfg *config.Config, statusOf func(*task.
 		}
 		old := false
 		for _, m := range members {
-			old = old || isOldLayout(cfg, m)
+			old = old || task.InOldLayout(cfg.TasksDir, m.Path)
 		}
 		if !old {
 			continue
@@ -631,7 +631,7 @@ func migrateSkip(st *sqlite.Store, cfg *config.Config, s migrateStep, statusOf f
 		return reason, nil
 	}
 	for _, m := range s.Worktrees {
-		if !isOldLayout(cfg, m) {
+		if !task.InOldLayout(cfg.TasksDir, m.Path) {
 			return fmt.Sprintf("%s is in %s already, and the rest of its task isn't; move it by hand", m.Path, cfg.TasksDir), nil
 		}
 		if worktree.IsMainCheckout(m.Path) {

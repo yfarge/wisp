@@ -7,6 +7,7 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-task/task"
 )
 
 const addUsage = `usage: wisp add <task> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]`
@@ -30,11 +31,12 @@ func currentTaskName() (string, error) {
 	if err != nil {
 		return "", nil
 	}
-	cfg, err := loadConfig()
-	if err != nil {
+	// The folder alone finds the task; a config.toml that won't load is
+	// still the error.
+	if _, err := loadConfig(); err != nil {
 		return "", err
 	}
-	t, err := currentTask(st, cfg, cwd)
+	t, err := task.Current(st.DB, cwd)
 	if err != nil || t == nil {
 		return "", nil
 	}

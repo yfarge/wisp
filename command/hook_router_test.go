@@ -15,6 +15,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/taskhook"
 )
@@ -68,7 +69,7 @@ func TestTheRouterLooksUpNoTaskForACallNoRepoCanBeAbout(t *testing.T) {
 }
 
 func TestTheRouterLetsACallThroughWhenItFindsNoTask(t *testing.T) {
-	lookup := func(cwd string) (*hookTask, error) { return nil, errNotInTask }
+	lookup := func(cwd string) (*hookTask, error) { return nil, task.ErrNotInTask }
 	in := `{"tool_name": "Edit", "cwd": "/somewhere", "tool_input": {"file_path": "/somewhere/a"}}`
 	res, err := routeHook("PreToolUse", []byte(in), lookup, taskhook.ReadSettings, runRepoHook)
 	if res.Exit != 0 || len(res.Stderr) != 0 || err != nil {

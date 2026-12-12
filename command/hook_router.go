@@ -126,7 +126,7 @@ func routeHook(event string, input []byte, lookup func(cwd string) (*hookTask, e
 		return taskhook.Result{}, nil
 	}
 	t, err := lookup(in.Cwd)
-	if errors.Is(err, errNotInTask) || (err == nil && t == nil) {
+	if errors.Is(err, task.ErrNotInTask) || (err == nil && t == nil) {
 		return taskhook.Result{}, nil
 	}
 	if err != nil {
@@ -147,7 +147,7 @@ func taskOfCwd(cwd string) (*hookTask, error) {
 		return nil, err
 	}
 	defer st.Close()
-	t, err := currentTask(st, nil, cwd)
+	t, err := task.Current(st.DB, cwd)
 	if err != nil {
 		return nil, err
 	}

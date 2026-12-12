@@ -240,7 +240,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		if opt.Brief != "" {
 			return errs.New(errs.Usage, "--brief is only for a new task")
 		}
-		tg, err := taskTarget(st, t)
+		tg, err := task.TargetOf(st.DB, t)
 		if err != nil {
 			return err
 		}

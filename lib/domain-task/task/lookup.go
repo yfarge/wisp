@@ -24,8 +24,11 @@ type Task struct {
 }
 
 // GetTask reads a task by its id.
-func GetTask(st *sqlite.Store, id ID) (*Task, error) {
-	t, err := oneTask(st, byIDParams(id))
+func GetTask(st *sqlite.Store, id ID) (*Task, error) { return getTask(st.DB, id) }
+
+// getTask is GetTask, read through q.
+func getTask(q sqlite.Tx, id ID) (*Task, error) {
+	t, err := oneTask(q, byIDParams(id))
 	if err == nil && t == nil {
 		err = fmt.Errorf("no task with id %s: %w", id, sql.ErrNoRows)
 	}
@@ -34,7 +37,7 @@ func GetTask(st *sqlite.Store, id ID) (*Task, error) {
 
 // FindTask reads a task by its name, which its tmux session is named after.
 func FindTask(st *sqlite.Store, name string) (*Task, error) {
-	t, err := oneTask(st, byNameParams(name))
+	t, err := oneTask(st.DB, byNameParams(name))
 	if err == nil && t == nil {
 		err = fmt.Errorf("no task called %s: %w", name, sql.ErrNoRows)
 	}
@@ -43,8 +46,8 @@ func FindTask(st *sqlite.Store, name string) (*Task, error) {
 
 // oneTask reads the task that which names, nil when none has that id or
 // name.
-func oneTask(st *sqlite.Store, which db.TasksParams) (*Task, error) {
-	rows, err := db.New(st.DB).Tasks(background, which)
+func oneTask(q sqlite.Tx, which db.TasksParams) (*Task, error) {
+	rows, err := db.New(q).Tasks(background, which)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
