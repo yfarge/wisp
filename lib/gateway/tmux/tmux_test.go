@@ -437,3 +437,29 @@ func TestFindSessionWithIDGivesTmuxsError(t *testing.T) {
 		t.Errorf("with tmux failing, FindSessionWithID = %q, %v; want its error", name, err)
 	}
 }
+
+// noServer is each way tmux says no server answers: none was running
+// (no socket, or nothing listening on it), or the server exited while
+// the command ran, as it does when its last session is killed. Any other
+// failure is the command's own, and so is an error that isn't tmux's
+// exit.
+func TestNoServerIsEachWayTmuxSaysNoServerAnswers(t *testing.T) {
+	exit := func(stderr string) error { return &exec.ExitError{Stderr: []byte(stderr)} }
+	for _, c := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"no server running", exit("no server running on /tmp/tmux-501/wisp-test\n"), true},
+		{"error connecting", exit("error connecting to /tmp/tmux-501/wisp-test (No such file or directory)\n"), true},
+		{"server exited", exit("server exited unexpectedly\n"), true},
+		{"no such session", exit("can't find session: x\n"), false},
+		{"exit with no stderr", exit(""), false},
+		{"not tmux's exit", errors.New("server exited unexpectedly"), false},
+		{"no error", nil, false},
+	} {
+		if got := noServer(c.err); got != c.want {
+			t.Errorf("%s: noServer = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
