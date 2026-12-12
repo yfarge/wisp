@@ -2,7 +2,7 @@
 
 Only coordination: the workflows behind each command, and the read composer.
 
-Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add`, `remove` and `migrate` run on the workflow engine (`domain-platform-workflow`).
+Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add`, `remove`, `migrate` and `archive` run on the workflow engine (`domain-platform-workflow`).
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 
@@ -98,6 +98,18 @@ wisp's command fills `Steps` (`command/remove_steps.go`), each checking the poli
 | `rebuild` | checked | when `stop` stopped it, `Steps.ResumeSession`; then `Steps.SwitchBack` | the session runs | — |
 
 A `stop` whose output is missing (a probe found it done) was cut short: it is taken to have stopped the session only when the session ran when the run started (`Input.SessionRan`), so the session comes back, and a run never starts one that wasn't running. `Steps.SwitchAway` and `Steps.SwitchBack` fail only when the policy refuses or there is no caller; a terminal they can't switch, such as one closed since, is a warning on the run's output, as it is today, and `SwitchBack` is called for one terminal at a time, so the others still switch. The workflow treats any other error from them the same way, so one closed terminal never fails nor parks a migrate. Each `Do` and `Undo` checks `task/migrate` first, as the run's caller, which refuses every agent: an agent's migrate is refused at `stop`, before anything changes. The services it calls check `task/migrate` again, through the `why` they take (`check.Migrate`). `Config` is what every run reads: the tasks folder, the old root, which windows run agents, and wisp's database.
+
+## `archive`: the workflow behind wisp archive
+
+`archive` is a workflow the engine runs. Its `Input` is the task's id, its name, and its session's name: the one tagged with its id, else the task's name. `archive.Plan` is the same three steps for every task, with no args: each step reads the run's input. Its pivot is `stop`, the last step: until then a failure or a cancel undoes it.
+
+| Step | Kind | Does | Probe | Undo |
+|---|---|---|---|---|
+| `archive` | local | `task.SetArchivedIn` and `task_archived`; output whether the task was archived already | — | `task.SetArchivedIn` back to not archived, unless it was archived already |
+| `snapshot` | unchecked, best effort | `Steps.CaptureSnapshot` while the session tagged with the task's id runs; a tmux error is its error | — | — (the snapshot describes a session that runs on) |
+| `stop` (pivot) | checked | `session.Stop` of the tagged session; a tmux error is its error | no tagged session runs (`session.IsRunning`); an untagged one of the task's name, or a tmux error, is unknown | — |
+
+Each `Do` and `Undo` checks `task/archive` and `session/stop` first, as the run's caller: an agent's archive of its own task is refused at `archive`, before anything changes, and an agent may archive its sub tasks. wisp's command fills `Steps` (`command/archive_steps.go`): `CaptureSnapshot`, shared with remove, saves the running sessions under `session/stop`. Before it plans, wisp archive finishes an unfinished run that holds the task, or gives it as the error, and tags an untagged session of the task's name with its id, as wisp migrate does, so the run stops it. From inside that session it switches the terminal away, then releases the run to a detached `wisp _run` and says so (Decision 27); else it runs the run in the foreground.
 
 ## Dependency diagram
 

@@ -166,6 +166,8 @@ Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` f
 ### Putting tasks away
 
 - **Archive** (`wisp archive`, `a` in the picker) saves the session's snapshot and stops it. The worktree, database and number stay. The task is hidden from `wisp list` (`--all` shows it), and `wisp resume` brings it back with its agents.
+
+  It runs as a workflow (`archive`): until the session stops, a failure or a Ctrl-C leaves the task as it was, not archived, with its session running. Run from inside the session it stops, `wisp archive` switches the terminal to another session, then hands its run off to the background (`wisp: archiving <task> in the background; wisp resume <task> brings it back (log: …)`); `~/.local/state/wisp/logs/runs.log` gets its output. While another run holds the task, such as an agent's `wisp add` to it, `wisp archive` is refused as busy.
 - **Remove** (`wisp remove`) is for good. It:
   - runs teardown (the backend's drops its database);
   - stops its session (or, for one repo of a task, closes that repo's windows), the one tagged with the task's id; a session that only has the task's name, made before sessions were tagged, keeps running, and wisp says so. Its agents keep running in a worktree that is moved to the trash and then deleted, so what they write after that is lost: tag that session, or stop it, before you remove the task;

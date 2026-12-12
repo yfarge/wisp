@@ -1217,8 +1217,8 @@ Each change below needs the owner's answer (Question 7). Each is pinned by a gol
   type Input struct{ TaskID task.ID; Task, Session string }
   type Steps struct{ CaptureSnapshot func(ctx context.Context, taskID task.ID) error }
   // Plan: archive (local: task.SetArchivedIn and task_archived; undo sets
-  // it back), snapshot (checked, best effort), stop (checked, the pivot:
-  // session.Stop, probe session.IsRunning).
+  // it back), snapshot (unchecked, best effort: preflight finding 29),
+  // stop (checked, the pivot: session.Stop, probe session.IsRunning).
   func Plan() run.Plan
   func Workflow(s Steps) run.Workflow
   ```

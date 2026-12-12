@@ -7,6 +7,10 @@ import (
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
+	taskmembers "wisp/lib/domain-task/members"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/log"
 )
@@ -128,4 +132,22 @@ func RunResume(args []string) error {
 		return errs.New(errs.Internal, "failed to attach to tmux session: %w", err)
 	}
 	return nil
+}
+
+// setTaskArchived archives or brings back every worktree of a task, in one
+// transaction.
+func setTaskArchived(st *sqlite.Store, taskID task.ID, archived bool) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	ids, err := taskmembers.WorktreesOf(tx, taskID)
+	if err != nil {
+		return err
+	}
+	if err := worktree.SetArchived(tx, ids, archived); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

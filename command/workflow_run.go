@@ -16,6 +16,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/archive"
 	"wisp/lib/domain-orchestration/migrate"
 	"wisp/lib/domain-orchestration/remove"
 	policycheck "wisp/lib/domain-platform-policy/check"
@@ -48,11 +49,11 @@ func Hidden(name string) (func(args []string) error, bool) {
 	return f, ok
 }
 
-// workflows is the registry every command uses: add, remove and migrate,
-// and from Tasks 120 and 121 archive and rename.
+// workflows is the registry every command uses: add, remove, migrate and
+// archive, and from Task 121 rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
 	ws := []run.Workflow{add.Workflow(addSteps(st, cfg)), remove.Workflow(removeSteps(st, cfg)),
-		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg))}
+		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg)), archive.Workflow(archiveSteps(st))}
 	for _, w := range testWorkflows {
 		ws = append(ws, w(st, cfg))
 	}
@@ -232,9 +233,9 @@ var spawnRun = spawnDetached
 // handOff releases a run this process owns from Start, so the child may
 // claim it, runs it in a detached `wisp _run` (detach), and says which
 // run goes on there (Decision 26). A run it fails to spawn reads as
-// interrupted, and the next command finishes it. remove hands off, and
-// from Task 120 archive; migrate releases and detaches itself, as it
-// says what it moves in its own words.
+// interrupted, and the next command finishes it. remove hands off;
+// migrate and archive release and detach themselves, as each says what
+// it does in its own words (Decision 27 for archive).
 func handOff(e *run.Engine, r run.Run) error {
 	if err := e.Release(r.ID); err != nil {
 		return err

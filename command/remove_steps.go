@@ -25,13 +25,7 @@ func removeSteps(st *sqlite.Store, cfg *config.Config) remove.Steps {
 	return remove.Steps{
 		// CaptureSnapshot saves the running sessions, as wisp archive does,
 		// so the task's can be rebuilt as it was.
-		CaptureSnapshot: func(ctx context.Context, taskID task.ID) error {
-			if err := policycheck.Check(ctx, "session", "stop", policycheck.Facts{Task: string(taskID)}); err != nil {
-				return err
-			}
-			captureSnapshots(st, processes())
-			return nil
-		},
+		CaptureSnapshot: captureSnapshot(st),
 		// ResumeSession rebuilds the task's stopped session from its
 		// snapshot and starts its agents, as wisp resume does. A session
 		// running by now is left as it is.
