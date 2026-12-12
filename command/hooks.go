@@ -2,11 +2,14 @@ package command
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"wisp/config"
 	"wisp/lib/common/errs"
@@ -90,22 +93,30 @@ func RunInstallHooks(args []string) error {
 		}
 	}
 	// The skill and trust lines are said only when the command succeeds.
-	sayRest := func() {
+	sayRest := func() error {
 		if skillLine != "" {
 			fmt.Println(skillLine)
 		}
 		if trustLine != "" {
 			fmt.Println(trustLine)
 		}
-		// Tasks made before wisp linked their repos' skills get them.
-		if !remove {
-			linkEveryTaskSkills()
+		if remove {
+			return nil // wispd stays installed
 		}
+		// Before anything that opens the store, which needs wispd. When
+		// it can't be installed, the hooks stay written.
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := installDaemon(ctx, os.Stdout, os.Stderr); err != nil {
+			return err
+		}
+		// Tasks made before wisp linked their repos' skills get them.
+		linkEveryTaskSkills()
+		return nil
 	}
 	if bytes.Equal(old, updated) {
 		fmt.Printf("wisp: %s already up to date\n", path)
-		sayRest()
-		return nil
+		return sayRest()
 	}
 	if len(old) > 0 {
 		if err := os.WriteFile(path+".wisp-bak", old, 0o600); err != nil {
@@ -130,8 +141,7 @@ func RunInstallHooks(args []string) error {
 	if len(old) > 0 {
 		fmt.Printf("wisp: the previous file is kept in %s.wisp-bak\n", path)
 	}
-	sayRest()
-	return nil
+	return sayRest()
 }
 
 // claudeConfigDir is Claude Code's user config folder: CLAUDE_CONFIG_DIR, or

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"wisp/lib/wire"
 	"wisp/skill"
 )
 
@@ -258,5 +260,74 @@ func TestInstallHooksTrustsTheTasksFolder(t *testing.T) {
 	}
 	if out, _ := s.wispWith(env, s.home, "install-hooks"); strings.Contains(out, "trusts") {
 		t.Errorf("already trusted, yet it said:\n%s", out)
+	}
+}
+
+// installHooksFixture is a HOME, state folder and fake launchctl of the
+// test's own, and a wispd of this build on the socket when up is true.
+func installHooksFixture(t *testing.T, up bool) *daemonFixture {
+	t.Helper()
+	f := newDaemonFixture(t, nil)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(f.home, ".claude"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(f.home, "config"))
+	if up {
+		f.serveVersion(t, thisBuild(4242))
+	}
+	return f
+}
+
+func TestInstallHooksInstallsTheDaemon(t *testing.T) {
+	f := installHooksFixture(t, true)
+	var err error
+	out := stdoutOf(t, func() { err = RunInstallHooks(nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(f.plist); err != nil {
+		t.Errorf("the plist isn't written: %v", err)
+	}
+	if got, want := f.verbs(), []string{"print", "bootstrap"}; !slices.Equal(got, want) {
+		t.Errorf("launchctl calls = %q, want %q", got, want)
+	}
+	if want := "wisp: wispd is running build " + wire.ThisBuild() + " (pid 4242) on " + f.paths.Socket + "\n"; !strings.HasSuffix(out, want) {
+		t.Errorf("stdout doesn't end with the daemon line:\n%s", out)
+	}
+}
+
+func TestInstallHooksReplacesALoadedDaemon(t *testing.T) {
+	f := installHooksFixture(t, true)
+	f.launchctl.Queue("print", loadedPrint("/old/wisp", 99), 0) // then not loaded, once booted out
+	if err := RunInstallHooks(nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.verbs(), []string{"print", "bootout", "print", "bootstrap"}; !slices.Equal(got, want) {
+		t.Errorf("launchctl calls = %q, want %q", got, want)
+	}
+}
+
+func TestInstallHooksRemoveLeavesTheDaemon(t *testing.T) {
+	f := installHooksFixture(t, true)
+	if err := RunInstallHooks([]string{"--remove"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := f.launchctl.Calls(); len(calls) != 0 {
+		t.Errorf("--remove ran launchctl: %q", calls)
+	}
+	if _, err := os.Stat(f.plist); !os.IsNotExist(err) {
+		t.Errorf("--remove wrote the plist: %v", err)
+	}
+}
+
+func TestInstallHooksFailsWhenWispdWontAnswer(t *testing.T) {
+	f := installHooksFixture(t, false)
+	f.writeLog(t, 3)
+	var err error
+	_ = stderrOf(t, func() { err = RunInstallHooks(nil) })
+	if err == nil {
+		t.Fatal("install-hooks succeeded with no wispd answering")
+	}
+	settings, rerr := os.ReadFile(filepath.Join(f.home, ".claude", "settings.json"))
+	if rerr != nil || !strings.Contains(string(settings), " hook claude ") {
+		t.Errorf("the hooks aren't written: %v\n%s", rerr, settings)
 	}
 }

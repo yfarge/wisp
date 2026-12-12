@@ -3,7 +3,10 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,6 +55,35 @@ func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire
 		daemonUp = up
 	}
 	return f
+}
+
+// serveVersion makes a wispd that answers every version request with v, on
+// the fixture's socket, until the test ends. wisp daemon install reaches
+// wispd over the socket, so its tests use this in place of daemonUp.
+func (f *daemonFixture) serveVersion(t *testing.T, v wire.Version) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(f.paths.Socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", f.paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wire.PathVersion {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set(wire.HeaderBuild, v.Build)
+		_ = json.NewEncoder(w).Encode(v)
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+}
+
+// thisBuild is a wispd of this wisp's build.
+func thisBuild(pid int) wire.Version {
+	return wire.Version{Build: wire.ThisBuild(), API: wire.API, MinAPI: wire.MinAPI, PID: pid}
 }
 
 func answering(v wire.Version) func(context.Context, client.Paths) (wire.Version, error) {
@@ -144,7 +176,8 @@ func TestDaemonInstallDryRunPrintsThePlistAndCommandsAndRunsNothing(t *testing.T
 }
 
 func TestDaemonInstallWritesThePlistAndBootstrapsIt(t *testing.T) {
-	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
+	f := newDaemonFixture(t, nil)
+	f.serveVersion(t, thisBuild(4242))
 	code, out, errOut := f.run(t, "install")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
@@ -169,13 +202,14 @@ func TestDaemonInstallWritesThePlistAndBootstrapsIt(t *testing.T) {
 	if got, want := f.verbs(), []string{"print", "bootstrap"}; !slices.Equal(got, want) {
 		t.Errorf("launchctl calls = %q, want %q", got, want)
 	}
-	if !strings.Contains(out, "abc123") || !strings.Contains(out, "4242") {
-		t.Errorf("output doesn't name the daemon's build and pid:\n%s", out)
+	if want := "wisp: wispd is running build " + wire.ThisBuild() + " (pid 4242) on " + f.paths.Socket + "\n"; !strings.HasSuffix(out, want) {
+		t.Errorf("output doesn't end with the daemon line:\n%s", out)
 	}
 }
 
 func TestDaemonInstallReplacesALoadedAgent(t *testing.T) {
-	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
+	f := newDaemonFixture(t, nil)
+	f.serveVersion(t, thisBuild(4242))
 	f.launchctl.Queue("print", loadedPrint("/old/wisp", 99), 0) // then not loaded, once booted out
 	if code, _, errOut := f.run(t, "install"); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
@@ -190,7 +224,8 @@ func TestDaemonInstallReplacesALoadedAgent(t *testing.T) {
 }
 
 func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
-	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
+	f := newDaemonFixture(t, nil)
+	f.serveVersion(t, thisBuild(4242))
 	t.Setenv("WISP_TMUX_SOCKET", "wisp-test-sock")
 	t.Setenv("WISP_AGENT", "wisp_agent_token")
 	t.Setenv("CLAUDE_CONFIG_DIR", "/claude/config")
@@ -444,21 +479,11 @@ func TestDaemonStatusReportsASkewedDaemon(t *testing.T) {
 	})
 }
 
-func TestDaemonInstallTakesACompatibleSkewAsUp(t *testing.T) {
-	f := newDaemonFixture(t, skewed(wire.API))
-	code, out, errOut := f.run(t, "install")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, errOut)
-	}
-	for _, want := range []string{"running build oldbuild (pid 4242)", "warning: wispd is build oldbuild", "by itself"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("install's output lacks %q:\n%s", want, out)
-		}
-	}
-}
-
-func TestDaemonInstallReportsAnIncompatibleSkew(t *testing.T) {
-	f := newDaemonFixture(t, skewed(wire.API+1))
+// launchd runs another wisp here (the fake isn't loaded), so a restart
+// wouldn't bring this build: install says so rather than that wispd is down.
+func TestDaemonInstallReportsAWispdItCantMakeThisBuild(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	f.serveVersion(t, wire.Version{Build: "oldbuild", API: wire.API + 1, MinAPI: wire.API + 1, PID: 4242})
 	code, _, errOut := f.run(t, "install")
 	if code != 1 {
 		t.Fatalf("exit %d, want 1", code)

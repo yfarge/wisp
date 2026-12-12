@@ -380,7 +380,7 @@ Reads such as `wisp list` and `wisp info` stay open, and so does `wisp prune`, w
 
 `wisp install-hooks` also tells Claude Code to trust your tasks folder (`tasks_dir`) by setting `hasTrustDialogAccepted` for it in `~/.claude.json`, or in `$CLAUDE_CONFIG_DIR/.claude.json`. Claude Code treats a trusted folder's subfolders as trusted too, so a new task's agent starts on its brief without stopping at the "do you trust this folder?" prompt. `--remove` leaves that trust in place, since you may have given it yourself.
 
-`wisp install-hooks` also links each existing task's repos' skills into its folder (see Tasks), so a task made before wisp did this gets them, and says `wisp: linked <n> skills in <task>` for each task whose links changed. It opens wisp's database for this only when one exists: on a new machine it makes none.
+`wisp install-hooks` also installs or updates wispd's launch agent, as `wisp daemon install` does, after it writes the hooks and before it touches the database; it fails when wispd doesn't answer, with the hooks left written. `--remove` leaves wispd installed. It links each existing task's repos' skills into its folder (see Tasks), so a task made before wisp did this gets them, and says `wisp: linked <n> skills in <task>` for each task whose links changed. It does this only when a database exists.
 
 ## For contributors
 

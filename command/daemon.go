@@ -24,7 +24,6 @@ import (
 const daemonUsage = "usage: wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]"
 
 const (
-	installWait    = 2 * time.Second        // how long install waits for the new daemon to answer
 	installLogTail = 20                     // log lines install shows when it doesn't
 	statusLogTail  = 10                     // log lines status shows for a daemon that's down
 	logsTail       = 50                     // wisp daemon logs' default -n
@@ -128,14 +127,36 @@ func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if !dryRun && refuseAgentDaemon("install", stderr) {
 		return 1
 	}
-	s, err := loadDaemonSetup()
+	if !dryRun {
+		if installDaemon(ctx, stdout, stderr) != nil {
+			return 1
+		}
+		return 0
+	}
+	s, plist, err := daemonPlist()
 	if err != nil {
 		fmt.Fprintf(stderr, "wisp: %v\n", err)
 		return 1
 	}
+	fmt.Fprintf(stdout, "wisp: would write %s:\n%s\nwisp: would run:\n", s.plist, plist)
+	for _, c := range launchd.InstallCommands(s.uid, launchd.Label, s.plist, true) {
+		line := "  launchctl " + strings.Join(c, " ")
+		if c[0] == "bootout" {
+			line += "   # only when it's loaded; install then waits for launchd to unload it"
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	return 0
+}
+
+// daemonPlist is the launch agent's setup and the plist to write.
+func daemonPlist() (daemonSetup, []byte, error) {
+	s, err := loadDaemonSetup()
+	if err != nil {
+		return s, nil, err
+	}
 	if err := s.paths.Check(); err != nil {
-		fmt.Fprintf(stderr, "wisp: %v\n", err)
-		return 1
+		return s, nil, err
 	}
 	plist, err := launchd.Plist(launchd.Job{
 		Label:   launchd.Label,
@@ -144,74 +165,50 @@ func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer)
 		Env:     daemonEnv(os.Getenv),
 		LogPath: s.paths.Log,
 	})
+	return s, plist, err
+}
+
+// installDaemon writes wispd's plist, has launchd load it (replacing a loaded
+// one), and waits for a wispd of this build to answer. It says what happened;
+// on failure it has said why, and returns a quiet error. The callers check
+// whether an agent may do this.
+func installDaemon(ctx context.Context, stdout, stderr io.Writer) error {
+	fail := func(format string, a ...any) error {
+		fmt.Fprintf(stderr, "wisp: "+format+"\n", a...)
+		return errs.Quiet(errs.Internal)
+	}
+	s, plist, err := daemonPlist()
 	if err != nil {
-		fmt.Fprintf(stderr, "wisp: %v\n", err)
-		return 1
+		return fail("%v", err)
 	}
-
-	if dryRun {
-		fmt.Fprintf(stdout, "wisp: would write %s:\n%s\nwisp: would run:\n", s.plist, plist)
-		for _, c := range launchd.InstallCommands(s.uid, launchd.Label, s.plist, true) {
-			line := "  launchctl " + strings.Join(c, " ")
-			if c[0] == "bootout" {
-				line += "   # only when it's loaded; install then waits for launchd to unload it"
-			}
-			fmt.Fprintln(stdout, line)
-		}
-		return 0
-	}
-
 	logs := filepath.Dir(s.paths.Log)
 	if err := os.MkdirAll(logs, 0o700); err != nil {
-		fmt.Fprintf(stderr, "wisp: make %s: %v\n", logs, err)
-		return 1
+		return fail("make %s: %v", logs, err)
 	}
 	if err := os.Chmod(logs, 0o700); err != nil {
-		fmt.Fprintf(stderr, "wisp: make %s private: %v\n", logs, err)
-		return 1
+		return fail("make %s private: %v", logs, err)
 	}
 	if err := launchd.Install(s.uid, launchd.Label, s.plist, plist); err != nil {
-		fmt.Fprintf(stderr, "wisp: install wispd's launch agent: %v\n", err)
-		return 1
+		return fail("install wispd's launch agent: %v", err)
 	}
 	fmt.Fprintf(stdout, "wisp: installed wispd's launch agent at %s\n", s.plist)
 
-	v, err := waitUp(ctx, s.paths)
-	var skew *client.SkewError
+	r, err := defaultReach()
+	if err != nil {
+		return fail("%v", err)
+	}
+	v, err := client.New(r.paths.Socket, client.WithKind("cli")).Ensure(ctx, r.launch, r.wait)
+	var stale *client.StaleError
 	switch {
-	case errors.As(err, &skew) && !skew.Compatible():
-		fmt.Fprintf(stderr, "wisp: wispd answers, but can't serve this wisp: %s; %s\n", skew.Summary(), client.SkewAdvice(selfPath(), selfPath()))
-		return 1
-	case err != nil && skew == nil:
-		fmt.Fprintf(stderr, "wisp: wispd didn't answer within %s: %v\n", installWait, err)
+	case errors.As(err, &stale):
+		return fail("wispd answers, but can't serve this wisp: %v", stale)
+	case err != nil:
+		fmt.Fprintf(stderr, "wisp: wispd didn't answer within %s: %v\n", r.wait, err)
 		printLogTail(stderr, s.paths.Log, installLogTail)
-		return 1
+		return errs.Quiet(errs.Internal)
 	}
 	fmt.Fprintf(stdout, "wisp: wispd is running build %s (pid %d) on %s\n", v.Build, v.PID, s.paths.Socket)
-	if skew != nil {
-		fmt.Fprintf(stdout, "wisp: warning: %s; %s\n", skew.Summary(), client.SkewAdvice(selfPath(), selfPath()))
-	}
-	return 0
-}
-
-// waitUp asks daemonUp until it answers or installWait passes, and returns its
-// last error. A daemon of another build whose API this wisp speaks is up: it
-// returns at once with its *SkewError.
-func waitUp(ctx context.Context, p client.Paths) (wire.Version, error) {
-	ctx, cancel := context.WithTimeout(ctx, installWait)
-	defer cancel()
-	for {
-		v, err := daemonUp(ctx, p)
-		var skew *client.SkewError
-		if err == nil || errors.As(err, &skew) && skew.Compatible() {
-			return v, err
-		}
-		select {
-		case <-ctx.Done():
-			return v, err
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
+	return nil
 }
 
 func daemonUninstall(args []string, stdout, stderr io.Writer) int {
