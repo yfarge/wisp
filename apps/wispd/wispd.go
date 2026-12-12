@@ -98,6 +98,7 @@ func DefaultOptions() (Options, error) {
 		DrainEvery: defaultDrainEvery,
 		SweepAfter: defaultSweepAfter,
 		LockWait:   defaultLockWait,
+		Now:        defaultNow(),
 
 		FailedStartWait: failedStartWait(),
 	}, nil
