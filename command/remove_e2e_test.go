@@ -95,6 +95,39 @@ func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
 	}
 }
 
+// A session that only has the task's name keeps running when the task
+// goes, so a remove run from inside it doesn't hand off: it runs in the
+// foreground, where it says it left the session, and the client stays on
+// it rather than being switched away.
+func TestRemovingFromAnUntaggedSessionRunsInTheForeground(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.tmux("set-option", "-u", "-t", "=X:", "@ws_session") // as a session made before tags
+	s.tmux("new-session", "-d", "-s", "other", "-c", s.home)
+	s.attach("other")
+	s.tmux("switch-client", "-t", "=X")
+
+	s.typeIn(s.pane("X", "backend:terminal"), s.bin+" remove --force X > $HOME/remove.out 2>&1; touch $HOME/removed")
+	s.waitFor("the remove to end", func() bool { return exists(s.path("removed")) })
+
+	out, _ := os.ReadFile(s.path("remove.out"))
+	if !strings.Contains(string(out), "wisp: left the session X as it is: it isn't tagged with X's id\n") {
+		t.Errorf("the remove didn't say it left the session:\n%s", out)
+	}
+	if strings.Contains(string(out), "finishing in the background") {
+		t.Errorf("the remove handed off:\n%s", out)
+	}
+	if got := s.tmux("list-clients", "-F", "#{client_session}"); got != "X" {
+		t.Errorf("the client is on %q, want it left on X", got)
+	}
+	if s.hasRecord(s.path("worktrees/X/backend")) {
+		t.Error("X/backend's record is still there")
+	}
+}
+
 // A server started in a worktree runs there still when the remove's
 // listeners step looks for it, though the worktree has moved into the
 // trash: removing the whole task stops it, and frees the block for the

@@ -93,7 +93,9 @@ func RunRemove(args []string) error {
 	// Removing closes windows: the whole session if it goes, else each
 	// repo's own. When the window this runs in is one of them, the run
 	// goes on detached, or it would die with its window partway through.
-	if tmux.CurrentSession() == in.Session && (in.TaskGoes || closesOwnWindow(targets)) {
+	// Only the session tagged with the task's id closes (in.Running): one
+	// that only has its name keeps running, so the run stays here.
+	if in.Running && tmux.CurrentSession() == in.Session && (in.TaskGoes || closesOwnWindow(targets)) {
 		if in.TaskGoes {
 			if err := tmux.SwitchToLast(""); err != nil {
 				return errs.New(errs.Internal, "failed to switch away from session: %w", err)
