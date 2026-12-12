@@ -43,7 +43,8 @@ func WithAPI(api int) Option { return func(c *Client) { c.api = api } }
 // WithCwd sets the folder sent as Wisp-Cwd. os.Getwd() by default; "" sends none.
 func WithCwd(cwd string) Option { return func(c *Client) { c.cwd = cwd } }
 
-// Client calls wispd on its socket. It never retries and never starts the daemon.
+// Client calls wispd on its socket. A call never retries; only Ensure asks
+// again, and has launchd start the daemon.
 type Client struct {
 	socket string
 	build  string
@@ -51,11 +52,12 @@ type Client struct {
 	api    int
 	getenv func(string) string
 	cwd    string
+	clock  Clock
 }
 
 // New returns a client for the daemon listening on socket.
 func New(socket string, opts ...Option) *Client {
-	c := &Client{socket: socket, build: wire.ThisBuild(), api: wire.API, getenv: os.Getenv}
+	c := &Client{socket: socket, build: wire.ThisBuild(), api: wire.API, getenv: os.Getenv, clock: realClock{}}
 	c.cwd, _ = os.Getwd()
 	for _, o := range opts {
 		o(c)

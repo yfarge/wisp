@@ -27,9 +27,13 @@ type Config struct {
 	PeerOf        func(net.Conn) (caller.Peer, error) // caller.PeerOf by default
 	ShutdownGrace time.Duration                       // 5 s by default
 	Logf          func(format string, args ...any)    // logs nothing by default
+	// Restart, when set, serves POST /v1/restart: the reply is 202 {}, then
+	// Restart is called with the caller's pid. It must not block.
+	Restart func(peerPID int)
 }
 
-// Server serves health, version and the routes added with Handle.
+// Server serves health, version, restart when Config.Restart is set, and the
+// routes added with Handle.
 type Server struct {
 	cfg Config
 	mux *http.ServeMux
@@ -49,6 +53,9 @@ func New(cfg Config) *Server {
 	s := &Server{cfg: cfg, mux: http.NewServeMux()}
 	s.mux.HandleFunc(wire.PathHealth, s.health)
 	s.mux.HandleFunc(wire.PathVersion, s.version)
+	if cfg.Restart != nil {
+		s.mux.HandleFunc(http.MethodPost+" "+wire.PathRestart, s.restart)
+	}
 	return s
 }
 
@@ -117,6 +124,14 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mux.ServeHTTP(w, r)
+}
+
+// restart answers 202 {}, then asks the daemon to restart. The reply goes
+// out before the server stops: Serve's shutdown waits for this request.
+func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
+	p, _ := peerOf(r) // ownerOnly has already refused a peer it couldn't read
+	writeJSON(w, http.StatusAccepted, struct{}{})
+	s.cfg.Restart(p.PID)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

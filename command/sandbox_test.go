@@ -80,8 +80,10 @@ func builtWisp(t *testing.T) string {
 		dir, _ = filepath.EvalSymlinks(dir)
 		wispBin = filepath.Join(dir, "wisp")
 		// The test build: WISP_FAIL_ACTIVITY's failpoints, and the
-		// test/steps workflow with its _test-run command.
-		out, err := exec.Command("go", "build", "-tags", "wisptest", "-o", wispBin, "wisp").CombinedOutput()
+		// test/steps workflow with its _test-run command. Without VCS
+		// stamping it reports build devel, as the test binary does, so the
+		// two see no skew.
+		out, err := exec.Command("go", "build", "-buildvcs=false", "-tags", "wisptest", "-o", wispBin, "wisp").CombinedOutput()
 		if err != nil {
 			buildErr = fmt.Errorf("go build: %v\n%s", err, out)
 		}

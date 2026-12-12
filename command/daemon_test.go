@@ -481,11 +481,13 @@ func TestDaemonStatusAgainstARealDaemon(t *testing.T) {
 	if want := fmt.Sprintf("pid %d", d.cmd.Process.Pid); !strings.Contains(out, want) {
 		t.Errorf("status lacks %q:\n%s", want, out)
 	}
-	// go build stamps the daemon with its commit; this test binary is "devel".
-	for _, want := range []string{"warning: wispd is build ", ", this wisp is build " + wire.ThisBuild() + "; ", client.SkewAdvice("", f.self)} {
-		if !strings.Contains(out, want) {
-			t.Errorf("status lacks the skew line %q:\n%s", want, out)
-		}
+	// builtWisp leaves VCS stamping out, so the daemon is this test
+	// binary's build, devel, and status warns of no skew.
+	if want := "wispd:   build " + wire.ThisBuild() + ", "; !strings.Contains(out, want) {
+		t.Errorf("status lacks %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "warning:") {
+		t.Errorf("status warns of a skew:\n%s", out)
 	}
 
 	d.signal(t, syscall.SIGTERM)

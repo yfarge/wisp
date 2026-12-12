@@ -39,8 +39,8 @@ func daemonState(t *testing.T) (state string, p client.Paths) {
 	return dir, client.PathsIn(filepath.Join(dir, "wisp"))
 }
 
-// daemon is a `wisp _daemon` the test started.
-type daemon struct {
+// daemonProc is a `wisp _daemon` the test started.
+type daemonProc struct {
 	cmd    *exec.Cmd
 	stderr *lockedBuffer
 	done   chan struct{}
@@ -64,11 +64,11 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-func startDaemon(t *testing.T, home, state string) *daemon {
+func startDaemon(t *testing.T, home, state string) *daemonProc {
 	t.Helper()
 	cmd := exec.Command(builtWisp(t), "_daemon")
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_STATE_HOME=" + state}
-	d := &daemon{cmd: cmd, stderr: &lockedBuffer{}, done: make(chan struct{})}
+	d := &daemonProc{cmd: cmd, stderr: &lockedBuffer{}, done: make(chan struct{})}
 	cmd.Stderr = d.stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func startDaemon(t *testing.T, home, state string) *daemon {
 	return d
 }
 
-func (d *daemon) signal(t *testing.T, sig os.Signal) {
+func (d *daemonProc) signal(t *testing.T, sig os.Signal) {
 	t.Helper()
 	if err := d.cmd.Process.Signal(sig); err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func (d *daemon) signal(t *testing.T, sig os.Signal) {
 }
 
 // exitCode waits for the daemon to exit and returns its code (-1 for a signal).
-func (d *daemon) exitCode(t *testing.T) int {
+func (d *daemonProc) exitCode(t *testing.T) int {
 	t.Helper()
 	select {
 	case <-d.done:
@@ -110,7 +110,7 @@ func (d *daemon) exitCode(t *testing.T) int {
 	}
 }
 
-func (d *daemon) exited() bool {
+func (d *daemonProc) exited() bool {
 	select {
 	case <-d.done:
 		return true
@@ -185,7 +185,7 @@ func TestTwoDaemonsStartedAtOnceLeaveOneServing(t *testing.T) {
 	a := startDaemon(t, home, state)
 	b := startDaemon(t, home, state)
 
-	var loser, winner *daemon
+	var loser, winner *daemonProc
 	deadline := time.Now().Add(10 * time.Second)
 	for loser == nil {
 		switch {

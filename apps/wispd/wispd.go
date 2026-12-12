@@ -19,8 +19,9 @@ import (
 var (
 	// ErrRunning means another wispd holds the lock.
 	ErrRunning = instance.ErrRunning
-	// ErrRestart means wispd stopped so launchd starts it again.
-	ErrRestart = errors.New("wispd's executable or socket changed")
+	// ErrRestart means wispd stopped so launchd starts it again: its
+	// executable or socket changed, or a client asked (POST /v1/restart).
+	ErrRestart = errors.New("wispd stopped to restart")
 )
 
 const (
@@ -123,7 +124,7 @@ var releaseLock = (*instance.Instance).Release
 // drain and sweep the spool at start and every DrainEvery; watch Exe and the
 // socket file every WatchEvery. Returns nil when ctx ends, ErrRunning when
 // the lock is still held after LockWait, ErrRestart when the executable or
-// socket changed.
+// socket changed or a client asked it to restart (POST /v1/restart).
 // It logs every error it returns, so its caller needn't.
 func Run(ctx context.Context, opts Options) (err error) {
 	opts = opts.withDefaults()
@@ -179,6 +180,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 
+	asked := make(chan string, 1) // why a client asked wispd to restart
 	srv := server.New(server.Config{
 		Build:   opts.Build,
 		UID:     opts.UID,
@@ -186,6 +188,12 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Started: opts.Now(),
 		Exe:     opts.Exe,
 		Logf:    opts.Logf,
+		Restart: func(pid int) {
+			select {
+			case asked <- fmt.Sprintf("asked by pid %d", pid):
+			default: // already asked
+			}
+		},
 	})
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
@@ -201,7 +209,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		opts.Ready()
 	}
 
-	why, err := d.loop(ctx, served, w)
+	why, err := d.loop(ctx, served, w, asked)
 	stopServing()
 	<-served
 	switch {
@@ -292,9 +300,10 @@ type daemon struct {
 	failing map[string]string
 }
 
-// loop drains and watches until ctx ends, the watch sees a change, or the
-// server stops. It returns why it stopped, and ErrRestart for a change.
-func (d *daemon) loop(ctx context.Context, served <-chan struct{}, w *watch) (string, error) {
+// loop drains and watches until ctx ends, the watch sees a change, a client
+// asks for a restart, or the server stops. It returns why it stopped, and
+// ErrRestart for a change or a client's asking.
+func (d *daemon) loop(ctx context.Context, served <-chan struct{}, w *watch, asked <-chan string) (string, error) {
 	drainT := time.NewTicker(d.opts.DrainEvery)
 	defer drainT.Stop()
 	watchT := time.NewTicker(d.opts.WatchEvery)
@@ -314,6 +323,8 @@ func (d *daemon) loop(ctx context.Context, served <-chan struct{}, w *watch) (st
 			if why := w.changed(); why != "" {
 				return why, ErrRestart
 			}
+		case why := <-asked:
+			return why, ErrRestart
 		}
 	}
 }

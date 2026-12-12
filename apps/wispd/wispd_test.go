@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -389,6 +390,26 @@ func TestRunRestartsWhenItsSocketIsReplacedAndLeavesTheNewOne(t *testing.T) {
 	}
 	if _, err := os.Lstat(p.Socket); err != nil {
 		t.Errorf("Run removed a socket it didn't make: %v", err)
+	}
+}
+
+func TestRestartMakesRunReturnErrRestart(t *testing.T) {
+	p := clienttest.Paths(t)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	r := start(t, opts)
+	if err := client.New(p.Socket).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+		t.Fatalf("POST %s: %v", wire.PathRestart, err)
+	}
+	if err := r.result(t); !errors.Is(err, ErrRestart) {
+		t.Fatalf("Run = %v, want ErrRestart", err)
+	}
+	if want := fmt.Sprintf("wispd stopped to restart: asked by pid %d", os.Getpid()); l.count(want) != 1 {
+		t.Errorf("the log lacks %q:\n%s", want, l)
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the socket file is still there: %v", err)
 	}
 }
 
