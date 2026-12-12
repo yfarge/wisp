@@ -39,6 +39,8 @@ var (
 	daemonUp = func(ctx context.Context, p client.Paths) (wire.Version, error) {
 		return client.New(p.Socket, client.WithKind("cli")).Check(ctx, client.ProbeBudget)
 	}
+	// daemonNow is the time status reads the daemon's uptime against.
+	daemonNow = time.Now
 )
 
 // RunDaemon handles `wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]`.
@@ -278,7 +280,7 @@ func daemonStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if answered {
 		up := "?"
 		if !v.Started.IsZero() {
-			up = time.Since(v.Started).Round(time.Second).String()
+			up = daemonNow().Sub(v.Started).Round(time.Second).String()
 		}
 		fmt.Fprintf(stdout, "wispd:   build %s, pid %d, up %s, socket %s\n", v.Build, v.PID, up, s.paths.Socket)
 		if skew != nil {
