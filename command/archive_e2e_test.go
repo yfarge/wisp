@@ -281,7 +281,7 @@ func TestResumeAllSkipsATaskARunHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wisp resume --all: %v\n%s", err, out)
 	}
-	if want := "a: a has a parked add run: wisp workflow show " + id; !strings.Contains(out, want) {
+	if want := "skipped: a has a parked add run: wisp workflow show " + id; !strings.Contains(out, want) {
 		t.Errorf("wisp resume --all said:\n%s\nwant it to skip %q", out, want)
 	}
 	if s.hasSession("a") {

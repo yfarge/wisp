@@ -801,9 +801,9 @@ func settleRestorable(st *sqlite.Store) map[string]string {
 	_, ws, _ := restorable(st)
 	by := currentActor(st)
 	held := map[string]string{}
-	for sid, members := range ws {
+	for sid := range ws {
 		if _, err := meetTaskHolder(st, by, task.ID(sid)); err != nil {
-			held[sid] = members[0].SessionName() + ": " + err.Error()
+			held[sid] = err.Error()
 		}
 	}
 	return held
