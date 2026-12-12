@@ -9,8 +9,6 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-platform-workflow/activity"
-	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/wire"
 )
 
@@ -43,8 +41,9 @@ func fillValue(t *testing.T, v reflect.Value, n *int) {
 	}
 }
 
-// itemOf undoes api.TaskOf: command can't import wispd, so the wire Task
-// comes from the Item's JSON, which the wispd test shows is the same.
+// TestItemOfUndoesTaskOf checks itemOf against a filled view.Item. command
+// can't import wispd's api package, so the wire.Task is decoded from the
+// Item's JSON, which the wispd test shows is what TaskOf produces.
 func TestItemOfUndoesTaskOf(t *testing.T) {
 	var it view.Item
 	n := 0
@@ -59,21 +58,6 @@ func TestItemOfUndoesTaskOf(t *testing.T) {
 	}
 	if got := itemOf(w); !reflect.DeepEqual(got, it) {
 		t.Errorf("itemOf(wire) = %+v\nwant %+v", got, it)
-	}
-}
-
-func TestRunOfSaysInterrupted(t *testing.T) {
-	w := wire.Run{DisplayID: "r1", State: "interrupted", OwnerPID: 7}
-	r, interrupted := runOf(w)
-	if !interrupted || r.State != run.Running || r.Owner.PID != 7 {
-		t.Errorf("runOf = %+v, %v", r, interrupted)
-	}
-	w.Activities = []wire.Activity{{Seq: 1, State: string(activity.Undone)}}
-	if r, _ := runOf(w); r.State != run.Undoing {
-		t.Errorf("an interrupted undo reads as %q, want undoing", r.State)
-	}
-	if r, interrupted := runOf(wire.Run{State: "parked"}); interrupted || r.State != run.Parked {
-		t.Errorf("a parked run = %+v, %v", r, interrupted)
 	}
 }
 

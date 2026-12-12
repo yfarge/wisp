@@ -3,12 +3,8 @@ package command
 import (
 	"errors"
 
-	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-platform-workflow/activity"
-	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/wire"
 )
 
@@ -46,41 +42,6 @@ func itemOf(t wire.Task) view.Item {
 		}
 	}
 	return it
-}
-
-// runOf is a run.Run from the wire's Run, and whether wispd found it
-// interrupted. Its state is the run's own, so an interrupted run reads as
-// running or undoing. It holds only what the wire carries: no input, env or
-// activity arguments.
-func runOf(w wire.Run) (run.Run, bool) {
-	state, interrupted := run.State(w.State), w.State == "interrupted"
-	if interrupted {
-		state = run.Running
-		for _, a := range w.Activities {
-			if a.State == string(activity.Undone) {
-				state = run.Undoing
-			}
-		}
-	}
-	r := run.Run{
-		DisplayID: w.DisplayID, Workflow: w.Workflow, Version: w.Version, Task: w.Task,
-		Caller: actor.Actor{Kind: w.Caller.Kind, Task: w.Caller.Task, TaskID: w.Caller.TaskID, Pane: w.Caller.Pane},
-		State:  state, Reason: w.Reason, Error: w.Error, Owner: run.Owner{PID: w.OwnerPID},
-		StartedAt: w.StartedAt, UpdatedAt: w.UpdatedAt, EndedAt: w.EndedAt,
-	}
-	if id, err := qid.ParseOf[qid.Run](w.ID); err == nil {
-		r.ID = id
-	}
-	if id, err := qid.Parse(w.TaskID); err == nil {
-		r.TaskID = id
-	}
-	for _, a := range w.Activities {
-		r.Activities = append(r.Activities, activity.Row{
-			Seq: a.Seq, Name: a.Name, Kind: activity.Kind(a.Kind),
-			State: activity.State(a.State), Attempts: a.Attempts, Error: a.Error,
-		})
-	}
-	return r, interrupted
 }
 
 // fromWire turns a reply's *wire.Error back into the typed error it came
