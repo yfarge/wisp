@@ -336,13 +336,8 @@ func RunRunner(args []string) error {
 	if r.Workflow == migrate.Name {
 		// One migrate at a time (finding 32): a wisp migrate holds the
 		// lock until it returns, so the run of its own task, detached,
-		// waits for it, as does one wisp workflow resume finishes, and
-		// says so.
-		lock, err := migrateLock(false)
-		if errs.CodeOf(err) == errs.Conflict {
-			fmt.Fprintln(os.Stderr, "wisp: waiting for wisp migrate")
-			lock, err = migrateLock(true)
-		}
+		// waits for it, as does one wisp workflow resume finishes.
+		lock, err := waitForMigrateLock()
 		if err != nil {
 			return err
 		}
@@ -376,6 +371,18 @@ func RunRunner(args []string) error {
 		relinkRemoved(st, got)
 	}
 	return err
+}
+
+// waitForMigrateLock takes the migrate lock for a migrate run's _run or
+// cancel, which move the task's folders. When a wisp migrate holds it,
+// it says so, then waits for it.
+func waitForMigrateLock() (*os.File, error) {
+	lock, err := migrateLock(false)
+	if errs.CodeOf(err) == errs.Conflict {
+		fmt.Fprintln(os.Stderr, "wisp: waiting for wisp migrate")
+		lock, err = migrateLock(true)
+	}
+	return lock, err
 }
 
 // couldntFinish is Decision 11's message for a detached run that failed

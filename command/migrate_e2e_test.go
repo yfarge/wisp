@@ -526,7 +526,7 @@ func TestAConvertedMigrateResumesWithTheResumersEnvironmentOnceTheLockIsFree(t *
 	lock := s.holdMigrateLock()
 
 	w := s.start(nil, "workflow", "resume", id)
-	time.Sleep(500 * time.Millisecond)
+	w.waitForLine("wisp: waiting for wisp migrate")
 	if got := s.query("SELECT state FROM workflow_run WHERE display_id = '" + id + "'"); got == "completed" || exists(s.path("worktrees/feat")) {
 		t.Fatalf("the run went on while wisp migrate's lock was held: %s", got)
 	}
@@ -544,6 +544,38 @@ func TestAConvertedMigrateResumesWithTheResumersEnvironmentOnceTheLockIsFree(t *
 	}
 	if !s.hasRecord(s.path("worktrees/feat/backend")) || !s.hasSession("feat") {
 		t.Errorf("feat wasn't moved, or its session wasn't started again on the sandbox's server:\n%s", s.tmux("list-sessions"))
+	}
+}
+
+// wisp workflow cancel of a migrate run takes the migrate lock, as its
+// undo moves the task's folder back: it waits for a running wisp migrate,
+// says so, and then undoes the run.
+func TestCancellingAMigrateRunWaitsForTheMigrateLock(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	old := s.oldLone("backend", "feat")
+	s.at19(`UPDATE task SET migrate_name = 'feat-b' WHERE name = 'backend/feat'`)
+	if out, err := s.wisp(s.home, "workflow", "list"); err != nil { // migration 20 runs here
+		t.Fatalf("wisp workflow list: %v\n%s", err, out)
+	}
+	id := s.query("SELECT display_id FROM workflow_run WHERE workflow = 'migrate'")
+	lock := s.holdMigrateLock()
+
+	w := s.start(nil, "workflow", "cancel", id)
+	w.waitForLine("wisp: waiting for wisp migrate")
+	if got := s.query("SELECT state FROM workflow_run WHERE display_id = '" + id + "'"); got != "parked" {
+		t.Fatalf("the run is %q while wisp migrate's lock was held, want still parked", got)
+	}
+	lock.Close()
+	if out, code := w.wait(); code != 0 {
+		t.Fatalf("wisp workflow cancel exited %d:\n%s", code, out)
+	}
+
+	if got := s.query("SELECT state FROM workflow_run WHERE display_id = '" + id + "'"); got != "cancelled" {
+		t.Errorf("the run is %q, want cancelled", got)
+	}
+	if !exists(old) || !s.hasRecord(old) {
+		t.Error("the task isn't where it was")
 	}
 }
 
