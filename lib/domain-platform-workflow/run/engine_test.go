@@ -444,10 +444,11 @@ func TestResumeProbesAStartedCheckedActivity(t *testing.T) {
 			if !errors.As(err, &p) || errs.CodeOf(err) != errs.Parked {
 				t.Fatalf("Execute = %v, want a *ParkedError", err)
 			}
-			if want := fmt.Sprintf("T: test parked at a: couldn't tell whether a happened; wisp workflow show %s", run.DisplayID); err.Error() != want {
+			reason := fmt.Sprintf("couldn't tell whether a happened; wisp workflow resume %[1]s goes on, wisp workflow cancel %[1]s undoes it", run.DisplayID)
+			if want := fmt.Sprintf("T: test parked at a: %s; wisp workflow show %s", reason, run.DisplayID); err.Error() != want {
 				t.Errorf("text = %q, want %q", err.Error(), want)
 			}
-			if got.Reason != "couldn't tell whether a happened" || got.Owner != (Owner{}) || nextRan {
+			if got.Reason != reason || got.Owner != (Owner{}) || nextRan {
 				t.Errorf("run = %+v (b ran: %v); want parked with the reason, no owner, b not run", got, nextRan)
 			}
 			if !reflect.DeepEqual(states(got), []activity.State{activity.Started, activity.Pending}) {
@@ -455,6 +456,44 @@ func TestResumeProbesAStartedCheckedActivity(t *testing.T) {
 			}
 			if n := r.count("SELECT count(*) FROM workflow_lock WHERE run_id = ?", string(run.ID)); n != 1 {
 				t.Error("a parked run let go of its lock")
+			}
+		})
+	}
+}
+
+// A probe that can't tell parks the run with its ways out: before the
+// pivot, resume or cancel; at the pivot or past it, which a cancel can't
+// undo, resume or abandon.
+func TestAProbeThatCantTellNamesTheWaysOut(t *testing.T) {
+	for _, c := range []struct {
+		name, at, want string
+	}{
+		{"before the pivot", "a", "couldn't tell whether a happened: it can't say; wisp workflow resume %[1]s goes on, wisp workflow cancel %[1]s undoes it"},
+		{"at the pivot", "b", "couldn't tell whether b happened: it can't say; wisp workflow resume %[1]s goes on, or wisp workflow cancel --abandon %[1]s leaves it as it is"},
+		{"past the pivot", "c", "couldn't tell whether c happened: it can't say; wisp workflow resume %[1]s goes on, or wisp workflow cancel --abandon %[1]s leaves it as it is"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			def := activity.Def{Kind: activity.Checked,
+				Do: func(context.Context, activity.Call) (any, error) { return nil, nil },
+				Probe: func(context.Context, activity.Call) (probe.Outcome, error) {
+					return probe.Unknown, errors.New("it can't say")
+				}}
+			r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": def, "b": def, "c": def}})
+			plan := steps("a", "b", "c")
+			plan.Pivot = "b"
+			run := r.start("test", plan)
+			seq := map[string]int{"a": 1, "b": 2, "c": 3}[c.at]
+			for done := 1; done < seq; done++ {
+				r.sql("UPDATE workflow_activity SET state = 'done', attempts = 1 WHERE run_id = ? AND seq = ?", string(run.ID), done)
+			}
+			r.crashed(run, seq)
+
+			got, err := r.execute(run.ID)
+			if errs.CodeOf(err) != errs.Parked || got.State != Parked {
+				t.Fatalf("Execute = %v, state %s; want parked", err, got.State)
+			}
+			if want := fmt.Sprintf(c.want, run.DisplayID); got.Reason != want {
+				t.Errorf("reason %q\nwant   %q", got.Reason, want)
 			}
 		})
 	}
