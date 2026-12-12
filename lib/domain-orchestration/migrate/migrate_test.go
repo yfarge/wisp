@@ -48,6 +48,16 @@ type fakes struct {
 	tmux    bool
 	names   map[task.ID]string // each task's session name, for ResumeSession
 	clients []string           // the terminals on a session
+	broken  string             // a terminal closed since: switching it fails
+}
+
+// switchTo records a switch of clients, or fails, as tmux does, for the
+// broken terminal.
+func (f *fakes) switchTo(ctx context.Context, clients []string, format string, args ...any) error {
+	if _, ok := actor.From(ctx); ok && f.broken != "" && slices.Contains(clients, f.broken) {
+		return fmt.Errorf("can't find client: %s", f.broken)
+	}
+	return f.call(ctx, format, args...)
 }
 
 func (f *fakes) call(ctx context.Context, format string, args ...any) error {
@@ -71,9 +81,11 @@ func (f *fakes) steps() Steps {
 	return Steps{
 		CaptureSnapshot: func(ctx context.Context, taskID task.ID) error { return f.call(ctx, "snapshot") },
 		ClientsOn:       func(string) []string { return f.clients },
-		SwitchAway:      func(ctx context.Context, client string) error { return f.call(ctx, "away %s", client) },
+		SwitchAway: func(ctx context.Context, client string) error {
+			return f.switchTo(ctx, []string{client}, "away %s", client)
+		},
 		SwitchBack: func(ctx context.Context, clients []string, session string) error {
-			return f.call(ctx, "back %s to %s", strings.Join(clients, ","), session)
+			return f.switchTo(ctx, clients, "back %s to %s", strings.Join(clients, ","), session)
 		},
 		ResumeSession: func(ctx context.Context, taskID task.ID) error {
 			if err := f.call(ctx, "resume"); err != nil {
@@ -102,7 +114,7 @@ func (f *fakes) steps() Steps {
 	}
 }
 
-// rig is a temp store, two clones with a remote (backend and frontend,
+// rig is a temp store, two clones with a remote (mobile and tools,
 // on main), an old root, a tasks folder, and the fake Steps.
 type rig struct {
 	t     *testing.T
@@ -129,7 +141,7 @@ func newRig(t *testing.T) *rig {
 	t.Cleanup(func() { st.Close() })
 	r := &rig{t: t, st: st, root: root, tasks: filepath.Join(root, "tasks"), old: filepath.Join(root, "old"),
 		repos: map[string]string{}, f: &fakes{names: map[task.ID]string{}}}
-	for _, name := range []string{"backend", "frontend"} {
+	for _, name := range []string{"mobile", "tools"} {
 		_, clone, _ := gittest.RemoteRepos(t)
 		r.repos[name] = clone
 	}
@@ -240,9 +252,14 @@ func scope(q sqlite.Tx, a actor.Actor) (actor.Scope, error) {
 // start starts a migrate of m under the name to, as by.
 func (r *rig) start(by actor.Actor, m made, to string, clients ...string) run.Run {
 	r.t.Helper()
+	return r.startIn(by, m, Input{TaskID: m.id, Name: to, Clients: clients})
+}
+
+// startIn starts a migrate of m with the input in, as by.
+func (r *rig) startIn(by actor.Actor, m made, in Input) run.Run {
+	r.t.Helper()
 	got, err := r.engine().Start(actor.With(context.Background(), by), run.Begin{
-		Workflow: Name, Plan: Plan(), LockKey: string(m.id), TaskID: m.id.Qid(), Task: m.name,
-		Input: Input{TaskID: m.id, Name: to, Clients: clients},
+		Workflow: Name, Plan: Plan(), LockKey: string(m.id), TaskID: m.id.Qid(), Task: m.name, Input: in,
 	})
 	if err != nil {
 		r.t.Fatal(err)
@@ -412,15 +429,15 @@ func TestPlanIsTheSameSevenSteps(t *testing.T) {
 // root goes once empty.
 func TestMigrateMovesALoneWorktree(t *testing.T) {
 	r := newRig(t)
-	m := r.lone("backend", "feat")
+	m := r.lone("mobile", "feat")
 
 	got, err := r.migrate(asUser, m, "feat")
 	if err != nil || got.State != run.Completed {
 		t.Fatalf("migrate = %v, state %s; want completed", err, got.State)
 	}
 	r.moved(m, "feat")
-	if exists(filepath.Join(r.old, "backend")) {
-		t.Error("the old root's backend folder, empty, is still there")
+	if exists(filepath.Join(r.old, "mobile")) {
+		t.Error("the old root's mobile folder, empty, is still there")
 	}
 	if !exists(filepath.Join(r.tasks, "feat", ".claude", "settings.json")) {
 		t.Error("no settings in the task's folder")
@@ -433,7 +450,7 @@ func TestMigrateMovesALoneWorktree(t *testing.T) {
 		t.Fatalf("events = %+v, %v; want the migrated one", es, err)
 	}
 	e := es[0]
-	want := map[string]any{"from": "backend/feat", "from_folder": m.folder, "to_folder": filepath.Join(r.tasks, "feat", "backend")}
+	want := map[string]any{"from": "mobile/feat", "from_folder": m.folder, "to_folder": filepath.Join(r.tasks, "feat", "mobile")}
 	if e.Kind != log.Migrated || e.Task != "feat" || e.RunID != got.ID.Qid() || !reflect.DeepEqual(e.Detail, want) {
 		t.Errorf("event = %+v, want migrated of feat by the run, with %v", e, want)
 	}
@@ -442,7 +459,7 @@ func TestMigrateMovesALoneWorktree(t *testing.T) {
 // A task of the old layout moves whole, its folder to <tasks>/<name>.
 func TestMigrateMovesATaskFolder(t *testing.T) {
 	r := newRig(t)
-	m := r.oldTask("X", "backend", "frontend")
+	m := r.oldTask("X", "mobile", "tools")
 
 	got, err := r.migrate(asUser, m, "X")
 	if err != nil || got.State != run.Completed {
@@ -460,7 +477,7 @@ func TestMigrateMovesATaskFolder(t *testing.T) {
 func TestMigrateStopsAndRebuildsItsSession(t *testing.T) {
 	r := newRig(t)
 	tmuxServer(t, r)
-	m := r.oldTask("X", "backend")
+	m := r.oldTask("X", "mobile")
 	r.openSession(m)
 	r.f.clients = []string{"/dev/ttys002"}
 
@@ -470,7 +487,7 @@ func TestMigrateStopsAndRebuildsItsSession(t *testing.T) {
 	}
 	r.moved(m, "X")
 	want := []string{"snapshot as user", "away /dev/ttys002 as user", "links as user", "settings in X as user", "resume as user",
-		"back /dev/ttys001,/dev/ttys002 to X as user"}
+		"back /dev/ttys001 to X as user", "back /dev/ttys002 to X as user"}
 	if !reflect.DeepEqual(r.f.called(), want) {
 		t.Errorf("steps called\n%q\nwant\n%q", r.f.called(), want)
 	}
@@ -485,7 +502,7 @@ func TestMigrateStopsAndRebuildsItsSession(t *testing.T) {
 func TestAFailedRepairMovesTheFolderBack(t *testing.T) {
 	r := newRig(t)
 	tmuxServer(t, r)
-	m := r.oldTask("X", "backend", "frontend")
+	m := r.oldTask("X", "mobile", "tools")
 	r.openSession(m)
 	r.f.clients = []string{"/dev/ttys002"}
 	r.fail = func(_, name string) error {
@@ -519,7 +536,7 @@ func TestAFailedRepairMovesTheFolderBack(t *testing.T) {
 // one there, can't tell which is the task's: it parks, and moves nothing.
 func TestAMoveFoundHalfDoneIsUnknown(t *testing.T) {
 	r := newRig(t)
-	m := r.oldTask("X", "backend")
+	m := r.oldTask("X", "mobile")
 	started := r.start(asUser, m, "X")
 	r.cutShort(started)
 	to := filepath.Join(r.tasks, "X")
@@ -546,7 +563,7 @@ func TestAMoveFoundHalfDoneIsUnknown(t *testing.T) {
 // happened, and isn't run again; the run goes on, and repair tells git.
 func TestMovedHereIsHappened(t *testing.T) {
 	r := newRig(t)
-	m := r.oldTask("X", "backend", "frontend")
+	m := r.oldTask("X", "mobile", "tools")
 	started := r.start(asUser, m, "X")
 	r.cutShort(started)
 	if err := os.MkdirAll(r.tasks, 0o755); err != nil {
@@ -570,7 +587,7 @@ func TestMovedHereIsHappened(t *testing.T) {
 // task moved, for a resume to finish.
 func TestAFailureAfterRecordsParks(t *testing.T) {
 	r := newRig(t)
-	m := r.oldTask("X", "backend")
+	m := r.oldTask("X", "mobile")
 	r.fail = func(_, name string) error {
 		if name == "settings" {
 			return errors.New("failpoint: migrate/settings failed")
@@ -595,7 +612,7 @@ func TestAFailureAfterRecordsParks(t *testing.T) {
 func TestAnUntaggedSessionOfTheTasksNameIsAConflict(t *testing.T) {
 	r := newRig(t)
 	tmuxServer(t, r)
-	m := r.oldTask("X", "backend")
+	m := r.oldTask("X", "mobile")
 	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "X", Window: "agent", Dir: m.folder, Format: "#{window_id}"}); err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +632,7 @@ func TestAnUntaggedSessionOfTheTasksNameIsAConflict(t *testing.T) {
 // agent, and a context with no caller, on their own.
 func TestEveryMigrateActivityRefusesAnAgent(t *testing.T) {
 	r := newRig(t)
-	m := r.oldTask("X", "backend")
+	m := r.oldTask("X", "mobile")
 	agent := actor.Actor{Kind: actor.Agent, Task: "X", TaskID: string(m.id)}
 	const refused = "agents can't migrate tasks: it moves every task's folders; ask the user"
 
@@ -668,5 +685,122 @@ func TestEveryMigrateActivityRefusesAnAgent(t *testing.T) {
 	r.kept(m)
 	if len(r.f.called()) != 0 || exists(filepath.Join(r.tasks, "Y")) {
 		t.Errorf("steps called %q, new folder made %v; want neither", r.f.called(), exists(filepath.Join(r.tasks, "Y")))
+	}
+}
+
+// A terminal closed since wisp switched it away can't be switched back:
+// that is a warning, as it is today, never the run's error. After the
+// pivot the run completes; before it, it is undone, with the other
+// terminals back on the session.
+func TestATerminalThatCantSwitchIsAWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fail  string // the step a failpoint fails
+		state run.State
+		want  []string
+	}{
+		{name: "completed", state: run.Completed, want: []string{"snapshot as user", "away /dev/ttys003 as user",
+			"links as user", "settings in X as user", "resume as user", "back /dev/ttys001 to X as user", "back /dev/ttys003 to X as user"}},
+		{name: "undone", fail: "repair", state: run.Failed, want: []string{"snapshot as user", "away /dev/ttys003 as user",
+			"resume as user", "back /dev/ttys001 to X as user", "back /dev/ttys003 to X as user"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			tmuxServer(t, r)
+			m := r.oldTask("X", "mobile")
+			r.openSession(m)
+			r.f.clients = []string{"/dev/ttys002", "/dev/ttys003"}
+			r.f.broken = "/dev/ttys002"
+			r.fail = func(_, name string) error {
+				if name == tc.fail {
+					return errors.New("failpoint: migrate/" + name + " failed")
+				}
+				return nil
+			}
+
+			got, err := r.migrate(asUser, m, "X", "/dev/ttys001")
+			if got.State != tc.state || tc.fail == "" && err != nil || tc.fail != "" && !strings.Contains(fmt.Sprint(err), "failpoint") {
+				t.Fatalf("migrate = %v, state %s; want state %s, and the failpoint's error if any", err, got.State, tc.state)
+			}
+			if !reflect.DeepEqual(r.f.called(), tc.want) {
+				t.Errorf("steps called\n%q\nwant\n%q", r.f.called(), tc.want)
+			}
+			for _, line := range []string{"couldn't switch /dev/ttys002 away from X: can't find client", "couldn't switch /dev/ttys002 to X: can't find client"} {
+				if !strings.Contains(r.out.String(), line) {
+					t.Errorf("output %q doesn't warn %q", r.out.String(), line)
+				}
+			}
+			if session.Tagged(m.id.Qid()) == "" {
+				t.Error("X's session isn't running")
+			}
+		})
+	}
+}
+
+// A stop its probe found done has no output: it was cut short. It is
+// taken to have stopped the session only when the session ran when the
+// run started (Input.SessionRan), so a run whose session wasn't running
+// never starts one.
+func TestAStopFoundDoneRebuildsOnlyASessionThatRan(t *testing.T) {
+	for _, ran := range []bool{false, true} {
+		t.Run(fmt.Sprint("ran=", ran), func(t *testing.T) {
+			r := newRig(t)
+			m := r.oldTask("X", "mobile")
+			started := r.startIn(asUser, m, Input{TaskID: m.id, Name: "X", SessionRan: ran})
+			if _, err := r.st.DB.Exec("UPDATE workflow_activity SET state = 'started', attempts = 1 WHERE run_id = ? AND name = 'stop'",
+				string(started.ID)); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := r.execute(started)
+			if err != nil || got.State != run.Completed {
+				t.Fatalf("migrate = %v, state %s; want completed", err, got.State)
+			}
+			if a := r.activity(got, "stop"); a.Output != nil {
+				t.Fatalf("stop's output = %s, want none: its probe found it done", a.Output)
+			}
+			if resumed := slices.Contains(r.f.called(), "resume as user"); resumed != ran {
+				t.Errorf("steps called %q: resumed %v, want %v", r.f.called(), resumed, ran)
+			}
+		})
+	}
+}
+
+// move's and repair's probes can't look in a folder: that is Unknown,
+// never "not there". Here the task's mobile worktree is in a folder they
+// can't look in, at its new place; its tools worktree moved, and git
+// follows it, so ignoring mobile would say Happened.
+func TestAWorktreeTheProbesCantLookAtIsUnknown(t *testing.T) {
+	r := newRig(t)
+	folder := filepath.Join(r.old, "X")
+	tools := filepath.Join(folder, "tools")
+	gittest.Run(t, r.repos["tools"], "worktree", "add", "-q", "-b", "X", tools, "main")
+	m := r.record("X", folder, map[string]string{"mobile": filepath.Join(folder, "locked", "mobile"), "tools": tools})
+	to := filepath.Join(r.tasks, "X")
+	if err := os.MkdirAll(r.tasks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(folder, to); err != nil {
+		t.Fatal(err)
+	}
+	if err := worktree.Repair(actor.With(context.Background(), asUser), check.Migrate, m.id.Qid(), tools, filepath.Join(to, "tools")); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(to, "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	in, err := json.Marshal(Input{TaskID: m.id, Name: "X"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acts := Workflow(r.config(), r.f.steps()).Activities
+	for _, name := range []string{"move", "repair"} {
+		got, err := acts[name].Probe(context.Background(), activity.Call{Input: in})
+		if got != probe.Unknown || err == nil || !strings.Contains(err.Error(), "locked") {
+			t.Errorf("%s's probe = %s, %v; want Unknown, naming the folder it can't look in", name, got, err)
+		}
 	}
 }

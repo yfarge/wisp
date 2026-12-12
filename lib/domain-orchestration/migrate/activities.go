@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,20 +102,50 @@ type stopOutput struct {
 // stopped reports whether stop stopped the task's session, and the
 // terminals to switch back to it: those wisp migrate switched away
 // (Input.Clients), and those stop did. A stop a probe found done has no
-// output: it was cut short mid-stop, and is taken to have stopped the
-// session, so the session comes back.
+// output: it was cut short, and is taken to have stopped the session
+// only when the session ran when the run started (Input.SessionRan), so
+// a run never starts a session that wasn't running.
 func stopped(c activity.Call, in Input) (bool, []string, error) {
 	out, ok, err := outputOf[stopOutput](c, "stop")
 	if err != nil {
 		return false, nil, err
 	}
-	return out.Stopped || !ok, append(slices.Clone(in.Clients), out.Clients...), nil
+	return out.Stopped || !ok && in.SessionRan, append(slices.Clone(in.Clients), out.Clients...), nil
+}
+
+// policyErr reports whether err is the policy's: a refusal, or no
+// caller. A Steps switch fails only so (Steps.SwitchAway); any other
+// error, such as a terminal closed since, is a warning.
+func policyErr(err error) bool {
+	var refusal *check.Refusal
+	return errors.As(err, &refusal) || errors.Is(err, check.ErrNoCaller)
+}
+
+// warnOr returns err when it is the policy's, and otherwise prints it on
+// out, as wisp migrate does today, and returns nil.
+func warnOr(out io.Writer, err error, format string, a ...any) error {
+	if err == nil || policyErr(err) {
+		return err
+	}
+	fmt.Fprintf(out, "wisp: "+format+": %v\n", append(a, err)...)
+	return nil
+}
+
+// switchBack switches each of clients to session (Steps.SwitchBack), one
+// at a time, so one that can't switch, a warning, leaves the others.
+func switchBack(ctx context.Context, s Steps, out io.Writer, clients []string, session string) error {
+	for _, client := range clients {
+		if err := warnOr(out, s.SwitchBack(ctx, []string{client}, session), "couldn't switch %s to %s", client, session); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // comeBack starts the task's session again when stopped says stop
 // stopped it and it isn't running (Steps.ResumeSession), and switches
-// clients to it once it runs.
-func comeBack(ctx context.Context, s Steps, in Input, wasStopped bool, clients []string) error {
+// clients to it once it runs (switchBack).
+func comeBack(ctx context.Context, s Steps, out io.Writer, in Input, wasStopped bool, clients []string) error {
 	key := in.TaskID.Qid()
 	name, err := session.FindTagged(key)
 	if err != nil {
@@ -128,20 +159,21 @@ func comeBack(ctx context.Context, s Steps, in Input, wasStopped bool, clients [
 			return err
 		}
 	}
-	if name == "" || len(clients) == 0 {
+	if name == "" {
 		return nil
 	}
-	return s.SwitchBack(ctx, clients, name)
+	return switchBack(ctx, s, out, clients, name)
 }
 
 // stop ends the task's running session before its folder moves: it
 // snapshots it (Steps.CaptureSnapshot), switches the terminals on it
-// away (Steps.SwitchAway) and stops it (session.Stop). A task whose
-// session isn't running is left; one whose name an untagged session has
-// is a conflict (sessionOf). Its probe: the session isn't running; but a
-// caller the policy refuses, or an untagged session of the task's name,
-// means it stopped nothing. Its undo starts the session again where it
-// was, and switches the terminals back (comeBack).
+// away (Steps.SwitchAway; one that can't switch is a warning) and stops
+// it (session.Stop). A task whose session isn't running is left; one
+// whose name an untagged session has is a conflict (sessionOf). Its
+// probe: the session isn't running; but a caller the policy refuses, or
+// an untagged session of the task's name, means it stopped nothing. Its
+// undo starts the session again where it was, and switches the terminals
+// back (comeBack).
 func stop(c Config, s Steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -165,13 +197,12 @@ func stop(c Config, s Steps) activity.Def {
 			out := stopOutput{Stopped: true}
 			// failed switches back the terminals switched away so far.
 			failed := func(err error) (any, error) {
-				if len(out.Clients) > 0 {
-					err = errors.Join(err, s.SwitchBack(ctx, out.Clients, name))
-				}
-				return nil, err
+				return nil, errors.Join(err, switchBack(ctx, s, call.Out, out.Clients, name))
 			}
 			for _, client := range s.ClientsOn(name) {
-				if err := s.SwitchAway(ctx, client); err != nil {
+				// One that can't switch away is a warning; it was on the
+				// session, so it goes back to it.
+				if err := warnOr(call.Out, s.SwitchAway(ctx, client), "couldn't switch %s away from %s", client, name); err != nil {
 					return failed(err)
 				}
 				out.Clients = append(out.Clients, client)
@@ -214,7 +245,7 @@ func stop(c Config, s Steps) activity.Def {
 			if err != nil {
 				return err
 			}
-			return comeBack(ctx, s, in, wasStopped, clients)
+			return comeBack(ctx, s, call.Out, in, wasStopped, clients)
 		},
 	}
 }
@@ -274,10 +305,17 @@ func move(c Config) activity.Def {
 			}
 			from, ferr := lexists(p.From)
 			to, terr := lexists(p.To)
-			switch {
-			case ferr != nil || terr != nil:
+			if ferr != nil || terr != nil {
 				return unknown("couldn't tell whether %s or %s is there: %v", p.From, p.To, errors.Join(ferr, terr))
-			case !from && to && movedHere(p, ws):
+			}
+			here := false
+			if !from && to {
+				if here, err = movedHere(p, ws); err != nil {
+					return unknown("couldn't tell whether %s is the task's folder moved from %s: %v", p.To, p.From, err)
+				}
+			}
+			switch {
+			case here:
 				return probe.Happened, nil
 			case from && !to:
 				return probe.NotHappened, nil
@@ -367,7 +405,10 @@ func repair(c Config) activity.Def {
 			}
 			for _, w := range ws {
 				to := p.newPath(w)
-				if !worktree.IsLinked(to) {
+				switch linked, err := worktree.Linked(to); {
+				case err != nil:
+					return unknown("couldn't tell whether %s is a worktree: %v", to, err)
+				case !linked:
 					continue // gone, or a folder git doesn't know: Repair leaves it
 				}
 				switch worktree.LinkedAt(to) {
@@ -511,7 +552,7 @@ func rebuild(s Steps) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			return nil, comeBack(ctx, s, in, wasStopped, clients)
+			return nil, comeBack(ctx, s, call.Out, in, wasStopped, clients)
 		},
 		Probe: func(_ context.Context, call activity.Call) (probe.Outcome, error) {
 			in, err := inputOf(call)

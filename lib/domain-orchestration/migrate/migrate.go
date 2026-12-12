@@ -17,15 +17,21 @@ const (
 	Version = 1
 )
 
-// Input is what a migrate moves: the task, the name it moves under, and
-// the terminals to switch to its session once it runs again (those wisp
-// migrate switched away before the run, for a migrate of its own task).
-// Every step reads it from the run (activity.Call.Input), and works out
-// where the task goes from its records (Place).
+// Input is what a migrate moves: the task, the name it moves under, the
+// terminals to switch to its session once it runs again (those wisp
+// migrate switched away before the run, for a migrate of its own task),
+// and whether its session ran when the run started. Every step reads it
+// from the run (activity.Call.Input), and works out where the task goes
+// from its records (Place).
 type Input struct {
 	TaskID  task.ID  `json:"task_id"`
 	Name    string   `json:"name"`              // the name it moves under
 	Clients []string `json:"clients,omitempty"` // terminals to switch back
+	// SessionRan is whether the task's tagged session ran when wisp
+	// migrate started the run. A stop with no output, cut short, is taken
+	// to have stopped it only then (stopped). Migration 20's runs leave it
+	// out: each gives stop an output, or leaves stop to run.
+	SessionRan bool `json:"session_ran,omitempty"`
 }
 
 // Config is what every run of migrate reads: the tasks folder the task
@@ -48,9 +54,15 @@ type Steps struct {
 	// ClientsOn lists the terminals showing a session.
 	ClientsOn func(session string) []string
 	// SwitchAway moves a terminal off its session, so stopping the
-	// session doesn't detach it.
+	// session doesn't detach it. It errors only when the policy refuses
+	// or there is no caller: a terminal it can't switch, such as one
+	// closed since, is no error. The workflow prints any other error as a
+	// warning, as wisp migrate does today.
 	SwitchAway func(ctx context.Context, client string) error
-	// SwitchBack switches terminals to a session.
+	// SwitchBack switches terminals to a session; the workflow passes one
+	// at a time. It errors only as SwitchAway does, and the workflow
+	// prints any other error as a warning, so a terminal closed since
+	// never fails nor parks a migrate.
 	SwitchBack func(ctx context.Context, clients []string, session string) error
 	// ResumeSession rebuilds the task's stopped session from its
 	// snapshot, where its records say it is, as wisp resume does.

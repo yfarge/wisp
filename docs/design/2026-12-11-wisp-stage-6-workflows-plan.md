@@ -182,12 +182,14 @@ The root `config` package, `taskhook` and `restore.go` sit above the domains, an
       | `task.DeleteRecords`, `task.RemoveFolder`, `task.RemoveFolderIfEmpty`, `ports.FreeIn`, `ports.StopListeners`, `session.DeleteRecord` | `task/remove` | `Task` |
       | `session.Stop` | `session/stop` (new: agents refused when `not_sub_task`, "it stops every agent in the task") | `Task` |
       | `task.SetArchivedIn` | `task/archive` | `Task` |
-      | `task.MoveFolder`, `task.MoveRecords`, `worktree.Repair` | `task/migrate` or `task/rename`, by the `why` argument¹ | `Task` |
+      | `task.MoveFolder`, `task.MoveRecords`, `worktree.Repair`, `session.RenameIn`, `snapshot.MoveDirsIn`, `agent.MoveResumeDirsIn` | `task/migrate` or `task/rename`, by the `why` argument¹ | `Task` |
       | `task.RenameRecords`, `worktree.RenameBranch` | `task/rename` | `Task` |
       | `wisp workflow resume`, `cancel` | `workflow/resume`, `workflow/cancel` (new: agents refused when `not_its_run`) | `RunTask` |
       | `wisp workflow cancel --abandon`, `wisp _run` | `workflow/abandon`, `workflow/run` (new: agents always refused) | — |
 
       ¹ `MoveFolder`, `MoveRecords` and `Repair` serve both `rename` and `migrate`. They take a `why` of `Rename` or `Migrate` and check that row's key. A workflow can't pass a weaker one: `task/migrate` refuses every agent, and `task/rename` refuses one outside its sub tasks.
+
+      `session.RenameIn`, `snapshot.MoveDirsIn` and `agent.MoveResumeDirsIn` joined this row in Task 118 (finding 10). `task.MoveRecords` moves only the task's own records, since `domain-task` can't import `session` or `agent`; `migrate`'s `records` step calls the three beside it, in the run's transaction. The `why` type is `check.Why`, in `domain-platform-policy`, which every domain may import.
 
       And the `Steps` functions (Decision 16), each checking the row its workflow carries out:
 
@@ -263,12 +265,14 @@ The root `config` package, `taskhook` and `restore.go` sit above the domains, an
     | `stop` | checked | when its session runs: snapshot, switch the clients away (output `{stopped, clients}`), `session.Stop` | not running | `Steps.ResumeSession`, and switch the clients back |
     | `move` | checked | `task.MoveFolder(from, to)`; output `{moved}` | `movedHere` → Happened; from there and to not → NotHappened; else Unknown | today's `moveBack` |
     | `repair` | checked | `worktree.Repair` for every worktree | each is linked at its new path | — (`move`'s undo repairs back) |
-    | `links` | checked, best effort | `Steps.LinkConversations` | — | — |
+    | `links` | unchecked, best effort | `Steps.LinkConversations` | — | — |
     | `records` (pivot) | local | `migrateRecords` with the `migrated` event | — | — |
     | `settings` | checked | `Steps.Settings` | the settings file exists | — |
     | `rebuild` | checked | when `stop` stopped it: `Steps.ResumeSession`, then switch the clients back | the session runs | — |
 
-    - Input is `{task_id, name, clients}`. Each activity works out `from`, `to` and `folder` from the task's records and the tasks folder, as `migrateStep.place` does today. That's possible because the records move only at the pivot, and it lets a run converted from the columns (Decision 21) resume with no saved paths.
+    `links` is unchecked, not checked (finding 29): it has no probe, and a link already there stays, so running it again does no harm.
+
+    - Input is `{task_id, name, clients, session_ran}`. `session_ran` (added in Task 118's review) says whether the task's session ran when the run started: a `stop` with no output, which a probe found done, is taken to have stopped the session only then, so a run never starts a session that wasn't running. Task 119's `RunMigrate` sets it; migration 20's runs leave it out, as each gives `stop` an output or leaves it pending. Each activity works out `from`, `to` and `folder` from the task's records and the tasks folder, as `migrateStep.place` does today. That's possible because the records move only at the pivot, and it lets a run converted from the columns (Decision 21) resume with no saved paths.
     - `wisp migrate --yes` starts one run per task, keeps `migrateLock`, and resumes a task's parked migrate run instead of starting another.
 21. **Migration 20 converts the three columns once.**
     - For each task with `migrate_rebuild = 1`, `migrate_finish = 1` or `migrate_name IS NOT NULL`, it inserts a parked `migrate` v1 run: caller `{"kind":"user"}`, no environment, reason `converted from a wisp migrate that was cut short`, input `{task_id, name: migrate_name}`, and the seven activities.

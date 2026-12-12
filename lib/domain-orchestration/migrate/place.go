@@ -50,20 +50,25 @@ func (p Place) newPath(w *task.Worktree) string { return task.MovePath(w.Path, p
 // movedHere reports whether the folder at p.To is the task's own, moved
 // there by a run cut short before git or the records followed: each of
 // its worktrees found there is the one git knows as the task's
-// (worktree.SameWorktree), and at least one is.
-func movedHere(p Place, ws []*task.Worktree) bool {
+// (worktree.SameWorktree), and at least one is. A worktree's new place it
+// can't look at is an error: it can't tell.
+func movedHere(p Place, ws []*task.Worktree) (bool, error) {
 	found := false
 	for _, w := range ws {
 		to := p.newPath(w)
-		if there, err := lexists(to); err != nil || !there {
+		there, err := lexists(to)
+		if err != nil {
+			return false, err
+		}
+		if !there {
 			continue
 		}
 		if !worktree.SameWorktree(w.Path, to) {
-			return false
+			return false, nil
 		}
 		found = true
 	}
-	return found
+	return found, nil
 }
 
 // lexists reports whether anything is at path, without following a link

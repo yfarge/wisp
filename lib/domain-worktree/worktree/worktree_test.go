@@ -237,6 +237,37 @@ func TestIsLinkedIsTrueOnlyForALinkedWorktree(t *testing.T) {
 	}
 }
 
+// Linked is IsLinked with its error: a folder it can't look in is an
+// error, never "not linked". Nothing there, or a plain folder or file,
+// isn't linked.
+func TestLinkedGivesTheErrorOfAFolderItCantLookIn(t *testing.T) {
+	_, clone, _ := gittest.RemoteRepos(t)
+	dir := t.TempDir()
+	wt := filepath.Join(dir, "wt")
+	gittest.Run(t, clone, "worktree", "add", "-q", "-b", "feat", wt)
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{wt: true, clone: false, t.TempDir(): false, filepath.Join(dir, "none"): false, file: false} {
+		if got, err := Linked(path); got != want || err != nil {
+			t.Errorf("Linked(%s) = %v, %v; want %v, no error", path, got, err, want)
+		}
+	}
+
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if got, err := Linked(filepath.Join(locked, "wt")); got || err == nil {
+		t.Errorf("Linked of a worktree in a folder it can't look in = %v, %v; want an error", got, err)
+	}
+}
+
 // git worktree add with worktree.useRelativePaths writes a relative gitdir.
 func TestBranchReadsAWorktreeWithARelativeGitdir(t *testing.T) {
 	dir := t.TempDir()

@@ -2,11 +2,14 @@
 package worktree
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"wisp/lib/gateway/git"
@@ -25,10 +28,25 @@ func IsWorktree(path string) bool {
 }
 
 // IsLinked reports whether path is a linked worktree: its .git is a file
-// pointing at the repository.
+// pointing at the repository. A .git it can't look at counts as none; a
+// probe asks Linked, which says so.
 func IsLinked(path string) bool {
+	linked, _ := Linked(path)
+	return linked
+}
+
+// Linked is IsLinked with its error: a .git it can't look at, as in a
+// folder it may not search, is an error, never "not linked". Nothing at
+// path, or a file there, is no worktree.
+func Linked(path string) (bool, error) {
 	fi, err := os.Lstat(filepath.Join(path, ".git"))
-	return err == nil && fi.Mode().IsRegular()
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return fi.Mode().IsRegular(), nil
 }
 
 // IsMainCheckout reports whether path is a repository's main checkout: its
