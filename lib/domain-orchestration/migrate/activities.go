@@ -115,8 +115,8 @@ func stopped(c activity.Call, in Input) (bool, []string, error) {
 
 // warnOr returns err when it is the policy's (check.Refused): a Steps
 // switch fails only so (Steps.SwitchAway). Any other error, such as a
-// terminal closed since, it prints on out as a warning, as wisp migrate
-// does today, and returns nil.
+// terminal closed since, it prints on out as a warning, and returns
+// nil.
 func warnOr(out io.Writer, err error, format string, a ...any) error {
 	if err == nil || check.Refused(err) {
 		return err

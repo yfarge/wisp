@@ -6,6 +6,31 @@ Owns the workflows behind add, archive, remove, rename, restore, resume, migrate
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 
+`restore`, `resume` and `prune` have no workflow until stage 7b (Decision 17). wisp resume and wisp resume --all only go forward, and running them again picks up where they stopped; they start agents, which 7b changes, and restore at login becomes the daemon's. wisp setup waits too: its runs report to the daemon in 7b. `prune` runs `wisp archive` and `wisp remove`, one per answer, so each answer is a run of its own already.
+
+## `Steps`: what stays in wisp's command
+
+Each workflow's activities call domain services, each in its domain's `service.go`, for records, git, the trash, teardown, stopping a session or closing windows, and ports. Three groups of steps stay in wisp's command until 7b (Decision 16), because wisp resume, restore and wisp setup share them and stay there, and because they read the root `config` and `taskhook`, which this domain can't import:
+
+- opening a new session's layout, and a repo's windows in a running one;
+- rebuilding a stopped session from its snapshot, with its agents;
+- the task's Claude settings and skill links, linking Claude's folders for a moved task's conversations, the rename hooks, snapshots, and switching terminals away and back.
+
+Each workflow declares a `Steps` struct of functions, and `command` fills it (`command/<workflow>_steps.go`). Every `Steps` function but `migrate`'s `ClientsOn`, a read, checks the policy first, with the caller from its context, as the domain services do, and refuses with no caller:
+
+| `Steps` function | Key |
+|---|---|
+| `add`'s `Settings`, `OpenSession`, `OpenRepoWindows`, `InTx`; `remove`'s `OpenRepoWindows` (an undo) | `task/add-repo` |
+| `add`'s `OpenSetupWindow` | `task/setup` |
+| `add`'s and `remove`'s `ResumeSession` | `task/resume` |
+| `archive`'s and `remove`'s `CaptureSnapshot` | `session/stop` |
+| `archive`'s `Archived` | `task/archive` |
+| `remove`'s `Purge` | none of its own: the `purge` activity checks `worktree/remove` on each worktree first; `Purge` refuses only with no caller |
+| every `migrate` step (`CaptureSnapshot`, `SwitchAway`, `SwitchBack`, `ResumeSession`, `LinkConversations`, `Settings`; `ClientsOn` only reads tmux) | `task/migrate` |
+| `rename`'s `LinkConversations`, `RunRenameHooks` | `task/rename` |
+
+In 7b these bodies move into the daemon's domains and `Steps` goes.
+
 ## `view`: the read composer
 
 `view` is how every UI reads tasks: `wisp list`, `wisp info` and the picker each call `Composer.Gather`, then `Assemble`, and render the `[]Item` they get. `Facts` holds what the database, tmux, git and the files said, in each domain's own types and keyed by its ids; `Item` holds only derived values, in Go's built-in types and `time.Time`, with no methods. Stage 7 moves `Item` into `wire` unchanged and serves `Gather` from the daemon.
@@ -85,7 +110,7 @@ wisp's command fills `Steps` (`command/remove_steps.go`), each checking the poli
 
 ## `migrate`: the workflow behind wisp migrate
 
-`migrate` is a workflow the engine runs, Decision 20. It moves one task of the old layout into the tasks folder: a lone worktree (its own task, named `<repo>/<name>`, whose folder is the worktree) to `<tasks>/<name>/<repo>`, or a task folder to `<tasks>/<name>`. Its `Input` is the task's id, the name it moves under, the terminals wisp migrate switched away before the run, and whether the task's session ran when the run started (`SessionRan`). `migrate.Plan` is the same seven steps for every task, with no args: each step reads the run's input (`activity.Call.Input`) and works out where the task goes from its records and the tasks folder (`Place`), which is right until the records move at `records`, the pivot. So a run that migration 20 writes for a migrate cut short before runs needs no saved paths. Until the pivot a failure or a cancel undoes it; after it, a failure parks it.
+`migrate` is a workflow the engine runs, Decision 20. It moves one task of the old layout into the tasks folder: a lone worktree (its own task, named `<repo>/<name>`, whose folder is the worktree) to `<tasks>/<name>/<repo>`, or a task folder to `<tasks>/<name>`. Its `Input` is the task's id, the name it moves under, the terminals wisp migrate switched away before the run, and whether the task's session ran when the run started (`SessionRan`). `migrate.Plan` is the same seven steps for every task, with no args: each step reads the run's input (`activity.Call.Input`) and works out where the task goes from its records and the tasks folder (`Place`), which is right until the records move at `records`, the pivot. So a run that migration 20 makes from a migrate an older build cut short needs no saved paths. Until the pivot a failure or a cancel undoes it; after it, a failure parks it.
 
 | Step | Kind | Does | Probe | Undo |
 |---|---|---|---|---|
@@ -97,7 +122,7 @@ wisp's command fills `Steps` (`command/remove_steps.go`), each checking the poli
 | `settings` | checked | `Steps.Settings` in the task's new folder | the settings file is there | — |
 | `rebuild` | checked | when `stop` stopped it, `Steps.ResumeSession`; then `Steps.SwitchBack` | the session runs | — |
 
-A `stop` whose output is missing (a probe found it done) was cut short: it is taken to have stopped the session only when the session ran when the run started (`Input.SessionRan`), so the session comes back, and a run never starts one that wasn't running. `Steps.SwitchAway` and `Steps.SwitchBack` fail only when the policy refuses or there is no caller; a terminal they can't switch, such as one closed since, is a warning on the run's output, as it is today, and `SwitchBack` is called for one terminal at a time, so the others still switch. The workflow treats any other error from them the same way, so one closed terminal never fails nor parks a migrate. Each `Do` and `Undo` checks `task/migrate` first, as the run's caller, which refuses every agent: an agent's migrate is refused at `stop`, before anything changes. The services it calls check `task/migrate` again, through the `why` they take (`check.Migrate`). `Config` is what every run reads: the tasks folder, the old root, which windows run agents, and wisp's database.
+A `stop` whose output is missing (a probe found it done) was cut short: it is taken to have stopped the session only when the session ran when the run started (`Input.SessionRan`), so the session comes back, and a run never starts one that wasn't running. `Steps.SwitchAway` and `Steps.SwitchBack` fail only when the policy refuses or there is no caller; a terminal they can't switch, such as one closed since, is a warning on the run's output, and `SwitchBack` is called for one terminal at a time, so the others still switch. The workflow treats any other error from them the same way, so one closed terminal never fails nor parks a migrate. Each `Do` and `Undo` checks `task/migrate` first, as the run's caller, which refuses every agent: an agent's migrate is refused at `stop`, before anything changes. The services it calls check `task/migrate` again, through the `why` they take (`check.Migrate`). `Config` is what every run reads: the tasks folder, the old root, which windows run agents, and wisp's database.
 
 ## `archive`: the workflow behind wisp archive
 
