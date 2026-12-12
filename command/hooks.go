@@ -39,8 +39,14 @@ const ourHook = " hook claude "
 const installHooksUsage = "usage: wisp install-hooks [--remove]"
 
 // RunInstallHooks handles `wisp install-hooks [--remove]`: it adds wisp's
-// status hooks to Claude Code's user settings, or takes them out.
+// status hooks to Claude Code's user settings, or takes them out. Without
+// --remove it also installs or updates wispd's launch agent.
 func RunInstallHooks(args []string) error {
+	return runInstallHooks(args, defaultReach)
+}
+
+// runInstallHooks is RunInstallHooks reaching wispd as reachFn says.
+func runInstallHooks(args []string, reachFn func() (reach, error)) error {
 	remove := false
 	for _, a := range args {
 		if a != "--remove" {
@@ -107,7 +113,11 @@ func RunInstallHooks(args []string) error {
 		// it can't be installed, the hooks stay written.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		if err := installDaemon(ctx, os.Stdout, os.Stderr); err != nil {
+		r, err := reachFn()
+		if err != nil {
+			return errs.New(errs.Internal, "%w", err)
+		}
+		if err := installDaemon(ctx, r, os.Stdout, os.Stderr); err != nil {
 			return err
 		}
 		// Tasks made before wisp linked their repos' skills get them.

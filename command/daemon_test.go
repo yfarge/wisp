@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -86,6 +87,50 @@ func thisBuild(pid int) wire.Version {
 	return wire.Version{Build: wire.ThisBuild(), API: wire.API, MinAPI: wire.MinAPI, PID: pid}
 }
 
+// reach is defaultReach with a wait of 200 ms, so a wispd that never answers
+// fails a test quickly.
+func (f *daemonFixture) reach() (reach, error) {
+	r, err := defaultReach()
+	r.wait = 200 * time.Millisecond
+	return r, err
+}
+
+// serveRestartable makes a wispd of an old build, compatible with this
+// wisp's API, that becomes this build when asked to restart. restarts counts
+// the asks.
+func (f *daemonFixture) serveRestartable(t *testing.T) (restarts *atomic.Int32) {
+	t.Helper()
+	restarts = new(atomic.Int32)
+	var build atomic.Value
+	build.Store("oldbuild")
+	if err := os.MkdirAll(filepath.Dir(f.paths.Socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", f.paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == wire.PathVersion:
+			v := thisBuild(4242)
+			v.Build = build.Load().(string)
+			w.Header().Set(wire.HeaderBuild, v.Build)
+			_ = json.NewEncoder(w).Encode(v)
+		case r.Method == http.MethodPost && r.URL.Path == wire.PathRestart:
+			restarts.Add(1)
+			build.Store(wire.ThisBuild())
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte("{}\n"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return restarts
+}
+
 func answering(v wire.Version) func(context.Context, client.Paths) (wire.Version, error) {
 	return func(context.Context, client.Paths) (wire.Version, error) { return v, nil }
 }
@@ -98,7 +143,7 @@ func down(context.Context, client.Paths) (wire.Version, error) {
 func (f *daemonFixture) run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := daemonMain(context.Background(), args, &stdout, &stderr)
+	code := daemonMainWith(context.Background(), args, &stdout, &stderr, f.reach)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -286,7 +331,8 @@ func TestDaemonInstallRefusesAnAgentButNotItsDryRun(t *testing.T) {
 }
 
 func TestDaemonInstallShowsTheLogWhenTheDaemonDoesntAnswer(t *testing.T) {
-	f := newDaemonFixture(t, down)
+	// install reaches wispd over the socket, where none listens: no daemonUp stub.
+	f := newDaemonFixture(t, nil)
 	f.writeLog(t, 25)
 	code, _, errOut := f.run(t, "install")
 	if code != 1 {
@@ -490,6 +536,26 @@ func TestDaemonInstallReportsAWispdItCantMakeThisBuild(t *testing.T) {
 	}
 	if strings.Contains(errOut, "didn't answer") || !strings.Contains(errOut, "serves API") {
 		t.Errorf("install doesn't report the skew:\n%s", errOut)
+	}
+}
+
+// launchd runs this wisp, so a wispd of another build that speaks this API is
+// asked to restart, and install reports the new one.
+func TestDaemonInstallRestartsAWispdOfAnotherBuildWhenLaunchdRunsThisWisp(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	restarts := f.serveRestartable(t)
+	// Install's own look finds nothing loaded; after the bootstrap, launchd runs this wisp.
+	f.launchctl.Queue("print", "", 113)
+	f.launchctl.Answer("print", loadedPrint(f.self, 4242), 0)
+	code, out, errOut := f.run(t, "install")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if restarts.Load() != 1 {
+		t.Errorf("wispd was asked to restart %d times, want 1", restarts.Load())
+	}
+	if want := "wisp: wispd is running build " + wire.ThisBuild() + " (pid 4242)"; !strings.Contains(out, want) {
+		t.Errorf("output lacks %q:\n%s", want, out)
 	}
 }
 

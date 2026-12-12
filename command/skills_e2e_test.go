@@ -192,10 +192,10 @@ func TestASkillClashIsSaidOnlyWhenTheTaskChanges(t *testing.T) {
 	}
 }
 
-// install-hooks loads wispd's launch agent before it touches the store, which
-// needs wispd: the fake launchctl saw bootstrap, and the sandbox's wispd is
-// what answers.
-func TestInstallHooksLoadsTheLaunchAgentFirst(t *testing.T) {
+// install-hooks writes wispd's plist and has launchd bootstrap it, and the
+// sandbox's wispd is what answers. (The order against linking is pinned in
+// hooks_test.go.)
+func TestInstallHooksInstallsWispdInTheSandbox(t *testing.T) {
 	s := newSandbox(t, "")
 	env := []string{"CLAUDE_CONFIG_DIR=" + s.path("claude")}
 
