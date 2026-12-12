@@ -155,7 +155,7 @@ func newSandbox(t *testing.T, config string) *sandbox {
 }
 
 // waitForDetached waits for the wisp processes a test left running
-// (_purge, _cleanup, _run, _notify, _watch-agent), which would write into
+// (_purge, _run, _notify, _watch-agent), which would write into
 // the sandbox after it's gone. It never signals them: one still running
 // after a while fails the test, naming its pid. Tests run one at a time,
 // so every one running the binary is this sandbox's.

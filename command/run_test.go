@@ -361,13 +361,6 @@ func TestRemoveRejectsArgumentsWithAUsageError(t *testing.T) {
 	usageErr(t, RunRemove([]string{"a", "b", "--force"}), want)
 }
 
-func TestCleanupOfABadIdIsUsage(t *testing.T) {
-	isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
-	usageErr(t, RunCleanup([]string{"--delete-branch"}), "usage: wisp _cleanup <worktree id>… [--delete-branch]")
-	codeErr(t, RunCleanup([]string{"nosuch"}), errs.Usage, "not a worktree id: nosuch")
-}
-
 func TestMigrateRejectsArgumentsWithAUsageError(t *testing.T) {
 	isolatedState(t)
 	const want = "usage: wisp migrate [--yes] [--name <old>=<new>]…"

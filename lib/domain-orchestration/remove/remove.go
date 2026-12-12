@@ -17,7 +17,7 @@ const (
 )
 
 // Target is one worktree a remove takes, as wisp remove reads it before
-// anything changes, as cleanup reads it:
+// anything changes:
 //   - Worktree: its record, with who added it, and Missing set when its
 //     folder holds no worktree now;
 //   - Address: how commands name it, <task>/<repo>;
@@ -42,7 +42,8 @@ type Target struct {
 
 // Input is what wisp remove checked and read before the run starts:
 //   - Folder: the task's folder, "" for a record of the old layout, whose
-//     folder is its worktree;
+//     folder is its worktree, and for a folder outside the tasks folder
+//     and the old root, which wisp never deletes;
 //   - Session: the name of the task's tmux session, which wisp finds by
 //     the task's id; Running says it ran when planned;
 //   - TrashDir: the trash the worktrees move into, in the folder (the
@@ -84,11 +85,17 @@ type Steps struct {
 }
 
 // Plan is Decision 19's table for in: teardown and the trash per repo,
-// then git forgets each worktree, their branches go (--delete-branch),
-// their setup logs and their records; when the task goes, its listeners
-// stop and its folder goes; then the purge starts. Its pivot is the first
-// trash: until then a failure or a cancel undoes it, and brings the
-// session or the repos' windows back; after it, a failure parks it.
+// then git forgets each worktree, their branches go (--delete-branch) and
+// their setup logs; when the task goes, its listeners stop and its folder
+// goes; the purge starts; and last, the worktrees' records go. Its pivot
+// is the first trash: until then a failure or a cancel undoes it, and
+// brings the session or the repos' windows back; after it, a failure
+// parks it.
+//
+// The records go last because every step checks the caller's scope, which
+// is worked out again from the records before each: once an agent's sub
+// task's records are gone, the task is no longer in the agent's scope,
+// and a step after them would be refused.
 func Plan(in Input) run.Plan {
 	var p run.Plan
 	step := func(name, repo string) {
@@ -113,7 +120,6 @@ func Plan(in Input) run.Plan {
 		each("branch")
 	}
 	each("logs")
-	each("records")
 	if in.TaskGoes {
 		step("listeners", "")
 		if in.Folder != "" {
@@ -121,6 +127,7 @@ func Plan(in Input) run.Plan {
 		}
 	}
 	step("purge", "")
+	each("records")
 	return p
 }
 

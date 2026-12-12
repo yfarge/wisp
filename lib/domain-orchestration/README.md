@@ -2,7 +2,7 @@
 
 Only coordination: the workflows behind each command, and the read composer.
 
-Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add` runs on the workflow engine (`domain-platform-workflow`); `remove`'s workflow is there too, and wisp remove moves onto it next.
+Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add` and `remove` run on the workflow engine (`domain-platform-workflow`).
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 
@@ -64,7 +64,7 @@ wisp's command fills `Steps` (`command/add_steps.go`), each checking the policy 
 
 ## `remove`: the workflow behind wisp remove
 
-`remove` is a workflow the engine runs, Decision 19. `remove.Plan` lays out a run's steps from the `Input` wisp remove checked and read before anything changes: the task's id, name, folder (`""` for a record of the old layout) and session name, whether its session ran, whether these are its last worktrees, its port block's number, each worktree (`Target`: its record, its address, its repo's main checkout, its branch, the folder teardown runs in, its teardown commands and variables, its setup files), the flags, the trash and the purge's log, the base ref, and every other task's worktree paths. Its pivot is the first `trash:<repo>`: until then a failure or a cancel undoes it; after it, a failure parks it.
+`remove` is a workflow the engine runs, Decision 19. `remove.Plan` lays out a run's steps from the `Input` wisp remove checked and read before anything changes: the task's id, name, folder (`""` for a record of the old layout) and session name, whether its session ran, whether these are its last worktrees, its port block's number, each worktree (`Target`: its record, its address, its repo's main checkout, its branch, the folder teardown runs in, its teardown commands and variables, its setup files), the flags, the trash and the purge's log, the base ref, and every other task's worktree paths. Its pivot is the first `trash:<repo>`: until then a failure or a cancel undoes it; after it, a failure parks it. The records go last: every step checks the caller's scope, worked out again from the records before each, so once an agent's sub task's records are gone, a later step would be refused.
 
 | Step | Kind | Does | Probe | Undo |
 |---|---|---|---|---|
@@ -74,12 +74,14 @@ wisp's command fills `Steps` (`command/add_steps.go`), each checking the policy 
 | `forget:<repo>` | checked | `worktree.Forget` | `worktree.Forgotten` | — |
 | `branch:<repo>` (`--delete-branch`) | checked, best effort | `worktree.DeleteBranch`, merged only; says what it deleted or kept | the branch is gone | — |
 | `logs:<repo>` | checked, best effort | `runs.RemoveLogFiles` | none of its setup files is there | — |
-| `records:<repo>` | local | `runs.DeleteRunsFor`, `task.DeleteRecords`, and for the last, `session.DeleteRecord` and `ports.FreeIn`; `worktree_removed`, and `task_removed` for the last; says `removed <address>` | — | — |
 | `listeners` (the task goes) | unchecked, best effort | `ports.StopListeners` | — | — |
 | `folder` (the task goes, not the old layout) | checked | `task.RemoveFolder`, inside the folder that holds the trash | the folder is gone | — |
 | `purge` | unchecked, best effort | `trash.StartPurge`, which calls `Steps.Purge` | — | — |
+| `records:<repo>` | local | `runs.DeleteRunsFor`, `task.DeleteRecords`, and for the last, `session.DeleteRecord` and `ports.FreeIn`; `worktree_removed`, and `task_removed` for the last; says `removed <address>` | — | — |
 
 Every step's arguments are the whole `Input` and, for a per-repo step, the repo's name. Each `Do` checks first, as the run's caller, every key the run needs (`worktree/remove` on each worktree, `worktree/force-remove` when forced or letting unpushed commits through, `task/remove` and `session/stop` when the task goes), so a remove its caller may not finish is refused at teardown, before anything changes; the services it calls check their own key again. Steps that print say what wisp remove always said, each in its own step: a two-repo remove prints the same lines in a new order: each repo's `deleting its files` line as it is trashed, then each `removed` line as its records go.
+
+wisp's command fills `Steps` (`command/remove_steps.go`), each checking the policy first as the run's caller and finding the task's session by its id: `CaptureSnapshot` saves the running sessions, as wisp archive does (`session/stop`); `ResumeSession` rebuilds the stopped session from its snapshot, as wisp resume does (`task/resume`); `OpenRepoWindows` opens the repo's windows the tagged session hasn't got (`task/add-repo`); `Purge` starts `wisp _purge`, for any caller. wisp remove plans from the task as it is: before it plans, an unfinished run that holds the task is finished first, or is the error. It runs the run in the foreground, where teardown shares wisp's process group and the terminal's stdin (`scripts.InForeground`), or hands it off to a detached `wisp _run` when the remove closes the window it runs in. Once a remove that keeps the task completes, wherever it ran, the task's skills are linked again.
 
 ## Dependency diagram
 

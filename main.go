@@ -39,7 +39,7 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 // and a test build's _test-run.
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
-	"_notify": true, "_watch-agent": true, "_purge": true, "_cleanup": true,
+	"_notify": true, "_watch-agent": true, "_purge": true,
 	"_hook": true, "_migrate": true, "_daemon": true, "_run": true, "_test-run": true,
 }
 
@@ -148,8 +148,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunPurge(rest)
 	case "migrate":
 		err = command.RunMigrate(rest)
-	case "_cleanup":
-		err = command.RunCleanup(rest)
 	case "_migrate":
 		err = command.RunMigrateTask(rest)
 	case "workflow":

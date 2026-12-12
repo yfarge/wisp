@@ -371,13 +371,13 @@ func TestPlan(t *testing.T) {
 		pivot string
 	}{
 		{"one worktree of two", one, []string{"teardown:frontend", "stop", "trash:frontend", "forget:frontend",
-			"logs:frontend", "records:frontend", "purge"}, "trash:frontend"},
+			"logs:frontend", "purge", "records:frontend"}, "trash:frontend"},
 		{"a whole task of two", whole, []string{"teardown:backend", "teardown:frontend", "stop", "trash:backend",
-			"trash:frontend", "forget:backend", "forget:frontend", "logs:backend", "logs:frontend", "records:backend",
-			"records:frontend", "listeners", "folder", "purge"}, "trash:backend"},
+			"trash:frontend", "forget:backend", "forget:frontend", "logs:backend", "logs:frontend", "listeners",
+			"folder", "purge", "records:backend", "records:frontend"}, "trash:backend"},
 		{"with --delete-branch", branches, []string{"teardown:backend", "teardown:frontend", "stop", "trash:backend",
 			"trash:frontend", "forget:backend", "forget:frontend", "branch:backend", "branch:frontend", "logs:backend",
-			"logs:frontend", "records:backend", "records:frontend", "listeners", "folder", "purge"}, "trash:backend"},
+			"logs:frontend", "listeners", "folder", "purge", "records:backend", "records:frontend"}, "trash:backend"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := Plan(c.in)
@@ -593,4 +593,30 @@ func TestAnAgentsRemoveOfItsOwnTaskIsRefusedBeforeTeardown(t *testing.T) {
 		t.Error("teardown ran")
 	}
 	r.kept(x, "backend")
+}
+
+// An agent may remove a sub task of its own whole. Its scope is worked
+// out again before each step, and holds the sub task only while the sub
+// task's records do, so the records go last: a step after them would be
+// refused.
+func TestAnAgentRemovesItsSubTaskWhole(t *testing.T) {
+	r := newRig(t)
+	p := r.makeTask("P", "backend")
+	c := r.makeTask("C", "backend", "frontend")
+	if _, err := r.st.DB.Exec(`UPDATE task SET parent_id = ? WHERE id = ?`, string(p.id), string(c.id)); err != nil {
+		t.Fatal(err)
+	}
+	by := actor.Actor{Kind: actor.Agent, Task: "P", TaskID: string(p.id)}
+
+	got, err := r.remove(by, r.input(c, "backend", "frontend"))
+	if err != nil || got.State != run.Completed {
+		t.Fatalf("remove = %v, state %s; want completed", err, got.State)
+	}
+	if n := r.count(`SELECT count(*) FROM task WHERE id = ?`, string(c.id)); n != 0 {
+		t.Error("C's task row is still there")
+	}
+	if exists(c.folder) {
+		t.Error("C's folder is still there")
+	}
+	r.kept(p, "backend")
 }

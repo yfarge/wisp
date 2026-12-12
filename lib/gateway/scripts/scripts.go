@@ -125,7 +125,8 @@ func runOneContext(ctx context.Context, label, cmdStr, workdir string, env Env) 
 
 // runOneForeground runs one command in wisp's own process group, with
 // wisp's stdin, as runOne does. Past ctx's deadline it kills the command's
-// own process, never the group, which is wisp's. As waitGroup does, it
+// own process, the shell, never the group, which is wisp's: what the shell
+// started outlives it. As waitGroup does, it
 // waits for the process to exit without reaping it (waitExited), and
 // signals it only while it is unreaped; where it can't wait that way, it
 // fails closed, and a command past its deadline runs on.

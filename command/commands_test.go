@@ -30,10 +30,6 @@ var commandClass = map[string]string{
 	"setup":   scoped, // --run too, by the run's task
 	"about":   scoped,
 	"done":    scoped,
-	// wisp remove starts it, once it has checked the worktrees, without
-	// CLAUDECODE; an agent may not run it itself.
-	"_cleanup": userOnly,
-
 	// wisp starts it, once it has checked the run, without CLAUDECODE;
 	// an agent may not run it itself.
 	"_run": userOnly,

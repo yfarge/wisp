@@ -16,11 +16,13 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/remove"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/process"
+	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -45,10 +47,10 @@ func Hidden(name string) (func(args []string) error, bool) {
 	return f, ok
 }
 
-// workflows is the registry every command uses: add, and from Tasks 117,
-// 119, 120 and 121 remove, migrate, archive and rename.
+// workflows is the registry every command uses: add and remove, and from
+// Tasks 119, 120 and 121 migrate, archive and rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
-	ws := []run.Workflow{add.Workflow(addSteps(st, cfg))}
+	ws := []run.Workflow{add.Workflow(addSteps(st, cfg)), remove.Workflow(removeSteps(st, cfg))}
 	for _, w := range testWorkflows {
 		ws = append(ws, w(st, cfg))
 	}
@@ -219,8 +221,6 @@ func relaySignals(in <-chan os.Signal, out chan<- run.Signal, done <-chan struct
 }
 
 // runsLog is the detached runs' log.
-//
-//nolint:unused // handOff's; see there
 func runsLog() string { return stateLog("runs.log") }
 
 // spawnRun is how handOff spawns `wisp _run`: spawnDetached, which a test
@@ -229,11 +229,11 @@ var spawnRun = spawnDetached
 
 // handOff spawns `wisp _run <id> --detached` in a session of its own, with
 // the run's environment, its secrets and CLAUDECODE as ResumeEnv gives
-// them, its output appended to runs.log. It first releases the run, which
-// this process owns from Start, so the child may claim it. A run it fails
-// to spawn reads as interrupted, and the next command finishes it.
-//
-//nolint:unused // remove, archive and migrate hand off from Tasks 117, 119 and 120; until then only a test build's _test-run does
+// them, its output appended to runs.log, and says which run goes on there
+// (Decision 26). It first releases the run, which this process owns from
+// Start, so the child may claim it. A run it fails to spawn reads as
+// interrupted, and the next command finishes it. remove hands off, and
+// from Tasks 119 and 120 migrate and archive.
 func handOff(e *run.Engine, r run.Run) error {
 	if err := e.Release(r.ID); err != nil {
 		return err
@@ -242,7 +242,7 @@ func handOff(e *run.Engine, r run.Run) error {
 	if err := spawnRun([]string{"_run", string(r.ID), "--detached"}, env, runsLog()); err != nil {
 		return errs.New(errs.Internal, "starting the %s of %s in the background: %w", r.Workflow, r.Task, err)
 	}
-	fmt.Printf("wisp: finishing in the background (log: %s)\n", runsLog())
+	fmt.Printf("wisp: finishing in the background: wisp workflow show %s (log: %s)\n", r.DisplayID, runsLog())
 	return nil
 }
 
@@ -324,17 +324,29 @@ func RunRunner(args []string) error {
 	if detached {
 		fmt.Printf("%s running %s of %s (run %s)\n", time.Now().Format(time.RFC3339), r.Workflow, r.Task, r.DisplayID)
 	}
-	got, err := runForeground(context.Background(), e, r.ID)
+	// In the foreground, the scripts a run starts (remove's teardown) run
+	// in wisp's process group, with the terminal's stdin, as the command
+	// that started the run would run them; detached, in a group of their
+	// own, with none.
+	ctx := context.Background()
+	if !detached {
+		ctx = scripts.InForeground(ctx)
+	}
+	got, err := runForeground(ctx, e, r.ID)
 	if err != nil && detached && (got.State == run.Failed || got.State == run.Parked) {
 		_ = tmux.ShowMessageUntilKey("", couldntFinish(got, err)) // the log has the error too
 	}
-	if err == nil && got.Workflow == add.Name {
+	switch {
+	case err != nil:
+	case got.Workflow == add.Name:
 		relinkSkills(st, got)
 		// The agent that started it may be running the command that
 		// finished it: tell it what its add made, as wisp add would.
 		if _, err := tellAdded(got); err != nil {
 			return err
 		}
+	case got.Workflow == remove.Name:
+		relinkRemoved(st, got)
 	}
 	return err
 }

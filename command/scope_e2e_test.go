@@ -311,7 +311,7 @@ func (s *sandbox) latestRun(taskName, repo string) string {
 
 // wisp's internal commands follow the scope table too: setup --run is
 // checked against its run's task and must name that run's worktree, and
-// _cleanup, which only wisp remove starts, refuses an agent.
+// _run, which only wisp starts, refuses an agent.
 func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 	s, agent := scopeSandbox(t)
 	uRun := s.latestRun("U", "backend")
@@ -322,7 +322,7 @@ func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 	}{
 		{[]string{"setup", "--run", uRun, "U/backend"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
 		{[]string{"setup", "--run", uRun, "C/backend"}, "setup run " + uRun + " isn't C/backend's"},
-		{[]string{"_cleanup", s.worktreeID("C", "frontend")}, "agents can't remove worktrees by id: only wisp remove does, once it has checked them; ask the user"},
+		{[]string{"_run", "x"}, "agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user"},
 	} {
 		out, err := s.asAgentIn(agent, "", nil, c.args...)
 		refused(t, c.args, out, err, c.want)
@@ -335,11 +335,11 @@ func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 	}
 }
 
-// An agent removing the repo whose window it runs in finishes in a
-// detached _cleanup, which has no CLAUDECODE; the event still names the
-// agent, its task and its pane. _cleanup works out the agent's scope
-// again, so closing the repo's windows, which checks the scope table, is
-// allowed.
+// An agent removing the repo whose window it runs in hands its run off to
+// a detached _run, which has no CLAUDECODE and runs as the run's caller;
+// the event still names the agent, its task and its pane. _run works out
+// the agent's scope again, so closing the repo's windows, which checks the
+// scope table, is allowed (preflight finding 20).
 func TestAnAgentRemovesTheRepoItRunsIn(t *testing.T) {
 	s := newSandbox(t, agentShell)
 	s.repo("backend")

@@ -1,9 +1,9 @@
 // Package remove is the workflow behind wisp remove (Decision 19): it runs
 // each worktree's teardown, stops the task's session (or closes the repos'
 // windows when the task stays), moves each worktree into the trash, makes
-// git forget it, deletes its branch when asked and its setup logs, and
-// deletes its records with the events; when the task goes, it stops the
-// task's servers and deletes its folder; then it starts the purge.
+// git forget it, and deletes its branch when asked and its setup logs;
+// when the task goes, it stops the task's servers and deletes its folder;
+// it starts the purge; and last, it deletes the records with the events.
 //
 // Its pivot is the first trash. Until then a failure or a cancel undoes
 // it, in reverse: the session, or the repos' windows, come back, and

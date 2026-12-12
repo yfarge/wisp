@@ -367,7 +367,8 @@ func TestHandOffRunsDetached(t *testing.T) {
 	out, stderr, code := s.wispSplit("the hand-off", s.home, []string{pauseAt("step2"), "WISP_TEST_TOKEN=one"}, "",
 		"_test-run", "K", dir, "--hand-off")
 	log := s.path("state/wisp/logs/runs.log")
-	if code != 0 || !strings.Contains(out, "wisp: finishing in the background (log: "+log+")") {
+	id := s.query("SELECT display_id FROM workflow_run")
+	if code != 0 || !strings.Contains(out, "wisp: finishing in the background: wisp workflow show "+id+" (log: "+log+")") {
 		t.Fatalf("the hand-off exited %d:\n%s%s", code, out, stderr)
 	}
 	pause := s.waitForPause()
@@ -387,7 +388,6 @@ func TestHandOffRunsDetached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := s.query("SELECT display_id FROM workflow_run")
 	for _, want := range []string{" running test/steps of K (run " + id + ")", "wisp: wrote " + filepath.Join(dir, "step4")} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("runs.log lacks %q:\n%s", want, b)
