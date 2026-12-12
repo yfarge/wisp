@@ -94,6 +94,10 @@ type Window struct {
 // task, under whatever name you gave it in tmux since.
 func Tagged(key qid.Qid) string { return tmux.SessionWithID(string(key)) }
 
+// FindTagged is Tagged, with tmux's error: a tmux that fails, other than
+// for no server running, is an error, not "no session".
+func FindTagged(key qid.Qid) (string, error) { return tmux.FindSessionWithID(string(key)) }
+
 // Running is every running tmux session's windows in order, by session
 // name: one tmux call. No server running gives an empty map and no error.
 // Output where no window parses is an error.

@@ -167,7 +167,8 @@ type stopOutput struct {
 // it closes each repo's windows in it (session.CloseRepoWindows): a window
 // that won't close is said and passed over, as wisp remove always has. A
 // session that only has the task's name may not be wisp's: stop leaves it,
-// and its windows, and says so.
+// and its windows, and says so. A tmux error is stop's error, and makes
+// its probe unknown: it never reads as the session having stopped.
 //
 // Its undo brings back what it closed: the session (Steps.ResumeSession),
 // or each repo's windows (Steps.OpenRepoWindows). With no output (a probe
@@ -186,7 +187,11 @@ func stop(s Steps) activity.Def {
 				return nil, err
 			}
 			key := in.TaskID.Qid()
-			if session.Tagged(key) == "" {
+			tagged, err := session.FindTagged(key)
+			if err != nil {
+				return nil, err
+			}
+			if tagged == "" {
 				sayUntagged(in)
 				return stopOutput{}, nil
 			}
@@ -223,8 +228,12 @@ func stop(s Steps) activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
+			tagged, err := session.FindTagged(a.In.TaskID.Qid())
+			if err != nil {
+				return unknown("couldn't tell whether %s runs: %v", a.In.Session, err)
+			}
 			if a.In.TaskGoes {
-				if session.Tagged(a.In.TaskID.Qid()) == "" {
+				if tagged == "" {
 					return probe.Happened, nil
 				}
 				return probe.NotHappened, nil
@@ -283,13 +292,16 @@ func stop(s Steps) activity.Def {
 }
 
 // repoWindows is the task's session, the one tagged with its id ("" for
-// none), and which of the targets' repos have windows in it.
+// none), and which of the targets' repos have windows in it. A tmux
+// error is its error, never "none".
 func repoWindows(in Input) (name string, open map[string]bool, err error) {
 	running, err := session.Running()
 	if err != nil {
 		return "", nil, err
 	}
-	name = session.Tagged(in.TaskID.Qid())
+	if name, err = session.FindTagged(in.TaskID.Qid()); err != nil {
+		return "", nil, err
+	}
 	open = map[string]bool{}
 	for _, w := range running[name] {
 		for _, t := range in.Targets {

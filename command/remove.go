@@ -256,7 +256,10 @@ func removeInput(st *sqlite.Store, cfg *config.Config, t *target, f removeFlags)
 	if err != nil {
 		return remove.Input{}, err
 	}
-	tagged := session.Tagged(key)
+	tagged, err := session.FindTagged(key)
+	if err != nil {
+		return remove.Input{}, err
+	}
 	in := remove.Input{
 		TaskID: first.TaskID, Task: first.TaskName, Session: tagged, Running: tagged != "",
 		TaskGoes: len(targets) >= len(t.Members), Number: number,

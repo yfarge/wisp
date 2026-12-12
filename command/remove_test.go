@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
@@ -387,5 +389,22 @@ func TestAnAgentRemovesOnlyWhatItsTasksAgentsAdded(t *testing.T) {
 		if c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
 			t.Errorf("%s: err = %v, want one saying %q", c.name, err, c.wantErr)
 		}
+	}
+}
+
+// A tmux that fails while wisp remove reads the task's session is the
+// error: the remove isn't planned as if no session ran.
+func TestRemoveInputFailsOnATmuxError(t *testing.T) {
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'lost server' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err := removeInput(st, &config.Config{TasksDir: t.TempDir()}, &target{Members: []*task.Worktree{w}}, removeFlags{})
+	if err == nil || !strings.Contains(err.Error(), "lost server") {
+		t.Errorf("removeInput = %v, want tmux's error", err)
 	}
 }

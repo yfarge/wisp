@@ -1,6 +1,8 @@
 package remove
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/probe"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
@@ -318,5 +322,42 @@ func TestATeardownThatWritesInASecondRepoUndoesTheRemove(t *testing.T) {
 	}
 	if !exists(filepath.Join(x.worktrees["frontend"].Path, "teardown.out")) {
 		t.Error("teardown's file is gone")
+	}
+}
+
+// failingTmux puts a tmux first on PATH that fails as a broken server
+// would, with an error that isn't "no server running".
+func failingTmux(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'lost server' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// A tmux error isn't "no session": stop fails on it rather than report
+// the session stopped, and its probe can't tell, rather than say it
+// happened. Whether the task goes or stays.
+func TestStopFailsOnATmuxError(t *testing.T) {
+	r := newRig(t)
+	x := r.makeTask("X", "backend", "frontend")
+	failingTmux(t)
+	for _, in := range []Input{r.input(x, "backend", "frontend"), r.input(x, "frontend")} {
+		args, err := json.Marshal(stepArgs{In: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := activity.Call{Args: args, Outputs: map[string]json.RawMessage{}, Out: &r.out}
+		d := stop(r.f.steps())
+		if _, err := d.Do(actor.With(context.Background(), asUser), c); err == nil || !strings.Contains(err.Error(), "lost server") {
+			t.Errorf("task goes %v: stop = %v, want tmux's error", in.TaskGoes, err)
+		}
+		if outcome, err := d.Probe(context.Background(), c); outcome != probe.Unknown || err == nil || !strings.Contains(err.Error(), "lost server") {
+			t.Errorf("task goes %v: stop's probe = %v, %v; want unknown with tmux's error", in.TaskGoes, outcome, err)
+		}
+	}
+	if len(r.f.called()) != 0 {
+		t.Errorf("steps called %q, want none", r.f.called())
 	}
 }
