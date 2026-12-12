@@ -1058,3 +1058,38 @@ func TestStartRefusesAnActivityWithNoDo(t *testing.T) {
 		t.Errorf("Start = %v; want an internal error naming a, and no row", err)
 	}
 }
+
+// Every activity's Do, Probe and Undo gets the run's input, as Start
+// saved it: a plan that is the same for every run, such as migrate's,
+// has no input in its steps' args.
+func TestEveryActivityGetsTheRunsInput(t *testing.T) {
+	var seen []string
+	see := func(what string, c activity.Call) { seen = append(seen, what+" "+string(c.Input)) }
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": {Kind: activity.Checked,
+			Do: func(_ context.Context, c activity.Call) (any, error) { see("do a", c); return nil, nil },
+			Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+				see("probe a", c)
+				return probe.Happened, nil
+			},
+			Undo: func(_ context.Context, c activity.Call) error { see("undo a", c); return nil }},
+		"b": {Kind: activity.Local, Do: func(_ context.Context, c activity.Call) (any, error) {
+			see("do b", c)
+			return nil, errs.New(errs.Conflict, "b fails")
+		}},
+	}})
+	got, err := r.engine().Start(actor.With(context.Background(), user),
+		Begin{Workflow: "test", Plan: steps("a", "b"), LockKey: key, TaskID: qid.Qid(key), Task: "T", Input: map[string]string{"name": "X"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.crashed(got, 1)
+
+	if _, err := r.execute(got.ID); errs.CodeOf(err) != errs.Conflict {
+		t.Fatalf("Execute = %v, want b's conflict", err)
+	}
+	in := `{"name":"X"}`
+	if want := []string{"probe a " + in, "do b " + in, "undo a " + in}; !reflect.DeepEqual(seen, want) {
+		t.Errorf("seen %q\nwant %q", seen, want)
+	}
+}

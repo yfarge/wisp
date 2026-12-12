@@ -13,6 +13,10 @@ import (
 // Call is what an activity gets.
 type Call struct {
 	Args json.RawMessage
+	// Input is the run's input, as Start saved it: a workflow whose plan
+	// is the same for every run (migrate's) reads what it is for here,
+	// not from its steps' Args.
+	Input json.RawMessage
 	// Outputs are done activities' outputs, by name. An activity a probe
 	// found had happened is done with no output: its entry is nil, so an
 	// activity that reads it must not rely on it.

@@ -1,0 +1,94 @@
+package migrate
+
+import (
+	"context"
+
+	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
+)
+
+// Name and Version are the workflow's, as runs store them. Migration 20
+// writes v1 runs for migrates cut short before runs: its seven steps and
+// their kinds are fixed.
+const (
+	Name    = "migrate"
+	Version = 1
+)
+
+// Input is what a migrate moves: the task, the name it moves under, and
+// the terminals to switch to its session once it runs again (those wisp
+// migrate switched away before the run, for a migrate of its own task).
+// Every step reads it from the run (activity.Call.Input), and works out
+// where the task goes from its records (Place).
+type Input struct {
+	TaskID  task.ID  `json:"task_id"`
+	Name    string   `json:"name"`              // the name it moves under
+	Clients []string `json:"clients,omitempty"` // terminals to switch back
+}
+
+// Config is what every run of migrate reads: the tasks folder the task
+// moves into, the old root a lone worktree's repo folder is left in,
+// which windows run agents (whose panes at a lone worktree go to its task
+// folder), and wisp's database, the task's records.
+type Config struct {
+	TasksDir, OldRoot string
+	AgentWindow       func(window string) bool
+	Store             *sqlite.Store
+}
+
+// Steps are what stays in wisp's command until the daemon (Decision 16).
+// Each checks the policy first, as the caller ctx carries, and refuses
+// with no caller; ClientsOn, a read, alone takes no caller.
+type Steps struct {
+	// CaptureSnapshot saves the task's running session, so ResumeSession
+	// can rebuild it as it was.
+	CaptureSnapshot func(ctx context.Context, taskID task.ID) error
+	// ClientsOn lists the terminals showing a session.
+	ClientsOn func(session string) []string
+	// SwitchAway moves a terminal off its session, so stopping the
+	// session doesn't detach it.
+	SwitchAway func(ctx context.Context, client string) error
+	// SwitchBack switches terminals to a session.
+	SwitchBack func(ctx context.Context, clients []string, session string) error
+	// ResumeSession rebuilds the task's stopped session from its
+	// snapshot, where its records say it is, as wisp resume does.
+	ResumeSession func(ctx context.Context, taskID task.ID) error
+	// LinkConversations links Claude's folders for the task's
+	// conversations in from to their new place: folder, and to when that
+	// isn't folder (a lone worktree's agents ran in it).
+	LinkConversations func(ctx context.Context, taskID task.ID, from, to, folder string) error
+	// Settings writes the task's .claude/settings.json in folder, and
+	// links its skills.
+	Settings func(ctx context.Context, taskID task.ID, folder string) error
+}
+
+// Plan is Decision 20's table, the same for every task: stop its session,
+// move its folder, tell git, link Claude's folders, move its records (the
+// pivot), write its settings and rebuild its session. Until the records
+// move a failure or a cancel undoes it: the folder goes back and the
+// session starts again where it was. After, a failure parks it. Its steps
+// have no args: each reads the run's Input.
+func Plan() run.Plan {
+	var p run.Plan
+	for _, name := range []string{"stop", "move", "repair", "links", "records", "settings", "rebuild"} {
+		p.Steps = append(p.Steps, run.Step{Name: name})
+	}
+	p.Pivot = "records"
+	return p
+}
+
+// Workflow is migrate, with c for what every run reads and s for the
+// steps that stay in wisp's command.
+func Workflow(c Config, s Steps) run.Workflow {
+	return run.Workflow{Name: Name, Version: Version, Activities: map[string]activity.Def{
+		"stop":     stop(c, s),
+		"move":     move(c),
+		"repair":   repair(c),
+		"links":    links(c, s),
+		"records":  records(c),
+		"settings": settings(c, s),
+		"rebuild":  rebuild(s),
+	}}
+}

@@ -385,3 +385,36 @@ func TestWorkflowAbandonAndRunRefuseEveryAgent(t *testing.T) {
 		}
 	}
 }
+
+// A service that serves both rename and migrate checks the action its
+// why names, on the task: task/migrate refuses every agent, task/rename
+// one outside its sub tasks. Any other why is wisp's bug, and refused.
+func TestCheckWhy(t *testing.T) {
+	agent := actor.With(context.Background(), parentAgent)
+	asUser := actor.With(context.Background(), user)
+	for _, c := range []struct {
+		why  Why
+		task string
+		want string
+	}{
+		{Migrate, "C", "agents can't migrate tasks: it moves every task's folders; ask the user"},
+		{Rename, "C", ""},
+		{Rename, "U", "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user"},
+	} {
+		err := CheckWhy(agent, c.why, c.task)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || err.Error() != c.want) {
+			t.Errorf("agent of P, %s of %s: got %v, want %q", c.why, c.task, err, c.want)
+		}
+		if err := CheckWhy(asUser, c.why, c.task); err != nil {
+			t.Errorf("user, %s of %s: got %v, want nil", c.why, c.task, err)
+		}
+		if err := CheckWhy(context.Background(), c.why, c.task); !errors.Is(err, ErrNoCaller) {
+			t.Errorf("no caller, %s of %s: got %v, want ErrNoCaller", c.why, c.task, err)
+		}
+	}
+	for _, why := range []Why{"", "archive", "remove"} {
+		if err := CheckWhy(asUser, why, "C"); errs.CodeOf(err) != errs.Internal {
+			t.Errorf("user, why %q: got %v, want an internal error", why, err)
+		}
+	}
+}

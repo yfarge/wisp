@@ -11,14 +11,18 @@
 // or an agent with the task it acted from and its pane. NULL, the zero
 // AddedBy, means not known.
 //
-// service.go holds the services wisp's add and remove call, each checking
+// service.go holds the services wisp's add, remove and migrate call, each checking
 // the policy first as the caller ctx carries: Record, Checkout (which says
 // what it made, Made), its probe CheckedOut, and Uncheckout, which refuses
 // a worktree with changes or commits, moves it out of the way with the
 // discard its caller gives (the trash, for add's undo), and deletes only a
 // branch Checkout made; and Forget, DeleteBranch and DeleteRecord, which check
 // worktree/remove, Gone, the probe that a worktree's folder went, and
-// Forgotten, the probe that git forgot it.
+// Forgotten, the probe that git forgot it. Repair, for migrate and
+// rename (task/migrate or task/rename, by the why it takes), tells git a
+// worktree's folder moved; LinkedAt is its probe. link.go reads a
+// worktree's link with git's record of it: SameWorktree tells whether a
+// checkout at a new place is the worktree git registered at the old one.
 // Insert keeps an id a worktree already has.
 //
 // unsaved.go counts a worktree's unsaved work (UnsavedIn) and holds

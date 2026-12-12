@@ -600,46 +600,12 @@ func movedHere(s migrateStep) bool {
 		if !lexists(to) {
 			continue
 		}
-		if !sameWorktree(m.Path, to) {
+		if !worktree.SameWorktree(m.Path, to) {
 			return false
 		}
 		found = true
 	}
 	return found
-}
-
-// sameWorktree reports whether the checkout at to is the worktree git
-// registered at from: its .git file names git's folder for it, and that
-// points back at from (git not told yet) or to (repaired).
-func sameWorktree(from, to string) bool {
-	b, err := os.ReadFile(filepath.Join(to, ".git"))
-	if err != nil {
-		return false
-	}
-	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
-	if !ok {
-		return false
-	}
-	admins := []string{gitdir}
-	if !filepath.IsAbs(gitdir) {
-		// worktree.useRelativePaths: relative to where it was, or is.
-		admins = []string{filepath.Join(to, gitdir), filepath.Join(from, gitdir)}
-	}
-	for _, admin := range admins {
-		back, err := os.ReadFile(filepath.Join(admin, "gitdir"))
-		if err != nil {
-			continue
-		}
-		p := strings.TrimSpace(string(back))
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(admin, p)
-		}
-		p = paths.Real(p)
-		if p == paths.Real(filepath.Join(from, ".git")) || p == paths.Real(filepath.Join(to, ".git")) {
-			return true
-		}
-	}
-	return false
 }
 
 // runningSession is the name of a task's running session, "" when it

@@ -125,6 +125,25 @@ func Check(ctx context.Context, resource, action string, f Facts) error {
 	return CheckActor(a, resource, action, f)
 }
 
+// Why is why a task's folder and records move: the action, on a task,
+// that a service serving both wisp rename and wisp migrate checks.
+type Why string
+
+const (
+	Migrate Why = "migrate" // task/migrate, which refuses every agent
+	Rename  Why = "rename"  // task/rename, which refuses an agent outside its sub tasks
+)
+
+// CheckWhy is Check of task/<why> on the task task. A why other than
+// Migrate and Rename is wisp's bug: refused, coded internal, so a
+// workflow can't pass a weaker key.
+func CheckWhy(ctx context.Context, why Why, task string) error {
+	if why != Migrate && why != Rename {
+		return errs.New(errs.Internal, "no such reason to move a task: %q", why)
+	}
+	return Check(ctx, "task", string(why), Facts{Task: task})
+}
+
 // CheckActor returns nil when a may do action on resource, else a *Refusal
 // with the reason of every rule that matches. A resource and action the
 // policy doesn't list are allowed.

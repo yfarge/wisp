@@ -177,26 +177,31 @@ func read(st *sqlite.Store, reads func(q sqlite.Tx) error) error {
 // for a lone worktree, each repo's for a task.
 func Members(st *sqlite.Store, taskID ID) ([]*Worktree, error) {
 	var out []*Worktree
-	err := read(st, func(q sqlite.Tx) error {
-		ids, err := members.WorktreesOf(q, taskID)
-		if err != nil || len(ids) == 0 {
-			return err
-		}
-		rows, err := worktree.ForIDs(q, ids)
-		if err != nil {
-			return err
-		}
-		tasks, err := readTasks(q, byIDParams(taskID))
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			out = append(out, Join(r, tasks[taskID]))
-		}
-		return nil
+	err := read(st, func(q sqlite.Tx) (err error) {
+		out, err = MembersIn(q, taskID)
+		return err
 	})
+	return out, err
+}
+
+// MembersIn is Members, read through q: a transaction, such as a local
+// activity's, or the database.
+func MembersIn(q sqlite.Tx, taskID ID) ([]*Worktree, error) {
+	ids, err := members.WorktreesOf(q, taskID)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	rows, err := worktree.ForIDs(q, ids)
 	if err != nil {
 		return nil, err
+	}
+	tasks, err := readTasks(q, byIDParams(taskID))
+	if err != nil {
+		return nil, err
+	}
+	var out []*Worktree
+	for _, r := range rows {
+		out = append(out, Join(r, tasks[taskID]))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].RepoName != out[j].RepoName {
