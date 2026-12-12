@@ -418,3 +418,22 @@ func withoutALocale(t *testing.T) {
 		}
 	}
 }
+
+// FindSessionWithID tells "no session" from tmux failing: with no server
+// running, no session has the tag and there is no error; when tmux fails
+// otherwise, the error is given, never "".
+func TestFindSessionWithIDGivesTmuxsError(t *testing.T) {
+	privateServer(t) // nothing starts it
+	if name, err := FindSessionWithID("qid::task:00000000-0000-7000-8000-000000000001"); name != "" || err != nil {
+		t.Errorf("with no server, FindSessionWithID = %q, %v; want none and no error", name, err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'lost server' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	name, err := FindSessionWithID("qid::task:00000000-0000-7000-8000-000000000001")
+	if name != "" || err == nil || !strings.Contains(err.Error(), "lost server") {
+		t.Errorf("with tmux failing, FindSessionWithID = %q, %v; want its error", name, err)
+	}
+}

@@ -1064,7 +1064,7 @@ var handStartedClaudes = func(dir, session string) []int {
 	// lsof fails for any pid that has exited meanwhile, and still lists
 	// the rest.
 	out, _ := process.Cwds(pids)
-	cwds := parseCwds(out)
+	cwds := process.ParseCwds(out)
 	var found []int
 	for _, pid := range slices.Sorted(maps.Keys(cwds)) {
 		if cwd := cwds[pid]; paths.Real(cwd) == paths.Real(dir) || paths.Inside(paths.Real(cwd), paths.Real(dir)) {

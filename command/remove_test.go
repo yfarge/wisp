@@ -1,20 +1,23 @@
 package command
 
 import (
+	"context"
 	"database/sql"
-	"errors"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
+	"wisp/config"
 	"wisp/lib/common/actor"
-	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/domain-orchestration/remove"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
@@ -22,38 +25,8 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-func TestRemoveRefusesToLoseWorkWithoutForce(t *testing.T) {
-	if err := refuseRemove("backend/x", 0, 0, nil, false); err != nil {
-		t.Errorf("clean: %v", err)
-	}
-	if err := refuseRemove("backend/x", 3, 2, nil, true); err != nil {
-		t.Errorf("forced: %v", err)
-	}
-	err := refuseRemove("backend/x", 3, 2, nil, false)
-	if err == nil || !strings.Contains(err.Error(), "3 uncommitted changes") || !strings.Contains(err.Error(), "2 commits on no remote") || !strings.Contains(err.Error(), "--force") {
-		t.Errorf("dirty: %v", err)
-	}
-	if err := refuseRemove("backend/x", 0, 1, nil, false); err == nil || strings.Contains(err.Error(), "uncommitted") {
-		t.Errorf("unpushed only: %v", err)
-	}
-}
-
-func TestRemoveRefusesWhenGitCantSayWhatWouldBeLost(t *testing.T) {
-	broken := t.TempDir()
-	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err := gitUnsaved(broken)
-	if err == nil {
-		t.Fatal("gitUnsaved on a broken worktree: no error")
-	}
-	if err := refuseRemove("backend/x", 0, 0, err, false); err == nil || !strings.Contains(err.Error(), "couldn't check") || !strings.Contains(err.Error(), "--force") {
-		t.Errorf("refuseRemove = %v", err)
-	}
-	if err := refuseRemove("backend/x", 0, 0, err, true); err != nil {
-		t.Errorf("forced: %v", err)
-	}
-}
+// asUser is the context of the user, the caller remove's services check.
+var asUser = actor.With(context.Background(), actor.Actor{Kind: actor.User})
 
 // portBlocks counts the port blocks held for a task.
 func portBlocks(t *testing.T, st *sqlite.Store, taskID task.ID) int {
@@ -144,6 +117,28 @@ func rowsOf(t *testing.T, st *sqlite.Store, query string, args ...any) string {
 	return strings.Join(out, "\n")
 }
 
+// removeRecords runs the remove workflow's records step for w alone, as
+// ctx's caller, in one transaction, as the engine runs a local step: it
+// commits only when the step succeeds.
+func removeRecords(ctx context.Context, st *sqlite.Store, w *task.Worktree) error {
+	in := remove.Input{TaskID: w.TaskID, Task: w.TaskName,
+		Targets: []remove.Target{{Worktree: w.WorktreeRow(), Address: w.Address()}}}
+	args, err := json.Marshal(map[string]any{"in": in, "repo": w.RepoName})
+	if err != nil {
+		return err
+	}
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	step := remove.Workflow(remove.Steps{}).Activities["records"]
+	if _, err := step.Do(ctx, activity.Call{Args: args, Tx: tx, Out: io.Discard}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Removing a parent's last worktree removes the parent; its sub tasks stay
 // as they were, with no parent, and their own sub tasks stay theirs.
 func TestRemovingAParentLeavesItsSubTasks(t *testing.T) {
@@ -162,7 +157,7 @@ func TestRemovingAParentLeavesItsSubTasks(t *testing.T) {
 		t.Fatalf("parents before: C's %q, D's %q; want P's, C's", parentOf(t, st, c.TaskID), parentOf(t, st, d.TaskID))
 	}
 
-	if err := deleteRecords(st, p); err != nil {
+	if err := removeRecords(asUser, st, p); err != nil {
 		t.Fatal(err)
 	}
 	if n := countRows(t, st, `SELECT COUNT(*) FROM task WHERE id = ?`, p.TaskID); n != 0 {
@@ -188,7 +183,7 @@ func TestRemovingTheLastWorktreeFreesThePortBlock(t *testing.T) {
 	if n := portBlocks(t, st, w.TaskID); n != 1 {
 		t.Fatalf("%d port blocks after setup began, want 1", n)
 	}
-	if err := deleteRecords(st, w); err != nil {
+	if err := removeRecords(asUser, st, w); err != nil {
 		t.Fatal(err)
 	}
 	if n := portBlocks(t, st, w.TaskID); n != 0 {
@@ -207,7 +202,7 @@ func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID.Qid(), Label: a.Qualified(), Path: a.Path}); err != nil {
 		t.Fatal(err)
 	}
-	if err := deleteRecords(st, a); err != nil {
+	if err := removeRecords(asUser, st, a); err != nil {
 		t.Fatal(err)
 	}
 	if n := portBlocks(t, st, a.TaskID); n != 1 {
@@ -239,13 +234,13 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 		}
 	}
 	// Deleting the worktree row would cascade to its runs, so this fails the
-	// remove unless the runs were deleted first, through runs.DeleteFor.
+	// remove unless the runs were deleted first, through runs.DeleteRunsFor.
 	if _, err := st.DB.Exec(`CREATE TRIGGER runs_left_behind BEFORE DELETE ON worktree
 		WHEN EXISTS (SELECT 1 FROM setup_run WHERE worktree_id = OLD.id)
 		BEGIN SELECT RAISE(ABORT, 'runs left behind'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := deleteRecords(st, a); err != nil {
+	if err := removeRecords(asUser, st, a); err != nil {
 		t.Fatal(err)
 	}
 	if n := setupRunCount(t, st, a.ID); n != 0 {
@@ -256,7 +251,7 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 	}
 }
 
-func TestDeleteRecordsKeepsEverythingWhenAPartFails(t *testing.T) {
+func TestTheRecordsStepKeepsEverythingWhenAPartFails(t *testing.T) {
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "ENG-1")
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path}); err != nil {
@@ -287,9 +282,9 @@ func TestDeleteRecordsKeepsEverythingWhenAPartFails(t *testing.T) {
 	if before != [5]int{1, 1, 1, 1, 1} {
 		t.Fatalf("setup: run, member, worktree, task, port block counts = %v", before)
 	}
-	err := deleteRecords(st, w)
+	err := removeRecords(asUser, st, w)
 	if err == nil || !strings.Contains(err.Error(), "wisp-test-abort") {
-		t.Fatalf("deleteRecords error = %v, want the session delete's wisp-test-abort", err)
+		t.Fatalf("the records step's error = %v, want the session delete's wisp-test-abort", err)
 	}
 	if after := counts(); after != before {
 		t.Errorf("counts after the failure = %v, want %v", after, before)
@@ -326,7 +321,7 @@ func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) 
 		}
 	}
 
-	if err := deleteRecords(st, w); err != nil {
+	if err := removeRecords(asUser, st, w); err != nil {
 		t.Fatal(err)
 	}
 	for table, n := range tableCounts(t, st, tables...) {
@@ -336,12 +331,11 @@ func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) 
 	}
 }
 
-// When creating the worktree fails, wisp add undoes its records with
-// deleteRecords: nothing of it is left.
+// Removing an add's only worktree leaves nothing of it.
 func TestAddsRollbackLeavesNoMemberRow(t *testing.T) {
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "ENG-1")
-	if err := deleteRecords(st, w); err != nil {
+	if err := removeRecords(asUser, st, w); err != nil {
 		t.Fatal(err)
 	}
 	for table, n := range tableCounts(t, st, "task_member", "worktree", "task", "session") {
@@ -398,54 +392,19 @@ func TestAnAgentRemovesOnlyWhatItsTasksAgentsAdded(t *testing.T) {
 	}
 }
 
-// _cleanup removes its worktrees in turn and stops at the first that
-// fails, telling the tmux clients, since nobody watches its log.
-func TestRemoveEachStopsAtTheFirstFailureAndTellsTmux(t *testing.T) {
-	isolatedState(t)
-	ids := []worktree.ID{"a", "b", "c"}
-	names := map[worktree.ID]string{"a": "A", "b": "B", "c": "C"}
-	var removed []worktree.ID
-	var told []string
-	err := removeEach(ids, names, func(id worktree.ID) error {
-		removed = append(removed, id)
-		if id == "b" {
-			return errors.New("boom")
-		}
-		return nil
-	}, func(m string) { told = append(told, m) })
-	if !slices.Equal(removed, []worktree.ID{"a", "b"}) {
-		t.Errorf("removed %v, want [a b]", removed)
-	}
-	want := "wisp: couldn't remove B: boom (log: " + cleanupLog() + ")"
-	if !slices.Equal(told, []string{want}) {
-		t.Errorf("told %q, want [%q]", told, want)
-	}
-	if err == nil || err.Error() != "boom" {
-		t.Errorf("error %v, want boom", err)
-	}
-}
-
-func TestRemoveEachTellsNothingWhenAllGo(t *testing.T) {
-	isolatedState(t)
-	ids := []worktree.ID{"a", "b"}
-	var removed []worktree.ID
-	var told []string
-	err := removeEach(ids, map[worktree.ID]string{"a": "A", "b": "B"}, func(id worktree.ID) error {
-		removed = append(removed, id)
-		return nil
-	}, func(m string) { told = append(told, m) })
-	if err != nil || len(told) != 0 || !slices.Equal(removed, ids) {
-		t.Errorf("error %v, told %q, removed %v; want nil, nothing, [a b]", err, told, removed)
-	}
-}
-
-// A worktree _cleanup is given that has no record is not found.
-func TestCleanupOfAnUnknownWorktreeIsNotFound(t *testing.T) {
-	isolatedState(t)
-	cfg, err := loadConfig()
-	if err != nil {
+// A tmux that fails while wisp remove reads the task's session is the
+// error: the remove isn't planned as if no session ran.
+func TestRemoveInputFailsOnATmuxError(t *testing.T) {
+	st := openTestStore(t)
+	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'lost server' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	id := qidtest.ID[qid.Worktree](7)
-	codeErr(t, cleanup(cfg, id, false, actor.Actor{Kind: actor.User}), errs.NotFound, "no worktree "+string(id))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err := removeInput(st, &config.Config{TasksDir: t.TempDir()}, &target{Members: []*task.Worktree{w}}, removeFlags{})
+	if err == nil || !strings.Contains(err.Error(), "lost server") {
+		t.Errorf("removeInput = %v, want tmux's error", err)
+	}
 }

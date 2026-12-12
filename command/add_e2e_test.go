@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -416,7 +417,9 @@ func (s *sandbox) countWhere(table, name string) string {
 }
 
 // Ctrl-C before an add completes undoes it (Decisions 13 and 24): no
-// worktree, branch, record, folder or session is left.
+// worktree, branch, record, folder or session is left. The worktree goes
+// into the trash, so a file git ignores that you put in it meanwhile
+// isn't deleted with it (ruling 156).
 func TestCtrlCDuringAddUndoesIt(t *testing.T) {
 	s := newSandbox(t, "")
 	src := s.repo("backend")
@@ -425,6 +428,8 @@ func TestCtrlCDuringAddUndoesIt(t *testing.T) {
 	if !s.hasSession("X") {
 		t.Fatal("paused after windows, but X's session isn't running")
 	}
+	s.write("src/backend/.git/info/exclude", "node_modules/\n")
+	s.write("worktrees/X/backend/node_modules/dep.js", "mine\n")
 	w.signal(os.Interrupt)
 	w.waitForLine("wisp: cancelling: finishing windows, then undoing")
 	os.Remove(pause)
@@ -454,6 +459,9 @@ func TestCtrlCDuringAddUndoesIt(t *testing.T) {
 	}
 	if got := s.query("SELECT state FROM workflow_run"); got != "cancelled" {
 		t.Errorf("the run is %q, want cancelled", got)
+	}
+	if kept, _ := filepath.Glob(s.path("worktrees/.trash/backend-X-*/node_modules/dep.js")); len(kept) != 1 {
+		t.Errorf("the trash holds %q of the ignored file, want it once", kept)
 	}
 }
 

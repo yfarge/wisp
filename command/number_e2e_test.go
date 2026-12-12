@@ -10,6 +10,8 @@ import (
 // after the setup run that gives it begins. This follows one task through
 // add, resume, rename and remove, and checks the number each script and
 // the session see. The setup fails the first time, so resume reruns it.
+// Before rename and remove, the test moves the task's block off the range
+// a real task holds.
 func TestEveryFlowPassesOnTheTasksNumber(t *testing.T) {
 	s := newSandbox(t, "setup = [\"echo setup $WISP_NUMBER >> $HOME/numbers; test $(wc -l < $HOME/numbers) -gt 1\"]\n"+
 		"teardown = [\"echo teardown $WISP_NUMBER >> $HOME/numbers\"]\n"+
@@ -49,13 +51,17 @@ func TestEveryFlowPassesOnTheTasksNumber(t *testing.T) {
 	}
 	sessionNumber("wisp resume")
 
+	// The task's block moves off the range real tasks hold, so the
+	// remove's lsof never looks at theirs; rename and remove read the new
+	// number.
+	s.sql(`UPDATE port_block SET number = 4401 WHERE task_id = (SELECT id FROM task WHERE name = 'feat')`)
 	for _, args := range [][]string{{"archive", "feat"}, {"rename", "feat", "feat2"}, {"remove", "--force", "feat2"}} {
 		if out, err := s.wisp(s.home, args...); err != nil {
 			t.Fatalf("wisp %v: %v\n%s", args, err, out)
 		}
 	}
-	if got := numbers(); got != "setup 1\nsetup 1\nrename 1\nteardown 1" {
-		t.Errorf("the scripts saw:\n%s\nwant setup 1 twice, then rename 1 and teardown 1", got)
+	if got := numbers(); got != "setup 1\nsetup 1\nrename 4401\nteardown 4401" {
+		t.Errorf("the scripts saw:\n%s\nwant setup 1 twice, then rename 4401 and teardown 4401", got)
 	}
 }
 

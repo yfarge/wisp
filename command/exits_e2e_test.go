@@ -70,7 +70,6 @@ var exitCases = []exitCase{
 	{name: "usage db", args: []string{"db"}},
 	{name: "usage completion", args: []string{"completion", "fish"}},
 	{name: "usage prune", args: []string{"prune", "x"}},
-	{name: "usage _cleanup", args: []string{"_cleanup"}},
 	{name: "usage _migrate", args: []string{"_migrate"}},
 	{name: "no arguments"},
 	{name: "help", args: []string{"help"}},
@@ -111,7 +110,6 @@ var exitCases = []exitCase{
 	{name: "refused: pick", env: []string{"CLAUDECODE=1"}, args: []string{"pick"}},
 	{name: "refused: jump", env: []string{"CLAUDECODE=1"}, args: []string{"jump"}},
 	{name: "refused: install-hooks", env: []string{"CLAUDECODE=1"}, args: []string{"install-hooks"}},
-	{name: "refused: _cleanup", env: []string{"CLAUDECODE=1"}, args: []string{"_cleanup", "x"}},
 	{name: "refused: _migrate", env: []string{"CLAUDECODE=1"}, args: []string{"_migrate", "x"}},
 	{name: "refused: force", env: []string{"CLAUDECODE=1"}, args: []string{"remove", "P", "--force"}},
 	// No pane, so the agent's scope is empty.
@@ -144,7 +142,6 @@ var exitCases = []exitCase{
 	{name: "usage: rename to an invalid name", args: []string{"rename", "P", "bad.name"}},
 	{name: "usage: rename a worktree", args: []string{"rename", "P/backend", "Q"}},
 	{name: "conflict: rename to its own name", args: []string{"rename", "P", "P"}},
-	{name: "usage: _cleanup's id", args: []string{"_cleanup", "nosuch"}},
 	{name: "usage: _migrate's id", args: []string{"_migrate", "nosuch"}},
 	{name: "usage: add an invalid name", args: []string{"add", "bad.name", "--repos", "backend", "--no-attach"}},
 	{

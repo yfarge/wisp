@@ -197,7 +197,7 @@ The root `config` package, `taskhook` and `restore.go` sit above the domains, an
       | `add`'s `OpenSetupWindow` | `task/setup` |
       | every `ResumeSession` (`add` of a stopped task; `remove`'s and `migrate`'s undo) | `task/resume` |
       | every `CaptureSnapshot` | `session/stop` |
-      | `remove`'s `Purge` | `worktree/remove` |
+      | `remove`'s `Purge` | `worktree/remove`, checked by the `purge` activity on each worktree before it calls `Purge` (`mayRemove`); `Purge` itself only refuses with no caller, since it takes no worktree to check |
       | `migrate`'s steps | `task/migrate` |
       | `rename`'s steps | `task/rename` |
     - `Facts` gains `RunTask` (the task id of the agent that started the run, `""` for the user). Condition `not_its_run`: `f.RunTask == "" || f.RunTask != a.TaskID`.
@@ -248,12 +248,14 @@ The root `config` package, `taskhook` and `restore.go` sit above the domains, an
     | `forget:<repo>` | checked | `worktree.Forget` | git no longer lists the path | — |
     | `branch:<repo>` (`--delete-branch`) | checked, best effort | `worktree.DeleteBranch` (merged only, as today) | the branch is gone | — |
     | `logs:<repo>` | checked, best effort | `runs.RemoveLogs` | no log files | — |
-    | `records:<repo>` | local | today's `deleteRecords`, through each owner's service, with `worktree_removed`, and `task_removed` for the last | — | — |
     | `listeners` (the task goes) | unchecked, best effort | `ports.StopListeners(number)`; the number is read into the input when planned | — | — |
     | `folder` (the task goes) | checked | `task.RemoveFolder` (today's `removeTaskFolder`) | the folder is gone, or holds only other work | — |
     | `purge` | unchecked, best effort | `trash.StartPurge` | — | — |
+    | `records:<repo>` (last) | local | today's `deleteRecords`, through each owner's service, with `worktree_removed`, and `task_removed` for the last | — | — |
 
-    `listeners` moves from before the trash to after the pivot: it can't be undone, so it waits until the remove can't be either.
+    `records` runs last, after `purge` (ledger ruling 200, corrected by 204): the engine works out the caller's scope again before each step, from the records, so once an agent's sub task's records are gone, a step after them would be refused.
+
+    `listeners` moves from before the trash to after the pivot: it can't be undone, so it waits until the remove can't be either. By then each worktree is in the trash, and a server started in one runs in its trash entry, so `listeners` matches the trash entries too: the one `trash:<repo>` gave, or, when a probe found the trash done, the entries `trash.EntriesOf` names for the worktree.
 20. **`migrate` plans the same seven activities for every task, and its pivot is `records`.**
 
     | Activity | Kind | Does | Probe | Undo |

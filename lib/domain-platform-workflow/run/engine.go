@@ -379,10 +379,16 @@ func (e *Engine) claim(id ID, check func(Run) error) (Run, error) {
 		}
 		return r, errs.New(errs.Conflict, "run %s changed while wisp claimed it; try again", r.DisplayID)
 	}
+	// Read in the claim's transaction: read after it commits, the run
+	// could carry another process's epoch, which claimed it since.
+	claimed, err := Get(tx, id)
+	if err != nil {
+		return r, err
+	}
 	if err := tx.Commit(); err != nil {
 		return r, err
 	}
-	return Get(e.st.DB, id)
+	return claimed, nil
 }
 
 // hasSelf is nil when the engine knows this process's pid and start time.
@@ -706,8 +712,8 @@ func (x *execution) done(a *activity.Row, output json.RawMessage, tx *sql.Tx) er
 // activity's is a warning, and the activity counts as done. Else, after
 // the pivot, the run parks with the error as its reason; before it, or
 // at it, the run is undone and ends failed, and failed returns err as it
-// was. A local activity that failed stays pending: nothing of it was
-// committed.
+// was, unless a cancel came meanwhile: then it ends cancelled. A local
+// activity that failed stays pending: nothing of it was committed.
 func (x *execution) failed(a *activity.Row, d activity.Def, err error) error {
 	now := x.e.o.Now()
 	row := *a
@@ -740,6 +746,19 @@ func (x *execution) failed(a *activity.Row, d activity.Def, err error) error {
 		*a = row
 		x.run.State, x.run.Reason, x.run.ParkedSeq = Parked, err.Error(), a.Seq
 		return &ParkedError{Run: x.run}
+	}
+	// A cancel that came while it ran may be what failed it, as a Ctrl-C
+	// to the terminal's process group stops a foreground teardown: the
+	// run is undone as cancelled, after a line with the error, which the
+	// cancelled run doesn't return. The signal may be read only now.
+	x.drain()
+	cancel, cerr := x.cancelled()
+	if cerr != nil {
+		return cerr
+	}
+	if cancel {
+		x.printf("%s failed: %v", a.Name, err)
+		return x.undo(true, nil, &row)
 	}
 	return x.undo(false, err, &row)
 }

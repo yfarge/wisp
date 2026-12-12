@@ -32,7 +32,7 @@ func Insert(tx sqlite.Tx, w *Worktree) error {
 }
 
 // Delete removes a worktree's row in the caller's transaction. The caller
-// removes what points at it first: its setup runs (runs.DeleteFor) and its
+// removes what points at it first: its setup runs (runs.DeleteRunsFor) and its
 // task_member row.
 func Delete(tx sqlite.Execer, id ID) error {
 	return db.New(tx).DeleteWorktree(background, string(id))

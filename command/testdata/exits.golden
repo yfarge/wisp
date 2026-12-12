@@ -136,12 +136,6 @@ exit 1
 --- stdout
 --- stderr
 usage: wisp prune [--yes] [--older-than <days, or 8w>]
-=== usage _cleanup
-$ wisp _cleanup
-exit 1
---- stdout
---- stderr
-usage: wisp _cleanup <worktree id>… [--delete-branch]
 === usage _migrate
 $ wisp _migrate
 exit 1
@@ -581,12 +575,6 @@ exit 1
 --- stdout
 --- stderr
 wisp: agents can't install or remove wisp's hooks: it changes the user's Claude Code settings; ask the user
-=== refused: _cleanup
-$ wisp _cleanup x   [env: CLAUDECODE=1]
-exit 1
---- stdout
---- stderr
-wisp: agents can't remove worktrees by id: only wisp remove does, once it has checked them; ask the user
 === refused: _migrate
 $ wisp _migrate x   [env: CLAUDECODE=1]
 exit 1
@@ -684,12 +672,6 @@ exit 1
 --- stdout
 --- stderr
 wisp: P is already called P
-=== usage: _cleanup's id
-$ wisp _cleanup nosuch
-exit 1
---- stdout
---- stderr
-wisp: not a worktree id: nosuch
 === usage: _migrate's id
 $ wisp _migrate nosuch
 exit 1

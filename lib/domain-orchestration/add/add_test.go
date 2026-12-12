@@ -854,3 +854,42 @@ func TestUndoOfACheckoutFoundDoneParks(t *testing.T) {
 			r.branchAt("backend", "X") != "", exists(in.Folder))
 	}
 }
+
+// A file git ignores, such as node_modules, which you dropped into the
+// new worktree before the add was undone, isn't deleted with it: the undo
+// moves the worktree into the trash (ruling 156), which the purge empties
+// later, and git forgets it.
+func TestUndoMovesTheWorktreeIntoTheTrash(t *testing.T) {
+	r := newRig(t)
+	in := r.newTask("X", "backend")
+	in.TrashDir = filepath.Join(r.root, "tasks", ".trash")
+	backend := in.Repos[0].Path
+	exclude := filepath.Join(r.repos["backend"], ".git", "info", "exclude")
+	if err := os.WriteFile(exclude, []byte("node_modules/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.f.during = func() {
+		if err := os.MkdirAll(filepath.Join(backend, "node_modules"), 0o755); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(filepath.Join(backend, "node_modules", "dep.js"), []byte("mine\n"), 0o644); err != nil {
+			t.Error(err)
+		}
+		r.sig <- run.Cancel
+	}
+
+	got, err := r.add(asUser, in)
+	if !errors.Is(err, run.ErrCancelled) || got.State != run.Cancelled {
+		t.Fatalf("add = %v, state %s; want cancelled", err, got.State)
+	}
+	if exists(backend) || r.branchAt("backend", "X") != "" {
+		t.Errorf("worktree there %v, branch at %q; want both gone", exists(backend), r.branchAt("backend", "X"))
+	}
+	if out := gittest.Run(t, r.repos["backend"], "worktree", "list"); strings.Contains(out, backend) {
+		t.Errorf("git still lists %s:\n%s", backend, out)
+	}
+	kept, _ := filepath.Glob(filepath.Join(in.TrashDir, "backend-X-*", "node_modules", "dep.js"))
+	if len(kept) != 1 {
+		t.Errorf("the trash holds %q of node_modules/dep.js, want it once", kept)
+	}
+}

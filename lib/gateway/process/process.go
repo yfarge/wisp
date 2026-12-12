@@ -78,8 +78,10 @@ func Alive(pid int, started string) (bool, error) {
 }
 
 // Listening is the pids listening on TCP ports base to base+9, one per
-// line. It fails when nothing listens.
+// line. It fails when nothing listens. A test build refuses a block a
+// real task could hold (guardListening).
 func Listening(base int) ([]byte, error) {
+	guardListening(base)
 	return exec.Command("lsof", "-nP", "-t", fmt.Sprintf("-iTCP:%d-%d", base, base+9), "-sTCP:LISTEN").Output()
 }
 
@@ -87,6 +89,22 @@ func Listening(base int) ([]byte, error) {
 // pid has exited, and still lists the rest. pids are decimal strings.
 func Cwds(pids []string) ([]byte, error) {
 	return exec.Command("lsof", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
+}
+
+// ParseCwds reads Cwds's output, lsof's -F fields: a p line names a pid,
+// and the n line after it is that pid's working folder.
+func ParseCwds(out []byte) map[int]string {
+	cwds := map[int]string{}
+	pid := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			pid, _ = strconv.Atoi(line[1:])
+		case strings.HasPrefix(line, "n") && pid > 0:
+			cwds[pid] = line[1:]
+		}
+	}
+	return cwds
 }
 
 // DiskKB is the disk use of path in kilobytes, as du prints it.

@@ -33,10 +33,13 @@ ORDER BY started_at DESC, id DESC;
 DELETE FROM workflow_run WHERE ended_at IS NOT NULL AND ended_at < CAST(sqlc.arg(before) AS TEXT);
 
 -- name: CheckpointRun :execrows
-UPDATE workflow_run SET updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+UPDATE workflow_run SET updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch) AND ended_at IS NULL;
 
 -- Every write the engine makes after claiming a run carries its epoch:
--- a write that changes no row means another process took the run.
+-- a write that changes no row means another process took the run, or
+-- ended it. Checkpoint and EndRun also refuse an ended run, so a process
+-- that read another's epoch can't write to a run that has ended.
 
 -- Claiming bumps the epoch, so the last claimant's writes are the only
 -- ones that land. An ended run is never claimed. Claiming a parked run
@@ -61,7 +64,7 @@ WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
 -- name: EndRun :execrows
 UPDATE workflow_run SET state = sqlc.arg(state), error = sqlc.narg(error), env = NULL, owner_pid = NULL,
   owner_started = NULL, updated_at = sqlc.arg(ended_at), ended_at = sqlc.arg(ended_at)
-WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch);
+WHERE id = sqlc.arg(id) AND epoch = sqlc.arg(epoch) AND ended_at IS NULL;
 
 -- Undoing keeps the owner, and sets undo, which a park keeps. cancel says
 -- whether the run ends cancelled (a cancel) or failed (a failure, whose

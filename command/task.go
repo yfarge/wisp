@@ -324,6 +324,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 	in := add.Input{
 		Name: name, Folder: folder, BaseRef: baseRef, New: newTask, Checked: checked, Repos: added,
 		Running: running, Agent: agent, About: opt.About, CreatedAt: now, Logs: setupruns.LogDir(st),
+		TrashDir: trashDirFor(cfg, folder),
 	}
 	if newTask {
 		in.TaskID = qid.NewOf[qid.Task](now)

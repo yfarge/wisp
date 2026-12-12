@@ -13,6 +13,10 @@
 // Begin also gives the task its number (WISP_NUMBER) at its first setup,
 // through ports. BeginIn is Begin in the caller's transaction, checking
 // the policy as the caller ctx carries, and says whether it took the
-// task's block; DeleteRun undoes it. DeleteFor removes a worktree's runs when it is removed.
+// task's block; DeleteRun undoes it. As a worktree is removed, Teardown
+// runs its teardown commands through scripts.RunContext, DeleteRunsFor
+// deletes its runs in the caller's transaction, and RemoveLogFiles deletes
+// the setup files LogFiles named while they were recorded; each checks
+// worktree/remove on it (TeardownTarget).
 // Get reads one run, which wisp setup --run checks is its worktree's.
 package runs

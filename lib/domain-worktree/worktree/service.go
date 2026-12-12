@@ -16,7 +16,7 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// The services wisp add's workflow calls. Each checks the policy first, as
+// The services wisp's add and remove call. Each checks the policy first, as
 // the caller ctx carries (actor.With), and refuses with no caller
 // (check.ErrNoCaller).
 
@@ -100,15 +100,19 @@ func CheckedOut(path, branch string) probe.Outcome {
 
 // Uncheckout removes a worktree an add made: a conflict when it has
 // changes or its HEAD isn't m.Head; its branch only when m.BranchCreated
-// and the branch is still at m.Head. It removes the worktree with git
-// worktree remove --force, so files that .gitignore lists inside it,
-// which no change check sees, go with it.
+// and the branch is still at m.Head. discard moves the worktree's folder
+// out of path, as add's undo moves it into the trash, so files that
+// .gitignore lists inside it, which no change check sees, aren't deleted
+// with it; git then forgets the worktree. A nil discard removes it with
+// git worktree remove --force, ignored files and all, as a run from
+// before the trash did.
 //
 // It checks worktree/remove on the worktree id of the task taskID, added
 // by the task addedByTask ("" for the user): what the worktree's record
 // says, which the caller reads while it has it. A worktree already gone is
-// undone: git forgets it, and its branch goes as above.
-func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir, path, branch string, m Made) error {
+// undone: git forgets it, and its branch goes as above. So it may be
+// called again after it moved the folder.
+func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir, path, branch string, m Made, discard func(path string) error) error {
 	f := check.Facts{Task: string(taskID), Worktree: string(id), AddedByTask: addedByTask}
 	if err := check.Check(ctx, "worktree", "remove", f); err != nil {
 		return err
@@ -117,12 +121,15 @@ func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir
 		if err := unchanged(path, branch, m); err != nil {
 			return err
 		}
-		if err := git.WorktreeRemove(path); err != nil {
-			return fmt.Errorf("removing the worktree %s: %w", path, err)
+		if discard == nil {
+			if err := git.WorktreeRemove(path); err != nil {
+				return fmt.Errorf("removing the worktree %s: %w", path, err)
+			}
+		} else if err := discard(path); err != nil {
+			return fmt.Errorf("moving the worktree %s into the trash: %w", path, err)
 		}
-	} else {
-		ForgetMissing(repoDir, path)
 	}
+	ForgetMissing(repoDir, path)
 	if !m.BranchCreated {
 		return nil
 	}
@@ -160,4 +167,82 @@ func unchanged(path, branch string, m Made) error {
 		return errs.New(errs.Conflict, "%s has changes", path)
 	}
 	return nil
+}
+
+// removeFacts are what worktree/remove asks of w, a worktree of the task
+// taskID: its task, and the task whose agent added it ("" for the user, or
+// when not known).
+func removeFacts(taskID qid.Qid, w Worktree) check.Facts {
+	return check.Facts{Task: string(taskID), Worktree: string(w.ID), AddedByTask: w.AddedBy.TaskID}
+}
+
+// Gone is remove's probe that a worktree's folder went: Happened when
+// nothing is at path, NotHappened when something is, and Unknown when it
+// can't tell.
+func Gone(path string) probe.Outcome {
+	switch _, err := os.Lstat(path); {
+	case errors.Is(err, fs.ErrNotExist):
+		return probe.Happened
+	case err != nil:
+		return probe.Unknown
+	}
+	return probe.NotHappened
+}
+
+// Forget makes git in the repo at repoDir forget w, a worktree of the task
+// taskID whose folder is gone (ForgetMissing): one deleted by hand, or
+// trashed while its .git file pointed elsewhere. Its branch is then free,
+// and a worktree of the same name can be made again. A repo not found ("")
+// has nothing to forget. It checks worktree/remove on w, as w.AddedBy says.
+func Forget(ctx context.Context, taskID qid.Qid, w Worktree, repoDir string) error {
+	if err := check.Check(ctx, "worktree", "remove", removeFacts(taskID, w)); err != nil {
+		return err
+	}
+	if repoDir != "" {
+		ForgetMissing(repoDir, w.Path)
+	}
+	return nil
+}
+
+// Forgotten is Forget's probe: NotHappened while git in the repo at
+// repoDir still records a worktree at path whose folder is gone, else
+// Happened. A repo not found ("") has nothing to forget.
+func Forgotten(repoDir, path string) probe.Outcome {
+	if repoDir != "" && missingRegistration(repoDir, path) != "" {
+		return probe.NotHappened
+	}
+	return probe.Happened
+}
+
+// DeleteBranch deletes branch, w's, from the repo at repoDir, but only
+// when it's merged (DeleteMergedBranch); the error says why it was kept.
+// w is a worktree of the task taskID. It checks worktree/remove on w, as
+// w.AddedBy says.
+func DeleteBranch(ctx context.Context, taskID qid.Qid, w Worktree, repoDir, branch, base string) error {
+	if err := check.Check(ctx, "worktree", "remove", removeFacts(taskID, w)); err != nil {
+		return err
+	}
+	return DeleteMergedBranch(repoDir, branch, base)
+}
+
+// DeleteRecord deletes w's row in tx (Delete); a row already gone is
+// done. What points at it goes first: its member row (domain-task's) and
+// its setup runs (domain-setup's). w is a worktree of the task taskID. It
+// checks worktree/remove on w, as its row says who added it.
+func DeleteRecord(ctx context.Context, tx sqlite.Tx, taskID qid.Qid, w Worktree) error {
+	rows, err := ForIDs(tx, []ID{w.ID})
+	if err != nil {
+		return err
+	}
+	row, ok := rows[w.ID]
+	if ok {
+		w.AddedBy = row.AddedBy
+	}
+	if err := check.Check(ctx, "worktree", "remove", removeFacts(taskID, w)); err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	return Delete(tx, w.ID)
 }

@@ -66,6 +66,14 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	made := filepath.Join(dir, "made")
 	m := checkout(t, repo, made, "made")
 	fresh := filepath.Join(dir, "fresh")
+	gone := filepath.Join(dir, "gone")
+	checkout(t, repo, gone, "gone")
+	if err := os.RemoveAll(gone); err != nil { // deleted by hand: git still lists it
+		t.Fatal(err)
+	}
+	gittest.Run(t, repo, "branch", "merged")
+	w := mustInsert(t, st, newWorktree("backend", "P"))
+	w.Path = gone
 	for _, c := range []struct {
 		name string
 		call func(context.Context) error
@@ -76,15 +84,24 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 			return err
 		}},
 		{"Uncheckout", func(ctx context.Context) error {
-			return Uncheckout(ctx, taskP, NewID(time.Now()), "", repo, made, "made", m)
+			return Uncheckout(ctx, taskP, NewID(time.Now()), "", repo, made, "made", m, nil)
 		}},
+		{"Forget", func(ctx context.Context) error { return Forget(ctx, taskP, *w, repo) }},
+		{"DeleteBranch", func(ctx context.Context) error { return DeleteBranch(ctx, taskP, *w, repo, "merged", "main") }},
+		{"DeleteRecord", func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, taskP, *w) }},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
 		}
 	}
-	if n := countWorktrees(t, st); n != 0 {
-		t.Errorf("%d worktree rows, want none", n)
+	if n := countWorktrees(t, st); n != 1 {
+		t.Errorf("%d worktree rows, want the one", n)
+	}
+	if MissingBranch(repo, gone) != "gone" {
+		t.Error("Forget with no caller made git forget the worktree")
+	}
+	if branchAt(repo, "merged") == "" {
+		t.Error("DeleteBranch with no caller deleted the branch")
 	}
 	if Exists(fresh) || branchAt(repo, "fresh") != "" {
 		t.Error("Checkout with no caller made a worktree or a branch")
@@ -110,7 +127,7 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 	if _, err := Checkout(asAgentOfP, taskU, repo, filepath.Join(dir, "u"), "u", ""); err == nil || err.Error() != addRepo {
 		t.Errorf("Checkout in U = %v, want %q", err, addRepo)
 	}
-	if err := Uncheckout(asAgentOfP, taskU, NewID(time.Now()), string(taskP), repo, made, "made", m); err == nil || err.Error() != remove {
+	if err := Uncheckout(asAgentOfP, taskU, NewID(time.Now()), string(taskP), repo, made, "made", m, nil); err == nil || err.Error() != remove {
 		t.Errorf("Uncheckout in U = %v, want %q", err, remove)
 	}
 	if n := countWorktrees(t, st); n != 0 || Exists(filepath.Join(dir, "u")) || !IsWorktree(made) {
@@ -129,13 +146,13 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 	}
 	// Not one its task's agents added, though in its own task.
 	const notAdded = "agents can't remove that worktree: their task's agents didn't add it; ask the user"
-	if err := Uncheckout(asAgentOfP, taskP, planned, "", repo, made, "made", m); err == nil || err.Error() != notAdded {
+	if err := Uncheckout(asAgentOfP, taskP, planned, "", repo, made, "made", m, nil); err == nil || err.Error() != notAdded {
 		t.Errorf("Uncheckout in P of a worktree the user added = %v, want %q", err, notAdded)
 	}
 	if !IsWorktree(made) {
 		t.Fatal("a refused Uncheckout removed the worktree")
 	}
-	if err := Uncheckout(asAgentOfP, taskP, planned, string(taskP), repo, made, "made", m); err != nil {
+	if err := Uncheckout(asAgentOfP, taskP, planned, string(taskP), repo, made, "made", m, nil); err != nil {
 		t.Errorf("Uncheckout in P = %v, want nil", err)
 	}
 }
@@ -215,7 +232,7 @@ func TestCheckoutWithAFailingPostCheckoutHookGivesWhatItMade(t *testing.T) {
 	if !strings.Contains(warned, "wisp: warning: ") || !strings.Contains(warned, path) {
 		t.Errorf("it warned %q; want a warning naming %s", warned, path)
 	}
-	if err := Uncheckout(asUser, taskP, "", "", repo, path, "feat", m); err != nil {
+	if err := Uncheckout(asUser, taskP, "", "", repo, path, "feat", m, nil); err != nil {
 		t.Fatalf("Uncheckout = %v", err)
 	}
 	if Exists(path) || branchAt(repo, "feat") != "" {
@@ -280,7 +297,7 @@ func TestUncheckoutRemovesWhatAddMade(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m); err != nil {
+	if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m, nil); err != nil {
 		t.Fatal(err)
 	}
 	if Exists(path) || branchAt(repo, "feat") != "" {
@@ -290,8 +307,41 @@ func TestUncheckoutRemovesWhatAddMade(t *testing.T) {
 		t.Errorf("git still lists the worktree:\n%s", out)
 	}
 	// Undone already is done.
-	if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m); err != nil {
+	if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m, nil); err != nil {
 		t.Errorf("Uncheckout again = %v, want nil", err)
+	}
+}
+
+// With a discard, Uncheckout moves the folder out of the way rather than
+// delete it, ignored files and all, then git forgets the worktree it
+// left registered, and the branch it made goes. Called again, with the
+// folder gone, it does nothing more.
+func TestUncheckoutDiscardsTheFolder(t *testing.T) {
+	repo, dir := gitRepo(t)
+	path := filepath.Join(dir, "feat")
+	m := checkout(t, repo, path, "feat")
+	if err := os.WriteFile(filepath.Join(path, ".gitignore"), []byte("node_modules\n.gitignore\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "node_modules", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(dir, "moved")
+	discard := func(p string) error { return os.Rename(p, moved) }
+
+	for range 2 {
+		if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m, discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if Exists(path) || branchAt(repo, "feat") != "" {
+		t.Errorf("after Uncheckout: the folder is there %v, the branch is at %q; want both gone", Exists(path), branchAt(repo, "feat"))
+	}
+	if !Exists(filepath.Join(moved, "node_modules", "x")) {
+		t.Error("the ignored files went; want them moved with the folder")
+	}
+	if out := gittest.Run(t, repo, "worktree", "list", "--porcelain"); strings.Contains(out+"\n", "/feat\n") {
+		t.Errorf("git still lists the worktree:\n%s", out)
 	}
 }
 
@@ -316,7 +366,7 @@ func TestUncheckoutRefusesAChangedWorktree(t *testing.T) {
 			c.change(t, path)
 			head := branchAt(repo, "feat")
 
-			err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m)
+			err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m, nil)
 			if errs.CodeOf(err) != errs.Conflict {
 				t.Errorf("Uncheckout = %v, want a conflict", err)
 			}
@@ -335,11 +385,240 @@ func TestUncheckoutKeepsABranchThatExistedBefore(t *testing.T) {
 	path := filepath.Join(dir, "feat")
 	m := checkout(t, repo, path, "feat")
 
-	if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m); err != nil {
+	if err := Uncheckout(asUser, taskP, NewID(time.Now()), "", repo, path, "feat", m, nil); err != nil {
 		t.Fatal(err)
 	}
 	if Exists(path) || branchAt(repo, "feat") != head {
 		t.Errorf("after Uncheckout: the folder is there %v, the branch at %q; want the folder gone, the branch kept at %s",
 			Exists(path), branchAt(repo, "feat"), head)
+	}
+}
+
+// P's agent may remove only what its task's agents added to P: a worktree
+// the user added to P is refused, with nothing changed, and one P's agent
+// added goes.
+func TestTheRemoveServicesCheckTheirKey(t *testing.T) {
+	st := testStore(t)
+	repo, dir := gitRepo(t)
+	gone := filepath.Join(dir, "gone")
+	checkout(t, repo, gone, "gone")
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, repo, "branch", "merged")
+	users := mustInsert(t, st, newWorktree("backend", "P"))
+	users.Path = gone
+	const notAdded = "agents can't remove that worktree: their task's agents didn't add it; ask the user"
+	for _, c := range []struct {
+		name string
+		call func(context.Context, Worktree) error
+	}{
+		{"Forget", func(ctx context.Context, w Worktree) error { return Forget(ctx, taskP, w, repo) }},
+		{"DeleteBranch", func(ctx context.Context, w Worktree) error {
+			return DeleteBranch(ctx, taskP, w, repo, "merged", "main")
+		}},
+		{"DeleteRecord", func(ctx context.Context, w Worktree) error { return DeleteRecord(ctx, st.DB, taskP, w) }},
+	} {
+		if err := c.call(asAgentOfP, *users); err == nil || err.Error() != notAdded {
+			t.Errorf("%s of a worktree the user added = %v, want %q", c.name, err, notAdded)
+		}
+	}
+	if MissingBranch(repo, gone) != "gone" || branchAt(repo, "merged") == "" || countWorktrees(t, st) != 1 {
+		t.Fatal("a refused service changed something")
+	}
+
+	// DeleteRecord reads who added the worktree from its row, not from
+	// what it's given.
+	claimed := *users
+	claimed.AddedBy = AddedBy{Kind: "agent", TaskID: string(taskP)}
+	if err := DeleteRecord(asAgentOfP, st.DB, taskP, claimed); err == nil || err.Error() != notAdded {
+		t.Errorf("DeleteRecord of a worktree said to be P's agent's = %v, want %q", err, notAdded)
+	}
+
+	agents := newWorktree("backend", "Q")
+	agents.AddedBy = AddedBy{Kind: "agent", TaskID: string(taskP)}
+	mustInsert(t, st, agents)
+	agents.Path = gone
+	if err := Forget(asAgentOfP, taskP, *agents, repo); err != nil {
+		t.Errorf("Forget = %v", err)
+	}
+	if MissingBranch(repo, gone) != "" {
+		t.Error("Forget left git's record of the worktree deleted by hand")
+	}
+	if err := DeleteBranch(asAgentOfP, taskP, *agents, repo, "merged", "main"); err != nil {
+		t.Errorf("DeleteBranch = %v", err)
+	}
+	if branchAt(repo, "merged") != "" {
+		t.Error("DeleteBranch kept a merged branch")
+	}
+	if err := DeleteRecord(asAgentOfP, st.DB, taskP, *agents); err != nil {
+		t.Errorf("DeleteRecord = %v", err)
+	}
+	if n := countWorktrees(t, st); n != 1 {
+		t.Errorf("%d worktree rows, want the user's one left", n)
+	}
+	// A row already gone is done.
+	if err := DeleteRecord(asAgentOfP, st.DB, taskP, *agents); err != nil {
+		t.Errorf("DeleteRecord again = %v, want nil", err)
+	}
+}
+
+func TestDeleteBranchKeepsAnUnmergedOne(t *testing.T) {
+	repo, dir := gitRepo(t)
+	path := filepath.Join(dir, "feat")
+	checkout(t, repo, path, "feat")
+	gittest.Run(t, path, "commit", "-q", "--allow-empty", "-m", "mine")
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	ForgetMissing(repo, path)
+	err := DeleteBranch(asUser, taskP, Worktree{ID: NewID(time.Now())}, repo, "feat", "main")
+	if err == nil || !strings.Contains(err.Error(), "feat has commits that aren't in main") {
+		t.Errorf("DeleteBranch = %v, want it kept for its commits", err)
+	}
+	if branchAt(repo, "feat") == "" {
+		t.Error("an unmerged branch was deleted")
+	}
+}
+
+func TestGone(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	for _, c := range []struct {
+		name, path string
+		want       probe.Outcome
+	}{
+		{"nothing there", filepath.Join(dir, "none"), probe.Happened},
+		{"a folder", dir, probe.NotHappened},
+		{"a file", file, probe.NotHappened},
+		{"a path it can't read", filepath.Join(locked, "x"), probe.Unknown},
+	} {
+		if got := Gone(c.path); got != c.want {
+			t.Errorf("%s: Gone = %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+// Forgotten is Forget's probe: whether git still records a worktree whose
+// folder is gone.
+func TestForgotten(t *testing.T) {
+	repo, dir := gitRepo(t)
+	path := filepath.Join(dir, "feat")
+	checkout(t, repo, path, "feat")
+	if got := Forgotten(repo, path); got != probe.Happened {
+		t.Errorf("a worktree that is there: Forgotten = %s, want %s: Forget leaves it", got, probe.Happened)
+	}
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := Forgotten(repo, path); got != probe.NotHappened {
+		t.Errorf("a worktree deleted by hand: Forgotten = %s, want %s", got, probe.NotHappened)
+	}
+	if got := Forgotten("", path); got != probe.Happened {
+		t.Errorf("no repo: Forgotten = %s, want %s: there is nothing to forget", got, probe.Happened)
+	}
+	if err := Forget(asUser, taskP, Worktree{ID: NewID(time.Now()), Path: path}, repo); err != nil {
+		t.Fatal(err)
+	}
+	if got := Forgotten(repo, path); got != probe.Happened {
+		t.Errorf("after Forget: Forgotten = %s, want %s", got, probe.Happened)
+	}
+}
+
+// remoteWorktree makes a worktree on branch feat of a clone with a remote,
+// so a commit in it is on no remote until pushed.
+func remoteWorktree(t *testing.T) string {
+	t.Helper()
+	_, clone, _ := gittest.RemoteRepos(t)
+	path := filepath.Join(t.TempDir(), "feat")
+	gittest.Run(t, clone, "worktree", "add", "-q", "-b", "feat", path)
+	return path
+}
+
+func TestUnsavedInCountsChangesAndUnpushedCommits(t *testing.T) {
+	path := remoteWorktree(t)
+	if u, err := UnsavedIn(path); err != nil || u != (Unsaved{}) {
+		t.Errorf("clean: UnsavedIn = %+v, %v; want none", u, err)
+	}
+	gittest.Run(t, path, "commit", "-q", "--allow-empty", "-m", "one")
+	gittest.Run(t, path, "commit", "-q", "--allow-empty", "-m", "two")
+	for _, f := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(filepath.Join(path, f), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, err := UnsavedIn(path); err != nil || u != (Unsaved{Dirty: 3, Unpushed: 2}) {
+		t.Errorf("UnsavedIn = %+v, %v; want 3 dirty, 2 unpushed", u, err)
+	}
+}
+
+func TestRefuseUnsaved(t *testing.T) {
+	path := remoteWorktree(t)
+	if err := RefuseUnsaved(path, "T/backend", false); err != nil {
+		t.Errorf("clean: %v", err)
+	}
+	if err := RefuseUnsaved(filepath.Join(t.TempDir(), "none"), "T/backend", false); err != nil {
+		t.Errorf("no checkout there: %v, want nil", err)
+	}
+
+	gittest.Run(t, path, "commit", "-q", "--allow-empty", "-m", "one")
+	const unpushed = "T/backend has 1 commit on no remote; push or commit them, archive it (wisp archive), or pass --force"
+	if err := RefuseUnsaved(path, "T/backend", false); err == nil || err.Error() != unpushed || errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("unpushed: %v, want the conflict %q", err, unpushed)
+	}
+	if err := RefuseUnsaved(path, "T/backend", true); err != nil {
+		t.Errorf("unpushed, allowed: %v, want nil", err)
+	}
+
+	for _, f := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(path, f), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const both = "T/backend has 2 uncommitted changes and 1 commit on no remote; push or commit them, archive it (wisp archive), or pass --force"
+	if err := RefuseUnsaved(path, "T/backend", false); err == nil || err.Error() != both {
+		t.Errorf("dirty and unpushed: %v, want %q", err, both)
+	}
+	const dirty = "T/backend has 2 uncommitted changes; push or commit them, archive it (wisp archive), or pass --force"
+	if err := RefuseUnsaved(path, "T/backend", true); err == nil || err.Error() != dirty {
+		t.Errorf("dirty, unpushed allowed: %v, want %q", err, dirty)
+	}
+
+	// Only a branch keeps unpushed commits once the worktree goes.
+	gittest.Run(t, path, "checkout", "-q", "--detach")
+	for _, f := range []string{"a", "b"} {
+		if err := os.Remove(filepath.Join(path, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const detached = "T/backend has 1 commit on a detached HEAD, which no branch keeps; check out a branch, or pass --force"
+	if err := RefuseUnsaved(path, "T/backend", true); err == nil || err.Error() != detached {
+		t.Errorf("detached, unpushed allowed: %v, want %q", err, detached)
+	}
+}
+
+func TestRefuseUnsavedWhenGitCantSayWhatWouldBeLost(t *testing.T) {
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UnsavedIn(broken); err == nil {
+		t.Fatal("UnsavedIn of a broken worktree: no error")
+	}
+	err := RefuseUnsaved(broken, "T/backend", false)
+	if err == nil || !strings.HasPrefix(err.Error(), "couldn't check T/backend for unsaved work (git status: ") ||
+		!strings.HasSuffix(err.Error(), "); pass --force to remove it anyway") || errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("RefuseUnsaved = %v", err)
 	}
 }

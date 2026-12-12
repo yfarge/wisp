@@ -88,19 +88,38 @@ func SessionExists(name string) bool {
 // SessionWithID is the name of the running session tagged with this
 // @ws_session, "" when none is: the session wisp made, under whatever name
 // you gave it in tmux since. A session tagged before migration 16 holds the
-// id's display id, which matches too.
+// id's display id, which matches too. A tmux error reads as none; use
+// FindSessionWithID where that matters.
 func SessionWithID(id string) string {
+	name, _ := FindSessionWithID(id)
+	return name
+}
+
+// FindSessionWithID is SessionWithID, with tmux's error: no server running
+// is no session and no error, but any other failure is an error, never
+// "", so a caller can't take tmux failing for the session having stopped.
+func FindSessionWithID(id string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
 	out, err := command("list-sessions", "-F", "#{@ws_session}\t#{session_name}").Output()
-	if err != nil || id == "" {
-		return ""
+	if noServer(err) {
+		return "", nil
+	}
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return "", fmt.Errorf("tmux list-sessions: %v: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
+		return "", fmt.Errorf("tmux list-sessions: %w", err)
 	}
 	display := qid.Qid(id).DisplayID()
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		if tag, name, ok := strings.Cut(line, "\t"); ok && (tag == id || display != "" && tag == display) {
-			return name
+			return name, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func CreateSession(name string, workdir string) error {

@@ -51,6 +51,11 @@ task/set-about:
     - roles: [agent]
       when: outside_scope
       reason: it belongs to that task's agents
+worktree/force-remove:
+  what: force a remove
+  deny:
+    - roles: [agent]
+      reason: it throws away unsaved work
 task/remove:
   what: remove a whole task, or its last worktree
   deny:
@@ -141,6 +146,8 @@ func TestCheckFollowsTheScopeTable(t *testing.T) {
 		{"task/remove", Facts{Task: "C"}, ""},
 		{"task/remove", Facts{Task: "GC"}, ""},
 		{"task/remove", Facts{Task: "U"}, "agents can't remove a whole task, or its last worktree: it deletes the task its agents work in; ask the user"},
+		{"worktree/force-remove", Facts{}, "agents can't force a remove: it throws away unsaved work; ask the user"},
+		{"worktree/force-remove", Facts{Task: "C", Worktree: "wC"}, "agents can't force a remove: it throws away unsaved work; ask the user"},
 		{"session/stop", Facts{Task: "P"}, "agents can't stop that task's session: it stops every agent in the task; ask the user"},
 		{"session/stop", Facts{Task: "C"}, ""},
 		{"session/stop", Facts{Task: "GC"}, ""},
@@ -272,7 +279,6 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 		{"task", "resume", "resume a task", "it restarts every agent in the task"},
 		{"worktree", "force-remove", "force a remove", "it throws away unsaved work"},
 		{"task", "remove", "remove a whole task, or its last worktree", "it deletes the task its agents work in"},
-		{"worktree", "cleanup", "remove worktrees by id", "only wisp remove does, once it has checked them"},
 		{"task", "migrate-one", "move a task to the new layout", "it stops the task's session and moves its folders"},
 		{"database", "restore", "restore the database", "it replaces every task's records"},
 		{"database", "import", "import the old records", "it adds records for the user's old worktrees"},
