@@ -374,17 +374,23 @@ func TestCtrlCDuringTeardownUndoesTheRemove(t *testing.T) {
 // The test starts wisp in a process group of its own and signals that
 // group, as the terminal would.
 func TestCtrlCFromTheTerminalDuringTeardownCancelsTheRemove(t *testing.T) {
-	// Teardown waits for go-on, for 20s at most, so it never outlives the
-	// test, should the signal not stop it.
-	s := newSandbox(t, "teardown = [\"touch $HOME/tearing; i=0; while [ ! -e $HOME/go-on ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; touch $HOME/torn-down\"]\n"+
+	// Teardown reads hold, a FIFO the test holds open, so it can't end
+	// until the signal stops it. If a shell gets a SIGINT while it waits
+	// on a command, and that command then exits normally, the shell goes
+	// on with its script. So the signal goes out only once teardown is
+	// in cat, which can't exit normally while the test holds the FIFO.
+	s := newSandbox(t, "teardown = [\"cat $HOME/hold > /dev/null; touch $HOME/torn-down\"]\n"+
 		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
+	h := newHold(t, s.path("hold"))
 	w := s.startGroup(nil, "remove", "X")
-	t.Cleanup(func() { s.write("go-on", "") })
-	s.waitFor("teardown to start", func() bool { return exists(s.path("tearing")) })
+	// Registered after start's, so it runs first: a failure below still
+	// lets teardown, and so the wisp, end.
+	t.Cleanup(h.release)
+	s.waitFor("teardown to read hold", h.readerOpen)
 	w.signalGroup(syscall.SIGINT)
 	out, code := w.wait()
 	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: remove of X undone\n") {
@@ -405,6 +411,58 @@ func TestCtrlCFromTheTerminalDuringTeardownCancelsTheRemove(t *testing.T) {
 	}
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'"); got != "cancelled" {
 		t.Errorf("the run is %q, want cancelled", got)
+	}
+}
+
+// hold is a FIFO that a command reads to its end: the command blocks
+// until the test releases it.
+type hold struct {
+	path string
+	w    *os.File // the test's write end, once a reader has the FIFO open
+}
+
+// newHold makes the FIFO at path.
+func newHold(t *testing.T, path string) *hold {
+	t.Helper()
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &hold{path: path}
+}
+
+// readerOpen reports whether a reader has the FIFO open. Opening a FIFO
+// for writing without blocking fails until a reader has it open. Once
+// that open succeeds, the test keeps the write end, and the reader
+// blocks in read until release.
+func (h *hold) readerOpen() bool {
+	if h.w != nil {
+		return true
+	}
+	f, err := os.OpenFile(h.path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	h.w = f
+	return true
+}
+
+// release lets every reader, now or later, read to the end. While the
+// test holds both ends, no open of the FIFO blocks; it then puts an empty
+// file in the FIFO's place, and closes its ends, so a reader of the FIFO
+// reads to the end and a later reader opens the empty file.
+func (h *hold) release() {
+	r, err := os.OpenFile(h.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err == nil {
+		defer r.Close()
+		if h.w == nil {
+			h.w, _ = os.OpenFile(h.path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		}
+	}
+	if err := os.WriteFile(h.path+".empty", nil, 0o600); err == nil {
+		_ = os.Rename(h.path+".empty", h.path)
+	}
+	if h.w != nil {
+		_ = h.w.Close()
 	}
 }
 
