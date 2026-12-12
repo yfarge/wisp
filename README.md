@@ -135,7 +135,7 @@ A task is work under one name, in one repo or several. `wisp add ENG-1` makes on
 
 When an agent starts a task with `wisp add` from inside one, the new task is a **sub task** of the agent's task, and `wisp info` shows each as the other's `parent` and `sub task`. A sub task outlives its parent: removing the parent leaves its sub tasks as tasks of their own. A task you start yourself has no parent. A worktree records who added it, the user or an agent and the task it acted from (`worktree.added_by`).
 
-`wisp rename ENG-1 ENG-2` moves the task folder, or a lone task's worktree, and renames the session and the records. With `--branch`, it also renames each branch still called `ENG-1`. It checks every collision (names, folder, branches, sessions) before changing anything. The session must be stopped (`wisp archive` first) because its agents and servers hold the old paths. Agents resume in their conversations afterwards: `wisp` links Claude's conversation folder for the new path to the old one. The `after-worktree-rename` hook gets `WISP_OLD_NAME`, to rename what's named after the worktree.
+`wisp rename ENG-1 ENG-2` moves the task folder, or a lone task's worktree, and renames the session and the records. With `--branch`, it also renames each branch still called `ENG-1`. It checks every collision (names, folder, branches, sessions) before changing anything. The session must be stopped (`wisp archive` first) because its agents and servers hold the old paths. Agents resume in their conversations afterwards: `wisp` links Claude's conversation folder for the new path to the old one. The `after-worktree-rename` hook gets `WISP_OLD_NAME`, to rename what's named after the worktree. It runs as a workflow (`rename`): until the records are renamed, a failure or a Ctrl-C moves the folder back and tells git, and the task keeps its name; after, the branches, the conversation links and the hook are best effort, and a failure is a warning. While another run holds the task, `wisp rename` is refused as busy or parked, naming it; one cut short is finished first.
 
 ### The picker
 
@@ -166,6 +166,8 @@ Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` f
 ### Putting tasks away
 
 - **Archive** (`wisp archive`, `a` in the picker) saves the session's snapshot and stops it. The worktree, database and number stay. The task is hidden from `wisp list` (`--all` shows it), and `wisp resume` brings it back with its agents.
+
+  It runs as a workflow (`archive`): until the session stops, a failure or a Ctrl-C leaves the task as it was, not archived, with its session running. Run from inside the session it stops, `wisp archive` switches the terminal to another session, then hands its run off to the background (`wisp: archiving <task> in the background; wisp resume <task> brings it back (log: …)`); `~/.local/state/wisp/logs/runs.log` gets its output. While another run holds the task, such as an agent's `wisp add` to it, `wisp archive` is refused as busy. `wisp resume` meets a run on the task first too: it finishes one cut short, such as an archive whose terminal closed, then resumes the task, and refuses while a run is parked or still going, naming it (`wisp resume --all` skips such a task and says why). An archive that finds the task resumed meanwhile ends in a conflict and leaves its session running.
 - **Remove** (`wisp remove`) is for good. It:
   - runs teardown (the backend's drops its database);
   - stops its session (or, for one repo of a task, closes that repo's windows), the one tagged with the task's id; a session that only has the task's name, made before sessions were tagged, keeps running, and wisp says so. Its agents keep running in a worktree that is moved to the trash and then deleted, so what they write after that is lost: tag that session, or stop it, before you remove the task;
@@ -200,12 +202,14 @@ Other agents can record their own resume command with `wisp pane set-resume -- <
 
 ### Workflows
 
-A command that changes several things at once runs as a **workflow run**: a saved plan of activities, done in order, each recorded as it finishes. A run that fails before its *pivot*, its point of no return, is undone in reverse; one that fails after it *parks*, keeping its task locked, until you resume or cancel it. A run whose process stopped (a closed terminal, a kill) is *interrupted*, and the next command on its task finishes it (see [Workflows run in-process](#workflows-run-in-process-until-the-daemon-runs-them)).
+A command that changes several things at once runs as a **workflow run**: a saved plan of activities, done in order, each recorded as it finishes. A run that fails before its *pivot*, its point of no return, is undone in reverse; one that fails after it *parks*, keeping its task locked, until you resume or cancel it. A run whose process stopped (a closed terminal, a kill) is *interrupted*, and the next command on its task finishes it, or finishes its undo when it was being undone (see [Workflows run in-process](#workflows-run-in-process-until-the-daemon-runs-them)). `wisp migrate --yes` first finishes undoing any migrate run that was being undone, and skips a task whose undo it can't finish, naming the run.
+
+Ctrl-C during a run, before its pivot, undoes it; at or after the pivot the run goes on. A second Ctrl-C stops it after the current activity and parks it.
 
 - `wisp workflow list` has a row per run that hasn't ended: `RUN  WORKFLOW  TASK  STATE  AT  STARTED  BY`. STATE is `running`, `undoing`, `interrupted` or `parked`, AT the activity it is at, and BY `you` or `agent (<task>)`. `--all` adds the ended ones (`completed`, `cancelled`, `failed`), kept for 30 days.
 - `wisp workflow show <id>` shows one run, by its display id or qid: its state, why it parked, the activity it is at, then each activity with its state, its tries and its error. While another process runs it, it redraws every 250 ms until the run ends or parks; Ctrl-C stops watching.
 - `wisp workflow resume <id>` finishes a parked or interrupted run here, as whoever started it.
-- `wisp workflow cancel <id>` undoes a parked or interrupted run here. A running one is asked to cancel, and its process undoes it after its current activity; `show` follows it until it ends. Past its pivot a run can't be undone: `wisp workflow resume <id>` finishes it, or `wisp workflow cancel --abandon <id>` ends it as failed and leaves its work as it is. An undo parks when it can't tell whether an activity happened, as when a path holds something wisp didn't make; its reason says what it found. Clear that and `wisp workflow cancel <id>` finishes the undo, or `wisp workflow cancel --abandon <id>` ends the run as failed, deleting nothing and freeing its task.
+- `wisp workflow cancel <id>` undoes a parked or interrupted run here. A running one is asked to cancel, and its process undoes it after its current activity; `show` follows it until it ends. A run also parks going forward when wisp can't tell whether an activity happened, as after a crash; its reason says what it found, and `wisp workflow resume <id>` goes on, while `wisp workflow cancel <id>` undoes it before its pivot. Past its pivot a run can't be undone: `wisp workflow resume <id>` finishes it, or `wisp workflow cancel --abandon <id>` ends it as failed and leaves its work as it is. An undo parks when it can't tell whether an activity happened, as when a path holds something wisp didn't make; its reason says what it found. Clear that and `wisp workflow cancel <id>` finishes the undo, or `wisp workflow cancel --abandon <id>` ends the run as failed, deleting nothing and freeing its task.
 
 A task with an unfinished run shows it everywhere tasks show. `wisp list`'s state cell adds `, <workflow> <state>`, as in `no session, remove parked`. `wisp info` has a `run` row: `<workflow> <state> at <activity>: <reason>; wisp workflow show <display id>`. In the picker, the task's row shows `⚠ <workflow> <state>` in place of its outcome, and its detail pane shows the `run` row as `<workflow> <state> at <activity> (wisp workflow show <display id>): <reason>`, the command first so a long reason can't cut it. Such a task shows before `.` is pressed, though it has no session or is archived. `wisp list --json` doesn't change.
 
@@ -332,7 +336,7 @@ Until stage 7b, the daemon runs no workflow. A command that starts a workflow ru
 - A hang-up or a shutdown (SIGHUP, SIGTERM) stops the run after the current activity, with no owner.
 - A run that would stop the session the command runs in is handed off to `wisp _run <run id>`, detached, with its output in `~/.local/state/wisp/logs/runs.log`. When that run fails or parks, tmux shows `wisp: couldn't finish <workflow> of <task>: <err>; wisp workflow show <display id>` until you press a key.
 
-A run is *interrupted* when it is running or undoing and its owner process has stopped. The next command that needs that task finishes it first, in a `wisp _run` child, under the run's own caller and environment, and says `wisp: finishing the <workflow> of <task> that was cut short (run <display id>)`. It does so only for you or for the run's own caller; an agent meeting your run gets `<task> has an unfinished <workflow> started by the user; ask the user`.
+A run is *interrupted* when it is running or undoing and its owner process has stopped. The next command that needs that task finishes it first, in a `wisp _run` child, under the run's own caller and environment, and says `wisp: finishing the <workflow> of <task> that was cut short (run <display id>)`. A run cut short while it was being undone finishes its undo instead, after `wisp: finishing the undo of the <workflow> of <task> first (run <display id>)`; then `wisp: the <workflow> of <task> is undone; going on`, and the command goes on. It does so only for you or for the run's own caller; an agent meeting your run gets `<task> has an unfinished <workflow> started by the user; ask the user`.
 
 A run that has just started is its command's from the start, so it never reads as interrupted while that command runs. A run handed off has no owner for the few milliseconds before `wisp _run` claims it, so for that moment it reads as interrupted.
 
@@ -349,6 +353,9 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 - each agent's conversations, status, status history (90 days kept) and resume command;
 - setup runs (the last 20 per worktree), and each setup window's status;
 - pending notifications: each needs you or done that notifies waits 2 s in `pending_notification`, and is dropped if you look at the pane first.
+- workflow runs (`workflow_run`, `workflow_activity`, `workflow_lock`): each run's plan, how far each activity got, its caller, its environment without secret-named variables (TOKEN, KEY, SECRET, PASSWORD, PASSPHRASE, CREDENTIAL or AUTH in the name), and the task an unfinished run holds. An ended run is kept 30 days, without its environment.
+
+The `logs/` folder beside it holds `runs.log`, the output of workflow runs handed off to the background (`wisp _run`), and `purge.log`, the trash's purges.
 
 `wisp` writes a backup each day to `backups/` beside it and keeps 7. Before it migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open.
 
@@ -386,6 +393,12 @@ The words in this README and in wisp's output map onto the code's types:
 | repo | `Worktree.Repo`, `RepoName` | the repository the worktree is a checkout of |
 
 "Workspace" is a retired word: don't use it in code, comments or messages. It survives only in the old migrations' SQL and in the old JSON folder that `wisp import` reads.
+
+### Workflows
+
+A command that changes several domains at once runs as a workflow run (see [Workflows](#workflows)). The engine is `lib/domain-platform-workflow`: runs, their activities, the pivot and undo, probes, parks, and one run per task. The workflows are in `lib/domain-orchestration` (`add`, `remove`, `migrate`, `archive`, `rename`), each a `Plan`, a `Workflow` with its activities, and the `Steps` its command fills (`command/<workflow>_steps.go`). Each activity calls domain services (`service.go` in each domain), which check the policy as the run's caller, carried in the context. `command/workflow_run.go` registers the workflows, starts runs (`startRun`), runs them in the foreground or hands them off to `wisp _run`, and finishes interrupted ones. `lib/domain-platform-workflow/README.md`, "Adding a workflow", has the steps, and `lib/domain-orchestration/README.md` each workflow's table.
+
+A test build (`go test -tags wisptest`, or `go build -tags wisptest`) adds the failpoint `WISP_FAIL_ACTIVITY=<workflow>/<activity>=<fail|conflict|pause|die>`, which the end-to-end tests use to stop a run where they choose.
 
 ### Errors and exit codes
 

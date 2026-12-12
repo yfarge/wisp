@@ -20,6 +20,16 @@ func Exists(path string) bool {
 	return err == nil
 }
 
+// Lexists reports whether anything is at path, without following a link
+// there; an error is one that leaves it unknown.
+func Lexists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // IsWorktree reports whether path holds a git checkout: a .git file (a
 // linked worktree) or folder. An empty leftover folder is not one.
 func IsWorktree(path string) bool {

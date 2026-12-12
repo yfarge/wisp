@@ -523,11 +523,11 @@ func (x *execution) step(a *activity.Row, d activity.Def) (failure, stop error) 
 			outcome, err := x.probe(a, d)
 			switch {
 			case err != nil:
-				return nil, x.park(fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err))
+				return nil, x.park(fmt.Sprintf("couldn't tell whether %s happened: %v", a.Name, err) + x.forwardWaysOut(a.Seq))
 			case outcome == probe.Happened:
 				return nil, x.done(a, nil, nil)
 			case outcome != probe.NotHappened:
-				return nil, x.park(fmt.Sprintf("couldn't tell whether %s happened", a.Name))
+				return nil, x.park(fmt.Sprintf("couldn't tell whether %s happened", a.Name) + x.forwardWaysOut(a.Seq))
 			}
 		case activity.Unchecked:
 			again = true
@@ -787,6 +787,19 @@ func (x *execution) end(state State, cause error, row *activity.Row) error {
 		_, err := Sweep(tx, now)
 		return err == nil, err
 	})
+}
+
+// forwardWaysOut ends the reason of a park on a probe that can't tell
+// whether the activity at seq happened, going forward: resume probes it
+// again; before the pivot, cancel undoes the run, and at the pivot or
+// past it, which a cancel can't undo (passedPivot), abandon leaves things
+// as they are.
+func (x *execution) forwardWaysOut(seq int) string {
+	if x.run.Pivot == 0 || seq < x.run.Pivot {
+		return fmt.Sprintf("; wisp workflow resume %[1]s goes on, wisp workflow cancel %[1]s undoes it", x.run.DisplayID)
+	}
+	return fmt.Sprintf("; wisp workflow resume %[1]s goes on, "+
+		"or wisp workflow cancel --abandon %[1]s leaves it as it is", x.run.DisplayID)
 }
 
 // park parks the run with reason, keeping its lock, at the activity it

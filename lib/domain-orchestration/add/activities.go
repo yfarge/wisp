@@ -254,7 +254,7 @@ func checkout() activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			m, err := worktree.Checkout(ctx, a.In.TaskID.Qid(), rp.Dir, rp.Path, a.In.Name, a.In.BaseRef)
+			m, err := worktree.Checkout(ctx, a.In.TaskID.Qid(), rp.Dir, rp.Path, a.In.Name, a.In.BaseRef, c.Out)
 			var coded errs.Coded
 			switch {
 			case err != nil && !errors.As(err, &coded):
@@ -463,7 +463,8 @@ func aboutSet(in Input, text string) log.Event {
 	return log.Event{Kind: log.AboutSet, Task: in.Name, TaskID: in.TaskID.Qid(), Detail: map[string]any{"about": text}}
 }
 
-// settingsOutput is the hash of the settings file settings wrote.
+// settingsOutput is the hash of the settings file settings wrote: ""
+// when it wrote none.
 type settingsOutput struct {
 	SHA256 string `json:"sha256"`
 }
@@ -479,14 +480,17 @@ func fileHash(path string) (string, error) {
 }
 
 // settings writes the task's Claude settings and links its repos' skills
-// (Steps.Settings), and gives the hash of the file it wrote. Its undo
-// removes a new task's settings file when it still holds what it wrote,
-// and parks when you have changed it, or when there is no output to tell
-// (a probe found it written, or its Do failed). It then removes the skill
-// links wisp made (skills.Unlink), and .claude when that leaves it empty,
-// so the folder's undo can remove the folder; anything else there stays.
-// A task joined had its settings before, as the add rewrote them; wisp
-// add links its skills again once a run completes.
+// (Steps.Settings), and gives the hash of the file it wrote. A file it
+// can't write is a warning, and the add goes on without it. Any error
+// reading the file back counts as having written none: the output has no
+// hash. Its undo removes a new task's settings file when it still holds
+// what it wrote, keeps it when the output has no hash, and parks when you
+// have changed it, or when there is no output to tell (a probe found it
+// written, or its Do failed). It then removes the skill links wisp made
+// (skills.Unlink), and .claude when that leaves it empty, so the folder's
+// undo can remove the folder; anything else there stays. A task joined
+// had its settings before, as the add rewrote them; wisp add links its
+// skills again once a run completes.
 func settings(s Steps) activity.Def {
 	file := func(in Input) string { return filepath.Join(in.Folder, ".claude", "settings.json") }
 	return activity.Def{
@@ -499,12 +503,15 @@ func settings(s Steps) activity.Def {
 			if err := mayAdd(ctx, a.In); err != nil {
 				return nil, err
 			}
-			if err := s.Settings(ctx, a.In.TaskID, a.In.Folder); err != nil {
+			if err := s.Settings(ctx, a.In.TaskID, a.In.Folder, c.Out); err != nil {
 				return nil, err
 			}
 			sum, err := fileHash(file(a.In))
 			if err != nil {
-				return nil, err
+				// Any error reading it back, as when Settings couldn't
+				// write it and said so, counts as wrote none: the output
+				// has no hash, and the undo keeps whatever file is there.
+				return settingsOutput{}, nil
 			}
 			return settingsOutput{SHA256: sum}, nil
 		},
@@ -541,6 +548,8 @@ func settings(s Steps) activity.Def {
 			case !ok:
 				return errs.New(errs.Conflict, "wisp can't tell whether %s is the file it wrote (it found the settings "+
 					"written without what it wrote); remove it yourself if it is", file(a.In))
+			case out.SHA256 == "":
+				// It wrote none: the file there isn't its own.
 			case sum != out.SHA256:
 				return errs.New(errs.Conflict, "%s has changed since wisp wrote it", file(a.In))
 			default:

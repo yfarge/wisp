@@ -16,8 +16,10 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/archive"
 	"wisp/lib/domain-orchestration/migrate"
 	"wisp/lib/domain-orchestration/remove"
+	"wisp/lib/domain-orchestration/rename"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/subtasks"
@@ -48,11 +50,12 @@ func Hidden(name string) (func(args []string) error, bool) {
 	return f, ok
 }
 
-// workflows is the registry every command uses: add, remove and migrate,
-// and from Tasks 120 and 121 archive and rename.
+// workflows is the registry every command uses: add, remove, migrate,
+// archive and rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
 	ws := []run.Workflow{add.Workflow(addSteps(st, cfg)), remove.Workflow(removeSteps(st, cfg)),
-		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg))}
+		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg)), archive.Workflow(archiveSteps(st)),
+		rename.Workflow(renameSteps(st, cfg))}
 	for _, w := range testWorkflows {
 		ws = append(ws, w(st, cfg))
 	}
@@ -152,13 +155,51 @@ func meetHolder(by actor.Actor, h run.Run) error {
 
 // finishInterrupted finishes h, an interrupted run, in resumeInChild,
 // saying so, when by is the user or h's own caller; anyone else gets a
-// conflict naming who started it.
+// conflict naming who started it. A run cut short while it was undone
+// finishes its undo (finishUndo).
 func finishInterrupted(by actor.Actor, h run.Run) error {
 	if !mayFinish(by, h.Caller) {
 		return errs.New(errs.Conflict, "%s has an unfinished %s started by %s; ask the user", h.Task, h.Workflow, callerName(h.Caller))
 	}
+	if h.Undo {
+		return finishUndo(h)
+	}
 	fmt.Fprintf(os.Stderr, "wisp: finishing the %s of %s that was cut short (run %s)\n", h.Workflow, h.Task, h.DisplayID)
 	return resumeInChild(h)
+}
+
+// finishUndo finishes h, a run whose undo is under way (Run.Undo), in
+// resumeInChild, saying so first. The run then ends cancelled, or failed
+// for a failure's undo, and no longer holds its task: what it did is
+// undone, and a last line says the command goes on, so the child's
+// "cancelled" line doesn't read as the command's error. Parked again, or
+// anything else, is the error.
+func finishUndo(h run.Run) error {
+	fmt.Fprintf(os.Stderr, "wisp: finishing the undo of the %s of %s first (run %s)\n", h.Workflow, h.Task, h.DisplayID)
+	if err := undoneInChild(h); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", h.Workflow, h.Task)
+	return nil
+}
+
+// undoneInChild runs h in resumeInChild, and is nil once its undo has
+// ended it: runInChild takes a cancelled end for a failure, so the run's
+// state is read after.
+func undoneInChild(h run.Run) error {
+	err := resumeInChild(h)
+	if err == nil || errs.CodeOf(err) == errs.Parked {
+		return err
+	}
+	st, serr := sqlite.Open(sqlite.DefaultPath())
+	if serr != nil {
+		return err
+	}
+	defer st.Close()
+	if got, gerr := run.Get(st.DB, h.ID); gerr == nil && (got.State == run.Cancelled || got.State == run.Failed) {
+		return nil
+	}
+	return err
 }
 
 // mayFinish reports whether by may finish a run caller started: the user
@@ -232,9 +273,9 @@ var spawnRun = spawnDetached
 // handOff releases a run this process owns from Start, so the child may
 // claim it, runs it in a detached `wisp _run` (detach), and says which
 // run goes on there (Decision 26). A run it fails to spawn reads as
-// interrupted, and the next command finishes it. remove hands off, and
-// from Task 120 archive; migrate releases and detaches itself, as it
-// says what it moves in its own words.
+// interrupted, and the next command finishes it. remove hands off;
+// migrate and archive release and detach themselves, as each says what
+// it does in its own words (Decision 27 for archive).
 func handOff(e *run.Engine, r run.Run) error {
 	if err := e.Release(r.ID); err != nil {
 		return err

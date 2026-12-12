@@ -848,3 +848,41 @@ func TestProgressOf(t *testing.T) {
 		t.Error("ProgressOf of a run whose input isn't JSON gave no error")
 	}
 }
+
+// An undo that finds the folder back already, moved by hand or by an
+// undo cut short before it told git, still tells git where each worktree
+// is: git may still have them at the new place.
+func TestAnUndoFindingTheFolderBackTellsGit(t *testing.T) {
+	r := newRig(t)
+	m := r.oldTask("X", "mobile", "tools")
+	r.fail = func(_, name string) error {
+		if name != "repair" {
+			return nil
+		}
+		// git has the worktrees in the tasks folder by now; the folder
+		// goes back by hand.
+		if err := os.Rename(filepath.Join(r.tasks, "X"), m.folder); err != nil {
+			return err
+		}
+		return errors.New("failpoint: migrate/repair failed")
+	}
+
+	got, err := r.migrate(asUser, m, "X")
+	if err == nil || got.State != run.Failed {
+		t.Fatalf("migrate = %v, state %s; want failed", err, got.State)
+	}
+	r.kept(m)
+}
+
+// A move to another disk is a conflict saying tasks_dir has to be on the
+// old folder's disk; any other error is as it was.
+func TestOtherDiskSaysWhereTasksDirGoes(t *testing.T) {
+	err := otherDisk(&task.OtherDiskError{From: "/a/feat", Dir: "/b"})
+	if want := "/a/feat and /b are on different disks, and wisp moves a folder only by renaming it: put tasks_dir on the old one's disk"; err == nil || err.Error() != want || errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("otherDisk = %v, want the conflict %q", err, want)
+	}
+	other := errors.New("other")
+	if got := otherDisk(other); got != other {
+		t.Errorf("otherDisk of another error = %v, want it as it was", got)
+	}
+}

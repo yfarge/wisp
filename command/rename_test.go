@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/domain-orchestration/rename"
+	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -218,5 +220,28 @@ func TestRenameKeepsAStoppedSessionStoppedWithItsSnapshot(t *testing.T) {
 	}
 	if got, want := snap.Windows[0].Panes[0].Dir, filepath.Join(newFolder, "backend"); got != want {
 		t.Errorf("snapshot pane folder = %q, want %q", got, want)
+	}
+}
+
+// A rename meeting a rename of the task to the same name, cut short in
+// its undo, finishes that undo, which leaves the task with its old name,
+// then renames it with a run of its own: the undone run renamed nothing.
+func TestRenameMeetingARenameCutShortInItsUndoStartsItsOwn(t *testing.T) {
+	st, cfg := storeAndConfig(t)
+	w := addTaskIn(t, st, cfg, "ENG-1")
+	in := rename.Input{TaskID: w.TaskID, OldName: "ENG-1", NewName: "ENG-2", NewSession: "ENG-2",
+		OldFolder: filepath.Join(cfg.TasksDir, "ENG-1"), NewFolder: filepath.Join(cfg.TasksDir, "ENG-2")}
+	held := undoingRun(t, st, cfg, run.Begin{Workflow: rename.Name, Plan: rename.Plan(in), LockKey: string(w.TaskID),
+		TaskID: w.TaskID.Qid(), Task: "ENG-1", Input: in})
+	finishInThisProcess(t, st, cfg)
+
+	var done bool
+	var err error
+	stderrOf(t, func() { _, _, done, err = settledRename(st, cfg, "ENG-1", "ENG-2") })
+	if err != nil || done {
+		t.Fatalf("settledRename = done %v, %v; want the undone run counted as not done, and no error", done, err)
+	}
+	if got, err := run.Get(st.DB, held.ID); err != nil || got.State != run.Cancelled {
+		t.Errorf("the held run is %s, %v; want cancelled", got.State, err)
 	}
 }

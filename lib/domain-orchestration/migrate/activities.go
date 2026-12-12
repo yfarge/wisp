@@ -113,18 +113,12 @@ func stopped(c activity.Call, in Input) (bool, []string, error) {
 	return out.Stopped || !ok && in.SessionRan, append(slices.Clone(in.Clients), out.Clients...), nil
 }
 
-// policyErr reports whether err is the policy's: a refusal, or no
-// caller. A Steps switch fails only so (Steps.SwitchAway); any other
-// error, such as a terminal closed since, is a warning.
-func policyErr(err error) bool {
-	var refusal *check.Refusal
-	return errors.As(err, &refusal) || errors.Is(err, check.ErrNoCaller)
-}
-
-// warnOr returns err when it is the policy's, and otherwise prints it on
-// out, as wisp migrate does today, and returns nil.
+// warnOr returns err when it is the policy's (check.Refused): a Steps
+// switch fails only so (Steps.SwitchAway). Any other error, such as a
+// terminal closed since, it prints on out as a warning, and returns
+// nil.
 func warnOr(out io.Writer, err error, format string, a ...any) error {
-	if err == nil || policyErr(err) {
+	if err == nil || check.Refused(err) {
 		return err
 	}
 	fmt.Fprintf(out, "wisp: "+format+": %v\n", append(a, err)...)
@@ -262,10 +256,11 @@ type moveOutput struct {
 // task's session runs again: stopped by stop, then started by hand.
 //
 // Its probe: the folder found at the new place is the task's own
-// (movedHere) → Happened; the old one there and the new one not →
+// (worktree.MovedHere) → Happened; the old one there and the new one not →
 // NotHappened; anything else, such as both there, is Unknown. Its undo
 // moves the folder back, tells git (worktree.Repair), and removes the
-// task folder a lone worktree's move made, once empty.
+// task folder a lone worktree's move made, once empty. A folder back
+// already is told to git still, as git may have it at the new place.
 func move(c Config) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -287,7 +282,7 @@ func move(c Config) activity.Def {
 			}
 			moved, err := task.MoveFolder(ctx, check.Migrate, in.TaskID, p.From, p.To)
 			if err != nil {
-				return nil, err
+				return nil, otherDisk(err)
 			}
 			if moved && p.Lone && paths.Inside(filepath.Dir(p.From), c.OldRoot) {
 				_ = os.Remove(filepath.Dir(p.From)) // only when empty
@@ -303,19 +298,19 @@ func move(c Config) activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			from, ferr := lexists(p.From)
-			to, terr := lexists(p.To)
+			from, ferr := worktree.Lexists(p.From)
+			to, terr := worktree.Lexists(p.To)
 			if ferr != nil || terr != nil {
 				return unknown("couldn't tell whether %s or %s is there: %v", p.From, p.To, errors.Join(ferr, terr))
 			}
-			here := false
+			here := probe.NotHappened
 			if !from && to {
-				if here, err = movedHere(p, ws); err != nil {
+				if here, err = worktree.MovedHere(p.moves(ws)); err != nil {
 					return unknown("couldn't tell whether %s is the task's folder moved from %s: %v", p.To, p.From, err)
 				}
 			}
 			switch {
-			case here:
+			case here == probe.Happened:
 				return probe.Happened, nil
 			case from && !to:
 				return probe.NotHappened, nil
@@ -339,23 +334,25 @@ func move(c Config) activity.Def {
 			if err != nil {
 				return err
 			}
-			from, err := lexists(p.From)
+			from, err := worktree.Lexists(p.From)
 			if err != nil {
 				return err
 			}
-			to, err := lexists(p.To)
+			to, err := worktree.Lexists(p.To)
 			switch {
 			case err != nil:
 				return err
 			case from && !to:
-				return nil // moved back already
+				// Moved back already, by hand or by an undo cut short
+				// before it told git: git is told below.
 			case from:
 				return errs.New(errs.Conflict, "%s is there again; wisp won't move %s back over it", p.From, p.To)
 			case !to:
 				return errs.New(errs.Conflict, "%s is gone; wisp can't move it back to %s", p.To, p.From)
-			}
-			if _, err := task.MoveFolder(ctx, check.Migrate, in.TaskID, p.To, p.From); err != nil {
-				return err
+			default:
+				if _, err := task.MoveFolder(ctx, check.Migrate, in.TaskID, p.To, p.From); err != nil {
+					return err
+				}
 			}
 			for _, w := range ws {
 				// The folder is back either way: a link git can't mend
@@ -526,7 +523,7 @@ func settings(c Config, s Steps) activity.Def {
 				return probe.Unknown, err
 			}
 			file := filepath.Join(folder, ".claude", "settings.json")
-			switch there, err := lexists(file); {
+			switch there, err := worktree.Lexists(file); {
 			case err != nil:
 				return unknown("couldn't tell whether %s is there: %v", file, err)
 			case there:
@@ -569,4 +566,14 @@ func rebuild(s Steps) activity.Def {
 			return probe.NotHappened, nil
 		},
 	}
+}
+
+// otherDisk is err, but for a move to another disk (task.OtherDiskError),
+// which it gives as the conflict it is, saying what to do: put tasks_dir on the old one's disk.
+func otherDisk(err error) error {
+	var od *task.OtherDiskError
+	if errors.As(err, &od) {
+		return errs.New(errs.Conflict, "%v: put tasks_dir on the old one's disk", od)
+	}
+	return err
 }

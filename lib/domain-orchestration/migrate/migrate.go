@@ -11,8 +11,8 @@ import (
 )
 
 // Name and Version are the workflow's, as runs store them. Migration 20
-// writes v1 runs for migrates cut short before runs: its seven steps and
-// their kinds are fixed.
+// writes v1 runs for migrates an older build cut short: its seven steps
+// and their kinds are fixed.
 const (
 	Name    = "migrate"
 	Version = 1
@@ -58,7 +58,7 @@ type Steps struct {
 	// session doesn't detach it. It errors only when the policy refuses
 	// or there is no caller: a terminal it can't switch, such as one
 	// closed since, is no error. The workflow prints any other error as a
-	// warning, as wisp migrate does today.
+	// warning.
 	SwitchAway func(ctx context.Context, client string) error
 	// SwitchBack switches terminals to a session; the workflow passes one
 	// at a time. It returns tmux's error for a terminal it can't switch,

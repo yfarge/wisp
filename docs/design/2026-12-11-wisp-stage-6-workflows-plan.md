@@ -1215,10 +1215,13 @@ Each change below needs the owner's answer (Question 7). Each is pinned by a gol
   const Name = "archive"
   const Version = 1
   type Input struct{ TaskID task.ID; Task, Session string }
-  type Steps struct{ CaptureSnapshot func(ctx context.Context, taskID task.ID) error }
+  type Steps struct {
+    CaptureSnapshot func(ctx context.Context, taskID task.ID) error
+    Archived        func(ctx context.Context, taskID task.ID) (bool, error)
+  }
   // Plan: archive (local: task.SetArchivedIn and task_archived; undo sets
-  // it back), snapshot (checked, best effort), stop (checked, the pivot:
-  // session.Stop, probe session.IsRunning).
+  // it back), snapshot (unchecked, best effort: preflight finding 29),
+  // stop (checked, the pivot: session.Stop, probe session.IsRunning).
   func Plan() run.Plan
   func Workflow(s Steps) run.Workflow
   ```
@@ -1241,7 +1244,7 @@ Each change below needs the owner's answer (Question 7). Each is pinned by a gol
   ```go
   const Name = "rename"
   const Version = 1
-  type Move struct{ Worktree worktree.ID; RepoDir, From, To string; RenameBranch bool }
+  type Move struct{ Worktree worktree.ID; Repo, RepoDir, From, To string; RenameBranch bool }
   type Input struct {
       TaskID task.ID
       OldName, NewName, NewSession, OldFolder, NewFolder string
@@ -1253,13 +1256,16 @@ Each change below needs the owner's answer (Question 7). Each is pinned by a gol
   }
   // Plan: move (checked; undo moves it back and repairs back), repair
   // (checked), records (local, pivot, task_renamed), branch:<repo>
-  // (checked, best effort), links (checked, best effort), hooks
-  // (unchecked, best effort).
+  // (unchecked, best effort), links (unchecked, best effort), hooks
+  // (unchecked, best effort). branch and links are unchecked per
+  // preflight finding 29: each is safe to run again.
   func Plan(in Input) run.Plan
   func Workflow(s Steps) run.Workflow
 
-  // package task: today's renameRecords, checking task/rename.
-  func RenameRecords(ctx context.Context, tx sqlite.Tx, id ID, newName, newSession string, moves map[worktree.ID]string) error
+  // package task: today's renameRecords, checking task/rename, for the
+  // task's own records only (finding 10): records also calls
+  // session.RenameIn, snapshot.MoveDirsIn and agent.MoveResumeDirsIn.
+  func RenameRecords(ctx context.Context, tx sqlite.Tx, id ID, newName, newSession, newFolder string, moves map[worktree.ID]string) error
   // package worktree: today's git.RenameBranch, checking task/rename.
   func RenameBranch(ctx context.Context, taskID qid.Qid, repoDir, from, to string) error
   ```

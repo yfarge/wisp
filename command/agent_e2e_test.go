@@ -250,17 +250,24 @@ func TestAnAgentCantRemoveItsTasksLastWorktree(t *testing.T) {
 }
 
 // The user archives a task while its agent's add is still running (here,
-// from git's post-checkout hook as the add makes the new worktree): the add
-// keeps the worktree, archived with the task, and doesn't bring the task
-// back.
-func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
+// from git's post-checkout hook as the add makes the new worktree): the
+// add's run holds the task, so the archive is refused as busy, and changes
+// nothing (Decision 12). The add finishes with the session running, and
+// the archive after it stops the task whole. (An add that finds its task
+// archived meanwhile, as before archive took the task's lock, keeps the
+// new worktree archived: domain-orchestration/add's
+// TestAnAgentsJoinToATaskStoppedMeanwhileKeepsItStopped.)
+func TestYourArchiveDuringAnAgentsAddIsRefusedAsBusy(t *testing.T) {
 	s := newSandbox(t, "")
 	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+agentShell)
 	s.repo("backend")
 	s.repo("frontend")
 	// The hook runs under the agent's pane; the user's archive is made as
-	// from outside tmux, so it stops the session rather than switch a client.
-	s.write("src/frontend/.git/hooks/post-checkout", "#!/bin/sh\ntest -e $HOME/archive-now && rm $HOME/archive-now && env -u CLAUDECODE -u TMUX -u TMUX_PANE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE "+s.bin+" archive feat; true\n")
+	// from outside tmux, so it would stop the session rather than switch
+	// a client.
+	s.write("src/frontend/.git/hooks/post-checkout", "#!/bin/sh\nif test -e $HOME/archive-now; then rm $HOME/archive-now; "+
+		"env -u CLAUDECODE -u TMUX -u TMUX_PANE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE "+s.bin+" archive feat >$HOME/archive.out 2>&1; "+
+		"echo $? >$HOME/archive.code; fi; true\n")
 	if err := os.Chmod(s.path("src/frontend/.git/hooks/post-checkout"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -275,29 +282,72 @@ func TestAnAgentsAddDoesntBringBackATaskArchivedMeanwhile(t *testing.T) {
 		t.Fatalf("the agent's add: %v\n%s", err, out)
 	}
 	if exists(s.path("archive-now")) {
-		t.Fatal("the hook didn't archive the task")
+		t.Fatal("the hook didn't run wisp archive")
+	}
+	code, _ := os.ReadFile(s.path("archive.code"))
+	said, _ := os.ReadFile(s.path("archive.out"))
+	if strings.TrimSpace(string(code)) != "1" || !strings.Contains(string(said), "feat is busy: add run ") {
+		t.Errorf("the archive during the add exited %q, saying:\n%s\nwant 1, saying feat is busy with the add", code, said)
+	}
+	if !s.hasSession("feat") {
+		t.Error("feat's session stopped")
+	}
+	if got := s.archivedByRepo("feat"); len(got) != 2 || got["backend"] || got["frontend"] {
+		t.Errorf("feat's worktrees: %v, want backend and frontend, neither archived", got)
+	}
+	if strings.Contains(out, "archived") {
+		t.Errorf("the add says the task was archived:\n%s", out)
+	}
+
+	if out, err := s.wisp(s.home, "archive", "feat"); err != nil {
+		t.Fatalf("wisp archive after the add: %v\n%s", err, out)
 	}
 	if s.hasSession("feat") {
-		t.Error("the agent's add brought the archived task back")
+		t.Error("feat's session still runs after the archive")
 	}
 	if got := s.archivedByRepo("feat"); len(got) != 2 || !got["backend"] || !got["frontend"] {
 		t.Errorf("feat's worktrees: %v, want backend and frontend, both archived", got)
 	}
-	if !exists(s.path("worktrees/feat/frontend")) {
-		t.Error("the new worktree is gone")
+}
+
+// An agent's add to a sub task the user archived keeps the new worktree
+// archived with the task, and never set up; the user's resume sets it up.
+func TestResumeSetsUpAWorktreeAnAgentAddedToAnArchivedTask(t *testing.T) {
+	s := newSandbox(t, "setup = [\"true\"]\n"+agentShell)
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+		t.Fatalf("wisp add P: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "archived") {
-		t.Errorf("the add doesn't say the task was archived:\n%s", out)
+	agent := s.pane("P", "agent")
+	if out, err := s.asAgentIn(agent, "", nil, "add", "C", "--repos", "backend", "--no-attach"); err != nil {
+		t.Fatalf("P's agent's wisp add C: %v\n%s", err, out)
+	}
+	if out, err := s.wisp(s.home, "archive", "C"); err != nil {
+		t.Fatalf("wisp archive C: %v\n%s", err, out)
 	}
 
-	// The kept worktree was never set up; the user's resume sets it up.
-	if out, err := s.wisp(s.path("src/backend"), "resume", "feat", "--no-attach"); err != nil {
+	out, err := s.asAgentIn(agent, "", nil, "add", "C", "--repos", "frontend")
+	if err != nil {
+		t.Fatalf("P's agent's wisp add C --repos frontend: %v\n%s", err, out)
+	}
+	if s.hasSession("C") {
+		t.Error("the agent's add brought the archived task back")
+	}
+	if got := s.archivedByRepo("C"); len(got) != 2 || !got["backend"] || !got["frontend"] {
+		t.Errorf("C's worktrees: %v, want backend and frontend, both archived", got)
+	}
+	if !strings.Contains(out, "archived") {
+		t.Errorf("the add doesn't say the task is archived:\n%s", out)
+	}
+
+	if out, err := s.wisp(s.path("src/backend"), "resume", "C", "--no-attach"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	if out, err := s.wisp(s.path("src/backend"), "setup", "--wait", "feat/frontend"); err != nil {
+	if out, err := s.wisp(s.path("src/backend"), "setup", "--wait", "C/frontend"); err != nil {
 		t.Fatalf("wisp setup --wait: %v\n%s", err, out)
 	}
-	if n := s.succeededSetups("feat", "frontend"); n == 0 {
+	if n := s.succeededSetups("C", "frontend"); n == 0 {
 		t.Error("resume didn't set up the worktree the agent added while the task was archived")
 	}
 }

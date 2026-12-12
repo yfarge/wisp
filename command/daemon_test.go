@@ -294,10 +294,16 @@ func TestDaemonUninstallWithNothingInstalledIsFine(t *testing.T) {
 	}
 }
 
+// The daemon's uptime is read against daemonNow, so a slow run of the
+// test still sees 90 seconds.
 func TestDaemonStatusReportsAnAnsweringDaemon(t *testing.T) {
+	now := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	oldNow := daemonNow
+	t.Cleanup(func() { daemonNow = oldNow })
+	daemonNow = func() time.Time { return now }
 	f := newDaemonFixture(t, answering(wire.Version{
 		Build: wire.ThisBuild(), API: wire.API, MinAPI: wire.MinAPI, PID: 4242,
-		Started: time.Now().Add(-90 * time.Second),
+		Started: now.Add(-90 * time.Second),
 	}))
 	f.writePlist(t)
 	f.loaded(f.self, 4242)

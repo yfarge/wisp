@@ -3,7 +3,8 @@
 // commands that Claude Code events route to. A workflow runs its scripts
 // through RunContext, under the run's deadline: in a process group of
 // their own, or, in the foreground of the command that asked
-// (InForeground), in wisp's.
+// (InForeground), in wisp's; InBackground undoes that for commands that
+// never read the terminal.
 package scripts
 
 import (
@@ -91,6 +92,13 @@ type foregroundKey struct{}
 // wisp's stdin, as Run does.
 func InForeground(ctx context.Context) context.Context {
 	return context.WithValue(ctx, foregroundKey{}, true)
+}
+
+// InBackground is ctx with InForeground undone: RunContext runs its
+// commands in a process group of their own, with no stdin, for commands
+// that never read the terminal, whoever runs them.
+func InBackground(ctx context.Context) context.Context {
+	return context.WithValue(ctx, foregroundKey{}, false)
 }
 
 // inForeground reports whether ctx is InForeground's.

@@ -54,7 +54,7 @@ func branchAt(repo, branch string) string {
 // checkout makes a worktree of repo at path on branch, as the user.
 func checkout(t *testing.T, repo, path, branch string) Made {
 	t.Helper()
-	m, err := Checkout(asUser, taskP, repo, path, branch, "")
+	m, err := Checkout(asUser, taskP, repo, path, branch, "", io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	}{
 		{"Record", func(ctx context.Context) error { return Record(ctx, st.DB, taskP, newWorktree("backend", "P")) }},
 		{"Checkout", func(ctx context.Context) error {
-			_, err := Checkout(ctx, taskP, repo, fresh, "fresh", "")
+			_, err := Checkout(ctx, taskP, repo, fresh, "fresh", "", io.Discard)
 			return err
 		}},
 		{"Uncheckout", func(ctx context.Context) error {
@@ -92,6 +92,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"DeleteBranch", func(ctx context.Context) error { return DeleteBranch(ctx, taskP, *w, repo, "merged", "main") }},
 		{"DeleteRecord", func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, taskP, *w) }},
 		{"Repair", func(ctx context.Context) error { return Repair(ctx, check.Migrate, taskP, made, moved) }},
+		{"RenameBranch", func(ctx context.Context) error { return RenameBranch(ctx, taskP, repo, "merged", "renamed") }},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -103,8 +104,8 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	if MissingBranch(repo, gone) != "gone" {
 		t.Error("Forget with no caller made git forget the worktree")
 	}
-	if branchAt(repo, "merged") == "" {
-		t.Error("DeleteBranch with no caller deleted the branch")
+	if branchAt(repo, "merged") == "" || branchAt(repo, "renamed") != "" {
+		t.Error("DeleteBranch or RenameBranch with no caller deleted or renamed the branch")
 	}
 	if Exists(fresh) || branchAt(repo, "fresh") != "" {
 		t.Error("Checkout with no caller made a worktree or a branch")
@@ -138,6 +139,40 @@ func TestRepairChecksItsWhy(t *testing.T) {
 	}
 	if LinkedAt(to) != probe.NotHappened {
 		t.Error("a refused Repair repaired")
+	}
+}
+
+// RenameBranch checks task/rename, as the caller in the context: an
+// agent may rename its sub task's branch, not its own task's. It renames
+// a branch checked out in a worktree, from the repo's main checkout; a
+// branch renamed already is nothing to do, and its error is git's first
+// line.
+func TestRenameBranch(t *testing.T) {
+	repo, dir := gitRepo(t)
+	wt := filepath.Join(dir, "feat")
+	checkout(t, repo, wt, "feat")
+	const refused = "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user"
+	if err := RenameBranch(asAgentOfP, taskP, repo, "feat", "feat2"); err == nil || err.Error() != refused {
+		t.Errorf("RenameBranch of P's as P's agent = %v, want %q", err, refused)
+	}
+	if branchAt(repo, "feat") == "" {
+		t.Fatal("a refused RenameBranch renamed the branch")
+	}
+	asAgentOfPWithU := actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(taskP),
+		Scope: actor.Scope{Tasks: []string{string(taskP), string(taskU)}}})
+	if err := RenameBranch(asAgentOfPWithU, taskU, repo, "feat", "feat2"); err != nil {
+		t.Fatalf("RenameBranch of a sub task's = %v", err)
+	}
+	if branchAt(repo, "feat") != "" || branchAt(repo, "feat2") == "" || Branch(wt) != "feat2" {
+		t.Errorf("after the rename: feat %q, feat2 %q, the worktree on %q; want feat2, checked out", branchAt(repo, "feat"), branchAt(repo, "feat2"), Branch(wt))
+	}
+	// Run again, it finds the branch renamed already: nothing to do.
+	if err := RenameBranch(asUser, taskP, repo, "feat", "feat2"); err != nil {
+		t.Errorf("RenameBranch again = %v, want nil: feat is feat2 already", err)
+	}
+	err := RenameBranch(asUser, taskP, repo, "none", "other")
+	if err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "none") {
+		t.Errorf("RenameBranch of no branch = %v, want git's one line naming it", err)
 	}
 }
 
@@ -191,6 +226,32 @@ func TestRepairFollowsAMove(t *testing.T) {
 	}
 }
 
+// MovedHere finds a worktree moved by hand at its new place, and says
+// so only when each one there is the worktree git knows at its old one.
+func TestMovedHere(t *testing.T) {
+	repo, dir := gitRepo(t)
+	from, to := filepath.Join(dir, "old", "feat"), filepath.Join(dir, "tasks", "feat", "repo")
+	checkout(t, repo, from, "feat")
+	other := filepath.Join(dir, "other")
+	checkout(t, repo, other, "other")
+	if got, err := MovedHere([]Move{{From: from, To: to}}); got != probe.Unknown || err != nil {
+		t.Errorf("nothing moved: MovedHere = %s, %v; want %s, nil", got, err, probe.Unknown)
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(from, to); err != nil {
+		t.Fatal(err)
+	}
+	gone := Move{From: filepath.Join(dir, "gone"), To: filepath.Join(dir, "tasks", "feat", "gone")}
+	if got, err := MovedHere([]Move{{From: from, To: to}, gone}); got != probe.Happened || err != nil {
+		t.Errorf("moved: MovedHere = %s, %v; want %s, nil", got, err, probe.Happened)
+	}
+	if got, err := MovedHere([]Move{gone, {From: other, To: to}}); got != probe.NotHappened || err != nil {
+		t.Errorf("a worktree git knows elsewhere at the new place: MovedHere = %s, %v; want %s, nil", got, err, probe.NotHappened)
+	}
+}
+
 // Repair leaves a folder git doesn't know, or none, as it is.
 func TestRepairOfNoWorktreeIsNothing(t *testing.T) {
 	dir := t.TempDir()
@@ -221,7 +282,7 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 	if err := Record(asAgentOfP, st.DB, taskU, newWorktree("backend", "U")); err == nil || err.Error() != addRepo {
 		t.Errorf("Record in U = %v, want %q", err, addRepo)
 	}
-	if _, err := Checkout(asAgentOfP, taskU, repo, filepath.Join(dir, "u"), "u", ""); err == nil || err.Error() != addRepo {
+	if _, err := Checkout(asAgentOfP, taskU, repo, filepath.Join(dir, "u"), "u", "", io.Discard); err == nil || err.Error() != addRepo {
 		t.Errorf("Checkout in U = %v, want %q", err, addRepo)
 	}
 	if err := Uncheckout(asAgentOfP, taskU, NewID(time.Now()), string(taskP), repo, made, "made", m, nil); err == nil || err.Error() != remove {
@@ -287,7 +348,7 @@ func TestCheckoutCanBeTriedAgain(t *testing.T) {
 	path := filepath.Join(dir, "feat")
 	checkout(t, repo, path, "feat")
 
-	m, err := Checkout(asUser, taskP, repo, path, "feat", "")
+	m, err := Checkout(asUser, taskP, repo, path, "feat", "", io.Discard)
 	if err != nil || m != (Made{Head: head, Found: true}) {
 		t.Errorf("Checkout again = %+v, %v; want head %s, found there, no branch created", m, err, head)
 	}
@@ -299,17 +360,17 @@ func TestCheckoutCanBeTriedAgain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(plain, "x"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Checkout(asUser, taskP, repo, plain, "plain", ""); err == nil {
+	if _, err := Checkout(asUser, taskP, repo, plain, "plain", "", io.Discard); err == nil {
 		t.Error("Checkout over a folder with a file in it = nil, want git's error")
 	}
-	if _, err := Checkout(asUser, taskP, repo, path, "other", ""); err == nil {
+	if _, err := Checkout(asUser, taskP, repo, path, "other", "", io.Discard); err == nil {
 		t.Error("Checkout over a worktree on another branch = nil, want git's error")
 	}
 }
 
 // git worktree add exits non-zero when a post-checkout hook fails, with
 // the worktree made. Checkout then gives what this try made, the branch
-// counted as new, and says git's failure as a warning: a later undo
+// counted as new, and says git's failure as a warning on out: a later undo
 // removes the worktree and branch it made, rather than parking on them as
 // found.
 func TestCheckoutWithAFailingPostCheckoutHookGivesWhatItMade(t *testing.T) {
@@ -322,12 +383,16 @@ func TestCheckoutWithAFailingPostCheckoutHookGivesWhatItMade(t *testing.T) {
 
 	var m Made
 	var err error
-	warned := stderrOf(t, func() { m, err = Checkout(asUser, taskP, repo, path, "feat", "") })
+	var out strings.Builder
+	stderr := stderrOf(t, func() { m, err = Checkout(asUser, taskP, repo, path, "feat", "", &out) })
 	if err != nil || m != (Made{Head: branchAt(repo, "feat"), BranchCreated: true}) || m.Head == "" {
 		t.Fatalf("Checkout = %+v, %v; want what it made: head %s, the branch new", m, err, branchAt(repo, "feat"))
 	}
-	if !strings.Contains(warned, "wisp: warning: ") || !strings.Contains(warned, path) {
-		t.Errorf("it warned %q; want a warning naming %s", warned, path)
+	if warned := out.String(); !strings.Contains(warned, "wisp: warning: ") || !strings.Contains(warned, path) {
+		t.Errorf("it warned %q on out; want a warning naming %s", warned, path)
+	}
+	if strings.Contains(stderr, "wisp: warning: ") {
+		t.Errorf("it warned on stderr too: %q", stderr)
 	}
 	if err := Uncheckout(asUser, taskP, "", "", repo, path, "feat", m, nil); err != nil {
 		t.Fatalf("Uncheckout = %v", err)

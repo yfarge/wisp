@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"syscall"
@@ -366,4 +367,100 @@ func TestStartRunFinishesAnInterruptedRunFirst(t *testing.T) {
 	if err != nil || started.ID == held.ID || !slices.Equal(finished, []run.ID{held.ID}) {
 		t.Errorf("startRun = %v, %v; finished %v; want the held run finished first, then a new one", started.ID, err, finished)
 	}
+}
+
+// The user meeting a run interrupted while it was undone finishes its
+// undo first, saying so, then starts theirs: the run ends cancelled, which
+// its child reports as an error, and holds the task no more.
+func TestStartRunFinishesAnInterruptedUndoFirst(t *testing.T) {
+	withWorkflow(t, twoSteps(false))
+	st, cfg := storeAndConfig(t)
+	held, err := startTwo(st, cfg, actor.Actor{Kind: actor.User})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE workflow_run SET state = 'undoing', undo = 1, cancel = 1, owner_pid = NULL, owner_started = NULL WHERE id = ?",
+		string(held.ID)); err != nil {
+		t.Fatal(err)
+	}
+	saved := resumeInChild
+	resumeInChild = func(r run.Run) error {
+		e, err := newEngine(st, cfg, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := e.Execute(context.Background(), r.ID, nil); err != nil {
+			return errs.Quiet(errs.Internal) // as runInChild gives a child that failed
+		}
+		return nil
+	}
+	t.Cleanup(func() { resumeInChild = saved })
+
+	var started run.Run
+	said := stderrOf(t, func() { started, err = startTwo(st, cfg, actor.Actor{Kind: actor.User}) })
+	if err != nil || started.ID == held.ID {
+		t.Fatalf("startRun = %v, %v; want the held run's undo finished first, then a new run", started.ID, err)
+	}
+	if got, err := run.Get(st.DB, held.ID); err != nil || got.State != run.Cancelled {
+		t.Errorf("the held run is %s, %v; want cancelled", got.State, err)
+	}
+	if want := "wisp: finishing the undo of the " + held.Workflow + " of " + held.Task + " first (run " + held.DisplayID + ")\n" +
+		"wisp: the " + held.Workflow + " of " + held.Task + " is undone; going on\n"; said != want {
+		t.Errorf("stderr %q, want %q", said, want)
+	}
+}
+
+// undoingRun starts b as the user, then leaves it as a run cut short
+// partway through its undo: cancelled, undoing, with no owner. Its
+// activities were never done, so finishing the undo undoes nothing and
+// ends the run cancelled.
+func undoingRun(t *testing.T, st *sqlite.Store, cfg *config.Config, b run.Begin) run.Run {
+	t.Helper()
+	e, err := newEngine(st, cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.Start(actor.With(context.Background(), actor.Actor{Kind: actor.User}), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE workflow_run SET state = 'undoing', undo = 1, cancel = 1, owner_pid = NULL, owner_started = NULL WHERE id = ?",
+		string(r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// finishInThisProcess has resumeInChild execute the run here, as the
+// wisp _run child would, failing as runInChild does for a run that
+// doesn't complete.
+func finishInThisProcess(t *testing.T, st *sqlite.Store, cfg *config.Config) {
+	t.Helper()
+	saved := resumeInChild
+	resumeInChild = func(r run.Run) error {
+		e, err := newEngine(st, cfg, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := e.Execute(context.Background(), r.ID, nil); err != nil {
+			return errs.Quiet(errs.Internal)
+		}
+		return nil
+	}
+	t.Cleanup(func() { resumeInChild = saved })
+}
+
+// addTaskIn records a task called name with a backend worktree, in
+// cfg's tasks folder, so commands don't take it for the old layout.
+func addTaskIn(t *testing.T, st *sqlite.Store, cfg *config.Config, name string) *task.Worktree {
+	t.Helper()
+	dir := filepath.Join(cfg.TasksDir, name)
+	if err := os.MkdirAll(filepath.Join(dir, "backend"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(dir, "backend")}
+	if err := recordAdd(st, w, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
+		t.Fatal(err)
+	}
+	return w
 }

@@ -1,9 +1,6 @@
 package migrate
 
 import (
-	"errors"
-	"io/fs"
-	"os"
 	"path/filepath"
 
 	"wisp/lib/common/errs"
@@ -47,36 +44,11 @@ func placeOf(c Config, q sqlite.Tx, in Input) (Place, []*task.Worktree, error) {
 // newPath is where a worktree's folder goes.
 func (p Place) newPath(w *task.Worktree) string { return task.MovePath(w.Path, p.From, p.To) }
 
-// movedHere reports whether the folder at p.To is the task's own, moved
-// there by a run cut short before git or the records followed: each of
-// its worktrees found there is the one git knows as the task's
-// (worktree.SameWorktree), and at least one is. A worktree's new place it
-// can't look at is an error: it can't tell.
-func movedHere(p Place, ws []*task.Worktree) (bool, error) {
-	found := false
+// moves are ws' git worktrees, each from its folder to its new place.
+func (p Place) moves(ws []*task.Worktree) []worktree.Move {
+	moves := make([]worktree.Move, 0, len(ws))
 	for _, w := range ws {
-		to := p.newPath(w)
-		there, err := lexists(to)
-		if err != nil {
-			return false, err
-		}
-		if !there {
-			continue
-		}
-		if !worktree.SameWorktree(w.Path, to) {
-			return false, nil
-		}
-		found = true
+		moves = append(moves, worktree.Move{From: w.Path, To: p.newPath(w)})
 	}
-	return found, nil
-}
-
-// lexists reports whether anything is at path, without following a link
-// there; an error is one that leaves it unknown.
-func lexists(path string) (bool, error) {
-	_, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
+	return moves
 }

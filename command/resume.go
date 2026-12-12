@@ -2,11 +2,17 @@
 package command
 
 import (
+	"os"
+
 	"wisp/lib/common/errs"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
+	taskmembers "wisp/lib/domain-task/members"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/log"
 )
@@ -49,6 +55,17 @@ func RunResume(args []string) error {
 	if err := refuseAgent(actor, "task", "resume", policycheck.Facts{Task: string(t.Task.ID)}); err != nil {
 		return err
 	}
+	// Decision 29: a run on the task is met first. One cut short is
+	// finished, and a parked or busy one is the error: an archive going on
+	// would stop the session this brings back. The finished run may have
+	// archived the task, or removed it, so it is read again.
+	if h, err := meetTaskHolder(st, actor, t.Task.ID); err != nil {
+		return err
+	} else if h != nil {
+		if t, err = lookupChange(st, cfg, name); err != nil {
+			return err
+		}
+	}
 	members := t.Members
 	ws := members[0]
 	if gone := goneWorktrees(members); gone != "" {
@@ -58,7 +75,7 @@ func RunResume(args []string) error {
 	// to wisp's path), or a skill a repo gained, reaches the task before
 	// its agent starts.
 	if ws.Folder != "" {
-		writeTaskSettings(cfg, ws.Folder)
+		writeTaskSettings(cfg, ws.Folder, os.Stderr)
 		linkTaskSkills(ws.Folder, members, false)
 	}
 	sessionName := ws.SessionName()
@@ -128,4 +145,22 @@ func RunResume(args []string) error {
 		return errs.New(errs.Internal, "failed to attach to tmux session: %w", err)
 	}
 	return nil
+}
+
+// setTaskArchived archives or brings back every worktree of a task, in one
+// transaction.
+func setTaskArchived(st *sqlite.Store, taskID task.ID, archived bool) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	ids, err := taskmembers.WorktreesOf(tx, taskID)
+	if err != nil {
+		return err
+	}
+	if err := worktree.SetArchived(tx, ids, archived); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
