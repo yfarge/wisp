@@ -140,7 +140,8 @@ func RunRename(args []string) error {
 // first, and a parked or busy one is the error, as Start would meet it
 // (Decisions 12, 14 and 29). The rename is planned from the task as it is
 // after. done says the run it finished was a rename of the task to
-// newName: nothing is left to do.
+// newName that completed: nothing is left to do. One it finished undoing
+// renamed nothing, so the rename goes on.
 func settledRename(st *sqlite.Store, cfg *config.Config, oldName, newName string) (t target, by actor.Actor, done bool, err error) {
 	t, by, err = resolveRename(st, cfg, oldName)
 	if err != nil {
@@ -153,7 +154,10 @@ func settledRename(st *sqlite.Store, cfg *config.Config, oldName, newName string
 	if h.Workflow == rename.Name {
 		var in rename.Input
 		if err := json.Unmarshal(h.Input, &in); err == nil && in.NewName == newName {
-			return t, by, true, nil
+			done, err := completed(st, h)
+			if err != nil || done {
+				return t, by, done, err
+			}
 		}
 	}
 	t, by, err = resolveRename(st, cfg, oldName)

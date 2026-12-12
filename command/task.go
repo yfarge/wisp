@@ -408,6 +408,17 @@ func meetTaskHolder(st *sqlite.Store, by actor.Actor, id task.ID) (*run.Run, err
 	return &h, meetHolder(by, h)
 }
 
+// completed reports whether h, a run meetTaskHolder met and finished,
+// went forward and completed. One that was being undone ends cancelled
+// or failed: it did nothing, and the command still has its own to do.
+func completed(st *sqlite.Store, h *run.Run) (bool, error) {
+	got, err := run.Get(st.DB, h.ID)
+	if err != nil {
+		return false, err
+	}
+	return got.State == run.Completed, nil
+}
+
 // meetAddOfName is Decisions 12 and 14 for an add of a task that doesn't
 // exist yet. Its run locks the id its own plan gives the task, which no
 // other add knows: an add of the same name cut short before its records

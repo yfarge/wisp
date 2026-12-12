@@ -108,8 +108,9 @@ func RunArchive(args []string) error {
 // asks, once no unfinished run holds it: a run cut short is finished
 // first, and a parked or busy one is the error, as Start would meet it
 // (Decisions 12, 14 and 29). The archive is planned from the task as it
-// is after. done says the run it finished was an archive of the task:
-// nothing is left to do.
+// is after. done says the run it finished was an archive of the task
+// that completed: nothing is left to do. One it finished undoing
+// archived nothing, so the archive goes on.
 func settledArchive(st *sqlite.Store, cfg *config.Config, name string) (t target, by actor.Actor, done bool, err error) {
 	t, by, err = resolveArchive(st, cfg, name)
 	if err != nil {
@@ -120,7 +121,10 @@ func settledArchive(st *sqlite.Store, cfg *config.Config, name string) (t target
 		return t, by, false, err
 	}
 	if h.Workflow == archive.Name {
-		return t, by, true, nil
+		done, err := completed(st, h)
+		if err != nil || done {
+			return t, by, done, err
+		}
 	}
 	t, by, err = resolveArchive(st, cfg, name)
 	return t, by, false, err
