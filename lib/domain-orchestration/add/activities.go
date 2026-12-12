@@ -236,13 +236,12 @@ func folder() activity.Def {
 // moves the worktree into the trash, so an ignored file you put in it
 // isn't deleted, and git forgets it; it deletes the branch when the
 // checkout made it; but it parks on a worktree with changes or commits
-// (worktree.Uncheckout). With
-// no output (a probe found it done after wisp stopped, or its Do failed
-// after making it), or one that says the checkout found the worktree
-// there (Made.Found), the undo can't tell the worktree it made from one
-// someone else made on the branch: a worktree there parks the run, so you
-// remove it yourself if it's the add's; a worktree gone is forgotten, and
-// its branch kept.
+// (worktree.Uncheckout). With no output (a probe found it done after
+// wisp stopped, or its Do failed after making it), or one that says the
+// checkout found the worktree there (Made.Found), the undo can't tell the
+// worktree it made from one someone else made on the branch: a worktree
+// there parks the run, so you remove it yourself if it's the add's; a
+// worktree gone is forgotten, and its branch kept.
 func checkout() activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,

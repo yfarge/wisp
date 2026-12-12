@@ -349,9 +349,8 @@ type trashOutput struct {
 // haven't come back (refuseRunningAgain), then every target's worktree
 // before moving any, so new work in any of them undoes the run; a later
 // trash checks its own again, and work that appears after the pivot parks
-// the run. Where the trash refuses
-// it, the worktree is removed where it is. It says the purge deletes its
-// files. Its probe: the path is gone.
+// the run. Where the trash refuses it, the worktree is removed where it
+// is. It says the purge deletes its files. Its probe: the path is gone.
 func trashIt() activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
