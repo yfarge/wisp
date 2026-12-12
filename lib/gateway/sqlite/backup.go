@@ -39,11 +39,24 @@ func (s *Store) Backup(now time.Time) (string, error) {
 		return "", nil
 	}
 	// VACUUM INTO writes a clean, consistent copy while others keep writing.
-	if _, err := s.DB.Exec("VACUUM INTO ?", target); err != nil {
+	// It writes to a file of its own, linked into place once whole: two
+	// commands started together would otherwise both write target.
+	tmp, err := os.CreateTemp(dir, ".wisp-backup-*.db") // empty, as VACUUM INTO allows
+	if err != nil {
+		return "", err
+	}
+	tmp.Close()
+	defer os.Remove(tmp.Name())
+	if _, err := s.DB.Exec("VACUUM INTO ?", tmp.Name()); err != nil {
 		return "", fmt.Errorf("backup to %s: %w", target, err)
 	}
-	if err := os.Chmod(target, 0o600); err != nil {
+	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
 		return "", err
+	}
+	if err := os.Link(tmp.Name(), target); errors.Is(err, os.ErrExist) {
+		return "", nil // another wisp wrote today's meanwhile
+	} else if err != nil {
+		return "", fmt.Errorf("backup to %s: %w", target, err)
 	}
 	return target, prune(dir)
 }

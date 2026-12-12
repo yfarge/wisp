@@ -50,6 +50,49 @@ func TestBackupWritesOneCopyPerDay(t *testing.T) {
 	}
 }
 
+// Commands started together each find no backup for the day yet: each
+// writes one, and none fails on the file another is writing.
+func TestBackupsTakenAtOnceAllSucceed(t *testing.T) {
+	p := testPath(t)
+	first, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	for round := range 5 {
+		var wg sync.WaitGroup
+		errs := make(chan error, 4)
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				st, err := Open(p)
+				if err != nil {
+					errs <- err
+					return
+				}
+				defer st.Close()
+				if _, err := st.Backup(day(10 + round)); err != nil {
+					errs <- err
+				}
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Errorf("round %d: %v", round, err)
+		}
+	}
+	names, err := backups(BackupDir(p))
+	if err != nil || len(names) != 5 {
+		t.Errorf("backups = %v (%v), want one a day for 5 days and nothing else", names, err)
+	}
+	entries, _ := os.ReadDir(BackupDir(p))
+	if len(entries) != 5 {
+		t.Errorf("the backups folder holds %d files, want 5: no partial copies left", len(entries))
+	}
+}
+
 func TestBackupKeepsTheNewestSeven(t *testing.T) {
 	st, err := Open(testPath(t))
 	if err != nil {
