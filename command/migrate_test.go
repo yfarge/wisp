@@ -17,6 +17,7 @@ import (
 	"wisp/lib/domain-orchestration/migrate"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -320,5 +321,31 @@ func TestMigrateWithAFailedStepFailsQuietly(t *testing.T) {
 	}
 	if !exists(old) || !s.hasRecord(old) {
 		t.Error("the worktree or its record moved")
+	}
+}
+
+// A migrate run whose undo doesn't finish is given back, by its task,
+// for wisp migrate to skip. Its child already said why, so a quiet
+// error, wrapped or not, adds no line of its own.
+func TestFinishMigrateUndosGivesBackOneThatDoesntFinish(t *testing.T) {
+	st, cfg := storeAndConfig(t)
+	w := addTaskIn(t, st, cfg, "ENG-1")
+	held := undoingRun(t, st, cfg, run.Begin{Workflow: migrate.Name, Plan: migrate.Plan(), LockKey: string(w.TaskID),
+		TaskID: w.TaskID.Qid(), Task: "ENG-1", Input: migrate.Input{TaskID: w.TaskID, Name: "ENG-1"}})
+	saved := resumeInChild
+	resumeInChild = func(run.Run) error { return fmt.Errorf("the child: %w", errs.Quiet(errs.Internal)) }
+	t.Cleanup(func() { resumeInChild = saved })
+
+	var stuck map[task.ID]run.Run
+	var err error
+	said := stderrOf(t, func() { stuck, err = finishMigrateUndos(st) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := stuck[w.TaskID]; !ok || h.ID != held.ID {
+		t.Errorf("stuck = %v; want ENG-1's run %s", stuck, held.DisplayID)
+	}
+	if want := "wisp: finishing the undo of the migrate of ENG-1 first (run " + held.DisplayID + ")\n"; said != want {
+		t.Errorf("stderr %q, want %q", said, want)
 	}
 }

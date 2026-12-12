@@ -260,7 +260,8 @@ func finishMigrateUndos(st *sqlite.Store) (map[task.ID]run.Run, error) {
 			_, err = meetTaskHolder(st, by, id)
 		}
 		if err != nil {
-			if e, ok := err.(*errs.Error); !ok || !e.Quiet { // a quiet one's child said why
+			var e *errs.Error
+			if !errors.As(err, &e) || !e.Quiet { // a quiet one's child said why
 				fmt.Fprintf(os.Stderr, "wisp: %s: %v\n", h.Task, err)
 			}
 			stuck[id] = h
