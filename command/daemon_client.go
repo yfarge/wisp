@@ -12,6 +12,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/launchd"
+	"wisp/lib/gateway/process"
 )
 
 const (
@@ -20,16 +21,15 @@ const (
 	kickEvery     = 2 * time.Second // the hooks kick launchd at most this often
 )
 
-// reach is how a command reaches wispd: its files, how launchd starts it
-// (kick) or restarts it (restart), and how long the command waits.
+// reach is how a command reaches wispd: its files, how launchd starts or
+// restarts it and what launchd runs, and how long the command waits.
 type reach struct {
-	paths         client.Paths
-	kick, restart func() error
-	wait          time.Duration
+	paths  client.Paths
+	launch client.Launcher
+	wait   time.Duration
 }
 
-// defaultReach is wispd in the state folder, started through launchd, waited
-// for 2 s.
+// defaultReach is wispd in the state folder, run by launchd, waited for 2 s.
 func defaultReach() (reach, error) {
 	p, err := client.DefaultPaths()
 	if err != nil {
@@ -37,11 +37,24 @@ func defaultReach() (reach, error) {
 	}
 	uid := os.Getuid()
 	return reach{
-		paths:   p,
-		kick:    func() error { return launchd.Kickstart(uid, launchd.Label) },
-		restart: func() error { return launchd.Restart(uid, launchd.Label) },
-		wait:    daemonWait,
+		paths: p,
+		launch: client.Launcher{
+			Kick:    func() error { return launchd.Kickstart(uid, launchd.Label) },
+			Restart: func() error { return launchd.Restart(uid, launchd.Label) },
+			Program: launchdProgram(uid),
+			Self:    process.Self(),
+		},
+		wait: daemonWait,
 	}, nil
+}
+
+// launchdProgram reads the wisp launchd runs as wispd from launchctl print:
+// "" when the agent isn't loaded.
+func launchdProgram(uid int) func() (string, error) {
+	return func() (string, error) {
+		st, err := launchd.Status(uid, launchd.Label)
+		return st.Program, err
+	}
 }
 
 // daemon returns a client of a wispd running this build: Ensure with
@@ -57,20 +70,24 @@ func daemon(ctx context.Context) (*client.Client, error) {
 // daemon returns a client of r's wispd once it answers with this build.
 func (r reach) daemon(ctx context.Context) (*client.Client, error) {
 	c := client.New(r.paths.Socket, client.WithKind("cli"))
-	if _, err := c.Ensure(ctx, r.kick, r.restart, r.wait); err != nil {
+	if _, err := c.Ensure(ctx, r.launch, r.wait); err != nil {
 		return nil, r.failed(err)
 	}
 	return c, nil
 }
 
 // failed is a command's error when wispd can't be reached: not installed, no
-// launchd, or not answering, with the end of its log.
+// launchd, on another build that a restart won't change, or not answering,
+// with the end of its log.
 func (r reach) failed(err error) error {
+	var stale *client.StaleError
 	switch {
 	case errors.Is(err, launchd.ErrNotInstalled):
 		return errs.New(errs.Internal, "%w", explained{"wispd isn't installed: wisp install-hooks installs it", err})
 	case errors.Is(err, launchd.ErrNoLaunchctl):
 		return errs.New(errs.Internal, "%w", explained{"wispd isn't running: start it with wisp _daemon", err})
+	case errors.As(err, &stale):
+		return errs.New(errs.Internal, "%w", err)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, client.ErrUnavailable):
 		return err
 	}

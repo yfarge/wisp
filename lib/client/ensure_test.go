@@ -137,12 +137,26 @@ func serveAt(t *testing.T, p client.Paths, h http.Handler) (stop func()) {
 
 const ensureWait = 2 * time.Second
 
+// self is the wisp these tests' clients are; launchd runs it unless a test
+// says otherwise.
+const self = "/opt/wisp/bin/wisp"
+
+// launcher kicks and restarts with the counters, and says launchd runs program.
+func launcher(kick, restart *counter, program string) client.Launcher {
+	return client.Launcher{
+		Kick:    kick.call,
+		Restart: restart.call,
+		Program: func() (string, error) { return program, nil },
+		Self:    self,
+	}
+}
+
 func TestEnsureReturnsAtOnceWhenUp(t *testing.T) {
 	p := clienttest.Stub(t, &daemonStub{build: "b1"})
 	clock := newClock()
 	var kick, restart counter
 	v, err := client.New(p.Socket, client.WithBuild("b1"), client.WithClock(clock)).
-		Ensure(context.Background(), kick.call, restart.call, ensureWait)
+		Ensure(context.Background(), launcher(&kick, &restart, self), ensureWait)
 	if err != nil || v.Build != "b1" {
 		t.Fatalf("Ensure = %+v, %v", v, err)
 	}
@@ -165,7 +179,7 @@ func TestEnsureKicksThenWaits(t *testing.T) {
 	}}
 	var restart counter
 	v, err := client.New(p.Socket, client.WithBuild("b1"), client.WithClock(clock)).
-		Ensure(context.Background(), kick.call, restart.call, ensureWait)
+		Ensure(context.Background(), launcher(&kick, &restart, self), ensureWait)
 	if err != nil || v.Build != "b1" {
 		t.Fatalf("Ensure = %+v, %v", v, err)
 	}
@@ -183,7 +197,7 @@ func TestEnsureGivesUpAfterTheWait(t *testing.T) {
 	start := clock.Now()
 	var kick, restart counter
 	_, err := client.New(p.Socket, client.WithClock(clock)).
-		Ensure(context.Background(), kick.call, restart.call, ensureWait)
+		Ensure(context.Background(), launcher(&kick, &restart, self), ensureWait)
 	if !errors.Is(err, client.ErrUnavailable) {
 		t.Fatalf("err = %v, want ErrUnavailable", err)
 	}
@@ -205,7 +219,7 @@ func TestEnsureEndsOnKicksError(t *testing.T) {
 	kick := counter{do: func() error { return boom }}
 	var restart counter
 	_, err := client.New(p.Socket, client.WithClock(clock)).
-		Ensure(context.Background(), kick.call, restart.call, ensureWait)
+		Ensure(context.Background(), launcher(&kick, &restart, self), ensureWait)
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want kick's", err)
 	}
@@ -219,7 +233,7 @@ func TestEnsureRestartsADaemonOfAnotherBuild(t *testing.T) {
 	p := clienttest.Stub(t, s)
 	var kick, restart counter
 	v, err := client.New(p.Socket, client.WithBuild("new"), client.WithClock(newClock())).
-		Ensure(context.Background(), kick.call, restart.call, ensureWait)
+		Ensure(context.Background(), launcher(&kick, &restart, self), ensureWait)
 	if err != nil || v.Build != "new" {
 		t.Fatalf("Ensure = %+v, %v", v, err)
 	}
@@ -244,7 +258,7 @@ func TestEnsureKicksAgainOnceTheRestartedDaemonHasGone(t *testing.T) {
 	}}
 	var restart counter
 	v, err := client.New(p.Socket, client.WithBuild("new"), client.WithClock(newClock())).
-		Ensure(context.Background(), kick.call, restart.call, ensureWait)
+		Ensure(context.Background(), launcher(&kick, &restart, self), ensureWait)
 	if err != nil || v.Build != "new" {
 		t.Fatalf("Ensure = %+v, %v", v, err)
 	}
@@ -260,7 +274,7 @@ func TestEnsureRestartsADaemonWithoutTheRouteThroughLaunchd(t *testing.T) {
 	var kick counter
 	restart := counter{do: func() error { s.setBuild("new"); return nil }}
 	v, err := client.New(p.Socket, client.WithBuild("new"), client.WithClock(newClock())).
-		Ensure(context.Background(), kick.call, restart.call, ensureWait)
+		Ensure(context.Background(), launcher(&kick, &restart, self), ensureWait)
 	if err != nil || v.Build != "new" {
 		t.Fatalf("Ensure = %+v, %v", v, err)
 	}
@@ -275,15 +289,75 @@ func TestEnsureGivesUpOnADaemonThatStaysAnotherBuild(t *testing.T) {
 	clock := newClock()
 	var kick, restart counter
 	_, err := client.New(p.Socket, client.WithBuild("new"), client.WithClock(clock)).
-		Ensure(context.Background(), kick.call, restart.call, ensureWait)
+		Ensure(context.Background(), launcher(&kick, &restart, self), ensureWait)
+	var stale *client.StaleError
 	var skew *client.SkewError
-	if !errors.Is(err, client.ErrUnavailable) || !errors.As(err, &skew) || skew.DaemonBuild != "old" {
-		t.Fatalf("err = %v, want ErrUnavailable carrying the skew", err)
+	if !errors.As(err, &stale) || !errors.As(err, &skew) || skew.DaemonBuild != "old" {
+		t.Fatalf("err = %v, want a *StaleError carrying the skew", err)
+	}
+	if want := skew.Summary() + "; " + client.SkewAdvice(self, self); err.Error() != want {
+		t.Errorf("err = %q, want %q", err, want)
 	}
 	if s.restarted() != 1 {
 		t.Errorf("POST /v1/restart came %d times, want once", s.restarted())
 	}
 	if want := int(ensureWait / (50 * time.Millisecond)); clock.sleeps() != want {
 		t.Errorf("asked again %d times, want %d", clock.sleeps(), want)
+	}
+}
+
+// A restart can't help when launchd runs another wisp: it would bring back
+// the same build. Ensure says so at once, as wisp daemon status does.
+func TestEnsureLeavesADaemonLaunchdRunsForAnotherWisp(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		program func() (string, error)
+		want    string // the program SkewAdvice is given
+	}{
+		{"another wisp", func() (string, error) { return "/elsewhere/wisp", nil }, "/elsewhere/wisp"},
+		{"not loaded", func() (string, error) { return "", nil }, ""},
+		{"launchd unknown", func() (string, error) { return "", errors.New("no launchctl") }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &daemonStub{build: "old", onRestart: func(s *daemonStub) { s.setBuild("new") }}
+			p := clienttest.Stub(t, s)
+			clock := newClock()
+			var kick, restart counter
+			l := launcher(&kick, &restart, "")
+			l.Program = tc.program
+			_, err := client.New(p.Socket, client.WithBuild("new"), client.WithClock(clock)).
+				Ensure(context.Background(), l, ensureWait)
+			var stale *client.StaleError
+			if !errors.As(err, &stale) || errors.Is(err, client.ErrUnavailable) {
+				t.Fatalf("err = %v, want a *StaleError", err)
+			}
+			if want := stale.Skew.Summary() + "; " + client.SkewAdvice(tc.want, self); err.Error() != want {
+				t.Errorf("err = %q, want %q", err, want)
+			}
+			if s.restarted() != 0 || restart.count() != 0 || kick.count() != 0 || clock.sleeps() != 0 {
+				t.Errorf("restart requests %d, launchctl restarts %d, kicks %d, sleeps %d; want none",
+					s.restarted(), restart.count(), kick.count(), clock.sleeps())
+			}
+		})
+	}
+}
+
+func TestEnsureEndsWhenTheCallersContextEnds(t *testing.T) {
+	p := clienttest.Paths(t)
+	clock := newClock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clock.onSleep = func(n int) {
+		if n == 3 {
+			cancel()
+		}
+	}
+	var kick, restart counter
+	_, err := client.New(p.Socket, client.WithClock(clock)).Ensure(ctx, launcher(&kick, &restart, self), ensureWait)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if clock.sleeps() != 3 {
+		t.Errorf("slept %d times, want 3: it stops once ctx ends", clock.sleeps())
 	}
 }

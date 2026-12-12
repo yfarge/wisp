@@ -2,8 +2,10 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,9 +14,11 @@ import (
 	"time"
 
 	"wisp/lib/client"
+	"wisp/lib/client/clienttest"
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/launchd/launchdtest"
+	"wisp/lib/wire"
 )
 
 // kicks counts the calls to a kick or restart these tests hand to reach.
@@ -37,9 +41,118 @@ func (k *kicks) count() int {
 	return k.n
 }
 
-// testReach is reach for a wispd in p, with kick and restart counted.
+// testSelf is the wisp these tests' commands are.
+const testSelf = "/opt/wisp/bin/wisp"
+
+// testReach is reach for a wispd in p, with kick and restart counted, and
+// launchd running testSelf.
 func testReach(p client.Paths, kick, restart *kicks) reach {
-	return reach{paths: p, kick: kick.kick, restart: restart.kick, wait: 200 * time.Millisecond}
+	return reach{
+		paths: p,
+		launch: client.Launcher{
+			Kick:    kick.kick,
+			Restart: restart.kick,
+			Program: func() (string, error) { return testSelf, nil },
+			Self:    testSelf,
+		},
+		wait: 200 * time.Millisecond,
+	}
+}
+
+// oldWispd answers version with build old, and counts POST /v1/restart,
+// after which it answers with newBuild ("" keeps it on old).
+type oldWispd struct {
+	mu       sync.Mutex
+	build    string
+	newBuild string
+	restarts int
+}
+
+func (o *oldWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	switch {
+	case r.URL.Path == wire.PathVersion:
+		_ = json.NewEncoder(w).Encode(wire.Version{Build: o.build, API: wire.API, MinAPI: wire.MinAPI, PID: 7})
+	case r.Method == http.MethodPost && r.URL.Path == wire.PathRestart:
+		o.restarts++
+		if o.newBuild != "" {
+			o.build = o.newBuild
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte("{}\n"))
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(wire.Error{Code: wire.CodeNotFound, Message: "no route"})
+	}
+}
+
+func (o *oldWispd) restarted() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.restarts
+}
+
+// reachThroughFakeLaunchd is testReach, but what launchd runs comes from the
+// fake launchctl's print, as daemon reads it.
+func reachThroughFakeLaunchd(t *testing.T, p client.Paths, kick, restart *kicks, program string) (reach, *launchdtest.Fake) {
+	t.Helper()
+	f := launchdtest.NewFake(t)
+	f.Answer("print", loadedPrint(program, 99), 0)
+	r := testReach(p, kick, restart)
+	r.launch.Program = launchdProgram(os.Getuid())
+	return r, f
+}
+
+// A wispd of another build that launchd runs from another wisp would come
+// back on the same build: the command fails at once, as daemon status says.
+func TestDaemonOfAnotherBuildRunFromAnotherWispFailsAtOnce(t *testing.T) {
+	old := &oldWispd{build: "old", newBuild: wire.ThisBuild()}
+	p := clienttest.Stub(t, old)
+	var kick, restart kicks
+	r, f := reachThroughFakeLaunchd(t, p, &kick, &restart, "/elsewhere/wisp")
+
+	_, err := r.daemon(context.Background())
+	skew := &client.SkewError{ClientBuild: wire.ThisBuild(), DaemonBuild: "old", ClientAPI: wire.API, DaemonMinAPI: wire.MinAPI, DaemonAPI: wire.API}
+	want := skew.Summary() + "; " + client.SkewAdvice("/elsewhere/wisp", testSelf)
+	if errs.CodeOf(err) != errs.Internal || err == nil || err.Error() != want {
+		t.Fatalf("err = %v (code %q), want internal %q", err, errs.CodeOf(err), want)
+	}
+	if old.restarted() != 0 || restart.count() != 0 || kick.count() != 0 || f.Kicked() != 0 {
+		t.Errorf("restart requests %d, launchctl restarts %d, kicks %d, kickstarts %d; want none",
+			old.restarted(), restart.count(), kick.count(), f.Kicked())
+	}
+}
+
+func TestDaemonOfAnotherBuildRunFromThisWispIsRestarted(t *testing.T) {
+	old := &oldWispd{build: "old", newBuild: wire.ThisBuild()}
+	p := clienttest.Stub(t, old)
+	var kick, restart kicks
+	r, _ := reachThroughFakeLaunchd(t, p, &kick, &restart, testSelf)
+
+	if _, err := r.daemon(context.Background()); err != nil {
+		t.Fatalf("daemon = %v, want the restarted wispd", err)
+	}
+	if old.restarted() != 1 {
+		t.Errorf("POST /v1/restart came %d times, want 1", old.restarted())
+	}
+}
+
+// A restarted wispd still on the old build answers: the error says so, not
+// that wispd isn't answering.
+func TestDaemonStillOnAnotherBuildAfterTheRestartSaysSo(t *testing.T) {
+	old := &oldWispd{build: "old"}
+	p := clienttest.Stub(t, old)
+	var kick, restart kicks
+	_, err := testReach(p, &kick, &restart).daemon(context.Background())
+	skew := &client.SkewError{ClientBuild: wire.ThisBuild(), DaemonBuild: "old", ClientAPI: wire.API, DaemonMinAPI: wire.MinAPI, DaemonAPI: wire.API}
+	want := skew.Summary() + "; " + client.SkewAdvice(testSelf, testSelf)
+	if errs.CodeOf(err) != errs.Internal || err == nil || err.Error() != want {
+		t.Fatalf("err = %v (code %q), want internal %q", err, errs.CodeOf(err), want)
+	}
+	if old.restarted() != 1 {
+		t.Errorf("POST /v1/restart came %d times, want 1", old.restarted())
+	}
 }
 
 // The test binary and the wisp it builds both report build devel (R1), so
@@ -130,7 +243,9 @@ func TestDaemonWithoutLaunchctlSaysStartIt(t *testing.T) {
 }
 
 func TestKickQuietlyKicksOncePerTwoSeconds(t *testing.T) {
-	_, p := daemonState(t)
+	t.Setenv("HOME", t.TempDir()) // a failure logs to hook.log, which must be the test's
+	state, p := daemonState(t)
+	t.Setenv("XDG_STATE_HOME", state)
 	var k kicks
 	t0 := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 	for _, at := range []time.Duration{0, 50 * time.Millisecond, 100 * time.Millisecond} {
