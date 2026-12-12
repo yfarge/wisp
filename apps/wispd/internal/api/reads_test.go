@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,6 +54,9 @@ const build = "b-test"
 // now is the daemon's clock in these tests.
 var now = time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 
+// socket is the tmux server the daemon's Session knows panes of: its own.
+const socket = "/tmp/tmux-test/default"
+
 // live is the one run owner the daemon's Alive says still runs.
 var live = run.Owner{PID: 100, Started: "Sat Dec 12 09:00:00 2026"}
 
@@ -64,7 +68,8 @@ type daemon struct {
 }
 
 // fixture seeds a store and starts wispd on it, with the clock at now, the
-// owner live alive and every other dead, and pane %1 in feat-x's session.
+// owner live alive and every other dead, and pane %1 of tmux server socket
+// in feat-x's session.
 // It has feat-x (backend, frontend), other (backend) and a record from
 // the old layout, backend/old, each with its folder on disk.
 func fixture(t *testing.T, seed ...func(st *sqlite.Store)) daemon {
@@ -118,8 +123,8 @@ func fixture(t *testing.T, seed ...func(st *sqlite.Store)) daemon {
 		PID:        os.Getpid(),
 		Now:        func() time.Time { return now },
 		Alive:      func(o run.Owner) (bool, error) { return o == live, nil },
-		Session: func(pane string) string {
-			if pane == "%1" {
+		Session: func(sock, pane string) string {
+			if sock == socket && pane == "%1" {
 				return "feat-x"
 			}
 			return ""
@@ -149,21 +154,27 @@ func fixture(t *testing.T, seed ...func(st *sqlite.Store)) daemon {
 	return d
 }
 
-// client is a client from cwd, in tmux pane pane ("" for none).
-func (d daemon) client(cwd, pane string) *client.Client {
+// client is a client from cwd, in tmux pane pane of server sock ("" for
+// outside tmux).
+func (d daemon) client(cwd, sock, pane string) *client.Client {
+	env := map[string]string{}
+	if sock != "" {
+		env["TMUX"], env["TMUX_PANE"] = sock+",123,0", pane
+	}
 	return client.New(d.paths.Socket, client.WithBuild(build), client.WithCwd(cwd),
-		client.WithEnv(func(k string) string {
-			if k == "TMUX_PANE" {
-				return pane
-			}
-			return ""
-		}))
+		client.WithEnv(func(k string) string { return env[k] }))
 }
 
-// get reads path from cwd into out.
-func (d daemon) get(t *testing.T, cwd, pane, path string, out any) error {
+// get reads path from cwd, outside tmux, into out.
+func (d daemon) get(t *testing.T, cwd, path string, out any) error {
 	t.Helper()
-	return d.client(cwd, pane).Do(context.Background(), 5*time.Second, http.MethodGet, path, nil, out)
+	return d.getIn(t, cwd, "", "", path, out)
+}
+
+// getIn reads path from cwd, in tmux pane pane of server sock, into out.
+func (d daemon) getIn(t *testing.T, cwd, sock, pane, path string, out any) error {
+	t.Helper()
+	return d.client(cwd, sock, pane).Do(context.Background(), 5*time.Second, http.MethodGet, path, nil, out)
 }
 
 // status is the status of GET path and its body.
@@ -203,7 +214,7 @@ func asJSON(t *testing.T, v any) string {
 func TestTasksListsEveryItem(t *testing.T) {
 	d := fixture(t)
 	var got wire.Tasks
-	if err := d.get(t, d.home, "", wire.PathTasks, &got); err != nil {
+	if err := d.get(t, d.home, wire.PathTasks, &got); err != nil {
 		t.Fatal(err)
 	}
 
@@ -237,6 +248,7 @@ func TestTaskResolvesByNameAddressAndCwd(t *testing.T) {
 	}{
 		{"by name", "feat-x", d.home, "", ""},
 		{"by address", "feat-x/backend", d.home, "", "backend"},
+		{"by an escaped address", url.PathEscape("feat-x/backend"), d.home, "", "backend"},
 		{"by cwd", "", filepath.Join(feat, "frontend", "lib"), "", ""},
 		{"by the pane's session", "", d.home, "%1", ""},
 		{"a bare repo in the task you're in", "backend", filepath.Join(feat, "frontend"), "", "backend"},
@@ -244,7 +256,7 @@ func TestTaskResolvesByNameAddressAndCwd(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got wire.TaskInfo
-			if err := d.get(t, tt.cwd, tt.pane, wire.PathTask+tt.ref, &got); err != nil {
+			if err := d.getIn(t, tt.cwd, socket, tt.pane, wire.PathTask+tt.ref, &got); err != nil {
 				t.Fatal(err)
 			}
 			if got.Task.Name != "feat-x" || len(got.Task.Repos) != 2 {
@@ -263,10 +275,38 @@ func TestTaskResolvesByNameAddressAndCwd(t *testing.T) {
 	}
 	// Outside every task, from a pane in no task's session, there's none.
 	var got wire.TaskInfo
-	err := d.get(t, d.home, "%2", wire.PathTask, &got)
+	err := d.getIn(t, d.home, socket, "%2", wire.PathTask, &got)
 	var we *wire.Error
 	if !errors.As(err, &we) || we.Code != wire.CodeNotFound || we.Message != "you're not in a task; name one" {
 		t.Errorf("from outside: %v", err)
+	}
+}
+
+// Pane ids repeat across tmux servers: a pane of another server than
+// wispd's has no session, and the folder alone decides.
+func TestAPaneOfAnotherTmuxServerHasNoSession(t *testing.T) {
+	d := fixture(t)
+	const other = "/tmp/tmux-test/other"
+	var got wire.TaskInfo
+	err := d.getIn(t, d.home, other, "%1", wire.PathTask, &got)
+	var we *wire.Error
+	if !errors.As(err, &we) || we.Code != wire.CodeNotFound || we.Message != "you're not in a task; name one" {
+		t.Errorf("from %%1 of another server, outside every task: %v", err)
+	}
+	if err := d.getIn(t, filepath.Join(d.tasksDir, "other", "backend"), other, "%1", wire.PathTask, &got); err != nil || got.Task.Name != "other" {
+		t.Errorf("from %%1 of another server, in other's folder: %q, %v; want other", got.Task.Name, err)
+	}
+	// A pane without TMUX is a stale copy: no session either.
+	c := client.New(d.paths.Socket, client.WithBuild(build), client.WithCwd(d.home),
+		client.WithEnv(func(k string) string {
+			if k == "TMUX_PANE" {
+				return "%1"
+			}
+			return ""
+		}))
+	err = c.Do(context.Background(), 5*time.Second, http.MethodGet, wire.PathTask, nil, &got)
+	if !errors.As(err, &we) || we.Code != wire.CodeNotFound {
+		t.Errorf("from TMUX_PANE %%1 with no TMUX: %v", err)
 	}
 }
 
@@ -336,13 +376,13 @@ func TestRunsListsUnfinishedAndAll(t *testing.T) {
 	d := fixture(t, withRuns(t))
 	id := func(n uint64) string { return qidtest.ID[qid.Run](n).DisplayID() }
 	var got wire.Runs
-	if err := d.get(t, d.home, "", wire.PathRuns, &got); err != nil {
+	if err := d.get(t, d.home, wire.PathRuns, &got); err != nil {
 		t.Fatal(err)
 	}
 	if g, w := fmt.Sprint(runIDs(got.Runs)), fmt.Sprint([]string{id(2) + " interrupted", id(1) + " running"}); g != w {
 		t.Errorf("GET %s: %s, want %s", wire.PathRuns, g, w)
 	}
-	if err := d.get(t, d.home, "", wire.PathRuns+"?all=1", &got); err != nil {
+	if err := d.get(t, d.home, wire.PathRuns+"?all=1", &got); err != nil {
 		t.Fatal(err)
 	}
 	if g, w := fmt.Sprint(runIDs(got.Runs)), fmt.Sprint([]string{id(3) + " completed", id(2) + " interrupted", id(1) + " running"}); g != w {
@@ -362,7 +402,7 @@ func TestRunByDisplayIDAndQid(t *testing.T) {
 	want := api.RunOf(r, false)
 	for _, ref := range []string{r.DisplayID, string(r.ID)} {
 		var got wire.Run
-		if err := d.get(t, d.home, "", wire.PathRun+ref, &got); err != nil {
+		if err := d.get(t, d.home, wire.PathRun+ref, &got); err != nil {
 			t.Fatalf("GET %s%s: %v", wire.PathRun, ref, err)
 		}
 		if g, w := asJSON(t, got), asJSON(t, want); g != w {
@@ -387,7 +427,7 @@ func TestARunWithADeadOwnerReadsInterrupted(t *testing.T) {
 	d := fixture(t, withRuns(t))
 	for n, want := range map[uint64]string{1: "running", 2: "interrupted", 3: "completed"} {
 		var got wire.Run
-		if err := d.get(t, d.home, "", wire.PathRun+qidtest.ID[qid.Run](n).DisplayID(), &got); err != nil {
+		if err := d.get(t, d.home, wire.PathRun+qidtest.ID[qid.Run](n).DisplayID(), &got); err != nil {
 			t.Fatal(err)
 		}
 		if got.State != want {

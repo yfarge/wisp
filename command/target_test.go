@@ -78,50 +78,40 @@ func TestTheOldLayoutGateNamesTheTarget(t *testing.T) {
 	}
 }
 
-// A lookup failure says what kind it is, and its text is unchanged.
-func TestTargetErrorsHaveCodes(t *testing.T) {
+// What the wrappers add to task.Resolve, whose own errors are tested in
+// domain-task: the old-layout gate, one worktree, and no name read from
+// the current folder, with no tmux session outside tmux.
+func TestTheWrappersErrorsHaveCodes(t *testing.T) {
 	f := newTargetFixture(t, map[string][]string{"a": {"backend"}, "two": {"backend", "frontend"}})
-	// "" names the task you're in; outside every task and any tmux
-	// session there is none.
 	t.Setenv("TMUX", "")
 	t.Setenv("TMUX_PANE", "")
+	t.Chdir(f.root)
 	tests := []struct {
 		name string
 		look func() error
 		code errs.Code
 		text string
 	}{
-		{"no such task", func() error { _, err := lookupTarget(f.st, f.cfg, "nosuch"); return err }, errs.NotFound, "no task called nosuch"},
-		{"no such worktree", func() error { _, err := lookupTarget(f.st, f.cfg, "a/nosuch"); return err }, errs.NotFound, "a has no nosuch worktree"},
-		{"no such task, slashed", func() error { _, err := lookupTarget(f.st, f.cfg, "nosuch/backend"); return err }, errs.NotFound, "no task called nosuch"},
-		{"not in a task", func() error { _, err := lookupTarget(f.st, f.cfg, ""); return err }, errs.NotFound, "you're not in a task; name one"},
-		{"old order", func() error { _, err := lookupTarget(f.st, f.cfg, "backend/a"); return err }, errs.Usage, "backend/a is the old order: use a/backend"},
 		{"old layout", func() error { _, err := lookupChange(f.st, f.cfg, "old"); return err }, errs.Conflict, "backend/old is in the old layout: run wisp migrate first"},
 		{"two worktrees", func() error { _, err := lookupWorktree(f.st, f.cfg, "two"); return err }, errs.Usage, "two has more than one worktree; name one, as two/backend"},
+		{"not in a task", func() error { _, err := lookupTarget(f.st, f.cfg, ""); return err }, errs.NotFound, "you're not in a task; name one"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { codeErr(t, tt.look(), tt.code, tt.text) })
 	}
 }
 
-// The bare-name lookups that depend on where you are, and on a bare name
-// shared by records from the old layout.
-func TestBareNameErrorsHaveCodes(t *testing.T) {
+// lookupTarget reads the current folder: no name is the task it's in,
+// and a bare repo is that task's worktree.
+func TestLookupTargetReadsTheCurrentFolder(t *testing.T) {
 	f := newTargetFixture(t, map[string][]string{"a": {"backend"}, "two": {"backend", "frontend"}})
 	t.Setenv("TMUX", "")
 	t.Setenv("TMUX_PANE", "")
-	for _, repo := range []string{"backend", "frontend"} {
-		w := &task.Worktree{Name: "dup", Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(f.cfg.OldRoot, repo, "dup"), CreatedAt: time.Now().UTC()}
-		if err := saveOldLayout(f.st)(w); err != nil {
-			t.Fatal(err)
-		}
+	t.Chdir(filepath.Join(f.cfg.TasksDir, "two", "frontend"))
+	if tg, err := lookupTarget(f.st, f.cfg, ""); err != nil || tg.Task.Name != "two" || tg.Worktree != nil {
+		t.Errorf("no name from two/frontend: %+v, %v; want two", tg, err)
 	}
-	look := func(cwd, arg string) error {
-		t.Chdir(cwd)
-		_, err := lookupTarget(f.st, f.cfg, arg)
-		return err
+	if tg, err := lookupTarget(f.st, f.cfg, "backend"); err != nil || tg.Name() != "two/backend" {
+		t.Errorf("backend from two/frontend: %+v, %v; want two/backend", tg, err)
 	}
-	codeErr(t, look(f.root, "dup"), errs.Usage, "dup is in more than one repo; use one of: backend/dup, frontend/dup")
-	codeErr(t, look(f.root, "frontend"), errs.NotFound, "you're not in a task; name one, as <task>/frontend")
-	codeErr(t, look(filepath.Join(f.cfg.TasksDir, "a", "backend"), "frontend"), errs.NotFound, "a has no frontend worktree")
 }

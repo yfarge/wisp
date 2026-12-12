@@ -21,7 +21,9 @@ type Deps struct {
 	Composer *view.Composer        // one for wispd's life, so its caches last
 	Now      func() time.Time
 	Alive    func(run.Owner) (bool, error) // whether a run's owner still runs
-	Session  func(tmuxPane string) string  // the pane's session; "" when none
+	// Session is the pane's session when the socket is wispd's own tmux
+	// server's; "" when it isn't, or there's none.
+	Session func(tmuxSocket, tmuxPane string) string
 }
 
 // Register adds the read routes: GET /v1/tasks, /v1/tasks/{ref},

@@ -64,11 +64,12 @@ type Options struct {
 	Now   func() time.Time
 	// Alive reports whether a run's owner still runs; compose.OwnerAlive
 	// when nil. Session is the tmux session a pane is in, "" for none;
-	// compose.PaneSession when nil. The reads use both: a run whose owner
-	// is gone reads as interrupted, and a caller outside every task is in
-	// its pane's session's.
+	// compose.PaneSession when nil, which answers only for a pane of
+	// wispd's own tmux server. The reads use both: a run whose owner is
+	// gone reads as interrupted, and a caller outside every task is in its
+	// pane's session's.
 	Alive   func(run.Owner) (bool, error)
-	Session func(tmuxPane string) string
+	Session func(tmuxSocket, tmuxPane string) string
 	Logf    func(format string, args ...any)
 	Ready   func() // tests: called once it serves
 }
@@ -277,7 +278,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	api.Register(srv, api.Deps{
 		Store:    st,
 		Config:   func() compose.Config { return cfg },
-		Composer: compose.Composer(st, cfg),
+		Composer: compose.Composer(st, cfg, opts.Logf),
 		Now:      opts.Now,
 		Alive:    opts.Alive,
 		Session:  opts.Session,

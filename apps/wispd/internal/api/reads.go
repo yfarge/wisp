@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"database/sql"
 	"net/http"
 	"slices"
 	"strings"
@@ -30,15 +32,16 @@ func (d Deps) tasks(w http.ResponseWriter, r *http.Request) {
 
 // task is GET /v1/tasks/{ref}: the Item of the task ref names, as wisp
 // info resolves it (task.Resolve), from the caller's Wisp-Cwd and, for no
-// ref, the session of its Wisp-Tmux-Pane. A ref holds a / for one
-// worktree, so it is the rest of the path, not a path value.
+// ref, the session of its Wisp-Tmux-Pane on its Wisp-Tmux-Socket. A ref
+// holds a / for one worktree, so it is the rest of the path, decoded, not
+// a path value.
 func (d Deps) task(w http.ResponseWriter, r *http.Request) {
 	ref := strings.TrimPrefix(r.URL.Path, wire.PathTask)
 	session := ""
 	if ev, ok := caller.FromContext(r.Context()); ok && ref == "" && ev.TmuxPane != "" {
-		session = d.Session(ev.TmuxPane)
+		session = d.Session(ev.TmuxSocket, ev.TmuxPane)
 	}
-	t, err := task.Resolve(d.Store.DB, d.Config().Task.TasksDir, ref, r.Header.Get(wire.HeaderCwd), session)
+	t, err := d.resolve(r.Context(), ref, r.Header.Get(wire.HeaderCwd), session)
 	if err != nil {
 		d.reply(w, nil, err)
 		return
@@ -58,6 +61,17 @@ func (d Deps) task(w http.ResponseWriter, r *http.Request) {
 		out.Worktree = string(t.Worktree.ID)
 	}
 	d.reply(w, out, nil)
+}
+
+// resolve is task.Resolve in one read-only transaction, so it reads the
+// database at one moment.
+func (d Deps) resolve(ctx context.Context, ref, cwd, session string) (task.Target, error) {
+	tx, err := d.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return task.Target{}, err
+	}
+	defer func() { _ = tx.Rollback() }() // nothing was written
+	return task.Resolve(tx, d.Config().Task.TasksDir, ref, cwd, session)
 }
 
 // items gathers every fact and assembles the items at Now.

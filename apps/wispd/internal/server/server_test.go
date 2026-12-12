@@ -303,7 +303,7 @@ func TestHandlersSeeTheCallersEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{wire.EnvAgent: tok, "TMUX_PANE": "%3"}
+	env := map[string]string{wire.EnvAgent: tok, "TMUX": "/tmp/tmux-501/default,1,0", "TMUX_PANE": "%3"}
 	c := client.New(socket, client.WithKind("cli"), client.WithEnv(func(k string) string { return env[k] }))
 	if err := c.Do(context.Background(), budget, http.MethodGet, "/v1/test", nil, nil); err != nil {
 		t.Fatal(err)
@@ -312,8 +312,8 @@ func TestHandlersSeeTheCallersEvidence(t *testing.T) {
 	if want := (caller.Peer{UID: os.Getuid(), PID: os.Getpid()}); ev.Peer != want {
 		t.Errorf("Peer = %+v, want %+v", ev.Peer, want)
 	}
-	if ev.Client != "cli" || ev.TmuxPane != "%3" {
-		t.Errorf("Client, TmuxPane = %q, %q; want cli, %%3", ev.Client, ev.TmuxPane)
+	if ev.Client != "cli" || ev.TmuxPane != "%3" || ev.TmuxSocket != "/tmp/tmux-501/default" {
+		t.Errorf("Client, TmuxPane, TmuxSocket = %q, %q, %q; want cli, %%3, /tmp/tmux-501/default", ev.Client, ev.TmuxPane, ev.TmuxSocket)
 	}
 	if ev.Token.AgentID != agent1 || !ev.Token.Matches(hash) {
 		t.Errorf("Token = %v, want agent-1 matching its hash", ev.Token)

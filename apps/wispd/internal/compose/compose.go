@@ -8,6 +8,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"wisp/config"
 	"wisp/lib/domain-orchestration/view"
@@ -61,25 +62,44 @@ func Open(path string, logf func(string, ...any)) (*sqlite.Store, error) {
 
 // Composer is the composer wispd keeps for its life, so its caches last:
 // over st, with the tasks' folders in cfg's tasks folder. A tmux error
-// reads as nothing running, as it does for wisp list.
-func Composer(st *sqlite.Store, cfg Config) *view.Composer {
-	return view.New(st, cfg.Task.TasksDir)
+// reads as nothing running, as it does for wisp list, and goes to logf
+// once for each change of its text: a lasting one isn't logged on every
+// read.
+func Composer(st *sqlite.Store, cfg Config, logf func(string, ...any)) *view.Composer {
+	c := view.New(st, cfg.Task.TasksDir)
+	var mu sync.Mutex
+	last := ""
+	c.Report = func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if msg := err.Error(); msg != last {
+			last = msg
+			logf("tmux failed; tasks read as not running: %s", msg)
+		}
+	}
+	return c
 }
 
 // OwnerAlive reports whether a run's owner still runs: its pid, started
 // when the run says (process.Alive). A run with no owner has none.
 func OwnerAlive(o run.Owner) (bool, error) { return process.Alive(o.PID, o.Started) }
 
-// PaneSession is the tmux session pane is in, "" for no pane or one tmux
-// doesn't know. It asks tmux for the session's name only: wispd never
-// reads wisp's tmux tags (@ws_session, @ws_pane).
-func PaneSession(pane string) string {
-	if pane == "" {
+// PaneSession is the tmux session pane is in, when socket is the server
+// wispd's tmux talks to: pane ids repeat across servers. It is "" for no
+// pane, a pane of another server, or one tmux doesn't know. It asks tmux
+// for the server's socket and the session's name only: wispd never reads
+// wisp's tmux tags (@ws_session, @ws_pane).
+func PaneSession(socket, pane string) string {
+	if socket == "" || pane == "" {
 		return ""
 	}
-	s, err := tmux.DisplayMessage(pane, "#{session_name}")
+	out, err := tmux.DisplayMessage(pane, "#{socket_path}\t#{session_name}")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(s)
+	theirs, session, ok := strings.Cut(strings.TrimSpace(out), "\t")
+	if !ok || theirs != socket {
+		return ""
+	}
+	return session
 }

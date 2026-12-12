@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -17,16 +18,21 @@ import (
 // worktree in it (task.Target).
 type target = task.Target
 
-// lookupTarget resolves a command's argument (task.Resolve). With none,
-// it's the task you're in: by the current folder, else by the tmux
-// session you're in.
+// lookupTarget resolves a command's argument (task.Resolve), in one
+// read-only transaction. With none, it's the task you're in: by the
+// current folder, else by the tmux session you're in.
 func lookupTarget(st *sqlite.Store, cfg *config.Config, arg string) (target, error) {
 	cwd, _ := os.Getwd()
 	session := ""
 	if arg == "" {
 		session = tmux.CurrentSession()
 	}
-	return task.Resolve(st.DB, cfg.TasksDir, arg, cwd, session)
+	tx, err := st.DB.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return target{}, err
+	}
+	defer func() { _ = tx.Rollback() }() // nothing was written
+	return task.Resolve(tx, cfg.TasksDir, arg, cwd, session)
 }
 
 // refuseOldLayout is the gate for the commands that change things: a

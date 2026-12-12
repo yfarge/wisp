@@ -51,7 +51,7 @@ func TestEveryRequestCarriesTheBuildAPIClientAndAgentHeaders(t *testing.T) {
 		mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
-	env := map[string]string{wire.EnvAgent: "wa1.a.tok", "TMUX_PANE": "%7"}
+	env := map[string]string{wire.EnvAgent: "wa1.a.tok", "TMUX": "/tmp/tmux-501/default,123,0", "TMUX_PANE": "%7"}
 	c := client.New(p.Socket, client.WithBuild("b1"), client.WithKind("hook"), client.WithAPI(1),
 		client.WithEnv(func(k string) string { return env[k] }))
 	if _, err := c.Health(context.Background(), time.Second); err != nil {
@@ -65,24 +65,37 @@ func TestEveryRequestCarriesTheBuildAPIClientAndAgentHeaders(t *testing.T) {
 	if _, err := bare.Health(context.Background(), time.Second); err != nil {
 		t.Fatal(err)
 	}
+	// A TMUX_PANE without TMUX is no pane: outside tmux it is a stale copy.
+	stale := client.New(p.Socket, client.WithEnv(func(k string) string {
+		if k == "TMUX_PANE" {
+			return "%7"
+		}
+		return ""
+	}))
+	if _, err := stale.Health(context.Background(), time.Second); err != nil {
+		t.Fatal(err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seen) != 3 {
-		t.Fatalf("saw %d requests, want 3", len(seen))
+	if len(seen) != 4 {
+		t.Fatalf("saw %d requests, want 4", len(seen))
 	}
 	for i, hd := range seen[:2] {
 		for k, want := range map[string]string{
 			wire.HeaderBuild: "b1", wire.HeaderAPI: "1", wire.HeaderClient: "hook",
-			wire.HeaderAgent: "wa1.a.tok", wire.HeaderTmuxPane: "%7",
+			wire.HeaderAgent: "wa1.a.tok", wire.HeaderTmuxPane: "%7", wire.HeaderTmuxSocket: "/tmp/tmux-501/default",
 		} {
 			if got := hd.Get(k); got != want {
 				t.Errorf("request %d: %s = %q, want %q", i, k, got, want)
 			}
 		}
 	}
-	for _, k := range []string{wire.HeaderAgent, wire.HeaderTmuxPane} {
+	for _, k := range []string{wire.HeaderAgent, wire.HeaderTmuxPane, wire.HeaderTmuxSocket} {
 		if _, ok := seen[2][k]; ok {
 			t.Errorf("%s is set with nothing in the environment", k)
+		}
+		if _, ok := seen[3][k]; ok {
+			t.Errorf("%s is set with TMUX_PANE but no TMUX", k)
 		}
 	}
 	if got := seen[2].Get(wire.HeaderBuild); got != wire.ThisBuild() {

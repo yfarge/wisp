@@ -9,9 +9,12 @@
 //
 // It serves reads (internal/api): GET /v1/tasks, every task's item as
 // view.Assemble gives it; GET /v1/tasks/{ref}, the task a command's
-// argument names (task.Resolve, with the caller's Wisp-Cwd and the tmux
-// session of its Wisp-Tmux-Pane); GET /v1/runs (?all=1 for the ended ones
-// too) and GET /v1/runs/{id}, where a run whose owner is gone reads as
-// interrupted. A failure answers as wire.Error with its errs code, and a
-// read that finds the database damaged gives the recovery steps.
+// argument names (task.Resolve, in one read-only transaction, with the
+// caller's Wisp-Cwd and the tmux session of its Wisp-Tmux-Pane, asked only
+// when its Wisp-Tmux-Socket is wispd's own tmux server); GET /v1/runs
+// (?all=1 for the ended ones too) and GET /v1/runs/{id}, where a run whose
+// owner is gone reads as interrupted. A failure answers as wire.Error with
+// its errs code, and a read that finds the database damaged gives the
+// recovery steps. A tmux error while reading is logged once for each
+// change of its text.
 package wispd

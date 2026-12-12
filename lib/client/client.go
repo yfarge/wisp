@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,7 +35,7 @@ func WithBuild(build string) Option { return func(c *Client) { c.build = build }
 // WithKind sets the Wisp-Client header: cli, hook, router or picker.
 func WithKind(kind string) Option { return func(c *Client) { c.kind = kind } }
 
-// WithEnv sets where WISP_AGENT and TMUX_PANE come from. os.Getenv by default.
+// WithEnv sets where WISP_AGENT, TMUX and TMUX_PANE come from. os.Getenv by default.
 func WithEnv(getenv func(string) string) Option { return func(c *Client) { c.getenv = getenv } }
 
 // WithAPI sets the API the client speaks, for tests of an older or newer client.
@@ -161,8 +162,14 @@ func (c *Client) setHeaders(req *http.Request) {
 	if agent := c.getenv(wire.EnvAgent); agent != "" {
 		req.Header.Set(wire.HeaderAgent, agent)
 	}
-	if pane := c.getenv("TMUX_PANE"); pane != "" {
-		req.Header.Set(wire.HeaderTmuxPane, pane)
+	// Inside tmux only: a TMUX_PANE without TMUX is a stale copy. The
+	// server's socket goes with the pane, whose id another server reuses.
+	if tm := c.getenv("TMUX"); tm != "" {
+		socket, _, _ := strings.Cut(tm, ",")
+		req.Header.Set(wire.HeaderTmuxSocket, socket)
+		if pane := c.getenv("TMUX_PANE"); pane != "" {
+			req.Header.Set(wire.HeaderTmuxPane, pane)
+		}
 	}
 }
 

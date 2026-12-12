@@ -24,8 +24,9 @@ func TestEvidenceFromRequest(t *testing.T) {
 		r.Header.Set(wire.HeaderAgent, tok)
 		r.Header.Set(wire.HeaderClient, "hook")
 		r.Header.Set(wire.HeaderTmuxPane, "%7")
+		r.Header.Set(wire.HeaderTmuxSocket, "/tmp/tmux-501/default")
 		ev := caller.FromRequest(r, peer)
-		if ev.Peer != peer || ev.Client != "hook" || ev.TmuxPane != "%7" {
+		if ev.Peer != peer || ev.Client != "hook" || ev.TmuxPane != "%7" || ev.TmuxSocket != "/tmp/tmux-501/default" {
 			t.Fatalf("FromRequest = %+v", ev)
 		}
 		if !ev.Token.Sent || !ev.Token.WellFormed || ev.Token.AgentID != agent1 || !ev.Token.Matches(hash) {
@@ -44,7 +45,7 @@ func TestEvidenceFromRequest(t *testing.T) {
 
 	t.Run("no token", func(t *testing.T) {
 		ev := caller.FromRequest(httptest.NewRequest("GET", wire.PathHealth, nil), peer)
-		if ev.Token.Sent || ev.Token.WellFormed || ev.Token.AgentID != "" || ev.Client != "" || ev.TmuxPane != "" {
+		if ev.Token.Sent || ev.Token.WellFormed || ev.Token.AgentID != "" || ev.Client != "" || ev.TmuxPane != "" || ev.TmuxSocket != "" {
 			t.Fatalf("FromRequest = %+v, want nothing but the peer", ev)
 		}
 	})
