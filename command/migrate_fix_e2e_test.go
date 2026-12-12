@@ -349,3 +349,37 @@ func TestMigrateStoppedDuringATasksChecksStartsNoRun(t *testing.T) {
 		t.Error("the task moved")
 	}
 }
+
+// A Ctrl-C reaches the git and lsof wisp migrate runs to check a task,
+// which then fail: that is the Ctrl-C, not a failed check, so the migrate
+// stops and leaves the run cut short as it was, rather than undo it for
+// that check.
+func TestMigrateStoppedWhileACheckFailsLeavesTheRunAsItWas(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	old := s.oldLone("backend", "feat")
+	s.at19(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
+	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := s.store() // migration 20 runs here
+	defer st.Close()
+	os.RemoveAll(s.path("src/backend/.git/worktrees/feat")) // the repo check fails
+	steps, err := migratePlan(st, cfg, func(*task.Worktree) []string { return nil })
+	if err != nil || len(steps) != 1 || steps[0].Run == nil {
+		t.Fatalf("plan: %+v, %v", steps, err)
+	}
+
+	err = migrateTask(st, cfg, steps[0], func() bool { return true }) // a Ctrl-C came
+
+	if !errors.Is(err, errMigrateStopped) {
+		t.Errorf("migrateTask: %v, want it stopped", err)
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'migrate'"); got != "parked" {
+		t.Errorf("the converted run is %q, want it left parked", got)
+	}
+	if !exists(old) {
+		t.Error("the worktree moved")
+	}
+}

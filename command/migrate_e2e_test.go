@@ -322,6 +322,83 @@ func (s *sandbox) killMigrateAt(step string) {
 	}
 }
 
+// A Ctrl-C while wisp migrate moves its first task undoes that task's
+// run (its folder goes back, git is told, its session starts again) and
+// stops the migrate there: the second task waits for the next run.
+func TestMigrateCtrlCUndoesTheTaskInHandAndStops(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	feat := s.oldLone("backend", "feat")
+	other := s.oldLone("backend", "other")
+	s.oldSession("backend/feat", feat)
+	if out, err := s.wisp(s.home, "snapshot"); err != nil {
+		t.Fatalf("wisp snapshot: %v\n%s", err, out)
+	}
+
+	w := s.start([]string{pauseMigrate("move")}, "migrate", "--yes")
+	pause := s.waitForPause()
+	w.signal(os.Interrupt) // wisp's own pid
+	os.Remove(pause)
+	out, code := w.wait()
+
+	if code != 1 || !strings.Contains(out, "wisp: stopped; run wisp migrate again to move the rest") {
+		t.Errorf("exit %d, want 1 saying it stopped:\n%s", code, out)
+	}
+	if !exists(feat) || !s.hasRecord(feat) || exists(s.path("worktrees/feat")) {
+		t.Errorf("feat isn't back where it was:\n%s", out)
+	}
+	if list := s.gitWorktrees("backend"); !strings.Contains(list, "worktree "+feat+"\n") || strings.Contains(list, "prunable") {
+		t.Errorf("git doesn't have feat at its old place:\n%s", list)
+	}
+	if !s.hasSession("backend/feat") {
+		t.Errorf("feat's session isn't running again:\n%s", s.tmux("list-sessions"))
+	}
+	if got := s.query("SELECT group_concat(task || ' ' || state) FROM workflow_run WHERE workflow = 'migrate'"); got != "backend/feat cancelled" {
+		t.Errorf("the migrate runs are %q, want feat's alone, cancelled", got)
+	}
+	if !exists(other) || !s.hasRecord(other) {
+		t.Error("other moved")
+	}
+}
+
+// A hang-up while wisp migrate moves a task lets its run go, unfinished
+// and owned by nobody, and stops the migrate: the next wisp migrate
+// finishes the run, under the name it started with.
+func TestMigrateHangUpLeavesTheRunForTheNextMigrate(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	feat := s.oldLone("backend", "feat")
+	other := s.oldLone("backend", "other")
+
+	w := s.start([]string{pauseMigrate("move")}, "migrate", "--yes", "--name", "backend/feat=feat-b")
+	pause := s.waitForPause()
+	w.signal(syscall.SIGHUP) // wisp's own pid
+	os.Remove(pause)
+	out, code := w.wait()
+
+	if code != 1 || !strings.Contains(out, "wisp: stopped; run wisp migrate again to move the rest") {
+		t.Errorf("exit %d, want 1 saying it stopped:\n%s", code, out)
+	}
+	if got := s.query("SELECT state || ' ' || ifnull(owner_pid, 'none') FROM workflow_run WHERE workflow = 'migrate'"); got != "running none" {
+		t.Fatalf("the run is %q, want running with no owner", got)
+	}
+	if !exists(other) {
+		t.Error("other moved")
+	}
+
+	again := s.migrate("--yes")
+
+	if wt := s.path("worktrees/feat-b/backend"); !s.hasRecord(wt) || exists(feat) {
+		t.Errorf("feat wasn't moved as feat-b:\n%s", again)
+	}
+	if !s.hasRecord(s.path("worktrees/other/backend")) {
+		t.Errorf("other wasn't moved:\n%s", again)
+	}
+	if got := s.query("SELECT group_concat(state) FROM workflow_run WHERE workflow = 'migrate' AND ended_at IS NULL"); got != "" {
+		t.Errorf("a migrate run is still %s", got)
+	}
+}
+
 // migratedOnce checks that wisp migrate finished its run, recorded the
 // move once, and that running it again finds nothing.
 func (s *sandbox) migratedOnce(task string) {

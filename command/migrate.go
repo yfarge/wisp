@@ -200,7 +200,11 @@ func RunMigrate(args []string) error {
 	}
 	// Last: it stops the session this runs in.
 	if ownStep != nil {
-		if err := handOffMigrate(st, cfg, *ownStep); err != nil {
+		err := handOffMigrate(st, cfg, *ownStep, stopped)
+		if errors.Is(err, errMigrateStopped) {
+			return migrateStopped()
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -696,6 +700,11 @@ func migrateTask(st *sqlite.Store, cfg *config.Config, s migrateStep, stopped fu
 	sessionRan := false
 	if !s.Finish {
 		session, err := migrateReady(st, s)
+		if err != nil && stopped() {
+			// A Ctrl-C reaches the git and lsof the checks run too: their
+			// failure is the Ctrl-C's, not a failed check to undo for.
+			return errMigrateStopped
+		}
 		if err != nil {
 			return cancelCutShort(ctx, e, s, err)
 		}
@@ -706,6 +715,12 @@ func migrateTask(st *sqlite.Store, cfg *config.Config, s migrateStep, stopped fu
 		return errMigrateStopped
 	}
 	r := s.Run
+	// A Ctrl-C from here until runForeground relays signals to the run
+	// (its signal.Notify) reaches only wisp migrate's own channel: the run
+	// isn't cancelled, and goes on to the end, and the migrate stops after
+	// it, before the next task. The window is a database write long, and
+	// missing it costs nothing: the task moves whole, as it would have a
+	// moment earlier, and nothing is left half done.
 	if r == nil {
 		started, err := startRun(ctx, st, cfg, by, migrateBegin(s, sessionRan, nil))
 		if err != nil {
@@ -942,9 +957,13 @@ func ownTaskID(st *sqlite.Store) task.ID {
 // here first (migrateReady). A new run switches this terminal away first,
 // and its rebuild switches it back once the session runs again; a run cut
 // short whose stop is still to do switches away the terminals on the
-// session itself.
-func handOffMigrate(st *sqlite.Store, cfg *config.Config, s migrateStep) error {
+// session itself. A Ctrl-C while its checks run (stopped) stops it
+// before anything starts (errMigrateStopped).
+func handOffMigrate(st *sqlite.Store, cfg *config.Config, s migrateStep, stopped func() bool) error {
 	session, err := migrateReady(st, s)
+	if stopped() {
+		return errMigrateStopped // a Ctrl-C while it checked: nothing started
+	}
 	if err != nil {
 		return err
 	}
