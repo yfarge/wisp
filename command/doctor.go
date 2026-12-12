@@ -16,18 +16,14 @@ import (
 	"wisp/lib/wire"
 )
 
-const (
-	doctorUsage   = "usage: wisp doctor"
-	doctorLogTail = 20              // log lines doctor shows for a wispd that doesn't answer
-	doctorRead    = 2 * time.Second // how long doctor waits for wispd's runs
-)
+const doctorUsage = "usage: wisp doctor"
 
 // RunDoctor handles `wisp doctor`: what wispd knows. doctorMain has already
 // said what it found, so a failure is quiet.
 func RunDoctor(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if doctorMain(ctx, args, os.Stdout, os.Stderr) != 0 {
+	if doctorMain(ctx, args, os.Stdout, os.Stderr, time.Now) != 0 {
 		return errs.Quiet(errs.Internal)
 	}
 	return nil
@@ -37,7 +33,7 @@ func RunDoctor(args []string) error {
 // state, the spool's counts, and the parked and interrupted runs. It uses
 // Check, which never kicks launchd, so a wispd that is down is reported and
 // not started. It returns 1 when wispd doesn't answer.
-func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	if len(args) != 0 {
 		fmt.Fprintln(stderr, doctorUsage)
 		return 1
@@ -56,7 +52,7 @@ func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if answered {
 		up := "?"
 		if !v.Started.IsZero() {
-			up = time.Since(v.Started).Round(time.Second).String()
+			up = now().Sub(v.Started).Round(time.Second).String()
 		}
 		fmt.Fprintf(stdout, "wispd %s, pid %d, up %s\n", v.Build, v.PID, up)
 		if v.Build != c.Build() {
@@ -68,29 +64,36 @@ func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer) in
 
 	st, stErr := launchd.Status(s.uid, launchd.Label)
 	fmt.Fprintf(stdout, "launchd: %s\n", launchdSummary(st, stErr))
+	// Not all good: launchd has no running or loaded agent to restart wispd.
+	problems := stErr != nil || !st.Loaded
 
 	if n, ok, err := spoolCounts(s.paths.Spool); err != nil {
+		problems = true
 		fmt.Fprintf(stdout, "spool:   %v\n", err)
 	} else if ok {
+		problems = problems || n.Bad > 0
 		fmt.Fprintf(stdout, "spool:   %d waiting, %d being written, %d bad (%s)\n", n.New, n.Tmp, n.Bad, s.paths.Spool)
 	} else {
 		fmt.Fprintf(stdout, "spool:   none yet (%s)\n", s.paths.Spool)
 	}
 
 	if !answered {
-		fmt.Fprintf(stdout, "\nlast %d lines of %s:\n", doctorLogTail, s.paths.Log)
-		printLogTail(stdout, s.paths.Log, doctorLogTail)
+		// As daemon status: its log tail length.
+		fmt.Fprintf(stdout, "\nlast %d lines of %s:\n", statusLogTail, s.paths.Log)
+		printLogTail(stdout, s.paths.Log, statusLogTail)
 		return 1
 	}
 
+	// The skew and its fix come before the read: a wispd that can't serve
+	// this wisp refuses it.
+	if skew != nil {
+		problems = true
+		fmt.Fprintf(stdout, "warning: %s; %s\n", skew.Summary(), client.SkewAdvice(st.Program, selfPath()))
+	}
 	var d wire.Doctor
-	if err := c.Do(ctx, doctorRead, "GET", wire.PathDoctor, nil, &d); err != nil {
+	if err := c.Do(ctx, readBudget, "GET", wire.PathDoctor, nil, &d); err != nil {
 		fmt.Fprintf(stdout, "runs:    can't read them from wispd: %v\n", err)
 		return 1
-	}
-	problems := skew != nil
-	if skew != nil {
-		fmt.Fprintf(stdout, "warning: %s\n", skew.Summary())
 	}
 	for _, r := range d.Parked {
 		problems = true

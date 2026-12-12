@@ -261,13 +261,12 @@ func Run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 
-	startedAt := opts.Now()
 	asked := make(chan string, 1) // why a client asked wispd to restart
 	srv := server.New(server.Config{
 		Build:   opts.Build,
 		UID:     opts.UID,
 		PID:     opts.PID,
-		Started: startedAt,
+		Started: opts.Now(),
 		Exe:     opts.Exe,
 		Logf:    opts.Logf,
 		Restart: func(pid int) {
@@ -284,11 +283,8 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Now:      opts.Now,
 		Alive:    opts.Alive,
 		Session:  opts.Session,
-		Version: wire.Version{
-			Build: opts.Build, API: wire.API, MinAPI: wire.MinAPI,
-			PID: opts.PID, Started: startedAt, Exe: opts.Exe,
-		},
-		Schema: sqlite.Schema(),
+		Version:  srv.Version(),
+		Schema:   sqlite.Schema(),
 	})
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()

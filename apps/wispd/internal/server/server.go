@@ -104,14 +104,19 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, wire.Version{
+	writeJSON(w, http.StatusOK, s.Version())
+}
+
+// Version is what GET /v1/version answers, and /v1/doctor reports.
+func (s *Server) Version() wire.Version {
+	return wire.Version{
 		Build:   s.cfg.Build,
 		API:     wire.API,
 		MinAPI:  wire.MinAPI,
 		PID:     s.cfg.PID,
 		Started: s.cfg.Started,
 		Exe:     s.cfg.Exe,
-	})
+	}
 }
 
 // route sends the request to its handler, or answers 404 not_found. A path
