@@ -2,7 +2,7 @@
 
 Only coordination: the workflows behind each command, and the read composer.
 
-Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add` and `remove` run on the workflow engine (`domain-platform-workflow`); `migrate` is a workflow too, which wisp migrate doesn't run yet.
+Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add`, `remove` and `migrate` run on the workflow engine (`domain-platform-workflow`).
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 

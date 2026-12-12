@@ -35,21 +35,6 @@ UPDATE task SET about = sqlc.arg(about) WHERE id = sqlc.arg(id);
 -- name: RenameTask :exec
 UPDATE task SET name = sqlc.arg(name), folder = sqlc.arg(folder) WHERE id = sqlc.arg(id);
 
--- name: MigrateTask :exec
-UPDATE task SET name = sqlc.arg(name), folder = sqlc.arg(folder), migrate_finish = 1 WHERE id = sqlc.arg(id);
-
--- name: MigrateState :one
-SELECT migrate_rebuild, migrate_finish, migrate_name FROM task WHERE id = sqlc.arg(id);
-
--- name: SetMigrateName :exec
-UPDATE task SET migrate_name = sqlc.arg(migrate_name) WHERE id = sqlc.arg(id);
-
--- name: SetMigrateRebuild :exec
-UPDATE task SET migrate_rebuild = 1 WHERE id = sqlc.arg(id);
-
--- name: FinishMigrate :exec
-UPDATE task SET migrate_rebuild = 0, migrate_finish = 0, migrate_name = NULL WHERE id = sqlc.arg(id);
-
 -- name: DeleteTask :execrows
 DELETE FROM task WHERE id = sqlc.arg(id);
 

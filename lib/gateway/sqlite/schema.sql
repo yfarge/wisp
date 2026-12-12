@@ -94,9 +94,6 @@ CREATE TABLE "task" (
   name            TEXT NOT NULL UNIQUE,         -- ENG-3794, or backend/feat for an old-layout record
   folder          TEXT NOT NULL,                -- the task folder, or an old-layout record's worktree
   about           TEXT,
-  migrate_rebuild INTEGER NOT NULL DEFAULT 0,
-  migrate_finish  INTEGER NOT NULL DEFAULT 0,
-  migrate_name    TEXT,
   created_at      TEXT NOT NULL
 , parent_id TEXT REFERENCES task(id) ON DELETE SET NULL, done_reason TEXT, done_at TEXT);
 

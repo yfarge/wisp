@@ -18,7 +18,7 @@ func fromRow(r db.TasksRow) Task {
 
 // insertParams is a new task's row: its qid, that qid's display id, and the
 // time it was made, and its parent ("" for none). It has no outcome line
-// and no migrate progress yet.
+// yet.
 func insertParams(id ID, name, folder string, createdAt time.Time, parent ID) db.InsertTaskParams {
 	return db.InsertTaskParams{
 		ID: string(id), DisplayID: id.DisplayID(), Name: name, Folder: folder, CreatedAt: sqlite.Stamp(createdAt),
@@ -29,17 +29,6 @@ func insertParams(id ID, name, folder string, createdAt time.Time, parent ID) db
 // aboutParams sets a task's outcome line: empty is NULL.
 func aboutParams(id ID, about string) db.SetAboutParams {
 	return db.SetAboutParams{About: sqlite.NullText(about), ID: string(id)}
-}
-
-// migrateStateFromRow reads a task's migrate progress. A NULL migrate_name
-// reads as "".
-func migrateStateFromRow(r db.MigrateStateRow) MigrateState {
-	return MigrateState{Rebuild: r.MigrateRebuild, Finish: r.MigrateFinish, Name: sqlite.Text(r.MigrateName)}
-}
-
-// migrateNameParams records the name a task is moving under, as given (even empty).
-func migrateNameParams(id ID, name string) db.SetMigrateNameParams {
-	return db.SetMigrateNameParams{MigrateName: sqlite.Value(name), ID: string(id)}
 }
 
 // byIDParams reads the task with this id. An empty id is still a filter,

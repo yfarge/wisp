@@ -804,3 +804,47 @@ func TestAWorktreeTheProbesCantLookAtIsUnknown(t *testing.T) {
 		}
 	}
 }
+
+// ProgressOf reads what a migrate run has done, as wisp migrate plans
+// from it: its name, whether its records moved, and whether stop stopped
+// the session. A stop a probe found done stopped it only when the session
+// ran when the run started.
+func TestProgressOf(t *testing.T) {
+	in := func(sessionRan bool) json.RawMessage {
+		b, _ := json.Marshal(Input{TaskID: "qid::task:x", Name: "feat", SessionRan: sessionRan})
+		return b
+	}
+	acts := func(done int, stop string) []activity.Row {
+		var rows []activity.Row
+		for i, name := range []string{"stop", "move", "repair", "links", "records", "settings", "rebuild"} {
+			r := activity.Row{Seq: i + 1, Name: name, State: activity.Pending}
+			if i < done {
+				r.State = activity.Done
+			}
+			rows = append(rows, r)
+		}
+		if stop != "" {
+			rows[0].Output = json.RawMessage(stop)
+		}
+		return rows
+	}
+	for name, c := range map[string]struct {
+		r    run.Run
+		want Progress
+	}{
+		"nothing done":           {run.Run{Input: in(true), Activities: acts(0, "")}, Progress{Name: "feat"}},
+		"stopped":                {run.Run{Input: in(false), Activities: acts(1, `{"stopped":true}`)}, Progress{Name: "feat", Stopped: true}},
+		"stopped nothing":        {run.Run{Input: in(true), Activities: acts(1, `{"stopped":false}`)}, Progress{Name: "feat"}},
+		"probed, session ran":    {run.Run{Input: in(true), Activities: acts(1, "")}, Progress{Name: "feat", Stopped: true}},
+		"probed, session didn't": {run.Run{Input: in(false), Activities: acts(1, "")}, Progress{Name: "feat"}},
+		"records moved":          {run.Run{Input: in(false), Activities: acts(5, `{"stopped":true}`)}, Progress{Name: "feat", Moved: true, Stopped: true}},
+	} {
+		got, err := ProgressOf(c.r)
+		if err != nil || got != c.want {
+			t.Errorf("%s: ProgressOf = %+v, %v; want %+v", name, got, err, c.want)
+		}
+	}
+	if _, err := ProgressOf(run.Run{Input: json.RawMessage("nope")}); err == nil {
+		t.Error("ProgressOf of a run whose input isn't JSON gave no error")
+	}
+}

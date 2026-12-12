@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"encoding/json"
 
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
@@ -103,4 +104,38 @@ func Workflow(c Config, s Steps) run.Workflow {
 		"settings": settings(c, s),
 		"rebuild":  rebuild(s),
 	}}
+}
+
+// Progress is what a migrate run has done, as wisp migrate plans from it:
+// the name it moves the task under, whether the task's records moved
+// (records, the pivot, is done: only its settings and session are left),
+// and whether stop stopped the task's session, which rebuild starts again.
+type Progress struct {
+	Name           string
+	Moved, Stopped bool
+}
+
+// ProgressOf reads r's progress: r is a migrate run. A stop a probe found
+// done stopped the session only when it ran when the run started
+// (stopped).
+func ProgressOf(r run.Run) (Progress, error) {
+	in, err := inputOf(activity.Call{Input: r.Input})
+	if err != nil {
+		return Progress{}, err
+	}
+	p := Progress{Name: in.Name}
+	for _, a := range r.Activities {
+		if a.State != activity.Done {
+			continue
+		}
+		switch a.Name {
+		case "records":
+			p.Moved = true
+		case "stop":
+			if p.Stopped, _, err = stopped(activity.Call{Outputs: map[string]json.RawMessage{"stop": a.Output}}, in); err != nil {
+				return Progress{}, err
+			}
+		}
+	}
+	return p, nil
 }

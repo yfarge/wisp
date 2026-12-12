@@ -16,6 +16,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/migrate"
 	"wisp/lib/domain-orchestration/remove"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
@@ -47,10 +48,11 @@ func Hidden(name string) (func(args []string) error, bool) {
 	return f, ok
 }
 
-// workflows is the registry every command uses: add and remove, and from
-// Tasks 119, 120 and 121 migrate, archive and rename.
+// workflows is the registry every command uses: add, remove and migrate,
+// and from Tasks 120 and 121 archive and rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
-	ws := []run.Workflow{add.Workflow(addSteps(st, cfg)), remove.Workflow(removeSteps(st, cfg))}
+	ws := []run.Workflow{add.Workflow(addSteps(st, cfg)), remove.Workflow(removeSteps(st, cfg)),
+		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg))}
 	for _, w := range testWorkflows {
 		ws = append(ws, w(st, cfg))
 	}
@@ -227,22 +229,32 @@ func runsLog() string { return stateLog("runs.log") }
 // replaces so it never starts the test binary.
 var spawnRun = spawnDetached
 
-// handOff spawns `wisp _run <id> --detached` in a session of its own, with
-// the run's environment, its secrets and CLAUDECODE as ResumeEnv gives
-// them, its output appended to runs.log, and says which run goes on there
-// (Decision 26). It first releases the run, which this process owns from
-// Start, so the child may claim it. A run it fails to spawn reads as
+// handOff releases a run this process owns from Start, so the child may
+// claim it, runs it in a detached `wisp _run` (detach), and says which
+// run goes on there (Decision 26). A run it fails to spawn reads as
 // interrupted, and the next command finishes it. remove hands off, and
-// from Tasks 119 and 120 migrate and archive.
+// from Task 120 archive; migrate releases and detaches itself, as it
+// says what it moves in its own words.
 func handOff(e *run.Engine, r run.Run) error {
 	if err := e.Release(r.ID); err != nil {
 		return err
 	}
+	if err := detach(r); err != nil {
+		return err
+	}
+	fmt.Printf("wisp: finishing in the background: wisp workflow show %s (log: %s)\n", r.DisplayID, runsLog())
+	return nil
+}
+
+// detach spawns `wisp _run <id> --detached` in a session of its own, with
+// the run's environment, its secrets and CLAUDECODE as ResumeEnv gives
+// them, its output appended to runs.log. The run is free to claim: no
+// process owns it.
+func detach(r run.Run) error {
 	env := run.ResumeEnv(r.Env, os.Environ())
 	if err := spawnRun([]string{"_run", string(r.ID), "--detached"}, env, runsLog()); err != nil {
 		return errs.New(errs.Internal, "starting the %s of %s in the background: %w", r.Workflow, r.Task, err)
 	}
-	fmt.Printf("wisp: finishing in the background: wisp workflow show %s (log: %s)\n", r.DisplayID, runsLog())
 	return nil
 }
 
@@ -320,6 +332,16 @@ func RunRunner(args []string) error {
 	e, err := newEngine(st, cfg, os.Stderr)
 	if err != nil {
 		return err
+	}
+	if r.Workflow == migrate.Name {
+		// One migrate at a time (finding 32): a wisp migrate holds the
+		// lock until it returns, so the run of its own task, detached,
+		// waits for it, as does one wisp workflow resume finishes.
+		lock, err := migrateLock(true)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
 	}
 	if detached {
 		fmt.Printf("%s running %s of %s (run %s)\n", time.Now().Format(time.RFC3339), r.Workflow, r.Task, r.DisplayID)

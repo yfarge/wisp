@@ -38,7 +38,6 @@ var commandClass = map[string]string{
 	"workflow": scoped,
 
 	"migrate":       userOnly,
-	"_migrate":      userOnly,
 	"pick":          userOnly, // prefix + s runs it as you (--serve drops CLAUDECODE)
 	"jump":          userOnly, // prefix + N runs it as you (env -u CLAUDECODE)
 	"db":            userOnly,

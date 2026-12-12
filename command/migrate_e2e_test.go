@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -268,62 +269,243 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	}
 }
 
+// at19 puts the sandbox's database back as a build at migration 19 left
+// it, with migrate's three progress columns and no migration 20, then runs
+// sets, which set them. The next wisp opens it and runs migration 20,
+// which turns the progress into a parked migrate run (Decision 21).
+func (s *sandbox) at19(sets ...string) {
+	s.t.Helper()
+	st := s.store()
+	defer st.Close()
+	for _, q := range append([]string{
+		"ALTER TABLE task ADD COLUMN migrate_rebuild INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE task ADD COLUMN migrate_finish INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE task ADD COLUMN migrate_name TEXT",
+		"DELETE FROM migration WHERE id = 20",
+	}, sets...) {
+		if _, err := st.DB.Exec(q); err != nil {
+			s.t.Fatalf("%s: %v", q, err)
+		}
+	}
+}
+
+// converted checks that migration 20 converted the progress columns: it
+// kept wisp-before-20.db, and made a migrate run, which has its task's
+// display id (finding 31), and which wisp migrate finished.
+func (s *sandbox) converted() {
+	s.t.Helper()
+	if !exists(s.path("state/wisp/backups/wisp-before-20.db")) {
+		s.t.Error("migration 20 kept no wisp-before-20.db")
+	}
+	got := s.query("SELECT group_concat(r.state) FROM workflow_run r JOIN task t ON t.id = r.task_id WHERE r.display_id = t.display_id")
+	if got != "completed" {
+		s.t.Errorf("the converted runs are %q, want one, completed", got)
+	}
+}
+
+// pauseMigrate is the failpoint that pauses wisp migrate's run after this
+// step.
+func pauseMigrate(step string) string { return "WISP_FAIL_ACTIVITY=migrate/" + step + "=pause" }
+
+// killMigrateAt runs wisp migrate --yes until its run has done step, then
+// kills it (SIGKILL, by the pid this test started), as a crash would: the
+// run is left with an owner that no longer runs.
+func (s *sandbox) killMigrateAt(step string) {
+	s.t.Helper()
+	w := s.start([]string{pauseMigrate(step)}, "migrate", "--yes")
+	pause := s.waitForPause()
+	w.signal(syscall.SIGKILL)
+	w.wait()
+	os.Remove(pause)
+	if got := s.query("SELECT state || ' ' || (SELECT name FROM workflow_activity a WHERE a.run_id = r.id AND a.state = 'started') FROM workflow_run r WHERE workflow = 'migrate'"); got != "running "+step {
+		s.t.Fatalf("the killed migrate's run is %q, want running at %s", got, step)
+	}
+}
+
+// migratedOnce checks that wisp migrate finished its run, recorded the
+// move once, and that running it again finds nothing.
+func (s *sandbox) migratedOnce(task string) {
+	s.t.Helper()
+	if got := s.query("SELECT group_concat(state) FROM workflow_run WHERE workflow = 'migrate' AND ended_at IS NULL"); got != "" {
+		s.t.Errorf("a migrate run is still %s", got)
+	}
+	if got := s.events(eventlog.Migrated, task, ""); len(got) != 1 {
+		s.t.Errorf("migrated events = %d, want one", len(got))
+	}
+	if again := s.migrate("--yes"); !strings.Contains(again, "nothing to migrate") {
+		s.t.Errorf("a run after it finished:\n%s", again)
+	}
+}
+
+// A move cut short after the folder moved, before git and the records
+// followed: the next wisp migrate finishes it. Cut short by an old build
+// (its progress converted by migration 20), by a crash during the run, or
+// with no progress recorded at all.
 func TestMigrateFinishesAMoveInterruptedAfterTheRename(t *testing.T) {
-	s := migrateSandbox(t, "")
-	s.repo("backend")
-	old := s.oldLone("backend", "feat")
-	// A run stopped right after moving the folder: git and the record
-	// still have the old place.
-	wt := s.path("worktrees/feat/backend")
-	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(old, wt); err != nil {
-		t.Fatal(err)
-	}
+	for _, how := range []string{"converted", "killed", "unrecorded"} {
+		t.Run(how, func(t *testing.T) {
+			s := migrateSandbox(t, "")
+			s.repo("backend")
+			old := s.oldLone("backend", "feat")
+			wt := s.path("worktrees/feat/backend")
+			switch how {
+			case "killed":
+				s.killMigrateAt("move")
+			default:
+				// git and the record still have the old place.
+				if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(old, wt); err != nil {
+					t.Fatal(err)
+				}
+				if how == "converted" {
+					s.at19(`UPDATE task SET migrate_name = 'feat' WHERE name = 'backend/feat'`)
+				}
+			}
+			if exists(old) || !exists(wt) {
+				t.Fatalf("the folder isn't at %s alone before the next migrate", wt)
+			}
 
-	out := s.migrate("--yes")
+			out := s.migrate("--yes")
 
-	if !s.hasRecord(wt) || s.hasRecord(old) {
-		t.Errorf("the record wasn't moved to %s:\n%s", wt, out)
-	}
-	if list := s.gitWorktrees("backend"); !strings.Contains(list, "worktree "+wt+"\n") || strings.Contains(list, "prunable") {
-		t.Errorf("git wasn't repaired:\n%s", list)
-	}
-	if b := s.run(wt, "git", "branch", "--show-current"); b != "feat" {
-		t.Errorf("the worktree is on %q, want feat", b)
-	}
-	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
-		t.Errorf("migrated events = %+v, want one", got)
+			if !s.hasRecord(wt) || s.hasRecord(old) {
+				t.Errorf("the record wasn't moved to %s:\n%s", wt, out)
+			}
+			if list := s.gitWorktrees("backend"); !strings.Contains(list, "worktree "+wt+"\n") || strings.Contains(list, "prunable") {
+				t.Errorf("git wasn't repaired:\n%s", list)
+			}
+			if b := s.run(wt, "git", "branch", "--show-current"); b != "feat" {
+				t.Errorf("the worktree is on %q, want feat", b)
+			}
+			if how == "converted" {
+				s.converted()
+			}
+			s.migratedOnce("feat")
+		})
 	}
 }
 
 // A run stopped after stopping a session, before moving anything: the
-// next run moves it and starts the session again.
+// next run moves it and starts the session again. Cut short by an old
+// build, whose rebuild mark migration 20 converts (it set no name: the
+// worktree's own is used), or by a crash during the run.
 func TestMigrateRebuildsASessionItStoppedBeforeTheInterruption(t *testing.T) {
-	s := migrateSandbox(t, "")
-	s.repo("backend")
-	old := s.oldLone("backend", "feat")
-	s.oldSession("backend/feat", old)
-	if out, err := s.wisp(s.home, "snapshot"); err != nil {
-		t.Fatalf("wisp snapshot: %v\n%s", err, out)
-	}
-	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
-	s.tmux("kill-session", "-t", "=backend/feat:")
+	for _, how := range []string{"converted", "killed"} {
+		t.Run(how, func(t *testing.T) {
+			s := migrateSandbox(t, "")
+			s.repo("backend")
+			old := s.oldLone("backend", "feat")
+			s.oldSession("backend/feat", old)
+			if out, err := s.wisp(s.home, "snapshot"); err != nil {
+				t.Fatalf("wisp snapshot: %v\n%s", err, out)
+			}
+			switch how {
+			case "killed":
+				s.killMigrateAt("stop")
+			default:
+				s.tmux("kill-session", "-t", "=backend/feat:")
+				s.at19(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
+			}
+			if s.hasSession("backend/feat") {
+				t.Fatal("the session runs before the next migrate")
+			}
 
-	s.migrate("--yes")
+			s.migrate("--yes")
 
-	if !s.hasRecord(s.path("worktrees/feat/backend")) {
-		t.Fatal("feat wasn't moved")
-	}
-	if !s.hasSession("feat") {
-		t.Errorf("the session migrate stopped wasn't started again:\n%s", s.tmux("list-sessions"))
+			if !s.hasRecord(s.path("worktrees/feat/backend")) {
+				t.Fatal("feat wasn't moved")
+			}
+			if !s.hasSession("feat") {
+				t.Errorf("the session migrate stopped wasn't started again:\n%s", s.tmux("list-sessions"))
+			}
+			if how == "converted" {
+				s.converted()
+			}
+			s.migratedOnce("feat")
+		})
 	}
 }
 
 // A run stopped after moving the records, before the task's settings
 // and session: the next run finishes them, and records the move once.
+// Cut short by an old build, whose finish and rebuild marks migration 20
+// converts, or by a crash during the run.
 func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T) {
+	for _, how := range []string{"converted", "killed"} {
+		t.Run(how, func(t *testing.T) {
+			s := migrateSandbox(t, "")
+			s.repo("backend")
+			old := s.oldLone("backend", "feat")
+			s.oldSession("backend/feat", old)
+			folder := s.path("worktrees/feat")
+			settings := filepath.Join(folder, ".claude", "settings.json")
+			switch how {
+			case "killed":
+				s.killMigrateAt("settings")
+			default:
+				// The old build's state: everything moved, its event
+				// recorded, the settings not written and the session not
+				// started again, marked finish and rebuild, and no run.
+				w := s.start([]string{"WISP_FAIL_ACTIVITY=migrate/settings=conflict"}, "migrate", "--yes")
+				if out, code := w.wait(); code == 0 {
+					t.Fatalf("the migrate that parks after the records exited 0:\n%s", out)
+				}
+				if err := os.Remove(settings); err != nil {
+					t.Fatal(err)
+				}
+				s.sql("DELETE FROM workflow_run")
+				s.at19(`UPDATE task SET migrate_rebuild = 1, migrate_finish = 1, migrate_name = 'feat' WHERE name = 'feat'`)
+				if exists(settings) {
+					t.Fatal("the settings are there before the next migrate")
+				}
+			}
+			if s.hasSession("feat") || s.hasSession("backend/feat") || !s.hasRecord(s.path("worktrees/feat/backend")) {
+				t.Fatalf("before the next migrate, the session runs or the record didn't move:\n%s", s.tmux("list-sessions"))
+			}
+
+			s.migrate("--yes")
+
+			if !s.hasSession("feat") {
+				t.Errorf("the session wasn't started again:\n%s", s.tmux("list-sessions"))
+			}
+			if !exists(settings) {
+				t.Error("the task's settings weren't written")
+			}
+			if how == "converted" {
+				s.converted()
+			}
+			s.migratedOnce("feat")
+		})
+	}
+}
+
+// A --name other than the one a migrate cut short is moving the task
+// under is a conflict, naming both: the run can't change its name.
+func TestMigrateWithAnotherNameThanTheParkedRunIsAConflict(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	old := s.oldLone("backend", "feat")
+	s.at19(`UPDATE task SET migrate_name = 'feat-b' WHERE name = 'backend/feat'`)
+
+	_, stderr, code := s.wispSplit("migrate --name", s.home, nil, "", "migrate", "--yes", "--name", "backend/feat=feat-c")
+
+	if code != 1 || !strings.Contains(stderr, "feat-b") || !strings.Contains(stderr, "feat-c") {
+		t.Errorf("exit %d, want 1 with a conflict naming feat-b and feat-c:\n%s", code, stderr)
+	}
+	if !exists(old) || !s.hasRecord(old) || exists(s.path("worktrees/feat-c")) || exists(s.path("worktrees/feat-b")) {
+		t.Error("it moved the worktree")
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'migrate'"); got != "parked" {
+		t.Errorf("the converted run is %q, want it left parked", got)
+	}
+}
+
+// A converted run resumed by wisp workflow resume runs in a wisp _run
+// child, with the resuming process's whole environment, as it stored none
+// (finding 16): its session is rebuilt on the sandbox's tmux server. The
+// child waits for the migrate lock, as a wisp migrate would hold it.
+func TestAConvertedMigrateResumesWithTheResumersEnvironmentOnceTheLockIsFree(t *testing.T) {
 	s := migrateSandbox(t, "")
 	s.repo("backend")
 	old := s.oldLone("backend", "feat")
@@ -331,38 +513,51 @@ func TestMigrateFinishesATaskWhoseRecordsMovedBeforeTheInterruption(t *testing.T
 	if out, err := s.wisp(s.home, "snapshot"); err != nil {
 		t.Fatalf("wisp snapshot: %v\n%s", err, out)
 	}
-	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
 	s.tmux("kill-session", "-t", "=backend/feat:")
-	folder, wt := s.path("worktrees/feat"), s.path("worktrees/feat/backend")
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		t.Fatal(err)
+	s.at19(`UPDATE task SET migrate_rebuild = 1, migrate_name = 'feat' WHERE name = 'backend/feat'`)
+	if out, err := s.wisp(s.home, "workflow", "list"); err != nil { // migration 20 runs here
+		t.Fatalf("wisp workflow list: %v\n%s", err, out)
 	}
-	if err := os.Rename(old, wt); err != nil {
-		t.Fatal(err)
+	id := s.query("SELECT display_id FROM workflow_run WHERE workflow = 'migrate'")
+	if got := s.query("SELECT env IS NULL FROM workflow_run WHERE display_id = '" + id + "'"); got != "1" {
+		t.Fatalf("the converted run's env is stored (%s), want none", got)
 	}
-	s.run(s.path("src/backend"), "git", "worktree", "repair", wt)
-	st := s.store()
-	tk, _ := task.FindTask(st, "backend/feat")
-	m := task.Move{Name: "feat", From: old, To: wt, Folder: folder, Repo: "backend", AgentWindow: func(string) bool { return false }}
-	if err := migrateRecords(st, tk.ID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: tk.ID.Qid(), Actor: actor.Actor{Kind: actor.User}}); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
+	lock := s.holdMigrateLock()
 
-	s.migrate("--yes")
+	w := s.start(nil, "workflow", "resume", id)
+	time.Sleep(500 * time.Millisecond)
+	if got := s.query("SELECT state FROM workflow_run WHERE display_id = '" + id + "'"); got == "completed" || exists(s.path("worktrees/feat")) {
+		t.Fatalf("the run went on while wisp migrate's lock was held: %s", got)
+	}
+	lock.Close()
+	if out, code := w.wait(); code != 0 {
+		t.Fatalf("wisp workflow resume exited %d:\n%s", code, out)
+	}
 
-	if !s.hasSession("feat") {
-		t.Errorf("the session wasn't started again:\n%s", s.tmux("list-sessions"))
+	if got := s.query("SELECT state FROM workflow_run WHERE display_id = '" + id + "'"); got != "completed" {
+		t.Errorf("the run is %q, want completed", got)
 	}
-	if !exists(filepath.Join(folder, ".claude", "settings.json")) {
-		t.Error("the task's settings weren't written")
+	if !s.hasRecord(s.path("worktrees/feat/backend")) || !s.hasSession("feat") {
+		t.Errorf("feat wasn't moved, or its session wasn't started again on the sandbox's server:\n%s", s.tmux("list-sessions"))
 	}
-	if got := s.events(eventlog.Migrated, "feat", ""); len(got) != 1 {
-		t.Errorf("migrated events = %d, want one", len(got))
+}
+
+// holdMigrateLock takes wisp migrate's lock in the sandbox, as a running
+// wisp migrate holds it, until the file is closed.
+func (s *sandbox) holdMigrateLock() *os.File {
+	s.t.Helper()
+	if err := os.MkdirAll(s.path("state/wisp"), 0o700); err != nil {
+		s.t.Fatal(err)
 	}
-	if again := s.migrate("--yes"); !strings.Contains(again, "nothing to migrate") {
-		t.Errorf("a run after it finished:\n%s", again)
+	f, err := os.OpenFile(s.path("state/wisp/migrate.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		s.t.Fatal(err)
 	}
+	s.t.Cleanup(func() { f.Close() })
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		s.t.Fatal(err)
+	}
+	return f
 }
 
 func TestMigrateStopsOnTwoLoneWorktreesWithOneName(t *testing.T) {
@@ -436,8 +631,11 @@ func TestMigrateRunFromInsideATaskMovesItLast(t *testing.T) {
 	other := s.oldLone("backend", "other")
 	s.oldSession("backend/feat", feat)
 	s.attach("backend/feat")
+	out := s.path("migrate.out")
 
-	s.typeIn(s.pane("backend/feat", "terminal"), s.bin+" migrate --yes")
+	// Written by wisp itself, which has exited before its detached run
+	// can take the migrate lock and stop the session it ran in.
+	s.typeIn(s.pane("backend/feat", "terminal"), s.bin+" migrate --yes >"+out+" 2>&1")
 
 	s.waitFor("other to move", func() bool { return s.hasRecord(s.path("worktrees/other/backend")) && !exists(other) })
 	s.waitFor("feat to move", func() bool { return s.hasRecord(s.path("worktrees/feat/backend")) })
@@ -446,7 +644,23 @@ func TestMigrateRunFromInsideATaskMovesItLast(t *testing.T) {
 		out, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients", "-F", "#{client_session}")
 		return out == "feat"
 	})
+	s.waitForDetached()
 	if exists(feat) {
 		t.Error("feat's old folder is still there")
+	}
+	// The run of feat went on in a detached wisp _run, which logs to
+	// runs.log (Decision 26).
+	runsLog := s.path("state/wisp/logs/runs.log")
+	if b, err := os.ReadFile(out); err != nil || !strings.Contains(string(b), "wisp: moving backend/feat in the background; your terminal comes back to it (log: "+runsLog+")") {
+		t.Errorf("wisp migrate said (%v):\n%s\nwant the hand-off line naming %s", err, b, runsLog)
+	}
+	if b, err := os.ReadFile(runsLog); err != nil || !strings.Contains(string(b), "running migrate of backend/feat") {
+		t.Errorf("runs.log (%v):\n%s\nwant the run of backend/feat", err, b)
+	}
+	if exists(s.path("state/wisp/logs/migrate.log")) {
+		t.Error("migrate.log was written")
+	}
+	if got := s.query("SELECT group_concat(state) FROM workflow_run WHERE workflow = 'migrate' AND task = 'backend/feat'"); got != "completed" {
+		t.Errorf("feat's run is %q, want completed", got)
 	}
 }

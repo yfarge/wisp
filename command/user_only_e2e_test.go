@@ -18,7 +18,6 @@ func TestAgentsCantRunUserOnlyCommands(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"_migrate", "x"}, "agents can't move a task to the new layout: it stops the task's session and moves its folders; ask the user"},
 		{[]string{"db", "restore"}, "agents can't restore the database: it replaces every task's records; ask the user"},
 		{[]string{"import"}, "agents can't import the old records: it adds records for the user's old worktrees; ask the user"},
 		{[]string{"import", "--dry-run"}, "agents can't import the old records: it adds records for the user's old worktrees; ask the user"},

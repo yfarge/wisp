@@ -2671,3 +2671,123 @@ func TestDeletingARunDeletesItsActivitiesAndLock(t *testing.T) {
 	}
 	noViolations(t, st)
 }
+
+// task19 inserts a task at 19, with a real qid (n) and its display id,
+// and its migrate progress: rebuild, finish and name ("" for NULL).
+func task19(n uint64, name, folder string, rebuild, finish bool, migrateName string) (qid.Qid, string) {
+	id := qidtest.ID[qid.Task](n).Qid()
+	return id, fmt.Sprintf(`INSERT INTO task (id, display_id, name, folder, migrate_rebuild, migrate_finish, migrate_name, created_at)
+		VALUES ('%s', '%s', '%s', '%s', %t, %t, NULLIF('%s', ''), '%s')`,
+		id, id.DisplayID(), name, folder, rebuild, finish, migrateName, at17("08:00"))
+}
+
+// Migration 20 turns each task's migrate progress into a parked migrate
+// run (Decision 21), locks the task with it, and drops the three
+// columns. A run's qid is the run's own, made from the task's display id
+// and the migration's time (finding 31). A task with no progress gets no
+// run, and nor does one an unfinished run holds already.
+func TestMigration20ConvertsTheProgressColumns(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 19)
+	a, insertA := task19(1, "A", "/t/A", true, true, "")                    // finish, rebuild: records moved
+	e, insertE := task19(5, "E", "/t/E", false, true, "E")                  // finish, no session ran
+	b, insertB := task19(2, "backend/B", "/old/backend/B", true, false, "") // rebuild only, a lone worktree
+	c, insertC := task19(3, "C", "/old/C", false, false, "C2")              // name only
+	d, insertD := task19(4, "D", "/old/D", false, false, "")                // none
+	f, insertF := task19(6, "F", "/old/F", true, false, "F")                // held by an unfinished run
+	w := qidtest.ID[qid.Worktree](1).Qid()
+	execAll(t, st, insertA, insertE, insertB, insertC, insertD, insertF,
+		fmt.Sprintf(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, created_at)
+			VALUES ('%s', '%s', 'github.com/acme/backend', 'backend', 'B', '/old/backend/B', '%s')`, w, w.DisplayID(), at17("08:00")),
+		fmt.Sprintf(`INSERT INTO task_member (worktree_id, task_id) VALUES ('%s', '%s')`, w, b),
+		strings.NewReplacer("'"+id17("task", "F")+"'", "'"+string(f)+"'").Replace(run19("f", "F", "parked")),
+		fmt.Sprintf("INSERT INTO workflow_lock (key, run_id) VALUES ('%s', '%s')", f, id17("run", "f")))
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if n, _ := schemaOf(t, filepath.Join(BackupDir(p), "wisp-before-20.db")); n != 19 {
+		t.Errorf("wisp-before-20.db is at migration %d, want 19", n)
+	}
+	for _, col := range []string{"migrate_rebuild", "migrate_finish", "migrate_name"} {
+		if columnExists(st, "task", col) {
+			t.Errorf("task still has %s", col)
+		}
+	}
+	const reason = "converted from a wisp migrate that was cut short"
+	plan := "stop:checked,move:checked,repair:checked,links:unchecked,records:local,settings:checked,rebuild:checked"
+	for _, want := range []struct {
+		task      qid.Qid
+		name      string // the input's name
+		parkedSeq int
+		states    string
+		stop      string // stop's output
+	}{
+		{a, "A", 6, "done,done,done,done,done,pending,pending", `{"stopped":true}`},
+		{e, "E", 6, "done,done,done,done,done,pending,pending", `{"stopped":false}`},
+		{b, "B", 2, "done,pending,pending,pending,pending,pending,pending", `{"stopped":true}`},
+		{c, "C2", 1, "pending,pending,pending,pending,pending,pending,pending", ""},
+	} {
+		var id, display, workflow, input, caller, state, gotReason, started, updated string
+		var version, pivot, parkedSeq, epoch, cancel, undo int
+		var env, owner, ended sql.NullString
+		err := st.DB.QueryRow(`SELECT id, display_id, workflow, version, input, caller, env, state, pivot, reason, parked_seq,
+				owner_pid, epoch, cancel, undo, started_at, updated_at, ended_at
+			FROM workflow_run WHERE task_id = ?`, string(want.task)).
+			Scan(&id, &display, &workflow, &version, &input, &caller, &env, &state, &pivot, &gotReason, &parkedSeq,
+				&owner, &epoch, &cancel, &undo, &started, &updated, &ended)
+		if err != nil {
+			t.Fatalf("the run of %s: %v", want.name, err)
+		}
+		q, err := qid.Parse(id)
+		if err != nil || q.Entity() != "run" || display != want.task.DisplayID() {
+			t.Errorf("%s's run is %s (%v), display id %s; want a run qid with the task's display id %s", want.name, id, err, display, want.task.DisplayID())
+		}
+		if workflow != "migrate" || version != 1 || state != "parked" || pivot != 5 || gotReason != reason || parkedSeq != want.parkedSeq {
+			t.Errorf("%s's run is %s v%d %s, pivot %d, reason %q, parked at %d; want migrate v1 parked, pivot 5, reason %q, parked at %d",
+				want.name, workflow, version, state, pivot, gotReason, parkedSeq, reason, want.parkedSeq)
+		}
+		if wantInput := fmt.Sprintf(`{"task_id":"%s","name":"%s"}`, want.task, want.name); input != wantInput {
+			t.Errorf("%s's input = %s, want %s", want.name, input, wantInput)
+		}
+		if caller != `{"kind":"user"}` || env.Valid || owner.Valid || ended.Valid || epoch != 0 || cancel != 0 || undo != 0 {
+			t.Errorf("%s's run: caller %s, env %v, owner %v, ended %v, epoch %d, cancel %d, undo %d; want the user, no env, owner or end, all 0",
+				want.name, caller, env, owner, ended, epoch, cancel, undo)
+		}
+		if _, err := time.Parse(time.RFC3339Nano, started); err != nil || started != updated {
+			t.Errorf("%s's run started %q, updated %q (%v); want one time", want.name, started, updated, err)
+		}
+		var names, states string
+		var stop sql.NullString
+		if err := st.DB.QueryRow(`SELECT group_concat(name || ':' || kind, ','), group_concat(state, ','),
+				(SELECT output FROM workflow_activity WHERE run_id = ? AND seq = 1)
+			FROM (SELECT * FROM workflow_activity WHERE run_id = ? ORDER BY seq)`, id, id).Scan(&names, &states, &stop); err != nil {
+			t.Fatal(err)
+		}
+		if names != plan || states != want.states || stop.String != want.stop {
+			t.Errorf("%s's activities = %s %s, stop's output %q; want %s %s, %q", want.name, names, states, stop.String, plan, want.states, want.stop)
+		}
+		var lock string
+		if err := st.DB.QueryRow("SELECT run_id FROM workflow_lock WHERE key = ?", string(want.task)).Scan(&lock); err != nil || lock != id {
+			t.Errorf("%s's lock is held by %q (%v), want its run %s", want.name, lock, err, id)
+		}
+	}
+	for _, none := range []qid.Qid{d} {
+		var n int
+		if err := st.DB.QueryRow("SELECT count(*) FROM workflow_run WHERE task_id = ?", string(none)).Scan(&n); err != nil || n != 0 {
+			t.Errorf("D has %d runs (%v), want none", n, err)
+		}
+	}
+	var held string
+	if err := st.DB.QueryRow("SELECT group_concat(id) FROM workflow_run WHERE task_id = ?", string(f)).Scan(&held); err != nil || held != id17("run", "f") {
+		t.Errorf("F's runs = %q (%v), want only the run that held it", held, err)
+	}
+	if n := count(t, st, "workflow_run"); n != 5 {
+		t.Errorf("%d runs, want 5: four converted and F's", n)
+	}
+	noViolations(t, st)
+}

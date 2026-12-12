@@ -49,10 +49,13 @@ func TestMigrateChecksAgainForAgentsBeforeStoppingASession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = migrateOne(st, cfg, steps[0])
+	err = migrateTask(st, cfg, steps[0])
 
 	if err == nil || !strings.Contains(err.Error(), "working") {
-		t.Errorf("migrateOne: %v, want it skipped for the agent now working", err)
+		t.Errorf("migrateTask: %v, want it skipped for the agent now working", err)
+	}
+	if got := s.query("SELECT count(*) FROM workflow_run"); got != "0" {
+		t.Errorf("%s runs, want none: the check comes before the run starts", got)
 	}
 	if !s.hasSession("backend/feat") || !exists(old) {
 		t.Error("the task was stopped or moved while its agent worked")
@@ -86,11 +89,8 @@ func TestMigrateStartsTheSessionAgainWhenItsMoveFails(t *testing.T) {
 	if !s.hasSession("backend/feat") {
 		t.Errorf("the session stopped for the move isn't running again:\n%s\n%s", out, s.tmux("list-sessions"))
 	}
-	st := s.store()
-	defer st.Close()
-	tk, _ := task.FindTask(st, "backend/feat")
-	if ms, _ := task.GetMigrateState(st, tk.ID); ms.Rebuild {
-		t.Error("the task is still marked to rebuild after a move that put it back")
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'migrate'"); got != "failed" {
+		t.Errorf("the run is %q, want failed: undone, holding nothing", got)
 	}
 }
 
@@ -196,7 +196,7 @@ func TestMigrateFinishesARenamedMoveCutShortWithoutTheName(t *testing.T) {
 	s := migrateSandbox(t, "")
 	s.repo("backend")
 	old := s.oldLone("backend", "feat")
-	s.sql(`UPDATE task SET migrate_name = 'feat-b' WHERE name = 'backend/feat'`)
+	s.at19(`UPDATE task SET migrate_name = 'feat-b' WHERE name = 'backend/feat'`)
 	wt := s.path("worktrees/feat-b/backend")
 	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
 		t.Fatal(err)
@@ -248,8 +248,8 @@ func TestMigrateStartsAgainASessionAnEarlierRunStoppedWhenTheMoveFails(t *testin
 	if out, err := s.wisp(s.home, "snapshot"); err != nil {
 		t.Fatalf("wisp snapshot: %v\n%s", err, out)
 	}
-	s.sql(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
 	s.tmux("kill-session", "-t", "=backend/feat:")
+	s.at19(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
 	os.RemoveAll(s.path("src/backend/.git/worktrees/feat"))
 
 	out, err := s.wisp(s.home, "migrate", "--yes")
@@ -259,6 +259,9 @@ func TestMigrateStartsAgainASessionAnEarlierRunStoppedWhenTheMoveFails(t *testin
 	}
 	if !s.hasSession("backend/feat") {
 		t.Errorf("the session stopped by the earlier run isn't running again:\n%s", out)
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'migrate'"); got != "cancelled" {
+		t.Errorf("the converted run is %q, want cancelled: undone, holding nothing", got)
 	}
 }
 

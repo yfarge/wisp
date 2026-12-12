@@ -279,7 +279,6 @@ func TestAgentDeniedTodaysRules(t *testing.T) {
 		{"task", "resume", "resume a task", "it restarts every agent in the task"},
 		{"worktree", "force-remove", "force a remove", "it throws away unsaved work"},
 		{"task", "remove", "remove a whole task, or its last worktree", "it deletes the task its agents work in"},
-		{"task", "migrate-one", "move a task to the new layout", "it stops the task's session and moves its folders"},
 		{"database", "restore", "restore the database", "it replaces every task's records"},
 		{"database", "import", "import the old records", "it adds records for the user's old worktrees"},
 		{"hooks", "install", "install or remove wisp's hooks", "it changes the user's Claude Code settings"},
