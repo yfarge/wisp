@@ -795,10 +795,8 @@ func readySession(st *sqlite.Store, first *task.Worktree) (string, error) {
 	if reason := agentSkip(liveAgentStatuses(st)(first)); reason != "" {
 		return "", errors.New(reason)
 	}
-	if tmux.SessionWithID(string(first.TaskID)) == "" {
-		if err := setSessionTag(session, first.TaskID); err != nil {
-			return "", fmt.Errorf("tagging the session %s with its task's id: %w", session, err)
-		}
+	if err := tagIfUntagged(session, first.TaskID); err != nil {
+		return "", err
 	}
 	return session, nil
 }

@@ -41,6 +41,10 @@ type Steps struct {
 	// CaptureSnapshot saves the task's running session, so wisp resume
 	// can rebuild it as it was.
 	CaptureSnapshot func(ctx context.Context, taskID task.ID) error
+	// Archived reports whether every worktree of the task is archived:
+	// false once wisp resume brought it back, which doesn't take the
+	// task's lock. An error is "can't tell", never "archived".
+	Archived func(ctx context.Context, taskID task.ID) (bool, error)
 }
 
 // Plan is the same three steps for every archive: archive the task's
@@ -61,7 +65,7 @@ func Workflow(s Steps) run.Workflow {
 	return run.Workflow{Name: Name, Version: Version, Activities: map[string]activity.Def{
 		"archive":  archive(),
 		"snapshot": snapshot(s),
-		"stop":     stop(),
+		"stop":     stop(s),
 	}}
 }
 
@@ -131,12 +135,15 @@ func archive() activity.Def {
 			if err != nil {
 				return err
 			}
+			if err := mayArchive(ctx, in); err != nil {
+				return err
+			}
 			var out archiveOutput
 			if err := json.Unmarshal(c.Outputs["archive"], &out); err != nil {
 				return errs.New(errs.Internal, "reading archive's output: %w", err)
 			}
 			if out.WasArchived {
-				return mayArchive(ctx, in)
+				return nil
 			}
 			return task.SetArchivedIn(ctx, c.Tx, in.TaskID, false)
 		},
@@ -194,7 +201,12 @@ func snapshot(s Steps) activity.Def {
 // error is its error, never "none running". The pivot, and the last step:
 // there is nothing after it to finish. Its probe: no session tagged with
 // the task's id runs (session.IsRunning).
-func stop() activity.Def {
+//
+// It first checks that the task is still archived (Steps.Archived): wisp
+// resume doesn't take the task's lock, so it may have brought the task
+// back since archive ran, and its session is then yours. That is a
+// conflict, and the run is undone, leaving the session running.
+func stop(s Steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, c activity.Call) (any, error) {
@@ -204,6 +216,13 @@ func stop() activity.Def {
 			}
 			if err := mayArchive(ctx, in); err != nil {
 				return nil, err
+			}
+			archived, err := s.Archived(ctx, in.TaskID)
+			if err != nil {
+				return nil, err
+			}
+			if !archived {
+				return nil, errs.New(errs.Conflict, "%s was resumed while it was being archived", in.Task)
 			}
 			if _, err := session.FindTagged(in.TaskID.Qid()); err != nil {
 				return nil, err

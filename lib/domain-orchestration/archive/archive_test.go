@@ -37,24 +37,35 @@ var (
 )
 
 // fakes are the Steps wisp's command fills: CaptureSnapshot records its
-// call with the caller from its context, refusing with no caller as the
-// real one does.
+// call with the caller from its context, and Archived says the task is
+// archived unless resumed, or fails with archivedErr; each refuses with no
+// caller as the real ones do.
 type fakes struct {
-	mu    sync.Mutex
-	calls []string
+	mu          sync.Mutex
+	calls       []string
+	resumed     bool  // Archived says the task was brought back meanwhile
+	archivedErr error // Archived fails with it
 }
 
 func (f *fakes) steps() Steps {
-	return Steps{CaptureSnapshot: func(ctx context.Context, taskID task.ID) error {
-		a, ok := actor.From(ctx)
-		if !ok {
-			return check.ErrNoCaller
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.calls = append(f.calls, "snapshot as "+a.Kind)
-		return nil
-	}}
+	return Steps{
+		CaptureSnapshot: func(ctx context.Context, taskID task.ID) error {
+			a, ok := actor.From(ctx)
+			if !ok {
+				return check.ErrNoCaller
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.calls = append(f.calls, "snapshot as "+a.Kind)
+			return nil
+		},
+		Archived: func(ctx context.Context, taskID task.ID) (bool, error) {
+			if _, ok := actor.From(ctx); !ok {
+				return false, check.ErrNoCaller
+			}
+			return !f.resumed, f.archivedErr
+		},
+	}
 }
 
 func (f *fakes) called() []string {
@@ -359,6 +370,47 @@ func TestAFailedStopUnarchives(t *testing.T) {
 	}
 }
 
+// A task brought back (wisp resume) while it was being archived isn't
+// stopped from under you: stop finds it no longer archived, a conflict,
+// and the run is undone, with the session left running.
+func TestAStopFindingTheTaskResumedConflicts(t *testing.T) {
+	r := newRig(t)
+	tmuxServer(t)
+	x := r.makeTask("X", "backend")
+	openSession(t, "X", string(x.id))
+	r.f.resumed = true
+
+	got, err := r.archive(asUser, x)
+	const want = "X was resumed while it was being archived"
+	if errs.CodeOf(err) != errs.Conflict || err.Error() != want || got.State != run.Failed {
+		t.Fatalf("archive = %v, state %s; want %q, failed", err, got.State, want)
+	}
+	if session.Tagged(x.id.Qid()) == "" {
+		t.Error("X's session stopped")
+	}
+	if r.archived(x)["backend"] {
+		t.Error("X is archived")
+	}
+}
+
+// A check that fails isn't "archived": stop fails, and the archive is
+// undone.
+func TestAStopThatCantTellWhetherTheTaskIsArchivedFails(t *testing.T) {
+	r := newRig(t)
+	tmuxServer(t)
+	x := r.makeTask("X", "backend")
+	openSession(t, "X", string(x.id))
+	r.f.archivedErr = errors.New("database is locked")
+
+	got, err := r.archive(asUser, x)
+	if err == nil || !strings.Contains(err.Error(), "database is locked") || got.State != run.Failed {
+		t.Fatalf("archive = %v, state %s; want the check's error, failed", err, got.State)
+	}
+	if session.Tagged(x.id.Qid()) == "" {
+		t.Error("X's session stopped")
+	}
+}
+
 func TestEveryArchiveActivityRefusesWithoutACaller(t *testing.T) {
 	r := newRig(t)
 	tmuxServer(t)
@@ -384,15 +436,17 @@ func TestEveryArchiveActivityRefusesWithoutACaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := json.Marshal(archiveOutput{})
-	if err != nil {
-		t.Fatal(err)
+	for _, was := range []bool{false, true} {
+		out, err := json.Marshal(archiveOutput{WasArchived: was})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = d.Undo(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{"archive": out}, Tx: tx, Out: &r.out})
+		if !errors.Is(err, check.ErrNoCaller) {
+			t.Errorf("archive's undo (was archived %v) with no caller = %v, want ErrNoCaller", was, err)
+		}
 	}
-	err = d.Undo(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{"archive": out}, Tx: tx, Out: &r.out})
 	_ = tx.Rollback()
-	if !errors.Is(err, check.ErrNoCaller) {
-		t.Errorf("archive's undo with no caller = %v, want ErrNoCaller", err)
-	}
 	if len(r.f.called()) != 0 || session.Tagged(x.id.Qid()) == "" || r.archived(x)["backend"] {
 		t.Errorf("a step ran with no caller: calls %q, session runs %v, archived %v",
 			r.f.called(), session.Tagged(x.id.Qid()) != "", r.archived(x))
@@ -451,7 +505,7 @@ func TestStopsProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := activity.Call{Input: in}
-	d := stop()
+	d := stop(r.f.steps())
 	for _, step := range []struct {
 		name    string
 		do      func()
@@ -499,12 +553,12 @@ func TestStopFailsOnATmuxError(t *testing.T) {
 	}
 	c := activity.Call{Input: in, Outputs: map[string]json.RawMessage{}, Out: &r.out}
 	ctx := actor.With(context.Background(), asUser)
-	for name, d := range map[string]activity.Def{"stop": stop(), "snapshot": snapshot(r.f.steps())} {
+	for name, d := range map[string]activity.Def{"stop": stop(r.f.steps()), "snapshot": snapshot(r.f.steps())} {
 		if _, err := d.Do(ctx, c); err == nil || !strings.Contains(err.Error(), "lost server") {
 			t.Errorf("%s = %v, want tmux's error", name, err)
 		}
 	}
-	if outcome, err := stop().Probe(context.Background(), c); outcome != probe.Unknown || err == nil || !strings.Contains(err.Error(), "lost server") {
+	if outcome, err := stop(r.f.steps()).Probe(context.Background(), c); outcome != probe.Unknown || err == nil || !strings.Contains(err.Error(), "lost server") {
 		t.Errorf("stop's probe = %v, %v; want unknown with tmux's error", outcome, err)
 	}
 	if len(r.f.called()) != 0 {

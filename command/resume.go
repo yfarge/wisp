@@ -53,6 +53,17 @@ func RunResume(args []string) error {
 	if err := refuseAgent(actor, "task", "resume", policycheck.Facts{Task: string(t.Task.ID)}); err != nil {
 		return err
 	}
+	// Decision 29: a run on the task is met first. One cut short is
+	// finished, and a parked or busy one is the error: an archive going on
+	// would stop the session this brings back. The finished run may have
+	// archived the task, or removed it, so it is read again.
+	if h, err := meetTaskHolder(st, actor, t.Task.ID); err != nil {
+		return err
+	} else if h != nil {
+		if t, err = lookupChange(st, cfg, name); err != nil {
+			return err
+		}
+	}
 	members := t.Members
 	ws := members[0]
 	if gone := goneWorktrees(members); gone != "" {

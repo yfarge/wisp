@@ -1,6 +1,7 @@
 package command
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -126,6 +127,20 @@ var (
 // setSessionTag tags a session with its task's id.
 func setSessionTag(session string, taskID task.ID) error {
 	return tmux.SetSessionOption(session, sessionTag, string(taskID))
+}
+
+// tagIfUntagged tags session, the task's session found by its name, with
+// the task's id when no running session is tagged with it: one made
+// before sessions were tagged. wisp migrate and wisp archive stop only
+// the tagged session, so they tag it first.
+func tagIfUntagged(session string, taskID task.ID) error {
+	if tmux.SessionWithID(string(taskID)) != "" {
+		return nil
+	}
+	if err := setSessionTag(session, taskID); err != nil {
+		return fmt.Errorf("tagging the session %s with its task's id: %w", session, err)
+	}
+	return nil
 }
 
 // sessionTagOf reads a session's @ws_session as tmux has it: "" when

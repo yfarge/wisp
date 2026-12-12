@@ -47,9 +47,13 @@ func RunArchive(args []string) error {
 	if err != nil {
 		return err
 	}
-	t, by, err := settledArchive(st, cfg, name)
+	t, by, done, err := settledArchive(st, cfg, name)
 	if err != nil {
 		return err
+	}
+	if done {
+		fmt.Printf("wisp: archived %s; wisp resume %s brings it back\n", t.Task.Name, t.Task.Name)
+		return nil
 	}
 	w := t.Members[0]
 	running, err := archiveSession(w)
@@ -104,24 +108,22 @@ func RunArchive(args []string) error {
 // asks, once no unfinished run holds it: a run cut short is finished
 // first, and a parked or busy one is the error, as Start would meet it
 // (Decisions 12, 14 and 29). The archive is planned from the task as it
-// is after.
-func settledArchive(st *sqlite.Store, cfg *config.Config, name string) (target, actor.Actor, error) {
-	t, by, err := resolveArchive(st, cfg, name)
+// is after. done says the run it finished was an archive of the task:
+// nothing is left to do.
+func settledArchive(st *sqlite.Store, cfg *config.Config, name string) (t target, by actor.Actor, done bool, err error) {
+	t, by, err = resolveArchive(st, cfg, name)
 	if err != nil {
-		return t, by, err
+		return t, by, false, err
 	}
-	unfinished, err := run.Unfinished(st.DB)
-	if err != nil {
-		return t, by, err
+	h, err := meetTaskHolder(st, by, t.Task.ID)
+	if err != nil || h == nil {
+		return t, by, false, err
 	}
-	h, held := unfinished[t.Task.ID.Qid()]
-	if !held {
-		return t, by, nil
+	if h.Workflow == archive.Name {
+		return t, by, true, nil
 	}
-	if err := meetHolder(by, h); err != nil {
-		return t, by, err
-	}
-	return resolveArchive(st, cfg, name)
+	t, by, err = resolveArchive(st, cfg, name)
+	return t, by, false, err
 }
 
 // resolveArchive reads the task wisp archive [<name>] archives, and who
@@ -144,15 +146,15 @@ func resolveArchive(st *sqlite.Store, cfg *config.Config, name string) (target, 
 // archiveSession is the name of the task's running session, "" for none.
 // The run's stop stops only the session tagged with the task's id, so one
 // of the task's name with no tag, as sessions made before they were
-// tagged have, is tagged first, as wisp migrate does: wisp archive stops
-// it, as it always has.
+// tagged have, is tagged first (tagIfUntagged), as wisp migrate does:
+// wisp archive stops it, as it always has.
 func archiveSession(w *task.Worktree) (string, error) {
 	name := runningSession(w)
-	if name == "" || tmux.SessionWithID(string(w.TaskID)) != "" {
-		return name, nil
+	if name == "" {
+		return "", nil
 	}
-	if err := setSessionTag(name, w.TaskID); err != nil {
-		return "", fmt.Errorf("tagging the session %s with its task's id: %w", name, err)
+	if err := tagIfUntagged(name, w.TaskID); err != nil {
+		return "", err
 	}
 	return name, nil
 }

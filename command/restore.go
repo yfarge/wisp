@@ -3,9 +3,11 @@ package command
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -726,7 +728,16 @@ func resumeAll(noAttach bool) error {
 	if err != nil {
 		return err
 	}
+	held := settleRestorable(st)
 	snaps, ws, skipped := restorable(st)
+	// A task a parked or busy run holds is skipped (Decision 29).
+	for _, sid := range slices.Sorted(maps.Keys(held)) {
+		if _, ok := ws[sid]; ok {
+			skipped = append(skipped, held[sid])
+			delete(snaps, qid.Qid(sid))
+			delete(ws, sid)
+		}
+	}
 	// Records from the old layout come back once wisp migrate moves them.
 	var old []string
 	for sid, members := range ws {
@@ -780,6 +791,22 @@ func resumeAll(noAttach bool) error {
 		return errs.New(errs.Internal, "failed to attach to tmux session: %w", err)
 	}
 	return nil
+}
+
+// settleRestorable meets the run that holds each task resume --all would
+// restore (meetTaskHolder), as the user: one cut short is finished first,
+// which may change what is restorable. It gives, by task, why a task a
+// parked or busy run holds is skipped.
+func settleRestorable(st *sqlite.Store) map[string]string {
+	_, ws, _ := restorable(st)
+	by := currentActor(st)
+	held := map[string]string{}
+	for sid, members := range ws {
+		if _, err := meetTaskHolder(st, by, task.ID(sid)); err != nil {
+			held[sid] = members[0].SessionName() + ": " + err.Error()
+		}
+	}
+	return held
 }
 
 // firstRestored is the most recently active session resume --all brought

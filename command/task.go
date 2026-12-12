@@ -384,7 +384,7 @@ func settledTask(st *sqlite.Store, by actor.Actor, name string) (*task.Task, err
 		// first, and may have made the task.
 		err = meetAddOfName(st, by, name)
 	} else if err = refuseAgent(by, "task", "add-repo", policycheck.Facts{Task: string(t.ID)}); err == nil {
-		err = meetTaskHolder(st, by, t.ID)
+		_, err = meetTaskHolder(st, by, t.ID)
 	}
 	if err != nil {
 		return nil, err
@@ -393,16 +393,18 @@ func settledTask(st *sqlite.Store, by actor.Actor, name string) (*task.Task, err
 }
 
 // meetTaskHolder meets the unfinished run that holds the task id, if any
-// (meetHolder): its lock key is the task's id.
-func meetTaskHolder(st *sqlite.Store, by actor.Actor, id task.ID) error {
+// (meetHolder): its lock key is the task's id. It gives the run it met,
+// nil for none; with a nil error, that run is finished.
+func meetTaskHolder(st *sqlite.Store, by actor.Actor, id task.ID) (*run.Run, error) {
 	unfinished, err := run.Unfinished(st.DB)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if h, ok := unfinished[id.Qid()]; ok {
-		return meetHolder(by, h)
+	h, ok := unfinished[id.Qid()]
+	if !ok {
+		return nil, nil
 	}
-	return nil
+	return &h, meetHolder(by, h)
 }
 
 // meetAddOfName is Decisions 12 and 14 for an add of a task that doesn't
