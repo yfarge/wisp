@@ -42,13 +42,13 @@ func (e *SkewError) Compatible() bool {
 
 // SkewAdvice says what ends a skew. program is the wisp launchd runs, "" when
 // that isn't known, and self is this wisp. wispd restarts when its executable
-// changes, and launchd starts it again after its 10 s throttle.
+// changes, and launchd starts it again after its 1 s throttle.
 func SkewAdvice(program, self string) string {
 	switch program {
 	case "":
-		return "when launchd runs this wisp, wispd restarts on this wisp's build by itself within about 20 s; otherwise wisp daemon install points launchd at this wisp"
+		return "when launchd runs this wisp, wispd restarts on this wisp's build by itself within about 11 s; otherwise wisp daemon install points launchd at this wisp"
 	case self:
-		return "launchd runs this wisp, so wispd restarts on this wisp's build by itself within about 20 s"
+		return "launchd runs this wisp, so wispd restarts on this wisp's build by itself within about 11 s"
 	default:
 		return fmt.Sprintf("launchd runs %s, not this wisp (%s); wisp daemon install would point launchd at this wisp", program, self)
 	}

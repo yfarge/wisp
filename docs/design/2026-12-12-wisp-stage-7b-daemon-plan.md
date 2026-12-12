@@ -330,13 +330,13 @@ Each change needs the owner's answer (Question 4) and is pinned by a golden case
   ```
 - Produces, in `client`: `func WithCwd(cwd string) Option` (default `os.Getwd()`; `""` sends no header).
 - Produces, in `api` (wispd): `func TaskOf(it view.Item) wire.Task`, `func RunOf(r run.Run, interrupted bool) wire.Run`.
-- Produces, in `command`: `func itemOf(t wire.Task) view.Item`, `func runOf(w wire.Run) (run.Run, bool)` (the bool: interrupted), and `func fromWire(err error) error`: a `*wire.Error` whose code is one of `errs.Codes()` becomes `errs.New(code, "%s", message)`; `not_owner`, `api_mismatch` and anything else become `internal` with `wispd: <message>`.
+- Produces, in `command`: `func itemOf(t wire.Task) view.Item` and `func fromWire(err error) error`: a `*wire.Error` whose code is one of `errs.Codes()` becomes `errs.New(code, "%s", message)`; `not_owner`, `api_mismatch` and anything else become `internal` with `wispd: <message>`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `TestWireTaskMatchesViewItem`: fill every field of a `view.Item`, its rows included, by reflection with distinct values; `json.Marshal(TaskOf(it))` equals `json.Marshal(it)`; a field added to `view.Item` without `wire.Task` fails it.
   - `TestItemOfUndoesTaskOf`: `itemOf(TaskOf(it))` is `reflect.DeepEqual` to `it`.
   - `TestRunOfLeavesOutInputAndEnv`: a run whose input and env hold `sentinel-secret`; the JSON of `RunOf` doesn't contain it.
-  - `TestRunOfSaysInterrupted`: `RunOf(r, true).State == "interrupted"`; `runOf` of it gives the run's own state and `true`.
+  - `TestRunOfSaysInterrupted`: `RunOf(r, true).State == "interrupted"`. (There is no `runOf` in `command`: `workflow list|show` print from `wire.Run`, R4.)
   - `TestFromWireKeepsTheCode`: a table over `errs.Codes()`: `errs.CodeOf(fromWire(&wire.Error{Code: c, Message: "m"})) == c` and the text is `m`; `api_mismatch` gives `internal`.
   - `TestEveryRequestCarriesTheCwd`: the stub records `Wisp-Cwd`; `WithCwd("")` sends none.
 - [ ] **Step 2:** Run `go test ./lib/wire ./lib/client ./apps/wispd/... ./command -run 'Wire|ItemOf|RunOf|FromWire|Cwd' -count=1`. Expected: FAIL.

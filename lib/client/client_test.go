@@ -313,7 +313,7 @@ func TestSkewErrorSaysWhatEndsTheSkew(t *testing.T) {
 
 func TestSkewAdviceDependsOnWhatLaunchdRuns(t *testing.T) {
 	same := client.SkewAdvice("/bin/wisp", "/bin/wisp")
-	if !strings.Contains(same, "by itself") || !strings.Contains(same, "20 s") || strings.Contains(same, "install") {
+	if !strings.Contains(same, "by itself") || !strings.Contains(same, "11 s") || strings.Contains(same, "install") {
 		t.Errorf("launchd runs this wisp: %q", same)
 	}
 	other := client.SkewAdvice("/old/wisp", "/bin/wisp")

@@ -53,7 +53,7 @@ Then, once:
 wisp install-hooks              # Claude Code reports its status to wisp (~/.claude/settings.json)
 ```
 
-Optionally, install the daemon as well (`wisp daemon install`; see **Daemon** below). Nothing needs it yet.
+`install-hooks` also installs and loads wispd, the daemon, which `wisp` needs (see **Daemon** below). Then run `wisp doctor` to check that wispd is up.
 
 After installing, when you're upgrading:
 
@@ -303,14 +303,15 @@ teardown = ["~/.config/wisp/scripts/backend-remove.sh"]
 
 ## Daemon
 
-`wispd` is wisp's background daemon. It runs as `wisp _daemon`, the same binary, under a launch agent. In this build it answers only health and version: hooks don't use it yet, so installing it is optional.
+`wispd` is wisp's background daemon. It runs as `wisp _daemon`, the same binary, under a launch agent. It is required: it owns the database, runs its migrations, and answers `wisp list`, `wisp info`, `wisp workflow list` and `wisp workflow show`, and the picker's reloads. `wisp install-hooks` installs it, and a `wisp` command that needs it asks launchd to start it when it isn't running, then waits for it. The hooks, the status line and the other commands still open the database themselves until later stages, and none of them migrates it.
 
 - `wisp daemon install` writes `~/Library/LaunchAgents/dev.wisp.daemon.plist` and loads it, so launchd starts the daemon at login and again if it fails. A daemon that can't start (a damaged database, a bad `config.toml`) logs why, then waits 30 s before it exits, so launchd doesn't retry it every second. `--dry-run` prints the plist and the `launchctl` commands, and runs nothing. Run it again after moving `wisp`.
 - `wisp daemon status` shows the launch agent, the daemon's build, pid and uptime, and the spool; when the daemon is down, the log's last 10 lines. It exits 1 when the daemon doesn't answer.
+- `wisp doctor` reports what wispd knows: its build and uptime against this `wisp`'s (and how to end a mismatch), launchd's state, the spool's counts, and each parked or interrupted workflow run with the `wisp workflow show` command for it. It prints `all good` when there is nothing to report, and exits 1 when wispd doesn't answer (it never starts wispd), with the log's last 10 lines. Agents may run it: it only reads.
 - `wisp daemon logs` prints the log's last 50 lines (`-n N` for another number); `-f` follows it.
 - `wisp daemon uninstall` unloads the launch agent and removes the plist. It keeps the log and the spool, and doesn't touch `wisp.db`.
 
-Agents can't install or uninstall it. When you build a new `wisp` over the old one, the daemon sees it and restarts on the new build within about 20 seconds.
+Agents can't install or uninstall it. When you build a new `wisp` over the old one, the daemon sees it and restarts on the new build within about 11 seconds (it checks every 10 s, and launchd waits 1 s before it starts it again).
 
 It keeps its files in the state folder (`~/.local/state/wisp/`, or `$XDG_STATE_HOME/wisp/`), which it keeps at mode 0700:
 
@@ -325,6 +326,7 @@ To ask it by hand:
 
 ```bash
 curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/version
+curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/doctor
 ```
 
 ### Workflows run in-process until the daemon runs them

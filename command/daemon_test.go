@@ -493,7 +493,7 @@ func TestDaemonStatusReportsASkewedDaemon(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d: %s\n%s", code, errOut, out)
 		}
-		for _, want := range []string{"build oldbuild, pid 4242", "warning: wispd is build oldbuild, this wisp is build " + wire.ThisBuild(), "restarts on this wisp's build by itself within about 20 s"} {
+		for _, want := range []string{"build oldbuild, pid 4242", "warning: wispd is build oldbuild, this wisp is build " + wire.ThisBuild(), "restarts on this wisp's build by itself within about 11 s"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("status lacks %q:\n%s", want, out)
 			}

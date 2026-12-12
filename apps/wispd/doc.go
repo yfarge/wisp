@@ -13,7 +13,9 @@
 // caller's Wisp-Cwd and the tmux session of its Wisp-Tmux-Pane, asked only
 // when its Wisp-Tmux-Socket is wispd's own tmux server); GET /v1/runs
 // (?all=1 for the ended ones too) and GET /v1/runs/{id}, where a run whose
-// owner is gone reads as interrupted. A failure answers as wire.Error with
+// owner is gone reads as interrupted; and GET /v1/doctor, which `wisp doctor`
+// prints: wispd's version, the schema it runs, and the parked and
+// interrupted runs. A failure answers as wire.Error with
 // its errs code, and a read that finds the database damaged gives the
 // recovery steps. A tmux error while reading is logged once for each
 // change of its text.
