@@ -78,8 +78,10 @@ func Alive(pid int, started string) (bool, error) {
 }
 
 // Listening is the pids listening on TCP ports base to base+9, one per
-// line. It fails when nothing listens.
+// line. It fails when nothing listens. A test build refuses a block a
+// real task could hold (guardListening).
 func Listening(base int) ([]byte, error) {
+	guardListening(base)
 	return exec.Command("lsof", "-nP", "-t", fmt.Sprintf("-iTCP:%d-%d", base, base+9), "-sTCP:LISTEN").Output()
 }
 

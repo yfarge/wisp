@@ -155,6 +155,9 @@ func TestAnAgentArchivesRenamesAndResumesOnlyItsSubTasks(t *testing.T) {
 
 func TestAnAgentRemovesWorktreesByTheScopeTable(t *testing.T) {
 	s, agent := scopeSandbox(t)
+	// C goes whole, so its remove looks for listeners in C's block: one
+	// off the range real tasks hold.
+	s.sql(`UPDATE port_block SET number = 4402 WHERE task_id = (SELECT id FROM task WHERE name = 'C')`)
 	for _, c := range []struct {
 		args   []string
 		refuse string // "" when it may
