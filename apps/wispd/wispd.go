@@ -9,10 +9,12 @@ import (
 	"syscall"
 	"time"
 
+	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/instance"
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
 
@@ -37,7 +39,9 @@ const (
 
 // Options are what Run needs.
 type Options struct {
-	Paths      client.Paths
+	Paths      client.Paths // the store is Paths.DB
+	ConfigPath string       // config.toml; a missing file is the defaults
+	Home       string       // what ~ means in config.toml
 	Build      string
 	UID, PID   int
 	Exe        string        // the wisp executable, watched for changes; "" turns the watch off
@@ -54,14 +58,21 @@ type Options struct {
 }
 
 // DefaultOptions are what `wisp _daemon` runs with: the state folder's
-// paths, this build, this process, and this executable, watched.
+// paths, ~/.config/wisp/config.toml, this build, this process, and this
+// executable, watched.
 func DefaultOptions() (Options, error) {
 	paths, err := client.DefaultPaths()
 	if err != nil {
 		return Options{}, err
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Options{}, fmt.Errorf("find the home folder: %w", err)
+	}
 	return Options{
 		Paths:      paths,
+		ConfigPath: filepath.Join(home, ".config", "wisp", "config.toml"),
+		Home:       home,
 		Build:      wire.ThisBuild(),
 		UID:        os.Getuid(),
 		PID:        os.Getpid(),
@@ -120,12 +131,15 @@ var ownerOf = func(fi os.FileInfo) (uint32, bool) {
 // releaseLock frees the lock when Run returns. The tests replace it.
 var releaseLock = (*instance.Instance).Release
 
-// Run: Paths.Check, the folder 0700 and the owner's, Acquire, Listen, serve;
-// drain and sweep the spool at start and every DrainEvery; watch Exe and the
-// socket file every WatchEvery. Returns nil when ctx ends, ErrRunning when
-// the lock is still held after LockWait, ErrRestart when the executable or
-// socket changed or a client asked it to restart (POST /v1/restart).
-// It logs every error it returns, so its caller needn't.
+// Run: Paths.Check, the folder 0700 and the owner's, Acquire, open the store
+// (migrating it) and read config.toml, Listen, serve; drain and sweep the
+// spool at start and every DrainEvery; watch Exe, the socket file and the
+// store's file every WatchEvery. Returns nil when ctx ends, ErrRunning when
+// the lock is still held after LockWait, ErrRestart when the executable,
+// socket or store's file changed or a client asked it to restart (POST
+// /v1/restart). A store that won't open, or a config.toml it can't read, is
+// its error before it listens. It logs every error it returns, so its
+// caller needn't.
 func Run(ctx context.Context, opts Options) (err error) {
 	opts = opts.withDefaults()
 	p := opts.Paths
@@ -158,11 +172,29 @@ func Run(ctx context.Context, opts Options) (err error) {
 		}
 	}()
 
+	st, err := compose.Open(p.DB, opts.Logf)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := st.Close(); cerr != nil {
+			cerr = fmt.Errorf("close the store: %w", cerr)
+			if started { // as the lock's release: before that, the start failure carries it
+				opts.Logf("%v", cerr)
+			}
+			err = errors.Join(err, cerr)
+		}
+	}()
+	cfg, err := compose.LoadConfig(opts.ConfigPath, opts.Home, opts.Logf)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", opts.ConfigPath, err)
+	}
+
 	sp, err := spool.Open(p.Spool)
 	if err != nil {
 		return err
 	}
-	d := &daemon{opts: opts, spool: sp}
+	d := &daemon{opts: opts, st: st, cfg: cfg, spool: sp}
 	d.drain(ctx)
 
 	ln, err := inst.Listen(p.Socket)
@@ -171,7 +203,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 	// Run removes the socket file itself, and only while it's still the one it made.
 	ln.SetUnlinkOnClose(false)
-	w, err := newWatch(opts.Exe, p.Socket, opts.Logf)
+	w, err := newWatch(opts.Exe, p.Socket, p.DB, opts.Logf)
 	if err != nil {
 		_ = ln.Close()
 		if rmErr := os.Remove(p.Socket); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
@@ -290,9 +322,11 @@ func ExitCode(err error) int {
 	}
 }
 
-// daemon is a running wispd's timers.
+// daemon is a running wispd: its store, its config and its timers.
 type daemon struct {
 	opts    Options
+	st      *sqlite.Store
+	cfg     compose.Config
 	spool   *spool.Spool
 	counted spool.Counts // what the spool held when last logged, without an applier
 	// failing is each step's last error logged, so a lasting one is logged

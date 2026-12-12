@@ -52,9 +52,9 @@ func isBackground(args []string) bool {
 	return len(args) > 0 && background[args[0]]
 }
 
-// movesWsState reports whether the command first moves ws's old state.
-// wisp _daemon doesn't: it opens no database, and a failed move would end
-// a background command quietly before the daemon serves.
+// movesWsState reports whether run first moves ws's old state. For wisp
+// _daemon, runDaemon moves it: a failed move ends a background command
+// quietly, and the daemon has to say why in its log.
 func movesWsState(args []string) bool {
 	return len(args) == 0 || args[0] != "_daemon"
 }
@@ -155,7 +155,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "daemon":
 		err = command.RunDaemon(rest)
 	case "_daemon":
-		return runDaemon()
+		return runDaemon(stderr)
 	case "help", "--help", "-h":
 		printUsage(stdout)
 	default:
@@ -181,11 +181,17 @@ func guardHook(f func() error, stderr io.Writer) (code int) {
 	return cli.Finish(f(), stderr)
 }
 
-// runDaemon is wisp _daemon, which launchd runs: wispd, until SIGTERM or
-// SIGINT. It returns the process's exit code.
-func runDaemon() int {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+// runDaemon is wisp _daemon, which launchd runs: it moves ws's old state,
+// then runs wispd, which opens the store, until SIGTERM or SIGINT. It logs
+// to stderr, launchd's log file, and returns the process's exit code. A
+// failed move stops it starting, with the reason in the log.
+func runDaemon(stderr io.Writer) int {
+	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	logf := func(format string, args ...any) { logger.Info(fmt.Sprintf(format, args...)) }
+	if err := moveFromWs(false); err != nil {
+		logger.Error("wispd couldn't start: " + err.Error())
+		return wispd.ExitCode(err)
+	}
 	opts, err := wispd.DefaultOptions()
 	if err != nil {
 		logger.Error(err.Error())

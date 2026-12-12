@@ -2,6 +2,7 @@ package wispd
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/client/spool"
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
 
@@ -51,8 +53,11 @@ func options(t *testing.T, p client.Paths) Options {
 			t.Logf("wispd's log:\n%s", l)
 		}
 	})
+	home := t.TempDir()
 	return Options{
 		Paths:      p,
+		ConfigPath: filepath.Join(home, ".config", "wisp", "config.toml"),
+		Home:       home,
 		Build:      "b-test",
 		UID:        os.Getuid(),
 		PID:        os.Getpid(),
@@ -444,6 +449,9 @@ func TestDefaultOptionsUseTheStateFolderAndThisBuild(t *testing.T) {
 	if want := client.PathsIn(filepath.Join(state, "wisp")); opts.Paths != want {
 		t.Errorf("Paths = %+v, want %+v", opts.Paths, want)
 	}
+	if want := filepath.Join(os.Getenv("HOME"), ".config", "wisp", "config.toml"); opts.ConfigPath != want || opts.Home != os.Getenv("HOME") {
+		t.Errorf("ConfigPath, Home = %q, %q; want %q, %q", opts.ConfigPath, opts.Home, want, os.Getenv("HOME"))
+	}
 	if opts.Build != wire.ThisBuild() || opts.UID != os.Getuid() || opts.PID != os.Getpid() {
 		t.Errorf("Build, UID, PID = %q, %d, %d", opts.Build, opts.UID, opts.PID)
 	}
@@ -554,5 +562,133 @@ func TestRunLogsAFailedReleaseOnce(t *testing.T) {
 	}
 	if n := l.count("wispd stopped"); n != 1 {
 		t.Errorf("the stop line was logged %d times, want 1:\n%s", n, l)
+	}
+}
+
+// at19 makes p's wisp.db a database at migration 19, from the fixture the
+// command tests use too.
+func at19(t *testing.T, p client.Paths) {
+	t.Helper()
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "command", "testdata", "wisp-at-19.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", p.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(string(fixture)); err != nil {
+		t.Fatalf("loading the fixture: %v", err)
+	}
+}
+
+// schemaOf is the newest migration p's wisp.db records, read without
+// opening it as a store.
+func schemaOf(t *testing.T, p client.Paths) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+p.DB+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow("SELECT MAX(id) FROM migration").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// wispd migrates the store before it listens, keeping the database as it
+// was in backups/.
+func TestRunMigratesBeforeItServes(t *testing.T) {
+	p := clienttest.Paths(t)
+	at19(t, p)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	opts.Ready = func() {
+		if n := schemaOf(t, p); n != sqlite.Schema() {
+			t.Errorf("serving with wisp.db at %d, want %d", n, sqlite.Schema())
+		}
+	}
+	start(t, opts)
+	if _, err := os.Stat(filepath.Join(p.Dir, "backups", "wisp-before-20.db")); err != nil {
+		t.Errorf("no backup before migrating: %v", err)
+	}
+	if want := fmt.Sprintf("wispd: migrating wisp.db to %d", sqlite.Schema()); l.count(want) != 1 {
+		t.Errorf("the log lacks %q:\n%s", want, l)
+	}
+}
+
+// A store that won't open is Run's error, before it listens: launchd starts
+// it again after its throttle.
+func TestRunWithADamagedStoreFails(t *testing.T) {
+	p := clienttest.Paths(t)
+	if err := os.WriteFile(p.DB, []byte("not a database, but long enough to look like a header to sqlite......."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	opts.Ready = func() { t.Error("Run served with a damaged store") }
+	err := Run(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "is damaged or is not a SQLite database") {
+		t.Fatalf("Run = %v, want the damaged-database error", err)
+	}
+	if ExitCode(err) != 1 {
+		t.Errorf("ExitCode = %d, want 1", ExitCode(err))
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Run listened: %v", err)
+	}
+	if n := l.count("is damaged or is not a SQLite database"); n != 1 {
+		t.Errorf("the error was logged %d times, want 1:\n%s", n, l)
+	}
+}
+
+// A config.toml wispd can't read stops it starting, as it stops a command.
+func TestRunWithABadConfigFails(t *testing.T) {
+	p := clienttest.Paths(t)
+	opts := options(t, p)
+	if err := os.MkdirAll(filepath.Dir(opts.ConfigPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(opts.ConfigPath, []byte("tasks_dir = [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts.Ready = func() { t.Error("Run served with a config it can't read") }
+	if err := Run(context.Background(), opts); err == nil {
+		t.Fatal("Run = nil, want the config's error")
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Run listened: %v", err)
+	}
+}
+
+// wisp db restore puts another file in wisp.db's place: wispd restarts to
+// open it.
+func TestRunRestartsWhenItsDatabaseIsReplaced(t *testing.T) {
+	p := clienttest.Paths(t)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	r := start(t, opts)
+	time.Sleep(2 * tick) // a few ticks with nothing changed
+
+	other := filepath.Join(p.Dir, "restored.db")
+	st, err := sqlite.Open(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if err := os.Rename(other, p.DB); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.result(t); !errors.Is(err, ErrRestart) {
+		t.Fatalf("Run = %v, want ErrRestart", err)
+	}
+	if want := "wispd stopped to restart: " + p.DB + " was replaced"; l.count(want) != 1 {
+		t.Errorf("the log lacks %q:\n%s", want, l)
 	}
 }

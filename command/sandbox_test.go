@@ -14,12 +14,15 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/testenv"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -51,6 +54,19 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	if err := os.Setenv("WISP_TMUX_SOCKET", filepath.Join(sockDir, "tmux")); err != nil {
+		panic(err)
+	}
+	// A command reaching wispd kicks launchd when none answers. A test that
+	// didn't put launchdtest.Fake first on PATH finds this launchctl
+	// instead of the real one: wispd isn't installed.
+	noLaunchd := filepath.Join(sockDir, "bin")
+	if err := os.MkdirAll(noLaunchd, 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(filepath.Join(noLaunchd, "launchctl"), []byte("#!/bin/sh\nexit 113\n"), 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("PATH", noLaunchd+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		panic(err)
 	}
 	// os.Executable is this test binary: a test that reached runInChild
@@ -95,15 +111,21 @@ func builtWisp(t *testing.T) string {
 }
 
 type sandbox struct {
-	t    *testing.T
-	home string
-	sock string
-	bin  string
-	env  []string
+	t         *testing.T
+	home      string
+	sock      string
+	bin       string
+	env       []string
+	launchctl *launchdtest.Fake // first on the sandbox's PATH; print says wispd isn't loaded
+	wispd     *daemonProc       // started by the first s.wisp* call
+	noDaemon  bool              // withoutDaemon: no s.wisp* call starts one
 }
 
 // newSandbox makes a fake HOME with a config whose only window is a shell,
-// and starts a private tmux server with a session called keep.
+// and starts a private tmux server with a session called keep. The first
+// s.wisp* call starts the sandbox's own wispd, so a test may stage the
+// store with sqlite.Open before then; withoutDaemon opts out. A fake
+// launchctl is first on its PATH, and records the kicks.
 func newSandbox(t *testing.T, config string) *sandbox {
 	t.Helper()
 	if testing.Short() {
@@ -119,6 +141,9 @@ func newSandbox(t *testing.T, config string) *sandbox {
 	}
 	home, _ = filepath.EvalSymlinks(home)
 	s := &sandbox{t: t, home: home, bin: builtWisp(t), sock: fmt.Sprintf("wisp-sb-%d-%d", os.Getpid(), sockSeq.Add(1))}
+	// Before the environment is copied: NewFake puts it first on PATH.
+	s.launchctl = launchdtest.NewFake(t)
+	s.launchctl.Answer("print", "", 113)
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		// CLAUDECODE too: the developer's shell may run under Claude Code,
@@ -160,18 +185,23 @@ func newSandbox(t *testing.T, config string) *sandbox {
 // (_purge, _run, _notify, _watch-agent), which would write into
 // the sandbox after it's gone. It never signals them: one still running
 // after a while fails the test, naming its pid. Tests run one at a time,
-// so every one running the binary is this sandbox's.
+// so every one running the binary is this test's. A wispd (wisp _daemon)
+// isn't one: the test stops each it started when it ends.
 func (s *sandbox) waitForDetached() {
 	s.t.Helper()
 	pattern := "^" + regexp.QuoteMeta(s.bin) + " "
 	deadline := time.Now().Add(25 * time.Second) // past a paused run's limit, 20s
 	for {
-		out, err := exec.Command("pgrep", "-f", pattern).Output()
-		if err != nil {
-			return // none: pgrep exits 1
+		out, _ := exec.Command("pgrep", "-f", pattern).Output() // none: pgrep exits 1
+		daemons, _ := exec.Command("pgrep", "-f", pattern+"_daemon$").Output()
+		pids := slices.DeleteFunc(strings.Fields(string(out)), func(pid string) bool {
+			return slices.Contains(strings.Fields(string(daemons)), pid)
+		})
+		if len(pids) == 0 {
+			return
 		}
 		if time.Now().After(deadline) {
-			s.t.Errorf("wisp processes still running after the test, pids %s", strings.Join(strings.Fields(string(out)), ", "))
+			s.t.Errorf("wisp processes still running after the test, pids %s", strings.Join(pids, ", "))
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -215,8 +245,60 @@ func (s *sandbox) try(dir, name string, args ...string) (string, error) {
 }
 
 func (s *sandbox) wisp(dir string, args ...string) (string, error) {
+	s.startWispd()
 	return s.try(dir, s.bin, args...)
 }
+
+// withoutDaemon keeps the sandbox's wispd from starting: its commands find
+// none, and kick the fake launchctl.
+func (s *sandbox) withoutDaemon() *sandbox {
+	s.noDaemon = true
+	return s
+}
+
+// startWispd starts the sandbox's wispd, once, unless withoutDaemon, and
+// waits for it to answer. It stops when the test ends, before the
+// sandbox's own cleanup.
+func (s *sandbox) startWispd() {
+	s.t.Helper()
+	if s.wispd != nil || s.noDaemon {
+		return
+	}
+	s.wispd = startDaemon(s.t, s.env)
+	waitHealthy(s.t, s.socket())
+}
+
+// stopWispd stops the sandbox's wispd, if it runs; the next s.wisp* call
+// starts another.
+func (s *sandbox) stopWispd() {
+	s.t.Helper()
+	if s.wispd != nil {
+		s.wispd.stop(s.t)
+		s.wispd = nil
+	}
+}
+
+// wispdFailsToStart runs wisp _daemon once, as launchd does, with its
+// stderr in logs/wispd.log, where a command's error shows its end, and
+// fails the test unless it exits 1 before it serves. The sandbox then
+// starts no wispd until the test sets noDaemon false.
+func (s *sandbox) wispdFailsToStart() {
+	s.t.Helper()
+	s.stopWispd()
+	s.noDaemon = true
+	cmd := exec.Command(s.bin, "_daemon")
+	cmd.Dir = s.home
+	cmd.Env = s.env
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		s.t.Fatalf("wisp _daemon: %v, want exit 1\n%s", err, out)
+	}
+	s.write("state/wisp/logs/wispd.log", string(out))
+}
+
+// socket is the sandbox's wispd's socket.
+func (s *sandbox) socket() string { return s.path("state/wisp/wispd.sock") }
 
 // wispSplitTimeout is how long wispSplit waits for one run of wisp.
 const wispSplitTimeout = 30 * time.Second
@@ -228,6 +310,7 @@ const wispSplitTimeout = 30 * time.Second
 // hanging until go test's own limit.
 func (s *sandbox) wispSplit(name, dir string, env []string, stdin string, args ...string) (stdout, stderr string, code int) {
 	s.t.Helper()
+	s.startWispd()
 	ctx, cancel := context.WithTimeout(context.Background(), wispSplitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.bin, args...)
@@ -308,9 +391,11 @@ func (s *sandbox) pane(session, window string) string {
 	return ""
 }
 
-// typeIn runs a command in a pane's shell, as you would at its prompt.
+// typeIn runs a command in a pane's shell, as you would at its prompt. A
+// wisp command typed there finds the sandbox's wispd running.
 func (s *sandbox) typeIn(pane, command string) {
 	s.t.Helper()
+	s.startWispd()
 	s.tmux("send-keys", "-t", pane, "-l", command)
 	s.tmux("send-keys", "-t", pane, "Enter")
 }
@@ -344,6 +429,7 @@ func (s *sandbox) asAgentOutlivingItsPane(pane, dir string, env []string, args .
 
 func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...string) (string, error) {
 	s.t.Helper()
+	s.startWispd()
 	n := agentRuns.Add(1)
 	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
 	channel := fmt.Sprintf("wisp-agent-%d", n)
@@ -450,5 +536,34 @@ func TestSandboxDropsClaudeConfigDir(t *testing.T) {
 		if strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
 			t.Errorf("the sandbox's environment has %s", kv)
 		}
+	}
+}
+
+// A sandbox's commands reach a wispd of its own, which it stops when the
+// test ends.
+func TestSandboxHasItsOwnWispd(t *testing.T) {
+	var pid int
+	// Registered before the sandbox's, so it runs after them.
+	t.Cleanup(func() {
+		if pid == 0 {
+			return
+		}
+		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("the sandbox's wispd, pid %d, is still running after its cleanup (%v)", pid, err)
+		}
+	})
+	s := newSandbox(t, "")
+	if _, err := os.Stat(s.socket()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("wispd started before any wisp command: %v", err)
+	}
+	if out, err := s.wisp(s.home, "list"); err != nil {
+		t.Fatalf("wisp list: %v\n%s", err, out)
+	}
+	if !client.New(s.socket()).Up(context.Background(), client.ProbeBudget) {
+		t.Fatal("the sandbox's wispd doesn't answer")
+	}
+	pid = s.wispd.cmd.Process.Pid
+	if n := s.launchctl.Kicked(); n != 0 {
+		t.Errorf("launchctl kickstart ran %d times, want none: wispd was up", n)
 	}
 }

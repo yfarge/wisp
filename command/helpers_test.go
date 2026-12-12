@@ -30,7 +30,15 @@ func TestOpenStoreReturnsItsError(t *testing.T) {
 }
 
 func TestLoadConfigSaysWhatFailed(t *testing.T) {
-	isolatedState(t, "this isn't toml")
+	// Not isolatedState: its wispd wouldn't start on this config.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".config", "wisp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".config", "wisp", "config.toml"), []byte("this isn't toml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	_, err := loadConfig()
 	if err == nil {
 		t.Fatal("loadConfig() of a config that isn't TOML: no error, want one")

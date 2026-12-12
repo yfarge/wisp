@@ -576,6 +576,7 @@ func TestRestoreFromASnapshotTakenBefore16(t *testing.T) {
 	})
 	b.write("bin/agentx", "#!/bin/sh\nexec sleep 600\n") // runs until tmux goes
 
+	b.startWispd() // resume runs below without s.wisp
 	resume := exec.Command(b.bin, "resume", "--no-attach", "feat")
 	resume.Dir = b.home
 	resume.Env = append(append([]string{}, b.env...), "PATH="+b.path("bin")+":"+os.Getenv("PATH"))

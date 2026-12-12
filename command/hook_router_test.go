@@ -118,12 +118,19 @@ func TestTaskSettingsReplaceALinkAndLeaveItsTarget(t *testing.T) {
 	}
 }
 
-// stateDir points wisp's state (its store and logs) at a temp folder.
+// stateDir points wisp's state (its store and logs) at a temp folder, with
+// a store as wispd leaves it, migrated: the hook router opens it without
+// migrating, and waits for no wispd.
 func stateDir(t *testing.T) {
 	t.Helper()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("WISP_STATE_DIR", "")
 	t.Setenv("TMUX_PANE", "") // no tmux lookups for the actor
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
 }
 
 func hookEvents(t *testing.T, kind string) []eventlog.Event {

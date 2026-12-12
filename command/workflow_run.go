@@ -191,7 +191,7 @@ func undoneInChild(h run.Run) error {
 	if err == nil || errs.CodeOf(err) == errs.Parked {
 		return err
 	}
-	st, serr := sqlite.Open(sqlite.DefaultPath())
+	st, serr := sqlite.OpenCurrent(sqlite.DefaultPath())
 	if serr != nil {
 		return err
 	}
@@ -317,7 +317,7 @@ func runInChild(r run.Run) error {
 	childErr := process.RunSelfAttached([]string{"_run", string(r.ID)}, run.ResumeEnv(r.Env, os.Environ()))
 	signal.Stop(ignored)
 
-	st, err := sqlite.Open(sqlite.DefaultPath())
+	st, err := sqlite.OpenCurrent(sqlite.DefaultPath())
 	if err != nil {
 		return err
 	}

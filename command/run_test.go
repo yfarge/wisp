@@ -17,14 +17,13 @@ import (
 )
 
 // isolatedState is stateDir with a HOME of its own, for a test that runs a
-// command in this process. HOME holds .config/wisp/config.toml, whose
-// tasks_dir is $HOME/tasks, followed by any toml given. Claude Code's
-// config is under that HOME too, never CLAUDE_CONFIG_DIR. It returns HOME.
+// command in this process, and a wispd of its own there (testDaemon). HOME
+// holds .config/wisp/config.toml, whose tasks_dir is $HOME/tasks, followed
+// by any toml given. Claude Code's config is under that HOME too, never
+// CLAUDE_CONFIG_DIR. It returns HOME.
 func isolatedState(t *testing.T, toml ...string) string {
 	t.Helper()
-	stateDir(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	dir := filepath.Join(home, ".config", "wisp")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -34,6 +33,9 @@ func isolatedState(t *testing.T, toml ...string) string {
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	testDaemonIn(t, home)
+	t.Setenv("WISP_STATE_DIR", "")
+	t.Setenv("TMUX_PANE", "") // no tmux lookups for the actor
 	return home
 }
 

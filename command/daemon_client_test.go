@@ -161,7 +161,7 @@ func TestTheTestBuildAndTheBuiltWispdSeeNoSkew(t *testing.T) {
 	builtWisp(t) // before HOME moves: go build keeps its caches under HOME
 	home := t.TempDir()
 	state, p := daemonState(t)
-	startDaemon(t, home, state)
+	startDaemon(t, wispdEnv(home, state))
 	waitHealthy(t, p.Socket)
 
 	var kick, restart kicks

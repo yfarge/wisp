@@ -192,9 +192,10 @@ func TestASkillClashIsSaidOnlyWhenTheTaskChanges(t *testing.T) {
 	}
 }
 
-// install-hooks on a machine with no wisp state yet makes no database.
+// install-hooks on a machine with no wisp state yet makes no database. No
+// wispd runs: one would make it.
 func TestInstallHooksWithNoDatabaseMakesNone(t *testing.T) {
-	s := newSandbox(t, "")
+	s := newSandbox(t, "").withoutDaemon()
 	env := []string{"CLAUDE_CONFIG_DIR=" + s.path("claude")}
 
 	if out, err := s.wispWith(env, s.home, "install-hooks"); err != nil {

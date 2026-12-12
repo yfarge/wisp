@@ -24,7 +24,7 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 
 ## Install
 
-Upgrading: the new binary migrates the state database the first time it opens it, and any running agent's status hook opens it within seconds. Install when no `wisp migrate` or `wisp setup` is running. Before it applies a migration, `wisp` copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
+Upgrading: wispd migrates the state database when it starts on the new build. It restarts by itself within seconds of the install, and the first command after it asks it to; a hook or the status line that finds the database behind its build kicks wispd and does nothing until it has migrated. Install when no `wisp migrate` or `wisp setup` is running. Before it applies a migration, wispd copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
 
 ```bash
 wisp db restore ~/.local/state/wisp/backups/wisp-before-18.db
@@ -357,7 +357,7 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 
 The `logs/` folder beside it holds `runs.log`, the output of workflow runs handed off to the background (`wisp _run`), and `purge.log`, the trash's purges.
 
-`wisp` writes a backup each day to `backups/` beside it and keeps 7. Before it migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open.
+`wisp` writes a backup each day to `backups/` beside it and keeps 7. Before wispd migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good; no other wisp process migrates it. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open.
 
 `XDG_STATE_HOME` moves the state folder. `WISP_TMUX_SOCKET` points `wisp` at another tmux server (`tmux -L`), which is how the tests stay off your real sessions. `WISP_NOTIFIER=off` turns notifications off.
 
@@ -419,7 +419,7 @@ The exits that aren't a command's error stay in `main.go`:
 - An unknown command prints `unknown command: <x>` and a blank line on stderr, then the usage block on stdout, and exits 1.
 - `_daemon` exits with `wispd.ExitCode` (0, 75 or 1), which launchd reads. 75 means "start me again".
 - `_hook` exits with the router's answer to Claude Code: 0 for the router's own failures, or a repo hook's own code, so a repo hook's 2 still blocks, as that repo meant.
-- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached or in a child (`hook`, `pane`, `status-line`, `snapshot`, `_notify`, `_watch-agent`, `_purge`, `_hook`, `_run`, a test build's `_test-run`, and `_daemon`, which moves nothing). A command that finishes an interrupted run reads the run's state after its `_run` child exits, so a child that stops quietly this way doesn't pass for one that finished.
+- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached or in a child (`hook`, `pane`, `status-line`, `snapshot`, `_notify`, `_watch-agent`, `_purge`, `_hook`, `_run`, a test build's `_test-run`, and `_daemon`). `_daemon` moves ws's state itself, before wispd opens the database: a failed move stops it starting, exit 1, with the reason in `logs/wispd.log`. A command that finishes an interrupted run reads the run's state after its `_run` child exits, so a child that stops quietly this way doesn't pass for one that finished.
 
 Hooks never exit 2 except to pass on a repo hook's own answer. A panic in `wisp hook` exits 0 with the panic on stderr, so a bug in wisp can't block Claude Code; other commands keep Go's default for a panic.
 

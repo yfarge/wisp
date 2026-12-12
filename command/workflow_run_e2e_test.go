@@ -74,6 +74,7 @@ func (s *sandbox) startGroup(env []string, args ...string) *runningWisp {
 // launch starts wisp args… in dir, with attr (nil for none).
 func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, args ...string) *runningWisp {
 	s.t.Helper()
+	s.startWispd()
 	w := &runningWisp{s: s, exited: make(chan struct{})}
 	w.cmd = exec.Command(s.bin, args...)
 	w.cmd.Dir = dir

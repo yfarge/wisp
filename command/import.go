@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -32,8 +33,12 @@ func RunImport(args []string) (err error) {
 		return err
 	}
 
-	// sqlite.Open directly: openStore would import before we could preview.
-	st, err := sqlite.Open(sqlite.DefaultPath())
+	// Not openStore: it would import before we could preview.
+	r, err := defaultReach()
+	if err != nil {
+		return errs.New(errs.Internal, "%w", err)
+	}
+	st, err := r.currentStore(context.Background())
 	if err != nil {
 		return err
 	}

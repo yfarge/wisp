@@ -61,17 +61,27 @@ func TestDaemonIsHidden(t *testing.T) {
 	}
 }
 
-// wisp _daemon opens no database and must not stop before it serves, so it
-// doesn't move ws's old state, which ends a background command quietly on a
-// failed move.
-func TestOnlyTheDaemonSkipsMovingWsState(t *testing.T) {
+// wisp _daemon moves ws's old state itself, before wispd opens the store,
+// and says so in its log: run's quiet stop for a background command would
+// leave launchd starting a daemon that never says why it ends.
+func TestTheDaemonMovesWsStateBeforeItOpensTheStore(t *testing.T) {
 	if movesWsState([]string{"_daemon"}) {
-		t.Error("wisp _daemon moves ws's state")
+		t.Error("run moves ws's state for wisp _daemon, which moves it itself")
 	}
 	for _, args := range [][]string{nil, {"list"}, {"_hook"}, {"daemon", "status"}} {
 		if !movesWsState(args) {
 			t.Errorf("wisp %q doesn't move ws's state", args)
 		}
+	}
+
+	calls := stubMove(t, errors.New("m"))
+	var out, errb bytes.Buffer
+	code := run([]string{"_daemon"}, &out, &errb)
+	if !slices.Equal(*calls, []bool{false}) {
+		t.Errorf("wisp _daemon moved with background = %v, want [false]: its warnings belong in its log", *calls)
+	}
+	if code != 1 || out.Len() != 0 || !strings.Contains(errb.String(), "wispd couldn't start: m") {
+		t.Errorf("wisp _daemon = %d, stdout %q, stderr %q; want 1 and the reason in its log", code, out.String(), errb.String())
 	}
 }
 
@@ -292,7 +302,7 @@ func TestMainExitsWithRunsCode(t *testing.T) {
 }
 
 // run's "hook" case returns through guardHook, so a panic in a hook exits 0,
-// and its "_daemon" case returns runDaemon()'s code as it is, so launchd sees
+// and its "_daemon" case returns runDaemon(stderr)'s code as it is, so launchd sees
 // 75 and not 1. A test of guardHook alone wouldn't notice the wiring change.
 func TestRunWiresHookAndDaemon(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
@@ -341,7 +351,7 @@ func TestRunWiresHookAndDaemon(t *testing.T) {
 	if name, _ := returnedCall(cases["hook"]); name != "guardHook" {
 		t.Errorf(`run's "hook" case returns %q's call; want guardHook's`, name)
 	}
-	if name, n := returnedCall(cases["_daemon"]); name != "runDaemon" || n != 0 {
-		t.Errorf(`run's "_daemon" case returns %q with %d arguments; want runDaemon()`, name, n)
+	if name, n := returnedCall(cases["_daemon"]); name != "runDaemon" || n != 1 {
+		t.Errorf(`run's "_daemon" case returns %q with %d arguments; want runDaemon(stderr)`, name, n)
 	}
 }

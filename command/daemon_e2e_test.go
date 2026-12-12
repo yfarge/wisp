@@ -64,10 +64,18 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-func startDaemon(t *testing.T, home, state string) *daemonProc {
+// wispdEnv is the environment of a wisp _daemon whose HOME and
+// XDG_STATE_HOME are the test's: this PATH, and nothing else.
+func wispdEnv(home, state string) []string {
+	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_STATE_HOME=" + state}
+}
+
+// startDaemon runs the test-built wisp _daemon with env; it stops it by
+// SIGTERM to its pid in Cleanup, then SIGKILL after 5 s.
+func startDaemon(t *testing.T, env []string) *daemonProc {
 	t.Helper()
 	cmd := exec.Command(builtWisp(t), "_daemon")
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_STATE_HOME=" + state}
+	cmd.Env = env
 	d := &daemonProc{cmd: cmd, stderr: &lockedBuffer{}, done: make(chan struct{})}
 	cmd.Stderr = d.stderr
 	if err := cmd.Start(); err != nil {
@@ -78,17 +86,29 @@ func startDaemon(t *testing.T, home, state string) *daemonProc {
 		close(d.done)
 	}()
 	t.Cleanup(func() {
-		select {
-		case <-d.done:
-		default:
-			_ = cmd.Process.Signal(syscall.SIGKILL) // only the pid this test started
-			<-d.done
-		}
+		d.stop(t)
 		if t.Failed() {
 			t.Logf("wisp _daemon (pid %d) stderr:\n%s", cmd.Process.Pid, d.stderr)
 		}
 	})
 	return d
+}
+
+// stop ends the daemon, unless it has ended: SIGTERM to its pid, then
+// SIGKILL after 5 s.
+func (d *daemonProc) stop(t *testing.T) {
+	t.Helper()
+	if d.exited() {
+		return
+	}
+	_ = d.cmd.Process.Signal(syscall.SIGTERM) // only the pid this test started; it may have just exited
+	select {
+	case <-d.done:
+	case <-time.After(5 * time.Second):
+		t.Errorf("wisp _daemon (pid %d) didn't stop within 5 s of SIGTERM; killing it", d.cmd.Process.Pid)
+		_ = d.cmd.Process.Signal(syscall.SIGKILL)
+		<-d.done
+	}
 }
 
 func (d *daemonProc) signal(t *testing.T, sig os.Signal) {
@@ -139,7 +159,7 @@ func waitHealthy(t *testing.T, socket string) {
 func TestDaemonServesAndStopsOnSIGTERM(t *testing.T) {
 	state, p := daemonState(t)
 	socket := p.Socket
-	d := startDaemon(t, t.TempDir(), state)
+	d := startDaemon(t, wispdEnv(t.TempDir(), state))
 	waitHealthy(t, socket)
 
 	d.signal(t, syscall.SIGTERM)
@@ -159,7 +179,7 @@ func TestDaemonAfterKill9ServesAgain(t *testing.T) {
 	state, p := daemonState(t)
 	socket := p.Socket
 	home := t.TempDir()
-	first := startDaemon(t, home, state)
+	first := startDaemon(t, wispdEnv(home, state))
 	waitHealthy(t, socket)
 	first.signal(t, syscall.SIGKILL)
 	first.exitCode(t)
@@ -170,7 +190,7 @@ func TestDaemonAfterKill9ServesAgain(t *testing.T) {
 		t.Fatal("a killed daemon answered health")
 	}
 
-	second := startDaemon(t, home, state)
+	second := startDaemon(t, wispdEnv(home, state))
 	waitHealthy(t, socket)
 	second.signal(t, syscall.SIGTERM)
 	if code := second.exitCode(t); code != 0 {
@@ -182,8 +202,8 @@ func TestTwoDaemonsStartedAtOnceLeaveOneServing(t *testing.T) {
 	state, p := daemonState(t)
 	socket := p.Socket
 	home := t.TempDir()
-	a := startDaemon(t, home, state)
-	b := startDaemon(t, home, state)
+	a := startDaemon(t, wispdEnv(home, state))
+	b := startDaemon(t, wispdEnv(home, state))
 
 	var loser, winner *daemonProc
 	deadline := time.Now().Add(10 * time.Second)

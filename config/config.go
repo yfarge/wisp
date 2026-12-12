@@ -75,57 +75,72 @@ func LoadFromPath(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := pconfig.Load(path)
-	if err != nil {
-		return nil, err
-	}
-	// Each domain decodes its own section, in this order.
-	task, err := taskconfig.Decode(f, home)
-	if err != nil {
-		return nil, err
-	}
-	wt, err := worktreeconfig.Decode(f, home)
-	if err != nil {
-		return nil, err
-	}
-	repo, err := repoconfig.Decode(f, home)
-	if err != nil {
-		return nil, err
-	}
-	setup, err := setupconfig.Decode(f, home)
-	if err != nil {
-		return nil, err
-	}
-	session, err := sessionconfig.Decode(f, home)
-	if err != nil {
-		return nil, err
-	}
-	agent, err := agentconfig.Decode(f, home)
-	if err != nil {
-		return nil, err
-	}
-
 	var warnings bytes.Buffer
-	for _, key := range f.Undecoded() {
-		fmt.Fprintf(&warnings, "wisp: warning: unknown config key %q\n", key)
+	s, err := Decode(path, home, &warnings)
+	if err != nil {
+		return nil, err
 	}
-	repo.Warn(&warnings, path)
-	task.WarnIgnored(&warnings)
 	warnOnce(os.Stderr, warnings.String())
 
 	return &Config{
-		TasksDir:       task.TasksDir,
-		OldRoot:        wt.OldRoot,
-		DefaultBaseRef: wt.DefaultBaseRef,
-		Windows:        session.Windows,
-		Exec:           setup.Exec,
-		Setup:          repo.Setup,
-		Teardown:       repo.Teardown,
-		Hooks:          repo.Hooks,
-		Repos:          repo.Repos,
-		Restore:        agent.Restore,
-		Task:           task.Task,
+		TasksDir:       s.Task.TasksDir,
+		OldRoot:        s.Worktree.OldRoot,
+		DefaultBaseRef: s.Worktree.DefaultBaseRef,
+		Windows:        s.Session.Windows,
+		Exec:           s.Setup.Exec,
+		Setup:          s.Repo.Setup,
+		Teardown:       s.Repo.Teardown,
+		Hooks:          s.Repo.Hooks,
+		Repos:          s.Repo.Repos,
+		Restore:        s.Agent.Restore,
+		Task:           s.Task.Task,
 	}, nil
+}
+
+// Sections is each domain's section of config.toml.
+type Sections struct {
+	Task     taskconfig.Section
+	Worktree worktreeconfig.Section
+	Repo     repoconfig.Section
+	Setup    setupconfig.Section
+	Session  sessionconfig.Section
+	Agent    agentconfig.Section
+}
+
+// Decode reads config.toml at path, a missing file as an empty one: each
+// domain decodes its own section, in this order, with home for ~. Once all
+// have, it writes its warnings to warn, a line each: unknown keys, and keys
+// a section ignores.
+func Decode(path, home string, warn io.Writer) (Sections, error) {
+	f, err := pconfig.Load(path)
+	if err != nil {
+		return Sections{}, err
+	}
+	var s Sections
+	if s.Task, err = taskconfig.Decode(f, home); err != nil {
+		return Sections{}, err
+	}
+	if s.Worktree, err = worktreeconfig.Decode(f, home); err != nil {
+		return Sections{}, err
+	}
+	if s.Repo, err = repoconfig.Decode(f, home); err != nil {
+		return Sections{}, err
+	}
+	if s.Setup, err = setupconfig.Decode(f, home); err != nil {
+		return Sections{}, err
+	}
+	if s.Session, err = sessionconfig.Decode(f, home); err != nil {
+		return Sections{}, err
+	}
+	if s.Agent, err = agentconfig.Decode(f, home); err != nil {
+		return Sections{}, err
+	}
+	for _, key := range f.Undecoded() {
+		fmt.Fprintf(warn, "wisp: warning: unknown config key %q\n", key)
+	}
+	s.Repo.Warn(warn, path)
+	s.Task.WarnIgnored(warn)
+	return s, nil
 }
 
 func Load() (*Config, error) {

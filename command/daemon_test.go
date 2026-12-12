@@ -471,7 +471,7 @@ func TestDaemonInstallReportsAnIncompatibleSkew(t *testing.T) {
 func TestDaemonStatusAgainstARealDaemon(t *testing.T) {
 	builtWisp(t) // before HOME moves: go build keeps its caches under HOME
 	f := newDaemonFixture(t, nil)
-	d := startDaemon(t, f.home, f.state)
+	d := startDaemon(t, wispdEnv(f.home, f.state))
 	waitHealthy(t, f.paths.Socket)
 
 	code, out, errOut := f.run(t, "status")

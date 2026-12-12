@@ -9,8 +9,9 @@ import (
 // MaxSocketPath is the longest socket path that fits in a sockaddr_un on macOS (104 bytes with the NUL).
 const MaxSocketPath = 103
 
-// Paths are the files wispd keeps.
-type Paths struct{ Dir, Socket, Lock, Spool, Log string }
+// Paths are the files wispd keeps: DB is wisp.db, which wispd opens and
+// migrates.
+type Paths struct{ Dir, Socket, Lock, Spool, Log, DB string }
 
 // DefaultPaths puts them in $XDG_STATE_HOME/wisp, or ~/.local/state/wisp when that is unset.
 // It fails when neither is set and the home folder can't be found.
@@ -33,6 +34,7 @@ func PathsIn(dir string) Paths {
 		Lock:   filepath.Join(dir, "wispd.lock"),
 		Spool:  filepath.Join(dir, "spool"),
 		Log:    filepath.Join(dir, "logs", "wispd.log"),
+		DB:     filepath.Join(dir, "wisp.db"),
 	}
 }
 
