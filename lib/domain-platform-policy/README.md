@@ -8,7 +8,7 @@ The conditions are `outside_scope`, `not_sub_task`, `own_task_not_added_here` an
 
 `check.Check(ctx, …)` checks the caller the context carries (`actor.With`). It fails closed: with no caller it returns `check.ErrNoCaller`, coded `internal`, even for an action the file doesn't list. `check.CheckActor` takes the actor itself; a command's early `refuseAgent` calls it.
 
-Every domain service a workflow calls checks a key with `check.Check` first. `session/stop` refuses an agent unless the task is one of its sub tasks (it stops every agent in the task). `task/create` isn't in the file: every caller with an actor may start a task.
+Every domain service a workflow calls checks a key with `check.Check` first. `session/stop` refuses an agent unless the task is one of its sub tasks (it stops every agent in the task). `task/create` isn't in the file: every caller with an actor may start a task. A service that serves both wisp migrate and wisp rename takes a `check.Why` (`check.Migrate` or `check.Rename`) and checks it with `check.CheckWhy`, which checks `task/migrate` or `task/rename` on the task; any other `why` is refused, coded `internal`, so a workflow can't pass a weaker key.
 
 A refusal is a `*check.Refusal` carrying its reasons.
 

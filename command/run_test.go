@@ -368,13 +368,6 @@ func TestMigrateRejectsArgumentsWithAUsageError(t *testing.T) {
 	usageErr(t, RunMigrate([]string{"--yes", "--name"}), want)
 }
 
-func TestMigrateTaskOfABadIdIsUsage(t *testing.T) {
-	isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
-	usageErr(t, RunMigrateTask(nil), "usage: wisp _migrate <task id> [client…]")
-	codeErr(t, RunMigrateTask([]string{"nosuch"}), errs.Usage, "not a task id: nosuch")
-}
-
 // Outside tmux the picker has nowhere to run. TMUX, WISP_TMUX_SOCKET and
 // tmux itself are gone, so a picker that went on couldn't reach the
 // developer's tmux server.

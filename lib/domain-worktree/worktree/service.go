@@ -16,9 +16,9 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// The services wisp's add and remove call. Each checks the policy first, as
-// the caller ctx carries (actor.With), and refuses with no caller
-// (check.ErrNoCaller).
+// The services wisp's add, remove and migrate call. Each checks the
+// policy first, as the caller ctx carries (actor.With), and refuses with
+// no caller (check.ErrNoCaller).
 
 // Record records w in tx as a worktree of the task taskID, with the id the
 // plan gave it (Insert). It checks task/add-repo on that task. Its member
@@ -245,4 +245,27 @@ func DeleteRecord(ctx context.Context, tx sqlite.Tx, taskID qid.Qid, w Worktree)
 		return nil
 	}
 	return Delete(tx, w.ID)
+}
+
+// Repair tells git that the worktree at from moved to to (git worktree
+// repair), as wisp migrate and wisp rename move a task's folder, and as
+// their undo moves it back. A folder at to that holds no linked worktree,
+// or none, is left as it is. The repo is found through git's record of
+// the worktree (repoOf); one not found is not_found. It checks task/<why>
+// on the task taskID.
+func Repair(ctx context.Context, why check.Why, taskID qid.Qid, from, to string) error {
+	if err := check.CheckWhy(ctx, why, string(taskID)); err != nil {
+		return err
+	}
+	if !IsLinked(to) {
+		return nil
+	}
+	repo := repoOf(from, to)
+	if repo == "" {
+		return errs.New(errs.NotFound, "can't find the repo of %s, so git couldn't follow its move to %s", from, to)
+	}
+	if out, err := git.WorktreeRepair(repo, to); err != nil {
+		return fmt.Errorf("git couldn't follow the move of %s to %s: %s", from, to, strings.TrimSpace(string(out)))
+	}
+	return nil
 }

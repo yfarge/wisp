@@ -12,6 +12,7 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/common/probe"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
@@ -74,6 +75,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	gittest.Run(t, repo, "branch", "merged")
 	w := mustInsert(t, st, newWorktree("backend", "P"))
 	w.Path = gone
+	moved := filepath.Join(dir, "moved")
 	for _, c := range []struct {
 		name string
 		call func(context.Context) error
@@ -89,6 +91,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"Forget", func(ctx context.Context) error { return Forget(ctx, taskP, *w, repo) }},
 		{"DeleteBranch", func(ctx context.Context) error { return DeleteBranch(ctx, taskP, *w, repo, "merged", "main") }},
 		{"DeleteRecord", func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, taskP, *w) }},
+		{"Repair", func(ctx context.Context) error { return Repair(ctx, check.Migrate, taskP, made, moved) }},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -108,6 +111,100 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	}
 	if !IsWorktree(made) || branchAt(repo, "made") != m.Head {
 		t.Error("Uncheckout with no caller removed the worktree or its branch")
+	}
+}
+
+// Repair checks task/<why>, as the caller in the context: task/migrate
+// refuses every agent, task/rename one outside its sub tasks.
+func TestRepairChecksItsWhy(t *testing.T) {
+	repo, dir := gitRepo(t)
+	from, to := filepath.Join(dir, "feat"), filepath.Join(dir, "moved")
+	checkout(t, repo, from, "feat")
+	if err := os.Rename(from, to); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		why  check.Why
+		task qid.Qid
+		want string
+	}{
+		{check.Migrate, taskP, "agents can't migrate tasks: it moves every task's folders; ask the user"},
+		{check.Rename, taskP, "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user"},
+		{check.Rename, taskU, "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user"},
+	} {
+		if err := Repair(asAgentOfP, c.why, c.task, from, to); err == nil || err.Error() != c.want {
+			t.Errorf("Repair for %s of %s as P's agent = %v, want %q", c.why, c.task, err, c.want)
+		}
+	}
+	if LinkedAt(to) != probe.NotHappened {
+		t.Error("a refused Repair repaired")
+	}
+}
+
+// A worktree moved by hand is still git's: SameWorktree tells it from
+// another checkout, LinkedAt says git has it at its old place until
+// Repair tells git where it is now.
+func TestRepairFollowsAMove(t *testing.T) {
+	for _, relative := range []bool{false, true} {
+		t.Run(map[bool]string{false: "absolute gitdir", true: "relative gitdir"}[relative], func(t *testing.T) {
+			repo, dir := gitRepo(t)
+			from, to := filepath.Join(dir, "old", "feat"), filepath.Join(dir, "tasks", "feat", "repo")
+			args := []string{"worktree", "add", "-q", "-b", "feat"}
+			if relative {
+				args = append([]string{"-c", "worktree.useRelativePaths=true"}, args...)
+			}
+			gittest.Run(t, repo, append(args, from)...)
+			other := filepath.Join(dir, "other")
+			checkout(t, repo, other, "other")
+			if got := LinkedAt(from); got != probe.Happened {
+				t.Errorf("before the move: LinkedAt = %s, want %s", got, probe.Happened)
+			}
+			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(from, to); err != nil {
+				t.Fatal(err)
+			}
+			if got := LinkedAt(to); got != probe.NotHappened {
+				t.Errorf("moved by hand: LinkedAt = %s, want %s", got, probe.NotHappened)
+			}
+			if !SameWorktree(from, to) || SameWorktree(other, to) || SameWorktree(from, dir) {
+				t.Errorf("SameWorktree: moved %v, from another worktree's place %v, to a plain folder %v; want true, false, false",
+					SameWorktree(from, to), SameWorktree(other, to), SameWorktree(from, dir))
+			}
+			if err := Repair(asUser, check.Migrate, taskP, from, to); err != nil {
+				t.Fatal(err)
+			}
+			if got := LinkedAt(to); got != probe.Happened {
+				t.Errorf("repaired: LinkedAt = %s, want %s", got, probe.Happened)
+			}
+			if !SameWorktree(from, to) {
+				t.Error("repaired: SameWorktree = false, want true")
+			}
+			if list := gittest.Run(t, repo, "worktree", "list", "--porcelain"); !strings.Contains(list, "worktree "+paths.Real(to)+"\n") {
+				t.Errorf("git lists\n%s\nwant %s", list, to)
+			}
+			if got := Branch(to); got != "feat" {
+				t.Errorf("Branch after the repair = %q, want feat", got)
+			}
+		})
+	}
+}
+
+// Repair leaves a folder git doesn't know, or none, as it is.
+func TestRepairOfNoWorktreeIsNothing(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain")
+	if err := os.Mkdir(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{plain, filepath.Join(dir, "none")} {
+		if err := Repair(asUser, check.Migrate, taskP, filepath.Join(dir, "from"), to); err != nil {
+			t.Errorf("Repair of %s = %v, want nil", to, err)
+		}
+		if got := LinkedAt(to); got != probe.NotHappened {
+			t.Errorf("LinkedAt(%s) = %s, want %s", to, got, probe.NotHappened)
+		}
 	}
 }
 

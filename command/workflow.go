@@ -13,6 +13,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/migrate"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/process"
@@ -112,7 +113,8 @@ func resumeRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.
 
 // cancelRun cancels a run. A run a live process runs is asked to cancel
 // (RequestCancel), and shown until it ends; a parked or interrupted one
-// is undone here (CancelParked). With abandon, a parked or interrupted
+// is undone here (CancelParked), a migrate run once the migrate lock is
+// free (waitForMigrateLock). With abandon, a parked or interrupted
 // run past its pivot ends failed, undoing nothing. Each then shows it.
 func cancelRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.Run, abandon bool) error {
 	if !abandon {
@@ -140,6 +142,15 @@ func cancelRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.
 		}
 		return cancelOutcome(got)
 	default:
+		if r.Workflow == migrate.Name {
+			// Its undo moves the task's folder back, here: one migrate
+			// at a time, as RunRunner takes it.
+			lock, err := waitForMigrateLock()
+			if err != nil {
+				return err
+			}
+			defer lock.Close()
+		}
 		if _, err := e.CancelParked(ctx, r.ID); err != nil {
 			return err
 		}

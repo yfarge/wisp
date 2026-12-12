@@ -40,7 +40,7 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
 	"_notify": true, "_watch-agent": true, "_purge": true,
-	"_hook": true, "_migrate": true, "_daemon": true, "_run": true, "_test-run": true,
+	"_hook": true, "_daemon": true, "_run": true, "_test-run": true,
 }
 
 // isBackground reports whether wisp runs for a hook or for Tab completion
@@ -148,8 +148,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunPurge(rest)
 	case "migrate":
 		err = command.RunMigrate(rest)
-	case "_migrate":
-		err = command.RunMigrateTask(rest)
 	case "workflow":
 		err = command.RunWorkflow(rest)
 	case "_run":

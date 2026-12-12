@@ -2,7 +2,7 @@
 
 Only coordination: the workflows behind each command, and the read composer.
 
-Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add` and `remove` run on the workflow engine (`domain-platform-workflow`).
+Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add`, `remove` and `migrate` run on the workflow engine (`domain-platform-workflow`).
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 
@@ -82,6 +82,22 @@ wisp's command fills `Steps` (`command/add_steps.go`), each checking the policy 
 Every step's arguments are the whole `Input` and, for a per-repo step, the repo's name. Each `Do` checks first, as the run's caller, every key the run needs (`worktree/remove` on each worktree, `worktree/force-remove` when forced or letting unpushed commits through, `task/remove` and `session/stop` when the task goes), so a remove its caller may not finish is refused at teardown, before anything changes; the services it calls check their own key again. Steps that print say what wisp remove always said, each in its own step: a two-repo remove prints the same lines in a new order: each repo's `deleting its files` line as it is trashed, then each `removed` line as its records go.
 
 wisp's command fills `Steps` (`command/remove_steps.go`), each checking the policy first as the run's caller and finding the task's session by its id: `CaptureSnapshot` saves the running sessions, as wisp archive does (`session/stop`); `ResumeSession` rebuilds the stopped session from its snapshot, as wisp resume does (`task/resume`); `OpenRepoWindows` opens the repo's windows the tagged session hasn't got (`task/add-repo`); `Purge` starts `wisp _purge`, for any caller. wisp remove plans from the task as it is: before it plans, an unfinished run that holds the task is finished first, or is the error. It runs the run in the foreground, where teardown shares wisp's process group and the terminal's stdin (`scripts.InForeground`), or hands it off to a detached `wisp _run` when the remove closes the window it runs in. Once a remove that keeps the task completes, wherever it ran, the task's skills are linked again.
+
+## `migrate`: the workflow behind wisp migrate
+
+`migrate` is a workflow the engine runs, Decision 20. It moves one task of the old layout into the tasks folder: a lone worktree (its own task, named `<repo>/<name>`, whose folder is the worktree) to `<tasks>/<name>/<repo>`, or a task folder to `<tasks>/<name>`. Its `Input` is the task's id, the name it moves under, the terminals wisp migrate switched away before the run, and whether the task's session ran when the run started (`SessionRan`). `migrate.Plan` is the same seven steps for every task, with no args: each step reads the run's input (`activity.Call.Input`) and works out where the task goes from its records and the tasks folder (`Place`), which is right until the records move at `records`, the pivot. So a run that migration 20 writes for a migrate cut short before runs needs no saved paths. Until the pivot a failure or a cancel undoes it; after it, a failure parks it.
+
+| Step | Kind | Does | Probe | Undo |
+|---|---|---|---|---|
+| `stop` | checked | when the task's tagged session runs: `Steps.CaptureSnapshot`, `Steps.SwitchAway` for each terminal on it (`Steps.ClientsOn`), `session.Stop`; output `{stopped, clients}`. A session of the task's name with no tag is a conflict: wisp won't stop it, nor move the folder from under it | the session isn't running; a caller the policy refuses, or an untagged session of its name, stopped nothing | `Steps.ResumeSession` when it stopped it, then `Steps.SwitchBack` for its terminals and the input's |
+| `move` | checked | a conflict when the session runs again; `task.MoveFolder`, never over what is there; a lone worktree's repo folder in the old root goes once empty; output `{moved}` | the folder at the new place is the task's (`movedHere`, through `worktree.SameWorktree`) → happened, and unknown when it can't look at one of the worktrees' new places; the old one there and the new one not → not happened; else unknown, naming both | moves it back (`task.MoveFolder`), tells git (`worktree.Repair`, a warning when it can't), and removes the task folder a lone worktree's move made, once empty; a conflict when the old place is taken again |
+| `repair` | checked | `worktree.Repair` for each worktree | git has each at its new place (`worktree.LinkedAt`); a new place it can't look at (`worktree.Linked`) is unknown | — (`move`'s undo tells git) |
+| `links` | unchecked, best effort | `Steps.LinkConversations` | — | — |
+| `records` (pivot) | local | `task.MoveRecords`, `session.RenameIn`, `snapshot.MoveDirsIn`, `agent.MoveResumeDirsIn`, and the `migrated` event | — | — |
+| `settings` | checked | `Steps.Settings` in the task's new folder | the settings file is there | — |
+| `rebuild` | checked | when `stop` stopped it, `Steps.ResumeSession`; then `Steps.SwitchBack` | the session runs | — |
+
+A `stop` whose output is missing (a probe found it done) was cut short: it is taken to have stopped the session only when the session ran when the run started (`Input.SessionRan`), so the session comes back, and a run never starts one that wasn't running. `Steps.SwitchAway` and `Steps.SwitchBack` fail only when the policy refuses or there is no caller; a terminal they can't switch, such as one closed since, is a warning on the run's output, as it is today, and `SwitchBack` is called for one terminal at a time, so the others still switch. The workflow treats any other error from them the same way, so one closed terminal never fails nor parks a migrate. Each `Do` and `Undo` checks `task/migrate` first, as the run's caller, which refuses every agent: an agent's migrate is refused at `stop`, before anything changes. The services it calls check `task/migrate` again, through the `why` they take (`check.Migrate`). `Config` is what every run reads: the tasks folder, the old root, which windows run agents, and wisp's database.
 
 ## Dependency diagram
 

@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -705,20 +706,18 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 }
 
 // Decision 8: when migrate can't build a task's session again because its
-// setup run can't be recorded, that is the error of the task's last step,
-// which migrate reports as that task's failure.
-func TestMigrateFinishFailsOnASetupRunThatCantBegin(t *testing.T) {
+// setup run can't be recorded, that is the error of its rebuild step,
+// which parks the run, and wisp migrate reports it as that task's failure.
+func TestMigrateResumeSessionFailsOnASetupRunThatCantBegin(t *testing.T) {
 	isolatedState(t)
 	st := openTestStore(t)
 	w := addTaskWorktree(t, st, "backend", "A")
 	failSetup(t, st, w)
-	if err := task.SetMigrateRebuild(st, w.TaskID); err != nil {
-		t.Fatal(err)
-	}
 	noSetupRuns(t, st)
 	noTmux(t)
-	err := migrateFinish(st, &config.Config{Setup: []string{"true"}}, w.TaskID, nil)
-	if err == nil || !strings.HasPrefix(err.Error(), "moved, but starting its session again: ") || !strings.Contains(err.Error(), "no setup runs") {
-		t.Errorf("migrateFinish: %v, want moved, but starting its session again: …no setup runs…", err)
+	ctx := actor.With(context.Background(), actor.Actor{Kind: actor.User})
+	err := migrateSteps(st, &config.Config{Setup: []string{"true"}}).ResumeSession(ctx, w.TaskID)
+	if err == nil || !strings.Contains(err.Error(), "no setup runs") {
+		t.Errorf("ResumeSession: %v, want …no setup runs…", err)
 	}
 }

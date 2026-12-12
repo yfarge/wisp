@@ -4,5 +4,6 @@
 // its activity got. Its queries touch only workflow_activity: whether a
 // write may happen (the run's epoch) is run's to check, in the same
 // transaction (run.Checkpoint). Def is what a workflow registers for each
-// activity: its kind, Do, Probe and Undo; Call is what each of them gets.
+// activity: its kind, Do, Probe and Undo; Call is what each of them gets,
+// the run's input among it.
 package activity

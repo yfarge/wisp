@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"wisp/lib/common/actor"
@@ -397,4 +398,63 @@ func SetAddedArchivedIn(ctx context.Context, tx sqlite.Tx, id ID, added []worktr
 		}
 	}
 	return worktree.SetArchived(tx, added, archived)
+}
+
+// MoveFolder renames the task taskID's folder from to to, as wisp migrate
+// and wisp rename move it, making the folders above to. moved is false
+// when from isn't there: a move cut short made it already, or it's gone.
+// Nothing is moved over what's at to, and nothing is copied: a move to
+// another disk is refused. Both are conflicts. It checks task/<why> on
+// the task.
+func MoveFolder(ctx context.Context, why check.Why, taskID ID, from, to string) (moved bool, err error) {
+	if err := check.CheckWhy(ctx, why, string(taskID)); err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	switch _, err := os.Lstat(to); {
+	case err == nil:
+		return false, errs.New(errs.Conflict, "%s already exists; wisp won't move %s over it", to, from)
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return false, err
+	}
+	if err := os.Rename(from, to); err != nil {
+		if errors.Is(err, syscall.EXDEV) {
+			return false, errs.New(errs.Conflict, "%s and %s are on different disks, and wisp moves a folder only by renaming it: put tasks_dir on the old one's disk", from, filepath.Dir(to))
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// MoveRecords records, in tx, the task taskID's move to m.To: each of its
+// worktrees' paths (worktree.SetPlace), and its name and folder. The
+// session's name, the snapshot's folders and the agents' resume folders
+// are their own domains' (session.RenameIn, snapshot.MoveDirsIn,
+// agent.MoveResumeDirsIn), which the caller moves in the same
+// transaction. It checks task/<why> on the task.
+func MoveRecords(ctx context.Context, tx sqlite.Tx, why check.Why, taskID ID, m Move) error {
+	if err := check.CheckWhy(ctx, why, string(taskID)); err != nil {
+		return err
+	}
+	ids, err := members.WorktreesOf(tx, taskID)
+	if err != nil {
+		return err
+	}
+	rows, err := worktree.ForIDs(tx, ids)
+	if err != nil {
+		return err
+	}
+	for _, w := range rows {
+		if err := worktree.SetPlace(tx, w.ID, w.Name, m.Path(w.Path, false)); err != nil {
+			return err
+		}
+	}
+	return db.New(tx).RenameTask(background, db.RenameTaskParams{Name: m.Name, Folder: m.Folder, ID: string(taskID)})
 }

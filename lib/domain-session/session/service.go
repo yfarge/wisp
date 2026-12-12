@@ -38,6 +38,16 @@ func DeleteRecord(ctx context.Context, tx sqlite.Execer, key qid.Qid) error {
 	return Delete(tx, key)
 }
 
+// RenameIn records, in tx, the session of the task key under its new
+// tmux name, as wisp migrate and wisp rename move the task (Rename). It
+// checks task/<why> on that task.
+func RenameIn(ctx context.Context, tx sqlite.Execer, why check.Why, key qid.Qid, tmuxName string) error {
+	if err := check.CheckWhy(ctx, why, string(key)); err != nil {
+		return err
+	}
+	return Rename(tx, key, tmuxName)
+}
+
 // Stop ends the session tagged with the task key (Tagged), under whatever
 // name it has now, and every agent in it. It checks session/stop on that
 // task. None running is nil: a session that only has the task's name may

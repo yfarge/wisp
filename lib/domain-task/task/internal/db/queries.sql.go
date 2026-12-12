@@ -22,15 +22,6 @@ func (q *Queries) DeleteTask(ctx context.Context, id string) (int64, error) {
 	return result.RowsAffected()
 }
 
-const finishMigrate = `-- name: FinishMigrate :exec
-UPDATE task SET migrate_rebuild = 0, migrate_finish = 0, migrate_name = NULL WHERE id = ?1
-`
-
-func (q *Queries) FinishMigrate(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, finishMigrate, id)
-	return err
-}
-
 const insertTask = `-- name: InsertTask :exec
 INSERT INTO task (id, display_id, name, folder, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?)
 `
@@ -53,38 +44,6 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 		arg.CreatedAt,
 		arg.ParentID,
 	)
-	return err
-}
-
-const migrateState = `-- name: MigrateState :one
-SELECT migrate_rebuild, migrate_finish, migrate_name FROM task WHERE id = ?1
-`
-
-type MigrateStateRow struct {
-	MigrateRebuild bool
-	MigrateFinish  bool
-	MigrateName    sql.NullString
-}
-
-func (q *Queries) MigrateState(ctx context.Context, id string) (MigrateStateRow, error) {
-	row := q.db.QueryRowContext(ctx, migrateState, id)
-	var i MigrateStateRow
-	err := row.Scan(&i.MigrateRebuild, &i.MigrateFinish, &i.MigrateName)
-	return i, err
-}
-
-const migrateTask = `-- name: MigrateTask :exec
-UPDATE task SET name = ?1, folder = ?2, migrate_finish = 1 WHERE id = ?3
-`
-
-type MigrateTaskParams struct {
-	Name   string
-	Folder string
-	ID     string
-}
-
-func (q *Queries) MigrateTask(ctx context.Context, arg MigrateTaskParams) error {
-	_, err := q.db.ExecContext(ctx, migrateTask, arg.Name, arg.Folder, arg.ID)
 	return err
 }
 
@@ -134,29 +93,6 @@ func (q *Queries) SetDone(ctx context.Context, arg SetDoneParams) (int64, error)
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const setMigrateName = `-- name: SetMigrateName :exec
-UPDATE task SET migrate_name = ?1 WHERE id = ?2
-`
-
-type SetMigrateNameParams struct {
-	MigrateName sql.NullString
-	ID          string
-}
-
-func (q *Queries) SetMigrateName(ctx context.Context, arg SetMigrateNameParams) error {
-	_, err := q.db.ExecContext(ctx, setMigrateName, arg.MigrateName, arg.ID)
-	return err
-}
-
-const setMigrateRebuild = `-- name: SetMigrateRebuild :exec
-UPDATE task SET migrate_rebuild = 1 WHERE id = ?1
-`
-
-func (q *Queries) SetMigrateRebuild(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, setMigrateRebuild, id)
-	return err
 }
 
 const taskExists = `-- name: TaskExists :one

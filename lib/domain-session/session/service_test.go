@@ -142,6 +142,31 @@ func TestCreateAndDeleteRecord(t *testing.T) {
 	}
 }
 
+// RenameIn records the session's new tmux name for wisp migrate and wisp
+// rename, checking task/<why> on its task first.
+func TestRenameInChecksItsWhy(t *testing.T) {
+	st := testStore(t)
+	if err := CreateRecord(asUser, st.DB, task1, "backend/feat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RenameIn(context.Background(), st.DB, check.Migrate, task1, "feat"); !errors.Is(err, check.ErrNoCaller) {
+		t.Errorf("with no caller = %v, want ErrNoCaller", err)
+	}
+	const refused = "agents can't migrate tasks: it moves every task's folders; ask the user"
+	if err := RenameIn(asAgentOfT1, st.DB, check.Migrate, task1, "feat"); err == nil || err.Error() != refused {
+		t.Errorf("as task1's agent = %v, want %q", err, refused)
+	}
+	if s, _ := Get(st, task1); s.Name != "backend/feat" {
+		t.Fatalf("a refused rename named the session %s", s.Name)
+	}
+	if err := RenameIn(asUser, st.DB, check.Migrate, task1, "feat"); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := Get(st, task1); s.Name != "feat" {
+		t.Errorf("the session is named %s, want feat", s.Name)
+	}
+}
+
 // Stop ends the session tagged with its task, under whatever name it has
 // now, and no other: not one that only has the task's name, which wisp
 // can't tell is its own.

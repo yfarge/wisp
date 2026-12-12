@@ -1,16 +1,20 @@
 package agent
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
-	"wisp/lib/domain-session/pane"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -605,5 +609,37 @@ func TestMarkRestoreStoresAnEmptyStateAsText(t *testing.T) {
 	}
 	if !state.Valid || state.String != "" {
 		t.Errorf("restore_state after MarkRestore(\"\") = %+v, want '' (not NULL)", state)
+	}
+}
+
+// MoveResumeDirsIn is MoveResumeDirs for wisp migrate and wisp rename,
+// checking task/<why> on the task first: with no caller, or as an agent
+// the key refuses, it moves nothing.
+func TestMoveResumeDirsInChecksItsWhy(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "agent")
+	f.start(t, paneOf(t, "p1"), SourceStartup, "")
+	if err := SetResume(f.st, paneOf(t, "p1"), Resume{Command: []string{"claude"}, Cwd: "/old"}); err != nil {
+		t.Fatal(err)
+	}
+	move := func(string, pane.ID) string { return "/new" }
+	agent := actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(f.taskID),
+		Scope: actor.Scope{Tasks: []string{string(f.taskID)}}})
+	if err := MoveResumeDirsIn(context.Background(), f.st.DB, check.Rename, f.taskID, move); !errors.Is(err, check.ErrNoCaller) {
+		t.Errorf("with no caller = %v, want ErrNoCaller", err)
+	}
+	const refused = "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user"
+	if err := MoveResumeDirsIn(agent, f.st.DB, check.Rename, f.taskID, move); err == nil || err.Error() != refused {
+		t.Errorf("as an agent of the task = %v, want %q", err, refused)
+	}
+	if r, _ := GetResume(f.st, paneOf(t, "p1")); r.Cwd != "/old" {
+		t.Fatalf("a refused move moved the folder to %s", r.Cwd)
+	}
+	user := actor.With(context.Background(), actor.Actor{Kind: actor.User})
+	if err := MoveResumeDirsIn(user, f.st.DB, check.Rename, f.taskID, move); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := GetResume(f.st, paneOf(t, "p1")); r.Cwd != "/new" {
+		t.Errorf("p1's resume folder = %q, want /new", r.Cwd)
 	}
 }

@@ -331,14 +331,18 @@ func parsePane(line string) (Pane, bool) {
 var ErrNoServer = errors.New("no tmux server running")
 
 // noServer reports whether a tmux command failed because no server runs:
-// tmux finds no socket, or nothing listening on it.
+// tmux finds no socket, or nothing listening on it, or the server exited
+// while the command ran ("server exited unexpectedly"), as it does once
+// its last session is killed: a command that lands while it shuts down
+// gets that, not "no server running".
 func noServer(err error) bool {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
 		return false
 	}
 	msg := string(exit.Stderr)
-	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to")
+	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") ||
+		strings.Contains(msg, "server exited unexpectedly")
 }
 
 // ListPanes lists every pane on the server. Its error wraps ErrNoServer

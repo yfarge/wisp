@@ -105,6 +105,10 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"SetAboutIn", func() error { _, err := task.SetAboutIn(none, st.DB, p.TaskID, "x"); return err }},
 		{"SetArchivedIn", func() error { return task.SetArchivedIn(none, st.DB, p.TaskID, true) }},
 		{"SetAddedArchivedIn", func() error { return task.SetAddedArchivedIn(none, st.DB, p.TaskID, ids(p), true) }},
+		{"MoveFolder", func() error { _, err := task.MoveFolder(none, check.Migrate, p.TaskID, folder, fresh); return err }},
+		{"MoveRecords", func() error {
+			return task.MoveRecords(none, st.DB, check.Migrate, p.TaskID, task.Move{Name: "Q", From: "/t/P", To: "/t/Q", Folder: "/t/Q"})
+		}},
 	} {
 		if err := c.call(); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -157,6 +161,15 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 			func() error { _, err := task.SetAboutIn(agent, st.DB, u.TaskID, "x"); return err }},
 		{"SetArchivedIn P", "agents can't archive a task: it stops every agent in the task; ask the user",
 			func() error { return task.SetArchivedIn(agent, st.DB, p.TaskID, true) }},
+		{"MoveFolder of P's to migrate it", "agents can't migrate tasks: it moves every task's folders; ask the user",
+			func() error {
+				_, err := task.MoveFolder(agent, check.Migrate, p.TaskID, folder, folder+"-moved")
+				return err
+			}},
+		{"MoveRecords of P to rename it", "agents can't rename a task: it moves the task's folder, branches and session under its agents; ask the user",
+			func() error {
+				return task.MoveRecords(agent, st.DB, check.Rename, p.TaskID, task.Move{Name: "Q", From: "/t/P", To: "/t/Q", Folder: "/t/Q"})
+			}},
 	} {
 		if err := c.call(); err == nil || err.Error() != c.want {
 			t.Errorf("%s as P's agent = %v, want %q", c.name, err, c.want)
@@ -164,6 +177,64 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 	}
 	if n := count(t, st, "SELECT count(*) FROM task_member"); n != 2 || !exists(folder) {
 		t.Errorf("a refused service changed something: %d member rows, the folder kept %v", n, exists(folder))
+	}
+	if n := count(t, st, "SELECT count(*) FROM task WHERE name = 'P' AND folder = '/t/P'"); n != 1 {
+		t.Error("a refused MoveRecords moved P")
+	}
+}
+
+// MoveFolder renames a folder to its new place, making the folders above
+// it; never over what is there, and never by copying. A folder not there
+// is nothing to move.
+func TestMoveFolder(t *testing.T) {
+	root := t.TempDir()
+	from, to := filepath.Join(root, "old", "feat"), filepath.Join(root, "tasks", "feat", "backend")
+	if err := os.MkdirAll(filepath.Join(from, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	id := newTaskID()
+	if moved, err := task.MoveFolder(asUser, check.Migrate, id, from, to); err != nil || !moved {
+		t.Fatalf("MoveFolder = %v, moved %v; want moved", err, moved)
+	}
+	if exists(from) || !exists(filepath.Join(to, "src")) {
+		t.Errorf("after the move: %s there %v, %s/src there %v", from, exists(from), to, exists(filepath.Join(to, "src")))
+	}
+	if moved, err := task.MoveFolder(asUser, check.Migrate, id, from, to); err != nil || moved {
+		t.Errorf("MoveFolder of a folder not there = %v, moved %v; want nothing moved", err, moved)
+	}
+	if err := os.MkdirAll(from, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := task.MoveFolder(asUser, check.Migrate, id, from, to)
+	if want := to + " already exists; wisp won't move " + from + " over it"; errs.CodeOf(err) != errs.Conflict || err.Error() != want {
+		t.Errorf("MoveFolder over a folder = %v, want the conflict %q", err, want)
+	}
+	if !exists(filepath.Join(to, "src")) {
+		t.Error("MoveFolder over a folder changed it")
+	}
+}
+
+// MoveRecords moves a task's records to its new place in tx: each
+// worktree's path, and the task's name and folder.
+func TestMoveRecordsMovesPathsNameAndFolder(t *testing.T) {
+	st := testStore(t)
+	p := mustCreate(t, st, planned("P", "", "backend", "frontend"))
+	u := mustCreate(t, st, planned("U", "", "backend"))
+	m := task.Move{Name: "Q", From: "/t/P", To: "/n/Q", Folder: "/n/Q"}
+	if err := task.MoveRecords(asUser, st.DB, check.Migrate, p.TaskID, m); err != nil {
+		t.Fatal(err)
+	}
+	got, err := task.MembersIn(st.DB, p.TaskID)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("P's members = %+v, %v", got, err)
+	}
+	for _, w := range got {
+		if w.Path != "/n/Q/"+w.RepoName || w.Name != "P" || w.TaskName != "Q" || w.Folder != "/n/Q" || !w.InTask {
+			t.Errorf("%s after the move = %+v", w.RepoName, w)
+		}
+	}
+	if others, _ := task.MembersIn(st.DB, u.TaskID); others[0].Path != "/t/U/backend" || others[0].TaskName != "U" {
+		t.Errorf("U moved too: %+v", others[0])
 	}
 }
 

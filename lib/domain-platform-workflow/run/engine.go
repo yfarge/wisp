@@ -614,7 +614,7 @@ func (x *execution) try(a *activity.Row, d activity.Def) (failure, stop error) {
 	}
 	now := x.e.o.Now()
 	x.failedOutput = nil
-	c := activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.out}
+	c := activity.Call{Args: a.Args, Input: x.run.Input, Outputs: x.outputs, Out: x.out}
 	if d.Kind != activity.Local {
 		row := *a
 		row.State, row.StartedAt, row.Error = activity.Started, now, ""
@@ -677,7 +677,7 @@ func (x *execution) probe(a *activity.Row, d activity.Def) (probe.Outcome, error
 	if err != nil {
 		return 0, err
 	}
-	return d.Probe(ctx, activity.Call{Args: a.Args, Outputs: x.outputs, Out: x.out})
+	return d.Probe(ctx, activity.Call{Args: a.Args, Input: x.run.Input, Outputs: x.outputs, Out: x.out})
 }
 
 // done records an activity as done with output. tx is a local

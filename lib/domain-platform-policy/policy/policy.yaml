@@ -14,11 +14,6 @@ task/migrate:
   deny:
     - roles: [agent]
       reason: it moves every task's folders
-task/migrate-one:
-  what: move a task to the new layout
-  deny:
-    - roles: [agent]
-      reason: it stops the task's session and moves its folders
 database/restore:
   what: restore the database
   deny:

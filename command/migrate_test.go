@@ -1,11 +1,12 @@
 package command
 
 import (
-	"errors"
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,9 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/migrate"
 	eventlog "wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -180,13 +183,11 @@ func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 		t.Fatalf("the fixture has no session or snapshot:\n%s", before)
 	}
 	failResumeMoves(t, st)
-	to := filepath.Join(filepath.Dir(folder), "ENG-2")
-	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
 
-	err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id.Qid(), Actor: actor.Actor{Kind: actor.User}})
+	err := moveRecordsAs(st, &config.Config{TasksDir: filepath.Dir(folder)}, id, "ENG-2")
 
 	if err == nil || !strings.Contains(err.Error(), "wisp-test-abort") {
-		t.Fatalf("migrateRecords = %v, want the resume folders' failure", err)
+		t.Fatalf("records = %v, want the resume folders' failure", err)
 	}
 	if after := recordsOf(t, st, id); after != before {
 		t.Errorf("records after a failed migrate:\n%s\nwant them as they were:\n%s", after, before)
@@ -194,10 +195,27 @@ func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 	if evs, err := eventlog.Find(st.DB, eventlog.Migrated, "", "", ""); err != nil || len(evs) != 0 {
 		t.Errorf("migrated events = %+v (%v), want none", evs, err)
 	}
-	var unfinished bool
-	if err := st.DB.QueryRow("SELECT migrate_finish FROM task WHERE id = ?", id).Scan(&unfinished); err != nil || unfinished {
-		t.Errorf("the task is marked moved (%v)", err)
+}
+
+// moveRecordsAs runs the migrate workflow's records step alone, as the
+// user, in one transaction, as the engine runs it: it moves taskID's
+// records into cfg's tasks folder under name. A failure rolls it back.
+func moveRecordsAs(st *sqlite.Store, cfg *config.Config, taskID task.ID, name string) error {
+	in, err := json.Marshal(migrate.Input{TaskID: taskID, Name: name})
+	if err != nil {
+		return err
 	}
+	records := migrate.Workflow(migrateConfig(st, cfg), migrate.Steps{}).Activities["records"]
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	ctx := actor.With(context.Background(), actor.Actor{Kind: actor.User})
+	if _, err := records.Do(ctx, activity.Call{Input: in, Tx: tx, Out: io.Discard}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Migrate moves the snapshot's pane folders and the agents' resume
@@ -205,9 +223,8 @@ func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	st, id, folder := movingTask(t)
 	to := filepath.Join(filepath.Dir(folder), "ENG-2")
-	m := task.Move{Name: "ENG-2", From: folder, To: to, Folder: to, AgentWindow: func(string) bool { return false }}
 
-	if err := migrateRecords(st, id, m, eventlog.Event{Kind: eventlog.Migrated, Task: "ENG-2", TaskID: id.Qid(), Actor: actor.Actor{Kind: actor.User}}); err != nil {
+	if err := moveRecordsAs(st, &config.Config{TasksDir: filepath.Dir(folder)}, id, "ENG-2"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -244,10 +261,10 @@ func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 		t.Fatal(err)
 	}
 	folder := filepath.Join(cfg.TasksDir, "feat")
-	m := task.Move{Name: "feat", From: w.Path, To: filepath.Join(folder, "backend"), Folder: folder, Repo: "backend",
-		AgentWindow: func(name string) bool { return name == "claude" }}
+	cfg.Windows = []config.Window{{Name: "claude", Command: "claude"}, {Name: "terminal"}}
+	cfg.Restore.Allow = []string{"claude"}
 
-	if err := migrateRecords(st, w.TaskID, m, eventlog.Event{Kind: eventlog.Migrated, Task: "feat", TaskID: w.TaskID.Qid(), Actor: actor.Actor{Kind: actor.User}}); err != nil {
+	if err := moveRecordsAs(st, cfg, w.TaskID, "feat"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -265,31 +282,6 @@ func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 	if ws[0].Name != "claude" || ws[0].Panes[0].Dir != folder ||
 		ws[1].Name != "backend:terminal" || ws[1].Panes[0].Dir != filepath.Join(folder, "backend", "sub") {
 		t.Errorf("snapshot windows after the move = %+v", ws)
-	}
-}
-
-func TestTellMigrateFailedGoesBackThenShows(t *testing.T) {
-	isolatedState(t)
-	text := fmt.Sprintf("wisp: couldn't migrate: backend/feat: boom (log: %s)", migrateLog())
-	for _, tc := range []struct {
-		clients []string
-		want    []string
-	}{
-		{[]string{"c1", "c2"}, []string{"back", "show c1: " + text, "show c2: " + text}},
-		{nil, []string{"back", "show : " + text}},
-	} {
-		var calls []string
-		back := func() { calls = append(calls, "back") }
-		show := func(client, text string) error {
-			calls = append(calls, "show "+client+": "+text)
-			return errors.New("no such client") // the others are still told
-		}
-
-		tellMigrateFailed(errors.New("backend/feat: boom"), tc.clients, back, show)
-
-		if !slices.Equal(calls, tc.want) {
-			t.Errorf("clients %q: calls\n%q\nwant\n%q", tc.clients, calls, tc.want)
-		}
 	}
 }
 
