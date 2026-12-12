@@ -1,4 +1,5 @@
-// Package api turns wispd's domain values into the wire's.
+// Package api is wispd's routes beyond health and version, and turns
+// its domain values into the wire's.
 package api
 
 import (

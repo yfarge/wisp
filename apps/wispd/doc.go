@@ -5,5 +5,13 @@
 // wisp's executable, the socket file or wisp.db's file changes, or a client
 // asks it to (POST /v1/restart), so launchd starts it again. Only wispd
 // migrates the store: every other wisp process opens it with
-// sqlite.OpenCurrent. 7b wires the domains and gateways in.
+// sqlite.OpenCurrent.
+//
+// It serves reads (internal/api): GET /v1/tasks, every task's item as
+// view.Assemble gives it; GET /v1/tasks/{ref}, the task a command's
+// argument names (task.Resolve, with the caller's Wisp-Cwd and the tmux
+// session of its Wisp-Tmux-Pane); GET /v1/runs (?all=1 for the ended ones
+// too) and GET /v1/runs/{id}, where a run whose owner is gone reads as
+// interrupted. A failure answers as wire.Error with its errs code, and a
+// read that finds the database damaged gives the recovery steps.
 package wispd

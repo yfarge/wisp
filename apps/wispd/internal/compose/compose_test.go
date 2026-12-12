@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -73,5 +75,27 @@ func TestOpenRefusesADamagedDatabase(t *testing.T) {
 	var l logs
 	if _, err := Open(p, l.logf); err == nil || !strings.Contains(err.Error(), "is damaged or is not a SQLite database") {
 		t.Errorf("Open = %v, want the damaged-database error", err)
+	}
+}
+
+// No pane is no session, and tmux isn't asked. (A pane tmux knows needs a
+// tmux server, which these tests don't start.)
+func TestPaneSessionOfNoPaneIsNone(t *testing.T) {
+	if s := PaneSession(""); s != "" {
+		t.Errorf("PaneSession(\"\") = %q, want none", s)
+	}
+}
+
+// A run with no owner has none alive; this process is alive.
+func TestOwnerAlive(t *testing.T) {
+	if live, err := OwnerAlive(run.Owner{}); live || err != nil {
+		t.Errorf("no owner: %v, %v; want not alive", live, err)
+	}
+	started, err := process.Started(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live, err := OwnerAlive(run.Owner{PID: os.Getpid(), Started: started}); !live || err != nil {
+		t.Errorf("this process: %v, %v; want alive", live, err)
 	}
 }

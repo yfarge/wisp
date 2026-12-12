@@ -61,7 +61,9 @@ func RunInfo(args []string) error {
 
 // infoItem is the Item of t's task. lookupTarget found t before Gather
 // read items, so its task, or the worktree it names, may have been removed
-// in between: then it isn't found, as lookupTarget says.
+// in between: then it isn't found, as lookupTarget says. wispd's GET
+// /v1/tasks/{ref} has the same check (apps/wispd/internal/api's infoItem);
+// this one goes once wisp info reads through wispd.
 func infoItem(items []view.Item, t target) (view.Item, error) {
 	for _, it := range items {
 		if it.ID != string(t.Task.ID) {

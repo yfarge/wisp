@@ -229,14 +229,29 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 		t.Fatalf("Open saw the damage already (the test needs damage it doesn't read): %v", err)
 	}
 	defer st.Close()
+	// A statement that runs into the damage is a bare SQLite error, which
+	// Explain turns into the steps.
+	_, qerr := st.DB.Exec("UPDATE pane SET window = 'y'")
+	if qerr == nil {
+		t.Fatal("a read of the damaged pages found nothing wrong")
+	}
+	if strings.Contains(qerr.Error(), "wisp db restore") {
+		t.Fatalf("the read's own error already has the steps: %v", qerr)
+	}
+	explained := st.Explain(fmt.Errorf("failed to list tasks: %w", qerr))
 	err = st.Check()
 	if err == nil {
 		t.Fatal("Check found nothing wrong")
 	}
-	for _, want := range []string{"damaged", "wisp db restore"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not mention %q", err, want)
+	for _, e := range []error{err, explained} {
+		for _, want := range []string{"damaged", "wisp db restore"} {
+			if !strings.Contains(e.Error(), want) {
+				t.Errorf("error %q does not mention %q", e, want)
+			}
 		}
+	}
+	if other := errors.New("no such table"); st.Explain(other) != other || st.Explain(nil) != nil {
+		t.Error("Explain changed an error that isn't damage")
 	}
 }
 

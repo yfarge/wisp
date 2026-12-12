@@ -3,9 +3,11 @@
 //
 // wispd opens the database with Open, which migrates it. Every other wisp
 // process opens it with OpenCurrent, which never migrates and refuses a
-// database behind this build. The settings, the migration history check and
-// the damaged-database message follow T3 Code's SQLite setup (see the
-// wisp-next ERD).
+// database behind this build. Open, OpenCurrent and Check give the
+// damaged-database message with its recovery steps, and Explain turns a
+// later statement's damage error into it. The settings, the migration
+// history check and the damaged-database message follow T3 Code's SQLite
+// setup (see the wisp-next ERD).
 //
 // schema.sql is the schema the migrations in schema.go build, written out for
 // sqlc. TestSchemaFileIsCurrent keeps it current: after a migration, run
@@ -238,6 +240,17 @@ func (s *Store) Check() error {
 		return damagedError(s.Path)
 	}
 	return nil
+}
+
+// Explain is err, or, when err is SQLite finding the database damaged
+// (SQLITE_CORRUPT or SQLITE_NOTADB) anywhere in its chain, the
+// damaged-database error with the recovery steps, as Open and Check give
+// it. wispd answers a read that ran into damage with it.
+func (s *Store) Explain(err error) error {
+	if err != nil && isDamaged(err) {
+		return damagedError(s.Path)
+	}
+	return err
 }
 
 // Close closes the database.

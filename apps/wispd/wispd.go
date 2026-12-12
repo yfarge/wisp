@@ -9,11 +9,13 @@ import (
 	"syscall"
 	"time"
 
+	"wisp/apps/wispd/internal/api"
 	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/instance"
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
+	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
@@ -60,8 +62,15 @@ type Options struct {
 	// counted and swept, and nothing in new/ is removed.
 	Apply func(context.Context, []wire.HookEnvelope) error
 	Now   func() time.Time
-	Logf  func(format string, args ...any)
-	Ready func() // tests: called once it serves
+	// Alive reports whether a run's owner still runs; compose.OwnerAlive
+	// when nil. Session is the tmux session a pane is in, "" for none;
+	// compose.PaneSession when nil. The reads use both: a run whose owner
+	// is gone reads as interrupted, and a caller outside every task is in
+	// its pane's session's.
+	Alive   func(run.Owner) (bool, error)
+	Session func(tmuxPane string) string
+	Logf    func(format string, args ...any)
+	Ready   func() // tests: called once it serves
 }
 
 // DefaultOptions are what `wisp _daemon` runs with: the state folder's
@@ -141,6 +150,12 @@ func (o Options) withDefaults() Options {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.Alive == nil {
+		o.Alive = compose.OwnerAlive
+	}
+	if o.Session == nil {
+		o.Session = compose.PaneSession
+	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
 	}
@@ -160,9 +175,10 @@ var ownerOf = func(fi os.FileInfo) (uint32, bool) {
 var releaseLock = (*instance.Instance).Release
 
 // Run: Paths.Check, the folder 0700 and the owner's, Acquire, open the store
-// (migrating it) and read config.toml, Listen, serve; drain and sweep the
-// spool at start and every DrainEvery; watch Exe, the socket file and the
-// store's file every WatchEvery. Returns nil when ctx ends, ErrRunning when
+// (migrating it) and read config.toml, Listen, serve health, version and
+// the reads (api.Register); drain and sweep the spool at start and every
+// DrainEvery; watch Exe, the socket file and the store's file every
+// WatchEvery. Returns nil when ctx ends, ErrRunning when
 // the lock is still held after LockWait, ErrRestart when the executable,
 // socket or store's file changed or a client asked it to restart (POST
 // /v1/restart). A store that won't open, or a config.toml it can't read, is
@@ -257,6 +273,14 @@ func Run(ctx context.Context, opts Options) (err error) {
 			default: // already asked
 			}
 		},
+	})
+	api.Register(srv, api.Deps{
+		Store:    st,
+		Config:   func() compose.Config { return cfg },
+		Composer: compose.Composer(st, cfg),
+		Now:      opts.Now,
+		Alive:    opts.Alive,
+		Session:  opts.Session,
 	})
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
