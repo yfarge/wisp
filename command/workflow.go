@@ -111,11 +111,13 @@ func resumeRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.
 	return showAgain(st, r.ID)
 }
 
-// cancelRun cancels a run. A run a live process runs is asked to cancel
-// (RequestCancel), and shown until it ends; a parked or interrupted one
-// is undone here (CancelParked), a migrate run once the migrate lock is
-// free (waitForMigrateLock). With abandon, a parked or interrupted
-// run past its pivot ends failed, undoing nothing. Each then shows it.
+// cancelRun cancels a run, checked as the caller (workflow/cancel). A run
+// a live process runs is asked to cancel (RequestCancel), and shown until
+// it ends; a parked or interrupted one is undone here (CancelParked), a
+// migrate run once the migrate lock is free (waitForMigrateLock). With
+// abandon, which the engine checks as workflow/abandon, the user's alone,
+// a run parked in its undo, or a parked or interrupted run past its
+// pivot, ends failed, undoing nothing (Abandon). Each then shows it.
 func cancelRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.Run, abandon bool) error {
 	if !abandon {
 		if err := policycheck.Check(ctx, "workflow", "cancel", policycheck.Facts{RunTask: run.RunTask(r)}); err != nil {
