@@ -156,7 +156,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	w, err := task.Resolve(st, "backend/feat", "")
+	w, err := task.ResolveWorktree(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}

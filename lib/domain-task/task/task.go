@@ -212,10 +212,10 @@ func MembersIn(q sqlite.Tx, taskID ID) ([]*Worktree, error) {
 	return out, nil
 }
 
-// Resolve finds a worktree by its qualified name (backend/X), or by a bare
+// ResolveWorktree finds a worktree by its qualified name (backend/X), or by a bare
 // name: in currentRepo first, then the only match anywhere. An ambiguous
 // bare name is an error that lists the matches.
-func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
+func ResolveWorktree(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 	var out *Worktree
 	err := read(st, func(q sqlite.Tx) error {
 		r, err := worktree.Resolve(q, name, currentRepo)

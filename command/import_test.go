@@ -45,7 +45,7 @@ func TestImportGivesEachOldRecordASessionStoppedWhenArchived(t *testing.T) {
 	}
 
 	for name, archived := range map[string]bool{"backend/a": false, "backend/b": true} {
-		w, err := task.Resolve(st, name, "")
+		w, err := task.ResolveWorktree(st, name, "")
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

@@ -1,6 +1,6 @@
 // Package task owns a task's name and folder: the task table, and only this package writes it. It is the model of work in wisp.db. The task's session lives in domain-session, named after the task.
 //
-// A worktree's own record is domain-worktree's (worktree.Worktree), and which task it is in is domain-task/members'. Worktree here is the two together, with its task's name and folder and who added the worktree: Join makes it from a worktree's record and its task's, and List, Members and Resolve read it from both, and leave out a worktree in no task.
+// A worktree's own record is domain-worktree's (worktree.Worktree), and which task it is in is domain-task/members'. Worktree here is the two together, with its task's name and folder and who added the worktree: Join makes it from a worktree's record and its task's, and List, Members and ResolveWorktree read it from both, and leave out a worktree in no task.
 //
 // A worktree is in a task when its task's folder isn't its path.
 //

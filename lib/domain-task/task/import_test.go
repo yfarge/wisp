@@ -64,7 +64,7 @@ func TestImportCreatesRecordsAndMovesTheFolderAside(t *testing.T) {
 	if strings.Join(rep.Imported, ",") != "backend/a,frontend/b" {
 		t.Errorf("Imported = %v", rep.Imported)
 	}
-	if _, err := task.Resolve(st, "frontend/b", ""); err != nil {
+	if _, err := task.ResolveWorktree(st, "frontend/b", ""); err != nil {
 		t.Errorf("frontend/b not imported: %v", err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -84,7 +84,7 @@ func TestImportKeepsTheCreationTime(t *testing.T) {
 	if _, err := task.Import(st, dir, existsIn("/w/backend/a"), save(st), false); err != nil {
 		t.Fatal(err)
 	}
-	w, err := task.Resolve(st, "backend/a", "")
+	w, err := task.ResolveWorktree(st, "backend/a", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestImportFlagsRecordsWhoseWorktreeIsMissing(t *testing.T) {
 	if strings.Join(rep.Missing, ",") != "backend/gone" {
 		t.Errorf("Missing = %v", rep.Missing)
 	}
-	w, err := task.Resolve(st, "backend/gone", "")
+	w, err := task.ResolveWorktree(st, "backend/gone", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestImportDerivesAMissingRepoNameFromThePath(t *testing.T) {
 	if _, err := task.Import(st, dir, existsIn("/w/tools/a"), save(st), false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := task.Resolve(st, "tools/a", ""); err != nil {
+	if _, err := task.ResolveWorktree(st, "tools/a", ""); err != nil {
 		t.Errorf("repo name not derived from the path: %v", err)
 	}
 }
@@ -257,7 +257,7 @@ func TestAdoptRecordsUnrecordedWorktreesAsArchived(t *testing.T) {
 	if strings.Join(rep.Adopted, " ") != "backend/a frontend/x" || strings.Join(rep.BadName, " ") != "backend/has.dot" {
 		t.Errorf("report = %+v", rep)
 	}
-	a, err := task.Resolve(st, "backend/a", "")
+	a, err := task.ResolveWorktree(st, "backend/a", "")
 	if err != nil || !a.Archived || !a.Adopted || a.Repo != "github.com/acme/backend" {
 		t.Errorf("adopted = %+v, %v", a, err)
 	}

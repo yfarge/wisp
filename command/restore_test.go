@@ -44,7 +44,7 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 	// The Mac restarted with a, b and c; you resumed only a, then it
 	// restarted again.
 	for name, server := range map[string]string{"a": "200", "b": "100", "c": "100"} {
-		w, err := task.Resolve(st, "backend/"+name, "")
+		w, err := task.ResolveWorktree(st, "backend/"+name, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +84,7 @@ func TestResumeAllSkipsOnlyArchivedTasks(t *testing.T) {
 	st := s.store()
 	defer st.Close()
 	for _, name := range []string{"part", "whole"} {
-		w, err := task.Resolve(st, "backend/"+name, "")
+		w, err := task.ResolveWorktree(st, "backend/"+name, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +148,7 @@ exec `+realTmux+` "$@"
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := task.Resolve(st, "backend/feat", "")
+	w, err := task.ResolveWorktree(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	w, err := task.Resolve(st, "backend/feat", "")
+	w, err := task.ResolveWorktree(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := task.Resolve(st, "backend/feat", "")
+	w, err := task.ResolveWorktree(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +477,7 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := task.Resolve(st, "backend/feat", "")
+	w, err := task.ResolveWorktree(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
