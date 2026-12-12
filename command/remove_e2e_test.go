@@ -258,13 +258,18 @@ func TestCtrlCAfterTheTrashFinishesTheRemove(t *testing.T) {
 // Ctrl-C during teardown lets teardown finish, then undoes the remove: the
 // worktree, its record and the session stay, and it says teardown ran.
 func TestCtrlCDuringTeardownUndoesTheRemove(t *testing.T) {
-	s := newSandbox(t, "teardown = [\"touch $HOME/tearing; while [ ! -e $HOME/go-on ]; do sleep 0.05; done\"]\n"+
+	// Teardown waits for go-on, for 20s at most, so it never outlives the
+	// test.
+	s := newSandbox(t, "teardown = [\"touch $HOME/tearing; i=0; while [ ! -e $HOME/go-on ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done\"]\n"+
 		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	w := s.start(nil, "remove", "X")
+	// Registered after start's, so it runs first: a failure below still
+	// lets teardown, and so the wisp, end.
+	t.Cleanup(func() { s.write("go-on", "") })
 	s.waitFor("teardown to start", func() bool { return exists(s.path("tearing")) })
 	w.signal(os.Interrupt)
 	w.waitForLine("wisp: cancelling: finishing teardown:backend, then undoing")
@@ -282,6 +287,114 @@ func TestCtrlCDuringTeardownUndoesTheRemove(t *testing.T) {
 	}
 	if !s.hasSession("X") {
 		t.Error("X's session stopped")
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'"); got != "cancelled" {
+		t.Errorf("the run is %q, want cancelled", got)
+	}
+}
+
+// taskIDOf is the id of the task called name.
+func (s *sandbox) taskIDOf(name string) string {
+	s.t.Helper()
+	return s.query("SELECT id FROM task WHERE name = '" + name + "'")
+}
+
+// runsTagged checks that the session name runs, tagged with the task id,
+// and has these windows, among others.
+func (s *sandbox) runsTagged(name, id string, windows ...string) {
+	s.t.Helper()
+	if !s.hasSession(name) {
+		s.t.Fatalf("%s's session isn't running", name)
+	}
+	if tag := s.tmux("show-options", "-v", "-t", "="+name+":", "@ws_session"); tag != id {
+		s.t.Errorf("%s's session is tagged %q, want its task's id %q", name, tag, id)
+	}
+	open := s.windowsOf(name)
+	for _, w := range windows {
+		if open[w] == "" {
+			s.t.Errorf("%s has no %s window: %v", name, w, open)
+		}
+	}
+}
+
+// A teardown that writes into the worktree is new work: the remove of the
+// whole task finds it at the trash, its pivot, and undoes the stop, so the
+// task's session runs again as it was, and the worktree keeps the file
+// (ruling 169).
+func TestATeardownThatWritesInTheWorktreeBringsTheSessionBack(t *testing.T) {
+	s := newSandbox(t, "teardown = [\"echo x > teardown.out\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	id := s.taskIDOf("X")
+
+	_, stderr, code := s.wispSplit("wisp remove", s.home, nil, "", "remove", "X")
+	run := s.query("SELECT display_id FROM workflow_run WHERE workflow = 'remove'")
+	want := "wisp: undid the remove of X (run " + run + ")\n" +
+		"wisp: X/backend has 1 uncommitted change; push or commit them, archive it (wisp archive), or pass --force\n"
+	if code != 1 || !strings.HasSuffix(stderr, want) {
+		t.Errorf("exit %d, want 1 ending:\n%s\nit said:\n%s", code, want, stderr)
+	}
+	s.runsTagged("X", id, "backend:terminal")
+	wt := s.path("worktrees/X/backend")
+	if !s.hasRecord(wt) || !exists(filepath.Join(wt, "teardown.out")) {
+		t.Error("the worktree, its record or teardown's file went")
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'"); got != "failed" {
+		t.Errorf("the run is %q, want failed", got)
+	}
+}
+
+// Ctrl-C after one repo's windows closed, before the trash, opens them
+// again in the task's session, which kept running.
+func TestCtrlCAfterTheStopOpensTheReposWindowsAgain(t *testing.T) {
+	s := taskSandbox(t, "")
+	id := s.taskIDOf("ENG-1")
+	w := s.start([]string{pauseRemove("stop")}, "remove", "ENG-1/frontend")
+	pause := s.waitForPause()
+	if open := s.windowsOf("ENG-1"); open["frontend:terminal"] != "" {
+		t.Fatalf("paused after stop, but frontend's window is open: %v", open)
+	}
+	w.signal(os.Interrupt)
+	w.waitForLine("wisp: cancelling: finishing stop, then undoing")
+	os.Remove(pause)
+	out, code := w.wait()
+	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: remove of ENG-1 undone\n") {
+		t.Errorf("exit %d, want 1 ending with the cancelled line:\n%s", code, out)
+	}
+	s.runsTagged("ENG-1", id, "backend:terminal", "frontend:terminal")
+	wt := s.path("worktrees/ENG-1/frontend")
+	if !s.hasRecord(wt) || !exists(wt) {
+		t.Error("frontend's worktree or record went")
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'"); got != "cancelled" {
+		t.Errorf("the run is %q, want cancelled", got)
+	}
+}
+
+// Ctrl-C after the whole task's session stopped, before the trash, brings
+// the session back from its snapshot, tagged, with its windows.
+func TestCtrlCAfterTheStopBringsTheSessionBack(t *testing.T) {
+	s := taskSandbox(t, "")
+	id := s.taskIDOf("ENG-1")
+	w := s.start([]string{pauseRemove("stop")}, "remove", "ENG-1")
+	pause := s.waitForPause()
+	if s.hasSession("ENG-1") {
+		t.Fatal("paused after stop, but ENG-1's session runs")
+	}
+	w.signal(os.Interrupt)
+	w.waitForLine("wisp: cancelling: finishing stop, then undoing")
+	os.Remove(pause)
+	out, code := w.wait()
+	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: remove of ENG-1 undone\n") {
+		t.Errorf("exit %d, want 1 ending with the cancelled line:\n%s", code, out)
+	}
+	s.runsTagged("ENG-1", id, "backend:terminal", "frontend:terminal")
+	for _, repo := range []string{"backend", "frontend"} {
+		if wt := s.path("worktrees/ENG-1/" + repo); !s.hasRecord(wt) || !exists(wt) {
+			t.Errorf("%s's worktree or record went", repo)
+		}
 	}
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'"); got != "cancelled" {
 		t.Errorf("the run is %q, want cancelled", got)
