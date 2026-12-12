@@ -96,7 +96,8 @@ func TestCompletionNamesTasksThroughWispd(t *testing.T) {
 }
 
 // With wispd down, Tab still offers the commands, and no names; it kicks
-// launchd without waiting for it.
+// launchd without waiting for it. kickQuietly's tests, with their own
+// clock, cover the kicks' 2 s spacing.
 func TestCompletionWithWispdDownOffersCommandsOnly(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	state, _ := daemonState(t)
@@ -107,11 +108,11 @@ func TestCompletionWithWispdDownOffersCommandsOnly(t *testing.T) {
 		t.Errorf("Tab after wisp offers %q, want the commands", got)
 	}
 	f.WaitCalls(1)
+	if n := f.Kicked(); n != 1 {
+		t.Errorf("launchctl kickstart ran %d times, want once", n)
+	}
 	if got := completeLine(t, "wisp info ", "WISP_FORBID_STORE=1"); len(got) != 0 {
 		t.Errorf("Tab after wisp info offers %q, want nothing", got)
-	}
-	if n := f.Kicked(); n != 1 {
-		t.Errorf("launchctl kickstart ran %d times, want once: the second Tab was within 2 s", n)
 	}
 }
 

@@ -113,9 +113,10 @@ func (e explained) Unwrap() error { return e.err }
 // detachedKick has launchd start wispd, without waiting for launchctl.
 func detachedKick() error { return launchd.KickDetached(os.Getuid(), launchd.Label) }
 
-// kickQuietly is the hooks' kick (detachedKick): at most once every 2 s by
-// the mtime of spool/kicked, now being the time. It never fails the hook:
-// errors are logged to hook.log.
+// kickQuietly is the kick (detachedKick) of the hooks, the picker and Tab
+// completion: at most once every 2 s by the mtime of spool/kicked, now
+// being the time. It never fails its caller: its errors, the picker's and
+// completion's too, are logged to hook.log.
 func kickQuietly(p client.Paths, kick func() error, now time.Time) {
 	marker := filepath.Join(p.Spool, "kicked")
 	if fi, err := os.Stat(marker); err == nil {

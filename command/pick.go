@@ -88,44 +88,47 @@ func newPicker(c *client.Client, p client.Paths, kick func() error, serve bool, 
 
 // pickerOptions are the picker's options but its actions: Load reads
 // through wispd (pickerLoad), and Restart says to run the wisp on disk
-// once it is a newer one than this, or wispd runs another build.
+// once it is a newer one than this, or the last reload's reply came from
+// a wispd of another build.
 func pickerOptions(c *client.Client, p client.Paths, kick func() error, serve bool, now func() time.Time) pick.Options {
 	self := process.Self()
 	built := modTime(self)
+	load, otherBuild := pickerLoad(c, p, kick)
 	return pick.Options{
 		Serve: serve,
-		Load:  pickerLoad(c, p, kick),
+		Load:  load,
 		From:  func() string { return pickOpener().prev },
 		Restart: func() bool {
-			return !modTime(self).Equal(built) || otherBuild(c)
+			return !modTime(self).Equal(built) || otherBuild()
 		},
 		Now: now,
 	}
 }
 
-// pickerLoad is the picker's Load: GET /v1/tasks, the first time with no
-// cap, then within pickerBudget. When wispd isn't running it kicks launchd
-// quietly, without waiting (kickQuietly), and says wispd isn't answering;
-// the picker keeps the rows it has, as it does on any error.
-func pickerLoad(c *client.Client, p client.Paths, kick func() error) func() ([]view.Item, error) {
+// pickerLoad gives the picker's Load: GET /v1/tasks, the first time with
+// no cap, then within pickerBudget. When wispd isn't running it kicks
+// launchd quietly, without waiting (kickQuietly), and says wispd isn't
+// answering; the picker keeps the rows it has, as it does on any error.
+// otherBuild reports whether the last reply came from a wispd of another
+// build than c's, or refused c's API, so a reload is one call to wispd.
+func pickerLoad(c *client.Client, p client.Paths, kick func() error) (load func() ([]view.Item, error), otherBuild func() bool) {
 	budget := time.Duration(0)
-	return func() ([]view.Item, error) {
-		its, err := items(context.Background(), c, budget)
+	other := false
+	load = func() ([]view.Item, error) {
+		got, build, err := c.Tasks(context.Background(), budget)
 		budget = pickerBudget
+		var skew *client.SkewError
+		other = errors.As(err, &skew) || (build != "" && build != c.Build())
 		if errors.Is(err, client.ErrDown) {
 			kickQuietly(p, kick, time.Now())
 			return nil, errors.New("wispd isn't answering")
 		}
-		return its, err
+		if err != nil {
+			return nil, fromWire(err)
+		}
+		return itemsOf(got), nil
 	}
-}
-
-// otherBuild reports whether wispd answers with another build than this
-// wisp's, or an API it can't speak.
-func otherBuild(c *client.Client) bool {
-	_, err := c.Check(context.Background(), client.ProbeBudget)
-	var skew *client.SkewError
-	return errors.As(err, &skew)
+	return load, func() bool { return other }
 }
 
 func modTime(path string) time.Time {

@@ -303,7 +303,8 @@ func TestPickerLoadsThroughWispd(t *testing.T) {
 	}
 	want, _ := json.Marshal(view.Assemble(f, time.Now()))
 
-	items, err := pickerLoad(client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick)()
+	load, _ := pickerLoad(client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick)
+	items, err := load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,25 +353,44 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 	}
 }
 
-// The picker restarts, to run the wisp on disk, once wispd answers with
-// another build.
+// The picker restarts, to run the wisp on disk, once a reload's reply
+// comes from a wispd of another build. It reads the build from the reply
+// to GET /v1/tasks: a reload is one call to wispd.
 func TestPickerRestartsOnAnotherBuild(t *testing.T) {
 	var build atomic.Value
 	build.Store(wire.ThisBuild())
+	var calls atomic.Int32
 	p := clienttest.Stub(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != wire.PathVersion {
+		calls.Add(1)
+		if r.URL.Path != wire.PathTasks {
 			http.NotFound(rw, r)
 			return
 		}
-		_ = json.NewEncoder(rw).Encode(wire.Version{Build: build.Load().(string), API: wire.API, MinAPI: wire.MinAPI})
+		rw.Header().Set(wire.HeaderBuild, build.Load().(string))
+		_ = json.NewEncoder(rw).Encode(wire.Tasks{Tasks: []wire.Task{}})
 	}))
 	opt := pickerOptions(client.New(p.Socket, client.WithKind("picker")), p, func() error { return nil }, false, time.Now)
+	reload := func() {
+		t.Helper()
+		if opt.Restart() {
+			return
+		}
+		if _, err := opt.Load(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reload()
+	reload()
 	if opt.Restart() {
 		t.Fatal("the picker restarts while wispd runs its build")
 	}
 	build.Store("another")
+	reload()
 	if !opt.Restart() {
-		t.Error("the picker doesn't restart once wispd runs another build")
+		t.Error("the picker doesn't restart once wispd answers with another build")
+	}
+	if n := calls.Load(); n != 3 {
+		t.Errorf("three reloads called wispd %d times, want 3: one each", n)
 	}
 }
 

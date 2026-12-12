@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -455,6 +456,24 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 			t.Fatalf("case %d differs from %s (want %d cases, got %d):\n%s",
 				i+1, readsGolden, len(want), len(got), unifiedDiff(readsGolden, w, g))
 		}
+	}
+}
+
+// workflow list and show print the runs fixture's V, whose owner has
+// exited, as wispd sends it: interrupted, at checkout:backend, never
+// reading the store.
+func TestWorkflowReadsShowAnInterruptedRunAsWispdSendsIt(t *testing.T) {
+	s := readSandbox(t)
+	runsFixture(t, s)
+	s.cliEnv = []string{"WISP_FORBID_STORE=1"}
+
+	out, stderr, code := s.wispSplit("workflow show", s.home, nil, "", "workflow", "show", "aaaaaafs")
+	if code != 0 || !strings.Contains(out, "state     interrupted\n") || !strings.Contains(out, "at        checkout:backend\n") {
+		t.Errorf("workflow show aaaaaafs exited %d, want V interrupted at checkout:backend:\n%s%s", code, out, stderr)
+	}
+	out, stderr, code = s.wispSplit("workflow list", s.home, nil, "", "workflow", "list")
+	if code != 0 || !regexp.MustCompile(`(?m)^aaaaaafs +add +V +interrupted +checkout:backend `).MatchString(out) {
+		t.Errorf("workflow list exited %d, want V's row interrupted at checkout:backend:\n%s%s", code, out, stderr)
 	}
 }
 

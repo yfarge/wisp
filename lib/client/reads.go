@@ -9,11 +9,12 @@ import (
 	"wisp/lib/wire"
 )
 
-// Tasks is GET /v1/tasks: every task, in the order the picker shows them.
-func (c *Client) Tasks(ctx context.Context, budget time.Duration) (wire.Tasks, error) {
-	var out wire.Tasks
-	err := c.Do(ctx, budget, http.MethodGet, wire.PathTasks, nil, &out)
-	return out, err
+// Tasks is GET /v1/tasks: every task, in the order the picker shows them,
+// and the build of the wispd that answered ("" when none did), which the
+// picker compares with its own.
+func (c *Client) Tasks(ctx context.Context, budget time.Duration) (tasks wire.Tasks, build string, err error) {
+	build, err = c.do(ctx, budget, http.MethodGet, wire.PathTasks, nil, &tasks)
+	return tasks, build, err
 }
 
 // Task is GET /v1/tasks/{ref}: the task ref names, as wisp info takes it,

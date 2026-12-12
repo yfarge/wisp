@@ -3,6 +3,7 @@ package client_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"sync"
@@ -27,7 +28,7 @@ func TestReadsAskTheirPaths(t *testing.T) {
 	}))
 	c := client.New(p.Socket)
 	ctx := context.Background()
-	if _, err := c.Tasks(ctx, time.Second); err != nil {
+	if _, _, err := c.Tasks(ctx, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	for _, ref := range []string{"feat-x/backend", ""} {
@@ -63,8 +64,37 @@ func TestABudgetOfZeroWaitsForTheReply(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		_ = json.NewEncoder(w).Encode(wire.Tasks{Tasks: []wire.Task{{Name: "feat-x"}}})
 	}))
-	got, err := client.New(p.Socket).Tasks(context.Background(), 0)
+	got, _, err := client.New(p.Socket).Tasks(context.Background(), 0)
 	if err != nil || len(got.Tasks) != 1 || got.Tasks[0].Name != "feat-x" {
 		t.Errorf("Tasks with no cap = %+v, %v; want feat-x", got, err)
+	}
+}
+
+// Tasks gives the build of the wispd that answered, from its reply's
+// Wisp-Build header, error replies included; "" when none answered.
+func TestTasksGivesTheBuildThatAnswered(t *testing.T) {
+	fail := false
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(wire.HeaderBuild, "theirs")
+		if fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(wire.Error{Code: wire.CodeInternal, Message: "failed to list tasks"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(wire.Tasks{})
+	}))
+	c := client.New(p.Socket, client.WithBuild("mine"))
+	if c.Build() != "mine" {
+		t.Errorf("Build() = %q, want mine", c.Build())
+	}
+	if _, build, err := c.Tasks(context.Background(), time.Second); err != nil || build != "theirs" {
+		t.Errorf("Tasks gave build %q, %v; want theirs", build, err)
+	}
+	fail = true
+	if _, build, err := c.Tasks(context.Background(), time.Second); err == nil || build != "theirs" {
+		t.Errorf("a failed Tasks gave build %q, %v; want theirs and the error", build, err)
+	}
+	if _, build, err := client.New(clienttest.Paths(t).Socket).Tasks(context.Background(), time.Second); !errors.Is(err, client.ErrDown) || build != "" {
+		t.Errorf("Tasks with no wispd gave build %q, %v; want none and ErrDown", build, err)
 	}
 }
