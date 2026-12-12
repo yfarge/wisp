@@ -24,15 +24,20 @@ type Deps struct {
 	// Session is the pane's session when the socket is wispd's own tmux
 	// server's; "" when it isn't, or there's none.
 	Session func(tmuxSocket, tmuxPane string) string
+	// Version is wispd's own, as GET /v1/version gives it; Schema is the
+	// database schema it runs. GET /v1/doctor reports both.
+	Version wire.Version
+	Schema  int
 }
 
 // Register adds the read routes: GET /v1/tasks, /v1/tasks/{ref},
-// /v1/runs and /v1/runs/{id}.
+// /v1/runs, /v1/runs/{id} and /v1/doctor.
 func Register(s *server.Server, d Deps) {
 	s.Handle(http.MethodGet+" "+wire.PathTasks, http.HandlerFunc(d.tasks))
 	s.Handle(http.MethodGet+" "+wire.PathTask, http.HandlerFunc(d.task))
 	s.Handle(http.MethodGet+" "+wire.PathRuns, http.HandlerFunc(d.runs))
 	s.Handle(http.MethodGet+" "+wire.PathRun, http.HandlerFunc(d.run))
+	s.Handle(http.MethodGet+" "+wire.PathDoctor, http.HandlerFunc(d.doctor))
 }
 
 // reply is write, with an error that is the store finding itself damaged
