@@ -2930,8 +2930,59 @@ func TestOpenCurrentRefusesADatabaseAheadAsOpenDoes(t *testing.T) {
 	}
 }
 
-func TestSchemaIsTheNewestMigration(t *testing.T) {
-	if got, want := Schema(), migrations[len(migrations)-1].id; got != want {
-		t.Errorf("Schema() = %d, want %d", got, want)
+func TestSchemaIsWhatOpenMigratesTo(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer st.Close()
+	var newest int
+	if err := st.DB.QueryRow("SELECT MAX(id) FROM migration").Scan(&newest); err != nil {
+		t.Fatal(err)
+	}
+	if Schema() != newest {
+		t.Errorf("Schema() = %d, want %d, the newest migration Open applied", Schema(), newest)
+	}
+}
+
+// OpenCurrent's connections open the file read-write but never create it:
+// one that went between its check and its open isn't made again, empty.
+func TestOpenCurrentsConnectionsNeverMakeTheFile(t *testing.T) {
+	p := testPath(t)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", currentDSN(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Ping(); err == nil {
+		t.Error("a connection opened a missing database")
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the connection made %s: %v", p, err)
+	}
+}
+
+// OpenCurrent only reads: it opens while another wisp holds the write lock,
+// without waiting for it.
+func TestOpenCurrentReadsWithoutTheWriteLock(t *testing.T) {
+	p := testPath(t)
+	writer, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	tx, err := writer.DB.Begin() // BEGIN IMMEDIATE: the write lock
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	st, err := OpenCurrent(p)
+	if err != nil {
+		t.Fatalf("OpenCurrent while another holds the write lock: %v", err)
+	}
+	st.Close()
 }

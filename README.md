@@ -305,7 +305,7 @@ teardown = ["~/.config/wisp/scripts/backend-remove.sh"]
 
 `wispd` is wisp's background daemon. It runs as `wisp _daemon`, the same binary, under a launch agent. In this build it answers only health and version: hooks don't use it yet, so installing it is optional.
 
-- `wisp daemon install` writes `~/Library/LaunchAgents/dev.wisp.daemon.plist` and loads it, so launchd starts the daemon at login and again if it fails. `--dry-run` prints the plist and the `launchctl` commands, and runs nothing. Run it again after moving `wisp`.
+- `wisp daemon install` writes `~/Library/LaunchAgents/dev.wisp.daemon.plist` and loads it, so launchd starts the daemon at login and again if it fails. A daemon that can't start (a damaged database, a bad `config.toml`) logs why, then waits 30 s before it exits, so launchd doesn't retry it every second. `--dry-run` prints the plist and the `launchctl` commands, and runs nothing. Run it again after moving `wisp`.
 - `wisp daemon status` shows the launch agent, the daemon's build, pid and uptime, and the spool; when the daemon is down, the log's last 10 lines. It exits 1 when the daemon doesn't answer.
 - `wisp daemon logs` prints the log's last 50 lines (`-n N` for another number); `-f` follows it.
 - `wisp daemon uninstall` unloads the launch agent and removes the plist. It keeps the log and the spool, and doesn't touch `wisp.db`.
@@ -357,7 +357,7 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 
 The `logs/` folder beside it holds `runs.log`, the output of workflow runs handed off to the background (`wisp _run`), and `purge.log`, the trash's purges.
 
-`wisp` writes a backup each day to `backups/` beside it and keeps 7. Before wispd migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good; no other wisp process migrates it. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open.
+`wisp` writes a backup each day to `backups/` beside it and keeps 7. Before wispd migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good; no other wisp process migrates it. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open. It refuses while wispd runs: run `wisp daemon uninstall`, then `wisp db restore`, then `wisp install-hooks`.
 
 `XDG_STATE_HOME` moves the state folder. `WISP_TMUX_SOCKET` points `wisp` at another tmux server (`tmux -L`), which is how the tests stay off your real sessions. `WISP_NOTIFIER=off` turns notifications off.
 

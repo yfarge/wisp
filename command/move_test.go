@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,10 @@ func TestAFailedMoveFromWsStopsWispBeforeItMakesAnEmptyDatabase(t *testing.T) {
 	daemon := exec.Command(s.bin, "_daemon")
 	daemon.Env = s.env
 	log, err := daemon.CombinedOutput()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("wisp _daemon didn't start: %v", err)
+	}
 	if code := daemon.ProcessState.ExitCode(); code != 1 || !strings.Contains(string(log), "wispd couldn't start: couldn't move ws's state") {
 		t.Errorf("wisp _daemon: exit %d (%v), want 1 and the reason in its log:\n%s", code, err, log)
 	}

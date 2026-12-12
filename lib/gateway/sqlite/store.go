@@ -176,7 +176,9 @@ func Schema() int { return migrations[len(migrations)-1].id }
 // current checks, reading only, that the database has every migration this
 // build has and none it doesn't.
 func (s *Store) current() error {
-	tx, err := s.DB.Begin()
+	// A read-only transaction is a deferred BEGIN, despite _txlock=immediate:
+	// it never waits for another wisp's write lock.
+	tx, err := s.DB.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
@@ -245,7 +247,8 @@ func dsn(path string) string { return dsnOf(path, true) }
 
 // currentDSN is dsn without switching the database to WAL, which writes
 // its header: OpenCurrent writes nothing to a database it refuses. One
-// that's current is in WAL mode already, from wispd's Open.
+// that's current is in WAL mode already, from wispd's Open. Its mode=rw
+// opens the file read-write but never creates it.
 func currentDSN(path string) string { return dsnOf(path, false) }
 
 func dsnOf(path string, setWAL bool) string {
@@ -268,6 +271,9 @@ func dsnOf(path string, setWAL bool) string {
 		"journal_size_limit(67108864)",
 	)
 	q := "_txlock=immediate"
+	if !setWAL {
+		q = "mode=rw&" + q
+	}
 	for _, p := range pragmas {
 		q += "&_pragma=" + p
 	}

@@ -93,3 +93,14 @@ func openQuietly(p client.Paths, kick func() error, now time.Time) (*sqlite.Stor
 	}
 	return st, err
 }
+
+// openCurrent opens the store at wispd's path without waiting for wispd:
+// for a process whose wispd answered moments ago, such as _run's parent
+// re-reading its run.
+func openCurrent() (*sqlite.Store, error) {
+	p, err := client.DefaultPaths()
+	if err != nil {
+		return nil, err
+	}
+	return sqlite.OpenCurrent(p.DB)
+}

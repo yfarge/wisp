@@ -155,7 +155,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "daemon":
 		err = command.RunDaemon(rest)
 	case "_daemon":
-		return runDaemon(stderr)
+		return runDaemon(stderr, wispd.DefaultOptions)
 	case "help", "--help", "-h":
 		printUsage(stdout)
 	default:
@@ -184,22 +184,23 @@ func guardHook(f func() error, stderr io.Writer) (code int) {
 // runDaemon is wisp _daemon, which launchd runs: it moves ws's old state,
 // then runs wispd, which opens the store, until SIGTERM or SIGINT. It logs
 // to stderr, launchd's log file, and returns the process's exit code. A
-// failed move stops it starting, with the reason in the log.
-func runDaemon(stderr io.Writer) int {
+// failed move stops it starting, with the reason in the log, and waits as
+// wispd does when it can't start. defaults is wispd.DefaultOptions.
+func runDaemon(stderr io.Writer, defaults func() (wispd.Options, error)) int {
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
-	logf := func(format string, args ...any) { logger.Info(fmt.Sprintf(format, args...)) }
-	if err := moveFromWs(false); err != nil {
-		logger.Error("wispd couldn't start: " + err.Error())
-		return wispd.ExitCode(err)
-	}
-	opts, err := wispd.DefaultOptions()
+	opts, err := defaults()
 	if err != nil {
 		logger.Error(err.Error())
 		return wispd.ExitCode(err)
 	}
-	opts.Logf = logf
+	opts.Logf = func(format string, args ...any) { logger.Info(fmt.Sprintf(format, args...)) }
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	if err := moveFromWs(false); err != nil {
+		logger.Error("wispd couldn't start: " + err.Error())
+		wispd.WaitAfterFailedStart(ctx, opts)
+		return wispd.ExitCode(err)
+	}
 	return wispd.ExitCode(wispd.Run(ctx, opts)) // Run logs its own errors
 }
 

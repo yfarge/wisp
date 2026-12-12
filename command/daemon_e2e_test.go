@@ -44,6 +44,7 @@ type daemonProc struct {
 	cmd    *exec.Cmd
 	stderr *lockedBuffer
 	done   chan struct{}
+	logged bool // stop logged stderr
 }
 
 // lockedBuffer is stderr, read while the daemon writes it.
@@ -65,14 +66,24 @@ func (l *lockedBuffer) String() string {
 }
 
 // wispdEnv is the environment of a wisp _daemon whose HOME and
-// XDG_STATE_HOME are the test's: this PATH, and nothing else.
+// XDG_STATE_HOME are the test's: this PATH, and no wait after a failed
+// start.
 func wispdEnv(home, state string) []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_STATE_HOME=" + state}
+	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_STATE_HOME=" + state, "WISP_FAILED_START_WAIT=0s"}
 }
 
 // startDaemon runs the test-built wisp _daemon with env; it stops it by
 // SIGTERM to its pid in Cleanup, then SIGKILL after 5 s.
 func startDaemon(t *testing.T, env []string) *daemonProc {
+	t.Helper()
+	d := launchDaemon(t, env)
+	t.Cleanup(func() { d.stop(t) })
+	return d
+}
+
+// launchDaemon runs the test-built wisp _daemon with env. The caller stops
+// it, with stop.
+func launchDaemon(t *testing.T, env []string) *daemonProc {
 	t.Helper()
 	cmd := exec.Command(builtWisp(t), "_daemon")
 	cmd.Env = env
@@ -85,19 +96,19 @@ func startDaemon(t *testing.T, env []string) *daemonProc {
 		_ = cmd.Wait()
 		close(d.done)
 	}()
-	t.Cleanup(func() {
-		d.stop(t)
-		if t.Failed() {
-			t.Logf("wisp _daemon (pid %d) stderr:\n%s", cmd.Process.Pid, d.stderr)
-		}
-	})
 	return d
 }
 
 // stop ends the daemon, unless it has ended: SIGTERM to its pid, then
-// SIGKILL after 5 s.
+// SIGKILL after 5 s. When the test failed, it logs the daemon's stderr.
 func (d *daemonProc) stop(t *testing.T) {
 	t.Helper()
+	defer func() {
+		if t.Failed() && !d.logged {
+			d.logged = true
+			t.Logf("wisp _daemon (pid %d) stderr:\n%s", d.cmd.Process.Pid, d.stderr)
+		}
+	}()
 	if d.exited() {
 		return
 	}

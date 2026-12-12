@@ -12,6 +12,7 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/launchd/launchdtest"
+	"wisp/lib/gateway/sqlite/sqlitetest"
 )
 
 // A command waits for wispd, which migrated the store when it started, then
@@ -63,14 +64,10 @@ func TestACommandWithWispdDownKicksAndFails(t *testing.T) {
 func TestAHookWithADatabaseBehindStopsQuietly(t *testing.T) {
 	s := newSandbox(t, "").withoutDaemon()
 	db := s.path("state/wisp/wisp.db")
-	fixture, err := filepath.Abs("testdata/wisp-at-19.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s.run(s.home, "sqlite3", db, ".read "+fixture)
+	sqlitetest.At19(t, db)
 	before, err := os.ReadFile(db)
 	if err != nil {
 		t.Fatal(err)

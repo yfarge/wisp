@@ -43,11 +43,18 @@ func TestMain(m *testing.M) {
 	// that reads the actor, or runs tmux in this process, would then ask
 	// the developer's tmux server. WISP_TMUX_SOCKET names a socket in a
 	// folder of its own, where no server runs, so no test reaches it.
-	// Tests that want any of these set them themselves.
-	for _, name := range []string{"CLAUDECODE", "TMUX", "TMUX_PANE"} {
+	// XDG_STATE_HOME and WISP_STATE_DIR could name the developer's state
+	// folder, with its wispd.sock and wisp.db. Tests that want any of these
+	// set them themselves.
+	for _, name := range []string{"CLAUDECODE", "TMUX", "TMUX_PANE", "XDG_STATE_HOME", "WISP_STATE_DIR"} {
 		if err := os.Unsetenv(name); err != nil {
 			panic(err)
 		}
+	}
+	// A wispd that can't start waits 30 s before it exits; the test build
+	// of wisp reads this instead, so tests of one don't wait.
+	if err := os.Setenv("WISP_FAILED_START_WAIT", "0s"); err != nil {
+		panic(err)
 	}
 	sockDir, err := os.MkdirTemp("", "wisp-no-tmux-")
 	if err != nil {
@@ -171,12 +178,15 @@ func newSandbox(t *testing.T, config string) *sandbox {
 	s.run(home, "tmux", "-L", s.sock, "-f", "/dev/null", "new-session", "-d", "-s", "keep")
 	socket := s.tmux("display-message", "-p", "#{socket_path}")
 	t.Cleanup(func() {
+		defer os.RemoveAll(home)
+		// After waitForDetached: a _run or _purge still running finds its
+		// wispd, as it would outside a test, where wispd outlives them.
+		defer s.stopWispd()
 		if err := exec.Command("tmux", "-L", s.sock, "kill-server").Run(); err != nil {
 			t.Fatal(err)
 		}
 		os.Remove(socket) // tmux leaves it
 		s.waitForDetached()
-		os.RemoveAll(home)
 	})
 	return s
 }
@@ -186,7 +196,8 @@ func newSandbox(t *testing.T, config string) *sandbox {
 // the sandbox after it's gone. It never signals them: one still running
 // after a while fails the test, naming its pid. Tests run one at a time,
 // so every one running the binary is this test's. A wispd (wisp _daemon)
-// isn't one: the test stops each it started when it ends.
+// isn't one: the sandbox stops its own after this, and a test stops any
+// other it started when it ends.
 func (s *sandbox) waitForDetached() {
 	s.t.Helper()
 	pattern := "^" + regexp.QuoteMeta(s.bin) + " "
@@ -257,14 +268,14 @@ func (s *sandbox) withoutDaemon() *sandbox {
 }
 
 // startWispd starts the sandbox's wispd, once, unless withoutDaemon, and
-// waits for it to answer. It stops when the test ends, before the
-// sandbox's own cleanup.
+// waits for it to answer. The sandbox's cleanup stops it, after
+// waitForDetached.
 func (s *sandbox) startWispd() {
 	s.t.Helper()
 	if s.wispd != nil || s.noDaemon {
 		return
 	}
-	s.wispd = startDaemon(s.t, s.env)
+	s.wispd = launchDaemon(s.t, s.env) // the sandbox's cleanup stops it
 	waitHealthy(s.t, s.socket())
 }
 

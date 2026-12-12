@@ -49,6 +49,13 @@ type Options struct {
 	DrainEvery time.Duration // 2 s
 	SweepAfter time.Duration // 1 h: stale files in spool/tmp
 	LockWait   time.Duration // 2 s: how long a held lock is tried again before ErrRunning
+	// FailedStartWait is how long Run waits, once it couldn't start and has
+	// logged why, before it returns. launchd starts wispd again as soon as
+	// it exits, so without the wait a damaged store or a bad config.toml
+	// would be retried every second. 30 s from DefaultOptions; 0 doesn't wait.
+	FailedStartWait time.Duration
+	// Sleep waits d, or until ctx ends. nil is the real wait; tests record it.
+	Sleep func(ctx context.Context, d time.Duration)
 	// Apply takes drained hook events. nil until 7b: then the spool is
 	// counted and swept, and nothing in new/ is removed.
 	Apply func(context.Context, []wire.HookEnvelope) error
@@ -81,7 +88,28 @@ func DefaultOptions() (Options, error) {
 		DrainEvery: defaultDrainEvery,
 		SweepAfter: defaultSweepAfter,
 		LockWait:   defaultLockWait,
+
+		FailedStartWait: failedStartWait(),
 	}, nil
+}
+
+// WaitAfterFailedStart waits opts.FailedStartWait, or until ctx ends: what
+// wispd does after it couldn't start, before it exits. wisp _daemon calls it
+// too, for the failures before Run.
+func WaitAfterFailedStart(ctx context.Context, opts Options) {
+	if opts.FailedStartWait <= 0 {
+		return
+	}
+	if opts.Sleep != nil {
+		opts.Sleep(ctx, opts.FailedStartWait)
+		return
+	}
+	t := time.NewTimer(opts.FailedStartWait)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+	}
 }
 
 // self is this executable's path with links resolved, as gateway/process.Self
@@ -144,9 +172,12 @@ func Run(ctx context.Context, opts Options) (err error) {
 	opts = opts.withDefaults()
 	p := opts.Paths
 	started := false
+	// Deferred first, so it runs last: the lock is released and the store
+	// closed by the time it waits.
 	defer func() {
 		if err != nil && !started && !errors.Is(err, ErrRunning) {
 			opts.Logf("wispd couldn't start: %v", err)
+			WaitAfterFailedStart(ctx, opts)
 		}
 	}()
 	if err := p.Check(); err != nil {

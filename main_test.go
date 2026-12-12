@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,7 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"wisp/apps/wispd"
 	"wisp/lib/common/errs"
 )
 
@@ -75,13 +79,27 @@ func TestTheDaemonMovesWsStateBeforeItOpensTheStore(t *testing.T) {
 	}
 
 	calls := stubMove(t, errors.New("m"))
-	var out, errb bytes.Buffer
-	code := run([]string{"_daemon"}, &out, &errb)
+	var errb bytes.Buffer
+	var waits []time.Duration
+	code := runDaemon(&errb, func() (wispd.Options, error) {
+		opts, err := wispd.DefaultOptions()
+		opts.Sleep = func(_ context.Context, d time.Duration) {
+			if !strings.Contains(errb.String(), "wispd couldn't start: m") {
+				t.Errorf("wisp _daemon waited before it logged why: %q", errb.String())
+			}
+			waits = append(waits, d)
+		}
+		return opts, err
+	})
 	if !slices.Equal(*calls, []bool{false}) {
 		t.Errorf("wisp _daemon moved with background = %v, want [false]: its warnings belong in its log", *calls)
 	}
-	if code != 1 || out.Len() != 0 || !strings.Contains(errb.String(), "wispd couldn't start: m") {
-		t.Errorf("wisp _daemon = %d, stdout %q, stderr %q; want 1 and the reason in its log", code, out.String(), errb.String())
+	if code != 1 || !strings.Contains(errb.String(), "wispd couldn't start: m") {
+		t.Errorf("wisp _daemon = %d, stderr %q; want 1 and the reason in its log", code, errb.String())
+	}
+	// As wispd does when it can't start: launchd would start it again at once.
+	if !slices.Equal(waits, []time.Duration{30 * time.Second}) {
+		t.Errorf("wisp _daemon waited %v before it exited, want 30s once", waits)
 	}
 }
 
@@ -351,7 +369,9 @@ func TestRunWiresHookAndDaemon(t *testing.T) {
 	if name, _ := returnedCall(cases["hook"]); name != "guardHook" {
 		t.Errorf(`run's "hook" case returns %q's call; want guardHook's`, name)
 	}
-	if name, n := returnedCall(cases["_daemon"]); name != "runDaemon" || n != 1 {
-		t.Errorf(`run's "_daemon" case returns %q with %d arguments; want runDaemon(stderr)`, name, n)
+	if name, n := returnedCall(cases["_daemon"]); name != "runDaemon" || n != 2 {
+		t.Errorf(`run's "_daemon" case returns %q with %d arguments; want runDaemon(stderr, wispd.DefaultOptions)`, name, n)
+	} else if arg := cases["_daemon"].Body[0].(*ast.ReturnStmt).Results[0].(*ast.CallExpr).Args[1]; types.ExprString(arg) != "wispd.DefaultOptions" {
+		t.Errorf(`run's "_daemon" case passes runDaemon %s; want wispd.DefaultOptions`, types.ExprString(arg))
 	}
 }

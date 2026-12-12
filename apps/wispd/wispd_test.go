@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"wisp/lib/client/clienttest"
 	"wisp/lib/client/spool"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/sqlite/sqlitetest"
 	"wisp/lib/wire"
 )
 
@@ -461,6 +463,9 @@ func TestDefaultOptionsUseTheStateFolderAndThisBuild(t *testing.T) {
 	if opts.WatchEvery != 10*time.Second || opts.DrainEvery != 2*time.Second || opts.SweepAfter != time.Hour || opts.LockWait != 2*time.Second {
 		t.Errorf("WatchEvery, DrainEvery, SweepAfter, LockWait = %v, %v, %v, %v", opts.WatchEvery, opts.DrainEvery, opts.SweepAfter, opts.LockWait)
 	}
+	if opts.FailedStartWait != 30*time.Second {
+		t.Errorf("FailedStartWait = %v, want 30s", opts.FailedStartWait)
+	}
 }
 
 // count is how many logged lines contain s.
@@ -565,22 +570,10 @@ func TestRunLogsAFailedReleaseOnce(t *testing.T) {
 	}
 }
 
-// at19 makes p's wisp.db a database at migration 19, from the fixture the
-// command tests use too.
+// at19 makes p's wisp.db a database at migration 19.
 func at19(t *testing.T, p client.Paths) {
 	t.Helper()
-	fixture, err := os.ReadFile(filepath.Join("..", "..", "command", "testdata", "wisp-at-19.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", p.DB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(string(fixture)); err != nil {
-		t.Fatalf("loading the fixture: %v", err)
-	}
+	sqlitetest.At19(t, p.DB)
 }
 
 // schemaOf is the newest migration p's wisp.db records, read without
@@ -690,5 +683,93 @@ func TestRunRestartsWhenItsDatabaseIsReplaced(t *testing.T) {
 	}
 	if want := "wispd stopped to restart: " + p.DB + " was replaced"; l.count(want) != 1 {
 		t.Errorf("the log lacks %q:\n%s", want, l)
+	}
+}
+
+// sleeps records each wait asked of Options.Sleep, without waiting.
+type sleeps struct {
+	mu  sync.Mutex
+	got []time.Duration
+	at  func() // runs at each wait
+}
+
+func (s *sleeps) sleep(_ context.Context, d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.got = append(s.got, d)
+	if s.at != nil {
+		s.at()
+	}
+}
+
+// A wispd that can't start waits FailedStartWait before it returns, so
+// launchd, which restarts it as soon as it exits, doesn't retry a store or
+// config the owner must fix every second. It has logged why and released
+// the lock by then.
+func TestRunWaitsAfterAFailedStart(t *testing.T) {
+	p := clienttest.Paths(t)
+	if err := os.WriteFile(p.DB, []byte("not a database, but long enough to look like a header to sqlite......."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := &logs{}
+	s := &sleeps{}
+	s.at = func() {
+		if n := l.count("wispd couldn't start"); n != 1 {
+			t.Errorf("at the wait, the failure was logged %d times, want 1:\n%s", n, l)
+		}
+		inst, err := acquire(context.Background(), p.Lock, 0)
+		if err != nil {
+			t.Errorf("at the wait, the lock is still held: %v", err)
+			return
+		}
+		_ = releaseLock(inst)
+	}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	opts.FailedStartWait = 30 * time.Second
+	opts.Sleep = s.sleep
+	if err := Run(context.Background(), opts); ExitCode(err) != 1 {
+		t.Fatalf("Run = %v, want an error that exits 1", err)
+	}
+	if !slices.Equal(s.got, []time.Duration{30 * time.Second}) {
+		t.Errorf("waits = %v, want one of 30s", s.got)
+	}
+}
+
+// Only a failed start waits: one that served, or found another wispd
+// serving, returns at once.
+func TestRunWaitsOnlyAfterAFailedStart(t *testing.T) {
+	p := clienttest.Paths(t)
+	s := &sleeps{}
+	opts := options(t, p)
+	opts.FailedStartWait = 30 * time.Second
+	opts.Sleep = s.sleep
+	r := start(t, opts)
+
+	if err := Run(context.Background(), opts); !errors.Is(err, ErrRunning) {
+		t.Fatalf("second Run = %v, want ErrRunning", err)
+	}
+	r.cancel()
+	if err := r.result(t); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.got) != 0 {
+		t.Errorf("waits = %v, want none", s.got)
+	}
+}
+
+// The wait ends early when wispd is asked to stop.
+func TestWaitAfterAFailedStartEndsWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		WaitAfterFailedStart(ctx, Options{FailedStartWait: time.Hour})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wait didn't end with its context")
 	}
 }
