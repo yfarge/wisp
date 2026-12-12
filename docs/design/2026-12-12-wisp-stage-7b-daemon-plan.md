@@ -1590,11 +1590,13 @@ Design call 4 (setup stays in its window and runs `wisp _setup`, a client): Task
 
 The ledger's workspace can be deleted once this plan is merged (ledger line 325).
 
-## Questions only the owner can answer
+## The owner's answers (2026-12-12)
 
-1. **May 7b-1's install load wispd under launchd for the first time?** From then on every command needs it. **Recommended:** yes, after 7b.8's rehearsal, with `wisp doctor` run right after.
-2. **Who runs the `!` gate (Task 7b.40)?** It needs a real Claude Code session, which no test and no implementer may start. **Recommended:** you run the three steps in a throwaway folder before 7b.40 starts (about two minutes); the controller records the result.
-3. **Should a conversation that ran a background Bash call stay the agent's until it ends?** Its processes outlive the call's `PostToolUse`, so without this a background job's `wisp` calls would look like yours. **Recommended:** yes; it only restricts.
-4. **Do you accept Decision 40's visible changes?** The ones you'd notice: a second Ctrl-C stops watching rather than parking; `CLAUDECODE=1` alone is you; `wisp explain` shows 7 days; `runs.log` is gone. **Recommended:** yes.
-5. **A run wispd resumes on its own has no secret-named variables** (Decision 30). A script that needs one fails, and the run undoes or parks. **Recommended:** accept; `wisp workflow resume <id>` from your shell supplies them.
-6. **Hooks in the seconds between installing 7b-2 and wispd restarting are dropped** (Decision 2), since spooling starts in 7b-3. **Recommended:** accept; the next hook sets the status right.
+1. **Installing 7b-1:** the controller asks before it, as Decision 43 says.
+2. **The `!` gate:** the owner runs it before Task 7b.40 starts; the controller gives the steps and records the result.
+3. **A conversation that ran a background Bash call stays the agent's until it ends:** yes.
+4. **Decision 40's visible changes:** accepted, all of them.
+5. **Runs wispd resumes on its own have no secret-named variables:** accepted.
+6. **Hooks dropped between installing 7b-2 and wispd restarting:** accepted.
+
+Execution: subagent-driven, as in stage 6.
