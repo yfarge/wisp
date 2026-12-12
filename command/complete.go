@@ -16,7 +16,7 @@ import (
 )
 
 // completeCommands are the commands Tab offers; internal ones are left out.
-var completeCommands = []string{"about", "add", "archive", "completion", "daemon", "db", "done", "explain", "import", "info", "install-hooks",
+var completeCommands = []string{"about", "add", "archive", "completion", "daemon", "db", "doctor", "done", "explain", "import", "info", "install-hooks",
 	"jump", "list", "pane", "pick", "prune", "remove", "rename", "resume", "setup", "tmux-init", "workflow"}
 
 // nameArg is the argument, counted from 1, that takes a task, or a

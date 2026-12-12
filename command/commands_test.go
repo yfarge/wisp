@@ -48,6 +48,7 @@ var commandClass = map[string]string{
 	"list":       read,
 	"info":       read,
 	"explain":    read,
+	"doctor":     read, // reports what wispd knows; changes nothing
 	"completion": read,
 	"help":       read,
 	"--help":     read,

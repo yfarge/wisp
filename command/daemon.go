@@ -264,21 +264,10 @@ func daemonStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	var skew *client.SkewError
 	errors.As(upErr, &skew)
 
-	switch {
-	case stErr != nil:
-		fmt.Fprintf(stdout, "launchd: %v\n", stErr)
-	case !st.Loaded:
-		fmt.Fprintln(stdout, "launchd: not loaded")
-	default:
-		state := "loaded, not running"
-		if st.Running {
-			state = fmt.Sprintf("running, pid %d", st.PID)
-		}
-		fmt.Fprintf(stdout, "launchd: %s; last exit %s\n", state, st.LastExit)
-		// A skewed daemon's warning below says this too.
-		if st.Program != "" && st.Program != self && skew == nil {
-			fmt.Fprintf(stdout, "warning: %s\n", client.SkewAdvice(st.Program, self))
-		}
+	fmt.Fprintf(stdout, "launchd: %s\n", launchdSummary(st, stErr))
+	// A skewed daemon's warning below says this too.
+	if stErr == nil && st.Loaded && st.Program != "" && st.Program != self && skew == nil {
+		fmt.Fprintf(stdout, "warning: %s\n", client.SkewAdvice(st.Program, self))
 	}
 
 	answered := upErr == nil || skew != nil

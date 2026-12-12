@@ -154,6 +154,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunRunner(rest)
 	case "daemon":
 		err = command.RunDaemon(rest)
+	case "doctor":
+		err = command.RunDoctor(rest)
 	case "_daemon":
 		return runDaemon(stderr, wispd.DefaultOptions)
 	case "help", "--help", "-h":
@@ -234,6 +236,7 @@ Usage:
   wisp db restore [backup]
   wisp completion <zsh|bash>
   wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]
+  wisp doctor
 
 Flags:
   -v         Verbose output (debug logging)
@@ -277,6 +280,9 @@ Commands:
   daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
              uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
              health and version
+  doctor     What wispd knows: its build and uptime against this wisp, launchd's state, the
+             spool's counts, and parked and interrupted runs; it doesn't start wispd, and
+             exits 1 when it doesn't answer
 
 A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
 of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.
