@@ -100,15 +100,19 @@ func CheckedOut(path, branch string) probe.Outcome {
 
 // Uncheckout removes a worktree an add made: a conflict when it has
 // changes or its HEAD isn't m.Head; its branch only when m.BranchCreated
-// and the branch is still at m.Head. It removes the worktree with git
-// worktree remove --force, so files that .gitignore lists inside it,
-// which no change check sees, go with it.
+// and the branch is still at m.Head. discard moves the worktree's folder
+// out of path, as add's undo moves it into the trash, so files that
+// .gitignore lists inside it, which no change check sees, aren't deleted
+// with it; git then forgets the worktree. A nil discard removes it with
+// git worktree remove --force, ignored files and all, as a run from
+// before the trash did.
 //
 // It checks worktree/remove on the worktree id of the task taskID, added
 // by the task addedByTask ("" for the user): what the worktree's record
 // says, which the caller reads while it has it. A worktree already gone is
-// undone: git forgets it, and its branch goes as above.
-func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir, path, branch string, m Made) error {
+// undone: git forgets it, and its branch goes as above. So it may be
+// called again after it moved the folder.
+func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir, path, branch string, m Made, discard func(path string) error) error {
 	f := check.Facts{Task: string(taskID), Worktree: string(id), AddedByTask: addedByTask}
 	if err := check.Check(ctx, "worktree", "remove", f); err != nil {
 		return err
@@ -117,12 +121,15 @@ func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir
 		if err := unchanged(path, branch, m); err != nil {
 			return err
 		}
-		if err := git.WorktreeRemove(path); err != nil {
-			return fmt.Errorf("removing the worktree %s: %w", path, err)
+		if discard == nil {
+			if err := git.WorktreeRemove(path); err != nil {
+				return fmt.Errorf("removing the worktree %s: %w", path, err)
+			}
+		} else if err := discard(path); err != nil {
+			return fmt.Errorf("moving the worktree %s into the trash: %w", path, err)
 		}
-	} else {
-		ForgetMissing(repoDir, path)
 	}
+	ForgetMissing(repoDir, path)
 	if !m.BranchCreated {
 		return nil
 	}

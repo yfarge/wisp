@@ -51,7 +51,7 @@ func Worktree(ctx context.Context, taskID qid.Qid, w worktree.Worktree, name, tr
 	}
 	root := filepath.Dir(trashDir)
 	if worktree.Exists(w.Path) && paths.Inside(w.Path, root) {
-		entry, err := Trash(w.Path, trashDir, label(w), now)
+		entry, err := Trash(w.Path, trashDir, Label(w), now)
 		if err == nil {
 			return entry, nil
 		}
@@ -74,8 +74,8 @@ func Worktree(ctx context.Context, taskID qid.Qid, w worktree.Worktree, name, tr
 	return "", nil
 }
 
-// label is what Worktree names w's trash entries by: <repo>-<name>.
-func label(w worktree.Worktree) string { return w.RepoName + "-" + w.Name }
+// Label is what Worktree names w's trash entries by: <repo>-<name>.
+func Label(w worktree.Worktree) string { return w.RepoName + "-" + w.Name }
 
 // stamp is what Trash puts after an entry's label and a dash: the time,
 // and -<n> when an entry of that second is there already.
@@ -92,7 +92,7 @@ func EntriesOf(trashDir string, w worktree.Worktree) []string {
 	}
 	var out []string
 	for _, e := range entries {
-		if rest, ok := strings.CutPrefix(e.Name(), label(w)+"-"); ok && stamp.MatchString(rest) {
+		if rest, ok := strings.CutPrefix(e.Name(), Label(w)+"-"); ok && stamp.MatchString(rest) {
 			out = append(out, filepath.Join(trashDir, e.Name()))
 		}
 	}

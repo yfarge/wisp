@@ -41,6 +41,10 @@ type Input struct {
 	About, Brief          string // Brief: the file's text
 	CreatedAt             time.Time
 	Logs                  string // the folder setup logs go in (runs.LogDir)
+	// TrashDir is the trash a checkout's undo moves the new worktree into,
+	// in the tasks folder; "" in a run from before it, whose undo removes
+	// the worktree with git worktree remove --force.
+	TrashDir string
 }
 
 // Steps are what stays in wisp's command until the daemon (Decision 16):

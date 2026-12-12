@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
@@ -21,6 +22,7 @@ import (
 	"wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/skills"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
@@ -231,8 +233,10 @@ func folder() activity.Def {
 
 // checkout makes a repo's worktree on the task's branch (worktree.Checkout),
 // and gives what it made. Its probe is worktree.CheckedOut. Its undo
-// removes the worktree, and the branch when the checkout made it, but
-// parks on a worktree with changes or commits (worktree.Uncheckout). With
+// moves the worktree into the trash, so an ignored file you put in it
+// isn't deleted, and git forgets it; it deletes the branch when the
+// checkout made it; but it parks on a worktree with changes or commits
+// (worktree.Uncheckout). With
 // no output (a probe found it done after wisp stopped, or its Do failed
 // after making it), or one that says the checkout found the worktree
 // there (Made.Found), the undo can't tell the worktree it made from one
@@ -302,8 +306,23 @@ func checkout() activity.Def {
 				return errs.New(errs.Conflict, "wisp can't tell whether %s is the worktree it made (the checkout found it "+
 					"there); remove it yourself if it is", rp.Path)
 			}
-			return worktree.Uncheckout(ctx, a.In.TaskID.Qid(), rp.WorktreeID, recs.AddedBy[rp.RepoName], rp.Dir, rp.Path, a.In.Name, m)
+			return worktree.Uncheckout(ctx, a.In.TaskID.Qid(), rp.WorktreeID, recs.AddedBy[rp.RepoName], rp.Dir, rp.Path, a.In.Name, m,
+				discardInto(a.In.TrashDir, worktree.Worktree{RepoName: rp.RepoName, Name: a.In.Name}))
 		},
+	}
+}
+
+// discardInto is how checkout's undo discards a worktree it made: it
+// moves it into trashDir (trash.Trash), named as wisp remove names w's
+// entries, for the purge to delete. nil, for a run from before the trash
+// (no trashDir), has Uncheckout remove it with git.
+func discardInto(trashDir string, w worktree.Worktree) func(path string) error {
+	if trashDir == "" {
+		return nil
+	}
+	return func(path string) error {
+		_, err := trash.Trash(path, trashDir, trash.Label(w), time.Now())
+		return err
 	}
 }
 
