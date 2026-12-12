@@ -19,7 +19,8 @@
 // parks the run rather than lose work. After the pivot a failure, or an
 // activity past its time limit, parks the run. The process's signals
 // (Signal) cancel, park or release the run after the current activity
-// (control.go); undo.go undoes. A run parks, keeping its lock, when it
+// (control.go); an activity before the pivot that fails while a cancel
+// is pending is undone as a cancel. undo.go undoes. A run parks, keeping its lock, when it
 // can't go on by itself, and stores the activity it parked at (Run.At);
 // a run parked while undoing finishes its undo when resumed (Run.Undo).
 // Another process may ask a running run to cancel (RequestCancel), undo

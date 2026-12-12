@@ -255,8 +255,11 @@ func TestCtrlCAfterTheTrashFinishesTheRemove(t *testing.T) {
 	}
 }
 
-// Ctrl-C during teardown lets teardown finish, then undoes the remove: the
-// worktree, its record and the session stay, and it says teardown ran.
+// A SIGINT to wisp alone during teardown, as wisp workflow's own Cancel
+// would be, lets teardown finish, then undoes the remove: the worktree,
+// its record and the session stay, and it says teardown ran. (Ctrl-C in
+// a terminal reaches teardown too: see
+// TestCtrlCFromTheTerminalDuringTeardownCancelsTheRemove.)
 func TestCtrlCDuringTeardownUndoesTheRemove(t *testing.T) {
 	// Teardown waits for go-on, for 20s at most, so it never outlives the
 	// test.
@@ -280,6 +283,46 @@ func TestCtrlCDuringTeardownUndoesTheRemove(t *testing.T) {
 	}
 	if !strings.Contains(out, "wisp: teardown ran in X/backend; wisp setup X sets it up again\n") {
 		t.Errorf("the remove doesn't say teardown ran:\n%s", out)
+	}
+	wt := s.path("worktrees/X/backend")
+	if !s.hasRecord(wt) || !exists(wt) {
+		t.Error("the worktree or its record went")
+	}
+	if !s.hasSession("X") {
+		t.Error("X's session stopped")
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'"); got != "cancelled" {
+		t.Errorf("the run is %q, want cancelled", got)
+	}
+}
+
+// Ctrl-C in a terminal goes to its whole foreground process group, which
+// teardown shares with wisp (ruling 170): teardown stops part-way, and
+// the remove is undone as cancelled, not failed with teardown's error.
+// The test starts wisp in a process group of its own and signals that
+// group, as the terminal would.
+func TestCtrlCFromTheTerminalDuringTeardownCancelsTheRemove(t *testing.T) {
+	// Teardown waits for go-on, for 20s at most, so it never outlives the
+	// test, should the signal not stop it.
+	s := newSandbox(t, "teardown = [\"touch $HOME/tearing; i=0; while [ ! -e $HOME/go-on ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; touch $HOME/torn-down\"]\n"+
+		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	w := s.startGroup(nil, "remove", "X")
+	t.Cleanup(func() { s.write("go-on", "") })
+	s.waitFor("teardown to start", func() bool { return exists(s.path("tearing")) })
+	w.signalGroup(syscall.SIGINT)
+	out, code := w.wait()
+	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: remove of X undone\n") {
+		t.Errorf("exit %d, want 1 ending with the cancelled line:\n%s", code, out)
+	}
+	if !strings.Contains(out, "wisp: teardown:backend failed: teardown command failed (") || !strings.Contains(out, "signal: interrupt\n") {
+		t.Errorf("the remove doesn't say teardown was stopped:\n%s", out)
+	}
+	if exists(s.path("torn-down")) {
+		t.Error("teardown ran to its end; want it stopped by the Ctrl-C")
 	}
 	wt := s.path("worktrees/X/backend")
 	if !s.hasRecord(wt) || !exists(wt) {

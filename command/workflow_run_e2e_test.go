@@ -60,11 +60,26 @@ func (s *sandbox) start(env []string, args ...string) *runningWisp {
 // startIn is start, in dir.
 func (s *sandbox) startIn(dir string, env []string, args ...string) *runningWisp {
 	s.t.Helper()
+	return s.launch(dir, env, nil, args...)
+}
+
+// startGroup is start, with wisp leading a process group of its own, as
+// a shell's foreground job does: signalGroup reaches wisp and every
+// process it starts in its group, as Ctrl-C in a terminal does.
+func (s *sandbox) startGroup(env []string, args ...string) *runningWisp {
+	s.t.Helper()
+	return s.launch(s.home, env, &syscall.SysProcAttr{Setpgid: true}, args...)
+}
+
+// launch starts wisp args… in dir, with attr (nil for none).
+func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, args ...string) *runningWisp {
+	s.t.Helper()
 	w := &runningWisp{s: s, exited: make(chan struct{})}
 	w.cmd = exec.Command(s.bin, args...)
 	w.cmd.Dir = dir
 	w.cmd.Env = slices.Concat(s.env, env)
 	w.cmd.Stdout, w.cmd.Stderr = w, w
+	w.cmd.SysProcAttr = attr
 	if err := w.cmd.Start(); err != nil {
 		s.t.Fatal(err)
 	}
@@ -92,6 +107,18 @@ func (s *sandbox) startIn(dir string, env []string, args ...string) *runningWisp
 func (w *runningWisp) signal(sig os.Signal) {
 	w.s.t.Helper()
 	if err := w.cmd.Process.Signal(sig); err != nil {
+		w.s.t.Fatal(err)
+	}
+}
+
+// signalGroup sends sig to the process group startGroup made for the
+// wisp this test started: the test's own group, led by that wisp's pid.
+func (w *runningWisp) signalGroup(sig syscall.Signal) {
+	w.s.t.Helper()
+	if w.cmd.SysProcAttr == nil || !w.cmd.SysProcAttr.Setpgid {
+		w.s.t.Fatal("signalGroup needs a wisp started by startGroup")
+	}
+	if err := syscall.Kill(-w.cmd.Process.Pid, sig); err != nil {
 		w.s.t.Fatal(err)
 	}
 }

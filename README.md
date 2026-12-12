@@ -327,7 +327,7 @@ curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/version
 
 Until stage 7b, the daemon runs no workflow. A command that starts a workflow run executes it itself, in the foreground:
 
-- The first Ctrl-C before the run's pivot finishes the current activity, then undoes the done ones (`wisp: cancelled: <workflow> of <task> undone`). At or after the pivot it says `wisp: past the point of no return; finishing`, and the run goes on.
+- The first Ctrl-C before the run's pivot lets wisp finish the current activity, then undo the done ones (`wisp: cancelled: <workflow> of <task> undone`). A command the activity runs in the foreground, such as `remove`'s teardown, gets the Ctrl-C too, since it shares your terminal: it may stop part-way, and wisp says `wisp: <activity> failed: <error>` before it undoes the run, which still ends cancelled. At or after the pivot it says `wisp: past the point of no return; finishing`, and the run goes on.
 - A second Ctrl-C stops the run after the current activity and parks it. A third is Go's default: the process ends, and the run is interrupted.
 - A hang-up or a shutdown (SIGHUP, SIGTERM) stops the run after the current activity, with no owner.
 - A run that would stop the session the command runs in is handed off to `wisp _run <run id>`, detached, with its output in `~/.local/state/wisp/logs/runs.log`. When that run fails or parks, tmux shows `wisp: couldn't finish <workflow> of <task>: <err>; wisp workflow show <display id>` until you press a key.

@@ -1108,3 +1108,37 @@ func TestAnUndoThatFailsParksAndNamesTheWaysOut(t *testing.T) {
 		t.Errorf("reason %q\nwant   %q", got.Reason, reason)
 	}
 }
+
+// A Ctrl-C that also stops the activity it came during, as one sent to the
+// terminal's whole process group stops a foreground teardown, is still a
+// cancel: the activity's failure before the pivot undoes the run as
+// cancelled, not failed. The signal comes in before the activity returns,
+// though the engine may see the activity end first.
+func TestACancelThatFailsTheActivityBeforeThePivotCancels(t *testing.T) {
+	tp := &tape{}
+	sig := make(chan Signal, 1)
+	b := activity.Def{Kind: activity.Unchecked, Do: func(context.Context, activity.Call) (any, error) {
+		sig <- Cancel
+		return nil, errors.New("teardown command failed: signal: interrupt")
+	}}
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": tp.undoable("a"), "b": b, "p": tp.undoable("p"),
+	}})
+	plan := steps("a", "b", "p")
+	plan.Pivot = "p"
+	run := r.start("test", plan)
+
+	got, err := r.executeSig(run.ID, sig)
+	if !errors.Is(err, ErrCancelled) || got.State != Cancelled {
+		t.Fatalf("Execute = %v, state %s; want cancelled", err, got.State)
+	}
+	if want := []string{"do a", "undo a"}; !reflect.DeepEqual(tp.did, want) {
+		t.Errorf("did %q, want %q", tp.did, want)
+	}
+	if b := got.Activities[1]; b.State != activity.Failed || b.Error != "teardown command failed: signal: interrupt" {
+		t.Errorf("b = %s (%q), want failed with its error", b.State, b.Error)
+	}
+	if want := "wisp: b failed: teardown command failed: signal: interrupt\n"; !strings.HasSuffix(r.out.String(), want) {
+		t.Errorf("printed %q, want it to end %q", r.out.String(), want)
+	}
+}
