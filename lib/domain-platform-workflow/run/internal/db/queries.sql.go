@@ -22,7 +22,8 @@ func (q *Queries) CancelRequested(ctx context.Context, id string) (bool, error) 
 }
 
 const checkpointRun = `-- name: CheckpointRun :execrows
-UPDATE workflow_run SET updated_at = ?1 WHERE id = ?2 AND epoch = ?3
+UPDATE workflow_run SET updated_at = ?1
+WHERE id = ?2 AND epoch = ?3 AND ended_at IS NULL
 `
 
 type CheckpointRunParams struct {
@@ -57,7 +58,9 @@ type ClaimRunParams struct {
 }
 
 // Every write the engine makes after claiming a run carries its epoch:
-// a write that changes no row means another process took the run.
+// a write that changes no row means another process took the run, or
+// ended it. Checkpoint and EndRun also refuse an ended run, so a process
+// that read another's epoch can't write to a run that has ended.
 // Claiming bumps the epoch, so the last claimant's writes are the only
 // ones that land. An ended run is never claimed. Claiming a parked run
 // forgets where it parked. One parked going forward also forgets a cancel
@@ -82,7 +85,7 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (int64, erro
 const endRun = `-- name: EndRun :execrows
 UPDATE workflow_run SET state = ?1, error = ?2, env = NULL, owner_pid = NULL,
   owner_started = NULL, updated_at = ?3, ended_at = ?3
-WHERE id = ?4 AND epoch = ?5
+WHERE id = ?4 AND epoch = ?5 AND ended_at IS NULL
 `
 
 type EndRunParams struct {

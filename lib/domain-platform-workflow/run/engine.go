@@ -379,10 +379,16 @@ func (e *Engine) claim(id ID, check func(Run) error) (Run, error) {
 		}
 		return r, errs.New(errs.Conflict, "run %s changed while wisp claimed it; try again", r.DisplayID)
 	}
+	// Read in the claim's transaction: read after it commits, the run
+	// could carry another process's epoch, which claimed it since.
+	claimed, err := Get(tx, id)
+	if err != nil {
+		return r, err
+	}
 	if err := tx.Commit(); err != nil {
 		return r, err
 	}
-	return Get(e.st.DB, id)
+	return claimed, nil
 }
 
 // hasSelf is nil when the engine knows this process's pid and start time.

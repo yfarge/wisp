@@ -1,6 +1,7 @@
 package run
 
 import (
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"reflect"
@@ -245,5 +246,48 @@ func TestInsertNeverStoresASecret(t *testing.T) {
 	got, err := Get(st.DB, r.ID)
 	if err != nil || !reflect.DeepEqual(got.Env, []string{"PATH=/bin", "HOME=/h"}) {
 		t.Errorf("env = %q, %v; want PATH and HOME", got.Env, err)
+	}
+}
+
+// An ended run takes no more writes, even at its own epoch: a second
+// process that read the run's epoch after another claimed it can't
+// checkpoint it, nor end it a second time.
+func TestAnEndedRunTakesNoCheckpointNorASecondEnd(t *testing.T) {
+	st := openStore(t)
+	r := newRun(1, 0)
+	r.Epoch = 2
+	insert(t, st, r)
+
+	inTx := func(f func(tx *sql.Tx) (bool, error)) bool {
+		t.Helper()
+		tx, err := st.DB.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }() // a no-op once committed
+		ok, err := f(tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !inTx(func(tx *sql.Tx) (bool, error) { return end(tx, r.ID, 2, Completed, "", at.Add(time.Hour)) }) {
+		t.Fatal("the first end changed nothing")
+	}
+	if inTx(func(tx *sql.Tx) (bool, error) { return Checkpoint(tx, r.ID, 2, at.Add(2*time.Hour)) }) {
+		t.Error("Checkpoint of an ended run = true, want false")
+	}
+	if inTx(func(tx *sql.Tx) (bool, error) { return end(tx, r.ID, 2, Failed, "abandoned", at.Add(3*time.Hour)) }) {
+		t.Error("a second end = true, want false")
+	}
+	got, err := Get(st.DB, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Completed || got.Error != "" || !got.EndedAt.Equal(at.Add(time.Hour)) {
+		t.Errorf("the run is %s, error %q, ended %v; want completed as first ended", got.State, got.Error, got.EndedAt)
 	}
 }
