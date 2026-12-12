@@ -345,9 +345,11 @@ type trashOutput struct {
 // trashIt moves a worktree into the trash (trash.Worktree), checking its
 // unsaved work again unless forced: work done since wisp remove checked,
 // teardown's included, is a conflict. At the pivot, the first trash, it
-// checks every target's worktree before moving any, so new work in any
-// of them undoes the run; a later trash checks its own again, and work
-// that appears after the pivot parks the run. Where the trash refuses
+// checks first, forced or not, that the session or windows stop stopped
+// haven't come back (refuseRunningAgain), then every target's worktree
+// before moving any, so new work in any of them undoes the run; a later
+// trash checks its own again, and work that appears after the pivot parks
+// the run. Where the trash refuses
 // it, the worktree is removed where it is. It says the purge deletes its
 // files. Its probe: the path is gone.
 func trashIt() activity.Def {
@@ -361,6 +363,11 @@ func trashIt() activity.Def {
 			in := a.In
 			if err := mayRemove(ctx, in); err != nil {
 				return nil, err
+			}
+			if t.Worktree.ID == in.Targets[0].Worktree.ID {
+				if err := refuseRunningAgain(in); err != nil {
+					return nil, err
+				}
 			}
 			if !in.Force && t.Worktree.ID == in.Targets[0].Worktree.ID {
 				for _, o := range in.Targets {
@@ -386,6 +393,37 @@ func trashIt() activity.Def {
 			return gone(t.Worktree.Path)
 		},
 	}
+}
+
+// refuseRunningAgain is the pivot's check that what stop stopped is still
+// stopped, forced or not: a conflict when the task goes and its session,
+// the one tagged with its id, runs; or when it stays and a target's
+// windows are open in it. A run parked after stop, or cut short, may go
+// on after you brought them back by hand (wisp resume doesn't take the
+// task's lock): trashing the worktrees then would pull them from under
+// the agents, and what they write after would be purged. The conflict
+// undoes the run, and stop's undo leaves a session, or windows, running.
+func refuseRunningAgain(in Input) error {
+	if in.TaskGoes {
+		tagged, err := session.FindTagged(in.TaskID.Qid())
+		if err != nil {
+			return err
+		}
+		if tagged != "" {
+			return errs.New(errs.Conflict, "%s's session runs again; run wisp remove %s again", in.Task, in.Task)
+		}
+		return nil
+	}
+	_, open, err := repoWindows(in)
+	if err != nil {
+		return err
+	}
+	for _, t := range in.Targets {
+		if open[t.Worktree.RepoName] {
+			return errs.New(errs.Conflict, "%s's windows are open again; run wisp remove %s again", t.Address, t.Address)
+		}
+	}
+	return nil
 }
 
 // gone is worktree.Gone, with what it couldn't judge.

@@ -361,3 +361,84 @@ func TestStopFailsOnATmuxError(t *testing.T) {
 		t.Errorf("steps called %q, want none", r.f.called())
 	}
 }
+
+// A remove parked after stop, by a second Ctrl-C or a hang-up, may find
+// the session running again when it goes on: you brought it back by hand
+// (wisp resume doesn't take the task's lock). The pivot checks first, so
+// the worktrees aren't trashed under its agents: a conflict, which undoes
+// the run, and every worktree stays.
+func TestTheTrashFindsTheSessionRunningAgain(t *testing.T) {
+	r := newRig(t)
+	tmuxServer(t, r)
+	x := r.makeTask("X", "backend", "frontend")
+	r.openSession(x)
+	in := r.input(x, "backend", "frontend")
+	in.Running = true
+	in.Force = true // it is checked whether or not the remove is forced
+
+	parked := r.parkAfterStop(in)
+	if session.Tagged(x.id.Qid()) != "" {
+		t.Fatal("stop left X's session running")
+	}
+	r.openSession(x) // wisp resume X, by hand
+
+	got, err := r.engine().Execute(context.Background(), parked.ID, r.sig)
+	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed ||
+		err.Error() != "X's session runs again; run wisp remove X again" {
+		t.Fatalf("resume = %v, state %s; want the pivot's conflict, failed", err, got.State)
+	}
+	r.kept(x, "backend", "frontend")
+	if len(r.trashed()) != 0 {
+		t.Errorf("the trash holds %q", r.trashed())
+	}
+	if session.Tagged(x.id.Qid()) == "" {
+		t.Error("X's session stopped")
+	}
+}
+
+// When the task stays, the pivot checks the repos' windows: one opened
+// again since stop closed it is a conflict too.
+func TestTheTrashFindsTheReposWindowsOpenAgain(t *testing.T) {
+	r := newRig(t)
+	tmuxServer(t, r)
+	x := r.makeTask("X", "backend", "frontend")
+	r.openSession(x)
+	in := r.input(x, "frontend")
+	in.Running = true
+
+	parked := r.parkAfterStop(in)
+	if want := []string{"agent", "backend:terminal"}; !reflect.DeepEqual(windowsOf(t, "X"), want) {
+		t.Fatalf("after stop, X's windows %q, want %q", windowsOf(t, "X"), want)
+	}
+	if _, err := tmux.NewWindow("X", "frontend:terminal", x.worktrees["frontend"].Path, "#{window_id}"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.engine().Execute(context.Background(), parked.ID, r.sig)
+	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed ||
+		err.Error() != "X/frontend's windows are open again; run wisp remove X/frontend again" {
+		t.Fatalf("resume = %v, state %s; want the pivot's conflict, failed", err, got.State)
+	}
+	r.kept(x, "backend", "frontend")
+	if len(r.trashed()) != 0 {
+		t.Errorf("the trash holds %q", r.trashed())
+	}
+}
+
+// parkAfterStop starts the remove of in and parks it once stop is done,
+// as a second Ctrl-C would.
+func (r *rig) parkAfterStop(in Input) run.Run {
+	r.t.Helper()
+	r.fail = func(_, name string) error {
+		if name == "stop" {
+			r.sig <- run.Park
+		}
+		return nil
+	}
+	got, err := r.remove(asUser, in)
+	if errs.CodeOf(err) != errs.Parked || got.State != run.Parked || got.At() != "trash:"+in.Targets[0].Worktree.RepoName {
+		r.t.Fatalf("remove = %v, state %s at %s; want parked before the trash", err, got.State, got.At())
+	}
+	r.fail = nil
+	return got
+}
