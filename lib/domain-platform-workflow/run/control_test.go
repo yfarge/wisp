@@ -92,7 +92,8 @@ func TestAParkedUndoSaysWhereItParked(t *testing.T) {
 			if got.At() != c.failAt {
 				t.Errorf("At = %q, want %q", got.At(), c.failAt)
 			}
-			reason := fmt.Sprintf("undoing %s would lose work: it has changes", c.failAt)
+			reason := fmt.Sprintf("undoing %s would lose work: it has changes; clear it and run wisp workflow cancel %[2]s, "+
+				"or wisp workflow cancel --abandon %[2]s to leave things as they are", c.failAt, run.DisplayID)
 			want := fmt.Sprintf("T: test parked at %s: %s; wisp workflow show %s", c.failAt, reason, run.DisplayID)
 			if text := (&ParkedError{Run: got}).Error(); text != want {
 				t.Errorf("read back, the parked text is %q\nwant %q", text, want)

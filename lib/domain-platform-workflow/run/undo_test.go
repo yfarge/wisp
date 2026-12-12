@@ -232,7 +232,8 @@ func TestAnUndoThatFindsChangedStateParks(t *testing.T) {
 	if !errors.As(err, &p) || errs.CodeOf(err) != errs.Parked {
 		t.Fatalf("Execute = %v, want a *ParkedError", err)
 	}
-	reason := "undoing a would lose work: it has changes"
+	reason := fmt.Sprintf("undoing a would lose work: it has changes; clear it and run wisp workflow cancel %[1]s, "+
+		"or wisp workflow cancel --abandon %[1]s to leave things as they are", run.DisplayID)
 	if got.State != Parked || got.Reason != reason || got.Owner != (Owner{}) || !r.lockHeld(run.ID) {
 		t.Errorf("run = %s (%q), owner %+v, lock held %v; want parked with %q, unowned, the lock held",
 			got.State, got.Reason, got.Owner, r.lockHeld(run.ID), reason)
@@ -1082,5 +1083,28 @@ func TestUndoProbesAFailedCheckedActivity(t *testing.T) {
 				t.Errorf("b is %s, want %s", s, c.bState)
 			}
 		})
+	}
+}
+
+// An undo that fails for any other reason parks the run too, and names
+// both ways out, as a conflict's park does.
+func TestAnUndoThatFailsParksAndNamesTheWaysOut(t *testing.T) {
+	tp := &tape{}
+	a := tp.undoable("a")
+	a.Undo = func(context.Context, activity.Call) error { return errors.New("tmux went away") }
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": a,
+		"b": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, errs.New(errs.Conflict, "b failed") }},
+	}})
+	run := r.start("test", steps("a", "b"))
+
+	got, err := r.execute(run.ID)
+	if errs.CodeOf(err) != errs.Parked {
+		t.Fatalf("Execute = %v, want parked", err)
+	}
+	reason := fmt.Sprintf("couldn't undo a: tmux went away; clear it and run wisp workflow cancel %[1]s, "+
+		"or wisp workflow cancel --abandon %[1]s to leave things as they are", run.DisplayID)
+	if got.Reason != reason {
+		t.Errorf("reason %q\nwant   %q", got.Reason, reason)
 	}
 }

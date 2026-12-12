@@ -139,8 +139,7 @@ func (x *execution) cantTell(a *activity.Row, err error) string {
 	if a.State == activity.Failed && a.Error != "" {
 		found += " (it failed: " + a.Error + ")"
 	}
-	return fmt.Sprintf("couldn't tell whether %s happened: %s; clear it and run wisp workflow cancel %[3]s, "+
-		"or wisp workflow cancel --abandon %[3]s to leave things as they are", a.Name, found, x.run.DisplayID)
+	return fmt.Sprintf("couldn't tell whether %s happened: %s", a.Name, found) + x.waysOut()
 }
 
 // failedChecked reports whether a is a checked activity that failed: its
@@ -208,12 +207,21 @@ func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
 }
 
 // undoFailed parks the run at a: a conflict means the undo would lose
-// work.
+// work. Its reason names the two ways out, as cantTell's does.
 func (x *execution) undoFailed(a *activity.Row, err error) error {
+	what := fmt.Sprintf("couldn't undo %s: %v", a.Name, err)
 	if errs.CodeOf(err) == errs.Conflict {
-		return x.parkAt(a.Seq, fmt.Sprintf("undoing %s would lose work: %v", a.Name, err))
+		what = fmt.Sprintf("undoing %s would lose work: %v", a.Name, err)
 	}
-	return x.parkAt(a.Seq, fmt.Sprintf("couldn't undo %s: %v", a.Name, err))
+	return x.parkAt(a.Seq, what+x.waysOut())
+}
+
+// waysOut ends the reason of a park during the undo: clear what it found
+// and cancel again, which finishes the undo, or abandon the run, leaving
+// things as they are.
+func (x *execution) waysOut() string {
+	return fmt.Sprintf("; clear it and run wisp workflow cancel %[1]s, "+
+		"or wisp workflow cancel --abandon %[1]s to leave things as they are", x.run.DisplayID)
 }
 
 // undone marks a undone. tx is a local undo's open transaction, which it
