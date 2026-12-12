@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 )
@@ -2828,4 +2830,108 @@ func TestMigration20ConvertsTheProgressColumns(t *testing.T) {
 		t.Errorf("%d runs, want 8: four converted, the two that held F and G, and their traces", n)
 	}
 	noViolations(t, st)
+}
+
+// A database behind this build is refused with a conflict that says what to
+// run, and is left as it was, byte for byte: no migration, no backup, not
+// even its journal mode.
+func TestOpenCurrentRefusesADatabaseBehind(t *testing.T) {
+	p := testPath(t)
+	st, err := openAtPath(p, 19)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As sqlite3 leaves a database it made: not in WAL mode.
+	if _, err := st.DB.Exec("PRAGMA journal_mode = DELETE"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	before, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := OpenCurrent(p)
+	if err == nil {
+		got.Close()
+		t.Fatal("OpenCurrent opened a database at 19")
+	}
+	want := fmt.Sprintf("wisp.db is at schema 19; this wisp needs %d: wisp daemon status", Schema())
+	if errs.CodeOf(err) != errs.Conflict || err.Error() != want {
+		t.Errorf("err = %v (code %q), want conflict %q", err, errs.CodeOf(err), want)
+	}
+	var behind *BehindError
+	if !errors.As(err, &behind) || behind.At != 19 || behind.Needs != Schema() {
+		t.Errorf("err = %#v, want a *BehindError at 19 needing %d", err, Schema())
+	}
+	if after, err := os.ReadFile(p); err != nil || string(after) != string(before) {
+		t.Errorf("OpenCurrent changed the database (%v)", err)
+	}
+	if n, _ := schemaOf(t, p); n != 19 {
+		t.Errorf("the database is at %d after OpenCurrent, want 19", n)
+	}
+	if _, err := os.Stat(filepath.Join(BackupDir(p), "wisp-before-20.db")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("OpenCurrent made a backup before migrating: %v", err)
+	}
+}
+
+// No database at all is as far behind as one can be, and OpenCurrent
+// doesn't make one.
+func TestOpenCurrentRefusesNoDatabaseAndMakesNone(t *testing.T) {
+	p := testPath(t)
+	_, err := OpenCurrent(p)
+	want := fmt.Sprintf("wisp.db is at schema 0; this wisp needs %d: wisp daemon status", Schema())
+	if errs.CodeOf(err) != errs.Conflict || err == nil || err.Error() != want {
+		t.Errorf("err = %v (code %q), want conflict %q", err, errs.CodeOf(err), want)
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("OpenCurrent made %s: %v", p, err)
+	}
+}
+
+func TestOpenCurrentOpensACurrentDatabase(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	st, err = OpenCurrent(p)
+	if err != nil {
+		t.Fatalf("OpenCurrent: %v", err)
+	}
+	defer st.Close()
+	if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'k7wq2m3x', 'a', '/a', 'now')"); err != nil {
+		t.Errorf("writing through OpenCurrent's store: %v", err)
+	}
+	var fk int
+	if err := st.DB.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
+		t.Errorf("foreign_keys = %d (%v), want Open's settings", fk, err)
+	}
+}
+
+// A database a newer build migrated is refused as Open refuses it.
+func TestOpenCurrentRefusesADatabaseAheadAsOpenDoes(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("INSERT INTO migration (id, name, applied_at) VALUES (999, 'newer', 'now')"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	_, openErr := Open(p)
+	_, currentErr := OpenCurrent(p)
+	if openErr == nil || currentErr == nil || currentErr.Error() != openErr.Error() {
+		t.Errorf("OpenCurrent = %v, want Open's %v", currentErr, openErr)
+	}
+}
+
+func TestSchemaIsTheNewestMigration(t *testing.T) {
+	if got, want := Schema(), migrations[len(migrations)-1].id; got != want {
+		t.Errorf("Schema() = %d, want %d", got, want)
+	}
 }

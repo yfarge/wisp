@@ -1,9 +1,11 @@
 // Package sqlite opens wisp.db: connection settings, migrations, backups and
 // the damaged-database message.
 //
-// Every wisp process opens the database itself; there is no server. The
-// settings, the migration history check and the damaged-database message
-// follow T3 Code's SQLite setup (see the wisp-next ERD).
+// wispd opens the database with Open, which migrates it. Every other wisp
+// process opens it with OpenCurrent, which never migrates and refuses a
+// database behind this build. The settings, the migration history check and
+// the damaged-database message follow T3 Code's SQLite setup (see the
+// wisp-next ERD).
 //
 // schema.sql is the schema the migrations in schema.go build, written out for
 // sqlc. TestSchemaFileIsCurrent keeps it current: after a migration, run
@@ -28,6 +30,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/timefmt"
 )
 
@@ -87,6 +90,9 @@ func stateBase() string {
 // database that has any, it keeps a copy as it was in the backups folder,
 // for a rollback to the build before.
 func Open(path string) (*Store, error) {
+	if err := forbidden(); err != nil {
+		return nil, err
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -122,6 +128,97 @@ func Open(path string) (*Store, error) {
 	return st, nil
 }
 
+// OpenCurrent opens the database at path without migrating: a database
+// behind this build fails with code conflict, "wisp.db is at schema <n>;
+// this wisp needs <m>: wisp daemon status" (a *BehindError); one ahead fails
+// as Open does. A missing database is at schema 0, and OpenCurrent doesn't
+// make one. It writes nothing.
+func OpenCurrent(path string) (*Store, error) {
+	if err := forbidden(); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, &BehindError{Path: path, At: 0, Needs: Schema()}
+	} else if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", currentDSN(path))
+	if err != nil {
+		return nil, err
+	}
+	st := &Store{DB: db, Path: path}
+	if err := st.current(); err != nil {
+		db.Close()
+		if isDamaged(err) {
+			return nil, damagedError(path)
+		}
+		return nil, err
+	}
+	return st, nil
+}
+
+// BehindError is OpenCurrent's error for a database behind this build.
+type BehindError struct {
+	Path      string
+	At, Needs int // the newest migration the database has, and this build's
+}
+
+func (e *BehindError) Error() string {
+	return fmt.Sprintf("%s is at schema %d; this wisp needs %d: wisp daemon status", filepath.Base(e.Path), e.At, e.Needs)
+}
+
+// ErrCode makes a BehindError a conflict.
+func (e *BehindError) ErrCode() errs.Code { return errs.Conflict }
+
+// Schema is the newest migration this build has.
+func Schema() int { return migrations[len(migrations)-1].id }
+
+// current checks, reading only, that the database has every migration this
+// build has and none it doesn't.
+func (s *Store) current() error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // it only reads
+	table, err := runnerTable(tx)
+	if err != nil {
+		return err
+	}
+	applied := map[int]string{}
+	if table != "" {
+		rows, err := tx.Query("SELECT id, name FROM " + table + " ORDER BY id")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int
+			var name string
+			if err := rows.Scan(&id, &name); err != nil {
+				return err
+			}
+			applied[id] = name
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	if err := s.checkHistory(applied); err != nil {
+		return err
+	}
+	at := 0
+	for id := range applied {
+		at = max(at, id)
+	}
+	for _, m := range migrations {
+		if _, ok := applied[m.id]; !ok {
+			return &BehindError{Path: s.Path, At: at, Needs: Schema()}
+		}
+	}
+	return nil
+}
+
 // Check reads the whole database (PRAGMA quick_check) and reports damage
 // with the recovery steps. Open reads only a few pages; damage elsewhere
 // would surface later as a bare SQLite error from whatever ran into it.
@@ -144,12 +241,23 @@ func (s *Store) Check() error {
 // Close closes the database.
 func (s *Store) Close() error { return s.DB.Close() }
 
-func dsn(path string) string {
+func dsn(path string) string { return dsnOf(path, true) }
+
+// currentDSN is dsn without switching the database to WAL, which writes
+// its header: OpenCurrent writes nothing to a database it refuses. One
+// that's current is in WAL mode already, from wispd's Open.
+func currentDSN(path string) string { return dsnOf(path, false) }
+
+func dsnOf(path string, setWAL bool) string {
 	pragmas := []string{
 		// Hooks from ~20 agents write from separate processes; wait
 		// rather than fail with SQLITE_BUSY. First, so the rest wait too.
 		"busy_timeout(5000)",
-		"journal_mode(WAL)",
+	}
+	if setWAL {
+		pragmas = append(pragmas, "journal_mode(WAL)")
+	}
+	pragmas = append(pragmas,
 		// App crashes lose nothing; an OS crash can roll back commits
 		// after the last checkpoint, without corruption.
 		"synchronous(NORMAL)",
@@ -158,7 +266,7 @@ func dsn(path string) string {
 		"foreign_keys(1)",
 		"temp_store(MEMORY)",
 		"journal_size_limit(67108864)",
-	}
+	)
 	q := "_txlock=immediate"
 	for _, p := range pragmas {
 		q += "&_pragma=" + p
@@ -477,5 +585,5 @@ func (s *Store) NewerSchema() bool {
 	if err := s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM migration`).Scan(&latest); err != nil {
 		return false
 	}
-	return latest > migrations[len(migrations)-1].id
+	return latest > Schema()
 }
