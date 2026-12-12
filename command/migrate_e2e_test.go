@@ -826,3 +826,37 @@ func TestMigrateRunFromInsideATaskMovesItLast(t *testing.T) {
 		t.Errorf("feat's run is %q, want completed", got)
 	}
 }
+
+// A migrate run whose undo can't finish, as when its old place is taken
+// again, parks again, and wisp migrate --yes skips its task, naming the
+// run, and moves nothing of it.
+func TestMigrateSkipsATaskWhoseUndoDoesntFinish(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	old := s.oldLone("backend", "feat")
+	w := s.start([]string{pauseMigrate("move")}, "migrate", "--yes", "--name", "backend/feat=feat-b")
+	pause := s.waitForPause()
+	w.signal(syscall.SIGKILL)
+	w.wait()
+	os.Remove(pause)
+	s.query("UPDATE workflow_run SET state = 'undoing', undo = 1, cancel = 1 WHERE workflow = 'migrate'")
+	id := s.query("SELECT display_id FROM workflow_run WHERE workflow = 'migrate'")
+	if err := os.MkdirAll(old, 0o755); err != nil { // the old place, taken again
+		t.Fatal(err)
+	}
+
+	stdout, stderr, code := s.wispSplit("migrate --yes", s.home, nil, "", "migrate", "--yes", "--name", "backend/feat=feat-c")
+
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s\n%s", code, stdout, stderr)
+	}
+	if skip := "  backend/feat: its migrate run " + id + " is being undone, and the undo didn't finish: wisp workflow show " + id + "\n"; !strings.Contains(stdout, skip) {
+		t.Errorf("wisp migrate didn't skip the task with %q:\n%s", skip, stdout)
+	}
+	if got := s.query("SELECT group_concat(state, ' ') FROM workflow_run WHERE workflow = 'migrate'"); got != "parked" {
+		t.Errorf("the migrate runs are %q, want the one parked again, and no other", got)
+	}
+	if !exists(s.path("worktrees/feat-b/backend")) || exists(s.path("worktrees/feat-c")) {
+		t.Error("the task moved")
+	}
+}
