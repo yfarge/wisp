@@ -578,6 +578,54 @@ func TestMigrateWithAnotherNameThanTheParkedRunIsAConflict(t *testing.T) {
 	}
 }
 
+// A migrate run cancelled partway through its undo, cut short or parked
+// there, is finished by the next wisp migrate first, saying so in one
+// line: its undo puts the task back, and the task then moves in a fresh
+// run, under any name, as the name the undone run recorded is gone with
+// it.
+func TestMigrateFinishesAnUndoUnderWayFirst(t *testing.T) {
+	for _, how := range []string{"cut short", "parked"} {
+		t.Run(how, func(t *testing.T) {
+			s := migrateSandbox(t, "")
+			s.repo("backend")
+			old := s.oldLone("backend", "feat")
+			w := s.start([]string{pauseMigrate("move")}, "migrate", "--yes", "--name", "backend/feat=feat-b")
+			pause := s.waitForPause()
+			w.signal(syscall.SIGKILL)
+			w.wait()
+			os.Remove(pause)
+			// Cancelled, then cut short or parked before its undo of move.
+			undoing := "UPDATE workflow_run SET state = 'undoing', undo = 1, cancel = 1 WHERE workflow = 'migrate'"
+			if how == "parked" {
+				undoing = `UPDATE workflow_run SET state = 'parked', undo = 1, cancel = 1, owner_pid = NULL, owner_started = NULL,
+					parked_seq = (SELECT seq FROM workflow_activity a WHERE a.run_id = workflow_run.id AND a.name = 'move'),
+					reason = 'stopped while undoing' WHERE workflow = 'migrate'`
+			}
+			s.query(undoing)
+			id := s.query("SELECT display_id FROM workflow_run WHERE workflow = 'migrate'")
+			if exists(old) {
+				t.Fatal("the killed migrate didn't move feat")
+			}
+
+			stdout, stderr, code := s.wispSplit("migrate --yes", s.home, nil, "", "migrate", "--yes", "--name", "backend/feat=feat-c")
+
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s\n%s", code, stdout, stderr)
+			}
+			line := "wisp: finishing the undo of the migrate of backend/feat first (run " + id + ")\n"
+			if n := strings.Count(stderr, line); n != 1 {
+				t.Errorf("stderr says %d times %q, want once:\n%s", n, line, stderr)
+			}
+			if got := s.query("SELECT group_concat(state, ' ') FROM (SELECT state FROM workflow_run WHERE workflow = 'migrate' ORDER BY started_at)"); got != "cancelled completed" {
+				t.Errorf("the migrate runs are %q, want the undone one cancelled, then a fresh one completed", got)
+			}
+			if wt := s.path("worktrees/feat-c/backend"); !s.hasRecord(wt) || exists(old) || exists(s.path("worktrees/feat-b")) {
+				t.Errorf("feat wasn't moved as feat-c:\n%s\n%s", stdout, stderr)
+			}
+		})
+	}
+}
+
 // A converted run resumed by wisp workflow resume runs in a wisp _run
 // child, with the resuming process's whole environment, as it stored none
 // (finding 16): its session is rebuilt on the sandbox's tmux server. The

@@ -47,9 +47,10 @@ type migrateStep struct {
 	// Finish: a migrate cut short moved the records already; the task's
 	// settings and session are left to do.
 	Finish bool
-	// Run is the task's migrate run that was cut short (parked, or left
-	// with no live owner), which wisp migrate resumes rather than start
-	// another; nil for none.
+	// Run is the task's migrate run that was cut short going forward
+	// (parked, or left with no live owner), which wisp migrate resumes
+	// rather than start another; nil for none. One cut short in its undo
+	// isn't: wisp migrate --yes finishes that undo first.
 	Run *run.Run
 }
 
@@ -71,8 +72,10 @@ const migrateUsage = "usage: wisp migrate [--yes] [--name <old>=<new>]…"
 // task from the old layout into tasks_dir. Without --yes it prints the
 // plan and changes nothing. Each task moves in a run of the migrate
 // workflow (migrateTask), which a Ctrl-C before its records move undoes,
-// and which the next wisp migrate resumes when it was cut short. The task
-// this runs in moves last, in the background (handOffMigrate).
+// and which the next wisp migrate resumes when it was cut short; one cut
+// short in its undo has its undo finished first (finishMigrateUndos), and
+// its task moves in a fresh run. The task this runs in moves last, in the
+// background (handOffMigrate).
 func RunMigrate(args []string) error {
 	args, yes := takeFlag(args, "--yes")
 	args, names, ok := takeValues(args, "--name")
@@ -91,7 +94,12 @@ func RunMigrate(args []string) error {
 	if err != nil {
 		return err
 	}
+	stuck := map[task.ID]run.Run{}
 	if yes {
+		// Before the lock, which their wisp _run waits for.
+		if stuck, err = finishMigrateUndos(st); err != nil {
+			return err
+		}
 		// Held until this returns; the detached run of your own task
 		// waits for it.
 		lock, err := migrateLock(false)
@@ -103,6 +111,11 @@ func RunMigrate(args []string) error {
 	steps, err := migratePlanNamed(st, cfg, liveAgentStatuses(st), names)
 	if err != nil {
 		return err
+	}
+	for i := range steps {
+		if h, ok := stuck[steps[i].Worktrees[0].TaskID]; ok && steps[i].Skip == "" {
+			steps[i].Skip = fmt.Sprintf("its migrate run %[1]s is being undone, and the undo didn't finish: wisp workflow show %[1]s", h.DisplayID)
+		}
 	}
 	trash := oldTrashEntries(cfg)
 	if len(steps) == 0 && len(trash) == 0 {
@@ -212,6 +225,48 @@ func RunMigrate(args []string) error {
 		return errs.Quiet(errs.Internal) // each failure is said above
 	}
 	return nil
+}
+
+// finishMigrateUndos finishes each migrate run whose undo is under way,
+// cancelled and then cut short or parked partway (Run.Undo), through the
+// holder path (meetTaskHolder, finishUndo), saying so: the task is then
+// as it was before the run, for a fresh one to move. One that doesn't
+// finish says why, and is given back, by its task, for wisp migrate to
+// skip.
+func finishMigrateUndos(st *sqlite.Store) (map[task.ID]run.Run, error) {
+	unfinished, err := run.Unfinished(st.DB)
+	if err != nil {
+		return nil, err
+	}
+	var undoing []run.Run
+	for _, h := range unfinished {
+		if h.Workflow == migrate.Name && h.Undo {
+			undoing = append(undoing, h)
+		}
+	}
+	sort.Slice(undoing, func(i, j int) bool { return undoing[i].Task < undoing[j].Task })
+	by := currentActor(st)
+	stuck := map[task.ID]run.Run{}
+	for _, h := range undoing {
+		id, err := task.ParseID(string(h.TaskID))
+		if err != nil {
+			return nil, err
+		}
+		if h.State == run.Parked {
+			// meetTaskHolder refuses a parked run; wisp migrate resumes
+			// its own, as it does one parked going forward.
+			err = finishUndo(h)
+		} else {
+			_, err = meetTaskHolder(st, by, id)
+		}
+		if err != nil {
+			if e, ok := err.(*errs.Error); !ok || !e.Quiet { // a quiet one's child said why
+				fmt.Fprintf(os.Stderr, "wisp: %s: %v\n", h.Task, err)
+			}
+			stuck[id] = h
+		}
+	}
+	return stuck, nil
 }
 
 // isOwn reports whether a step stops the session this runs in (own is
@@ -358,7 +413,10 @@ func migratePlanNamed(st *sqlite.Store, cfg *config.Config, statusOf func(*task.
 		members := byTask[id]
 		var cut *run.Run
 		var progress migrate.Progress
-		if r, ok := unfinished[id.Qid()]; ok && r.Workflow == migrate.Name {
+		// A run whose undo is under way moves nothing more: wisp migrate
+		// --yes finishes its undo first (finishMigrateUndos), and the
+		// task moves in a fresh run, under any name.
+		if r, ok := unfinished[id.Qid()]; ok && r.Workflow == migrate.Name && !r.Undo {
 			if progress, err = migrate.ProgressOf(r); err != nil {
 				return nil, err
 			}

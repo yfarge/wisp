@@ -155,13 +155,38 @@ func meetHolder(by actor.Actor, h run.Run) error {
 
 // finishInterrupted finishes h, an interrupted run, in resumeInChild,
 // saying so, when by is the user or h's own caller; anyone else gets a
-// conflict naming who started it.
+// conflict naming who started it. A run cut short while it was undone
+// finishes its undo (finishUndo).
 func finishInterrupted(by actor.Actor, h run.Run) error {
 	if !mayFinish(by, h.Caller) {
 		return errs.New(errs.Conflict, "%s has an unfinished %s started by %s; ask the user", h.Task, h.Workflow, callerName(h.Caller))
 	}
+	if h.Undo {
+		return finishUndo(h)
+	}
 	fmt.Fprintf(os.Stderr, "wisp: finishing the %s of %s that was cut short (run %s)\n", h.Workflow, h.Task, h.DisplayID)
 	return resumeInChild(h)
+}
+
+// finishUndo finishes h, a run whose undo is under way (Run.Undo), in
+// resumeInChild, saying so first. The run then ends cancelled, or failed
+// for a failure's undo, and no longer holds its task: what it did is
+// undone. Parked again, or anything else, is the error.
+func finishUndo(h run.Run) error {
+	fmt.Fprintf(os.Stderr, "wisp: finishing the undo of the %s of %s first (run %s)\n", h.Workflow, h.Task, h.DisplayID)
+	err := resumeInChild(h)
+	if err == nil || errs.CodeOf(err) == errs.Parked {
+		return err
+	}
+	st, serr := sqlite.Open(sqlite.DefaultPath())
+	if serr != nil {
+		return err
+	}
+	defer st.Close()
+	if got, gerr := run.Get(st.DB, h.ID); gerr == nil && (got.State == run.Cancelled || got.State == run.Failed) {
+		return nil
+	}
+	return err
 }
 
 // mayFinish reports whether by may finish a run caller started: the user
