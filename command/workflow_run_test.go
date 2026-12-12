@@ -404,7 +404,8 @@ func TestStartRunFinishesAnInterruptedUndoFirst(t *testing.T) {
 	if got, err := run.Get(st.DB, held.ID); err != nil || got.State != run.Cancelled {
 		t.Errorf("the held run is %s, %v; want cancelled", got.State, err)
 	}
-	if want := "wisp: finishing the undo of the " + held.Workflow + " of " + held.Task + " first (run " + held.DisplayID + ")\n"; said != want {
+	if want := "wisp: finishing the undo of the " + held.Workflow + " of " + held.Task + " first (run " + held.DisplayID + ")\n" +
+		"wisp: the " + held.Workflow + " of " + held.Task + " is undone; going on\n"; said != want {
 		t.Errorf("stderr %q, want %q", said, want)
 	}
 }

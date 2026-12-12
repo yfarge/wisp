@@ -171,9 +171,22 @@ func finishInterrupted(by actor.Actor, h run.Run) error {
 // finishUndo finishes h, a run whose undo is under way (Run.Undo), in
 // resumeInChild, saying so first. The run then ends cancelled, or failed
 // for a failure's undo, and no longer holds its task: what it did is
-// undone. Parked again, or anything else, is the error.
+// undone, and a last line says the command goes on, so the child's
+// "cancelled" line doesn't read as the command's error. Parked again, or
+// anything else, is the error.
 func finishUndo(h run.Run) error {
 	fmt.Fprintf(os.Stderr, "wisp: finishing the undo of the %s of %s first (run %s)\n", h.Workflow, h.Task, h.DisplayID)
+	if err := undoneInChild(h); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", h.Workflow, h.Task)
+	return nil
+}
+
+// undoneInChild runs h in resumeInChild, and is nil once its undo has
+// ended it: runInChild takes a cancelled end for a failure, so the run's
+// state is read after.
+func undoneInChild(h run.Run) error {
 	err := resumeInChild(h)
 	if err == nil || errs.CodeOf(err) == errs.Parked {
 		return err
