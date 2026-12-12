@@ -40,6 +40,9 @@ func WithEnv(getenv func(string) string) Option { return func(c *Client) { c.get
 // WithAPI sets the API the client speaks, for tests of an older or newer client.
 func WithAPI(api int) Option { return func(c *Client) { c.api = api } }
 
+// WithCwd sets the folder sent as Wisp-Cwd. os.Getwd() by default; "" sends none.
+func WithCwd(cwd string) Option { return func(c *Client) { c.cwd = cwd } }
+
 // Client calls wispd on its socket. It never retries and never starts the daemon.
 type Client struct {
 	socket string
@@ -47,11 +50,13 @@ type Client struct {
 	kind   string
 	api    int
 	getenv func(string) string
+	cwd    string
 }
 
 // New returns a client for the daemon listening on socket.
 func New(socket string, opts ...Option) *Client {
 	c := &Client{socket: socket, build: wire.ThisBuild(), api: wire.API, getenv: os.Getenv}
+	c.cwd, _ = os.Getwd()
 	for _, o := range opts {
 		o(c)
 	}
@@ -147,6 +152,9 @@ func (c *Client) setHeaders(req *http.Request) {
 	req.Header.Set(wire.HeaderAPI, strconv.Itoa(c.api))
 	if c.kind != "" {
 		req.Header.Set(wire.HeaderClient, c.kind)
+	}
+	if c.cwd != "" {
+		req.Header.Set(wire.HeaderCwd, c.cwd)
 	}
 	if agent := c.getenv(wire.EnvAgent); agent != "" {
 		req.Header.Set(wire.HeaderAgent, agent)

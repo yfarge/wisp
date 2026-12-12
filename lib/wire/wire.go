@@ -17,10 +17,16 @@ const (
 	HeaderClient   = "Wisp-Client"  // cli | hook | router | picker
 	HeaderAgent    = "Wisp-Agent"   // the agent token, as WISP_AGENT holds it
 	HeaderTmuxPane = "Wisp-Tmux-Pane"
+	HeaderCwd      = "Wisp-Cwd" // the caller's working folder
 	EnvAgent       = "WISP_AGENT"
 
 	PathHealth  = "/v1/health"
 	PathVersion = "/v1/version"
+	PathTasks   = "/v1/tasks"   // GET: Tasks
+	PathTask    = "/v1/tasks/"  // GET /v1/tasks/{ref}: TaskInfo; ref is what `wisp info` takes, "" for the caller's own
+	PathRuns    = "/v1/runs"    // GET ?all=1: Runs
+	PathRun     = "/v1/runs/"   // GET /v1/runs/{id}: Run; id is a qid or display id
+	PathRestart = "/v1/restart" // POST: 202, then wispd exits 75
 
 	ExitRestart = 75 // wispd wants launchd to start it again
 )

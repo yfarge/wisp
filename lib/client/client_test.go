@@ -313,3 +313,49 @@ func TestSkewAdviceDependsOnWhatLaunchdRuns(t *testing.T) {
 		t.Errorf("launchd's program unknown: %q", unknown)
 	}
 }
+
+func TestEveryRequestCarriesTheCwd(t *testing.T) {
+	var mu sync.Mutex
+	var seen []http.Header
+	h := versionHandler(thisVersion())
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Clone())
+		mu.Unlock()
+		h.ServeHTTP(w, r)
+	}))
+	ctx := context.Background()
+	for _, c := range []*client.Client{
+		client.New(p.Socket, client.WithCwd("/work/acme")),
+		client.New(p.Socket, client.WithCwd("")),
+		client.New(p.Socket),
+	} {
+		if _, err := c.Health(ctx, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Version(ctx, time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 6 {
+		t.Fatalf("saw %d requests, want 6", len(seen))
+	}
+	for i, want := range []string{"/work/acme", "/work/acme", "", "", wd, wd} {
+		got, ok := seen[i][wire.HeaderCwd]
+		if want == "" {
+			if ok {
+				t.Errorf("request %d sends %s = %q, want none", i, wire.HeaderCwd, got)
+			}
+			continue
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("request %d: %s = %q, want %q", i, wire.HeaderCwd, got, want)
+		}
+	}
+}
