@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 
 	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
@@ -54,23 +52,6 @@ func unknown(format string, a ...any) (probe.Outcome, error) {
 	return probe.Unknown, fmt.Errorf(format, a...)
 }
 
-// lexists reports whether anything is at path, without following a link
-// there; an error is one that leaves it unknown.
-func lexists(path string) (bool, error) {
-	_, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-// policyErr reports whether err is the policy's: a refusal, or no
-// caller. A best-effort step returns it; any other error it says itself.
-func policyErr(err error) bool {
-	var refusal *check.Refusal
-	return errors.As(err, &refusal) || errors.Is(err, check.ErrNoCaller)
-}
-
 // stopped is a conflict when the task's session runs: tagged with its
 // id, or named as it is now. wisp rename checked it was stopped; one
 // started since holds the old paths, so the folder doesn't move from
@@ -102,35 +83,15 @@ type moveOutput struct {
 	Moved bool `json:"moved"`
 }
 
-// movedHere tells whether the folder at in.NewFolder is the task's own,
-// moved there by a run cut short before git or the records followed:
-// Happened when each of its git worktrees found there is the one git
-// knows at its old place (worktree.SameWorktree), and at least one is;
-// NotHappened when one found there isn't; Unknown when none of them is
-// there to check, as when no folder of the task is a git worktree. A
-// worktree's new place it can't look at is an error: it can't tell.
-func movedHere(in Input) (probe.Outcome, error) {
-	found := false
+// gitMoves are in's moves of git worktrees, which worktree.MovedHere can check.
+func (in Input) gitMoves() []worktree.Move {
+	var moves []worktree.Move
 	for _, mv := range in.Moves {
-		if mv.RepoDir == "" {
-			continue
+		if mv.RepoDir != "" {
+			moves = append(moves, worktree.Move{From: mv.From, To: mv.To})
 		}
-		there, err := lexists(mv.To)
-		if err != nil {
-			return probe.Unknown, err
-		}
-		if !there {
-			continue
-		}
-		if !worktree.SameWorktree(mv.From, mv.To) {
-			return probe.NotHappened, nil
-		}
-		found = true
 	}
-	if !found {
-		return probe.Unknown, nil
-	}
-	return probe.Happened, nil
+	return moves
 }
 
 // move renames the task's folder to its new place beside it
@@ -139,7 +100,7 @@ func movedHere(in Input) (probe.Outcome, error) {
 // there, as for records whose folder was never made, isn't moved.
 //
 // Its probe: the old folder there and the new one not, or neither →
-// NotHappened; the new one there, the task's own (movedHere) →
+// NotHappened; the new one there, the task's own (worktree.MovedHere) →
 // Happened; anything else is Unknown, saying whether the new folder
 // isn't the task's or wisp can't tell. Its undo moves the folder back and
 // tells git (worktree.Repair); a folder back already, git is told still,
@@ -166,8 +127,8 @@ func move() activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			from, ferr := lexists(in.OldFolder)
-			to, terr := lexists(in.NewFolder)
+			from, ferr := worktree.Lexists(in.OldFolder)
+			to, terr := worktree.Lexists(in.NewFolder)
 			if ferr != nil || terr != nil {
 				return unknown("couldn't tell whether %s or %s is there: %v", in.OldFolder, in.NewFolder, errors.Join(ferr, terr))
 			}
@@ -177,7 +138,7 @@ func move() activity.Def {
 			case from:
 				return unknown("both %s and %s are there, and wisp can't tell which is the task's", in.OldFolder, in.NewFolder)
 			}
-			here, err := movedHere(in)
+			here, err := worktree.MovedHere(in.gitMoves())
 			switch {
 			case err != nil:
 				return unknown("couldn't tell whether %s is the task's folder moved from %s: %v", in.NewFolder, in.OldFolder, err)
@@ -202,11 +163,11 @@ func move() activity.Def {
 					return nil
 				}
 			}
-			from, err := lexists(in.OldFolder)
+			from, err := worktree.Lexists(in.OldFolder)
 			if err != nil {
 				return err
 			}
-			to, err := lexists(in.NewFolder)
+			to, err := worktree.Lexists(in.NewFolder)
 			switch {
 			case err != nil:
 				return err
@@ -362,7 +323,7 @@ func branch() activity.Def {
 			}
 			mv := in.Moves[i]
 			switch err := worktree.RenameBranch(ctx, in.TaskID.Qid(), mv.RepoDir, in.OldName, in.NewName); {
-			case policyErr(err):
+			case check.Refused(err):
 				return nil, err
 			case err != nil:
 				fmt.Fprintf(call.Out, "wisp: kept %s's branch %s: %v\n", mv.Repo, in.OldName, err)

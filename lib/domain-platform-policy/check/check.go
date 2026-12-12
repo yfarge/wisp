@@ -3,6 +3,7 @@ package check
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -113,6 +114,14 @@ func (r *Refusal) ErrCode() errs.Code { return errs.RefusedForAgent }
 // ErrNoCaller is Check's error for a context with no actor in it. It is a
 // bug in wisp, never the user's mistake, so its code is internal.
 var ErrNoCaller error = errs.New(errs.Internal, "no caller in the context; refused")
+
+// Refused reports whether err is the policy's, wrapped or not: a
+// Refusal, or ErrNoCaller. A best-effort step returns such an error and
+// prints any other as a warning.
+func Refused(err error) bool {
+	var r *Refusal
+	return errors.As(err, &r) || errors.Is(err, ErrNoCaller)
+}
 
 // Check is CheckActor with the actor ctx carries (actor.With). It fails
 // closed: with no actor it returns ErrNoCaller, even for a resource and

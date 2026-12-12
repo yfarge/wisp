@@ -226,6 +226,32 @@ func TestRepairFollowsAMove(t *testing.T) {
 	}
 }
 
+// MovedHere finds a worktree moved by hand at its new place, and says
+// so only when each one there is the worktree git knows at its old one.
+func TestMovedHere(t *testing.T) {
+	repo, dir := gitRepo(t)
+	from, to := filepath.Join(dir, "old", "feat"), filepath.Join(dir, "tasks", "feat", "repo")
+	checkout(t, repo, from, "feat")
+	other := filepath.Join(dir, "other")
+	checkout(t, repo, other, "other")
+	if got, err := MovedHere([]Move{{From: from, To: to}}); got != probe.Unknown || err != nil {
+		t.Errorf("nothing moved: MovedHere = %s, %v; want %s, nil", got, err, probe.Unknown)
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(from, to); err != nil {
+		t.Fatal(err)
+	}
+	gone := Move{From: filepath.Join(dir, "gone"), To: filepath.Join(dir, "tasks", "feat", "gone")}
+	if got, err := MovedHere([]Move{{From: from, To: to}, gone}); got != probe.Happened || err != nil {
+		t.Errorf("moved: MovedHere = %s, %v; want %s, nil", got, err, probe.Happened)
+	}
+	if got, err := MovedHere([]Move{gone, {From: other, To: to}}); got != probe.NotHappened || err != nil {
+		t.Errorf("a worktree git knows elsewhere at the new place: MovedHere = %s, %v; want %s, nil", got, err, probe.NotHappened)
+	}
+}
+
 // Repair leaves a folder git doesn't know, or none, as it is.
 func TestRepairOfNoWorktreeIsNothing(t *testing.T) {
 	dir := t.TempDir()

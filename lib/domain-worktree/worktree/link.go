@@ -71,6 +71,37 @@ func SameWorktree(from, to string) bool {
 	return false
 }
 
+// A Move is a git worktree's folder where git has it (From) and where a
+// move takes it (To).
+type Move struct{ From, To string }
+
+// MovedHere tells whether moves' new places hold the worktrees moved
+// there by a run cut short before git or the records followed: Happened
+// when each worktree found at its To is the one git knows at its From
+// (SameWorktree), and at least one is; NotHappened when one found there
+// isn't; Unknown when none is there to check. A To it can't look at is
+// an error: it can't tell.
+func MovedHere(moves []Move) (probe.Outcome, error) {
+	found := false
+	for _, mv := range moves {
+		there, err := Lexists(mv.To)
+		if err != nil {
+			return probe.Unknown, err
+		}
+		if !there {
+			continue
+		}
+		if !SameWorktree(mv.From, mv.To) {
+			return probe.NotHappened, nil
+		}
+		found = true
+	}
+	if !found {
+		return probe.Unknown, nil
+	}
+	return probe.Happened, nil
+}
+
 // LinkedAt is Repair's probe: Happened when git has the worktree at path
 // where it is; NotHappened when path holds no linked worktree, or one git
 // has elsewhere, which Repair mends; Unknown when a file it reads can't

@@ -3,6 +3,7 @@ package check
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -310,6 +311,21 @@ func TestARefusalIsRefusedForAgent(t *testing.T) {
 	}
 	if want := "agents can't migrate tasks: it moves every task's folders; ask the user"; err.Error() != want {
 		t.Errorf("text = %q, want %q", err.Error(), want)
+	}
+}
+
+// Refused tells the policy's errors, wrapped or not, from any other.
+func TestRefused(t *testing.T) {
+	refusal := CheckActor(parentAgent, "task", "migrate", Facts{})
+	for _, err := range []error{refusal, ErrNoCaller, fmt.Errorf("moving: %w", refusal), fmt.Errorf("moving: %w", ErrNoCaller)} {
+		if !Refused(err) {
+			t.Errorf("Refused(%v) = false, want true", err)
+		}
+	}
+	for _, err := range []error{nil, errors.New("tmux: no server"), errs.New(errs.RefusedForAgent, "not the policy's")} {
+		if Refused(err) {
+			t.Errorf("Refused(%v) = true, want false", err)
+		}
 	}
 }
 
