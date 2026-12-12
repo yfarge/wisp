@@ -254,7 +254,7 @@ func checkout() activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			m, err := worktree.Checkout(ctx, a.In.TaskID.Qid(), rp.Dir, rp.Path, a.In.Name, a.In.BaseRef)
+			m, err := worktree.Checkout(ctx, a.In.TaskID.Qid(), rp.Dir, rp.Path, a.In.Name, a.In.BaseRef, c.Out)
 			var coded errs.Coded
 			switch {
 			case err != nil && !errors.As(err, &coded):

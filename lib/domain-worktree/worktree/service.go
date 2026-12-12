@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -46,7 +47,7 @@ type Made struct {
 //
 // A try whose git worktree add fails with the worktree made, as when a
 // post-checkout hook fails, gives what it made, and prints git's failure
-// as a warning.
+// on out as a warning.
 //
 // It may be tried again after a try that made the worktree, then failed:
 // a worktree already at path on branch (CheckedOut) is given as it is,
@@ -55,7 +56,7 @@ type Made struct {
 // undo keeps both. An add's
 // worktree record, made before its checkout, keeps any other wisp add from
 // making one there meanwhile.
-func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRef string) (Made, error) {
+func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRef string, out io.Writer) (Made, error) {
 	if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(taskID)}); err != nil {
 		return Made{}, err
 	}
@@ -74,7 +75,7 @@ func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRe
 		if !Exists(path) || CheckedOut(path, branch) != probe.Happened {
 			return Made{}, err
 		}
-		fmt.Fprintf(os.Stderr, "wisp: warning: git made the worktree %s, but failed after: %v\n", path, err)
+		fmt.Fprintf(out, "wisp: warning: git made the worktree %s, but failed after: %v\n", path, err)
 	}
 	head, err := git.Commit(path, "HEAD")
 	if err != nil {

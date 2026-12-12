@@ -54,7 +54,7 @@ func branchAt(repo, branch string) string {
 // checkout makes a worktree of repo at path on branch, as the user.
 func checkout(t *testing.T, repo, path, branch string) Made {
 	t.Helper()
-	m, err := Checkout(asUser, taskP, repo, path, branch, "")
+	m, err := Checkout(asUser, taskP, repo, path, branch, "", io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	}{
 		{"Record", func(ctx context.Context) error { return Record(ctx, st.DB, taskP, newWorktree("backend", "P")) }},
 		{"Checkout", func(ctx context.Context) error {
-			_, err := Checkout(ctx, taskP, repo, fresh, "fresh", "")
+			_, err := Checkout(ctx, taskP, repo, fresh, "fresh", "", io.Discard)
 			return err
 		}},
 		{"Uncheckout", func(ctx context.Context) error {
@@ -282,7 +282,7 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 	if err := Record(asAgentOfP, st.DB, taskU, newWorktree("backend", "U")); err == nil || err.Error() != addRepo {
 		t.Errorf("Record in U = %v, want %q", err, addRepo)
 	}
-	if _, err := Checkout(asAgentOfP, taskU, repo, filepath.Join(dir, "u"), "u", ""); err == nil || err.Error() != addRepo {
+	if _, err := Checkout(asAgentOfP, taskU, repo, filepath.Join(dir, "u"), "u", "", io.Discard); err == nil || err.Error() != addRepo {
 		t.Errorf("Checkout in U = %v, want %q", err, addRepo)
 	}
 	if err := Uncheckout(asAgentOfP, taskU, NewID(time.Now()), string(taskP), repo, made, "made", m, nil); err == nil || err.Error() != remove {
@@ -348,7 +348,7 @@ func TestCheckoutCanBeTriedAgain(t *testing.T) {
 	path := filepath.Join(dir, "feat")
 	checkout(t, repo, path, "feat")
 
-	m, err := Checkout(asUser, taskP, repo, path, "feat", "")
+	m, err := Checkout(asUser, taskP, repo, path, "feat", "", io.Discard)
 	if err != nil || m != (Made{Head: head, Found: true}) {
 		t.Errorf("Checkout again = %+v, %v; want head %s, found there, no branch created", m, err, head)
 	}
@@ -360,17 +360,17 @@ func TestCheckoutCanBeTriedAgain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(plain, "x"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Checkout(asUser, taskP, repo, plain, "plain", ""); err == nil {
+	if _, err := Checkout(asUser, taskP, repo, plain, "plain", "", io.Discard); err == nil {
 		t.Error("Checkout over a folder with a file in it = nil, want git's error")
 	}
-	if _, err := Checkout(asUser, taskP, repo, path, "other", ""); err == nil {
+	if _, err := Checkout(asUser, taskP, repo, path, "other", "", io.Discard); err == nil {
 		t.Error("Checkout over a worktree on another branch = nil, want git's error")
 	}
 }
 
 // git worktree add exits non-zero when a post-checkout hook fails, with
 // the worktree made. Checkout then gives what this try made, the branch
-// counted as new, and says git's failure as a warning: a later undo
+// counted as new, and says git's failure as a warning on out: a later undo
 // removes the worktree and branch it made, rather than parking on them as
 // found.
 func TestCheckoutWithAFailingPostCheckoutHookGivesWhatItMade(t *testing.T) {
@@ -383,12 +383,16 @@ func TestCheckoutWithAFailingPostCheckoutHookGivesWhatItMade(t *testing.T) {
 
 	var m Made
 	var err error
-	warned := stderrOf(t, func() { m, err = Checkout(asUser, taskP, repo, path, "feat", "") })
+	var out strings.Builder
+	stderr := stderrOf(t, func() { m, err = Checkout(asUser, taskP, repo, path, "feat", "", &out) })
 	if err != nil || m != (Made{Head: branchAt(repo, "feat"), BranchCreated: true}) || m.Head == "" {
 		t.Fatalf("Checkout = %+v, %v; want what it made: head %s, the branch new", m, err, branchAt(repo, "feat"))
 	}
-	if !strings.Contains(warned, "wisp: warning: ") || !strings.Contains(warned, path) {
-		t.Errorf("it warned %q; want a warning naming %s", warned, path)
+	if warned := out.String(); !strings.Contains(warned, "wisp: warning: ") || !strings.Contains(warned, path) {
+		t.Errorf("it warned %q on out; want a warning naming %s", warned, path)
+	}
+	if strings.Contains(stderr, "wisp: warning: ") {
+		t.Errorf("it warned on stderr too: %q", stderr)
 	}
 	if err := Uncheckout(asUser, taskP, "", "", repo, path, "feat", m, nil); err != nil {
 		t.Fatalf("Uncheckout = %v", err)
