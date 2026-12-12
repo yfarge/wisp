@@ -2694,9 +2694,12 @@ func TestMigration20ConvertsTheProgressColumns(t *testing.T) {
 	b, insertB := task19(2, "backend/B", "/old/backend/B", true, false, "") // rebuild only, a lone worktree
 	c, insertC := task19(3, "C", "/old/C", false, false, "C2")              // name only
 	d, insertD := task19(4, "D", "/old/D", false, false, "")                // none
-	f, insertF := task19(6, "F", "/old/F", true, false, "F")                // held by an unfinished run
+	f, insertF := task19(6, "F", "/old/F", true, false, "F")                // held by an unfinished run of its own
+	g, insertG := task19(7, "G", "/old/G", false, true, "")                 // its lock held by another task's run
 	w := qidtest.ID[qid.Worktree](1).Qid()
-	execAll(t, st, insertA, insertE, insertB, insertC, insertD, insertF,
+	execAll(t, st, insertA, insertE, insertB, insertC, insertD, insertF, insertG,
+		run19("g", "Z", "parked"),
+		fmt.Sprintf("INSERT INTO workflow_lock (key, run_id) VALUES ('%s', '%s')", g, id17("run", "g")),
 		fmt.Sprintf(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, created_at)
 			VALUES ('%s', '%s', 'github.com/acme/backend', 'backend', 'B', '/old/backend/B', '%s')`, w, w.DisplayID(), at17("08:00")),
 		fmt.Sprintf(`INSERT INTO task_member (worktree_id, task_id) VALUES ('%s', '%s')`, w, b),
@@ -2782,12 +2785,40 @@ func TestMigration20ConvertsTheProgressColumns(t *testing.T) {
 			t.Errorf("D has %d runs (%v), want none", n, err)
 		}
 	}
-	var held string
-	if err := st.DB.QueryRow("SELECT group_concat(id) FROM workflow_run WHERE task_id = ?", string(f)).Scan(&held); err != nil || held != id17("run", "f") {
-		t.Errorf("F's runs = %q (%v), want only the run that held it", held, err)
+	// A task another unfinished run holds keeps that run, and gets an
+	// ended migrate run as a trace of the progress dropped, holding nothing.
+	for _, want := range []struct {
+		task       qid.Qid
+		name, lock string // the input's name, and the run that holds its lock
+		progress   string
+	}{
+		{f, "F", id17("run", "f"), `rebuild, name "F"`},
+		{g, "G", id17("run", "g"), "finish"},
+	} {
+		var id, display, state, input, gotReason, ended string
+		var parkedSeq sql.NullInt64
+		err := st.DB.QueryRow(`SELECT id, display_id, state, input, reason, parked_seq, ended_at
+			FROM workflow_run WHERE task_id = ? AND workflow = 'migrate'`, string(want.task)).
+			Scan(&id, &display, &state, &input, &gotReason, &parkedSeq, &ended)
+		if err != nil {
+			t.Fatalf("%s's trace: %v", want.name, err)
+		}
+		wantReason := "not converted: another unfinished run held the task, so the progress of a wisp migrate cut short (" +
+			want.progress + ") was dropped; backups/wisp-before-20.db keeps it"
+		if state != "cancelled" || ended == "" || parkedSeq.Valid || gotReason != wantReason || display != want.task.DisplayID() {
+			t.Errorf("%s's trace is %s, ended %q, parked at %v, display id %s, reason %q; want cancelled, ended, not parked, %s, %q",
+				want.name, state, ended, parkedSeq, display, gotReason, want.task.DisplayID(), wantReason)
+		}
+		if wantInput := fmt.Sprintf(`{"task_id":"%s","name":"%s"}`, want.task, want.name); input != wantInput {
+			t.Errorf("%s's trace's input = %s, want %s", want.name, input, wantInput)
+		}
+		var lock string
+		if err := st.DB.QueryRow("SELECT run_id FROM workflow_lock WHERE key = ?", string(want.task)).Scan(&lock); err != nil || lock != want.lock {
+			t.Errorf("%s's lock is held by %q (%v), want %s still", want.name, lock, err, want.lock)
+		}
 	}
-	if n := count(t, st, "workflow_run"); n != 5 {
-		t.Errorf("%d runs, want 5: four converted and F's", n)
+	if n := count(t, st, "workflow_run"); n != 8 {
+		t.Errorf("%d runs, want 8: four converted, the two that held F and G, and their traces", n)
 	}
 	noViolations(t, st)
 }

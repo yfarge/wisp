@@ -284,8 +284,11 @@ The root `config` package, `taskhook` and `restore.go` sit above the domains, an
       | `finish = 0`, `rebuild = 1` | `stop` (`{"stopped": true}`) | the rest |
       | only `name` | — | all seven |
 
+    - The name is `migrate_name`. With none (or `''`), it is the task's name once its records moved (`finish = 1`), else what `wisp migrate` moves it as: a lone worktree's own name (the worktree whose path is the task's folder), or the task's name.
     - Then it takes the lock for each and drops the three columns. Every activity's `Do` is safe to run again (today's code already is), so a pending one that had in fact run does no harm.
-    - `wisp migrate --yes` resumes them, as rerunning it finishes such a task today.
+    - A task that another unfinished run already holds (a run of the task, or the task's lock) keeps that run. Its progress is dropped, and it gets an ended run instead, as a trace: a `cancelled` migrate run with the same input and activities, holding no lock, whose reason names the progress dropped and says `backups/wisp-before-20.db` keeps it (`not converted: another unfinished run held the task, so the progress of a wisp migrate cut short (rebuild, finish, name "…") was dropped; backups/wisp-before-20.db keeps it`). `wisp workflow list --all` and `wisp workflow show` keep it until ended runs are pruned.
+    - `wisp migrate --yes` resumes them, as rerunning it finishes such a task today. It resumes a run in its own process, in the foreground, not in a `wisp _run` child: a `_run` of a migrate run waits for the migrate lock, which `wisp migrate` holds (finding 32).
+    - Before resuming a run that hasn't moved the records, `wisp migrate` runs its own checks (the repo search, one disk, the agents). When one fails, it cancels the run only when the run has something to undo: its `stop` stopped the session or was cut short partway, or its `move` began. A run with nothing to undo stays parked, with its name, for the next `wisp migrate`.
 
 ### Visible behaviour
 
@@ -1175,7 +1178,7 @@ Each change below needs the owner's answer (Question 7). Each is pinned by a gol
 - Test: `lib/gateway/sqlite/schema_test.go`, `command/migrate_e2e_test.go`, `command/migrate_test.go`
 
 **Interfaces:**
-- Migration 20's SQL builds each run's qid with the registered `wisp_new_qid('run', <task's rowid>)`. This is a new Go function beside migration 16's, deterministic for the migration's time, so the output can be pinned. The activity rows come from Decision 21's table. Then it drops `migrate_rebuild`, `migrate_finish` and `migrate_name`.
+- Migration 20's SQL builds each run's qid with the registered `wisp_legacy_qid('run', <task's display id>, <the migration's time>)` (finding 31), so each run has its task's display id, which no other run has. The activity rows come from Decision 21's table. Then it drops `migrate_rebuild`, `migrate_finish` and `migrate_name`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `TestMigration20ConvertsTheProgressColumns`: a store at 19 with four tasks (finish, rebuild only, name only, none). Expected: three parked `migrate` runs with Decision 21's activity states and outputs, caller `{"kind":"user"}`, each task locked; none for the fourth; the columns gone; `wisp-before-20.db` written.

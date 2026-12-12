@@ -13,4 +13,10 @@
 // resume to finish. Workflow is the registered workflow, with the Config
 // every run reads and the Steps that stay in wisp's command until the
 // daemon (Decision 16).
+//
+// wisp migrate plans from runs: a task's migrate cut short is its
+// unfinished migrate run, and ProgressOf reads what that run has done
+// (Progress): the name it moves the task under, whether its records
+// moved, and whether it stopped the session. Migration 20 made such runs
+// from the progress columns older builds kept (Decision 21).
 package migrate

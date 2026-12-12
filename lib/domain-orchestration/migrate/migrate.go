@@ -61,9 +61,10 @@ type Steps struct {
 	// warning, as wisp migrate does today.
 	SwitchAway func(ctx context.Context, client string) error
 	// SwitchBack switches terminals to a session; the workflow passes one
-	// at a time. It errors only as SwitchAway does, and the workflow
-	// prints any other error as a warning, so a terminal closed since
-	// never fails nor parks a migrate.
+	// at a time. It returns tmux's error for a terminal it can't switch,
+	// such as one closed since. The workflow prints any error that isn't
+	// a refusal or "no caller" as a warning, so such a terminal never
+	// fails nor parks a migrate.
 	SwitchBack func(ctx context.Context, clients []string, session string) error
 	// ResumeSession rebuilds the task's stopped session from its
 	// snapshot, where its records say it is, as wisp resume does.

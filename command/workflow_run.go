@@ -336,8 +336,13 @@ func RunRunner(args []string) error {
 	if r.Workflow == migrate.Name {
 		// One migrate at a time (finding 32): a wisp migrate holds the
 		// lock until it returns, so the run of its own task, detached,
-		// waits for it, as does one wisp workflow resume finishes.
-		lock, err := migrateLock(true)
+		// waits for it, as does one wisp workflow resume finishes, and
+		// says so.
+		lock, err := migrateLock(false)
+		if errs.CodeOf(err) == errs.Conflict {
+			fmt.Fprintln(os.Stderr, "wisp: waiting for wisp migrate")
+			lock, err = migrateLock(true)
+		}
 		if err != nil {
 			return err
 		}

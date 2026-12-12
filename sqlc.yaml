@@ -156,10 +156,6 @@ overrides:
         go_type: bool
       - column: "*.stopped"
         go_type: bool
-      - column: "*.migrate_rebuild"
-        go_type: bool
-      - column: "*.migrate_finish"
-        go_type: bool
       - column: "*.seen"
         go_type: bool
       - column: "workflow_run.makes_task"

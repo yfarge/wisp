@@ -22,6 +22,7 @@ import (
 	"wisp/lib/domain-orchestration/migrate"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-status/status"
@@ -128,13 +129,14 @@ func RunMigrate(args []string) error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 	defer signal.Stop(stop)
-	stopped := func() bool {
+	interrupted := false
+	stopped := func() bool { // once true, true for good
 		select {
 		case <-stop:
-			return true
+			interrupted = true
 		default:
-			return false
 		}
+		return interrupted
 	}
 
 	cwd, _ := os.Getwd()
@@ -151,10 +153,13 @@ func RunMigrate(args []string) error {
 			continue
 		}
 		if stopped() {
-			fmt.Fprintln(os.Stderr, "wisp: stopped; run wisp migrate again to move the rest")
-			return errs.Quiet(errs.Internal)
+			return migrateStopped()
 		}
-		if err := migrateTask(st, cfg, s); err != nil {
+		err := migrateTask(st, cfg, s, stopped)
+		if errors.Is(err, errMigrateStopped) {
+			return migrateStopped()
+		}
+		if err != nil {
 			failed++
 			fmt.Fprintf(os.Stderr, "wisp: %s: %v\n", s.name(), err)
 			continue
@@ -170,8 +175,7 @@ func RunMigrate(args []string) error {
 		}
 	}
 	if stopped() {
-		fmt.Fprintln(os.Stderr, "wisp: stopped; run wisp migrate again to move the rest")
-		return errs.Quiet(errs.Internal)
+		return migrateStopped()
 	}
 	if n, err := moveOldTrash(cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: moving the old trash: %v\n", err)
@@ -671,11 +675,14 @@ func liveAgentStatuses(st *sqlite.Store) func(*task.Worktree) []string {
 // in the foreground: the run a migrate cut short left (s.Run), resumed,
 // or a new one. Before a run that hasn't moved the records it checks what
 // the workflow doesn't (migrateReady). A check that fails starts nothing,
-// and cancels a run cut short, which undoes it: its folder goes back, and
-// its session starts again where it was. Once the run is done it names
-// each Claude Code you started yourself in the task's folder: it isn't
-// wisp's to resume.
-func migrateTask(st *sqlite.Store, cfg *config.Config, s migrateStep) error {
+// and cancels a run cut short that has something to undo
+// (cancelCutShort). Once the run is done it names each Claude Code you
+// started yourself in the task's folder: it isn't wisp's to resume.
+//
+// stopped reports a Ctrl-C, hang-up or shutdown since wisp migrate
+// began: one that comes while it checks the task stops it before the run
+// starts (errMigrateStopped).
+func migrateTask(st *sqlite.Store, cfg *config.Config, s migrateStep, stopped func() bool) error {
 	if s.Skip != "" {
 		return errors.New(s.Skip)
 	}
@@ -686,20 +693,25 @@ func migrateTask(st *sqlite.Store, cfg *config.Config, s migrateStep) error {
 	}
 	by := currentActor(st) // before its session, and the pane this may run in, goes
 	var byHand []int
-	r := s.Run
+	sessionRan := false
 	if !s.Finish {
 		session, err := migrateReady(st, s)
 		if err != nil {
 			return cancelCutShort(ctx, e, s, err)
 		}
 		byHand = handStartedClaudes(s.From, session)
-		if r == nil {
-			started, err := startRun(ctx, st, cfg, by, migrateBegin(s, session != "", nil))
-			if err != nil {
-				return err
-			}
-			r = &started
+		sessionRan = session != ""
+	}
+	if stopped() {
+		return errMigrateStopped
+	}
+	r := s.Run
+	if r == nil {
+		started, err := startRun(ctx, st, cfg, by, migrateBegin(s, sessionRan, nil))
+		if err != nil {
+			return err
 		}
+		r = &started
 	}
 	if _, err := runForeground(ctx, e, r.ID); err != nil {
 		return err
@@ -708,6 +720,17 @@ func migrateTask(st *sqlite.Store, cfg *config.Config, s migrateStep) error {
 		fmt.Printf("wisp: a Claude Code you started yourself runs in %s (pid %d); it isn't wisp's to resume: restart it in %s\n", s.From, pid, s.Folder)
 	}
 	return nil
+}
+
+// errMigrateStopped is migrateTask's error for a migrate stopped before
+// the task's run started.
+var errMigrateStopped = errors.New("wisp migrate was stopped")
+
+// migrateStopped says wisp migrate stopped, on a Ctrl-C, hang-up or
+// shutdown, and is its error: the tasks left wait for the next run.
+func migrateStopped() error {
+	fmt.Fprintln(os.Stderr, "wisp: stopped; run wisp migrate again to move the rest")
+	return errs.Quiet(errs.Internal)
 }
 
 // migrateBegin is the start of s's run: the migrate workflow's one plan,
@@ -757,16 +780,37 @@ func migrateReady(st *sqlite.Store, s migrateStep) (string, error) {
 }
 
 // cancelCutShort returns err, a check before s's run that failed. A run
-// cut short before its records moved is cancelled first (CancelParked),
-// which undoes what it did, so the task is as it was before it.
+// cut short that has something to undo (undoable) is cancelled first
+// (CancelParked), which undoes it: its folder goes back and its session
+// starts again, so the task is as it was before it. One with nothing to
+// undo stays parked, with the name it moves under, for the next wisp
+// migrate.
 func cancelCutShort(ctx context.Context, e *run.Engine, s migrateStep, err error) error {
-	if s.Run == nil {
+	if s.Run == nil || !undoable(*s.Run) {
 		return err
 	}
 	if _, cerr := e.CancelParked(ctx, s.Run.ID); cerr != nil {
 		return fmt.Errorf("%w; and undoing the migrate cut short (run %s): %v", err, s.Run.DisplayID, cerr)
 	}
 	return err
+}
+
+// undoable reports whether r, a migrate run cut short before its records
+// moved, did something a cancel would undo: its stop stopped the session
+// (migrate.Progress.Stopped) or was cut short partway, or its move began.
+func undoable(r run.Run) bool {
+	if p, err := migrate.ProgressOf(r); err != nil || p.Stopped {
+		return true // a run it can't read is undone, as before
+	}
+	for _, a := range r.Activities {
+		switch {
+		case a.Name == "stop" && a.State == activity.Started:
+			return true
+		case a.Name == "move" && a.State != activity.Pending:
+			return true
+		}
+	}
+	return false
 }
 
 // sameDisk refuses a move that isn't a rename on one disk: wisp never

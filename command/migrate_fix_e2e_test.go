@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,7 +50,7 @@ func TestMigrateChecksAgainForAgentsBeforeStoppingASession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = migrateTask(st, cfg, steps[0])
+	err = migrateTask(st, cfg, steps[0], func() bool { return false })
 
 	if err == nil || !strings.Contains(err.Error(), "working") {
 		t.Errorf("migrateTask: %v, want it skipped for the agent now working", err)
@@ -295,5 +296,56 @@ func TestMigrateIgnoresANameForWhatsAlreadyMoved(t *testing.T) {
 	// A key without the repo finds the move too.
 	if out := s.migrate("--yes", "--name", "feat=feat-b"); !strings.Contains(out, "feat was already moved as feat-b") {
 		t.Errorf("output doesn't say feat was moved:\n%s", out)
+	}
+}
+
+// A migrate cut short before it stopped or moved anything has nothing to
+// undo: when a check before its run fails, the run stays parked, with
+// the name it was moving under, for the next wisp migrate. Cancelling it
+// would lose the name a --name gave it.
+func TestMigrateKeepsAParkedRunWithNothingToUndoWhenACheckFails(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	old := s.oldLone("backend", "feat")
+	s.at19(`UPDATE task SET migrate_name = 'feat-b' WHERE name = 'backend/feat'`)
+	os.RemoveAll(s.path("src/backend/.git/worktrees/feat"))
+
+	out, err := s.wisp(s.home, "migrate", "--yes")
+
+	if err == nil || !exists(old) || !strings.Contains(out, "couldn't follow its move") {
+		t.Fatalf("wisp migrate: %v, want the repo check failed with the worktree left\n%s", err, out)
+	}
+	if got := s.query("SELECT state || ' ' || json_extract(input, '$.name') FROM workflow_run WHERE workflow = 'migrate'"); got != "parked feat-b" {
+		t.Errorf("the converted run is %q, want it left parked, moving as feat-b", got)
+	}
+}
+
+// A Ctrl-C while wisp migrate checks a task, before its run starts, stops
+// the migrate there: no run starts, and nothing moves.
+func TestMigrateStoppedDuringATasksChecksStartsNoRun(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	old := s.oldLone("backend", "feat")
+	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := s.store()
+	defer st.Close()
+	steps, err := migratePlan(st, cfg, func(*task.Worktree) []string { return nil })
+	if err != nil || len(steps) != 1 || steps[0].Skip != "" {
+		t.Fatalf("plan: %+v, %v", steps, err)
+	}
+
+	err = migrateTask(st, cfg, steps[0], func() bool { return true }) // a Ctrl-C came
+
+	if !errors.Is(err, errMigrateStopped) {
+		t.Errorf("migrateTask: %v, want it stopped", err)
+	}
+	if got := s.query("SELECT count(*) FROM workflow_run"); got != "0" {
+		t.Errorf("%s runs, want none", got)
+	}
+	if !exists(old) || !s.hasRecord(old) {
+		t.Error("the task moved")
 	}
 }

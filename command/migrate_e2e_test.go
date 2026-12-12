@@ -504,7 +504,8 @@ func TestMigrateWithAnotherNameThanTheParkedRunIsAConflict(t *testing.T) {
 // A converted run resumed by wisp workflow resume runs in a wisp _run
 // child, with the resuming process's whole environment, as it stored none
 // (finding 16): its session is rebuilt on the sandbox's tmux server. The
-// child waits for the migrate lock, as a wisp migrate would hold it.
+// child waits for the migrate lock, as a wisp migrate would hold it, and
+// says so.
 func TestAConvertedMigrateResumesWithTheResumersEnvironmentOnceTheLockIsFree(t *testing.T) {
 	s := migrateSandbox(t, "")
 	s.repo("backend")
@@ -530,8 +531,12 @@ func TestAConvertedMigrateResumesWithTheResumersEnvironmentOnceTheLockIsFree(t *
 		t.Fatalf("the run went on while wisp migrate's lock was held: %s", got)
 	}
 	lock.Close()
-	if out, code := w.wait(); code != 0 {
+	out, code := w.wait()
+	if code != 0 {
 		t.Fatalf("wisp workflow resume exited %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "wisp: waiting for wisp migrate\n") {
+		t.Errorf("wisp workflow resume didn't say it waits for wisp migrate:\n%s", out)
 	}
 
 	if got := s.query("SELECT state FROM workflow_run WHERE display_id = '" + id + "'"); got != "completed" {

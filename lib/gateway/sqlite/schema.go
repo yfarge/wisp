@@ -887,8 +887,12 @@ ALTER TABLE event ADD COLUMN run_id TEXT;
 -- The name is migrate_name. With none (or ''), it is the task's name once
 -- its records moved, else what wisp migrate moves it as: a lone
 -- worktree's own name (its folder is the worktree), or the task's.
--- A task has one unfinished run at most: one that an unfinished run holds
--- already keeps that run, and gets none.
+-- A task has one unfinished run at most: one that another unfinished run
+-- holds already (a run of the task, or the task's lock) keeps that run.
+-- Its progress is dropped, and it gets an ended migrate run instead, as a
+-- trace: cancelled, holding nothing, its reason naming the progress
+-- dropped and the backup that keeps it, so wisp workflow list --all and
+-- wisp workflow show keep a record until ended runs are pruned.
 --
 -- A run's qid is wisp_legacy_qid('run', <its task's display id>, <the
 -- migration's time>) (legacy.go): each run has its task's display id,
@@ -901,17 +905,24 @@ SELECT wisp_legacy_qid('run', t.display_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'
     (SELECT w.name FROM task_member m JOIN worktree w ON w.id = m.worktree_id
       WHERE m.task_id = t.id AND w.path = t.folder LIMIT 1),
     t.name) AS name,
-  t.migrate_rebuild AS rebuild, t.migrate_finish AS finish,
+  t.migrate_rebuild AS rebuild, t.migrate_finish AS finish, t.migrate_name AS migrate_name,
+  EXISTS (SELECT 1 FROM workflow_run r WHERE r.task_id = t.id AND r.ended_at IS NULL)
+    OR EXISTS (SELECT 1 FROM workflow_lock l WHERE l.key = t.id) AS held,
   strftime('%Y-%m-%dT%H:%M:%f000000Z', 'now') AS at
 FROM task t
-WHERE (t.migrate_rebuild OR t.migrate_finish OR t.migrate_name IS NOT NULL)
-  AND NOT EXISTS (SELECT 1 FROM workflow_run r WHERE r.task_id = t.id AND r.ended_at IS NULL);
+WHERE t.migrate_rebuild OR t.migrate_finish OR t.migrate_name IS NOT NULL;
 
 INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, input, caller, env, state, pivot,
-  reason, parked_seq, started_at, updated_at)
+  reason, parked_seq, started_at, updated_at, ended_at)
 SELECT run_id, wisp_display_id(run_id), 'migrate', 1, task_id, task, json_object('task_id', task_id, 'name', name),
-  '{"kind":"user"}', NULL, 'parked', 5, 'converted from a wisp migrate that was cut short',
-  CASE WHEN finish THEN 6 WHEN rebuild THEN 2 ELSE 1 END, at, at
+  '{"kind":"user"}', NULL, CASE WHEN held THEN 'cancelled' ELSE 'parked' END, 5,
+  CASE WHEN held THEN 'not converted: another unfinished run held the task, so the progress of a wisp migrate cut short ('
+      || substr(CASE WHEN rebuild THEN ', rebuild' ELSE '' END || CASE WHEN finish THEN ', finish' ELSE '' END
+        || CASE WHEN migrate_name IS NOT NULL THEN ', name "' || migrate_name || '"' ELSE '' END, 3)
+      || ') was dropped; backups/wisp-before-20.db keeps it'
+    ELSE 'converted from a wisp migrate that was cut short' END,
+  CASE WHEN held THEN NULL WHEN finish THEN 6 WHEN rebuild THEN 2 ELSE 1 END, at, at,
+  CASE WHEN held THEN at END
 FROM converted;
 
 WITH plan (seq, name, kind) AS (VALUES
@@ -927,7 +938,7 @@ SELECT run_id, seq, name, kind, CASE WHEN done THEN 'done' ELSE 'pending' END, d
   CASE WHEN done THEN at END, CASE WHEN done THEN at END
 FROM step;
 
-INSERT INTO workflow_lock (key, run_id) SELECT task_id, run_id FROM converted;
+INSERT INTO workflow_lock (key, run_id) SELECT task_id, run_id FROM converted WHERE NOT held;
 
 DROP TABLE converted;
 ALTER TABLE task DROP COLUMN migrate_rebuild;

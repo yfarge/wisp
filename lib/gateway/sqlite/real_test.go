@@ -53,8 +53,10 @@ func TestRealDatabaseMigrates(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(BackupDir(p), "wisp-before-20.db")); err != nil {
 		t.Errorf("no wisp-before-20.db: %v", err)
 	}
+	// Every task with progress gets a migrate run with seven activities;
+	// one another run holds gets an ended one, a trace, and no lock.
 	converted := progress - held
-	added := map[string]int{"migration": 1, "workflow_run": converted, "workflow_activity": 7 * converted, "workflow_lock": converted}
+	added := map[string]int{"migration": 1, "workflow_run": progress, "workflow_activity": 7 * progress, "workflow_lock": converted}
 	for _, table := range tables {
 		want := counts[table] + added[table]
 		got := count(t, st, table)
@@ -71,6 +73,12 @@ func TestRealDatabaseMigrates(t *testing.T) {
 		t.Errorf("%d converted migrate runs (%v), want %d", parked, err, converted)
 	}
 	t.Logf("after: converted migrate runs: %d", parked)
+	var traces int
+	if err := st.DB.QueryRow(`SELECT count(*) FROM workflow_run WHERE workflow = 'migrate' AND state = 'cancelled'
+		AND reason LIKE 'not converted: %'`).Scan(&traces); err != nil || traces != held {
+		t.Errorf("%d traces of dropped progress (%v), want %d", traces, err, held)
+	}
+	t.Logf("after: traces of dropped progress: %d", traces)
 	shapes := readPairs(t, st.DB, `SELECT shape, count(*) FROM (
 		SELECT r.parked_seq || ':' || group_concat(a.state, ',') AS shape
 		FROM workflow_run r JOIN (SELECT * FROM workflow_activity ORDER BY seq) a ON a.run_id = r.id
@@ -101,8 +109,8 @@ func TestRealDatabaseMigrates(t *testing.T) {
 }
 
 // readProgress reads, in the database at p, read-only and at 19: how many
-// tasks have migrate progress, how many of those an unfinished run holds,
-// and how many events name a run.
+// tasks have migrate progress, how many of those another unfinished run
+// holds (a run of the task, or its lock), and how many events name a run.
 func readProgress(t *testing.T, p string) (progress, held, events int) {
 	t.Helper()
 	db, err := sql.Open("sqlite", fileURI(p, "mode=ro"))
@@ -110,7 +118,8 @@ func readProgress(t *testing.T, p string) (progress, held, events int) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := db.QueryRow(`SELECT count(*), COALESCE(SUM(EXISTS (SELECT 1 FROM workflow_run r WHERE r.task_id = t.id AND r.ended_at IS NULL)), 0)
+	if err := db.QueryRow(`SELECT count(*), COALESCE(SUM(EXISTS (SELECT 1 FROM workflow_run r WHERE r.task_id = t.id AND r.ended_at IS NULL)
+			OR EXISTS (SELECT 1 FROM workflow_lock l WHERE l.key = t.id)), 0)
 		FROM task t WHERE migrate_rebuild OR migrate_finish OR migrate_name IS NOT NULL`).Scan(&progress, &held); err != nil {
 		t.Fatal(err)
 	}
