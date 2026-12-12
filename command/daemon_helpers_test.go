@@ -12,7 +12,14 @@ import (
 type testWispd struct {
 	client.Paths
 	Fake *launchdtest.Fake
+	proc *daemonProc
 }
+
+// stop stops the wispd, by SIGTERM to its pid, and waits for it.
+func (w testWispd) stop(t *testing.T) { t.Helper(); w.proc.stop(t) }
+
+// log is what the wispd has logged so far.
+func (w testWispd) log() string { return w.proc.stderr.String() }
 
 // testDaemon sets HOME, XDG_STATE_HOME and a fake launchctl for this
 // test, starts wispd there, and waits for health. A command the test runs,
@@ -33,7 +40,7 @@ func testDaemonIn(t *testing.T, home string) testWispd {
 	t.Setenv("XDG_STATE_HOME", state)
 	f := launchdtest.NewFake(t)
 	f.Answer("print", "", 113) // not loaded: nothing launchd runs
-	startDaemon(t, wispdEnv(home, state))
+	d := startDaemon(t, wispdEnv(home, state))
 	waitHealthy(t, p.Socket)
-	return testWispd{Paths: p, Fake: f}
+	return testWispd{Paths: p, Fake: f, proc: d}
 }

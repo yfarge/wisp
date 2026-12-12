@@ -69,7 +69,12 @@ func daemon(ctx context.Context) (*client.Client, error) {
 
 // daemon returns a client of r's wispd once it answers with this build.
 func (r reach) daemon(ctx context.Context) (*client.Client, error) {
-	c := client.New(r.paths.Socket, client.WithKind("cli"))
+	return r.ensure(ctx, "cli")
+}
+
+// ensure is daemon for a client of the kind given: cli, or picker.
+func (r reach) ensure(ctx context.Context, kind string) (*client.Client, error) {
+	c := client.New(r.paths.Socket, client.WithKind(kind))
 	if _, err := c.Ensure(ctx, r.launch, r.wait); err != nil {
 		return nil, r.failed(err)
 	}

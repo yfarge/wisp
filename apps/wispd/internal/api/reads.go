@@ -85,8 +85,7 @@ func (d Deps) items(r *http.Request) ([]view.Item, error) {
 
 // infoItem is the Item of t's task. Resolve found t before Gather read
 // items, so its task, or the worktree it names, may have been removed in
-// between: then it isn't found, as Resolve says. command/info.go has the
-// same check until wisp info reads through wispd.
+// between: then it isn't found, as Resolve says.
 func infoItem(items []view.Item, t task.Target) (view.Item, error) {
 	for _, it := range items {
 		if it.ID != string(t.Task.ID) {

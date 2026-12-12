@@ -78,7 +78,7 @@ func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, ar
 	w := &runningWisp{s: s, exited: make(chan struct{})}
 	w.cmd = exec.Command(s.bin, args...)
 	w.cmd.Dir = dir
-	w.cmd.Env = slices.Concat(s.env, env)
+	w.cmd.Env = slices.Concat(s.env, s.cliEnv, env)
 	w.cmd.Stdout, w.cmd.Stderr = w, w
 	w.cmd.SysProcAttr = attr
 	if err := w.cmd.Start(); err != nil {

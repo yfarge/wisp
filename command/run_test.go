@@ -23,6 +23,19 @@ import (
 // CLAUDE_CONFIG_DIR. It returns HOME.
 func isolatedState(t *testing.T, toml ...string) string {
 	t.Helper()
+	return isolatedWispd(t, toml...).home
+}
+
+// isolated is isolatedWispd's wispd and HOME.
+type isolated struct {
+	testWispd
+	home string
+}
+
+// isolatedWispd is isolatedState, giving its wispd, with the HOME it
+// reads.
+func isolatedWispd(t *testing.T, toml ...string) (w isolated) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	dir := filepath.Join(home, ".config", "wisp")
@@ -33,10 +46,10 @@ func isolatedState(t *testing.T, toml ...string) string {
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	testDaemonIn(t, home)
+	w.testWispd, w.home = testDaemonIn(t, home), home
 	t.Setenv("WISP_STATE_DIR", "")
 	t.Setenv("TMUX_PANE", "") // no tmux lookups for the actor
-	return home
+	return w
 }
 
 // usageErr checks that err is a usage text, printed as it is: code usage,

@@ -82,6 +82,30 @@ func TestShowFollowsARunUntilItEnds(t *testing.T) {
 	}
 }
 
+// show reads the run through wispd, never the store: it shows a run
+// paused at a checked activity running, then completed once it goes on.
+func TestWorkflowShowWatchesThroughWispd(t *testing.T) {
+	s := newSandbox(t, "")
+	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
+	pause := s.waitForPause()
+	id := s.query("SELECT display_id FROM workflow_run")
+
+	s.cliEnv = []string{"WISP_FORBID_STORE=1"}
+	show := s.start(nil, "workflow", "show", id)
+	show.waitForLine("state     running (pid ")
+	os.Remove(pause)
+	out, code := show.wait()
+	if code != 0 || !strings.Contains(out, "state     completed\n") || !strings.Contains(out, "4. step4  done\n") {
+		t.Errorf("show exited %d, want 0 once the run completed:\n%s", code, out)
+	}
+	if list, _, code := s.wispSplit("list --all", s.home, nil, "", "workflow", "list", "--all"); code != 0 || !strings.Contains(list, id) {
+		t.Errorf("workflow list --all exited %d, want the run:\n%s", code, list)
+	}
+	if out, code := w.wait(); code != 0 {
+		t.Errorf("the run exited %d:\n%s", code, out)
+	}
+}
+
 // cancel asks a run another process runs to cancel, and follows it until
 // its owner has undone it.
 func TestCancelAsksARunningRunAndFollowsIt(t *testing.T) {

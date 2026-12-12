@@ -1,13 +1,17 @@
 package command
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
+	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/gateway/process"
 )
 
@@ -137,26 +141,43 @@ func parsePoint(s string, max int) (int, error) {
 	return p, nil
 }
 
-// completionNames are every task's name and each worktree's <task>/<repo>;
-// a record from the old layout by its old name, repo/name.
+// completionNames are every task's name and each worktree's <task>/<repo>,
+// a record from the old layout by its old name, read through wispd within
+// ProbeBudget. When wispd isn't running it offers none, and kicks launchd
+// without waiting (kickQuietly), so it answers the next Tab.
 func completionNames() []string {
-	st, err := quietStore()
+	p, err := client.DefaultPaths()
 	if err != nil {
 		return nil
 	}
-	defer st.Close()
-	all, err := task.List(st)
-	if err != nil {
-		return nil
-	}
-	return namesOf(all)
+	return namesFrom(client.New(p.Socket, client.WithKind("cli")), p, detachedKick)
 }
 
-func namesOf(all []*task.Worktree) []string {
+// namesFrom is completionNames through c, with p and kick for wispd's files
+// and the kick.
+func namesFrom(c *client.Client, p client.Paths, kick func() error) []string {
+	its, err := items(context.Background(), c, client.ProbeBudget)
+	if errors.Is(err, client.ErrDown) {
+		kickQuietly(p, kick, time.Now())
+	}
+	if err != nil {
+		return nil
+	}
+	return namesOf(its)
+}
+
+// namesOf are the names of the items with a worktree, and each worktree's
+// address.
+func namesOf(items []view.Item) []string {
 	seen := map[string]bool{}
-	for _, w := range all {
-		seen[w.SessionName()] = true
-		seen[w.Address()] = true
+	for _, it := range items {
+		if len(it.Repos) == 0 {
+			continue
+		}
+		seen[it.Name] = true
+		for _, r := range it.Repos {
+			seen[r.Address] = true
+		}
 	}
 	out := make([]string, 0, len(seen))
 	for n := range seen {

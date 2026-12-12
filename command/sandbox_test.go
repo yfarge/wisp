@@ -126,6 +126,10 @@ type sandbox struct {
 	launchctl *launchdtest.Fake // first on the sandbox's PATH; print says wispd isn't loaded
 	wispd     *daemonProc       // started by the first s.wisp* call
 	noDaemon  bool              // withoutDaemon: no s.wisp* call starts one
+	// cliEnv is added to the environment of the wisp commands wispSplit
+	// and start run, and not to the sandbox's wispd's: WISP_FORBID_STORE=1
+	// shows a command never opened the store.
+	cliEnv []string
 }
 
 // newSandbox makes a fake HOME with a config whose only window is a shell,
@@ -279,6 +283,15 @@ func (s *sandbox) startWispd() {
 	waitHealthy(s.t, s.socket())
 }
 
+// restartWispd stops the sandbox's wispd, if it runs, and starts another
+// with env added to the sandbox's, which the sandbox's cleanup stops.
+func (s *sandbox) restartWispd(env ...string) {
+	s.t.Helper()
+	s.stopWispd()
+	s.wispd = launchDaemon(s.t, slices.Concat(s.env, env))
+	waitHealthy(s.t, s.socket())
+}
+
 // stopWispd stops the sandbox's wispd, if it runs; the next s.wisp* call
 // starts another.
 func (s *sandbox) stopWispd() {
@@ -330,7 +343,7 @@ func (s *sandbox) wispSplit(name, dir string, env []string, stdin string, args .
 	cmd.WaitDelay = time.Second
 	cmd.Dir = dir
 	// exec uses the last of two values for one name, so env overrides.
-	cmd.Env = slices.Concat(s.env, env)
+	cmd.Env = slices.Concat(s.env, s.cliEnv, env)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errOut

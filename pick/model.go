@@ -62,7 +62,8 @@ type Options struct {
 	// From is the session the picker was opened from (prefix + s records
 	// it), selected when the picker opens; nil or "" selects the first row.
 	From func() string
-	// Restart reports that a newer wisp is installed, checked on each reload.
+	// Restart reports that a newer wisp is installed, or that wispd runs
+	// another build, checked on each reload.
 	Restart func() bool
 	Now     func() time.Time
 }

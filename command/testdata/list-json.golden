@@ -1,0 +1,158 @@
+[
+  {
+    "name": "D",
+    "folder": "$HOME/worktrees/D",
+    "about": "",
+    "repos": [
+      {
+        "repo": "backend",
+        "path": "$HOME/worktrees/D/backend",
+        "branch": "D",
+        "missing": false
+      }
+    ],
+    "archived": false,
+    "live": false,
+    "dormant": true
+  },
+  {
+    "name": "G",
+    "folder": "$HOME/worktrees/G",
+    "about": "",
+    "repos": [
+      {
+        "repo": "backend",
+        "path": "$HOME/worktrees/G/backend",
+        "branch": "",
+        "missing": true
+      }
+    ],
+    "archived": false,
+    "live": false,
+    "dormant": false
+  },
+  {
+    "name": "I",
+    "folder": "$HOME/worktrees/I",
+    "about": "",
+    "repos": [
+      {
+        "repo": "backend",
+        "path": "$HOME/worktrees/I/backend",
+        "branch": "I",
+        "missing": false
+      }
+    ],
+    "archived": false,
+    "live": false,
+    "dormant": false
+  },
+  {
+    "name": "M",
+    "folder": "$HOME/worktrees/M",
+    "about": "",
+    "repos": [
+      {
+        "repo": "backend",
+        "path": "$HOME/worktrees/M/backend",
+        "branch": "M",
+        "missing": false
+      },
+      {
+        "repo": "frontend",
+        "path": "$HOME/worktrees/M/frontend",
+        "branch": "M",
+        "missing": false
+      }
+    ],
+    "archived": false,
+    "live": false,
+    "dormant": false
+  },
+  {
+    "name": "P",
+    "folder": "$HOME/worktrees/P",
+    "about": "ship the importer",
+    "repos": [
+      {
+        "repo": "backend",
+        "path": "$HOME/worktrees/P/backend",
+        "branch": "P",
+        "missing": false
+      },
+      {
+        "repo": "frontend",
+        "path": "$HOME/worktrees/P/frontend",
+        "branch": "P",
+        "missing": false
+      }
+    ],
+    "archived": false,
+    "live": true,
+    "dormant": false
+  },
+  {
+    "name": "Q",
+    "folder": "$HOME/worktrees/Q",
+    "about": "",
+    "repos": [
+      {
+        "repo": "backend",
+        "path": "$HOME/worktrees/Q/backend",
+        "branch": "Q",
+        "missing": false
+      }
+    ],
+    "archived": false,
+    "live": true,
+    "dormant": false
+  },
+  {
+    "name": "R",
+    "folder": "$HOME/worktrees/R",
+    "about": "",
+    "repos": [
+      {
+        "repo": "backend",
+        "path": "$HOME/worktrees/R/backend",
+        "branch": "R",
+        "missing": false
+      }
+    ],
+    "archived": false,
+    "live": false,
+    "dormant": false
+  },
+  {
+    "name": "S",
+    "folder": "$HOME/worktrees/S",
+    "about": "",
+    "repos": [
+      {
+        "repo": "backend",
+        "path": "$HOME/worktrees/S/backend",
+        "branch": "S",
+        "missing": false
+      }
+    ],
+    "archived": false,
+    "live": true,
+    "dormant": false
+  },
+  {
+    "name": "backend/old",
+    "folder": "$HOME/old/backend/old",
+    "about": "",
+    "repos": [
+      {
+        "repo": "backend",
+        "path": "$HOME/old/backend/old",
+        "branch": "",
+        "missing": true
+      }
+    ],
+    "archived": false,
+    "live": false,
+    "dormant": false
+  }
+]
