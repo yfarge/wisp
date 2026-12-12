@@ -764,7 +764,7 @@ func migrateBegin(s migrateStep, sessionRan bool, clients []string) run.Begin {
 //     (migrateRepoDir);
 //   - the move is a rename on one disk;
 //   - when its session runs, no agent in it is mid-turn or waiting on
-//     you, again now: an earlier task's move took time.
+//     you, again now: an earlier task's move took time (readySession).
 //
 // A running session of the task's name with no tag of its id, made
 // before sessions were tagged, is tagged with it, so the run stops it as
@@ -779,6 +779,15 @@ func migrateReady(st *sqlite.Store, s migrateStep) (string, error) {
 	if err := sameDisk(s.From, s.To); err != nil {
 		return "", err
 	}
+	return readySession(st, first)
+}
+
+// readySession is migrateReady's check of the task first is in, which
+// wisp workflow resume runs too (RunRunner): when its session runs, no
+// agent in it is mid-turn or waiting on you, and a session of its name
+// with no tag is tagged with its id. It gives the session's name, "" for
+// none.
+func readySession(st *sqlite.Store, first *task.Worktree) (string, error) {
 	session := runningSession(first)
 	if session == "" {
 		return "", nil

@@ -342,6 +342,14 @@ func RunRunner(args []string) error {
 			return err
 		}
 		defer lock.Close()
+		if !detached {
+			// wisp workflow resume, or a command finishing a run cut
+			// short: wisp migrate's own checks first. A detached run's
+			// wisp migrate checked it just before.
+			if err := migrateRunReady(st, r); err != nil {
+				return err
+			}
+		}
 	}
 	if detached {
 		fmt.Printf("%s running %s of %s (run %s)\n", time.Now().Format(time.RFC3339), r.Workflow, r.Task, r.DisplayID)
@@ -370,6 +378,28 @@ func RunRunner(args []string) error {
 	case got.Workflow == remove.Name:
 		relinkRemoved(st, got)
 	}
+	return err
+}
+
+// migrateRunReady checks, before r, a migrate run, goes on, what wisp
+// migrate checks before it resumes one (readySession): until its records
+// move, an agent mid-turn or waiting on you in the task's running session
+// refuses, with wisp migrate's message, and the run stays as it is; a
+// session of the task's name with no tag is tagged with its id.
+func migrateRunReady(st *sqlite.Store, r run.Run) error {
+	p, err := migrate.ProgressOf(r)
+	if err != nil || p.Moved {
+		return err
+	}
+	id, err := task.ParseID(string(r.TaskID))
+	if err != nil {
+		return err
+	}
+	members, err := task.Members(st, id)
+	if err != nil || len(members) == 0 {
+		return err
+	}
+	_, err = readySession(st, members[0])
 	return err
 }
 
