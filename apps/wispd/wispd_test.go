@@ -640,6 +640,41 @@ func TestRunWithADamagedStoreFails(t *testing.T) {
 	}
 }
 
+// A missing wisp.db beside backups isn't a first start: someone moved it
+// aside (the damaged-database steps), and wisp db restore puts a backup
+// back. wispd doesn't make an empty database in its place, which hooks
+// would write into; it logs why it can't start, as for any other reason.
+func TestRunWontMakeANewStoreBesideBackups(t *testing.T) {
+	p := clienttest.Paths(t)
+	backup, err := sqlite.Open(filepath.Join(sqlite.BackupDir(p.DB), "wisp-2026-12-01.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup.Close()
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	opts.Ready = func() { t.Error("Run served with no store"); stop() }
+	err = Run(ctx, opts)
+	if err == nil || !strings.Contains(err.Error(), "wisp db restore") {
+		t.Fatalf("Run = %v, want an error naming wisp db restore", err)
+	}
+	if ExitCode(err) != 1 {
+		t.Errorf("ExitCode = %d, want 1", ExitCode(err))
+	}
+	if _, err := os.Lstat(p.DB); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Run made wisp.db: %v", err)
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Run listened: %v", err)
+	}
+	if n := l.count("wispd couldn't start: " + err.Error()); n != 1 {
+		t.Errorf("the reason was logged %d times, want 1:\n%s", n, l)
+	}
+}
+
 // A config.toml wispd can't read stops it starting, as it stops a command.
 func TestRunWithABadConfigFails(t *testing.T) {
 	p := clienttest.Paths(t)

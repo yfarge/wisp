@@ -6,6 +6,8 @@ package compose
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -40,8 +42,14 @@ func LoadConfig(path, home string, logf func(string, ...any)) (Config, error) {
 
 // Open opens the store at path, migrating, and checks it (quick_check).
 // A migration is logged before it runs: it can outlast a command's wait,
-// and the command shows the log's tail.
+// and the command shows the log's tail. With no file at path it makes the
+// store, unless the backups folder beside it holds copies: then the file
+// was moved aside (the damaged-database steps), and an empty store in its
+// place would take hook writes before wisp db restore puts a backup back.
 func Open(path string, logf func(string, ...any)) (*sqlite.Store, error) {
+	if err := refuseNewBesideBackups(path); err != nil {
+		return nil, err
+	}
 	st, err := sqlite.OpenCurrent(path)
 	var behind *sqlite.BehindError
 	switch {
@@ -58,6 +66,25 @@ func Open(path string, logf func(string, ...any)) (*sqlite.Store, error) {
 		return nil, err
 	}
 	return st, nil
+}
+
+// refuseNewBesideBackups fails when there's no file at path but its
+// backups folder holds copies of it.
+func refuseNewBesideBackups(path string) error {
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return nil // there, or Open says what's wrong
+	}
+	copies, err := sqlite.Backups(path)
+	if err != nil {
+		return fmt.Errorf("list the backups beside %s: %w", path, err)
+	}
+	if len(copies) == 0 {
+		return nil // a first start
+	}
+	return fmt.Errorf("%s is missing, but %s holds backups of it, so wispd won't make an empty one in its place. "+
+		"To put the newest backup back, run `wisp daemon uninstall`, then `wisp db restore`, then `wisp install-hooks`. "+
+		"To start with an empty database, move %s aside",
+		path, sqlite.BackupDir(path), sqlite.BackupDir(path))
 }
 
 // Composer is the composer wispd keeps for its life, so its caches last:

@@ -24,10 +24,13 @@ A **task** is work under one name, in one repo or several: a folder holding a gi
 
 ## Install
 
-Upgrading: wispd migrates the state database when it starts on the new build. It restarts by itself within seconds of the install, and the first command after it asks it to; a hook or the status line that finds the database behind its build kicks wispd and does nothing until it has migrated. Install when no `wisp migrate` or `wisp setup` is running. Before it applies a migration, wispd copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, install the previous build, then restore that copy by its path:
+Upgrading: wispd migrates the state database when it starts on the new build. It restarts by itself within seconds of the install, and the first command after it asks it to; a hook or the status line that finds the database behind its build kicks wispd and does nothing until it has migrated. Install when no `wisp migrate` or `wisp setup` is running. Before it applies a migration, wispd copies the database as it was to `~/.local/state/wisp/backups/wisp-before-<N>.db`, where N is the newest migration it is about to apply, and keeps that copy for good. To roll back, stop wispd first, so it can't migrate the copy you put back, then install the previous build, restore that copy by its path, and install wispd again:
 
 ```bash
+wisp daemon uninstall
+go build -o ~/.local/bin/wisp .   # from the previous build's checkout
 wisp db restore ~/.local/state/wisp/backups/wisp-before-18.db
+wisp install-hooks
 ```
 
 Anything recorded after the migration is lost: the copy is the database as it was before. After restoring, restart tmux: panes rebuilt after the upgrade carry qids the previous build can't match, and its check would end their agents. `wisp resume` re-tags the session only. The copy is written only once: after a rollback and a second upgrade, `wisp-before-18.db` is still the first copy. A notification still pending when you install may be lost, as one pending at a reboot is.
@@ -305,7 +308,7 @@ teardown = ["~/.config/wisp/scripts/backend-remove.sh"]
 
 `wispd` is wisp's background daemon. It runs as `wisp _daemon`, the same binary, under a launch agent. It is required: it owns the database, runs its migrations, and answers `wisp list`, `wisp info`, `wisp workflow list` and `wisp workflow show`, and the picker's reloads. `wisp install-hooks` installs it, and a `wisp` command that needs it asks launchd to start it when it isn't running, then waits for it. The hooks, the status line and the other commands still open the database themselves until later stages, and none of them migrates it.
 
-- `wisp daemon install` writes `~/Library/LaunchAgents/dev.wisp.daemon.plist` and loads it, so launchd starts the daemon at login and again if it fails. A daemon that can't start (a damaged database, a bad `config.toml`) logs why, then waits 30 s before it exits, so launchd doesn't retry it every second. `--dry-run` prints the plist and the `launchctl` commands, and runs nothing. Run it again after moving `wisp`.
+- `wisp daemon install` writes `~/Library/LaunchAgents/dev.wisp.daemon.plist` and loads it, so launchd starts the daemon at login and again if it fails. A daemon that can't start (a damaged database, a bad `config.toml`) logs why, then waits 30 s before it exits, so launchd doesn't retry it every second. The plist gives the daemon your `PATH`, and `XDG_STATE_HOME`, `WISP_TMUX_SOCKET` and `TMUX_TMPDIR` when they're set, so it finds the same state folder and tmux server you do. `--dry-run` prints the plist and the `launchctl` commands, and runs nothing. Run it again after moving `wisp`, or after changing one of those variables.
 - `wisp daemon status` shows the launch agent, the daemon's build, pid and uptime, and the spool; when the daemon is down, the log's last 10 lines. It exits 1 when the daemon doesn't answer.
 - `wisp doctor` reports what wispd knows: its build and uptime against this `wisp`'s (and how to end a mismatch), launchd's state, the spool's counts, and each parked or interrupted workflow run with the `wisp workflow show` command for it. It prints `all good` when there is nothing to report, and exits 1 when wispd doesn't answer (it never starts wispd), with the log's last 10 lines. Agents may run it: it only reads.
 - `wisp daemon logs` prints the log's last 50 lines (`-n N` for another number); `-f` follows it.
@@ -320,7 +323,10 @@ It keeps its files in the state folder (`~/.local/state/wisp/`, or `$XDG_STATE_H
 | `wispd.sock` | the socket (mode 0600); the daemon answers only your user |
 | `wispd.lock` | held by the running daemon, so only one runs |
 | `logs/wispd.log` | the daemon's output, written by launchd |
+| `wisp.db`, `-wal`, `-shm` | the database; the daemon migrates it, and until later stages the commands and hooks also write it |
+| `backups/` | `wisp-before-<N>.db`, the copy taken before migrating to N, kept for good; `wisp-<date>.db`, the daily backup, the newest 7 kept |
 | `spool/` | hook events left for the daemon; nothing writes them yet |
+| `spool/kicked` | its time spaces the requests that launchd start the daemon from hooks, the status line, Tab completion and the picker, 2 s apart |
 
 To ask it by hand:
 
@@ -331,7 +337,7 @@ curl --unix-socket ~/.local/state/wisp/wispd.sock http://wispd/v1/doctor
 
 ### Workflows run in-process until the daemon runs them
 
-Until stage 7b, the daemon runs no workflow. A command that starts a workflow run executes it itself, in the foreground:
+Until stage 7b-4, the daemon runs no workflow. A command that starts a workflow run executes it itself, in the foreground:
 
 - The first Ctrl-C before the run's pivot lets wisp finish the current activity, then undo the done ones (`wisp: cancelled: <workflow> of <task> undone`). A command the activity runs in the foreground, such as `remove`'s teardown, gets the Ctrl-C too, since it shares your terminal: it may stop part-way, and wisp says `wisp: <activity> failed: <error>` before it undoes the run, which still ends cancelled. At or after the pivot it says `wisp: past the point of no return; finishing`, and the run goes on.
 - A second Ctrl-C stops the run after the current activity and parks it. A third is Go's default: the process ends, and the run is interrupted.
@@ -359,7 +365,7 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 
 The `logs/` folder beside it holds `runs.log`, the output of workflow runs handed off to the background (`wisp _run`), and `purge.log`, the trash's purges.
 
-`wisp` writes a backup each day to `backups/` beside it and keeps 7. Before wispd migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good; no other wisp process migrates it. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open. It refuses while wispd runs: run `wisp daemon uninstall`, then `wisp db restore`, then `wisp install-hooks`.
+`wisp` writes a backup each day to `backups/` beside it and keeps 7. Before wispd migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good; no other wisp process migrates it. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open. It refuses while wispd runs or launchd has it loaded: run `wisp daemon uninstall`, then `wisp db restore`, then `wisp install-hooks`. When `wisp.db` is missing and `backups/` holds copies, wispd doesn't start: it logs that `wisp db restore` puts one back, rather than make an empty database. To start afresh instead, move `backups/` aside.
 
 `XDG_STATE_HOME` moves the state folder. `WISP_TMUX_SOCKET` points `wisp` at another tmux server (`tmux -L`), which is how the tests stay off your real sessions. `WISP_NOTIFIER=off` turns notifications off.
 
@@ -382,7 +388,7 @@ Reads such as `wisp list` and `wisp info` stay open, and so does `wisp prune`, w
 
 `wisp install-hooks` also tells Claude Code to trust your tasks folder (`tasks_dir`) by setting `hasTrustDialogAccepted` for it in `~/.claude.json`, or in `$CLAUDE_CONFIG_DIR/.claude.json`. Claude Code treats a trusted folder's subfolders as trusted too, so a new task's agent starts on its brief without stopping at the "do you trust this folder?" prompt. `--remove` leaves that trust in place, since you may have given it yourself.
 
-`wisp install-hooks` also installs or updates wispd's launch agent, as `wisp daemon install` does, after it writes the hooks and before it touches the database; it fails when wispd doesn't answer, with the hooks left written. `--remove` leaves wispd installed. It links each existing task's repos' skills into its folder (see Tasks), so a task made before wisp did this gets them, and says `wisp: linked <n> skills in <task>` for each task whose links changed. It links the skills after wispd answers, since reading the tasks goes through wispd, and only when a database exists.
+`wisp install-hooks` also installs or updates wispd's launch agent, as `wisp daemon install` does, after it writes the hooks and before it touches the database; it fails when wispd doesn't answer, with the hooks left written. `--remove` leaves wispd installed. It links each existing task's repos' skills into its folder (see Tasks), so a task made before wisp did this gets them, and says `wisp: linked <n> skills in <task>` for each task whose links changed. It links the skills after wispd answers, since reading the tasks goes through wispd, which makes the database when there is none.
 
 ## For contributors
 
@@ -431,7 +437,7 @@ Every UI reads tasks the same way. `wisp list`, `wisp info` and the picker read 
 
 Each rule an Item shows stays in the domain that owns it (`task.Dormant`, `task.Archived`, `status.Before`, `runs.WantsRerun`, `ports.Block`, …), and `Assemble` is its only caller for display, so the three UIs can't disagree. wispd keeps one `Composer` for its life, whose caches keep the picker's reload each second from running git or hashing lockfiles every time; `list` and `info` share them. To show something new, add a read to `Gather`, a field to `Facts` and the `Item` field `Assemble` sets: `lib/domain-orchestration/README.md`, "Adding a fact", has the steps.
 
-Hooks, the status line, `wisp explain`, `wisp jump`, restore and notify still read through their own joins in `domain-status` and `domain-agent` until stage 7, when the daemon serves `Gather` and `Item` moves into `wire`. So does `wisp prune`, which isn't a UI: it reads `task.List` and tmux's sessions itself, and calls `task.Dormant` with the age you give it, to decide what to offer to archive or remove.
+Hooks, the status line, `wisp explain`, `wisp jump`, restore and notify still read through their own joins in `domain-status` and `domain-agent`. The daemon already serves `Gather` to `list`, `info` and the picker; these move to it in later stages, when `Item` moves into `wire`. So does `wisp prune`, which isn't a UI: it reads `task.List` and tmux's sessions itself, and calls `task.Dormant` with the age you give it, to decide what to offer to archive or remove.
 
 ### SQL and sqlc
 

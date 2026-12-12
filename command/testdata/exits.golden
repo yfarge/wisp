@@ -201,17 +201,20 @@ Commands:
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)
-  install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
+  install-hooks  Add the status hooks to ~/.claude/settings.json and install wispd
+             (--remove takes the hooks out and leaves wispd)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
-  import     Import the old JSON records (every command does this once on its own)
+  import     Import the old JSON records (a command that opens the database does this
+             once on its own)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
              tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
              as the task y. Safe to run again
   completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
-  daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
-             uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
-             health and version
+  daemon     wispd, the background daemon wisp requires: it owns the database and answers
+             list, info, workflow and the picker. A launch agent, which install-hooks
+             installs: install (--dry-run prints it), uninstall, status, logs (-n lines,
+             -f follows)
   doctor     What wispd knows: its build and uptime against this wisp, launchd's state, the
              spool's counts, and parked and interrupted runs; it doesn't start wispd, and
              exits 1 when it doesn't answer
@@ -301,17 +304,20 @@ Commands:
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)
-  install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
+  install-hooks  Add the status hooks to ~/.claude/settings.json and install wispd
+             (--remove takes the hooks out and leaves wispd)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
-  import     Import the old JSON records (every command does this once on its own)
+  import     Import the old JSON records (a command that opens the database does this
+             once on its own)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
              tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
              as the task y. Safe to run again
   completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
-  daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
-             uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
-             health and version
+  daemon     wispd, the background daemon wisp requires: it owns the database and answers
+             list, info, workflow and the picker. A launch agent, which install-hooks
+             installs: install (--dry-run prints it), uninstall, status, logs (-n lines,
+             -f follows)
   doctor     What wispd knows: its build and uptime against this wisp, launchd's state, the
              spool's counts, and parked and interrupted runs; it doesn't start wispd, and
              exits 1 when it doesn't answer
@@ -401,17 +407,20 @@ Commands:
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)
-  install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
+  install-hooks  Add the status hooks to ~/.claude/settings.json and install wispd
+             (--remove takes the hooks out and leaves wispd)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
-  import     Import the old JSON records (every command does this once on its own)
+  import     Import the old JSON records (a command that opens the database does this
+             once on its own)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
              tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
              as the task y. Safe to run again
   completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
-  daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
-             uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
-             health and version
+  daemon     wispd, the background daemon wisp requires: it owns the database and answers
+             list, info, workflow and the picker. A launch agent, which install-hooks
+             installs: install (--dry-run prints it), uninstall, status, logs (-n lines,
+             -f follows)
   doctor     What wispd knows: its build and uptime against this wisp, launchd's state, the
              spool's counts, and parked and interrupted runs; it doesn't start wispd, and
              exits 1 when it doesn't answer

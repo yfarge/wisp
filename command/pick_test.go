@@ -287,9 +287,10 @@ func TestEnterWorksForAClientThatAttachedToThePicker(t *testing.T) {
 }
 
 // The picker's Load reads the items through wispd: the ones view.Assemble
-// makes of the store.
+// makes of the store, at wispd's clock (WISP_TEST_NOW).
 func TestPickerLoadsThroughWispd(t *testing.T) {
-	w := testDaemon(t)
+	at := time.Date(2030, 6, 1, 10, 0, 0, 0, time.UTC) // after any real clock running this
+	w := testDaemon(t, "WISP_TEST_NOW="+at.Format(time.RFC3339))
 	st, err := sqlite.OpenCurrent(w.DB)
 	if err != nil {
 		t.Fatal(err)
@@ -297,11 +298,16 @@ func TestPickerLoadsThroughWispd(t *testing.T) {
 	defer st.Close()
 	addTaskWorktree(t, st, "backend", "a")
 	addTaskWorktree(t, st, "frontend", "b")
+	// a was last used 40 days before wispd's clock: dormant at that time,
+	// and not at any real one.
+	if _, err := st.DB.Exec("UPDATE worktree SET last_activity_at = ? WHERE name = 'a'", sqlite.Stamp(at.AddDate(0, 0, -40))); err != nil {
+		t.Fatal(err)
+	}
 	f, err := view.New(st, t.TempDir()).Gather(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := json.Marshal(view.Assemble(f, time.Now()))
+	want, _ := json.Marshal(view.Assemble(f, at))
 
 	load, _ := pickerLoad(client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick)
 	items, err := load()

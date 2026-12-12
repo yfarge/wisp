@@ -16,11 +16,12 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// isolatedState is stateDir with a HOME of its own, for a test that runs a
-// command in this process, and a wispd of its own there (testDaemon). HOME
-// holds .config/wisp/config.toml, whose tasks_dir is $HOME/tasks, followed
-// by any toml given. Claude Code's config is under that HOME too, never
-// CLAUDE_CONFIG_DIR. It returns HOME.
+// isolatedState gives a test that runs a command in this process a HOME
+// and a state folder of its own, with a wispd there (testDaemon) that made
+// the store. HOME holds .config/wisp/config.toml, whose tasks_dir is
+// $HOME/tasks, followed by any toml given. Claude Code's config is under
+// that HOME too, never CLAUDE_CONFIG_DIR. Like stateDir, it clears
+// WISP_STATE_DIR and TMUX_PANE. It returns HOME.
 func isolatedState(t *testing.T, toml ...string) string {
 	t.Helper()
 	return isolatedWispd(t, toml...).home

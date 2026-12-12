@@ -193,6 +193,16 @@ func TestOpenExplainsDamagedDatabase(t *testing.T) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
 	}
+	// wispd holds the database and would make an empty one in its place,
+	// so the steps stop it first and install it again last.
+	at := -1
+	for _, step := range []string{"wisp daemon uninstall", "out of the folder", "wisp db restore", "wisp install-hooks"} {
+		i := strings.Index(err.Error(), step)
+		if i <= at {
+			t.Errorf("error %q doesn't name %q after the step before it", err, step)
+		}
+		at = max(i, at)
+	}
 }
 
 // Damage away from the pages opening reads (here, the panes table's) is

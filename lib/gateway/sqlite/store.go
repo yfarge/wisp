@@ -314,8 +314,10 @@ func isDamaged(err error) bool {
 
 func damagedError(path string) error {
 	return fmt.Errorf("the wisp database at %s is damaged or is not a SQLite database. "+
-		"To recover, move %s and the %s-wal and %s-shm files next to it out of the folder, "+
-		"then run `wisp db restore` to put back the newest backup. Nothing else was touched",
+		"To recover, run `wisp daemon uninstall` so wispd lets go of it, "+
+		"move %s and the %s-wal and %s-shm files next to it out of the folder, "+
+		"run `wisp db restore` to put back the newest backup, "+
+		"then run `wisp install-hooks` to start wispd again. Nothing else was touched",
 		path, filepath.Base(path), filepath.Base(path), filepath.Base(path))
 }
 

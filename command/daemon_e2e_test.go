@@ -66,10 +66,12 @@ func (l *lockedBuffer) String() string {
 }
 
 // wispdEnv is the environment of a wisp _daemon whose HOME and
-// XDG_STATE_HOME are the test's: this PATH, and no wait after a failed
-// start.
+// XDG_STATE_HOME are the test's: this PATH, this WISP_TMUX_SOCKET (TestMain's,
+// where no server runs, unless the test names its own), and no wait after a
+// failed start.
 func wispdEnv(home, state string) []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_STATE_HOME=" + state, "WISP_FAILED_START_WAIT=0s"}
+	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_STATE_HOME=" + state,
+		"WISP_TMUX_SOCKET=" + os.Getenv("WISP_TMUX_SOCKET"), "WISP_FAILED_START_WAIT=0s"}
 }
 
 // startDaemon runs the test-built wisp _daemon with env; it stops it by

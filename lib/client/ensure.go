@@ -76,9 +76,11 @@ func (e *StaleError) Unwrap() error { return e.Skew }
 // still on the old build after the wait.
 //
 // l.Kick's and l.Restart's errors end it at once, as they are. So do the
-// caller's ctx ending and any other failure that isn't about reaching
-// wispd, such as a socket path that can't be used. Otherwise the error Is
-// ErrUnavailable.
+// caller's ctx ending, an error /v1/restart answers with other than 404,
+// and any other failure that isn't about reaching wispd, such as a socket
+// path that can't be used. A wispd of another build ends it with the
+// *StaleError above. Only when no wispd answered before the wait passed is
+// the error ErrUnavailable (errors.Is).
 func (c *Client) Ensure(ctx context.Context, l Launcher, wait time.Duration) (wire.Version, error) {
 	deadline := c.clock.Now().Add(wait)
 	kicked, restarted := false, false

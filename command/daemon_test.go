@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -272,6 +273,7 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 	f := newDaemonFixture(t, nil)
 	f.serveVersion(t, thisBuild(4242))
 	t.Setenv("WISP_TMUX_SOCKET", "wisp-test-sock")
+	t.Setenv("TMUX_TMPDIR", "/tmux/tmpdir") // where the user's tmux keeps its sockets
 	t.Setenv("WISP_AGENT", "wisp_agent_token")
 	t.Setenv("CLAUDE_CONFIG_DIR", "/claude/config")
 	check := func(name, plist string) {
@@ -280,6 +282,7 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 			"<key>PATH</key>\n\t\t<string>" + os.Getenv("PATH") + "</string>",
 			"<key>XDG_STATE_HOME</key>\n\t\t<string>" + f.state + "</string>",
 			"<key>WISP_TMUX_SOCKET</key>\n\t\t<string>wisp-test-sock</string>",
+			"<key>TMUX_TMPDIR</key>\n\t\t<string>/tmux/tmpdir</string>",
 		} {
 			if !strings.Contains(plist, want) {
 				t.Errorf("%s lacks %q:\n%s", name, want, plist)
@@ -308,6 +311,16 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 		t.Fatalf("dry run: exit %d: %s", code, errOut)
 	}
 	check("the dry run's plist", out)
+}
+
+// Only what is set goes in: without XDG_STATE_HOME, WISP_TMUX_SOCKET or
+// TMUX_TMPDIR, the plist carries PATH alone.
+func TestDaemonEnvLeavesOutWhatIsntSet(t *testing.T) {
+	env := map[string]string{"PATH": "/usr/bin:/bin", "HOME": "/Users/me", "TMUX": "/private/tmp/tmux-501/default,1,0"}
+	got := daemonEnv(func(k string) string { return env[k] })
+	if want := map[string]string{"PATH": "/usr/bin:/bin"}; !maps.Equal(got, want) {
+		t.Errorf("daemonEnv = %v, want %v", got, want)
+	}
 }
 
 func TestDaemonInstallRefusesAnAgentButNotItsDryRun(t *testing.T) {

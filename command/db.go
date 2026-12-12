@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
@@ -31,6 +33,16 @@ func RunDB(args []string) error {
 	// under it would mix the two. Ask, without kicking it.
 	if wispdAnswers(p.Socket) {
 		return errs.New(errs.Conflict, "wispd is running: wisp daemon uninstall, then wisp db restore, then wisp install-hooks")
+	}
+	// One launchd has loaded may be between starts, and start again during
+	// the restore. With no launchctl, nothing starts it.
+	st, err := launchd.Status(os.Getuid(), launchd.Label)
+	switch {
+	case errors.Is(err, launchd.ErrNoLaunchctl):
+	case err != nil:
+		return errs.New(errs.Internal, "ask launchd whether wispd is loaded: %w", err)
+	case st.Loaded:
+		return errs.New(errs.Conflict, "launchd has wispd loaded: wisp daemon uninstall, then wisp db restore, then wisp install-hooks")
 	}
 
 	path := p.DB

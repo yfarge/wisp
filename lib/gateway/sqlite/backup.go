@@ -61,6 +61,25 @@ func (s *Store) Backup(now time.Time) (string, error) {
 	return target, prune(dir)
 }
 
+// Backups lists the backups of the database at dbPath, daily ones and
+// those taken before migrating, as paths.
+func Backups(dbPath string) ([]string, error) {
+	dir := BackupDir(dbPath)
+	daily, err := backups(dir)
+	if err != nil {
+		return nil, err
+	}
+	before, err := beforeBackups(dir)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, name := range append(daily, before...) {
+		paths = append(paths, filepath.Join(dir, name))
+	}
+	return paths, nil
+}
+
 // backups lists the daily backups in dir, oldest first.
 func backups(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)

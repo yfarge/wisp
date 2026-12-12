@@ -107,12 +107,14 @@ func refuseAgentDaemon(what string, stderr io.Writer) bool {
 }
 
 // daemonEnv is the daemon's environment in the plist: PATH, and
-// XDG_STATE_HOME and WISP_TMUX_SOCKET when set. XDG_STATE_HOME must go along,
-// or the daemon's socket would be somewhere other than the client's. Nothing
+// XDG_STATE_HOME, WISP_TMUX_SOCKET and TMUX_TMPDIR when set. XDG_STATE_HOME
+// must go along, or the daemon's socket would be somewhere other than the
+// client's. TMUX_TMPDIR must too, or the daemon's tmux would ask a server
+// other than the user's, and every task would read as not running. Nothing
 // else goes in, so an agent's WISP_AGENT, CLAUDECODE and CLAUDE_* stay out.
 func daemonEnv(getenv func(string) string) map[string]string {
 	env := map[string]string{"PATH": getenv("PATH")}
-	for _, k := range []string{"XDG_STATE_HOME", "WISP_TMUX_SOCKET"} {
+	for _, k := range []string{"XDG_STATE_HOME", "WISP_TMUX_SOCKET", "TMUX_TMPDIR"} {
 		if v := getenv(k); v != "" {
 			env[k] = v
 		}

@@ -5,7 +5,9 @@
 // wisp's executable, the socket file or wisp.db's file changes, or a client
 // asks it to (POST /v1/restart), so launchd starts it again. Only wispd
 // migrates the store: every other wisp process opens it with
-// sqlite.OpenCurrent.
+// sqlite.OpenCurrent. With no wisp.db it makes one, unless backups/ holds
+// copies: then wisp.db was moved aside to be restored, and Run fails to
+// start, logging why, rather than make an empty one hooks would write into.
 //
 // It serves reads (internal/api): GET /v1/tasks, every task's item as
 // view.Assemble gives it; GET /v1/tasks/{ref}, the task a command's
