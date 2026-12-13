@@ -229,6 +229,13 @@ func TestPostToolUseSpoolsWhenWispdIsDown(t *testing.T) {
 	if got := s.spooled(); len(got) != 0 {
 		t.Errorf("after wispd started, spool/new holds %d envelopes, want none", len(got))
 	}
+	// Applied, not set aside: its id is in the inbox, and nothing is bad.
+	if bad, err := os.ReadDir(s.path("state/wisp/spool/bad")); err != nil && !os.IsNotExist(err) || len(bad) != 0 {
+		t.Errorf("spool/bad holds %v (%v), want nothing", bad, err)
+	}
+	if got := s.query("SELECT harness FROM hook_inbox WHERE id = '" + e.ID + "'"); got != "router" {
+		t.Errorf("hook_inbox has %q for the spooled PostToolUse, want it applied as router's", got)
+	}
 }
 
 // A block reaches wispd, which records it as hook_blocked, by the agent:

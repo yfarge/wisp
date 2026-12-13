@@ -73,5 +73,19 @@
 // applied; one of a newer format stays in the spool for a newer wispd. A
 // hook dropped because its pane can't be confirmed is logged with the
 // reason. An envelope with no time is taken as of its arrival, and one
-// from a clock ahead of wispd's as of now. Neither path logs a token.
+// from a clock ahead of wispd's as of now. Neither path logs a token. The
+// hook router's envelopes (harness router) are its blocks and its own
+// failures, which wispd records as hook_blocked and router_error by the
+// agent open in the router's pane, and a PostToolUse wispd didn't answer,
+// which records nothing.
+//
+// POST /v1/router answers the hook router (wisp _hook) about one tool
+// call: the call's task, and for each repo of the task the call is about,
+// the hooks of its settings that take the call, why its settings can't be
+// read, and on PreToolUse what its permission rules decide
+// (domain-repo/permissions). A call outside any task is about no repo. It
+// never decides who is calling: the router can't wait for ps and tmux. It
+// stores nothing and never logs the call, whose input carries only its
+// tool_name, tool_input and cwd; the router runs the hooks itself, and
+// posts what they blocked to POST /v1/hooks/router.
 package wispd

@@ -21,12 +21,13 @@ import (
 // run as _hook runs it (taskhook.Run). Their results are the in-process
 // router's, byte for byte.
 
-// routed routes one call as wispd and _hook do between them.
+// routed routes one call as wispd and _hook do between them: wispd builds
+// its answer's repos with wire.NewRouterRepo, as here.
 func routed(event string, in []byte, repos []permissions.RepoDir, settings func(dir string) ([]byte, error), run taskhook.Runner) taskhook.Result {
 	sent, _ := routerInput(in)
 	var ans wire.RouterAnswer
 	for _, r := range permissions.Route(event, sent, repos, settings) {
-		ans.Repos = append(ans.Repos, wispdRepo(r))
+		ans.Repos = append(ans.Repos, wire.NewRouterRepo(r.Name, r.Dir, r.Hooks, r.Error, r.Decision, r.Rule))
 	}
 	data, err := json.Marshal(ans)
 	if err != nil {
@@ -39,12 +40,12 @@ func routed(event string, in []byte, repos []permissions.RepoDir, settings func(
 	return taskhook.Run(event, routerAnswer(got), in, run)
 }
 
-// wispdRepo is a repo of wispd's answer, as apps/wispd/internal/api's
-// router builds it (its tests pin the same fields).
-func wispdRepo(r permissions.Repo) wire.RouterRepo {
-	out := wire.RouterRepo{Name: r.Name, Dir: r.Dir, Hooks: r.Hooks, Error: r.Error}
-	if r.Decision != "" {
-		out.Rule = &wire.RouterRule{Decision: r.Decision, Rule: r.Rule}
+// fieldsOf is a struct's fields: name, type and tag.
+func fieldsOf(t reflect.Type) []string {
+	var out []string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		out = append(out, f.Name+" "+f.Type.String()+" `"+string(f.Tag)+"`")
 	}
 	return out
 }
@@ -75,6 +76,11 @@ func call(tool string, input map[string]any, cwd string) map[string]any {
 func TestTaskhookAgreesWithPermissions(t *testing.T) {
 	if !reflect.DeepEqual(taskhook.ToolEvents, permissions.ToolEvents) {
 		t.Errorf("taskhook.ToolEvents = %v, permissions.ToolEvents = %v", taskhook.ToolEvents, permissions.ToolEvents)
+	}
+	// A hook's shape: permissions reads a settings file by it, and refuses
+	// one whose hooks don't fit; taskhook runs the hooks by it.
+	if p, h := fieldsOf(reflect.TypeOf(permissions.HookSpec{})), fieldsOf(reflect.TypeOf(taskhook.HookSpec{})); !reflect.DeepEqual(p, h) {
+		t.Errorf("permissions.HookSpec has %v, taskhook.HookSpec %v", p, h)
 	}
 	if taskhook.SettingsFile != permissions.SettingsFile {
 		t.Errorf("taskhook.SettingsFile = %q, permissions.SettingsFile = %q", taskhook.SettingsFile, permissions.SettingsFile)
@@ -495,6 +501,24 @@ func TestRouterUnreadableRepoSettingsBlockThatRepo(t *testing.T) {
 	f.settings["/tasks/feat/backend"] = " \n"
 	if res := routed("PreToolUse", edit("/tasks/feat/backend/a.go"), featRepos, f.readSettings, f.run); res.Exit != 0 {
 		t.Errorf("empty: Exit = %d (%s), want 0", res.Exit, res.Stderr)
+	}
+}
+
+// A settings file whose parts are of the wrong type blocks with the text
+// the in-process router gave, byte for byte: Go's type names in it are
+// taskhook's, as they were.
+func TestRouterSettingsOfTheWrongTypeBlockWithTheOldText(t *testing.T) {
+	for _, c := range []struct{ settings, stderr string }{
+		{`{"hooks": {"PreToolUse": {}}}`, "backend: can't read .claude/settings.json: json: cannot unmarshal object into Go struct field repoSettings.hooks.PreToolUse of type []taskhook.group"},
+		{`{"hooks": {"PreToolUse": [{"hooks": {}}]}}`, "backend: can't read .claude/settings.json: json: cannot unmarshal object into Go struct field repoSettings.hooks.PreToolUse.0.hooks of type []taskhook.hookSpec"},
+		{`{"permissions": []}`, "backend: can't read .claude/settings.json: json: cannot unmarshal array into Go struct field repoSettings.permissions of type taskhook.Permissions"},
+	} {
+		f := &fakeRepos{settings: map[string]string{"/tasks/feat/backend": c.settings}}
+		in := input(t, call("Edit", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, taskDir))
+		res := routed("PreToolUse", in, featRepos, f.readSettings, f.run)
+		if res.Exit != 2 || string(res.Stderr) != c.stderr {
+			t.Errorf("%s: Exit = %d, Stderr = %q; want 2 and %q", c.settings, res.Exit, res.Stderr, c.stderr)
+		}
 	}
 }
 

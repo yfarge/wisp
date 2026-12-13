@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"testing"
@@ -150,6 +151,21 @@ func TestPostRouterSendsTheCallAndTellsAMissFromARefusal(t *testing.T) {
 	}
 	if _, err := client.New(clienttest.Paths(t).Socket).PostRouter(context.Background(), time.Second, call); !errors.Is(err, client.ErrMissed) {
 		t.Errorf("no wispd: err = %v, want a miss", err)
+	}
+}
+
+// An answer this build can't read is no answer: an error, not a miss, and
+// never an answer of no repo, which would let the call through.
+func TestPostRouterTellsAnAnswerItCantRead(t *testing.T) {
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"task": "feat", "repos": "not a list"}`)
+	}))
+	ans, err := client.New(p.Socket).PostRouter(context.Background(), time.Second, wire.RouterCall{Event: "PreToolUse", Input: json.RawMessage(`{}`)})
+	if err == nil || errors.Is(err, client.ErrMissed) {
+		t.Errorf("err = %v, want an error that isn't a miss", err)
+	}
+	if ans.Task != "" || ans.Repos != nil {
+		t.Errorf("answer = %+v, want none", ans)
 	}
 }
 

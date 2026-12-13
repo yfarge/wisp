@@ -29,3 +29,16 @@ func TestTheRoutersCallAndAnswerKeepTheirShape(t *testing.T) {
 		t.Errorf("RouterFailed = %s", b)
 	}
 }
+
+// NewRouterRepo builds a repo of wispd's answer: a rule only when the
+// repo's rules decided.
+func TestNewRouterRepoGivesARuleOnlyWhenTheRulesDecided(t *testing.T) {
+	r := NewRouterRepo("backend", "/t/backend", json.RawMessage(`[]`), "bad", "deny", "permissions.deny: Bash(rm *)")
+	if r.Name != "backend" || r.Dir != "/t/backend" || string(r.Hooks) != `[]` || r.Error != "bad" ||
+		r.Rule == nil || *r.Rule != (RouterRule{Decision: "deny", Rule: "permissions.deny: Bash(rm *)"}) {
+		t.Errorf("NewRouterRepo = %+v (rule %+v)", r, r.Rule)
+	}
+	if r := NewRouterRepo("backend", "/t/backend", nil, "", "", ""); r.Rule != nil {
+		t.Errorf("with no decision, rule = %+v, want none", r.Rule)
+	}
+}

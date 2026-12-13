@@ -87,6 +87,11 @@ type hookSpec struct {
 	OnFailure string   `json:"onFailure"`
 }
 
+// HookSpec is hookSpec, by a name a test in command can reach: it pins
+// the shape to taskhook.HookSpec, by which the router runs the hooks. An
+// alias, so the errors still name hookSpec.
+type HookSpec = hookSpec
+
 type group struct {
 	Matcher string     `json:"matcher"`
 	Hooks   []hookSpec `json:"hooks"`
@@ -121,10 +126,26 @@ func readRepoSettings(settings func(dir string) ([]byte, error), dir string) (re
 		return s, raw, nil
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
-		return s, raw, err
+		return s, raw, asTaskhooks(err)
 	}
 	err = json.Unmarshal(data, &raw) // the same arrays, so it reads as s did
 	return s, raw, err
+}
+
+// asTaskhooks keeps a type error's text as the router gave it while these
+// types were taskhook's: the text is what a blocked call tells Claude, and
+// Go names the type in it with its package (of type []permissions.group).
+func asTaskhooks(err error) error {
+	var te *json.UnmarshalTypeError
+	if !errors.As(err, &te) || te.Type == nil {
+		return err
+	}
+	ours := " of type " + te.Type.String()
+	msg := err.Error()
+	if !strings.HasSuffix(msg, ours) {
+		return err
+	}
+	return errors.New(strings.TrimSuffix(msg, ours) + " of type " + strings.ReplaceAll(te.Type.String(), "permissions.", "taskhook."))
 }
 
 // hooks are the hooks for event whose matcher takes tool, as written:

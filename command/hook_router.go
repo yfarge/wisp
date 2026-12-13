@@ -63,11 +63,15 @@ const routerAsk = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissi
 // wispd. When wispd misses the call (down, past the budget, a wispd
 // without the route or of another API, or one failing), PreToolUse asks
 // you and runs no hook, and PostToolUse is spooled for wispd and runs no
-// hook: wispd's answer is the list of hooks to run. Every block is posted
-// to wispd as a router envelope, which it records as hook_blocked. The
-// router's own failures (bad input, a refusal from wispd, a crash) let
-// the call through: they go to hook.log and are posted for wispd to record
-// as router_error, since a router problem mustn't stop all work.
+// hook: wispd's answer is the list of hooks to run. When wispd refuses the
+// call (any other 4xx) or answers with what this build can't read,
+// PreToolUse asks you too: no path skips a repo's rules and lets the call
+// run. Every block is posted to wispd as a router envelope, which it
+// records as hook_blocked. The router's own failures (bad input, a crash,
+// and a PostToolUse wispd refused) let the call through: they go to
+// hook.log and are posted for wispd to record as router_error, since a
+// router problem mustn't stop all work. So is a PreToolUse wispd refused,
+// once it has asked you.
 func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer, d hookRouterDeps) (exit int) {
 	hookEvent := strings.Join(args, " ")
 	var task, cwd string // the call's task, once wispd names it, and its folder
@@ -112,7 +116,7 @@ func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer, d hook
 		return 0
 	}
 	if err != nil {
-		d.failed(hookEvent, "", cwd, "wispd refused the call: "+err.Error(), "")
+		d.noAnswer(hookEvent, cwd, stdout, "no answer from wispd: "+err.Error())
 		return 0
 	}
 	task = ans.Task
@@ -188,12 +192,32 @@ func (d hookRouterDeps) missed(hookEvent string, input []byte, stdout io.Writer,
 	d.reach.spool(env)
 }
 
-// failed logs a router error of its own, under the task when it's known,
-// and posts it for wispd to record as router_error, with the call's
-// folder, which names its task, when the router read one.
+// noAnswer answers a call wispd refused, or answered with what this build
+// can't read: wispd is up, so nothing is kicked or spooled, and no repo
+// hook runs. PreToolUse asks you, since no repo's rules were read;
+// PostToolUse lets the call through. Either is a router error (failed).
+func (d hookRouterDeps) noAnswer(hookEvent, cwd string, stdout io.Writer, msg string) {
+	if hookEvent == "PostToolUse" {
+		d.failed(hookEvent, "", cwd, msg, "")
+		return
+	}
+	_, _ = io.WriteString(stdout, routerAsk)
+	d.report(hookEvent, "", cwd, msg, "", "asked you")
+}
+
+// failed is a router error of its own after which the call goes through
+// (report).
 func (d hookRouterDeps) failed(hookEvent, task, cwd, msg, more string) {
+	d.report(hookEvent, task, cwd, msg, more, "let the call through")
+}
+
+// report logs a router error of its own, under the task when it's known,
+// with what the router answered (outcome), and posts it for wispd to
+// record as router_error, with the call's folder, which names its task,
+// when the router read one.
+func (d hookRouterDeps) report(hookEvent, task, cwd, msg, more, outcome string) {
 	defer func() { _ = recover() }() // reporting a failure mustn't be one
-	logHook(fmt.Sprintf("%s%s: %s; let the call through", hookEvent, taskSuffix(task), msg), more)
+	logHook(fmt.Sprintf("%s%s: %s; %s", hookEvent, taskSuffix(task), msg, outcome), more)
 	d.post(wire.EventRouterError, wire.RouterFailed{Event: hookEvent, Error: msg, Cwd: cwd})
 }
 

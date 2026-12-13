@@ -64,11 +64,7 @@ func (d Deps) router(w http.ResponseWriter, r *http.Request) {
 	}
 	ans.Task = t.Name
 	for _, rp := range permissions.Route(call.Event, call.Input, repos, permissions.ReadSettings) {
-		repo := wire.RouterRepo{Name: rp.Name, Dir: rp.Dir, Hooks: rp.Hooks, Error: rp.Error}
-		if rp.Decision != "" {
-			repo.Rule = &wire.RouterRule{Decision: rp.Decision, Rule: rp.Rule}
-		}
-		ans.Repos = append(ans.Repos, repo)
+		ans.Repos = append(ans.Repos, wire.NewRouterRepo(rp.Name, rp.Dir, rp.Hooks, rp.Error, rp.Decision, rp.Rule))
 	}
 	write(w, ans, nil)
 }

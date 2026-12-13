@@ -1,8 +1,11 @@
 // Package hooks is wispd's glue for harness hooks: it applies a hook's
 // envelope, posted to POST /v1/hooks/{harness} or replayed from the spool,
-// once each, through domain-status/report. Claude's hooks and wisp's own
-// pane commands (harness wisp) are hooks alike. It holds no hook logic of
-// its own.
+// once each, through domain-status/report. Claude's hooks, wisp's own
+// pane commands (harness wisp) and the hook router's envelopes (harness
+// router: its blocks, recorded as hook_blocked, and its own failures, as
+// router_error) are hooks alike. A router's PostToolUse, spooled when
+// wispd didn't answer it, records nothing: it only takes its place in the
+// inbox. It holds no hook logic of its own.
 package hooks
 
 import (

@@ -60,6 +60,11 @@ type hookSpec struct {
 	OnFailure string   `json:"onFailure"` // "block": a failure blocks the call
 }
 
+// HookSpec is hookSpec, by a name a test in command can reach: it pins
+// the shape to permissions.HookSpec, by which wispd reads a settings
+// file's hooks and refuses one whose hooks don't fit.
+type HookSpec = hookSpec
+
 // name is how a hook is named in a block's record: its command line.
 func (h hookSpec) name() string {
 	if h.Type != "command" && h.Type != "" {

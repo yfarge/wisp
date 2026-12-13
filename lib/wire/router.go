@@ -27,6 +27,19 @@ type RouterRepo struct {
 	Rule  *RouterRule     `json:"rule,omitempty"`
 }
 
+// NewRouterRepo is a repo of wispd's answer, from what permissions.Route
+// gave of it: its hooks, its settings' error, and its rules' decision and
+// rule, a Rule only when they decided. wispd answers with it, and the
+// router's tests build wispd's answer with it, so the two copy the same
+// fields.
+func NewRouterRepo(name, dir string, hooks json.RawMessage, settingsErr, decision, rule string) RouterRepo {
+	r := RouterRepo{Name: name, Dir: dir, Hooks: hooks, Error: settingsErr}
+	if decision != "" {
+		r.Rule = &RouterRule{Decision: decision, Rule: rule}
+	}
+	return r
+}
+
 // RouterRule is what a repo's permission rules said of a call: deny, ask
 // or allow, and the rule that said it ("permissions.deny: Bash(rm *)").
 type RouterRule struct {

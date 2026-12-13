@@ -80,11 +80,7 @@ func TestTheRouterRouteAnswersWithEachTargetReposDecision(t *testing.T) {
 	repos := []permissions.RepoDir{{Name: "backend", Dir: filepath.Join(folder, "backend")}, {Name: "frontend", Dir: filepath.Join(folder, "frontend")}}
 	var want []wire.RouterRepo
 	for _, r := range permissions.Route("PreToolUse", in, repos, permissions.ReadSettings) {
-		w := wire.RouterRepo{Name: r.Name, Dir: r.Dir, Hooks: r.Hooks, Error: r.Error}
-		if r.Decision != "" {
-			w.Rule = &wire.RouterRule{Decision: r.Decision, Rule: r.Rule}
-		}
-		want = append(want, w)
+		want = append(want, wire.NewRouterRepo(r.Name, r.Dir, r.Hooks, r.Error, r.Decision, r.Rule))
 	}
 	got, _ := json.Marshal(a.Repos)
 	wantJSON, _ := json.Marshal(want)

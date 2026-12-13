@@ -3,10 +3,12 @@ package command
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -83,7 +85,7 @@ func (s *stubWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		ans := wire.RouterAnswer{Task: s.task}
 		for _, rp := range permissions.Route(c.Event, c.Input, s.repos, permissions.ReadSettings) {
-			ans.Repos = append(ans.Repos, wispdRepo(rp))
+			ans.Repos = append(ans.Repos, wire.NewRouterRepo(rp.Name, rp.Dir, rp.Hooks, rp.Error, rp.Decision, rp.Rule))
 		}
 		replying(http.StatusOK, ans).ServeHTTP(w, r)
 	case wire.PathHooks + wire.HarnessRouter:
@@ -224,22 +226,33 @@ func TestTheRouterLetsACallThroughWhenWispdFindsNoTask(t *testing.T) {
 // askJSON is what PreToolUse answers when wispd doesn't answer (Decision 22).
 const askJSON = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"wisp couldn't reach wispd; asking you"}}`
 
-// When wispd misses the call (down, past the router's budget, a wispd
-// without the route or of another API, or one failing), PreToolUse asks
-// you: it never allows. It kicks launchd, and logs the miss without the
-// call's input (F10, F16: the budget is pinned by a listener that never
-// answers, not by a clock).
+// When wispd gives no answer, PreToolUse asks you: it never allows, since
+// no repo's rules were read. A miss (down, past the router's budget, a
+// wispd without the route or of another API, or one failing) kicks
+// launchd; a refusal (any other 4xx) or an answer this build can't read
+// doesn't, since wispd is up. Either is logged without the call's input
+// (F10, F16: the budget is pinned by a listener that never answers, not by
+// a clock).
 func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
+	unreadable := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(wire.HeaderAPI, strconv.Itoa(wire.API))
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"repos": "not a list"}`)
+	})
 	for _, c := range []struct {
-		name  string
-		h     http.Handler
-		paths func(t *testing.T) client.Paths
+		name    string
+		h       http.Handler
+		paths   func(t *testing.T) client.Paths
+		refused bool // wispd is up: no kick
 	}{
 		{name: "wispd down"},
 		{name: "404", h: replying(http.StatusNotFound, wire.Error{Code: wire.CodeNotFound, Message: "no route"})},
 		{name: "426", h: replying(http.StatusUpgradeRequired, wire.Error{Code: wire.CodeAPIMismatch, Message: "api"})},
 		{name: "500", h: replying(http.StatusInternalServerError, wire.Error{Code: wire.CodeInternal, Message: "database is locked"})},
 		{name: "never answers", paths: neverAnswering},
+		{name: "400", h: replying(http.StatusBadRequest, wire.Error{Code: "usage", Message: "the request's body isn't a router call"}), refused: true},
+		{name: "413", h: replying(http.StatusRequestEntityTooLarge, wire.Error{Code: "usage", Message: "too large"}), refused: true},
+		{name: "an answer this build can't read", h: unreadable, refused: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ht, d := routerTest(t, c.h, client.RouterBudget)
@@ -259,8 +272,8 @@ func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
 			if ran {
 				t.Error("ran a repo hook without wispd's answer")
 			}
-			if ht.kicks != 1 {
-				t.Errorf("kicks = %d, want 1", ht.kicks)
+			if wantKicks := map[bool]int{false: 1, true: 0}[c.refused]; ht.kicks != wantKicks {
+				t.Errorf("kicks = %d, want %d", ht.kicks, wantKicks)
 			}
 			if got := ht.spooled(); len(got) != 0 {
 				t.Errorf("spooled %v, want nothing: PreToolUse has nothing to apply later", got)
@@ -362,20 +375,39 @@ func TestARouterErrorLetsTheCallThroughAndIsLogged(t *testing.T) {
 	}
 }
 
-// A refusal from wispd (a 4xx other than 404) is the router's own error:
-// the call goes through, and it is logged and posted.
-func TestARefusalFromWispdLetsTheCallThrough(t *testing.T) {
-	stub := &stubWispd{t: t, status: http.StatusBadRequest}
-	ht, d := routerTest(t, stub, time.Second)
-	in := `{"tool_name": "Bash", "cwd": "/tasks/feat/backend", "tool_input": {"command": "make"}}`
-	if exit, out, errOut := runRouter(d, "PreToolUse", []byte(in)); exit != 0 || out != "" || errOut != "" {
-		t.Errorf("exit %d, stdout %q, stderr %q; want 0 and nothing", exit, out, errOut)
-	}
-	if _, posted := stub.sent(); len(posted) != 1 || posted[0].Event != wire.EventRouterError {
-		t.Errorf("posted %+v, want the router's error", posted)
-	}
-	if ht.kicks != 0 {
-		t.Errorf("kicks = %d, want none: wispd answered", ht.kicks)
+// A refusal from wispd (a 4xx other than 404) is no answer: PreToolUse
+// asks you, since no repo's rules were read, and PostToolUse lets the call
+// through, its hooks unrun. Either is the router's own error: logged, and
+// posted for wispd to record.
+func TestARefusalFromWispdAsksOnPreToolUse(t *testing.T) {
+	for _, c := range []struct{ event, stdout string }{{"PreToolUse", askJSON}, {"PostToolUse", ""}} {
+		t.Run(c.event, func(t *testing.T) {
+			stub := &stubWispd{t: t, status: http.StatusBadRequest}
+			ht, d := routerTest(t, stub, time.Second)
+			d.run = func(command string, _ []string, _ string, _ []byte, _ time.Duration) (int, []byte, []byte) {
+				t.Errorf("ran %s without wispd's answer", command)
+				return 0, nil, nil
+			}
+			in := `{"tool_name": "Bash", "cwd": "/tasks/feat/backend", "tool_input": {"command": "make"}}`
+			if exit, out, errOut := runRouter(d, c.event, []byte(in)); exit != 0 || out != c.stdout || errOut != "" {
+				t.Errorf("exit %d, stdout %q, stderr %q; want 0 and %q", exit, out, errOut, c.stdout)
+			}
+			_, posted := stub.sent()
+			if len(posted) != 1 || posted[0].Event != wire.EventRouterError {
+				t.Fatalf("posted %+v, want the router's error", posted)
+			}
+			var failed wire.RouterFailed
+			payloadOf(t, posted[0], &failed)
+			if failed.Event != c.event || failed.Cwd != "/tasks/feat/backend" || !strings.Contains(failed.Error, "wispd") {
+				t.Errorf("the error = %+v, want %s's in backend, naming wispd", failed, c.event)
+			}
+			if ht.kicks != 0 {
+				t.Errorf("kicks = %d, want none: wispd answered", ht.kicks)
+			}
+			if got := ht.spooled(); len(got) != 0 {
+				t.Errorf("spooled %v, want nothing", got)
+			}
+		})
 	}
 }
 
