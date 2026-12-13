@@ -339,7 +339,7 @@ func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 }
 
 // An agent removing the repo whose window it runs in hands its run off to
-// a detached _run, which has no CLAUDECODE and runs as the run's caller;
+// a detached _run, which has no AI_AGENT and runs as the run's caller;
 // the event still names the agent, its task and its pane. _run works out
 // the agent's scope again, so closing the repo's windows, which checks the
 // scope table, is allowed (preflight finding 20).

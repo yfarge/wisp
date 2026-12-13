@@ -335,7 +335,9 @@ func TestALookupThatFailsIsAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := lookups(hash)
-	l.AgentByID = func(agent.ID) (agent.Agent, bool, error) { return agent.Agent{}, false, errors.New("database is locked") }
+	l.AgentByID = func(agent.ID) (agent.Agent, bool, error) {
+		return agent.Agent{}, false, errors.New("database is locked")
+	}
 	got, err := caller.Decide(caller.Evidence{Token: caller.ClaimOf(tok)}, l)
 	if !reflect.DeepEqual(got, noTask) || err == nil || !strings.Contains(err.Error(), "database is locked") {
 		t.Errorf("Decide = %+v, %v; want %+v and the lookup's error", got, err, noTask)

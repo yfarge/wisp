@@ -1,6 +1,7 @@
 package command
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +12,12 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-agent/agent"
+	agentcaller "wisp/lib/domain-agent/caller"
+	"wisp/lib/domain-session/pane"
+	"wisp/lib/wire"
 )
 
 // These run test/steps, the workflow a test build of wisp has (see
@@ -349,7 +356,7 @@ func TestAnAgentDoesntFinishTheUsersInterruptedRun(t *testing.T) {
 // as the agent: each step is checked as whoever started the run.
 func TestAResumedRunKeepsItsCaller(t *testing.T) {
 	s := newSandbox(t, "")
-	one := killedAtStep2(t, s, "CLAUDECODE=1")
+	one := killedAtStep2(t, s, agentEnv)
 	two := s.path("two")
 	if out, err := s.wisp(s.home, "_test-run", "K", two); err != nil {
 		t.Fatalf("the user's start: %v\n%s", err, out)
@@ -440,12 +447,58 @@ func TestAFailedHandOffShowsInTmux(t *testing.T) {
 	})
 }
 
+// An agent's command finishes its task's interrupted run in a foreground
+// _run, its child, which runs under the agent's processes while it waits:
+// here a harness between the pane and wisp. _run decides its caller from
+// its environment alone, which ResumeEnv leaves without AI_AGENT and the
+// token, so it runs the run as its stored caller rather than refusing
+// itself.
+func TestAnAgentsCommandFinishesAnInterruptedRunInItsChild(t *testing.T) {
+	s := newSandbox(t, agentShell)
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--no-attach"); err != nil {
+		t.Fatalf("wisp add X: %v\n%s", err, out)
+	}
+	agentPane := s.pane("X", "agent")
+	// X's agent, by its token, starts a run from outside any pane, which
+	// is cut short: the run's caller is X's agent.
+	st := s.store()
+	id, err := agent.Start(st, pane.ID(s.tmux("show-options", "-p", "-v", "-t", agentPane, "@ws_pane")),
+		qid.Qid(s.query("SELECT id FROM task WHERE name = 'X'")), "claude", "startup", "S1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+	if err == nil {
+		err = agent.SetTokenHash(st.DB, id, hash)
+	}
+	st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := killedAtStep2(t, s, wire.EnvAgent+"="+tok)
+	// A shell script named claude, which the claude adapter recognises,
+	// runs wisp, as Claude runs its commands: env runs it after the
+	// variables, and it runs the rest.
+	harness := s.path("bin/claude")
+	s.write("bin/claude", "#!/bin/sh\n\"$@\"\n")
+	if err := os.Chmod(harness, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	two := s.path("two")
+	if out, err := s.asAgentIn(agentPane, s.home, []string{harness}, "_test-run", "K", two); err != nil {
+		t.Fatalf("the agent's start: %v\n%s", err, out)
+	}
+	wantSteps(t, one, steps...)
+	wantSteps(t, two, steps...)
+}
+
 func TestRunIsRefusedToAgents(t *testing.T) {
 	s := newSandbox(t, "")
 	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
 	s.waitForPause()
 	id := s.query("SELECT display_id FROM workflow_run")
-	out, err := s.wispWith([]string{"CLAUDECODE=1"}, s.home, "_run", id)
+	out, err := s.wispWith(asAgent(nil), s.home, "_run", id)
 	refused(t, []string{"_run", id}, out, err, "agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user")
 	s.removePauses()
 	if out, code := w.wait(); code != 0 {

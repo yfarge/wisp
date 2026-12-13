@@ -13,11 +13,6 @@ import (
 	"syscall"
 )
 
-// Table is every process's pid and parent pid, one per line.
-func Table() ([]byte, error) {
-	return exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
-}
-
 // TableWithArgs is every process's pid, parent pid, state and arguments.
 func TableWithArgs() ([]byte, error) {
 	return exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=,args=").Output()

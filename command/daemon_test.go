@@ -21,6 +21,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/launchd/launchdtest"
+	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
 
@@ -46,9 +47,16 @@ func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire
 	f.self = filepath.Join(t.TempDir(), "bin", "wisp")
 	t.Setenv("HOME", f.home)
 	t.Setenv("XDG_STATE_HOME", f.state)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	t.Setenv("WISP_TMUX_SOCKET", "")
 	f.launchctl.Answer("print", "", 113)
+	// With no WISP_TMUX_SOCKET, tmux would ask the developer's server, and
+	// the parent check would find the Claude running the tests in one of
+	// its panes: who calls is decided with no pane instead.
+	oldPanes := listPanes
+	listPanes = func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }
+	forgetActor()
+	t.Cleanup(func() { listPanes = oldPanes; forgetActor() })
 
 	oldSelf, oldUp := selfPath, daemonUp
 	t.Cleanup(func() { selfPath, daemonUp = oldSelf, oldUp })
@@ -274,7 +282,7 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 	f.serveVersion(t, thisBuild(4242))
 	t.Setenv("WISP_TMUX_SOCKET", "wisp-test-sock")
 	t.Setenv("TMUX_TMPDIR", "/tmux/tmpdir") // where the user's tmux keeps its sockets
-	t.Setenv("WISP_AGENT", "wisp_agent_token")
+	t.Setenv("CLAUDECODE", "1")             // alone it is still you
 	t.Setenv("CLAUDE_CONFIG_DIR", "/claude/config")
 	check := func(name, plist string) {
 		t.Helper()
@@ -288,7 +296,7 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 				t.Errorf("%s lacks %q:\n%s", name, want, plist)
 			}
 		}
-		for _, leak := range []string{"WISP_AGENT", "wisp_agent_token", "CLAUDECODE", "CLAUDE_CONFIG_DIR", "/claude/config"} {
+		for _, leak := range []string{"WISP_AGENT", "wisp_agent_token", "AI_AGENT", "claude-code", "CLAUDECODE", "CLAUDE_CONFIG_DIR", "/claude/config"} {
 			if strings.Contains(plist, leak) {
 				t.Errorf("%s carries %q:\n%s", name, leak, plist)
 			}
@@ -304,8 +312,9 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 	}
 	check("the plist", string(plist))
 
-	// An agent's environment, which only a dry run accepts.
-	t.Setenv("CLAUDECODE", "1")
+	// An agent's environment, with its token, which only a dry run accepts.
+	actAsAgent(t)
+	t.Setenv("WISP_AGENT", "wisp_agent_token")
 	code, out, errOut := f.run(t, "install", "--dry-run")
 	if code != 0 {
 		t.Fatalf("dry run: exit %d: %s", code, errOut)
@@ -325,7 +334,7 @@ func TestDaemonEnvLeavesOutWhatIsntSet(t *testing.T) {
 
 func TestDaemonInstallRefusesAnAgentButNotItsDryRun(t *testing.T) {
 	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123"}))
-	t.Setenv("CLAUDECODE", "1")
+	actAsAgent(t)
 	for _, verb := range []string{"install", "uninstall"} {
 		code, _, errOut := f.run(t, verb)
 		if code != 1 || !strings.Contains(errOut, "agents can't") {

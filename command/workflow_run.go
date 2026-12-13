@@ -288,9 +288,9 @@ func handOff(e *run.Engine, r run.Run) error {
 }
 
 // detach spawns `wisp _run <id> --detached` in a session of its own, with
-// the run's environment, its secrets and CLAUDECODE as ResumeEnv gives
-// them, its output appended to runs.log. The run is free to claim: no
-// process owns it.
+// the run's environment, its secrets and no agent's variables, as
+// ResumeEnv gives them, its output appended to runs.log. The run is free
+// to claim: no process owns it.
 func detach(r run.Run) error {
 	env := run.ResumeEnv(r.Env, os.Environ())
 	if err := spawnRun([]string{"_run", string(r.ID), "--detached"}, env, runsLog()); err != nil {
@@ -342,11 +342,13 @@ const runUsage = "usage: wisp _run <run id> [--detached]"
 // RunRunner is `wisp _run <run id> [--detached]`: it executes the run
 // its qid names here, under the caller stored with it, never this
 // process's. Only wisp starts it, once it has checked the run, so it
-// refuses agents (workflow/run); wisp starts it without CLAUDECODE.
+// refuses agents (workflow/run), as its environment alone says
+// (envCaller): wisp starts it without an agent's variables (ResumeEnv),
+// but under an agent's processes when the agent's command hands it off.
 // --detached is handOff's: nobody watches its log, so a run that fails or
 // parks also shows in tmux.
 func RunRunner(args []string) error {
-	if err := refuseAgent(caller(), "workflow", "run", policycheck.Facts{}); err != nil {
+	if err := refuseAgent(envCaller(), "workflow", "run", policycheck.Facts{}); err != nil {
 		return err
 	}
 	args, detached := takeFlag(args, "--detached")

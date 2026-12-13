@@ -2,9 +2,11 @@ package wire
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 )
 
@@ -53,5 +55,13 @@ func TestWireCodesAreErrsCodes(t *testing.T) {
 	}
 	if CodeNotFound != string(errs.NotFound) || CodeInternal != string(errs.Internal) {
 		t.Error("wire's codes differ from errs'")
+	}
+}
+
+// A token in WISP_AGENT is one of the variables wisp keeps out of what it
+// starts for you (tmux's windows, the picker, a resumed run).
+func TestTheTokenVariableIsAnAgentVariable(t *testing.T) {
+	if !slices.Contains(actor.AgentVars(), EnvAgent) {
+		t.Errorf("actor.AgentVars() = %v, want it to hold %s", actor.AgentVars(), EnvAgent)
 	}
 }

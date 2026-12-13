@@ -39,14 +39,16 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	// The developer's shell may run under Claude Code, or in tmux: a test
-	// that reads the actor, or runs tmux in this process, would then ask
+	// The developer's shell may run under Claude Code, or in tmux. A test
+	// that reads the actor would then act as an agent (AI_AGENT, a
+	// WISP_AGENT token), and one that runs tmux in this process would ask
 	// the developer's tmux server. WISP_TMUX_SOCKET names a socket in a
-	// folder of its own, where no server runs, so no test reaches it.
-	// XDG_STATE_HOME and WISP_STATE_DIR could name the developer's state
-	// folder, with its wispd.sock and wisp.db. Tests that want any of these
-	// set them themselves.
-	for _, name := range []string{"CLAUDECODE", "TMUX", "TMUX_PANE", "XDG_STATE_HOME", "WISP_STATE_DIR"} {
+	// folder of its own, where no server runs, so no test reaches it, and
+	// the Claude that runs the tests is under no pane. XDG_STATE_HOME
+	// and WISP_STATE_DIR could name the developer's state folder, with its
+	// wispd.sock and wisp.db. Tests that want any of these set them
+	// themselves.
+	for _, name := range []string{"CLAUDECODE", "AI_AGENT", "WISP_AGENT", "CLAUDE_ENV_FILE", "TMUX", "TMUX_PANE", "XDG_STATE_HOME", "WISP_STATE_DIR"} {
 		if err := os.Unsetenv(name); err != nil {
 			panic(err)
 		}
@@ -157,10 +159,12 @@ func newSandbox(t *testing.T, config string) *sandbox {
 	s.launchctl.Answer("print", "", 113)
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		// CLAUDECODE too: the developer's shell may run under Claude Code,
-		// and wisp would record the sandbox's commands as an agent's. And
+		// AI_AGENT and CLAUDECODE too: the developer's shell may run under
+		// Claude Code, and wisp would record the sandbox's commands as an
+		// agent's (WISP_AGENT goes with WISP_*). CLAUDE_ENV_FILE, or a
+		// recorded hook would write to the developer's Claude. And
 		// CLAUDE_CONFIG_DIR, or install-hooks would write the real config.
-		if name == "HOME" || name == "TMUX" || name == "TMUX_PANE" || name == "CLAUDECODE" || name == "CLAUDE_CONFIG_DIR" || strings.HasPrefix(name, "WISP_") || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "GIT_") {
+		if name == "HOME" || name == "TMUX" || name == "TMUX_PANE" || name == "CLAUDECODE" || name == "AI_AGENT" || name == "CLAUDE_ENV_FILE" || name == "CLAUDE_CONFIG_DIR" || strings.HasPrefix(name, "WISP_") || strings.HasPrefix(name, "XDG_") || strings.HasPrefix(name, "GIT_") {
 			continue
 		}
 		s.env = append(s.env, kv)
@@ -431,7 +435,7 @@ const agentShell = "[restore]\nallow = [\"sh\"]\n" +
 	"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"
 
 // asAgentIn runs wisp args… as an agent in pane runs it: typed into the
-// pane, which must be a shell, with CLAUDECODE=1 and then env's VAR=value
+// pane, which must be a shell, with agentEnv and then env's VAR=value
 // pairs set for it, and no input. So it runs under the pane's own
 // processes, in dir, or in the pane's folder when dir is "" (an agent
 // window opens at its task's folder). It runs in the background. It waits
@@ -457,7 +461,7 @@ func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...s
 	n := agentRuns.Add(1)
 	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
 	channel := fmt.Sprintf("wisp-agent-%d", n)
-	words := []string{"env", "CLAUDECODE=1"}
+	words := []string{"env", agentEnv}
 	for _, w := range slices.Concat(env, []string{s.bin}, args) {
 		words = append(words, shellQuote(w))
 	}

@@ -39,13 +39,14 @@ func TestSecretNames(t *testing.T) {
 	}
 }
 
-// Storable leaves out secret-named variables and the test failpoint, so
-// no row, backup or wisp-before copy holds them. nil stays nil: a run
-// with no environment.
+// Storable leaves out secret-named variables, an agent's token
+// (WISP_AGENT) and the test failpoint, so no row, backup or wisp-before
+// copy holds them. nil stays nil: a run with no environment.
 func TestStorableLeavesSecretsOut(t *testing.T) {
 	env := []string{"PATH=/bin", "GH_TOKEN=t", "anthropic_api_key=k", "HOME=/h", "DB_PASSWORD=p",
-		"SSH_PASSPHRASE=s", "AWS_CREDENTIALS=c", "MY_Secret_X=x", "WISP_FAIL_ACTIVITY=test/a=pause", "CLAUDECODE=1", "BARE"}
-	want := []string{"PATH=/bin", "HOME=/h", "CLAUDECODE=1", "BARE"}
+		"SSH_PASSPHRASE=s", "AWS_CREDENTIALS=c", "MY_Secret_X=x", "WISP_FAIL_ACTIVITY=test/a=pause", "CLAUDECODE=1",
+		"WISP_AGENT=wa1.qid::agent:x.secret", "AI_AGENT=claude-code", "BARE"}
+	want := []string{"PATH=/bin", "HOME=/h", "CLAUDECODE=1", "AI_AGENT=claude-code", "BARE"}
 	if got := Storable(env); !reflect.DeepEqual(got, want) {
 		t.Errorf("Storable = %q, want %q", got, want)
 	}
@@ -58,11 +59,12 @@ func TestStorableLeavesSecretsOut(t *testing.T) {
 }
 
 // The process that resumes a run starts with the stored environment, plus
-// its own secret-named variables and failpoint, less CLAUDECODE. A run
-// with no stored environment resumes with the resuming process's own.
+// its own secret-named variables and failpoint, less an agent's variables
+// (CLAUDECODE, AI_AGENT and WISP_AGENT, from either). A run with no stored
+// environment resumes with the resuming process's own, less those.
 func TestResumeEnvTakesSecretsFromTheResumingProcess(t *testing.T) {
-	stored := []string{"PATH=/stored/bin", "HOME=/h", "CLAUDECODE=1"}
-	own := []string{"PATH=/own/bin", "GH_TOKEN=two", "TERM=xterm", "CLAUDECODE=1", "WISP_FAIL_ACTIVITY=test/b=fail"}
+	stored := []string{"PATH=/stored/bin", "HOME=/h", "CLAUDECODE=1", "AI_AGENT=claude-code", "WISP_AGENT=wa1.a.old"}
+	own := []string{"PATH=/own/bin", "GH_TOKEN=two", "TERM=xterm", "CLAUDECODE=1", "AI_AGENT=claude-code", "WISP_AGENT=wa1.a.new", "WISP_FAIL_ACTIVITY=test/b=fail"}
 	want := []string{"PATH=/stored/bin", "HOME=/h", "GH_TOKEN=two", "WISP_FAIL_ACTIVITY=test/b=fail"}
 	if got := ResumeEnv(stored, own); !reflect.DeepEqual(got, want) {
 		t.Errorf("ResumeEnv = %q, want %q", got, want)
@@ -70,7 +72,7 @@ func TestResumeEnvTakesSecretsFromTheResumingProcess(t *testing.T) {
 
 	// A secret the resuming process lacks stays absent.
 	if got := ResumeEnv(stored, []string{"PATH=/own/bin"}); !reflect.DeepEqual(got, []string{"PATH=/stored/bin", "HOME=/h"}) {
-		t.Errorf("ResumeEnv(own without secrets) = %q, want the stored environment less CLAUDECODE", got)
+		t.Errorf("ResumeEnv(own without secrets) = %q, want the stored environment less the agent's variables", got)
 	}
 
 	if got, want := ResumeEnv(nil, own), []string{"PATH=/own/bin", "GH_TOKEN=two", "TERM=xterm", "WISP_FAIL_ACTIVITY=test/b=fail"}; !reflect.DeepEqual(got, want) {

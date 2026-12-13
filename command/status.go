@@ -462,7 +462,7 @@ func check(st *sqlite.Store, now time.Time) {
 	agents, agentsOK := claudeAgents()
 	byPane := map[string]claude.Agent{}
 	if agentsOK && len(agents) > 0 {
-		parents := processParents()
+		parents := snapshot.Parents(processes())
 		panePids := map[int]string{}
 		for _, p := range panes {
 			if p.WsSession != "" {
@@ -605,8 +605,9 @@ func claudeAgents() ([]claude.Agent, bool) {
 }
 
 // RunJump is `wisp jump` (prefix + N): switch to the pane waiting longest.
-// It's the user's: prefix + N runs it without CLAUDECODE, so a tmux server
-// started under Claude Code doesn't make it an agent's.
+// It's the user's: prefix + N runs it without an agent's variables
+// (withoutAgentVars), so a tmux server started under an agent doesn't make
+// it an agent's.
 func RunJump(args []string) error {
 	if err := refuseAgent(caller(), "pane", "jump", policycheck.Facts{}); err != nil {
 		return err
@@ -722,7 +723,7 @@ func RunTmuxInit(args []string) error {
 		hook("pane-focus-in[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
 		hook("client-session-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
 		hook("session-window-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
-		func() error { return tmux.BindRunShell("N", "env -u CLAUDECODE "+ws+" jump") },
+		func() error { return tmux.BindRunShell("N", withoutAgentVars(ws+" jump")) },
 	}
 	// Snapshots are saved at once when windows and panes come, go or are
 	// renamed; the 5-second check catches the rest.

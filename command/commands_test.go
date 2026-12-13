@@ -30,16 +30,16 @@ var commandClass = map[string]string{
 	"setup":   scoped, // --run too, by the run's task
 	"about":   scoped,
 	"done":    scoped,
-	// wisp starts it, once it has checked the run, without CLAUDECODE;
-	// an agent may not run it itself.
+	// wisp starts it, once it has checked the run, without an agent's
+	// variables; an agent may not run it itself.
 	"_run": userOnly,
 	// list and show read; an agent may resume or cancel only its own
 	// task's runs, and never abandon one.
 	"workflow": scoped,
 
 	"migrate":       userOnly,
-	"pick":          userOnly, // prefix + s runs it as you (--serve drops CLAUDECODE)
-	"jump":          userOnly, // prefix + N runs it as you (env -u CLAUDECODE)
+	"pick":          userOnly, // prefix + s runs it as you (--serve drops actor.AgentVars)
+	"jump":          userOnly, // prefix + N runs it as you (env -u each of actor.AgentVars)
 	"db":            userOnly,
 	"import":        userOnly,
 	"install-hooks": userOnly,
@@ -60,7 +60,7 @@ var commandClass = map[string]string{
 	// checks.
 	"prune": open,
 	// It only empties the trash a checked add or remove filled; add and
-	// remove start it, an agent's add with CLAUDECODE.
+	// remove start it, an agent's add as that agent.
 	"_purge": open,
 	// It writes only wisp's own fixed hooks and keys, again and again;
 	// refusing it would break tmux starting on a server started under

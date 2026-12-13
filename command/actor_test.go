@@ -1,6 +1,7 @@
 package command
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"os/exec"
@@ -13,12 +14,16 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/domain-agent/agent"
+	agentcaller "wisp/lib/domain-agent/caller"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
+	"wisp/lib/wire"
 )
 
 // fakeTask, fakePane and fakeAgent make the ids that fixtures give rows and
@@ -50,15 +55,6 @@ func actorStore(t *testing.T) *sqlite.Store {
 	return st
 }
 
-// fakeTags stands in for tmux: tmux pane → its @ws_pane, and tmux pane →
-// its session's @ws_session.
-func fakeTags(t *testing.T, panes, sessions map[string]string) {
-	t.Helper()
-	old := wsTagsOf
-	wsTagsOf = func(tmuxPane string) (string, string) { return panes[tmuxPane], sessions[tmuxPane] }
-	t.Cleanup(func() { wsTagsOf = old })
-}
-
 // taskNamed is the id of the task called name.
 func taskNamed(t *testing.T, st *sqlite.Store, name string) string {
 	t.Helper()
@@ -69,24 +65,55 @@ func taskNamed(t *testing.T, st *sqlite.Store, name string) string {
 	return id
 }
 
+// actingPID is the pane PID this test process runs under in fakeProcesses.
+const actingPID = 100
+
+// fakeProcesses stands in for ps and tmux: this process's parent is
+// actingPID, a shell, and tmux lists panes, or fails with err. It forgets
+// the caller decided before and after.
+func fakeProcesses(t *testing.T, panes []tmux.Pane, err error) {
+	t.Helper()
+	fakeProcessTable(t, []snapshot.Proc{{PID: os.Getpid(), PPID: actingPID, Args: "wisp"}, {PID: actingPID, PPID: 1, Args: "-zsh"}}, nil)
+	oldPanes := listPanes
+	listPanes = func() ([]tmux.Pane, error) { return panes, err }
+	t.Cleanup(func() { listPanes = oldPanes })
+}
+
+// fakeProcessTable stands in for ps, which lists procs or fails with err.
+// It forgets the caller decided before and after.
+func fakeProcessTable(t *testing.T, procs []snapshot.Proc, err error) {
+	t.Helper()
+	old := readProcesses
+	readProcesses = func() ([]snapshot.Proc, error) { return procs, err }
+	forgetActor()
+	t.Cleanup(func() { readProcesses = old; forgetActor() })
+}
+
+// The user's task and pane are $TMUX_PANE's, as tmux lists its tags.
+// CLAUDECODE plays no part: Claude Code sets it in the shells it runs, and
+// alone it is no agent.
 func TestCurrentActor(t *testing.T) {
 	st := actorStore(t)
 	other := taskNamed(t, st, "other")
-	fakeTags(t, map[string]string{"%5": fakePane(1), "%7": displayOf(fakePane(1))},
-		map[string]string{"%5": other, "%7": displayOf(other)})
-	// The user's pane is $TMUX_PANE's: listing panes would fail.
-	fakeProcesses(t, nil, errors.New("tmux listed panes for the user"))
+	fakeProcesses(t, []tmux.Pane{
+		{ID: "%5", PID: 200, WsPane: fakePane(1), WsSession: other},
+		{ID: "%7", PID: 300, WsPane: displayOf(fakePane(1)), WsSession: displayOf(other)},
+		{ID: "%9", PID: 400},
+	}, nil)
 	for _, c := range []struct {
-		name, tmuxPane string
-		want           actor.Actor
+		name, tmuxPane, claudecode string
+		want                       actor.Actor
 	}{
-		{"you in a wisp pane", "%5", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
-		{"you outside tmux", "", actor.Actor{Kind: "user"}},
-		{"a pane outside wisp", "%9", actor.Actor{Kind: "user"}},
-		{"a pane tagged before migration 16", "%7", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
+		{"you in a wisp pane", "%5", "", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
+		{"you outside tmux", "", "", actor.Actor{Kind: "user"}},
+		{"a pane outside wisp", "%9", "", actor.Actor{Kind: "user"}},
+		{"a pane tmux doesn't list", "%8", "", actor.Actor{Kind: "user"}},
+		{"a pane tagged before migration 16", "%7", "", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
+		{"CLAUDECODE alone", "%5", "1", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("CLAUDECODE", "")
+			forgetActor()
+			t.Setenv("CLAUDECODE", c.claudecode)
 			t.Setenv("TMUX_PANE", c.tmuxPane)
 			if got := currentActor(st); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
@@ -95,25 +122,9 @@ func TestCurrentActor(t *testing.T) {
 	}
 }
 
-// actingPID is the pane PID this test process runs under in fakeProcesses.
-const actingPID = 100
-
-// fakeProcesses stands in for ps and tmux: this process's parent is
-// actingPID, and tmux lists panes, or fails with err. It forgets the agent
-// actor read before and after.
-func fakeProcesses(t *testing.T, panes []tmux.Pane, err error) {
-	t.Helper()
-	oldParents, oldPanes := readProcessParents, listPanes
-	readProcessParents = func() (map[int]int, error) {
-		return map[int]int{os.Getpid(): actingPID, actingPID: 1}, nil
-	}
-	listPanes = func() ([]tmux.Pane, error) { return panes, err }
-	forgetAgentActor()
-	t.Cleanup(func() { readProcessParents, listPanes = oldParents, oldPanes; forgetAgentActor() })
-}
-
 // An agent's task, pane and scope come from the pane its process runs
-// under; $TMUX_PANE, which names another pane, plays no part.
+// under; $TMUX_PANE, which names another pane, plays no part. AI_AGENT
+// makes it an agent, as CLAUDECODE did.
 func TestAnAgentsActorComesFromItsProcessesPane(t *testing.T) {
 	st := actorStore(t)
 	other := taskNamed(t, st, "other")
@@ -123,7 +134,6 @@ func TestAnAgentsActorComesFromItsProcessesPane(t *testing.T) {
 	}
 	scope := actor.Scope{Tasks: []string{other}, Worktrees: []string{worktree}}
 	// $TMUX_PANE's pane is other's, with its tags, in every case.
-	fakeTags(t, map[string]string{"%5": fakePane(1)}, map[string]string{"%5": other})
 	acting := func(id, wsPane, wsSession string) []tmux.Pane {
 		return []tmux.Pane{{ID: "%5", PID: 200, WsPane: fakePane(1), WsSession: other}, {ID: id, PID: actingPID, WsPane: wsPane, WsSession: wsSession}}
 	}
@@ -153,12 +163,76 @@ func TestAnAgentsActorComesFromItsProcessesPane(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fakeProcesses(t, c.panes, c.err)
-			t.Setenv("CLAUDECODE", "1")
+			t.Setenv("AI_AGENT", "claude-code")
 			t.Setenv("TMUX_PANE", "%5")
 			if got := currentActor(st); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
 			}
 		})
+	}
+}
+
+// Claude among this process's parents, below its pane's shell, makes it
+// an agent with no AI_AGENT; Claude above the pane (it started the tmux
+// server, or runs the tests) doesn't.
+func TestAClaudeParentInThePaneIsAnAgent(t *testing.T) {
+	st := actorStore(t)
+	other := taskNamed(t, st, "other")
+	panes := []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}
+	for _, c := range []struct {
+		name  string
+		procs []snapshot.Proc
+		want  string
+	}{
+		{"claude in the pane", []snapshot.Proc{{PID: os.Getpid(), PPID: 150, Args: "wisp"}, {PID: 150, PPID: actingPID, Args: "claude"}, {PID: actingPID, PPID: 1, Args: "-zsh"}}, actor.Agent},
+		{"claude above the pane", []snapshot.Proc{{PID: os.Getpid(), PPID: actingPID, Args: "wisp"}, {PID: actingPID, PPID: 50, Args: "-zsh"}, {PID: 50, PPID: 1, Args: "claude"}}, actor.User},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fakeProcesses(t, panes, nil)
+			fakeProcessTable(t, c.procs, nil)
+			t.Setenv("TMUX_PANE", "%5") // where you typed it
+			if got := currentActor(st); got.Kind != c.want || got.TaskID != other {
+				t.Errorf("currentActor() = %+v, want a %s in other's pane", got, c.want)
+			}
+		})
+	}
+}
+
+// The pane's open agent is the actor's agent, and a token that matches
+// names its agent with no ps or tmux at all.
+func TestAnAgentsActorNamesItsAgent(t *testing.T) {
+	st := actorStore(t)
+	other := taskNamed(t, st, "other")
+	id, err := agent.Start(st, pane.ID(fakePane(1)), qid.Qid(other), "claude", "startup", "S1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var worktree string
+	if err := st.DB.QueryRow(`SELECT worktree_id FROM task_member WHERE task_id = ?`, other).Scan(&worktree); err != nil {
+		t.Fatal(err)
+	}
+	want := actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(1), AgentID: string(id),
+		Scope: actor.Scope{Tasks: []string{other}, Worktrees: []string{worktree}}}
+
+	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
+	t.Setenv("AI_AGENT", "claude-code")
+	if got := currentActor(st); !reflect.DeepEqual(got, want) {
+		t.Errorf("by its pane: currentActor() = %+v, want %+v", got, want)
+	}
+
+	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.SetTokenHash(st.DB, id, hash); err != nil {
+		t.Fatal(err)
+	}
+	fakeProcesses(t, nil, errors.New("tmux listed panes for a token"))
+	fakeProcessTable(t, nil, errors.New("ps listed processes for a token"))
+	t.Setenv("AI_AGENT", "")
+	t.Setenv(wire.EnvAgent, tok)
+	if got := currentActor(st); !reflect.DeepEqual(got, want) {
+		t.Errorf("by its token: currentActor() = %+v, want %+v", got, want)
 	}
 }
 
@@ -177,10 +251,13 @@ func TestAnAgentsActorIsReadOnce(t *testing.T) {
 	lists := 0
 	listed := listPanes
 	listPanes = func() ([]tmux.Pane, error) { lists++; return listed() }
-	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("AI_AGENT", "claude-code")
 	first := currentActor(st)
 	if second := currentActor(again); !reflect.DeepEqual(first, second) || first.TaskID != other {
 		t.Errorf("currentActor() = %+v, then %+v; want other's twice", first, second)
+	}
+	if !isAgent() {
+		t.Error("isAgent() = false after currentActor found an agent")
 	}
 	if lists != 1 {
 		t.Errorf("tmux listed panes %d times, want once", lists)
@@ -194,24 +271,14 @@ func TestAnAgentWhosePsFailsActsFromNoPane(t *testing.T) {
 	st := actorStore(t)
 	other := taskNamed(t, st, "other")
 	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
-	readProcessParents = func() (map[int]int, error) { return nil, errors.New("ps: exit status 1") }
-	t.Setenv("CLAUDECODE", "1")
+	fakeProcessTable(t, nil, errors.New("ps: exit status 1"))
+	t.Setenv("AI_AGENT", "claude-code")
 	if got, want := currentActor(st), (actor.Actor{Kind: "agent"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("currentActor() = %+v, want %+v", got, want)
 	}
 	b, err := os.ReadFile(hookLog())
 	if err != nil || !strings.Contains(string(b), "reading this process's parents: ps: exit status 1") {
 		t.Errorf("hook.log = %q (%v), want it to say ps failed", b, err)
-	}
-}
-
-func TestProcessParentsFailsWhenPsListsNone(t *testing.T) {
-	if _, err := parseProcessParents(""); err == nil {
-		t.Error("an empty ps listing: got no error")
-	}
-	got, err := parseProcessParents("  1     0\n 42     1\n")
-	if err != nil || !reflect.DeepEqual(got, map[int]int{1: 0, 42: 1}) {
-		t.Errorf("parseProcessParents = %v, %v; want 1→0 and 42→1", got, err)
 	}
 }
 
@@ -223,36 +290,10 @@ func TestActorTaskIsThePanesSessionName(t *testing.T) {
 	if err := session.Rename(st.DB, qid.Qid(other), "other-session"); err != nil {
 		t.Fatal(err)
 	}
-	fakeTags(t, map[string]string{"%5": fakePane(1)}, map[string]string{"%5": other})
-	t.Setenv("CLAUDECODE", "")
+	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: 200, WsPane: fakePane(1), WsSession: other}}, nil)
 	t.Setenv("TMUX_PANE", "%5")
 	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", TaskID: other, Pane: fakePane(1)}); !reflect.DeepEqual(got, want) {
 		t.Errorf("currentActor() = %+v, want %+v", got, want)
-	}
-}
-
-func TestActingPaneIsTheNearestPaneAncestor(t *testing.T) {
-	chain := map[int]int{500: 400, 400: 300, 300: 1}
-	p3, p4 := tmux.Pane{ID: "%3", PID: 300}, tmux.Pane{ID: "%4", PID: 400}
-	for _, c := range []struct {
-		name    string
-		self    int
-		parents map[int]int
-		panes   []tmux.Pane
-		want    string // "" for none
-	}{
-		{"a process under two panes", 500, chain, []tmux.Pane{p3, p4}, "%4"},
-		{"a pane's own process", 400, chain, []tmux.Pane{p3, p4}, "%4"},
-		{"one pane up the chain", 500, chain, []tmux.Pane{p3}, "%3"},
-		{"no pane on the chain", 500, chain, []tmux.Pane{{ID: "%9", PID: 900}}, ""},
-		{"a process its own parent", 500, map[int]int{500: 500}, []tmux.Pane{p3, p4}, ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			got, ok := actingPane(c.self, c.parents, c.panes)
-			if want := c.want != ""; ok != want || got.ID != c.want {
-				t.Errorf("actingPane(%d) = %q, %v; want %q, %v", c.self, got.ID, ok, c.want, want)
-			}
-		})
 	}
 }
 
@@ -267,14 +308,28 @@ func TestInProcessTmuxReachesNoServer(t *testing.T) {
 	}
 }
 
+// A token (even one that matches nothing) or AI_AGENT makes an agent;
+// CLAUDECODE alone doesn't.
 func TestIsAgent(t *testing.T) {
-	t.Setenv("CLAUDECODE", "1")
-	if !isAgent() {
-		t.Error("CLAUDECODE=1: isAgent() = false")
-	}
-	t.Setenv("CLAUDECODE", "")
-	if isAgent() {
-		t.Error("no CLAUDECODE: isAgent() = true")
+	fakeProcesses(t, nil, tmux.ErrNoServer)
+	for _, c := range []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{"AI_AGENT", map[string]string{"AI_AGENT": "claude-code"}, true},
+		{"a token", map[string]string{wire.EnvAgent: "wa1.junk"}, true},
+		{"CLAUDECODE alone", map[string]string{"CLAUDECODE": "1"}, false},
+		{"none", nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+			if got := isAgent(); got != c.want {
+				t.Errorf("isAgent() = %v, want %v", got, c.want)
+			}
+		})
 	}
 }
 

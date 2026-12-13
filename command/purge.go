@@ -76,7 +76,7 @@ func startPurge(cfg *config.Config) {
 // RunPurge is the internal _purge: it empties the trash, logging to
 // purgeLog. If another purge is running, that one finishes the job.
 // Agents may run it: it only deletes what a checked add or remove put in
-// the trash, and add and remove start it, an agent's with CLAUDECODE.
+// the trash, and add and remove start it, an agent's as that agent.
 // A purge that fails says why in its log, and fails quietly.
 func RunPurge(args []string) error {
 	cfg, err := config.Load()

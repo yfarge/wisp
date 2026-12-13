@@ -142,21 +142,19 @@ func TestSmallWritersRejectArgumentsWithAUsageError(t *testing.T) {
 
 func TestTitleAsTheUserIsUsage(t *testing.T) {
 	isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	codeErr(t, RunTitle([]string{"x"}), errs.Usage, "wisp title is for an agent naming its conversation; name it yourself with /rename")
 }
 
 func TestAgentTitleOutsideAPaneIsNotFound(t *testing.T) {
 	isolatedState(t)
-	t.Setenv("CLAUDECODE", "1")
-	forgetAgentActor()
-	t.Cleanup(forgetAgentActor)
+	actAsAgent(t)
 	codeErr(t, RunTitle([]string{"x"}), errs.NotFound, "wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
 }
 
 func TestInstallHooksSaysNothingMoreWhenItFails(t *testing.T) {
 	home := isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	tmp := filepath.Join(home, ".claude", "settings.json.wisp-tmp")
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		t.Fatal(err)
@@ -188,7 +186,7 @@ func TestInstallHooksSaysNothingMoreWhenItFails(t *testing.T) {
 
 func TestDoneOutsideATaskIsNotFound(t *testing.T) {
 	isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	t.Chdir(t.TempDir())
 	codeErr(t, RunDone([]string{"x"}), errs.NotFound, "you're not in a task; name one")
 }
@@ -210,7 +208,7 @@ func TestAddOutsideARepoWithoutReposIsUsage(t *testing.T) {
 
 func TestAddingToAFolderThatIsntATaskIsAConflict(t *testing.T) {
 	home := isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	t.Chdir(t.TempDir())
 	folder := filepath.Join(home, "tasks", "Z")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -250,7 +248,7 @@ func TestResumeRejectsArgumentsWithAUsageError(t *testing.T) {
 
 func TestResumeOfAGoneWorktreeIsNotFound(t *testing.T) {
 	home := isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	// Recorded, but its folder was never made: as if it were deleted.
 	recordTask(t, home, "A")
 	codeErr(t, RunResume([]string{"A", "--no-attach"}), errs.NotFound, "the worktree of backend/A no longer exists")
@@ -292,7 +290,7 @@ func recordTaskOf(t *testing.T, home, name string, repos ...string) string {
 
 func TestRenameCollisionsListEveryOne(t *testing.T) {
 	home := isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	recordTask(t, home, "A")
 	recordTask(t, home, "B")
 	if err := os.MkdirAll(filepath.Join(home, "tasks", "B"), 0o755); err != nil {
@@ -316,14 +314,14 @@ func TestRenameCollisionsListEveryOne(t *testing.T) {
 
 func TestRenameToTheSameNameIsAConflict(t *testing.T) {
 	home := isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	recordTask(t, home, "A")
 	codeErr(t, RunRename([]string{"A", "A"}), errs.Conflict, "A is already called A")
 }
 
 func TestRenameOfAWorktreeIsUsage(t *testing.T) {
 	home := isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	recordTask(t, home, "A")
 	codeErr(t, RunRename([]string{"A/backend", "C"}), errs.Usage, "a task is renamed whole; wisp rename A <new> renames it")
 }
@@ -337,7 +335,7 @@ func TestSetupRejectsArgumentsWithAUsageError(t *testing.T) {
 
 func TestSetupWaitForATaskOfTwoIsUsage(t *testing.T) {
 	home := isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	recordTaskOf(t, home, "P", "backend", "frontend")
 	codeErr(t, RunSetup([]string{"--wait", "P"}), errs.Usage, "P has more than one worktree; name one, as P/backend")
 }
@@ -347,7 +345,7 @@ func TestSetupWaitForATaskOfTwoIsUsage(t *testing.T) {
 // nothing more to say.
 func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
 	home := isolatedState(t, `setup = ["false"]`)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	folder := recordTaskOf(t, home, "P", "backend", "frontend")
 	for _, r := range []string{"backend", "frontend"} {
 		if err := os.MkdirAll(filepath.Join(folder, r), 0o755); err != nil {
@@ -389,7 +387,7 @@ func TestMigrateRejectsArgumentsWithAUsageError(t *testing.T) {
 // developer's tmux server.
 func TestPickOutsideTmuxIsUsage(t *testing.T) {
 	isolatedState(t)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	t.Setenv("TMUX", "")
 	t.Setenv("WISP_TMUX_SOCKET", "")
 	t.Setenv("PATH", t.TempDir())

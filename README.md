@@ -348,7 +348,7 @@ A run is *interrupted* when it is running or undoing and its owner process has s
 
 A run that has just started is its command's from the start, so it never reads as interrupted while that command runs. A run handed off has no owner for the few milliseconds before `wisp _run` claims it, so for that moment it reads as interrupted.
 
-`wisp _run` refuses agents. Wisp starts it without `CLAUDECODE`, with the run's qid, and it runs the run as the caller stored with it, never as whoever runs it.
+`wisp _run` refuses agents, as its environment alone says (a `WISP_AGENT` token or `AI_AGENT`): when an agent's command hands it a run, it runs under that agent's processes. Wisp starts it without an agent's variables (`CLAUDECODE`, `AI_AGENT`, `WISP_AGENT`), with the run's qid, and it runs the run as the caller stored with it, never as whoever runs it. A run never stores `WISP_AGENT`.
 
 ## State
 
@@ -373,7 +373,7 @@ The `logs/` folder beside it holds `runs.log`, the output of workflow runs hande
 
 `wisp install-hooks` also installs a skill for agents, `~/.claude/skills/wisp/SKILL.md` (and updates it; it leaves a file that isn't wisp's alone). It tells an agent working in a task how to set the task's outcome line (`wisp about`), name its own conversation (`wisp title`, which wisp's UserPromptSubmit hook applies on your next message, replacing a `/rename`; the hook also reminds the agent to rename with your first message and after the task's goal changes), add a repo (`wisp add --repos`), start a separate task, mark its task ready to remove when its work is merged or abandoned (`wisp done`), and read wisp's setup, ports and database. `wisp install-hooks --remove` takes it out with the hooks.
 
-An agent (a command run with `CLAUDECODE=1`) acts on its own task and its sub tasks, all the way down, and on nothing else. Its task is the one its own process's tmux pane belongs to; an agent outside any wisp pane has none, so it may only start a new task. Every command that changes a task follows this table, wisp's internal ones included (`setup --run`, and the `_run` that finishes a run under its caller); wisp refuses the rest, and says to ask you:
+An agent acts on its own task and its sub tasks, all the way down, and on nothing else. A command is an agent's when it sends a token (`WISP_AGENT`), when `AI_AGENT` is set, or when Claude Code runs between it and its tmux pane's first process; `CLAUDECODE` alone is you (`caller.Decide`). A token that matches its agent names that agent; otherwise its task is the one its own process's tmux pane belongs to; an agent outside any wisp pane has none, so it may only start a new task. tmux's windows, the picker, prefix + N and resumed runs never get an agent's variables. Every command that changes a task follows this table, wisp's internal ones included (`setup --run`, and the `_run` that finishes a run under its caller); wisp refuses the rest, and says to ask you:
 
 | | Its own task | Its sub tasks | Anything else |
 | --- | --- | --- | --- |

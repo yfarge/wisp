@@ -165,8 +165,9 @@ func setupStateOf(st *sqlite.Store, w *task.Worktree) (setupruns.State, *setupru
 // runInWindow is the setup window's process. On success it returns and the
 // window closes; on failure it waits for r (retry) or q (close), and then
 // fails quietly: the window already shows why. The run must be name's.
-// wisp opens the window without CLAUDECODE; an agent that runs this itself
-// is checked against the run's task, as wisp setup is.
+// wisp opens the window without an agent's variables (actor.AgentVars);
+// an agent that runs this itself is checked against the run's task, as
+// wisp setup is.
 func runInWindow(id int64, name string) error {
 	st, err := openStore()
 	if err != nil {

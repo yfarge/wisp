@@ -2,7 +2,6 @@ package command
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"wisp/lib/common/qid"
@@ -149,18 +148,6 @@ func sessionTagOf(session string) string { return tmux.SessionOption(session, se
 // display id a tag set before migration 16 holds.
 func tagNames(tag string, taskID task.ID) bool {
 	return tag != "" && (tag == string(taskID) || tag == taskID.DisplayID())
-}
-
-// wsTagsOf reads a tmux pane's @ws_pane and its session's @ws_session as
-// tmux has them, in one call: each is "" outside wisp's panes and sessions,
-// and both are outside tmux.
-var wsTagsOf = func(tmuxPane string) (wsPane, wsSession string) {
-	out, err := tmux.DisplayMessage(tmuxPane, "#{"+paneTag+"}\t#{"+sessionTag+"}")
-	if err != nil {
-		return "", ""
-	}
-	wsPane, wsSession, _ = strings.Cut(out, "\t")
-	return wsPane, wsSession
 }
 
 // snapshotFormat is what captureSnapshots lists of each pane, its tags

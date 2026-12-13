@@ -501,7 +501,7 @@ exit 1
 --- stderr
 wisp: not in a tmux pane (no $TMUX_PANE); pass --pane
 === not found: title's pane
-$ wisp title x   [env: CLAUDECODE=1]
+$ wisp title x   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
@@ -555,49 +555,49 @@ exit 1
 --- stderr
 wisp: $HOME/worktrees/Z exists and isn't a task's folder
 === refused: migrate
-$ wisp migrate   [env: CLAUDECODE=1]
+$ wisp migrate   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
 wisp: agents can't migrate tasks: it moves every task's folders; ask the user
 === refused: import
-$ wisp import   [env: CLAUDECODE=1]
+$ wisp import   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
 wisp: agents can't import the old records: it adds records for the user's old worktrees; ask the user
 === refused: db restore
-$ wisp db restore   [env: CLAUDECODE=1]
+$ wisp db restore   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
 wisp: agents can't restore the database: it replaces every task's records; ask the user
 === refused: pick
-$ wisp pick   [env: CLAUDECODE=1]
+$ wisp pick   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
 wisp: agents can't use the picker: the picker switches the user's terminal; ask the user
 === refused: jump
-$ wisp jump   [env: CLAUDECODE=1]
+$ wisp jump   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
 wisp: agents can't jump to the agent waiting longest: it switches the user's terminal; ask the user
 === refused: install-hooks
-$ wisp install-hooks   [env: CLAUDECODE=1]
+$ wisp install-hooks   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
 wisp: agents can't install or remove wisp's hooks: it changes the user's Claude Code settings; ask the user
 === refused: force
-$ wisp remove P --force   [env: CLAUDECODE=1]
+$ wisp remove P --force   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
 wisp: agents can't force a remove: it throws away unsaved work; ask the user
 === refused: archive own scope
-$ wisp archive P   [env: CLAUDECODE=1]
+$ wisp archive P   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
@@ -706,7 +706,7 @@ exit 1
 --- stderr
 wisp: no workflow run nosuch
 === refused: workflow abandon
-$ wisp workflow cancel --abandon x   [env: CLAUDECODE=1]
+$ wisp workflow cancel --abandon x   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr
@@ -718,7 +718,7 @@ exit 1
 --- stderr
 usage: wisp _run <run id> [--detached]
 === refused: _run
-$ wisp _run x   [env: CLAUDECODE=1]
+$ wisp _run x   [env: AI_AGENT=claude-code]
 exit 1
 --- stdout
 --- stderr

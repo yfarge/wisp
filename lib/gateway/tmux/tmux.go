@@ -6,18 +6,21 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 )
 
 // command runs tmux. WISP_TMUX_SOCKET points it at a private server
 // (tmux -L), which is how the tests avoid touching your real sessions.
-// CLAUDECODE is left out of its environment: a server it starts keeps the
-// environment it started with and hands it to every window.
+// An agent's variables (actor.AgentVars) are left out of its environment:
+// a server it starts keeps the environment it started with and hands it to
+// every window.
 //
 // -u: without a UTF-8 locale (launchd, env -i, a run-shell hook), tmux
 // prints a format's tabs and non-ASCII characters as _, and every -F read
@@ -29,32 +32,34 @@ func command(args ...string) *exec.Cmd {
 	return cmd
 }
 
-// agentVar is what Claude Code sets in the shells it runs commands in. A
-// window wisp opens isn't one of them, even when an agent ran wisp.
-const agentVar = "CLAUDECODE"
-
+// withoutAgent is env less an agent's variables (actor.AgentVars). A
+// window wisp opens isn't the agent's, even when an agent ran wisp.
 func withoutAgent(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, agentVar+"=") {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(actor.AgentVars(), name) {
 			out = append(out, kv)
 		}
 	}
 	return out
 }
 
-// KeepAgentOut stops a session handing CLAUDECODE to the windows opened in
-// it from now on, as it would from a server started under Claude Code. It
-// reports whether the session's windows so far got it.
+// KeepAgentOut stops a session handing an agent's variables
+// (actor.AgentVars) to the windows opened in it from now on, as it would
+// from a server started under an agent. It reports whether the session's
+// windows so far got any of them.
 func KeepAgentOut(session string) (bool, error) {
 	had := false
-	if out, err := command("show-environment", "-t", SessionTarget(session), agentVar).Output(); err == nil {
-		had = strings.HasPrefix(string(out), agentVar+"=")
-	} else if out, err := command("show-environment", "-g", agentVar).Output(); err == nil {
-		had = strings.HasPrefix(string(out), agentVar+"=")
-	}
-	if err := run("set-environment", "-t", SessionTarget(session), "-r", agentVar); err != nil {
-		return had, err
+	for _, name := range actor.AgentVars() {
+		if out, err := command("show-environment", "-t", SessionTarget(session), name).Output(); err == nil {
+			had = had || strings.HasPrefix(string(out), name+"=")
+		} else if out, err := command("show-environment", "-g", name).Output(); err == nil {
+			had = had || strings.HasPrefix(string(out), name+"=")
+		}
+		if err := run("set-environment", "-t", SessionTarget(session), "-r", name); err != nil {
+			return had, err
+		}
 	}
 	return had, nil
 }

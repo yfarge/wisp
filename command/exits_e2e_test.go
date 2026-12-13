@@ -82,7 +82,7 @@ var exitCases = []exitCase{
 	{name: "not found: explain", args: []string{"explain", "nosuch"}},
 	{name: "not found: resume", args: []string{"resume", "nosuch"}},
 	{name: "not found: pane", args: []string{"pane", "status", "working"}}, // the sandbox has no TMUX_PANE
-	{name: "not found: title's pane", env: []string{"CLAUDECODE=1"}, args: []string{"title", "x"}},
+	{name: "not found: title's pane", env: asAgent(nil), args: []string{"title", "x"}},
 	{name: "usage: archive a worktree", args: []string{"archive", "P/backend"}},
 	{name: "usage: more than one worktree", args: []string{"setup", "--wait", "P"}},
 	{
@@ -103,15 +103,15 @@ var exitCases = []exitCase{
 		},
 		args: []string{"add", "Z", "--repos", "backend", "--no-attach"},
 	},
-	{name: "refused: migrate", env: []string{"CLAUDECODE=1"}, args: []string{"migrate"}},
-	{name: "refused: import", env: []string{"CLAUDECODE=1"}, args: []string{"import"}},
-	{name: "refused: db restore", env: []string{"CLAUDECODE=1"}, args: []string{"db", "restore"}},
-	{name: "refused: pick", env: []string{"CLAUDECODE=1"}, args: []string{"pick"}},
-	{name: "refused: jump", env: []string{"CLAUDECODE=1"}, args: []string{"jump"}},
-	{name: "refused: install-hooks", env: []string{"CLAUDECODE=1"}, args: []string{"install-hooks"}},
-	{name: "refused: force", env: []string{"CLAUDECODE=1"}, args: []string{"remove", "P", "--force"}},
+	{name: "refused: migrate", env: asAgent(nil), args: []string{"migrate"}},
+	{name: "refused: import", env: asAgent(nil), args: []string{"import"}},
+	{name: "refused: db restore", env: asAgent(nil), args: []string{"db", "restore"}},
+	{name: "refused: pick", env: asAgent(nil), args: []string{"pick"}},
+	{name: "refused: jump", env: asAgent(nil), args: []string{"jump"}},
+	{name: "refused: install-hooks", env: asAgent(nil), args: []string{"install-hooks"}},
+	{name: "refused: force", env: asAgent(nil), args: []string{"remove", "P", "--force"}},
 	// No pane, so the agent's scope is empty.
-	{name: "refused: archive own scope", env: []string{"CLAUDECODE=1"}, args: []string{"archive", "P"}},
+	{name: "refused: archive own scope", env: asAgent(nil), args: []string{"archive", "P"}},
 	{name: "hook: no pane", stdin: "{}", args: []string{"hook", "claude", "Stop"}},
 	{name: "router: not JSON", stdin: "not json", args: []string{"_hook", "PreToolUse"}},
 	{name: "pane register: no pane", args: []string{"pane", "register"}},
@@ -154,9 +154,9 @@ var exitCases = []exitCase{
 	// wisp workflow and _run (Decision 23).
 	{name: "usage workflow", args: []string{"workflow"}},
 	{name: "not found: run", args: []string{"workflow", "show", "nosuch"}},
-	{name: "refused: workflow abandon", env: []string{"CLAUDECODE=1"}, args: []string{"workflow", "cancel", "--abandon", "x"}},
+	{name: "refused: workflow abandon", env: asAgent(nil), args: []string{"workflow", "cancel", "--abandon", "x"}},
 	{name: "usage _run", args: []string{"_run"}},
-	{name: "refused: _run", env: []string{"CLAUDECODE=1"}, args: []string{"_run", "x"}},
+	{name: "refused: _run", env: asAgent(nil), args: []string{"_run", "x"}},
 	{name: "usage: _run's id", args: []string{"_run", "nosuch"}},
 	// The fixture configures no setup, so no setup run exists. With a
 	// second home whose config has one, wisp setup starts run 1 for

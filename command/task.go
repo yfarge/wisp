@@ -106,8 +106,9 @@ func windowOwner(name string, members []*task.Worktree) (*task.Worktree, string)
 
 // openWindows opens windows in a session, creating the session with the
 // first when it isn't running. Windows are addressed by id, since names
-// like backend:server read as targets. None of them gets CLAUDECODE: what
-// runs in them isn't the agent that may have run wisp.
+// like backend:server read as targets. None of them gets an agent's
+// variables (actor.AgentVars): what runs in them isn't the agent that may
+// have run wisp.
 func openWindows(session string, id task.ID, env map[string]string, specs []winSpec) error {
 	for i, s := range specs {
 		var out string
@@ -137,9 +138,9 @@ func openWindows(session string, id task.ID, env map[string]string, specs []winS
 	return nil
 }
 
-// keepAgentOut keeps CLAUDECODE out of a new session's windows; its first
-// pane, which started before that could be done, starts again in dir if
-// it got it.
+// keepAgentOut keeps an agent's variables (actor.AgentVars) out of a new
+// session's windows; its first pane, which started before that could be
+// done, starts again in dir if it got any.
 func keepAgentOut(session, firstPane, dir string) error {
 	had, err := tmux.KeepAgentOut(session)
 	if err != nil || !had {

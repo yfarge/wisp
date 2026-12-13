@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"wisp/lib/client"
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 	policycheck "wisp/lib/domain-platform-policy/check"
@@ -38,8 +39,10 @@ func RunPick(args []string) error {
 	}
 	if serve {
 		// prefix + s starts it, for you, even in a tmux server started
-		// under Claude Code; what it runs (remove, archive) is yours.
-		os.Unsetenv("CLAUDECODE")
+		// under an agent; what it runs (remove, archive) is yours.
+		for _, name := range actor.AgentVars() {
+			os.Unsetenv(name)
+		}
 	}
 	if err := refuseAgent(caller(), "picker", "open", policycheck.Facts{}); err != nil {
 		return err

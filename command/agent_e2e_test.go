@@ -3,19 +3,21 @@ package command
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/gateway/sqlite"
 )
 
-// These run wisp as Claude Code would run it for an agent: with
-// CLAUDECODE=1. An agent with a task of its own runs in its task's pane
+// These run wisp as Claude Code would run it for an agent: with AI_AGENT
+// set (agentEnv). An agent with a task of its own runs in its task's pane
 // (asAgentIn), as its task comes from the pane its process runs under.
 
 // asAgent runs wisp, from dir, as an agent that isn't in any pane.
 func (s *sandbox) asAgent(dir string, args ...string) (string, error) {
-	return s.wispWith([]string{"CLAUDECODE=1"}, dir, args...)
+	return s.wispWith(asAgent(nil), dir, args...)
 }
 
 // asAgentOf runs wisp as the agent in pane, from dir; pane "" is an agent
@@ -34,7 +36,7 @@ func TestAnAgentsAddNeverSwitchesTheClient(t *testing.T) {
 	socket := s.tmux("display-message", "-p", "#{socket_path}")
 
 	// As from a shell inside tmux, where wisp add would switch the client.
-	out, err := s.wispWith([]string{"CLAUDECODE=1", "TMUX=" + socket + ",1,0"}, s.path("src/backend"), "add", "feat")
+	out, err := s.wispWith(asAgent([]string{"TMUX=" + socket + ",1,0"}), s.path("src/backend"), "add", "feat")
 	if err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
@@ -165,7 +167,7 @@ func TestWindowsOpenedByAnAgentDontCountAsTheAgent(t *testing.T) {
 		// The agent's add starts tmux, which keeps the environment it
 		// started with.
 		{"a server the agent's add starts", func(s *sandbox) { s.tmux("kill-server") }},
-		{"a server started under Claude Code", func(s *sandbox) { s.tmux("set-environment", "-g", "CLAUDECODE", "1") }},
+		{"a server started under an agent", func(s *sandbox) { s.underAnAgentsServer() }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newSandbox(t, twoShells)
@@ -175,7 +177,7 @@ func TestWindowsOpenedByAnAgentDontCountAsTheAgent(t *testing.T) {
 				t.Fatalf("wisp add: %v\n%s", err, out)
 			}
 			// The session's first window and one opened in it after.
-			s.noClaudeCode("feat", "backend:terminal", "backend:logs")
+			s.noAgentVars("feat", "backend:terminal", "backend:logs")
 		})
 	}
 }
@@ -189,16 +191,26 @@ func TestResumedWindowsDontCountAsAnAgent(t *testing.T) {
 			t.Fatalf("wisp %v: %v\n%s", args, err, out)
 		}
 	}
-	s.tmux("set-environment", "-g", "CLAUDECODE", "1")
+	s.underAnAgentsServer()
 	if out, err := s.wisp(s.home, "resume", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	s.noClaudeCode("feat", "backend:terminal", "backend:logs")
+	s.noAgentVars("feat", "backend:terminal", "backend:logs")
 }
 
-// noClaudeCode checks that the shells in a session's windows have no
-// CLAUDECODE.
-func (s *sandbox) noClaudeCode(session string, windows ...string) {
+// underAnAgentsServer gives the sandbox's tmux server the environment of
+// one started under an agent: every one of actor.AgentVars, which it hands
+// to the windows opened in it.
+func (s *sandbox) underAnAgentsServer() {
+	s.t.Helper()
+	s.tmux("set-environment", "-g", "CLAUDECODE", "1")
+	s.tmux("set-environment", "-g", "AI_AGENT", "claude-code")
+	s.tmux("set-environment", "-g", "WISP_AGENT", "wa1.qid::agent:00000000-0000-7000-8000-000000000001.AAAAAAAAAAAAAAAAAAAAAA")
+}
+
+// noAgentVars checks that the shells in a session's windows have none of
+// an agent's variables (actor.AgentVars).
+func (s *sandbox) noAgentVars(session string, windows ...string) {
 	s.t.Helper()
 	for _, window := range windows {
 		file := s.path(session + "-" + strings.ReplaceAll(window, ":", "-") + ".env")
@@ -209,7 +221,8 @@ func (s *sandbox) noClaudeCode(session string, windows ...string) {
 			s.t.Fatal(err)
 		}
 		for _, line := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(line, "CLAUDECODE=") {
+			name, _, _ := strings.Cut(line, "=")
+			if slices.Contains(actor.AgentVars(), name) {
 				s.t.Errorf("%s has %s", window, line)
 			}
 		}
@@ -266,7 +279,7 @@ func TestYourArchiveDuringAnAgentsAddIsRefusedAsBusy(t *testing.T) {
 	// from outside tmux, so it would stop the session rather than switch
 	// a client.
 	s.write("src/frontend/.git/hooks/post-checkout", "#!/bin/sh\nif test -e $HOME/archive-now; then rm $HOME/archive-now; "+
-		"env -u CLAUDECODE -u TMUX -u TMUX_PANE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE "+s.bin+" archive feat >$HOME/archive.out 2>&1; "+
+		"env -u CLAUDECODE -u AI_AGENT -u TMUX -u TMUX_PANE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE "+s.bin+" archive feat >$HOME/archive.out 2>&1; "+
 		"echo $? >$HOME/archive.code; fi; true\n")
 	if err := os.Chmod(s.path("src/frontend/.git/hooks/post-checkout"), 0o755); err != nil {
 		t.Fatal(err)
