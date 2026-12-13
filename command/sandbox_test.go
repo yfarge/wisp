@@ -458,9 +458,6 @@ func (s *sandbox) asAgentOutlivingItsPane(pane, dir string, env []string, args .
 func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...string) (string, error) {
 	s.t.Helper()
 	s.startWispd()
-	n := agentRuns.Add(1)
-	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
-	channel := fmt.Sprintf("wisp-agent-%d", n)
 	words := []string{"env", agentEnv}
 	for _, w := range slices.Concat(env, []string{s.bin}, args) {
 		words = append(words, shellQuote(w))
@@ -469,13 +466,26 @@ func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...s
 	if dir != "" {
 		command = "cd " + shellQuote(dir) + " && " + command
 	}
+	return s.runTyped(pane, command, nohup, fmt.Sprint("wisp ", args))
+}
+
+// runTyped types command, a shell command line, into pane, to run in the
+// background with no input, and waits for it as agentRun says. what names
+// it in a failure. It doesn't start wispd: its callers do, when they want
+// it.
+func (s *sandbox) runTyped(pane, command string, nohup bool, what string) (string, error) {
+	s.t.Helper()
+	n := agentRuns.Add(1)
+	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
+	channel := fmt.Sprintf("wisp-agent-%d", n)
 	script := fmt.Sprintf("{ %s; } >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
 		command, shellQuote(outFile), shellQuote(codeFile), shellQuote(s.sock), channel)
 	run := "sh -c " + shellQuote(script) + " </dev/null >/dev/null 2>&1 &"
 	if nohup {
 		run = "nohup " + run
 	}
-	s.typeIn(pane, run)
+	s.tmux("send-keys", "-t", pane, "-l", run)
+	s.tmux("send-keys", "-t", pane, "Enter")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	wait := exec.CommandContext(ctx, "tmux", "-L", s.sock, "wait-for", channel)
@@ -488,7 +498,7 @@ func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...s
 			screen = "(capturing the pane: " + cerr.Error() + ")"
 		}
 		out, _ := os.ReadFile(outFile) // none when it never started
-		s.t.Fatalf("waiting for wisp %v in %s: %v\nthe pane shows:\n%s\nwisp's output so far:\n%s", args, pane, err, screen, out)
+		s.t.Fatalf("waiting for %s in %s: %v\nthe pane shows:\n%s\nits output so far:\n%s", what, pane, err, screen, out)
 	}
 	out, err := os.ReadFile(outFile)
 	if err != nil {

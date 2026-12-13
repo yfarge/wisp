@@ -1,6 +1,7 @@
 package command
 
 import (
+	"crypto/rand"
 	"maps"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
+	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/notify"
@@ -1029,4 +1031,51 @@ func TestPaneStatusOutsideAPaneIsNotFound(t *testing.T) {
 	isolatedState(t)
 	codeErr(t, RunPane([]string{"status", "working"}), errs.NotFound, "not in a tmux pane (no $TMUX_PANE); pass --pane")
 	codeErr(t, RunPane([]string{"set-resume", "--", "claude"}), errs.NotFound, "not in a tmux pane (no $TMUX_PANE); run set-resume from the agent's pane")
+}
+
+// Claude's env file gets one export WISP_AGENT= line, after what it holds:
+// wispd is asked only when the file has none, and a failure, or an answer
+// that isn't a token, writes nothing.
+func TestAppendClaudeTokenAsksOnlyWhenTheFileHasNone(t *testing.T) {
+	tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, before string
+		missing      bool
+		answer       string
+		answerErr    error
+		asks         bool
+		after        string
+		fails        bool
+	}{
+		{name: "no file yet", missing: true, answer: tok, asks: true, after: "export WISP_AGENT=" + tok + "\n"},
+		{name: "other lines", before: "export A=1\nexport B=2", answer: tok, asks: true, after: "export A=1\nexport B=2\nexport WISP_AGENT=" + tok + "\n"},
+		{name: "a token already", before: "export A=1\nexport WISP_AGENT=wa1.x.y\n", asks: false, after: "export A=1\nexport WISP_AGENT=wa1.x.y\n"},
+		{name: "wispd fails", before: "export A=1\n", answerErr: errs.New(errs.Conflict, "agent x already holds a token"), asks: true, after: "export A=1\n", fails: true},
+		{name: "not a token", before: "", answer: "x; touch y", asks: true, after: "", fails: true},
+	} {
+		file := filepath.Join(t.TempDir(), "claude-env.sh")
+		if !c.missing {
+			if err := os.WriteFile(file, []byte(c.before), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		asked := false
+		err := appendClaudeToken(file, func() (string, error) { asked = true; return c.answer, c.answerErr })
+		if asked != c.asks || (err != nil) != c.fails {
+			t.Errorf("%s: asked %v, err %v; want asked %v, fails %v", c.name, asked, err, c.asks, c.fails)
+		}
+		if err != nil && strings.Contains(err.Error(), c.answer) && c.answer != "" {
+			t.Errorf("%s: the error %q holds wispd's answer", c.name, err)
+		}
+		got, rerr := os.ReadFile(file)
+		if rerr != nil {
+			t.Errorf("%s: %v", c.name, rerr)
+		}
+		if string(got) != c.after {
+			t.Errorf("%s: Claude's env file is %q, want %q", c.name, got, c.after)
+		}
+	}
 }

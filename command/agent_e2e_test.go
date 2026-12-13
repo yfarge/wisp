@@ -10,7 +10,9 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
+	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 // These run wisp as Claude Code would run it for an agent: with AI_AGENT
@@ -510,7 +512,14 @@ func (s *sandbox) tokenIn(file, tmuxPane string) string {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	tok := string(b)
+	return s.paneToken(string(b), tmuxPane)
+}
+
+// paneToken checks that tok is a token of the pane's open agent: it names
+// that agent, matches its stored hash, and caller.Decide takes it for
+// that agent, in the pane's task. It gives tok.
+func (s *sandbox) paneToken(tok, tmuxPane string) string {
+	s.t.Helper()
 	id, _, ok := agentcaller.Parse(tok)
 	if !ok {
 		s.t.Fatalf("the command's WISP_AGENT is %q, want a token", tok)
@@ -525,7 +534,59 @@ func (s *sandbox) tokenIn(file, tmuxPane string) string {
 	if err != nil || !found || !row.HasToken || !agentcaller.ClaimOf(tok).Matches(row.TokenHash) {
 		s.t.Fatalf("agent %s = %+v, %v, %v: want its stored hash to match the token", id, row, found, err)
 	}
+	if a := s.decideToken(tok); a.Kind != actor.Agent || a.AgentID != id || a.TaskID == "" {
+		s.t.Fatalf("the token decides %+v, want agent %s in its pane's task", a, id)
+	}
 	return tok
+}
+
+// decideToken is who caller.Decide takes a caller that sends tok for.
+func (s *sandbox) decideToken(tok string) actor.Actor {
+	s.t.Helper()
+	st := s.store()
+	defer st.Close()
+	unread := func() error { return fmt.Errorf("a token's caller needs no ps or tmux") }
+	a, err := agentcaller.Decide(agentcaller.Evidence{
+		Token: agentcaller.ClaimOf(tok),
+		Procs: func() ([]snapshot.Proc, error) { return nil, unread() },
+		Panes: func() ([]tmux.Pane, error) { return nil, unread() },
+	}, storeLookups(st))
+	if err != nil {
+		s.t.Fatalf("deciding a token's caller: %v", err)
+	}
+	return a
+}
+
+// tokenStaysOut checks that a token's secret reached none of: the pane's
+// shell, tmux's environment (global, and each session's), wisp.db and its
+// WAL, wispd's log and hook.log. Its check of the shell types into the
+// pane, so wispd runs after it.
+func (s *sandbox) tokenStaysOut(tmuxPane, secret string, sessions ...string) {
+	s.t.Helper()
+	shell := s.path(fmt.Sprintf("shell-%d", agentRuns.Add(1)))
+	s.typeIn(tmuxPane, `printf %s "${WISP_AGENT-unset}" > `+shellQuote(shell)+`.tmp && mv `+shellQuote(shell)+`.tmp `+shellQuote(shell))
+	s.waitFor("the pane's shell", func() bool { return exists(shell) })
+	if b, _ := os.ReadFile(shell); string(b) != "unset" {
+		s.t.Errorf("the pane's shell has WISP_AGENT=%q", b)
+	}
+	envs := [][]string{{"show-environment", "-g"}}
+	for _, name := range sessions {
+		envs = append(envs, []string{"show-environment", "-t", name})
+	}
+	for _, args := range envs {
+		// -WISP_AGENT marks it removed (tmux.KeepAgentOut).
+		if env := s.tmux(args...); slices.ContainsFunc(strings.Split(env, "\n"), func(l string) bool { return strings.HasPrefix(l, "WISP_AGENT=") }) || strings.Contains(env, secret) {
+			s.t.Errorf("tmux %v holds the token:\n%s", args, env)
+		}
+	}
+	for _, f := range []string{"state/wisp/wisp.db", "state/wisp/wisp.db-wal", "state/wisp/logs/hook.log"} {
+		if b, _ := os.ReadFile(s.path(f)); strings.Contains(string(b), secret) {
+			s.t.Errorf("%s holds the token's secret", f)
+		}
+	}
+	if s.wispd != nil && strings.Contains(s.wispd.stderr.String(), secret) {
+		s.t.Error("wispd's log holds the token's secret")
+	}
 }
 
 // In a wisp task's pane, wisp agent claude -- runs the command in its
@@ -554,31 +615,12 @@ func TestTheTokenStaysOutOfThePanesShell(t *testing.T) {
 		t.Fatal("the agent's add didn't run")
 	}
 
-	shell := s.path("shell")
-	s.typeIn(pane, `printf %s "${WISP_AGENT-unset}" > `+shellQuote(shell)+`.tmp && mv `+shellQuote(shell)+`.tmp `+shellQuote(shell))
-	s.waitFor("the pane's shell", func() bool { return exists(shell) })
-	if b, _ := os.ReadFile(shell); string(b) != "unset" {
-		t.Errorf("the pane's shell has WISP_AGENT=%q", b)
-	}
-	for _, args := range [][]string{{"show-environment", "-g"}, {"show-environment", "-t", "feat"}, {"show-environment", "-t", "feat-sub"}} {
-		// -WISP_AGENT marks it removed (tmux.KeepAgentOut).
-		if env := s.tmux(args...); slices.ContainsFunc(strings.Split(env, "\n"), func(l string) bool { return strings.HasPrefix(l, "WISP_AGENT=") }) || strings.Contains(env, secret) {
-			t.Errorf("tmux %v holds the token:\n%s", args, env)
-		}
-	}
+	s.tokenStaysOut(pane, secret, "feat", "feat-sub")
 	if n := s.query("SELECT count(*) FROM workflow_run WHERE env LIKE '%" + secret + "%' OR env LIKE '%WISP_AGENT%'"); n != "0" {
 		t.Errorf("%s runs store the token, want none", n)
 	}
 	if n := s.query("SELECT count(*) FROM workflow_run"); n == "0" {
 		t.Error("no run was stored: the check above checked nothing")
-	}
-	for _, f := range []string{"state/wisp/wisp.db", "state/wisp/wisp.db-wal"} {
-		if b, _ := os.ReadFile(s.path(f)); strings.Contains(string(b), secret) {
-			t.Errorf("%s holds the token's secret", f)
-		}
-	}
-	if strings.Contains(s.wispd.stderr.String(), secret) {
-		t.Error("wispd's log holds the token's secret")
 	}
 }
 
@@ -631,14 +673,173 @@ func TestAgentOutsideAWispPaneOrAsAnAgentStartsWithoutAToken(t *testing.T) {
 	}
 }
 
-// A Claude wisp agent started reports its own SessionStart, startup:
-// the agent wispd started for it goes on, and its token still matches.
+// A Claude wisp agent started reports its own SessionStart: the agent
+// wispd started for it goes on, and its token still matches, whatever
+// Claude's source. Here a startup, then a /resume of a conversation whose
+// agent has ended, which would otherwise reopen that agent.
 func TestAWrappedStartIsOneAgent(t *testing.T) {
 	s, pane := inAgentPane(t)
-	out, payload := s.path("out"), s.path("session-start.json")
-	s.write("session-start.json", `{"session_id":"C","transcript_path":"`+s.path("c.jsonl")+`","cwd":"`+s.path("worktrees/feat/backend")+`","source":"startup"}`)
-	s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellQuote(out)+` && `+shellQuote(s.bin)+` hook claude SessionStart < `+shellQuote(payload))
+	s.claudeHook(pane, "SessionStart", `"source":"startup"`)         // a Claude you started, in conversation C
+	s.claudeHook(pane, "SessionEnd", `"reason":"prompt_input_exit"`) // it quits: its agent ends
+	out := s.path("out")
+	script := `printf %s "$WISP_AGENT" > ` + shellQuote(out)
+	for _, c := range []struct{ name, fields string }{
+		{"startup.json", `"session_id":"D","source":"startup"`},
+		{"resume.json", `"session_id":"C","source":"resume"`},
+	} {
+		s.write(c.name, `{`+c.fields+`,"transcript_path":"`+s.path("c.jsonl")+`","cwd":"`+s.path("worktrees/feat/backend")+`"}`)
+		script += ` && ` + shellQuote(s.bin) + ` hook claude SessionStart < ` + shellQuote(s.path(c.name))
+	}
+	s.wrapped(pane, script)
 	s.tokenIn(out, pane)
+}
+
+// sessionStartIn runs wisp's SessionStart hook for a Claude you started
+// in pane, as Claude Code runs it: typed into the pane's shell, so it runs
+// under the pane's processes, with agentEnv, Claude's env file in
+// CLAUDE_ENV_FILE ("" for none), env's VAR=value pairs, and a payload of
+// fields (its session_id and source) on its input. It gives the hook's
+// output, and an error when it exits non-zero. It doesn't start wispd: a
+// test that wants it calls s.startWispd first (F23).
+func (s *sandbox) sessionStartIn(pane, envFile, fields string, env ...string) (string, error) {
+	s.t.Helper()
+	name := fmt.Sprintf("session-start-%d.json", agentRuns.Add(1))
+	s.write(name, `{`+fields+`,"transcript_path":"`+s.path("c.jsonl")+`","cwd":"`+s.path("worktrees/feat/backend")+`"}`)
+	words := []string{"env", agentEnv}
+	if envFile != "" {
+		words = append(words, shellQuote("CLAUDE_ENV_FILE="+envFile))
+	}
+	for _, w := range append(env, s.bin, "hook", "claude", "SessionStart") {
+		words = append(words, shellQuote(w))
+	}
+	return s.runTyped(pane, strings.Join(words, " ")+" < "+shellQuote(s.path(name)), false, "SessionStart")
+}
+
+// envTokens are the tokens Claude's env file exports as WISP_AGENT, one
+// for each line that does.
+func envTokens(t *testing.T, file string) []string {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	var toks []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if tok, ok := strings.CutPrefix(line, "export WISP_AGENT="); ok {
+			toks = append(toks, tok)
+		}
+	}
+	return toks
+}
+
+// oneToken is the one token Claude's env file exports; it fails the test
+// when there isn't exactly one.
+func oneToken(t *testing.T, file string) string {
+	t.Helper()
+	toks := envTokens(t, file)
+	if len(toks) != 1 {
+		b, _ := os.ReadFile(file)
+		t.Fatalf("Claude's env file exports WISP_AGENT %d times, want once:\n%s", len(toks), b)
+	}
+	return toks[0]
+}
+
+// A Claude you start yourself in a wisp task's pane gets its pane's
+// agent's token at SessionStart, in Claude's env file, which Claude Code
+// sources for its Bash tool: one export WISP_AGENT= line. A /clear sees
+// the same file (Claude Code's hooks get Claude's environment, not the
+// file's exports) and adds or replaces nothing; nor does a Claude that
+// holds a token already. The token goes nowhere else.
+func TestSessionStartWritesTheTokenToClaudesEnvFile(t *testing.T) {
+	s, pane := inAgentPane(t)
+	s.startWispd() // the hook is typed into the pane (F23)
+	envFile := s.path("claude-env.sh")
+	if out, err := s.sessionStartIn(pane, envFile, `"session_id":"A","source":"startup"`); err != nil {
+		t.Fatalf("SessionStart: %v\n%s", err, out)
+	}
+	tok := s.paneToken(oneToken(t, envFile), pane)
+	before, _ := os.ReadFile(envFile)
+
+	if out, err := s.sessionStartIn(pane, envFile, `"session_id":"B","source":"clear"`); err != nil {
+		t.Fatalf("SessionStart after /clear: %v\n%s", err, out)
+	}
+	if after, _ := os.ReadFile(envFile); string(after) != string(before) {
+		t.Errorf("after /clear, Claude's env file is\n%s\nwant it as it was:\n%s", after, before)
+	}
+	s.paneToken(tok, pane)
+
+	held := s.path("claude-env-held.sh")
+	if out, err := s.sessionStartIn(pane, held, `"session_id":"B","source":"clear"`, "WISP_AGENT="+tok); err != nil {
+		t.Fatalf("SessionStart of a Claude holding a token: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(held); len(b) != 0 {
+		t.Errorf("a Claude holding a token got an env file of\n%s\nwant nothing", b)
+	}
+	s.paneToken(tok, pane)
+
+	_, secret, _ := agentcaller.Parse(tok)
+	s.tokenStaysOut(pane, secret, "feat")
+}
+
+// With wispd down, SessionStart still records the pane's agent and exits
+// 0, and writes no token. The next SessionStart with wispd up writes one.
+func TestSessionStartWithWispdDownWritesNoToken(t *testing.T) {
+	s, pane := inAgentPane(t)
+	s.stopWispd()
+	envFile := s.path("claude-env.sh")
+	if out, err := s.sessionStartIn(pane, envFile, `"session_id":"A","source":"startup"`); err != nil {
+		t.Fatalf("SessionStart with wispd down: %v, want exit 0\n%s", err, out)
+	}
+	if toks := envTokens(t, envFile); len(toks) != 0 {
+		t.Errorf("with wispd down, Claude's env file exports WISP_AGENT=%v, want no token", toks)
+	}
+	if s.agentColumn(pane, "id") == "" {
+		t.Error("with wispd down, SessionStart recorded no agent for the pane")
+	}
+	if b, _ := os.ReadFile(s.path("state/wisp/logs/hook.log")); !strings.Contains(string(b), "giving Claude its wisp token: ") {
+		t.Errorf("hook.log doesn't say why Claude has no token:\n%s", b)
+	}
+
+	s.startWispd()
+	if out, err := s.sessionStartIn(pane, envFile, `"session_id":"A","source":"clear"`); err != nil {
+		t.Fatalf("SessionStart with wispd up: %v\n%s", err, out)
+	}
+	s.paneToken(oneToken(t, envFile), pane)
+}
+
+// A /resume of a conversation whose agent has ended reopens that agent,
+// which holds no token: the one it held stays dead. The SessionStart
+// that reopens it writes it a new one.
+func TestAResumedAgentGetsANewTokenAtSessionStart(t *testing.T) {
+	s, pane := inAgentPane(t)
+	s.startWispd() // the hook is typed into the pane (F23)
+	first := s.path("claude-env-a.sh")
+	if out, err := s.sessionStartIn(pane, first, `"session_id":"A","source":"startup"`); err != nil {
+		t.Fatalf("SessionStart of A: %v\n%s", err, out)
+	}
+	old := s.paneToken(oneToken(t, first), pane)
+	s.claudeHook(pane, "SessionEnd", `"reason":"prompt_input_exit"`) // A's Claude quits: its agent ends
+
+	second := s.path("claude-env-b.sh")
+	if out, err := s.sessionStartIn(pane, second, `"session_id":"B","source":"startup"`); err != nil {
+		t.Fatalf("SessionStart of B: %v\n%s", err, out)
+	}
+	b := s.paneToken(oneToken(t, second), pane)
+
+	resumed := s.path("claude-env-a-resumed.sh")
+	if out, err := s.sessionStartIn(pane, resumed, `"session_id":"A","source":"resume"`); err != nil {
+		t.Fatalf("SessionStart of A's resume: %v\n%s", err, out)
+	}
+	tok := s.paneToken(oneToken(t, resumed), pane)
+	oldID, _, _ := agentcaller.Parse(old)
+	if id, _, _ := agentcaller.Parse(tok); id != oldID || tok == old {
+		t.Errorf("the resume's token is for %s, want a new one for A's agent, %s", id, oldID)
+	}
+	for name, dead := range map[string]string{"A's old token": old, "B's token": b} {
+		if a := s.decideToken(dead); a.Kind != actor.Agent || a.AgentID != "" || a.TaskID != "" {
+			t.Errorf("%s decides %+v, want an agent with no task", name, a)
+		}
+	}
 }
 
 // A command whose program wisp agent can't find, such as a function the
