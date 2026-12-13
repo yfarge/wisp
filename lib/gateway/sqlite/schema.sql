@@ -22,7 +22,7 @@ CREATE TABLE conversation (
   PRIMARY KEY (agent_id, session_id));
 
 CREATE TABLE "event" (
-  id            TEXT PRIMARY KEY,        -- qid::event:<uuidv7>
+  id            TEXT NOT NULL PRIMARY KEY CHECK (id GLOB 'qid::event:*'),
   seq           INTEGER NOT NULL UNIQUE, -- commit order
   type          TEXT NOT NULL,
   schema        INTEGER NOT NULL DEFAULT 1,
@@ -33,7 +33,7 @@ CREATE TABLE "event" (
 );
 
 CREATE TABLE event_consumer (
-  consumer      TEXT PRIMARY KEY,
+  consumer      TEXT NOT NULL PRIMARY KEY,
   last_event_id TEXT,
   last_seq      INTEGER NOT NULL DEFAULT 0,
   failing_since TEXT,
@@ -41,7 +41,7 @@ CREATE TABLE event_consumer (
 );
 
 CREATE TABLE hook_inbox (
-  id         TEXT PRIMARY KEY,
+  id         TEXT NOT NULL PRIMARY KEY, -- the envelope's UUIDv7, not a qid
   harness    TEXT NOT NULL,
   applied_at TEXT NOT NULL
 );

@@ -3289,12 +3289,12 @@ func TestMigration22Schema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	wantColumns(t, st.DB, "event", []string{"id|TEXT|0||1", "seq|INTEGER|1||0", "type|TEXT|1||0",
+	wantColumns(t, st.DB, "event", []string{"id|TEXT|1||1", "seq|INTEGER|1||0", "type|TEXT|1||0",
 		"schema|INTEGER|1|1|0", "partition_key|TEXT|1|''|0", "payload|TEXT|1|'{}'|0", "produced_at|TEXT|1||0",
 		"source|TEXT|1|'{}'|0"})
-	wantColumns(t, st.DB, "event_consumer", []string{"consumer|TEXT|0||1", "last_event_id|TEXT|0||0",
+	wantColumns(t, st.DB, "event_consumer", []string{"consumer|TEXT|1||1", "last_event_id|TEXT|0||0",
 		"last_seq|INTEGER|1|0|0", "failing_since|TEXT|0||0", "error|TEXT|0||0"})
-	wantColumns(t, st.DB, "hook_inbox", []string{"id|TEXT|0||1", "harness|TEXT|1||0", "applied_at|TEXT|1||0"})
+	wantColumns(t, st.DB, "hook_inbox", []string{"id|TEXT|1||1", "harness|TEXT|1||0", "applied_at|TEXT|1||0"})
 	for _, index := range []string{"event_type", "event_partition"} {
 		var n int
 		if err := st.DB.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?", index).Scan(&n); err != nil || n != 1 {
@@ -3306,4 +3306,29 @@ func TestMigration22Schema(t *testing.T) {
 	if _, err := st.DB.Exec(`INSERT INTO event (id, seq, type, produced_at) VALUES ('qid::event:b', 1, 'x', 'now')`); err == nil {
 		t.Error("two events took seq 1")
 	}
+}
+
+// Each new table's key is never NULL, and an event's id is an event's
+// qid, as pane's and workflow_run's ids are theirs.
+func TestMigration22RefusesAMissingOrMalformedKey(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, q := range []string{
+		`INSERT INTO event (id, seq, type, produced_at) VALUES (NULL, 1, 'x', 'now')`,
+		`INSERT INTO event (id, seq, type, produced_at) VALUES ('qid::task:a', 2, 'x', 'now')`,
+		`INSERT INTO event (id, seq, type, produced_at) VALUES ('17', 3, 'x', 'now')`,
+		`INSERT INTO event_consumer (consumer) VALUES (NULL)`,
+		`INSERT INTO hook_inbox (id, harness, applied_at) VALUES (NULL, 'claude', 'now')`,
+	} {
+		if _, err := st.DB.Exec(q); err == nil {
+			t.Errorf("%s succeeded, want it refused", q)
+		}
+	}
+	execAll(t, st,
+		`INSERT INTO event (id, seq, type, produced_at) VALUES ('qid::event:a', 1, 'x', 'now')`,
+		`INSERT INTO event_consumer (consumer) VALUES ('status/notify')`,
+		`INSERT INTO hook_inbox (id, harness, applied_at) VALUES ('0193b1c2-0000-7000-8000-000000000001', 'claude', 'now')`)
 }

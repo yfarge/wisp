@@ -965,10 +965,11 @@ CREATE UNIQUE INDEX agent_token_hash ON agent(token_hash) WHERE token_hash IS NO
 --   produced_at: the old at, unchanged.
 --   source: the actor's kind, task and pane, and the run, with the agent
 --     open in the actor's pane at the time when the actor was an agent.
--- json_patch drops null members, so a key with no value is left out of
--- payload and source.
+-- json_patch drops null members: a key with no value is left out of
+-- payload and source, and in payload it also removes a detail key of the
+-- same name (a detail's "repo" goes when the row's repo is NULL).
 CREATE TABLE event_new (
-  id            TEXT PRIMARY KEY,        -- qid::event:<uuidv7>
+  id            TEXT NOT NULL PRIMARY KEY CHECK (id GLOB 'qid::event:*'),
   seq           INTEGER NOT NULL UNIQUE, -- commit order
   type          TEXT NOT NULL,
   schema        INTEGER NOT NULL DEFAULT 1,
@@ -999,7 +1000,7 @@ CREATE INDEX event_partition ON event(partition_key, seq);
 
 -- Each consumer's place in the log (Decision 18).
 CREATE TABLE event_consumer (
-  consumer      TEXT PRIMARY KEY,
+  consumer      TEXT NOT NULL PRIMARY KEY,
   last_event_id TEXT,
   last_seq      INTEGER NOT NULL DEFAULT 0,
   failing_since TEXT,
@@ -1009,7 +1010,7 @@ CREATE TABLE event_consumer (
 -- The ids of the hook envelopes wispd has applied, so a spooled copy of
 -- one applies once (Decision 19).
 CREATE TABLE hook_inbox (
-  id         TEXT PRIMARY KEY,
+  id         TEXT NOT NULL PRIMARY KEY, -- the envelope's UUIDv7, not a qid
   harness    TEXT NOT NULL,
   applied_at TEXT NOT NULL
 );
