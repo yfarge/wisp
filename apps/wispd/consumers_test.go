@@ -14,6 +14,7 @@ import (
 	"wisp/lib/client/clienttest"
 	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-events/log"
+	"wisp/lib/domain-status/status"
 	gwnotify "wisp/lib/gateway/notify"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
@@ -153,8 +154,8 @@ func TestAProductionBuildIgnoresWISP_TEST_CHORES(t *testing.T) {
 	if opts.ManualChores {
 		t.Error("ManualChores is set in a production build")
 	}
-	if opts.DispatchEvery != time.Second || opts.StatusEvery != 5*time.Second || opts.NotifyEvery != 250*time.Millisecond {
-		t.Errorf("DispatchEvery, StatusEvery, NotifyEvery = %v, %v, %v; want 1s, 5s, 250ms", opts.DispatchEvery, opts.StatusEvery, opts.NotifyEvery)
+	if opts.DispatchEvery != time.Second || opts.StatusEvery != 5*time.Second || opts.NotifyEvery != 250*time.Millisecond || opts.EventsEvery != time.Hour {
+		t.Errorf("DispatchEvery, StatusEvery, NotifyEvery, EventsEvery = %v, %v, %v, %v; want 1s, 5s, 250ms, 1h", opts.DispatchEvery, opts.StatusEvery, opts.NotifyEvery, opts.EventsEvery)
 	}
 
 	// Nor does it serve the test routes.
@@ -260,5 +261,59 @@ func TestTheNoteConsumersKeepTheirNames(t *testing.T) {
 	}
 	if got := noteConsumers(Options{}.withDefaults()); len(got) != 0 {
 		t.Errorf("with no notifier: %d consumers, want none", len(got))
+	}
+}
+
+// wispd runs the events chore at its start, then hourly. Only the
+// consumers it runs hold pruning back: the row a renamed consumer left,
+// at its old place, doesn't (F24). ManualChores turns it off.
+func TestRunPrunesAgentActivityForTheConsumersItRuns(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		p := clienttest.Paths(t)
+		at := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+		st, err := sqlite.Open(p.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, typ := range []string{status.Changed, status.Changed, happened} {
+			if _, err := log.Append(st.DB, typ, map[string]string{}, log.Source{Kind: "agent"}, at.Add(-8*24*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := st.DB.Exec(`INSERT INTO event_consumer (consumer, last_seq) VALUES ('renamed', 0)`); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		opts := options(t, p)
+		opts.Now = func() time.Time { return at }
+		opts.EventsEvery, opts.ManualChores = time.Hour, manual
+		opts.Consumers = []consumer.Consumer{{Name: "test", Types: []string{happened}, Handle: (&handled{}).handle}}
+		r := start(t, opts)
+		changes := func() int {
+			st, err := sqlite.OpenCurrent(p.DB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			var n int
+			if err := st.DB.QueryRow(`SELECT COUNT(*) FROM event WHERE type = ?`, status.Changed).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		if !manual {
+			eventually(t, "the week-old status changes weren't pruned", func() bool { return changes() == 0 })
+			continue
+		}
+		time.Sleep(5 * tick)
+		r.cancel()
+		if err := r.result(t); err != nil {
+			t.Fatal(err)
+		}
+		if n := changes(); n != 2 {
+			t.Errorf("manual chores: %d status changes left, want both", n)
+		}
 	}
 }

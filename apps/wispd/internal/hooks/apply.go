@@ -30,8 +30,9 @@ import (
 )
 
 // MaxAge is how old an envelope may be and still apply: the inbox keeps
-// an id that long, so an older one can't be told from one applied.
-const MaxAge = 7 * 24 * time.Hour
+// an id that long (turn.InboxKeep), so an older one can't be told from one
+// applied.
+const MaxAge = turn.InboxKeep
 
 // Deps are what applying a hook reads and starts.
 type Deps struct {

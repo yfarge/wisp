@@ -10,4 +10,9 @@ SELECT EXISTS (SELECT 1 FROM hook_inbox WHERE id = sqlc.arg(id));
 INSERT INTO hook_inbox (id, harness, applied_at) VALUES (sqlc.arg(id), sqlc.arg(harness), sqlc.arg(applied_at))
 ON CONFLICT (id) DO NOTHING;
 
+-- The ids applied before `before`: an envelope that old is dropped
+-- unapplied, so its id tells no copy apart.
+-- name: ForgetInbox :execrows
+DELETE FROM hook_inbox WHERE applied_at < sqlc.arg(before);
+
 -- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

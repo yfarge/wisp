@@ -401,3 +401,28 @@ func retryAfter(n int) time.Duration {
 	}
 	return 30 * time.Second
 }
+
+// Names are the dispatcher's consumers' names, in the order it was given
+// them.
+func (d *Dispatcher) Names() []string {
+	out := make([]string, len(d.cs))
+	for i, s := range d.cs {
+		out[i] = s.c.Name
+	}
+	return out
+}
+
+// Passed is the place every named consumer that has one has passed: the
+// lowest of their stored places. ok is false when none of them has a
+// place, and then nothing holds the log back: a consumer placed later
+// starts at the end.
+func Passed(q sqlite.DBTX, names []string) (seq int64, ok bool, err error) {
+	if len(names) == 0 {
+		return 0, false, nil
+	}
+	row, err := db.New(q).LowestPlace(context.Background(), names)
+	if err != nil {
+		return 0, false, err
+	}
+	return row.Lowest, row.Placed > 0, nil
+}

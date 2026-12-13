@@ -32,4 +32,11 @@ WHERE true
 ON CONFLICT (consumer) DO UPDATE SET failing_since = coalesce(event_consumer.failing_since, excluded.failing_since),
   error = excluded.error;
 
+-- The lowest place among the named consumers that have one: every event
+-- at or below it they have all passed. placed is how many have one; with
+-- none, lowest is 0 and means nothing.
+-- name: LowestPlace :one
+SELECT CAST(coalesce(MIN(last_seq), 0) AS INTEGER) AS lowest, COUNT(*) AS placed FROM event_consumer
+WHERE consumer IN (sqlc.slice(names));
+
 -- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

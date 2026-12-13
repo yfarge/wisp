@@ -11,5 +11,6 @@
 // it. One that fails is tried again after 1 s, 5 s, then every 30 s, logs
 // each new error once, keeps its failure in event_consumer until it moves
 // on, and blocks only itself. Failing lists the failing ones for wisp
-// doctor.
+// doctor. Passed is the place every named consumer has passed, which
+// wispd's events chore prunes up to.
 package consumer

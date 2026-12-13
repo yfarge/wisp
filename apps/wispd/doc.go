@@ -24,8 +24,12 @@
 // Its chores (internal/chores) run on their own timers: the status check
 // every 5 s (report.Check, the snapshots, forgetting the resume command of
 // an agent that exited), which reads tmux, ps and `claude agents --json`
-// with no transaction open; and the notify chore every 250 ms, which
-// records notification.requested for the notes due (notify.Deliver). In a
+// with no transaction open; the notify chore every 250 ms, which records
+// notification.requested for the notes due (notify.Deliver); and the
+// events chore at start and hourly, which deletes the agent activity
+// (status.changed, turn.started, turn.ended, notification.requested) more
+// than a week old that every consumer wispd runs has passed, never the
+// newest event, and the hook inbox's ids more than a week old. In a
 // test build, WISP_TEST_CHORES=manual turns the dispatcher's and the
 // chores' timers off, and POST /v1/test/chores/status and
 // /v1/test/chores/notify run a chore once; a production build ignores

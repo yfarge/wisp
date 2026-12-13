@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const consumerPlace = `-- name: ConsumerPlace :one
@@ -28,6 +29,36 @@ func (q *Queries) ConsumerPlace(ctx context.Context, consumer string) (EventCons
 		&i.FailingSince,
 		&i.Error,
 	)
+	return i, err
+}
+
+const lowestPlace = `-- name: LowestPlace :one
+SELECT CAST(coalesce(MIN(last_seq), 0) AS INTEGER) AS lowest, COUNT(*) AS placed FROM event_consumer
+WHERE consumer IN (/*SLICE:names*/?)
+`
+
+type LowestPlaceRow struct {
+	Lowest int64
+	Placed int64
+}
+
+// The lowest place among the named consumers that have one: every event
+// at or below it they have all passed. placed is how many have one; with
+// none, lowest is 0 and means nothing.
+func (q *Queries) LowestPlace(ctx context.Context, names []string) (LowestPlaceRow, error) {
+	query := lowestPlace
+	var queryParams []interface{}
+	if len(names) > 0 {
+		for _, v := range names {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:names*/?", strings.Repeat(",?", len(names))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:names*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var i LowestPlaceRow
+	err := row.Scan(&i.Lowest, &i.Placed)
 	return i, err
 }
 

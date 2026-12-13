@@ -30,6 +30,20 @@ func (q *Queries) AddToInbox(ctx context.Context, arg AddToInboxParams) (int64, 
 	return result.RowsAffected()
 }
 
+const forgetInbox = `-- name: ForgetInbox :execrows
+DELETE FROM hook_inbox WHERE applied_at < ?1
+`
+
+// The ids applied before `before`: an envelope that old is dropped
+// unapplied, so its id tells no copy apart.
+func (q *Queries) ForgetInbox(ctx context.Context, before string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, forgetInbox, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const inInbox = `-- name: InInbox :one
 
 SELECT EXISTS (SELECT 1 FROM hook_inbox WHERE id = ?1)

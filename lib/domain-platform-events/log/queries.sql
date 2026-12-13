@@ -23,4 +23,14 @@ WHERE (type = sqlc.narg(type) OR sqlc.narg(type) IS NULL)
   AND (json_extract(payload, '$.task_id') = CAST(sqlc.narg(task_id) AS TEXT) OR sqlc.narg(task_id) IS NULL)
 ORDER BY produced_at DESC, seq DESC;
 
+-- Decision 24: the events of types produced before `before` that every
+-- consumer has passed (seq at most up_to). The newest event is never
+-- deleted, so the next seq is past every consumer's place (F12). The
+-- slice comes last: sqlc numbers the arguments before it.
+-- name: PruneEvents :execrows
+DELETE FROM event
+WHERE event.produced_at < sqlc.arg(before) AND event.seq <= sqlc.arg(up_to)
+  AND event.seq < (SELECT MAX(newest.seq) FROM event AS newest)
+  AND event.type IN (sqlc.slice(types));
+
 -- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

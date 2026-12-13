@@ -1,6 +1,9 @@
 // Package log is wisp's event log: what happened to each task, when, and
 // who did it. Rows are never deleted with the task they're about (there are
-// no foreign keys to rows remove deletes), so the log outlives it.
+// no foreign keys to rows remove deletes), so the log outlives it. Only an
+// agent's activity is ever deleted, by wispd, through Prune: a week after
+// it happened, once every consumer has passed it, and never the newest
+// event.
 package log
 
 import (

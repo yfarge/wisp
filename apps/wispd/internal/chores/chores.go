@@ -1,7 +1,9 @@
 // Package chores is wispd's timed work, the glue between a timer and the
 // domains that do the work: the status chore (Status) checks the panes
-// every 5 s, and the notify chore (Notify) asks for the notes due every
-// 250 ms. Each pass logs a lasting error once.
+// every 5 s, the notify chore (Notify) asks for the notes due every
+// 250 ms, and the events chore (Events) prunes an agent's activity from
+// the event log, and the hook inbox, hourly. Each pass logs a lasting
+// error once.
 package chores
 
 import (

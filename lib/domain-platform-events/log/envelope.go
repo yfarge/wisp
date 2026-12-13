@@ -117,3 +117,14 @@ func After(q sqlite.Tx, after int64, limit int) ([]Envelope, error) {
 	}
 	return out, nil
 }
+
+// Prune deletes the events of the given types produced before before whose
+// seq is at most upTo, the place every consumer has passed, and reports how
+// many it deleted. It never deletes the newest event, so the next event's
+// seq is past every consumer's place: seq never goes back.
+func Prune(q sqlite.DBTX, types []string, before time.Time, upTo int64) (int64, error) {
+	if len(types) == 0 {
+		return 0, nil
+	}
+	return db.New(q).PruneEvents(background, db.PruneEventsParams{Before: sqlite.Stamp(before), UpTo: upTo, Types: types})
+}

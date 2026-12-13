@@ -1,10 +1,3 @@
-// Package taskhook is the hook router of a task: the settings file wisp
-// writes into a task folder, and the running of each tool call's repos'
-// hooks (Run). Which repos a call is about, their hooks and their rules
-// are decided by wispd (lib/domain-repo/permissions); Run runs that answer
-// and combines the hooks' answers with the rules'. It knows nothing of
-// wisp's store, wispd or commands, and imports nothing of wisp's: the
-// caller gives it the answer and a way to run a hook.
 package taskhook
 
 import (

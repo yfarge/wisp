@@ -69,16 +69,19 @@ type Options struct {
 	// consumers (status/notify and desktop), which it runs when Notifier is
 	// set. DispatchEvery is how often the dispatcher passes when nothing
 	// wakes it (1 s). StatusEvery is how often the status chore checks the
-	// panes (5 s) and NotifyEvery how often the notify chore asks for the
-	// notes due (250 ms); 0 turns a chore off, and the notify chore runs
-	// only with a Notifier. ManualChores turns all three timers off, so the
-	// dispatcher passes only on a wake. DefaultOptions sets ManualChores
-	// only in a test build run with WISP_TEST_CHORES=manual.
+	// panes (5 s), NotifyEvery how often the notify chore asks for the
+	// notes due (250 ms), and EventsEvery how often the events chore prunes
+	// agent activity and the hook inbox (1 h); 0 turns a chore off, and the
+	// notify chore runs only with a Notifier. ManualChores turns every
+	// timer off, so the dispatcher passes only on a wake. DefaultOptions
+	// sets ManualChores only in a test build run with
+	// WISP_TEST_CHORES=manual.
 	Consumers     []consumer.Consumer
 	Notifier      gwnotify.Notifier
 	DispatchEvery time.Duration
 	StatusEvery   time.Duration
 	NotifyEvery   time.Duration
+	EventsEvery   time.Duration
 	ManualChores  bool
 	// StatusPass and NotifyPass are one pass of each chore; nil is the
 	// chore itself (package chores). Tests count them.
@@ -140,6 +143,7 @@ func DefaultOptions() (Options, error) {
 		DispatchEvery:   consumer.Every,
 		StatusEvery:     chores.StatusEvery,
 		NotifyEvery:     chores.NotifyEvery,
+		EventsEvery:     chores.EventsEvery,
 		ManualChores:    manualChores(),
 		FailedStartWait: failedStartWait(),
 	}, nil
@@ -364,6 +368,8 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Hooks:    &applier,
 	})
 	statusPass, notifyPass := passes(opts, st, disp)
+	// Only the consumers this wispd runs hold pruning back (F24).
+	eventsPass := (&chores.Events{Store: st, Now: opts.Now, Logf: opts.Logf, Consumers: disp.Names()}).Pass
 	registerTestRoutes(srv, disp, statusPass, notifyPass)
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
@@ -382,7 +388,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	for _, c := range []struct {
 		every time.Duration
 		pass  func(context.Context)
-	}{{opts.StatusEvery, statusPass}, {opts.NotifyEvery, notifyPass}} {
+	}{{opts.StatusEvery, statusPass}, {opts.NotifyEvery, notifyPass}, {opts.EventsEvery, eventsPass}} {
 		if c.every > 0 && c.pass != nil && !opts.ManualChores {
 			background.Go(func() { chores.Run(serveCtx, c.every, c.pass) })
 		}

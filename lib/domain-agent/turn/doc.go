@@ -3,5 +3,7 @@
 // hook's time.
 // It owns the hook_inbox table, the ids of the hook envelopes wispd has
 // applied, whose statements are in queries.sql: Claim puts an envelope's
-// id in with what it changed, so each envelope applies once.
+// id in with what it changed, so each envelope applies once. It keeps an
+// id for InboxKeep, a week; wispd drops an older envelope unapplied, and
+// its events chore deletes older ids (Forget).
 package turn

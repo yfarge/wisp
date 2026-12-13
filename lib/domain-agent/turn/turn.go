@@ -13,6 +13,11 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
+// InboxKeep is how long the inbox keeps an applied envelope's id. An
+// envelope older than that can't be told from a copy already applied, so
+// wispd drops it unapplied, and its id is then no longer needed.
+const InboxKeep = 7 * 24 * time.Hour
+
 // Public functions take no context yet; stage 7 threads one through.
 var background = context.Background()
 
@@ -67,4 +72,10 @@ func Claim(tx sqlite.Execer, id, harness string, at time.Time) (bool, error) {
 // inbox.
 func Applied(q sqlite.DBTX, id string) (bool, error) {
 	return db.New(q).InInbox(background, id)
+}
+
+// Forget deletes the inbox's ids applied before before, and reports how
+// many it deleted.
+func Forget(q sqlite.DBTX, before time.Time) (int64, error) {
+	return db.New(q).ForgetInbox(background, sqlite.Stamp(before))
 }

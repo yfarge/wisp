@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const eventsAfter = `-- name: EventsAfter :many
@@ -138,4 +139,41 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error 
 		arg.Source,
 	)
 	return err
+}
+
+const pruneEvents = `-- name: PruneEvents :execrows
+DELETE FROM event
+WHERE event.produced_at < ?1 AND event.seq <= ?2
+  AND event.seq < (SELECT MAX(newest.seq) FROM event AS newest)
+  AND event.type IN (/*SLICE:types*/?)
+`
+
+type PruneEventsParams struct {
+	Before string
+	UpTo   int64
+	Types  []string
+}
+
+// Decision 24: the events of types produced before `before` that every
+// consumer has passed (seq at most up_to). The newest event is never
+// deleted, so the next seq is past every consumer's place (F12). The
+// slice comes last: sqlc numbers the arguments before it.
+func (q *Queries) PruneEvents(ctx context.Context, arg PruneEventsParams) (int64, error) {
+	query := pruneEvents
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Before)
+	queryParams = append(queryParams, arg.UpTo)
+	if len(arg.Types) > 0 {
+		for _, v := range arg.Types {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:types*/?", strings.Repeat(",?", len(arg.Types))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:types*/?", "NULL", 1)
+	}
+	result, err := q.db.ExecContext(ctx, query, queryParams...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
