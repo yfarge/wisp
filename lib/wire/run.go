@@ -49,3 +49,30 @@ type Run struct {
 type Runs struct {
 	Runs []Run `json:"runs"`
 }
+
+// The streams a run's line was written to: a command's stdout (what it
+// prints as its result) or its stderr (the engine's lines, retries,
+// warnings).
+const (
+	StreamOut = "out"
+	StreamErr = "err"
+)
+
+// RunUpdate is one line of GET /v1/runs/{id}?watch, newline-delimited
+// JSON: one line the run wrote, with its stream (StreamErr when empty);
+// the run's state at a checkpoint; or, last, its end. A stream that stops
+// without an end was cut short (wispd stopping): the client reads it
+// again.
+type RunUpdate struct {
+	Line   string `json:"line,omitempty"`
+	Stream string `json:"stream,omitempty"`
+	State  *Run   `json:"state,omitempty"`
+	End    *End   `json:"end,omitempty"`
+}
+
+// End is a watched run's last update. Error is nil when the run
+// completed; else what the command that ran it fails with: its code
+// (parked for a parked run) and its message.
+type End struct {
+	Error *Error `json:"error,omitempty"`
+}

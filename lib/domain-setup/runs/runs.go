@@ -109,10 +109,11 @@ func SetPane(st *sqlite.Store, id int64, paneID pane.ID) error {
 }
 
 // Execute runs the commands of run id in order, each under a heading,
-// writing to out and to the run's log. It stops at the first failure. On
+// with the environment of ctx's run (package stdio), writing to out and to
+// the run's log. It stops at the first failure. On
 // success it records the lockfile hashes. The returned error is for wisp's
 // own failures; a failing command shows in the run's exit code.
-func Execute(st *sqlite.Store, id int64, cmds []string, env scripts.Env, out io.Writer) (*Run, error) {
+func Execute(ctx context.Context, st *sqlite.Store, id int64, cmds []string, env scripts.Env, out io.Writer) (*Run, error) {
 	r, err := Get(st, id)
 	if err != nil {
 		return nil, err
@@ -128,7 +129,7 @@ func Execute(st *sqlite.Store, id int64, cmds []string, env scripts.Env, out io.
 	started := time.Now()
 	for _, c := range cmds {
 		fmt.Fprintf(w, "\n\033[1m▶ %s\033[0m\n", c)
-		code = exitCode(scripts.RunCommand(c, env.WorktreePath, env, w), w)
+		code = exitCode(scripts.RunCommand(ctx, c, env.WorktreePath, env, w), w)
 		if code != 0 {
 			fmt.Fprintf(w, "\n\033[31m✗ %s failed (exit %d)\033[0m\n", c, code)
 			break

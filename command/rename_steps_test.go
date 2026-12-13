@@ -42,7 +42,7 @@ func renameRecords(st *sqlite.Store, taskID task.ID, newName, newTaskName, oldFo
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	ctx := actor.With(context.Background(), actor.Actor{Kind: actor.User})
-	if _, err := records.Do(ctx, activity.Call{Input: raw, Tx: tx, Out: io.Discard}); err != nil {
+	if _, err := records.Do(ctx, activity.Call{Input: raw, Tx: tx, Out: io.Discard, Stdout: io.Discard}); err != nil {
 		return err
 	}
 	return tx.Commit()

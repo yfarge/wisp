@@ -4,9 +4,11 @@ package git
 import (
 	"context"
 	"errors"
-	"os"
 	"os/exec"
 	"strings"
+	"time"
+
+	"wisp/lib/common/stdio"
 )
 
 // inDir puts -C dir in front of args. An empty dir leaves them alone, so
@@ -24,13 +26,31 @@ func output(dir string, args ...string) ([]byte, error) {
 	return exec.Command("git", inDir(dir, args...)...).Output()
 }
 
-// toTerminal runs git in dir ("" for the current folder) with its output
-// going to wisp's own.
-func toTerminal(dir string, args ...string) error {
-	cmd := exec.Command("git", inDir(dir, args...)...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+// asRun makes cmd, a git command, run as the run in ctx runs it (package
+// stdio): the git found on the run's PATH, with the run's environment.
+// Outside wispd that is wisp's own.
+func asRun(ctx context.Context, cmd *exec.Cmd) *exec.Cmd {
+	if path, err := stdio.LookPath(ctx, "git"); err != nil {
+		cmd.Err = err
+	} else {
+		cmd.Path = path
+	}
+	cmd.Env = stdio.Env(ctx)
+	return cmd
+}
+
+// toTerminal runs git in dir ("" for the current folder) as the run in
+// ctx does (asRun), its output going to the run's (stdio): wisp's own
+// outside wispd. A process a git hook leaves holding that output is given
+// up on a second after git exits.
+func toTerminal(ctx context.Context, dir string, args ...string) error {
+	cmd := asRun(ctx, exec.Command("git", inDir(dir, args...)...))
+	cmd.Stdout, cmd.Stderr = stdio.Stdout(ctx), stdio.Stderr(ctx)
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); !errors.Is(err, exec.ErrWaitDelay) {
+		return err
+	}
+	return nil
 }
 
 // Stderr is the message git wrote to stderr when it failed, trimmed, or ""
@@ -81,11 +101,13 @@ func IsAncestor(repoDir, ancestor, descendant string) bool {
 	return err == nil
 }
 
-// Fetch fetches one branch from a remote, without asking for credentials
-// on the terminal. It returns git's combined output.
+// Fetch fetches one branch from a remote, as the run in ctx does (asRun:
+// its PATH and environment, so its SSH agent), without asking for
+// credentials on the terminal, and stops when ctx ends. It returns git's
+// combined output.
 func Fetch(ctx context.Context, repoDir, remote, branch string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", inDir(repoDir, "fetch", "--quiet", remote, branch)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := asRun(ctx, exec.CommandContext(ctx, "git", inDir(repoDir, "fetch", "--quiet", remote, branch)...))
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	return cmd.CombinedOutput()
 }
 
@@ -102,31 +124,31 @@ func RenameBranch(dir, from, to string) ([]byte, error) {
 
 // WorktreeAddExisting checks out an existing local branch in a new
 // worktree at path.
-func WorktreeAddExisting(repoDir, path, branch string) error {
-	return toTerminal(repoDir, "worktree", "add", path, branch)
+func WorktreeAddExisting(ctx context.Context, repoDir, path, branch string) error {
+	return toTerminal(ctx, repoDir, "worktree", "add", path, branch)
 }
 
 // WorktreeAddTracking makes a new branch that follows startPoint, and a
 // worktree at path on it.
-func WorktreeAddTracking(repoDir, path, branch, startPoint string) error {
-	return toTerminal(repoDir, "worktree", "add", "--track", "-b", branch, path, startPoint)
+func WorktreeAddTracking(ctx context.Context, repoDir, path, branch, startPoint string) error {
+	return toTerminal(ctx, repoDir, "worktree", "add", "--track", "-b", branch, path, startPoint)
 }
 
 // WorktreeAddUntracked makes a new branch that follows nothing, starting at
 // startPoint, and a worktree at path on it.
-func WorktreeAddUntracked(repoDir, path, branch, startPoint string) error {
-	return toTerminal(repoDir, "worktree", "add", "--no-track", "-b", branch, path, startPoint)
+func WorktreeAddUntracked(ctx context.Context, repoDir, path, branch, startPoint string) error {
+	return toTerminal(ctx, repoDir, "worktree", "add", "--no-track", "-b", branch, path, startPoint)
 }
 
 // WorktreeAddNew makes a new branch at HEAD and a worktree at path on it.
-func WorktreeAddNew(repoDir, path, branch string) error {
-	return toTerminal(repoDir, "worktree", "add", "-b", branch, path)
+func WorktreeAddNew(ctx context.Context, repoDir, path, branch string) error {
+	return toTerminal(ctx, repoDir, "worktree", "add", "-b", branch, path)
 }
 
 // WorktreeRemove removes the worktree at path, even with changes in it. It
 // runs from the worktree itself, so the caller's folder doesn't matter.
-func WorktreeRemove(path string) error {
-	return toTerminal(path, "worktree", "remove", "--force", path)
+func WorktreeRemove(ctx context.Context, path string) error {
+	return toTerminal(ctx, path, "worktree", "remove", "--force", path)
 }
 
 // WorktreeRepair fixes the links between the repo at repoDir and the

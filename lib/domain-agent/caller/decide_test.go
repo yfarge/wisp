@@ -383,3 +383,15 @@ func TestAPaneThatDoesntSayItsServerCantVouchForAHint(t *testing.T) {
 		t.Errorf("Decide = %+v, want the user with no pane", got)
 	}
 }
+
+// A caller the process table doesn't list has gone (its connection
+// outlived it), so nothing can say it isn't an agent: it is an agent with
+// no task, whatever pane it names. A live client is always listed: it is
+// mid-request.
+func TestACallerThatHasGoneIsAnAgentWithNoTask(t *testing.T) {
+	e := evidence(chain(100, "-zsh"))
+	e.Self, e.TmuxPane, e.TmuxSocket = 999, "%1", socket
+	if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, noTask) {
+		t.Errorf("Decide = %+v, want %+v", got, noTask)
+	}
+}

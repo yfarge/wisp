@@ -809,7 +809,7 @@ func TestEveryAddActivityRefusesWithoutACaller(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = d.Do(context.Background(), activity.Call{Args: args, Outputs: map[string]json.RawMessage{}, Tx: tx, Out: os.Stderr})
+		_, err = d.Do(context.Background(), activity.Call{Args: args, Outputs: map[string]json.RawMessage{}, Tx: tx, Out: os.Stderr, Stdout: io.Discard})
 		_ = tx.Rollback()
 		if !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", name, err)

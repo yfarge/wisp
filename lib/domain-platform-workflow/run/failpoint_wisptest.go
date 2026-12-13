@@ -31,10 +31,20 @@ const pauseLimit = 20 * time.Second
 //     run interrupted: for a wisp a test can't signal, as one an agent
 //     runs in a tmux pane. A local activity can't die, as it can't pause.
 //
-// With the variable unset, or naming another activity, it does nothing.
-// Set without an =, it fails every activity with an internal error.
-func envFail(stateDir string) func(r Run, name string, kind activity.Kind) error {
+// The variable is read from environ, the run's caller's environment
+// (Options.Environ), or from this process's when environ is nil. With the
+// variable unset, or naming another activity, it does nothing. Set
+// without an =, it fails every activity with an internal error.
+func envFail(stateDir string, environ []string) func(r Run, name string, kind activity.Kind) error {
 	spec := os.Getenv(failVar)
+	if environ != nil {
+		spec = ""
+		for _, pair := range environ {
+			if name, value, _ := strings.Cut(pair, "="); name == failVar {
+				spec = value
+			}
+		}
+	}
 	if spec == "" {
 		return nil
 	}

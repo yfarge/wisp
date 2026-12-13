@@ -1,9 +1,12 @@
 package run
 
 import (
+	"context"
+	"io"
 	"strings"
 
 	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/gateway/sqlite"
 )
 
 // Workflow is one version of a workflow: its activities, by name. A
@@ -14,6 +17,12 @@ type Workflow struct {
 	Name       string
 	Version    int
 	Activities map[string]activity.Def // keyed by the name before any ':'; "checkout:backend" is "checkout"
+	// Completed, when set, is what follows a run of this workflow that
+	// completed, wherever it ran: what the command did after its run,
+	// such as add's skill links and its lines. wispd's runner calls it
+	// once the run has ended, as the run's caller, with the run's
+	// environment, writing to the run's stderr (out) and stdout.
+	Completed func(ctx context.Context, st *sqlite.Store, r Run, out, stdout io.Writer)
 }
 
 // def is the activity a plan's step names; "checkout:backend" is

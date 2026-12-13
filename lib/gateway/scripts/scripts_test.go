@@ -185,7 +185,7 @@ func TestInheritedDropsTaskDisplayID(t *testing.T) {
 	t.Setenv("WISP_TASK_DISPLAY_ID", "other")
 	const script = `echo "[$WISP_TASK_DISPLAY_ID]"`
 	for _, c := range []struct{ id, want string }{{"3qmlt4wf", "[3qmlt4wf]"}, {"", "[]"}} {
-		out, err := command(script, t.TempDir(), Env{Name: "new", TaskDisplayID: c.id}).Output()
+		out, err := command(context.Background(), script, t.TempDir(), Env{Name: "new", TaskDisplayID: c.id}).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +211,7 @@ func TestVarsCarryTheTaskQid(t *testing.T) {
 
 func TestAScriptSeesItsOwnTaskQid(t *testing.T) {
 	t.Setenv("WISP_TASK_QID", "other")
-	out, err := command(`echo "[$WISP_TASK_QID]"`, t.TempDir(), Env{Name: "new", TaskQID: testTaskQid}).Output()
+	out, err := command(context.Background(), `echo "[$WISP_TASK_QID]"`, t.TempDir(), Env{Name: "new", TaskQID: testTaskQid}).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestCommandDropsInheritedWispVars(t *testing.T) {
 	t.Setenv("WISP_NUMBER", "3")
 	t.Setenv("WISP_OLD_NAME", "stale")
 	t.Setenv("WISP_TMUX_SOCKET", "sock") // a setting, which hooks keep
-	out, err := command(`echo "[$WISP_NUMBER][$WISP_OLD_NAME][$WISP_NAME][$WISP_TMUX_SOCKET]"`, t.TempDir(), Env{Name: "new"}).Output()
+	out, err := command(context.Background(), `echo "[$WISP_NUMBER][$WISP_OLD_NAME][$WISP_NAME][$WISP_TMUX_SOCKET]"`, t.TempDir(), Env{Name: "new"}).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestHookEnvUnchanged(t *testing.T) {
 		t.Errorf("Vars() = %v, want %v", got, wantVars)
 	}
 
-	cmd := command("true", t.TempDir(), env)
+	cmd := command(context.Background(), "true", t.TempDir(), env)
 	if n := len(cmd.Env); n < len(wantVars) || !slices.Equal(cmd.Env[n-len(wantVars):], wantVars) {
 		t.Fatalf("command env doesn't end with the WISP_* variables: %v", cmd.Env)
 	}

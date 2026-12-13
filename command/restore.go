@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -418,7 +419,7 @@ func startAgents(starts []agentStart, sum *summary, send func(tmuxPane, line str
 		}
 		if s.plan.Kind == snapshot.Resume {
 			sum.resumed++
-			_ = process.SpawnDetached([]string{process.Self(), "_watch-agent", s.paneID, s.tmuxPane, s.fresh}) // best effort
+			_ = process.SpawnDetached(context.Background(), []string{process.Self(), "_watch-agent", s.paneID, s.tmuxPane, s.fresh}) // best effort
 		} else {
 			sum.fresh = append(sum.fresh, s.reason)
 		}

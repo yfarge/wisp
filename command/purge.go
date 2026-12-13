@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -69,7 +70,7 @@ func purgeCommand(exe string, lookPath func(string) (string, error)) []string {
 // terminal, when the trash holds anything.
 func startPurge(cfg *config.Config) {
 	_ = trash.StartPurge(trashDirs(cfg), func() error { // best effort; the next remove tries again
-		return process.SpawnDetached(purgeCommand(process.Self(), process.LookPath))
+		return process.SpawnDetached(context.Background(), purgeCommand(process.Self(), process.LookPath))
 	})
 }
 

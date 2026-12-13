@@ -3,10 +3,10 @@ package worktree
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
+	"wisp/lib/common/stdio"
 	"wisp/lib/gateway/git"
 )
 
@@ -37,20 +37,20 @@ func remoteOf(repoDir, ref string) (remote, branch string, ok bool) {
 // of it, fetched first, since the local branch is often days behind. If
 // the fetch fails it's the copy from the last fetch, which is never older
 // than the local branch's last pull.
-func StartPoint(repoDir, ref string) string {
+func StartPoint(ctx context.Context, repoDir, ref string) string {
 	remote, branch, ok := remoteOf(repoDir, ref)
 	if !ok {
 		return ref
 	}
 	tracking := remote + "/" + branch
-	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	if out, err := git.Fetch(ctx, repoDir, remote, branch); err != nil {
 		msg, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 		if msg == "" {
 			msg = err.Error()
 		}
-		fmt.Fprintf(os.Stderr, "wisp: couldn't fetch %s (%s); branching from %s as last fetched\n", tracking, msg, tracking)
+		fmt.Fprintf(stdio.Stderr(ctx), "wisp: couldn't fetch %s (%s); branching from %s as last fetched\n", tracking, msg, tracking)
 	}
 	if !git.RefExists(repoDir, "refs/remotes/"+tracking) {
 		return ref
@@ -62,8 +62,8 @@ func StartPoint(repoDir, ref string) string {
 // fetched first, else "". When the fetch fails for another reason (no
 // network), the copy from the last fetch stands; when origin says the
 // branch is gone, a leftover copy doesn't.
-func remoteBranch(repoDir, name string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+func remoteBranch(ctx context.Context, repoDir, name string) string {
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	if out, err := git.Fetch(ctx, repoDir, "origin", name); err != nil && strings.Contains(string(out), "couldn't find remote ref") {
 		return ""

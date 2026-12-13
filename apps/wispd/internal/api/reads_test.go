@@ -18,6 +18,7 @@ import (
 
 	"wisp/apps/wispd"
 	"wisp/apps/wispd/internal/api"
+	"wisp/apps/wispd/internal/runner"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/common/actor"
@@ -399,7 +400,7 @@ func TestRunsListsUnfinishedAndAll(t *testing.T) {
 func TestRunByDisplayIDAndQid(t *testing.T) {
 	d := fixture(t, withRuns(t))
 	r := runAt(1, run.Running, live)
-	want := api.RunOf(r, false)
+	want := runner.RunOf(r, false)
 	for _, ref := range []string{r.DisplayID, string(r.ID)} {
 		var got wire.Run
 		if err := d.get(t, d.home, wire.PathRun+ref, &got); err != nil {

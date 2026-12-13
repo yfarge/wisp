@@ -306,7 +306,7 @@ func checkout() activity.Def {
 					"there); remove it yourself if it is", rp.Path)
 			}
 			return worktree.Uncheckout(ctx, a.In.TaskID.Qid(), rp.WorktreeID, recs.AddedBy[rp.RepoName], rp.Dir, rp.Path, a.In.Name, m,
-				discardInto(a.In.TrashDir, worktree.Worktree{RepoName: rp.RepoName, Name: a.In.Name}))
+				discardInto(ctx, a.In.TrashDir, worktree.Worktree{RepoName: rp.RepoName, Name: a.In.Name}))
 		},
 	}
 }
@@ -315,12 +315,12 @@ func checkout() activity.Def {
 // moves it into trashDir (trash.Trash), named as wisp remove names w's
 // entries, for the purge to delete. nil, for a run from before the trash
 // (no trashDir), has Uncheckout remove it with git.
-func discardInto(trashDir string, w worktree.Worktree) func(path string) error {
+func discardInto(ctx context.Context, trashDir string, w worktree.Worktree) func(path string) error {
 	if trashDir == "" {
 		return nil
 	}
 	return func(path string) error {
-		_, err := trash.Trash(path, trashDir, trash.Label(w), time.Now())
+		_, err := trash.Trash(ctx, path, trashDir, trash.Label(w), time.Now())
 		return err
 	}
 }

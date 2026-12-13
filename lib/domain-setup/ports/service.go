@@ -11,6 +11,7 @@ import (
 
 	"wisp/lib/common/paths"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -37,7 +38,8 @@ var listening = process.Listening
 // path, and the trash entry each moved to, where a process started in the
 // worktree runs once it is in the trash. A process listening there that
 // runs anywhere else isn't the task's, so it keeps running, and a line on
-// stderr says so, naming the task taskName. A number of 0 or less is no
+// the run's stderr says so, naming the task taskName; each it stops, a
+// line on the run's stdout (package stdio). A number of 0 or less is no
 // block: nothing is looked for. It checks task/remove on the task taskID;
 // past that it is best effort, so the only error is a refusal.
 func StopListeners(ctx context.Context, taskID qid.Qid, number int, taskName string, folders []string) error {
@@ -68,11 +70,11 @@ func StopListeners(ctx context.Context, taskID qid.Qid, number int, taskName str
 	for _, f := range pids {
 		pid, _ := strconv.Atoi(f)
 		if !slices.Contains(stop, pid) {
-			fmt.Fprintf(os.Stderr, "wisp: left process %d running on ports %d–%d: it isn't in %s\n", pid, first, last, taskName)
+			fmt.Fprintf(stdio.Stderr(ctx), "wisp: left process %d running on ports %d–%d: it isn't in %s\n", pid, first, last, taskName)
 			continue
 		}
 		if syscall.Kill(pid, syscall.SIGTERM) == nil {
-			fmt.Printf("wisp: stopped process %d, listening on ports %d–%d\n", pid, first, last)
+			fmt.Fprintf(stdio.Stdout(ctx), "wisp: stopped process %d, listening on ports %d–%d\n", pid, first, last)
 		}
 	}
 	return nil

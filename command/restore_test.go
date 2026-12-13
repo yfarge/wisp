@@ -569,7 +569,7 @@ func failSetup(t *testing.T, st *sqlite.Store, w *task.Worktree) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setupruns.Execute(st, id, []string{"exit 1"}, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
+	if _, err := setupruns.Execute(context.Background(), st, id, []string{"exit 1"}, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !setupruns.NeedsRerun(st, w.ID) {

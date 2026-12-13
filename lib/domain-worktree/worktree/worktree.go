@@ -2,6 +2,7 @@
 package worktree
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -71,15 +72,16 @@ func IsMainCheckout(path string) bool {
 // tracking it. Otherwise, creates a new branch with -b.
 // baseRef is the starting point (empty string = HEAD); a branch with a
 // remote copy starts from the remote's, fetched first (see StartPoint).
-func Create(path string, branchName string, baseRef string) error {
-	return CreateIn("", path, branchName, baseRef)
+// git runs as ctx's run does, and writes to its output (package stdio).
+func Create(ctx context.Context, path string, branchName string, baseRef string) error {
+	return CreateIn(ctx, "", path, branchName, baseRef)
 }
 
 // CreateIn is Create for the repo at repoDir ("" for the current folder).
 // It refuses a path that exists: what's there (a worktree on another
 // branch, a leftover folder) isn't the new worktree, and recording it as one
 // would run setup and hooks in it, and remove would later trash it.
-func CreateIn(repoDir, path, branchName, baseRef string) error {
+func CreateIn(ctx context.Context, repoDir, path, branchName, baseRef string) error {
 	if Exists(path) {
 		return fmt.Errorf("%s already exists; wisp makes a new worktree there and won't take over what's in it", path)
 	}
@@ -87,19 +89,19 @@ func CreateIn(repoDir, path, branchName, baseRef string) error {
 
 	// Check if a local branch with this name already exists
 	if git.LocalBranchExists(repoDir, branchName) {
-		return git.WorktreeAddExisting(repoDir, path, branchName)
+		return git.WorktreeAddExisting(ctx, repoDir, path, branchName)
 	}
-	if theirs := remoteBranch(repoDir, branchName); theirs != "" {
+	if theirs := remoteBranch(ctx, repoDir, branchName); theirs != "" {
 		// Someone else's branch, or yours from another machine: check it
 		// out, not a new branch of the same name that push would reject.
-		return git.WorktreeAddTracking(repoDir, path, branchName, theirs)
+		return git.WorktreeAddTracking(ctx, repoDir, path, branchName, theirs)
 	}
 	if baseRef != "" {
 		// --no-track: a branch started from origin/main mustn't pull or
 		// push main.
-		return git.WorktreeAddUntracked(repoDir, path, branchName, StartPoint(repoDir, baseRef))
+		return git.WorktreeAddUntracked(ctx, repoDir, path, branchName, StartPoint(ctx, repoDir, baseRef))
 	}
-	return git.WorktreeAddNew(repoDir, path, branchName)
+	return git.WorktreeAddNew(ctx, repoDir, path, branchName)
 }
 
 // ForgetMissing deletes git's registration of a worktree at path whose
@@ -163,11 +165,11 @@ func missingRegistration(repoDir, path string) string {
 // Remove removes a git worktree. Uses -C to operate from the worktree path
 // itself, so git can resolve the parent repo without relying on the caller's
 // cwd being inside a git repo.
-func Remove(path string) error {
+func Remove(ctx context.Context, path string) error {
 	if !Exists(path) {
 		return nil
 	}
-	return git.WorktreeRemove(path)
+	return git.WorktreeRemove(ctx, path)
 }
 
 // Branch reads a worktree's current branch from its files, without git:

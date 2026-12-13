@@ -6,6 +6,7 @@ import (
 	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-orchestration/remove"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/session"
@@ -83,7 +84,10 @@ func removeSteps(st *sqlite.Store, cfg *config.Config) remove.Steps {
 			if _, ok := actor.From(ctx); !ok {
 				return policycheck.ErrNoCaller
 			}
-			return process.SpawnDetached(purgeCommand(process.Self(), process.LookPath))
+			// It starts as the run's caller would start it: with the run's
+			// environment, and taskpolicy found on its PATH.
+			lookPath := func(file string) (string, error) { return stdio.LookPath(ctx, file) }
+			return process.SpawnDetached(ctx, purgeCommand(process.Self(), lookPath))
 		},
 	}
 }

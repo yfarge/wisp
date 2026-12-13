@@ -282,7 +282,7 @@ func records() activity.Def {
 				Detail: map[string]any{"from": in.oldSession(), "to": in.NewSession}}); err != nil {
 				return nil, err
 			}
-			fmt.Printf("wisp: renamed %s to %s\n", in.oldSession(), in.NewSession)
+			fmt.Fprintf(call.Stdout, "wisp: renamed %s to %s\n", in.oldSession(), in.NewSession)
 			return nil, nil
 		},
 	}
@@ -328,7 +328,7 @@ func branch() activity.Def {
 			case err != nil:
 				fmt.Fprintf(call.Out, "wisp: kept %s's branch %s: %v\n", mv.Repo, in.OldName, err)
 			default:
-				fmt.Printf("wisp: renamed %s's branch to %s\n", mv.Repo, in.NewName)
+				fmt.Fprintf(call.Stdout, "wisp: renamed %s's branch to %s\n", mv.Repo, in.NewName)
 			}
 			return nil, nil
 		},

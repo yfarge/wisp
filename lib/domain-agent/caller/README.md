@@ -14,6 +14,8 @@ A caller is an agent when any of three things is true:
 
 `CLAUDECODE` alone is not evidence: it is you.
 
+A caller the process table doesn't list has gone before it was decided: its connection outlived it. With panes listed, so the table is read, it is an agent with no task. That only restricts: a client is alive mid-request.
+
 Anyone else is you, in the pane the `TmuxPane` hint names when that pane is on the hint's tmux server (`TmuxSocket`). An agent's pane is the one found from its processes, never the hint. The CLI and wispd's edge give no hint without `$TMUX`: a `$TMUX_PANE` outside tmux is a stale copy.
 
 Every signal can only restrict. When a read fails, `Decide` returns the caller as decided without it, and an error that says what failed: a process table that can't be read leaves the parent signal out, and a token and `AI_AGENT` need neither read.

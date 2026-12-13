@@ -4,7 +4,6 @@ package api
 
 import (
 	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/wire"
 )
 
@@ -42,29 +41,4 @@ func TaskOf(it view.Item) wire.Task {
 		}
 	}
 	return t
-}
-
-// RunOf is a run as `wisp workflow` prints it. It leaves out the input, the
-// environment and each activity's arguments and output. interrupted makes the
-// state "interrupted".
-func RunOf(r run.Run, interrupted bool) wire.Run {
-	w := wire.Run{
-		ID: string(r.ID.Qid()), DisplayID: r.DisplayID, Workflow: r.Workflow, Version: r.Version,
-		TaskID: string(r.TaskID), Task: r.Task, State: string(r.State),
-		Reason: r.Reason, Error: r.Error, At: r.At(), OwnerPID: r.Owner.PID,
-		Caller: wire.Caller{Kind: r.Caller.Kind, Task: r.Caller.Task, TaskID: r.Caller.TaskID, Pane: r.Caller.Pane,
-			AgentID: r.Caller.AgentID},
-		StartedAt: r.StartedAt, UpdatedAt: r.UpdatedAt, EndedAt: r.EndedAt,
-		Activities: []wire.Activity{},
-	}
-	if interrupted {
-		w.State = "interrupted"
-	}
-	for _, a := range r.Activities {
-		w.Activities = append(w.Activities, wire.Activity{
-			Seq: a.Seq, Name: a.Name, Kind: string(a.Kind), State: string(a.State),
-			Attempts: a.Attempts, Error: a.Error,
-		})
-	}
-	return w
 }

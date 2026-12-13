@@ -184,6 +184,23 @@ func (e *Engine) Release(id ID) error {
 	return tx.Commit()
 }
 
+// EndErr is the error Execute returned for r, as it now reads, for one
+// that didn't see it end (wispd's watch of a run it didn't execute): nil
+// for a completed run, or one still running or undoing; ErrCancelled's
+// for a cancelled one; the stored error for a failed one, as an internal
+// error, its code not being stored; and a *ParkedError for a parked one.
+func EndErr(r Run) error {
+	switch r.State {
+	case Cancelled:
+		return &cancelledError{workflow: r.Workflow, task: r.Task}
+	case Failed:
+		return errs.New(errs.Internal, "%s", r.Error)
+	case Parked:
+		return &ParkedError{Run: r}
+	}
+	return nil
+}
+
 // ended reports whether r is in an end state.
 func ended(r Run) bool {
 	return r.State == Completed || r.State == Cancelled || r.State == Failed

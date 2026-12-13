@@ -16,9 +16,11 @@ import (
 	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/hooks"
 	"wisp/apps/wispd/internal/instance"
+	"wisp/apps/wispd/internal/runner"
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-notification/desktop"
 	"wisp/lib/domain-platform-workflow/run"
@@ -26,6 +28,7 @@ import (
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/notify"
 	gwnotify "wisp/lib/gateway/notify"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -44,6 +47,8 @@ const (
 	defaultDrainEvery = 2 * time.Second
 	defaultSweepAfter = time.Hour
 	defaultLockWait   = 2 * time.Second
+	// defaultReleaseWait is how long a stopping wispd waits for its runs.
+	defaultReleaseWait = 5 * time.Second
 	// lockRetryEvery is how often Run tries a held lock again.
 	lockRetryEvery = 50 * time.Millisecond
 	// drainBatch is the most spooled events handed to Apply at once.
@@ -111,6 +116,14 @@ type Options struct {
 	Session func(tmuxSocket, tmuxPane string) string
 	Logf    func(format string, args ...any)
 	Ready   func() // tests: called once it serves
+	// Workflows are run besides wispd's own and a test build's
+	// (test/steps); tests add theirs.
+	Workflows []run.Workflow
+	// ReleaseWait is how long wispd waits, once ctx has ended, for its runs
+	// to stop after their current activity (5 s, under launchd's 20 s); the
+	// rest are left interrupted, for the next wispd. On a restart it waits
+	// for each, serving meanwhile.
+	ReleaseWait time.Duration
 }
 
 // DefaultOptions are what `wisp _daemon` runs with: the state folder's
@@ -132,7 +145,7 @@ func DefaultOptions() (Options, error) {
 		Build:      wire.ThisBuild(),
 		UID:        os.Getuid(),
 		PID:        os.Getpid(),
-		Exe:        self(),
+		Exe:        process.Self(),
 		WatchEvery: defaultWatchEvery,
 		DrainEvery: defaultDrainEvery,
 		SweepAfter: defaultSweepAfter,
@@ -168,19 +181,6 @@ func WaitAfterFailedStart(ctx context.Context, opts Options) {
 	}
 }
 
-// self is this executable's path with links resolved, as gateway/process.Self
-// gives it, so installing a new wisp over it is seen. "" when it can't be found.
-func self() string {
-	p, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
-}
-
 func (o Options) withDefaults() Options {
 	if o.WatchEvery <= 0 {
 		o.WatchEvery = defaultWatchEvery
@@ -211,6 +211,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
+	}
+	if o.ReleaseWait <= 0 {
+		o.ReleaseWait = defaultReleaseWait
 	}
 	return o
 }
@@ -290,6 +293,10 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", opts.ConfigPath, err)
 	}
+	self, err := owner(opts.PID)
+	if err != nil {
+		return err
+	}
 
 	sp, err := spool.Open(p.Spool)
 	if err != nil {
@@ -335,6 +342,18 @@ func Run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 
+	runs := runner.New(runner.Deps{
+		Store: st,
+		Workflows: func(cfg compose.Config) *run.Registry {
+			return compose.Workflows(st, cfg, slices.Concat(opts.Workflows, testWorkflows())...)
+		},
+		Self:  self,
+		Alive: opts.Alive,
+		Now:   opts.Now,
+		Wake:  disp.Wake,
+		Logf:  opts.Logf,
+	})
+
 	asked := make(chan string, 1) // why a client asked wispd to restart
 	srv := server.New(server.Config{
 		Build:   opts.Build,
@@ -366,6 +385,14 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Wake:     disp.Wake,
 		Failing:  disp.Failing,
 		Hooks:    &applier,
+		Runner:   runs,
+		LoadConfig: func() (compose.Config, error) {
+			cfg, err := compose.LoadConfig(opts.ConfigPath, opts.Home, opts.Logf)
+			if err != nil {
+				return compose.Config{}, errs.New(errs.Internal, "failed to load config: %w", err)
+			}
+			return cfg, nil
+		},
 	})
 	statusPass, notifyPass := passes(opts, st, disp)
 	// Only the consumers this wispd runs hold pruning back (F24).
@@ -395,6 +422,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 
 	why, err := d.loop(ctx, served, w, asked)
+	release(ctx, runs, opts)
 	stopServing()
 	<-served
 	background.Wait() // before the store closes
@@ -648,4 +676,31 @@ func (d *daemon) result(step string, err error) {
 	}
 	d.failing[step] = msg
 	d.opts.Logf("%s: %s", step, msg)
+}
+
+// owner is wispd as its runs' owner: pid and its start time. A run is
+// claimed only with both, so another process can tell when wispd has
+// stopped.
+func owner(pid int) (run.Owner, error) {
+	started, err := process.Started(pid)
+	if err != nil {
+		return run.Owner{}, fmt.Errorf("read wispd's start time: %w", err)
+	}
+	if started == "" {
+		return run.Owner{}, fmt.Errorf("ps gave no start time for wispd (pid %d)", pid)
+	}
+	return run.Owner{PID: pid, Started: started}, nil
+}
+
+// release stops wispd's runs after their current activities, serving
+// meanwhile, and starting none. On a restart (ctx still on) it waits for
+// each; once ctx has ended, for opts.ReleaseWait at most.
+func release(ctx context.Context, runs *runner.Runner, opts Options) {
+	wait := context.Background()
+	if ctx.Err() != nil {
+		var cancel context.CancelFunc
+		wait, cancel = context.WithTimeout(wait, opts.ReleaseWait)
+		defer cancel()
+	}
+	runs.ReleaseAll(wait)
 }

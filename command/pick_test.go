@@ -197,7 +197,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		t.Errorf("a setup running in a terminal: %+v, want running", got)
 	}
 	release()
-	if _, err := setupruns.Execute(st, id, []string{"exit 3"}, scripts.Env{}, io.Discard); err != nil {
+	if _, err := setupruns.Execute(context.Background(), st, id, []string{"exit 3"}, scripts.Env{}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if got := state(); got.State != "failed" || !got.Failed || !got.Rerun {

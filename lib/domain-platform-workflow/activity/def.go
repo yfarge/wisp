@@ -25,8 +25,13 @@ type Call struct {
 	// commits in. Its Do and Undo write only through Tx: Tx holds the
 	// database's write lock, so another transaction opened inside them
 	// waits on it, gets SQLITE_BUSY after 5s, and the activity is retried.
-	Tx  sqlite.Tx
-	Out io.Writer // what the CLI shows
+	Tx sqlite.Tx
+	// Out is where the activity's lines go: the command's stderr, which
+	// wispd sends to the run's watchers. Stdout is where what the command
+	// prints as its result goes ("wisp: removed …"): its stdout. A
+	// gateway's output goes to the same two (package stdio).
+	Out    io.Writer
+	Stdout io.Writer
 }
 
 // Def is a registered activity: how the engine runs it, finds out whether

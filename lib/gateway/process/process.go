@@ -3,6 +3,7 @@ package process
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"wisp/lib/common/stdio"
 )
 
 // TableWithArgs is every process's pid, parent pid, state and arguments.
@@ -187,9 +190,16 @@ func detachedCmd(argv []string) *exec.Cmd {
 }
 
 // SpawnDetached starts argv in a session of its own and lets it go: wisp
-// doesn't wait for it.
-func SpawnDetached(argv []string) error {
+// doesn't wait for it. It starts with the environment of ctx's run
+// (stdio.Env: in wispd its caller's, else wisp's own), and argv[0] is found
+// on that environment's PATH.
+func SpawnDetached(ctx context.Context, argv []string) error {
 	cmd := detachedCmd(argv)
+	path, err := stdio.LookPath(ctx, argv[0])
+	if err != nil {
+		return err
+	}
+	cmd.Path, cmd.Env = path, stdio.Env(ctx)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

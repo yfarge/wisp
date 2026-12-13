@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"slices"
 	"time"
@@ -192,7 +192,7 @@ func stop(s Steps) activity.Def {
 				return nil, err
 			}
 			if tagged == "" {
-				sayUntagged(in)
+				sayUntagged(c.Out, in)
 				return stopOutput{}, nil
 			}
 			if in.TaskGoes {
@@ -219,7 +219,7 @@ func stop(s Steps) activity.Def {
 				if errs.CodeOf(err) == errs.RefusedForAgent || errors.Is(err, check.ErrNoCaller) {
 					return nil, err
 				}
-				sayEach(err)
+				sayEach(c.Stdout, err)
 			}
 			return out, nil
 		},
@@ -316,23 +316,23 @@ func repoWindows(in Input) (name string, open map[string]bool, err error) {
 // sayUntagged says stop left a session named in.Session that runs but
 // isn't tagged with the task's id: one made before sessions were tagged,
 // or someone else's.
-func sayUntagged(in Input) {
+func sayUntagged(stderr io.Writer, in Input) {
 	running, err := session.Running()
 	if _, ok := running[in.Session]; err != nil || !ok {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "wisp: left the session %s as it is: it isn't tagged with %s's id\n", in.Session, in.Task)
+	fmt.Fprintf(stderr, "wisp: left the session %s as it is: it isn't tagged with %s's id\n", in.Session, in.Task)
 }
 
-// sayEach prints each of err's errors on its own line, as wisp remove
-// says a window that won't close.
-func sayEach(err error) {
+// sayEach prints each of err's errors on its own line of stdout, as wisp
+// remove says a window that won't close.
+func sayEach(stdout io.Writer, err error) {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		for _, e := range joined.Unwrap() {
-			fmt.Printf("wisp: %v\n", e)
+			fmt.Fprintf(stdout, "wisp: %v\n", e)
 		}
 	} else if err != nil {
-		fmt.Printf("wisp: %v\n", err)
+		fmt.Fprintf(stdout, "wisp: %v\n", err)
 	}
 }
 
@@ -380,7 +380,7 @@ func trashIt() activity.Def {
 				return nil, err
 			}
 			if entry != "" {
-				fmt.Printf("wisp: deleting its files in the background (log: %s)\n", in.PurgeLog)
+				fmt.Fprintf(c.Stdout, "wisp: deleting its files in the background (log: %s)\n", in.PurgeLog)
 			}
 			return trashOutput{Entry: entry}, nil
 		},
@@ -483,14 +483,14 @@ func branch() activity.Def {
 					return nil, err
 				}
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "wisp: kept branch %s: %v\n", t.Branch, err)
+					fmt.Fprintf(c.Out, "wisp: kept branch %s: %v\n", t.Branch, err)
 				} else {
-					fmt.Printf("wisp: deleted branch %s\n", t.Branch)
+					fmt.Fprintf(c.Stdout, "wisp: deleted branch %s\n", t.Branch)
 				}
 			case t.Worktree.Missing && t.RepoDir == "":
-				fmt.Fprintf(os.Stderr, "wisp: kept branch: the worktree is gone, and wisp couldn't find the %s repo to delete it from; in that repo, git worktree prune frees it for git branch -d\n", t.Worktree.RepoName)
+				fmt.Fprintf(c.Out, "wisp: kept branch: the worktree is gone, and wisp couldn't find the %s repo to delete it from; in that repo, git worktree prune frees it for git branch -d\n", t.Worktree.RepoName)
 			case t.Worktree.Missing:
-				fmt.Fprintf(os.Stderr, "wisp: kept branch: the worktree is gone, and git no longer records which branch it had\n")
+				fmt.Fprintf(c.Out, "wisp: kept branch: the worktree is gone, and git no longer records which branch it had\n")
 			}
 			return nil, nil
 		},
@@ -587,7 +587,7 @@ func records() activity.Def {
 					return nil, err
 				}
 			}
-			fmt.Printf("wisp: removed %s\n", t.Address)
+			fmt.Fprintf(c.Stdout, "wisp: removed %s\n", t.Address)
 			return nil, nil
 		},
 	}

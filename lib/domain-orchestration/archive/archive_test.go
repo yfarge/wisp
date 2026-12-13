@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -425,7 +426,7 @@ func TestEveryArchiveActivityRefusesWithoutACaller(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = d.Do(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{}, Tx: tx, Out: &r.out})
+		_, err = d.Do(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{}, Tx: tx, Out: &r.out, Stdout: io.Discard})
 		_ = tx.Rollback()
 		if !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", name, err)
@@ -441,7 +442,7 @@ func TestEveryArchiveActivityRefusesWithoutACaller(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = d.Undo(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{"archive": out}, Tx: tx, Out: &r.out})
+		err = d.Undo(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{"archive": out}, Tx: tx, Out: &r.out, Stdout: io.Discard})
 		if !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("archive's undo (was archived %v) with no caller = %v, want ErrNoCaller", was, err)
 		}
@@ -551,7 +552,7 @@ func TestStopFailsOnATmuxError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := activity.Call{Input: in, Outputs: map[string]json.RawMessage{}, Out: &r.out}
+	c := activity.Call{Input: in, Outputs: map[string]json.RawMessage{}, Out: &r.out, Stdout: io.Discard}
 	ctx := actor.With(context.Background(), asUser)
 	for name, d := range map[string]activity.Def{"stop": stop(r.f.steps()), "snapshot": snapshot(r.f.steps())} {
 		if _, err := d.Do(ctx, c); err == nil || !strings.Contains(err.Error(), "lost server") {

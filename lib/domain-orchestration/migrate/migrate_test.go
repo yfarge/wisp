@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -670,7 +671,7 @@ func TestEveryMigrateActivityRefusesAnAgent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c := activity.Call{Input: in, Outputs: outputs, Tx: tx, Out: &r.out}
+			c := activity.Call{Input: in, Outputs: outputs, Tx: tx, Out: &r.out, Stdout: io.Discard}
 			if _, err := d.Do(ctx, c); !want(err) {
 				t.Errorf("%s's Do as %s = %v, want it refused", name, who, err)
 			}

@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func TestExists(t *testing.T) {
 }
 
 func TestRemoveSkipsNonexistent(t *testing.T) {
-	err := Remove("/tmp/definitely-does-not-exist-ws-test")
+	err := Remove(context.Background(), "/tmp/definitely-does-not-exist-ws-test")
 	if err != nil {
 		t.Errorf("Remove() error for nonexistent path: %v", err)
 	}
@@ -54,8 +55,8 @@ func TestCreateAndRemove(t *testing.T) {
 	}
 
 	// Create worktree with new branch
-	if err := Create(wtPath, "test-branch", ""); err != nil {
-		t.Fatalf("Create() error: %v", err)
+	if err := Create(context.Background(), wtPath, "test-branch", ""); err != nil {
+		t.Fatalf("Create(context.Background(), ) error: %v", err)
 	}
 
 	if !Exists(wtPath) {
@@ -63,7 +64,7 @@ func TestCreateAndRemove(t *testing.T) {
 	}
 
 	// Remove worktree (pass wtPath as context for git to find the repo)
-	if err := Remove(wtPath); err != nil {
+	if err := Remove(context.Background(), wtPath); err != nil {
 		t.Fatalf("Remove() error: %v", err)
 	}
 
@@ -100,8 +101,8 @@ func TestCreateWithExistingBranch(t *testing.T) {
 	}
 
 	// Create worktree checking out existing branch
-	if err := Create(wtPath, "existing-branch", ""); err != nil {
-		t.Fatalf("Create() error: %v", err)
+	if err := Create(context.Background(), wtPath, "existing-branch", ""); err != nil {
+		t.Fatalf("Create(context.Background(), ) error: %v", err)
 	}
 
 	if !Exists(wtPath) {
@@ -109,7 +110,7 @@ func TestCreateWithExistingBranch(t *testing.T) {
 	}
 
 	// Cleanup
-	if err := Remove(wtPath); err != nil {
+	if err := Remove(context.Background(), wtPath); err != nil {
 		t.Error(err)
 	}
 }
@@ -141,8 +142,8 @@ func TestCreateWithBaseRef(t *testing.T) {
 	}
 
 	// Create worktree with explicit base ref
-	if err := Create(wtPath, "new-from-head", "HEAD"); err != nil {
-		t.Fatalf("Create() error: %v", err)
+	if err := Create(context.Background(), wtPath, "new-from-head", "HEAD"); err != nil {
+		t.Fatalf("Create(context.Background(), ) error: %v", err)
 	}
 
 	if !Exists(wtPath) {
@@ -150,7 +151,7 @@ func TestCreateWithBaseRef(t *testing.T) {
 	}
 
 	// Cleanup
-	if err := Remove(wtPath); err != nil {
+	if err := Remove(context.Background(), wtPath); err != nil {
 		t.Error(err)
 	}
 }
@@ -177,10 +178,10 @@ func TestIsWorktreeNeedsAGitEntry(t *testing.T) {
 func TestCreateAgainAfterTheFolderWasDeletedByHand(t *testing.T) {
 	dir, clone, _ := gittest.RemoteRepos(t)
 	wt, other := filepath.Join(dir, "wt"), filepath.Join(dir, "other")
-	if err := CreateIn(clone, wt, "feat", ""); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "feat", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateIn(clone, other, "elsewhere", ""); err != nil {
+	if err := CreateIn(context.Background(), clone, other, "elsewhere", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(wt); err != nil {
@@ -190,7 +191,7 @@ func TestCreateAgainAfterTheFolderWasDeletedByHand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CreateIn(clone, wt, "feat", ""); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "feat", ""); err != nil {
 		t.Fatalf("CreateIn after the folder was deleted: %v", err)
 	}
 	if !IsWorktree(wt) {
@@ -206,10 +207,10 @@ func TestCreateAgainAfterTheFolderWasDeletedByHand(t *testing.T) {
 func TestCreateRefusesAPathThatExists(t *testing.T) {
 	dir, clone, _ := gittest.RemoteRepos(t)
 	wt := filepath.Join(dir, "wt")
-	if err := CreateIn(clone, wt, "other-branch", ""); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "other-branch", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateIn(clone, wt, "feat", ""); err == nil {
+	if err := CreateIn(context.Background(), clone, wt, "feat", ""); err == nil {
 		t.Error("CreateIn took over the worktree already there")
 	}
 
@@ -217,7 +218,7 @@ func TestCreateRefusesAPathThatExists(t *testing.T) {
 	if err := os.MkdirAll(plain, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := CreateIn(clone, plain, "feat", ""); err == nil {
+	if err := CreateIn(context.Background(), clone, plain, "feat", ""); err == nil {
 		t.Error("CreateIn took over a plain folder")
 	}
 }

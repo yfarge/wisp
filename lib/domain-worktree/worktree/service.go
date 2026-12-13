@@ -68,7 +68,7 @@ func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRe
 		return Made{Head: head, Found: true}, nil
 	}
 	created := !git.LocalBranchExists(repoDir, branch)
-	if err := CreateIn(repoDir, path, branch, baseRef); err != nil {
+	if err := CreateIn(ctx, repoDir, path, branch, baseRef); err != nil {
 		// git worktree add exits non-zero when a post-checkout hook fails,
 		// with the worktree made: this try made it, so it is given as made,
 		// and git's failure is a warning.
@@ -123,7 +123,7 @@ func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir
 			return err
 		}
 		if discard == nil {
-			if err := git.WorktreeRemove(path); err != nil {
+			if err := git.WorktreeRemove(ctx, path); err != nil {
 				return fmt.Errorf("removing the worktree %s: %w", path, err)
 			}
 		} else if err := discard(path); err != nil {

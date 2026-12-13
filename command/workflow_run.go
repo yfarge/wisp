@@ -86,10 +86,11 @@ func newEngine(st *sqlite.Store, cfg *config.Config, out io.Writer) (*run.Engine
 		return nil, err
 	}
 	return run.New(st, workflows(st, cfg), run.Options{
-		Self:  me,
-		Alive: ownerAlive,
-		Scope: runScope,
-		Out:   out,
+		Self:   me,
+		Alive:  ownerAlive,
+		Scope:  runScope,
+		Out:    out,
+		Stdout: os.Stdout,
 	}), nil
 }
 

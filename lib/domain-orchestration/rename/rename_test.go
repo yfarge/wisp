@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -92,6 +93,9 @@ type rig struct {
 	f     *fakes
 	fail  func(workflow, activity string) error
 	out   bytes.Buffer // the engine's lines
+	// stdout is what the command prints as its result: in wispd, the run's
+	// watchers' stdout.
+	stdout bytes.Buffer
 }
 
 func newRig(t *testing.T) *rig {
@@ -215,6 +219,7 @@ func (r *rig) engine() *run.Engine {
 		Backoff: []time.Duration{},
 		Sleep:   func(time.Duration) {},
 		Out:     &r.out,
+		Stdout:  &r.stdout,
 		Fail:    r.fail,
 	})
 }
@@ -411,6 +416,9 @@ func TestRenameMovesTheTask(t *testing.T) {
 	}
 	if want := []string{"links X to Y as user", "hooks from X as user"}; !reflect.DeepEqual(r.f.called(), want) {
 		t.Errorf("steps called %q, want %q", r.f.called(), want)
+	}
+	if want := "wisp: renamed X to Y\nwisp: renamed mobile's branch to Y\nwisp: renamed tools's branch to Y\n"; r.stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", r.stdout.String(), want)
 	}
 	es, err := log.Find(r.st.DB, log.TaskRenamed, "", "", m.id.Qid())
 	if err != nil || len(es) != 1 {
@@ -660,7 +668,7 @@ func TestEveryRenameActivityRefusesWithoutACaller(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c := activity.Call{Args: args[name], Input: raw, Outputs: outputs, Tx: tx, Out: &r.out}
+			c := activity.Call{Args: args[name], Input: raw, Outputs: outputs, Tx: tx, Out: &r.out, Stdout: io.Discard}
 			if _, err := d.Do(ctx, c); !want(err) {
 				t.Errorf("%s's Do as %s = %v, want it refused", name, who, err)
 			}

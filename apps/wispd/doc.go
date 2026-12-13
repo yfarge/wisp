@@ -55,8 +55,9 @@
 // a handler first asks (actor.From), once a request: caller.Decide, from
 // the caller's token (Wisp-Agent), Wisp-AI-Agent, its pid's processes and
 // the panes of wispd's tmux server, adding an agent's task scope. A pane
-// hint counts only when its socket is wispd's server. Health, version and
-// restart don't pass it. POST /v1/agents, which `wisp agent` asks, starts
+// hint counts only when its socket is wispd's server. A caller the
+// process table no longer lists has gone: an agent with no task. Health,
+// version and restart don't pass it. POST /v1/agents, which `wisp agent` asks, starts
 // the agent of a pane of a wisp task's session on wispd's server, tagging
 // and registering the pane when wisp hasn't yet, and gives a token for it,
 // keeping only its hash, stored as the agent starts; agents may not ask it
@@ -84,6 +85,30 @@
 // failures, which wispd records as hook_blocked and router_error by the
 // agent open in the router's pane, and a PostToolUse wispd didn't answer,
 // which records nothing.
+//
+// It executes workflow runs (internal/runner). A run starts as the
+// request's caller, with the request's environment less
+// WISP_FORBID_STORE, and the config loaded for the request; Start returns
+// once the run is stored, and the run executes in a goroutine on the
+// runner's own context, never the request's, with an engine of its own:
+// its activities' git, scripts and spawned processes get the run's
+// environment, and their lines go to the run's broadcast, each with its
+// stream (stdout or stderr). After each commit the runner shows the run's
+// state to its watchers and wakes the dispatcher. A run that completed
+// then gets its workflow's Completed. GET /v1/runs/{id}?watch streams a
+// run's updates as newline-delimited JSON (wire.RunUpdate): for a run
+// executing here, every line and state since its execution began, then
+// each new one, then its end; for one that has ended or is parked, its
+// state and its end at once; for one running elsewhere or with no owner,
+// its state as it changes, polled every 250 ms. A watcher that goes
+// leaves the run going. When wispd restarts it keeps serving while each
+// run finishes its current activity and is left running with no owner,
+// for the next wispd, and refuses new runs (conflict: wispd is
+// restarting; try again in a moment); when its context ends it waits 5 s
+// at most (Options.ReleaseWait). The registry holds none of wisp's own
+// workflows yet; in a test build it has test/steps, which POST
+// /v1/test/run starts, and WISP_FAIL_ACTIVITY comes from the request's
+// environment.
 //
 // POST /v1/router answers the hook router (wisp _hook) about one tool
 // call: the call's task, and for each repo of the task the call is about,

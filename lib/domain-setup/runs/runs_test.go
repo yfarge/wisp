@@ -2,6 +2,7 @@ package runs
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -70,7 +71,7 @@ func (f *fixture) run(t *testing.T, exec string, cmds ...string) *Run {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Execute(f.st, id, cmds, scripts.Env{WorktreePath: f.ws.Path, Exec: exec}, f.out)
+	r, err := Execute(context.Background(), f.st, id, cmds, scripts.Env{WorktreePath: f.ws.Path, Exec: exec}, f.out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +319,7 @@ func TestWaitReturnsOnceTheRunSucceeds(t *testing.T) {
 	executed := make(chan error, 1)
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		_, err := Execute(f.st, id, []string{"true"}, scripts.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{})
+		_, err := Execute(context.Background(), f.st, id, []string{"true"}, scripts.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{})
 		executed <- err
 	}()
 	done := make(chan error)
@@ -540,7 +541,7 @@ func runOn(t *testing.T, st *sqlite.Store, w *Target, cmd string) *Run {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Execute(st, id, []string{cmd}, scripts.Env{WorktreePath: w.Path}, &bytes.Buffer{})
+	r, err := Execute(context.Background(), st, id, []string{cmd}, scripts.Env{WorktreePath: w.Path}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}

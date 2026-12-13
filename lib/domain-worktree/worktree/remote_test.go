@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ func TestCreateBranchesFromTheRemoteWhenTheLocalBranchIsBehind(t *testing.T) {
 	newer := gittest.Run(t, teammate, "rev-parse", "HEAD")
 
 	wt := filepath.Join(dir, "wt")
-	if err := CreateIn(clone, wt, "feat", "main"); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "feat", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != newer {
@@ -36,7 +37,7 @@ func TestCreateUsesTheLastFetchWhenTheRemoteIsUnreachable(t *testing.T) {
 	gittest.Run(t, clone, "remote", "set-url", "origin", filepath.Join(dir, "gone.git"))
 
 	wt := filepath.Join(dir, "wt")
-	if err := CreateIn(clone, wt, "feat", "main"); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "feat", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != fetched {
@@ -51,7 +52,7 @@ func TestCreateUsesARefWithNoRemoteAsItIs(t *testing.T) {
 	want := gittest.Run(t, clone, "rev-parse", "HEAD")
 
 	wt := filepath.Join(dir, "wt")
-	if err := CreateIn(clone, wt, "feat", "local-base"); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "feat", "local-base"); err != nil {
 		t.Fatal(err)
 	}
 	if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != want {
@@ -112,7 +113,7 @@ func TestCreateChecksOutABranchThatOnlyTheRemoteHas(t *testing.T) {
 
 	for _, base := range []string{"main", ""} {
 		wt := filepath.Join(dir, "wt-"+base)
-		if err := CreateIn(clone, wt, "review-me", base); err != nil {
+		if err := CreateIn(context.Background(), clone, wt, "review-me", base); err != nil {
 			t.Fatal(err)
 		}
 		if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != theirs {
@@ -136,7 +137,7 @@ func TestCreateMakesANewBranchWhenTheRemoteDeletedItsCopy(t *testing.T) {
 	main := gittest.Run(t, clone, "rev-parse", "origin/main")
 
 	wt := filepath.Join(dir, "wt")
-	if err := CreateIn(clone, wt, "old", "main"); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "old", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != main {

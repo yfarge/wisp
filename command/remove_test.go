@@ -133,7 +133,7 @@ func removeRecords(ctx context.Context, st *sqlite.Store, w *task.Worktree) erro
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	step := remove.Workflow(remove.Steps{}).Activities["records"]
-	if _, err := step.Do(ctx, activity.Call{Args: args, Tx: tx, Out: io.Discard}); err != nil {
+	if _, err := step.Do(ctx, activity.Call{Args: args, Tx: tx, Out: io.Discard, Stdout: io.Discard}); err != nil {
 		return err
 	}
 	return tx.Commit()

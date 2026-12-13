@@ -12,6 +12,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/paths"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-worktree/worktree"
 )
@@ -51,24 +52,24 @@ func Worktree(ctx context.Context, taskID qid.Qid, w worktree.Worktree, name, tr
 	}
 	root := filepath.Dir(trashDir)
 	if worktree.Exists(w.Path) && paths.Inside(w.Path, root) {
-		entry, err := Trash(w.Path, trashDir, Label(w), now)
+		entry, err := Trash(ctx, w.Path, trashDir, Label(w), now)
 		if err == nil {
 			return entry, nil
 		}
-		fmt.Fprintf(os.Stderr, "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", w.Path, err)
+		fmt.Fprintf(stdio.Stderr(ctx), "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", w.Path, err)
 	}
 	if worktree.IsWorktree(w.Path) {
-		if err := worktree.Remove(w.Path); err != nil {
+		if err := worktree.Remove(ctx, w.Path); err != nil {
 			return "", errs.New(errs.Internal, "failed to remove worktree: %w", err)
 		}
 	}
 	if worktree.Exists(w.Path) {
 		if paths.Inside(w.Path, root) {
 			if err := os.RemoveAll(w.Path); err != nil {
-				fmt.Fprintf(os.Stderr, "wisp: warning: removing %s: %v\n", w.Path, err)
+				fmt.Fprintf(stdio.Stderr(ctx), "wisp: warning: removing %s: %v\n", w.Path, err)
 			}
 		} else {
-			fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", w.Path, root)
+			fmt.Fprintf(stdio.Stderr(ctx), "wisp: left %s in place: it's outside %s\n", w.Path, root)
 		}
 	}
 	return "", nil

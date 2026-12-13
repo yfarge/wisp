@@ -1,0 +1,342 @@
+// Package runner executes wispd's workflow runs and streams their
+// progress to whoever watches them.
+//
+// Start stores a run as the request's caller and executes it in a
+// goroutine on the runner's own context, never the request's, so a run
+// outlives the command that started it. Each execution has its own engine:
+// the run's caller's environment and config, and a broadcast for its
+// lines (each with its stream, stdout or stderr) and its state at each
+// commit. Watch gives a run's updates; ReleaseAll stops each run after
+// its current activity, for wispd to restart.
+package runner
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"wisp/apps/wispd/internal/compose"
+	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
+	"wisp/lib/common/stdio"
+	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-task/subtasks"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/process"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
+)
+
+// forbidVar is the CLI's assertion that it opens no store. It is the CLI
+// process's only: a wisp that a run's activity spawns needs the store.
+const forbidVar = "WISP_FORBID_STORE"
+
+// Deps is what a runner needs. Store, Workflows and Self are required.
+type Deps struct {
+	Store *sqlite.Store
+	// Workflows is the registry for a run under cfg, the config the
+	// request that started it loaded.
+	Workflows func(cfg compose.Config) *run.Registry
+	Self      run.Owner                                             // wispd: its pid and start time
+	Alive     func(run.Owner) (bool, error)                         // default process.Alive
+	Scope     func(q sqlite.Tx, a actor.Actor) (actor.Scope, error) // default the caller's task and its sub tasks
+	Now       func() time.Time                                      // default time.Now
+	Wake      func()                                                // wakes the event dispatcher; default none
+	Logf      func(format string, args ...any)                      // wispd's log; default none
+	PollEvery time.Duration                                         // a watch's poll of a run another process runs; default 250ms
+}
+
+// Command is what the request that starts a run sends with it.
+type Command struct {
+	Config  compose.Config // loaded for the request
+	Verbose bool           // the client's -v: a line per activity
+}
+
+// Runner executes runs in wispd. Its zero value isn't usable: use New.
+type Runner struct {
+	d   Deps
+	ctx context.Context // the executions': the runner's own
+
+	mu        sync.Mutex
+	live      map[run.ID]*execution
+	releasing bool
+}
+
+// execution is a run this wispd executes.
+type execution struct {
+	b    *broadcast
+	sig  chan run.Signal
+	done chan struct{}
+}
+
+// New is a runner over d.
+func New(d Deps) *Runner {
+	if d.Alive == nil {
+		d.Alive = func(o run.Owner) (bool, error) { return process.Alive(o.PID, o.Started) }
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Wake == nil {
+		d.Wake = func() {}
+	}
+	if d.Logf == nil {
+		d.Logf = func(string, ...any) {}
+	}
+	if d.PollEvery == 0 {
+		d.PollEvery = 250 * time.Millisecond
+	}
+	if d.Scope == nil {
+		d.Scope = scopeOf(d.Logf)
+	}
+	return &Runner{d: d, ctx: context.Background(), live: map[run.ID]*execution{}}
+}
+
+// scopeOf is a run's caller's scope, worked out again: an agent's task
+// and its sub tasks, and none for the user. An agent's task id that
+// doesn't parse is logged, and an empty scope: the agent may act on
+// nothing.
+func scopeOf(logf func(string, ...any)) func(q sqlite.Tx, a actor.Actor) (actor.Scope, error) {
+	return func(q sqlite.Tx, a actor.Actor) (actor.Scope, error) {
+		if a.Kind != actor.Agent || a.TaskID == "" {
+			return actor.Scope{}, nil
+		}
+		id, err := task.ParseID(a.TaskID)
+		if err != nil {
+			logf("wispd: reading a run's caller's task: %v", err)
+			return actor.Scope{}, nil
+		}
+		return subtasks.Scope(q, id)
+	}
+}
+
+// Start checks, plans and starts a run as the context's actor, with b.Env
+// as its environment less WISP_FORBID_STORE, then executes it in a
+// goroutine. It returns once the run is stored, with Start's errors (a
+// *run.BusyError, a *run.ParkedError, a refusal). While ReleaseAll runs it
+// starts nothing: a conflict.
+func (r *Runner) Start(ctx context.Context, b run.Begin, c Command) (run.ID, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.releasing {
+		return "", errs.New(errs.Conflict, "wispd is restarting; try again in a moment")
+	}
+	b.Env = without(b.Env, forbidVar)
+	x := &execution{b: newBroadcast(), sig: make(chan run.Signal, 4), done: make(chan struct{})}
+	reg := r.d.Workflows(c.Config)
+	e := run.New(r.d.Store, reg, run.Options{
+		Self: r.d.Self, Alive: r.d.Alive, Scope: r.d.Scope, Now: r.d.Now,
+		Out: x.b.writer(wire.StreamErr), Stdout: x.b.writer(wire.StreamOut),
+		Verbose: c.Verbose, Environ: b.Env,
+		Committed: func(id run.ID) { r.committed(x, id) },
+	})
+	started, err := e.Start(ctx, b)
+	if err != nil {
+		return "", err
+	}
+	x.b.add(wire.RunUpdate{State: ptr(RunOf(started, false))})
+	r.live[started.ID] = x
+	r.d.Wake()
+	w, _ := reg.Get(started.Workflow, started.Version)
+	go r.execute(e, w, x, started.ID, b.Env)
+	return started.ID, nil
+}
+
+// committed shows the run's state, as committed, to its watchers, and
+// wakes the dispatcher for the events the commit wrote.
+func (r *Runner) committed(x *execution, id run.ID) {
+	if got, err := run.Get(r.d.Store.DB, id); err == nil {
+		x.b.add(wire.RunUpdate{State: ptr(RunOf(got, false))})
+	}
+	r.d.Wake()
+}
+
+// execute runs the run id to its end, then Completed when it completed,
+// and gives its watchers its end. A run released or taken over has no end
+// here: its watchers' streams stop, and they read it again.
+func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID, env []string) {
+	defer func() {
+		r.mu.Lock()
+		delete(r.live, id)
+		r.mu.Unlock()
+		close(x.done)
+	}()
+	defer x.b.close()
+	got, err := e.Execute(r.ctx, id, x.sig)
+	r.d.Wake()
+	if errors.Is(err, run.ErrReleased) || errors.Is(err, run.ErrLostClaim) {
+		r.d.Logf("wispd: run %s stopped: %v", got.DisplayID, err)
+		return
+	}
+	if err == nil && w.Completed != nil {
+		stdout, stderr := x.b.writer(wire.StreamOut), x.b.writer(wire.StreamErr)
+		ctx := actor.With(stdio.WithOutput(stdio.WithEnv(r.ctx, env), stdout, stderr), got.Caller)
+		w.Completed(ctx, r.d.Store, got, stderr, stdout)
+	}
+	x.b.add(wire.RunUpdate{End: endOf(err)})
+}
+
+// endOf is the end of a run whose execution returned err.
+func endOf(err error) *wire.End {
+	if err == nil {
+		return &wire.End{}
+	}
+	return &wire.End{Error: &wire.Error{Code: string(errs.CodeOf(err)), Message: err.Error()}}
+}
+
+// Watch streams a run's updates. Of a run this wispd executes: its
+// updates since its execution began, then each new one, then its end. Of
+// one that has ended or is parked: its state and its end (a parked run's
+// is the park's error). Of one running or undoing elsewhere, or with no
+// owner: its state, then each change, polled, until it ends here or
+// there. The channel closes after the end, when ctx ends, or with no end
+// when the run is released. A run that isn't one is not found.
+func (r *Runner) Watch(ctx context.Context, id run.ID) (<-chan wire.RunUpdate, error) {
+	if x := r.executing(id); x != nil {
+		return x.b.watch(ctx), nil
+	}
+	got, err := run.Get(r.d.Store.DB, id)
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan wire.RunUpdate)
+	go r.poll(ctx, got, out)
+	return out, nil
+}
+
+func (r *Runner) executing(id run.ID) *execution {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.live[id]
+}
+
+// poll gives got's state, then each change, until it ends or parks, or
+// an execution here takes it over: from then on its broadcast's.
+func (r *Runner) poll(ctx context.Context, got run.Run, out chan<- wire.RunUpdate) {
+	defer close(out)
+	send := func(u wire.RunUpdate) bool {
+		select {
+		case out <- u:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	last := RunOf(got, run.Interrupted(got, r.d.Alive))
+	if !send(wire.RunUpdate{State: &last}) {
+		return
+	}
+	tick := time.NewTicker(r.d.PollEvery)
+	defer tick.Stop()
+	for {
+		if got.State != run.Running && got.State != run.Undoing {
+			send(wire.RunUpdate{End: endOf(run.EndErr(got))})
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if x := r.executing(got.ID); x != nil {
+			for u := range x.b.watch(ctx) {
+				if !send(u) {
+					return
+				}
+			}
+			return
+		}
+		var err error
+		if got, err = run.Get(r.d.Store.DB, got.ID); err != nil {
+			r.d.Logf("wispd: watching a run: %v", err)
+			return
+		}
+		if now := RunOf(got, run.Interrupted(got, r.d.Alive)); !reflect.DeepEqual(now, last) {
+			last = now
+			if !send(wire.RunUpdate{State: &now}) {
+				return
+			}
+		}
+	}
+}
+
+// Signal sends Cancel, Park or Release to a run this wispd executes; the
+// engine acts on it after the current activity. Any other run is a
+// conflict.
+func (r *Runner) Signal(id run.ID, s run.Signal) error {
+	x := r.executing(id)
+	if x == nil {
+		return errs.New(errs.Conflict, "run %s isn't running in wispd", id.DisplayID())
+	}
+	select {
+	case x.sig <- s:
+	default: // full: the engine has signals enough to act on
+	}
+	return nil
+}
+
+// ReleaseAll releases every run this wispd executes and waits until each
+// has stopped after its current activity, or ctx ends: one still running
+// then is left to the next wispd, which finds it interrupted. From the
+// call on, Start starts nothing.
+func (r *Runner) ReleaseAll(ctx context.Context) {
+	r.mu.Lock()
+	r.releasing = true
+	xs := make([]*execution, 0, len(r.live))
+	for _, x := range r.live {
+		xs = append(xs, x)
+	}
+	r.mu.Unlock()
+	for _, x := range xs {
+		select {
+		case x.sig <- run.Release:
+		default:
+		}
+	}
+	for _, x := range xs {
+		select {
+		case <-x.done:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// RunOf is a run as `wisp workflow` prints it. It leaves out the input, the
+// environment and each activity's arguments and output. interrupted makes the
+// state "interrupted".
+func RunOf(r run.Run, interrupted bool) wire.Run {
+	w := wire.Run{
+		ID: string(r.ID.Qid()), DisplayID: r.DisplayID, Workflow: r.Workflow, Version: r.Version,
+		TaskID: string(r.TaskID), Task: r.Task, State: string(r.State),
+		Reason: r.Reason, Error: r.Error, At: r.At(), OwnerPID: r.Owner.PID,
+		Caller: wire.Caller{Kind: r.Caller.Kind, Task: r.Caller.Task, TaskID: r.Caller.TaskID, Pane: r.Caller.Pane,
+			AgentID: r.Caller.AgentID},
+		StartedAt: r.StartedAt, UpdatedAt: r.UpdatedAt, EndedAt: r.EndedAt,
+		Activities: []wire.Activity{},
+	}
+	if interrupted {
+		w.State = "interrupted"
+	}
+	for _, a := range r.Activities {
+		w.Activities = append(w.Activities, wire.Activity{
+			Seq: a.Seq, Name: a.Name, Kind: string(a.Kind), State: string(a.State),
+			Attempts: a.Attempts, Error: a.Error,
+		})
+	}
+	return w
+}
+
+// without is env less the variable name.
+func without(env []string, name string) []string {
+	if env == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(env), func(pair string) bool { return strings.HasPrefix(pair, name+"=") })
+}
+
+func ptr[T any](v T) *T { return &v }

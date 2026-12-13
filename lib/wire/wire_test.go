@@ -69,3 +69,27 @@ func TestTheTokenVariableIsAnAgentVariable(t *testing.T) {
 		t.Errorf("actor.AgentVars() = %v, want it to hold %s", actor.AgentVars(), EnvAgent)
 	}
 }
+
+// A watch's updates are one JSON object a line: a line of the run's with
+// its stream, the run's state, or its end. An end with no error is a run
+// that completed.
+func TestRunUpdatesKeepTheirJSONNames(t *testing.T) {
+	for _, c := range []struct {
+		u    RunUpdate
+		want string
+	}{
+		{RunUpdate{Line: "wisp: removed feat-x/backend", Stream: StreamOut}, `{"line":"wisp: removed feat-x/backend","stream":"out"}`},
+		{RunUpdate{Line: "wisp: cancelling", Stream: StreamErr}, `{"line":"wisp: cancelling","stream":"err"}`},
+		{RunUpdate{State: &Run{ID: "r", State: "running", Activities: []Activity{}}}, `{"state":{"id":"r","display_id":"","workflow":"","version":0,"task_id":"","task":"","state":"running","caller":{"kind":""},"started_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z","activities":[]}}`},
+		{RunUpdate{End: &End{}}, `{"end":{}}`},
+		{RunUpdate{End: &End{Error: &Error{Code: "parked", Message: "feat-x: parked"}}}, `{"end":{"error":{"code":"parked","message":"feat-x: parked"}}}`},
+	} {
+		b, err := json.Marshal(c.u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != c.want {
+			t.Errorf("%+v = %s, want %s", c.u, b, c.want)
+		}
+	}
+}

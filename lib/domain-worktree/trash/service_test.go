@@ -3,6 +3,7 @@ package trash
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git/gittest"
@@ -144,42 +146,16 @@ func TestTrashOutsideItsFolderLeavesItToGit(t *testing.T) {
 	}
 	write(t, filepath.Join(plain, "notes.txt"), "mine")
 	w.Path = plain
-	var got string
-	said := stderrOf(t, func() { got, err = Worktree(asUser, taskP, w, "P/backend", trashDir, false, false, trashNow) })
+	// What it leaves, it says on the run's stderr: in wispd, its watchers'.
+	var stderr strings.Builder
+	got, err := Worktree(stdio.WithOutput(asUser, io.Discard, &stderr), taskP, w, "P/backend", trashDir, false, false, trashNow)
+	said := stderr.String()
 	if err != nil || got != "" || !worktree.Exists(filepath.Join(plain, "notes.txt")) {
 		t.Errorf("a plain folder outside: %q, %v, kept %v; want it kept", got, err, worktree.Exists(plain))
 	}
 	if want := "wisp: left " + plain + " in place: it's outside " + filepath.Dir(trashDir) + "\n"; said != want {
 		t.Errorf("said %q, want %q", said, want)
 	}
-}
-
-// stderrOf runs f and gives what it wrote to stderr.
-func stderrOf(t *testing.T, f func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := os.Stderr
-	os.Stderr = w
-	done := make(chan string)
-	go func() {
-		var b strings.Builder
-		buf := make([]byte, 4096)
-		for {
-			n, err := r.Read(buf)
-			b.Write(buf[:n])
-			if err != nil {
-				break
-			}
-		}
-		done <- b.String()
-	}()
-	f()
-	os.Stderr = saved
-	w.Close()
-	return <-done
 }
 
 func TestStartPurgeStartsOnlyForSomethingInTheTrash(t *testing.T) {

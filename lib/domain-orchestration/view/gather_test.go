@@ -144,7 +144,7 @@ func (g *gatherFixture) beginSetup(t *testing.T, w *task.Worktree) int64 {
 // w's lockfiles' hashes.
 func (g *gatherFixture) finishSetup(t *testing.T, w *task.Worktree, id int64) {
 	t.Helper()
-	if _, err := runs.Execute(g.st, id, nil, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
+	if _, err := runs.Execute(context.Background(), g.st, id, nil, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 }

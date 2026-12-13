@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -141,7 +142,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 		return err
 	}
 	started := time.Now()
-	r, err := setupruns.Execute(st, id, cmds, setupEnv(cfg, w, number), os.Stdout)
+	r, err := setupruns.Execute(context.Background(), st, id, cmds, setupEnv(cfg, w, number), os.Stdout)
 	if err != nil {
 		return err
 	}
@@ -228,7 +229,7 @@ func runInWindow(id int64, name string) error {
 		}
 		setStatus(status.Working, "")
 		started := time.Now()
-		r, err := setupruns.Execute(st, id, cmds, env, os.Stdout)
+		r, err := setupruns.Execute(context.Background(), st, id, cmds, env, os.Stdout)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 			waitKey("q close")

@@ -1,0 +1,177 @@
+//go:build wisptest
+
+package wispd
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"wisp/apps/wispd/internal/api"
+	"wisp/lib/client"
+	"wisp/lib/client/clienttest"
+	"wisp/lib/common/errs"
+	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
+)
+
+// startTestRun posts test/steps for task, writing in dir, with env as the
+// client's environment, and gives its id, or the error.
+func startTestRun(p client.Paths, task, dir string, env ...string) (string, error) {
+	var got api.TestRunStarted
+	err := client.New(p.Socket).Do(context.Background(), client.CommandBudget, http.MethodPost, api.PathTestRun,
+		api.TestRun{Task: task, Dir: dir, Env: append([]string{"PATH=" + os.Getenv("PATH")}, env...)}, &got)
+	return got.ID, err
+}
+
+// watchRun reads GET /v1/runs/{id}?watch until it closes, each line as
+// stream: line, and its end (nil when it closed without one).
+func watchRun(t *testing.T, p client.Paths, id string) ([]string, *wire.End) {
+	t.Helper()
+	c := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var dl net.Dialer
+		return dl.DialContext(ctx, "unix", p.Socket)
+	}}}
+	req, err := http.NewRequest(http.MethodGet, "http://wispd"+wire.PathRun+id+"?watch", nil)
+	if err != nil {
+		t.Error(err)
+		return nil, nil
+	}
+	req.Header.Set(wire.HeaderBuild, "b-test")
+	req.Header.Set(wire.HeaderAPI, strconv.Itoa(wire.API))
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Error(err)
+		return nil, nil
+	}
+	defer resp.Body.Close()
+	var lines []string
+	var end *wire.End
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		var u wire.RunUpdate
+		if err := json.Unmarshal(sc.Bytes(), &u); err != nil {
+			t.Errorf("not an update: %q", sc.Text())
+			continue
+		}
+		if u.Line != "" {
+			lines = append(lines, u.Stream+": "+u.Line)
+		}
+		if u.End != nil {
+			end = u.End
+		}
+	}
+	return lines, end
+}
+
+// A test run started through wispd runs there as its caller, with the
+// client's environment, and its watch gives each step's lines on their
+// streams, then its end.
+func TestATestRunRunsInWispdWithTheClientsEnvironment(t *testing.T) {
+	p := clienttest.Paths(t)
+	start(t, options(t, p))
+	dir := t.TempDir()
+	id, err := startTestRun(p, "feat-x", dir, "WISP_TEST_TOKEN=from-the-cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, end := watchRun(t, p, id)
+	if end == nil || end.Error != nil {
+		t.Fatalf("end = %+v, want completed; lines %q", end, lines)
+	}
+	for _, s := range []string{"step1", "step4"} {
+		f := filepath.Join(dir, s)
+		if !slices.Contains(lines, "err: wisp: wrote "+f) || !slices.Contains(lines, "out: wrote "+f) {
+			t.Errorf("lines = %q, want %s's on each stream", lines, s)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "step1"))
+	if err != nil || string(b) != "caller=user task= token=from-the-cli\n" {
+		t.Errorf("step1 wrote %q (%v), want the user and the client's token", b, err)
+	}
+}
+
+// The failpoint comes from the client's environment, not wispd's.
+func TestTheFailpointComesFromTheClientsEnvironment(t *testing.T) {
+	p := clienttest.Paths(t)
+	start(t, options(t, p))
+	id, err := startTestRun(p, "feat-x", t.TempDir(), "WISP_FAIL_ACTIVITY=test/steps/step2=conflict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, end := watchRun(t, p, id); end == nil || end.Error == nil || end.Error.Message != "failpoint: test/steps/step2 found a conflict" {
+		t.Errorf("end = %+v, want the failpoint's conflict", end)
+	}
+}
+
+// Asked to restart, wispd lets each run finish its activity, serving
+// meanwhile and starting no run, then leaves it running with no owner,
+// for the next wispd, and exits to restart.
+func TestARestartReleasesTheRunsWhileServing(t *testing.T) {
+	p := clienttest.Paths(t)
+	r := start(t, options(t, p))
+	id, err := startTestRun(p, "feat-x", t.TempDir(), "WISP_FAIL_ACTIVITY=test/steps/step1=pause")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paused string
+	eventually(t, "step1 paused", func() bool {
+		m, _ := filepath.Glob(filepath.Join(p.Dir, "paused-*"))
+		if len(m) == 1 {
+			paused = m[0]
+		}
+		return paused != ""
+	})
+	watched := make(chan *wire.End, 1)
+	go func() {
+		_, end := watchRun(t, p, id)
+		watched <- end
+	}()
+	if err := client.New(p.Socket).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if !healthy(t, p.Socket) {
+		t.Error("wispd stopped serving while its run finished its activity")
+	}
+	_, err = startTestRun(p, "other", t.TempDir())
+	var we *wire.Error
+	if !errors.As(err, &we) || we.Code != string(errs.Conflict) || we.Message != "wispd is restarting; try again in a moment" {
+		t.Errorf("a start while restarting = %v, want the conflict", err)
+	}
+	if err := os.Remove(paused); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.result(t); !errors.Is(err, ErrRestart) {
+		t.Fatalf("Run = %v, want ErrRestart", err)
+	}
+	if end := <-watched; end != nil {
+		t.Errorf("the watch ended with %+v, want no end: the run goes on in the next wispd", end)
+	}
+	st, err := sqlite.Open(p.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	got, err := run.Find(st.DB, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != run.Running || got.Owner != (run.Owner{}) || got.Activities[0].State != activity.Done ||
+		got.Activities[1].State != activity.Pending {
+		t.Errorf("the run = %s, owner %+v, %v; want running, no owner, step1 done, step2 not begun", got.State, got.Owner,
+			strings.Join([]string{string(got.Activities[0].State), string(got.Activities[1].State)}, " "))
+	}
+}

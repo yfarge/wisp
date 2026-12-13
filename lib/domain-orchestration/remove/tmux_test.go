@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -348,7 +349,7 @@ func TestStopFailsOnATmuxError(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := activity.Call{Args: args, Outputs: map[string]json.RawMessage{}, Out: &r.out}
+		c := activity.Call{Args: args, Outputs: map[string]json.RawMessage{}, Out: &r.out, Stdout: io.Discard}
 		d := stop(r.f.steps())
 		if _, err := d.Do(actor.With(context.Background(), asUser), c); err == nil || !strings.Contains(err.Error(), "lost server") {
 			t.Errorf("task goes %v: stop = %v, want tmux's error", in.TaskGoes, err)
