@@ -100,12 +100,14 @@
 // executing here, every line and state since its execution began, then
 // each new one, then its end; for one that has ended or is parked, its
 // state and its end at once; for one running elsewhere or with no owner,
-// its state as it changes, polled every 250 ms. A watcher that goes
-// leaves the run going. When wispd restarts it keeps serving while each
-// run finishes its current activity and is left running with no owner,
-// for the next wispd, and refuses new runs (conflict: wispd is
-// restarting; try again in a moment); when its context ends it waits 5 s
-// at most (Options.ReleaseWait). The registry holds none of wisp's own
+// its state as it changes, polled every 250 ms. A line goes to the
+// watchers once it ends, at a \n or a \r, and an execution keeps its last
+// 10000 updates for a watcher that comes late. A watcher that goes leaves
+// the run going. When wispd restarts it keeps serving while each run
+// finishes its current activity and is left running with no owner, for
+// the next wispd, and refuses new runs (conflict: wispd is restarting;
+// try again in a moment); once its context ends, before or during that
+// wait, it waits 5 s at most (Options.ReleaseWait). The registry holds none of wisp's own
 // workflows yet; in a test build it has test/steps, which POST
 // /v1/test/run starts, and WISP_FAIL_ACTIVITY comes from the request's
 // environment.

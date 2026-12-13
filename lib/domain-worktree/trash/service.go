@@ -46,7 +46,7 @@ func Worktree(ctx context.Context, taskID qid.Qid, w worktree.Worktree, name, tr
 		}
 	}
 	if !force {
-		if err := worktree.RefuseUnsaved(w.Path, name, allowUnpushed); err != nil {
+		if err := worktree.RefuseUnsaved(ctx, w.Path, name, allowUnpushed); err != nil {
 			return "", err
 		}
 	}

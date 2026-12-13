@@ -95,7 +95,7 @@ func adoptWorktrees(st *sqlite.Store, dryRun bool) error {
 	if cfg.OldRoot == "" {
 		return nil
 	}
-	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repo.Of, saveOldLayout(st), dryRun)
+	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, func(p string) string { return repo.Of(context.Background(), p) }, saveOldLayout(st), dryRun)
 	if err != nil {
 		return errs.New(errs.Internal, "adopting worktrees: %w", err)
 	}

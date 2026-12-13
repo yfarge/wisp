@@ -175,3 +175,33 @@ func TestARestartReleasesTheRunsWhileServing(t *testing.T) {
 			strings.Join([]string{string(got.Activities[0].State), string(got.Activities[1].State)}, " "))
 	}
 }
+
+// A stop (ctx ending: logout, a SIGTERM) while a restart waits for its
+// runs bounds the wait by ReleaseWait: a run still in its activity is left
+// for the next wispd.
+func TestAStopDuringARestartsReleaseWaitsReleaseWaitAtMost(t *testing.T) {
+	p := clienttest.Paths(t)
+	opts := options(t, p)
+	opts.ReleaseWait = 200 * time.Millisecond
+	r := start(t, opts)
+	if _, err := startTestRun(p, "feat-x", t.TempDir(), "WISP_FAIL_ACTIVITY=test/steps/step1=pause"); err != nil {
+		t.Fatal(err)
+	}
+	var paused string
+	eventually(t, "step1 paused", func() bool {
+		m, _ := filepath.Glob(filepath.Join(p.Dir, "paused-*"))
+		if len(m) == 1 {
+			paused = m[0]
+		}
+		return paused != ""
+	})
+	t.Cleanup(func() { _ = os.Remove(paused) }) // the paused activity ends with the test
+	if err := client.New(p.Socket).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // the restart is waiting for the run
+	r.cancel()
+	if err := r.result(t); err != nil && !errors.Is(err, ErrRestart) {
+		t.Errorf("Run = %v, want it to return", err)
+	}
+}

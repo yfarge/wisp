@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"testing"
 
@@ -117,5 +119,38 @@ func TestEndErrIsWhatExecuteReturned(t *testing.T) {
 	}
 	if err := EndErr(Run{State: Cancelled, Workflow: "w", Task: "t"}); !errors.Is(err, ErrCancelled) {
 		t.Errorf("a cancelled run's EndErr = %v, want ErrCancelled in its chain", err)
+	}
+}
+
+// When the engine's writers are files (the CLI's terminal), a gateway gets
+// the files themselves, so the programs it runs write to the terminal, as
+// they did before runs had writers: no pipe, so a tty, colours and git's
+// progress, and nothing closed under a background child.
+func TestAFileWriterReachesTheGatewaysAsTheFile(t *testing.T) {
+	stdout, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdout.Close()
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	var gotOut, gotErr io.Writer
+	w := Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"look": checked(func(ctx context.Context, c activity.Call) (any, error) {
+			gotOut, gotErr = stdio.Stdout(ctx), stdio.Stderr(ctx)
+			return nil, nil
+		}),
+	}}
+	r := newRig(t, w)
+	r.o.Stdout, r.o.Out = stdout, stderr
+	run := r.start("test", steps("look"))
+	if _, err := r.execute(run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if gotOut != io.Writer(stdout) || gotErr != io.Writer(stderr) {
+		t.Errorf("the gateways got %T and %T, want the files", gotOut, gotErr)
 	}
 }

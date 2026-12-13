@@ -78,6 +78,15 @@ jobs:
           GIT_COMMITTER_NAME: wisp-ci
           GIT_COMMITTER_EMAIL: ci@wisp.invalid
         run: go test ./... -count=1
+      - name: go test, test build (-tags wisptest)
+        # The packages with tests only a test build has: wispd's runs over
+        # HTTP, its restart, and the failpoint read from a run's environment.
+        env:
+          GIT_AUTHOR_NAME: wisp-ci
+          GIT_AUTHOR_EMAIL: ci@wisp.invalid
+          GIT_COMMITTER_NAME: wisp-ci
+          GIT_COMMITTER_EMAIL: ci@wisp.invalid
+        run: go test -tags wisptest -count=1 ./apps/wispd/... ./lib/domain-platform-workflow/...
 
   test:
     # wisp is a macOS tool (the notifier, lsof, BSD file flags), so the
@@ -93,5 +102,7 @@ jobs:
         run: brew install tmux
       - name: go test
         run: go test ./... -count=1
+      - name: go test, test build (-tags wisptest)
+        run: go test -tags wisptest -count=1 ./apps/wispd/... ./lib/domain-platform-workflow/...
       - name: Build the notifier app
         run: bash notifier/install.sh "$RUNNER_TEMP/apps"

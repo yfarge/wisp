@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,12 +29,12 @@ func TestDetectRepoName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := DetectRepoName()
+	got, err := DetectRepoName(context.Background())
 	if err != nil {
-		t.Fatalf("DetectRepoName() error: %v", err)
+		t.Fatalf("DetectRepoName(context.Background()) error: %v", err)
 	}
 	if got != "my-cool-app" {
-		t.Errorf("DetectRepoName() = %q, want %q", got, "my-cool-app")
+		t.Errorf("DetectRepoName(context.Background()) = %q, want %q", got, "my-cool-app")
 	}
 }
 
@@ -62,12 +63,12 @@ func TestDetectRepoNameFromWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := DetectRepoName()
+	got, err := DetectRepoName(context.Background())
 	if err != nil {
-		t.Fatalf("DetectRepoName() error: %v", err)
+		t.Fatalf("DetectRepoName(context.Background()) error: %v", err)
 	}
 	if got != "my-app" {
-		t.Errorf("DetectRepoName() = %q, want %q", got, "my-app")
+		t.Errorf("DetectRepoName(context.Background()) = %q, want %q", got, "my-app")
 	}
 }
 
@@ -85,7 +86,7 @@ func TestDetectRepoNameNotGitRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := DetectRepoName()
+	_, err := DetectRepoName(context.Background())
 	if err == nil {
 		t.Fatal("expected error for non-git directory")
 	}
@@ -112,25 +113,25 @@ func repoWithWorktree(t *testing.T) (main, wt string) {
 
 func TestMainCheckout(t *testing.T) {
 	main, wt := repoWithWorktree(t)
-	if got := MainCheckout(main); got != main {
+	if got := MainCheckout(context.Background(), main); got != main {
 		t.Errorf("from the main checkout: %q, want %q", got, main)
 	}
-	if got := MainCheckout(wt); got != main {
+	if got := MainCheckout(context.Background(), wt); got != main {
 		t.Errorf("from a worktree: %q, want %q", got, main)
 	}
-	if got := MainCheckout(t.TempDir()); got != "" {
+	if got := MainCheckout(context.Background(), t.TempDir()); got != "" {
 		t.Errorf("outside a repo: %q, want none", got)
 	}
 }
 
 func TestOfIsTheOriginOrTheMainCheckout(t *testing.T) {
 	main, wt := repoWithWorktree(t)
-	if got := Of(wt); got != main {
+	if got := Of(context.Background(), wt); got != main {
 		t.Errorf("no origin: %q, want the main checkout %q", got, main)
 	}
 	gittest.Run(t, main, "remote", "add", "origin", "git@github.com:acme/my-app.git")
 	want := NormalizeRemoteURL("git@github.com:acme/my-app.git")
-	if got := Of(wt); got != want {
+	if got := Of(context.Background(), wt); got != want {
 		t.Errorf("with origin: %q, want %q", got, want)
 	}
 }

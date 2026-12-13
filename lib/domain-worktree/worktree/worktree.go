@@ -85,10 +85,10 @@ func CreateIn(ctx context.Context, repoDir, path, branchName, baseRef string) er
 	if Exists(path) {
 		return fmt.Errorf("%s already exists; wisp makes a new worktree there and won't take over what's in it", path)
 	}
-	ForgetMissing(repoDir, path)
+	ForgetMissing(ctx, repoDir, path)
 
 	// Check if a local branch with this name already exists
-	if git.LocalBranchExists(repoDir, branchName) {
+	if git.LocalBranchExists(ctx, repoDir, branchName) {
 		return git.WorktreeAddExisting(ctx, repoDir, path, branchName)
 	}
 	if theirs := remoteBranch(ctx, repoDir, branchName); theirs != "" {
@@ -108,8 +108,8 @@ func CreateIn(ctx context.Context, repoDir, path, branchName, baseRef string) er
 // folder is gone (deleted by hand), so a worktree can be made there again
 // and its branch is free. Narrower than git worktree prune, which forgets
 // every missing one, such as one on a drive that isn't plugged in.
-func ForgetMissing(repoDir, path string) {
-	if admin := missingRegistration(repoDir, path); admin != "" {
+func ForgetMissing(ctx context.Context, repoDir, path string) {
+	if admin := missingRegistration(ctx, repoDir, path); admin != "" {
 		_ = os.RemoveAll(admin) // best-effort: ForgetMissing has no error to return
 	}
 }
@@ -117,8 +117,8 @@ func ForgetMissing(repoDir, path string) {
 // MissingBranch is the branch git recorded for a worktree at path whose
 // folder is gone: "" when git no longer records the worktree, or it was on
 // no branch. Read it before ForgetMissing.
-func MissingBranch(repoDir, path string) string {
-	admin := missingRegistration(repoDir, path)
+func MissingBranch(ctx context.Context, repoDir, path string) string {
+	admin := missingRegistration(ctx, repoDir, path)
 	if admin == "" {
 		return ""
 	}
@@ -136,8 +136,8 @@ func MissingBranch(repoDir, path string) string {
 // missingRegistration is the repo's admin folder (.git/worktrees/<id>) for
 // a worktree at path whose .git is gone, or "". A locked one is left out:
 // git keeps it on purpose.
-func missingRegistration(repoDir, path string) string {
-	out, err := git.CommonDir(repoDir)
+func missingRegistration(ctx context.Context, repoDir, path string) string {
+	out, err := git.CommonDir(ctx, repoDir)
 	if err != nil {
 		return ""
 	}
@@ -201,8 +201,8 @@ func Branch(path string) string {
 
 // LastCommit is when a worktree's HEAD was committed; zero when unknown.
 // It runs git each time; callers that ask often cache it.
-func LastCommit(path string) time.Time {
-	out, err := git.LastCommitUnix(path)
+func LastCommit(ctx context.Context, path string) time.Time {
+	out, err := git.LastCommitUnix(ctx, path)
 	if err != nil {
 		return time.Time{}
 	}

@@ -302,11 +302,11 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		inTask[m.RepoName] = true
 	}
 
-	current := repopkg.MainCheckout(".")
+	current := repopkg.MainCheckout(context.Background(), ".")
 	var memberRepos []string
 	for _, m := range members {
 		if worktree.IsWorktree(m.Path) {
-			if dir := repopkg.MainCheckout(m.Path); dir != "" && !slices.Contains(memberRepos, dir) {
+			if dir := repopkg.MainCheckout(context.Background(), m.Path); dir != "" && !slices.Contains(memberRepos, dir) {
 				memberRepos = append(memberRepos, dir)
 			}
 		}
@@ -315,7 +315,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 	if all, err := task.List(st); err == nil {
 		for _, w := range all {
 			if _, ok := known[w.RepoName]; !ok && worktree.IsWorktree(w.Path) {
-				if dir := repopkg.MainCheckout(w.Path); dir != "" {
+				if dir := repopkg.MainCheckout(context.Background(), w.Path); dir != "" {
 					known[w.RepoName] = dir
 				}
 			}
@@ -335,7 +335,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		if err != nil {
 			return err
 		}
-		w := &task.Worktree{Name: name, Repo: repopkg.Of(dir), RepoName: repo, Path: filepath.Join(folder, repo)}
+		w := &task.Worktree{Name: name, Repo: repopkg.Of(context.Background(), dir), RepoName: repo, Path: filepath.Join(folder, repo)}
 		// The repo's worktree of the same name from the old layout holds
 		// the branch; it joins the task when wisp migrate moves it. A record
 		// already in this task is another add's that got there first, after

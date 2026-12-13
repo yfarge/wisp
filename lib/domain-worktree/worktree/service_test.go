@@ -101,7 +101,7 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	if n := countWorktrees(t, st); n != 1 {
 		t.Errorf("%d worktree rows, want the one", n)
 	}
-	if MissingBranch(repo, gone) != "gone" {
+	if MissingBranch(context.Background(), repo, gone) != "gone" {
 		t.Error("Forget with no caller made git forget the worktree")
 	}
 	if branchAt(repo, "merged") == "" || branchAt(repo, "renamed") != "" {
@@ -585,7 +585,7 @@ func TestTheRemoveServicesCheckTheirKey(t *testing.T) {
 			t.Errorf("%s of a worktree the user added = %v, want %q", c.name, err, notAdded)
 		}
 	}
-	if MissingBranch(repo, gone) != "gone" || branchAt(repo, "merged") == "" || countWorktrees(t, st) != 1 {
+	if MissingBranch(context.Background(), repo, gone) != "gone" || branchAt(repo, "merged") == "" || countWorktrees(t, st) != 1 {
 		t.Fatal("a refused service changed something")
 	}
 
@@ -604,7 +604,7 @@ func TestTheRemoveServicesCheckTheirKey(t *testing.T) {
 	if err := Forget(asAgentOfP, taskP, *agents, repo); err != nil {
 		t.Errorf("Forget = %v", err)
 	}
-	if MissingBranch(repo, gone) != "" {
+	if MissingBranch(context.Background(), repo, gone) != "" {
 		t.Error("Forget left git's record of the worktree deleted by hand")
 	}
 	if err := DeleteBranch(asAgentOfP, taskP, *agents, repo, "merged", "main"); err != nil {
@@ -633,7 +633,7 @@ func TestDeleteBranchKeepsAnUnmergedOne(t *testing.T) {
 	if err := os.RemoveAll(path); err != nil {
 		t.Fatal(err)
 	}
-	ForgetMissing(repo, path)
+	ForgetMissing(context.Background(), repo, path)
 	err := DeleteBranch(asUser, taskP, Worktree{ID: NewID(time.Now())}, repo, "feat", "main")
 	if err == nil || !strings.Contains(err.Error(), "feat has commits that aren't in main") {
 		t.Errorf("DeleteBranch = %v, want it kept for its commits", err)
@@ -678,22 +678,22 @@ func TestForgotten(t *testing.T) {
 	repo, dir := gitRepo(t)
 	path := filepath.Join(dir, "feat")
 	checkout(t, repo, path, "feat")
-	if got := Forgotten(repo, path); got != probe.Happened {
+	if got := Forgotten(context.Background(), repo, path); got != probe.Happened {
 		t.Errorf("a worktree that is there: Forgotten = %s, want %s: Forget leaves it", got, probe.Happened)
 	}
 	if err := os.RemoveAll(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := Forgotten(repo, path); got != probe.NotHappened {
+	if got := Forgotten(context.Background(), repo, path); got != probe.NotHappened {
 		t.Errorf("a worktree deleted by hand: Forgotten = %s, want %s", got, probe.NotHappened)
 	}
-	if got := Forgotten("", path); got != probe.Happened {
+	if got := Forgotten(context.Background(), "", path); got != probe.Happened {
 		t.Errorf("no repo: Forgotten = %s, want %s: there is nothing to forget", got, probe.Happened)
 	}
 	if err := Forget(asUser, taskP, Worktree{ID: NewID(time.Now()), Path: path}, repo); err != nil {
 		t.Fatal(err)
 	}
-	if got := Forgotten(repo, path); got != probe.Happened {
+	if got := Forgotten(context.Background(), repo, path); got != probe.Happened {
 		t.Errorf("after Forget: Forgotten = %s, want %s", got, probe.Happened)
 	}
 }
@@ -710,7 +710,7 @@ func remoteWorktree(t *testing.T) string {
 
 func TestUnsavedInCountsChangesAndUnpushedCommits(t *testing.T) {
 	path := remoteWorktree(t)
-	if u, err := UnsavedIn(path); err != nil || u != (Unsaved{}) {
+	if u, err := UnsavedIn(context.Background(), path); err != nil || u != (Unsaved{}) {
 		t.Errorf("clean: UnsavedIn = %+v, %v; want none", u, err)
 	}
 	gittest.Run(t, path, "commit", "-q", "--allow-empty", "-m", "one")
@@ -720,26 +720,26 @@ func TestUnsavedInCountsChangesAndUnpushedCommits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if u, err := UnsavedIn(path); err != nil || u != (Unsaved{Dirty: 3, Unpushed: 2}) {
+	if u, err := UnsavedIn(context.Background(), path); err != nil || u != (Unsaved{Dirty: 3, Unpushed: 2}) {
 		t.Errorf("UnsavedIn = %+v, %v; want 3 dirty, 2 unpushed", u, err)
 	}
 }
 
 func TestRefuseUnsaved(t *testing.T) {
 	path := remoteWorktree(t)
-	if err := RefuseUnsaved(path, "T/backend", false); err != nil {
+	if err := RefuseUnsaved(context.Background(), path, "T/backend", false); err != nil {
 		t.Errorf("clean: %v", err)
 	}
-	if err := RefuseUnsaved(filepath.Join(t.TempDir(), "none"), "T/backend", false); err != nil {
+	if err := RefuseUnsaved(context.Background(), filepath.Join(t.TempDir(), "none"), "T/backend", false); err != nil {
 		t.Errorf("no checkout there: %v, want nil", err)
 	}
 
 	gittest.Run(t, path, "commit", "-q", "--allow-empty", "-m", "one")
 	const unpushed = "T/backend has 1 commit on no remote; push or commit them, archive it (wisp archive), or pass --force"
-	if err := RefuseUnsaved(path, "T/backend", false); err == nil || err.Error() != unpushed || errs.CodeOf(err) != errs.Conflict {
+	if err := RefuseUnsaved(context.Background(), path, "T/backend", false); err == nil || err.Error() != unpushed || errs.CodeOf(err) != errs.Conflict {
 		t.Errorf("unpushed: %v, want the conflict %q", err, unpushed)
 	}
-	if err := RefuseUnsaved(path, "T/backend", true); err != nil {
+	if err := RefuseUnsaved(context.Background(), path, "T/backend", true); err != nil {
 		t.Errorf("unpushed, allowed: %v, want nil", err)
 	}
 
@@ -749,11 +749,11 @@ func TestRefuseUnsaved(t *testing.T) {
 		}
 	}
 	const both = "T/backend has 2 uncommitted changes and 1 commit on no remote; push or commit them, archive it (wisp archive), or pass --force"
-	if err := RefuseUnsaved(path, "T/backend", false); err == nil || err.Error() != both {
+	if err := RefuseUnsaved(context.Background(), path, "T/backend", false); err == nil || err.Error() != both {
 		t.Errorf("dirty and unpushed: %v, want %q", err, both)
 	}
 	const dirty = "T/backend has 2 uncommitted changes; push or commit them, archive it (wisp archive), or pass --force"
-	if err := RefuseUnsaved(path, "T/backend", true); err == nil || err.Error() != dirty {
+	if err := RefuseUnsaved(context.Background(), path, "T/backend", true); err == nil || err.Error() != dirty {
 		t.Errorf("dirty, unpushed allowed: %v, want %q", err, dirty)
 	}
 
@@ -765,7 +765,7 @@ func TestRefuseUnsaved(t *testing.T) {
 		}
 	}
 	const detached = "T/backend has 1 commit on a detached HEAD, which no branch keeps; check out a branch, or pass --force"
-	if err := RefuseUnsaved(path, "T/backend", true); err == nil || err.Error() != detached {
+	if err := RefuseUnsaved(context.Background(), path, "T/backend", true); err == nil || err.Error() != detached {
 		t.Errorf("detached, unpushed allowed: %v, want %q", err, detached)
 	}
 }
@@ -775,10 +775,10 @@ func TestRefuseUnsavedWhenGitCantSayWhatWouldBeLost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := UnsavedIn(broken); err == nil {
+	if _, err := UnsavedIn(context.Background(), broken); err == nil {
 		t.Fatal("UnsavedIn of a broken worktree: no error")
 	}
-	err := RefuseUnsaved(broken, "T/backend", false)
+	err := RefuseUnsaved(context.Background(), broken, "T/backend", false)
 	if err == nil || !strings.HasPrefix(err.Error(), "couldn't check T/backend for unsaved work (git status: ") ||
 		!strings.HasSuffix(err.Error(), "); pass --force to remove it anyway") || errs.CodeOf(err) != errs.Conflict {
 		t.Errorf("RefuseUnsaved = %v", err)

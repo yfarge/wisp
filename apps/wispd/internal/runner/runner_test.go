@@ -521,13 +521,15 @@ func TestARunSeesItsCallersEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saw strings.Builder
+	scratch := t.TempDir() // the fake git's folder: no git acts on a real repo
 	w := testSteps(t, newGates(), func(ctx context.Context, c activity.Call) error {
 		var a stepArgs
 		_ = json.Unmarshal(c.Args, &a)
 		if a.Gate != "1:one" {
 			return nil
 		}
-		_, _ = git.Fetch(ctx, "", "origin", "main")
+		_, _ = git.Fetch(ctx, scratch, "origin", "main")
+		_, _ = git.DeleteBranch(ctx, scratch, "feat-x")
 		return scripts.RunContext(stdio.WithOutput(ctx, &saw, &saw), "setup",
 			[]string{`echo "shell=$X_FROM_SHELL wispd=${X_ONLY_WISPD-none} forbid=${WISP_FORBID_STORE-none}"`}, nil, os.TempDir(), scripts.Env{})
 	})
@@ -540,7 +542,7 @@ func TestARunSeesItsCallersEnvironment(t *testing.T) {
 		t.Errorf("the script saw %q", got)
 	}
 	b, err := os.ReadFile(calls)
-	if err != nil || strings.TrimSpace(string(b)) != "fetch --quiet origin main prompt=0 shell=1" {
+	if err != nil || strings.TrimSpace(string(b)) != "-C "+scratch+" fetch --quiet origin main prompt=0 shell=1\n-C "+scratch+" branch -D feat-x prompt= shell=1" {
 		t.Errorf("git saw %q (%v)", b, err)
 	}
 }
@@ -583,5 +585,24 @@ func TestWatchOfNoRun(t *testing.T) {
 	}
 	if err := g.r.Signal(qidtest.ID[qid.Run](9), run.Cancel); errs.CodeOf(err) != errs.Conflict {
 		t.Errorf("Signal = %v, want a conflict", err)
+	}
+}
+
+// Completed runs with the caller's scope worked out again, as each
+// activity does.
+func TestCompletedRunsWithTheCallersScope(t *testing.T) {
+	w := testSteps(t, newGates(), nil)
+	var saw actor.Scope
+	w.Completed = func(ctx context.Context, _ *sqlite.Store, _ run.Run, _, _ io.Writer) {
+		by, _ := actor.From(ctx)
+		saw = by.Scope
+	}
+	scoped := actor.Scope{Tasks: []string{"feat-1"}, Worktrees: []string{}}
+	g := newRig(t, w, func(d *runner.Deps) {
+		d.Scope = func(sqlite.Tx, actor.Actor) (actor.Scope, error) { return scoped, nil }
+	})
+	end(t, all(t, g.watch(g.start(begin(1)))))
+	if !slices.Equal(saw.Tasks, scoped.Tasks) {
+		t.Errorf("Completed's caller's scope = %+v, want %+v", saw, scoped)
 	}
 }

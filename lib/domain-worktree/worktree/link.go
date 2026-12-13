@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -133,7 +134,7 @@ func LinkedAt(path string) probe.Outcome {
 // (its commondir), which git itself can't find from to while a relative
 // .git file still names it from where the worktree was. "" when neither
 // way finds it.
-func repoOf(from, to string) string {
+func repoOf(ctx context.Context, from, to string) string {
 	as, _ := admins(from, to)
 	for _, admin := range as {
 		b, err := os.ReadFile(filepath.Join(admin, "commondir"))
@@ -148,7 +149,7 @@ func repoOf(from, to string) string {
 			return main
 		}
 	}
-	if out, err := git.CommonDir(to); err == nil {
+	if out, err := git.CommonDir(ctx, to); err == nil {
 		return filepath.Dir(strings.TrimSpace(string(out)))
 	}
 	return ""

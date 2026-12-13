@@ -917,7 +917,7 @@ func sameDisk(from, to string) error {
 func migrateRepoDir(st *sqlite.Store, w *task.Worktree, s migrateStep) string {
 	for _, p := range []string{w.Path, s.newPath(w)} {
 		if worktree.IsLinked(p) {
-			if dir := repo.MainCheckout(p); dir != "" {
+			if dir := repo.MainCheckout(context.Background(), p); dir != "" {
 				return dir
 			}
 		}

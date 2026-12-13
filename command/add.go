@@ -2,6 +2,7 @@
 package command
 
 import (
+	"context"
 	"os"
 	"strings"
 
@@ -93,7 +94,7 @@ func RunAdd(args []string) error {
 		baseRef = args[1]
 	}
 	if len(repos) == 0 {
-		repoName, err := repo.DetectRepoName()
+		repoName, err := repo.DetectRepoName(context.Background())
 		if err != nil {
 			return errs.New(errs.Usage, "wisp add must be run from within a git repository, or name repos with --repos")
 		}

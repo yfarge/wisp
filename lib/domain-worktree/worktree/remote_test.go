@@ -67,7 +67,7 @@ func TestDeleteMergedBranchDeletesABranchWithNoCommitsOfItsOwn(t *testing.T) {
 	gittest.Run(t, clone, "switch", "-q", "--orphan", "elsewhere")
 	gittest.Run(t, clone, "commit", "-q", "--allow-empty", "-m", "elsewhere")
 
-	if err := DeleteMergedBranch(clone, "feat", "main"); err != nil {
+	if err := DeleteMergedBranch(context.Background(), clone, "feat", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := gittest.Try(clone, "rev-parse", "--verify", "-q", "refs/heads/feat"); err == nil {
@@ -86,7 +86,7 @@ func TestDeleteMergedBranchDeletesABranchMergedIntoTheRemote(t *testing.T) {
 	gittest.Run(t, teammate, "push", "-q", "origin", "main")
 	gittest.Run(t, clone, "fetch", "-q", "origin")
 
-	if err := DeleteMergedBranch(clone, "feat", "main"); err != nil {
+	if err := DeleteMergedBranch(context.Background(), clone, "feat", "main"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -97,7 +97,7 @@ func TestDeleteMergedBranchKeepsUnmergedWork(t *testing.T) {
 	gittest.Run(t, clone, "commit", "-q", "--allow-empty", "-m", "work")
 	gittest.Run(t, clone, "switch", "-q", "main")
 
-	err := DeleteMergedBranch(clone, "feat", "main")
+	err := DeleteMergedBranch(context.Background(), clone, "feat", "main")
 	if err == nil || !strings.Contains(err.Error(), "origin/main") {
 		t.Errorf("err = %v, want one naming origin/main", err)
 	}

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,8 +53,16 @@ func TestRunContextUsesTheRunsEnvironmentAndOutput(t *testing.T) {
 // still returns, and succeeds: its later output has nowhere to go.
 func TestRunContextReturnsWhenABackgroundProcessHoldsTheRunsOutput(t *testing.T) {
 	ctx, out, _ := runCtx(os.Environ())
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	// The test stops the sleep it left, which holds the output, by its pid.
+	t.Cleanup(func() {
+		b, err := os.ReadFile(pidFile)
+		if pid, perr := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && perr == nil && pid > 1 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
 	began := time.Now()
-	if err := RunContext(ctx, "teardown", []string{"echo up; (sleep 30; echo late) &"}, nil, t.TempDir(), Env{}); err != nil {
+	if err := RunContext(ctx, "teardown", []string{"echo up; sleep 30 & echo $! > " + pidFile}, nil, t.TempDir(), Env{}); err != nil {
 		t.Fatalf("RunContext = %v, want nil", err)
 	}
 	if took := time.Since(began); took > 10*time.Second {

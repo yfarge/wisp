@@ -77,7 +77,7 @@ func RunRemove(args []string) error {
 			return err
 		}
 		if !force {
-			if err := worktree.RefuseUnsaved(w.Path, w.Address(), allowUnpushed); err != nil {
+			if err := worktree.RefuseUnsaved(context.Background(), w.Path, w.Address(), allowUnpushed); err != nil {
 				return err
 			}
 		}
@@ -214,13 +214,13 @@ func refuseMainCheckout(w *task.Worktree) error {
 // no remote has (worktree.UnsavedIn). err says git couldn't tell, which is
 // no reason to think nothing would be lost.
 func gitUnsaved(path string) (dirty, unpushed int, err error) {
-	u, err := worktree.UnsavedIn(path)
+	u, err := worktree.UnsavedIn(context.Background(), path)
 	return u.Dirty, u.Unpushed, err
 }
 
 // onBranch reports whether a worktree's HEAD is on a branch, not detached.
 func onBranch(path string) bool {
-	return git.OnBranch(path)
+	return git.OnBranch(context.Background(), path)
 }
 
 // closesOwnWindow reports whether removing these worktrees from a task
@@ -306,7 +306,7 @@ func removeTarget(st *sqlite.Store, cfg *config.Config, w *task.Worktree, number
 	}
 	branch, repoDir := "", ""
 	if isWorktree {
-		repoDir = repo.MainCheckout(w.Path)
+		repoDir = repo.MainCheckout(context.Background(), w.Path)
 		if repoDir == "" {
 			repoDir = findRepoOf(st, w) // git has lost track of the worktree
 		}
@@ -316,7 +316,7 @@ func removeTarget(st *sqlite.Store, cfg *config.Config, w *task.Worktree, number
 	} else {
 		repoDir = findRepoOf(st, w)
 		if deleteBranch && repoDir != "" {
-			branch = worktree.MissingBranch(repoDir, w.Path)
+			branch = worktree.MissingBranch(context.Background(), repoDir, w.Path)
 		}
 	}
 	logs, err := setupruns.LogFiles(st, w.ID)
@@ -369,13 +369,13 @@ func findRepoOf(st *sqlite.Store, ws *task.Worktree) string {
 	if filepath.IsAbs(ws.Repo) && worktree.IsMainCheckout(ws.Repo) {
 		return ws.Repo
 	}
-	if dir := repo.MainCheckout("."); dir != "" && repo.Of(dir) == ws.Repo {
+	if dir := repo.MainCheckout(context.Background(), "."); dir != "" && repo.Of(context.Background(), dir) == ws.Repo {
 		return dir
 	}
 	all, _ := task.List(st)
 	for _, w := range all {
 		if w.ID != ws.ID && w.Repo == ws.Repo && worktree.IsWorktree(w.Path) {
-			if dir := repo.MainCheckout(w.Path); dir != "" {
+			if dir := repo.MainCheckout(context.Background(), w.Path); dir != "" {
 				return dir
 			}
 		}

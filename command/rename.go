@@ -100,7 +100,7 @@ func RunRename(args []string) error {
 	for _, m := range members {
 		mv := rename.Move{Worktree: m.ID, Repo: m.RepoName, From: m.Path, To: task.MovePath(m.Path, oldFolder, newFolder)}
 		if worktree.IsWorktree(m.Path) {
-			mv.RepoDir = repo.MainCheckout(m.Path)
+			mv.RepoDir = repo.MainCheckout(context.Background(), m.Path)
 		}
 		if branch && mv.RepoDir != "" {
 			switch b := worktree.Branch(m.Path); {
@@ -192,7 +192,7 @@ func renamedFolder(w *task.Worktree, newName string) (string, string) {
 }
 
 func gitRefExists(repoDir, ref string) bool {
-	return git.ShowRefExists(repoDir, ref)
+	return git.ShowRefExists(context.Background(), repoDir, ref)
 }
 
 // linkClaudeProjects links each conversation's project folder, for a

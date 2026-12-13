@@ -316,13 +316,13 @@ func TestLastCommitIsHEADsCommitterDate(t *testing.T) {
 	t.Setenv("GIT_AUTHOR_DATE", "2026-01-02T03:04:05Z")
 	gittest.Run(t, dir, "commit", "--allow-empty", "-m", "x")
 	want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if got := LastCommit(dir); !got.Equal(want) {
+	if got := LastCommit(context.Background(), dir); !got.Equal(want) {
 		t.Errorf("LastCommit = %v, want %v", got, want)
 	}
 }
 
 func TestLastCommitOfAFolderThatIsntARepoIsZero(t *testing.T) {
-	if got := LastCommit(t.TempDir()); !got.IsZero() {
+	if got := LastCommit(context.Background(), t.TempDir()); !got.IsZero() {
 		t.Errorf("LastCommit = %v, want zero", got)
 	}
 }

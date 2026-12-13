@@ -61,13 +61,13 @@ func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRe
 		return Made{}, err
 	}
 	if CheckedOut(path, branch) == probe.Happened {
-		head, err := git.Commit(path, "HEAD")
+		head, err := git.Commit(ctx, path, "HEAD")
 		if err != nil {
 			return Made{}, fmt.Errorf("reading the worktree %s's HEAD: %w", path, err)
 		}
 		return Made{Head: head, Found: true}, nil
 	}
-	created := !git.LocalBranchExists(repoDir, branch)
+	created := !git.LocalBranchExists(ctx, repoDir, branch)
 	if err := CreateIn(ctx, repoDir, path, branch, baseRef); err != nil {
 		// git worktree add exits non-zero when a post-checkout hook fails,
 		// with the worktree made: this try made it, so it is given as made,
@@ -77,7 +77,7 @@ func Checkout(ctx context.Context, taskID qid.Qid, repoDir, path, branch, baseRe
 		}
 		fmt.Fprintf(out, "wisp: warning: git made the worktree %s, but failed after: %v\n", path, err)
 	}
-	head, err := git.Commit(path, "HEAD")
+	head, err := git.Commit(ctx, path, "HEAD")
 	if err != nil {
 		return Made{BranchCreated: created}, fmt.Errorf("reading the new worktree %s's HEAD: %w", path, err)
 	}
@@ -119,7 +119,7 @@ func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir
 		return err
 	}
 	if Exists(path) {
-		if err := unchanged(path, branch, m); err != nil {
+		if err := unchanged(ctx, path, branch, m); err != nil {
 			return err
 		}
 		if discard == nil {
@@ -130,14 +130,14 @@ func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir
 			return fmt.Errorf("moving the worktree %s into the trash: %w", path, err)
 		}
 	}
-	ForgetMissing(repoDir, path)
+	ForgetMissing(ctx, repoDir, path)
 	if !m.BranchCreated {
 		return nil
 	}
-	if at, err := git.Commit(repoDir, "refs/heads/"+branch); err != nil || at != m.Head {
+	if at, err := git.Commit(ctx, repoDir, "refs/heads/"+branch); err != nil || at != m.Head {
 		return nil // gone already, or it has commits since: kept
 	}
-	if out, err := git.DeleteBranch(repoDir, branch); err != nil {
+	if out, err := git.DeleteBranch(ctx, repoDir, branch); err != nil {
 		return fmt.Errorf("deleting the branch %s: %w: %s", branch, err, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -146,21 +146,21 @@ func Uncheckout(ctx context.Context, taskID qid.Qid, id ID, addedByTask, repoDir
 // unchanged is nil when the worktree at path is as Checkout made it: a
 // linked worktree on branch, at m.Head, with no changes. Else a conflict
 // saying what changed.
-func unchanged(path, branch string, m Made) error {
+func unchanged(ctx context.Context, path, branch string, m Made) error {
 	if !IsLinked(path) {
 		return errs.New(errs.Conflict, "%s isn't the worktree wisp made", path)
 	}
 	if got := Branch(path); got != branch {
 		return errs.New(errs.Conflict, "%s is on %s, not %s", path, got, branch)
 	}
-	head, err := git.Commit(path, "HEAD")
+	head, err := git.Commit(ctx, path, "HEAD")
 	if err != nil {
 		return fmt.Errorf("reading %s's HEAD: %w", path, err)
 	}
 	if head != m.Head {
 		return errs.New(errs.Conflict, "%s has commits wisp didn't make", path)
 	}
-	changes, err := git.StatusPorcelain(path)
+	changes, err := git.StatusPorcelain(ctx, path)
 	if err != nil {
 		return fmt.Errorf("reading %s's changes: %w", path, err)
 	}
@@ -200,7 +200,7 @@ func Forget(ctx context.Context, taskID qid.Qid, w Worktree, repoDir string) err
 		return err
 	}
 	if repoDir != "" {
-		ForgetMissing(repoDir, w.Path)
+		ForgetMissing(ctx, repoDir, w.Path)
 	}
 	return nil
 }
@@ -208,8 +208,8 @@ func Forget(ctx context.Context, taskID qid.Qid, w Worktree, repoDir string) err
 // Forgotten is Forget's probe: NotHappened while git in the repo at
 // repoDir still records a worktree at path whose folder is gone, else
 // Happened. A repo not found ("") has nothing to forget.
-func Forgotten(repoDir, path string) probe.Outcome {
-	if repoDir != "" && missingRegistration(repoDir, path) != "" {
+func Forgotten(ctx context.Context, repoDir, path string) probe.Outcome {
+	if repoDir != "" && missingRegistration(ctx, repoDir, path) != "" {
 		return probe.NotHappened
 	}
 	return probe.Happened
@@ -223,7 +223,7 @@ func DeleteBranch(ctx context.Context, taskID qid.Qid, w Worktree, repoDir, bran
 	if err := check.Check(ctx, "worktree", "remove", removeFacts(taskID, w)); err != nil {
 		return err
 	}
-	return DeleteMergedBranch(repoDir, branch, base)
+	return DeleteMergedBranch(ctx, repoDir, branch, base)
 }
 
 // DeleteRecord deletes w's row in tx (Delete); a row already gone is
@@ -261,11 +261,11 @@ func Repair(ctx context.Context, why check.Why, taskID qid.Qid, from, to string)
 	if !IsLinked(to) {
 		return nil
 	}
-	repo := repoOf(from, to)
+	repo := repoOf(ctx, from, to)
 	if repo == "" {
 		return errs.New(errs.NotFound, "can't find the repo of %s, so git couldn't follow its move to %s", from, to)
 	}
-	if out, err := git.WorktreeRepair(repo, to); err != nil {
+	if out, err := git.WorktreeRepair(ctx, repo, to); err != nil {
 		return fmt.Errorf("git couldn't follow the move of %s to %s: %s", from, to, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -280,10 +280,10 @@ func RenameBranch(ctx context.Context, taskID qid.Qid, repoDir, from, to string)
 	if err := check.CheckWhy(ctx, check.Rename, string(taskID)); err != nil {
 		return err
 	}
-	if !git.ShowRefExists(repoDir, "refs/heads/"+from) && git.ShowRefExists(repoDir, "refs/heads/"+to) {
+	if !git.ShowRefExists(ctx, repoDir, "refs/heads/"+from) && git.ShowRefExists(ctx, repoDir, "refs/heads/"+to) {
 		return nil
 	}
-	out, err := git.RenameBranch(repoDir, from, to)
+	out, err := git.RenameBranch(ctx, repoDir, from, to)
 	if err == nil {
 		return nil
 	}

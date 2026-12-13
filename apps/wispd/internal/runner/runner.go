@@ -69,9 +69,65 @@ type Runner struct {
 // execution is a run this wispd executes.
 type execution struct {
 	b    *broadcast
-	sig  chan run.Signal
-	done chan struct{}
+	sig  chan run.Signal // the engine's: forward sends on it
+	done chan struct{}   // closed once the execution has stopped
+
+	signals  chan run.Signal // Cancel and Park, waiting for forward
+	released chan struct{}   // closed by release
+	once     sync.Once
 }
+
+// maxSignals is how many Cancels and Parks wait for the engine; more are
+// dropped, as the engine would make nothing more of them.
+const maxSignals = 4
+
+func newExecution() *execution {
+	return &execution{b: newBroadcast(), sig: make(chan run.Signal), done: make(chan struct{}),
+		signals: make(chan run.Signal, maxSignals), released: make(chan struct{})}
+}
+
+// forward hands the signals to the engine until the execution stops:
+// each Cancel and Park as it comes, and a Release, which no number of
+// those can crowd out, last.
+func (x *execution) forward() {
+	send := func(s run.Signal) bool {
+		select {
+		case x.sig <- s:
+			return true
+		case <-x.done:
+			return false
+		}
+	}
+	for {
+		select {
+		case s := <-x.signals:
+			if !send(s) {
+				return
+			}
+		case <-x.released:
+			send(run.Release)
+			return
+		case <-x.done:
+			return
+		}
+	}
+}
+
+// signal queues a Cancel or Park for the engine, dropping it when
+// maxSignals wait already.
+func (x *execution) signal(s run.Signal) {
+	if s == run.Release {
+		x.release()
+		return
+	}
+	select {
+	case x.signals <- s:
+	default:
+	}
+}
+
+// release asks the engine to release the run; asking again changes nothing.
+func (x *execution) release() { x.once.Do(func() { close(x.released) }) }
 
 // New is a runner over d.
 func New(d Deps) *Runner {
@@ -126,7 +182,7 @@ func (r *Runner) Start(ctx context.Context, b run.Begin, c Command) (run.ID, err
 		return "", errs.New(errs.Conflict, "wispd is restarting; try again in a moment")
 	}
 	b.Env = without(b.Env, forbidVar)
-	x := &execution{b: newBroadcast(), sig: make(chan run.Signal, 4), done: make(chan struct{})}
+	x := newExecution()
 	reg := r.d.Workflows(c.Config)
 	e := run.New(r.d.Store, reg, run.Options{
 		Self: r.d.Self, Alive: r.d.Alive, Scope: r.d.Scope, Now: r.d.Now,
@@ -142,6 +198,7 @@ func (r *Runner) Start(ctx context.Context, b run.Begin, c Command) (run.ID, err
 	r.live[started.ID] = x
 	r.d.Wake()
 	w, _ := reg.Get(started.Workflow, started.Version)
+	go x.forward()
 	go r.execute(e, w, x, started.ID, b.Env)
 	return started.ID, nil
 }
@@ -173,11 +230,26 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 		return
 	}
 	if err == nil && w.Completed != nil {
-		stdout, stderr := x.b.writer(wire.StreamOut), x.b.writer(wire.StreamErr)
-		ctx := actor.With(stdio.WithOutput(stdio.WithEnv(r.ctx, env), stdout, stderr), got.Caller)
-		w.Completed(ctx, r.d.Store, got, stderr, stdout)
+		r.completed(w, x, got, env)
 	}
 	x.b.add(wire.RunUpdate{End: endOf(err)})
+}
+
+// completed runs w.Completed for got, which completed: as its caller, its
+// scope worked out again as for each activity (an empty one when that
+// fails: it may act on nothing), with its environment, writing to its
+// watchers.
+func (r *Runner) completed(w run.Workflow, x *execution, got run.Run, env []string) {
+	caller := got.Caller
+	scope, err := r.d.Scope(r.d.Store.DB, caller)
+	if err != nil {
+		r.d.Logf("wispd: working out the scope of run %s's caller: %v", got.DisplayID, err)
+		scope = actor.Scope{}
+	}
+	caller.Scope = scope
+	stdout, stderr := x.b.writer(wire.StreamOut), x.b.writer(wire.StreamErr)
+	ctx := actor.With(stdio.WithOutput(stdio.WithEnv(r.ctx, env), stdout, stderr), caller)
+	w.Completed(ctx, r.d.Store, got, stderr, stdout)
 }
 
 // endOf is the end of a run whose execution returned err.
@@ -189,7 +261,8 @@ func endOf(err error) *wire.End {
 }
 
 // Watch streams a run's updates. Of a run this wispd executes: its
-// updates since its execution began, then each new one, then its end. Of
+// updates since its execution began (the last maxKept, 10000), then each
+// new one, then its end; a line goes once it ends, at a \n or a \r. Of
 // one that has ended or is parked: its state and its end (a parked run's
 // is the park's error). Of one running or undoing elsewhere, or with no
 // owner: its state, then each change, polled, until it ends here or
@@ -272,10 +345,7 @@ func (r *Runner) Signal(id run.ID, s run.Signal) error {
 	if x == nil {
 		return errs.New(errs.Conflict, "run %s isn't running in wispd", id.DisplayID())
 	}
-	select {
-	case x.sig <- s:
-	default: // full: the engine has signals enough to act on
-	}
+	x.signal(s)
 	return nil
 }
 
@@ -292,10 +362,7 @@ func (r *Runner) ReleaseAll(ctx context.Context) {
 	}
 	r.mu.Unlock()
 	for _, x := range xs {
-		select {
-		case x.sig <- run.Release:
-		default:
-		}
+		x.release()
 	}
 	for _, x := range xs {
 		select {

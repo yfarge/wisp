@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -32,10 +33,10 @@ func WithEnv(ctx context.Context, env []string) context.Context {
 }
 
 // Env is the environment ctx's programs start with: what WithEnv set,
-// else this process's.
+// else this process's. It is a copy, the caller's to change.
 func Env(ctx context.Context) []string {
 	if env, ok := ctx.Value(envKey{}).([]string); ok {
-		return env
+		return slices.Clone(env)
 	}
 	return os.Environ()
 }
@@ -76,7 +77,9 @@ func Stderr(ctx context.Context) io.Writer {
 
 // LookPath is the path of the program file on the PATH of Env(ctx), as a
 // shell with that environment finds it, for a gateway to run it with that
-// environment. A file with a slash is taken as it is.
+// environment. A file with a slash is taken as it is. A relative PATH
+// entry ("", ".", "bin") is skipped: it would name a folder relative to
+// this process's, not the caller's (exec.LookPath refuses one too).
 func LookPath(ctx context.Context, file string) (string, error) {
 	if strings.Contains(file, "/") {
 		if executable(file) {
@@ -85,8 +88,8 @@ func LookPath(ctx context.Context, file string) (string, error) {
 		return "", fmt.Errorf("exec: %q: %w", file, ErrNotFound)
 	}
 	for _, dir := range filepath.SplitList(Getenv(ctx, "PATH")) {
-		if dir == "" {
-			dir = "."
+		if !filepath.IsAbs(dir) {
+			continue
 		}
 		if p := filepath.Join(dir, file); executable(p) {
 			return p, nil

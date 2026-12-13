@@ -348,7 +348,7 @@ func setupNames(it *view.Item) []string {
 // from the repo's main checkout, then switches to the task.
 func (a *pickActions) Create(from *view.Item, name string) error {
 	wt := from.Repos[0].Path
-	dir, err := repo.FindMainCheckout(wt)
+	dir, err := repo.FindMainCheckout(context.Background(), wt)
 	if err != nil {
 		return fmt.Errorf("finding %s's repo: %v", from.Name, err)
 	}

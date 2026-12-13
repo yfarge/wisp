@@ -122,7 +122,8 @@ type Options struct {
 	// ReleaseWait is how long wispd waits, once ctx has ended, for its runs
 	// to stop after their current activity (5 s, under launchd's 20 s); the
 	// rest are left interrupted, for the next wispd. On a restart it waits
-	// for each, serving meanwhile.
+	// for each, serving meanwhile, until ctx ends: then ReleaseWait more at
+	// most.
 	ReleaseWait time.Duration
 }
 
@@ -694,13 +695,13 @@ func owner(pid int) (run.Owner, error) {
 
 // release stops wispd's runs after their current activities, serving
 // meanwhile, and starting none. On a restart (ctx still on) it waits for
-// each; once ctx has ended, for opts.ReleaseWait at most.
+// each; once ctx ends, before or during the wait, for opts.ReleaseWait at
+// most: a run still in its activity then is left for the next wispd.
 func release(ctx context.Context, runs *runner.Runner, opts Options) {
-	wait := context.Background()
-	if ctx.Err() != nil {
-		var cancel context.CancelFunc
-		wait, cancel = context.WithTimeout(wait, opts.ReleaseWait)
-		defer cancel()
-	}
+	wait, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The timer may fire after release returns: cancelling again is a no-op.
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(opts.ReleaseWait, cancel) })
+	defer stop()
 	runs.ReleaseAll(wait)
 }

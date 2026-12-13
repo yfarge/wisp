@@ -198,10 +198,12 @@ func command(ctx context.Context, cmdStr, workdir string, env Env) *exec.Cmd {
 	return cmd
 }
 
-// toOutput sends cmd's stdout and stderr to ctx's run's (stdio). A writer
-// that isn't a file is copied to through a pipe, and Wait gives up on a
-// pipe drainGrace after the command exits, rather than wait for a process
-// it left in the background.
+// toOutput sends cmd's stdout and stderr to ctx's run's (stdio). A file,
+// as the CLI's terminal, the command writes to itself. A writer that isn't
+// a file (wispd's run's watchers) is copied to through a pipe, and Wait
+// gives up on a pipe drainGrace after the command exits, rather than wait
+// for a process it left in the background: the pipe is then closed, so
+// such a process loses its output, and a write after that gets SIGPIPE.
 func toOutput(ctx context.Context, cmd *exec.Cmd) {
 	cmd.Stdout, cmd.Stderr = stdio.Stdout(ctx), stdio.Stderr(ctx)
 	cmd.WaitDelay = drainGrace

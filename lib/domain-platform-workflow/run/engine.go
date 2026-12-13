@@ -323,13 +323,23 @@ func (e *Engine) Execute(ctx context.Context, id ID, sig <-chan Signal) (Run, er
 // newExecution is an execution of r, which this process has claimed. Its
 // context carries the run's id, its caller's environment (Options.Environ)
 // and the engine's writers (package stdio), so what the activities' gateways
-// run and print is the run's.
+// run and print is the run's. A writer that is a file goes as the file, so
+// a program a gateway runs writes to it directly, a terminal included.
 func (e *Engine) newExecution(ctx context.Context, r Run, sig <-chan Signal) *execution {
 	x := &execution{e: e, run: r, outputs: map[string]json.RawMessage{},
 		sig: sig, out: &syncWriter{w: e.o.Out}, stdout: &syncWriter{w: e.o.Stdout}}
-	ctx = stdio.WithOutput(stdio.WithEnv(ctx, e.o.Environ), x.stdout, x.out)
+	ctx = stdio.WithOutput(stdio.WithEnv(ctx, e.o.Environ), fileOr(e.o.Stdout, x.stdout), fileOr(e.o.Out, x.out))
 	x.ctx = log.WithRun(ctx, r.ID.Qid())
 	return x
+}
+
+// fileOr is w when it is a file, which needs no lock and which a program
+// a gateway runs can write to itself (the CLI's terminal), else locked.
+func fileOr(w io.Writer, locked io.Writer) io.Writer {
+	if f, ok := w.(*os.File); ok {
+		return f
+	}
+	return locked
 }
 
 // committed tells Options.Committed that the run id's change is committed.

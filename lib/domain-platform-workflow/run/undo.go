@@ -170,7 +170,7 @@ func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
 	if err != nil {
 		return x.parkAt(a.Seq, fmt.Sprintf("couldn't undo %s: %v", a.Name, err))
 	}
-	c := activity.Call{Args: a.Args, Input: x.run.Input, Outputs: x.outputs, Out: x.out, Stdout: x.stdout}
+	c := x.call(a)
 	if d.Kind != activity.Local {
 		// The run may have been taken since the last write (the probe
 		// above writes nothing): check the epoch before undoing anything.

@@ -69,3 +69,32 @@ func TestLookPathSearchesTheRunsPath(t *testing.T) {
 		t.Errorf("LookPath of a path = %q, %v; want it as it is", got, err)
 	}
 }
+
+// Env is a copy: appending to it, as a gateway does, never writes into
+// the run's environment.
+func TestEnvIsACopy(t *testing.T) {
+	env := make([]string, 1, 4) // room to append in place
+	env[0] = "A=1"
+	ctx := WithEnv(context.Background(), env)
+	_ = append(Env(ctx), "B=2")
+	if got := Env(ctx); len(got) != 1 || env[:2][1] == "B=2" {
+		t.Errorf("an append to Env wrote into the run's environment: %q", env[:2])
+	}
+}
+
+// A relative PATH entry ("", ".", "bin") would find a program relative to
+// wispd's folder, not the caller's: LookPath skips it, as exec.LookPath
+// refuses it.
+func TestLookPathSkipsRelativeEntries(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	for _, path := range []string{"", ".", ":" + "/nowhere", "./"} {
+		ctx := WithEnv(context.Background(), []string{"PATH=" + path})
+		if got, err := LookPath(ctx, "tool"); err == nil {
+			t.Errorf("PATH=%q: LookPath = %q, want not found", path, got)
+		}
+	}
+}

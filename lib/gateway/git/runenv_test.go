@@ -62,3 +62,40 @@ func TestAWorktreeAddWritesToTheRunsOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Every git call runs the git on the run's PATH, with the run's
+// variables: a variable only the caller's environment has reaches each.
+func TestEveryGitCallRunsWithTheRunsEnvironment(t *testing.T) {
+	bin, calls := fakeGit(t)
+	ctx := stdio.WithEnv(context.Background(), []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "X_FROM_SHELL=1"})
+	// A scratch repo and worktree path, so no git, the fake or a real one,
+	// ever acts on the repo the test runs in.
+	repo, w := newRepo(t), filepath.Join(t.TempDir(), "w")
+	for name, call := range map[string]func(){
+		"RefExists":         func() { RefExists(ctx, repo, "main") },
+		"Commit":            func() { _, _ = Commit(ctx, repo, "HEAD") },
+		"ShowRefExists":     func() { ShowRefExists(ctx, repo, "refs/heads/main") },
+		"LocalBranchExists": func() { LocalBranchExists(ctx, repo, "main") },
+		"Upstream":          func() { _, _ = Upstream(ctx, repo, "main") },
+		"IsAncestor":        func() { IsAncestor(ctx, repo, "a", "b") },
+		"DeleteBranch":      func() { _, _ = DeleteBranch(ctx, repo, "feat-x") },
+		"RenameBranch":      func() { _, _ = RenameBranch(ctx, repo, "feat-x", "feat-y") },
+		"WorktreeRepair":    func() { _, _ = WorktreeRepair(ctx, repo, w) },
+		"CommonDir":         func() { _, _ = CommonDir(ctx, "") },
+		"RemoteURL":         func() { _, _ = RemoteURL(ctx, repo) },
+		"StatusPorcelain":   func() { _, _ = StatusPorcelain(ctx, repo) },
+		"UnpushedCount":     func() { _, _ = UnpushedCount(ctx, repo) },
+		"OnBranch":          func() { OnBranch(ctx, repo) },
+		"LastCommitUnix":    func() { _, _ = LastCommitUnix(ctx, repo) },
+		"WorktreeAddNew":    func() { _ = WorktreeAddNew(ctx, repo, w, "feat-x") },
+	} {
+		if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		call()
+		b, err := os.ReadFile(calls)
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(string(b)), "shell=1") {
+			t.Errorf("%s: the run's git saw %q (%v), want the run's variable", name, b, err)
+		}
+	}
+}

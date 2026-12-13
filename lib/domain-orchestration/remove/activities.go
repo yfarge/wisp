@@ -370,7 +370,7 @@ func trashIt() activity.Def {
 			}
 			if !in.Force && t.Worktree.ID == in.Targets[0].Worktree.ID {
 				for _, o := range in.Targets {
-					if err := worktree.RefuseUnsaved(o.Worktree.Path, o.Address, in.AllowUnpushed); err != nil {
+					if err := worktree.RefuseUnsaved(ctx, o.Worktree.Path, o.Address, in.AllowUnpushed); err != nil {
 						return nil, err
 					}
 				}
@@ -449,12 +449,12 @@ func forget() activity.Def {
 			}
 			return nil, worktree.Forget(ctx, a.In.TaskID.Qid(), t.Worktree, t.RepoDir)
 		},
-		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+		Probe: func(ctx context.Context, c activity.Call) (probe.Outcome, error) {
 			_, t, err := argsAndTarget(c)
 			if err != nil {
 				return probe.Unknown, err
 			}
-			return worktree.Forgotten(t.RepoDir, t.Worktree.Path), nil
+			return worktree.Forgotten(ctx, t.RepoDir, t.Worktree.Path), nil
 		},
 	}
 }
@@ -494,12 +494,12 @@ func branch() activity.Def {
 			}
 			return nil, nil
 		},
-		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+		Probe: func(ctx context.Context, c activity.Call) (probe.Outcome, error) {
 			_, t, err := argsAndTarget(c)
 			if err != nil {
 				return probe.Unknown, err
 			}
-			if t.Branch == "" || t.RepoDir == "" || !git.LocalBranchExists(t.RepoDir, t.Branch) {
+			if t.Branch == "" || t.RepoDir == "" || !git.LocalBranchExists(ctx, t.RepoDir, t.Branch) {
 				return probe.Happened, nil
 			}
 			return probe.NotHappened, nil

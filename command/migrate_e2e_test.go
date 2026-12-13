@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ func (s *sandbox) oldLone(repo, name string) string {
 	s.run(s.path("src/"+repo), "git", "worktree", "add", "-q", "-b", name, path)
 	st := s.store()
 	defer st.Close()
-	w := &task.Worktree{Name: name, Repo: repopkg.Of(path), RepoName: repo, Path: path, CreatedAt: time.Now().UTC()}
+	w := &task.Worktree{Name: name, Repo: repopkg.Of(context.Background(), path), RepoName: repo, Path: path, CreatedAt: time.Now().UTC()}
 	if err := saveOldLayout(st)(w); err != nil {
 		s.t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func (s *sandbox) oldTask(name string, repos ...string) string {
 	for _, r := range repos {
 		path := filepath.Join(folder, r)
 		s.run(s.path("src/"+r), "git", "worktree", "add", "-q", "-b", name, path)
-		w := &task.Worktree{Name: name, Repo: repopkg.Of(path), RepoName: r, Path: path, CreatedAt: time.Now().UTC()}
+		w := &task.Worktree{Name: name, Repo: repopkg.Of(context.Background(), path), RepoName: r, Path: path, CreatedAt: time.Now().UTC()}
 		if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 			s.t.Fatal(err)
 		}

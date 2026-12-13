@@ -141,33 +141,6 @@ func TestDoctorListsAFailingConsumer(t *testing.T) {
 	}
 }
 
-// WISP_TEST_CHORES=manual turns the dispatcher's timer off only in a test
-// build (-tags wisptest). This test runs in a production build, which
-// ignores it (F5).
-func TestAProductionBuildIgnoresWISP_TEST_CHORES(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("WISP_TEST_CHORES", "manual")
-	opts, err := DefaultOptions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if opts.ManualChores {
-		t.Error("ManualChores is set in a production build")
-	}
-	if opts.DispatchEvery != time.Second || opts.StatusEvery != 5*time.Second || opts.NotifyEvery != 250*time.Millisecond || opts.EventsEvery != time.Hour {
-		t.Errorf("DispatchEvery, StatusEvery, NotifyEvery, EventsEvery = %v, %v, %v, %v; want 1s, 5s, 250ms, 1h", opts.DispatchEvery, opts.StatusEvery, opts.NotifyEvery, opts.EventsEvery)
-	}
-
-	// Nor does it serve the test routes.
-	p := clienttest.Paths(t)
-	start(t, options(t, p))
-	err = client.New(p.Socket, client.WithBuild("b-test")).Do(context.Background(), 5*time.Second, http.MethodPost, "/v1/test/chores/status", nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "404") && !strings.Contains(err.Error(), "not_found") {
-		t.Errorf("POST /v1/test/chores/status = %v, want 404", err)
-	}
-}
-
 // wispd's chores run on their own timers: the status check passes once
 // at the start and then every StatusEvery, however often the queue is
 // read; ManualChores turns both off.

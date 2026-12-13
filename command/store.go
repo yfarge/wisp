@@ -62,7 +62,7 @@ func (r reach) openStore(ctx context.Context) (*sqlite.Store, error) {
 			}
 			fmt.Fprintf(os.Stderr, "; the JSON records are kept in %s\n", rep.MovedTo)
 			if cfg, err := config.Load(); err == nil && cfg.OldRoot != "" {
-				if rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repo.Of, saveOldLayout(st), false); err != nil {
+				if rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, func(p string) string { return repo.Of(context.Background(), p) }, saveOldLayout(st), false); err != nil {
 					fmt.Fprintf(os.Stderr, "wisp: warning: adopting worktrees: %v\n", err)
 				} else if len(rep.Adopted) > 0 {
 					fmt.Fprintf(os.Stderr, "wisp: adopted %d %s with no record, as archived (wisp list --all shows them, wisp prune cleans up)\n", len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"))
