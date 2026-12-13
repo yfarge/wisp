@@ -1,2 +1,4 @@
 // Package caller tells an agent caller from you: it issues agent tokens (wa1.<agent-id>.<secret>), reads a Wisp-Agent header into a TokenClaim, and checks a claim against the hash an agent stores.
+//
+// Decide is the one place that decides who is calling. A token that matches its agent's hash names that agent, its pane and task. Otherwise the caller is an agent when it sent a token, when AI_AGENT was set, or when a process a harness adapter recognises runs between it and its pane's first process; its pane is that pane, never the pane it names. CLAUDECODE alone is not evidence. Anyone else is you, in the pane the TmuxPane hint names. Decide takes the evidence and the store reads (Lookups) from its caller, so wispd's edge and the CLI decide the same way, and it adds no scope: the edge adds subtasks.Scope.
 package caller

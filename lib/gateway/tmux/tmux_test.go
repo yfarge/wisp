@@ -139,6 +139,11 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 	if p.ID == "" || p.PID == 0 || p.Window == "" || p.Session != "backend/p" || p.WsSession != taskID || p.WsPane != "" {
 		t.Errorf("listed pane = %+v", p)
 	}
+	// The server's socket, as $TMUX names it in the pane: pane ids repeat
+	// across servers.
+	if !filepath.IsAbs(p.Socket) || filepath.Base(p.Socket) != os.Getenv("WISP_TMUX_SOCKET") {
+		t.Errorf("listed pane's socket = %q, want the private server's", p.Socket)
+	}
 	if err := SetPaneOption(p.ID, "@ws_pane", paneID); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +151,7 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.WsPane != paneID || got.WsSession != taskID || got.ID != p.ID || got.Window != p.Window {
+	if got.WsPane != paneID || got.WsSession != taskID || got.ID != p.ID || got.Window != p.Window || got.Socket != p.Socket {
 		t.Errorf("PaneInfo = %+v", got)
 	}
 	if got.Looking {

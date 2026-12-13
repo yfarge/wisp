@@ -313,17 +313,18 @@ type Pane struct {
 	WsSession string // the session's @ws_session, "" outside wisp sessions
 	Active    bool   // the active pane of the session's current window
 	Looking   bool   // Active, and a focused client shows the session
+	Socket    string // the server's socket, as $TMUX names it: pane ids repeat across servers
 }
 
-const paneFormat = "#{pane_id}\t#{pane_pid}\t#{window_id}\t#{session_name}\t#{@ws_pane}\t#{@ws_session}\t#{&&:#{pane_active},#{window_active}}"
+const paneFormat = "#{pane_id}\t#{pane_pid}\t#{window_id}\t#{session_name}\t#{@ws_pane}\t#{@ws_session}\t#{&&:#{pane_active},#{window_active}}\t#{socket_path}"
 
 func parsePane(line string) (Pane, bool) {
 	f := strings.Split(line, "\t")
-	if len(f) != 7 {
+	if len(f) != 8 {
 		return Pane{}, false
 	}
 	pid, _ := strconv.Atoi(f[1])
-	return Pane{ID: f[0], PID: pid, Window: f[2], Session: f[3], WsPane: f[4], WsSession: f[5], Active: f[6] == "1"}, true
+	return Pane{ID: f[0], PID: pid, Window: f[2], Session: f[3], WsPane: f[4], WsSession: f[5], Active: f[6] == "1", Socket: f[7]}, true
 }
 
 // ErrNoServer is ListPanes, ListAllWindows or KillServer failing because
