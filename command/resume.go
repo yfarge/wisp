@@ -100,7 +100,7 @@ func RunResume(args []string) error {
 		// Started even when building failed partway: their records are
 		// marked tried, so the next resume would start them fresh.
 		var sum summary
-		startAgents(st, starts, &sum)
+		startAgents(starts, &sum, runIn)
 		if err != nil {
 			return err
 		}

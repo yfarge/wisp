@@ -15,6 +15,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/domain-orchestration/add"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
@@ -28,8 +29,34 @@ import (
 	"wisp/taskhook"
 )
 
-// winSpec is one window to open: its name, folder and command.
-type winSpec struct{ name, dir, cmd string }
+// winSpec is one window to open: its name, folder and command, and whether
+// it is an agent window, whose command is typed through wisp agent.
+type winSpec struct {
+	name, dir, cmd string
+	agent          bool
+}
+
+// windowLine is the line typed into a window: an agent window's command
+// goes through wisp agent (agentLine).
+func windowLine(s winSpec) string {
+	if s.agent {
+		return agentLine(s.cmd)
+	}
+	return s.cmd
+}
+
+// agentLine is the line that starts an agent with command cmd. When the
+// claude adapter recognises cmd, it is `wisp agent claude -- cmd`, so
+// wispd starts the pane's agent and the agent runs with its token. Any
+// other command, or one that sets a variable first (FOO=1 claude), which
+// wisp agent couldn't run, is typed as it is.
+func agentLine(cmd string) string {
+	f := strings.Fields(cmd)
+	if len(f) == 0 || strings.Contains(f[0], "=") || !(claudeh.Adapter{}).Recognises(f) {
+		return cmd
+	}
+	return shellQuote(process.Self()) + " agent claude -- " + cmd
+}
 
 // taskWindows lays out a task's session: each agent window once, at the
 // task folder, so one Claude works across the repos; every other window
@@ -38,7 +65,7 @@ func taskWindows(cfg *config.Config, members []*task.Worktree, exePath string, h
 	var out []winSpec
 	for _, win := range cfg.Windows {
 		if isAgentCommand(win.Command, cfg.Restore.Allow) {
-			out = append(out, winSpec{win.Name, members[0].Folder, win.Command})
+			out = append(out, winSpec{win.Name, members[0].Folder, win.Command, true})
 		}
 	}
 	for _, w := range members {
@@ -54,7 +81,7 @@ func repoWindows(cfg *config.Config, w *task.Worktree, exePath string, hasSetup 
 		if isAgentCommand(win.Command, cfg.Restore.Allow) {
 			continue
 		}
-		out = append(out, winSpec{w.RepoName + ":" + win.Name, w.Path, waitWrap(win, w, exePath, hasSetup)})
+		out = append(out, winSpec{w.RepoName + ":" + win.Name, w.Path, waitWrap(win, w, exePath, hasSetup), false})
 	}
 	return out
 }
@@ -130,7 +157,7 @@ func openWindows(session string, id task.ID, env map[string]string, specs []winS
 			return fmt.Errorf("opening %s in %s: %v", s.name, session, err)
 		}
 		if s.cmd != "" {
-			if err := runIn(out, s.cmd); err != nil {
+			if err := runIn(out, windowLine(s)); err != nil {
 				return fmt.Errorf("running %s in %s: %v", s.name, session, err)
 			}
 		}

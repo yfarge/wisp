@@ -46,7 +46,7 @@ func removeSteps(st *sqlite.Store, cfg *config.Config) remove.Steps {
 			snap, _ := snapshot.Get(st, taskID.Qid())
 			starts, err := buildSession(st, cfg, members, snap, loadRecords(st, []string{string(taskID)}))
 			// Started even when building failed partway, as wisp resume does.
-			startAgents(st, starts, &summary{})
+			startAgents(starts, &summary{}, runIn)
 			return err
 		},
 		// OpenRepoWindows opens a repo's windows in the task's session, the

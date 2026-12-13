@@ -18,6 +18,7 @@ import (
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -39,11 +40,11 @@ func TestATaskHasOneAgentWindowAndEachRepos(t *testing.T) {
 	hasSetup := func(w *task.Worktree) bool { return w.RepoName == "backend" }
 	got := taskWindows(cfg, taskMembers(), "/bin/ws", hasSetup)
 	want := []winSpec{
-		{"claude", "/wt/ENG-1", "claude --permission-mode=auto"},
-		{"backend:editor", "/wt/ENG-1/backend", "nvim ."},
-		{"backend:server", "/wt/ENG-1/backend", "'/bin/ws' setup --wait 'ENG-1/backend' && pnpm dev"},
-		{"frontend:editor", "/wt/ENG-1/frontend", "nvim ."},
-		{"frontend:server", "/wt/ENG-1/frontend", "pnpm dev"},
+		{"claude", "/wt/ENG-1", "claude --permission-mode=auto", true},
+		{"backend:editor", "/wt/ENG-1/backend", "nvim .", false},
+		{"backend:server", "/wt/ENG-1/backend", "'/bin/ws' setup --wait 'ENG-1/backend' && pnpm dev", false},
+		{"frontend:editor", "/wt/ENG-1/frontend", "nvim .", false},
+		{"frontend:server", "/wt/ENG-1/frontend", "pnpm dev", false},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("got  %v\nwant %v", got, want)
@@ -124,8 +125,8 @@ func TestARepoWindowWaitsForSetupOnlyWhenThereIsSetup(t *testing.T) {
 
 	got := repoWindows(cfg, w, "/bin/ws", true)
 	want := []winSpec{
-		{"backend:server", w.Path, "'/bin/ws' setup --wait 'ENG-1/backend' && pnpm dev"},
-		{"backend:shell", w.Path, ""},
+		{"backend:server", w.Path, "'/bin/ws' setup --wait 'ENG-1/backend' && pnpm dev", false},
+		{"backend:shell", w.Path, "", false},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("with setup: got %v\nwant %v", got, want)
@@ -148,7 +149,7 @@ func openSandboxWindows(t *testing.T, s *sandbox, session string, id task.ID, en
 func TestOpenWindowsSetsTheSessionEnvironment(t *testing.T) {
 	s := newSandbox(t, "")
 	dir := t.TempDir()
-	openSandboxWindows(t, s, "feat", "", map[string]string{"WISP_NUMBER": "3"}, []winSpec{{"a", dir, ""}, {"b", dir, ""}})
+	openSandboxWindows(t, s, "feat", "", map[string]string{"WISP_NUMBER": "3"}, []winSpec{{"a", dir, "", false}, {"b", dir, "", false}})
 	if got := s.tmux("show-environment", "-t", "=feat", "WISP_NUMBER"); got != "WISP_NUMBER=3" {
 		t.Errorf("session environment = %q, want WISP_NUMBER=3", got)
 	}
@@ -161,7 +162,7 @@ func TestOpenWindowsTagsTheSessionBeforeCommandsRun(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "seen")
 	read := fmt.Sprintf("tmux -L %s show-options -v -t =feat: @ws_session > %s", s.sock, out)
-	openSandboxWindows(t, s, "feat", "abcd2345", nil, []winSpec{{"a", dir, read}})
+	openSandboxWindows(t, s, "feat", "abcd2345", nil, []winSpec{{"a", dir, read, false}})
 	s.waitFor("the window's command to run", func() bool {
 		got, _ := os.ReadFile(out)
 		return len(got) > 0
@@ -178,7 +179,7 @@ func TestOpenWindowsWorksWithAnyBaseIndex(t *testing.T) {
 	s.tmux("set-option", "-g", "base-index", "1")
 	dir := t.TempDir()
 	mark := filepath.Join(dir, "ran")
-	openSandboxWindows(t, s, "feat", "", nil, []winSpec{{"a", dir, "touch " + mark}, {"backend:b", dir, ""}})
+	openSandboxWindows(t, s, "feat", "", nil, []winSpec{{"a", dir, "touch " + mark, false}, {"backend:b", dir, "", false}})
 	if got := s.tmux("list-windows", "-t", "=feat:", "-F", "#{window_name} #{window_active}"); got != "a 1\nbackend:b 0" {
 		t.Errorf("windows and which is current = %q, want a (current) and backend:b", got)
 	}
@@ -437,5 +438,26 @@ func TestAnAddGoesOnlyIntoTheCheckedTask(t *testing.T) {
 	}
 	if err := recordAdd(st, worktreeIn("data"), p.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Errorf("your add: %v", err)
+	}
+}
+
+// An agent window's command is typed through wisp agent, so its agent
+// gets a token, when it runs Claude; any other window's is typed as it is.
+func TestAnAgentWindowsLineGoesThroughWispAgent(t *testing.T) {
+	wisp := shellQuote(process.Self())
+	for _, c := range []struct {
+		spec winSpec
+		want string
+	}{
+		{winSpec{"claude", "/wt", "claude --permission-mode=auto", true}, wisp + " agent claude -- claude --permission-mode=auto"},
+		{winSpec{"claude", "/wt", "/opt/bin/claude", true}, wisp + " agent claude -- /opt/bin/claude"},
+		{winSpec{"omp", "/wt", "omp", true}, "omp"},
+		{winSpec{"claude", "/wt", "FOO=1 claude", true}, "FOO=1 claude"},
+		{winSpec{"backend:claude", "/wt", "claude", false}, "claude"},
+		{winSpec{"backend:shell", "/wt", "", false}, ""},
+	} {
+		if got := windowLine(c.spec); got != c.want {
+			t.Errorf("windowLine(%+v) = %q, want %q", c.spec, got, c.want)
+		}
 	}
 }
