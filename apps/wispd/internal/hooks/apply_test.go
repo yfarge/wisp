@@ -1089,3 +1089,25 @@ func TestAReplayAfterTheInboxForgetsItsIdAppliesNothing(t *testing.T) {
 		})
 	}
 }
+
+// A posted hook of any harness whose apply fails is answered with the
+// error, which the hook prints (Claude's) or logs (the router's), as the
+// in-process apply did; it counts as applied. A spooled one's is logged.
+func TestAPostedHooksErrorIsItsAnswer(t *testing.T) {
+	f := newFixture(t)
+	claudeEnv := f.env("%1", "Stop", at(0), nil)
+	claudeEnv.Payload = json.RawMessage(`{"session_id":7}`)
+	routerEnv := f.routerEnv("%1", wire.EventRouterError, nil)
+	routerEnv.Payload = json.RawMessage(`{"event":7}`)
+	for _, e := range []wire.HookEnvelope{claudeEnv, routerEnv} {
+		t.Run(e.Harness, func(t *testing.T) {
+			ans := f.post(e, Request{})
+			if ans.Error == nil || ans.Error.Message == "" {
+				t.Fatalf("answer = %+v, want the apply's error", ans)
+			}
+			if ok, _ := turn.Applied(f.st.DB, e.ID); !ok {
+				t.Error("the failed envelope isn't in the inbox: it would come back")
+			}
+		})
+	}
+}

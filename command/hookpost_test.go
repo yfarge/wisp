@@ -308,3 +308,31 @@ func TestASessionStartsTokensFollowWispdsVerdict(t *testing.T) {
 		t.Errorf("the spooled envelope %s (%v): want agent %s and no secret", b, err, id)
 	}
 }
+
+// A Claude hook whose apply fails in wispd says so as the in-process apply
+// did (7b.19 m1): a status event prints `wisp: <error>` to stderr, a
+// resume record (CwdChanged) only logs it. Either exits 0, spooling
+// nothing: wispd took it.
+func TestAClaudeHooksApplyErrorReachesItsStderr(t *testing.T) {
+	answer := replying(http.StatusOK, wire.HookAnswer{Error: &wire.Error{Code: string(errs.Usage), Message: "the pane is gone"}})
+	for _, c := range []struct{ event, stderr string }{
+		{"Stop", "wisp: the pane is gone\n"},
+		{"CwdChanged", ""},
+	} {
+		t.Run(c.event, func(t *testing.T) {
+			ht := newHookTest(t, answer, time.Second)
+			ht.envMap["TMUX_PANE"] = "%5"
+			reach := func() (hookReach, error) { return ht.reach, nil }
+			var err error
+			got := stderrOf(t, func() {
+				err = runHook(c.event, strings.NewReader(`{"session_id":"C","new_cwd":"/w"}`), reach, paneIn("/tmp/tmux-test/default"))
+			})
+			if err != nil || got != c.stderr {
+				t.Errorf("runHook = %v, stderr %q; want nil and %q", err, got, c.stderr)
+			}
+			if ids := ht.spooled(); len(ids) != 0 {
+				t.Errorf("spooled %v, want nothing: wispd took it", ids)
+			}
+		})
+	}
+}

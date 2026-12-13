@@ -159,9 +159,10 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 	if cerr := claimOnly(d, env, keep); cerr != nil {
 		return wire.HookAnswer{}, none, cerr
 	}
-	if req != nil && env.Harness == wire.HarnessWisp {
-		// wisp pane status and set-resume report it, as they did when they
-		// applied it themselves.
+	if req != nil {
+		// The poster reports it, as it did when it applied it itself: a
+		// Claude hook prints a status event's error to stderr, wisp pane
+		// status and set-resume print theirs, and the router logs its own.
 		return wire.HookAnswer{Error: &wire.Error{Code: string(errs.CodeOf(err)), Message: err.Error()}}, none, nil
 	}
 	return wire.HookAnswer{}, none, nil

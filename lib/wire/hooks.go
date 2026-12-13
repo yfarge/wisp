@@ -10,8 +10,10 @@ const HeaderHeldTokens = "Wisp-Held-Tokens"
 
 // HookAnswer is wispd's answer to a posted hook: what the hook prints for
 // its harness, its verdict on the tokens the request named, and the error
-// applying the hook met, for a command that reports it (wisp pane status
-// and set-resume). An answer is a hook applied, whatever it holds.
+// applying the hook met, which the poster reports: a Claude hook prints a
+// status event's to stderr, wisp pane status and set-resume print theirs,
+// and the router logs its own. An answer is a hook applied, whatever it
+// holds.
 type HookAnswer struct {
 	Stdout string       `json:"stdout,omitempty"`
 	Tokens *HeldVerdict `json:"tokens,omitempty"` // nil when the hook judged none
