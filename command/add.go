@@ -3,7 +3,6 @@ package command
 
 import (
 	"context"
-	"net/http"
 	"os"
 	"strings"
 
@@ -79,7 +78,7 @@ func RunAdd(args []string) error {
 		if err != nil {
 			return errs.New(errs.Internal, "reading the brief: %w", err)
 		}
-		in.Brief = string(b)
+		in.Brief, in.BriefGiven = string(b), true
 	}
 	ctx := context.Background()
 	c, err := daemon(ctx)
@@ -93,26 +92,12 @@ func RunAdd(args []string) error {
 // stand in for it.
 var attachTo = tmux.AttachOrSwitch
 
-// addThroughWispd posts the add to wispd, says the lines it answered, each
-// on its stream, then follows the run as every command does
-// (watchCommand), Ctrl-C included, and attaches to the session wispd
-// named once the run has completed. An add with nothing to run is done
-// once its lines are said.
+// addThroughWispd runs the add through wispd as every command runs
+// (runThroughWispd), Ctrl-C included, and attaches to the session wispd
+// named once the run has completed.
 func addThroughWispd(ctx context.Context, c *client.Client, in wire.AddTask) error {
-	sigs := make(chan os.Signal, 4)
-	stop := notifySignals(sigs)
-	defer stop()
-	var started wire.Started
-	if err := c.Do(ctx, client.CommandBudget, http.MethodPost, wire.PathAddTask, in, &started); err != nil {
-		return fromWire(err)
-	}
-	for _, l := range started.Lines {
-		printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, os.Stdout, os.Stderr)
-	}
-	if started.NoRun {
-		return nil
-	}
-	if _, err := watchCommand(ctx, c, started, sigs, os.Stdout, os.Stderr); err != nil {
+	started, err := runThroughWispd(ctx, c, wire.PathAddTask, in)
+	if err != nil {
 		return err
 	}
 	if started.Attach == "" {

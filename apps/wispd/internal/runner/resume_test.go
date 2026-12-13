@@ -457,3 +457,38 @@ func TestAStartWhoseHolderAnotherProcessClaimsFirstGetsWhatItMet(t *testing.T) {
 		t.Errorf("the activities did %q, want nothing here", did)
 	}
 }
+
+// A holder a start's own lock can't find (an add of a new task's name,
+// held by another add's planned task id) is met here: interrupted, it is
+// resumed as Start resumes its own, and the start is told the task is
+// busy with wispd as its owner, never the dead owner. A live holder is
+// busy as it is, and one wispd doesn't run stays interrupted.
+func TestMeetResumesAnInterruptedHolderItsLockCantFind(t *testing.T) {
+	j := newJournal()
+	g := resumeRig(t, j)
+	key := qid.NewOf[qid.Task](time.Now())
+	id := store(t, g.st, storedRun{task: "feat-1", taskID: key.Qid(), by: user, state: run.Running, owner: gone, pivot: 2,
+		one: activity.Done, env: []string{"PATH=" + os.Getenv("PATH")}})
+
+	err := g.r.Meet(actor.With(context.Background(), user), g.get(id), runner.Command{})
+	want := fmt.Sprintf("feat-1 is busy: test/resume run %s (pid %d)", id.DisplayID(), self.PID)
+	var busy *run.BusyError
+	if !errors.As(err, &busy) || busy.Interrupted || err.Error() != want {
+		t.Errorf("Meet = %v, want %q", err, want)
+	}
+	if e := end(t, all(t, g.watch(id))); e.Error != nil {
+		t.Fatalf("the holder ended %+v, want completed", e.Error)
+	}
+
+	live := store(t, g.st, storedRun{task: "feat-2", taskID: qid.NewOf[qid.Task](time.Now()).Qid(), by: user, state: run.Running,
+		owner: other, pivot: 2, one: activity.Done})
+	if err := g.r.Meet(context.Background(), g.get(live), runner.Command{}); !errors.As(err, &busy) || busy.Holder.Owner != other {
+		t.Errorf("Meet of a live holder = %v, want it busy with its owner", err)
+	}
+
+	left := store(t, g.st, storedRun{task: "feat-3", taskID: qid.NewOf[qid.Task](time.Now()).Qid(), by: user, state: run.Running,
+		owner: gone, pivot: 2, one: activity.Done, flow: "remove", version: 1})
+	if err := g.r.Meet(context.Background(), g.get(left), runner.Command{}); !errors.As(err, &busy) || !busy.Interrupted {
+		t.Errorf("Meet of a run wispd doesn't run = %v, want it interrupted", err)
+	}
+}

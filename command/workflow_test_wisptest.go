@@ -118,7 +118,8 @@ func runTestRun(args []string) error {
 		if err != nil {
 			return err
 		}
-		return runThroughWispd(ctx, c, wire.PathTestRun, wire.TestRun{RunCommand: runCommand(), Task: name, Dir: abs})
+		_, err = runThroughWispd(ctx, c, wire.PathTestRun, wire.TestRun{RunCommand: runCommand(), Task: name, Dir: abs})
+		return err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err

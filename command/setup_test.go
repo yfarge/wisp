@@ -13,6 +13,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
@@ -26,7 +27,7 @@ func TestTaskNumberSaysWhoseNumberItReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
-	_, err = taskNumber(st, task.ID("qid::task:00000000-0000-7000-8000-000000000001"), "feat")
+	_, err = resume.Number(st, task.ID("qid::task:00000000-0000-7000-8000-000000000001"), "feat")
 	if err == nil || !strings.HasPrefix(err.Error(), "reading feat's port number: ") || errs.CodeOf(err) != errs.Internal {
 		t.Errorf("taskNumber on a closed database = %v, want an internal error starting reading feat's port number: ", err)
 	}

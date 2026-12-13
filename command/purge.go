@@ -57,20 +57,11 @@ func stateLog(name string) string {
 	return filepath.Join(filepath.Dir(sqlite.DefaultPath()), "logs", name)
 }
 
-// purgeCommand runs _purge at background priority (taskpolicy -b, on
-// macOS) so the deletion doesn't slow down what you're doing.
-func purgeCommand(exe string, lookPath func(string) (string, error)) []string {
-	if tp, err := lookPath("taskpolicy"); err == nil {
-		return []string{tp, "-b", exe, "_purge"}
-	}
-	return []string{exe, "_purge"}
-}
-
 // startPurge starts _purge, detached so it outlives this command and the
 // terminal, when the trash holds anything.
 func startPurge(cfg *config.Config) {
 	_ = trash.StartPurge(trashDirs(cfg), func() error { // best effort; the next remove tries again
-		return process.SpawnDetached(context.Background(), purgeCommand(process.Self(), process.LookPath))
+		return process.SpawnDetached(context.Background(), trash.PurgeCommand(process.Self(), process.LookPath))
 	})
 }
 

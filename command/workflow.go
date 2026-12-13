@@ -129,7 +129,7 @@ func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, a
 		printRun(os.Stdout, got, time.Now())
 		return nil
 	case sub == "resume":
-		if err := runThroughWispd(ctx, c, wire.RunAction(r.ID, wire.RunResume), runCommand()); err != nil {
+		if _, err := runThroughWispd(ctx, c, wire.RunAction(r.ID, wire.RunResume), runCommand()); err != nil {
 			return err
 		}
 		return showAgain(ctx, c, r.ID)

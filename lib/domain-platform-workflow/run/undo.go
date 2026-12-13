@@ -213,9 +213,20 @@ func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
 	return x.undone(a, tx)
 }
 
+// ReasonError is an undo's failure that is the park's whole reason, as
+// the workflow wrote it, its own way out included: the run parks with it
+// as it is.
+type ReasonError struct{ Reason string }
+
+func (e *ReasonError) Error() string { return e.Reason }
+
 // undoFailed parks the run at a: a conflict means the undo would lose
-// work. Its reason names the two ways out, as cantTell's does.
+// work. Its reason names the two ways out, as cantTell's does, unless the
+// undo wrote its own (*ReasonError).
 func (x *execution) undoFailed(a *activity.Row, err error) error {
+	if re, ok := errors.AsType[*ReasonError](err); ok {
+		return x.parkAt(a.Seq, re.Reason)
+	}
 	what := fmt.Sprintf("couldn't undo %s: %v", a.Name, err)
 	if errs.CodeOf(err) == errs.Conflict {
 		what = fmt.Sprintf("undoing %s would lose work: %v", a.Name, err)

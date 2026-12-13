@@ -262,6 +262,31 @@ func (r *Runner) start(ctx context.Context, b run.Begin, c Command) (run.ID, *ex
 	return started.ID, nil, nil
 }
 
+// Meet is what a start is told that met holder outside its own lock, as
+// an add of a new task's name meets another add of that name, which
+// locks the task id its own plan gave (add.Prepare): an interrupted
+// holder is resumed, as Start resumes one that holds its task, and the
+// start is told the task is busy once wispd's execution claims it; any
+// other holder is busy as it is. A holder wispd doesn't run stays
+// interrupted, for the CLI. While ReleaseAll runs it resumes nothing.
+func (r *Runner) Meet(ctx context.Context, holder run.Run, c Command) error {
+	met := &run.BusyError{Holder: holder, Interrupted: run.Interrupted(holder, r.d.Alive)}
+	if !met.Interrupted {
+		return met
+	}
+	r.mu.Lock()
+	if r.releasing {
+		r.mu.Unlock()
+		return errs.New(errs.Conflict, "wispd is restarting; try again in a moment")
+	}
+	h := r.resume(holder, r.d.Workflows(c.Config))
+	r.mu.Unlock()
+	if h == nil {
+		return met
+	}
+	return r.busy(ctx, h, met)
+}
+
 // busy is what a start that met h, the holder it resumed, is told once h's
 // execution has claimed it: the task is busy, with wispd as its owner.
 // When another process claimed h first, or ctx (the request's) ends

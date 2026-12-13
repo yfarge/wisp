@@ -148,14 +148,18 @@
 // environment.
 //
 // POST /v1/tasks/add is wisp add (wire.AddTask): with the config loaded
-// for the request, it starts a purge of the trash in a goroutine, then
-// checks and plans the add as the caller, in the folder the Wisp-Cwd
-// header names (add.Prepare), and starts the run with the request's
-// environment. It answers wire.Started: the run to watch, the lines to
-// say first, each with its stream, and the session to attach to once the
-// run completes. With nothing to add (NoRun) there is no run, and the
-// lines are all. A busy or parked add of the same name, or a holder of the
-// task, is the error.
+// for the request, it starts wisp _purge, detached at background
+// priority with the request's environment, when a trash holds anything,
+// then checks and plans the add as the caller, in the folder the Wisp-Cwd
+// header names, its git reads with the request's environment
+// (add.Prepare), and starts the run with that environment. It answers
+// wire.Started: the run to watch, the lines to say first, each with its
+// stream, and the session to attach to once the run completes. With
+// nothing to add (NoRun) there is no run, and the lines are all. A parked
+// add of the same new name is the error; one that runs is busy; one
+// interrupted is resumed, as a start resumes the holder of its task
+// (runner.Meet), and the add is told the task is busy. A holder of the
+// task is met as the run starts.
 //
 // POST /v1/router answers the hook router (wisp _hook) about one tool
 // call: the call's task, and for each repo of the task the call is about,

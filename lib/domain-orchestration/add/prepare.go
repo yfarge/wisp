@@ -32,10 +32,12 @@ const Usage = `usage: wisp add <task> [base-ref] [--repos a,b] [--about "<outcom
 
 // Request is a wisp add as its caller asked for it: the task (empty, with
 // Repos, for the task the caller's folder is in), the base ref, the
-// outcome line, the brief's text (read by the caller), the repos, and
-// whether to attach once the add completes.
+// outcome line, the brief's text (read by the caller) and whether a brief
+// was given at all (an empty file is one), the repos, and whether to
+// attach once the add completes.
 type Request struct {
 	Name, Base, About, Brief string
+	BriefGiven               bool
 	Repos                    []string
 	NoAttach                 bool
 }
@@ -108,7 +110,7 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 			return p, err
 		}
 		checked = t.ID
-		if req.Brief != "" {
+		if req.Brief != "" || req.BriefGiven {
 			return p, errs.New(errs.Usage, "--brief is only for a new task")
 		}
 		tg, err := task.TargetOf(st.DB, t)

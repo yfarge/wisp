@@ -2,7 +2,9 @@ package add
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -56,7 +58,7 @@ type Deps struct {
 	Logf   func(format string, args ...any)
 }
 
-// rebuild is resume's Deps for d.
+// rebuilder is resume's Deps for d.
 func (d Deps) rebuilder() rebuild.Deps {
 	return rebuild.Deps{Store: d.Store, Exe: d.Exe, Logf: d.Logf,
 		Config: rebuild.Config{Repo: d.Config.Repo, Session: d.Config.Session, Agent: d.Config.Agent}}
@@ -144,12 +146,16 @@ func (d Deps) steps() steps {
 				return err
 			}
 			hasRun := func(w *task.Worktree) bool { return setupRuns[w.RepoName] != 0 }
+			tags, err := sessionTags(st, in)
+			if err != nil {
+				return err
+			}
 			if name := session.Tagged(in.TaskID.Qid()); name != "" {
-				return rb.Open(ctx, name, session.Unopened(name, rb.LayoutOf(added, hasRun)), session.Tags{})
+				return rb.Open(ctx, name, session.Unopened(name, rb.LayoutOf(added, hasRun)), tags)
 			}
 			if tmux.SessionExists(in.Name) {
 				for _, w := range added {
-					if err := rb.Open(ctx, in.Name, session.Unopened(in.Name, rb.RepoLayoutOf(w, hasRun(w))), session.Tags{}); err != nil {
+					if err := rb.Open(ctx, in.Name, session.Unopened(in.Name, rb.RepoLayoutOf(w, hasRun(w))), tags); err != nil {
 						return err
 					}
 				}
@@ -159,11 +165,7 @@ func (d Deps) steps() steps {
 			if in.Brief != "" && !withBrief(ws, filepath.Join(in.Folder, "BRIEF.md")) {
 				fmt.Fprintln(stdout, "wisp: no agent window in the config to start on the brief; BRIEF.md is in the task folder")
 			}
-			number, err := rebuild.Number(st, in.TaskID, in.Name)
-			if err != nil {
-				return errs.New(errs.Internal, "%w", err)
-			}
-			return rb.Open(ctx, in.Name, ws, session.Tags{Task: in.TaskID.Qid(), Env: rebuild.SessionEnv(number)})
+			return rb.Open(ctx, in.Name, ws, tags)
 		},
 		// OpenRepoWindows opens a repo's windows in the task's session,
 		// that is, the one tagged with the task (session.Tagged), else the
@@ -177,11 +179,15 @@ func (d Deps) steps() steps {
 			if err != nil {
 				return err
 			}
+			tags, err := sessionTags(st, in)
+			if err != nil {
+				return err
+			}
 			name := session.Tagged(in.TaskID.Qid())
 			if name == "" {
 				name = in.Name
 			}
-			return rb.Open(ctx, name, session.Unopened(name, rb.RepoLayoutOf(w, setupRun != 0)), session.Tags{})
+			return rb.Open(ctx, name, session.Unopened(name, rb.RepoLayoutOf(w, setupRun != 0)), tags)
 		},
 		// ResumeSession brings the task in's add joins back as it was
 		// before the add, as wisp resume does, unless its session runs by
@@ -249,6 +255,9 @@ func (d Deps) steps() steps {
 		},
 		SetupStarted: func(_ context.Context, id int64) (bool, error) {
 			r, err := runs.Get(st, id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil // undone already: its row went with DeleteRun
+			}
 			if err != nil {
 				return false, err
 			}
@@ -277,8 +286,21 @@ func (d Deps) steps() steps {
 	}
 }
 
+// sessionTags are what a session the add makes carries: its task, and
+// the task's number (rebuild.SessionEnv). A session that is there already
+// keeps its own (session.Open), so one that stopped after a step looked
+// for it is made again as the task's.
+func sessionTags(st *sqlite.Store, in Input) (session.Tags, error) {
+	number, err := rebuild.Number(st, in.TaskID, in.Name)
+	if err != nil {
+		return session.Tags{}, err
+	}
+	return session.Tags{Task: in.TaskID.Qid(), Env: rebuild.SessionEnv(number)}, nil
+}
+
 // teardownFailed is Decision 34's reason for a teardown that failed: the
-// first line of why, and where to look.
+// first line of why, and where to look. The run parks with it as it is
+// (run.ReasonError).
 func teardownFailed(ctx context.Context, err error) error {
 	first := err.Error()
 	for i, c := range first {
@@ -287,7 +309,7 @@ func teardownFailed(ctx context.Context, err error) error {
 			break
 		}
 	}
-	return fmt.Errorf("teardown failed: %s; wisp workflow show %s", first, qid.Qid(log.RunOf(ctx)).DisplayID())
+	return &run.ReasonError{Reason: fmt.Sprintf("teardown failed: %s; wisp workflow show %s", first, qid.Qid(log.RunOf(ctx)).DisplayID())}
 }
 
 // withBrief starts the first agent window's command on the brief saved at

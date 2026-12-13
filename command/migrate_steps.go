@@ -8,6 +8,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-orchestration/add"
 	"wisp/lib/domain-orchestration/migrate"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
@@ -90,7 +91,7 @@ func migrateSteps(st *sqlite.Store, cfg *config.Config) migrate.Steps {
 			if err != nil {
 				return err
 			}
-			tagPanes(st, name)
+			resumeDeps(st, nil).TagPanes(name)
 			return nil
 		},
 		// LinkConversations links Claude's folders for the task's
@@ -116,7 +117,7 @@ func migrateSteps(st *sqlite.Store, cfg *config.Config) migrate.Steps {
 			}
 			writeTaskSettings(cfg, folder, os.Stderr)
 			if members, err := task.Members(st, taskID); err == nil {
-				linkTaskSkills(folder, members, true)
+				add.LinkSkills(os.Stderr, folder, members, true)
 			} else {
 				fmt.Fprintf(os.Stderr, "wisp: warning: not linking the task's skills: %v\n", err)
 			}

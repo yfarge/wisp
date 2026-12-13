@@ -175,28 +175,10 @@ func (r hookReach) postPane(event string, h wire.PaneHook, p tmux.Pane, owner *w
 }
 
 // registerPane tags a pane in a wisp session with @ws_pane and records it
-// (report.Register). It returns the pane, with WsPane "" when it isn't in
+// (resume.Deps.RegisterPane). It returns the pane, with WsPane "" when it isn't in
 // a wisp session.
 func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
-	p, err := paneInfo(st, target)
-	if err != nil {
-		return p, err
-	}
-	return statusreport.Register(st.DB, p, claimPaneTag)
-}
-
-// tagPanes registers every pane of a session wisp just built.
-func tagPanes(st *sqlite.Store, session string) {
-	panes, err := livePanes(st)
-	if err != nil {
-		return
-	}
-	for _, p := range panes {
-		if p.Session == session {
-			_, err := registerPane(st, p.ID)
-			logErr("registering pane "+p.ID, err)
-		}
-	}
+	return resumeDeps(st, nil).RegisterPane(target)
 }
 
 // report applies a status change to the pane target (report.Report) and

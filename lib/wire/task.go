@@ -8,15 +8,17 @@ const PathAddTask = "/v1/tasks/add"
 // AddTask is POST PathAddTask's body: the task (empty, with Repos, for
 // the one the caller's folder is in, which the Wisp-Cwd header gives),
 // the base ref, the outcome line, the brief's text, which the client
-// reads from its file, the repos, and --no-attach.
+// reads from its file, and whether --brief was given (an empty file is
+// one), the repos, and --no-attach.
 type AddTask struct {
 	RunCommand
-	Name     string   `json:"name"`
-	Base     string   `json:"base"`
-	About    string   `json:"about"`
-	Brief    string   `json:"brief"`
-	Repos    []string `json:"repos"`
-	NoAttach bool     `json:"no_attach,omitempty"`
+	Name       string   `json:"name"`
+	Base       string   `json:"base"`
+	About      string   `json:"about"`
+	Brief      string   `json:"brief"`
+	BriefGiven bool     `json:"brief_given,omitempty"`
+	Repos      []string `json:"repos"`
+	NoAttach   bool     `json:"no_attach,omitempty"`
 }
 
 // Task is a task as the reads show it: view.Item on the wire, with the same

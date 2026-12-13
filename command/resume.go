@@ -6,6 +6,7 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/add"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
@@ -77,7 +78,7 @@ func RunResume(args []string) error {
 	// its agent starts.
 	if ws.Folder != "" {
 		writeTaskSettings(cfg, ws.Folder, os.Stderr)
-		linkTaskSkills(ws.Folder, members, false)
+		add.LinkSkills(os.Stderr, ws.Folder, members, false)
 	}
 	sessionName := ws.SessionName()
 	if renamed := tmux.SessionWithID(string(ws.TaskID)); renamed != "" {
@@ -121,7 +122,7 @@ func RunResume(args []string) error {
 			return err
 		}
 	}
-	tagPanes(st, sessionName)
+	resumeDeps(st, nil).TagPanes(sessionName)
 
 	// A running session whose last setup failed gets a fresh setup window,
 	// unless the failed one is still open with its retry key.

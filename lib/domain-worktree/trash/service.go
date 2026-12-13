@@ -100,6 +100,16 @@ func EntriesOf(trashDir string, w worktree.Worktree) []string {
 	return out
 }
 
+// PurgeCommand is wisp's _purge, which empties the trash, at background
+// priority (taskpolicy -b, on macOS, when lookPath finds it), so the
+// deletion doesn't slow down what you're doing.
+func PurgeCommand(exe string, lookPath func(string) (string, error)) []string {
+	if tp, err := lookPath("taskpolicy"); err == nil {
+		return []string{tp, "-b", exe, "_purge"}
+	}
+	return []string{exe, "_purge"}
+}
+
 // StartPurge calls start, which starts a purge of the trashes dirs
 // (Purge), when any of them holds an entry, and gives its error. An empty
 // trash, or none, starts nothing.

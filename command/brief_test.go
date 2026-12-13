@@ -89,6 +89,12 @@ func TestBriefOnAnExistingTaskIsRefused(t *testing.T) {
 	if exists(s.path("worktrees/feat/BRIEF.md")) {
 		t.Error("BRIEF.md was copied anyway")
 	}
+	// An empty brief file is a brief all the same.
+	s.write("empty.md", "")
+	out, err = s.wisp(s.path("src/backend"), "add", "feat", "--brief", s.path("empty.md"), "--no-attach")
+	if err == nil || !strings.Contains(out, "--brief is only for a new task") {
+		t.Errorf("with an empty brief: got %v, %q; want the refusal", err, out)
+	}
 }
 
 func TestAMissingBriefFailsBeforeAnythingIsMade(t *testing.T) {

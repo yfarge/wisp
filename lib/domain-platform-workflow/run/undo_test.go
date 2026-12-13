@@ -1191,3 +1191,22 @@ func TestALocalUndoFirstRunsOutsideItsTransaction(t *testing.T) {
 		}
 	}
 }
+
+// An undo that fails with a *ReasonError parks the run with its reason as
+// the workflow wrote it, ways out and all, and nothing added.
+func TestAnUndoThatGivesItsReasonParksWithIt(t *testing.T) {
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": {Kind: activity.Local,
+			Do: func(context.Context, activity.Call) (any, error) { return nil, nil },
+			UndoFirst: func(context.Context, activity.Call) error {
+				return &ReasonError{Reason: "teardown failed: exit 1; wisp workflow show x"}
+			},
+			Undo: func(context.Context, activity.Call) error { return nil }},
+		"b": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, errs.New(errs.Conflict, "b failed") }},
+	}})
+	run := r.start("test", steps("a", "b"))
+	got, err := r.execute(run.ID)
+	if want := "teardown failed: exit 1; wisp workflow show x"; got.State != Parked || got.Reason != want || errs.CodeOf(err) != errs.Parked {
+		t.Errorf("run %s (%q), %v; want parked with %q", got.State, got.Reason, err, want)
+	}
+}

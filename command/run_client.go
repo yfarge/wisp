@@ -50,20 +50,28 @@ func runCommand() wire.RunCommand {
 }
 
 // runThroughWispd posts in to path, a command that starts or resumes a
-// run and answers wire.Started, then watches the run (watchCommand),
-// printing its lines to stdout and stderr as it wrote them, and returns
-// its end as an error. A signal that comes while the post is sent is
-// handled once the run is watched.
-func runThroughWispd(ctx context.Context, c *client.Client, path string, in any) error {
+// run and answers wire.Started, says the lines wispd answered first, each
+// on its stream, then watches the run (watchCommand), printing its lines
+// to stdout and stderr as it wrote them, and returns what wispd answered,
+// and the run's end as an error. With nothing to run (NoRun) the lines
+// are all. A signal that comes while the post is sent is handled once
+// the run is watched.
+func runThroughWispd(ctx context.Context, c *client.Client, path string, in any) (wire.Started, error) {
 	sigs := make(chan os.Signal, 4)
 	stop := notifySignals(sigs)
 	defer stop()
 	var started wire.Started
 	if err := c.Do(ctx, client.CommandBudget, http.MethodPost, path, in, &started); err != nil {
-		return fromWire(err)
+		return started, fromWire(err)
+	}
+	for _, l := range started.Lines {
+		printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, os.Stdout, os.Stderr)
+	}
+	if started.NoRun {
+		return started, nil
 	}
 	_, err := watchCommand(ctx, c, started, sigs, os.Stdout, os.Stderr)
-	return err
+	return started, err
 }
 
 // watchCommand follows the run s until its end, writing each line to

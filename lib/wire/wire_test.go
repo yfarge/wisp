@@ -109,8 +109,8 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		{Started{NoRun: true, Lines: []Line{{Text: "wisp: backend is already in feat-x", Stream: StreamOut}}},
 			`{"id":"","display_id":"","lines":[{"text":"wisp: backend is already in feat-x","stream":"out"}],"no_run":true}`},
 		{Started{ID: "qid::run:r", DisplayID: "r", Attach: "feat-x"}, `{"id":"qid::run:r","display_id":"r","attach":"feat-x"}`},
-		{AddTask{RunCommand: RunCommand{Env: []string{}}, Name: "feat-x", Base: "main", About: "a", Brief: "# b\n", Repos: []string{"backend"}, NoAttach: true},
-			`{"env":[],"name":"feat-x","base":"main","about":"a","brief":"# b\n","repos":["backend"],"no_attach":true}`},
+		{AddTask{RunCommand: RunCommand{Env: []string{}}, Name: "feat-x", Base: "main", About: "a", Brief: "# b\n", BriefGiven: true, Repos: []string{"backend"}, NoAttach: true},
+			`{"env":[],"name":"feat-x","base":"main","about":"a","brief":"# b\n","brief_given":true,"repos":["backend"],"no_attach":true}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {

@@ -12,7 +12,9 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/paths"
+	"wisp/lib/domain-orchestration/add"
 	"wisp/lib/domain-orchestration/remove"
+	"wisp/lib/domain-orchestration/resume"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-repo/repo"
@@ -254,7 +256,7 @@ func removeInput(st *sqlite.Store, cfg *config.Config, t *target, f removeFlags)
 	targets := t.Worktrees()
 	first := targets[0]
 	key := first.TaskID.Qid()
-	number, err := taskNumber(st, first.TaskID, first.SessionName())
+	number, err := resume.Number(st, first.TaskID, first.SessionName())
 	if err != nil {
 		return remove.Input{}, err
 	}
@@ -348,7 +350,7 @@ func relinkRemoved(st *sqlite.Store, r run.Run) {
 		return
 	}
 	if len(members) > 0 && members[0].InTask {
-		linkTaskSkills(members[0].Folder, members, true)
+		add.LinkSkills(os.Stderr, members[0].Folder, members, true)
 	}
 }
 

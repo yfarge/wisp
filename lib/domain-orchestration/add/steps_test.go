@@ -20,8 +20,10 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	sessionconfig "wisp/lib/domain-session/config"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 )
 
 // Every add step checks the policy first (Decision 15): with no caller it
@@ -205,5 +207,27 @@ func TestACompletedAddTellsItsAgentFromTheRun(t *testing.T) {
 	var out bytes.Buffer
 	if _ = tellAdded(completedRun(), mine, &out); out.Len() != 0 {
 		t.Errorf("your add printed %q, want nothing", out.String())
+	}
+}
+
+// A session that stopped after the step looked for it is made again by
+// the windows it opens: tagged with the task, as a new task's is.
+func TestARepoWindowsSessionMadeAgainIsTaggedWithTheTask(t *testing.T) {
+	tmuxServer(t)
+	r := newRig(t)
+	in := r.newTask("X", "backend")
+	r.made(in)
+	if tmux.SessionExists("X") {
+		if err := tmux.KillSession("X"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in.New = false
+	s := (Deps{Store: r.st, Exe: "/bin/wisp", Config: Config{Session: sessionconfig.Section{Windows: []sessionconfig.Window{{Name: "shell"}}}}}).steps()
+	if err := s.OpenRepoWindows(actor.With(context.Background(), asUser), in, "backend", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := session.Tagged(in.TaskID.Qid()); got != "X" {
+		t.Errorf("the session tagged with X's task is %q, want X", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/stdio"
 	"wisp/lib/domain-agent/agent"
@@ -89,17 +90,24 @@ func (d Deps) TagPanes(name string) {
 	if err != nil {
 		return
 	}
-	claim := func(tmuxPane, id string) (string, error) { return tmux.ClaimPaneOption(tmuxPane, pane.Tag, id) }
 	for _, p := range panes {
-		if p.Session != name {
-			continue
+		if p.Session == name {
+			_, err := d.RegisterPane(p.ID)
+			d.logErr("registering pane "+p.ID, err)
 		}
-		info, err := report.PaneInfo(d.Store.DB, p.ID, tmux.PaneInfo, d.setPaneTag, d.logf)
-		if err == nil {
-			_, err = report.Register(d.Store.DB, info, claim)
-		}
-		d.logErr("registering pane "+p.ID, err)
 	}
+}
+
+// RegisterPane tags the pane target, in a wisp session, with @ws_pane
+// and records it (report.Register). It gives the pane, with WsPane ""
+// when it isn't in a wisp session.
+func (d Deps) RegisterPane(target string) (tmux.Pane, error) {
+	info, err := report.PaneInfo(d.Store.DB, target, tmux.PaneInfo, d.setPaneTag, d.logf)
+	if err != nil {
+		return info, err
+	}
+	claim := func(tmuxPane, id string) (string, error) { return tmux.ClaimPaneOption(tmuxPane, pane.Tag, id) }
+	return report.Register(d.Store.DB, info, claim)
 }
 
 // Open opens the windows ws in the session name (session.Open), each agent
@@ -152,7 +160,7 @@ func SessionEnv(number int) map[string]string {
 func Number(st *sqlite.Store, id task.ID, name string) (int, error) {
 	number, err := ports.Number(st.DB, id.Qid())
 	if err != nil {
-		return 0, fmt.Errorf("reading %s's port number: %w", name, err)
+		return 0, errs.New(errs.Internal, "reading %s's port number: %w", name, err)
 	}
 	return number, nil
 }

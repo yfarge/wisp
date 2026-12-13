@@ -1,12 +1,12 @@
 package add
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-platform-workflow/run"
@@ -129,11 +129,12 @@ func TestAddsUndoParksWhenTeardownFails(t *testing.T) {
 	if first != got.Reason {
 		t.Errorf("the reason has more than one line: %q", got.Reason)
 	}
-	if want := "teardown failed: "; !strings.Contains(got.Reason, want) {
-		t.Errorf("reason %q, want it to say %q", got.Reason, want)
+	// The reason is Decision 34's alone: no engine text wraps it.
+	if want := "teardown failed: "; !strings.HasPrefix(got.Reason, want) {
+		t.Errorf("reason %q, want it to start %q", got.Reason, want)
 	}
-	if want := "; wisp workflow show " + got.DisplayID; !strings.Contains(got.Reason, want) {
-		t.Errorf("reason %q, want it to end its teardown part with %q", got.Reason, want)
+	if want := "; wisp workflow show " + got.DisplayID; !strings.HasSuffix(got.Reason, want) || strings.Count(got.Reason, "wisp workflow") != 1 {
+		t.Errorf("reason %q, want it to end %q, its one pointer", got.Reason, want)
 	}
 	if got.At() != "setup:backend" {
 		t.Errorf("parked at %q, want setup:backend", got.At())
@@ -167,5 +168,14 @@ func TestAddsUndoSkipsTeardownWhenSetupHadntStarted(t *testing.T) {
 	if n := r.count("SELECT count(*) FROM setup_run WHERE worktree_id = ?", string(in.Repos[0].WorktreeID)); n != 0 {
 		t.Errorf("%d setup runs left, want none", n)
 	}
-	_ = time.Now
+}
+
+// An undo tried again after its setup run's row went (a crash after
+// DeleteRun) finds nothing to tear down: the run is undone already.
+func TestAddsUndoFindsASetupRunGoneUndoneAlready(t *testing.T) {
+	r := newRig(t)
+	started, err := Deps{Store: r.st, Exe: "/bin/wisp"}.steps().SetupStarted(context.Background(), 999)
+	if err != nil || started {
+		t.Errorf("SetupStarted of a run that is gone = %v, %v; want false, nil", started, err)
+	}
 }

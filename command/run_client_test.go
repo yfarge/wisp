@@ -157,7 +157,7 @@ func TestARunsLinesGoToTheirStreamAndItsEndIsTheError(t *testing.T) {
 	}}
 	c := clientOf(t, f)
 	var err error
-	stdout, stderr := captured(t, func() { err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+	stdout, stderr := captured(t, func() { _, err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
 	if stdout != "result\n\n" || stderr != "wisp: wrote one\n" {
 		t.Errorf("stdout %q, stderr %q; want each line on its own stream", stdout, stderr)
 	}
@@ -182,7 +182,7 @@ func TestTheFirstCtrlCAsksToCancelAndTheSecondStopsWatching(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = captured(t, func() { err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+		_, _ = captured(t, func() { _, err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
 	}()
 	sigs <- os.Interrupt
 	deadline := time.Now().Add(5 * time.Second)
@@ -225,7 +225,7 @@ func TestHangUpStopsWatchingQuietly(t *testing.T) {
 	c := clientOf(t, f)
 	sigs <- syscall.SIGTERM
 	var err error
-	_, stderr := captured(t, func() { err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+	_, stderr := captured(t, func() { _, err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
 	var e *errs.Error
 	if !errors.As(err, &e) || !e.Quiet || stderr != "" {
 		t.Errorf("err = %v, stderr %q; want a quiet error", err, stderr)
@@ -247,7 +247,7 @@ func TestAWatchCutShortReadsTheRunAgain(t *testing.T) {
 	}}
 	c := clientOf(t, f)
 	var err error
-	_, stderr := captured(t, func() { err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+	_, stderr := captured(t, func() { _, err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
 	if err != nil || stderr != "wisp: wrote one\nwisp: wrote two\n" {
 		t.Errorf("err = %v, stderr %q; want both lines and the end", err, stderr)
 	}
@@ -291,7 +291,7 @@ func TestACtrlCWhileWispdRestartsAsksAgainOnceItAnswers(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, stderr = captured(t, func() { err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+		_, stderr = captured(t, func() { _, err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
 	}()
 	sigs <- os.Interrupt
 	waitCancels(t, f, 3)
@@ -332,7 +332,7 @@ func TestAWatchStopsWhenWispdCantBeThisBuild(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_, _ = captured(t, func() { err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+				_, _ = captured(t, func() { _, err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
 			}()
 			select {
 			case <-done:

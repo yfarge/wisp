@@ -480,14 +480,23 @@ func TestAnAddCutShortIsFinishedByTheNextWispd(t *testing.T) {
 	if got := s.query("SELECT state FROM workflow_run"); got != "running" {
 		t.Fatalf("the add is %q, want running: cut short", got)
 	}
+	id := s.query("SELECT display_id FROM workflow_run")
 	s.restartWispd() // what launchd does
 	if out, code := w.wait(); code != 0 {
 		t.Fatalf("wisp add exited %d once the next wispd finished its run:\n%s", code, out)
+	}
+	// wispd, not the next command, finishes it now (F3): its log says so,
+	// and no command says it finished one cut short.
+	if want := "wispd: resuming " + id + " (add of X)"; !strings.Contains(s.wispd.stderr.String(), want) {
+		t.Errorf("wispd's log doesn't say %q:\n%s", want, s.wispd.stderr.String())
 	}
 
 	_, stderr, code := s.wispSplit("the next add", s.home, nil, "", "add", "X", "--repos", "frontend", "--no-attach")
 	if code != 0 {
 		t.Fatalf("the next add exited %d:\n%s", code, stderr)
+	}
+	if strings.Contains(stderr, "cut short") {
+		t.Errorf("the next add says it finished one cut short:\n%s", stderr)
 	}
 	for _, repo := range []string{"backend", "frontend"} {
 		if !s.hasRecord(s.path("worktrees/X/" + repo)) {
@@ -636,5 +645,20 @@ func TestTwoAddsOfOneNewNameDontUndoEachOther(t *testing.T) {
 	}
 	if !atRecords {
 		t.Error("no loser reached records in 5 tries")
+	}
+}
+
+// An add finishes deleting what a remove left in the trash: wispd starts
+// wisp _purge, detached at background priority, which logs to purge.log.
+func TestAnAddFinishesThePurgeARemoveLeft(t *testing.T) {
+	s := newSandbox(t, "")
+	src := s.repo("backend")
+	s.write("worktrees/.trash/backend-old-20260101-000000/left.txt", "x")
+	if out, err := s.wisp(src, "add", "X", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.waitFor("the purge to empty the trash", func() bool { return !exists(s.path("worktrees/.trash/backend-old-20260101-000000")) })
+	if !exists(s.path("state/wisp/logs/purge.log")) {
+		t.Error("no purge.log: the purge wasn't wisp _purge")
 	}
 }

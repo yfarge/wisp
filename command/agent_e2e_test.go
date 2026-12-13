@@ -450,17 +450,21 @@ func TestAnAgentsAddCutShortIsFinishedByTheNextWispd(t *testing.T) {
 	if s.hasSession("C") {
 		t.Fatal("C's session runs: the add wasn't cut short before its windows")
 	}
+	id := s.query("SELECT display_id FROM workflow_run WHERE task = 'C'")
 	s.restartWispd() // what launchd does
 	if out, err := wait(); err != nil {
 		t.Fatalf("the agent's add of C, once the next wispd finished it: %v\n%s", err, out)
+	}
+	if want := "wispd: resuming " + id + " (add of C)"; !strings.Contains(s.wispd.stderr.String(), want) {
+		t.Errorf("wispd's log doesn't say %q:\n%s", want, s.wispd.stderr.String())
 	}
 
 	out, err := s.asAgentIn(agent, s.path("src/frontend"), nil, "add", "C", "--repos", "frontend")
 	if err != nil {
 		t.Fatalf("the agent's add of frontend to C: %v\n%s", err, out)
 	}
-	if strings.Contains(out, "stopped meanwhile") {
-		t.Errorf("the add kept C stopped:\n%s", out)
+	if strings.Contains(out, "stopped meanwhile") || strings.Contains(out, "cut short") {
+		t.Errorf("the add kept C stopped, or says it finished one cut short:\n%s", out)
 	}
 	windows := s.windowsOf("C")
 	for _, w := range []string{"agent", "backend:terminal", "frontend:terminal"} {

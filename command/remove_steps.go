@@ -12,6 +12,7 @@ import (
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 )
@@ -84,7 +85,7 @@ func removeSteps(st *sqlite.Store, cfg *config.Config) remove.Steps {
 			// It starts as the run's caller would start it: with the run's
 			// environment, and taskpolicy found on its PATH.
 			lookPath := func(file string) (string, error) { return stdio.LookPath(ctx, file) }
-			return process.SpawnDetached(ctx, purgeCommand(process.Self(), lookPath))
+			return process.SpawnDetached(ctx, trash.PurgeCommand(process.Self(), lookPath))
 		},
 	}
 }
