@@ -8,14 +8,15 @@
 // ps: the hook's pane, its tags as tmux holds them, its time and the
 // agent's process come in. Every change it makes is as of the hook's time,
 // so a hook that arrives late changes nothing newer: an agent started
-// since keeps going, a pane whose agent ended since gets none, and a
-// status a later change set or cleared stays. SessionStart records the
-// pane's agent and its resume command, keeping the agent whose token the
-// caller holds; a status event changes the pane's status, touches its
+// since keeps going, a pane whose agent ended or moved away since, or
+// whose status changed since, gets none, and a status a later change set
+// or cleared stays. SessionStart records the pane's agent and its resume
+// command, keeping the agent whose token the caller holds; one older than
+// the agent's current conversation changes neither; a status event changes the pane's status, touches its
 // task and schedules the note it owes; SessionEnd ends the agent;
 // UserPromptSubmit records turn.started and, when someone waits for the
 // answer, names the conversation or reminds its agent to (TitleAnswer);
-// Stop records turn.ended. The events it records name the hook's agent,
+// Stop and StopFailure record turn.ended. The events it records name the hook's agent,
 // task and pane as their source. After does what follows the commit: it
 // redraws the window's icon and reads the transcript.
 //

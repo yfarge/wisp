@@ -15,6 +15,10 @@
 //
 // The domains' SQL runs through sqlc. This package's own SQL stays hand-written:
 // the migration runner, backups and log moves.
+//
+// Unavailable sorts a write's error: one that fails every write (busy,
+// locked, damaged, closed, or the caller gave up) or one that belongs to
+// what was written. wispd's spool replay keeps a batch on the first kind.
 package sqlite
 
 import (

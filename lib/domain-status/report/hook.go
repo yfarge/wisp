@@ -111,6 +111,7 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 	// Resume records come first: a compaction's SessionStart changes no
 	// status but may change the conversation.
 	applies := true // the hook isn't older than the pane's agent
+	stale := false  // a SessionStart older than the agent's current conversation
 	switch h.Event {
 	case "SessionStart":
 		if in.AgentType == "" {
@@ -119,7 +120,12 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 				return Result{}, err
 			}
 			res.Started, applies = id, ok
-			if ok {
+			if ok && !at.IsZero() {
+				if stale, err = conversation.EnteredAfter(tx, pane.ID(paneID), at); err != nil {
+					return Result{}, err
+				}
+			}
+			if ok && !stale {
 				logf.err("recording the resume command", recordClaude(tx, pane.ID(paneID), h))
 			}
 		}
@@ -165,23 +171,23 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 		if h.Posted {
 			res.Stdout = TitleAnswer(tx, task.ID(taskID), pane.ID(paneID), logf)
 		}
-	case act.Kind == status.KindStop:
+	case act.Kind == status.KindStop || h.Event == "StopFailure":
 		if err := turn.Record(tx, turn.Ended, tr, by, when); err != nil {
 			return Result{}, err
 		}
 	}
 
-	if h.Event == "SessionStart" || act.Kind == status.KindStop {
+	if (h.Event == "SessionStart" && !stale) || act.Kind == status.KindStop {
 		info := agent.Info{SessionID: in.SessionID, TranscriptPath: in.TranscriptPath}
 		switch {
 		case in.TranscriptPath != "" && h.Event == "SessionStart":
 			// A resumed conversation has its title already: read after.
-			logf.err("recording the conversation", conversation.NewIn(tx, pane.ID(paneID), info))
+			logf.err("recording the conversation", conversation.NewIn(tx, pane.ID(paneID), info, at))
 			res.transcript, res.isNew = &info, true
 		case in.TranscriptPath != "":
 			res.transcript = &info
 		default:
-			logf.err("recording the conversation", conversation.NewIn(tx, pane.ID(paneID), info))
+			logf.err("recording the conversation", conversation.NewIn(tx, pane.ID(paneID), info, at))
 		}
 	}
 	return res, nil
@@ -192,7 +198,8 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 // compaction, a resume) or a new one. While the agent whose token the
 // hook's caller holds is the pane's open agent, it goes on, whatever
 // Claude's source. It gives the pane's agent after it, and whether the
-// start applies: one older than the pane's agent changes nothing.
+// start applies: one older than the pane's agent, or than the pane's last
+// status change when it has no agent (lateForPane), changes nothing.
 func startClaude(tx *sql.Tx, p tmux.Pane, h Hook) (agent.ID, bool, error) {
 	paneID := pane.ID(p.WsPane)
 	if err := pane.RegisterIn(tx, pane.Pane{ID: paneID, SessionID: qid.Qid(p.WsSession), TmuxPane: p.ID, Window: p.Window}); err != nil {
@@ -206,6 +213,9 @@ func startClaude(tx *sql.Tx, p tmux.Pane, h Hook) (agent.ID, bool, error) {
 		if open && cur == h.Held {
 			return cur, true, nil
 		}
+	}
+	if late, err := lateForPane(tx, paneID, h.At); err != nil || late {
+		return "", false, err
 	}
 	return agent.StartIn(tx, paneID, qid.Qid(p.WsSession), "claude", h.Input.Source, h.Input.SessionID, h.At)
 }

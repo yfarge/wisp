@@ -368,6 +368,14 @@ func SetIn(tx *sql.Tx, c Change) (bool, error) {
 	return true, nil
 }
 
+// PaneChangedAfter reports whether any status in a pane changed after at,
+// whoever held it: a pane whose agent moved to another pane keeps its
+// history, so a late hook from it can tell it is late.
+func PaneChangedAfter(q sqlite.DBTX, paneID pane.ID, at time.Time) (bool, error) {
+	last, err := db.New(q).LastChangeOfPane(background, sqlite.NullText(string(paneID)))
+	return last != "" && sqlite.Stamp(at) < last, err
+}
+
 // changedAfter reports whether the owner's status changed after at: its
 // stored since, or, with no status row, its last change in the history,
 // which a None change leaves behind.

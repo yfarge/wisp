@@ -71,6 +71,8 @@ type HistoryOfAgentParams struct {
 	MaxRows int64
 }
 
+// A pane's history is its agent's, its setup run's, or the rows recorded in
+// it: one query each, newest first.
 func (q *Queries) HistoryOfAgent(ctx context.Context, arg HistoryOfAgentParams) ([]StatusHistory, error) {
 	rows, err := q.db.QueryContext(ctx, historyOfAgent, arg.AgentID, arg.MaxRows)
 	if err != nil {
@@ -256,13 +258,24 @@ const lastChangeOfAgent = `-- name: LastChangeOfAgent :one
 SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history WHERE agent_id = ?1
 `
 
-// A pane's history is its agent's, its setup run's, or the rows recorded in
-// it: one query each, newest first.
-// When an owner's status last changed, ” for never: a None change
+// When an owner's status last changed, empty for never: a None change
 // deletes its status row, and a change older than it must not bring one
 // back.
 func (q *Queries) LastChangeOfAgent(ctx context.Context, agentID sql.NullString) (string, error) {
 	row := q.db.QueryRowContext(ctx, lastChangeOfAgent, agentID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const lastChangeOfPane = `-- name: LastChangeOfPane :one
+SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history WHERE pane_id = ?1
+`
+
+// When any status in a pane last changed, whoever held it; empty for
+// never.
+func (q *Queries) LastChangeOfPane(ctx context.Context, paneID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastChangeOfPane, paneID)
 	var column_1 string
 	err := row.Scan(&column_1)
 	return column_1, err

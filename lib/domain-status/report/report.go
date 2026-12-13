@@ -53,9 +53,10 @@ func Report(st *sqlite.Store, p tmux.Pane, c status.Change, source, conversation
 // change in a pane with no open agent starts one, named by the harness the
 // change names: wisp missed its SessionStart, or the harness reports by
 // hand. A change older than the pane's agent, or than the end of its last
-// one, applies nothing (agent.StartIn). A setup window's status is its
-// setup run's. A done you watched happen is idle. When it changes the
-// status, it touches the task's worktrees and, when the change asks,
+// one, or than the pane's last status change when it has no agent
+// (lateForPane), applies nothing (agent.StartIn). A setup window's status
+// is its setup run's. A done you watched happen is idle. When it changes
+// the status, it touches the task's worktrees and, when the change asks,
 // schedules the note it owes.
 func change(tx *sql.Tx, p tmux.Pane, c status.Change, source, conversationID string, logf Logf) (Changed, error) {
 	paneID, taskID := pane.ID(p.WsPane), qid.Qid(p.WsSession)
@@ -65,6 +66,9 @@ func change(tx *sql.Tx, p tmux.Pane, c status.Change, source, conversationID str
 	var out Changed
 	if c.SetupRunID == 0 {
 		if c.Status != status.None {
+			if late, err := lateForPane(tx, paneID, c.At); err != nil || late {
+				return Changed{}, err
+			}
 			id, applies, err := agent.StartIn(tx, paneID, taskID, c.Agent, source, conversationID, c.At)
 			if err != nil || !applies {
 				return Changed{}, err // a late change: the pane's agent is another's now
@@ -98,6 +102,21 @@ func change(tx *sql.Tx, p tmux.Pane, c status.Change, source, conversationID str
 		out.Owed = err == nil
 	}
 	return out, nil
+}
+
+// lateForPane reports whether a hook at at is late for a pane with no
+// open agent: a status in the pane changed after it. The end of the
+// pane's last agent can't tell, as a resume in another pane moves that
+// agent, and its end, away: a late hook would start an agent here that
+// nothing ends. A zero at is now, and never late.
+func lateForPane(tx *sql.Tx, paneID pane.ID, at time.Time) (bool, error) {
+	if at.IsZero() {
+		return false, nil
+	}
+	if _, open, err := agent.CurrentIn(tx, paneID); err != nil || open {
+		return false, err
+	}
+	return status.PaneChangedAfter(tx, paneID, at)
 }
 
 // TouchTask records activity in a task's worktrees, in the caller's

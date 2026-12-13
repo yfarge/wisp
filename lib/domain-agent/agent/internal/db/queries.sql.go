@@ -240,7 +240,7 @@ const lastEndOfPane = `-- name: LastEndOfPane :one
 SELECT CAST(COALESCE(MAX(ended_at), '') AS TEXT) FROM agent WHERE pane_id = ?1
 `
 
-// The newest end of a pane's agents, ” when none has ended.
+// The newest end of a pane's agents, empty when none has ended.
 func (q *Queries) LastEndOfPane(ctx context.Context, paneID sql.NullString) (string, error) {
 	row := q.db.QueryRowContext(ctx, lastEndOfPane, paneID)
 	var column_1 string

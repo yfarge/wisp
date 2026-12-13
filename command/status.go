@@ -280,7 +280,9 @@ func RunHook(args []string) error {
 		p, err = statusreport.Tag(p, claimPaneTag)
 	}
 	if err != nil || p.WsPane == "" {
-		logErr("reading the hook's pane", err)
+		if err != nil && act.Kind != status.KindIgnore {
+			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
+		}
 		return nil
 	}
 	cwd, _ := os.Getwd()
@@ -296,8 +298,12 @@ func RunHook(args []string) error {
 	}
 	res, err := applyHook(st, p, h)
 	if err != nil {
+		// A status event says so, as it always has; a resume record only
+		// logs.
 		if act.Kind != status.KindIgnore {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
+		} else {
+			logErr("recording "+event, err)
 		}
 		return nil
 	}

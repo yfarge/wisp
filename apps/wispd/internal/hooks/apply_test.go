@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/client/spool"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
@@ -836,5 +837,165 @@ func TestAChangedGoalRemindsTheAgentAgain(t *testing.T) {
 	_, ctx := answerOf(t, f.hook("%1", "UserPromptSubmit", at(2), nil))
 	if !strings.Contains(ctx, `your task's goal is now "Ship the fix"`) {
 		t.Errorf("after the goal changed, the answer = %q, want the reminder naming it", ctx)
+	}
+}
+
+// otherHarness is a valid envelope of a harness wispd doesn't apply yet,
+// as wisp's own pane hooks or a newer build may spool.
+func otherHarness(t *testing.T) wire.HookEnvelope {
+	t.Helper()
+	e, err := wire.NewEnvelope("other", "Stop", []byte(`{}`), at(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// A spooled envelope of another harness is its own failure: it is logged
+// and counts as applied, and the envelopes after it apply.
+func TestASpooledEnvelopeOfAnotherHarnessDoesntStopTheSpool(t *testing.T) {
+	f := newFixture(t)
+	other := otherHarness(t)
+	good := f.env("%1", "UserPromptSubmit", at(1), nil)
+	if err := ApplyAll(context.Background(), f.d, []wire.HookEnvelope{other, good}); err != nil {
+		t.Fatalf("ApplyAll = %v, want nil", err)
+	}
+	if f.status("%1") != status.Working {
+		t.Errorf("the envelope after another harness's didn't apply: status %q", f.status("%1"))
+	}
+	if ok, _ := turn.Applied(f.st.DB, other.ID); !ok {
+		t.Error("the other harness's envelope isn't in the inbox")
+	}
+	if !strings.Contains(strings.Join(f.logs, "\n"), other.ID) {
+		t.Errorf("the log doesn't name the other harness's envelope:\n%s", strings.Join(f.logs, "\n"))
+	}
+}
+
+// Drained from the spool, another harness's envelope leaves new/ with the
+// rest: the next pass isn't held up by it.
+func TestADrainPastAnotherHarnessEmptiesTheSpool(t *testing.T) {
+	f := newFixture(t)
+	s, err := spool.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := f.env("%1", "UserPromptSubmit", at(1), nil)
+	for _, e := range []wire.HookEnvelope{otherHarness(t), good} {
+		if err := s.Put(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply := func(ctx context.Context, envs []wire.HookEnvelope) error { return ApplyAll(ctx, f.d, envs) }
+	for pass := range 2 {
+		if _, err := s.Drain(context.Background(), 10, apply); err != nil {
+			t.Fatalf("pass %d: Drain = %v", pass, err)
+		}
+	}
+	c, err := s.Count()
+	if err != nil || c.New != 0 || c.Bad != 0 {
+		t.Errorf("after two passes the spool holds %+v (%v), want nothing", c, err)
+	}
+	if f.status("%1") != status.Working {
+		t.Errorf("the good envelope didn't apply: status %q", f.status("%1"))
+	}
+}
+
+// A late SessionStart, replayed after a newer one of the same agent, keeps
+// the agent's resume command and its current conversation: the newer
+// start's.
+func TestALateSessionStartKeepsTheNewerResumeRecord(t *testing.T) {
+	f := newFixture(t)
+	start := func(when time.Time, session string) wire.HookEnvelope {
+		e := f.env("%1", "SessionStart", when, map[string]any{"source": "clear", "session_id": session})
+		e.Owner = &wire.HookOwner{PID: 4242, Args: []string{"claude"}}
+		return e
+	}
+	f.startAgent(at(0), "startup")
+	late := start(at(1), "E")
+	f.post(start(at(2), "D"), Request{})
+	f.replay(late)
+	id := string(f.open("%1"))
+	if got := f.value(`SELECT resume_command FROM agent WHERE id = ?`, id); got != `["claude","--resume","D"]` {
+		t.Errorf("resume command = %s, want the newer start's", got)
+	}
+	latest := `SELECT session_id FROM conversation WHERE agent_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`
+	if got := f.value(latest, id); got != "D" {
+		t.Errorf("the agent's current conversation = %s, want D", got)
+	}
+}
+
+// You quit Claude in %1 and resume it in %2: the agent moves. A Stop from
+// %1 from before the quit, replayed, starts no agent there.
+func TestALateHookAfterTheAgentMovedPanesStartsNone(t *testing.T) {
+	f := newFixture(t)
+	id := f.startAgent(at(0), "startup")
+	late := f.env("%1", "Stop", at(1), nil)
+	f.hook("%1", "UserPromptSubmit", at(2), nil)
+	f.hook("%1", "SessionEnd", at(3), nil)
+	f.hook("%2", "SessionStart", at(4), map[string]any{"source": "resume"})
+	if f.open("%2") != id {
+		t.Fatalf("the resume didn't move the agent to %%2")
+	}
+	f.replay(late)
+	if got := f.open("%1"); got != "" {
+		t.Errorf("the late Stop started agent %s in %%1, which nothing will end", got)
+	}
+}
+
+// An envelope with no time is taken as of its arrival: it applies, and
+// isn't dropped as one too old to tell apart.
+func TestAnEnvelopeWithNoTimeAppliesAsOfItsArrival(t *testing.T) {
+	f := newFixture(t)
+	e := f.env("%1", "UserPromptSubmit", time.Time{}, nil)
+	f.replay(e)
+	if f.status("%1") != status.Working {
+		t.Errorf("an envelope with no time didn't apply: status %q\n%s", f.status("%1"), strings.Join(f.logs, "\n"))
+	}
+	if got := f.value(`SELECT since FROM status WHERE agent_id = ?`, string(f.open("%1"))); got != sqlite.Stamp(at(60)) {
+		t.Errorf("since = %s, want its arrival, %s", got, sqlite.Stamp(at(60)))
+	}
+}
+
+// A hook from a clock that runs ahead is taken as of now: its status
+// doesn't freeze the pane until the clock catches up.
+func TestAHookFromTheFutureIsTakenAsOfNow(t *testing.T) {
+	f := newFixture(t)
+	f.startAgent(at(0), "startup")
+	f.hook("%1", "UserPromptSubmit", at(60).Add(time.Hour), nil)
+	f.hook("%1", "Stop", at(60), nil)
+	if got := f.status("%1"); got != status.Done {
+		t.Errorf("after a prompt from an hour ahead and a Stop now, status = %q, want done", got)
+	}
+}
+
+// A turn that ends in failure ends: StopFailure records turn.ended.
+func TestStopFailureRecordsTurnEnded(t *testing.T) {
+	f := newFixture(t)
+	id := f.startAgent(at(0), "startup")
+	f.hook("%1", "UserPromptSubmit", at(1), nil)
+	e, err := wire.NewEnvelope("claude", "StopFailure", []byte(`{"session_id":"C","error":"rate_limit"}`), at(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Pane, e.TmuxSocket, e.WsPane = "%1", tmuxSocket, string(featPane)
+	f.post(e, Request{})
+	checkTurn(t, f.events(turn.Ended), id, at(2))
+}
+
+// A hook dropped because wispd can't be sure of its pane is logged, by its
+// id and the reason.
+func TestADroppedHookIsLogged(t *testing.T) {
+	f := newFixture(t)
+	other := f.env("%1", "UserPromptSubmit", at(0), nil)
+	other.TmuxSocket = "/tmp/tmux-501/other"
+	gone := f.env("%9", "UserPromptSubmit", at(1), nil)
+	retagged := f.env("%1", "UserPromptSubmit", at(2), nil)
+	retagged.WsPane = string(qidtest.ID[qid.Pane](7))
+	f.replay(other, gone, retagged)
+	logs := strings.Join(f.logs, "\n")
+	for _, e := range []wire.HookEnvelope{other, gone, retagged} {
+		if !strings.Contains(logs, e.ID) {
+			t.Errorf("the log doesn't name dropped hook %s:\n%s", e.ID, logs)
+		}
 	}
 }

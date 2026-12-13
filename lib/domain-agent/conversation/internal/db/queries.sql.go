@@ -124,6 +124,18 @@ func (q *Queries) LatestSession(ctx context.Context, agentID string) (string, er
 	return session_id, err
 }
 
+const latestStart = `-- name: LatestStart :one
+SELECT CAST(COALESCE(MAX(started_at), '') AS TEXT) FROM conversation WHERE agent_id = ?1
+`
+
+// When the agent last entered any conversation; empty when it has none.
+func (q *Queries) LatestStart(ctx context.Context, agentID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, latestStart, agentID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const saveConversation = `-- name: SaveConversation :exec
 UPDATE conversation SET
   transcript_path = COALESCE(?1, transcript_path),

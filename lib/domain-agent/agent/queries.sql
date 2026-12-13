@@ -19,7 +19,7 @@ ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DE
 -- name: AgentStartedAt :one
 SELECT started_at FROM agent WHERE id = sqlc.arg(id);
 
--- The newest end of a pane's agents, '' when none has ended.
+-- The newest end of a pane's agents, empty when none has ended.
 -- name: LastEndOfPane :one
 SELECT CAST(COALESCE(MAX(ended_at), '') AS TEXT) FROM agent WHERE pane_id = sqlc.arg(pane_id);
 

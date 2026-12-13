@@ -13,6 +13,10 @@ WHERE c.agent_id IN (sqlc.slice(ids))
   AND c.rowid = (SELECT n.rowid FROM conversation n WHERE n.agent_id = c.agent_id
     ORDER BY n.started_at DESC, n.rowid DESC LIMIT 1);
 
+-- When the agent last entered any conversation; empty when it has none.
+-- name: LatestStart :one
+SELECT CAST(COALESCE(MAX(started_at), '') AS TEXT) FROM conversation WHERE agent_id = sqlc.arg(agent_id);
+
 -- name: EnsureConversation :exec
 INSERT INTO conversation (agent_id, session_id, started_at) VALUES (?, ?, ?)
 ON CONFLICT (agent_id, session_id) DO NOTHING;

@@ -58,7 +58,8 @@ type Request struct {
 // already answers nothing. An error that belongs to this envelope is
 // logged and the envelope counts as applied; Apply returns only an error
 // that would fail any envelope (sqlite.Unavailable), or a harness it
-// doesn't know.
+// doesn't know. An envelope with no time is taken as of its arrival, and
+// one from a clock ahead of wispd's as of now.
 func Apply(ctx context.Context, d Deps, env wire.HookEnvelope, req Request) (wire.HookAnswer, func(), error) {
 	return apply(ctx, d, env, &req, func(name string, err error) { d.logf("hook %s: %v", name, err) })
 }
@@ -67,9 +68,10 @@ func Apply(ctx context.Context, d Deps, env wire.HookEnvelope, req Request) (wir
 // once: one whose id is in the inbox is skipped. A spooled hook has nobody
 // to answer, so it gives no title answer and judges no tokens; a
 // SessionStart keeps the pane's agent when the envelope names it. An error
-// that belongs to one envelope is logged, once for each distinct error in
-// the call, and that envelope counts as applied. ApplyAll returns an
-// error that would fail every envelope, so the spool keeps the batch.
+// that belongs to one envelope, another harness's included, is logged,
+// once for each distinct error in the call, and that envelope counts as
+// applied. ApplyAll returns an error that would fail every envelope, so
+// the spool keeps the batch.
 func ApplyAll(ctx context.Context, d Deps, envs []wire.HookEnvelope) error {
 	logged := map[string]bool{}
 	logOnce := func(name string, err error) {
@@ -96,15 +98,32 @@ func ApplyAll(ctx context.Context, d Deps, envs []wire.HookEnvelope) error {
 // own error, with the envelope's name: its id, event and pane.
 func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, failed func(name string, err error)) (wire.HookAnswer, func(), error) {
 	none := func() {}
-	if env.Harness != "claude" {
-		return wire.HookAnswer{}, none, errs.New(errs.Usage, "wispd applies claude's hooks, not %q's", env.Harness)
+	name := nameOf(env)
+	var ans wire.HookAnswer
+	var res report.Result
+	var applied bool
+	var err error
+	now := d.now()
+	switch {
+	case env.Harness != "claude":
+		err = errs.New(errs.Usage, "wispd applies claude's hooks, not %q's", env.Harness)
+		if req != nil {
+			return wire.HookAnswer{}, none, err // the route answers 400
+		}
+		// A spooled one is its own failure, below: it mustn't hold the
+		// spool up.
+	case env.At.IsZero():
+		env.At = now // a hook that sent no time is taken as of its arrival
+	case env.At.After(now):
+		env.At = now // a clock that runs ahead mustn't freeze the pane's status
 	}
-	name := fmt.Sprintf("%s (%s in %s)", env.ID, env.Event, env.Pane)
-	if age := d.now().Sub(env.At); age > MaxAge {
-		d.logf("dropping hook %s: it ran %s ago, longer than the inbox keeps an id", name, age.Round(time.Hour))
-		return wire.HookAnswer{}, none, nil
+	if err == nil {
+		if age := now.Sub(env.At); age > MaxAge {
+			d.logf("dropping hook %s: it ran %s ago, longer than the inbox keeps an id", name, age.Round(time.Hour))
+			return wire.HookAnswer{}, none, nil
+		}
+		ans, res, applied, err = applyOne(ctx, d, env, req)
 	}
-	ans, res, applied, err := applyOne(ctx, d, env, req)
 	if err == nil {
 		if applied && d.Wake != nil {
 			d.Wake()
@@ -134,9 +153,13 @@ func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request) 
 	if done, err := turn.Applied(d.Store.DB, env.ID); err != nil || done {
 		return ans, res, false, err
 	}
-	p, ok, err := d.paneOf(env, req != nil)
-	if err != nil || !ok {
+	p, dropped, err := d.paneOf(env, req != nil)
+	if err != nil {
 		return ans, res, false, err
+	}
+	if dropped != "" {
+		d.logf("dropping hook %s: %s", nameOf(env), dropped)
+		return ans, res, false, nil
 	}
 	h := report.Hook{Event: env.Event, Input: in, At: env.At, Posted: req != nil, Cwd: env.Cwd}
 	if env.Owner != nil {
@@ -185,32 +208,42 @@ func claimOnly(d Deps, env wire.HookEnvelope) error {
 	return tx.Commit()
 }
 
-// paneOf reads the hook's tmux pane, and whether wispd can be sure it is
-// the one the hook ran in. Pane ids mean something only on their tmux
-// server, so the hook's server must be wispd's. tmux hands %N out again,
-// so a spooled hook applies only while the pane holds the @ws_pane tag
-// the hook read. A posted hook's pane is the one it read moments ago: an
-// untagged pane in a wisp session is tagged here, as the hook would have.
-func (d Deps) paneOf(env wire.HookEnvelope, posted bool) (tmux.Pane, bool, error) {
+// paneOf reads the hook's tmux pane, or says why wispd can't be sure it
+// is the one the hook ran in, and drops the hook. Pane ids mean something
+// only on their tmux server, so the hook's server must be wispd's. tmux
+// hands %N out again, so a spooled hook applies only while the pane holds
+// the @ws_pane tag the hook read. A posted hook's pane is the one it read
+// moments ago: an untagged pane in a wisp session is tagged here, as the
+// hook would have.
+func (d Deps) paneOf(env wire.HookEnvelope, posted bool) (p tmux.Pane, dropped string, err error) {
 	if env.Pane == "" || env.TmuxSocket == "" {
-		return tmux.Pane{}, false, nil
+		return p, "it names no tmux pane and server", nil
 	}
-	p, err := d.Pane(env.Pane)
+	p, err = d.Pane(env.Pane)
 	if err != nil {
-		return p, false, nil // the pane is gone: there's nothing to change
+		return p, fmt.Sprintf("its pane can't be read: %v", err), nil
 	}
 	if p.Socket != env.TmuxSocket {
-		return p, false, nil
+		return p, "it ran on another tmux server", nil
 	}
 	if !posted {
-		return p, env.WsPane != "" && p.WsPane == env.WsPane, nil
+		if env.WsPane == "" || p.WsPane != env.WsPane {
+			return p, "its pane's wisp tag isn't the one it read", nil
+		}
+		return p, "", nil
 	}
 	if d.TagPane != nil {
 		if p, err = report.Tag(p, d.TagPane); err != nil {
-			return p, false, err
+			return p, "", err
 		}
 	}
-	return p, true, nil
+	return p, "", nil
+}
+
+// nameOf names an envelope in the log: its id, event and pane, never its
+// payload.
+func nameOf(env wire.HookEnvelope) string {
+	return fmt.Sprintf("%s (%s in %s)", env.ID, env.Event, env.Pane)
 }
 
 // after is what follows a hook's answer.

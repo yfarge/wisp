@@ -51,7 +51,10 @@
 // the transcript is read after the answer. Spooled envelopes apply the
 // same way (Options.Apply defaults to hooks.ApplyAll), each in its own
 // transaction and once: hook_inbox holds every id applied, so a hook that
-// posted and then spooled applies once. An envelope that fails on its own
-// is logged and counts as applied; one of a newer format stays in the
-// spool for a newer wispd. Neither path logs a token.
+// posted and then spooled applies once. An envelope that fails on its own,
+// a spooled one of another harness included, is logged and counts as
+// applied; one of a newer format stays in the spool for a newer wispd. A
+// hook dropped because its pane can't be confirmed is logged with the
+// reason. An envelope with no time is taken as of its arrival, and one
+// from a clock ahead of wispd's as of now. Neither path logs a token.
 package wispd
