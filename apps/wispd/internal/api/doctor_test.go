@@ -72,12 +72,12 @@ func TestDoctorRepliesWithEmptyListsAndTaggedFields(t *testing.T) {
 	if err := json.Unmarshal(body, &raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"version", "schema", "parked", "interrupted"} {
+	for _, k := range []string{"version", "schema", "parked", "interrupted", "consumers"} {
 		if _, ok := raw[k]; !ok {
 			t.Errorf("reply lacks %q: %s", k, body)
 		}
 	}
-	if string(raw["parked"]) != "[]" || string(raw["interrupted"]) != "[]" {
-		t.Errorf("parked %s, interrupted %s; want []", raw["parked"], raw["interrupted"])
+	if string(raw["parked"]) != "[]" || string(raw["interrupted"]) != "[]" || string(raw["consumers"]) != "[]" {
+		t.Errorf("parked %s, interrupted %s, consumers %s; want []", raw["parked"], raw["interrupted"], raw["consumers"])
 	}
 }

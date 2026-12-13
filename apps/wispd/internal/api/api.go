@@ -9,6 +9,7 @@ import (
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
+	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
@@ -39,6 +40,18 @@ type Deps struct {
 	Panes   func() ([]tmux.Pane, error)
 	TagPane func(tmuxPane, id string) (string, error)
 	Logf    func(format string, args ...any) // logs nothing when nil
+	// Wake asks the event dispatcher for a pass soon: a handler calls it
+	// after it commits a write. Failing lists the consumers whose last try
+	// failed, which GET /v1/doctor reports. Either may be nil.
+	Wake    func()
+	Failing func() []consumer.Failure
+}
+
+// wake is Wake, when there is one.
+func (d Deps) wake() {
+	if d.Wake != nil {
+		d.Wake()
+	}
 }
 
 // Register adds the routes, each behind the edge, which decides who is

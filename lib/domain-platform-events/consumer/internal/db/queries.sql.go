@@ -31,8 +31,26 @@ func (q *Queries) ConsumerPlace(ctx context.Context, consumer string) (EventCons
 	return i, err
 }
 
+const placeConsumer = `-- name: PlaceConsumer :exec
+INSERT INTO event_consumer (consumer, last_event_id, last_seq)
+SELECT ?1, (SELECT id FROM event ORDER BY seq DESC LIMIT 1), coalesce((SELECT MAX(seq) FROM event), 0)
+WHERE true
+ON CONFLICT (consumer) DO NOTHING
+`
+
+// A consumer first seen starts at the end of the log, so history isn't
+// replayed into it. One with a place keeps it. (WHERE true: SQLite needs
+// it before ON CONFLICT after a SELECT.)
+func (q *Queries) PlaceConsumer(ctx context.Context, consumer string) error {
+	_, err := q.db.ExecContext(ctx, placeConsumer, consumer)
+	return err
+}
+
 const saveConsumerFailure = `-- name: SaveConsumerFailure :exec
-INSERT INTO event_consumer (consumer, failing_since, error) VALUES (?1, ?2, ?3)
+INSERT INTO event_consumer (consumer, last_event_id, last_seq, failing_since, error)
+SELECT ?1, (SELECT id FROM event ORDER BY seq DESC LIMIT 1), coalesce((SELECT MAX(seq) FROM event), 0),
+  ?2, ?3
+WHERE true
 ON CONFLICT (consumer) DO UPDATE SET failing_since = coalesce(event_consumer.failing_since, excluded.failing_since),
   error = excluded.error
 `
@@ -43,7 +61,9 @@ type SaveConsumerFailureParams struct {
 	Error        sql.NullString
 }
 
-// A failure keeps the time it began until the consumer moves on.
+// A failure keeps the time it began until the consumer moves on. A
+// consumer that fails before it has a place starts at the end of the log,
+// as PlaceConsumer places it.
 func (q *Queries) SaveConsumerFailure(ctx context.Context, arg SaveConsumerFailureParams) error {
 	_, err := q.db.ExecContext(ctx, saveConsumerFailure, arg.Consumer, arg.FailingSince, arg.Error)
 	return err

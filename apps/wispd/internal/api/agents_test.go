@@ -309,3 +309,35 @@ func TestAgentStartReopeningAnAgentRevokesItsOldToken(t *testing.T) {
 		t.Errorf("agent = %+v: want open, the new token matching and the old one not", row)
 	}
 }
+
+// A write that commits wakes the dispatcher, so its consumers see it
+// soon; a refused one doesn't.
+func TestAgentWritesWakeTheDispatcher(t *testing.T) {
+	f := newEdgeFixture(t)
+	woken := 0
+	f.d.Wake = func() { woken++ }
+
+	rec := f.serve(http.HandlerFunc(f.d.startAgent), you, http.MethodPost, wire.PathAgents, wire.AgentStart{Harness: "claude", Pane: "%9"})
+	if rec.Code == http.StatusOK || woken != 0 {
+		t.Fatalf("a refused start: %d, woke %d times; want refused, none", rec.Code, woken)
+	}
+	rec = f.serve(http.HandlerFunc(f.d.startAgent), you, http.MethodPost, wire.PathAgents, wire.AgentStart{Harness: "claude", Pane: "%1"})
+	if rec.Code != http.StatusOK || woken != 1 {
+		t.Errorf("a start: %d, woke %d times; want 200, once", rec.Code, woken)
+	}
+
+	// The pane's agent, from its own process, gets a token once; asking
+	// again is a conflict.
+	g := newEdgeFixture(t)
+	g.d.Wake = func() { woken++ }
+	g.dropToken(t)
+	hook := caller.Evidence{Peer: caller.Peer{PID: 102}, TmuxPane: "%9", TmuxSocket: tmuxSocket}
+	rec = g.serve(http.HandlerFunc(g.d.ownAgent), hook, http.MethodPost, wire.PathOwnAgent, nil)
+	if rec.Code != http.StatusOK || woken != 2 {
+		t.Errorf("own: %d, woke %d times in all; want 200, twice", rec.Code, woken)
+	}
+	rec = g.serve(http.HandlerFunc(g.d.ownAgent), hook, http.MethodPost, wire.PathOwnAgent, nil)
+	if rec.Code == http.StatusOK || woken != 2 {
+		t.Errorf("own again: %d, woke %d times in all; want a conflict, still twice", rec.Code, woken)
+	}
+}

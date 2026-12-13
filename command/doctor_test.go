@@ -243,3 +243,24 @@ func TestDoctorIsNotAllGoodWhenLaunchdDoesntHaveTheAgent(t *testing.T) {
 		t.Errorf("doctor with launchd's agent not loaded:\n%s", out)
 	}
 }
+
+// A failing consumer is printed with since when and its error, and doctor
+// exits 1 (Decision 39).
+func TestDoctorReportsAFailingConsumer(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	since := doctorNow.Add(-10 * time.Minute)
+	f.serveDoctor(t, answeringVersion(4242), wire.Doctor{
+		Consumers: []wire.Consumer{{Name: "status/notify", FailingSince: since, Error: "event 7 (status.changed): it broke"}},
+	})
+	f.loaded(f.self, 4242)
+	code, out, errOut := f.runDoctor(t)
+	if code != 1 {
+		t.Errorf("exit %d, want 1: %s", code, errOut)
+	}
+	if want := "consumer status/notify failing since " + since.Local().Format("Jan 2 15:04:05") + ": event 7 (status.changed): it broke\n"; !strings.Contains(out, want) {
+		t.Errorf("doctor lacks %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "all good") {
+		t.Errorf("doctor says all good with a failing consumer:\n%s", out)
+	}
+}

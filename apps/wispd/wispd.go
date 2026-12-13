@@ -15,6 +15,7 @@ import (
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
+	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
@@ -54,6 +55,13 @@ type Options struct {
 	DrainEvery time.Duration // 2 s
 	SweepAfter time.Duration // 1 h: stale files in spool/tmp
 	LockWait   time.Duration // 2 s: how long a held lock is tried again before ErrRunning
+	// Consumers are the event consumers wispd runs. DispatchEvery is how
+	// often the dispatcher passes when nothing wakes it (1 s); ManualChores
+	// turns that timer off, so it passes only on a wake. DefaultOptions sets
+	// ManualChores only in a test build run with WISP_TEST_CHORES=manual.
+	Consumers     []consumer.Consumer
+	DispatchEvery time.Duration
+	ManualChores  bool
 	// FailedStartWait is how long Run waits, once it couldn't start and has
 	// logged why, before it returns. launchd starts wispd again as soon as
 	// it exits, so without the wait a damaged store or a bad config.toml
@@ -103,6 +111,8 @@ func DefaultOptions() (Options, error) {
 		LockWait:   defaultLockWait,
 		Now:        defaultNow(),
 
+		DispatchEvery:   consumer.Every,
+		ManualChores:    manualChores(),
 		FailedStartWait: failedStartWait(),
 	}, nil
 }
@@ -146,6 +156,9 @@ func (o Options) withDefaults() Options {
 	if o.DrainEvery <= 0 {
 		o.DrainEvery = defaultDrainEvery
 	}
+	if o.DispatchEvery <= 0 {
+		o.DispatchEvery = consumer.Every
+	}
 	if o.SweepAfter <= 0 {
 		o.SweepAfter = defaultSweepAfter
 	}
@@ -180,10 +193,11 @@ var ownerOf = func(fi os.FileInfo) (uint32, bool) {
 var releaseLock = (*instance.Instance).Release
 
 // Run: Paths.Check, the folder 0700 and the owner's, Acquire, open the store
-// (migrating it) and read config.toml, Listen, serve health, version and
-// the reads (api.Register); drain and sweep the spool at start and every
-// DrainEvery; watch Exe, the socket file and the store's file every
-// WatchEvery. Returns nil when ctx ends, ErrRunning when
+// (migrating it) and read config.toml, place the event consumers, Listen,
+// serve health, version and the reads (api.Register); drain and sweep the
+// spool at start and every DrainEvery; run the consumers (a pass at start,
+// every DispatchEvery and on each wake); watch Exe, the socket file and the
+// store's file every WatchEvery. Returns nil when ctx ends, ErrRunning when
 // the lock is still held after LockWait, ErrRestart when the executable,
 // socket or store's file changed or a client asked it to restart (POST
 // /v1/restart). A store that won't open, or a config.toml it can't read, is
@@ -246,8 +260,19 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	d := &daemon{opts: opts, st: st, cfg: cfg, spool: sp}
+	// The consumers get their places before the first drain, so the
+	// events it writes are handed to them rather than passed over as
+	// history. A consumer that can't be placed now is placed by a pass.
+	disp := consumer.NewDispatcher(st, opts.Consumers, opts.Now, opts.Logf)
+	if err := disp.PlaceNew(); err != nil {
+		opts.Logf("%v", err)
+	}
+	d := &daemon{opts: opts, st: st, cfg: cfg, spool: sp, disp: disp}
+	began := time.Now()
 	d.drain(ctx)
+	if opts.Apply != nil {
+		opts.Logf("the start drain took %s", time.Since(began).Round(time.Millisecond))
+	}
 
 	ln, err := inst.Listen(p.Socket)
 	if err != nil {
@@ -293,7 +318,9 @@ func Run(ctx context.Context, opts Options) (err error) {
 		TagPane: func(tmuxPane, id string) (string, error) {
 			return tmux.ClaimPaneOption(tmuxPane, pane.Tag, id)
 		},
-		Logf: opts.Logf,
+		Logf:    opts.Logf,
+		Wake:    disp.Wake,
+		Failing: disp.Failing,
 	})
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
@@ -302,6 +329,15 @@ func Run(ctx context.Context, opts Options) (err error) {
 	go func() {
 		serveErr = srv.Serve(serveCtx, ln)
 		close(served)
+	}()
+	every := opts.DispatchEvery
+	if opts.ManualChores {
+		every = 0
+	}
+	dispatched := make(chan struct{}) // closed once the dispatcher stops
+	go func() {
+		disp.RunEvery(serveCtx, every)
+		close(dispatched)
 	}()
 	started = true
 	opts.Logf("wispd started: pid %d, build %s, socket %s", opts.PID, opts.Build, p.Socket)
@@ -312,6 +348,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	why, err := d.loop(ctx, served, w, asked)
 	stopServing()
 	<-served
+	<-dispatched // before the store closes
 	switch {
 	case err != nil:
 	case serveErr != nil:
@@ -396,6 +433,7 @@ type daemon struct {
 	st      *sqlite.Store
 	cfg     compose.Config
 	spool   *spool.Spool
+	disp    *consumer.Dispatcher
 	counted spool.Counts // what the spool held when last logged, without an applier
 	// failing is each step's last error logged, so a lasting one is logged
 	// once. A step's entry goes when the step next succeeds.
@@ -439,6 +477,7 @@ func (d *daemon) drain(ctx context.Context) {
 		n, err := d.spool.Drain(ctx, drainBatch, d.opts.Apply)
 		if n > 0 {
 			logf("applied %d spooled hook events", n)
+			d.disp.Wake()
 		}
 		if ctx.Err() == nil {
 			d.result("drain the spool", err)

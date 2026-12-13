@@ -69,6 +69,7 @@ func (d Deps) startAgent(w http.ResponseWriter, r *http.Request) {
 		d.reply(w, nil, fmt.Errorf("starting the agent of %s: %w", in.Pane, err))
 		return
 	}
+	d.wake()
 	d.reply(w, wire.AgentToken{AgentID: string(id), Token: tok}, nil)
 }
 
@@ -102,6 +103,7 @@ func (d Deps) ownAgent(w http.ResponseWriter, r *http.Request) {
 	case !stored:
 		d.reply(w, nil, d.ownConflict(id))
 	default:
+		d.wake()
 		d.reply(w, wire.AgentToken{AgentID: string(id), Token: tok}, nil)
 	}
 }
