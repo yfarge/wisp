@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestParseAgentToken(t *testing.T) {
+func TestParse(t *testing.T) {
 	secret := strings.Repeat("A", 22)
 	const a = "qid::agent:00000000-0000-7000-8000-000000000001"
 	for _, tc := range []struct {

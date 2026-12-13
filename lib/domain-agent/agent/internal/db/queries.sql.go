@@ -11,7 +11,6 @@ import (
 )
 
 const agentByID = `-- name: AgentByID :one
-
 SELECT id, task_id, pane_id, harness, ended_at IS NULL AS open, token_hash FROM agent WHERE id = ?1
 `
 
@@ -24,7 +23,6 @@ type AgentByIDRow struct {
 	TokenHash sql.NullString
 }
 
-// Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)
 func (q *Queries) AgentByID(ctx context.Context, id string) (AgentByIDRow, error) {
 	row := q.db.QueryRowContext(ctx, agentByID, id)
 	var i AgentByIDRow

@@ -23,7 +23,7 @@ func TestIssueMakesATokenThatParsesAndMatchesItsHash(t *testing.T) {
 	}
 	id, secret, ok := caller.Parse(tok)
 	if !ok || id != agent1 {
-		t.Fatalf("ParseAgentToken(%q) = %q, %v", tok, id, ok)
+		t.Fatalf("Parse(%q) = %q, %v", tok, id, ok)
 	}
 	if hash != sha256.Sum256([]byte(secret)) || hash != caller.HashSecret(secret) {
 		t.Fatal("the hash isn't the sha256 of the token's secret")
