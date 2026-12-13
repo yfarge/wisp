@@ -30,17 +30,20 @@ type Activity struct {
 // cancelled, failed, or interrupted, which wispd decides. At is the activity
 // an unfinished run is at.
 type Run struct {
-	ID         string     `json:"id"`
-	DisplayID  string     `json:"display_id"`
-	Workflow   string     `json:"workflow"`
-	Version    int        `json:"version"`
-	TaskID     string     `json:"task_id"`
-	Task       string     `json:"task"`
-	State      string     `json:"state"`
-	Reason     string     `json:"reason,omitempty"`
-	Error      string     `json:"error,omitempty"`
-	At         string     `json:"at,omitempty"`
-	OwnerPID   int        `json:"owner_pid,omitempty"`
+	ID        string `json:"id"`
+	DisplayID string `json:"display_id"`
+	Workflow  string `json:"workflow"`
+	Version   int    `json:"version"`
+	TaskID    string `json:"task_id"`
+	Task      string `json:"task"`
+	State     string `json:"state"`
+	Reason    string `json:"reason,omitempty"`
+	Error     string `json:"error,omitempty"`
+	At        string `json:"at,omitempty"`
+	OwnerPID  int    `json:"owner_pid,omitempty"`
+	// Undoing is set on an interrupted run that was being undone when its
+	// owner stopped, which its state, interrupted, doesn't say.
+	Undoing    bool       `json:"undoing,omitempty"`
 	Caller     Caller     `json:"caller"`
 	StartedAt  time.Time  `json:"started_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
@@ -69,8 +72,12 @@ const (
 type RunUpdate struct {
 	Line   string `json:"line,omitempty"`
 	Stream string `json:"stream,omitempty"`
-	State  *Run   `json:"state,omitempty"`
-	End    *End   `json:"end,omitempty"`
+	// Redraw is set on a line that ended at a \r alone, as a progress
+	// line a program redraws does: the next line is drawn over it. A line
+	// ends at a \n otherwise.
+	Redraw bool `json:"redraw,omitempty"`
+	State  *Run `json:"state,omitempty"`
+	End    *End `json:"end,omitempty"`
 }
 
 // End is a watched run's last update. Error is nil when the run

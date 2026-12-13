@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"testing"
@@ -14,8 +15,12 @@ import (
 	"wisp/lib/common/probe"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/domain-agent/agent"
+	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
@@ -181,5 +186,65 @@ func TestResumeOfARunWispdDoesntRunIsAConflict(t *testing.T) {
 	var got wire.Run
 	if err := d.get(t, d.home, wire.PathRun+id, &got); err != nil || got.State != "parked" {
 		t.Errorf("the run is %+v (%v), want it parked still", got, err)
+	}
+}
+
+// An agent may resume and cancel a run an agent of its own task started,
+// through wispd as through the CLI.
+func TestAnAgentActsOnItsOwnTasksRun(t *testing.T) {
+	agentRun := func(n uint64, taskID string) run.Run {
+		r := parkedOne(n, true, false)
+		r.Caller = actor.Actor{Kind: actor.Agent, Task: "feat-x", TaskID: taskID}
+		return r
+	}
+	var token string
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testOne()} }, func(st *sqlite.Store) {
+		x, err := task.FindTask(st, "feat-x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// feat-x's agent, in a pane of its session, known by its token.
+		if _, err := st.DB.Exec(`INSERT OR IGNORE INTO session (id, key, tmux_name) VALUES (?, ?, 'feat-x')`, string(x.ID), string(x.ID)); err != nil {
+			t.Fatal(err)
+		}
+		paneID := qidtest.ID[qid.Pane](7)
+		if err := pane.Register(st, pane.Pane{ID: paneID, SessionID: x.ID.Qid(), TmuxPane: "%7", Window: "@7"}); err != nil {
+			t.Fatal(err)
+		}
+		id, err := agent.Start(st, paneID, x.ID.Qid(), "claude", agent.SourceStartup, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+		if err == nil {
+			err = agent.SetTokenHash(st.DB, id, hash)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		token = tok
+		for _, r := range []run.Run{agentRun(21, string(x.ID)), agentRun(22, string(x.ID))} {
+			if err := run.Insert(st.DB, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	env := map[string]string{wire.EnvAgent: token}
+	agent := client.New(d.paths.Socket, client.WithBuild(build), client.WithCwd(d.home),
+		client.WithEnv(func(k string) string { return env[k] }))
+	resumed := qidtest.ID[qid.Run](21)
+	var got wire.Started
+	if err := post(agent, wire.RunAction(resumed.DisplayID(), wire.RunResume), wire.RunCommand{Env: []string{}}, &got); err != nil {
+		t.Fatalf("the agent's resume of its own task's run: %v", err)
+	}
+	if _, _, us := d.watch(t, got.ID); func() string { s, _ := lastOf(us); return s }() != "completed" {
+		t.Errorf("the resumed run's watch = %+v, want it completed", us)
+	}
+	cancelled := qidtest.ID[qid.Run](22)
+	if err := post(agent, wire.RunAction(cancelled.DisplayID(), wire.RunCancel), wire.RunCommand{Env: []string{}}, nil); err != nil {
+		t.Fatalf("the agent's cancel of its own task's run: %v", err)
+	}
+	if _, _, us := d.watch(t, cancelled.DisplayID()); func() string { s, _ := lastOf(us); return s }() != "cancelled" {
+		t.Errorf("the cancelled run's watch = %+v, want it cancelled", us)
 	}
 }

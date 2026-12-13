@@ -347,3 +347,76 @@ func TestAbandonEndsAParkedRunInWispd(t *testing.T) {
 	}
 	wantSteps(t, dir, steps...)
 }
+
+// restartAround has the sandbox's wispd restart, as an upgrade does: it
+// asks it to (POST /v1/restart), runs then before old exits, waits for it
+// to exit 75 and for a command to kick launchd, and starts the next, as
+// launchd would.
+func restartAround(t *testing.T, s *sandbox, then func()) {
+	t.Helper()
+	old := s.wispd
+	if err := client.New(s.socket()).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	then()
+	if code := old.exitCode(t); code != 75 {
+		t.Errorf("the old wispd exited %d, want 75 (restart)", code)
+	}
+	s.waitFor("a command to kick launchd", func() bool { return s.launchctl.Kicked() > 0 })
+	s.restartWispd()
+}
+
+// A first Ctrl-C while wispd restarts, once it has released the run, is
+// the next wispd's: it undoes the run, and the command ends cancelled.
+func TestACtrlCWhileWispdRestartsCancelsTheRun(t *testing.T) {
+	s := newSandbox(t, "")
+	runsInWispd(s)
+	dir, other := s.path("one"), s.path("two")
+	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir)
+	// L, paused, keeps the old wispd restarting once it has released K.
+	l := s.start([]string{pauseAt("step1")}, "_test-run", "L", other)
+	s.waitFor("both runs to pause", func() bool { return len(s.pauseFiles()) == 2 })
+	k := s.query("SELECT display_id FROM workflow_run WHERE task = 'K'")
+	restartAround(t, s, func() {
+		os.Remove(s.path("state/wisp/paused-" + k))
+		s.waitFor("K to be released", func() bool {
+			return s.query("SELECT owner_pid IS NULL FROM workflow_run WHERE task = 'K'") == "1"
+		})
+		w.signal(os.Interrupt)
+		s.waitFor("K to be asked to cancel", func() bool {
+			return s.query("SELECT cancel FROM workflow_run WHERE task = 'K'") == "1"
+		})
+		s.removePauses()
+	})
+	out, code := w.wait()
+	if code != 1 || !strings.Contains(out, "wisp: cancelled: test/steps of K undone\n") {
+		t.Errorf("exit %d, want 1, cancelled:\n%s", code, out)
+	}
+	wantSteps(t, dir)
+	if got := s.query("SELECT state FROM workflow_run WHERE task = 'K'"); got != "cancelled" {
+		t.Errorf("K is %q, want cancelled", got)
+	}
+	if out, code := l.wait(); code != 0 {
+		t.Errorf("L exited %d, want 0: the next wispd finished it:\n%s", code, out)
+	}
+}
+
+// wisp workflow show reads the run again across a restart, and follows it
+// to its end in the next wispd.
+func TestWorkflowShowReconnectsAcrossARestart(t *testing.T) {
+	s := newSandbox(t, "")
+	runsInWispd(s)
+	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
+	pause := s.waitForPause()
+	id := s.query("SELECT display_id FROM workflow_run")
+	show := s.start(nil, "workflow", "show", id)
+	show.waitForLine("state     running (pid ")
+	restartAround(t, s, func() { os.Remove(pause) })
+	out, code := show.wait()
+	if code != 0 || !strings.Contains(out, "state     completed\n") || !strings.Contains(out, "4. step4  done\n") {
+		t.Errorf("show exited %d, want 0 once the run completed in the next wispd:\n%s", code, out)
+	}
+	if out, code := w.wait(); code != 0 {
+		t.Errorf("the run exited %d:\n%s", code, out)
+	}
+}

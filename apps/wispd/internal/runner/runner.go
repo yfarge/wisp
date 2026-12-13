@@ -620,6 +620,7 @@ func RunOf(r run.Run, interrupted bool) wire.Run {
 	}
 	if interrupted {
 		w.State = "interrupted"
+		w.Undoing = r.State == run.Undoing
 	}
 	for _, a := range r.Activities {
 		w.Activities = append(w.Activities, wire.Activity{

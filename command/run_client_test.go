@@ -16,6 +16,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/common/errs"
+	"wisp/lib/gateway/launchd"
 	"wisp/lib/wire"
 )
 
@@ -30,6 +31,11 @@ type fakeWispd struct {
 	// watch answers the n-th watch (from 1); it holds the stream open
 	// until the request ends when hold is set.
 	watch func(n int) (us []wire.RunUpdate, hold bool)
+	// down is how many cancels to answer by closing the connection, as a
+	// wispd that has stopped serving does.
+	down int
+	// run answers GET /v1/runs/{id}, when set.
+	run func() wire.Run
 }
 
 const fakeStart = "/v1/test/start"
@@ -43,9 +49,17 @@ func (f *fakeWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == wire.RunAction(started.ID, wire.RunCancel):
 		f.mu.Lock()
 		f.cancels++
+		gone := f.cancels <= f.down
 		_ = json.NewDecoder(r.Body).Decode(&f.body)
 		f.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(wire.Run{})
+		if gone {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			_ = conn.Close()
+			return
+		}
+		_ = json.NewEncoder(w).Encode(wire.Run{ID: started.ID, DisplayID: started.DisplayID, State: "parked"})
+	case r.Method == http.MethodGet && r.URL.Path == wire.PathRun+started.ID && !r.URL.Query().Has("watch") && f.run != nil:
+		_ = json.NewEncoder(w).Encode(f.run())
 	case r.Method == http.MethodGet && r.URL.Query().Has("watch"):
 		f.mu.Lock()
 		f.watches++
@@ -239,5 +253,134 @@ func TestAWatchCutShortReadsTheRunAgain(t *testing.T) {
 	}
 	if watches, _ := f.counts(); watches != 2 {
 		t.Errorf("%d watches, want 2", watches)
+	}
+}
+
+// A line that ended at a \r alone ends at a \r again, so the terminal
+// draws the next over it.
+func TestARedrawnLineEndsAtACarriageReturn(t *testing.T) {
+	var out, errOut bytes.Buffer
+	printLine(wire.RunUpdate{Line: "50%", Stream: wire.StreamErr, Redraw: true}, &out, &errOut)
+	printLine(wire.RunUpdate{Line: "done", Stream: wire.StreamErr}, &out, &errOut)
+	if errOut.String() != "50%\rdone\n" || out.Len() != 0 {
+		t.Errorf("stderr %q, stdout %q; want \"50%%\\rdone\\n\" on stderr", errOut.String(), out.String())
+	}
+}
+
+// waitCancels waits until f has been asked to cancel n times.
+func waitCancels(t *testing.T, f *fakeWispd, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for _, got := f.counts(); got < n; _, got = f.counts() {
+		if time.Now().After(deadline) {
+			t.Fatalf("wispd was asked to cancel %d times, want %d", got, n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A first Ctrl-C while wispd restarts isn't lost: a cancel wispd doesn't
+// answer is sent again until it does, and the Ctrl-C still counts once,
+// so the next stops watching.
+func TestACtrlCWhileWispdRestartsAsksAgainOnceItAnswers(t *testing.T) {
+	sigs := signals(t)
+	f := &fakeWispd{down: 2, watch: func(int) ([]wire.RunUpdate, bool) { return nil, true }}
+	c := clientOf(t, f)
+	var err error
+	var stderr string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, stderr = captured(t, func() { err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+	}()
+	sigs <- os.Interrupt
+	waitCancels(t, f, 3)
+	time.Sleep(3 * reconnectEvery)
+	if _, cancels := f.counts(); cancels != 3 {
+		t.Errorf("wispd was asked to cancel %d times, want 3: twice down, then once answered", cancels)
+	}
+	sigs <- os.Interrupt
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second Ctrl-C didn't stop watching")
+	}
+	if err == nil || !strings.HasPrefix(err.Error(), "stopped watching") || strings.Contains(stderr, "couldn't cancel") {
+		t.Errorf("err = %v, stderr %q; want it stopped watching, the cancel not given up", err, stderr)
+	}
+}
+
+// A wispd that can't be reached again as this build (an upgrade put
+// another build in its place) or at all (not installed, no launchd) ends
+// the watch at once, saying the run goes on: no reconnect again, so no
+// restart after restart.
+func TestAWatchStopsWhenWispdCantBeThisBuild(t *testing.T) {
+	stale := &client.StaleError{Skew: &client.SkewError{ClientBuild: "old", DaemonBuild: "new", ClientAPI: wire.API,
+		DaemonMinAPI: wire.API, DaemonAPI: wire.API}, Program: "/bin/wisp", Self: "/bin/wisp"}
+	for name, cause := range map[string]error{
+		"stale":         errs.New(errs.Internal, "%w", stale),
+		"not installed": errs.New(errs.Internal, "%w", explained{"wispd isn't installed", launchd.ErrNotInstalled}),
+		"no launchctl":  errs.New(errs.Internal, "%w", explained{"wispd isn't running", launchd.ErrNoLaunchctl}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			signals(t)
+			f := &fakeWispd{watch: func(int) ([]wire.RunUpdate, bool) { return nil, false }}
+			c := clientOf(t, f)
+			reconnects := 0
+			reconnect = func(context.Context) (*client.Client, error) { reconnects++; return nil, cause }
+			var err error
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = captured(t, func() { err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the watch kept reconnecting")
+			}
+			if reconnects != 1 {
+				t.Errorf("reconnected %d times, want once", reconnects)
+			}
+			if want := "; the run goes on: wisp workflow show rrrr1111"; err == nil || !strings.HasSuffix(err.Error(), want) ||
+				!strings.Contains(err.Error(), cause.Error()) {
+				t.Errorf("err = %v, want the cause, ending %q", err, want)
+			}
+		})
+	}
+}
+
+// cancel of a parked run that wispd undoes keeps what stopped its watch:
+// a second Ctrl-C stops watching though the run reads cancelled after.
+func TestCancelThroughWispdKeepsTheSecondCtrlC(t *testing.T) {
+	sigs := signals(t)
+	f := &fakeWispd{watch: func(int) ([]wire.RunUpdate, bool) { return nil, true },
+		run: func() wire.Run { return wire.Run{ID: started.ID, DisplayID: started.DisplayID, State: "cancelled"} }}
+	c := clientOf(t, f)
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = captured(t, func() {
+			err = actInWispd(context.Background(), c, "cancel", wire.Run{ID: started.ID, DisplayID: started.DisplayID}, false)
+		})
+	}()
+	waitCancels(t, f, 1)
+	deadline := time.Now().Add(5 * time.Second)
+	for watches, _ := f.counts(); watches == 0; watches, _ = f.counts() {
+		if time.Now().After(deadline) {
+			t.Fatal("cancel didn't watch the run")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sigs <- os.Interrupt
+	sigs <- os.Interrupt
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second Ctrl-C didn't stop watching")
+	}
+	if err == nil || err.Error() != "stopped watching; the run goes on: wisp workflow show rrrr1111" {
+		t.Errorf("err = %v, want it stopped watching", err)
 	}
 }

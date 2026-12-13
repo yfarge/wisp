@@ -13,6 +13,7 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
+	"wisp/lib/gateway/launchd"
 	"wisp/lib/wire"
 	"wisp/log"
 )
@@ -55,7 +56,8 @@ func runThroughWispd(ctx context.Context, c *client.Client, path string, in any)
 	if err := c.Do(ctx, client.CommandBudget, http.MethodPost, path, in, &started); err != nil {
 		return fromWire(err)
 	}
-	return watchCommand(ctx, c, started, sigs, os.Stdout, os.Stderr)
+	_, err := watchCommand(ctx, c, started, sigs, os.Stdout, os.Stderr)
+	return err
 }
 
 // watchCommand follows the run s until its end, writing each line to
@@ -66,7 +68,9 @@ func runThroughWispd(ctx context.Context, c *client.Client, path string, in any)
 //     return, finishing;
 //   - the second stops watching, and the run goes on in wispd;
 //   - SIGHUP and SIGTERM stop watching, saying nothing.
-func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-chan os.Signal, stdout, stderr io.Writer) error {
+//
+// stopped is set when a signal stopped it watching: the run goes on.
+func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-chan os.Signal, stdout, stderr io.Writer) (stopped bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
@@ -75,7 +79,7 @@ func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-
 	}
 	done := make(chan result, 1)
 	go func() {
-		end, err := follow(ctx, c, s.ID, func(u wire.RunUpdate) { printLine(u, stdout, stderr) }, stderr)
+		end, err := follow(ctx, c, s.ID, s.DisplayID, func(u wire.RunUpdate) { printLine(u, stdout, stderr) }, stderr)
 		done <- result{end, err}
 	}()
 	interrupts := 0
@@ -83,17 +87,17 @@ func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-
 		select {
 		case r := <-done:
 			if r.err != nil {
-				return r.err
+				return false, r.err
 			}
 			if r.end.Error != nil {
-				return fromWire(r.end.Error)
+				return false, fromWire(r.end.Error)
 			}
-			return nil
+			return false, nil
 		case sig := <-sigs:
 			if sig != os.Interrupt {
 				cancel()
 				<-done
-				return errs.Quiet(errs.Internal)
+				return true, errs.Quiet(errs.Internal)
 			}
 			if interrupts++; interrupts == 1 {
 				go askToCancel(ctx, c, s, stderr)
@@ -101,24 +105,39 @@ func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-
 			}
 			cancel()
 			<-done
-			return errs.New(errs.Internal, "stopped watching; the run goes on: wisp workflow show %s", s.DisplayID)
+			return true, errs.New(errs.Internal, "stopped watching; the run goes on: wisp workflow show %s", s.DisplayID)
 		}
 	}
 }
 
 // askToCancel posts the run's cancel. A conflict (it is past its point of
 // no return, or undoing already) says nothing: the run's engine says it on
-// its stream. Any other failure is said on stderr.
+// its stream. A wispd that doesn't answer, as while it restarts, is asked
+// again every 200 ms until it does or ctx ends, so the Ctrl-C isn't lost:
+// the next wispd, resuming the run, cancels it. Any other failure is said
+// on stderr.
 func askToCancel(ctx context.Context, c *client.Client, s wire.Started, stderr io.Writer) {
-	err := fromWire(c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(s.ID, wire.RunCancel), runCommand(), nil))
-	if err == nil || errs.CodeOf(err) == errs.Conflict || ctx.Err() != nil {
+	for {
+		err := fromWire(c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(s.ID, wire.RunCancel), runCommand(), nil))
+		switch {
+		case err == nil || ctx.Err() != nil || errs.CodeOf(err) == errs.Conflict:
+			return
+		case errors.Is(err, client.ErrUnavailable):
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(reconnectEvery):
+			}
+			continue
+		}
+		fmt.Fprintf(stderr, "wisp: couldn't cancel run %s: %v\n", s.DisplayID, err)
 		return
 	}
-	fmt.Fprintf(stderr, "wisp: couldn't cancel run %s: %v\n", s.DisplayID, err)
 }
 
 // printLine writes a run's line to stdout or stderr, the stream the run
-// wrote it to. A state or an end prints nothing.
+// wrote it to, ended as the run ended it: at a \r when it is redrawn,
+// else at a \n. A state or an end prints nothing.
 func printLine(u wire.RunUpdate, stdout, stderr io.Writer) {
 	if u.State != nil || u.End != nil {
 		return
@@ -127,15 +146,26 @@ func printLine(u wire.RunUpdate, stdout, stderr io.Writer) {
 	if u.Stream == wire.StreamOut {
 		out = stdout
 	}
-	fmt.Fprintln(out, u.Line)
+	end := "\n"
+	if u.Redraw {
+		end = "\r"
+	}
+	fmt.Fprint(out, u.Line+end)
 }
 
 // follow watches the run id (client.Watch), calling each with every
 // update, until its end, which it returns. A stream cut short, as when
 // wispd restarts, is read again from wispd once it answers (reconnect),
 // trying again every 200 ms until ctx ends; wispd not answering is said
-// once on stderr. A refusal (no such run) is its error.
-func follow(ctx context.Context, c *client.Client, id string, each func(wire.RunUpdate), stderr io.Writer) (*wire.End, error) {
+// once on stderr. A wispd that can't be this build (an upgrade put
+// another in its place) or can't be started (not installed, no launchd)
+// ends it, saying the run goes on and how to watch it (wisp workflow show
+// display), so it never asks wispd to restart again and again. A refusal
+// (no such run) is its error.
+func follow(ctx context.Context, c *client.Client, id, display string, each func(wire.RunUpdate), stderr io.Writer) (*wire.End, error) {
+	goesOn := func(err error) error {
+		return errs.New(errs.Internal, "%w; the run goes on: wisp workflow show %s", err, display)
+	}
 	said := false
 	for {
 		end, err := c.Watch(ctx, id, each)
@@ -144,6 +174,8 @@ func follow(ctx context.Context, c *client.Client, id string, each func(wire.Run
 			return end, nil
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
+		case unreachable(err):
+			return nil, goesOn(err)
 		case !errors.Is(err, client.ErrUnavailable):
 			return nil, fromWire(err)
 		}
@@ -158,13 +190,24 @@ func follow(ctx context.Context, c *client.Client, id string, each func(wire.Run
 				c = next
 				break
 			}
-			if ctx.Err() != nil {
+			switch {
+			case ctx.Err() != nil:
 				return nil, ctx.Err()
+			case unreachable(err):
+				return nil, goesOn(err)
 			}
 			if !said {
-				fmt.Fprintf(stderr, "wisp: %v\nwisp: trying again until wispd answers; Ctrl-C stops watching\n", err)
+				fmt.Fprintf(stderr, "wisp: %v\nwisp: trying again until wispd answers\n", err)
 				said = true
 			}
 		}
 	}
+}
+
+// unreachable reports whether err says this wisp can't reach a wispd of
+// its own build by waiting: wispd is another build, or isn't installed,
+// or there is no launchd.
+func unreachable(err error) bool {
+	var skew *client.SkewError
+	return errors.As(err, &skew) || errors.Is(err, launchd.ErrNotInstalled) || errors.Is(err, launchd.ErrNoLaunchctl)
 }

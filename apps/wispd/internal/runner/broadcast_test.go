@@ -56,3 +56,23 @@ func TestTheHistoryKeptIsCapped(t *testing.T) {
 		t.Errorf("a late watcher got %q, want lines 15 to 24", got)
 	}
 }
+
+// A line that ended at a \r alone says so (Redraw), so a watcher draws
+// the next over it, as a terminal would; one that ended at \r\n doesn't.
+// A line still waiting for what follows its \r goes, redrawn, at the
+// close.
+func TestALineSaysItIsRedrawn(t *testing.T) {
+	b := newBroadcast()
+	w := b.writer(wire.StreamErr)
+	for _, chunk := range []string{"50%\r", "100%\r", "\n", "done\r\n", "next\r"} {
+		_, _ = io.WriteString(w, chunk)
+	}
+	b.close()
+	var got []string
+	for u := range b.watch(context.Background()) {
+		got = append(got, fmt.Sprintf("%s %v", u.Line, u.Redraw))
+	}
+	if want := fmt.Sprint([]string{"50% true", "100% false", "done false", "next true"}); fmt.Sprint(got) != want {
+		t.Errorf("lines = %v, want %s", got, want)
+	}
+}

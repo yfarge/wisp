@@ -25,7 +25,7 @@ type broadcast struct {
 	closed  bool
 	changed chan struct{}            // closed, and replaced, at each change
 	partial map[string]*bytes.Buffer // a stream's line not yet ended
-	cr      map[string]bool          // the stream's last byte was a \r
+	cr      map[string]bool          // the stream's line ended at a \r, not yet sent
 }
 
 func newBroadcast() *broadcast {
@@ -52,15 +52,17 @@ func (b *broadcast) addLocked(u wire.RunUpdate) {
 	b.changed = make(chan struct{})
 }
 
-// close ends the broadcast: a line not yet ended goes as it is, and each
-// watcher's stream closes once it has read every update.
+// close ends the broadcast: a line not yet ended goes as it is, one that
+// ended at a \r redrawn, and each watcher's stream closes once it has
+// read every update.
 func (b *broadcast) close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, stream := range []string{wire.StreamOut, wire.StreamErr} {
-		if p := b.partial[stream]; p != nil && p.Len() > 0 {
-			b.addLocked(wire.RunUpdate{Line: p.String(), Stream: stream})
+		if p := b.partial[stream]; p != nil && (p.Len() > 0 || b.cr[stream]) {
+			b.addLocked(wire.RunUpdate{Line: p.String(), Stream: stream, Redraw: b.cr[stream]})
 			p.Reset()
+			b.cr[stream] = false
 		}
 	}
 	if b.closed {
@@ -71,9 +73,11 @@ func (b *broadcast) close() {
 }
 
 // writer is stream's writer: each line written to it, without its end, is
-// an update of that stream. A line ends at a \n or a \r, so a progress
-// line a program redraws reaches the watchers each time; \r\n is one end.
-// A line may come in pieces.
+// an update of that stream. A line ends at a \n, at a \r\n, or at a \r
+// alone, so a progress line a program redraws reaches the watchers each
+// time, marked Redraw. A line ended at a \r goes once the next byte
+// shows whether a \n follows: a redrawn line reaches the watchers when
+// the next is begun. A line may come in pieces.
 func (b *broadcast) writer(stream string) io.Writer { return lineWriter{b, stream} }
 
 type lineWriter struct {
@@ -91,11 +95,20 @@ func (w lineWriter) Write(p []byte) (int, error) {
 		b.partial[w.stream] = buf
 	}
 	for _, c := range p {
-		afterCR := b.cr[w.stream]
-		b.cr[w.stream] = c == '\r'
-		switch {
-		case c == '\n' && afterCR: // the \n of a \r\n: the line has ended
-		case c == '\n' || c == '\r':
+		if b.cr[w.stream] {
+			// The line ended at a \r: a \n after it ends it as one line,
+			// anything else begins the line drawn over it.
+			b.cr[w.stream] = false
+			b.addLocked(wire.RunUpdate{Line: buf.String(), Stream: w.stream, Redraw: c != '\n'})
+			buf.Reset()
+			if c == '\n' {
+				continue
+			}
+		}
+		switch c {
+		case '\r':
+			b.cr[w.stream] = true
+		case '\n':
 			b.addLocked(wire.RunUpdate{Line: buf.String(), Stream: w.stream})
 			buf.Reset()
 		default:

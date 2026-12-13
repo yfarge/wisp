@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -19,7 +18,6 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/migrate"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
@@ -148,8 +146,11 @@ func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, a
 	}
 	// wispd undoes it. A watch that comes once the undo has ended gets
 	// the cancelled run's end, its cancel: the run then shows cancelled,
-	// as asked.
-	err := watchCommand(ctx, c, wire.Started{ID: r.ID, DisplayID: r.DisplayID}, sigs, os.Stdout, os.Stderr)
+	// as asked. A signal that stopped the watch is the command's end.
+	stopped, err := watchCommand(ctx, c, wire.Started{ID: r.ID, DisplayID: r.DisplayID}, sigs, os.Stdout, os.Stderr)
+	if stopped {
+		return err
+	}
 	got, rerr := c.Run(ctx, readBudget, r.ID)
 	switch {
 	case rerr == nil && got.State == string(run.Cancelled):
@@ -245,8 +246,7 @@ func cancelRun(ctx context.Context, c *client.Client, st *sqlite.Store, cfg *con
 
 // cancelOutcome is nil when a run asked to cancel was cancelled; else the
 // error that says what became of it. One cut short while it was undone
-// (an activity of it is undone) finishes that undo when cancelled or
-// resumed.
+// (wire.Run.Undoing) finishes that undo when cancelled or resumed.
 func cancelOutcome(r wire.Run) error {
 	id := r.DisplayID
 	switch r.State {
@@ -255,7 +255,7 @@ func cancelOutcome(r wire.Run) error {
 	case string(run.Parked):
 		return errs.New(errs.Parked, "%s: %s parked at %s: %s; wisp workflow show %s", r.Task, r.Workflow, r.At, r.Reason, id)
 	case "interrupted":
-		if slices.ContainsFunc(r.Activities, func(a wire.Activity) bool { return a.State == string(activity.Undone) }) {
+		if r.Undoing {
 			return errs.New(errs.Conflict, "run %[1]s was cut short while it was undone: wisp workflow cancel %[1]s finishes the undo", id)
 		}
 		return errs.New(errs.Conflict, "run %[1]s was cut short before it was cancelled: wisp workflow cancel %[1]s cancels it", id)
@@ -293,7 +293,7 @@ func watchStates(ctx context.Context, c *client.Client, ref string, sigs <-chan 
 	changed := make(chan struct{}, 1)
 	done := make(chan error, 1)
 	go func() {
-		_, err := follow(ctx, c, ref, func(u wire.RunUpdate) {
+		_, err := follow(ctx, c, ref, ref, func(u wire.RunUpdate) {
 			if u.State == nil {
 				return
 			}

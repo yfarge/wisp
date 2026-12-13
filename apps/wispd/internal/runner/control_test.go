@@ -288,3 +288,61 @@ func TestAWatchWhileWispdRestartsWaits(t *testing.T) {
 		t.Errorf("the watch gave %+v once its watcher went; want nothing", us)
 	}
 }
+
+// A cancel that comes while wispd restarts, once it has released the run,
+// is stored on the run: the next wispd, resuming it, undoes it.
+func TestACancelWhileWispdRestartsIsTheNextWispds(t *testing.T) {
+	gs := newGates("1:one")
+	g := newRig(t, testSteps(t, gs, nil))
+	id := g.start(begin(1))
+	gs.at(t, "1:one")
+	released := make(chan struct{})
+	go func() {
+		g.r.ReleaseAll(context.Background())
+		close(released)
+	}()
+	gs.open("1:one")
+	<-released
+	was, err := g.r.Cancel(asUser(), id, runner.Command{})
+	if err != nil || was.ID != id {
+		t.Fatalf("Cancel while wispd restarts = %+v, %v; want the run, asked to cancel", was, err)
+	}
+	if got := g.get(id); !got.Cancel || got.State != run.Running {
+		t.Fatalf("the run is %s, cancel %v; want it running, asked to cancel", got.State, got.Cancel)
+	}
+	next := newRig(t, testSteps(t, newGates(), nil), func(d *runner.Deps) { d.Store = g.st })
+	if n := next.resume(); n != 1 {
+		t.Fatalf("the next wispd resumed %d runs, want 1", n)
+	}
+	if e := end(t, all(t, next.watch(id))); e.Error == nil || e.Error.Message != "cancelled: test/steps of feat-1 undone" {
+		t.Errorf("end = %+v, want the cancel", e.Error)
+	}
+	if got := g.get(id); got.State != run.Cancelled {
+		t.Errorf("the run is %s, want cancelled", got.State)
+	}
+}
+
+// wispd cancels and abandons only runs of the workflows it runs: one of
+// another workflow is the CLI's, a conflict, and stays as it is.
+func TestCancelAndAbandonOfAWorkflowWispdDoesntRunAreConflicts(t *testing.T) {
+	j := newJournal()
+	g := resumeRig(t, j)
+	live := store(t, g.st, storedRun{task: "feat-1", taskID: newTask(), by: user, state: run.Running, owner: other, pivot: 2,
+		one: activity.Done, flow: "remove", version: 1})
+	parked := store(t, g.st, storedRun{task: "feat-2", taskID: newTask(), by: user, state: run.Parked, pivot: 1,
+		one: activity.Done, flow: "remove", version: 1})
+	for name, act := range map[string]func(run.ID) error{
+		"Cancel":  func(id run.ID) error { _, err := g.r.Cancel(asUser(), id, runner.Command{}); return err },
+		"Abandon": func(id run.ID) error { _, err := g.r.Abandon(asUser(), id, runner.Command{}); return err },
+	} {
+		for _, id := range []run.ID{live, parked} {
+			was := g.get(id)
+			if err := act(id); errs.CodeOf(err) != errs.Conflict || err.Error() != "wispd doesn't run remove v1" {
+				t.Errorf("%s(%s) = %v, want the conflict", name, id.DisplayID(), err)
+			}
+			if got := g.get(id); got.State != was.State || got.Cancel != was.Cancel || got.Epoch != was.Epoch {
+				t.Errorf("%s(%s) changed the run: %s, cancel %v", name, id.DisplayID(), got.State, got.Cancel)
+			}
+		}
+	}
+}

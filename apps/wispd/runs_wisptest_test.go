@@ -204,3 +204,64 @@ func TestAStopDuringARestartsReleaseWaitsReleaseWaitAtMost(t *testing.T) {
 		t.Errorf("Run = %v, want it to return", err)
 	}
 }
+
+// A watch of a run wispd has released to restart answers its headers at
+// once, though it has no update to send, so a client waiting for them
+// doesn't take wispd for gone and ask again and again.
+func TestAWatchOfARunReleasedForARestartAnswersAtOnce(t *testing.T) {
+	p := clienttest.Paths(t)
+	r := start(t, options(t, p))
+	pause := "WISP_FAIL_ACTIVITY=test/steps/step1=pause"
+	one, err := startTestRun(p, "one", t.TempDir(), pause)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startTestRun(p, "two", t.TempDir(), pause); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "both runs paused", func() bool {
+		m, _ := filepath.Glob(filepath.Join(p.Dir, "paused-*"))
+		return len(m) == 2
+	})
+	c := client.New(p.Socket, client.WithBuild("b-test"))
+	got, err := c.Run(context.Background(), client.CommandBudget, one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { // the other run's activity ends with the test
+		m, _ := filepath.Glob(filepath.Join(p.Dir, "paused-*"))
+		for _, f := range m {
+			_ = os.Remove(f)
+		}
+		_ = r.result(t)
+	})
+	if err := c.Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(p.Dir, "paused-"+got.DisplayID)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "run one released", func() bool {
+		got, err := c.Run(context.Background(), client.CommandBudget, one)
+		return err == nil && got.State == "interrupted"
+	})
+	h := &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: time.Second,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var dl net.Dialer
+			return dl.DialContext(ctx, "unix", p.Socket)
+		}}}
+	req, err := http.NewRequest(http.MethodGet, "http://wispd"+wire.PathRun+one+"?watch", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(wire.HeaderBuild, "b-test")
+	req.Header.Set(wire.HeaderAPI, strconv.Itoa(wire.API))
+	resp, err := h.Do(req)
+	if err != nil {
+		t.Fatalf("the watch of a released run: %v, want its headers at once", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("the watch answered %d, want 200", resp.StatusCode)
+	}
+}

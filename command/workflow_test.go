@@ -288,7 +288,10 @@ func TestWorkflowUsage(t *testing.T) {
 // A run asked to cancel that stopped before it ended says what became of
 // it: one cut short while undone finishes the undo when cancelled.
 func TestCancelOutcome(t *testing.T) {
-	undone := wireRunOf("aaaa1111", "add", "P", "interrupted", time.Minute, "records", "records", "done", "windows", "undone")
+	// Cut short in its undo before it undid an activity: what it was
+	// doing comes from the run, not its activities.
+	undone := wireRunOf("aaaa1111", "add", "P", "interrupted", time.Minute, "records", "records", "done", "windows", "done")
+	undone.Undoing = true
 	for _, c := range []struct {
 		r    wire.Run
 		want string

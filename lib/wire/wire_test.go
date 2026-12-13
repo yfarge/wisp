@@ -105,6 +105,7 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		{RunCommand{Env: []string{"A=1"}}, `{"env":["A=1"]}`},
 		{RunCommand{Env: []string{}, Verbose: true}, `{"env":[],"verbose":true}`},
 		{Started{ID: "qid::run:r", DisplayID: "r"}, `{"id":"qid::run:r","display_id":"r"}`},
+		{RunUpdate{Line: "50%", Stream: StreamErr, Redraw: true}, `{"line":"50%","stream":"err","redraw":true}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {

@@ -54,3 +54,28 @@ func TestRunOfCarriesTheCallersAgent(t *testing.T) {
 		t.Errorf("the user's caller = %s, %v; want only its kind", data, err)
 	}
 }
+
+// An interrupted run says whether it was being undone, which its state
+// (interrupted) can't; no other run says so.
+func TestRunOfSaysAnInterruptedRunWasUndoing(t *testing.T) {
+	undoing := run.Run{DisplayID: "r1", Workflow: "add", State: run.Undoing, Undo: true}
+	if !RunOf(undoing, true).Undoing {
+		t.Error("an interrupted undoing run doesn't say it was undoing")
+	}
+	for _, c := range []struct {
+		r           run.Run
+		interrupted bool
+	}{
+		{undoing, false},
+		{run.Run{State: run.Running}, true},
+		{run.Run{State: run.Parked, Undo: true}, false},
+	} {
+		if RunOf(c.r, c.interrupted).Undoing {
+			t.Errorf("RunOf(%s, %v) says it was undoing", c.r.State, c.interrupted)
+		}
+	}
+	data, err := json.Marshal(RunOf(run.Run{State: run.Running}, true))
+	if err != nil || strings.Contains(string(data), "undoing") {
+		t.Errorf("a run that wasn't undoing = %s, %v; want no undoing field", data, err)
+	}
+}

@@ -149,6 +149,11 @@ func (d Deps) watch(w http.ResponseWriter, r *http.Request, id run.ID) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(http.StatusOK)
 	flush := http.NewResponseController(w)
+	// The headers go at once: a watch may wait long for its first update,
+	// as one of a run released for a restart does.
+	if flush.Flush() != nil {
+		return
+	}
 	enc := json.NewEncoder(w)
 	for u := range updates {
 		if enc.Encode(u) != nil || flush.Flush() != nil {

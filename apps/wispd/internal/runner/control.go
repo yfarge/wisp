@@ -30,7 +30,9 @@ func (r *Runner) Resume(ctx context.Context, id run.ID, c Command) (run.Run, err
 // stream what it does (cancelling, or past the point of no return,
 // finishing), and asks it to cancel as RequestCancel does, with its
 // conflicts: undoing already, or past its pivot. Of one another live
-// process runs, it asks it to cancel (RequestCancel). A parked or
+// process runs, or one this wispd has released to restart, it asks it to
+// cancel (RequestCancel): its owner, or the next wispd, undoes it. A
+// run of a workflow wispd doesn't run is a conflict. A parked or
 // interrupted run is undone by wispd (CancelParked), as an execution to
 // watch, with the canceller's secret-named variables, as Resume runs
 // one; Cancel returns once wispd has claimed it, or with the conflict of
@@ -45,7 +47,14 @@ func (r *Runner) Cancel(ctx context.Context, id run.ID, c Command) (run.Run, err
 		x.signal(run.Cancel)
 		return got, r.control(c).RequestCancel(ctx, id)
 	}
-	if !run.Interrupted(got, r.d.Alive) && (got.State == run.Running || got.State == run.Undoing) {
+	if err := r.runs(c, got); err != nil {
+		return got, err
+	}
+	// A run another process runs is asked to cancel, and so is one this
+	// wispd has released to restart: the next wispd, resuming it, sees
+	// the request and undoes it.
+	going := got.State == run.Running || got.State == run.Undoing
+	if going && (!run.Interrupted(got, r.d.Alive) || r.restarting()) {
 		return got, r.control(c).RequestCancel(ctx, id)
 	}
 	x, err := r.claimFor(id, c, func(e *run.Engine, _ *execution) func() (run.Run, error) {
@@ -63,12 +72,19 @@ func (r *Runner) Cancel(ctx context.Context, id run.ID, c Command) (run.Run, err
 // Abandon ends a parked or interrupted run past its pivot, or one parked
 // in its undo, failed, undoing nothing (run.Engine.Abandon, which checks
 // workflow/abandon as ctx's actor), and returns it as it ends. A run this
-// wispd executes is a conflict.
+// wispd executes, and one of a workflow it doesn't run, are conflicts.
 func (r *Runner) Abandon(ctx context.Context, id run.ID, c Command) (run.Run, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.live[id] != nil {
 		return run.Run{}, r.beingRun(id)
+	}
+	was, err := run.Get(r.d.Store.DB, id)
+	if err != nil {
+		return was, err
+	}
+	if err := r.runs(c, was); err != nil {
+		return run.Run{}, err
 	}
 	got, err := r.control(c).Abandon(ctx, id)
 	r.d.Wake()
@@ -109,6 +125,15 @@ func (r *Runner) claimFor(id run.ID, c Command, do func(e *run.Engine, x *execut
 	}
 	r.begin(e, w, x, id, env, do(e, x))
 	return x, nil
+}
+
+// runs is nil when wispd runs got's workflow under c's config, else the
+// conflict: a run of any other is the CLI's.
+func (r *Runner) runs(c Command, got run.Run) error {
+	if _, ok := r.d.Workflows(c.Config).Get(got.Workflow, got.Version); !ok {
+		return errs.New(errs.Conflict, "wispd doesn't run %s v%d", got.Workflow, got.Version)
+	}
+	return nil
 }
 
 // claimed waits until x has claimed its run, and gives the run as

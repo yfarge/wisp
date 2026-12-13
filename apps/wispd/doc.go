@@ -101,7 +101,8 @@
 // each new one, then its end; for one that has ended or is parked, its
 // state and its end at once; for one running elsewhere or with no owner,
 // its state as it changes, polled every 250 ms. A line goes to the
-// watchers once it ends, at a \n or a \r, and an execution keeps its last
+// watchers once it ends, at a \n or a \r (a line ended at a \r alone is
+// marked Redraw, once the next byte shows it), and an execution keeps its last
 // 10000 updates for a watcher that comes late. A watcher that goes leaves
 // the run going. When wispd restarts it keeps serving while each run
 // finishes its current activity and is left running with no owner, for
@@ -109,7 +110,8 @@
 // try again in a moment); once its context ends, before or during that
 // wait, it waits 5 s at most (Options.ReleaseWait). A watch of a run it
 // has released gets no update until wispd stops serving, which cuts it
-// short: the watcher reads the run again from the next wispd.
+// short: the watcher reads the run again from the next wispd. Its
+// headers go at once, so the watcher doesn't wait for them in vain.
 //
 // POST /v1/runs/{id}/resume, cancel and abandon act on a run of a
 // workflow wispd runs, each checked as the caller (workflow/resume,
@@ -120,8 +122,10 @@
 // watch. cancel sends Cancel to a run executing here, whose engine says
 // on the run's stream that it cancels, or, past its pivot, that it
 // finishes, and answers the run as it was, or the conflict of one past
-// its pivot; a parked or interrupted run is undone in an execution of its
-// own, to watch. abandon ends a run past its pivot failed, undoing
+// its pivot; a run another process runs, or one wispd has released to
+// restart, is asked to cancel, and its owner or the next wispd undoes it;
+// a parked or interrupted run is undone in an execution of its own, to
+// watch. abandon ends a run past its pivot failed, undoing
 // nothing, and answers it as it ends. A run of a workflow wispd doesn't
 // run is a conflict: the CLI acts on it.
 //
