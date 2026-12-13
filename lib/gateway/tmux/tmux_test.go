@@ -157,6 +157,10 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 	if got.Looking {
 		t.Error("Looking = true with no client attached")
 	}
+	// ReadPane is the same read, in one call, without whether you look.
+	if read, err := ReadPane(p.ID); err != nil || read != got {
+		t.Errorf("ReadPane = %+v, %v; want %+v", read, err, got)
+	}
 }
 
 func TestWindowOptionRoundTrip(t *testing.T) {

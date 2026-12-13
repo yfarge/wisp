@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,7 +31,6 @@ import (
 	"wisp/lib/domain-status/notify"
 	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-status/status"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/claude"
 	gwnotify "wisp/lib/gateway/notify"
 	"wisp/lib/gateway/process"
@@ -56,24 +56,41 @@ func quietStore() (*sqlite.Store, error) {
 
 const paneUsage = "usage: wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       wisp pane register [%N]\n       wisp pane seen [%N]\n       wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear"
 
-// RunPane handles `wisp pane <register|status|seen>`, the agent-agnostic
-// status commands. Each finds its pane through --pane or $TMUX_PANE.
+// RunPane handles `wisp pane <register|status|seen|set-resume>`, the
+// agent-agnostic status commands. Each finds its pane through --pane, its
+// argument or $TMUX_PANE, reads it from tmux, and posts it to wispd as a
+// hook of harness wisp (POST /v1/hooks/wisp), which applies it; on a miss
+// it spools it, as a hook does. None of them opens the store.
 //
 //	wisp pane register [%N]
 //	wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]
 //	wisp pane seen [%N]
+//	wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>
+//
+// register and seen, which tmux runs, say nothing. status and set-resume
+// report wispd's error as their own, and exit 0 when wispd doesn't answer.
 //
 // Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
 // caller check scopes it.
 func RunPane(args []string) error {
+	return runPane(args, defaultHookReach, tmux.PaneInfo)
+}
+
+// runPane is RunPane, reaching wispd through reach and reading tmux panes
+// with read.
+func runPane(args []string, reach func() (hookReach, error), read func(target string) (tmux.Pane, error)) error {
 	usage := errs.UsageText(paneUsage)
 	if len(args) < 1 {
 		return usage
 	}
-	target := os.Getenv("TMUX_PANE")
+	r, rerr := reach()
+	if rerr != nil {
+		r.getenv = os.Getenv
+	}
+	target := r.getenv("TMUX_PANE")
 	switch args[0] {
 	case "set-resume":
-		return setResume(target, args[1:])
+		return setResume(r, rerr, target, args[1:], read)
 	case "register", "seen":
 		if len(args) > 2 {
 			return usage
@@ -81,19 +98,22 @@ func RunPane(args []string) error {
 		if len(args) == 2 {
 			target = args[1]
 		}
-		if target == "" {
+		if target == "" || rerr != nil {
 			return nil
 		}
-		st, err := quietStore()
-		if err != nil {
-			return nil
-		}
-		defer st.Close()
+		p, err := read(target)
 		if args[0] == "register" {
-			_, err := registerPane(st, target)
+			if err == nil && p.WsSession != "" {
+				err = r.postPane(wire.EventPaneRegister, wire.PaneHook{}, p, nil, "")
+			}
 			logErr("registering pane "+target, err)
-		} else {
-			markSeen(st, target)
+			return nil
+		}
+		// The hooks that run it also fire when the picker passes through a
+		// session on its way elsewhere: by then, you aren't looking at that
+		// one, and there is nothing to mark.
+		if err == nil && p.WsPane != "" && p.Looking {
+			logErr("marking pane "+target+" seen", r.postPane(wire.EventPaneSeen, wire.PaneHook{}, p, nil, ""))
 		}
 	case "status":
 		if len(args) < 2 {
@@ -128,18 +148,40 @@ func RunPane(args []string) error {
 		if target == "" {
 			return errs.New(errs.NotFound, "not in a tmux pane (no $TMUX_PANE); pass --pane")
 		}
-		st, err := quietStore()
+		if rerr != nil {
+			return rerr
+		}
+		p, err := read(target)
 		if err != nil {
 			return err
 		}
-		defer st.Close()
-		if _, err := report(st, target, status.Change{Status: s, Reason: reason, Agent: agent, Source: status.SourceHook, Notify: true}); err != nil {
-			return err
+		if p.WsSession == "" {
+			return nil // panes outside wisp sessions are left alone
 		}
+		return r.postPane(wire.EventPaneStatus, wire.PaneHook{Status: string(s), Reason: reason, Agent: agent}, p, nil, "")
 	default:
 		return usage
 	}
 	return nil
+}
+
+// postPane posts a wisp pane command's envelope for tmux pane p, with the
+// agent's process and the resume folder when it has them, and gives the
+// error wispd met applying it. A miss spools it, and isn't an error.
+func (r hookReach) postPane(event string, h wire.PaneHook, p tmux.Pane, owner *wire.HookOwner, cwd string) error {
+	env, err := r.newHookEnvelope(wire.HarnessWisp, event, h, p)
+	if err != nil {
+		return err
+	}
+	env.Owner = owner
+	if cwd != "" {
+		env.Cwd = cwd
+	}
+	ans, ok := r.postHook(context.Background(), env, "")
+	if !ok || ans.Error == nil {
+		return nil
+	}
+	return fromWire(ans.Error)
 }
 
 // registerPane tags a pane in a wisp session with @ws_pane and records it
@@ -198,20 +240,6 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, source, conver
 	return true, nil
 }
 
-// touchTask records activity in a task's worktrees, in one transaction
-// (report.TouchTask).
-func touchTask(st *sqlite.Store, taskID task.ID, at time.Time) error {
-	tx, err := st.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	if err := statusreport.TouchTask(tx, taskID, at); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 func refreshIcon(st *sqlite.Store, window string) {
 	statusreport.RefreshIcon(st, window, setWindowIcon)
 }
@@ -224,27 +252,15 @@ func setWindowIcon(window, icon string) error {
 // hookLogf is logErr for report's Logf: a line in hook.log.
 func hookLogf(format string, args ...any) { logHook(fmt.Sprintf(format, args...), "") }
 
-// markSeen drops the pane's pending notification and marks a done pane
-// idle once you look at it. The hooks that call it also fire when the
-// picker passes through a session on its way elsewhere; by the time this
-// runs, you aren't looking at that one.
-func markSeen(st *sqlite.Store, target string) {
-	p, err := paneInfo(st, target)
-	if err != nil || p.WsPane == "" || !p.Looking {
-		return
-	}
-	logErr("touching task "+p.WsSession, touchTask(st, task.ID(p.WsSession), time.Now())) // a focus is activity
-	logErr("dropping the notification for "+p.WsPane, notify.Drop(st, pane.ID(p.WsPane)))
-	if changed, _ := status.Seen(st, pane.ID(p.WsPane)); changed {
-		refreshIcon(st, p.Window)
-	}
-}
-
 const hookUsage = "usage: wisp hook claude <event>"
 
 // RunHook handles `wisp hook claude <event>`, which Claude Code's hooks
-// call with the event's JSON on stdin. It fails only on its usage: a status
-// problem must not get in the agent's way.
+// call with the event's JSON on stdin. It reads its tmux pane, and posts
+// the event to wispd (POST /v1/hooks/claude), which applies it, within the
+// hook budget; it prints wispd's answer for Claude. On a miss it spools
+// the event for wispd to apply when it starts. It never opens the store,
+// and fails only on its usage: a status problem must not get in the
+// agent's way.
 //
 // Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
 // caller check scopes it.
@@ -252,9 +268,18 @@ func RunHook(args []string) error {
 	if len(args) != 2 || args[0] != "claude" {
 		return errs.UsageText(hookUsage)
 	}
-	event := args[1]
-	in, _ := claude.ParseInput(os.Stdin)
-	target := os.Getenv("TMUX_PANE")
+	return runHook(args[1], os.Stdin, defaultHookReach, tmux.ReadPane)
+}
+
+// runHook is RunHook for event, its input on stdin, reaching wispd
+// through reach and reading its tmux pane with read.
+func runHook(event string, stdin io.Reader, reach func() (hookReach, error), read func(target string) (tmux.Pane, error)) error {
+	in, _ := claude.ParseInput(stdin)
+	r, err := reach()
+	if err != nil {
+		return nil // nowhere to post or spool to
+	}
+	target := r.getenv("TMUX_PANE")
 	if target == "" {
 		return nil
 	}
@@ -266,86 +291,121 @@ func RunHook(args []string) error {
 	// A `claude -p` run in the pane, started by its agent or a script, has
 	// the pane's $TMUX_PANE, so its hooks come here too. It isn't the pane's
 	// agent: its status and conversation aren't the pane's.
-	if claudeh.UnderPrintRun(os.Getppid(), processes()) {
+	procs := processes()
+	if claudeh.UnderPrintRun(os.Getppid(), procs) {
 		return nil
 	}
-	st, err := quietStore()
+	p, err := read(target)
 	if err != nil {
-		return nil
-	}
-	defer st.Close()
-
-	p, err := paneInfo(st, target)
-	if err == nil {
-		p, err = statusreport.Tag(p, claimPaneTag)
-	}
-	if err != nil || p.WsPane == "" {
-		if err != nil && act.Kind != status.KindIgnore {
+		if act.Kind != status.KindIgnore {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 		}
 		return nil
 	}
-	cwd, _ := os.Getwd()
-	h := statusreport.Hook{Event: event, Input: in, Posted: true, Cwd: cwd}
+	if p.WsSession == "" {
+		return nil // a pane outside wisp's sessions
+	}
+	env, err := r.newHookEnvelope("claude", event, in, p)
+	if err != nil {
+		logErr("posting "+event, err)
+		return nil
+	}
+	var envFile string
+	var held claudeTokens
 	if event == "SessionStart" {
-		h.Held, err = statusreport.HeldBy(st.DB, agentcaller.ClaimOf(os.Getenv(actor.EnvToken)))
-		logErr("reading the agent of this hook's token", err)
 		// ps gives a command line, not argv: an argument with a space in
 		// it comes back split.
-		if owner, args := claudeh.AgentArgs(os.Getppid(), p.PID, processes()); owner != 0 {
-			h.Owner = &statusreport.Owner{PID: owner, Started: startTimes([]int{owner})[owner], Args: args}
+		env.Owner = hookOwner(claudeh.AgentArgs(os.Getppid(), p.PID, procs))
+		if envFile = r.getenv("CLAUDE_ENV_FILE"); envFile != "" {
+			held, err = readClaudeTokens(envFile)
+			logErr("reading Claude's env file", err)
 		}
 	}
-	res, err := applyHook(st, p, h)
-	if err != nil {
+	ans, ok := r.postHook(context.Background(), env, held.header())
+	if !ok {
+		if envFile != "" {
+			// No verdict: none of its lines can be told to hold. No token
+			// only restricts, as the parent check still places Claude.
+			logHook("giving Claude its wisp token: wispd didn't take SessionStart, which is spooled; Claude's env file keeps no token", "")
+			logErr("giving Claude its wisp token", writeClaudeToken(envFile, func(string) bool { return false }, nil))
+		}
+		return nil
+	}
+	if ans.Error != nil {
 		// A status event says so, as it always has; a resume record only
 		// logs.
 		if act.Kind != status.KindIgnore {
-			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
+			fmt.Fprintf(os.Stderr, "wisp: %v\n", fromWire(ans.Error))
 		} else {
-			logErr("recording "+event, err)
+			logErr("recording "+event, fromWire(ans.Error))
 		}
 		return nil
 	}
-	fmt.Print(res.Stdout)
-	statusreport.After(st, res, setWindowIcon, hookLogf)
-	if res.Changed.Owed {
-		spawnNotify()
-	}
-	if res.Started != "" {
-		holds := func(tok string) bool { return tokenHolds(st, pane.ID(res.Pane.WsPane), tok) }
-		tokenForClaude(os.Getenv, holds, ownToken(os.Getenv))
+	fmt.Print(ans.Stdout)
+	if ans.Tokens != nil {
+		tokenForClaude(r.getenv, held.holds(*ans.Tokens), r.ownToken)
 	}
 	return nil
 }
 
-// applyHook applies a hook to pane p in one transaction
-// (report.ApplyHook).
-func applyHook(st *sqlite.Store, p tmux.Pane, h statusreport.Hook) (statusreport.Result, error) {
-	tx, err := st.DB.Begin()
+// claudeTokens are the tokens Claude's env file exports, each once, in
+// the order of its lines.
+type claudeTokens []string
+
+// readClaudeTokens reads the tokens Claude's env file exports. It doesn't
+// follow a symlink.
+func readClaudeTokens(file string) (claudeTokens, error) {
+	text, err := readEnvFile(file)
 	if err != nil {
-		return statusreport.Result{}, err
+		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	res, err := statusreport.ApplyHook(tx, p, h, hookLogf)
-	if err != nil {
-		return statusreport.Result{}, err
+	var toks claudeTokens
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if tok, ok := tokenOfLine(line); ok && !slices.Contains(toks, tok) {
+			toks = append(toks, tok)
+		}
 	}
-	return res, tx.Commit()
+	return toks, nil
+}
+
+// header names the tokens for wire.HeaderHeldTokens: each one's agent id
+// and secret hash, never the secret. "" for none.
+func (toks claudeTokens) header() string {
+	if len(toks) == 0 {
+		return ""
+	}
+	held := make([]agentcaller.HeldToken, len(toks))
+	for i, tok := range toks {
+		held[i], _ = agentcaller.HeldOf(tok) // one that isn't a token holds nothing
+	}
+	return agentcaller.FormatHeld(held)
+}
+
+// holds is wispd's verdict on the tokens, as writeClaudeToken takes it: a
+// token holds unless the verdict names it dead. A token not sent, one
+// another SessionStart appended since, was just given by wispd: it holds.
+func (toks claudeTokens) holds(v wire.HeldVerdict) func(tok string) bool {
+	dead := map[string]bool{}
+	for _, i := range v.Dead {
+		if i >= 0 && i < len(toks) {
+			dead[toks[i]] = true
+		}
+	}
+	return func(tok string) bool { return !dead[tok] }
 }
 
 // tokenForClaude leaves Claude's env file ($CLAUDE_ENV_FILE), which
 // Claude Code sources for its Bash tool only, exporting only tokens that
-// hold for the pane's open agent, whose SessionStart has just recorded or
-// kept it (writeClaudeToken). A Claude you started yourself gets that
-// agent's token there, so the token never reaches the pane's shell; own
-// asks wispd for it. A Claude that holds a token already (WISP_AGENT:
-// wisp agent started it) asks for none, as /own refuses a caller that
-// sends one, but its file still loses every dead line: Claude's Bash
-// would source a dead token over the one it holds. With no answer,
-// Claude has no token, and the parent check still finds it. Why goes to
-// hook.log, except a 409: the pane's agent holds a token already, which
-// a /clear that gets a new env file meets, and that token stays the
+// hold for the pane's open agent, whose SessionStart wispd has just
+// recorded or kept: holds is wispd's verdict on them. A Claude you started
+// yourself gets that agent's token there, so the token never reaches the
+// pane's shell; own asks wispd for it. A Claude that holds a token already
+// (WISP_AGENT: wisp agent started it) asks for none, as /own refuses a
+// caller that sends one, but its file still loses every dead line:
+// Claude's Bash would source a dead token over the one it holds. With no
+// answer, Claude has no token, and the parent check still finds it. Why
+// goes to hook.log, except a 409: the pane's agent holds a token already,
+// which a /clear that gets a new env file meets, and that token stays the
 // agent's. The token never goes to hook.log.
 func tokenForClaude(getenv func(string) string, holds func(tok string) bool, own func() (string, error)) {
 	file := getenv("CLAUDE_ENV_FILE")
@@ -359,36 +419,6 @@ func tokenForClaude(getenv func(string) string, holds func(tok string) bool, own
 	if we := (*wire.Error)(nil); !errors.As(err, &we) || we.Code != string(errs.Conflict) {
 		logErr("giving Claude its wisp token", err)
 	}
-}
-
-// ownToken asks wispd, once, within client.ProbeBudget, for a token of
-// the open agent of this hook's pane (POST /v1/agents/own, which finds the
-// pane from the hook's processes). It sends no token: getenv's WISP_AGENT
-// is unset when tokenForClaude asks.
-func ownToken(getenv func(string) string) func() (string, error) {
-	return func() (string, error) {
-		p, err := client.DefaultPaths()
-		if err != nil {
-			return "", err
-		}
-		got, err := client.New(p.Socket, client.WithKind("hook"), client.WithEnv(getenv)).OwnAgent(context.Background(), client.ProbeBudget)
-		return got.Token, err
-	}
-}
-
-// tokenHolds reports whether tok is a token of the pane's open agent: it
-// names that agent, which is open, and matches its stored hash. It reads
-// the store only, as caller.Decide does for a token.
-func tokenHolds(st *sqlite.Store, paneID pane.ID, tok string) bool {
-	id, _, ok := agentcaller.Parse(tok)
-	if !ok {
-		return false
-	}
-	row, found, err := agent.ByID(st.DB, agent.ID(id))
-	logErr("reading the agent of Claude's token", err)
-	open, isOpen, err := agent.Current(st, paneID)
-	logErr("reading the agent of "+string(paneID), err)
-	return found && isOpen && row.Open && row.ID == open && row.HasToken && agentcaller.ClaimOf(tok).Matches(row.TokenHash)
 }
 
 // claudeTokenLine is the start of the line Claude's env file exports a

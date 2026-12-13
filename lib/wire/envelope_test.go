@@ -119,14 +119,15 @@ func TestNewerTellsALaterFormatFromABrokenOne(t *testing.T) {
 	}
 }
 
-// A hook's answer is what it prints, and the verdict on the tokens it
-// sent, by their place in the header. An answer with neither is {}.
+// A hook's answer is what it prints, the verdict on the tokens it sent,
+// by their place in the header, and the error that applying it met. An
+// answer with none of them is {}.
 func TestAHookAnswerRoundTrips(t *testing.T) {
 	data, err := json.Marshal(HookAnswer{})
 	if err != nil || string(data) != `{}` {
 		t.Fatalf("an empty answer = %s, %v; want {}", data, err)
 	}
-	a := HookAnswer{Stdout: "hi\n", Tokens: &HeldVerdict{Dead: []int{0, 2}}}
+	a := HookAnswer{Stdout: "hi\n", Tokens: &HeldVerdict{Dead: []int{0, 2}}, Error: &Error{Code: "conflict", Message: "busy"}}
 	data, err = json.Marshal(a)
 	if err != nil {
 		t.Fatal(err)
@@ -138,4 +139,35 @@ func TestAHookAnswerRoundTrips(t *testing.T) {
 	if strings.Contains(string(data), "token\"") {
 		t.Errorf("the answer carries a token field: %s", data)
 	}
+}
+
+// A wisp pane command's envelope carries its own payload, with only the
+// fields it sets.
+func TestAPaneHookRoundTrips(t *testing.T) {
+	data, err := json.Marshal(PaneHook{Status: "working", Agent: "claude"})
+	if err != nil || string(data) != `{"status":"working","agent":"claude"}` {
+		t.Fatalf("a pane-status payload = %s, %v", data, err)
+	}
+	e, err := NewEnvelope(HarnessWisp, EventPaneSetResume, mustJSON(t, PaneHook{Command: []string{"claude", "--resume", "s1"}}), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got PaneHook
+	if err := json.Unmarshal(e.Payload, &got); err != nil || !reflect.DeepEqual(got.Command, []string{"claude", "--resume", "s1"}) {
+		t.Errorf("payload = %+v, %v", got, err)
+	}
+	for _, ev := range []string{EventPaneRegister, EventPaneSeen, EventPaneStatus, EventPaneSetResume} {
+		if !strings.HasPrefix(ev, "pane-") {
+			t.Errorf("event %q isn't a pane event", ev)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

@@ -28,6 +28,7 @@ import (
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
+	"wisp/lib/wire"
 )
 
 // agentBatch is how many agents start at once on restore; each takes a
@@ -194,8 +195,11 @@ const setResumeUsage = "usage: wisp pane set-resume [--pid <owner>] [--cwd <dir>
 
 // setResume is `wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>`
 // and `wisp pane set-resume --clear`, for agents to record their own resume
-// command.
-func setResume(target string, args []string) error {
+// command, in tmux pane target, read with read. It posts the command to
+// wispd through r (rerr when r can't be had), with the agent's process:
+// --pid, or the agent among this command's parents. It reports wispd's
+// error, and spools the command when wispd doesn't answer.
+func setResume(r hookReach, rerr error, target string, args []string, read func(target string) (tmux.Pane, error)) error {
 	usage := errs.UsageText(setResumeUsage)
 	clear := false
 	owner := 0
@@ -234,31 +238,23 @@ func setResume(target string, args []string) error {
 	if !clear && len(cmd) == 0 {
 		return usage
 	}
-	st, err := quietStore()
+	if rerr != nil {
+		return rerr
+	}
+	p, err := read(target)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
-	p, err := registerPane(st, target)
-	if err != nil {
-		return err
-	}
-	if p.WsPane == "" {
+	if p.WsSession == "" {
 		return nil // not a wisp session
 	}
 	if clear {
-		return agent.DeclineResume(st, pane.ID(p.WsPane))
-	}
-	// A harness recording its own resume command is the pane's agent.
-	if _, err := agent.Start(st, pane.ID(p.WsPane), qid.Qid(p.WsSession), filepath.Base(cmd[0]), agent.SourceHook, ""); err != nil {
-		return err
+		return r.postPane(wire.EventPaneSetResume, wire.PaneHook{Clear: true}, p, nil, cwd)
 	}
 	if owner == 0 {
 		owner, _ = claudeh.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
 	}
-	return agent.SetResume(st, pane.ID(p.WsPane), agent.Resume{
-		Command: cmd, Cwd: cwd, OwnerPID: owner, OwnerStarted: startTimes([]int{owner})[owner],
-	})
+	return r.postPane(wire.EventPaneSetResume, wire.PaneHook{Command: cmd}, p, hookOwner(owner, nil), cwd)
 }
 
 // agentStart is an agent to start once its session is built.

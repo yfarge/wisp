@@ -424,12 +424,27 @@ func (o owner) delete(q *db.Queries) error {
 // Seen marks a done pane idle once you've looked at it. needs you stays:
 // only answering clears it.
 func Seen(st *sqlite.Store, paneID pane.ID) (bool, error) {
-	p, err := Get(st, paneID)
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	changed, err := SeenIn(tx, paneID, time.Time{})
+	if err != nil {
+		return false, err
+	}
+	return changed, tx.Commit()
+}
+
+// SeenIn is Seen in the caller's transaction, as of at, when you looked:
+// a done newer than that stays. A zero at is now.
+func SeenIn(tx *sql.Tx, paneID pane.ID, at time.Time) (bool, error) {
+	p, err := GetIn(tx, paneID)
 	if err != nil || p == nil || p.Status != Done {
 		return false, err
 	}
-	return Set(st, Change{PaneID: paneID, Status: Idle, Source: SourceFocus, SetupRunID: p.SetupRunID,
-		Expect: &Expect{Status: Done, Since: p.StatusSince}})
+	return SetIn(tx, Change{PaneID: paneID, Status: Idle, Source: SourceFocus, SetupRunID: p.SetupRunID,
+		Expect: &Expect{Status: Done, Since: p.StatusSince}, At: at})
 }
 
 // Get reads a pane, or nil when it isn't registered.

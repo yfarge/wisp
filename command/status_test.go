@@ -20,6 +20,7 @@ import (
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/notify"
+	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
@@ -239,6 +240,7 @@ func (s *sandbox) waitForWakers() {
 // notifications sent to env's log, as Claude Code does when a turn ends.
 func (s *sandbox) stopHook(pane string, env []string) {
 	s.t.Helper()
+	s.startWispd() // the hook hands its event to wispd
 	cmd := exec.Command(s.bin, "hook", "claude", "Stop")
 	cmd.Env = append(append(append([]string{}, s.env...), env...), "TMUX_PANE="+pane)
 	cmd.Stdin = strings.NewReader(`{"session_id":"C","cwd":"` + s.path("worktrees/feat/backend") + `"}`)
@@ -296,7 +298,8 @@ func TestAnOldStyleNotifyDeliversNothingOfItsOwn(t *testing.T) {
 	if out, err := s.wisp(s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	// Its own waker, with notifications off, takes the pending row.
+	// wispd's waker takes the pending row, and writes its note to
+	// notes.log.
 	s.waitFor("nothing pending", func() bool {
 		// A busy database (a waker is writing) isn't an answer yet.
 		out, err := s.try(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT count(*) FROM pending_notification")
@@ -309,7 +312,8 @@ func TestAnOldStyleNotifyDeliversNothingOfItsOwn(t *testing.T) {
 		t.Fatalf("the pane's display id and status time = %q", row)
 	}
 
-	log, env := s.notesLog()
+	log := s.path("old-notify.log") // _notify's own, apart from wispd's
+	env := []string{"WISP_NOTIFIER=log:" + log}
 	if out, err := s.wispWith(env, s.home, "_notify", displayID, since); err != nil {
 		t.Fatalf("wisp _notify: %v\n%s", err, out)
 	}
@@ -371,12 +375,15 @@ func TestSessionStartReadsTheResumedConversationsTitle(t *testing.T) {
 	s.write("b.jsonl", `{"type":"ai-title","aiTitle":"Older work"}`+"\n")
 	in := `{"session_id":"B","transcript_path":"` + s.path("b.jsonl") + `","source":"resume","cwd":"` + s.path("worktrees/feat/backend") + `"}`
 
+	s.startWispd()
 	hook := exec.Command(s.bin, "hook", "claude", "SessionStart")
 	hook.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
 	hook.Stdin = strings.NewReader(in)
 	if out, err := hook.CombinedOutput(); err != nil {
 		t.Fatalf("wisp hook: %v\n%s", err, out)
 	}
+	// wispd reads the transcript once it has answered the hook.
+	s.waitFor("the conversation's title", func() bool { return s.conversationColumn(pane, "name") != "" })
 	if out := s.conversationColumn(pane, "name"); out != "Older work" {
 		t.Errorf("title = %q, want Older work", out)
 	}
@@ -398,6 +405,7 @@ func TestSetResumeOutsideTmuxDoesntSuggestAFlagItLacks(t *testing.T) {
 // $TMUX_PANE.
 func (s *sandbox) inPane(pane string, args ...string) {
 	s.t.Helper()
+	s.startWispd()
 	cmd := exec.Command(s.bin, args...)
 	cmd.Env = append(append([]string{}, s.env...), s.paneEnv(pane)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -810,6 +818,20 @@ func lastActivity(t *testing.T, st *sqlite.Store) map[string]string {
 		}
 	}
 	return out
+}
+
+// touchTask records activity in a task's worktrees, in one transaction
+// (report.TouchTask), as wispd does for a hook or a pane seen.
+func touchTask(st *sqlite.Store, taskID task.ID, at time.Time) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	if err := statusreport.TouchTask(tx, taskID, at); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func TestTouchTaskTouchesOnlyItsMembers(t *testing.T) {

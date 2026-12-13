@@ -13,8 +13,8 @@ import (
 // and the build of the wispd that answered ("" when none did), which the
 // picker compares with its own.
 func (c *Client) Tasks(ctx context.Context, budget time.Duration) (tasks wire.Tasks, build string, err error) {
-	build, err = c.do(ctx, budget, http.MethodGet, wire.PathTasks, nil, &tasks)
-	return tasks, build, err
+	rep, err := c.do(ctx, budget, http.MethodGet, wire.PathTasks, nil, nil, &tasks)
+	return tasks, rep.build, err
 }
 
 // Task is GET /v1/tasks/{ref}: the task ref names, as wisp info takes it,

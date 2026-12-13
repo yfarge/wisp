@@ -374,7 +374,12 @@ func ClearResume(st *sqlite.Store, paneID pane.ID) error {
 // check doesn't record the same conversation again. The next resume command
 // recorded (a new conversation's) replaces the mark.
 func DeclineResume(st *sqlite.Store, paneID pane.ID) error {
-	return db.New(st.DB).DeclineResume(background, db.DeclineResumeParams{
+	return DeclineResumeIn(st.DB, paneID)
+}
+
+// DeclineResumeIn is DeclineResume in the caller's transaction.
+func DeclineResumeIn(q sqlite.DBTX, paneID pane.ID) error {
+	return db.New(q).DeclineResume(background, db.DeclineResumeParams{
 		RestoreState: sqlite.NullText(RestoreDeclined), PaneID: sqlite.Value(string(paneID)),
 	})
 }

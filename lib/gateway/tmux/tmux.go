@@ -372,6 +372,17 @@ func ListPanes() ([]Pane, error) {
 
 // PaneInfo reads one pane, with whether you're looking at it.
 func PaneInfo(target string) (Pane, error) {
+	p, err := ReadPane(target)
+	if err != nil {
+		return p, err
+	}
+	p.Looking = p.Active && FocusedSessions()[p.Session]
+	return p, nil
+}
+
+// ReadPane reads one pane in one call to tmux: its process, tags and
+// server, without whether you're looking at it (Looking is false).
+func ReadPane(target string) (Pane, error) {
 	out, err := command("display-message", "-p", "-t", target, paneFormat).Output()
 	if err != nil {
 		return Pane{}, fmt.Errorf("tmux pane %s: %v", target, err)
@@ -380,7 +391,6 @@ func PaneInfo(target string) (Pane, error) {
 	if !ok {
 		return Pane{}, fmt.Errorf("tmux pane %s: unexpected %q", target, out)
 	}
-	p.Looking = p.Active && FocusedSessions()[p.Session]
 	return p, nil
 }
 

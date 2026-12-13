@@ -1,11 +1,13 @@
 // Package hooks is wispd's glue for harness hooks: it applies a hook's
 // envelope, posted to POST /v1/hooks/{harness} or replayed from the spool,
-// once each, through domain-status/report. It holds no hook logic of its
-// own.
+// once each, through domain-status/report. Claude's hooks and wisp's own
+// pane commands (harness wisp) are hooks alike. It holds no hook logic of
+// its own.
 package hooks
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -15,7 +17,9 @@ import (
 	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-agent/turn"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-status/notify"
 	"wisp/lib/domain-status/report"
+	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -56,8 +60,9 @@ type Request struct {
 // and after: what follows the answer (redrawing the icon, reading the
 // transcript, starting the waker). After is never nil. A copy applied
 // already answers nothing. An error that belongs to this envelope is
-// logged and the envelope counts as applied; Apply returns only an error
-// that would fail any envelope (sqlite.Unavailable), or a harness it
+// logged and the envelope counts as applied; a wisp pane command's is its
+// answer's Error too, for the command to report. Apply returns only an
+// error that would fail any envelope (sqlite.Unavailable), or a harness it
 // doesn't know. An envelope with no time is taken as of its arrival, and
 // one from a clock ahead of wispd's as of now.
 func Apply(ctx context.Context, d Deps, env wire.HookEnvelope, req Request) (wire.HookAnswer, func(), error) {
@@ -67,7 +72,9 @@ func Apply(ctx context.Context, d Deps, env wire.HookEnvelope, req Request) (wir
 // ApplyAll replays spooled envelopes, each in its own transaction and
 // once: one whose id is in the inbox is skipped. A spooled hook has nobody
 // to answer, so it gives no title answer and judges no tokens; a
-// SessionStart keeps the pane's agent when the envelope names it. An error
+// SessionStart keeps the pane's agent when the envelope names it. A
+// spooled wisp pane seen older than a note's delay is dropped: where you
+// looked then says nothing of where you look now. An error
 // that belongs to one envelope, another harness's included, is logged,
 // once for each distinct error in the call, and that envelope counts as
 // applied. ApplyAll returns an error that would fail every envelope, so
@@ -105,8 +112,8 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 	var err error
 	now := d.now()
 	switch {
-	case env.Harness != "claude":
-		err = errs.New(errs.Usage, "wispd applies claude's hooks, not %q's", env.Harness)
+	case env.Harness != "claude" && env.Harness != wire.HarnessWisp:
+		err = errs.New(errs.Usage, "wispd applies claude's and wisp's hooks, not %q's", env.Harness)
 		if req != nil {
 			return wire.HookAnswer{}, none, err // the route answers 400
 		}
@@ -120,6 +127,10 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 	if err == nil {
 		if age := now.Sub(env.At); age > MaxAge {
 			d.logf("dropping hook %s: it ran %s ago, longer than the inbox keeps an id", name, age.Round(time.Hour))
+			return wire.HookAnswer{}, none, nil
+		}
+		if req == nil && env.Harness == wire.HarnessWisp && env.Event == wire.EventPaneSeen && now.Sub(env.At) > notify.Delay {
+			d.logf("dropping hook %s: where you looked %s ago says nothing of where you look now", name, now.Sub(env.At).Round(time.Second))
 			return wire.HookAnswer{}, none, nil
 		}
 		ans, res, applied, err = applyOne(ctx, d, env, req)
@@ -139,6 +150,11 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 	if cerr := claimOnly(d, env); cerr != nil {
 		return wire.HookAnswer{}, none, cerr
 	}
+	if req != nil && env.Harness == wire.HarnessWisp {
+		// wisp pane status and set-resume report it, as they did when they
+		// applied it themselves.
+		return wire.HookAnswer{Error: &wire.Error{Code: string(errs.CodeOf(err)), Message: err.Error()}}, none, nil
+	}
 	return wire.HookAnswer{}, none, nil
 }
 
@@ -146,9 +162,9 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 // with what it changed. applied is false when there was nothing to do: a
 // copy applied already, or a pane it can't be sure is the hook's.
 func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request) (ans wire.HookAnswer, res report.Result, applied bool, err error) {
-	var in claude.Input
-	if err := json.Unmarshal(env.Payload, &in); err != nil {
-		return ans, res, false, fmt.Errorf("reading the hook's input: %w", err)
+	run, err := d.applier(env, req)
+	if err != nil {
+		return ans, res, false, err
 	}
 	if done, err := turn.Applied(d.Store.DB, env.ID); err != nil || done {
 		return ans, res, false, err
@@ -161,10 +177,6 @@ func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request) 
 		d.logf("dropping hook %s: %s", nameOf(env), dropped)
 		return ans, res, false, nil
 	}
-	h := report.Hook{Event: env.Event, Input: in, At: env.At, Posted: req != nil, Cwd: env.Cwd}
-	if env.Owner != nil {
-		h.Owner = &report.Owner{PID: env.Owner.PID, Started: env.Owner.Started, Args: env.Owner.Args}
-	}
 
 	tx, err := d.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -174,25 +186,84 @@ func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request) 
 	if fresh, err := turn.Claim(tx, env.ID, env.Harness, d.now()); err != nil || !fresh {
 		return ans, res, false, err
 	}
-	if req != nil {
-		if h.Held, err = report.HeldBy(tx, req.Claim); err != nil {
-			return ans, res, false, err
-		}
-	} else {
-		h.Held = agent.ID(env.Agent) // only keeps the pane's agent while it is that one
-	}
-	if res, err = report.ApplyHook(tx, p, h, d.Logf); err != nil {
+	if ans, res, err = run(tx, p); err != nil {
 		return ans, res, false, err
 	}
-	ans.Stdout = res.Stdout
-	if req != nil && res.Started != "" {
-		dead, err := report.DeadTokens(tx, pane.ID(res.Pane.WsPane), req.Held)
-		if err != nil {
-			return ans, res, false, err
-		}
-		ans.Tokens = &wire.HeldVerdict{Dead: dead}
-	}
 	return ans, res, true, tx.Commit()
+}
+
+// applyFunc applies a decoded envelope to its pane in the caller's
+// transaction.
+type applyFunc func(tx *sql.Tx, p tmux.Pane) (wire.HookAnswer, report.Result, error)
+
+// applier decodes env's payload, and gives what applies it: a Claude
+// hook (report.ApplyHook), or a wisp pane command (report.ApplyPane).
+func (d Deps) applier(env wire.HookEnvelope, req *Request) (applyFunc, error) {
+	if env.Harness == wire.HarnessWisp {
+		h, err := paneHook(env)
+		if err != nil {
+			return nil, err
+		}
+		return func(tx *sql.Tx, p tmux.Pane) (wire.HookAnswer, report.Result, error) {
+			res, err := report.ApplyPane(tx, p, h, d.Logf)
+			return wire.HookAnswer{}, res, err
+		}, nil
+	}
+	var in claude.Input
+	if err := json.Unmarshal(env.Payload, &in); err != nil {
+		return nil, fmt.Errorf("reading the hook's input: %w", err)
+	}
+	h := report.Hook{Event: env.Event, Input: in, At: env.At, Posted: req != nil, Cwd: env.Cwd}
+	if env.Owner != nil {
+		h.Owner = &report.Owner{PID: env.Owner.PID, Started: env.Owner.Started, Args: env.Owner.Args}
+	}
+	return func(tx *sql.Tx, p tmux.Pane) (ans wire.HookAnswer, res report.Result, err error) {
+		if req != nil {
+			if h.Held, err = report.HeldBy(tx, req.Claim); err != nil {
+				return ans, res, err
+			}
+		} else {
+			h.Held = agent.ID(env.Agent) // only keeps the pane's agent while it is that one
+		}
+		if res, err = report.ApplyHook(tx, p, h, d.Logf); err != nil {
+			return ans, res, err
+		}
+		ans.Stdout = res.Stdout
+		if req != nil && res.Started != "" {
+			dead, err := report.DeadTokens(tx, pane.ID(res.Pane.WsPane), req.Held)
+			if err != nil {
+				return ans, res, err
+			}
+			ans.Tokens = &wire.HeldVerdict{Dead: dead}
+		}
+		return ans, res, nil
+	}, nil
+}
+
+// paneCommands are the wisp pane commands, by their envelope's event.
+var paneCommands = map[string]string{
+	wire.EventPaneRegister:  report.PaneRegister,
+	wire.EventPaneSeen:      report.PaneSeen,
+	wire.EventPaneStatus:    report.PaneStatus,
+	wire.EventPaneSetResume: report.PaneSetResume,
+}
+
+// paneHook reads a wisp pane command's envelope.
+func paneHook(env wire.HookEnvelope) (report.PaneHook, error) {
+	cmd, ok := paneCommands[env.Event]
+	if !ok {
+		return report.PaneHook{}, errs.New(errs.Usage, "wispd applies no wisp event %q", env.Event)
+	}
+	var in wire.PaneHook
+	if err := json.Unmarshal(env.Payload, &in); err != nil {
+		return report.PaneHook{}, errs.New(errs.Usage, "reading the pane command: %v", err)
+	}
+	h := report.PaneHook{Command: cmd, At: env.At, Status: status.Status(in.Status), Reason: in.Reason, Agent: in.Agent,
+		Resume: in.Command, Cwd: env.Cwd, Clear: in.Clear}
+	if env.Owner != nil {
+		h.Owner = &report.Owner{PID: env.Owner.PID, Started: env.Owner.Started, Args: env.Owner.Args}
+	}
+	return h, nil
 }
 
 // claimOnly puts env's id in the inbox by itself.

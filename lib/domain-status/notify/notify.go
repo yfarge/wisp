@@ -57,7 +57,12 @@ func schedule(tx sqlite.Tx, o owner, paneID pane.ID, since time.Time) error {
 
 // Drop deletes the pane's pending row: you are looking at the pane.
 func Drop(st *sqlite.Store, paneID pane.ID) error {
-	return db.New(st.DB).DropPane(background, string(paneID))
+	return DropIn(st.DB, paneID)
+}
+
+// DropIn is Drop in the caller's transaction.
+func DropIn(q sqlite.DBTX, paneID pane.ID) error {
+	return db.New(q).DropPane(background, string(paneID))
 }
 
 // Look reads a tmux pane: its session's name, and whether you're looking at it.

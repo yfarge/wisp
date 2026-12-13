@@ -164,7 +164,7 @@ There is one picker, shared by every terminal attached to tmux. With two termina
 Every Claude pane is *working*, *needs you* (`!` approval, `?` question, `✗` failed turn or failed setup), *done* (finished while you weren't looking) or *idle*.
 - **Where it shows:** an icon before each window's name, and the sessions waiting on you on the right of the status bar. A notification follows after 2 s, unless you're looking at that pane or look at it meanwhile.
 - **Notifications** come from *wisp Notifier*, a small app with Wisp, the wisp mascot, as its icon. Wisp's face matches the event: alert for *needs you*, happy for *done*, worried for *failed*. Clicking a notification switches tmux to the agent's pane and brings the terminal forward. `notifier/install.sh` builds it into `~/Applications` (it needs the Xcode command line tools). Allow its notifications when macOS asks, or later in System Settings → Notifications → Wisp. Without it, `wisp` falls back to `terminal-notifier`, then to AppleScript, which can't jump.
-- **Where it comes from:** Claude Code's hooks call `wisp hook claude <event>`. Every 5 s, `wisp status-line` checks against `claude agents --json`, which catches an Esc interrupt or a Claude that exited.
+- **Where it comes from:** Claude Code's hooks call `wisp hook claude <event>`, which hands the event to wispd and waits at most 30 ms for it. When wispd doesn't answer in time, the hook leaves the event in the spool and asks launchd to start wispd, which applies it when it starts; the hook never blocks Claude. Every 5 s, `wisp status-line` checks against `claude agents --json`, which catches an Esc interrupt or a Claude that exited.
 - **Other agents** can report too, with `wisp pane status <working|needs_you|done|idle|none> [--reason …]`.
 
 ### Putting tasks away
@@ -307,7 +307,7 @@ teardown = ["~/.config/wisp/scripts/backend-remove.sh"]
 
 ## Daemon
 
-`wispd` is wisp's background daemon. It runs as `wisp _daemon`, the same binary, under a launch agent. It is required: it owns the database, runs its migrations, and answers `wisp list`, `wisp info`, `wisp workflow list` and `wisp workflow show`, and the picker's reloads. `wisp install-hooks` installs it, and a `wisp` command that needs it asks launchd to start it when it isn't running, then waits for it. The hooks, the status line and the other commands still open the database themselves until later stages, and none of them migrates it.
+`wispd` is wisp's background daemon. It runs as `wisp _daemon`, the same binary, under a launch agent. It is required: it owns the database, runs its migrations, and answers `wisp list`, `wisp info`, `wisp workflow list` and `wisp workflow show`, and the picker's reloads. `wisp install-hooks` installs it, and a `wisp` command that needs it asks launchd to start it when it isn't running, then waits for it. Claude Code's hooks and `wisp pane` hand their events to it and never open the database; the status line and the other commands still open it themselves until later stages, and none of them migrates it.
 
 - `wisp daemon install` writes `~/Library/LaunchAgents/dev.wisp.daemon.plist` and loads it, so launchd starts the daemon at login and again if it fails. A daemon that can't start (a damaged database, a bad `config.toml`) logs why, then waits 30 s before it exits, so launchd doesn't retry it every second. The plist gives the daemon your `PATH`, and `XDG_STATE_HOME`, `WISP_TMUX_SOCKET` and `TMUX_TMPDIR` when they're set, so it finds the same state folder and tmux server you do. `--dry-run` prints the plist and the `launchctl` commands, and runs nothing. Run it again after moving `wisp`, or after changing one of those variables.
 - `wisp daemon status` shows the launch agent, the daemon's build, pid and uptime, and the spool; when the daemon is down, the log's last 10 lines. It exits 1 when the daemon doesn't answer.
@@ -324,9 +324,9 @@ It keeps its files in the state folder (`~/.local/state/wisp/`, or `$XDG_STATE_H
 | `wispd.sock` | the socket (mode 0600); the daemon answers only your user |
 | `wispd.lock` | held by the running daemon, so only one runs |
 | `logs/wispd.log` | the daemon's output, written by launchd |
-| `wisp.db`, `-wal`, `-shm` | the database; the daemon migrates it, and until later stages the commands and hooks also write it |
+| `wisp.db`, `-wal`, `-shm` | the database; the daemon migrates it, and until later stages the commands also write it |
 | `backups/` | `wisp-before-<N>.db`, the copy taken before migrating to N, kept for good; `wisp-<date>.db`, the daily backup, the newest 7 kept |
-| `spool/` | hook events left for the daemon; nothing writes them yet |
+| `spool/` | hook and `wisp pane` events the daemon didn't take within 30 ms, which it applies when it starts; they hold no tokens and nothing you typed |
 | `spool/kicked` | its time spaces the requests that launchd start the daemon from hooks, the status line, Tab completion and the picker, 2 s apart |
 
 To ask it by hand:

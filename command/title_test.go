@@ -28,6 +28,7 @@ func titleSandbox(t *testing.T, transcript string) (*sandbox, string) {
 func (s *sandbox) claudeHook(pane, event, more string) string {
 	s.t.Helper()
 	in := `{"session_id":"C","transcript_path":"` + s.path("c.jsonl") + `","cwd":"` + s.path("worktrees/feat/backend") + `",` + more + `}`
+	s.startWispd() // the hook hands its event to wispd
 	cmd := exec.Command(s.bin, "hook", "claude", event)
 	cmd.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
 	cmd.Stdin = strings.NewReader(in)

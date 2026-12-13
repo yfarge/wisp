@@ -103,16 +103,24 @@ func (c *Client) Check(ctx context.Context, budget time.Duration) (wire.Version,
 // a budget of 0 has no cap, and waits for as long as ctx does. A 426 is a
 // *SkewError; any other non-2xx reply is a *wire.Error.
 func (c *Client) Do(ctx context.Context, budget time.Duration, method, path string, in, out any) error {
-	_, err := c.do(ctx, budget, method, path, in, out)
+	_, err := c.do(ctx, budget, method, path, nil, in, out)
 	return err
 }
 
 // Build is the build the client reports, and expects of wispd.
 func (c *Client) Build() string { return c.build }
 
-// do is Do, and gives the build the reply came from (its Wisp-Build
-// header): "" when no reply came.
-func (c *Client) do(ctx context.Context, budget time.Duration, method, path string, in, out any) (build string, err error) {
+// reply is what do read of a reply besides its body: the build it came
+// from (its Wisp-Build header) and its status. Both are zero when no reply
+// came.
+type reply struct {
+	build  string
+	status int
+}
+
+// do is Do, with header's fields added to the request's, and gives what
+// it read of the reply.
+func (c *Client) do(ctx context.Context, budget time.Duration, method, path string, header http.Header, in, out any) (rep reply, err error) {
 	if budget > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, budget)
@@ -123,47 +131,50 @@ func (c *Client) do(ctx context.Context, budget time.Duration, method, path stri
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
-			return "", fmt.Errorf("encode request: %w", err)
+			return rep, fmt.Errorf("encode request: %w", err)
 		}
 		body = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://wispd"+path, body)
 	if err != nil {
-		return "", err
+		return rep, err
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	c.setHeaders(req)
+	for name, values := range header {
+		req.Header[name] = values
+	}
 
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return "", classify(err)
+		return rep, classify(err)
 	}
 	defer resp.Body.Close()
-	build = resp.Header.Get(wire.HeaderBuild)
+	rep = reply{build: resp.Header.Get(wire.HeaderBuild), status: resp.StatusCode}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return build, classify(err)
+		return rep, classify(err)
 	}
 
 	if resp.StatusCode == http.StatusUpgradeRequired {
-		return build, c.skew(resp)
+		return rep, c.skew(resp)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var we wire.Error
 		if json.Unmarshal(data, &we) != nil || we.Code == "" {
 			we = wire.Error{Code: wire.CodeInternal, Message: fmt.Sprintf("%s %s: status %d", method, path, resp.StatusCode)}
 		}
-		return build, &we
+		return rep, &we
 	}
 	if out == nil {
-		return build, nil
+		return rep, nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return build, fmt.Errorf("decode reply to %s %s: %w", method, path, err)
+		return rep, fmt.Errorf("decode reply to %s %s: %w", method, path, err)
 	}
-	return build, nil
+	return rep, nil
 }
 
 func (c *Client) setHeaders(req *http.Request) {
