@@ -8,11 +8,18 @@
 // lines (each with its stream, stdout or stderr) and its state at each
 // commit. Watch gives a run's updates; ReleaseAll stops each run after
 // its current activity, for wispd to restart.
+//
+// ResumeUnfinished, when wispd starts, executes again every running or
+// undoing run whose owner has stopped, and Start does the same for one
+// that holds the task it meets: each as its stored caller, with its
+// stored environment, which has no secret-named variable. A parked run
+// waits for you.
 package runner
 
 import (
 	"context"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -48,6 +55,9 @@ type Deps struct {
 	Wake      func()                                                // wakes the event dispatcher; default none
 	Logf      func(format string, args ...any)                      // wispd's log; default none
 	PollEvery time.Duration                                         // a watch's poll of a run another process runs; default 250ms
+	// Config is the config a run wispd resumes on its own runs under
+	// (ResumeUnfinished): config.toml as it reads now. nil is the defaults.
+	Config func() (compose.Config, error)
 }
 
 // Command is what the request that starts a run sends with it.
@@ -75,6 +85,11 @@ type execution struct {
 	signals  chan run.Signal // Cancel and Park, waiting for forward
 	released chan struct{}   // closed by release
 	once     sync.Once
+
+	claimed   chan struct{} // closed at the execution's first commit: its claim
+	claimOnce sync.Once
+	first     run.Run // the run as its claim left it, when it could be read; set before claimed closes
+	err       error   // Execute's; set before done closes
 }
 
 // maxSignals is how many Cancels and Parks wait for the engine; more are
@@ -83,7 +98,26 @@ const maxSignals = 4
 
 func newExecution() *execution {
 	return &execution{b: newBroadcast(), sig: make(chan run.Signal), done: make(chan struct{}),
-		signals: make(chan run.Signal, maxSignals), released: make(chan struct{})}
+		signals: make(chan run.Signal, maxSignals), released: make(chan struct{}), claimed: make(chan struct{})}
+}
+
+// waitClaim waits until the execution has claimed its run, or has stopped
+// without (another process claimed it first), or ctx ends. It reports
+// whether the execution claimed the run.
+func (x *execution) waitClaim(ctx context.Context) bool {
+	select {
+	case <-x.claimed:
+		return true
+	case <-x.done:
+		select {
+		case <-x.claimed:
+			return true
+		default:
+			return false
+		}
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // forward hands the signals to the engine until the execution stops:
@@ -173,26 +207,40 @@ func scopeOf(logf func(string, ...any)) func(q sqlite.Tx, a actor.Actor) (actor.
 // Start checks, plans and starts a run as the context's actor, with b.Env
 // as its environment less WISP_FORBID_STORE, then executes it in a
 // goroutine. It returns once the run is stored, with Start's errors (a
-// *run.BusyError, a *run.ParkedError, a refusal). While ReleaseAll runs it
-// starts nothing: a conflict.
+// *run.BusyError, a *run.ParkedError, a refusal). An interrupted run that
+// holds the task is resumed (resume), and the start is told the task is
+// busy, as with a run wispd executes already; one wispd doesn't run stays
+// interrupted, for the CLI. While ReleaseAll runs it starts nothing: a
+// conflict.
 func (r *Runner) Start(ctx context.Context, b run.Begin, c Command) (run.ID, error) {
+	id, holder, err := r.start(ctx, b, c)
+	if holder != nil {
+		return "", r.busy(holder, err)
+	}
+	return id, err
+}
+
+// start is Start but for the wait for a holder it resumed: that holder's
+// execution, and the *run.BusyError that met it.
+func (r *Runner) start(ctx context.Context, b run.Begin, c Command) (run.ID, *execution, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.releasing {
-		return "", errs.New(errs.Conflict, "wispd is restarting; try again in a moment")
+		return "", nil, errs.New(errs.Conflict, "wispd is restarting; try again in a moment")
 	}
 	b.Env = without(b.Env, forbidVar)
 	x := newExecution()
 	reg := r.d.Workflows(c.Config)
-	e := run.New(r.d.Store, reg, run.Options{
-		Self: r.d.Self, Alive: r.d.Alive, Scope: r.d.Scope, Now: r.d.Now,
-		Out: x.b.writer(wire.StreamErr), Stdout: x.b.writer(wire.StreamOut),
-		Verbose: c.Verbose, Environ: b.Env,
-		Committed: func(id run.ID) { r.committed(x, id) },
-	})
+	e := r.engine(reg, x, b.Env, c.Verbose)
 	started, err := e.Start(ctx, b)
+	var busy *run.BusyError
+	if errors.As(err, &busy) && busy.Interrupted {
+		if h := r.resume(busy.Holder, reg); h != nil {
+			return "", h, err
+		}
+	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	x.b.add(wire.RunUpdate{State: ptr(RunOf(started, false))})
 	r.live[started.ID] = x
@@ -200,15 +248,139 @@ func (r *Runner) Start(ctx context.Context, b run.Begin, c Command) (run.ID, err
 	w, _ := reg.Get(started.Workflow, started.Version)
 	go x.forward()
 	go r.execute(e, w, x, started.ID, b.Env)
-	return started.ID, nil
+	return started.ID, nil, nil
+}
+
+// busy is what a start that met h, the holder it resumed, is told once h's
+// execution has claimed it: the task is busy, with wispd as its owner.
+// When another process claimed h first, it is met's, the *run.BusyError
+// as Start gave it.
+func (r *Runner) busy(h *execution, met error) error {
+	if !h.waitClaim(context.Background()) {
+		return met
+	}
+	holder := h.first
+	if holder.ID == "" { // the claim couldn't be read back
+		var busy *run.BusyError
+		errors.As(met, &busy)
+		holder = busy.Holder
+		holder.Owner = r.d.Self
+	}
+	return &run.BusyError{Holder: holder}
+}
+
+// ResumeUnfinished executes again, when wispd starts, every running or
+// undoing run whose owner has stopped (run.Engine.Claimable), oldest
+// first, under the config Deps.Config reads. Each runs as its stored
+// caller, its scope worked out again before each activity, with its
+// stored environment: the run's row holds no secret-named variable, and
+// none is added. A parked run waits for you, and a run of a workflow
+// wispd doesn't run is left for the CLI. It returns once each has been
+// claimed, with how many were; a run another process claimed first isn't
+// counted.
+func (r *Runner) ResumeUnfinished(ctx context.Context) (int, error) {
+	cfg := compose.Config{}
+	if r.d.Config != nil {
+		var err error
+		if cfg, err = r.d.Config(); err != nil {
+			return 0, err
+		}
+	}
+	unfinished, err := run.Unfinished(r.d.Store.DB)
+	if err != nil {
+		return 0, err
+	}
+	runs := slices.SortedFunc(maps.Values(unfinished), func(a, b run.Run) int { return a.StartedAt.Compare(b.StartedAt) })
+	reg := r.d.Workflows(cfg)
+	n := 0
+	for _, got := range runs {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
+		if _, ok := reg.Get(got.Workflow, got.Version); !ok && resumable(got) {
+			r.d.Logf("wispd: leaving %s (%s of %s): this wispd doesn't run %s v%d", got.DisplayID, got.Workflow, got.Task,
+				got.Workflow, got.Version)
+			continue
+		}
+		r.mu.Lock()
+		var x *execution
+		if !r.releasing {
+			x = r.resume(got, reg)
+		}
+		r.mu.Unlock()
+		if x == nil {
+			continue
+		}
+		if !x.waitClaim(ctx) {
+			if err := ctx.Err(); err != nil {
+				return n, err
+			}
+			// The execution stopped without its claim: x.err is set.
+			r.d.Logf("wispd: resuming %s: %v", got.DisplayID, x.err)
+			continue
+		}
+		n++
+	}
+	return n, nil
+}
+
+// resumable reports whether wispd executes got again on its own: it is
+// running or undoing. A parked run waits for you.
+func resumable(got run.Run) bool { return got.State == run.Running || got.State == run.Undoing }
+
+// resume executes got again, in a goroutine, as its stored caller, with
+// its stored environment, less WISP_FORBID_STORE, with reg's workflows:
+// got is running or undoing, of a workflow reg has, no execution here
+// holds it, and its owner has stopped (run.Engine.Claimable). It gives
+// the execution, which claims the run first, or nil, leaving the run as
+// it is. r.mu is held.
+func (r *Runner) resume(got run.Run, reg *run.Registry) *execution {
+	if !resumable(got) || r.live[got.ID] != nil {
+		return nil
+	}
+	w, ok := reg.Get(got.Workflow, got.Version)
+	if !ok {
+		return nil
+	}
+	env := without(run.ResumeEnv(got.Env, nil), forbidVar)
+	x := newExecution()
+	e := r.engine(reg, x, env, false)
+	if e.Claimable(got) != nil {
+		return nil
+	}
+	r.d.Logf("wispd: resuming %s (%s of %s)", got.DisplayID, got.Workflow, got.Task)
+	r.live[got.ID] = x
+	go x.forward()
+	go r.execute(e, w, x, got.ID, env)
+	return x
+}
+
+// engine is an execution's engine: the run's caller's environment, the
+// client's -v, and the broadcast's writers; each commit shows the run's
+// state to its watchers.
+func (r *Runner) engine(reg *run.Registry, x *execution, env []string, verbose bool) *run.Engine {
+	return run.New(r.d.Store, reg, run.Options{
+		Self: r.d.Self, Alive: r.d.Alive, Scope: r.d.Scope, Now: r.d.Now,
+		Out: x.b.writer(wire.StreamErr), Stdout: x.b.writer(wire.StreamOut),
+		Verbose: verbose, Environ: env,
+		Committed: func(id run.ID) { r.committed(x, id) },
+	})
 }
 
 // committed shows the run's state, as committed, to its watchers, and
-// wakes the dispatcher for the events the commit wrote.
+// wakes the dispatcher for the events the commit wrote. The first commit
+// is the execution's claim.
 func (r *Runner) committed(x *execution, id run.ID) {
-	if got, err := run.Get(r.d.Store.DB, id); err == nil {
+	got, err := run.Get(r.d.Store.DB, id)
+	if err == nil {
 		x.b.add(wire.RunUpdate{State: ptr(RunOf(got, false))})
 	}
+	x.claimOnce.Do(func() {
+		if err == nil {
+			x.first = got
+		}
+		close(x.claimed)
+	})
 	r.d.Wake()
 }
 
@@ -224,6 +396,7 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 	}()
 	defer x.b.close()
 	got, err := e.Execute(r.ctx, id, x.sig)
+	x.err = err
 	r.d.Wake()
 	if errors.Is(err, run.ErrReleased) || errors.Is(err, run.ErrLostClaim) {
 		r.d.Logf("wispd: run %s stopped: %v", got.DisplayID, err)
@@ -300,7 +473,9 @@ func (r *Runner) poll(ctx context.Context, got run.Run, out chan<- wire.RunUpdat
 		}
 	}
 	last := RunOf(got, run.Interrupted(got, r.d.Alive))
-	if !send(wire.RunUpdate{State: &last}) {
+	// A copy: last changes as the run does, while a watcher may still be
+	// writing the update out.
+	if !send(wire.RunUpdate{State: ptr(last)}) {
 		return
 	}
 	tick := time.NewTicker(r.d.PollEvery)
