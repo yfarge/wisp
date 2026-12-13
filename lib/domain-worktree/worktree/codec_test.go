@@ -69,7 +69,7 @@ func TestCodecWorktreeRoundTrips(t *testing.T) {
 func TestCodecReadsAddedBy(t *testing.T) {
 	st := testStore(t)
 	w := mustInsert(t, st, newWorktree("backend", "a"))
-	agent := AddedBy{Kind: "agent", TaskID: "qid::task:t", Pane: "qid::pane:p"}
+	agent := AddedBy{Kind: "agent", TaskID: "qid::task:t", Pane: "qid::pane:p", AgentID: "qid::agent:a"}
 	for _, c := range []struct {
 		name string
 		row  any // added_by as written; nil is NULL
@@ -78,7 +78,7 @@ func TestCodecReadsAddedBy(t *testing.T) {
 		{"NULL", nil, AddedBy{}},
 		{"the user", `{"kind":"user"}`, AddedBy{Kind: "user"}},
 		{"a null key", `{"kind":"agent","task_id":null,"pane":"qid::pane:p"}`, AddedBy{Kind: "agent", Pane: "qid::pane:p"}},
-		{"every key", `{"kind":"agent","task_id":"qid::task:t","pane":"qid::pane:p"}`, agent},
+		{"every key", `{"kind":"agent","task_id":"qid::task:t","pane":"qid::pane:p","agent_id":"qid::agent:a"}`, agent},
 	} {
 		if _, err := st.DB.Exec("UPDATE worktree SET added_by = ? WHERE id = ?", c.row, string(w.ID)); err != nil {
 			t.Fatal(err)
@@ -95,7 +95,7 @@ func TestCodecReadsAddedBy(t *testing.T) {
 		{AddedBy{}, nil},
 		{AddedBy{Kind: "user"}, `{"kind":"user"}`},
 		{AddedBy{Kind: "agent", TaskID: "qid::task:t"}, `{"kind":"agent","task_id":"qid::task:t"}`},
-		{agent, `{"kind":"agent","task_id":"qid::task:t","pane":"qid::pane:p"}`},
+		{agent, `{"kind":"agent","task_id":"qid::task:t","pane":"qid::pane:p","agent_id":"qid::agent:a"}`},
 	} {
 		in := newWorktree("frontend", "w"+string(rune('a'+i)))
 		in.AddedBy = c.by

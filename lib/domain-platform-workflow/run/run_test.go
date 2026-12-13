@@ -56,7 +56,7 @@ func TestARunReadsBackAsWritten(t *testing.T) {
 	full := newRun(1, 0)
 	full.Input = json.RawMessage(`{"name":"T"}`)
 	full.Caller = actor.Actor{Kind: actor.Agent, Task: "P", TaskID: string(qidtest.ID[qid.Task](9)), Pane: string(qidtest.ID[qid.Pane](1)),
-		Scope: actor.Scope{Tasks: []string{"x"}}}
+		AgentID: string(qidtest.ID[qid.Agent](3)), Scope: actor.Scope{Tasks: []string{"x"}}}
 	full.Env = []string{"PATH=/bin", "HOME=/h"}
 	full.State, full.Pivot, full.ParkedSeq, full.Reason, full.Error = Failed, 2, 2, "couldn't tell", "boom"
 	full.Owner = Owner{PID: 42, Started: "Fri Dec 11 09:00:00 2026"}

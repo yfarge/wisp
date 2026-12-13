@@ -30,7 +30,7 @@ func agentOf(id task.ID, sub ...task.ID) context.Context {
 		scope = append(scope, string(s))
 	}
 	return actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(id), Pane: "qid::pane:p",
-		Scope: actor.Scope{Tasks: scope}})
+		AgentID: "qid::agent:a", Scope: actor.Scope{Tasks: scope}})
 }
 
 // planned is an add's records for a task called name in /t/<name>, with a
@@ -263,7 +263,7 @@ func TestCreateRecordsMakesANewTaskWithThePlannedIDs(t *testing.T) {
 	if err != nil || len(ms) != 2 {
 		t.Fatalf("C's members = %+v, %v; want backend and frontend", ms, err)
 	}
-	wantBy := worktree.AddedBy{Kind: actor.Agent, TaskID: string(p.TaskID), Pane: "qid::pane:p"}
+	wantBy := worktree.AddedBy{Kind: actor.Agent, TaskID: string(p.TaskID), Pane: "qid::pane:p", AgentID: "qid::agent:a"}
 	for i, m := range ms {
 		if m.ID != c.Worktrees[i].ID || m.AddedBy != wantBy {
 			t.Errorf("C's %s = id %s, added by %+v; want the planned id %s, added by P's agent", m.RepoName, m.ID, m.AddedBy, c.Worktrees[i].ID)

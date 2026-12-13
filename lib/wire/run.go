@@ -2,12 +2,14 @@ package wire
 
 import "time"
 
-// Caller is who started a run.
+// Caller is who started a run. AgentID is the agent's qid, when wisp knew
+// which agent it was.
 type Caller struct {
-	Kind   string `json:"kind"`
-	Task   string `json:"task,omitempty"`
-	TaskID string `json:"task_id,omitempty"`
-	Pane   string `json:"pane,omitempty"`
+	Kind    string `json:"kind"`
+	Task    string `json:"task,omitempty"`
+	TaskID  string `json:"task_id,omitempty"`
+	Pane    string `json:"pane,omitempty"`
+	AgentID string `json:"agent_id,omitempty"`
 }
 
 // Activity is one step of a run.

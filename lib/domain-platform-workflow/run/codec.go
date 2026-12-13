@@ -14,10 +14,11 @@ import (
 // caller is the caller column's JSON: the actor without its scope, each
 // key left out when empty, as worktree's added_by is.
 type caller struct {
-	Kind   string `json:"kind"`
-	Task   string `json:"task,omitempty"`
-	TaskID string `json:"task_id,omitempty"`
-	Pane   string `json:"pane,omitempty"`
+	Kind    string `json:"kind"`
+	Task    string `json:"task,omitempty"`
+	TaskID  string `json:"task_id,omitempty"`
+	Pane    string `json:"pane,omitempty"`
+	AgentID string `json:"agent_id,omitempty"`
 }
 
 // fromRow reads a run's row, without its activities. A NULL reads as the
@@ -38,7 +39,7 @@ func fromRow(r db.WorkflowRun) (Run, error) {
 	if err := json.Unmarshal([]byte(r.Caller), &c); err != nil {
 		return Run{}, fmt.Errorf("run %s: bad caller %q: %w", r.ID, r.Caller, err)
 	}
-	out.Caller = actor.Actor{Kind: c.Kind, Task: c.Task, TaskID: c.TaskID, Pane: c.Pane}
+	out.Caller = actor.Actor{Kind: c.Kind, Task: c.Task, TaskID: c.TaskID, Pane: c.Pane, AgentID: c.AgentID}
 	if r.Env.Valid {
 		if err := json.Unmarshal([]byte(r.Env.String), &out.Env); err != nil {
 			return Run{}, fmt.Errorf("run %s: bad env: %w", r.ID, err)
@@ -69,7 +70,8 @@ func fromRows(rows []db.WorkflowRun) ([]Run, error) {
 // insertParams is a new run's row. Its display id is its own column, as
 // given.
 func insertParams(r Run) (db.InsertRunParams, error) {
-	c, err := json.Marshal(caller{Kind: r.Caller.Kind, Task: r.Caller.Task, TaskID: r.Caller.TaskID, Pane: r.Caller.Pane})
+	c, err := json.Marshal(caller{Kind: r.Caller.Kind, Task: r.Caller.Task, TaskID: r.Caller.TaskID, Pane: r.Caller.Pane,
+		AgentID: r.Caller.AgentID})
 	if err != nil {
 		return db.InsertRunParams{}, err
 	}

@@ -8,8 +8,8 @@
 // each time; callers that ask often cache it.
 //
 // Each worktree records who added it (added_by, read as AddedBy): the user,
-// or an agent with the task it acted from and its pane. NULL, the zero
-// AddedBy, means not known.
+// or an agent with the task it acted from, its pane and its agent id.
+// NULL, the zero AddedBy, means not known.
 //
 // service.go holds the services wisp's add, remove and migrate call, each checking
 // the policy first as the caller ctx carries: Record, Checkout (which says

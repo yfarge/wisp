@@ -21,6 +21,7 @@ import (
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
 )
 
 // withWorkflow adds w to workflows() for this test.
@@ -463,4 +464,13 @@ func addTaskIn(t *testing.T, st *sqlite.Store, cfg *config.Config, name string) 
 		t.Fatal(err)
 	}
 	return w
+}
+
+// wireRun is api.RunOf's copy: a run's caller names its agent there too.
+func TestWireRunCarriesTheCallersAgent(t *testing.T) {
+	r := run.Run{Caller: actor.Actor{Kind: actor.Agent, Task: "P", TaskID: "qid::task:p", Pane: "qid::pane:p", AgentID: "qid::agent:a"}}
+	want := wire.Caller{Kind: "agent", Task: "P", TaskID: "qid::task:p", Pane: "qid::pane:p", AgentID: "qid::agent:a"}
+	if got := wireRun(r, liveOwner).Caller; got != want {
+		t.Errorf("wireRun's caller = %+v, want %+v", got, want)
+	}
 }
