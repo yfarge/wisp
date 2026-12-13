@@ -11,6 +11,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/client"
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
@@ -364,7 +365,9 @@ func RunHook(args []string) error {
 // startClaude records, on SessionStart, that Claude started in the pane:
 // Claude's source says whether it's the pane's agent going on (/clear,
 // compaction, a resume) or a new one. A subagent's SessionStart isn't the
-// pane's agent's.
+// pane's agent's. A Claude wisp agent started holds the token of the
+// agent wispd started for it: while that is the pane's open agent, it
+// goes on, whatever Claude's source.
 func startClaude(st *sqlite.Store, target string, in claude.Input) {
 	if in.AgentType != "" {
 		return
@@ -373,8 +376,24 @@ func startClaude(st *sqlite.Store, target string, in claude.Input) {
 	if err != nil || p.WsPane == "" {
 		return
 	}
+	if heldByToken(st, pane.ID(p.WsPane)) {
+		return
+	}
 	_, err = agent.Start(st, pane.ID(p.WsPane), qid.Qid(p.WsSession), "claude", in.Source, in.SessionID)
 	logErr("starting the agent of "+p.WsPane, err)
+}
+
+// heldByToken reports whether this hook's own token (WISP_AGENT), as
+// caller.Decide reads it, names the pane's open agent. With no token it
+// decides nothing, so a hook pays for no ps.
+func heldByToken(st *sqlite.Store, paneID pane.ID) bool {
+	if os.Getenv(actor.EnvToken) == "" {
+		return false
+	}
+	a := currentActor(st)
+	open, ok, err := agent.Current(st, paneID)
+	logErr("reading the agent of "+string(paneID), err)
+	return ok && a.AgentID != "" && a.AgentID == string(open)
 }
 
 // spawnNotify starts a detached `wisp _notify`, the waker: it delivers

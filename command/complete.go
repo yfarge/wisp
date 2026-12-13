@@ -16,7 +16,7 @@ import (
 )
 
 // completeCommands are the commands Tab offers; internal ones are left out.
-var completeCommands = []string{"about", "add", "archive", "completion", "daemon", "db", "doctor", "done", "explain", "import", "info", "install-hooks",
+var completeCommands = []string{"about", "add", "agent", "archive", "completion", "daemon", "db", "doctor", "done", "explain", "import", "info", "install-hooks",
 	"jump", "list", "pane", "pick", "prune", "remove", "rename", "resume", "setup", "tmux-init", "workflow"}
 
 // nameArg is the argument, counted from 1, that takes a task, or a
@@ -40,6 +40,7 @@ var completeFlags = map[string][]string{
 
 // subcommands are the words a command takes as its first argument.
 var subcommands = map[string][]string{
+	"agent":      {"claude"},
 	"completion": {"bash", "zsh"},
 	"daemon":     {"install", "logs", "status", "uninstall"},
 	"db":         {"restore"},

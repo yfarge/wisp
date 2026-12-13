@@ -35,6 +35,8 @@ func TestCompleteOffersCommandsThenNames(t *testing.T) {
 		{"wisp completion ", []string{"bash", "zsh"}},
 		{"wisp pane s", []string{"set-resume", "status"}},
 		{"wisp da", []string{"daemon"}},
+		{"wisp ag", []string{"agent"}},
+		{"wisp agent ", []string{"claude"}},
 		{"wisp do", []string{"doctor", "done"}},
 		{"wisp doctor ", nil},
 		{"wisp daemon ", []string{"install", "logs", "status", "uninstall"}},

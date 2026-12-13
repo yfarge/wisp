@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/domain-agent/agent"
+	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -470,4 +472,171 @@ func TestAnAgentsNextAddFinishesItsAddCutShortBeforePlanning(t *testing.T) {
 	if got := s.query("SELECT group_concat(state) FROM workflow_run WHERE task = 'C'"); got != "completed,completed" {
 		t.Errorf("C's runs are %q, want both completed", got)
 	}
+}
+
+// inAgentPane is a sandbox with task feat added, its wispd running, and
+// the pane of feat's backend:terminal window, a shell.
+func inAgentPane(t *testing.T) (*sandbox, string) {
+	t.Helper()
+	s := newSandbox(t, "")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	return s, s.pane("feat", "backend:terminal")
+}
+
+// wrapped types `wisp agent claude -- sh -c script` into pane, as an
+// agent window types its command, and waits for it to finish. It gives
+// what wisp agent wrote to stderr.
+func (s *sandbox) wrapped(pane, script string) string {
+	s.t.Helper()
+	n := agentRuns.Add(1)
+	errFile, done := s.path(fmt.Sprintf("wrapped-%d.err", n)), s.path(fmt.Sprintf("wrapped-%d.done", n))
+	s.typeIn(pane, shellQuote(s.bin)+" agent claude -- sh -c "+shellQuote(script)+" 2>"+shellQuote(errFile)+"; touch "+shellQuote(done))
+	s.waitFor("wisp agent's command to finish", func() bool { return exists(done) })
+	b, err := os.ReadFile(errFile)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// tokenIn reads the token a wrapped command wrote to file, and checks it
+// names the pane's open agent and matches its stored hash.
+func (s *sandbox) tokenIn(file, tmuxPane string) string {
+	s.t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	tok := string(b)
+	id, _, ok := agentcaller.Parse(tok)
+	if !ok {
+		s.t.Fatalf("the command's WISP_AGENT is %q, want a token", tok)
+	}
+	st := s.store()
+	defer st.Close()
+	open := s.query("SELECT a.id FROM agent a JOIN pane p ON p.id = a.pane_id WHERE a.ended_at IS NULL AND p.tmux_pane = '" + tmuxPane + "'")
+	if open != id {
+		s.t.Fatalf("the pane's open agents are %q, want only the token's, %s", open, id)
+	}
+	row, found, err := agent.ByID(st.DB, agent.ID(id))
+	if err != nil || !found || !row.HasToken || !agentcaller.ClaimOf(tok).Matches(row.TokenHash) {
+		s.t.Fatalf("agent %s = %+v, %v, %v: want its stored hash to match the token", id, row, found, err)
+	}
+	return tok
+}
+
+// In a wisp task's pane, wisp agent claude -- runs the command in its
+// place with a token for the pane's agent, which wispd started.
+func TestAgentExecsWithTheToken(t *testing.T) {
+	s, pane := inAgentPane(t)
+	out := s.path("out")
+	if stderr := s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellQuote(out)); stderr != "" {
+		t.Errorf("wisp agent wrote to stderr: %s", stderr)
+	}
+	s.tokenIn(out, pane)
+}
+
+// The token reaches the command wisp agent runs, and nothing else: not
+// the pane's shell, not tmux's environment, not a stored run, not
+// wispd's log.
+func TestTheTokenStaysOutOfThePanesShell(t *testing.T) {
+	s, pane := inAgentPane(t)
+	out := s.path("out")
+	// The agent adds a sub task, which stores a run, with the token in
+	// its environment.
+	s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellQuote(out)+` && cd `+shellQuote(s.path("src/backend"))+` && `+shellQuote(s.bin)+` add feat-sub --no-attach`)
+	tok := s.tokenIn(out, pane)
+	_, secret, _ := agentcaller.Parse(tok)
+	if !s.hasSession("feat-sub") {
+		t.Fatal("the agent's add didn't run")
+	}
+
+	shell := s.path("shell")
+	s.typeIn(pane, `printf %s "${WISP_AGENT-unset}" > `+shellQuote(shell)+`.tmp && mv `+shellQuote(shell)+`.tmp `+shellQuote(shell))
+	s.waitFor("the pane's shell", func() bool { return exists(shell) })
+	if b, _ := os.ReadFile(shell); string(b) != "unset" {
+		t.Errorf("the pane's shell has WISP_AGENT=%q", b)
+	}
+	for _, args := range [][]string{{"show-environment", "-g"}, {"show-environment", "-t", "feat"}, {"show-environment", "-t", "feat-sub"}} {
+		// -WISP_AGENT marks it removed (tmux.KeepAgentOut).
+		if env := s.tmux(args...); slices.ContainsFunc(strings.Split(env, "\n"), func(l string) bool { return strings.HasPrefix(l, "WISP_AGENT=") }) || strings.Contains(env, secret) {
+			t.Errorf("tmux %v holds the token:\n%s", args, env)
+		}
+	}
+	if n := s.query("SELECT count(*) FROM workflow_run WHERE env LIKE '%" + secret + "%' OR env LIKE '%WISP_AGENT%'"); n != "0" {
+		t.Errorf("%s runs store the token, want none", n)
+	}
+	if n := s.query("SELECT count(*) FROM workflow_run"); n == "0" {
+		t.Error("no run was stored: the check above checked nothing")
+	}
+	for _, f := range []string{"state/wisp/wisp.db", "state/wisp/wisp.db-wal"} {
+		if b, _ := os.ReadFile(s.path(f)); strings.Contains(string(b), secret) {
+			t.Errorf("%s holds the token's secret", f)
+		}
+	}
+	if strings.Contains(s.wispd.stderr.String(), secret) {
+		t.Error("wispd's log holds the token's secret")
+	}
+}
+
+// Without wispd, or outside tmux, wisp agent still runs the command,
+// with no token, and says why.
+func TestAgentWithoutWispdStillStarts(t *testing.T) {
+	s := newSandbox(t, "").withoutDaemon()
+	socket := s.tmux("display-message", "-p", "#{socket_path}")
+	keep := s.tmux("display-message", "-p", "-t", "=keep:", "#{pane_id}")
+	for name, env := range map[string][]string{
+		"no wispd":     {"TMUX=" + socket + ",1,0", "TMUX_PANE=" + keep},
+		"outside tmux": nil,
+	} {
+		ran := s.path(strings.ReplaceAll(name, " ", "-"))
+		stdout, stderr, code := s.wispSplit(name, s.home, env, "", "agent", "claude", "--", "sh", "-c", `printf %s "${WISP_AGENT-none}" > `+shellQuote(ran))
+		if code != 0 {
+			t.Errorf("%s: exit %d\n%s%s", name, code, stdout, stderr)
+		}
+		if !strings.HasPrefix(stderr, "wisp: starting without a wisp token: ") || strings.Count(stderr, "\n") != 1 {
+			t.Errorf("%s: stderr = %q, want one line saying it starts without a token, and why", name, stderr)
+		}
+		if b, err := os.ReadFile(ran); err != nil || string(b) != "none" {
+			t.Errorf("%s: the command ran with WISP_AGENT %q (%v), want it run without one", name, b, err)
+		}
+	}
+}
+
+// A pane outside every wisp task, or an agent, gets no token: the command
+// runs without one, and wisp agent says why.
+func TestAgentOutsideAWispPaneOrAsAnAgentStartsWithoutAToken(t *testing.T) {
+	s, pane := inAgentPane(t)
+	socket := s.tmux("display-message", "-p", "#{socket_path}")
+	keep := s.tmux("display-message", "-p", "-t", "=keep:", "#{pane_id}")
+	for _, c := range []struct {
+		name string
+		env  []string
+		why  string
+	}{
+		{"a pane outside wisp's tasks", []string{"TMUX=" + socket + ",1,0", "TMUX_PANE=" + keep}, "isn't in a wisp task's session"},
+		{"an agent", asAgent([]string{"TMUX=" + socket + ",1,0", "TMUX_PANE=" + pane}), "agents can't start an agent in a pane"},
+	} {
+		ran := s.path(strings.ReplaceAll(c.name, " ", "-"))
+		_, stderr, code := s.wispSplit(c.name, s.home, c.env, "", "agent", "claude", "--", "sh", "-c", `printf %s "${WISP_AGENT-none}" > `+shellQuote(ran))
+		if code != 0 || !strings.HasPrefix(stderr, "wisp: starting without a wisp token: ") || !strings.Contains(stderr, c.why) {
+			t.Errorf("%s: exit %d, stderr %q; want 0 and why: %s", c.name, code, stderr, c.why)
+		}
+		if b, _ := os.ReadFile(ran); string(b) != "none" {
+			t.Errorf("%s: the command ran with WISP_AGENT %q, want none", c.name, b)
+		}
+	}
+}
+
+// A Claude wisp agent started reports its own SessionStart, startup:
+// the agent wispd started for it goes on, and its token still matches.
+func TestAWrappedStartIsOneAgent(t *testing.T) {
+	s, pane := inAgentPane(t)
+	out, payload := s.path("out"), s.path("session-start.json")
+	s.write("session-start.json", `{"session_id":"C","transcript_path":"`+s.path("c.jsonl")+`","cwd":"`+s.path("worktrees/feat/backend")+`","source":"startup"}`)
+	s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellQuote(out)+` && `+shellQuote(s.bin)+` hook claude SessionStart < `+shellQuote(payload))
+	s.tokenIn(out, pane)
 }

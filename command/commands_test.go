@@ -79,6 +79,10 @@ var commandClass = map[string]string{
 	// launchd runs it; it opens no database and answers only health and
 	// version.
 	"_daemon": open,
+	// It only runs a command, with a token when wispd gives one; wispd
+	// refuses an agent the token (agent/start), and the command runs
+	// without one.
+	"agent": open,
 }
 
 // mainCommands reads the switch in main.go's run: each command name and
