@@ -67,12 +67,18 @@ func TestMain(m *testing.M) {
 	}
 	// A command reaching wispd kicks launchd when none answers. A test that
 	// didn't put launchdtest.Fake first on PATH finds this launchctl
-	// instead of the real one: wispd isn't installed.
+	// instead of the real one: wispd isn't installed. A failing claude sits
+	// beside it.
 	noLaunchd := filepath.Join(sockDir, "bin")
 	if err := os.MkdirAll(noLaunchd, 0o755); err != nil {
 		panic(err)
 	}
 	if err := os.WriteFile(filepath.Join(noLaunchd, "launchctl"), []byte("#!/bin/sh\nexit 113\n"), 0o755); err != nil {
+		panic(err)
+	}
+	// Nor does any test, or a wispd it starts, find a real Claude: the
+	// claude first on PATH fails. A sandbox puts its own before it.
+	if err := os.WriteFile(filepath.Join(noLaunchd, "claude"), []byte("#!/bin/sh\necho 'claude: not in a test' >&2\nexit 1\n"), 0o755); err != nil {
 		panic(err)
 	}
 	if err := os.Setenv("PATH", noLaunchd+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
@@ -339,7 +345,8 @@ func (s *sandbox) wispdFailsToStart() {
 	s.noDaemon = true
 	cmd := exec.Command(s.bin, "_daemon")
 	cmd.Dir = s.home
-	cmd.Env = s.env
+	cmd.Env = s.daemonEnv()
+	checkDaemonEnv(s.t, cmd.Env)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {

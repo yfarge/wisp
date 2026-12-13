@@ -71,7 +71,7 @@ wisp title "<name>"
 
 If a `wisp` command says "wispd isn't answering" or "isn't installed", tell the user, and run `wisp doctor`. It only reads, so you may run it. Don't try to install or restart wispd: that is the user's.
 
-While wispd is down, each file read, edit or search and each Bash command in a task waits for the user's approval ("wisp couldn't reach wispd; asking you"), since wisp can't check the repos' rules. That is expected: say so if the user asks why.
+While wispd is down, each Bash command and each file tool call (reading, writing, editing or searching files) in a task waits for the user's approval ("wisp couldn't reach wispd; asking you"), since wisp can't check the repos' rules for them. Other tools don't ask. That is expected: say so if the user asks why.
 
 ## Add a repo, or start a separate task?
 

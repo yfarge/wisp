@@ -62,7 +62,8 @@ func Record(tx sqlite.Execer, typ string, t Turn, src log.Source, at time.Time) 
 // Claim puts a hook envelope's id in the inbox, in the transaction that
 // applies it, and reports whether it was new. A second copy of the
 // envelope, posted again or replayed from the spool, finds it taken and
-// applies nothing.
+// applies nothing. at is when the id's week in the inbox starts: when it
+// applied, or the envelope's own time when that is later.
 func Claim(tx sqlite.Execer, id, harness string, at time.Time) (bool, error) {
 	n, err := db.New(tx).AddToInbox(background, db.AddToInboxParams{ID: id, Harness: harness, AppliedAt: sqlite.Stamp(at)})
 	return n == 1, err

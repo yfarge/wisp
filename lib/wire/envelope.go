@@ -84,3 +84,14 @@ func (e HookEnvelope) Valid() error {
 	}
 	return nil
 }
+
+// Made is when the hook made the envelope, by its id (a UUIDv7 carries its
+// time to the millisecond); false when the id isn't a UUIDv7.
+func (e HookEnvelope) Made() (time.Time, bool) {
+	id, err := uuid.Parse(e.ID)
+	if err != nil || id.Version() != 7 {
+		return time.Time{}, false
+	}
+	sec, nsec := id.Time().UnixTime()
+	return time.Unix(sec, nsec).UTC(), true
+}

@@ -66,7 +66,10 @@ type Request struct {
 // answer's Error too, for the command to report. Apply returns only an
 // error that would fail any envelope (sqlite.Unavailable), or a harness it
 // doesn't know. An envelope with no time is taken as of its arrival, and
-// one from a clock ahead of wispd's as of now.
+// one from a clock ahead of wispd's as of now. Its age is from its own
+// time, or its id's when it sent none, and the inbox keeps its id a week
+// from then or from now, whichever is later: a copy replayed after the
+// inbox forgot the id is always too old to apply.
 func Apply(ctx context.Context, d Deps, env wire.HookEnvelope, req Request) (wire.HookAnswer, func(), error) {
 	return apply(ctx, d, env, &req, func(name string, err error) { d.logf("hook %s: %v", name, err) })
 }
@@ -113,6 +116,10 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 	var applied bool
 	var err error
 	now := d.now()
+	// Its age, and how long the inbox keeps its id, come from a time every
+	// copy of it carries, before a missing or future At is set to now.
+	born := bornAt(env, now)
+	keep := later(now, born)
 	switch {
 	case env.Harness != "claude" && env.Harness != wire.HarnessWisp && env.Harness != wire.HarnessRouter:
 		err = errs.New(errs.Usage, "wispd applies claude's, wisp's and the router's hooks, not %q's", env.Harness)
@@ -127,7 +134,7 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 		env.At = now // a clock that runs ahead mustn't freeze the pane's status
 	}
 	if err == nil {
-		if age := now.Sub(env.At); age > MaxAge {
+		if age := now.Sub(born); age > MaxAge {
 			d.logf("dropping hook %s: it ran %s ago, longer than the inbox keeps an id", name, age.Round(time.Hour))
 			return wire.HookAnswer{}, none, nil
 		}
@@ -135,7 +142,7 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 			d.logf("dropping hook %s: where you looked %s ago says nothing of where you look now", name, now.Sub(env.At).Round(time.Second))
 			return wire.HookAnswer{}, none, nil
 		}
-		ans, res, applied, err = applyOne(ctx, d, env, req)
+		ans, res, applied, err = applyOne(ctx, d, env, req, keep)
 	}
 	if err == nil {
 		if applied && d.Wake != nil {
@@ -149,7 +156,7 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 	failed(name, err)
 	// It would fail every time: it counts as applied, so it doesn't hold
 	// the spool up or come back.
-	if cerr := claimOnly(d, env); cerr != nil {
+	if cerr := claimOnly(d, env, keep); cerr != nil {
 		return wire.HookAnswer{}, none, cerr
 	}
 	if req != nil && env.Harness == wire.HarnessWisp {
@@ -163,7 +170,7 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 // applyOne applies env in one transaction, its id claimed in the inbox
 // with what it changed. applied is false when there was nothing to do: a
 // copy applied already, or a pane it can't be sure is the hook's.
-func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request) (ans wire.HookAnswer, res report.Result, applied bool, err error) {
+func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, keep time.Time) (ans wire.HookAnswer, res report.Result, applied bool, err error) {
 	run, err := d.applier(env, req)
 	if err != nil {
 		return ans, res, false, err
@@ -190,7 +197,7 @@ func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request) 
 		return ans, res, false, err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	if fresh, err := turn.Claim(tx, env.ID, env.Harness, d.now()); err != nil || !fresh {
+	if fresh, err := turn.Claim(tx, env.ID, env.Harness, keep); err != nil || !fresh {
 		return ans, res, false, err
 	}
 	if ans, res, err = run(tx, p); err != nil {
@@ -328,17 +335,39 @@ func (d Deps) routerPane(env wire.HookEnvelope) tmux.Pane {
 	return p
 }
 
-// claimOnly puts env's id in the inbox by itself.
-func claimOnly(d Deps, env wire.HookEnvelope) error {
+// claimOnly puts env's id in the inbox by itself, kept as of keep.
+func claimOnly(d Deps, env wire.HookEnvelope, keep time.Time) error {
 	tx, err := d.Store.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	if _, err := turn.Claim(tx, env.ID, env.Harness, d.now()); err != nil {
+	if _, err := turn.Claim(tx, env.ID, env.Harness, keep); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// bornAt is the time env is aged from: its At, or, for one that sent no
+// time, when its id was made; now when it has neither. Every copy of the
+// envelope gives the same, so a copy replayed after the inbox forgot its
+// id is old enough to be dropped.
+func bornAt(env wire.HookEnvelope, now time.Time) time.Time {
+	if !env.At.IsZero() {
+		return env.At
+	}
+	if made, ok := env.Made(); ok {
+		return made
+	}
+	return now
+}
+
+// later is the later of a and b.
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // paneOf reads the hook's tmux pane, or says why wispd can't be sure it

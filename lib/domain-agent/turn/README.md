@@ -12,4 +12,4 @@ They are an agent's activity, which wispd's events chore deletes once they are a
 
 `hook_inbox` holds the id of each hook envelope wispd has applied, its harness and when. `Claim` puts an id in with what the envelope changed, in one transaction, and reports whether it was new: a hook that posted and was also spooled, or a spool replayed twice, applies once. `Applied` reads it.
 
-The inbox keeps an id for `InboxKeep`, a week. wispd drops an envelope older than that unapplied, since it can't be told from a copy already applied, so the events chore deletes the ids applied longer ago (`Forget`).
+The inbox keeps an id for `InboxKeep`, a week. wispd drops an envelope older than that unapplied, since it can't be told from a copy already applied, so the events chore deletes the ids older than that (`Forget`). wispd stamps each id with when it applied, or with the envelope's own time when that is later (a clock ahead of wispd's); it ages an envelope that sent no time by its id's time. So every copy of an envelope whose id is forgotten is old enough to be dropped.

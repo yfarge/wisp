@@ -385,13 +385,8 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 	var background sync.WaitGroup // the dispatcher and the chores, stopped before the store closes
 	background.Go(func() { disp.RunEvery(serveCtx, every) })
-	for _, c := range []struct {
-		every time.Duration
-		pass  func(context.Context)
-	}{{opts.StatusEvery, statusPass}, {opts.NotifyEvery, notifyPass}, {opts.EventsEvery, eventsPass}} {
-		if c.every > 0 && c.pass != nil && !opts.ManualChores {
-			background.Go(func() { chores.Run(serveCtx, c.every, c.pass) })
-		}
+	for _, c := range timedChores(opts, statusPass, notifyPass, eventsPass) {
+		background.Go(func() { chores.Run(serveCtx, c.every, c.pass) })
 	}
 	started = true
 	opts.Logf("wispd started: pid %d, build %s, socket %s", opts.PID, opts.Build, p.Socket)
@@ -425,6 +420,28 @@ func Run(ctx context.Context, opts Options) (err error) {
 		opts.Logf("wispd stopped: %s", why)
 	}
 	return err
+}
+
+// timedChore is a chore Run passes at its start and then every every.
+type timedChore struct {
+	every time.Duration
+	pass  func(context.Context)
+}
+
+// timedChores are the chores Run gives a timer: the status, notify and
+// events chores, each with its period, leaving out one whose period is 0
+// or that has no pass. With ManualChores, none.
+func timedChores(opts Options, status, notes, events func(context.Context)) []timedChore {
+	if opts.ManualChores {
+		return nil
+	}
+	var out []timedChore
+	for _, c := range []timedChore{{opts.StatusEvery, status}, {opts.NotifyEvery, notes}, {opts.EventsEvery, events}} {
+		if c.every > 0 && c.pass != nil {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // place places disp's consumers, trying again every lockRetryEvery until

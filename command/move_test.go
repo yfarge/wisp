@@ -29,7 +29,8 @@ func TestAFailedMoveFromWsStopsWispBeforeItMakesAnEmptyDatabase(t *testing.T) {
 
 	// wispd moves it before it opens the store, and doesn't start.
 	daemon := exec.Command(s.bin, "_daemon")
-	daemon.Env = s.env
+	daemon.Env = s.daemonEnv()
+	checkDaemonEnv(t, daemon.Env)
 	log, err := daemon.CombinedOutput()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {

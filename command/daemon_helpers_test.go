@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,5 +84,85 @@ func TestTestDaemonsWispdAsksOnlyTheTestsTmuxServer(t *testing.T) {
 		if !strings.Contains(line, "-L "+os.Getenv("WISP_TMUX_SOCKET")+" ") {
 			t.Errorf("wispd ran tmux without the test's socket: %s", line)
 		}
+	}
+}
+
+// daemonEnvProblems says what in env would let a test's wispd reach a
+// real Claude or the desktop, or change things on a timer behind the
+// test's back: the claude first on its PATH isn't one a test wrote (under
+// the temporary folders), its notifier isn't a log or off, or its chores
+// aren't manual. Every wispd a test starts is checked (launchDaemon).
+func daemonEnvProblems(env []string) []string {
+	vars := map[string]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		vars[k] = v // the last one wins, as exec's
+	}
+	var problems []string
+	switch claude := lookPathIn(vars["PATH"], "claude"); {
+	case claude == "":
+		problems = append(problems, "no claude on PATH: put a failing one first")
+	case !underTestFolders(claude):
+		problems = append(problems, "claude on PATH is "+claude+", not a test's")
+	}
+	if n := vars["WISP_NOTIFIER"]; n != "off" && !strings.HasPrefix(n, "log:") {
+		problems = append(problems, fmt.Sprintf("WISP_NOTIFIER is %q, not off or log:<file>", n))
+	}
+	if c := vars["WISP_TEST_CHORES"]; c != "manual" {
+		problems = append(problems, fmt.Sprintf("WISP_TEST_CHORES is %q, not manual", c))
+	}
+	return problems
+}
+
+// checkDaemonEnv fails the test when env has a daemonEnvProblems.
+func checkDaemonEnv(t *testing.T, env []string) {
+	t.Helper()
+	if p := daemonEnvProblems(env); len(p) > 0 {
+		t.Fatalf("a test's wispd would reach a real Claude or the desktop: %s", strings.Join(p, "; "))
+	}
+}
+
+// lookPathIn is the first executable named name in path's folders, "" for
+// none.
+func lookPathIn(path, name string) string {
+	for _, dir := range filepath.SplitList(path) {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
+}
+
+// underTestFolders reports whether p is under the temporary folders tests
+// write to: os.TempDir() or /tmp, links resolved.
+func underTestFolders(p string) bool {
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return false
+	}
+	for _, dir := range []string{os.TempDir(), "/tmp"} {
+		d, err := filepath.EvalSymlinks(dir)
+		if err == nil && strings.HasPrefix(real, d+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// A wispd a test starts finds a failing claude first on its PATH, writes
+// its notes to a log, and runs no chore on a timer: no test reaches a real
+// Claude or the desktop. The checker itself refuses an environment that
+// has none of the three.
+func TestATestsWispdReachesNeitherClaudeNorTheDesktop(t *testing.T) {
+	if p := daemonEnvProblems(wispdEnv(t.TempDir(), t.TempDir())); len(p) > 0 {
+		t.Errorf("wispdEnv: %q", p)
+	}
+	s := newSandbox(t, "").withoutDaemon()
+	if p := daemonEnvProblems(s.daemonEnv()); len(p) > 0 {
+		t.Errorf("the sandbox's wispd: %q", p)
+	}
+	if p := daemonEnvProblems([]string{"PATH=" + t.TempDir()}); len(p) != 3 {
+		t.Errorf("an environment with none of the three: problems %q, want 3", p)
 	}
 }

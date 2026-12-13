@@ -66,12 +66,15 @@ func (l *lockedBuffer) String() string {
 }
 
 // wispdEnv is the environment of a wisp _daemon whose HOME and
-// XDG_STATE_HOME are the test's: this PATH, this WISP_TMUX_SOCKET (TestMain's,
-// where no server runs, unless the test names its own), and no wait after a
-// failed start.
+// XDG_STATE_HOME are the test's: this PATH, whose first claude is TestMain's
+// failing one; this WISP_TMUX_SOCKET (TestMain's, where no server runs,
+// unless the test names its own); no wait after a failed start; notes
+// written to notes.log in state, not posted; and no chore on a timer (a
+// test runs one through its test route).
 func wispdEnv(home, state string) []string {
 	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_STATE_HOME=" + state,
-		"WISP_TMUX_SOCKET=" + os.Getenv("WISP_TMUX_SOCKET"), "WISP_FAILED_START_WAIT=0s"}
+		"WISP_TMUX_SOCKET=" + os.Getenv("WISP_TMUX_SOCKET"), "WISP_FAILED_START_WAIT=0s",
+		"WISP_NOTIFIER=log:" + filepath.Join(state, "notes.log"), "WISP_TEST_CHORES=manual"}
 }
 
 // startDaemon runs the test-built wisp _daemon with env; it stops it by
@@ -84,9 +87,11 @@ func startDaemon(t *testing.T, env []string) *daemonProc {
 }
 
 // launchDaemon runs the test-built wisp _daemon with env. The caller stops
-// it, with stop.
+// it, with stop. It refuses an env that would let wispd reach a real
+// Claude or the desktop (daemonEnvProblems).
 func launchDaemon(t *testing.T, env []string) *daemonProc {
 	t.Helper()
+	checkDaemonEnv(t, env)
 	cmd := exec.Command(builtWisp(t), "_daemon")
 	cmd.Env = env
 	d := &daemonProc{cmd: cmd, stderr: &lockedBuffer{}, done: make(chan struct{})}

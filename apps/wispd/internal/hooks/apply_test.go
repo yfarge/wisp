@@ -1035,3 +1035,57 @@ func TestADroppedHookIsLogged(t *testing.T) {
 		}
 	}
 }
+
+// idAt is an envelope id, a UUIDv7, made at when.
+func idAt(t *testing.T, when time.Time) string {
+	t.Helper()
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	ms := uint64(when.UnixMilli())
+	for i := range 6 {
+		b[i] = byte(ms >> (40 - 8*i))
+	}
+	b[6] = 0x70 | b[6]&0x0f // version 7
+	b[8] = 0x80 | b[8]&0x3f // the RFC 4122 variant
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// The events chore forgets an inbox id a week after it applied
+// (turn.InboxKeep). A copy of that envelope replayed later must still
+// apply nothing: it is dropped as too old, never applied again. That holds
+// for an envelope with no time, aged by its id's, and for one from a clock
+// ahead, whose id the inbox keeps until its time is a week old.
+func TestAReplayAfterTheInboxForgetsItsIdAppliesNothing(t *testing.T) {
+	applied := at(60)
+	for _, c := range []struct {
+		name   string
+		set    func(t *testing.T, e *wire.HookEnvelope)
+		replay time.Time
+	}{
+		{"its own time", func(*testing.T, *wire.HookEnvelope) {}, applied.Add(turn.InboxKeep + time.Second)},
+		{"no time", func(t *testing.T, e *wire.HookEnvelope) { e.At, e.ID = time.Time{}, idAt(t, at(1)) }, applied.Add(turn.InboxKeep + time.Second)},
+		{"a clock an hour ahead", func(_ *testing.T, e *wire.HookEnvelope) { e.At = applied.Add(time.Hour) }, applied.Add(turn.InboxKeep + 30*time.Minute)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.startAgent(at(0), "startup")
+			e := f.env("%1", "UserPromptSubmit", at(1), nil)
+			c.set(t, &e)
+			f.post(e, Request{})
+			if n := len(f.events(turn.Started)); n != 1 {
+				t.Fatalf("turn.started events = %d, want 1", n)
+			}
+
+			f.d.Now = func() time.Time { return c.replay }
+			if _, err := turn.Forget(f.st.DB, c.replay.Add(-turn.InboxKeep)); err != nil {
+				t.Fatal(err)
+			}
+			f.replay(e)
+			if n := len(f.events(turn.Started)); n != 1 {
+				t.Errorf("turn.started events = %d after the replay, want still 1: it applied again", n)
+			}
+		})
+	}
+}
