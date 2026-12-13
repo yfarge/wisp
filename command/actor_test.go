@@ -264,6 +264,29 @@ func TestAnAgentsActorIsReadOnce(t *testing.T) {
 	}
 }
 
+// A command that asks who calls by kind first (caller) and then with the
+// store (currentActor), as resume and migrate do, reads ps and tmux once:
+// the second decision is only store reads.
+func TestTwoDecisionsReadPsAndTmuxOnce(t *testing.T) {
+	st := actorStore(t)
+	other := taskNamed(t, st, "other")
+	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
+	lists, reads := 0, 0
+	listed, read := listPanes, readProcesses
+	listPanes = func() ([]tmux.Pane, error) { lists++; return listed() }
+	readProcesses = func() ([]snapshot.Proc, error) { reads++; return read() }
+	t.Setenv("TMUX_PANE", "%5")
+	if k := caller().Kind; k != actor.User {
+		t.Fatalf("caller().Kind = %s, want user", k)
+	}
+	if got := currentActor(st); got.TaskID != other {
+		t.Errorf("currentActor() = %+v, want other's task", got)
+	}
+	if lists != 1 || reads != 1 {
+		t.Errorf("tmux listed panes %d times and ps ran %d times, want once each", lists, reads)
+	}
+}
+
 // When ps fails the agent has no pane, task or scope, and hook.log says
 // why.
 func TestAnAgentWhosePsFailsActsFromNoPane(t *testing.T) {

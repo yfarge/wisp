@@ -3,6 +3,7 @@ package actor
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -32,5 +33,13 @@ func TestWithAndFrom(t *testing.T) {
 	got, ok := From(With(context.Background(), want))
 	if !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("From(With(a)) = %+v, %v; want %+v, true", got, ok, want)
+	}
+}
+
+// AgentVars holds the named variables, CLAUDECODE among them.
+func TestAgentVarsHoldsTheNamedVariables(t *testing.T) {
+	want := []string{EnvClaudeCode, EnvAIAgent, EnvToken}
+	if got := AgentVars(); !slices.Equal(got, want) || want[0] != "CLAUDECODE" || want[1] != "AI_AGENT" || want[2] != "WISP_AGENT" {
+		t.Errorf("AgentVars() = %v, want %v", got, want)
 	}
 }

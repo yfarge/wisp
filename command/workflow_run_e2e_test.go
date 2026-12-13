@@ -477,6 +477,13 @@ func TestAnAgentsCommandFinishesAnInterruptedRunInItsChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := killedAtStep2(t, s, wire.EnvAgent+"="+tok)
+	// The cut-short run's row keeps its environment, without the token.
+	if n := s.query("SELECT count(*) FROM workflow_run WHERE env LIKE '%WISP_AGENT%'"); n != "0" {
+		t.Errorf("%s runs store WISP_AGENT, want none", n)
+	}
+	if n := s.query("SELECT count(*) FROM workflow_run WHERE env IS NOT NULL"); n != "1" {
+		t.Errorf("%s runs keep an environment, want the cut-short one", n)
+	}
 	// A shell script named claude, which the claude adapter recognises,
 	// runs wisp, as Claude runs its commands: env runs it after the
 	// variables, and it runs the rest.

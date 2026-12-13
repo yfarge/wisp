@@ -49,10 +49,12 @@ type Lookups struct {
 //   - Anyone else is you, with the task and pane of TmuxPane's tags when
 //     TmuxPane is a pane of the server Panes lists.
 //
-// Every signal only restricts. When a read fails, Decide still returns
-// the caller as it decided it without that read, which is never wider,
-// and an error saying what failed: a process table that can't be read
-// leaves the parent signal out, and tmux failing leaves no pane.
+// When a read fails, Decide still returns the caller as it decided it
+// without that read, and an error saying what failed. A process table
+// that can't be read leaves the parent signal out, and tmux failing
+// leaves no pane, so no parent signal either: a caller whose only
+// evidence is a harness parent that can't be checked is the user. A token
+// and AI_AGENT need neither read, so they still make an agent.
 func Decide(e Evidence, l Lookups) (actor.Actor, error) {
 	if e.Token.Sent {
 		return byToken(e.Token, l)

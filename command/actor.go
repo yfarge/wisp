@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-agent/agent"
@@ -17,7 +18,6 @@ import (
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
-	"wisp/lib/wire"
 )
 
 // isAgent reports whether an agent runs this wisp, as caller.Decide
@@ -42,13 +42,14 @@ func caller() actor.Actor {
 	if decided != nil && decided.env == env {
 		return actor.Actor{Kind: decided.a.Kind}
 	}
-	a, err := agentcaller.Decide(evidence(), agentcaller.Lookups{
+	ev := evidenceFor(env)
+	a, err := agentcaller.Decide(ev, agentcaller.Lookups{
 		AgentByID:       func(agent.ID) (agent.Agent, bool, error) { return agent.Agent{}, false, nil },
 		OpenAgentInPane: func(string) (agent.ID, bool, error) { return "", false, nil },
 		PaneOf:          func(string, string, string) (string, string, string, error) { return "", "", "", nil },
 	})
 	logErr("deciding who is calling", err) // the kind as decided without what failed
-	decided = &decision{env: env, a: actor.Actor{Kind: a.Kind}}
+	decided = &decision{env: env, ev: ev, a: actor.Actor{Kind: a.Kind}}
 	return decided.a
 }
 
@@ -60,15 +61,11 @@ func caller() actor.Actor {
 // evidence, and ResumeEnv leaves the agent's variables out of its
 // environment. It goes with _run in 7b.31.
 func envCaller() actor.Actor {
-	if os.Getenv(wire.EnvAgent) != "" || os.Getenv(aiAgentVar) != "" {
+	if os.Getenv(actor.EnvToken) != "" || os.Getenv(actor.EnvAIAgent) != "" {
 		return actor.Actor{Kind: actor.Agent}
 	}
 	return actor.Actor{Kind: actor.User}
 }
-
-// aiAgentVar is set by agent harnesses (Claude Code among them) in the
-// commands they run, to the harness's name.
-const aiAgentVar = "AI_AGENT"
 
 // currentActor is who is running this command, as caller.Decide decides
 // it from this process's evidence: the user or an agent, and the task and
@@ -89,21 +86,33 @@ func currentActor(st *sqlite.Store) actor.Actor {
 	if decided != nil && decided.env == env && decided.store == st.Path {
 		return decided.a
 	}
-	a, err := agentcaller.Decide(evidence(), storeLookups(st))
+	ev := evidenceFor(env)
+	a, err := agentcaller.Decide(ev, storeLookups(st))
 	logErr("deciding who is calling", err) // the caller as decided without what failed
 	if a.Kind == actor.Agent && a.TaskID != "" {
 		a.Scope = agentScope(st, a.TaskID)
 	}
-	decided = &decision{env: env, store: st.Path, a: a}
+	decided = &decision{env: env, ev: ev, store: st.Path, a: a}
 	return a
 }
 
 // decision is this process's caller, once decided: from the environment's
-// evidence (evidenceKey), with the store at store ("" for none, the kind
-// alone).
+// evidence (evidenceKey) and what ps and tmux said (ev), with the store at
+// store ("" for none, the kind alone).
 type decision struct {
 	env, store string
+	ev         agentcaller.Evidence
 	a          actor.Actor
+}
+
+// evidenceFor is this process's evidence for the environment env: the one
+// decided with last when env is the same, so a second decision (caller,
+// then currentActor) reads ps and tmux no more, only the store.
+func evidenceFor(env string) agentcaller.Evidence {
+	if decided != nil && decided.env == env {
+		return decided.ev
+	}
+	return evidence()
 }
 
 // decided is the caller decided last.
@@ -115,20 +124,35 @@ func forgetActor() { decided = nil }
 // evidenceKey is the evidence this process's environment gives, as one
 // string: a caller decided for another (a test's) is decided again.
 func evidenceKey() string {
-	return strings.Join([]string{os.Getenv(wire.EnvAgent), os.Getenv(aiAgentVar), os.Getenv("TMUX_PANE"), os.Getenv("TMUX")}, "\x00")
+	return strings.Join([]string{os.Getenv(actor.EnvToken), os.Getenv(actor.EnvAIAgent), os.Getenv("TMUX_PANE"), os.Getenv("TMUX")}, "\x00")
 }
 
-// evidence is what this process knows about itself for caller.Decide.
+// evidence is what this process knows about itself for caller.Decide. It
+// reads ps and tmux when Decide first asks, and only then.
 func evidence() agentcaller.Evidence {
 	socket, _, _ := strings.Cut(os.Getenv("TMUX"), ",")
 	return agentcaller.Evidence{
 		Self:       os.Getpid(),
-		Procs:      readProcesses,
-		Panes:      listPanes,
-		Token:      agentcaller.ClaimOf(os.Getenv(wire.EnvAgent)),
-		AIAgent:    os.Getenv(aiAgentVar) != "",
+		Procs:      readOnce(readProcesses),
+		Panes:      readOnce(listPanes),
+		Token:      agentcaller.ClaimOf(os.Getenv(actor.EnvToken)),
+		AIAgent:    os.Getenv(actor.EnvAIAgent) != "",
 		TmuxPane:   os.Getenv("TMUX_PANE"),
 		TmuxSocket: socket,
+	}
+}
+
+// readOnce is read, run on the first call only; later calls get what it
+// gave then.
+func readOnce[T any](read func() (T, error)) func() (T, error) {
+	var (
+		once sync.Once
+		v    T
+		err  error
+	)
+	return func() (T, error) {
+		once.Do(func() { v, err = read() })
+		return v, err
 	}
 }
 

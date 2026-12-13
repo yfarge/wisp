@@ -34,9 +34,8 @@ func varName(pair string) string {
 // resumes a run rather than from the run's row.
 func takenFromResumer(name string) bool { return SecretName(name) || name == failVar }
 
-// tokenVar is wire.EnvAgent: an agent's token, a secret whose name says
-// nothing of one.
-const tokenVar = "WISP_AGENT"
+// tokenVar is an agent's token, a secret whose name says nothing of one.
+const tokenVar = actor.EnvToken
 
 // Storable is env without its secret-named variables, an agent's token
 // and the failpoint: what a run stores, so no row, backup or wisp-before

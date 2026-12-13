@@ -26,12 +26,22 @@ const (
 	System = "system"
 )
 
-// AgentVars are the environment variables that mark a process as an
-// agent's: CLAUDECODE, which Claude Code sets in the shells it runs;
-// AI_AGENT, which agent harnesses set in the commands they run; and
-// WISP_AGENT, an agent's token. What wisp starts for you (tmux's windows,
-// the picker, prefix + N, a resumed run) runs without them.
-func AgentVars() []string { return []string{"CLAUDECODE", "AI_AGENT", "WISP_AGENT"} }
+// The environment variables that mark a process as an agent's.
+const (
+	// EnvClaudeCode is set by Claude Code in the shells it runs, its IDE
+	// terminals included: alone it is no evidence of an agent.
+	EnvClaudeCode = "CLAUDECODE"
+	// EnvAIAgent is set by agent harnesses in the commands they run, to
+	// the harness's name.
+	EnvAIAgent = "AI_AGENT"
+	// EnvToken holds an agent's token (wire.EnvAgent).
+	EnvToken = "WISP_AGENT"
+)
+
+// AgentVars are EnvClaudeCode, EnvAIAgent and EnvToken. What wisp starts
+// for you (tmux's windows, the picker, prefix + N, a resumed run) runs
+// without them.
+func AgentVars() []string { return []string{EnvClaudeCode, EnvAIAgent, EnvToken} }
 
 // Scope is the tasks and worktrees an agent may act on: its own task, the
 // sub tasks under it, and their worktrees. Both hold ids. Every caller
