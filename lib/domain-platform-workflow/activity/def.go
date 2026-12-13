@@ -62,7 +62,13 @@ type Def struct {
 	// an Undo that needs it checks for nil. A BestEffort activity whose Do
 	// failed counts as done, but its Undo is skipped: it did nothing to
 	// undo.
-	Undo       func(ctx context.Context, c Call) error
+	Undo func(ctx context.Context, c Call) error
+	// UndoFirst, when set, runs before Undo, outside any transaction (its
+	// Call has no Tx): work that takes its time, such as a script, which
+	// a Local activity's Undo can't do while it holds the store's write
+	// lock. It may run more than once, as Undo may. When it fails the run
+	// parks there, as when Undo fails, and Undo doesn't run.
+	UndoFirst  func(ctx context.Context, c Call) error
 	BestEffort bool          // a failure is a warning, and the activity counts as done
 	Limit      time.Duration // its deadline after the pivot; 0: the engine's
 }

@@ -137,16 +137,6 @@ func TestABriefWithNoAgentWindowStillCopiesIt(t *testing.T) {
 	}
 }
 
-func TestBriefOutcome(t *testing.T) {
-	for in, want := range map[string]string{
-		"# Title\nbody": "Title", "\n  \n### A  b\n": "A b", "plain": "plain", "": "", "#\n#  \nx": "x",
-	} {
-		if got := briefOutcome(in); got != want {
-			t.Errorf("briefOutcome(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // A brief is typed into a shell that may not be reading yet: a tab in it
 // would be taken by completion, and a line over the terminal's 1 KB limit
 // would never run. The agent gets it whole all the same.

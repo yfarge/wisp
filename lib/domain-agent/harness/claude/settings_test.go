@@ -1,4 +1,4 @@
-package taskhook
+package claude
 
 import (
 	"encoding/json"
@@ -97,4 +97,11 @@ func TestTaskSettingsRefusesABaseThatIsNotAnObject(t *testing.T) {
 type group struct {
 	Matcher string     `json:"matcher"`
 	Hooks   []hookSpec `json:"hooks"`
+}
+
+// hookSpec is one hook of a group, as the tests read it.
+type hookSpec struct {
+	Type    string  `json:"type"`
+	Command string  `json:"command"`
+	Timeout float64 `json:"timeout"`
 }

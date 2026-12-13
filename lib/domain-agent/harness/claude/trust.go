@@ -1,4 +1,4 @@
-package command
+package claude
 
 import (
 	"bytes"
@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 )
 
-// claudeStatePath is the file where Claude Code records which folders you
+// StatePath is the file where Claude Code records which folders you
 // trust: .claude.json in CLAUDE_CONFIG_DIR when that is set, otherwise in
 // your home folder.
-func claudeStatePath() (string, error) {
+func StatePath() (string, error) {
 	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
 		return filepath.Join(d, ".claude.json"), nil
 	}
@@ -21,12 +21,12 @@ func claudeStatePath() (string, error) {
 	return filepath.Join(home, ".claude.json"), nil
 }
 
-// trustFolder marks dir as trusted in the contents of .claude.json and
+// TrustFolder marks dir as trusted in the contents of .claude.json and
 // keeps everything else as it was. Claude Code treats a trusted folder's
 // subfolders as trusted too, so trusting the tasks folder spares every new
 // task's agent the "do you trust this folder?" prompt. It reports whether
 // anything changed.
-func trustFolder(raw []byte, dir string) ([]byte, bool, error) {
+func TrustFolder(raw []byte, dir string) ([]byte, bool, error) {
 	top := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, &top); err != nil {
@@ -63,11 +63,11 @@ func trustFolder(raw []byte, dir string) ([]byte, bool, error) {
 	return out.Bytes(), true, nil
 }
 
-// trustTasksFolder trusts dir in Claude Code's state file, writing it
+// TrustTasksFolder trusts dir in Claude Code's state file, writing it
 // through a temporary file and a rename the way Claude Code does, so a
 // reader never sees half a file. It reports whether it changed anything.
-func trustTasksFolder(dir string) (bool, error) {
-	path, err := claudeStatePath()
+func TrustTasksFolder(dir string) (bool, error) {
+	path, err := StatePath()
 	if err != nil {
 		return false, err
 	}
@@ -75,7 +75,7 @@ func trustTasksFolder(dir string) (bool, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
-	updated, changed, err := trustFolder(raw, dir)
+	updated, changed, err := TrustFolder(raw, dir)
 	if err != nil || !changed {
 		return false, err
 	}

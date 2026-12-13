@@ -171,13 +171,20 @@ func (x *execution) undoOne(a *activity.Row, d activity.Def) error {
 		return x.parkAt(a.Seq, fmt.Sprintf("couldn't undo %s: %v", a.Name, err))
 	}
 	c := x.call(a)
-	if d.Kind != activity.Local {
+	if d.Kind != activity.Local || d.UndoFirst != nil {
 		// The run may have been taken since the last write (the probe
 		// above writes nothing): check the epoch before undoing anything.
 		now := x.e.o.Now()
 		if stop := x.write(func(tx *sql.Tx) (bool, error) { return Checkpoint(tx, x.run.ID, x.run.Epoch, now) }); stop != nil {
 			return stop
 		}
+	}
+	if d.UndoFirst != nil {
+		if err := d.UndoFirst(ctx, c); err != nil {
+			return x.undoFailed(a, err)
+		}
+	}
+	if d.Kind != activity.Local {
 		if err := d.Undo(ctx, c); err != nil {
 			return x.undoFailed(a, err)
 		}

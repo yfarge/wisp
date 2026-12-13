@@ -35,7 +35,7 @@ func newFacts() view.Facts {
 		Branches:      map[worktree.ID]string{},
 		LastCommit:    map[worktree.ID]time.Time{},
 		Sessions:      map[task.ID]session.Session{},
-		Running:       map[string][]session.Window{},
+		Running:       map[string][]session.RunningWindow{},
 		Ports:         map[task.ID]int{},
 		Setup:         map[worktree.ID]runs.Probe{},
 		Panes:         map[task.ID][]*status.Pane{},
@@ -67,7 +67,7 @@ func addTask(f view.Facts, name string, repos ...string) []worktree.ID {
 
 // run starts the task's tmux session, named after it, with one window.
 func run(f view.Facts, name string) {
-	f.Running[name] = append(f.Running[name], session.Window{ID: "@" + name, Index: 0, Name: "shell"})
+	f.Running[name] = append(f.Running[name], session.RunningWindow{ID: "@" + name, Index: 0, Name: "shell"})
 }
 
 // addPane registers a pane reporting s since since in the task's session.
@@ -456,7 +456,7 @@ func TestSetupRow(t *testing.T) {
 		f.Setup[w[0]] = c.probe
 		run(f, "a")
 		if c.window != "" {
-			f.Running["a"] = append(f.Running["a"], session.Window{ID: "@9", Index: 1, Name: c.window})
+			f.Running["a"] = append(f.Running["a"], session.RunningWindow{ID: "@9", Index: 1, Name: c.window})
 		}
 		if got := one(t, f).Repos[0].Setup; !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, got, c.want)
@@ -555,8 +555,8 @@ func TestWindowsAndAgentWindowNames(t *testing.T) {
 	f := newFacts()
 	addTask(f, "a", "backend")
 	addTask(f, "b", "backend")
-	f.Running["a"] = []session.Window{{ID: "@1", Index: 0, Name: "shell"}, {ID: "@2", Index: 1, Name: "claude"}}
-	f.Running["elsewhere"] = []session.Window{{ID: "@9", Index: 0, Name: "moved"}}
+	f.Running["a"] = []session.RunningWindow{{ID: "@1", Index: 0, Name: "shell"}, {ID: "@2", Index: 1, Name: "claude"}}
+	f.Running["elsewhere"] = []session.RunningWindow{{ID: "@9", Index: 0, Name: "moved"}}
 	for _, p := range []struct{ id, window string }{{"own", "@2"}, {"moved", "@9"}, {"closed", "@7"}} {
 		pane := addPane(f, "a", p.id, status.Working, ago(time.Hour))
 		pane.Window = p.window

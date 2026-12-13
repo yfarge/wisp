@@ -17,12 +17,15 @@ const (
 	scoped   = "scoped"    // follows the scope table: an agent acts only on its task and its sub tasks
 	userOnly = "user only" // refuses every agent
 	open     = "open"      // changes state, open to agents by design; the comment says why
+	// scoped as scoped is, by wispd: the command posts to wispd (daemon),
+	// which checks the policy as the caller, and asks nothing itself.
+	scopedInWispd = "scoped in wispd"
 )
 
 // commandClass classes every command in main.go's switch, so a new
 // command must be put in one.
 var commandClass = map[string]string{
-	"add":     scoped,
+	"add":     scopedInWispd,
 	"remove":  scoped,
 	"archive": scoped,
 	"rename":  scoped,
@@ -208,6 +211,10 @@ func TestEveryCommandHasAClass(t *testing.T) {
 		case scoped, userOnly:
 			if !checks {
 				t.Errorf("wisp %s is %s, but %s never asks the policy (refuseAgent, policycheck.Check or policycheck.CheckActor)", name, class, run)
+			}
+		case scopedInWispd:
+			if checks || !reaches(graph, run, "daemon") {
+				t.Errorf("wisp %s is %s, but %s asks the policy itself or never reaches wispd (daemon)", name, class, run)
 			}
 		case read, open:
 			if checks {

@@ -930,7 +930,7 @@ func migrateRepoDir(st *sqlite.Store, w *task.Worktree, s migrateStep) string {
 func agentWindow(cfg *config.Config) func(string) bool {
 	return func(name string) bool {
 		for _, w := range cfg.Windows {
-			if w.Name == name && isAgentCommand(w.Command, cfg.Restore.Allow) {
+			if w.Name == name && cfg.Sections().Agent.IsAgent(w.Command) {
 				return true
 			}
 		}

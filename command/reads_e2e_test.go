@@ -229,7 +229,7 @@ func commitIn(t *testing.T, s *sandbox, task, repo string, at time.Time) {
 // Neither has a session. W has a remove parked at trash:backend, its
 // pivot. V has an add running at checkout:backend whose owner is a child
 // this test started and waited for: it has exited, so the run is
-// interrupted. The runs' ids and times are fixed.
+// interrupted. It is of a version wispd doesn't run, so wispd leaves it. The runs' ids and times are fixed.
 func runsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	t.Helper()
 	fixNow = time.Now().Truncate(time.Minute)
@@ -284,6 +284,10 @@ func runsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	addRun(2, "V", "add", "running", 0, 0, "", exited.Process.Pid, []step{
 		{"records", "local", "done"}, {"checkout:backend", "checked", "started"}, {"windows", "checked", "pending"},
 	})
+	// wispd runs add v1, and would finish V's add as it starts again (the
+	// picker's cases restart it). An add of a version it doesn't run, as a
+	// newer build's, it leaves, so V's stays interrupted.
+	s.sql(`UPDATE workflow_run SET version = 2 WHERE task = 'V'`)
 	return fixNow
 }
 

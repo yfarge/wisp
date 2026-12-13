@@ -40,9 +40,11 @@ var (
 	asUser = actor.Actor{Kind: actor.User}
 )
 
-// fakes are the Steps wisp's command fills: each records its call with
-// the caller from its context, refusing with no caller as the real ones
-// do. Settings writes the settings file, so its probe and undo are real.
+// fakes stand in for the add's steps that need tmux or a terminal: each
+// records its call with the caller from its context, refusing with no
+// caller as the real ones do. Settings writes the settings file, so its
+// probe and undo are real. SetupStarted and Teardown are the real ones,
+// with cfg.
 type fakes struct {
 	mu    sync.Mutex
 	calls []string
@@ -65,6 +67,8 @@ type fakes struct {
 	// unwritable makes Settings write no file, warning on out as wisp's
 	// command does when it can't.
 	unwritable bool
+	// cfg is the config the real steps read: a repo's teardown.
+	cfg Config
 }
 
 func (f *fakes) call(ctx context.Context, format string, args ...any) error {
@@ -78,8 +82,11 @@ func (f *fakes) call(ctx context.Context, format string, args ...any) error {
 	return nil
 }
 
-func (f *fakes) steps() Steps {
-	return Steps{
+func (f *fakes) steps() steps {
+	real := Deps{Store: f.st, Config: f.cfg, Exe: "/bin/wisp"}.steps()
+	return steps{
+		SetupStarted: real.SetupStarted,
+		Teardown:     real.Teardown,
 		Settings: func(ctx context.Context, taskID task.ID, folder string, out io.Writer) error {
 			if err := f.call(ctx, "settings"); err != nil {
 				return err
@@ -112,7 +119,7 @@ func (f *fakes) steps() Steps {
 			}
 			return nil
 		},
-		OpenSession: func(ctx context.Context, in Input, setupRuns map[string]int64) error {
+		OpenSession: func(ctx context.Context, in Input, setupRuns map[string]int64, _ io.Writer) error {
 			repos := slices.Sorted(func(yield func(string) bool) {
 				for r, id := range setupRuns {
 					if !yield(fmt.Sprintf("%s=%t", r, id != 0)) {
@@ -160,7 +167,8 @@ func (f *fakes) steps() Steps {
 		// with tmux opens its session again, tagged, with an agent window.
 		// A session running already, tagged with the task, is left as it
 		// is: it resumed nothing.
-		ResumeSession: func(ctx context.Context, taskID task.ID) (bool, error) {
+		ResumeSession: func(ctx context.Context, in Input) (bool, error) {
+			taskID := in.TaskID
 			if err := f.call(ctx, "resume"); err != nil {
 				return false, err
 			}
@@ -207,7 +215,7 @@ func (f *fakes) steps() Steps {
 }
 
 // rig is a temp store, two temp git repos (backend and frontend, on main
-// with one commit), a tasks folder and the fake Steps.
+// with one commit), a tasks folder and the fake steps.
 type rig struct {
 	t     *testing.T
 	st    *sqlite.Store
@@ -240,7 +248,7 @@ func newRig(t *testing.T) *rig {
 // engine runs add with the fakes. A failed activity isn't tried again,
 // and an agent's scope is worked out as wisp's command does.
 func (r *rig) engine() *run.Engine {
-	return run.New(r.st, run.NewRegistry(Workflow(r.f.steps())), run.Options{
+	return run.New(r.st, run.NewRegistry(workflow(r.f.steps())), run.Options{
 		Self:    self,
 		Alive:   func(o run.Owner) (bool, error) { return o == self, nil },
 		Scope:   scope,
@@ -355,8 +363,6 @@ func (r *rig) branchAt(repo, branch string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
-
-func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
 func stepNames(p run.Plan) []string {
 	var out []string
@@ -804,7 +810,7 @@ func TestEveryAddActivityRefusesWithoutACaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, d := range Workflow(r.f.steps()).Activities {
+	for name, d := range workflow(r.f.steps()).Activities {
 		tx, err := r.st.DB.Begin()
 		if err != nil {
 			t.Fatal(err)

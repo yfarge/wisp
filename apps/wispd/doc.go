@@ -142,10 +142,20 @@
 // you, and a run of a workflow wispd doesn't run yet (stage 6's, until its
 // command moves here) is left as it is, for the CLI. A start that meets an interrupted run holding its
 // task resumes that run the same way and is told the task is busy
-// (conflict: <task> is busy). The registry holds none of wisp's own
-// workflows yet; in a test build it has test/steps, which POST
+// (conflict: <task> is busy). The registry holds add (compose.Workflows,
+// with wisp's path and wispd's log); in a test build it has test/steps too, which POST
 // /v1/test/run starts, and WISP_FAIL_ACTIVITY comes from the request's
 // environment.
+//
+// POST /v1/tasks/add is wisp add (wire.AddTask): with the config loaded
+// for the request, it starts a purge of the trash in a goroutine, then
+// checks and plans the add as the caller, in the folder the Wisp-Cwd
+// header names (add.Prepare), and starts the run with the request's
+// environment. It answers wire.Started: the run to watch, the lines to
+// say first, each with its stream, and the session to attach to once the
+// run completes. With nothing to add (NoRun) there is no run, and the
+// lines are all. A busy or parked add of the same name, or a holder of the
+// task, is the error.
 //
 // POST /v1/router answers the hook router (wisp _hook) about one tool
 // call: the call's task, and for each repo of the task the call is about,

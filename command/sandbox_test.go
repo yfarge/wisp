@@ -277,6 +277,9 @@ func (s *sandbox) try(dir, name string, args ...string) (string, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = s.env
+	if name == s.bin {
+		cmd.Env = slices.Concat(s.env, forbidStoreFor(args))
+	}
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
@@ -355,6 +358,17 @@ func (s *sandbox) wispdFailsToStart() {
 	s.write("state/wisp/logs/wispd.log", string(out))
 }
 
+// forbidStoreFor is what a wisp command with args runs with besides the
+// sandbox's environment: WISP_FORBID_STORE=1 for the commands that run
+// through wispd (wisp add), so every test of one shows it never opened
+// the store itself.
+func forbidStoreFor(args []string) []string {
+	if len(args) > 0 && args[0] == "add" {
+		return []string{"WISP_FORBID_STORE=1"}
+	}
+	return nil
+}
+
 // socket is the sandbox's wispd's socket.
 func (s *sandbox) socket() string { return s.path("state/wisp/wispd.sock") }
 
@@ -377,7 +391,7 @@ func (s *sandbox) wispSplit(name, dir string, env []string, stdin string, args .
 	cmd.WaitDelay = time.Second
 	cmd.Dir = dir
 	// exec uses the last of two values for one name, so env overrides.
-	cmd.Env = slices.Concat(s.env, s.cliEnv, env)
+	cmd.Env = slices.Concat(s.env, forbidStoreFor(args), s.cliEnv, env)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errOut
@@ -487,6 +501,19 @@ func (s *sandbox) asAgentOutlivingItsPane(pane, dir string, env []string, args .
 
 func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...string) (string, error) {
 	s.t.Helper()
+	return s.agentStart(pane, dir, env, nohup, args...)()
+}
+
+// asAgentStarting is asAgentIn that doesn't wait: it gives the wait,
+// for a command that ends only once the test has done something, such
+// as start the next wispd.
+func (s *sandbox) asAgentStarting(pane, dir string, env []string, args ...string) func() (string, error) {
+	s.t.Helper()
+	return s.agentStart(pane, dir, env, false, args...)
+}
+
+func (s *sandbox) agentStart(pane, dir string, env []string, nohup bool, args ...string) func() (string, error) {
+	s.t.Helper()
 	s.startWispd()
 	words := []string{"env", agentEnv}
 	for _, w := range slices.Concat(env, []string{s.bin}, args) {
@@ -496,7 +523,7 @@ func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...s
 	if dir != "" {
 		command = "cd " + shellQuote(dir) + " && " + command
 	}
-	return s.runTyped(pane, command, nohup, fmt.Sprint("wisp ", args))
+	return s.startTyped(pane, command, nohup, fmt.Sprint("wisp ", args))
 }
 
 // runTyped types command, a shell command line, into pane, to run in the
@@ -504,6 +531,12 @@ func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...s
 // it in a failure. It doesn't start wispd: its callers do, when they want
 // it.
 func (s *sandbox) runTyped(pane, command string, nohup bool, what string) (string, error) {
+	s.t.Helper()
+	return s.startTyped(pane, command, nohup, what)()
+}
+
+// startTyped is runTyped that gives the wait rather than waiting.
+func (s *sandbox) startTyped(pane, command string, nohup bool, what string) func() (string, error) {
 	s.t.Helper()
 	n := agentRuns.Add(1)
 	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
@@ -516,6 +549,14 @@ func (s *sandbox) runTyped(pane, command string, nohup bool, what string) (strin
 	}
 	s.tmux("send-keys", "-t", pane, "-l", run)
 	s.tmux("send-keys", "-t", pane, "Enter")
+	return func() (string, error) {
+		s.t.Helper()
+		return s.waitTyped(pane, channel, outFile, codeFile, what)
+	}
+}
+
+func (s *sandbox) waitTyped(pane, channel, outFile, codeFile, what string) (string, error) {
+	s.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	wait := exec.CommandContext(ctx, "tmux", "-L", s.sock, "wait-for", channel)

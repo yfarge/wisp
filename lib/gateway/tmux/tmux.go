@@ -32,6 +32,38 @@ func command(args ...string) *exec.Cmd {
 	return cmd
 }
 
+// socketVars are the variables that say which tmux server a tmux command
+// reaches, and which pane ran it: a command always takes these from this
+// process, never from a run's environment (commandIn).
+var socketVars = []string{"WISP_TMUX_SOCKET", "TMUX_TMPDIR", "TMUX", "TMUX_PANE"}
+
+// commandIn is command, run with env, less an agent's variables, in place
+// of this process's environment: a session it starts, and a server it
+// starts, take env. The server it reaches is this process's: env's
+// socket variables (socketVars) are replaced with this process's own, so
+// wispd, which runs in no pane, drops the caller's TMUX and TMUX_PANE and
+// keeps its own WISP_TMUX_SOCKET and TMUX_TMPDIR.
+func commandIn(env []string, args ...string) *exec.Cmd {
+	cmd := command(args...)
+	if env == nil {
+		return cmd
+	}
+	out := make([]string, 0, len(env)+len(socketVars))
+	for _, kv := range withoutAgent(env) {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(socketVars, name) {
+			out = append(out, kv)
+		}
+	}
+	for _, name := range socketVars {
+		if v, ok := os.LookupEnv(name); ok {
+			out = append(out, name+"="+v)
+		}
+	}
+	cmd.Env = out
+	return cmd
+}
+
 // withoutAgent is env less an agent's variables (actor.AgentVars). A
 // window wisp opens isn't the agent's, even when an agent ran wisp.
 func withoutAgent(env []string) []string {
@@ -351,6 +383,12 @@ func noServer(err error) bool {
 		strings.Contains(msg, "server exited unexpectedly")
 }
 
+// Unavailable reports whether err, from ListPanes, means tmux has nothing
+// running: no server runs, or there is no tmux binary.
+func Unavailable(err error) bool {
+	return errors.Is(err, ErrNoServer) || errors.Is(err, exec.ErrNotFound)
+}
+
 // ListPanes lists every pane on the server. Its error wraps ErrNoServer
 // when no server runs, and exec.ErrNotFound when there's no tmux binary.
 func ListPanes() ([]Pane, error) {
@@ -636,6 +674,10 @@ type NewSessionOptions struct {
 	Env               map[string]string // the session's environment
 	Width, Height     int               // 0 for tmux's default size
 	ID                string            // the session's @ws_session, "" for none
+	// Environ is the environment the session starts with, and the tmux
+	// server when none runs: the run's that opens it (commandIn). nil is
+	// this process's.
+	Environ []string
 }
 
 // NewSession starts a detached session and prints Format for its first window.
@@ -645,7 +687,8 @@ func NewSession(o NewSessionOptions) (string, error) {
 	if o.Width > 0 && o.Height > 0 {
 		args = append(args, "-x", strconv.Itoa(o.Width), "-y", strconv.Itoa(o.Height))
 	}
-	return output(append(args, TagArgs(o.Name, o.ID)...)...)
+	out, err := commandIn(o.Environ, append(args, TagArgs(o.Name, o.ID)...)...).Output()
+	return strings.TrimRight(string(out), "\n"), err
 }
 
 // NewWindow opens a window in the background in a session and prints format

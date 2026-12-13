@@ -1,7 +1,13 @@
 // Package config reads the agent domain's part of config.toml.
 package config
 
-import pconfig "wisp/lib/domain-platform-config/config"
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+
+	pconfig "wisp/lib/domain-platform-config/config"
+)
 
 // Restore says which resume commands run when a session is rebuilt.
 type Restore struct {
@@ -22,4 +28,14 @@ func Decode(f *pconfig.File, home string) (Section, error) {
 		return Section{}, err
 	}
 	return s, nil
+}
+
+// IsAgent reports whether a window's command starts an agent: its first
+// word is a program [restore] allows, by its base name.
+func (s Section) IsAgent(command string) bool {
+	f := strings.Fields(command)
+	if len(f) == 0 {
+		return false
+	}
+	return slices.Contains(s.Restore.Allow, filepath.Base(f[0]))
 }

@@ -50,10 +50,18 @@ func Hidden(name string) (func(args []string) error, bool) {
 	return f, ok
 }
 
+// addWorkflow is add as the CLI's registry holds it: wispd runs wisp
+// add, and the CLI finishes only a run of it cut short before 7b-4.
+func addWorkflow(st *sqlite.Store, cfg *config.Config) run.Workflow {
+	s := cfg.Sections()
+	return add.Workflow(add.Deps{Store: st, Exe: process.Self(), Logf: hookLogf,
+		Config: add.Config{Task: s.Task, Worktree: s.Worktree, Repo: s.Repo, Setup: s.Setup, Session: s.Session, Agent: s.Agent}})
+}
+
 // workflows is the registry every command uses: add, remove, migrate,
 // archive and rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
-	ws := []run.Workflow{add.Workflow(addSteps(st, cfg)), remove.Workflow(removeSteps(st, cfg)),
+	ws := []run.Workflow{addWorkflow(st, cfg), remove.Workflow(removeSteps(st, cfg)),
 		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg)), archive.Workflow(archiveSteps(st)),
 		rename.Workflow(renameSteps(st, cfg))}
 	for _, w := range testWorkflows {
@@ -413,12 +421,10 @@ func RunRunner(args []string) error {
 	switch {
 	case err != nil:
 	case got.Workflow == add.Name:
-		relinkSkills(st, got)
-		// The agent that started it may be running the command that
-		// finished it: tell it what its add made, as wisp add would.
-		if _, err := tellAdded(got); err != nil {
-			return err
-		}
+		// It links the task's skills again, and tells the agent that
+		// started it, which may be running the command that finished it,
+		// what its add made, as wispd does.
+		addWorkflow(st, cfg).Completed(ctx, st, got, os.Stderr, os.Stdout)
 	case got.Workflow == remove.Name:
 		relinkRemoved(st, got)
 	}

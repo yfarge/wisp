@@ -1,6 +1,7 @@
-// Package taskhook is the hook router of a task: the settings file wisp
-// writes into a task folder (TaskSettings), and the running of each tool
-// call's repos' hooks (Run).
+// Package taskhook runs the hook router of a task: each tool call's repos'
+// hooks (Run). The settings file wisp writes into a task folder, which
+// registers the router, is Claude's (lib/domain-agent/harness/claude's
+// TaskSettings).
 //
 // Which repos a call is about, their hooks and their permission rules are
 // decided by wispd (lib/domain-repo/permissions), which `wisp _hook` asks

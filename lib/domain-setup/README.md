@@ -3,7 +3,7 @@
 What a task needs before its code runs.
 
 Owns the task's port block, and each worktree's setup and teardown runs, their state and staleness.
-A run in a setup window records the window's pane (`setup_run.pane_id`), which `domain-status` reads to find a setup window's run (`runs.LatestInPane` is the same read: status's "highest id" rule).
+A run in a setup window records the window's pane (`setup_run.pane_id`), which `domain-status` reads to find a setup window's run (`runs.LatestInPane` is the same read: status's "highest id" rule). Its having a pane is how wisp add's undo knows the run started, and tears the worktree down first (Decision 34). `runs.OpenWindow` opens a worktree's setup window, running `wisp setup --run <id>`, with the variables that point wisp at its state.
 Removing a worktree deletes its runs through `runs.DeleteRunsFor`, before the worktree row goes.
 It stores the task's id without interpreting it.
 A run names its worktree by `worktree.ID` and its setup window's pane by `pane.ID`; `setup_run.id` stays an integer.

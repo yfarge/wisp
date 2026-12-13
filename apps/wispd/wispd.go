@@ -355,7 +355,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	runs := runner.New(runner.Deps{
 		Store: st,
 		Workflows: func(cfg compose.Config) *run.Registry {
-			return compose.Workflows(st, cfg, slices.Concat(opts.Workflows, testWorkflows())...)
+			return compose.Workflows(st, cfg, compose.Host{Exe: process.Self(), Logf: opts.Logf}, slices.Concat(opts.Workflows, testWorkflows())...)
 		},
 		Self:   self,
 		Alive:  opts.Alive,

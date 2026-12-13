@@ -106,6 +106,11 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		{RunCommand{Env: []string{}, Verbose: true}, `{"env":[],"verbose":true}`},
 		{Started{ID: "qid::run:r", DisplayID: "r"}, `{"id":"qid::run:r","display_id":"r"}`},
 		{RunUpdate{Line: "50%", Stream: StreamErr, Redraw: true}, `{"line":"50%","stream":"err","redraw":true}`},
+		{Started{NoRun: true, Lines: []Line{{Text: "wisp: backend is already in feat-x", Stream: StreamOut}}},
+			`{"id":"","display_id":"","lines":[{"text":"wisp: backend is already in feat-x","stream":"out"}],"no_run":true}`},
+		{Started{ID: "qid::run:r", DisplayID: "r", Attach: "feat-x"}, `{"id":"qid::run:r","display_id":"r","attach":"feat-x"}`},
+		{AddTask{RunCommand: RunCommand{Env: []string{}}, Name: "feat-x", Base: "main", About: "a", Brief: "# b\n", Repos: []string{"backend"}, NoAttach: true},
+			`{"env":[],"name":"feat-x","base":"main","about":"a","brief":"# b\n","repos":["backend"],"no_attach":true}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {
@@ -114,6 +119,9 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		if string(b) != c.want {
 			t.Errorf("%+v = %s, want %s", c.v, b, c.want)
 		}
+	}
+	if PathAddTask != "/v1/tasks/add" {
+		t.Errorf("PathAddTask = %q", PathAddTask)
 	}
 	if got := RunAction("qid::run:r", RunCancel); got != "/v1/runs/qid::run:r/cancel" {
 		t.Errorf("RunAction = %q", got)

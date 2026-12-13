@@ -97,10 +97,23 @@ type RunCommand struct {
 }
 
 // Started is a command endpoint's reply: the run it started, which the
-// client then watches (GET PathRun+id+"?watch").
+// client then watches (GET PathRun+id+"?watch"). Lines are what the
+// command says before its run, each on its stream. NoRun is a command
+// with nothing to run: its Lines say what it did, and there is no run to
+// watch. Attach is the tmux session the client attaches to once the run
+// completes ("" for none), as wisp add does.
 type Started struct {
 	ID        string `json:"id"`
 	DisplayID string `json:"display_id"`
+	Lines     []Line `json:"lines,omitempty"`
+	NoRun     bool   `json:"no_run,omitempty"`
+	Attach    string `json:"attach,omitempty"`
+}
+
+// Line is a line a command says, on its stream (StreamOut or StreamErr).
+type Line struct {
+	Text   string `json:"text"`
+	Stream string `json:"stream"`
 }
 
 // The actions on a run, POST RunAction(id, action):

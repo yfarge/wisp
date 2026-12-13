@@ -319,8 +319,7 @@ func beginSetupRun(st *sqlite.Store, w *task.Worktree) (id int64, number int, er
 }
 
 func openSetupWindow(w *task.Worktree, id int64) error {
-	cmd := strings.Join([]string{shellQuote(process.Self()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Address())}, " ")
-	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.Path, cmd, passThroughEnv())
+	return setupruns.OpenWindow(w.SessionName(), setupWindowName(w), w.Path, process.Self(), id, w.Address())
 }
 
 // setupEnv is what setup, teardown and hook scripts run in: number is the
@@ -355,18 +354,6 @@ func sessionEnv(number int) map[string]string {
 		return nil
 	}
 	return map[string]string{"WISP_NUMBER": strconv.Itoa(number)}
-}
-
-// passThroughEnv carries the variables that point wisp at its state into a
-// new tmux window, which otherwise gets the tmux server's environment.
-func passThroughEnv() map[string]string {
-	env := map[string]string{}
-	for _, k := range []string{"XDG_STATE_HOME", "WISP_STATE_DIR", "WISP_TMUX_SOCKET"} {
-		if v, ok := os.LookupEnv(k); ok {
-			env[k] = v
-		}
-	}
-	return env
 }
 
 func shellQuote(s string) string {

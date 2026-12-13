@@ -51,7 +51,7 @@ func removeSteps(st *sqlite.Store, cfg *config.Config) remove.Steps {
 			return err
 		},
 		// OpenRepoWindows opens a repo's windows in the task's session, the
-		// one tagged with its id: only those it hasn't got yet (unopened),
+		// one tagged with its id: only those it hasn't got yet (session.Unopened),
 		// as it may be tried again.
 		OpenRepoWindows: func(ctx context.Context, taskID task.ID, repo string) error {
 			if err := policycheck.Check(ctx, "task", "add-repo", policycheck.Facts{Task: string(taskID)}); err != nil {
@@ -70,11 +70,8 @@ func removeSteps(st *sqlite.Store, cfg *config.Config) remove.Steps {
 					continue
 				}
 				hasSetup := len(cfg.SetupFor(w.Repo)) > 0
-				if err := openWindows(name, taskID, nil, unopened(name, repoWindows(cfg, w, process.Self(), hasSetup))); err != nil {
-					return err
-				}
-				tagPanes(st, name)
-				return nil
+				d := resumeDeps(st, cfg)
+				return d.Open(ctx, name, session.Unopened(name, d.RepoLayoutOf(w, hasSetup)), session.Tags{})
 			}
 			return errs.New(errs.Internal, "task %s has no %s worktree to open windows for", taskID.DisplayID(), repo)
 		},

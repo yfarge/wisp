@@ -1,10 +1,15 @@
-package taskhook
+package claude
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
+
+	"wisp/lib/domain-repo/permissions"
 )
 
 // RouterTimeout is how long Claude Code gives the router, in seconds. The
@@ -13,14 +18,11 @@ import (
 // Claude Code killing the router would let the call through unchecked.
 const RouterTimeout = 1800
 
-// ToolEvents are the events the router is registered for: the ones about
-// a tool call, which can be routed to a repo. They are
-// permissions.ToolEvents, pinned equal by a test in command.
-var ToolEvents = []string{"PreToolUse", "PostToolUse"}
-
 // TaskSettings is <task>/.claude/settings.json: base (the [task] settings
-// file, may be nil) plus one router entry per event, matcher "*". The
-// base's keys keep their order, and its own hooks stay ahead of the router.
+// file, may be nil) plus one router entry, matcher "*", for each event the
+// router is registered for (permissions.ToolEvents, the ones about a tool
+// call, which can be routed to a repo), running exe's _hook. The base's
+// keys keep their order, and its own hooks stay ahead of the router.
 func TaskSettings(base []byte, exe string) ([]byte, error) {
 	obj, err := readObject(base)
 	if err != nil {
@@ -30,7 +32,7 @@ func TaskSettings(base []byte, exe string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hooks: %w", err)
 	}
-	for _, event := range ToolEvents {
+	for _, event := range permissions.ToolEvents {
 		var groups []json.RawMessage
 		if raw := hooks.get(event); raw != nil {
 			if err := json.Unmarshal(raw, &groups); err != nil {
@@ -134,4 +136,46 @@ func (o *object) marshal() ([]byte, error) {
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// WriteTaskSettings writes the task folder's .claude/settings.json: the
+// [task] settings file at base ("" for none), applied to every task, and
+// the router that runs each repo's hooks for work in that repo, which runs
+// exe (TaskSettings). It replaces what's there, a link from an older wisp
+// included (the link goes, not what it points at). Anything it can't do is
+// a warning on w.
+func WriteTaskSettings(base, folder, exe string, w io.Writer) {
+	var raw []byte
+	if base != "" {
+		b, err := os.ReadFile(base)
+		if err != nil {
+			fmt.Fprintf(w, "wisp: warning: [task] settings: %v; the task's settings have only the hook router\n", err)
+		}
+		raw = b
+	}
+	data, err := TaskSettings(raw, exe)
+	if err != nil && raw != nil {
+		fmt.Fprintf(w, "wisp: warning: [task] settings %s: %v; the task's settings have only the hook router\n", base, err)
+		data, err = TaskSettings(nil, exe)
+	}
+	if err != nil {
+		fmt.Fprintf(w, "wisp: warning: the task's settings: %v\n", err)
+		return
+	}
+	path := filepath.Join(folder, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		fmt.Fprintf(w, "wisp: warning: writing %s: %v\n", path, err)
+		return
+	}
+	// Written beside it and renamed over it: a rename replaces a link
+	// itself, and Claude Code never reads half a file.
+	tmp := path + ".wisp-tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		fmt.Fprintf(w, "wisp: warning: writing %s: %v\n", path, err)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		fmt.Fprintf(w, "wisp: warning: writing %s: %v\n", path, err)
+	}
 }

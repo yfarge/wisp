@@ -180,8 +180,8 @@ func TestResumeOfARunWispdDoesntRunIsAConflict(t *testing.T) {
 	id := qidtest.ID[qid.Run](1).DisplayID()
 	err := post(d.client(d.home, "", ""), wire.RunAction(id, wire.RunResume), wire.RunCommand{}, nil)
 	var we *wire.Error
-	if !errors.As(err, &we) || we.Code != string(errs.Conflict) || we.Message != "wispd doesn't run add v1" {
-		t.Errorf("resume of an add run = %v, want the conflict", err)
+	if !errors.As(err, &we) || we.Code != string(errs.Conflict) || we.Message != "wispd doesn't run remove v1" {
+		t.Errorf("resume of a remove run = %v, want the conflict", err)
 	}
 	var got wire.Run
 	if err := d.get(t, d.home, wire.PathRun+id, &got); err != nil || got.State != "parked" {

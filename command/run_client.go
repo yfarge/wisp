@@ -13,6 +13,7 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/add"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/wire"
 	"wisp/log"
@@ -21,7 +22,7 @@ import (
 // inWispd are the workflows wispd runs: a command resumes, cancels and
 // abandons a run of one through wispd, and a run of any other itself,
 // until its command moves to wispd. A test build adds test/steps.
-var inWispd = map[string]bool{}
+var inWispd = map[string]bool{add.Name: true}
 
 // reconnectEvery is how long a watch waits before it reaches wispd again
 // once its stream stopped short.
@@ -31,9 +32,14 @@ const reconnectEvery = 200 * time.Millisecond
 var reconnect = daemon
 
 // notifySignals relays Ctrl-C, SIGHUP and SIGTERM to ch until stop is
-// called. Tests replace it.
+// called. A command started deaf to hangups (nohup) stays deaf to them.
+// Tests replace it.
 var notifySignals = func(ch chan<- os.Signal) (stop func()) {
-	signal.Notify(ch, os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	signal.Notify(ch, sigs...)
 	return func() { signal.Stop(ch) }
 }
 

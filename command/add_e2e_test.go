@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -465,27 +464,30 @@ func TestCtrlCDuringAddUndoesIt(t *testing.T) {
 	}
 }
 
-// An add killed half way is finished by the next command that needs its
-// task (Decision 12), which then does its own work.
-func TestAnAddCutShortIsFinishedByTheNextCommand(t *testing.T) {
+// wispd dying mid-add leaves the add's run interrupted; the next wispd
+// finishes it as it starts (F3), and wisp add, reaching it again, ends as
+// the run does. The next add then finds the task as that run left it.
+func TestAnAddCutShortIsFinishedByTheNextWispd(t *testing.T) {
 	s := newSandbox(t, "")
 	src := s.repo("backend")
 	s.repo("frontend")
-	w := s.startIn(src, []string{pauseAdd("checkout:backend")}, "add", "X", "--no-attach")
-	s.waitForPause()
-	w.signal(syscall.SIGKILL)
-	if _, code := w.wait(); code != -1 {
-		t.Fatalf("the killed wisp exited %d", code)
+	s.startWispd()
+	old := s.wispd
+	w := s.startIn(src, []string{"WISP_FAIL_ACTIVITY=add/checkout:backend=die"}, "add", "X", "--no-attach")
+	if code := old.exitCode(t); code != -1 {
+		t.Fatalf("wispd exited %d, want -1: killed at X's checkout", code)
 	}
-	s.removePauses()
-	id := s.query("SELECT display_id FROM workflow_run")
+	if got := s.query("SELECT state FROM workflow_run"); got != "running" {
+		t.Fatalf("the add is %q, want running: cut short", got)
+	}
+	s.restartWispd() // what launchd does
+	if out, code := w.wait(); code != 0 {
+		t.Fatalf("wisp add exited %d once the next wispd finished its run:\n%s", code, out)
+	}
 
 	_, stderr, code := s.wispSplit("the next add", s.home, nil, "", "add", "X", "--repos", "frontend", "--no-attach")
 	if code != 0 {
 		t.Fatalf("the next add exited %d:\n%s", code, stderr)
-	}
-	if want := "wisp: finishing the add of X that was cut short (run " + id + ")\n"; !strings.Contains(stderr, want) {
-		t.Errorf("the next add said:\n%s\nwant %q", stderr, want)
 	}
 	for _, repo := range []string{"backend", "frontend"} {
 		if !s.hasRecord(s.path("worktrees/X/" + repo)) {

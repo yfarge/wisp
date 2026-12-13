@@ -11,9 +11,16 @@
 // when it finds your work, such as a worktree with changes or commits or a
 // brief or settings file you edited, or when it can't tell what a failed
 // activity left; the park names the ways out. A worktree it removes goes
-// into the trash. Plan lays out a run's steps from its Input; Workflow is the
-// registered workflow, with the Steps that stay in wisp's command until the
-// daemon (Decision 16). ResultOf reads a completed run's Result: each
-// repo's setup run, and whether an agent's add kept its stopped task
-// stopped, with the new worktrees archived.
+// into the trash. Once a repo's setup has started, the undo tears it down
+// first, as wisp remove would (Decision 34); a teardown that fails parks
+// the run.
+//
+// wispd runs it. Prepare is wisp add's checks and plan, as the request's
+// caller in the caller's folder: it gives the run to start, the lines to
+// say first and the session to attach to. Plan lays out a run's steps
+// from its Input; Workflow is the registered workflow, working with Deps,
+// and its Completed links the task's skills again and says what an
+// agent's add made. ResultOf reads a completed run's Result: each repo's
+// setup run, and whether an agent's add kept its stopped task stopped,
+// with the new worktrees archived.
 package add

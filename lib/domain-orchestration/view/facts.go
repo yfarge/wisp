@@ -29,8 +29,8 @@ type Facts struct {
 	Branches      map[worktree.ID]string    // worktree.Branch
 	LastCommit    map[worktree.ID]time.Time // only for tasks whose session isn't running
 	Sessions      map[task.ID]session.Session
-	Running       map[string][]session.Window // session.Running: by tmux name
-	Ports         map[task.ID]int             // ports.Numbers
+	Running       map[string][]session.RunningWindow // session.Running: by tmux name
+	Ports         map[task.ID]int                    // ports.Numbers
 	Setup         map[worktree.ID]runs.Probe
 	Panes         map[task.ID][]*status.Pane // status.Reporting, by the pane's session id
 	Conversations map[agent.ID]agent.Info

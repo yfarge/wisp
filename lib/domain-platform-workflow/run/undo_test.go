@@ -1142,3 +1142,52 @@ func TestACancelThatFailsTheActivityBeforeThePivotCancels(t *testing.T) {
 		t.Errorf("printed %q, want it to end %q", r.out.String(), want)
 	}
 }
+
+// A Local activity's UndoFirst runs before its Undo, outside the undo's
+// transaction, so it may take its time (a teardown script) without
+// holding the store's write lock; one that fails parks the run there, and
+// its Undo doesn't run.
+func TestALocalUndoFirstRunsOutsideItsTransaction(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		tp := &tape{}
+		var r *rig
+		boom := errors.New("the database is still up")
+		r = newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+			"a": {Kind: activity.Local,
+				Do: func(context.Context, activity.Call) (any, error) { tp.add("do a"); return nil, nil },
+				UndoFirst: func(_ context.Context, c activity.Call) error {
+					if c.Tx != nil {
+						return errors.New("UndoFirst got a transaction")
+					}
+					// The store takes a write: no transaction holds it.
+					if _, err := r.st.DB.Exec("INSERT INTO scratch (what) VALUES ('first')"); err != nil {
+						return err
+					}
+					tp.add("first a")
+					if fails {
+						return boom
+					}
+					return nil
+				},
+				Undo: func(_ context.Context, c activity.Call) error { tp.add("undo a"); return nil }},
+			"b": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, errs.New(errs.Conflict, "b failed") }},
+		}})
+		r.sql("CREATE TABLE scratch (what TEXT)")
+		run := r.start("test", steps("a", "b"))
+		got, err := r.execute(run.ID)
+		if !fails {
+			if want := []string{"do a", "first a", "undo a"}; !reflect.DeepEqual(tp.did, want) || got.State != Failed {
+				t.Errorf("did %q, run %s (%v); want %q, failed", tp.did, got.State, err, want)
+			}
+			continue
+		}
+		reason := fmt.Sprintf("couldn't undo a: the database is still up; clear it and run wisp workflow cancel %[1]s, "+
+			"or wisp workflow cancel --abandon %[1]s to leave things as they are", run.DisplayID)
+		if got.State != Parked || got.Reason != reason || errs.CodeOf(err) != errs.Parked {
+			t.Errorf("run %s (%q), %v; want parked with %q", got.State, got.Reason, err, reason)
+		}
+		if want := []string{"do a", "first a"}; !reflect.DeepEqual(tp.did, want) {
+			t.Errorf("did %q, want %q: no undo after UndoFirst failed", tp.did, want)
+		}
+	}
+}

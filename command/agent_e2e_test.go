@@ -424,12 +424,13 @@ func (s *sandbox) succeededSetups(taskName, repo string) int {
 	return n
 }
 
-// An agent's add of a new sub task is cut short after its checkout (its
-// wisp dies). The agent's next add to that task finishes it first, then
-// plans its own from the task as the finish left it (Decision 12):
-// running, so the new repo's windows open in its session, and the agent
-// is told of no window that isn't there.
-func TestAnAgentsNextAddFinishesItsAddCutShortBeforePlanning(t *testing.T) {
+// An agent's add of a new sub task is cut short after its checkout: wispd
+// dies (die). The next wispd finishes the run as it starts, as its stored
+// caller, and the agent's add, reaching it again, ends as the run does.
+// The agent's next add to that task plans from the task as the finish
+// left it (Decision 12): running, so the new repo's windows open in its
+// session, and the agent is told of no window that isn't there.
+func TestAnAgentsAddCutShortIsFinishedByTheNextWispd(t *testing.T) {
 	s := newSandbox(t, "")
 	s.write(".config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+agentShell)
 	s.repo("backend")
@@ -438,8 +439,10 @@ func TestAnAgentsNextAddFinishesItsAddCutShortBeforePlanning(t *testing.T) {
 		t.Fatalf("wisp add P: %v\n%s", err, out)
 	}
 	agent := s.pane("P", "agent")
-	if out, err := s.asAgentIn(agent, s.path("src/backend"), []string{"WISP_FAIL_ACTIVITY=add/checkout:backend=die"}, "add", "C"); err == nil {
-		t.Fatalf("the agent's add of C didn't die at its checkout:\n%s", out)
+	old := s.wispd
+	wait := s.asAgentStarting(agent, s.path("src/backend"), []string{"WISP_FAIL_ACTIVITY=add/checkout:backend=die"}, "add", "C")
+	if code := old.exitCode(t); code != -1 {
+		t.Fatalf("wispd exited %d, want -1: killed at C's checkout", code)
 	}
 	if got := s.query("SELECT state FROM workflow_run WHERE task = 'C'"); got != "running" {
 		t.Fatalf("C's add is %q, want running: cut short", got)
@@ -447,16 +450,17 @@ func TestAnAgentsNextAddFinishesItsAddCutShortBeforePlanning(t *testing.T) {
 	if s.hasSession("C") {
 		t.Fatal("C's session runs: the add wasn't cut short before its windows")
 	}
+	s.restartWispd() // what launchd does
+	if out, err := wait(); err != nil {
+		t.Fatalf("the agent's add of C, once the next wispd finished it: %v\n%s", err, out)
+	}
 
 	out, err := s.asAgentIn(agent, s.path("src/frontend"), nil, "add", "C", "--repos", "frontend")
 	if err != nil {
 		t.Fatalf("the agent's add of frontend to C: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "wisp: finishing the add of C that was cut short (run ") {
-		t.Errorf("the add doesn't say it finished the one cut short:\n%s", out)
-	}
 	if strings.Contains(out, "stopped meanwhile") {
-		t.Errorf("the add kept C stopped, from what it read before the finish:\n%s", out)
+		t.Errorf("the add kept C stopped:\n%s", out)
 	}
 	windows := s.windowsOf("C")
 	for _, w := range []string{"agent", "backend:terminal", "frontend:terminal"} {
@@ -466,11 +470,6 @@ func TestAnAgentsNextAddFinishesItsAddCutShortBeforePlanning(t *testing.T) {
 	}
 	if !strings.Contains(out, "setup: running in the frontend:setup window") {
 		t.Errorf("the add doesn't tell the agent of frontend's setup window:\n%s", out)
-	}
-	// The add cut short, finished first, tells the agent of its own
-	// worktree too, as it would have.
-	if !strings.Contains(out, "wisp: added C/backend\n") || !strings.Contains(out, "setup: running in the backend:setup window") {
-		t.Errorf("the add finished first doesn't tell the agent of C/backend and its setup window:\n%s", out)
 	}
 	if got := s.query("SELECT group_concat(state) FROM workflow_run WHERE task = 'C'"); got != "completed,completed" {
 		t.Errorf("C's runs are %q, want both completed", got)

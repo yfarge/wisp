@@ -85,7 +85,7 @@ func RunRename(args []string) error {
 	// Every collision, before anything changes.
 	conflicts := task.RenameConflicts(st, members, newName, newSession)
 	if first.InTask {
-		if err := refuseRepoName(st, newName, nil); err != nil {
+		if err := task.RefuseRepoName(st, newName, nil); err != nil {
 			conflicts = append(conflicts, err.Error())
 		}
 	}

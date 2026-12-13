@@ -2,6 +2,7 @@ package command
 
 import (
 	"errors"
+	"strings"
 
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
@@ -51,6 +52,10 @@ func fromWire(err error) error {
 	var we *wire.Error
 	if !errors.As(err, &we) {
 		return err
+	}
+	// A usage line prints as it is, as the command's own would.
+	if we.Code == string(errs.Usage) && strings.HasPrefix(we.Message, "usage: ") {
+		return errs.UsageText(we.Message)
 	}
 	for _, c := range errs.Codes() {
 		if string(c) == we.Code {

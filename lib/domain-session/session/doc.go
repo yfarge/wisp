@@ -6,5 +6,9 @@
 //
 // ResolveTag reads a session's @ws_session tag as its id without changing tmux: a qid is itself, a display id (a tag set before migration 16) is the session whose id has it, and one no session has is none.
 //
-// All reads every session, and AllIn does in the caller's transaction. Running reads every running tmux session's windows (Window: id, index, name) in one tmux call, in index order, by session name; with no server running it gives an empty map and no error, and tmux output where no window parses is an error.
+// Layout and RepoLayout lay out a task's session as Windows; Open opens
+// them in a session, starting it with the run's environment (stdio.Env)
+// and its Tags; Unopened is what a session hasn't got yet.
+//
+// All reads every session, and AllIn does in the caller's transaction. Running reads every running tmux session's windows (RunningWindow: id, index, name) in one tmux call, in index order, by session name; with no server running it gives an empty map and no error, and tmux output where no window parses is an error.
 package session
