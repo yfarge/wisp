@@ -191,20 +191,7 @@ func (s *Store) current() error {
 	}
 	applied := map[int]string{}
 	if table != "" {
-		rows, err := tx.Query("SELECT id, name FROM " + table + " ORDER BY id")
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id int
-			var name string
-			if err := rows.Scan(&id, &name); err != nil {
-				return err
-			}
-			applied[id] = name
-		}
-		if err := rows.Err(); err != nil {
+		if applied, err = recorded(tx, table); err != nil {
 			return err
 		}
 	}
@@ -395,6 +382,11 @@ func (s *Store) history() (map[int]string, error) {
 		}
 		return map[int]string{}, tx.Commit()
 	}
+	return recorded(tx, table)
+}
+
+// recorded reads the migrations recorded in the runner's table.
+func recorded(tx Tx, table string) (map[int]string, error) {
 	rows, err := tx.Query("SELECT id, name FROM " + table + " ORDER BY id")
 	if err != nil {
 		return nil, err

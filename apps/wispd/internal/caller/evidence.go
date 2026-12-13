@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/wire"
 )
 
@@ -14,7 +15,7 @@ type Evidence struct {
 	Client     string // Wisp-Client
 	TmuxPane   string // Wisp-Tmux-Pane: a hint only
 	TmuxSocket string // Wisp-Tmux-Socket: the server TmuxPane is a pane of
-	Token      TokenClaim
+	Token      agentcaller.TokenClaim
 }
 
 // FromRequest reads a request's evidence: p, read from its connection, and
@@ -25,7 +26,7 @@ func FromRequest(r *http.Request, p Peer) Evidence {
 		Client:     r.Header.Get(wire.HeaderClient),
 		TmuxPane:   r.Header.Get(wire.HeaderTmuxPane),
 		TmuxSocket: r.Header.Get(wire.HeaderTmuxSocket),
-		Token:      claimOf(r.Header.Get(wire.HeaderAgent)),
+		Token:      agentcaller.ClaimOf(r.Header.Get(wire.HeaderAgent)),
 	}
 }
 

@@ -4,30 +4,24 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"wisp/apps/wispd/internal/caller"
-	"wisp/lib/wire"
+	"wisp/lib/domain-agent/caller"
 )
 
 // agent1 is an agent's qid, as tokens carry.
 const agent1 = "qid::agent:00000000-0000-7000-8000-000000000001"
 
 // claimOf is the claim a request carrying tok makes.
-func claimOf(tok string) caller.TokenClaim {
-	r := httptest.NewRequest("GET", wire.PathHealth, nil)
-	r.Header.Set(wire.HeaderAgent, tok)
-	return caller.FromRequest(r, caller.Peer{}).Token
-}
+func claimOf(tok string) caller.TokenClaim { return caller.ClaimOf(tok) }
 
 func TestIssueMakesATokenThatParsesAndMatchesItsHash(t *testing.T) {
 	tok, hash, err := caller.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, secret, ok := wire.ParseAgentToken(tok)
+	id, secret, ok := caller.Parse(tok)
 	if !ok || id != agent1 {
 		t.Fatalf("ParseAgentToken(%q) = %q, %v", tok, id, ok)
 	}

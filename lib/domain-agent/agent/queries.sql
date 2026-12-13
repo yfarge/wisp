@@ -105,3 +105,9 @@ FROM pane p LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_i
 WHERE a.resume_command IS NOT NULL AND p.session_id = sqlc.arg(session_id);
 
 -- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)
+
+-- name: AgentByID :one
+SELECT id, task_id, pane_id, harness, ended_at IS NULL AS open, token_hash FROM agent WHERE id = sqlc.arg(id);
+
+-- name: SetTokenHash :execrows
+UPDATE agent SET token_hash = sqlc.arg(token_hash) WHERE id = sqlc.arg(id);

@@ -606,7 +606,7 @@ func TestRunMigratesBeforeItServes(t *testing.T) {
 		}
 	}
 	start(t, opts)
-	if _, err := os.Stat(filepath.Join(p.Dir, "backups", "wisp-before-20.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(p.Dir, "backups", fmt.Sprintf("wisp-before-%d.db", sqlite.Schema()))); err != nil {
 		t.Errorf("no backup before migrating: %v", err)
 	}
 	if want := fmt.Sprintf("wispd: migrating wisp.db to %d", sqlite.Schema()); l.count(want) != 1 {

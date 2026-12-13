@@ -9,11 +9,15 @@ import (
 	"testing"
 
 	"wisp/apps/wispd/internal/caller"
+	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/wire"
 )
 
+// agent1 is an agent's qid, as tokens carry.
+const agent1 = "qid::agent:00000000-0000-7000-8000-000000000001"
+
 func TestEvidenceFromRequest(t *testing.T) {
-	tok, hash, err := caller.Issue(agent1, rand.Reader)
+	tok, hash, err := agentcaller.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,11 +67,11 @@ func TestEvidenceRidesTheContext(t *testing.T) {
 }
 
 func TestEvidenceNeverPrintsTheSecret(t *testing.T) {
-	tok, _, err := caller.Issue(agent1, rand.Reader)
+	tok, _, err := agentcaller.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, secret, _ := wire.ParseAgentToken(tok)
+	_, secret, _ := agentcaller.Parse(tok)
 	r := httptest.NewRequest("GET", wire.PathHealth, nil)
 	r.Header.Set(wire.HeaderAgent, tok)
 	ev := caller.FromRequest(r, caller.Peer{UID: 501, PID: 42})

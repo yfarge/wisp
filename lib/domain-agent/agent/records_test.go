@@ -2,11 +2,14 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -641,5 +644,67 @@ func TestMoveResumeDirsInChecksItsWhy(t *testing.T) {
 	}
 	if r, _ := GetResume(f.st, paneOf(t, "p1")); r.Cwd != "/new" {
 		t.Errorf("p1's resume folder = %q, want /new", r.Cwd)
+	}
+}
+
+func TestSetTokenHashReplacesTheOldSecret(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "1")
+	id := f.start(t, paneOf(t, "p1"), SourceStartup, "")
+
+	got, ok, err := ByID(f.st.DB, id)
+	if err != nil || !ok {
+		t.Fatalf("ByID = %+v, %v, %v", got, ok, err)
+	}
+	if got.HasToken || got.ID != id || got.TaskID != f.taskID || got.PaneID != paneOf(t, "p1") || got.Harness != "claude" || !got.Open {
+		t.Fatalf("a new agent = %+v, want open in p1 with no token", got)
+	}
+
+	first, second := sha256.Sum256([]byte("one")), sha256.Sum256([]byte("two"))
+	if err := SetTokenHash(f.st.DB, id, first); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = ByID(f.st.DB, id); !got.HasToken || got.TokenHash != first {
+		t.Fatalf("after the first hash: %+v", got)
+	}
+	var stored string
+	if err := f.st.DB.QueryRow(`SELECT token_hash FROM agent WHERE id = ?`, string(id)).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != hex.EncodeToString(first[:]) || stored != strings.ToLower(stored) {
+		t.Errorf("stored token_hash = %q, want %s in lowercase hex", stored, hex.EncodeToString(first[:]))
+	}
+
+	if err := SetTokenHash(f.st.DB, id, second); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = ByID(f.st.DB, id); got.TokenHash != second {
+		t.Errorf("after the second hash: %+v; the old secret still matches", got)
+	}
+}
+
+func TestSetTokenHashRefusesAnUnknownAgent(t *testing.T) {
+	f := newFixture(t)
+	if err := SetTokenHash(f.st.DB, qidtest.ID[qid.Agent](99), sha256.Sum256(nil)); err == nil {
+		t.Error("SetTokenHash on an agent that doesn't exist succeeded")
+	}
+}
+
+func TestByIDFindsNothingForAnUnknownAgent(t *testing.T) {
+	f := newFixture(t)
+	if _, ok, err := ByID(f.st.DB, qidtest.ID[qid.Agent](99)); ok || err != nil {
+		t.Errorf("ByID of an unknown agent = %v, %v; want false, nil", ok, err)
+	}
+}
+
+func TestByIDSaysWhetherTheAgentHasEnded(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "1")
+	id := f.start(t, paneOf(t, "p1"), SourceStartup, "")
+	if err := End(f.st, paneOf(t, "p1"), time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := ByID(f.st.DB, id); err != nil || !ok || got.Open {
+		t.Errorf("ByID of an ended agent = %+v, %v, %v; want found and not open", got, ok, err)
 	}
 }
