@@ -227,21 +227,32 @@ func TestASpooledHookHoldsNoSecret(t *testing.T) {
 	}
 }
 
-// What you type never reaches the spool: a hook's envelope carries only
-// the fields wispd reads of Claude's input (F15).
+// What you type never reaches the spool, nor does a failed tool's error:
+// a hook's envelope carries only the fields wispd reads of Claude's input
+// (F15). Only StopFailure keeps Claude's error, which its status shows.
 func TestAPromptNeverReachesTheSpool(t *testing.T) {
-	s := newSandbox(t, "").withoutDaemon()
-	pane := s.wispSessionPane()
-	in := `{"session_id":"C","prompt":"the launch codes are 0000","cwd":"/w"}`
-	env := append([]string{"TMUX_PANE=" + pane}, realBudget...)
-	if _, _, code := s.wispSplit("hook", s.home, env, in, "hook", "claude", "UserPromptSubmit"); code != 0 {
-		t.Fatalf("wisp hook exited %d", code)
-	}
-	got := s.spooled()
-	if len(got) != 1 {
-		t.Fatalf("spool/new holds %d envelopes, want 1", len(got))
-	}
-	if strings.Contains(got[0], "launch codes") || !strings.Contains(got[0], `"session_id":"C"`) {
-		t.Errorf("the spooled envelope is\n%s\nwant the session and not the prompt", got[0])
+	for _, c := range []struct{ event, in, secret, kept string }{
+		{"UserPromptSubmit", `{"session_id":"C","prompt":"the launch codes are 0000","cwd":"/w"}`, "launch codes", ""},
+		{"PostToolUseFailure", `{"session_id":"C","tool_name":"Bash","error":"cat: the launch codes: no such file","is_interrupt":false,"cwd":"/w"}`, "launch codes", ""},
+		{"StopFailure", `{"session_id":"C","error":"rate_limit","cwd":"/w"}`, "launch codes", `"error":"rate_limit"`},
+	} {
+		t.Run(c.event, func(t *testing.T) {
+			s := newSandbox(t, "").withoutDaemon()
+			pane := s.wispSessionPane()
+			env := append([]string{"TMUX_PANE=" + pane}, realBudget...)
+			if _, _, code := s.wispSplit("hook", s.home, env, c.in, "hook", "claude", c.event); code != 0 {
+				t.Fatalf("wisp hook exited %d", code)
+			}
+			got := s.spooled()
+			if len(got) != 1 {
+				t.Fatalf("spool/new holds %d envelopes, want 1", len(got))
+			}
+			if strings.Contains(got[0], c.secret) || !strings.Contains(got[0], `"session_id":"C"`) {
+				t.Errorf("the spooled envelope is\n%s\nwant the session and not %q", got[0], c.secret)
+			}
+			if !strings.Contains(got[0], c.kept) {
+				t.Errorf("the spooled envelope is\n%s\nwant it to keep %s", got[0], c.kept)
+			}
+		})
 	}
 }

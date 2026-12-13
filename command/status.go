@@ -262,6 +262,12 @@ func RunHook(args []string) error {
 // through reach and reading its tmux pane with read.
 func runHook(event string, stdin io.Reader, reach func() (hookReach, error), read func(target string) (tmux.Pane, error)) error {
 	in, _ := claude.ParseInput(stdin)
+	if event != "StopFailure" {
+		// Only StopFailure's status reads Claude's error. A failed tool's
+		// (PostToolUseFailure) holds what the tool printed: it isn't sent
+		// or spooled.
+		in.Error = nil
+	}
 	r, err := reach()
 	if err != nil {
 		return nil // nowhere to post or spool to
