@@ -5,6 +5,9 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
+// Tag is the tmux session option that holds a session's id, its task's.
+const Tag = "@ws_session"
+
 // ResolveTag is the id of the session a tmux session's @ws_session tag
 // names, read without changing tmux: a qid is itself, and a display id,
 // which a tag set before migration 16 holds, is the session whose id has

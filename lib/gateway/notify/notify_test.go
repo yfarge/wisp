@@ -1,11 +1,15 @@
 package notify
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFromEnvOff(t *testing.T) {
@@ -19,7 +23,7 @@ func TestLogBackendAppendsALine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.log")
 	t.Setenv("WISP_NOTIFIER", "log:"+path)
 	n := FromEnv()
-	if err := n.Notify(Note{Title: "backend/feat", Message: "needs you (approval)", Pane: "%3"}); err != nil {
+	if err := n.Notify(context.Background(), Note{Title: "backend/feat", Message: "needs you (approval)", Pane: "%3"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(path)
@@ -72,5 +76,31 @@ func TestNotifierAppIsUsedWhenInstalled(t *testing.T) {
 	}
 	if notifierApp() != app {
 		t.Errorf("notifierApp = %q", notifierApp())
+	}
+}
+
+// A notifier app that hangs is stopped when the context ends, and nothing
+// else is tried then: the caller gave up on this note (7b.20 M3). PATH
+// holds no terminal-notifier or osascript, so nothing real is posted.
+func TestAHungNotifierAppStopsWithItsContext(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS's notifier")
+	}
+	dir := t.TempDir()
+	app := filepath.Join(dir, "wisp-notifier")
+	if err := os.WriteFile(app, []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WISP_NOTIFIER_APP", app)
+	t.Setenv("PATH", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	err := macOS{}.Notify(ctx, Note{Title: "feat", Message: "done", Pane: "%3"})
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("Notify took %v, want it stopped with its context", took)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Notify = %v, want the context's error", err)
 	}
 }

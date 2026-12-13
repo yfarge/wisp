@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -25,8 +26,10 @@ const (
 	MoodFailed   = "failed"
 )
 
-// Channel delivers a note somewhere.
-type Channel interface{ Deliver(Note) error }
+// Channel delivers a note somewhere, stopping when ctx ends.
+type Channel interface {
+	Deliver(ctx context.Context, n Note) error
+}
 
 // Requested is the event a note is asked for with: its payload is the
 // Note, and its partition key the note's pane. Each channel consumes it.

@@ -31,8 +31,10 @@
 // Check is one pass of the status check, which wispd runs every 5 s: it
 // corrects statuses against Claude's own view, ends the agents of panes
 // that are gone, and catches wisp up on a Claude it has heard nothing
-// from (LearnAgent), as of when Claude was listed, so a hook that ran
-// after the listing isn't taken for a late one. ClearExitedOwners forgets
+// from (LearnAgent), as of when Claude was listed (ReadAt): its
+// corrections, starts, ends and conversations are stamped then, so a hook
+// that ran after the listing isn't taken for a late one. It tags an
+// untagged pane of a wisp session before correcting it. ClearExitedOwners forgets
 // the resume command of an agent that exited. ResolveTags, PaneInfo and
 // LivePanes read tmux panes' tags as qids, re-tagging a pane whose tag
 // names no row: the CLI's reading and the check's.

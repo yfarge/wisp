@@ -41,8 +41,11 @@ type Check struct {
 	Focused func() map[string]bool
 	// ProjectsDir is where Claude Code keeps conversations.
 	ProjectsDir string
-	SetIcon     SetIcon
-	Logf        Logf
+	// Tag tags an untagged pane of a wisp session before the check
+	// corrects it, as a hook's report does; nil leaves it untagged.
+	Tag     Claim
+	SetIcon SetIcon
+	Logf    Logf
 }
 
 // Run corrects pane statuses as of now: panes that are gone lose their
@@ -81,13 +84,24 @@ func (c Check) Run(st *sqlite.Store, now time.Time) {
 	// wrote since wins. A pane with no open agent gets one as a resume of
 	// the Claude's conversation, as LearnAgent would: Claude may have quit
 	// since `claude agents` listed it, and its agent ended.
+	// An untagged pane of a wisp session is tagged first (Tag), and live
+	// takes the tag, for LearnAgent. The change is as of ReadAt: a hook
+	// that ran after the listing wins.
 	set := func(p tmux.Pane, a claude.Agent, from status.Expect, s status.Status, reason string) {
+		if p.WsPane == "" && c.Tag != nil {
+			var err error
+			if p, err = Tag(p, c.Tag); err != nil {
+				c.Logf.err("tagging pane "+p.ID, err)
+				return
+			}
+			live[p.ID] = p
+		}
 		if s == status.Done && p.Active && c.focused()[p.Session] {
 			s = status.Idle
 		}
 		notifies := from.Status != status.None && s == status.NeedsYou
 		ch, err := Report(st, p, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck, Expect: &from,
-			Notify: notifies}, agent.SourceCheck, a.SessionID, c.Logf)
+			Notify: notifies, At: c.ReadAt}, agent.SourceCheck, a.SessionID, c.Logf)
 		c.Logf.err("correcting pane "+p.ID, err)
 		if ch.Changed {
 			icon(ch.Window)
@@ -140,7 +154,7 @@ func (c Check) Run(st *sqlite.Store, now time.Time) {
 			// wrote since wins. It quit before `claude agents` was asked, so
 			// its agent ends then: a Claude started in the pane after that
 			// isn't taken for a late hook of the one that quit.
-			ch, err := Report(st, lp, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, agent.SourceHook, "", c.Logf)
+			ch, err := Report(st, lp, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read, At: c.ReadAt}, agent.SourceHook, "", c.Logf)
 			c.Logf.err("clearing pane "+lp.ID, err)
 			if ch.Changed {
 				icon(ch.Window)
@@ -210,9 +224,15 @@ func LearnAgent(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, a claude.Agent
 	}
 	// In a pane with no open agent, how it started is unknown: as a resume
 	// of its conversation, an ended agent's conversation brings that agent
-	// back.
-	if _, err := agent.Start(st, paneID, taskID, "claude", agent.SourceCheck, a.SessionID); err != nil {
+	// back. The start is as of readAt: an agent started in the pane, or
+	// ended there, after Claude was listed is newer than what the listing
+	// says, and the check learns nothing.
+	applies, err := startAt(st, paneID, taskID, a.SessionID, readAt)
+	if err != nil {
 		logf.err("starting the agent of "+string(paneID), err)
+		return
+	}
+	if !applies {
 		return
 	}
 	known, err := agent.Get(st, paneID)
@@ -235,6 +255,21 @@ func LearnAgent(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, a claude.Agent
 	}
 	logf.err("recording the conversation", conversation.NewIn(st.DB, paneID, info, readAt))
 	recordRunning(st, paneID, a, proc, logf)
+}
+
+// startAt starts the pane's agent for the check (agent.StartIn, source
+// check) as of at, in its own transaction, and reports whether it applies.
+func startAt(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, sessionID string, at time.Time) (bool, error) {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	_, applies, err := agent.StartIn(tx, paneID, taskID, "claude", agent.SourceCheck, sessionID, at)
+	if err != nil || !applies {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // recordRunning records a running Claude's resume command from its

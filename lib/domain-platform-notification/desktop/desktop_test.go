@@ -18,7 +18,7 @@ import (
 
 type recorder struct{ got []notify.Note }
 
-func (r *recorder) Notify(n notify.Note) error {
+func (r *recorder) Notify(_ context.Context, n notify.Note) error {
 	r.got = append(r.got, n)
 	return nil
 }
@@ -26,7 +26,7 @@ func (r *recorder) Notify(n notify.Note) error {
 func TestDesktopPassesTheNoteThrough(t *testing.T) {
 	rec := &recorder{}
 
-	err := desktop.New(rec).Deliver(channel.Note{Title: "feat", Message: "done", Pane: "%3", Mood: channel.MoodDone})
+	err := desktop.New(rec).Deliver(context.Background(), channel.Note{Title: "feat", Message: "done", Pane: "%3", Mood: channel.MoodDone})
 
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +58,10 @@ type flaky struct {
 	err error
 }
 
-func (f *flaky) Notify(n notify.Note) error {
+func (f *flaky) Notify(ctx context.Context, n notify.Note) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if f.err != nil {
 		return f.err
 	}
@@ -114,5 +117,24 @@ func TestTheDesktopConsumerDeliversBestEffort(t *testing.T) {
 	n.err = nil
 	if err := c.Deliver(ctx, requested(t, note, now)); err != nil || len(n.got) != 2 {
 		t.Errorf("after the failure, Deliver = %v and posted %d, want the next note posted", err, len(n.got))
+	}
+}
+
+// Deliver hands its context to the notifier, so the dispatcher's timeout
+// stops a post that hangs (7b.20 M3).
+func TestTheDesktopConsumerPassesItsContextOn(t *testing.T) {
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	n := &flaky{}
+	var logged []string
+	c := desktop.New(n).Consumer(func() time.Time { return now }, 30*time.Second, func(format string, args ...any) {
+		logged = append(logged, fmt.Sprintf(format, args...))
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Deliver(ctx, requested(t, channel.Note{Title: "feat", Pane: "%3"}, now)); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.got) != 0 || len(logged) != 1 || !strings.Contains(logged[0], "context canceled") {
+		t.Errorf("posted %v, logged %q; want nothing posted, the context's end logged", n.got, logged)
 	}
 }

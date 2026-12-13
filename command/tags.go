@@ -5,6 +5,7 @@ import (
 
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/session"
 	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
@@ -16,7 +17,7 @@ import (
 // here: a tag set before migration 16 holds a display id, and the rest of
 // command gets qids.
 const (
-	sessionTag = "@ws_session"
+	sessionTag = session.Tag
 	paneTag    = pane.Tag
 )
 

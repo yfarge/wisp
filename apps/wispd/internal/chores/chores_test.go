@@ -53,7 +53,7 @@ type notifier struct {
 	err   error
 }
 
-func (n *notifier) Notify(note gwnotify.Note) error {
+func (n *notifier) Notify(_ context.Context, note gwnotify.Note) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.err != nil {
@@ -216,7 +216,7 @@ func TestAChangeBackWithinTheDelayDeliversNothing(t *testing.T) {
 // the statuses still change, their notes are still scheduled and
 // requested, and the next note is tried as any is, and posted once the
 // desktop works again. No consumer is failing.
-func TestADesktopFailureRetriesWithoutBlockingStatus(t *testing.T) {
+func TestADesktopFailureIsLoggedOnceDroppedAndBlocksNothing(t *testing.T) {
 	f := newFixture(t)
 	f.n.failWith(errors.New("osascript: no"))
 	f.say(status.NeedsYou, t0)

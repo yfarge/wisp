@@ -4,6 +4,7 @@
 package notify
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,9 +29,9 @@ const (
 	MoodFailed   = "failed"
 )
 
-// Notifier posts notes.
+// Notifier posts notes. A post stops when ctx ends.
 type Notifier interface {
-	Notify(Note) error
+	Notify(ctx context.Context, n Note) error
 }
 
 // FromEnv picks the backend. WISP_NOTIFIER=off turns notifications off and
@@ -51,11 +52,11 @@ func FromEnv() Notifier {
 
 type off struct{}
 
-func (off) Notify(Note) error { return nil }
+func (off) Notify(context.Context, Note) error { return nil }
 
 type logFile string
 
-func (l logFile) Notify(n Note) (err error) {
+func (l logFile) Notify(_ context.Context, n Note) (err error) {
 	f, err := os.OpenFile(string(l), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -73,8 +74,9 @@ type macOS struct{}
 
 // Notify sends through wisp's own notifier app when it's installed (Wisp as
 // the icon, and a click jumps to the pane), else terminal-notifier, else
-// AppleScript, which can do neither.
-func (macOS) Notify(n Note) error {
+// AppleScript, which can do neither. Each stops when ctx ends, and once it
+// has, nothing more is tried.
+func (macOS) Notify(ctx context.Context, n Note) error {
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		tmuxPath = "tmux"
@@ -85,14 +87,17 @@ func (macOS) Notify(n Note) error {
 	}
 	terminal := os.Getenv("__CFBundleIdentifier")
 	if app := notifierApp(); app != "" {
-		if exec.Command(app, notifierAppArgs(n, tmuxPath, sock, terminal)...).Run() == nil {
+		if exec.CommandContext(ctx, app, notifierAppArgs(n, tmuxPath, sock, terminal)...).Run() == nil {
 			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err // given up on: no fallback after it
 		}
 	}
 	if tn, err := exec.LookPath("terminal-notifier"); err == nil {
-		return exec.Command(tn, terminalNotifierArgs(n, tmuxPath, sock, terminal)...).Run()
+		return exec.CommandContext(ctx, tn, terminalNotifierArgs(n, tmuxPath, sock, terminal)...).Run()
 	}
-	return exec.Command("osascript", "-e", appleScript(n)).Run()
+	return exec.CommandContext(ctx, "osascript", "-e", appleScript(n)).Run()
 }
 
 // notifierApp is the installed wisp notifier's executable (notifier/ in the

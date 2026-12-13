@@ -6,6 +6,7 @@ import (
 
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -106,5 +107,62 @@ func TestTheChecksConversationDoesntMakeALaterResumeStale(t *testing.T) {
 	}
 	if cmd != `["claude","--resume","B"]` {
 		t.Errorf("resume command = %q, want the /resume's: it isn't stale", cmd)
+	}
+}
+
+// A Claude the check finds in a pane of a wisp session that wisp never
+// tagged gets its status at once: the check tags the pane before it
+// corrects it, as a hook's report does (7b.20 M1).
+func TestTheCheckTagsAnUntaggedPaneItCorrects(t *testing.T) {
+	st := newStore(t)
+	untagged := feat1
+	untagged.WsPane = ""
+	var claimed []string
+	waiting := claude.Agent{PID: 500, Kind: "interactive", Status: "busy", WaitingFor: "sandbox request", SessionID: "A", Cwd: t.TempDir()}
+	Check{
+		Panes:  []tmux.Pane{untagged},
+		Agents: []claude.Agent{waiting}, AgentsOK: true, ReadAt: time.Now(),
+		Procs: []snapshot.Proc{{PID: 500, PPID: 100}},
+		Tag: func(tmuxPane, id string) (string, error) {
+			claimed = append(claimed, tmuxPane)
+			return string(featPane), nil
+		},
+	}.Run(st, time.Now())
+	if len(claimed) != 1 || claimed[0] != "%1" {
+		t.Errorf("tagged %q, want %%1 once", claimed)
+	}
+	p, err := status.Get(st, featPane)
+	if err != nil || p == nil || p.Status != status.NeedsYou {
+		t.Errorf("status = %+v, %v; want needs you on the first pass", p, err)
+	}
+}
+
+// What the check writes from a listing is as of the listing (ReadAt): a
+// SessionEnd that ran after Claude was listed, and reached wispd before
+// the check's write, isn't undone. Neither the correction nor LearnAgent
+// starts an agent in the pane (7b.20 M7).
+func TestTheCheckStartsNoAgentAfterAQuitItDidntSee(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		a    claude.Agent
+	}{
+		{"a correction", claude.Agent{PID: 500, Kind: "interactive", Status: "busy", WaitingFor: "sandbox request", SessionID: "A"}},
+		{"learning the agent", claude.Agent{PID: 500, Kind: "interactive", Status: "idle", SessionID: "A"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := newStore(t)
+			t0 := time.Now().Add(-time.Minute)
+			applyHook(t, st, Hook{Event: "SessionStart", Input: claude.Input{Source: "startup", SessionID: "A"}, At: t0})
+			applyHook(t, st, Hook{Event: "SessionEnd", Input: claude.Input{SessionID: "A"}, At: t0.Add(3 * time.Second)})
+			c.a.Cwd = t.TempDir()
+			Check{
+				Panes:  []tmux.Pane{feat1},
+				Agents: []claude.Agent{c.a}, AgentsOK: true, ReadAt: t0.Add(2 * time.Second),
+				Procs: []snapshot.Proc{{PID: 500, PPID: 100}},
+			}.Run(st, time.Now())
+			if got := open(t, st); got != "" {
+				t.Errorf("%%1's agent = %s, want none: Claude quit after it was listed", got)
+			}
+		})
 	}
 }

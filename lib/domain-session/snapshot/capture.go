@@ -7,26 +7,14 @@ import (
 
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
 
-// sessionTag is the tmux option wisp tags each session it makes with: its
-// task's id.
-const sessionTag = "@ws_session"
-
 // captureFormat is what Capture lists of each pane, its tags among them.
-const captureFormat = "#{session_name}\t#{" + sessionTag + "}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{window_active}\t" +
+const captureFormat = "#{session_name}\t#{" + session.Tag + "}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{window_active}\t" +
 	"#{pane_id}\t#{" + pane.Tag + "}\t#{pane_current_path}\t#{pane_pid}\t#{pane_active}\t#{session_activity}"
-
-// SetupWindow is the name of the window a repo's setup runs in: "setup",
-// or "<repo>:setup" in a task of several repos. Snapshots leave it out.
-const SetupWindow = "setup"
-
-// IsSetupWindow reports whether a window is a setup window.
-func IsSetupWindow(name string) bool {
-	return name == SetupWindow || strings.HasSuffix(name, ":"+SetupWindow)
-}
 
 // Capturer is what Capture reads tmux with and records panes through.
 type Capturer struct {
@@ -70,7 +58,7 @@ func (c Capturer) Capture(st *sqlite.Store, procs []Proc) {
 		}
 		sid, winID, winName, wsPane := p.WsSession, f[2], f[3], p.WsPane
 		live[qid.Qid(sid)] = true
-		if sid == "" || IsSetupWindow(winName) {
+		if sid == "" || pane.IsSetupWindow(winName) {
 			continue
 		}
 		if wsPane == "" {

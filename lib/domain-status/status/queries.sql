@@ -176,11 +176,14 @@ SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history
 WHERE setup_run_id = sqlc.arg(setup_run_id) AND pane_id = sqlc.arg(pane_id);
 
 -- When a status in a pane was last set, whoever held it; empty for never.
--- A change to none, which the check writes when Claude quit, doesn't
--- count: the agent's end says when it quit.
+-- The check's change to none, which it writes when it finds Claude gone,
+-- doesn't count: it is as of its own pass, and a SessionStart that ran
+-- after Claude was listed would look late. A hook's change to none (its
+-- SessionEnd) counts.
 -- name: LastChangeOfPane :one
 SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history
-WHERE pane_id = sqlc.arg(pane_id) AND COALESCE(to_status, '') != '';
+WHERE pane_id = sqlc.arg(pane_id)
+  AND NOT (COALESCE(to_status, '') = '' AND origin = 'check');
 
 -- A pane's history is its agent's, its setup run's, or the rows recorded in
 -- it: one query each, newest first.

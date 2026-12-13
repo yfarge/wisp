@@ -52,6 +52,8 @@ type Status struct {
 	// Wake asks the consumers for a pass: the check's changes are events.
 	Wake func()
 	once once
+	// runCheck runs the check; nil is report.Check.Run. Tests record it.
+	runCheck func(st *sqlite.Store, c report.Check, now time.Time)
 }
 
 // Pass runs the chore once: the check, then the snapshots, then the
@@ -65,20 +67,27 @@ func (s *Status) Pass(ctx context.Context) {
 	agents, aerr := s.ListAgents(actx)
 	cancel()
 	procs, _ := s.Procs() // none when ps fails
-	// A pane whose tags can't be read would look gone, and its agent end.
+	// A pane whose tags can't be read would look gone, and its agent end:
+	// no check then.
 	panes, err := report.LivePanes(s.Store.DB, s.ListPanes, s.SetPaneTag, logf)
 	s.once.result(s.Logf, "listing the panes", err)
 	if err == nil {
-		report.Check{
+		run := s.runCheck
+		if run == nil {
+			run = func(st *sqlite.Store, c report.Check, now time.Time) { c.Run(st, now) }
+		}
+		run(s.Store, report.Check{
 			Panes: panes, Agents: agents, AgentsOK: aerr == nil, ReadAt: readAt,
 			Procs: procs, StartTimes: s.StartTimes, Focused: s.Focused,
-			ProjectsDir: s.ProjectsDir, SetIcon: s.SetIcon, Logf: logf,
-		}.Run(s.Store, now)
+			ProjectsDir: s.ProjectsDir, Tag: s.ClaimPaneTag, SetIcon: s.SetIcon, Logf: logf,
+		}, now)
 	}
 	if s.Capture != nil {
 		s.Capture(s.Store, procs)
 	}
-	if panes, err = report.LivePanes(s.Store.DB, s.ListPanes, s.SetPaneTag, logf); err == nil {
+	panes, err = report.LivePanes(s.Store.DB, s.ListPanes, s.SetPaneTag, logf)
+	s.once.result(s.Logf, "listing the panes", err)
+	if err == nil {
 		live := map[string]tmux.Pane{}
 		for _, p := range panes {
 			live[p.ID] = p

@@ -958,6 +958,26 @@ func TestALateHookAfterTheAgentMovedPanesStartsNone(t *testing.T) {
 	}
 }
 
+// As above, with nothing between the held Stop and the quit: the quit's
+// own None, a hook's, still says the pane changed after the Stop, so the
+// Stop starts no agent there. Only the check's None rows don't count
+// (7b.20 I1).
+func TestALateHookBeforeTheQuitStartsNoneAfterTheAgentMoved(t *testing.T) {
+	f := newFixture(t)
+	id := f.startAgent(at(0), "startup")
+	f.hook("%1", "UserPromptSubmit", at(1), nil)
+	late := f.env("%1", "Stop", at(2), nil)
+	f.hook("%1", "SessionEnd", at(3), nil)
+	f.hook("%2", "SessionStart", at(4), map[string]any{"source": "resume"})
+	if f.open("%2") != id {
+		t.Fatalf("the resume didn't move the agent to %%2")
+	}
+	f.replay(late)
+	if got := f.open("%1"); got != "" {
+		t.Errorf("the late Stop started agent %s in %%1, which nothing will end", got)
+	}
+}
+
 // An envelope with no time is taken as of its arrival: it applies, and
 // isn't dropped as one too old to tell apart.
 func TestAnEnvelopeWithNoTimeAppliesAsOfItsArrival(t *testing.T) {

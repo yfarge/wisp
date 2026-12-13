@@ -321,10 +321,7 @@ func WantsRerun(s State, stale bool) bool {
 // a task, so each repo's runs side by side, and "setup" for a record from
 // the old layout, whose session may still be running from before migrate.
 func WindowName(repoName string, inTask bool) string {
-	if inTask {
-		return repoName + ":setup"
-	}
-	return "setup"
+	return pane.SetupWindowName(repoName, inTask)
 }
 
 // ErrRunning is Lock's answer when setup is already running.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -294,7 +295,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	// events it writes are handed to them rather than passed over as
 	// history. One that can't be placed is tried again; wispd doesn't
 	// start without them all placed, so it loses no event (7b.16 M1).
-	disp := consumer.NewDispatcher(st, append(opts.Consumers, noteConsumers(opts)...), opts.Now, opts.Logf)
+	disp := consumer.NewDispatcher(st, slices.Concat(opts.Consumers, noteConsumers(opts)), opts.Now, opts.Logf)
 	if err := place(ctx, disp); err != nil {
 		return err
 	}

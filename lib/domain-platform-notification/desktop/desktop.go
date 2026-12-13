@@ -20,9 +20,9 @@ type Desktop struct{ n notify.Notifier }
 // New returns a Desktop that posts through n.
 func New(n notify.Notifier) Desktop { return Desktop{n: n} }
 
-// Deliver posts the note unchanged.
-func (d Desktop) Deliver(n channel.Note) error {
-	return d.n.Notify(notify.Note{Title: n.Title, Message: n.Message, Pane: n.Pane, Mood: n.Mood})
+// Deliver posts the note unchanged, stopping when ctx ends.
+func (d Desktop) Deliver(ctx context.Context, n channel.Note) error {
+	return d.n.Notify(ctx, notify.Note{Title: n.Title, Message: n.Message, Pane: n.Pane, Mood: n.Mood})
 }
 
 // Consumer is the desktop consumer: it posts each notification.requested
@@ -37,13 +37,13 @@ func (d Desktop) Consumer(now func() time.Time, late time.Duration, logf func(fo
 	return consumer.Consumer{
 		Name:  ConsumerName,
 		Types: []string{channel.Requested},
-		Deliver: func(_ context.Context, e log.Envelope) error {
+		Deliver: func(ctx context.Context, e log.Envelope) error {
 			if now().Sub(e.ProducedAt) > late {
 				return nil
 			}
 			n, err := channel.NoteOf(e)
 			if err == nil {
-				err = d.Deliver(n)
+				err = d.Deliver(ctx, n)
 			}
 			mu.Lock()
 			defer mu.Unlock()

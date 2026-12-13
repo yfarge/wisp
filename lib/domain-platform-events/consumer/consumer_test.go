@@ -652,3 +652,27 @@ func TestAHangingDeliveryBlocksNeitherTheOthersNorShutdown(t *testing.T) {
 		t.Fatal("RunEvery didn't return while a Deliver hung")
 	}
 }
+
+// A Deliver that stops when its timeout ends, and says how it went, is
+// taken at its word: a best-effort consumer that gives up on a note
+// returns nil, and its place moves on rather than retrying the note.
+func TestADeliveryThatStopsAtItsTimeoutIsTakenAtItsWord(t *testing.T) {
+	st := openStore(t)
+	d := NewDispatcher(st, []Consumer{
+		{Name: "gives-up", Types: []string{typeA}, Timeout: 50 * time.Millisecond, Deliver: func(ctx context.Context, _ log.Envelope) error {
+			<-ctx.Done()
+			return nil // best effort: it gave up on this one
+		}},
+	}, (&clock{t: t0}).now, (&logs{}).logf)
+	if err := d.PlaceNew(); err != nil {
+		t.Fatal(err)
+	}
+	seq := add(t, st, typeA, "x")
+	d.Pass(context.Background())
+	if f := d.Failing(); len(f) != 0 {
+		t.Errorf("Failing = %+v, want none", f)
+	}
+	if got, _ := place(t, st, "gives-up"); got != seq {
+		t.Errorf("place = %d, want %d", got, seq)
+	}
+}

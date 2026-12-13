@@ -275,9 +275,15 @@ func (d *Dispatcher) hand(ctx context.Context, s *state, e log.Envelope) error {
 	return tx.Commit()
 }
 
-// deliver runs c's Deliver on e within its timeout. It doesn't wait for a
-// Deliver that ignores its context past the timeout, or past ctx's end:
-// that one is left to finish on its own.
+// deliverGrace is how long deliver waits, once a Deliver's context has
+// ended, for it to stop and say how it went.
+const deliverGrace = time.Second
+
+// deliver runs c's Deliver on e within its timeout. A Deliver that stops
+// when its context ends is taken at its word, within deliverGrace: a
+// best-effort one may give up on an event and return nil. It doesn't wait
+// longer for one that ignores its context: that one is left to finish on
+// its own, and the event fails.
 func deliver(ctx context.Context, c Consumer, e log.Envelope) error {
 	limit := c.Timeout
 	if limit <= 0 {
@@ -291,11 +297,16 @@ func deliver(ctx context.Context, c Consumer, e log.Envelope) error {
 	case err := <-done:
 		return err
 	case <-dctx.Done():
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fmt.Errorf("delivering took longer than %s", limit)
 	}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(deliverGrace):
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return fmt.Errorf("delivering took longer than %s", limit)
 }
 
 // save stores s's place as e, in q. The caller moves s.seq once that
