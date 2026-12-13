@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"wisp/config"
@@ -374,8 +376,8 @@ func RunHook(args []string) error {
 // compaction, a resume) or a new one. A subagent's SessionStart isn't the
 // pane's agent's. A Claude wisp agent started holds the token of the
 // agent wispd started for it: while that is the pane's open agent, it
-// goes on, whatever Claude's source. It gives the pane it recorded the
-// agent of, and whether it recorded one.
+// goes on, whatever Claude's source, and startClaude keeps it. It gives
+// the pane whose agent it recorded or kept, and whether it did.
 func startClaude(st *sqlite.Store, target string, in claude.Input) (pane.ID, bool) {
 	if in.AgentType != "" {
 		return "", false
@@ -385,27 +387,33 @@ func startClaude(st *sqlite.Store, target string, in claude.Input) (pane.ID, boo
 		return "", false
 	}
 	if heldByToken(st, pane.ID(p.WsPane)) {
-		return "", false
+		return pane.ID(p.WsPane), true
 	}
 	_, err = agent.Start(st, pane.ID(p.WsPane), qid.Qid(p.WsSession), "claude", in.Source, in.SessionID)
 	logErr("starting the agent of "+p.WsPane, err)
 	return pane.ID(p.WsPane), err == nil
 }
 
-// tokenForClaude gives a Claude you started yourself, whose SessionStart
-// has just recorded its pane's agent, that agent's token in Claude's env
-// file ($CLAUDE_ENV_FILE), which Claude Code sources for its Bash tool
-// only, so the token never reaches the pane's shell (writeClaudeToken).
-// own asks wispd for it. A Claude that holds a token already (WISP_AGENT:
-// wisp agent started it) asks for none: /own refuses a caller that sends
-// one. With no answer, Claude has no token, and the parent check still
-// finds it. Why goes to hook.log, except a 409: the pane's agent holds a
-// token already, which a /clear that gets a new env file meets, and that
-// token stays the agent's. The token never goes to hook.log.
+// tokenForClaude leaves Claude's env file ($CLAUDE_ENV_FILE), which
+// Claude Code sources for its Bash tool only, exporting only tokens that
+// hold for the pane's open agent, whose SessionStart has just recorded or
+// kept it (writeClaudeToken). A Claude you started yourself gets that
+// agent's token there, so the token never reaches the pane's shell; own
+// asks wispd for it. A Claude that holds a token already (WISP_AGENT:
+// wisp agent started it) asks for none, as /own refuses a caller that
+// sends one, but its file still loses every dead line: Claude's Bash
+// would source a dead token over the one it holds. With no answer,
+// Claude has no token, and the parent check still finds it. Why goes to
+// hook.log, except a 409: the pane's agent holds a token already, which
+// a /clear that gets a new env file meets, and that token stays the
+// agent's. The token never goes to hook.log.
 func tokenForClaude(getenv func(string) string, holds func(tok string) bool, own func() (string, error)) {
 	file := getenv("CLAUDE_ENV_FILE")
-	if file == "" || getenv(actor.EnvToken) != "" {
+	if file == "" {
 		return
+	}
+	if getenv(actor.EnvToken) != "" {
+		own = nil
 	}
 	err := writeClaudeToken(file, holds, own)
 	if we := (*wire.Error)(nil); !errors.As(err, &we) || we.Code != string(errs.Conflict) {
@@ -447,37 +455,37 @@ func tokenHolds(st *sqlite.Store, paneID pane.ID, tok string) bool {
 // token with.
 const claudeTokenLine = "export " + actor.EnvToken + "="
 
-// writeClaudeToken leaves Claude's env file exporting one token that
-// works, or none. When the file's last WISP_AGENT line holds a token that
-// holds (the pane's open agent's), it changes nothing and doesn't ask
-// own. Otherwise it removes every WISP_AGENT line, so a dead token never
+// writeClaudeToken leaves Claude's env file exporting only tokens that
+// hold (the pane's open agent's), and one when own gives one. It removes
+// every WISP_AGENT line whose token doesn't hold, so a dead token never
 // outlives its agent: a token that matches nothing makes Claude an agent
-// with no task, where no token leaves the parent check to decide. Then it
+// with no task, where no token leaves the parent check to decide. When a
+// line that holds is left, or own is nil, it asks nothing. Otherwise it
 // appends export WISP_AGENT=<token> with the token own gives; when own
 // fails, or gives an answer that isn't a token, the file keeps none. The
-// file is 0600 before the token goes in, whoever made it. Its errors
-// never hold the token.
+// file is 0600 before the token goes in, whoever made it. A symlinked
+// file is left alone. Its errors never hold the token.
 func writeClaudeToken(file string, holds func(tok string) bool, own func() (string, error)) error {
-	have, err := os.ReadFile(file)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	have, err := readEnvFile(file)
+	if err != nil {
 		return err
 	}
-	var kept strings.Builder
-	last, found := "", false
-	for _, line := range strings.SplitAfter(string(have), "\n") {
-		if tok, ok := strings.CutPrefix(strings.TrimSpace(line), claudeTokenLine); ok {
-			last, found = tok, true
-			continue
+	dead, held, anyDead := map[string]bool{}, false, false
+	for _, line := range strings.SplitAfter(have, "\n") {
+		if tok, ok := tokenOfLine(line); ok {
+			if _, seen := dead[tok]; !seen {
+				dead[tok] = !holds(tok)
+			}
+			held, anyDead = held || !dead[tok], anyDead || dead[tok]
 		}
-		kept.WriteString(line)
 	}
-	if found && holds(last) {
-		return nil
-	}
-	if found {
-		if err := replaceFile(file, kept.String()); err != nil {
+	if anyDead {
+		if err := replaceFile(file, func(text string) string { return withoutTokens(text, dead) }); err != nil {
 			return err
 		}
+	}
+	if held || own == nil {
+		return nil
 	}
 	tok, err := own()
 	if err != nil {
@@ -489,15 +497,69 @@ func writeClaudeToken(file string, holds func(tok string) bool, own func() (stri
 	return appendLine(file, claudeTokenLine+tok+"\n")
 }
 
-// replaceFile makes file hold text, at once: a 0600 file in the same
-// folder, renamed over it.
-func replaceFile(file, text string) error {
+// tokenOfLine is the token a line of Claude's env file exports as
+// WISP_AGENT, and whether it exports one.
+func tokenOfLine(line string) (string, bool) {
+	return strings.CutPrefix(strings.TrimSpace(line), claudeTokenLine)
+}
+
+// withoutTokens is text without the WISP_AGENT lines whose token dead
+// marks. A token it doesn't know was appended since it was read, by
+// another SessionStart, which writes only a token wispd just gave: it
+// stays.
+func withoutTokens(text string, dead map[string]bool) string {
+	var kept strings.Builder
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if tok, ok := tokenOfLine(line); ok && dead[tok] {
+			continue
+		}
+		kept.WriteString(line)
+	}
+	return kept.String()
+}
+
+// readEnvFile is Claude's env file's text, "" when there is none yet. It
+// doesn't follow a symlink (envFileErr).
+func readEnvFile(file string) (string, error) {
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", envFileErr(err)
+	}
+	b, err := io.ReadAll(f)
+	return string(b), errors.Join(err, f.Close())
+}
+
+// envFileErr says why Claude's env file couldn't be opened: for a symlink,
+// that wisp leaves it alone. Whoever can plant the link can read the
+// token anyway, but wisp doesn't chmod or write a file it didn't mean to.
+func envFileErr(err error) error {
+	if errors.Is(err, syscall.ELOOP) {
+		return fmt.Errorf("leaving Claude's env file alone, as it is a symlink: %w", err)
+	}
+	return err
+}
+
+// replaceFile makes file hold edit of its text, at once: a 0600 file in
+// the same folder, renamed over it. It reads the file only once the new
+// one is ready to take the text, and renames it straight after, so a line
+// another hook appends between the read and the rename, which is lost,
+// has as short a window as it can without a lock.
+func replaceFile(file string, edit func(text string) string) error {
 	tmp, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+".*")
 	if err != nil {
 		return err
 	}
-	_, err = tmp.WriteString(text)
-	if err = errors.Join(err, tmp.Chmod(0o600), tmp.Close()); err == nil {
+	err = tmp.Chmod(0o600)
+	if err == nil {
+		var text string
+		if text, err = readEnvFile(file); err == nil {
+			_, err = tmp.WriteString(edit(text))
+		}
+	}
+	if err = errors.Join(err, tmp.Close()); err == nil {
 		err = os.Rename(tmp.Name(), file)
 	}
 	if err != nil {
@@ -508,11 +570,12 @@ func replaceFile(file, text string) error {
 
 // appendLine appends line to file, which it makes 0600 first, in one
 // write. When the file doesn't end in a newline as it is written, one
-// goes first, so the line never joins the one before it.
+// goes first, so the line never joins the one before it. It doesn't
+// follow a symlink.
 func appendLine(file, line string) error {
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return err
+		return envFileErr(err)
 	}
 	err = f.Chmod(0o600)
 	if err == nil {

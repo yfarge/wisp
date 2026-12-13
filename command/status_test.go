@@ -394,11 +394,12 @@ func TestSetResumeOutsideTmuxDoesntSuggestAFlagItLacks(t *testing.T) {
 	}
 }
 
-// inPane runs wisp as a program in the pane would, with its $TMUX_PANE.
+// inPane runs wisp as a program in the pane would, with its $TMUX and
+// $TMUX_PANE.
 func (s *sandbox) inPane(pane string, args ...string) {
 	s.t.Helper()
 	cmd := exec.Command(s.bin, args...)
-	cmd.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
+	cmd.Env = append(append([]string{}, s.env...), s.paneEnv(pane)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		s.t.Fatalf("wisp %v: %v\n%s", args, err, out)
 	}
@@ -1066,7 +1067,8 @@ func TestWriteClaudeTokenKeepsOnlyATokenThatWorks(t *testing.T) {
 		{name: "a file Claude made 0644", before: "export A=1\n", mode: 0o644, answer: tok, asks: true, after: "export A=1\nexport WISP_AGENT=" + tok + "\n"},
 		{name: "a token that holds", before: "export A=1\nexport WISP_AGENT=" + holding + "\n", asks: false, after: "export A=1\nexport WISP_AGENT=" + holding + "\n"},
 		{name: "a dead token", before: "export A=1\nexport WISP_AGENT=" + dead + "\nexport B=2\n", answer: tok, asks: true, after: "export A=1\nexport B=2\nexport WISP_AGENT=" + tok + "\n"},
-		{name: "a dead token after one that holds", before: "export WISP_AGENT=" + holding + "\nexport WISP_AGENT=" + dead + "\n", answer: tok, asks: true, after: "export WISP_AGENT=" + tok + "\n"},
+		{name: "a dead token after one that holds", before: "export WISP_AGENT=" + holding + "\nexport WISP_AGENT=" + dead + "\n", asks: false, after: "export WISP_AGENT=" + holding + "\n"},
+		{name: "a dead token before one that holds", before: "export WISP_AGENT=" + dead + "\nexport A=1\nexport WISP_AGENT=" + holding + "\n", asks: false, after: "export A=1\nexport WISP_AGENT=" + holding + "\n"},
 		{name: "a dead token and a 409", before: "export A=1\nexport WISP_AGENT=" + dead + "\n", answerErr: conflict, asks: true, after: "export A=1\n", fails: true},
 		{name: "a dead token and wispd down", before: "export WISP_AGENT=" + dead + "\nexport A=1", answerErr: errors.New("dial unix wispd.sock: connect: no such file or directory"), asks: true, after: "export A=1", fails: true},
 		{name: "wispd fails", before: "export A=1\n", answerErr: conflict, asks: true, after: "export A=1\n", fails: true},
@@ -1112,30 +1114,46 @@ func TestWriteClaudeTokenKeepsOnlyATokenThatWorks(t *testing.T) {
 
 // tokenForClaude asks nothing for a Claude that holds a token already
 // (WISP_AGENT: /own refuses a caller that sends one), or that has no env
-// file. It logs why Claude has no token, except a 409: the pane's agent
-// holds one already, which a /clear with a new env file meets.
+// file. A wrapped Claude's env file still loses each line whose token
+// doesn't hold, and keeps one that does: its own token, sourced by
+// Claude's Bash, is then the one that works. It logs why Claude has no
+// token, except a 409: the pane's agent holds one already, which a
+// /clear with a new env file meets.
 func TestTokenForClaudeAsksOnlyWithoutATokenAndLogsNoConflict(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	file := filepath.Join(t.TempDir(), "claude-env.sh")
-	const dead = "export WISP_AGENT=wa1.dead.token\n"
-	if err := os.WriteFile(file, []byte(dead), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	never := func(string) bool { return false }
-	for name, env := range map[string]map[string]string{
-		"a Claude holding a token": {"CLAUDE_ENV_FILE": file, actor.EnvToken: "wa1.its.own"},
-		"no env file":              {},
+	const own, dead = "wa1.its.own", "wa1.dead.token"
+	holdsOwn := func(tok string) bool { return tok == own }
+	for _, c := range []struct {
+		name, hookToken, before, after string
+	}{
+		{"a Claude holding a token, with no line", own, "export A=1\n", "export A=1\n"},
+		{"a Claude holding a token, with its own line", own, "export A=1\nexport WISP_AGENT=" + own + "\n", "export A=1\nexport WISP_AGENT=" + own + "\n"},
+		{"a Claude holding a token, with a dead line", own, "export WISP_AGENT=" + dead + "\nexport A=1\n", "export A=1\n"},
+		{"a Claude holding a token, with its own line and a dead one", own, "export WISP_AGENT=" + own + "\nexport WISP_AGENT=" + dead + "\n", "export WISP_AGENT=" + own + "\n"},
+		{"a Claude holding a dead token", dead, "export WISP_AGENT=" + dead + "\nexport A=1\n", "export A=1\n"},
 	} {
+		file := filepath.Join(t.TempDir(), "claude-env.sh")
+		if err := os.WriteFile(file, []byte(c.before), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{"CLAUDE_ENV_FILE": file, actor.EnvToken: c.hookToken}
 		asked := false
-		tokenForClaude(func(k string) string { return env[k] }, never, func() (string, error) { asked = true; return "", nil })
+		tokenForClaude(func(k string) string { return env[k] }, holdsOwn, func() (string, error) { asked = true; return "", nil })
 		if asked {
-			t.Errorf("%s: wispd was asked", name)
+			t.Errorf("%s: wispd was asked", c.name)
 		}
-		if b, _ := os.ReadFile(file); string(b) != dead {
-			t.Errorf("%s: Claude's env file is %q, want it as it was", name, b)
+		if b, _ := os.ReadFile(file); string(b) != c.after {
+			t.Errorf("%s: Claude's env file is %q, want %q", c.name, b, c.after)
 		}
+	}
+	asked := false
+	tokenForClaude(func(string) string { return "" }, holdsOwn, func() (string, error) { asked = true; return "", nil })
+	if asked {
+		t.Error("no env file: wispd was asked")
 	}
 
+	file := filepath.Join(t.TempDir(), "claude-env.sh")
+	never := func(string) bool { return false }
 	env := map[string]string{"CLAUDE_ENV_FILE": file}
 	tokenForClaude(func(k string) string { return env[k] }, never, func() (string, error) {
 		return "", &wire.Error{Code: string(errs.Conflict), Message: "agent x already holds a token"}
@@ -1149,4 +1167,55 @@ func TestTokenForClaudeAsksOnlyWithoutATokenAndLogsNoConflict(t *testing.T) {
 	if b, _ := os.ReadFile(hookLog()); !strings.Contains(string(b), "giving Claude its wisp token: not_found: ") {
 		t.Errorf("hook.log = %q, want why Claude has no token", b)
 	}
+}
+
+// A symlinked env file is left alone: wisp doesn't read it, rewrite it,
+// append to it or change its target's mode. hook.log says why, without
+// the token.
+func TestASymlinkedClaudeEnvFileIsLeftAlone(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "elsewhere.sh"), filepath.Join(dir, "claude-env.sh")
+	const was = "export A=1\nexport WISP_AGENT=wa1.dead.token\n"
+	if err := os.WriteFile(target, []byte(was), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o644); err != nil { // past the umask
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := func(what string) {
+		t.Helper()
+		if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("%s: Claude's env file is %v (%v), want the symlink left", what, fi.Mode(), err)
+		}
+		if b, _ := os.ReadFile(target); string(b) != was {
+			t.Errorf("%s: the link's target holds %q, want %q", what, b, was)
+		}
+		if fi, err := os.Stat(target); err != nil || fi.Mode().Perm() != 0o644 {
+			t.Errorf("%s: the link's target is %v (%v), want 0644", what, fi.Mode().Perm(), err)
+		}
+	}
+
+	env := map[string]string{"CLAUDE_ENV_FILE": link}
+	asked := false
+	tokenForClaude(func(k string) string { return env[k] }, func(string) bool { return false }, func() (string, error) { asked = true; return tok, nil })
+	unchanged("SessionStart")
+	if asked {
+		t.Error("wispd was asked for a token for a symlinked env file")
+	}
+	if b, _ := os.ReadFile(hookLog()); !strings.Contains(string(b), "giving Claude its wisp token: ") || !strings.Contains(string(b), "symlink") || strings.Contains(string(b), tok) {
+		t.Errorf("hook.log = %q, want why Claude has no token, without the token", b)
+	}
+
+	if err := appendLine(link, "export WISP_AGENT="+tok+"\n"); err == nil || strings.Contains(err.Error(), tok) {
+		t.Errorf("appendLine to a symlink = %v, want an error without the token", err)
+	}
+	unchanged("appendLine")
 }

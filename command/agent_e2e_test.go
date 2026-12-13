@@ -864,6 +864,43 @@ func TestAResumedAgentGetsANewTokenAtSessionStart(t *testing.T) {
 	}
 }
 
+// A Claude wisp agent started holds its token in its environment, but
+// Claude's Bash sources its env file over it. When that file still
+// exports an earlier agent's token, as a conversation started before the
+// upgrade and resumed after it leaves, the wrapped Claude's SessionStart
+// removes the dead line and asks wispd for nothing, so Claude's Bash has
+// the live token.
+func TestAWrappedSessionStartRemovesADeadTokenFromClaudesEnvFile(t *testing.T) {
+	s, pane := inAgentPane(t)
+	s.startWispd() // the hook is typed into the pane (F23)
+	envFile := s.path("claude-env.sh")
+	s.write("claude-env.sh", "export A=1\n")
+	if out, err := s.sessionStartIn(pane, envFile, `"session_id":"A","source":"startup"`); err != nil {
+		t.Fatalf("SessionStart of A: %v\n%s", err, out)
+	}
+	dead := s.paneToken(oneToken(t, envFile), pane)
+
+	// The resume is wrapped: wisp agent starts the pane's next agent, so
+	// A's token dies, and runs Claude with the new one.
+	s.write("resume.json", `{"session_id":"A","source":"resume","transcript_path":"`+s.path("c.jsonl")+`","cwd":"`+s.path("worktrees/feat/backend")+`"}`)
+	out := s.path("out")
+	script := "env " + agentEnv + " CLAUDE_ENV_FILE=" + shellQuote(envFile) + " " + shellQuote(s.bin) + " hook claude SessionStart < " + shellQuote(s.path("resume.json")) +
+		" && . " + shellQuote(envFile) + ` && printf %s "$WISP_AGENT" > ` + shellQuote(out)
+	if stderr := s.wrapped(pane, script); stderr != "" {
+		t.Errorf("wisp agent wrote to stderr:\n%s", stderr)
+	}
+	if b, _ := os.ReadFile(envFile); string(b) != "export A=1\n" {
+		t.Errorf("Claude's env file is %q, want its dead line gone and no other", b)
+	}
+	live := s.tokenIn(out, pane) // Claude's Bash, having sourced its env file
+	if live == dead {
+		t.Fatal("the wrapped Claude's token is A's")
+	}
+	if a := s.decideToken(dead); a.Kind != actor.Agent || a.AgentID != "" || a.TaskID != "" {
+		t.Errorf("A's token decides %+v, want an agent with no task", a)
+	}
+}
+
 // A command whose program wisp agent can't find, such as a function the
 // user's shell defines, still runs: through $SHELL -c, without a token,
 // and wisp agent says why.

@@ -140,13 +140,21 @@ func TestWispRemindsTheAgentToNameItsConversation(t *testing.T) {
 	}
 }
 
-// asUserIn runs wisp as you would in the pane, with its $TMUX_PANE.
+// paneEnv is what tmux puts in the environment of a process in pane:
+// $TMUX, naming the sandbox's server, and $TMUX_PANE.
+func (s *sandbox) paneEnv(pane string) []string {
+	s.t.Helper()
+	return []string{"TMUX=" + s.tmux("display-message", "-p", "#{socket_path}") + ",1,0", "TMUX_PANE=" + pane}
+}
+
+// asUserIn runs wisp as you would in the pane, with its $TMUX and
+// $TMUX_PANE.
 func (s *sandbox) asUserIn(pane string, args ...string) (string, error) {
 	s.t.Helper()
 	s.startWispd()
 	cmd := exec.Command(s.bin, args...)
 	cmd.Dir = s.home
-	cmd.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
+	cmd.Env = append(append([]string{}, s.env...), s.paneEnv(pane)...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -176,5 +184,20 @@ func TestTitleOutsideAnAgentsPane(t *testing.T) {
 	other := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", s.pane("feat", "backend:terminal"))
 	if out, err := s.asUserIn(other, "title", "Mine"); err == nil || !strings.Contains(out, want) {
 		t.Errorf("you, in a pane with no agent: %v\n%s", err, out)
+	}
+}
+
+// A pane whose open agent has no conversation yet has none to name, and
+// wisp title says that, not that the pane has no agent.
+func TestTitleBeforeTheAgentsFirstConversation(t *testing.T) {
+	s, pane := inAgentPane(t)
+	s.startWispd()
+	s.wrapped(pane, "true") // wisp agent starts the pane's agent; Claude hasn't started a conversation
+	if s.agentColumn(pane, "id") == "" {
+		t.Fatal("wisp agent started no agent in the pane")
+	}
+	want := "wisp title names the conversation of this pane's agent, which has none yet"
+	if out, err := s.asUserIn(pane, "title", "Mine"); err == nil || !strings.Contains(out, want) {
+		t.Errorf("wisp title before the agent's first conversation: %v\n%s", err, out)
 	}
 }

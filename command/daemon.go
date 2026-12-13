@@ -100,7 +100,7 @@ func loadDaemonSetup() (daemonSetup, error) {
 // install or uninstall, and reports whether it did: the policy file's
 // daemon/install covers both. The kind is enough, so it asks before the
 // store is open.
-func refuseDaemon(what string, stderr io.Writer) bool {
+func refuseDaemon(stderr io.Writer) bool {
 	err := refuseAgent(caller(), "daemon", "install", policycheck.Facts{})
 	if err == nil {
 		return false
@@ -135,7 +135,7 @@ func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer,
 		}
 		dryRun = true
 	}
-	if !dryRun && refuseDaemon("install", stderr) {
+	if !dryRun && refuseDaemon(stderr) {
 		return 1
 	}
 	if !dryRun {
@@ -230,7 +230,7 @@ func daemonUninstall(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: wisp daemon uninstall")
 		return 1
 	}
-	if refuseDaemon("uninstall", stderr) {
+	if refuseDaemon(stderr) {
 		return 1
 	}
 	s, err := loadDaemonSetup()

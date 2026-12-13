@@ -38,7 +38,7 @@ func RunTitle(args []string) error {
 	}
 	if err := conversation.AskTitle(st, pane.ID(paneID), title); err != nil {
 		if errors.Is(err, conversation.ErrNoConversation) {
-			return notAnAgentsPane
+			return errs.New(errs.NotFound, "wisp title names the conversation of this pane's agent, which has none yet")
 		}
 		return err
 	}

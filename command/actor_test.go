@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,10 +70,17 @@ func taskNamed(t *testing.T, st *sqlite.Store, name string) string {
 const actingPID = 100
 
 // fakeProcesses stands in for ps and tmux: this process's parent is
-// actingPID, a shell, and tmux lists panes, or fails with err. It forgets
-// the caller decided before and after.
+// actingPID, a shell, and tmux lists panes, or fails with err, on
+// fakeSocket's server unless a pane names another. It forgets the caller
+// decided before and after.
 func fakeProcesses(t *testing.T, panes []tmux.Pane, err error) {
 	t.Helper()
+	panes = slices.Clone(panes)
+	for i := range panes {
+		if panes[i].Socket == "" {
+			panes[i].Socket = fakeSocket
+		}
+	}
 	fakeProcessTable(t, []snapshot.Proc{{PID: os.Getpid(), PPID: actingPID, Args: "wisp"}, {PID: actingPID, PPID: 1, Args: "-zsh"}}, nil)
 	oldPanes := listPanes
 	listPanes = func() ([]tmux.Pane, error) { return panes, err }
@@ -89,9 +97,25 @@ func fakeProcessTable(t *testing.T, procs []snapshot.Proc, err error) {
 	t.Cleanup(func() { readProcesses = old; forgetActor() })
 }
 
+// fakeSocket is the tmux server fake panes are listed on, and fakeTMUX
+// the $TMUX of a process inside it.
+const (
+	fakeSocket = "/tmp/wisp-test/tmux"
+	fakeTMUX   = fakeSocket + ",100,0"
+)
+
+// inTmuxPane makes this process one typed into tmux pane, on fakeSocket's
+// server: $TMUX and $TMUX_PANE, as tmux sets them.
+func inTmuxPane(t *testing.T, pane string) {
+	t.Helper()
+	t.Setenv("TMUX", fakeTMUX)
+	t.Setenv("TMUX_PANE", pane)
+}
+
 // The user's task and pane are $TMUX_PANE's, as tmux lists its tags.
 // CLAUDECODE plays no part: Claude Code sets it in the shells it runs, and
-// alone it is no agent.
+// alone it is no agent. A $TMUX_PANE without $TMUX is a stale copy, as the
+// client and wispd take it: it names no pane.
 func TestCurrentActor(t *testing.T) {
 	st := actorStore(t)
 	other := taskNamed(t, st, "other")
@@ -101,19 +125,21 @@ func TestCurrentActor(t *testing.T) {
 		{ID: "%9", PID: 400},
 	}, nil)
 	for _, c := range []struct {
-		name, tmuxPane, claudecode string
-		want                       actor.Actor
+		name, tmux, tmuxPane, claudecode string
+		want                             actor.Actor
 	}{
-		{"you in a wisp pane", "%5", "", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
-		{"you outside tmux", "", "", actor.Actor{Kind: "user"}},
-		{"a pane outside wisp", "%9", "", actor.Actor{Kind: "user"}},
-		{"a pane tmux doesn't list", "%8", "", actor.Actor{Kind: "user"}},
-		{"a pane tagged before migration 16", "%7", "", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
-		{"CLAUDECODE alone", "%5", "1", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
+		{"you in a wisp pane", fakeTMUX, "%5", "", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
+		{"you outside tmux", "", "", "", actor.Actor{Kind: "user"}},
+		{"a TMUX_PANE without TMUX", "", "%5", "", actor.Actor{Kind: "user"}},
+		{"a pane outside wisp", fakeTMUX, "%9", "", actor.Actor{Kind: "user"}},
+		{"a pane tmux doesn't list", fakeTMUX, "%8", "", actor.Actor{Kind: "user"}},
+		{"a pane tagged before migration 16", fakeTMUX, "%7", "", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
+		{"CLAUDECODE alone", fakeTMUX, "%5", "1", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			forgetActor()
 			t.Setenv("CLAUDECODE", c.claudecode)
+			t.Setenv("TMUX", c.tmux)
 			t.Setenv("TMUX_PANE", c.tmuxPane)
 			if got := currentActor(st); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
@@ -190,7 +216,7 @@ func TestAClaudeParentInThePaneIsAnAgent(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			fakeProcesses(t, panes, nil)
 			fakeProcessTable(t, c.procs, nil)
-			t.Setenv("TMUX_PANE", "%5") // where you typed it
+			inTmuxPane(t, "%5") // where you typed it
 			if got := currentActor(st); got.Kind != c.want || got.TaskID != other {
 				t.Errorf("currentActor() = %+v, want a %s in other's pane", got, c.want)
 			}
@@ -275,7 +301,7 @@ func TestTwoDecisionsReadPsAndTmuxOnce(t *testing.T) {
 	listed, read := listPanes, readProcesses
 	listPanes = func() ([]tmux.Pane, error) { lists++; return listed() }
 	readProcesses = func() ([]snapshot.Proc, error) { reads++; return read() }
-	t.Setenv("TMUX_PANE", "%5")
+	inTmuxPane(t, "%5")
 	if k := caller().Kind; k != actor.User {
 		t.Fatalf("caller().Kind = %s, want user", k)
 	}
@@ -314,7 +340,7 @@ func TestActorTaskIsThePanesSessionName(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: 200, WsPane: fakePane(1), WsSession: other}}, nil)
-	t.Setenv("TMUX_PANE", "%5")
+	inTmuxPane(t, "%5")
 	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", TaskID: other, Pane: fakePane(1)}); !reflect.DeepEqual(got, want) {
 		t.Errorf("currentActor() = %+v, want %+v", got, want)
 	}

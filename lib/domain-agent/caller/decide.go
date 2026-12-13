@@ -160,9 +160,9 @@ func recognised(args []string) bool {
 
 // hinted is the pane TmuxPane names, when it is a pane of the server
 // panes lists: nil otherwise. A hint that names its server (TmuxSocket)
-// counts only for a pane listed with that socket; one that doesn't (the
-// CLI's $TMUX_PANE without $TMUX) counts for the pane of that id. wispd's
-// edge drops a hint that names no server.
+// counts only for a pane listed with that socket; one that doesn't counts
+// for the pane of that id. The CLI and wispd's edge both drop a hint that
+// names no server ($TMUX_PANE without $TMUX).
 func hinted(e Evidence, panes []tmux.Pane) *tmux.Pane {
 	if e.TmuxPane == "" {
 		return nil

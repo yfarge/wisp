@@ -128,16 +128,22 @@ func evidenceKey() string {
 }
 
 // evidence is what this process knows about itself for caller.Decide. It
-// reads ps and tmux when Decide first asks, and only then.
+// reads ps and tmux when Decide first asks, and only then. $TMUX_PANE is
+// a hint only inside tmux: without $TMUX it is a stale copy, as the
+// client and wispd take it too.
 func evidence() agentcaller.Evidence {
 	socket, _, _ := strings.Cut(os.Getenv("TMUX"), ",")
+	hint := os.Getenv("TMUX_PANE")
+	if socket == "" {
+		hint = ""
+	}
 	return agentcaller.Evidence{
 		Self:       os.Getpid(),
 		Procs:      readOnce(readProcesses),
 		Panes:      readOnce(listPanes),
 		Token:      agentcaller.ClaimOf(os.Getenv(actor.EnvToken)),
 		AIAgent:    os.Getenv(actor.EnvAIAgent) != "",
-		TmuxPane:   os.Getenv("TMUX_PANE"),
+		TmuxPane:   hint,
 		TmuxSocket: socket,
 	}
 }
