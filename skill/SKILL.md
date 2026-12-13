@@ -65,7 +65,11 @@ wisp title "<name>"
 - **When**: in your first turn, once you know what the conversation is for, and whenever that changes, such as the user moving you to new work or the task's goal changing. Not every turn.
 - **wisp reminds you** with the user's first message, and again after the task's goal changes, with the name it has now. Rename if it doesn't fit; leave it if it does.
 - **It shows from the user's next message**, since Claude Code lets wisp name it only as a prompt arrives.
-- **Your name replaces any earlier one**, Claude Code's or a `/rename`'s: keeping it current is your job.
+- **Your name replaces any earlier one**, Claude Code's or a `/rename`'s: keeping it current is your job. The user can run `wisp title` too, for the conversation in their own pane.
+
+## When wisp doesn't answer
+
+If a `wisp` command says "wispd isn't answering" or "isn't installed", tell the user, and run `wisp doctor`. It only reads, so you may run it. Don't try to install or restart wispd: that is the user's.
 
 ## Add a repo, or start a separate task?
 
