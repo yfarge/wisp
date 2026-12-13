@@ -38,22 +38,10 @@ const agentBatch = 4
 // shells are the programs a pane runs when nothing is in front.
 var shells = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true, "-zsh": true, "-bash": true}
 
-// processes lists every process with its parent, state and arguments.
+// processes lists every process with its parent, state and arguments:
+// none when ps fails.
 func processes() []snapshot.Proc {
-	out, err := process.TableWithArgs()
-	if err != nil {
-		return nil
-	}
-	var procs []snapshot.Proc
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 {
-			continue
-		}
-		pid, _ := strconv.Atoi(f[0])
-		ppid, _ := strconv.Atoi(f[1])
-		procs = append(procs, snapshot.Proc{PID: pid, PPID: ppid, Stat: f[2], Args: strings.Join(f[3:], " ")})
-	}
+	procs, _ := snapshot.Procs()
 	return procs
 }
 

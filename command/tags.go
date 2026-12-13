@@ -7,6 +7,7 @@ import (
 
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -37,38 +38,35 @@ func resolveTags(st *sqlite.Store, p tmux.Pane) (tmux.Pane, error) {
 }
 
 // resolveSessionTag is the id of the task a @ws_session tag names, "" when
-// it names none.
+// it names none: session.ResolveTag's session, whose id is its task's.
 func resolveSessionTag(st *sqlite.Store, tag string) (task.ID, error) {
-	if tag == "" {
-		return "", nil
+	id, err := session.ResolveTag(st.DB, tag)
+	if err != nil || id == "" {
+		return "", err
 	}
-	if id, err := task.ParseID(tag); err == nil {
-		return id, nil
+	taskID, err := task.ParseID(string(id))
+	if err != nil {
+		return "", nil // a tag that isn't a task's names none
 	}
-	return task.ByDisplayID(st.DB, tag)
+	return taskID, nil
 }
 
-// resolvePaneTag is the id of the pane a tmux pane's @ws_pane tag names. A
-// tag that names no row is replaced by a new pane qid. When tmux won't take
-// the new tag, the pane is left with no id, as an untagged one is: no row
-// names it, so nothing recorded depends on it.
+// resolvePaneTag is the id of the pane a tmux pane's @ws_pane tag names,
+// as pane.ResolveTag reads it. A tag that names no row is replaced by a new
+// pane qid. When tmux won't take the new tag, the pane is left with no id,
+// as an untagged one is: no row names it, so nothing recorded depends on
+// it.
 func resolvePaneTag(st *sqlite.Store, tmuxPane, tag string) (string, error) {
-	if tag == "" {
-		return "", nil
+	id, err := pane.ResolveTag(st.DB, tag)
+	if err != nil || id != "" || tag == "" {
+		return string(id), err
 	}
-	if _, err := qid.ParseOf[qid.Pane](tag); err == nil {
-		return tag, nil
-	}
-	byDisplay, err := pane.ByDisplayID(st.DB, tag)
-	if err != nil || byDisplay != "" {
-		return string(byDisplay), err
-	}
-	id := string(qid.NewOf[qid.Pane](time.Now()))
-	if err := setPaneOption(tmuxPane, paneTag, id); err != nil {
+	newID := string(qid.NewOf[qid.Pane](time.Now()))
+	if err := setPaneOption(tmuxPane, paneTag, newID); err != nil {
 		logErr("tagging pane "+tmuxPane, err)
 		return "", nil
 	}
-	return id, nil
+	return newID, nil
 }
 
 // paneArg is the qid of the pane a detached helper (_watch-agent)

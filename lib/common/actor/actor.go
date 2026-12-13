@@ -1,4 +1,5 @@
-// Package actor is who is running a command: the user or an agent.
+// Package actor is who is running a command: the user, an agent, or wispd
+// itself.
 package actor
 
 import (
@@ -6,20 +7,23 @@ import (
 	"slices"
 )
 
-// Actor is who did something: Kind "user" or "agent". When the command ran
-// in a pane of a wisp session, TaskID is that session's task (its qid) and
-// Task its name (the session's tmux_name), and Pane is the pane's id
-// (@ws_pane), when wisp tagged it. Scope is what an agent may act on; it
+// Actor is who did something: Kind "user", "agent" or "system". When the
+// command ran in a pane of a wisp session, TaskID is that session's task
+// (its qid) and Task its name (the session's tmux_name), and Pane is the
+// pane's id (@ws_pane), when wisp tagged it. AgentID is an agent's qid,
+// when wisp knows which agent it is. Scope is what an agent may act on; it
 // is never stored.
 type Actor struct {
 	Kind, Task, TaskID, Pane string
+	AgentID                  string
 	Scope                    Scope `json:"-"`
 }
 
-// Actor kinds.
+// Actor kinds. System is wispd acting on its own, for its chores.
 const (
-	User  = "user"
-	Agent = "agent"
+	User   = "user"
+	Agent  = "agent"
+	System = "system"
 )
 
 // Scope is the tasks and worktrees an agent may act on: its own task, the

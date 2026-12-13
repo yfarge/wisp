@@ -4,5 +4,7 @@
 //
 // The services in service.go check the policy first, as the caller ctx carries: CreateRecord and DeleteRecord write a task's session row, Stop ends its tmux session, the one tagged with its id (Tagged), CloseRepoWindows closes a repo's repo:<window> windows (IsRepoWindow), and RenameIn, for migrate and rename, records the session's new name, checking task/migrate or task/rename by the why it takes. IsRunning is a probe of whether a task's session runs: one tagged with its id has; one that only has its name is unknown.
 //
+// ResolveTag reads a session's @ws_session tag as its id without changing tmux: a qid is itself, a display id (a tag set before migration 16) is the session whose id has it, and one no session has is none.
+//
 // All reads every session, and AllIn does in the caller's transaction. Running reads every running tmux session's windows (Window: id, index, name) in one tmux call, in index order, by session name; with no server running it gives an empty map and no error, and tmux output where no window parses is an error.
 package session
