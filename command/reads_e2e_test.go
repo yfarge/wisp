@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
+	"wisp/config"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-worktree/worktree"
@@ -313,9 +315,11 @@ var readCases = []exitCase{
 }
 
 // pickerFrames draws the picker as RunPick builds it, in this process
-// against the sandbox's state and tmux server: its first frame, the frame
+// against the sandbox's wispd and tmux server: its first frame, the frame
 // after . shows every task, then a frame with each row selected in turn.
-// Each frame's case is named "<label>: …".
+// Each frame's case is named "<label>: …". The sandbox's wispd is started
+// again with its clock at fixNow (WISP_TEST_NOW), so the items it
+// assembles are the ones drawn at fixNow.
 func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []string {
 	t.Helper()
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
@@ -326,20 +330,20 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 	lipgloss.SetColorProfile(termenv.Ascii)
 	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
 
-	st, err := openStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	cfg, err := loadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	// No age may come from created_at, which is fixed: it would grow by a
 	// day each day. An Item's since comes from it only when it has no
-	// agent, and none of its worktrees has activity or a commit.
+	// agent, and none of its worktrees has activity or a commit. The test
+	// reads the store itself to check; the picker doesn't.
+	st, err := sqlite.OpenCurrent(s.path("state/wisp/wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	f, err := view.New(st, cfg.TasksDir).Gather(context.Background())
+	st.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +359,16 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 		}
 	}
 
-	m, _ := newPicker(st, cfg, false, func() time.Time { return fixNow })
+	s.restartWispd("WISP_TEST_NOW=" + fixNow.Format(time.RFC3339))
+	r, err := defaultReach()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := r.ensure(context.Background(), "picker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := newPicker(c, r.paths, detachedKick, false, func() time.Time { return fixNow })
 	m.Init()
 	m.Update(tea.WindowSizeMsg{Width: pickerWidth, Height: pickerHeight})
 	var frames []string
@@ -395,6 +408,8 @@ func doneAtToken(text string, fixNow time.Time) string {
 func TestReadsMatchTheGoldenFile(t *testing.T) {
 	s := readSandbox(t)
 	fixNow := readsFixture(t, s)
+	// Every case through wispd: the commands never open the store.
+	s.cliEnv = []string{"WISP_FORBID_STORE=1"}
 	var got []string
 	for _, c := range readCases {
 		got = append(got, doneAtToken(s.runExitCase(c), fixNow))
@@ -403,6 +418,7 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 
 	second := readSandbox(t)
 	secondNow := runsFixture(t, second)
+	second.cliEnv = []string{"WISP_FORBID_STORE=1"}
 	for _, c := range runsCases {
 		got = append(got, second.runExitCase(c))
 	}
@@ -440,5 +456,55 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 			t.Fatalf("case %d differs from %s (want %d cases, got %d):\n%s",
 				i+1, readsGolden, len(want), len(got), unifiedDiff(readsGolden, w, g))
 		}
+	}
+}
+
+// workflow list and show print the runs fixture's V, whose owner has
+// exited, as wispd sends it: interrupted, at checkout:backend, never
+// reading the store.
+func TestWorkflowReadsShowAnInterruptedRunAsWispdSendsIt(t *testing.T) {
+	s := readSandbox(t)
+	runsFixture(t, s)
+	s.cliEnv = []string{"WISP_FORBID_STORE=1"}
+
+	out, stderr, code := s.wispSplit("workflow show", s.home, nil, "", "workflow", "show", "aaaaaafs")
+	if code != 0 || !strings.Contains(out, "state     interrupted\n") || !strings.Contains(out, "at        checkout:backend\n") {
+		t.Errorf("workflow show aaaaaafs exited %d, want V interrupted at checkout:backend:\n%s%s", code, out, stderr)
+	}
+	out, stderr, code = s.wispSplit("workflow list", s.home, nil, "", "workflow", "list")
+	if code != 0 || !regexp.MustCompile(`(?m)^aaaaaafs +add +V +interrupted +checkout:backend `).MatchString(out) {
+		t.Errorf("workflow list exited %d, want V's row interrupted at checkout:backend:\n%s%s", code, out, stderr)
+	}
+}
+
+var updateListJSON = flag.Bool("update-list-json", false, "write testdata/list-json.golden, once, from stage 6's build")
+
+const listJSONGolden = "testdata/list-json.golden"
+
+// wisp list --json is for scripts: through wispd it prints the reads
+// fixture byte for byte as stage 6's wisp did, reading the store itself.
+func TestListJSONIsUnchanged(t *testing.T) {
+	s := readSandbox(t)
+	readsFixture(t, s)
+	stdout, stderr, code := s.wispSplit("list --json", s.home, []string{"WISP_FORBID_STORE=1"}, "", "list", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("wisp list --json exited %d:\n%s", code, stderr)
+	}
+	got := s.normalise(stdout)
+	if *updateListJSON {
+		if _, err := os.Stat(listJSONGolden); err == nil {
+			t.Fatalf("%s exists: it holds stage 6's output, which doesn't change", listJSONGolden)
+		}
+		if err := os.WriteFile(listJSONGolden, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(listJSONGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("wisp list --json differs from stage 6's:\n%s", unifiedDiff(listJSONGolden, string(want), got))
 	}
 }

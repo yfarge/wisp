@@ -2,11 +2,14 @@ package wispd
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +19,8 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/client/spool"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/sqlite/sqlitetest"
 	"wisp/lib/wire"
 )
 
@@ -50,8 +55,11 @@ func options(t *testing.T, p client.Paths) Options {
 			t.Logf("wispd's log:\n%s", l)
 		}
 	})
+	home := t.TempDir()
 	return Options{
 		Paths:      p,
+		ConfigPath: filepath.Join(home, ".config", "wisp", "config.toml"),
+		Home:       home,
 		Build:      "b-test",
 		UID:        os.Getuid(),
 		PID:        os.Getpid(),
@@ -392,6 +400,26 @@ func TestRunRestartsWhenItsSocketIsReplacedAndLeavesTheNewOne(t *testing.T) {
 	}
 }
 
+func TestRestartMakesRunReturnErrRestart(t *testing.T) {
+	p := clienttest.Paths(t)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	r := start(t, opts)
+	if err := client.New(p.Socket).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+		t.Fatalf("POST %s: %v", wire.PathRestart, err)
+	}
+	if err := r.result(t); !errors.Is(err, ErrRestart) {
+		t.Fatalf("Run = %v, want ErrRestart", err)
+	}
+	if want := fmt.Sprintf("wispd stopped to restart: asked by pid %d", os.Getpid()); l.count(want) != 1 {
+		t.Errorf("the log lacks %q:\n%s", want, l)
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the socket file is still there: %v", err)
+	}
+}
+
 func TestExitCode(t *testing.T) {
 	for _, c := range []struct {
 		err  error
@@ -423,6 +451,9 @@ func TestDefaultOptionsUseTheStateFolderAndThisBuild(t *testing.T) {
 	if want := client.PathsIn(filepath.Join(state, "wisp")); opts.Paths != want {
 		t.Errorf("Paths = %+v, want %+v", opts.Paths, want)
 	}
+	if want := filepath.Join(os.Getenv("HOME"), ".config", "wisp", "config.toml"); opts.ConfigPath != want || opts.Home != os.Getenv("HOME") {
+		t.Errorf("ConfigPath, Home = %q, %q; want %q, %q", opts.ConfigPath, opts.Home, want, os.Getenv("HOME"))
+	}
 	if opts.Build != wire.ThisBuild() || opts.UID != os.Getuid() || opts.PID != os.Getpid() {
 		t.Errorf("Build, UID, PID = %q, %d, %d", opts.Build, opts.UID, opts.PID)
 	}
@@ -431,6 +462,9 @@ func TestDefaultOptionsUseTheStateFolderAndThisBuild(t *testing.T) {
 	}
 	if opts.WatchEvery != 10*time.Second || opts.DrainEvery != 2*time.Second || opts.SweepAfter != time.Hour || opts.LockWait != 2*time.Second {
 		t.Errorf("WatchEvery, DrainEvery, SweepAfter, LockWait = %v, %v, %v, %v", opts.WatchEvery, opts.DrainEvery, opts.SweepAfter, opts.LockWait)
+	}
+	if opts.FailedStartWait != 30*time.Second {
+		t.Errorf("FailedStartWait = %v, want 30s", opts.FailedStartWait)
 	}
 }
 
@@ -533,5 +567,244 @@ func TestRunLogsAFailedReleaseOnce(t *testing.T) {
 	}
 	if n := l.count("wispd stopped"); n != 1 {
 		t.Errorf("the stop line was logged %d times, want 1:\n%s", n, l)
+	}
+}
+
+// at19 makes p's wisp.db a database at migration 19.
+func at19(t *testing.T, p client.Paths) {
+	t.Helper()
+	sqlitetest.At19(t, p.DB)
+}
+
+// schemaOf is the newest migration p's wisp.db records, read without
+// opening it as a store.
+func schemaOf(t *testing.T, p client.Paths) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+p.DB+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow("SELECT MAX(id) FROM migration").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// wispd migrates the store before it listens, keeping the database as it
+// was in backups/.
+func TestRunMigratesBeforeItServes(t *testing.T) {
+	p := clienttest.Paths(t)
+	at19(t, p)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	opts.Ready = func() {
+		if n := schemaOf(t, p); n != sqlite.Schema() {
+			t.Errorf("serving with wisp.db at %d, want %d", n, sqlite.Schema())
+		}
+	}
+	start(t, opts)
+	if _, err := os.Stat(filepath.Join(p.Dir, "backups", "wisp-before-20.db")); err != nil {
+		t.Errorf("no backup before migrating: %v", err)
+	}
+	if want := fmt.Sprintf("wispd: migrating wisp.db to %d", sqlite.Schema()); l.count(want) != 1 {
+		t.Errorf("the log lacks %q:\n%s", want, l)
+	}
+}
+
+// A store that won't open is Run's error, before it listens: launchd starts
+// it again after its throttle.
+func TestRunWithADamagedStoreFails(t *testing.T) {
+	p := clienttest.Paths(t)
+	if err := os.WriteFile(p.DB, []byte("not a database, but long enough to look like a header to sqlite......."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	opts.Ready = func() { t.Error("Run served with a damaged store") }
+	err := Run(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "is damaged or is not a SQLite database") {
+		t.Fatalf("Run = %v, want the damaged-database error", err)
+	}
+	if ExitCode(err) != 1 {
+		t.Errorf("ExitCode = %d, want 1", ExitCode(err))
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Run listened: %v", err)
+	}
+	if n := l.count("is damaged or is not a SQLite database"); n != 1 {
+		t.Errorf("the error was logged %d times, want 1:\n%s", n, l)
+	}
+}
+
+// A missing wisp.db beside backups isn't a first start: someone moved it
+// aside (the damaged-database steps), and wisp db restore puts a backup
+// back. wispd doesn't make an empty database in its place, which hooks
+// would write into; it logs why it can't start, as for any other reason.
+func TestRunWontMakeANewStoreBesideBackups(t *testing.T) {
+	p := clienttest.Paths(t)
+	backup, err := sqlite.Open(filepath.Join(sqlite.BackupDir(p.DB), "wisp-2026-12-01.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup.Close()
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	opts.Ready = func() { t.Error("Run served with no store"); stop() }
+	err = Run(ctx, opts)
+	if err == nil || !strings.Contains(err.Error(), "wisp db restore") {
+		t.Fatalf("Run = %v, want an error naming wisp db restore", err)
+	}
+	if ExitCode(err) != 1 {
+		t.Errorf("ExitCode = %d, want 1", ExitCode(err))
+	}
+	if _, err := os.Lstat(p.DB); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Run made wisp.db: %v", err)
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Run listened: %v", err)
+	}
+	if n := l.count("wispd couldn't start: " + err.Error()); n != 1 {
+		t.Errorf("the reason was logged %d times, want 1:\n%s", n, l)
+	}
+}
+
+// A config.toml wispd can't read stops it starting, as it stops a command.
+func TestRunWithABadConfigFails(t *testing.T) {
+	p := clienttest.Paths(t)
+	opts := options(t, p)
+	if err := os.MkdirAll(filepath.Dir(opts.ConfigPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(opts.ConfigPath, []byte("tasks_dir = [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts.Ready = func() { t.Error("Run served with a config it can't read") }
+	if err := Run(context.Background(), opts); err == nil {
+		t.Fatal("Run = nil, want the config's error")
+	}
+	if _, err := os.Lstat(p.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Run listened: %v", err)
+	}
+}
+
+// wisp db restore puts another file in wisp.db's place: wispd restarts to
+// open it.
+func TestRunRestartsWhenItsDatabaseIsReplaced(t *testing.T) {
+	p := clienttest.Paths(t)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	r := start(t, opts)
+	time.Sleep(2 * tick) // a few ticks with nothing changed
+
+	other := filepath.Join(p.Dir, "restored.db")
+	st, err := sqlite.Open(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if err := os.Rename(other, p.DB); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.result(t); !errors.Is(err, ErrRestart) {
+		t.Fatalf("Run = %v, want ErrRestart", err)
+	}
+	if want := "wispd stopped to restart: " + p.DB + " was replaced"; l.count(want) != 1 {
+		t.Errorf("the log lacks %q:\n%s", want, l)
+	}
+}
+
+// sleeps records each wait asked of Options.Sleep, without waiting.
+type sleeps struct {
+	mu  sync.Mutex
+	got []time.Duration
+	at  func() // runs at each wait
+}
+
+func (s *sleeps) sleep(_ context.Context, d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.got = append(s.got, d)
+	if s.at != nil {
+		s.at()
+	}
+}
+
+// A wispd that can't start waits FailedStartWait before it returns, so
+// launchd, which restarts it as soon as it exits, doesn't retry a store or
+// config the owner must fix every second. It has logged why and released
+// the lock by then.
+func TestRunWaitsAfterAFailedStart(t *testing.T) {
+	p := clienttest.Paths(t)
+	if err := os.WriteFile(p.DB, []byte("not a database, but long enough to look like a header to sqlite......."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := &logs{}
+	s := &sleeps{}
+	s.at = func() {
+		if n := l.count("wispd couldn't start"); n != 1 {
+			t.Errorf("at the wait, the failure was logged %d times, want 1:\n%s", n, l)
+		}
+		inst, err := acquire(context.Background(), p.Lock, 0)
+		if err != nil {
+			t.Errorf("at the wait, the lock is still held: %v", err)
+			return
+		}
+		_ = releaseLock(inst)
+	}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	opts.FailedStartWait = 30 * time.Second
+	opts.Sleep = s.sleep
+	if err := Run(context.Background(), opts); ExitCode(err) != 1 {
+		t.Fatalf("Run = %v, want an error that exits 1", err)
+	}
+	if !slices.Equal(s.got, []time.Duration{30 * time.Second}) {
+		t.Errorf("waits = %v, want one of 30s", s.got)
+	}
+}
+
+// Only a failed start waits: one that served, or found another wispd
+// serving, returns at once.
+func TestRunWaitsOnlyAfterAFailedStart(t *testing.T) {
+	p := clienttest.Paths(t)
+	s := &sleeps{}
+	opts := options(t, p)
+	opts.FailedStartWait = 30 * time.Second
+	opts.Sleep = s.sleep
+	r := start(t, opts)
+
+	if err := Run(context.Background(), opts); !errors.Is(err, ErrRunning) {
+		t.Fatalf("second Run = %v, want ErrRunning", err)
+	}
+	r.cancel()
+	if err := r.result(t); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.got) != 0 {
+		t.Errorf("waits = %v, want none", s.got)
+	}
+}
+
+// The wait ends early when wispd is asked to stop.
+func TestWaitAfterAFailedStartEndsWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		WaitAfterFailedStart(ctx, Options{FailedStartWait: time.Hour})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wait didn't end with its context")
 	}
 }

@@ -1,0 +1,109 @@
+package wire
+
+import "time"
+
+// Task is a task as the reads show it: view.Item on the wire, with the same
+// fields and the same JSON names.
+type Task struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Session     string       `json:"session"`
+	Folder      string       `json:"folder"`
+	Outcome     string       `json:"outcome"`
+	Line        string       `json:"line"`
+	LineIsTitle bool         `json:"line_is_title"`
+	ParentID    string       `json:"parent_id,omitempty"`
+	Parent      string       `json:"parent,omitempty"`
+	SubTasks    []string     `json:"sub_tasks"`
+	DoneReason  string       `json:"done_reason,omitempty"`
+	DoneAt      time.Time    `json:"done_at,omitzero"`
+	Live        bool         `json:"live"`
+	Archived    bool         `json:"archived"`
+	Dormant     bool         `json:"dormant"`
+	Gone        bool         `json:"gone"`
+	OldLayout   bool         `json:"old_layout"`
+	Attention   string       `json:"attention"`
+	Urgency     int          `json:"urgency"`
+	Since       time.Time    `json:"since"`
+	Number      int          `json:"number"`
+	PortFirst   int          `json:"port_first"`
+	PortLast    int          `json:"port_last"`
+	Windows     []TaskWindow `json:"windows"`
+	Repos       []TaskRepo   `json:"repos"`
+	Agents      []TaskAgent  `json:"agents"`
+	Run         TaskRun      `json:"run,omitzero"`
+}
+
+// TaskWindow is view.WindowRow on the wire.
+type TaskWindow struct {
+	Index int    `json:"index"`
+	Name  string `json:"name"`
+}
+
+// TaskRepo is view.RepoRow on the wire.
+type TaskRepo struct {
+	ID        string    `json:"id"`
+	Repo      string    `json:"repo"`
+	RepoURL   string    `json:"repo_url"`
+	Name      string    `json:"name"`
+	Address   string    `json:"address"`
+	Path      string    `json:"path"`
+	Branch    string    `json:"branch"`
+	Created   time.Time `json:"created"`
+	Archived  bool      `json:"archived"`
+	Gone      bool      `json:"gone"`
+	OldLayout bool      `json:"old_layout"`
+	Setup     TaskSetup `json:"setup"`
+}
+
+// TaskSetup is view.SetupRow on the wire.
+type TaskSetup struct {
+	State      string    `json:"state"`
+	Running    bool      `json:"running"`
+	Failed     bool      `json:"failed"`
+	Stale      bool      `json:"stale"`
+	Rerun      bool      `json:"rerun"`
+	StartedAt  time.Time `json:"started_at,omitzero"`
+	FinishedAt time.Time `json:"finished_at,omitzero"`
+	ExitCode   int       `json:"exit_code"`
+	Log        string    `json:"log,omitempty"`
+}
+
+// TaskAgent is view.AgentRow on the wire.
+type TaskAgent struct {
+	Pane       string    `json:"pane"`
+	TmuxPane   string    `json:"tmux_pane"`
+	Window     string    `json:"window"`
+	Harness    string    `json:"harness"`
+	Status     string    `json:"status"`
+	Reason     string    `json:"reason,omitempty"`
+	Since      time.Time `json:"since"`
+	Title      string    `json:"title,omitempty"`
+	Recap      string    `json:"recap,omitempty"`
+	RecapAt    time.Time `json:"recap_at,omitzero"`
+	LastPrompt string    `json:"last_prompt,omitempty"`
+	LastReply  string    `json:"last_reply,omitempty"`
+}
+
+// TaskRun is view.RunRow on the wire: a task's unfinished workflow run.
+// State is "" when the task has none.
+type TaskRun struct {
+	ID        string    `json:"id"`
+	DisplayID string    `json:"display_id"`
+	Workflow  string    `json:"workflow"`
+	State     string    `json:"state"`
+	Activity  string    `json:"activity"`
+	Reason    string    `json:"reason,omitempty"`
+	Since     time.Time `json:"since"`
+}
+
+// Tasks is the reply to PathTasks.
+type Tasks struct {
+	Tasks []Task `json:"tasks"`
+}
+
+// TaskInfo is the reply to PathTask.
+type TaskInfo struct {
+	Task     Task   `json:"task"`
+	Worktree string `json:"worktree,omitempty"` // the one worktree's qid, for `wisp info <task>/<repo>`
+}

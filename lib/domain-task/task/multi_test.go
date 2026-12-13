@@ -20,7 +20,7 @@ func TestATasksWorktreesShareOneSession(t *testing.T) {
 	if b.TaskID != f.TaskID || b.SessionName() != "ENG-1" || !b.InTask || b.Folder != "/tmp/worktrees/ENG-1" {
 		t.Fatalf("backend %+v\nfrontend %+v", b, f)
 	}
-	got, _ := task.Resolve(st, "frontend/ENG-1", "")
+	got, _ := task.ResolveWorktree(st, "frontend/ENG-1", "")
 	if got.SessionName() != "ENG-1" || !got.InTask || got.Folder != "/tmp/worktrees/ENG-1" {
 		t.Errorf("read back: %+v", got)
 	}
@@ -36,7 +36,7 @@ func TestATasksWorktreesShareOneSession(t *testing.T) {
 func TestALoneWorktreeIsItsOwnSession(t *testing.T) {
 	st := testStore(t)
 	w := mustAddOldLayout(t, st, newWorktree("backend", "solo"))
-	got, _ := task.Resolve(st, "backend/solo", "")
+	got, _ := task.ResolveWorktree(st, "backend/solo", "")
 	if got.SessionName() != "backend/solo" || got.InTask || got.Folder != w.Path {
 		t.Errorf("lone worktree = %+v", got)
 	}
@@ -48,7 +48,7 @@ func TestALoneWorktreeIsItsOwnSession(t *testing.T) {
 func TestAWorktreeIsInATaskWhenItsFolderIsntTheTasks(t *testing.T) {
 	st := testStore(t)
 	mustAdd(t, st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
-	got, err := task.Resolve(st, "backend/ENG-1", "")
+	got, err := task.ResolveWorktree(st, "backend/ENG-1", "")
 	if err != nil || !got.InTask {
 		t.Errorf("InTask = false for %+v, %v", got, err)
 	}
@@ -57,7 +57,7 @@ func TestAWorktreeIsInATaskWhenItsFolderIsntTheTasks(t *testing.T) {
 func TestAnOldLayoutRecordIsNotInATask(t *testing.T) {
 	st := testStore(t)
 	mustAddOldLayout(t, st, newWorktree("backend", "solo"))
-	got, err := task.Resolve(st, "backend/solo", "")
+	got, err := task.ResolveWorktree(st, "backend/solo", "")
 	if err != nil || got.InTask {
 		t.Errorf("InTask = true for %+v, %v", got, err)
 	}

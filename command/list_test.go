@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"wisp/config"
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/gateway/sqlite"
@@ -44,16 +45,8 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 		t.Errorf("wisp list --all --json doesn't say the worktree is missing:\n%s", out)
 	}
 
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, _ := newPicker(st, cfg, false, time.Now)
+	p := client.PathsIn(s.path("state/wisp"))
+	m, _ := newPicker(client.New(p.Socket, client.WithKind("picker")), p, detachedKick, false, time.Now)
 	m.Init()
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // it's archived
@@ -259,18 +252,23 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 	}
 }
 
-// tmux failing reads as nothing running in list, info and the picker. In
-// list and info -v says why on stderr; without -v they say nothing of it.
-// The picker never writes it: stderr is its screen.
+// tmux failing reads as nothing running in list, info and the picker.
+// wispd, which asks tmux, logs why, once; the commands say nothing of it,
+// with -v or without, and the picker never writes on stderr, its screen.
 func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
-	isolatedState(t)
-	st, err := openStore()
+	// wispd's tmux fails.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'tmux broke' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	w := isolatedWispd(t)
+	st, err := sqlite.OpenCurrent(w.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	addTaskWorktree(t, st, "backend", "a")
 	st.Close()
-	t.Setenv("PATH", t.TempDir()) // no tmux to run
 	t.Cleanup(func() { log.Init(false) })
 
 	for _, verbose := range []bool{true, false} {
@@ -278,16 +276,7 @@ func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 			"list": func() error { return RunList(nil) },
 			"info": func() error { return RunInfo([]string{"a"}) },
 			"picker": func() error {
-				st, err := openStore()
-				if err != nil {
-					return err
-				}
-				defer st.Close()
-				cfg, err := loadConfig()
-				if err != nil {
-					return err
-				}
-				m, _ := newPicker(st, cfg, false, time.Now)
+				m, _ := newPicker(client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick, false, time.Now)
 				m.Init() // its first load
 				return nil
 			},
@@ -300,16 +289,13 @@ func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 			if runErr != nil {
 				t.Errorf("%s (verbose %v): %v, want no error", name, verbose, runErr)
 			}
-			if name == "picker" {
-				if stderr != "" {
-					t.Errorf("picker (verbose %v) wrote %q on stderr, over its screen; want nothing", verbose, stderr)
-				}
-				continue
-			}
-			if logged := strings.Contains(stderr, "tmux list-windows: "); logged != verbose {
-				t.Errorf("%s (verbose %v) wrote %q on stderr; want tmux's error only with -v", name, verbose, stderr)
+			if stderr != "" {
+				t.Errorf("%s (verbose %v) wrote %q on stderr; want nothing", name, verbose, stderr)
 			}
 		}
+	}
+	if n := strings.Count(w.log(), "tmux failed; tasks read as not running"); n != 1 {
+		t.Errorf("wispd logged tmux's failure %d times, want once:\n%s", n, w.log())
 	}
 }
 

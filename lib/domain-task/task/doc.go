@@ -1,10 +1,12 @@
 // Package task owns a task's name and folder: the task table, and only this package writes it. It is the model of work in wisp.db. The task's session lives in domain-session, named after the task.
 //
-// A worktree's own record is domain-worktree's (worktree.Worktree), and which task it is in is domain-task/members'. Worktree here is the two together, with its task's name and folder and who added the worktree: Join makes it from a worktree's record and its task's, and List, Members and Resolve read it from both, and leave out a worktree in no task.
+// A worktree's own record is domain-worktree's (worktree.Worktree), and which task it is in is domain-task/members'. Worktree here is the two together, with its task's name and folder and who added the worktree: Join makes it from a worktree's record and its task's, and List, Members and ResolveWorktree read it from both, and leave out a worktree in no task.
 //
 // A worktree is in a task when its task's folder isn't its path.
 //
 // Archived reports whether a task is archived: it has worktrees and every one is. InOldLayout reports whether a worktree's path is in the old layout: outside the tasks folder, both judged by paths.Real, and a worktree with no path is.
+//
+// Resolve finds what a command's argument names, as a Target (a whole task, or one worktree in it): "<task>", "<task>/<repo>", a bare "<repo>" when the caller's folder is in a task holding it, or "" for the task whose folder holds the caller's, else the task named by the caller's tmux session. It refuses the old order, <repo>/<task>, with the new form, and finds a record from the old layout by its old name or its bare name. wispd resolves with the caller's Wisp-Cwd and the session of its Wisp-Tmux-Pane (only for a pane of wispd's own tmux server); the CLI with its own folder and $TMUX. Current is the task whose folder holds a folder (ErrNotInTask for none), and TargetOf a whole task as a Target. Target.OldLayout reports whether a worktree it names is in the old layout, which the commands that change things refuse.
 //
 // The package reads only the task table. A task's number is domain-setup/ports' (ports.Number), so neither Task nor Worktree carries it.
 //

@@ -16,15 +16,28 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// isolatedState is stateDir with a HOME of its own, for a test that runs a
-// command in this process. HOME holds .config/wisp/config.toml, whose
-// tasks_dir is $HOME/tasks, followed by any toml given. Claude Code's
-// config is under that HOME too, never CLAUDE_CONFIG_DIR. It returns HOME.
+// isolatedState gives a test that runs a command in this process a HOME
+// and a state folder of its own, with a wispd there (testDaemon) that made
+// the store. HOME holds .config/wisp/config.toml, whose tasks_dir is
+// $HOME/tasks, followed by any toml given. Claude Code's config is under
+// that HOME too, never CLAUDE_CONFIG_DIR. Like stateDir, it clears
+// WISP_STATE_DIR and TMUX_PANE. It returns HOME.
 func isolatedState(t *testing.T, toml ...string) string {
 	t.Helper()
-	stateDir(t)
+	return isolatedWispd(t, toml...).home
+}
+
+// isolated is isolatedWispd's wispd and HOME.
+type isolated struct {
+	testWispd
+	home string
+}
+
+// isolatedWispd is isolatedState, giving its wispd, with the HOME it
+// reads.
+func isolatedWispd(t *testing.T, toml ...string) (w isolated) {
+	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	dir := filepath.Join(home, ".config", "wisp")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -34,7 +47,10 @@ func isolatedState(t *testing.T, toml ...string) string {
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return home
+	w.testWispd, w.home = testDaemonIn(t, home), home
+	t.Setenv("WISP_STATE_DIR", "")
+	t.Setenv("TMUX_PANE", "") // no tmux lookups for the actor
+	return w
 }
 
 // usageErr checks that err is a usage text, printed as it is: code usage,

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wisp/config"
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
@@ -37,8 +38,15 @@ import (
 const settle = 3 * time.Second
 
 // quietStore opens wisp.db for the commands tmux and Claude run many times a
-// minute: no import, no backup, and no output when it fails.
-func quietStore() (*sqlite.Store, error) { return sqlite.Open(sqlite.DefaultPath()) }
+// minute: no wait for wispd, no migration, no import, no backup, and no
+// output when it fails. A database behind this build kicks wispd.
+func quietStore() (*sqlite.Store, error) {
+	p, err := client.DefaultPaths()
+	if err != nil {
+		return nil, err
+	}
+	return openQuietly(p, detachedKick, time.Now())
+}
 
 const paneUsage = "usage: wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       wisp pane register [%N]\n       wisp pane seen [%N]\n       wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear"
 

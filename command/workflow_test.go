@@ -13,6 +13,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/wire"
 )
 
 // wfNow is the fixed now the run tables are drawn at.
@@ -34,30 +35,40 @@ func builtRun(display, workflow, task string, state run.State, ago time.Duration
 	return r
 }
 
-// list's table: a row per run, its state as the user sees it (a running
-// run with no live owner is interrupted), the activity it is at, when it
+// wireRun is a run as wispd sends it: workflow on task, in state,
+// started ago before wfNow, at the activity at, with activities named and
+// in the states given.
+func wireRunOf(display, workflow, task, state string, ago time.Duration, at string, acts ...string) wire.Run {
+	r := wire.Run{DisplayID: display, Workflow: workflow, Version: 1, Task: task, State: state, At: at,
+		Caller: wire.Caller{Kind: actor.User}, StartedAt: wfNow.Add(-ago), UpdatedAt: wfNow.Add(-ago),
+		Activities: []wire.Activity{}}
+	for i := 0; i+1 < len(acts); i += 2 {
+		r.Activities = append(r.Activities, wire.Activity{Seq: i/2 + 1, Name: acts[i], State: acts[i+1], Attempts: 1})
+	}
+	return r
+}
+
+// list's table: a row per run, its state as wispd says it (a running run
+// with no live owner is interrupted), the activity it is at, when it
 // started, and who started it.
 func TestListShowsUnfinishedRunsAndAllShowsEnded(t *testing.T) {
-	running := builtRun("aaaa1111", "add", "P", run.Running, 5*time.Minute,
+	running := wireRunOf("aaaa1111", "add", "P", "running", 5*time.Minute, "checkout:backend",
 		"records", "done", "checkout:backend", "started", "windows", "pending")
-	running.Owner = live
-	cutShort := builtRun("bbbb2222", "remove", "Q", run.Running, 3*time.Hour, "trash", "done", "forget", "pending")
-	cutShort.Owner = run.Owner{PID: 200, Started: "Fri Dec 11 07:00:00 2026"}
-	cutShort.Caller = actor.Actor{Kind: actor.Agent, Task: "Q", TaskID: "qid::task:q"}
-	// Its undo of records found a change: [done, undone, pending] parks at
-	// records, not windows.
-	parked := builtRun("cccc3333", "add", "R", run.Parked, 3*24*time.Hour,
+	running.OwnerPID = 100
+	cutShort := wireRunOf("bbbb2222", "remove", "Q", "interrupted", 3*time.Hour, "forget", "trash", "done", "forget", "pending")
+	cutShort.OwnerPID = 200
+	cutShort.Caller = wire.Caller{Kind: actor.Agent, Task: "Q", TaskID: "qid::task:q"}
+	parked := wireRunOf("cccc3333", "add", "R", "parked", 3*24*time.Hour, "records",
 		"records", "done", "checkout:backend", "undone", "windows", "pending")
-	parked.ParkedSeq = 1
-	parked.Caller = actor.Actor{Kind: actor.Agent}
-	undoing := builtRun("dddd4444", "add", "S", run.Undoing, 30*time.Second,
+	parked.Caller = wire.Caller{Kind: actor.Agent}
+	undoing := wireRunOf("dddd4444", "add", "S", "undoing", 30*time.Second, "records",
 		"records", "done", "checkout:backend", "undone")
-	undoing.Owner = live
-	ended := builtRun("eeee5555", "archive", "T", run.Completed, 40*time.Minute, "stop", "done")
+	undoing.OwnerPID = 100
+	ended := wireRunOf("eeee5555", "archive", "T", "completed", 40*time.Minute, "", "stop", "done")
 	ended.EndedAt = wfNow
 
 	var out bytes.Buffer
-	printRuns(&out, []run.Run{running, cutShort, parked, undoing}, wfNow, aliveIfLive)
+	printRuns(&out, []wire.Run{running, cutShort, parked, undoing}, wfNow)
 	want := "" +
 		"RUN       WORKFLOW  TASK  STATE        AT                STARTED   BY\n" +
 		"aaaa1111  add       P     running      checkout:backend  5m ago    you\n" +
@@ -69,7 +80,7 @@ func TestListShowsUnfinishedRunsAndAllShowsEnded(t *testing.T) {
 	}
 
 	out.Reset()
-	printRuns(&out, []run.Run{ended}, wfNow, aliveIfLive)
+	printRuns(&out, []wire.Run{ended}, wfNow)
 	want = "" +
 		"RUN       WORKFLOW  TASK  STATE      AT  STARTED  BY\n" +
 		"eeee5555  archive   T     completed  -   40m ago  you\n"
@@ -78,7 +89,7 @@ func TestListShowsUnfinishedRunsAndAllShowsEnded(t *testing.T) {
 	}
 
 	out.Reset()
-	printRuns(&out, nil, wfNow, aliveIfLive)
+	printRuns(&out, nil, wfNow)
 	if want := "No unfinished runs.\n"; out.String() != want {
 		t.Errorf("no runs: %q, want %q", out.String(), want)
 	}
@@ -87,17 +98,16 @@ func TestListShowsUnfinishedRunsAndAllShowsEnded(t *testing.T) {
 // show: the run's header, then a line per activity with its tries past
 // the first and its error.
 func TestShowListsEachActivity(t *testing.T) {
-	r := builtRun("cccc3333", "add", "R", run.Parked, 3*time.Hour,
+	r := wireRunOf("cccc3333", "add", "R", "parked", 3*time.Hour, "checkout:backend",
 		"records", "done", "checkout:backend", "done", "windows", "failed")
-	r.ParkedSeq = 2
 	r.Reason = "undoing checkout:backend would lose work: it has changes"
-	r.Caller = actor.Actor{Kind: actor.Agent, Task: "R", TaskID: "qid::task:r"}
+	r.Caller = wire.Caller{Kind: actor.Agent, Task: "R", TaskID: "qid::task:r"}
 	r.Activities[1].Attempts = 3
 	r.Activities[2].Error = "no such window"
 	started := r.StartedAt.Local().Format("Jan 2 15:04")
 
 	var out bytes.Buffer
-	printRun(&out, r, wfNow, aliveIfLive)
+	printRun(&out, r, wfNow)
 	want := "" +
 		"run       cccc3333\n" +
 		"workflow  add v1\n" +
@@ -115,18 +125,25 @@ func TestShowListsEachActivity(t *testing.T) {
 		t.Errorf("show:\n%s\nwant:\n%s", out.String(), want)
 	}
 
-	// A run another live process runs says which; an ended one, when it
-	// ended and why it failed.
-	r = builtRun("aaaa1111", "remove", "P", run.Running, 5*time.Minute, "trash", "started")
-	r.Owner = live
+	// A run another live process runs says which; one whose owner has
+	// gone is interrupted, with no pid; an ended one, when it ended and
+	// why it failed.
+	r = wireRunOf("aaaa1111", "remove", "P", "running", 5*time.Minute, "trash", "trash", "started")
+	r.OwnerPID = 100
 	out.Reset()
-	printRun(&out, r, wfNow, aliveIfLive)
+	printRun(&out, r, wfNow)
 	if !strings.Contains(out.String(), "state     running (pid 100)\n") || !strings.Contains(out.String(), "at        trash\n") {
 		t.Errorf("show of a running run:\n%s", out.String())
 	}
-	r.State, r.Owner, r.Error, r.EndedAt = run.Failed, run.Owner{}, "abandoned", wfNow.Add(-time.Minute)
+	r.State = "interrupted"
 	out.Reset()
-	printRun(&out, r, wfNow, aliveIfLive)
+	printRun(&out, r, wfNow)
+	if !strings.Contains(out.String(), "state     interrupted\n") || !strings.Contains(out.String(), "at        trash\n") {
+		t.Errorf("show of an interrupted run:\n%s", out.String())
+	}
+	r.State, r.OwnerPID, r.At, r.Error, r.EndedAt = "failed", 0, "", "abandoned", wfNow.Add(-time.Minute)
+	out.Reset()
+	printRun(&out, r, wfNow)
 	ended := r.EndedAt.Local().Format("Jan 2 15:04")
 	for _, line := range []string{"state     failed\n", "error     abandoned\n", "ended     " + ended + " (1m ago)\n"} {
 		if !strings.Contains(out.String(), line) {
@@ -135,6 +152,33 @@ func TestShowListsEachActivity(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "\nat ") {
 		t.Errorf("show of an ended run names an activity it is at:\n%s", out.String())
+	}
+}
+
+// cancel and resume read the run from the store until 7b-4, and show it
+// as wispd would send it: a running or undoing run whose owner has gone
+// is interrupted, and the activity it is at is the store's.
+func TestARunFromTheStoreShowsAsWispdSendsIt(t *testing.T) {
+	cutShort := builtRun("bbbb2222", "remove", "Q", run.Running, 3*time.Hour, "trash", "done", "forget", "pending")
+	cutShort.Owner = run.Owner{PID: 200, Started: "Fri Dec 11 07:00:00 2026"}
+	parked := builtRun("cccc3333", "add", "R", run.Parked, 3*24*time.Hour,
+		"records", "done", "checkout:backend", "undone", "windows", "pending")
+	parked.ParkedSeq = 1
+	running := builtRun("aaaa1111", "add", "P", run.Running, 5*time.Minute, "records", "started")
+	running.Owner = live
+	for _, c := range []struct {
+		r         run.Run
+		state, at string
+		pid       int
+	}{
+		{cutShort, "interrupted", "forget", 200},
+		{parked, "parked", "records", 0},
+		{running, "running", "records", 100},
+	} {
+		w := wireRun(c.r, aliveIfLive)
+		if w.State != c.state || w.At != c.at || w.OwnerPID != c.pid || w.DisplayID != c.r.DisplayID || len(w.Activities) != len(c.r.Activities) {
+			t.Errorf("%s: %+v, want state %s at %s, pid %d", c.r.DisplayID, w, c.state, c.at, c.pid)
+		}
 	}
 }
 
@@ -302,14 +346,16 @@ func TestCancelOutcome(t *testing.T) {
 }
 
 // list and show never print a run's environment: a sentinel value in it,
-// secret-named or not, appears nowhere in their output.
+// secret-named or not, appears nowhere in their output, for a run read
+// from the store either.
 func TestListAndShowNeverPrintTheEnvironment(t *testing.T) {
 	r := builtRun("aaaa1111", "add", "P", run.Parked, time.Minute, "records", "done", "checkout:backend", "pending")
 	r.Env = []string{"GH_TOKEN=sentinel-7f3a", "PLAIN=sentinel-7f3a"}
 	r.Reason = "stopped by Ctrl-C"
+	w := wireRun(r, aliveIfLive)
 	var b bytes.Buffer
-	printRuns(&b, []run.Run{r}, wfNow, aliveIfLive)
-	printRun(&b, r, wfNow, aliveIfLive)
+	printRuns(&b, []wire.Run{w}, wfNow)
+	printRun(&b, w, wfNow)
 	if strings.Contains(b.String(), "sentinel") || !strings.Contains(b.String(), "aaaa1111") {
 		t.Errorf("list and show printed:\n%s\nwant the run, and no environment", b.String())
 	}

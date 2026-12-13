@@ -2,21 +2,29 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
-	"os"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
 	"wisp/config"
+	"wisp/lib/client"
+	"wisp/lib/client/clienttest"
 	"wisp/lib/domain-orchestration/view"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
 	"wisp/pick"
 )
 
@@ -156,7 +164,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	w, err := task.Resolve(st, "backend/feat", "")
+	w, err := task.ResolveWorktree(st, "backend/feat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,32 +286,117 @@ func TestEnterWorksForAClientThatAttachedToThePicker(t *testing.T) {
 	}
 }
 
-// wisp db restore moves the database aside and writes a new file; the
-// always-open picker notices and restarts, instead of reading the old one.
-func TestThePickerNoticesTheDatabaseWasReplaced(t *testing.T) {
-	dir := t.TempDir()
-	db := filepath.Join(dir, "wisp.db")
-	if err := os.WriteFile(db, []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	opened, err := os.Stat(db)
+// The picker's Load reads the items through wispd: the ones view.Assemble
+// makes of the store, at wispd's clock (WISP_TEST_NOW).
+func TestPickerLoadsThroughWispd(t *testing.T) {
+	at := time.Date(2030, 6, 1, 10, 0, 0, 0, time.UTC) // after any real clock running this
+	w := testDaemon(t, "WISP_TEST_NOW="+at.Format(time.RFC3339))
+	st, err := sqlite.OpenCurrent(w.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replacedSince(db, opened) {
-		t.Error("the same file counts as replaced")
-	}
-	if err := os.Rename(db, db+".replaced"); err != nil {
+	defer st.Close()
+	addTaskWorktree(t, st, "backend", "a")
+	addTaskWorktree(t, st, "frontend", "b")
+	// a was last used 40 days before wispd's clock: dormant at that time,
+	// and not at any real one.
+	if _, err := st.DB.Exec("UPDATE worktree SET last_activity_at = ? WHERE name = 'a'", sqlite.Stamp(at.AddDate(0, 0, -40))); err != nil {
 		t.Fatal(err)
 	}
-	if replacedSince(db, opened) {
-		t.Error("a database moved aside, with none in its place yet, counts as replaced")
-	}
-	if err := os.WriteFile(db, []byte("restored"), 0o600); err != nil {
+	f, err := view.New(st, t.TempDir()).Gather(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !replacedSince(db, opened) {
-		t.Error("a restored database doesn't count as replaced")
+	want, _ := json.Marshal(view.Assemble(f, at))
+
+	load, _ := pickerLoad(client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick)
+	items, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := json.Marshal(items); string(got) != string(want) {
+		t.Errorf("the picker loaded\n%s\nwant\n%s", got, want)
+	}
+	if n := w.Fake.Kicked(); n != 0 {
+		t.Errorf("launchctl kickstart ran %d times, want none: wispd was up", n)
+	}
+}
+
+// With wispd down, a reload says so and keeps the rows it has, and kicks
+// launchd once, without waiting for it.
+func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
+	w := testDaemon(t)
+	st, err := sqlite.OpenCurrent(w.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addTaskWorktree(t, st, "backend", "a")
+	st.Close()
+
+	m, _ := newPicker(client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick, false, time.Now)
+	next := m.Init() // the first load, then a reload a second later
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // its worktree's folder isn't there
+	if it := m.Selected(); it == nil || it.Name != "a" {
+		t.Fatalf("the picker selected %+v, want a", it)
+	}
+
+	w.stop(t)
+	m.Update(next()) // the reload
+	frame := ansi.Strip(m.View())
+	if !strings.Contains(frame, "reload: wispd isn't answering") {
+		t.Errorf("the picker doesn't say wispd isn't answering:\n%s", frame)
+	}
+	if it := m.Selected(); it == nil || it.Name != "a" {
+		t.Errorf("the picker selected %+v after the failed reload, want a still", it)
+	}
+	if m.Restart() {
+		t.Error("the picker restarts with wispd down")
+	}
+	w.Fake.WaitCalls(1)
+	if n := w.Fake.Kicked(); n != 1 {
+		t.Errorf("launchctl kickstart ran %d times, want once", n)
+	}
+}
+
+// The picker restarts, to run the wisp on disk, once a reload's reply
+// comes from a wispd of another build. It reads the build from the reply
+// to GET /v1/tasks: a reload is one call to wispd.
+func TestPickerRestartsOnAnotherBuild(t *testing.T) {
+	var build atomic.Value
+	build.Store(wire.ThisBuild())
+	var calls atomic.Int32
+	p := clienttest.Stub(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != wire.PathTasks {
+			http.NotFound(rw, r)
+			return
+		}
+		rw.Header().Set(wire.HeaderBuild, build.Load().(string))
+		_ = json.NewEncoder(rw).Encode(wire.Tasks{Tasks: []wire.Task{}})
+	}))
+	opt := pickerOptions(client.New(p.Socket, client.WithKind("picker")), p, func() error { return nil }, false, time.Now)
+	reload := func() {
+		t.Helper()
+		if opt.Restart() {
+			return
+		}
+		if _, err := opt.Load(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reload()
+	reload()
+	if opt.Restart() {
+		t.Fatal("the picker restarts while wispd runs its build")
+	}
+	build.Store("another")
+	reload()
+	if !opt.Restart() {
+		t.Error("the picker doesn't restart once wispd answers with another build")
+	}
+	if n := calls.Load(); n != 3 {
+		t.Errorf("three reloads called wispd %d times, want 3: one each", n)
 	}
 }
 

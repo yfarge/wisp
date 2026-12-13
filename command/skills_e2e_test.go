@@ -192,16 +192,28 @@ func TestASkillClashIsSaidOnlyWhenTheTaskChanges(t *testing.T) {
 	}
 }
 
-// install-hooks on a machine with no wisp state yet makes no database.
-func TestInstallHooksWithNoDatabaseMakesNone(t *testing.T) {
+// install-hooks writes wispd's plist and has launchd bootstrap it, and the
+// sandbox's wispd is what answers. (The order against linking is pinned in
+// hooks_test.go.)
+func TestInstallHooksInstallsWispdInTheSandbox(t *testing.T) {
 	s := newSandbox(t, "")
 	env := []string{"CLAUDE_CONFIG_DIR=" + s.path("claude")}
 
-	if out, err := s.wispWith(env, s.home, "install-hooks"); err != nil {
+	out, err := s.wispWith(env, s.home, "install-hooks")
+	if err != nil {
 		t.Fatalf("install-hooks: %v\n%s", err, out)
 	}
-
-	if _, err := os.Lstat(s.path("state/wisp/wisp.db")); !os.IsNotExist(err) {
-		t.Errorf("install-hooks made a database: %v", err)
+	if !strings.Contains(out, "wisp: wispd is running build ") {
+		t.Errorf("install-hooks doesn't say wispd is running:\n%s", out)
+	}
+	if _, err := os.Stat(s.path("Library/LaunchAgents/dev.wisp.daemon.plist")); err != nil {
+		t.Errorf("the plist isn't written: %v", err)
+	}
+	var bootstrapped bool
+	for _, c := range s.launchctl.Calls() {
+		bootstrapped = bootstrapped || c[0] == "bootstrap"
+	}
+	if !bootstrapped {
+		t.Errorf("launchctl saw %q, want a bootstrap", s.launchctl.Calls())
 	}
 }

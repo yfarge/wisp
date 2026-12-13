@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 )
@@ -191,6 +193,16 @@ func TestOpenExplainsDamagedDatabase(t *testing.T) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
 	}
+	// wispd holds the database and would make an empty one in its place,
+	// so the steps stop it first and install it again last.
+	at := -1
+	for _, step := range []string{"wisp daemon uninstall", "out of the folder", "wisp db restore", "wisp install-hooks"} {
+		i := strings.Index(err.Error(), step)
+		if i <= at {
+			t.Errorf("error %q doesn't name %q after the step before it", err, step)
+		}
+		at = max(i, at)
+	}
 }
 
 // Damage away from the pages opening reads (here, the panes table's) is
@@ -227,14 +239,29 @@ func TestCheckExplainsDamageOpenDoesntSee(t *testing.T) {
 		t.Fatalf("Open saw the damage already (the test needs damage it doesn't read): %v", err)
 	}
 	defer st.Close()
+	// A statement that runs into the damage is a bare SQLite error, which
+	// Explain turns into the steps.
+	_, qerr := st.DB.Exec("UPDATE pane SET window = 'y'")
+	if qerr == nil {
+		t.Fatal("a read of the damaged pages found nothing wrong")
+	}
+	if strings.Contains(qerr.Error(), "wisp db restore") {
+		t.Fatalf("the read's own error already has the steps: %v", qerr)
+	}
+	explained := st.Explain(fmt.Errorf("failed to list tasks: %w", qerr))
 	err = st.Check()
 	if err == nil {
 		t.Fatal("Check found nothing wrong")
 	}
-	for _, want := range []string{"damaged", "wisp db restore"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not mention %q", err, want)
+	for _, e := range []error{err, explained} {
+		for _, want := range []string{"damaged", "wisp db restore"} {
+			if !strings.Contains(e.Error(), want) {
+				t.Errorf("error %q does not mention %q", e, want)
+			}
 		}
+	}
+	if other := errors.New("no such table"); st.Explain(other) != other || st.Explain(nil) != nil {
+		t.Error("Explain changed an error that isn't damage")
 	}
 }
 
@@ -2828,4 +2855,159 @@ func TestMigration20ConvertsTheProgressColumns(t *testing.T) {
 		t.Errorf("%d runs, want 8: four converted, the two that held F and G, and their traces", n)
 	}
 	noViolations(t, st)
+}
+
+// A database behind this build is refused with a conflict that says what to
+// run, and is left as it was, byte for byte: no migration, no backup, not
+// even its journal mode.
+func TestOpenCurrentRefusesADatabaseBehind(t *testing.T) {
+	p := testPath(t)
+	st, err := openAtPath(p, 19)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As sqlite3 leaves a database it made: not in WAL mode.
+	if _, err := st.DB.Exec("PRAGMA journal_mode = DELETE"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	before, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := OpenCurrent(p)
+	if err == nil {
+		got.Close()
+		t.Fatal("OpenCurrent opened a database at 19")
+	}
+	want := fmt.Sprintf("wisp.db is at schema 19; this wisp needs %d: wisp daemon status", Schema())
+	if errs.CodeOf(err) != errs.Conflict || err.Error() != want {
+		t.Errorf("err = %v (code %q), want conflict %q", err, errs.CodeOf(err), want)
+	}
+	var behind *BehindError
+	if !errors.As(err, &behind) || behind.At != 19 || behind.Needs != Schema() {
+		t.Errorf("err = %#v, want a *BehindError at 19 needing %d", err, Schema())
+	}
+	if after, err := os.ReadFile(p); err != nil || string(after) != string(before) {
+		t.Errorf("OpenCurrent changed the database (%v)", err)
+	}
+	if n, _ := schemaOf(t, p); n != 19 {
+		t.Errorf("the database is at %d after OpenCurrent, want 19", n)
+	}
+	if _, err := os.Stat(filepath.Join(BackupDir(p), "wisp-before-20.db")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("OpenCurrent made a backup before migrating: %v", err)
+	}
+}
+
+// No database at all is as far behind as one can be, and OpenCurrent
+// doesn't make one.
+func TestOpenCurrentRefusesNoDatabaseAndMakesNone(t *testing.T) {
+	p := testPath(t)
+	_, err := OpenCurrent(p)
+	want := fmt.Sprintf("wisp.db is at schema 0; this wisp needs %d: wisp daemon status", Schema())
+	if errs.CodeOf(err) != errs.Conflict || err == nil || err.Error() != want {
+		t.Errorf("err = %v (code %q), want conflict %q", err, errs.CodeOf(err), want)
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("OpenCurrent made %s: %v", p, err)
+	}
+}
+
+func TestOpenCurrentOpensACurrentDatabase(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	st, err = OpenCurrent(p)
+	if err != nil {
+		t.Fatalf("OpenCurrent: %v", err)
+	}
+	defer st.Close()
+	if _, err := st.DB.Exec("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3377', 'k7wq2m3x', 'a', '/a', 'now')"); err != nil {
+		t.Errorf("writing through OpenCurrent's store: %v", err)
+	}
+	var fk int
+	if err := st.DB.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
+		t.Errorf("foreign_keys = %d (%v), want Open's settings", fk, err)
+	}
+}
+
+// A database a newer build migrated is refused as Open refuses it.
+func TestOpenCurrentRefusesADatabaseAheadAsOpenDoes(t *testing.T) {
+	p := testPath(t)
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("INSERT INTO migration (id, name, applied_at) VALUES (999, 'newer', 'now')"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	_, openErr := Open(p)
+	_, currentErr := OpenCurrent(p)
+	if openErr == nil || currentErr == nil || currentErr.Error() != openErr.Error() {
+		t.Errorf("OpenCurrent = %v, want Open's %v", currentErr, openErr)
+	}
+}
+
+func TestSchemaIsWhatOpenMigratesTo(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var newest int
+	if err := st.DB.QueryRow("SELECT MAX(id) FROM migration").Scan(&newest); err != nil {
+		t.Fatal(err)
+	}
+	if Schema() != newest {
+		t.Errorf("Schema() = %d, want %d, the newest migration Open applied", Schema(), newest)
+	}
+}
+
+// OpenCurrent's connections open the file read-write but never create it:
+// one that went between its check and its open isn't made again, empty.
+func TestOpenCurrentsConnectionsNeverMakeTheFile(t *testing.T) {
+	p := testPath(t)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", currentDSN(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Ping(); err == nil {
+		t.Error("a connection opened a missing database")
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the connection made %s: %v", p, err)
+	}
+}
+
+// OpenCurrent only reads: it opens while another wisp holds the write lock,
+// without waiting for it.
+func TestOpenCurrentReadsWithoutTheWriteLock(t *testing.T) {
+	p := testPath(t)
+	writer, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	tx, err := writer.DB.Begin() // BEGIN IMMEDIATE: the write lock
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	st, err := OpenCurrent(p)
+	if err != nil {
+		t.Fatalf("OpenCurrent while another holds the write lock: %v", err)
+	}
+	st.Close()
 }

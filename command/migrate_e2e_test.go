@@ -271,10 +271,13 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 
 // at19 puts the sandbox's database back as a build at migration 19 left
 // it, with migrate's three progress columns and no migration 20, then runs
-// sets, which set them. The next wisp opens it and runs migration 20,
-// which turns the progress into a parked migrate run (Decision 21).
+// sets, which set them. It stops the sandbox's wispd, as installing a new
+// build does: the next wispd, which the next wisp starts, runs migration
+// 20, which turns the progress into a parked migrate run (Decision 21). A
+// test may run it itself, with s.store, before then.
 func (s *sandbox) at19(sets ...string) {
 	s.t.Helper()
+	s.stopWispd()
 	st := s.store()
 	defer st.Close()
 	for _, q := range append([]string{

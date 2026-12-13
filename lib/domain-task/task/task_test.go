@@ -131,13 +131,13 @@ func TestResolveReturnsWhatWasCreated(t *testing.T) {
 	w.Archived, w.Adopted, w.Missing = true, true, true
 	mustAddOldLayout(t, st, w)
 
-	got, err := task.Resolve(st, "backend/ENG-1", "")
+	got, err := task.ResolveWorktree(st, "backend/ENG-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Repo != w.Repo || got.RepoName != "backend" || got.Path != w.Path ||
 		!got.CreatedAt.Equal(w.CreatedAt) || !got.Archived || !got.Adopted || !got.Missing || got.TaskID != w.TaskID {
-		t.Errorf("Resolve = %+v, want %+v", got, w)
+		t.Errorf("ResolveWorktree = %+v, want %+v", got, w)
 	}
 }
 
@@ -196,9 +196,9 @@ func TestMembersFollowsTaskMember(t *testing.T) {
 	if got, err := task.Members(st, a); err != nil || len(got) != 0 {
 		t.Errorf("Members(A) = %v, %v; want none", got, err)
 	}
-	got, err := task.Resolve(st, "backend/x", "")
+	got, err := task.ResolveWorktree(st, "backend/x", "")
 	if err != nil || got.TaskID != b || got.TaskName != "B" || got.Folder != "/tmp/worktrees/B" || !got.InTask {
-		t.Errorf("Resolve = %+v, %v; want it in task B", got, err)
+		t.Errorf("ResolveWorktree = %+v, %v; want it in task B", got, err)
 	}
 }
 
@@ -213,8 +213,8 @@ func TestListLeavesOutAWorktreeInNoTask(t *testing.T) {
 	if err != nil || len(all) != 1 || all[0].ID != kept.ID {
 		t.Errorf("List = %v, %v; want only backend/kept", all, err)
 	}
-	if _, err := task.Resolve(st, "backend/x", ""); err == nil || err.Error() != "worktree 'backend/x' not found" {
-		t.Errorf("Resolve(backend/x) = %v, want worktree 'backend/x' not found", err)
+	if _, err := task.ResolveWorktree(st, "backend/x", ""); err == nil || err.Error() != "worktree 'backend/x' not found" {
+		t.Errorf("ResolveWorktree(backend/x) = %v, want worktree 'backend/x' not found", err)
 	}
 }
 

@@ -13,13 +13,12 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"wisp/config"
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/gateway/process"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/pick"
 )
@@ -48,22 +47,20 @@ func RunPick(args []string) error {
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
 		return errs.New(errs.Usage, "wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
 	}
-	st, err := openStore()
+	r, err := defaultReach()
 	if err != nil {
-		return err
+		return errs.New(errs.Internal, "%w", err)
 	}
-	defer st.Close()
-	cfg, err := loadConfig()
+	c, err := r.ensure(context.Background(), "picker")
 	if err != nil {
 		return err
 	}
 
-	m, _ := newPicker(st, cfg, serve, time.Now)
+	m, _ := newPicker(c, r.paths, detachedKick, serve, time.Now)
 	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
 		return err
 	}
 	if m.Restart() {
-		st.Close()
 		// The binary on disk is the newer wisp; run it in this process's place.
 		if err := process.ReplaceSelf(); err != nil {
 			return errs.New(errs.Internal, "restarting the picker: %w", err)
@@ -72,45 +69,66 @@ func RunPick(args []string) error {
 	return nil
 }
 
+// pickerBudget is how long the picker waits for a reload, after its
+// first, which has no cap: wispd's Gather may run cold then.
+const pickerBudget = time.Second
+
 // newPicker builds the picker RunPick runs: its loader and actions. It
-// keeps one Composer for its life, whose caches keep the reload each
-// second cheap (Decision 5). Its Composer has no Report: the log writes to
-// stderr, which is the picker's screen, and a log file would gain a line
-// each second tmux keeps failing. wisp -v list shows the same error. now
-// is the clock it draws ages with.
-func newPicker(st *sqlite.Store, cfg *config.Config, serve bool, now func() time.Time) (*pick.Model, *pickActions) {
-	self := process.Self()
-	built := modTime(self)
-	db, _ := os.Stat(st.Path)
+// reads the items through c, from wispd, whose one Composer keeps the
+// reload each second cheap (Decision 8). Its errors never go to stderr,
+// which is the picker's screen: wispd logs tmux's. p and kick are wispd's
+// files and how the picker has launchd start it when it isn't answering.
+// now is the clock it draws ages with.
+func newPicker(c *client.Client, p client.Paths, kick func() error, serve bool, now func() time.Time) (*pick.Model, *pickActions) {
 	acts := &pickActions{serve: serve}
-	c := view.New(st, cfg.TasksDir)
-	m := pick.New(pick.Options{
-		Serve:   serve,
-		Actions: acts,
-		Load: func() ([]view.Item, error) {
-			f, err := c.Gather(context.Background())
-			if err != nil {
-				return nil, err
-			}
-			return view.Assemble(f, now()), nil
-		},
-		From: func() string { return pickOpener().prev },
-		// A newer wisp, or a restored database: restarting opens it afresh.
-		Restart: func() bool {
-			return st.NewerSchema() || !modTime(self).Equal(built) || replacedSince(st.Path, db)
-		},
-		Now: now,
-	})
-	return m, acts
+	opt := pickerOptions(c, p, kick, serve, now)
+	opt.Actions = acts
+	return pick.New(opt), acts
 }
 
-// replacedSince reports whether the file at path is no longer the one
-// stat'ed as was: wisp db restore moves the database aside and writes a
-// new one, which the picker's open connections would never see. With no
-// file there yet, the new one isn't written: not replaced, so far.
-func replacedSince(path string, was os.FileInfo) bool {
-	now, err := os.Stat(path)
-	return err == nil && was != nil && !os.SameFile(was, now)
+// pickerOptions are the picker's options but its actions: Load reads
+// through wispd (pickerLoad), and Restart says to run the wisp on disk
+// once it is a newer one than this, or the last reload's reply came from
+// a wispd of another build.
+func pickerOptions(c *client.Client, p client.Paths, kick func() error, serve bool, now func() time.Time) pick.Options {
+	self := process.Self()
+	built := modTime(self)
+	load, otherBuild := pickerLoad(c, p, kick)
+	return pick.Options{
+		Serve: serve,
+		Load:  load,
+		From:  func() string { return pickOpener().prev },
+		Restart: func() bool {
+			return !modTime(self).Equal(built) || otherBuild()
+		},
+		Now: now,
+	}
+}
+
+// pickerLoad gives the picker's Load: GET /v1/tasks, the first time with
+// no cap, then within pickerBudget. When wispd isn't running it kicks
+// launchd quietly, without waiting (kickQuietly), and says wispd isn't
+// answering; the picker keeps the rows it has, as it does on any error.
+// otherBuild reports whether the last reply came from a wispd of another
+// build than c's, or refused c's API, so a reload is one call to wispd.
+func pickerLoad(c *client.Client, p client.Paths, kick func() error) (load func() ([]view.Item, error), otherBuild func() bool) {
+	budget := time.Duration(0)
+	other := false
+	load = func() ([]view.Item, error) {
+		got, build, err := c.Tasks(context.Background(), budget)
+		budget = pickerBudget
+		var skew *client.SkewError
+		other = errors.As(err, &skew) || (build != "" && build != c.Build())
+		if errors.Is(err, client.ErrDown) {
+			kickQuietly(p, kick, time.Now())
+			return nil, errors.New("wispd isn't answering")
+		}
+		if err != nil {
+			return nil, fromWire(err)
+		}
+		return itemsOf(got), nil
+	}
+	return load, func() bool { return other }
 }
 
 func modTime(path string) time.Time {

@@ -299,7 +299,7 @@ func TestAJustStartedRunIsntInterrupted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := stateText(got, liveOwner); s != "running" || got.Owner.PID != os.Getpid() {
+	if s := wireRun(got, liveOwner).State; s != "running" || got.Owner.PID != os.Getpid() {
 		t.Errorf("just started, the run reads %s, owner pid %d; want running, this process (%d)", s, got.Owner.PID, os.Getpid())
 	}
 }

@@ -3,12 +3,17 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -54,6 +59,79 @@ func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire
 	return f
 }
 
+// serveVersion makes a wispd that answers every version request with v, on
+// the fixture's socket, until the test ends. wisp daemon install reaches
+// wispd over the socket, so its tests use this in place of daemonUp.
+func (f *daemonFixture) serveVersion(t *testing.T, v wire.Version) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(f.paths.Socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", f.paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wire.PathVersion {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set(wire.HeaderBuild, v.Build)
+		_ = json.NewEncoder(w).Encode(v)
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+}
+
+// thisBuild is a wispd of this wisp's build.
+func thisBuild(pid int) wire.Version {
+	return wire.Version{Build: wire.ThisBuild(), API: wire.API, MinAPI: wire.MinAPI, PID: pid}
+}
+
+// reach is defaultReach with a wait of 200 ms, so a wispd that never answers
+// fails a test quickly.
+func (f *daemonFixture) reach() (reach, error) {
+	r, err := defaultReach()
+	r.wait = 200 * time.Millisecond
+	return r, err
+}
+
+// serveRestartable makes a wispd of an old build, compatible with this
+// wisp's API, that becomes this build when asked to restart. restarts counts
+// the asks.
+func (f *daemonFixture) serveRestartable(t *testing.T) (restarts *atomic.Int32) {
+	t.Helper()
+	restarts = new(atomic.Int32)
+	var build atomic.Value
+	build.Store("oldbuild")
+	if err := os.MkdirAll(filepath.Dir(f.paths.Socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", f.paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == wire.PathVersion:
+			v := thisBuild(4242)
+			v.Build = build.Load().(string)
+			w.Header().Set(wire.HeaderBuild, v.Build)
+			_ = json.NewEncoder(w).Encode(v)
+		case r.Method == http.MethodPost && r.URL.Path == wire.PathRestart:
+			restarts.Add(1)
+			build.Store(wire.ThisBuild())
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte("{}\n"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return restarts
+}
+
 func answering(v wire.Version) func(context.Context, client.Paths) (wire.Version, error) {
 	return func(context.Context, client.Paths) (wire.Version, error) { return v, nil }
 }
@@ -66,7 +144,7 @@ func down(context.Context, client.Paths) (wire.Version, error) {
 func (f *daemonFixture) run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := daemonMain(context.Background(), args, &stdout, &stderr)
+	code := daemonMainWith(context.Background(), args, &stdout, &stderr, f.reach)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -144,7 +222,8 @@ func TestDaemonInstallDryRunPrintsThePlistAndCommandsAndRunsNothing(t *testing.T
 }
 
 func TestDaemonInstallWritesThePlistAndBootstrapsIt(t *testing.T) {
-	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
+	f := newDaemonFixture(t, nil)
+	f.serveVersion(t, thisBuild(4242))
 	code, out, errOut := f.run(t, "install")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
@@ -169,13 +248,14 @@ func TestDaemonInstallWritesThePlistAndBootstrapsIt(t *testing.T) {
 	if got, want := f.verbs(), []string{"print", "bootstrap"}; !slices.Equal(got, want) {
 		t.Errorf("launchctl calls = %q, want %q", got, want)
 	}
-	if !strings.Contains(out, "abc123") || !strings.Contains(out, "4242") {
-		t.Errorf("output doesn't name the daemon's build and pid:\n%s", out)
+	if want := "wisp: wispd is running build " + wire.ThisBuild() + " (pid 4242) on " + f.paths.Socket + "\n"; !strings.HasSuffix(out, want) {
+		t.Errorf("output doesn't end with the daemon line:\n%s", out)
 	}
 }
 
 func TestDaemonInstallReplacesALoadedAgent(t *testing.T) {
-	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
+	f := newDaemonFixture(t, nil)
+	f.serveVersion(t, thisBuild(4242))
 	f.launchctl.Queue("print", loadedPrint("/old/wisp", 99), 0) // then not loaded, once booted out
 	if code, _, errOut := f.run(t, "install"); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
@@ -190,8 +270,10 @@ func TestDaemonInstallReplacesALoadedAgent(t *testing.T) {
 }
 
 func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
-	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123", PID: 4242}))
+	f := newDaemonFixture(t, nil)
+	f.serveVersion(t, thisBuild(4242))
 	t.Setenv("WISP_TMUX_SOCKET", "wisp-test-sock")
+	t.Setenv("TMUX_TMPDIR", "/tmux/tmpdir") // where the user's tmux keeps its sockets
 	t.Setenv("WISP_AGENT", "wisp_agent_token")
 	t.Setenv("CLAUDE_CONFIG_DIR", "/claude/config")
 	check := func(name, plist string) {
@@ -200,6 +282,7 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 			"<key>PATH</key>\n\t\t<string>" + os.Getenv("PATH") + "</string>",
 			"<key>XDG_STATE_HOME</key>\n\t\t<string>" + f.state + "</string>",
 			"<key>WISP_TMUX_SOCKET</key>\n\t\t<string>wisp-test-sock</string>",
+			"<key>TMUX_TMPDIR</key>\n\t\t<string>/tmux/tmpdir</string>",
 		} {
 			if !strings.Contains(plist, want) {
 				t.Errorf("%s lacks %q:\n%s", name, want, plist)
@@ -230,6 +313,16 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 	check("the dry run's plist", out)
 }
 
+// Only what is set goes in: without XDG_STATE_HOME, WISP_TMUX_SOCKET or
+// TMUX_TMPDIR, the plist carries PATH alone.
+func TestDaemonEnvLeavesOutWhatIsntSet(t *testing.T) {
+	env := map[string]string{"PATH": "/usr/bin:/bin", "HOME": "/Users/me", "TMUX": "/private/tmp/tmux-501/default,1,0"}
+	got := daemonEnv(func(k string) string { return env[k] })
+	if want := map[string]string{"PATH": "/usr/bin:/bin"}; !maps.Equal(got, want) {
+		t.Errorf("daemonEnv = %v, want %v", got, want)
+	}
+}
+
 func TestDaemonInstallRefusesAnAgentButNotItsDryRun(t *testing.T) {
 	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123"}))
 	t.Setenv("CLAUDECODE", "1")
@@ -251,7 +344,8 @@ func TestDaemonInstallRefusesAnAgentButNotItsDryRun(t *testing.T) {
 }
 
 func TestDaemonInstallShowsTheLogWhenTheDaemonDoesntAnswer(t *testing.T) {
-	f := newDaemonFixture(t, down)
+	// install reaches wispd over the socket, where none listens: no daemonUp stub.
+	f := newDaemonFixture(t, nil)
 	f.writeLog(t, 25)
 	code, _, errOut := f.run(t, "install")
 	if code != 1 {
@@ -412,7 +506,7 @@ func TestDaemonStatusReportsASkewedDaemon(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d: %s\n%s", code, errOut, out)
 		}
-		for _, want := range []string{"build oldbuild, pid 4242", "warning: wispd is build oldbuild, this wisp is build " + wire.ThisBuild(), "restarts on this wisp's build by itself within about 20 s"} {
+		for _, want := range []string{"build oldbuild, pid 4242", "warning: wispd is build oldbuild, this wisp is build " + wire.ThisBuild(), "restarts on this wisp's build by itself within about 11 s"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("status lacks %q:\n%s", want, out)
 			}
@@ -444,21 +538,11 @@ func TestDaemonStatusReportsASkewedDaemon(t *testing.T) {
 	})
 }
 
-func TestDaemonInstallTakesACompatibleSkewAsUp(t *testing.T) {
-	f := newDaemonFixture(t, skewed(wire.API))
-	code, out, errOut := f.run(t, "install")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, errOut)
-	}
-	for _, want := range []string{"running build oldbuild (pid 4242)", "warning: wispd is build oldbuild", "by itself"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("install's output lacks %q:\n%s", want, out)
-		}
-	}
-}
-
-func TestDaemonInstallReportsAnIncompatibleSkew(t *testing.T) {
-	f := newDaemonFixture(t, skewed(wire.API+1))
+// launchd runs another wisp here (the fake isn't loaded), so a restart
+// wouldn't bring this build: install says so rather than that wispd is down.
+func TestDaemonInstallReportsAWispdItCantMakeThisBuild(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	f.serveVersion(t, wire.Version{Build: "oldbuild", API: wire.API + 1, MinAPI: wire.API + 1, PID: 4242})
 	code, _, errOut := f.run(t, "install")
 	if code != 1 {
 		t.Fatalf("exit %d, want 1", code)
@@ -468,10 +552,30 @@ func TestDaemonInstallReportsAnIncompatibleSkew(t *testing.T) {
 	}
 }
 
+// launchd runs this wisp, so a wispd of another build that speaks this API is
+// asked to restart, and install reports the new one.
+func TestDaemonInstallRestartsAWispdOfAnotherBuildWhenLaunchdRunsThisWisp(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	restarts := f.serveRestartable(t)
+	// Install's own look finds nothing loaded; after the bootstrap, launchd runs this wisp.
+	f.launchctl.Queue("print", "", 113)
+	f.launchctl.Answer("print", loadedPrint(f.self, 4242), 0)
+	code, out, errOut := f.run(t, "install")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if restarts.Load() != 1 {
+		t.Errorf("wispd was asked to restart %d times, want 1", restarts.Load())
+	}
+	if want := "wisp: wispd is running build " + wire.ThisBuild() + " (pid 4242)"; !strings.Contains(out, want) {
+		t.Errorf("output lacks %q:\n%s", want, out)
+	}
+}
+
 func TestDaemonStatusAgainstARealDaemon(t *testing.T) {
 	builtWisp(t) // before HOME moves: go build keeps its caches under HOME
 	f := newDaemonFixture(t, nil)
-	d := startDaemon(t, f.home, f.state)
+	d := startDaemon(t, wispdEnv(f.home, f.state))
 	waitHealthy(t, f.paths.Socket)
 
 	code, out, errOut := f.run(t, "status")
@@ -481,11 +585,13 @@ func TestDaemonStatusAgainstARealDaemon(t *testing.T) {
 	if want := fmt.Sprintf("pid %d", d.cmd.Process.Pid); !strings.Contains(out, want) {
 		t.Errorf("status lacks %q:\n%s", want, out)
 	}
-	// go build stamps the daemon with its commit; this test binary is "devel".
-	for _, want := range []string{"warning: wispd is build ", ", this wisp is build " + wire.ThisBuild() + "; ", client.SkewAdvice("", f.self)} {
-		if !strings.Contains(out, want) {
-			t.Errorf("status lacks the skew line %q:\n%s", want, out)
-		}
+	// builtWisp leaves VCS stamping out, so the daemon is this test
+	// binary's build, devel, and status warns of no skew.
+	if want := "wispd:   build " + wire.ThisBuild() + ", "; !strings.Contains(out, want) {
+		t.Errorf("status lacks %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "warning:") {
+		t.Errorf("status warns of a skew:\n%s", out)
 	}
 
 	d.signal(t, syscall.SIGTERM)

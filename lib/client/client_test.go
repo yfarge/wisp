@@ -51,7 +51,7 @@ func TestEveryRequestCarriesTheBuildAPIClientAndAgentHeaders(t *testing.T) {
 		mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
-	env := map[string]string{wire.EnvAgent: "wa1.a.tok", "TMUX_PANE": "%7"}
+	env := map[string]string{wire.EnvAgent: "wa1.a.tok", "TMUX": "/tmp/tmux-501/default,123,0", "TMUX_PANE": "%7"}
 	c := client.New(p.Socket, client.WithBuild("b1"), client.WithKind("hook"), client.WithAPI(1),
 		client.WithEnv(func(k string) string { return env[k] }))
 	if _, err := c.Health(context.Background(), time.Second); err != nil {
@@ -65,24 +65,37 @@ func TestEveryRequestCarriesTheBuildAPIClientAndAgentHeaders(t *testing.T) {
 	if _, err := bare.Health(context.Background(), time.Second); err != nil {
 		t.Fatal(err)
 	}
+	// A TMUX_PANE without TMUX is no pane: outside tmux it is a stale copy.
+	stale := client.New(p.Socket, client.WithEnv(func(k string) string {
+		if k == "TMUX_PANE" {
+			return "%7"
+		}
+		return ""
+	}))
+	if _, err := stale.Health(context.Background(), time.Second); err != nil {
+		t.Fatal(err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seen) != 3 {
-		t.Fatalf("saw %d requests, want 3", len(seen))
+	if len(seen) != 4 {
+		t.Fatalf("saw %d requests, want 4", len(seen))
 	}
 	for i, hd := range seen[:2] {
 		for k, want := range map[string]string{
 			wire.HeaderBuild: "b1", wire.HeaderAPI: "1", wire.HeaderClient: "hook",
-			wire.HeaderAgent: "wa1.a.tok", wire.HeaderTmuxPane: "%7",
+			wire.HeaderAgent: "wa1.a.tok", wire.HeaderTmuxPane: "%7", wire.HeaderTmuxSocket: "/tmp/tmux-501/default",
 		} {
 			if got := hd.Get(k); got != want {
 				t.Errorf("request %d: %s = %q, want %q", i, k, got, want)
 			}
 		}
 	}
-	for _, k := range []string{wire.HeaderAgent, wire.HeaderTmuxPane} {
+	for _, k := range []string{wire.HeaderAgent, wire.HeaderTmuxPane, wire.HeaderTmuxSocket} {
 		if _, ok := seen[2][k]; ok {
 			t.Errorf("%s is set with nothing in the environment", k)
+		}
+		if _, ok := seen[3][k]; ok {
+			t.Errorf("%s is set with TMUX_PANE but no TMUX", k)
 		}
 	}
 	if got := seen[2].Get(wire.HeaderBuild); got != wire.ThisBuild() {
@@ -300,7 +313,7 @@ func TestSkewErrorSaysWhatEndsTheSkew(t *testing.T) {
 
 func TestSkewAdviceDependsOnWhatLaunchdRuns(t *testing.T) {
 	same := client.SkewAdvice("/bin/wisp", "/bin/wisp")
-	if !strings.Contains(same, "by itself") || !strings.Contains(same, "20 s") || strings.Contains(same, "install") {
+	if !strings.Contains(same, "by itself") || !strings.Contains(same, "11 s") || strings.Contains(same, "install") {
 		t.Errorf("launchd runs this wisp: %q", same)
 	}
 	other := client.SkewAdvice("/old/wisp", "/bin/wisp")
@@ -311,5 +324,51 @@ func TestSkewAdviceDependsOnWhatLaunchdRuns(t *testing.T) {
 	}
 	if unknown := client.SkewAdvice("", "/bin/wisp"); !strings.Contains(unknown, "by itself") || !strings.Contains(unknown, "wisp daemon install") {
 		t.Errorf("launchd's program unknown: %q", unknown)
+	}
+}
+
+func TestEveryRequestCarriesTheCwd(t *testing.T) {
+	var mu sync.Mutex
+	var seen []http.Header
+	h := versionHandler(thisVersion())
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Clone())
+		mu.Unlock()
+		h.ServeHTTP(w, r)
+	}))
+	ctx := context.Background()
+	for _, c := range []*client.Client{
+		client.New(p.Socket, client.WithCwd("/work/acme")),
+		client.New(p.Socket, client.WithCwd("")),
+		client.New(p.Socket),
+	} {
+		if _, err := c.Health(ctx, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Version(ctx, time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 6 {
+		t.Fatalf("saw %d requests, want 6", len(seen))
+	}
+	for i, want := range []string{"/work/acme", "/work/acme", "", "", wd, wd} {
+		got, ok := seen[i][wire.HeaderCwd]
+		if want == "" {
+			if ok {
+				t.Errorf("request %d sends %s = %q, want none", i, wire.HeaderCwd, got)
+			}
+			continue
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("request %d: %s = %q, want %q", i, wire.HeaderCwd, got, want)
+		}
 	}
 }

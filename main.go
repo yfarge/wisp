@@ -52,9 +52,9 @@ func isBackground(args []string) bool {
 	return len(args) > 0 && background[args[0]]
 }
 
-// movesWsState reports whether the command first moves ws's old state.
-// wisp _daemon doesn't: it opens no database, and a failed move would end
-// a background command quietly before the daemon serves.
+// movesWsState reports whether run first moves ws's old state. For wisp
+// _daemon, runDaemon moves it: a failed move ends a background command
+// quietly, and the daemon has to say why in its log.
 func movesWsState(args []string) bool {
 	return len(args) == 0 || args[0] != "_daemon"
 }
@@ -154,8 +154,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunRunner(rest)
 	case "daemon":
 		err = command.RunDaemon(rest)
+	case "doctor":
+		err = command.RunDoctor(rest)
 	case "_daemon":
-		return runDaemon()
+		return runDaemon(stderr, wispd.DefaultOptions)
 	case "help", "--help", "-h":
 		printUsage(stdout)
 	default:
@@ -181,19 +183,26 @@ func guardHook(f func() error, stderr io.Writer) (code int) {
 	return cli.Finish(f(), stderr)
 }
 
-// runDaemon is wisp _daemon, which launchd runs: wispd, until SIGTERM or
-// SIGINT. It returns the process's exit code.
-func runDaemon() int {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	logf := func(format string, args ...any) { logger.Info(fmt.Sprintf(format, args...)) }
-	opts, err := wispd.DefaultOptions()
+// runDaemon is wisp _daemon, which launchd runs: it moves ws's old state,
+// then runs wispd, which opens the store, until SIGTERM or SIGINT. It logs
+// to stderr, launchd's log file, and returns the process's exit code. A
+// failed move stops it starting, with the reason in the log, and waits as
+// wispd does when it can't start. defaults is wispd.DefaultOptions.
+func runDaemon(stderr io.Writer, defaults func() (wispd.Options, error)) int {
+	logger := slog.New(slog.NewTextHandler(stderr, nil))
+	opts, err := defaults()
 	if err != nil {
 		logger.Error(err.Error())
 		return wispd.ExitCode(err)
 	}
-	opts.Logf = logf
+	opts.Logf = func(format string, args ...any) { logger.Info(fmt.Sprintf(format, args...)) }
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	if err := moveFromWs(false); err != nil {
+		logger.Error("wispd couldn't start: " + err.Error())
+		wispd.WaitAfterFailedStart(ctx, opts)
+		return wispd.ExitCode(err)
+	}
 	return wispd.ExitCode(wispd.Run(ctx, opts)) // Run logs its own errors
 }
 
@@ -227,6 +236,7 @@ Usage:
   wisp db restore [backup]
   wisp completion <zsh|bash>
   wisp daemon install [--dry-run] | uninstall | status | logs [-n N] [-f]
+  wisp doctor
 
 Flags:
   -v         Verbose output (debug logging)
@@ -259,17 +269,23 @@ Commands:
   jump       Switch to the agent waiting on you longest (prefix + N)
   explain    Show a pane's recent status changes and where they came from
   pane       Set a pane's status or resume command (what agents' hooks call)
-  install-hooks  Add the status hooks to ~/.claude/settings.json (--remove takes them out)
+  install-hooks  Add the status hooks to ~/.claude/settings.json and install wispd
+             (--remove takes the hooks out and leaves wispd)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
-  import     Import the old JSON records (every command does this once on its own)
+  import     Import the old JSON records (a command that opens the database does this
+             once on its own)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
              tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
              as the task y. Safe to run again
   completion Print Tab completion for your shell: eval "$(wisp completion zsh)" in ~/.zshrc
   db restore Replace the state database with a backup (the newest by default)
-  daemon     wispd, the background daemon, as a launch agent: install (--dry-run prints it),
-             uninstall, status, logs (-n lines, -f follows). Optional for now: it answers only
-             health and version
+  daemon     wispd, the background daemon wisp requires: it owns the database and answers
+             list, info, workflow and the picker. A launch agent, which install-hooks
+             installs: install (--dry-run prints it), uninstall, status, logs (-n lines,
+             -f follows)
+  doctor     What wispd knows: its build and uptime against this wisp, launchd's state, the
+             spool's counts, and parked and interrupted runs; it doesn't start wispd, and
+             exits 1 when it doesn't answer
 
 A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
 of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.

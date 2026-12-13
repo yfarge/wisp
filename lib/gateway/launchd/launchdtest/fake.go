@@ -9,13 +9,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"wisp/lib/gateway/launchd"
 )
 
 // Fake is a /bin/sh launchctl first on PATH. It records each call's arguments
 // and answers each verb from files the test sets: the verb's queued answers
-// first, one per call, then its standing answer.
+// first, one per call, then its standing answer. A verb the test holds waits,
+// once recorded, until the test lets it go.
 type Fake struct {
 	t      testing.TB
 	dir    string
@@ -27,6 +29,7 @@ d="$(dirname "$0")/../state"
 n=$(ls "$d/calls" | wc -l | tr -d ' ')
 n=$((n + 1))
 for a in "$@"; do printf '%s\n' "$a"; done > "$d/calls/$(printf '%06d' "$n")"
+while [ -n "$1" ] && [ -e "$d/hold/$1" ]; do sleep 0.01; done
 a="$d/answers/$1"
 q=""
 if [ -n "$1" ] && [ -d "$d/queue/$1" ]; then q=$(ls "$d/queue/$1" | head -n 1); fi
@@ -42,7 +45,7 @@ exit "$code"
 func NewFake(t testing.TB) *Fake {
 	t.Helper()
 	root := t.TempDir()
-	for _, d := range []string{"bin", "state/calls", "state/answers", "state/queue"} {
+	for _, d := range []string{"bin", "state/calls", "state/answers", "state/queue", "state/hold"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -71,6 +74,44 @@ func (f *Fake) Calls() []launchd.Command {
 		calls = append(calls, launchd.Command(strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")))
 	}
 	return calls
+}
+
+// Kicked is how many times kickstart ran, with -k or without.
+func (f *Fake) Kicked() int {
+	f.t.Helper()
+	n := 0
+	for _, c := range f.Calls() {
+		if len(c) > 0 && c[0] == "kickstart" {
+			n++
+		}
+	}
+	return n
+}
+
+// WaitCalls waits until n calls are recorded, as a launchctl started without
+// waiting records its call a moment later. It fails the test after 10 s.
+func (f *Fake) WaitCalls(n int) {
+	f.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(f.Calls()) < n {
+		if time.Now().After(deadline) {
+			f.t.Fatalf("launchctl was called %d times in 10 s, want %d: %v", len(f.Calls()), n, f.Calls())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Hold makes the verb's calls wait, once recorded, until release is called
+// or the test ends.
+func (f *Fake) Hold(verb string) (release func()) {
+	f.t.Helper()
+	p := filepath.Join(f.dir, "hold", verb)
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+	release = func() { _ = os.Remove(p) }
+	f.t.Cleanup(release)
+	return release
 }
 
 // Answer sets what the verb prints and the status it exits with, for every

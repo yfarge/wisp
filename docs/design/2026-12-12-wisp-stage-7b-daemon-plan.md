@@ -63,7 +63,7 @@ The previous plans are `2026-12-11-wisp-stage-6-workflows-plan.md` (Tasks 105–
 3. **Two writers until 7b-5** (the brief's call). The CLI and wispd both write while 7b-1 to 7b-4 are in. WAL and `busy_timeout(5000)`, which `dsn` already sets, cover it, and every transaction is `BEGIN IMMEDIATE`. 7b-4 makes every workflow command and every database-only write a client; the commands 7b-5 converts (`resume`, `setup`, `prune`, `snapshot`, `_watch-agent`, `tmux-init`, `import`, `db restore`, `explain`, `jump`, completion) still open the store until then. `TestOnlyWispdOpensTheStore` (Task 7b.31) lists them, and 7b-5 empties the list. wispd is the only writer once 7b-5 is installed.
    - Why: each PR stays small enough to review and roll back, and stage 6 already runs several writers (the CLI, hooks, `_run`) on this setup.
    - The cost if wrong: a command waits up to 5 s behind a long wispd transaction and then fails with `internal`. wispd keeps every transaction short: nothing runs a script or tmux inside one.
-4. **Restarting wispd on purpose.** `POST /v1/restart` makes wispd stop as it does when its executable changes, and exit 75 (`wire.ExitRestart`). launchd starts it again at once when it has run longer than its 10 s throttle. From 7b-4 it first stops each run it executes after the current activity (Decision 27).
+4. **Restarting wispd on purpose.** `POST /v1/restart` makes wispd stop as it does when its executable changes, and exit 75 (`wire.ExitRestart`). launchd starts it again after its 1 s throttle (`ThrottleInterval`, R11). From 7b-4 it first stops each run it executes after the current activity (Decision 27).
 
 ### Reads
 
@@ -330,13 +330,13 @@ Each change needs the owner's answer (Question 4) and is pinned by a golden case
   ```
 - Produces, in `client`: `func WithCwd(cwd string) Option` (default `os.Getwd()`; `""` sends no header).
 - Produces, in `api` (wispd): `func TaskOf(it view.Item) wire.Task`, `func RunOf(r run.Run, interrupted bool) wire.Run`.
-- Produces, in `command`: `func itemOf(t wire.Task) view.Item`, `func runOf(w wire.Run) (run.Run, bool)` (the bool: interrupted), and `func fromWire(err error) error`: a `*wire.Error` whose code is one of `errs.Codes()` becomes `errs.New(code, "%s", message)`; `not_owner`, `api_mismatch` and anything else become `internal` with `wispd: <message>`.
+- Produces, in `command`: `func itemOf(t wire.Task) view.Item` and `func fromWire(err error) error`: a `*wire.Error` whose code is one of `errs.Codes()` becomes `errs.New(code, "%s", message)`; `not_owner`, `api_mismatch` and anything else become `internal` with `wispd: <message>`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `TestWireTaskMatchesViewItem`: fill every field of a `view.Item`, its rows included, by reflection with distinct values; `json.Marshal(TaskOf(it))` equals `json.Marshal(it)`; a field added to `view.Item` without `wire.Task` fails it.
   - `TestItemOfUndoesTaskOf`: `itemOf(TaskOf(it))` is `reflect.DeepEqual` to `it`.
   - `TestRunOfLeavesOutInputAndEnv`: a run whose input and env hold `sentinel-secret`; the JSON of `RunOf` doesn't contain it.
-  - `TestRunOfSaysInterrupted`: `RunOf(r, true).State == "interrupted"`; `runOf` of it gives the run's own state and `true`.
+  - `TestRunOfSaysInterrupted`: `RunOf(r, true).State == "interrupted"`. (There is no `runOf` in `command`: `workflow list|show` print from `wire.Run`, R4.)
   - `TestFromWireKeepsTheCode`: a table over `errs.Codes()`: `errs.CodeOf(fromWire(&wire.Error{Code: c, Message: "m"})) == c` and the text is `m`; `api_mismatch` gives `internal`.
   - `TestEveryRequestCarriesTheCwd`: the stub records `Wisp-Cwd`; `WithCwd("")` sends none.
 - [ ] **Step 2:** Run `go test ./lib/wire ./lib/client ./apps/wispd/... ./command -run 'Wire|ItemOf|RunOf|FromWire|Cwd' -count=1`. Expected: FAIL.
@@ -1044,7 +1044,7 @@ Tasks 7b.23–7b.25 build the runner and the client. Tasks 7b.26–7b.29 move on
 **Files:**
 - Create: `apps/wispd/internal/runner/runner.go`, `apps/wispd/internal/runner/broadcast.go`
 - Create: `apps/wispd/internal/compose/registry.go` (`workflows(st, cfg)` moved from `command/workflow_run.go`; it still takes today's `Steps` from `command` through a `compose.Steps` hook until 7b.26–7b.29 delete them)
-- Modify: `apps/wispd/internal/api` (`GET /v1/runs/{id}?watch`), `lib/wire/run.go` (`RunUpdate`), `command/daemon.go` (`daemonEnv` also carries `TMUX_TMPDIR` when set, so wispd finds your tmux server)
+- Modify: `apps/wispd/internal/api` (`GET /v1/runs/{id}?watch`), `lib/wire/run.go` (`RunUpdate`), `command/daemon.go` (`daemonEnv` carrying `TMUX_TMPDIR` when set moved to 7b-1's final fix wave: wispd reads tmux from 7b-1)
 - Test: `apps/wispd/internal/runner/runner_test.go`, `apps/wispd/internal/api/watch_test.go`
 
 **Interfaces:**

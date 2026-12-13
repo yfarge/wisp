@@ -103,7 +103,7 @@ func Import(st *sqlite.Store, dir string, worktreeExists func(string) bool, save
 			CreatedAt: r.CreatedAt,
 			Missing:   !worktreeExists(r.WorktreePath),
 		}
-		if existing, _ := Resolve(st, w.Qualified(), ""); existing != nil {
+		if existing, _ := ResolveWorktree(st, w.Qualified(), ""); existing != nil {
 			rep.Skipped = append(rep.Skipped, w.Qualified())
 			continue
 		}
@@ -181,7 +181,7 @@ func Adopt(st *sqlite.Store, root string, isWorktree func(string) bool, repoOf f
 			if fi, err := n.Info(); err == nil {
 				w.CreatedAt = fi.ModTime().UTC()
 			}
-			if existing, _ := Resolve(st, w.Qualified(), ""); existing != nil {
+			if existing, _ := ResolveWorktree(st, w.Qualified(), ""); existing != nil {
 				continue // the name is taken by a record elsewhere
 			}
 			if !dryRun {

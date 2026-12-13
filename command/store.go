@@ -1,11 +1,14 @@
 package command
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
 
 	"wisp/config"
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-task/task"
@@ -13,11 +16,30 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// openStore opens wisp.db for a command; when it's damaged, the error
-// holds the recovery steps. The first time, it imports the old JSON
-// records and moves them aside; once a day it writes a backup.
+// openStore opens wisp.db for a command, once wispd answers with this build
+// (daemon): wispd has migrated it, and openStore never does. When it's
+// damaged, the error holds the recovery steps. The first time, it imports
+// the old JSON records and moves them aside; once a day it writes a backup.
 func openStore() (*sqlite.Store, error) {
-	st, err := sqlite.Open(sqlite.DefaultPath())
+	r, err := defaultReach()
+	if err != nil {
+		return nil, errs.New(errs.Internal, "%w", err)
+	}
+	return r.openStore(context.Background())
+}
+
+// currentStore opens r's wisp.db once r's wispd answers with this build,
+// without migrating it.
+func (r reach) currentStore(ctx context.Context) (*sqlite.Store, error) {
+	if _, err := r.daemon(ctx); err != nil {
+		return nil, err
+	}
+	return sqlite.OpenCurrent(r.paths.DB)
+}
+
+// openStore is openStore through r.
+func (r reach) openStore(ctx context.Context) (*sqlite.Store, error) {
+	st, err := r.currentStore(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -57,4 +79,28 @@ func openStore() (*sqlite.Store, error) {
 func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
+}
+
+// openQuietly opens p's wisp.db without migrating, for the commands tmux
+// and Claude run many times a minute (quietStore). A database behind this
+// build kicks wispd without waiting (kickQuietly), so wispd migrates it;
+// the caller stops as it does on any error.
+func openQuietly(p client.Paths, kick func() error, now time.Time) (*sqlite.Store, error) {
+	st, err := sqlite.OpenCurrent(p.DB)
+	var behind *sqlite.BehindError
+	if errors.As(err, &behind) {
+		kickQuietly(p, kick, now)
+	}
+	return st, err
+}
+
+// openCurrent opens the store at wispd's path without waiting for wispd:
+// for a process whose wispd answered moments ago, such as _run's parent
+// re-reading its run.
+func openCurrent() (*sqlite.Store, error) {
+	p, err := client.DefaultPaths()
+	if err != nil {
+		return nil, err
+	}
+	return sqlite.OpenCurrent(p.DB)
 }

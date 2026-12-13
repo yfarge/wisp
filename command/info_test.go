@@ -5,11 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
-	"wisp/lib/domain-task/task"
 )
 
 // wisp info says what the picker says of a setup: one that died with tmux
@@ -112,34 +110,6 @@ agent      claude needs you (approval) in %91: fix the parser
 	if out := b.String(); !hasRow(out, "worktree", "P/backend") || !hasRow(out, "state", "old layout (wisp migrate moves it)") ||
 		!hasRow(out, "repo", "backend (/o/backend)") || hasRow(out, "repo", "frontend (/o/frontend)") {
 		t.Errorf("printInfo of P/backend:\n%s\nwant its worktree row, the old layout and only its repo", out)
-	}
-}
-
-// info finds its target before Gather reads the Items. A task or a
-// worktree removed in between is not found, as lookupTarget says when it
-// finds none.
-func TestInfoOfATargetRemovedBeforeTheGather(t *testing.T) {
-	items := []view.Item{{ID: "t1", Name: "P", Repos: []view.RepoRow{{ID: "w1", Repo: "backend"}}}}
-	p := &task.Task{ID: "t1", Name: "P"}
-	cases := map[string]struct {
-		target target
-		want   string
-	}{
-		"the task":   {target{Task: &task.Task{ID: "t2", Name: "Q"}}, "no task called Q"},
-		"a worktree": {target{Task: p, Worktree: &task.Worktree{ID: "w2", TaskID: "t1", TaskName: "P", RepoName: "frontend"}}, "P has no frontend worktree"},
-	}
-	for name, c := range cases {
-		if _, err := infoItem(items, c.target); errs.CodeOf(err) != errs.NotFound || err == nil || err.Error() != c.want {
-			t.Errorf("%s removed: %v, want not_found %q", name, err, c.want)
-		}
-	}
-
-	it, err := infoItem(items, target{Task: p, Worktree: &task.Worktree{ID: "w1", TaskID: "t1", TaskName: "P", RepoName: "backend"}})
-	if err != nil || it.ID != "t1" {
-		t.Errorf("P/backend: %+v, %v; want P's Item", it, err)
-	}
-	if it, err := infoItem(items, target{Task: p}); err != nil || it.ID != "t1" {
-		t.Errorf("P: %+v, %v; want P's Item", it, err)
 	}
 }
 

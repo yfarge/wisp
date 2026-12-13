@@ -212,10 +212,10 @@ func MembersIn(q sqlite.Tx, taskID ID) ([]*Worktree, error) {
 	return out, nil
 }
 
-// Resolve finds a worktree by its qualified name (backend/X), or by a bare
+// ResolveWorktree finds a worktree by its qualified name (backend/X), or by a bare
 // name: in currentRepo first, then the only match anywhere. An ambiguous
 // bare name is an error that lists the matches.
-func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
+func ResolveWorktree(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 	var out *Worktree
 	err := read(st, func(q sqlite.Tx) error {
 		r, err := worktree.Resolve(q, name, currentRepo)
@@ -245,30 +245,37 @@ func Resolve(st *sqlite.Store, name, currentRepo string) (*Worktree, error) {
 // List returns every worktree, sorted by qualified name.
 func List(st *sqlite.Store) ([]*Worktree, error) {
 	var out []*Worktree
-	err := read(st, func(q sqlite.Tx) error {
-		rows, err := worktree.List(q)
-		if err != nil {
-			return err
-		}
-		taskOf, err := members.All(q)
-		if err != nil {
-			return err
-		}
-		tasks, err := readTasks(q, allTasks)
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			t, ok := tasks[taskOf[r.ID]]
-			if !ok {
-				continue
-			}
-			out = append(out, Join(r, t))
-		}
-		return nil
+	err := read(st, func(q sqlite.Tx) (err error) {
+		out, err = listIn(q)
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// listIn is List, read through q.
+func listIn(q sqlite.Tx) ([]*Worktree, error) {
+	rows, err := worktree.List(q)
+	if err != nil {
+		return nil, err
+	}
+	taskOf, err := members.All(q)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := readTasks(q, allTasks)
+	if err != nil {
+		return nil, err
+	}
+	var out []*Worktree
+	for _, r := range rows {
+		t, ok := tasks[taskOf[r.ID]]
+		if !ok {
+			continue
+		}
+		out = append(out, Join(r, t))
 	}
 	return out, nil
 }

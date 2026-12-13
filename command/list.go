@@ -10,13 +10,9 @@ import (
 	"sort"
 	"strings"
 	"text/tabwriter"
-	"time"
 
-	"wisp/config"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/gateway/sqlite"
-	"wisp/log"
 )
 
 // listTask is a task as wisp list shows it, and wisp list --json prints it.
@@ -44,8 +40,9 @@ type listRepo struct {
 
 const listUsage = "usage: wisp list [--all] [--json]"
 
-// RunList is `wisp list [--all] [--json]`: a row per task. Archived tasks
-// show only with --all. Records from the old layout show too, marked.
+// RunList is `wisp list [--all] [--json]`: a row per task, read through
+// wispd. Archived tasks show only with --all. Records from the old layout
+// show too, marked.
 func RunList(args []string) error {
 	args, jsonOutput := takeFlag(args, "--json")
 	args, all := takeFlag(args, "--all")
@@ -53,33 +50,26 @@ func RunList(args []string) error {
 		return errs.UsageText(listUsage)
 	}
 
-	st, err := openStore()
+	ctx := context.Background()
+	c, err := daemon(ctx)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
-	cfg, err := loadConfig()
+	// wispd reads config.toml for itself; list reads it too, as it always
+	// has, to print its warnings.
+	if _, err := loadConfig(); err != nil {
+		return err
+	}
+	its, err := items(ctx, c, readBudget)
 	if err != nil {
 		return err
 	}
-	f, err := composer(st, cfg).Gather(context.Background())
-	if err != nil {
-		return errs.New(errs.Internal, "failed to list tasks: %w", err)
-	}
-	tasks := listRows(view.Assemble(f, time.Now()), all)
+	tasks := listRows(its, all)
 	if jsonOutput {
 		return printJSON(tasks)
 	}
 	printTable(os.Stdout, tasks)
 	return nil
-}
-
-// composer is the view.Composer of list and info. A tmux error it reads
-// past goes to the verbose log, which -v shows.
-func composer(st *sqlite.Store, cfg *config.Config) *view.Composer {
-	c := view.New(st, cfg.TasksDir)
-	c.Report = func(err error) { log.Debug("tmux failed; showing no task running", "error", err) }
-	return c
 }
 
 // listRows is list's table and JSON rows from Items: tasks with worktrees,

@@ -29,5 +29,7 @@
 	<string>/Users/me/state/wisp/logs/wispd.log</string>
 	<key>StandardOutPath</key>
 	<string>/Users/me/state/wisp/logs/wispd.log</string>
+	<key>ThrottleInterval</key>
+	<integer>1</integer>
 </dict>
 </plist>

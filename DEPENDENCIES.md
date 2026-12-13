@@ -17,6 +17,7 @@ graph TD
   apps/picker --> wire
   apps/wispd --> client
   apps/wispd --> common/*
+  apps/wispd --> config
   apps/wispd --> domain-*
   apps/wispd --> gateway/*
   apps/wispd --> wire

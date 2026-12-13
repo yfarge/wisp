@@ -303,7 +303,7 @@ func TestHandlersSeeTheCallersEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{wire.EnvAgent: tok, "TMUX_PANE": "%3"}
+	env := map[string]string{wire.EnvAgent: tok, "TMUX": "/tmp/tmux-501/default,1,0", "TMUX_PANE": "%3"}
 	c := client.New(socket, client.WithKind("cli"), client.WithEnv(func(k string) string { return env[k] }))
 	if err := c.Do(context.Background(), budget, http.MethodGet, "/v1/test", nil, nil); err != nil {
 		t.Fatal(err)
@@ -312,8 +312,8 @@ func TestHandlersSeeTheCallersEvidence(t *testing.T) {
 	if want := (caller.Peer{UID: os.Getuid(), PID: os.Getpid()}); ev.Peer != want {
 		t.Errorf("Peer = %+v, want %+v", ev.Peer, want)
 	}
-	if ev.Client != "cli" || ev.TmuxPane != "%3" {
-		t.Errorf("Client, TmuxPane = %q, %q; want cli, %%3", ev.Client, ev.TmuxPane)
+	if ev.Client != "cli" || ev.TmuxPane != "%3" || ev.TmuxSocket != "/tmp/tmux-501/default" {
+		t.Errorf("Client, TmuxPane, TmuxSocket = %q, %q, %q; want cli, %%3, /tmp/tmux-501/default", ev.Client, ev.TmuxPane, ev.TmuxSocket)
 	}
 	if ev.Token.AgentID != agent1 || !ev.Token.Matches(hash) {
 		t.Errorf("Token = %v, want agent-1 matching its hash", ev.Token)
@@ -398,5 +398,62 @@ func TestAWrongMethodIsNotFound(t *testing.T) {
 	}
 	if ran.Load() {
 		t.Fatal("the GET route's handler ran for a POST")
+	}
+}
+
+func TestRestartIsAcceptedAndNamesTheCallersPID(t *testing.T) {
+	cfg := config(&logs{})
+	asked := make(chan int, 1)
+	cfg.Restart = func(pid int) { asked <- pid }
+	socket, _ := serve(t, server.New(cfg))
+	c := client.New(socket, client.WithEnv(noEnv))
+
+	var reply map[string]any
+	if err := c.Do(context.Background(), budget, http.MethodPost, wire.PathRestart, nil, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if len(reply) != 0 {
+		t.Errorf("reply = %v, want {}", reply)
+	}
+	if pid := <-asked; pid != os.Getpid() {
+		t.Errorf("Restart got pid %d, want the caller's, %d", pid, os.Getpid())
+	}
+	if err := c.Do(context.Background(), budget, http.MethodGet, wire.PathRestart, nil, nil); wireCode(err) != wire.CodeNotFound {
+		t.Errorf("GET %s = %v, want %s", wire.PathRestart, err, wire.CodeNotFound)
+	}
+}
+
+func TestRestartAnswers202(t *testing.T) {
+	cfg := config(&logs{})
+	cfg.Restart = func(int) {}
+	s := server.New(cfg)
+	socket, _ := serve(t, s)
+	hc := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socket)
+		},
+	}}
+	req, err := http.NewRequest(http.MethodPost, "http://wispd"+wire.PathRestart, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(wire.HeaderAPI, strconv.Itoa(wire.API))
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusAccepted || strings.TrimSpace(string(body)) != "{}" {
+		t.Fatalf("reply = %d %q, want 202 {}", resp.StatusCode, body)
+	}
+}
+
+func TestWithoutRestartThereIsNoRestartRoute(t *testing.T) {
+	socket, _ := serve(t, server.New(config(&logs{})))
+	err := client.New(socket, client.WithEnv(noEnv)).Do(context.Background(), budget, http.MethodPost, wire.PathRestart, nil, nil)
+	if wireCode(err) != wire.CodeNotFound {
+		t.Fatalf("err = %v, want %s", err, wire.CodeNotFound)
 	}
 }

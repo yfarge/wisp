@@ -33,8 +33,10 @@ const plistHeader = `<?xml version="1.0" encoding="UTF-8"?>
 <dict>
 `
 
-// Plist renders the job with RunAtLoad true and KeepAlive {SuccessfulExit:
-// false}, keys sorted. It refuses a relative Program.
+// Plist renders the job with RunAtLoad true, KeepAlive {SuccessfulExit:
+// false} and ThrottleInterval 1, keys sorted. The short throttle lets launchd
+// start wispd again a second after it exits to restart, not ten. It refuses
+// a relative Program.
 func Plist(j Job) ([]byte, error) {
 	if !filepath.IsAbs(j.Program) {
 		return nil, fmt.Errorf("launchd: program %q is not an absolute path", j.Program)
@@ -67,6 +69,7 @@ func Plist(j Job) ([]byte, error) {
 		fmt.Fprintf(&b, "\t<key>StandardErrorPath</key>\n\t<string>%s</string>\n", esc(j.LogPath))
 		fmt.Fprintf(&b, "\t<key>StandardOutPath</key>\n\t<string>%s</string>\n", esc(j.LogPath))
 	}
+	b.WriteString("\t<key>ThrottleInterval</key>\n\t<integer>1</integer>\n")
 	b.WriteString("</dict>\n</plist>\n")
 	return b.Bytes(), nil
 }

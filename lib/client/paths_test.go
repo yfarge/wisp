@@ -21,6 +21,7 @@ func TestDefaultPathsFollowXDGStateHome(t *testing.T) {
 		Lock:   filepath.Join(dir, "wispd.lock"),
 		Spool:  filepath.Join(dir, "spool"),
 		Log:    filepath.Join(dir, "logs", "wispd.log"),
+		DB:     filepath.Join(dir, "wisp.db"),
 	}
 	if p != want {
 		t.Errorf("DefaultPaths = %+v, want %+v", p, want)

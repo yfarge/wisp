@@ -9,18 +9,23 @@ import (
 	"syscall"
 	"time"
 
+	"wisp/apps/wispd/internal/api"
+	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/instance"
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
+	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
 
 var (
 	// ErrRunning means another wispd holds the lock.
 	ErrRunning = instance.ErrRunning
-	// ErrRestart means wispd stopped so launchd starts it again.
-	ErrRestart = errors.New("wispd's executable or socket changed")
+	// ErrRestart means wispd stopped so launchd starts it again: its
+	// executable or socket changed, or a client asked (POST /v1/restart).
+	ErrRestart = errors.New("wispd stopped to restart")
 )
 
 const (
@@ -36,7 +41,9 @@ const (
 
 // Options are what Run needs.
 type Options struct {
-	Paths      client.Paths
+	Paths      client.Paths // the store is Paths.DB
+	ConfigPath string       // config.toml; a missing file is the defaults
+	Home       string       // what ~ means in config.toml
 	Build      string
 	UID, PID   int
 	Exe        string        // the wisp executable, watched for changes; "" turns the watch off
@@ -44,23 +51,45 @@ type Options struct {
 	DrainEvery time.Duration // 2 s
 	SweepAfter time.Duration // 1 h: stale files in spool/tmp
 	LockWait   time.Duration // 2 s: how long a held lock is tried again before ErrRunning
+	// FailedStartWait is how long Run waits, once it couldn't start and has
+	// logged why, before it returns. launchd starts wispd again as soon as
+	// it exits, so without the wait a damaged store or a bad config.toml
+	// would be retried every second. 30 s from DefaultOptions; 0 doesn't wait.
+	FailedStartWait time.Duration
+	// Sleep waits d, or until ctx ends. nil is the real wait; tests record it.
+	Sleep func(ctx context.Context, d time.Duration)
 	// Apply takes drained hook events. nil until 7b: then the spool is
 	// counted and swept, and nothing in new/ is removed.
 	Apply func(context.Context, []wire.HookEnvelope) error
 	Now   func() time.Time
-	Logf  func(format string, args ...any)
-	Ready func() // tests: called once it serves
+	// Alive reports whether a run's owner still runs; compose.OwnerAlive
+	// when nil. Session is the tmux session a pane is in, "" for none;
+	// compose.PaneSession when nil, which answers only for a pane of
+	// wispd's own tmux server. The reads use both: a run whose owner is
+	// gone reads as interrupted, and a caller outside every task is in its
+	// pane's session's.
+	Alive   func(run.Owner) (bool, error)
+	Session func(tmuxSocket, tmuxPane string) string
+	Logf    func(format string, args ...any)
+	Ready   func() // tests: called once it serves
 }
 
 // DefaultOptions are what `wisp _daemon` runs with: the state folder's
-// paths, this build, this process, and this executable, watched.
+// paths, ~/.config/wisp/config.toml, this build, this process, and this
+// executable, watched.
 func DefaultOptions() (Options, error) {
 	paths, err := client.DefaultPaths()
 	if err != nil {
 		return Options{}, err
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Options{}, fmt.Errorf("find the home folder: %w", err)
+	}
 	return Options{
 		Paths:      paths,
+		ConfigPath: filepath.Join(home, ".config", "wisp", "config.toml"),
+		Home:       home,
 		Build:      wire.ThisBuild(),
 		UID:        os.Getuid(),
 		PID:        os.Getpid(),
@@ -69,7 +98,29 @@ func DefaultOptions() (Options, error) {
 		DrainEvery: defaultDrainEvery,
 		SweepAfter: defaultSweepAfter,
 		LockWait:   defaultLockWait,
+		Now:        defaultNow(),
+
+		FailedStartWait: failedStartWait(),
 	}, nil
+}
+
+// WaitAfterFailedStart waits opts.FailedStartWait, or until ctx ends: what
+// wispd does after it couldn't start, before it exits. wisp _daemon calls it
+// too, for the failures before Run.
+func WaitAfterFailedStart(ctx context.Context, opts Options) {
+	if opts.FailedStartWait <= 0 {
+		return
+	}
+	if opts.Sleep != nil {
+		opts.Sleep(ctx, opts.FailedStartWait)
+		return
+	}
+	t := time.NewTimer(opts.FailedStartWait)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+	}
 }
 
 // self is this executable's path with links resolved, as gateway/process.Self
@@ -101,6 +152,12 @@ func (o Options) withDefaults() Options {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.Alive == nil {
+		o.Alive = compose.OwnerAlive
+	}
+	if o.Session == nil {
+		o.Session = compose.PaneSession
+	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
 	}
@@ -119,19 +176,26 @@ var ownerOf = func(fi os.FileInfo) (uint32, bool) {
 // releaseLock frees the lock when Run returns. The tests replace it.
 var releaseLock = (*instance.Instance).Release
 
-// Run: Paths.Check, the folder 0700 and the owner's, Acquire, Listen, serve;
-// drain and sweep the spool at start and every DrainEvery; watch Exe and the
-// socket file every WatchEvery. Returns nil when ctx ends, ErrRunning when
-// the lock is still held after LockWait, ErrRestart when the executable or
-// socket changed.
-// It logs every error it returns, so its caller needn't.
+// Run: Paths.Check, the folder 0700 and the owner's, Acquire, open the store
+// (migrating it) and read config.toml, Listen, serve health, version and
+// the reads (api.Register); drain and sweep the spool at start and every
+// DrainEvery; watch Exe, the socket file and the store's file every
+// WatchEvery. Returns nil when ctx ends, ErrRunning when
+// the lock is still held after LockWait, ErrRestart when the executable,
+// socket or store's file changed or a client asked it to restart (POST
+// /v1/restart). A store that won't open, or a config.toml it can't read, is
+// its error before it listens. It logs every error it returns, so its
+// caller needn't.
 func Run(ctx context.Context, opts Options) (err error) {
 	opts = opts.withDefaults()
 	p := opts.Paths
 	started := false
+	// Deferred first, so it runs last: the lock is released and the store
+	// closed by the time it waits.
 	defer func() {
 		if err != nil && !started && !errors.Is(err, ErrRunning) {
 			opts.Logf("wispd couldn't start: %v", err)
+			WaitAfterFailedStart(ctx, opts)
 		}
 	}()
 	if err := p.Check(); err != nil {
@@ -157,11 +221,29 @@ func Run(ctx context.Context, opts Options) (err error) {
 		}
 	}()
 
+	st, err := compose.Open(p.DB, opts.Logf)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := st.Close(); cerr != nil {
+			cerr = fmt.Errorf("close the store: %w", cerr)
+			if started { // as the lock's release: before that, the start failure carries it
+				opts.Logf("%v", cerr)
+			}
+			err = errors.Join(err, cerr)
+		}
+	}()
+	cfg, err := compose.LoadConfig(opts.ConfigPath, opts.Home, opts.Logf)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", opts.ConfigPath, err)
+	}
+
 	sp, err := spool.Open(p.Spool)
 	if err != nil {
 		return err
 	}
-	d := &daemon{opts: opts, spool: sp}
+	d := &daemon{opts: opts, st: st, cfg: cfg, spool: sp}
 	d.drain(ctx)
 
 	ln, err := inst.Listen(p.Socket)
@@ -170,7 +252,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 	// Run removes the socket file itself, and only while it's still the one it made.
 	ln.SetUnlinkOnClose(false)
-	w, err := newWatch(opts.Exe, p.Socket, opts.Logf)
+	w, err := newWatch(opts.Exe, p.Socket, p.DB, opts.Logf)
 	if err != nil {
 		_ = ln.Close()
 		if rmErr := os.Remove(p.Socket); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
@@ -179,6 +261,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 
+	asked := make(chan string, 1) // why a client asked wispd to restart
 	srv := server.New(server.Config{
 		Build:   opts.Build,
 		UID:     opts.UID,
@@ -186,6 +269,22 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Started: opts.Now(),
 		Exe:     opts.Exe,
 		Logf:    opts.Logf,
+		Restart: func(pid int) {
+			select {
+			case asked <- fmt.Sprintf("asked by pid %d", pid):
+			default: // already asked
+			}
+		},
+	})
+	api.Register(srv, api.Deps{
+		Store:    st,
+		Config:   func() compose.Config { return cfg },
+		Composer: compose.Composer(st, cfg, opts.Logf),
+		Now:      opts.Now,
+		Alive:    opts.Alive,
+		Session:  opts.Session,
+		Version:  srv.Version(),
+		Schema:   sqlite.Schema(),
 	})
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
@@ -201,7 +300,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		opts.Ready()
 	}
 
-	why, err := d.loop(ctx, served, w)
+	why, err := d.loop(ctx, served, w, asked)
 	stopServing()
 	<-served
 	switch {
@@ -282,9 +381,11 @@ func ExitCode(err error) int {
 	}
 }
 
-// daemon is a running wispd's timers.
+// daemon is a running wispd: its store, its config and its timers.
 type daemon struct {
 	opts    Options
+	st      *sqlite.Store
+	cfg     compose.Config
 	spool   *spool.Spool
 	counted spool.Counts // what the spool held when last logged, without an applier
 	// failing is each step's last error logged, so a lasting one is logged
@@ -292,9 +393,10 @@ type daemon struct {
 	failing map[string]string
 }
 
-// loop drains and watches until ctx ends, the watch sees a change, or the
-// server stops. It returns why it stopped, and ErrRestart for a change.
-func (d *daemon) loop(ctx context.Context, served <-chan struct{}, w *watch) (string, error) {
+// loop drains and watches until ctx ends, the watch sees a change, a client
+// asks for a restart, or the server stops. It returns why it stopped, and
+// ErrRestart for a change or a client's asking.
+func (d *daemon) loop(ctx context.Context, served <-chan struct{}, w *watch, asked <-chan string) (string, error) {
 	drainT := time.NewTicker(d.opts.DrainEvery)
 	defer drainT.Stop()
 	watchT := time.NewTicker(d.opts.WatchEvery)
@@ -314,6 +416,8 @@ func (d *daemon) loop(ctx context.Context, served <-chan struct{}, w *watch) (st
 			if why := w.changed(); why != "" {
 				return why, ErrRestart
 			}
+		case why := <-asked:
+			return why, ErrRestart
 		}
 	}
 }

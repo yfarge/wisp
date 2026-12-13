@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,24 +35,31 @@ func WithBuild(build string) Option { return func(c *Client) { c.build = build }
 // WithKind sets the Wisp-Client header: cli, hook, router or picker.
 func WithKind(kind string) Option { return func(c *Client) { c.kind = kind } }
 
-// WithEnv sets where WISP_AGENT and TMUX_PANE come from. os.Getenv by default.
+// WithEnv sets where WISP_AGENT, TMUX and TMUX_PANE come from. os.Getenv by default.
 func WithEnv(getenv func(string) string) Option { return func(c *Client) { c.getenv = getenv } }
 
 // WithAPI sets the API the client speaks, for tests of an older or newer client.
 func WithAPI(api int) Option { return func(c *Client) { c.api = api } }
 
-// Client calls wispd on its socket. It never retries and never starts the daemon.
+// WithCwd sets the folder sent as Wisp-Cwd. os.Getwd() by default; "" sends none.
+func WithCwd(cwd string) Option { return func(c *Client) { c.cwd = cwd } }
+
+// Client calls wispd on its socket. A call never retries; only Ensure asks
+// again, and has launchd start the daemon.
 type Client struct {
 	socket string
 	build  string
 	kind   string
 	api    int
 	getenv func(string) string
+	cwd    string
+	clock  Clock
 }
 
 // New returns a client for the daemon listening on socket.
 func New(socket string, opts ...Option) *Client {
-	c := &Client{socket: socket, build: wire.ThisBuild(), api: wire.API, getenv: os.Getenv}
+	c := &Client{socket: socket, build: wire.ThisBuild(), api: wire.API, getenv: os.Getenv, clock: realClock{}}
+	c.cwd, _ = os.Getwd()
 	for _, o := range opts {
 		o(c)
 	}
@@ -90,23 +98,37 @@ func (c *Client) Check(ctx context.Context, budget time.Duration) (wire.Version,
 	return v, nil
 }
 
-// Do sends one JSON request within budget and decodes the reply into out.
-// A 426 is a *SkewError; any other non-2xx reply is a *wire.Error.
+// Do sends one JSON request within budget and decodes the reply into out;
+// a budget of 0 has no cap, and waits for as long as ctx does. A 426 is a
+// *SkewError; any other non-2xx reply is a *wire.Error.
 func (c *Client) Do(ctx context.Context, budget time.Duration, method, path string, in, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
+	_, err := c.do(ctx, budget, method, path, in, out)
+	return err
+}
+
+// Build is the build the client reports, and expects of wispd.
+func (c *Client) Build() string { return c.build }
+
+// do is Do, and gives the build the reply came from (its Wisp-Build
+// header): "" when no reply came.
+func (c *Client) do(ctx context.Context, budget time.Duration, method, path string, in, out any) (build string, err error) {
+	if budget > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
 
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("encode request: %w", err)
+			return "", fmt.Errorf("encode request: %w", err)
 		}
 		body = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://wispd"+path, body)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -115,31 +137,32 @@ func (c *Client) Do(ctx context.Context, budget time.Duration, method, path stri
 
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return classify(err)
+		return "", classify(err)
 	}
 	defer resp.Body.Close()
+	build = resp.Header.Get(wire.HeaderBuild)
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return classify(err)
+		return build, classify(err)
 	}
 
 	if resp.StatusCode == http.StatusUpgradeRequired {
-		return c.skew(resp)
+		return build, c.skew(resp)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var we wire.Error
 		if json.Unmarshal(data, &we) != nil || we.Code == "" {
 			we = wire.Error{Code: wire.CodeInternal, Message: fmt.Sprintf("%s %s: status %d", method, path, resp.StatusCode)}
 		}
-		return &we
+		return build, &we
 	}
 	if out == nil {
-		return nil
+		return build, nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("decode reply to %s %s: %w", method, path, err)
+		return build, fmt.Errorf("decode reply to %s %s: %w", method, path, err)
 	}
-	return nil
+	return build, nil
 }
 
 func (c *Client) setHeaders(req *http.Request) {
@@ -148,11 +171,20 @@ func (c *Client) setHeaders(req *http.Request) {
 	if c.kind != "" {
 		req.Header.Set(wire.HeaderClient, c.kind)
 	}
+	if c.cwd != "" {
+		req.Header.Set(wire.HeaderCwd, c.cwd)
+	}
 	if agent := c.getenv(wire.EnvAgent); agent != "" {
 		req.Header.Set(wire.HeaderAgent, agent)
 	}
-	if pane := c.getenv("TMUX_PANE"); pane != "" {
-		req.Header.Set(wire.HeaderTmuxPane, pane)
+	// Inside tmux only: a TMUX_PANE without TMUX is a stale copy. The
+	// server's socket goes with the pane, whose id another server reuses.
+	if tm := c.getenv("TMUX"); tm != "" {
+		socket, _, _ := strings.Cut(tm, ",")
+		req.Header.Set(wire.HeaderTmuxSocket, socket)
+		if pane := c.getenv("TMUX_PANE"); pane != "" {
+			req.Header.Set(wire.HeaderTmuxPane, pane)
+		}
 	}
 }
 

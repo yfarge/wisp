@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,60 +18,33 @@ import (
 const infoUsage = "usage: wisp info [<task>[/<repo>]]"
 
 // RunInfo is `wisp info [<task>[/<repo>]]`: what the picker leaves out, for
-// a task, or one of its worktrees. It shows records from the old layout
-// too. It gathers everything first, as list does, so a database that fails
-// part-way prints nothing but the error (Decisions 14, 16).
+// a task, or one of its worktrees, read through wispd. It shows records
+// from the old layout too. wispd gathers everything first, so a database
+// that fails part-way prints nothing but the error (Decisions 14, 16).
 func RunInfo(args []string) error {
 	if len(args) > 1 {
 		return errs.UsageText(infoUsage)
 	}
-	st, err := openStore()
+	ctx := context.Background()
+	c, err := daemon(ctx)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
-	cfg, err := loadConfig()
-	if err != nil {
+	// wispd reads config.toml for itself; info reads it too, as it always
+	// has, to print its warnings.
+	if _, err := loadConfig(); err != nil {
 		return err
 	}
 	name := ""
 	if len(args) == 1 {
 		name = args[0]
 	}
-	t, err := lookupTarget(st, cfg, name)
+	got, err := c.Task(ctx, readBudget, name)
 	if err != nil {
-		return err
+		return fromWire(err)
 	}
-	f, err := composer(st, cfg).Gather(context.Background())
-	if err != nil {
-		return errs.New(errs.Internal, "reading %s: %w", t.Name(), err)
-	}
-	it, err := infoItem(view.Assemble(f, time.Now()), t)
-	if err != nil {
-		return err
-	}
-	only := ""
-	if t.Worktree != nil {
-		only = string(t.Worktree.ID)
-	}
-	printInfo(os.Stdout, it, only)
+	printInfo(os.Stdout, itemOf(got.Task), got.Worktree)
 	return nil
-}
-
-// infoItem is the Item of t's task. lookupTarget found t before Gather
-// read items, so its task, or the worktree it names, may have been removed
-// in between: then it isn't found, as lookupTarget says.
-func infoItem(items []view.Item, t target) (view.Item, error) {
-	for _, it := range items {
-		if it.ID != string(t.Task.ID) {
-			continue
-		}
-		if t.Worktree != nil && !slices.ContainsFunc(it.Repos, func(r view.RepoRow) bool { return r.ID == string(t.Worktree.ID) }) {
-			return view.Item{}, errs.New(errs.NotFound, "%s has no %s worktree", t.Task.Name, t.Worktree.RepoName)
-		}
-		return it, nil
-	}
-	return view.Item{}, errs.New(errs.NotFound, "no task called %s", t.Task.Name)
 }
 
 // printInfo writes info's rows for it; only, when not empty, names the

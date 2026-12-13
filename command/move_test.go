@@ -1,7 +1,9 @@
 package command
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,8 +24,20 @@ func unreadableWsState(s *sandbox) {
 // A move from ws's state folder that fails must not leave wisp running
 // on a new, empty database, with the old one never moved.
 func TestAFailedMoveFromWsStopsWispBeforeItMakesAnEmptyDatabase(t *testing.T) {
-	s := newSandbox(t, "")
+	s := newSandbox(t, "").withoutDaemon()
 	unreadableWsState(s)
+
+	// wispd moves it before it opens the store, and doesn't start.
+	daemon := exec.Command(s.bin, "_daemon")
+	daemon.Env = s.env
+	log, err := daemon.CombinedOutput()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("wisp _daemon didn't start: %v", err)
+	}
+	if code := daemon.ProcessState.ExitCode(); code != 1 || !strings.Contains(string(log), "wispd couldn't start: couldn't move ws's state") {
+		t.Errorf("wisp _daemon: exit %d (%v), want 1 and the reason in its log:\n%s", code, err, log)
+	}
 
 	out, err := s.wisp(s.home, "list")
 	if err == nil || !strings.Contains(out, "couldn't move ws's state") {
@@ -40,7 +54,7 @@ func TestAFailedMoveFromWsStopsWispBeforeItMakesAnEmptyDatabase(t *testing.T) {
 // Hooks and the status line run all the time: when the move fails they
 // do nothing, quietly, rather than fail every agent's hook.
 func TestAFailedMoveFromWsKeepsHooksQuiet(t *testing.T) {
-	s := newSandbox(t, "")
+	s := newSandbox(t, "").withoutDaemon()
 	unreadableWsState(s)
 
 	for _, args := range [][]string{{"hook", "claude", "Stop"}, {"status-line"}, {"snapshot"}} {
@@ -54,7 +68,9 @@ func TestAFailedMoveFromWsKeepsHooksQuiet(t *testing.T) {
 }
 
 // Damage the database doesn't show when it's opened still gets the
-// recovery steps, not a bare SQLite error from whatever ran into it.
+// recovery steps, not a bare SQLite error from whatever ran into it: wispd
+// checks the whole database before it serves, and a command that finds it
+// down shows the end of its log, which has them.
 func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
 	s := newSandbox(t, "")
 	p := s.path("state/wisp/wisp.db")
@@ -82,6 +98,7 @@ func TestACommandExplainsDamageAnywhereInTheDatabase(t *testing.T) {
 	}
 	f.Close()
 
+	s.wispdFailsToStart()
 	out, err := s.wisp(s.home, "info", "a")
 	if err == nil || !strings.Contains(out, "wisp db restore") {
 		t.Errorf("wisp info on a damaged database: %v\n%s", err, out)
@@ -99,6 +116,7 @@ func TestADamagedWsDatabaseCanBeRestoredFromItsBackups(t *testing.T) {
 	backup.Close()
 	s.write("state/ws/ws.db", "not a database")
 
+	s.wispdFailsToStart() // it moves ws's state, then finds it damaged
 	out, err := s.wisp(s.home, "list")
 	if err == nil || !strings.Contains(out, "damaged") || !strings.Contains(out, "wisp db restore") {
 		t.Errorf("wisp list on the damaged database: %v\n%s", err, out)
@@ -106,6 +124,7 @@ func TestADamagedWsDatabaseCanBeRestoredFromItsBackups(t *testing.T) {
 	if out, err := s.wisp(s.home, "db", "restore"); err != nil {
 		t.Fatalf("wisp db restore: %v\n%s", err, out)
 	}
+	s.noDaemon = false // launchd starts it again
 	if out, err := s.wisp(s.home, "list"); err != nil {
 		t.Errorf("wisp list after the restore: %v\n%s", err, out)
 	}
