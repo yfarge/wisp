@@ -3,14 +3,18 @@ package status
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/status/internal/db"
 	"wisp/lib/gateway/sqlite"
@@ -84,6 +88,63 @@ type Change struct {
 	// and focus decide from a row read earlier, and a hook that wrote in
 	// between wins.
 	Expect *Expect
+	// At is when the change happened, from the hook's envelope; zero means
+	// now.
+	At time.Time
+	// Notify is whether the change asks for a note when it is to needs you
+	// or done.
+	Notify bool
+}
+
+// Changed is the type of the event Set records for each change, with a
+// ChangedPayload. Its partition key is the agent's id, else the setup
+// run's.
+const Changed = "status.changed"
+
+// ChangedPayload is a status.changed event's payload. AgentID or SetupRunID
+// is the status's owner, the other left out. From and To are "" for none.
+type ChangedPayload struct {
+	PaneID     pane.ID  `json:"pane_id"`
+	AgentID    agent.ID `json:"agent_id,omitempty"`
+	SetupRunID int64    `json:"setup_run_id,omitempty"`
+	From       Status   `json:"from"`
+	To         Status   `json:"to"`
+	Reason     string   `json:"reason"`
+	Source     string   `json:"source"`
+	Notify     bool     `json:"notify"`
+}
+
+func init() {
+	log.Register(Changed, changedKey)
+}
+
+// changedKey is a status.changed event's partition key: its agent's id, else
+// its setup run's.
+func changedKey(payload json.RawMessage) string {
+	var p ChangedPayload
+	_ = json.Unmarshal(payload, &p) // Append wrote it, so it is an object
+	if p.AgentID != "" {
+		return string(p.AgentID)
+	}
+	if p.SetupRunID != 0 {
+		return strconv.FormatInt(p.SetupRunID, 10)
+	}
+	return ""
+}
+
+// changedBy is who a change's event says wrote it: the agent for a hook's,
+// you for focus, and wisp itself for the check's and setup's.
+func changedBy(o owner, c Change) log.Source {
+	src := log.Source{Pane: string(c.PaneID)}
+	switch c.Source {
+	case SourceHook:
+		src.Kind, src.AgentID = actor.Agent, string(o.agentID)
+	case SourceFocus:
+		src.Kind = actor.User
+	case SourceCheck, SourceSetup:
+		src.Kind = actor.System
+	}
+	return src
 }
 
 // Expect is a pane's status as read before deciding a change.
@@ -186,6 +247,13 @@ func Icon(s Status, reason string) string {
 // changed, and reports whether it did. The status is the setup run's when
 // the change names one, otherwise the pane's open agent's; a pane with
 // neither has no one to hold a status, and Set fails.
+//
+// The change's At is the status's since. A change older than the stored
+// since writes nothing, not even the pane's place: a hook that arrives late
+// never overwrites a newer status. One of the same time applies, so two
+// hooks in one millisecond keep their order of arrival. Each change is
+// recorded as a status_history row and a status.changed event, in the
+// change's transaction.
 func Set(st *sqlite.Store, c Change) (bool, error) {
 	tx, err := st.DB.Begin()
 	if err != nil {
@@ -224,6 +292,13 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 	if c.Expect != nil && !c.Expect.matches(cur.status, cur.since) {
 		return false, nil // changed since it was read
 	}
+	at := c.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	if found && at.Before(cur.since) {
+		return false, nil // a newer status was set since this happened
+	}
 
 	if !registered {
 		if c.SessionID == "" {
@@ -244,8 +319,7 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 		return false, tx.Commit()
 	}
 
-	now := time.Now()
-	next := record{owner: o, status: c.Status, reason: c.Reason, since: now, seen: c.Status != Done}
+	next := record{owner: o, status: c.Status, reason: c.Reason, since: at, seen: c.Status != Done}
 	switch {
 	case c.Status == None:
 		err = o.delete(q)
@@ -257,8 +331,13 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	e := Event{PaneID: c.PaneID, At: now, From: from, To: c.Status, Reason: c.Reason, Source: c.Source}
+	e := Event{PaneID: c.PaneID, At: at, From: from, To: c.Status, Reason: c.Reason, Source: c.Source}
 	if err := q.InsertHistory(background, historyParams(o, e)); err != nil {
+		return false, err
+	}
+	payload := ChangedPayload{PaneID: c.PaneID, AgentID: o.agentID, SetupRunID: o.runID, From: from, To: c.Status,
+		Reason: c.Reason, Source: c.Source, Notify: c.Notify}
+	if _, err := log.Append(tx, Changed, payload, changedBy(o, c), at); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

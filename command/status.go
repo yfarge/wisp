@@ -134,7 +134,7 @@ func RunPane(args []string) error {
 			return err
 		}
 		defer st.Close()
-		if _, err := report(st, target, status.Change{Status: s, Reason: reason, Agent: agent, Source: status.SourceHook}, true); err != nil {
+		if _, err := report(st, target, status.Change{Status: s, Reason: reason, Agent: agent, Source: status.SourceHook, Notify: true}); err != nil {
 			return err
 		}
 	default:
@@ -177,19 +177,19 @@ func tagPanes(st *sqlite.Store, session string) {
 }
 
 // report applies a status change to the pane target, updates the window's
-// icon, and, when asked, schedules a notification for notify.Delay later
-// and starts a waker to deliver it. A status is held by the pane's agent,
-// so a change in a pane with no open agent starts one, named by the
-// harness the change names, if any: wisp missed its SessionStart, or the
-// harness reports by hand. A setup window's status is its setup run's.
-// Panes outside wisp sessions are left alone.
-func report(st *sqlite.Store, target string, c status.Change, notifyChange bool) (bool, error) {
-	return reportFrom(st, target, c, notifyChange, agent.SourceHook, "")
+// icon, and, when the change's Notify asks, schedules a notification for
+// notify.Delay later and starts a waker to deliver it. A status is held by
+// the pane's agent, so a change in a pane with no open agent starts one,
+// named by the harness the change names, if any: wisp missed its
+// SessionStart, or the harness reports by hand. A setup window's status is
+// its setup run's. Panes outside wisp sessions are left alone.
+func report(st *sqlite.Store, target string, c status.Change) (bool, error) {
+	return reportFrom(st, target, c, agent.SourceHook, "")
 }
 
 // reportFrom is report, with the source and the harness's conversation
 // that agent.Start gets when the change needs the pane's agent.
-func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange bool, source, conversationID string) (bool, error) {
+func reportFrom(st *sqlite.Store, target string, c status.Change, source, conversationID string) (bool, error) {
 	p, err := registerPane(st, target)
 	if err != nil || p.WsPane == "" {
 		return false, err
@@ -213,7 +213,7 @@ func reportFrom(st *sqlite.Store, target string, c status.Change, notifyChange b
 	}
 	logErr("touching task "+p.WsSession, touchTask(st, task.ID(p.WsSession), time.Now()))
 	refreshIcon(st, p.Window)
-	if notifyChange && notify.Owed(c.Status) {
+	if c.Notify && notify.Owed(c.Status) {
 		if err := notify.Schedule(st, pane.ID(p.WsPane)); err != nil {
 			logErr("scheduling a notification for "+p.WsPane, err)
 		} else {
@@ -324,11 +324,11 @@ func RunHook(args []string) error {
 		return nil
 	}
 
-	c := status.Change{Status: act.Status, Reason: act.Reason, Agent: "claude", Source: status.SourceHook}
+	c := status.Change{Status: act.Status, Reason: act.Reason, Agent: "claude", Source: status.SourceHook, Notify: true}
 	if act.Kind == status.KindClear {
 		c.Status, c.Reason = status.None, ""
 	}
-	if _, err := report(st, target, c, true); err != nil {
+	if _, err := report(st, target, c); err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 		return nil
 	}
@@ -719,8 +719,8 @@ func check(st *sqlite.Store, now time.Time) {
 			s = status.Idle
 		}
 		notifies := from.Status != status.None && s == status.NeedsYou
-		_, err := reportFrom(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck, Expect: &from},
-			notifies, agent.SourceCheck, a.SessionID)
+		_, err := reportFrom(st, p.ID, status.Change{Status: s, Reason: reason, Agent: "claude", Source: status.SourceCheck, Expect: &from,
+			Notify: notifies}, agent.SourceCheck, a.SessionID)
 		logErr("correcting pane "+p.ID, err)
 	}
 
@@ -768,7 +768,7 @@ func check(st *sqlite.Store, now time.Time) {
 			// are detached above): Claude quit, and its agent ends: the one
 			// that had the status read, not one started since. A hook that
 			// wrote since wins.
-			changed, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read}, false)
+			changed, err := report(st, lp.ID, status.Change{Status: status.None, Source: status.SourceCheck, Expect: &read})
 			logErr("clearing pane "+lp.ID, err)
 			if changed {
 				logErr("ending the agent of "+string(row.ID), agent.End(st, row.ID, read.Since))
