@@ -54,8 +54,9 @@ type hookRouterDeps struct {
 	pane   func(target string) (tmux.Pane, error)
 }
 
-// routerAsk is PreToolUse's answer when wispd misses the call (Decision
-// 22): it asks you, and never allows.
+// routerAsk is PreToolUse's answer when no repo's rules were read: wispd
+// missed the call (Decision 22), refused it, or the router failed on its
+// own first. It asks you, and never allows.
 const routerAsk = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"wisp couldn't reach wispd; asking you"}}`
 
 // hookRouter routes one call and returns the exit code for Claude Code.
@@ -65,33 +66,44 @@ const routerAsk = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissi
 // you and runs no hook, and PostToolUse is spooled for wispd and runs no
 // hook: wispd's answer is the list of hooks to run. When wispd refuses the
 // call (any other 4xx) or answers with what this build can't read,
-// PreToolUse asks you too: no path skips a repo's rules and lets the call
-// run. Every block is posted to wispd as a router envelope, which it
-// records as hook_blocked. The router's own failures (bad input, a crash,
-// and a PostToolUse wispd refused) let the call through: they go to
-// hook.log and are posted for wispd to record as router_error, since a
-// router problem mustn't stop all work. So is a PreToolUse wispd refused,
-// once it has asked you.
+// PreToolUse asks you too. So do the router's own failures before any
+// repo's rules were read: a bad argument count, a stdin it can't read,
+// input that isn't JSON, a file or Bash call with no cwd, and a crash
+// before the answer is written. No path skips a repo's rules and lets the
+// call run. On PostToolUse those failures let the call through, since a
+// router problem mustn't stop all work. Every block is posted to wispd as
+// a router envelope, which it records as hook_blocked; every failure of
+// the router's own goes to hook.log and is posted for wispd to record as
+// router_error. Neither holds a byte of the call beyond its tool and
+// folder: an error about the call gives its kind and its length.
 func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer, d hookRouterDeps) (exit int) {
 	hookEvent := strings.Join(args, " ")
+	// Only PreToolUse can ask: its answer is the only one that decides.
+	pre := len(args) > 0 && args[0] == "PreToolUse"
+	out := &writeOnce{w: stdout}
 	var task, cwd string // the call's task, once wispd names it, and its folder
 	defer func() {
 		if r := recover(); r != nil {
-			d.failed(hookEvent, task, cwd, fmt.Sprintf("panic: %v", r), string(debug.Stack()))
+			msg, stack := fmt.Sprintf("panic: %v", r), string(debug.Stack())
+			if out.wrote { // the answer written stands
+				d.report(hookEvent, task, cwd, msg, stack, "kept the answer it wrote")
+			} else { // with none, PreToolUse asks
+				d.unread(hookEvent, pre, stdout, task, cwd, msg, stack)
+			}
 			exit = 0
 		}
 	}()
 	if len(args) != 1 {
-		d.failed(hookEvent, "", "", fmt.Sprintf("want one hook event, got %q", args), "")
+		d.unread(hookEvent, pre, out, "", "", fmt.Sprintf("want one hook event, got %q", args), "")
 		return 0
 	}
 	input, err := io.ReadAll(stdin)
 	if err != nil {
-		d.failed(hookEvent, "", "", "reading the call: "+err.Error(), "")
+		d.unread(hookEvent, pre, out, "", "", "reading the call: "+err.Error(), "")
 		return 0
 	}
 	if !json.Valid(input) {
-		d.failed(hookEvent, "", "", fmt.Sprintf("the call isn't JSON: %.200q", input), "")
+		d.unread(hookEvent, pre, out, "", "", callError("the call isn't JSON", input), "")
 		return 0
 	}
 	if !permissions.MayTarget(hookEvent, input) {
@@ -100,29 +112,34 @@ func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer, d hook
 	var in struct {
 		Cwd string `json:"cwd"`
 	}
-	if json.Unmarshal(input, &in) != nil || in.Cwd == "" {
+	if err := json.Unmarshal(input, &in); err != nil {
+		d.unread(hookEvent, pre, out, "", "", callError("the call's cwd isn't a string", input), "")
+		return 0
+	}
+	if in.Cwd == "" {
+		d.unread(hookEvent, pre, out, "", "", callError("the call has no cwd", input), "")
 		return 0
 	}
 	cwd = in.Cwd
 	sent, err := routerInput(input)
 	if err != nil {
-		d.failed(hookEvent, "", cwd, err.Error(), "")
+		d.unread(hookEvent, pre, out, "", cwd, callError("the call's tool_name or tool_input isn't what Claude sends", input), "")
 		return 0
 	}
 	ans, err := d.reach.clientAs("router").PostRouter(context.Background(), d.budget,
 		wire.RouterCall{Event: hookEvent, Cwd: cwd, Input: sent})
 	if errors.Is(err, client.ErrMissed) {
-		d.missed(hookEvent, input, stdout, err)
+		d.missed(hookEvent, input, out, err)
 		return 0
 	}
 	if err != nil {
-		d.noAnswer(hookEvent, cwd, stdout, "no answer from wispd: "+err.Error())
+		d.unread(hookEvent, hookEvent != "PostToolUse", out, "", cwd, "no answer from wispd: "+err.Error(), "")
 		return 0
 	}
 	task = ans.Task
 	res := taskhook.Run(hookEvent, routerAnswer(ans), input, d.run)
 	// The answer first: whatever happens while recording can't lose it.
-	_, _ = stdout.Write(res.Stdout)
+	_, _ = out.Write(res.Stdout)
 	_, _ = stderr.Write(res.Stderr)
 	func() {
 		defer func() {
@@ -140,17 +157,38 @@ func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer, d hook
 	return res.Exit
 }
 
+// writeOnce is the router's stdout, which says whether an answer was
+// written to it.
+type writeOnce struct {
+	w     io.Writer
+	wrote bool
+}
+
+func (o *writeOnce) Write(b []byte) (int, error) {
+	if len(b) > 0 {
+		o.wrote = true
+	}
+	return o.w.Write(b)
+}
+
+// callError is an error about the call that holds none of it: what is
+// wrong, and the call's length. hook.log and the router_error event,
+// which is kept for good, get it.
+func callError(kind string, input []byte) string {
+	return fmt.Sprintf("%s (%d bytes)", kind, len(input))
+}
+
 // routerInput is what _hook sends wispd of a call: its tool_name,
 // tool_input and cwd, the fields wispd decides by, never the rest of
-// Claude's input (F15).
+// Claude's input (F15). Its error holds none of the call.
 func routerInput(input []byte) (json.RawMessage, error) {
 	var in struct {
 		Tool  string          `json:"tool_name"`
 		Input json.RawMessage `json:"tool_input,omitempty"`
 		Cwd   string          `json:"cwd"`
 	}
-	if err := json.Unmarshal(input, &in); err != nil {
-		return nil, fmt.Errorf("reading the call: %w", err)
+	if json.Unmarshal(input, &in) != nil {
+		return nil, errors.New("reading the call")
 	}
 	return json.Marshal(in)
 }
@@ -192,23 +230,18 @@ func (d hookRouterDeps) missed(hookEvent string, input []byte, stdout io.Writer,
 	d.reach.spool(env)
 }
 
-// noAnswer answers a call wispd refused, or answered with what this build
-// can't read: wispd is up, so nothing is kicked or spooled, and no repo
-// hook runs. PreToolUse asks you, since no repo's rules were read;
-// PostToolUse lets the call through. Either is a router error (failed).
-func (d hookRouterDeps) noAnswer(hookEvent, cwd string, stdout io.Writer, msg string) {
-	if hookEvent == "PostToolUse" {
-		d.failed(hookEvent, "", cwd, msg, "")
+// unread answers a call whose repos' rules weren't read, for a router
+// error of its own or a call wispd refused or answered with what this
+// build can't read. Nothing is kicked or spooled, and no repo hook runs.
+// When ask is set (PreToolUse, with no answer written yet) it asks you;
+// otherwise the call goes through. Either is a router error (report).
+func (d hookRouterDeps) unread(hookEvent string, ask bool, stdout io.Writer, task, cwd, msg, more string) {
+	if !ask {
+		d.report(hookEvent, task, cwd, msg, more, "let the call through")
 		return
 	}
 	_, _ = io.WriteString(stdout, routerAsk)
-	d.report(hookEvent, "", cwd, msg, "", "asked you")
-}
-
-// failed is a router error of its own after which the call goes through
-// (report).
-func (d hookRouterDeps) failed(hookEvent, task, cwd, msg, more string) {
-	d.report(hookEvent, task, cwd, msg, more, "let the call through")
+	d.report(hookEvent, task, cwd, msg, more, "asked you")
 }
 
 // report logs a router error of its own, under the task when it's known,
@@ -227,8 +260,10 @@ func (d hookRouterDeps) postBlocks(hookEvent string, input []byte, cwd string, b
 	var in struct {
 		Tool string `json:"tool_name"`
 	}
-	if err := json.Unmarshal(input, &in); err != nil {
-		logErr("reading the blocked call", err) // the blocks still post, without the tool
+	if json.Unmarshal(input, &in) != nil {
+		// The blocks still post, without the tool. The error would quote
+		// the call.
+		logHook(hookEvent+": "+callError("the blocked call's tool_name isn't a string", input), "")
 	}
 	b := wire.RouterBlocked{Event: hookEvent, Tool: in.Tool, Cwd: cwd}
 	for _, bl := range blocks {

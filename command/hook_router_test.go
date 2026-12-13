@@ -3,6 +3,7 @@ package command
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"wisp/config"
@@ -164,8 +166,8 @@ func hookLogText(t *testing.T) string {
 }
 
 // A call no repo can be about is answered without asking wispd: another
-// tool, another event, or input that isn't JSON (which is the router's
-// own error).
+// tool, another event, or input that isn't JSON for an event other than
+// PreToolUse (which is the router's own error).
 func TestTheRouterAsksWispdNothingForACallNoRepoCanBeAbout(t *testing.T) {
 	stub := &stubWispd{t: t}
 	_, d := routerTest(t, stub, time.Second)
@@ -174,9 +176,8 @@ func TestTheRouterAsksWispdNothingForACallNoRepoCanBeAbout(t *testing.T) {
 		"PostToolUse":      `{"tool_name": "WebFetch", "cwd": "/tasks/feat/backend", "tool_input": {}}`,
 		"UserPromptSubmit": `{"prompt": "hi", "cwd": "/tasks/feat/backend"}`,
 		"Stop":             `not json`,
-		"PreToolUse ":      `{"tool_name": "Bash", "tool_input": {"command": "make"}}`, // no cwd
 	} {
-		if exit, out, errOut := runRouter(d, strings.TrimSpace(event), []byte(in)); exit != 0 || out != "" || errOut != "" {
+		if exit, out, errOut := runRouter(d, event, []byte(in)); exit != 0 || out != "" || errOut != "" {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 0 and nothing", event, exit, out, errOut)
 		}
 	}
@@ -331,47 +332,132 @@ func TestPostToolUseIsSpooledWhenWispdMissesIt(t *testing.T) {
 	}
 }
 
-// The router's own failures let the call through, go to hook.log, and are
-// posted to wispd, which records router_error: bad input, before the task
-// is known, and a crash once wispd has answered, with the call's folder,
-// which names the task.
-func TestARouterErrorLetsTheCallThroughAndIsLogged(t *testing.T) {
-	backend := t.TempDir()
-	stub := &stubWispd{t: t, task: "ENG-1", repos: []permissions.RepoDir{{Name: "backend", Dir: backend}}}
-	_, d := routerTest(t, stub, time.Second)
-	if exit, out, _ := runRouter(d, "PreToolUse", []byte("not json")); exit != 0 || out != "" {
-		t.Errorf("bad input: exit %d, stdout %q; want 0 and nothing", exit, out)
-	}
-	// A crash in the router, once it knows the task.
-	d.run = func(string, []string, string, []byte, time.Duration) (int, []byte, []byte) { panic("boom") }
-	stub.repos = []permissions.RepoDir{{Name: "backend", Dir: backendWithSettings(t, `{"hooks": {"PreToolUse": [{"hooks": [{"command": "make"}]}]}}`)}}
-	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": stub.repos[0].Dir, "tool_input": map[string]any{"command": "make"}})
-	if exit, out, _ := runRouter(d, "PreToolUse", in); exit != 0 || out != "" {
-		t.Errorf("a crash: exit %d, stdout %q; want 0 and nothing", exit, out)
-	}
-
-	log := hookLogText(t)
-	lines := strings.Split(strings.TrimSpace(log), "\n")
-	if len(lines) < 2 || !strings.Contains(lines[0], "PreToolUse") || !strings.Contains(log, "boom") || !strings.Contains(log, "(ENG-1)") {
-		t.Errorf("hook.log = %q, want a line for the bad input and one for the crash, in ENG-1", log)
-	}
-	_, posted := stub.sent()
-	if len(posted) != 2 {
-		t.Fatalf("posted %+v, want the two errors", posted)
-	}
-	var bad, crash wire.RouterFailed
-	payloadOf(t, posted[0], &bad)
-	payloadOf(t, posted[1], &crash)
-	for _, e := range posted {
-		if e.Harness != wire.HarnessRouter || e.Event != wire.EventRouterError {
-			t.Errorf("posted %s/%s, want router/%s", e.Harness, e.Event, wire.EventRouterError)
+// The router's own failures, before any repo's rules were read, ask on
+// PreToolUse and let PostToolUse through. Either way they go to hook.log
+// and are posted to wispd, which records router_error: a bad argument
+// count, a stdin it can't read, input that isn't JSON, a call with no cwd
+// or one that isn't a string, and a crash before the answer is written,
+// which names the task once wispd has.
+func TestTheRoutersOwnFailuresAskOnPreToolUse(t *testing.T) {
+	crashing := func(event string) func(t *testing.T, s *stubWispd, d *hookRouterDeps) []byte {
+		return func(t *testing.T, s *stubWispd, d *hookRouterDeps) []byte {
+			d.run = func(string, []string, string, []byte, time.Duration) (int, []byte, []byte) { panic("boom") }
+			backend := backendWithSettings(t, `{"hooks": {"`+event+`": [{"hooks": [{"command": "make"}]}]}}`)
+			s.repos = []permissions.RepoDir{{Name: "backend", Dir: backend}}
+			in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "make"}})
+			return in
 		}
 	}
-	if bad.Event != "PreToolUse" || bad.Cwd != "" || !strings.Contains(bad.Error, "isn't JSON") {
-		t.Errorf("the bad input's error = %+v, want PreToolUse's, with no folder", bad)
+	for _, c := range []struct {
+		name  string
+		extra []string // more arguments after the event
+		stdin io.Reader
+		in    func(t *testing.T, s *stubWispd, d *hookRouterDeps) []byte
+		says  string // in the logged and posted error
+		task  bool   // the error names the task
+	}{
+		{name: "a bad argument count", extra: []string{"again"}, says: "want one hook event"},
+		{name: "a stdin it can't read", stdin: iotest.ErrReader(errors.New("stdin is gone")), says: "stdin is gone"},
+		{name: "input that isn't JSON", in: func(*testing.T, *stubWispd, *hookRouterDeps) []byte { return []byte("not json") }, says: "isn't JSON"},
+		{name: "no cwd", in: func(*testing.T, *stubWispd, *hookRouterDeps) []byte {
+			return []byte(`{"tool_name": "Bash", "tool_input": {"command": "make"}}`)
+		}, says: "cwd"},
+		{name: "a cwd that isn't a string", in: func(*testing.T, *stubWispd, *hookRouterDeps) []byte {
+			return []byte(`{"tool_name": "Bash", "cwd": 7, "tool_input": {"command": "make"}}`)
+		}, says: "cwd"},
+		{name: "a crash", says: "boom", task: true},
+	} {
+		for _, event := range []string{"PreToolUse", "PostToolUse"} {
+			t.Run(c.name+"/"+event, func(t *testing.T) {
+				stub := &stubWispd{t: t, task: "ENG-1"}
+				_, d := routerTest(t, stub, time.Second)
+				var in []byte
+				switch {
+				case c.in != nil:
+					in = c.in(t, stub, &d)
+				case c.name == "a crash":
+					in = crashing(event)(t, stub, &d)
+				default:
+					in = []byte(`{"tool_name": "Bash", "cwd": "/tasks/feat/backend", "tool_input": {"command": "make"}}`)
+				}
+				stdin := c.stdin
+				if stdin == nil {
+					stdin = bytes.NewReader(in)
+				}
+				var out, errOut bytes.Buffer
+				exit := hookRouter(append([]string{event}, c.extra...), stdin, &out, &errOut, d)
+				want := map[string]string{"PreToolUse": askJSON, "PostToolUse": ""}[event]
+				if exit != 0 || out.String() != want {
+					t.Errorf("exit %d, stdout %q; want 0 and %q", exit, out.String(), want)
+				}
+				if log := hookLogText(t); !strings.Contains(log, event) || !strings.Contains(log, c.says) {
+					t.Errorf("hook.log = %q, want a line for %s saying %q", log, event, c.says)
+				} else if c.task && !strings.Contains(log, "(ENG-1)") {
+					t.Errorf("hook.log = %q, want it to name ENG-1", log)
+				}
+				_, posted := stub.sent()
+				if len(posted) != 1 || posted[0].Harness != wire.HarnessRouter || posted[0].Event != wire.EventRouterError {
+					t.Fatalf("posted %+v, want the router's error", posted)
+				}
+				var failed wire.RouterFailed
+				payloadOf(t, posted[0], &failed)
+				if !strings.HasPrefix(failed.Event, event) || !strings.Contains(failed.Error, c.says) {
+					t.Errorf("the error = %+v, want %s's, saying %q", failed, event, c.says)
+				}
+			})
+		}
 	}
-	if crash.Event != "PreToolUse" || crash.Cwd != stub.repos[0].Dir || !strings.Contains(crash.Error, "boom") {
-		t.Errorf("the crash's error = %+v, want PreToolUse's in backend, with the panic", crash)
+}
+
+// A crash once the answer is written doesn't answer again: the call keeps
+// the answer its repos gave.
+func TestACrashAfterTheAnswerDoesntAsk(t *testing.T) {
+	backend := backendWithSettings(t, `{"permissions": {"deny": ["Bash(rm *)"]}}`)
+	stub := &stubWispd{t: t, task: "ENG-1", repos: []permissions.RepoDir{{Name: "backend", Dir: backend}}}
+	_, d := routerTest(t, stub, time.Second)
+	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "rm x"}})
+	var out bytes.Buffer
+	if exit := hookRouter([]string{"PreToolUse"}, bytes.NewReader(in), &out, panickingWriter{}, d); exit != 0 {
+		t.Errorf("exit %d, want 0", exit)
+	}
+	if got := out.String(); !strings.Contains(got, `"deny"`) || strings.Contains(got, `"ask"`) {
+		t.Errorf("stdout = %q, want the deny alone", got)
+	}
+}
+
+// panickingWriter panics on every write.
+type panickingWriter struct{}
+
+func (panickingWriter) Write([]byte) (int, error) { panic("the pipe is gone") }
+
+// The router copies no byte of a call into hook.log or a router_error
+// event, which is kept for good: an error about the call names its kind
+// and its length only.
+func TestTheRoutersErrorsHoldNoneOfTheCall(t *testing.T) {
+	for name, in := range map[string]string{
+		"not JSON":             `the-secret-file is not json`,
+		"a cwd not a string":   `{"tool_name": "Bash", "cwd": 98765, "tool_input": {"command": "cat the-secret-file"}}`,
+		"not JSON, and binary": "\x00the-secret-file\xff",
+	} {
+		t.Run(name, func(t *testing.T) {
+			stub := &stubWispd{t: t}
+			_, d := routerTest(t, stub, time.Second)
+			runRouter(d, "PreToolUse", []byte(in))
+			_, posted := stub.sent()
+			if len(posted) != 1 {
+				t.Fatalf("posted %+v, want the router's error", posted)
+			}
+			var failed wire.RouterFailed
+			payloadOf(t, posted[0], &failed)
+			for _, text := range []string{hookLogText(t), failed.Error} {
+				if strings.Contains(text, "secret") || strings.Contains(text, "98765") {
+					t.Errorf("%q holds bytes of the call", text)
+				}
+			}
+			if want := strconv.Itoa(len(in)) + " bytes"; !strings.Contains(failed.Error, want) {
+				t.Errorf("the error = %q, want it to give the call's length, %s", failed.Error, want)
+			}
+		})
 	}
 }
 
