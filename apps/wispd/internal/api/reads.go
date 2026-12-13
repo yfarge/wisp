@@ -125,21 +125,26 @@ func (d Deps) run(w http.ResponseWriter, r *http.Request) {
 	d.reply(w, RunOf(x, run.Interrupted(x, d.Alive)), nil)
 }
 
-// doctor is GET /v1/doctor: wispd's version and schema, and its parked
-// runs and its interrupted ones.
+// doctor is GET /v1/doctor: wispd's version and schema, its parked runs
+// and its interrupted ones, and the event consumers that are failing.
 func (d Deps) doctor(w http.ResponseWriter, r *http.Request) {
 	rs, err := run.List(d.Store.DB, false)
 	if err != nil {
 		d.reply(w, nil, err)
 		return
 	}
-	out := wire.Doctor{Version: d.Version, Schema: d.Schema, Parked: []wire.Run{}, Interrupted: []wire.Run{}}
+	out := wire.Doctor{Version: d.Version, Schema: d.Schema, Parked: []wire.Run{}, Interrupted: []wire.Run{}, Consumers: []wire.Consumer{}}
 	for _, x := range rs {
 		switch wr := RunOf(x, run.Interrupted(x, d.Alive)); wr.State {
 		case string(run.Parked):
 			out.Parked = append(out.Parked, wr)
 		case "interrupted":
 			out.Interrupted = append(out.Interrupted, wr)
+		}
+	}
+	if d.Failing != nil {
+		for _, f := range d.Failing() {
+			out.Consumers = append(out.Consumers, wire.Consumer{Name: f.Consumer, FailingSince: f.Since, Error: f.Error})
 		}
 	}
 	d.reply(w, out, nil)

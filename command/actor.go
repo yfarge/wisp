@@ -1,7 +1,6 @@
 package command
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -13,8 +12,8 @@ import (
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
-	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
+	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
@@ -172,8 +171,8 @@ func storeLookups(st *sqlite.Store) agentcaller.Lookups {
 		OpenAgentInPane: func(paneID string) (agent.ID, bool, error) {
 			return agent.Current(st, pane.ID(paneID))
 		},
-		PaneOf: func(tmuxPane, wsPane, wsSession string) (string, string, string, error) {
-			return paneOf(st, tmuxPane, wsPane, wsSession)
+		PaneOf: func(_, wsPane, wsSession string) (string, string, string, error) {
+			return statusreport.PaneOf(st.DB, wsPane, wsSession)
 		},
 	}
 }
@@ -190,36 +189,6 @@ func agentScope(st *sqlite.Store, taskID string) actor.Scope {
 	}
 	logErr("reading the acting task's scope", err) // an empty scope: the agent may act on nothing
 	return actor.Scope{}
-}
-
-// paneOf reads a tmux pane's tags as its pane's id and its task's id and
-// name: "" for each it can't name. A pane tag that names no row is
-// re-tagged (resolvePaneTag). It still gives what it read when a later
-// read fails.
-func paneOf(st *sqlite.Store, tmuxPane, wsPane, wsSession string) (paneID, taskID, name string, err error) {
-	paneID, err = resolvePaneTag(st, tmuxPane, wsPane)
-	if err != nil {
-		err = fmt.Errorf("reading the acting pane: %w", err) // no pane
-	}
-	id, terr := resolveSessionTag(st, wsSession)
-	if terr != nil || id == "" {
-		if terr != nil {
-			err = errors.Join(err, fmt.Errorf("reading the acting task: %w", terr)) // no task
-		}
-		return paneID, "", "", err
-	}
-	if ok, terr := task.Exists(st.DB, id); !ok {
-		if terr != nil {
-			err = errors.Join(err, fmt.Errorf("reading the acting task: %w", terr)) // no task
-		}
-		return paneID, "", "", err
-	}
-	// The acting task is named by its session's tmux name.
-	s, serr := session.Get(st, id.Qid())
-	if serr != nil {
-		err = errors.Join(err, fmt.Errorf("reading the acting task's session: %w", serr)) // the task without its name
-	}
-	return paneID, string(id), s.Name, err
 }
 
 // recordEvent adds an event to the log, by the given actor. Failing to record never

@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
+	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
@@ -43,9 +45,9 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	}
 
 	a := claude.Agent{PID: 42, SessionID: "s1", Cwd: "/wt/a"}
-	learnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), a, projects, func(int) ([]string, string) {
+	statusreport.LearnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), a, projects, time.Now(), func(int) ([]string, string) {
 		return []string{"claude", "--permission-mode=auto"}, "Mon Dec 7 10:00:00 2026"
-	})
+	}, nil)
 
 	info, _ := agent.Get(st, pane.ID(fakePane(1)))
 	if info.SessionID != "s1" || info.TranscriptPath != tr || info.Title != "Fix the flaky test" ||
@@ -66,10 +68,10 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	if err := os.WriteFile(tr, []byte(`{"type":"ai-title","aiTitle":"Something else"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	learnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), a, projects, func(int) ([]string, string) {
+	statusreport.LearnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), a, projects, time.Now(), func(int) ([]string, string) {
 		t.Error("looked up the process of an agent ws knows")
 		return nil, ""
-	})
+	}, nil)
 	if info, _ := agent.Get(st, pane.ID(fakePane(1))); info.Title != "Fix the flaky test" {
 		t.Errorf("read again: %q", info.Title)
 	}
@@ -97,9 +99,9 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	learnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), func(int) ([]string, string) {
+	statusreport.LearnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), claude.Agent{PID: 7, SessionID: "s1", Cwd: "/wt/a"}, t.TempDir(), time.Now(), func(int) ([]string, string) {
 		return []string{"claude"}, "t0"
-	})
+	}, nil)
 	var cmd string
 	if err := st.DB.QueryRow("SELECT COALESCE(resume_command, '') FROM agent WHERE pane_id = ? AND ended_at IS NULL", fakePane(1)).Scan(&cmd); err != nil {
 		t.Fatal(err)

@@ -23,8 +23,6 @@ import (
 	"wisp/lib/gateway/tmux"
 )
 
-const setupWindow = "setup"
-
 const setupUsage = "usage: wisp setup [<task>[/<repo>]]"
 
 // RunSetup handles `wisp setup [<task>[/<repo>]]`, which reruns the setup of
@@ -218,7 +216,8 @@ func runInWindow(id int64, name string) error {
 	// new run, so it reads id as it is at each report.
 	setStatus := func(s status.Status, reason string) {
 		if tmuxPane != "" {
-			_, err := report(st, tmuxPane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup, SetupRunID: id}, s == status.NeedsYou)
+			_, err := report(st, tmuxPane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup, SetupRunID: id,
+				Notify: s == status.NeedsYou})
 			logErr("reporting setup status", err)
 		}
 	}

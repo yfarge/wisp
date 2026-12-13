@@ -317,11 +317,12 @@ func TestRunDrainsTheSpoolAtStartAndOnItsTimer(t *testing.T) {
 	})
 }
 
-func TestRunWithoutAnApplierLeavesTheSpoolAlone(t *testing.T) {
+func TestRunWithoutAnApplierAppliesTheSpoolItself(t *testing.T) {
 	p := clienttest.Paths(t)
 	s := openSpool(t, p)
-	kept := envelope(t)
-	if err := s.Put(kept); err != nil {
+	// A hook from no pane: wispd's own applier changes nothing for it,
+	// and it leaves new/.
+	if err := s.Put(envelope(t)); err != nil {
 		t.Fatal(err)
 	}
 	// A hook killed mid-write leaves its file in tmp/.
@@ -334,15 +335,17 @@ func TestRunWithoutAnApplierLeavesTheSpoolAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	start(t, options(t, p))
+	opts := options(t, p)
+	opts.Apply = nil
+	start(t, opts)
 	eventually(t, "the stale tmp/ file wasn't swept", func() bool {
 		_, err := os.Lstat(stale)
 		return errors.Is(err, os.ErrNotExist)
 	})
-	time.Sleep(5 * tick)
-	if _, err := os.Stat(filepath.Join(p.Spool, "new", kept.ID+".json")); err != nil {
-		t.Errorf("new/ lost its file without an applier: %v", err)
-	}
+	eventually(t, "new/ wasn't drained", func() bool {
+		left, err := os.ReadDir(filepath.Join(p.Spool, "new"))
+		return err == nil && len(left) == 0
+	})
 }
 
 func TestRunRestartsWhenItsExecutableChanges(t *testing.T) {
@@ -508,8 +511,8 @@ func TestALastingSpoolErrorIsLoggedOnceForEachStep(t *testing.T) {
 	for range 5 {
 		d.drain(ctx)
 	}
-	if c, s := l.count("count the spool"), l.count("sweep the spool"); c != 1 || s != 1 {
-		t.Fatalf("after 5 ticks with both failing, logged count %d and sweep %d times, want 1 each:\n%s", c, s, l)
+	if c, s := l.count("drain the spool"), l.count("sweep the spool"); c != 1 || s != 1 {
+		t.Fatalf("after 5 ticks with both failing, logged drain %d and sweep %d times, want 1 each:\n%s", c, s, l)
 	}
 
 	lock(0o700)
@@ -518,8 +521,8 @@ func TestALastingSpoolErrorIsLoggedOnceForEachStep(t *testing.T) {
 	for range 3 {
 		d.drain(ctx)
 	}
-	if c, s := l.count("count the spool"), l.count("sweep the spool"); c != 2 || s != 2 {
-		t.Errorf("after a success and the same errors again, logged count %d and sweep %d times, want 2 each:\n%s", c, s, l)
+	if c, s := l.count("drain the spool"), l.count("sweep the spool"); c != 2 || s != 2 {
+		t.Errorf("after a success and the same errors again, logged drain %d and sweep %d times, want 2 each:\n%s", c, s, l)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane/internal/db"
@@ -19,6 +20,26 @@ type ID = qid.Of[qid.Pane]
 // Tag is the tmux pane option that holds a pane's ID.
 const Tag = "@ws_pane"
 
+// setupWindow is the base name of the window a repo's setup runs in.
+const setupWindow = "setup"
+
+// SetupWindowName is the window a worktree's setup runs in: "<repo>:setup"
+// in a task, so each repo's runs side by side, and "setup" for a record
+// from the old layout, whose session may still be running from before
+// migrate.
+func SetupWindowName(repoName string, inTask bool) string {
+	if inTask {
+		return repoName + ":" + setupWindow
+	}
+	return setupWindow
+}
+
+// IsSetupWindow reports whether a window is a setup window, either name
+// SetupWindowName gives.
+func IsSetupWindow(name string) bool {
+	return name == setupWindow || strings.HasSuffix(name, ":"+setupWindow)
+}
+
 // Pane is a pane's registration: wisp's id for it, the session it belongs
 // to, and where it is in tmux.
 type Pane struct {
@@ -33,11 +54,16 @@ type Pane struct {
 // one statement, so two processes registering the same new pane at once
 // leave one row. It refuses an id that isn't a pane qid.
 func Register(st *sqlite.Store, p Pane) error {
+	return RegisterIn(st.DB, p)
+}
+
+// RegisterIn is Register in the caller's transaction.
+func RegisterIn(q sqlite.Execer, p Pane) error {
 	displayID, err := displayIDOf(p.ID)
 	if err != nil {
 		return err
 	}
-	return db.New(st.DB).RegisterPane(background, registerParams(p, displayID, sqlite.Now()))
+	return db.New(q).RegisterPane(background, registerParams(p, displayID, sqlite.Now()))
 }
 
 // Insert adds a pane that isn't registered yet to its session, created

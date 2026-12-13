@@ -39,7 +39,7 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 // and a test build's _test-run.
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
-	"_notify": true, "_watch-agent": true, "_purge": true,
+	"_watch-agent": true, "_purge": true,
 	"_hook": true, "_daemon": true, "_run": true, "_test-run": true,
 }
 
@@ -104,8 +104,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunPane(rest)
 	case "hook":
 		return guardHook(func() error { return command.RunHook(rest) }, stderr)
-	case "_notify":
-		err = command.RunNotify(rest)
 	case "_hook":
 		return command.RunHookRouter(rest)
 	case "status-line":

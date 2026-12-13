@@ -82,7 +82,7 @@ func TestRenamingATaskCompletesItsRun(t *testing.T) {
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'rename'"); got != "completed" {
 		t.Errorf("the run is %q, want completed", got)
 	}
-	if got := s.query("SELECT count(*) FROM event WHERE kind = 'task_renamed' AND run_id = (SELECT id FROM workflow_run WHERE workflow = 'rename')"); got != "1" {
+	if got := s.query("SELECT count(*) FROM event WHERE type = 'task_renamed' AND json_extract(source, '$.run_id') = (SELECT id FROM workflow_run WHERE workflow = 'rename')"); got != "1" {
 		t.Errorf("%s task_renamed events name the run, want 1", got)
 	}
 	for _, repo := range []string{"backend", "frontend"} {

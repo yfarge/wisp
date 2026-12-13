@@ -72,7 +72,6 @@ var commandClass = map[string]string{
 	"pane":         open,
 	"hook":         open,
 	"_hook":        open,
-	"_notify":      open,
 	"_watch-agent": open,
 	"snapshot":     open,
 	"status-line":  open,

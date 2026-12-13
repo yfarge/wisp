@@ -14,8 +14,8 @@ import (
 	"wisp/lib/gateway/launchd"
 )
 
-// Fake is a /bin/sh launchctl first on PATH. It records each call's arguments
-// and answers each verb from files the test sets: the verb's queued answers
+// Fake is a /bin/sh launchctl first on PATH. It records each call's arguments,
+// whole: a call is listed only once all of them are written. It answers each verb from files the test sets: the verb's queued answers
 // first, one per call, then its standing answer. A verb the test holds waits,
 // once recorded, until the test lets it go.
 type Fake struct {
@@ -28,7 +28,9 @@ const script = `#!/bin/sh
 d="$(dirname "$0")/../state"
 n=$(ls "$d/calls" | wc -l | tr -d ' ')
 n=$((n + 1))
-for a in "$@"; do printf '%s\n' "$a"; done > "$d/calls/$(printf '%06d' "$n")"
+f="$d/calls/$(printf '%06d' "$n")"
+for a in "$@"; do printf '%s\n' "$a"; done > "$d/call.$$"
+mv "$d/call.$$" "$f"
 while [ -n "$1" ] && [ -e "$d/hold/$1" ]; do sleep 0.01; done
 a="$d/answers/$1"
 q=""

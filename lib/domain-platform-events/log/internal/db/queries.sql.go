@@ -8,41 +8,74 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
+const eventsAfter = `-- name: EventsAfter :many
+SELECT id, seq, type, schema, partition_key, payload, produced_at, source FROM event
+WHERE seq > ?1
+ORDER BY seq
+LIMIT ?2
+`
+
+type EventsAfterParams struct {
+	After     int64
+	MaxEvents int64
+}
+
+func (q *Queries) EventsAfter(ctx context.Context, arg EventsAfterParams) ([]Event, error) {
+	rows, err := q.db.QueryContext(ctx, eventsAfter, arg.After, arg.MaxEvents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Event{}
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.ID,
+			&i.Seq,
+			&i.Type,
+			&i.Schema,
+			&i.PartitionKey,
+			&i.Payload,
+			&i.ProducedAt,
+			&i.Source,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findEvents = `-- name: FindEvents :many
-SELECT at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail, run_id FROM event
-WHERE (kind = ?1 OR ?1 IS NULL)
-  AND (task = ?2 OR ?2 IS NULL)
-  AND (repo = ?3 OR ?3 IS NULL)
-  AND (task_id = ?4 OR ?4 IS NULL)
-ORDER BY at DESC, id DESC
+SELECT id, seq, type, schema, partition_key, payload, produced_at, source FROM event
+WHERE (type = ?1 OR ?1 IS NULL)
+  AND (json_extract(payload, '$.task') = CAST(?2 AS TEXT) OR ?2 IS NULL)
+  AND (json_extract(payload, '$.repo') = CAST(?3 AS TEXT) OR ?3 IS NULL)
+  AND (json_extract(payload, '$.task_id') = CAST(?4 AS TEXT) OR ?4 IS NULL)
+ORDER BY produced_at DESC, seq DESC
 `
 
 type FindEventsParams struct {
-	Kind   sql.NullString
+	Type   sql.NullString
 	Task   sql.NullString
 	Repo   sql.NullString
 	TaskID sql.NullString
 }
 
-type FindEventsRow struct {
-	At        string
-	Kind      string
-	Task      string
-	TaskID    sql.NullString
-	Repo      sql.NullString
-	Actor     string
-	ActorTask sql.NullString
-	ActorPane sql.NullString
-	Detail    sql.NullString
-	RunID     sql.NullString
-}
-
-// A NULL kind, task, repo or task_id matches any.
-func (q *Queries) FindEvents(ctx context.Context, arg FindEventsParams) ([]FindEventsRow, error) {
+// A NULL type, task, repo or task_id matches any. The task, its id and the
+// repo are the payload's.
+func (q *Queries) FindEvents(ctx context.Context, arg FindEventsParams) ([]Event, error) {
 	rows, err := q.db.QueryContext(ctx, findEvents,
-		arg.Kind,
+		arg.Type,
 		arg.Task,
 		arg.Repo,
 		arg.TaskID,
@@ -51,20 +84,18 @@ func (q *Queries) FindEvents(ctx context.Context, arg FindEventsParams) ([]FindE
 		return nil, err
 	}
 	defer rows.Close()
-	items := []FindEventsRow{}
+	items := []Event{}
 	for rows.Next() {
-		var i FindEventsRow
+		var i Event
 		if err := rows.Scan(
-			&i.At,
-			&i.Kind,
-			&i.Task,
-			&i.TaskID,
-			&i.Repo,
-			&i.Actor,
-			&i.ActorTask,
-			&i.ActorPane,
-			&i.Detail,
-			&i.RunID,
+			&i.ID,
+			&i.Seq,
+			&i.Type,
+			&i.Schema,
+			&i.PartitionKey,
+			&i.Payload,
+			&i.ProducedAt,
+			&i.Source,
 		); err != nil {
 			return nil, err
 		}
@@ -81,37 +112,68 @@ func (q *Queries) FindEvents(ctx context.Context, arg FindEventsParams) ([]FindE
 
 const insertEvent = `-- name: InsertEvent :exec
 
-INSERT INTO event (at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail, run_id)
-VALUES (?1, ?2, ?3, ?4, ?5,
-  ?6, ?7, ?8, ?9, ?10)
+INSERT INTO event (id, seq, type, schema, partition_key, payload, produced_at, source)
+VALUES (?1, (SELECT coalesce(MAX(seq), 0) + 1 FROM event), ?2, 1,
+  ?3, ?4, ?5, ?6)
 `
 
 type InsertEventParams struct {
-	At        string
-	Kind      string
-	Task      string
-	TaskID    sql.NullString
-	Repo      sql.NullString
-	Actor     string
-	ActorTask sql.NullString
-	ActorPane sql.NullString
-	Detail    sql.NullString
-	RunID     sql.NullString
+	ID           string
+	Type         string
+	PartitionKey string
+	Payload      string
+	ProducedAt   string
+	Source       string
 }
 
 // Queries for the event table. sqlc turns each into Go in internal/db.
+// seq is the next after the newest. The writing transaction is BEGIN
+// IMMEDIATE, so no other writer comes between, and seq follows commit order.
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error {
 	_, err := q.db.ExecContext(ctx, insertEvent,
-		arg.At,
-		arg.Kind,
-		arg.Task,
-		arg.TaskID,
-		arg.Repo,
-		arg.Actor,
-		arg.ActorTask,
-		arg.ActorPane,
-		arg.Detail,
-		arg.RunID,
+		arg.ID,
+		arg.Type,
+		arg.PartitionKey,
+		arg.Payload,
+		arg.ProducedAt,
+		arg.Source,
 	)
 	return err
+}
+
+const pruneEvents = `-- name: PruneEvents :execrows
+DELETE FROM event
+WHERE event.produced_at < ?1 AND event.seq <= ?2
+  AND event.seq < (SELECT MAX(newest.seq) FROM event AS newest)
+  AND event.type IN (/*SLICE:types*/?)
+`
+
+type PruneEventsParams struct {
+	Before string
+	UpTo   int64
+	Types  []string
+}
+
+// Decision 24: the events of types produced before `before` that every
+// consumer has passed (seq at most up_to). The newest event is never
+// deleted, so the next seq is past every consumer's place (F12). The
+// slice comes last: sqlc numbers the arguments before it.
+func (q *Queries) PruneEvents(ctx context.Context, arg PruneEventsParams) (int64, error) {
+	query := pruneEvents
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Before)
+	queryParams = append(queryParams, arg.UpTo)
+	if len(arg.Types) > 0 {
+		for _, v := range arg.Types {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:types*/?", strings.Repeat(",?", len(arg.Types))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:types*/?", "NULL", 1)
+	}
+	result, err := q.db.ExecContext(ctx, query, queryParams...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

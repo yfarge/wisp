@@ -100,7 +100,7 @@ func TestDrainMovesWhatItCantReadToBad(t *testing.T) {
 	other := envAt(t, time.Now())
 	otherJSON, _ := json.Marshal(other)
 	unknown := envAt(t, time.Now())
-	unknown.Format = 2
+	unknown.Format = 0
 	unknownJSON, _ := json.Marshal(unknown)
 
 	target := filepath.Join(t.TempDir(), "target.json")
@@ -146,6 +146,34 @@ func TestDrainMovesWhatItCantReadToBad(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(target); string(data) != "untouched" {
 		t.Errorf("link target changed: %q", data)
+	}
+}
+
+// An envelope of a newer format than this build reads stays in new/ for
+// the newer wispd that wrote its hook: after a rollback it isn't lost.
+func TestDrainLeavesANewerFormatInNew(t *testing.T) {
+	s := openSpool(t)
+	newer := envAt(t, time.Now())
+	newer.Format = wire.EnvelopeFormat + 1
+	data, _ := json.Marshal(newer)
+	name := newer.ID + ext
+	if err := os.WriteFile(filepath.Join(s.dir, "new", name), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		n, err := s.Drain(context.Background(), 10, func(context.Context, []wire.HookEnvelope) error {
+			t.Fatal("apply saw an envelope of a newer format")
+			return nil
+		})
+		if err != nil || n != 0 {
+			t.Fatalf("Drain = %d, %v; want 0, nil", n, err)
+		}
+	}
+	if left := names(t, filepath.Join(s.dir, "new")); len(left) != 1 || left[0] != name {
+		t.Errorf("new/ holds %v, want %s", left, name)
+	}
+	if left := names(t, filepath.Join(s.dir, "bad")); len(left) != 0 {
+		t.Errorf("bad/ holds %v", left)
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	repopkg "wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-session/pane"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -130,9 +131,7 @@ func setupWindowName(w *task.Worktree) string {
 	return setupruns.WindowName(w.RepoName, w.InTask)
 }
 
-func isSetupWindow(name string) bool {
-	return name == setupWindow || strings.HasSuffix(name, ":"+setupWindow)
-}
+func isSetupWindow(name string) bool { return pane.IsSetupWindow(name) }
 
 // windowOwner finds the task member a repo:window belongs to, and the
 // window's name in the config; nil for the task's own windows.

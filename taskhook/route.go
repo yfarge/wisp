@@ -3,19 +3,10 @@ package taskhook
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
 	"time"
 )
-
-// RepoDir is a worktree of the task: its repo's name and its folder.
-type RepoDir struct{ Name, Dir string }
 
 // Runner runs one hook command in dir with stdin, within timeout, with
 // CLAUDE_PROJECT_DIR set to dir: as `sh -c command` when args is nil (the
@@ -38,11 +29,29 @@ type Block struct{ Repo, Hook, Target string }
 // Code's default for command hooks.
 const DefaultTimeout = 600 * time.Second
 
-// SettingsFile is where a worktree keeps its Claude Code settings.
+// SettingsFile is where a worktree keeps its Claude Code settings. It is
+// permissions.SettingsFile, pinned equal by a test in command.
 const SettingsFile = ".claude/settings.json"
 
-// hookSpec and group are a settings file's hooks:
-// {"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "…", "timeout": 60}]}]}}
+// Answer is what was decided of one call before it is run: each repo the
+// call is about, in order (wispd's answer to the router).
+type Answer struct {
+	Repos []Repo
+}
+
+// Repo is one repo the call is about: its hooks for the call's event that
+// take its tool, as its settings file writes them (a JSON array); why its
+// settings couldn't be read, when they couldn't; and, on PreToolUse, what
+// its permission rules decided ("deny", "ask", "allow" or "") and by
+// which rule.
+type Repo struct {
+	Name, Dir      string
+	Hooks          json.RawMessage
+	Error          string
+	Decision, Rule string
+}
+
+// hookSpec is one hook of a repo's, as its settings write it.
 type hookSpec struct {
 	Type      string   `json:"type"`
 	Command   string   `json:"command"`
@@ -50,6 +59,11 @@ type hookSpec struct {
 	Timeout   float64  `json:"timeout"`
 	OnFailure string   `json:"onFailure"` // "block": a failure blocks the call
 }
+
+// HookSpec is hookSpec, by a name a test in command can reach: it pins
+// the shape to permissions.HookSpec, by which wispd reads a settings
+// file's hooks and refuses one whose hooks don't fit.
+type HookSpec = hookSpec
 
 // name is how a hook is named in a block's record: its command line.
 func (h hookSpec) name() string {
@@ -59,58 +73,38 @@ func (h hookSpec) name() string {
 	return strings.Join(append([]string{h.Command}, h.Args...), " ")
 }
 
-type group struct {
-	Matcher string     `json:"matcher"`
-	Hooks   []hookSpec `json:"hooks"`
-}
-
-// repoSettings is what the router reads of a worktree's settings.
-type repoSettings struct {
-	Hooks       map[string][]group `json:"hooks"`
-	Permissions Permissions        `json:"permissions"`
-}
-
-// Route decides one hook call. repos are the task's worktrees; settings
-// reads a worktree's .claude/settings.json.
-//
-// Only tool events are routed: a repo's hooks for other events (session
-// start, prompts, stop) don't carry over. Each repo the call is about has
-// its hooks for the event that match tool_name run in its own folder,
-// with the original input; on PreToolUse, when no hook blocked, its
-// permission rules are applied too (see Decide). A repo whose settings
-// can't be read blocks the call: its guardrails can't be checked. Input
-// that can't be read lets the call through: a router problem mustn't
-// stop all work.
-func Route(event string, input []byte, repos []RepoDir, settings func(dir string) ([]byte, error), run Runner) Result {
-	if !slices.Contains(ToolEvents, event) {
+// Run runs one call's answer. Each repo has its hooks run in its own
+// folder, in order, with the call's own input; on PreToolUse, when no hook
+// blocked, the repos' permission rules apply too, combined with the
+// hooks' decisions. A repo whose settings couldn't be read blocks the
+// call: its guardrails can't be checked. A hook of a type the router
+// can't run blocks too. On PreToolUse the first block stops the call: the
+// rest needn't run. Input that can't be read lets the call through: a
+// router problem mustn't stop all work.
+func Run(event string, a Answer, input []byte, run Runner) Result {
+	if len(a.Repos) == 0 {
 		return Result{}
 	}
 	var in map[string]any
 	if err := json.Unmarshal(input, &in); err != nil {
 		return Result{}
 	}
-	targets := Targets(in, repos)
-	if len(targets) == 0 {
-		return Result{}
-	}
 	tool, _ := in["tool_name"].(string)
-	ti, _ := in["tool_input"].(map[string]any)
-	cwd, _ := in["cwd"].(string)
 	what := target(in)
 	pre := event == "PreToolUse"
 
 	var c combined
 	var rules []ruleDecision
-	for _, repo := range targets {
-		s, err := readRepoSettings(settings, repo.Dir)
+	for _, repo := range a.Repos {
+		hooks, err := repo.hooks()
 		if err != nil {
-			c.block(repo.Name, SettingsFile, what, fmt.Sprintf("can't read %s: %v", SettingsFile, err))
+			c.block(repo.Name, SettingsFile, what, err.Error())
 			if pre {
 				return c.result(event)
 			}
 			continue
 		}
-		for _, h := range s.hooks(event, tool) {
+		for _, h := range hooks {
 			if h.Type != "command" && h.Type != "" {
 				// Its check can't be made here, so the call can't pass it.
 				c.block(repo.Name, h.name(), what, fmt.Sprintf("wisp can't run its %s hook, so it can't check this call; "+
@@ -140,87 +134,39 @@ func Route(event string, input []byte, repos []RepoDir, settings func(dir string
 			}
 		}
 		if pre {
-			d, rule := s.Permissions.decide(tool, ti, cwd, repo.Dir)
-			rules = append(rules, ruleDecision{repo.Name, d, rule})
+			rules = append(rules, ruleDecision{repo.Name, repo.Decision, repo.Rule})
 		}
 	}
 	if pre && len(c.blocked) == 0 {
-		c.addRules(rules, len(targets), what)
+		c.addRules(rules, len(a.Repos), what)
 	}
 	return c.result(event)
 }
 
+// hooks reads the repo's hooks, or says why it can't be checked: its
+// settings couldn't be read, or its hooks as given can't be.
+func (r Repo) hooks() ([]hookSpec, error) {
+	if r.Error != "" {
+		return nil, fmt.Errorf("can't read %s: %s", SettingsFile, r.Error)
+	}
+	var hooks []hookSpec
+	if len(bytes.TrimSpace(r.Hooks)) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(r.Hooks, &hooks); err != nil {
+		return nil, fmt.Errorf("can't read its hooks from %s: %v", SettingsFile, err)
+	}
+	return hooks, nil
+}
+
 // ruleDecision is what one repo's permission rules said, and by which.
 type ruleDecision struct{ repo, decision, rule string }
-
-// readRepoSettings reads and parses a worktree's settings; none (or an
-// empty file) is no hooks and no rules.
-func readRepoSettings(settings func(dir string) ([]byte, error), dir string) (repoSettings, error) {
-	var s repoSettings
-	data, err := settings(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return s, err
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return s, nil
-	}
-	err = json.Unmarshal(data, &s)
-	return s, err
-}
-
-// hooks are the hooks for event whose matcher takes tool: command hooks
-// with a command, and hooks of the other types, which the router can't
-// run.
-func (s repoSettings) hooks(event, tool string) []hookSpec {
-	var out []hookSpec
-	for _, g := range s.Hooks[event] {
-		if !matches(g.Matcher, tool) {
-			continue
-		}
-		for _, h := range g.Hooks {
-			if (h.Type != "command" && h.Type != "") || strings.TrimSpace(h.Command) != "" {
-				out = append(out, h)
-			}
-		}
-	}
-	return out
-}
 
 // placeholders fills in ${CLAUDE_PROJECT_DIR}, as Claude Code does in
 // both forms (in the exec form, no shell would).
 func placeholders(s, dir string) string {
 	return strings.ReplaceAll(s, "${CLAUDE_PROJECT_DIR}", dir)
 }
-
-// matches reports whether a hook matcher takes a tool, by Claude Code's
-// rules: "" and "*" take every tool; a matcher of only letters, digits,
-// _, -, spaces, commas and | is a list of exact names (Edit|Write,
-// "Edit, Write"); anything else is an unanchored regular expression
-// (Edit.* takes NotebookEdit, ^Notebook any Notebook tool). A matcher
-// that isn't a valid expression takes only the tool of that name.
-func matches(matcher, tool string) bool {
-	if matcher == "" || matcher == "*" {
-		return true
-	}
-	if plainMatcher.MatchString(matcher) {
-		for _, name := range strings.FieldsFunc(matcher, func(r rune) bool { return r == '|' || r == ',' }) {
-			if strings.TrimSpace(name) == tool {
-				return true
-			}
-		}
-		return false
-	}
-	re, err := regexp.Compile(matcher)
-	if err != nil {
-		return matcher == tool
-	}
-	return re.MatchString(tool)
-}
-
-var plainMatcher = regexp.MustCompile(`^[A-Za-z0-9_\- ,|]+$`)
 
 // combined gathers the hooks' answers into one.
 type combined struct {
@@ -383,226 +329,4 @@ func target(in map[string]any) string {
 	}
 	cwd, _ := in["cwd"].(string)
 	return cwd
-}
-
-// MayTarget reports whether a call could be about a repo at all, from the
-// call alone: a tool event, for a file tool or Bash. The router answers
-// the rest without looking up the task.
-func MayTarget(event string, input []byte) bool {
-	if !slices.Contains(ToolEvents, event) {
-		return false
-	}
-	var in struct {
-		Tool string `json:"tool_name"`
-	}
-	if json.Unmarshal(input, &in) != nil {
-		return false
-	}
-	return in.Tool == "Bash" || pathTools[in.Tool] != ""
-}
-
-// pathTools are the file tools and the key of the path each works on.
-var pathTools = map[string]string{
-	"Read": "file_path", "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
-	"NotebookEdit": "notebook_path", "NotebookRead": "notebook_path",
-	"Glob": "path", "Grep": "path", "LS": "path",
-}
-
-// Targets says which repos a call is about:
-//   - a file tool: the repo whose folder holds its path (Glob and Grep
-//     search cwd when given none);
-//   - Bash: the repo whose folder holds cwd, and the repos the command
-//     names as a path, from cwd or after a cd (../backend/run.sh,
-//     cd ../backend, an absolute path into one); from the task folder,
-//     also any word starting with a repo's folder (backend/…, ./backend,
-//     git -C backend, cd frontend). A path into a repo's main checkout
-//     names none;
-//   - anything else (MCP, web, subagents), or no match: none.
-//
-// Paths are compared with symlinks resolved on both sides, so a task
-// reached through a link is still found; a path that doesn't exist yet
-// (a Write's new file) is judged by its deepest folder that does.
-func Targets(input map[string]any, repos []RepoDir) []RepoDir {
-	tool, _ := input["tool_name"].(string)
-	ti, _ := input["tool_input"].(map[string]any)
-	cwd, _ := input["cwd"].(string)
-	if tool != "Bash" && pathTools[tool] == "" {
-		return nil
-	}
-	dirs := make([]string, len(repos))
-	for i, r := range repos {
-		dirs[i] = realPath(r.Dir)
-	}
-	holding := func(p string) []RepoDir {
-		if !filepath.IsAbs(p) {
-			if cwd == "" {
-				return nil
-			}
-			p = filepath.Join(cwd, p)
-		}
-		p = realPath(p)
-		best := -1
-		for i, d := range dirs {
-			if within(p, d) && (best < 0 || len(d) > len(dirs[best])) {
-				best = i
-			}
-		}
-		if best < 0 {
-			return nil
-		}
-		return []RepoDir{repos[best]}
-	}
-
-	if key := pathTools[tool]; key != "" {
-		p, _ := ti[key].(string)
-		if p == "" && (tool == "Glob" || tool == "Grep" || tool == "LS") {
-			p = cwd
-		}
-		if p == "" {
-			return nil
-		}
-		return holding(p)
-	}
-
-	// Bash.
-	if cwd == "" {
-		return nil
-	}
-	command, _ := ti["command"].(string)
-	named := map[int]bool{}
-	// The repos it names as a path, from cwd or after a cd: a command run
-	// in one repo may work in another.
-	nameRepos := func() {
-		for _, p := range namedPaths(command, cwd) {
-			for _, r := range holding(p) {
-				named[slices.Index(repos, r)] = true
-			}
-		}
-	}
-	if in := holding(cwd); in != nil {
-		nameRepos()
-		out := in
-		for i, r := range repos {
-			if named[i] && r != in[0] {
-				out = append(out, r)
-			}
-		}
-		return out
-	}
-	here := realPath(cwd)
-	inTaskFolder := false
-	for _, d := range dirs {
-		if filepath.Dir(d) == here {
-			inTaskFolder = true
-		}
-	}
-	if !inTaskFolder {
-		return nil
-	}
-	nameRepos()
-	for _, w := range words(command) {
-		if _, v, ok := strings.Cut(w, "="); ok && strings.HasPrefix(w, "-") {
-			w = v // --file=backend/a
-		}
-		if filepath.IsAbs(w) {
-			for _, r := range holding(w) {
-				named[slices.Index(repos, r)] = true
-			}
-			continue
-		}
-		for strings.HasPrefix(w, "./") {
-			w = strings.TrimLeft(w[2:], "/")
-		}
-		first, _, _ := strings.Cut(w, "/")
-		for i, d := range dirs {
-			if first != "" && first == filepath.Base(d) {
-				named[i] = true
-			}
-		}
-	}
-	var out []RepoDir
-	for i, r := range repos {
-		if named[i] {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-// words splits a shell command into its words, roughly: at spaces and at
-// ; & | ( ) < > and backquotes, with quotes and backslashes taken out. It
-// doesn't expand anything; it's enough to see which folders a command
-// names.
-func words(command string) []string {
-	var out []string
-	var cur strings.Builder
-	inWord := false
-	flush := func() {
-		if inWord {
-			out = append(out, cur.String())
-		}
-		cur.Reset()
-		inWord = false
-	}
-	for i := 0; i < len(command); i++ {
-		ch := command[i]
-		switch {
-		case ch == '\'':
-			inWord = true
-			j := strings.IndexByte(command[i+1:], '\'')
-			if j < 0 {
-				j = len(command) - i - 1
-			}
-			cur.WriteString(command[i+1 : i+1+j])
-			i += j + 1
-		case ch == '"':
-			inWord = true
-			for i++; i < len(command) && command[i] != '"'; i++ {
-				if command[i] == '\\' && i+1 < len(command) {
-					i++
-				}
-				cur.WriteByte(command[i])
-			}
-		case ch == '\\' && i+1 < len(command):
-			inWord = true
-			i++
-			cur.WriteByte(command[i])
-		case strings.IndexByte(" \t\n;&|()<>`", ch) >= 0:
-			flush()
-		default:
-			inWord = true
-			cur.WriteByte(ch)
-		}
-	}
-	flush()
-	return out
-}
-
-// within reports whether p is dir or inside it.
-func within(p, dir string) bool {
-	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
-}
-
-// realPath is p with symlinks resolved, as far as it exists: a path that
-// doesn't exist yet is judged by the deepest folder above it that does.
-func realPath(p string) string {
-	p = filepath.Clean(p)
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	parent := filepath.Dir(p)
-	if parent == p {
-		return p
-	}
-	return filepath.Join(realPath(parent), filepath.Base(p))
-}
-
-// ReadSettings reads a worktree's settings file. A worktree without one
-// has no hooks to run.
-func ReadSettings(dir string) ([]byte, error) {
-	data, err := os.ReadFile(filepath.Join(dir, SettingsFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	return data, err
 }

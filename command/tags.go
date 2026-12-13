@@ -2,11 +2,11 @@ package command
 
 import (
 	"fmt"
-	"time"
 
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
+	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -17,55 +17,15 @@ import (
 // here: a tag set before migration 16 holds a display id, and the rest of
 // command gets qids.
 const (
-	sessionTag = "@ws_session"
+	sessionTag = session.Tag
 	paneTag    = pane.Tag
 )
 
-// resolveTags gives p's tags as qids. A tag set before migration 16 holds a
-// display id: it is looked up, and tmux is left as it is. A pane tag that
-// names no row is replaced in tmux by a new pane qid (wisp never recorded
-// that pane, so a rollback loses nothing); a session tag that names no task
-// becomes "". A qid tag costs no query.
+// resolveTags gives p's tags as qids (report.ResolveTags): a tag set
+// before migration 16 holds a display id, and a pane tag that names no row
+// is replaced in tmux by a new pane qid.
 func resolveTags(st *sqlite.Store, p tmux.Pane) (tmux.Pane, error) {
-	taskID, err := resolveSessionTag(st, p.WsSession)
-	if err != nil {
-		return p, err
-	}
-	p.WsSession = string(taskID)
-	p.WsPane, err = resolvePaneTag(st, p.ID, p.WsPane)
-	return p, err
-}
-
-// resolveSessionTag is the id of the task a @ws_session tag names, "" when
-// it names none: session.ResolveTag's session, whose id is its task's.
-func resolveSessionTag(st *sqlite.Store, tag string) (task.ID, error) {
-	id, err := session.ResolveTag(st.DB, tag)
-	if err != nil || id == "" {
-		return "", err
-	}
-	taskID, err := task.ParseID(string(id))
-	if err != nil {
-		return "", nil // a tag that isn't a task's names none
-	}
-	return taskID, nil
-}
-
-// resolvePaneTag is the id of the pane a tmux pane's @ws_pane tag names,
-// as pane.ResolveTag reads it. A tag that names no row is replaced by a new
-// pane qid. When tmux won't take the new tag, the pane is left with no id,
-// as an untagged one is: no row names it, so nothing recorded depends on
-// it.
-func resolvePaneTag(st *sqlite.Store, tmuxPane, tag string) (string, error) {
-	id, err := pane.ResolveTag(st.DB, tag)
-	if err != nil || id != "" || tag == "" {
-		return string(id), err
-	}
-	newID := string(qid.NewOf[qid.Pane](time.Now()))
-	if err := setPaneOption(tmuxPane, paneTag, newID); err != nil {
-		logErr("tagging pane "+tmuxPane, err)
-		return "", nil
-	}
-	return newID, nil
+	return statusreport.ResolveTags(st.DB, p, setPaneTag, hookLogf)
 }
 
 // paneArg is the qid of the pane a detached helper (_watch-agent)
@@ -82,28 +42,14 @@ func paneArg(st *sqlite.Store, arg string) (string, error) {
 
 // paneInfo reads one pane, with its tags as qids.
 func paneInfo(st *sqlite.Store, target string) (tmux.Pane, error) {
-	p, err := tmux.PaneInfo(target)
-	if err != nil {
-		return p, err
-	}
-	return resolveTags(st, p)
+	return statusreport.PaneInfo(st.DB, target, tmux.PaneInfo, setPaneTag, hookLogf)
 }
 
-// livePanes lists every pane on the server, with its tags as qids. It
-// fails when tmux can't list them or a tag can't be looked up, rather than
-// leave a pane whose id isn't known: it would look gone, and its agent
-// with it.
+// livePanes lists every pane on the server, with its tags as qids
+// (report.LivePanes). It fails rather than leave a pane whose id isn't
+// known: it would look gone, and its agent with it.
 func livePanes(st *sqlite.Store) ([]tmux.Pane, error) {
-	panes, err := listPanes()
-	if err != nil {
-		return nil, err
-	}
-	for i := range panes {
-		if panes[i], err = resolveTags(st, panes[i]); err != nil {
-			return nil, err
-		}
-	}
-	return panes, nil
+	return statusreport.LivePanes(st.DB, listPanes, setPaneTag, hookLogf)
 }
 
 // claimPaneTag tags a pane with id unless it's tagged already, and returns
@@ -149,8 +95,3 @@ func sessionTagOf(session string) string { return tmux.SessionOption(session, se
 func tagNames(tag string, taskID task.ID) bool {
 	return tag != "" && (tag == string(taskID) || tag == taskID.DisplayID())
 }
-
-// snapshotFormat is what captureSnapshots lists of each pane, its tags
-// among them. It resolves them with resolveTags.
-const snapshotFormat = "#{session_name}\t#{" + sessionTag + "}\t#{window_id}\t#{window_name}\t#{window_layout}\t#{window_active}\t" +
-	"#{pane_id}\t#{" + paneTag + "}\t#{pane_current_path}\t#{pane_pid}\t#{pane_active}\t#{session_activity}"

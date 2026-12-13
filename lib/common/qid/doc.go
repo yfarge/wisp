@@ -11,7 +11,7 @@
 //
 // A task, worktree, pane or agent is stored under its qid, with its display id in
 // the display_id column beside it.
-// Run is the entity of a workflow run's id.
+// Run is the entity of a workflow run's id, and Event of an event's.
 // `wisp explain` prints and accepts a pane's display id; a task's display id
 // reaches scripts as WISP_TASK_DISPLAY_ID; tmux tags set before migration 16
 // hold display ids. Tasks are still named by name.
@@ -20,4 +20,8 @@
 // the id's 5 bytes twice in bytes 6-15, then the version and variant bits. Its
 // output is fixed by migration 16, which stores it. Never change it; the golden
 // tests in legacy_test.go pin it.
+//
+// FromSeq makes the qid of a row from its place and time: the time in bytes
+// 0-5, the place in the 74 bits left. Migration 22 stores it as each old
+// event's id, so its output is fixed too, and pinned the same way.
 package qid

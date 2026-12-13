@@ -436,7 +436,7 @@ func TestAddCompletes(t *testing.T) {
 	if want := []string{"task_created", "worktree_added backend", "worktree_added frontend"}; !reflect.DeepEqual(r.events(in.TaskID), want) {
 		t.Errorf("events %q, want %q", r.events(in.TaskID), want)
 	}
-	if n := r.count("SELECT count(*) FROM event WHERE task_id = ? AND run_id = ?", string(in.TaskID), string(got.ID)); n != 3 {
+	if n := r.count("SELECT count(*) FROM event WHERE partition_key = ? AND json_extract(source, '$.run_id') = ?", string(in.TaskID), string(got.ID)); n != 3 {
 		t.Errorf("%d of X's events name the run, want all 3", n)
 	}
 	if n := r.count("SELECT count(*) FROM setup_run WHERE worktree_id = ?", string(in.Repos[0].WorktreeID)); n != 1 {

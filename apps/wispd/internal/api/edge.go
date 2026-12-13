@@ -1,8 +1,6 @@
 package api
 
 import (
-	"errors"
-	"fmt"
 	"net/http"
 
 	"wisp/apps/wispd/internal/caller"
@@ -10,7 +8,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-session/pane"
-	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-status/report"
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
 )
@@ -71,59 +69,19 @@ func (d Deps) decide(ev caller.Evidence) actor.Actor {
 	return a
 }
 
-// lookups are caller.Decide's store reads. wispd only reads tmux's tags:
-// a pane tag that names no row is no pane (the CLI re-tags it).
+// lookups are caller.Decide's store reads. wispd only reads tmux's tags
+// (report.PaneOf): a pane tag that names no row is no pane (the CLI
+// re-tags it when it registers the pane).
 func (d Deps) lookups() agentcaller.Lookups {
 	return agentcaller.Lookups{
 		AgentByID: func(id agent.ID) (agent.Agent, bool, error) { return agent.ByID(d.Store.DB, id) },
 		OpenAgentInPane: func(paneID string) (agent.ID, bool, error) {
 			return agent.Current(d.Store, pane.ID(paneID))
 		},
-		PaneOf: d.paneOf,
+		PaneOf: func(_, wsPane, wsSession string) (string, string, string, error) {
+			return report.PaneOf(d.Store.DB, wsPane, wsSession)
+		},
 	}
-}
-
-// paneOf reads a pane's tags as its pane's id and its task's id and name:
-// "" for each it can't name. A session tag names a task only while the
-// task is there.
-func (d Deps) paneOf(_, wsPane, wsSession string) (paneID, taskID, name string, err error) {
-	id, err := pane.ResolveTag(d.Store.DB, wsPane)
-	if err != nil {
-		err = fmt.Errorf("reading the pane: %w", err)
-	}
-	t, terr := sessionTask(d, wsSession)
-	if terr != nil || t == "" {
-		return string(id), "", "", errors.Join(err, terr)
-	}
-	s, serr := session.Get(d.Store, t.Qid())
-	if serr != nil {
-		err = errors.Join(err, fmt.Errorf("reading the task's session: %w", serr)) // the task without its name
-	}
-	return string(id), string(t), s.Name, err
-}
-
-// sessionTask is the task a session tag names, "" for none: no tag, a tag
-// that isn't a task's, or a task that's gone.
-func sessionTask(d Deps, tag string) (task.ID, error) {
-	sid, err := session.ResolveTag(d.Store.DB, tag)
-	if err != nil {
-		return "", fmt.Errorf("reading the session's task: %w", err)
-	}
-	if sid == "" {
-		return "", nil
-	}
-	id, err := task.ParseID(string(sid))
-	if err != nil {
-		return "", nil // a tag that isn't a task's names none
-	}
-	ok, err := task.Exists(d.Store.DB, id)
-	if err != nil {
-		return "", fmt.Errorf("reading the session's task: %w", err)
-	}
-	if !ok {
-		return "", nil
-	}
-	return id, nil
 }
 
 // logf is Logf, or nothing when there's none.

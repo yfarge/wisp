@@ -2,10 +2,13 @@ package sqlite
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1929,10 +1932,8 @@ func TestMigration16GivesEachRowItsQid(t *testing.T) {
 	}
 	st.Close()
 
-	st, err := Open(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Stop at 16: migration 22 rebuilds event without these columns.
+	st = openAt(t, p, 16)
 	defer st.Close()
 
 	const (
@@ -2023,10 +2024,8 @@ func TestMigration16MapsAGoneIDTheSameWayEverywhere(t *testing.T) {
 			('2026-12-08T09:00:00.000000000Z', 'task_removed', 'ENG-3', 'cccccccc', 'user', NULL, NULL)`)
 	st.Close()
 
-	st, err := Open(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Stop at 16: migration 22 rebuilds event without these columns.
+	st = openAt(t, p, 16)
 	defer st.Close()
 	const pane = "qid::pane:01a254e1-9680-7842-9084-210842108421"
 	for query, want := range map[string]string{
@@ -3021,10 +3020,7 @@ func TestMigration21AddsTokenHash(t *testing.T) {
 		a, a.DisplayID(), id17("task", "T"), at17("08:00")))
 	st.Close()
 
-	st, err := Open(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st = openAt(t, p, 21)
 	defer st.Close()
 
 	if n, _ := schemaOf(t, filepath.Join(BackupDir(p), "wisp-before-21.db")); n != 20 {
@@ -3068,4 +3064,271 @@ func TestTwoAgentsCantShareAHash(t *testing.T) {
 	if err := insert(4, ""); err != nil {
 		t.Errorf("two agents with no token_hash: %v", err)
 	}
+}
+
+// oldEvent is an event row as migration 21 has it. An empty field is NULL.
+type oldEvent struct {
+	id                                             int64
+	hhmm, kind, task, taskID, repo                 string
+	actor, actorTask, actorPane, detail, runID, at string // at overrides hhmm
+}
+
+func (e oldEvent) insert() string {
+	at := e.at
+	if at == "" {
+		at = at17(e.hhmm)
+	}
+	q := func(s string) string {
+		if s == "" {
+			return "NULL"
+		}
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	}
+	return fmt.Sprintf(`INSERT INTO event (id, at, kind, task, task_id, repo, actor, actor_task, actor_pane, detail, run_id)
+		VALUES (%d, %s, %s, '%s', %s, %s, %s, %s, %s, %s, %s)`,
+		e.id, q(at), q(e.kind), strings.ReplaceAll(e.task, "'", "''"), q(e.taskID), q(e.repo), q(e.actor),
+		q(e.actorTask), q(e.actorPane), q(e.detail), q(e.runID))
+}
+
+// newEvent is an event row as migration 22 makes it, its JSON read back.
+type newEvent struct {
+	id, typ, partition, producedAt string
+	seq, schema                    int64
+	payload, source                map[string]any
+}
+
+func readEvents(t *testing.T, st *Store) []newEvent {
+	t.Helper()
+	rows, err := st.DB.Query(`SELECT id, seq, type, schema, partition_key, payload, produced_at, source FROM event ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []newEvent
+	for rows.Next() {
+		var e newEvent
+		var payload, source string
+		if err := rows.Scan(&e.id, &e.seq, &e.typ, &e.schema, &e.partition, &payload, &e.producedAt, &source); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(payload), &e.payload); err != nil {
+			t.Fatalf("event %d's payload %q: %v", e.seq, payload, err)
+		}
+		if err := json.Unmarshal([]byte(source), &e.source); err != nil {
+			t.Fatalf("event %d's source %q: %v", e.seq, source, err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// eventIDPattern is a qid of an event.
+var eventIDPattern = regexp.MustCompile(`^qid::event:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+// Migration 22 rebuilds event as the design's envelope (Decision 17), one
+// row per old row: seq is the old id, type the old kind, payload the old
+// detail with task, task_id and repo added, and source who wrote it, with
+// the agent open in the actor's pane at the time when the actor was an
+// agent (F19). Each key is left out when it has no value.
+func TestMigration22ConvertsEveryEvent(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 21)
+	tk, pane, run := id17("task", "T"), id17("pane", "P"), qidtest.ID[qid.Run](1).Qid()
+	ended, open := qidtest.ID[qid.Agent](1), qidtest.ID[qid.Agent](2)
+	agent := func(a qid.Of[qid.Agent], started, endedAt string) string {
+		end := "NULL"
+		if endedAt != "" {
+			end = "'" + at17(endedAt) + "'"
+		}
+		return fmt.Sprintf(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at, ended_at)
+			VALUES ('%s', '%s', '%s', '%s', 'claude', '%s', %s)`, a, a.DisplayID(), tk, pane, at17(started), end)
+	}
+	execAll(t, st, task17("T", "T", "08:00"), pane17("P", "T"),
+		// The pane's agents: one from 08:00 to 09:00, none until 09:30, then one still open.
+		agent(ended, "08:00", "09:00"), agent(open, "09:30", ""))
+
+	// One of each of the 14 kinds. The ids skip, and the times don't follow
+	// them, so seq can only be the old id.
+	olds := []oldEvent{
+		{id: 3, hhmm: "08:10", kind: "task_created", task: "T", taskID: tk, actor: "user"},
+		{id: 5, hhmm: "08:20", kind: "worktree_added", task: "T", taskID: tk, repo: "backend", actor: "agent", actorTask: "T", actorPane: pane, runID: string(run)},
+		{id: 6, hhmm: "09:10", kind: "worktree_removed", task: "T", taskID: tk, repo: "backend", actor: "agent", actorTask: "T", actorPane: pane},
+		{id: 8, hhmm: "09:40", kind: "task_archived", task: "T", taskID: tk, actor: "agent", actorTask: "T", actorPane: pane, runID: string(run)},
+		{id: 9, hhmm: "08:30", kind: "task_resumed", task: "T", taskID: tk, actor: "user", actorPane: pane},
+		{id: 12, hhmm: "09:50", kind: "task_renamed", task: "T", taskID: tk, actor: "user", detail: `{"from":"T0","to":"T"}`},
+		{id: 13, hhmm: "10:00", kind: "task_removed", task: "T", actor: "user"},
+		{id: 14, hhmm: "10:01", kind: "setup_finished", task: "T", taskID: tk, repo: "backend", actor: "user", detail: `{"exit":0,"seconds":1.5}`},
+		{id: 15, hhmm: "10:02", kind: "about_set", task: "T", taskID: tk, actor: "agent", actorTask: "T", detail: `{"about":"an outcome"}`},
+		{id: 16, hhmm: "10:03", kind: "done_marked", task: "T", taskID: tk, actor: "agent", actorTask: "T", actorPane: pane, detail: `{"reason":"merged"}`},
+		{id: 17, hhmm: "10:04", kind: "done_cleared", task: "T", taskID: tk, actor: "user"},
+		{id: 18, hhmm: "10:05", kind: "hook_blocked", task: "T", taskID: tk, repo: "backend", actor: "agent", actorTask: "T", actorPane: pane,
+			detail: `{"event":"PreToolUse","tool":"Edit","hook":"h","repo":"backend","target":"a.go"}`},
+		{id: 19, hhmm: "10:06", kind: "router_error", task: "", actor: "agent", detail: `{"event":"PreToolUse","error":"bad input"}`},
+		{id: 21, hhmm: "10:07", kind: "migrated", task: "T", taskID: tk, actor: "user", detail: `{"from":"T0","from_folder":"/a","to_folder":"/b"}`},
+	}
+	for _, e := range olds {
+		execAll(t, st, e.insert())
+	}
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if n, _ := schemaOf(t, filepath.Join(BackupDir(p), "wisp-before-22.db")); n != 21 {
+		t.Errorf("wisp-before-22.db is at migration %d, want 21", n)
+	}
+
+	type obj = map[string]any
+	want := []struct {
+		partition       string
+		payload, source obj
+	}{
+		{tk, obj{"task": "T", "task_id": tk}, obj{"kind": "user"}},
+		{tk, obj{"task": "T", "task_id": tk, "repo": "backend"},
+			obj{"kind": "agent", "task": "T", "pane": pane, "run_id": string(run), "agent_id": string(ended)}},
+		// No agent was open in the pane at 09:10.
+		{tk, obj{"task": "T", "task_id": tk, "repo": "backend"}, obj{"kind": "agent", "task": "T", "pane": pane}},
+		{tk, obj{"task": "T", "task_id": tk}, obj{"kind": "agent", "task": "T", "pane": pane, "run_id": string(run), "agent_id": string(open)}},
+		// The user acting in an agent's pane is not the agent.
+		{tk, obj{"task": "T", "task_id": tk}, obj{"kind": "user", "pane": pane}},
+		{tk, obj{"task": "T", "task_id": tk, "from": "T0", "to": "T"}, obj{"kind": "user"}},
+		{"", obj{"task": "T"}, obj{"kind": "user"}},
+		{tk, obj{"task": "T", "task_id": tk, "repo": "backend", "exit": 0.0, "seconds": 1.5}, obj{"kind": "user"}},
+		// An agent with no pane has no agent_id.
+		{tk, obj{"task": "T", "task_id": tk, "about": "an outcome"}, obj{"kind": "agent", "task": "T"}},
+		{tk, obj{"task": "T", "task_id": tk, "reason": "merged"}, obj{"kind": "agent", "task": "T", "pane": pane, "agent_id": string(open)}},
+		{tk, obj{"task": "T", "task_id": tk}, obj{"kind": "user"}},
+		{tk, obj{"task": "T", "task_id": tk, "repo": "backend", "event": "PreToolUse", "tool": "Edit", "hook": "h", "target": "a.go"},
+			obj{"kind": "agent", "task": "T", "pane": pane, "agent_id": string(open)}},
+		// A router error before the router knew the task has no task.
+		{"", obj{"event": "PreToolUse", "error": "bad input"}, obj{"kind": "agent"}},
+		{tk, obj{"task": "T", "task_id": tk, "from": "T0", "from_folder": "/a", "to_folder": "/b"}, obj{"kind": "user"}},
+	}
+	got := readEvents(t, st)
+	if len(got) != len(olds) {
+		t.Fatalf("%d events after migrating, want %d", len(got), len(olds))
+	}
+	for i, g := range got {
+		o, w := olds[i], want[i]
+		at, _ := time.Parse(time.RFC3339Nano, at17(o.hhmm))
+		if g.seq != o.id || g.typ != o.kind || g.schema != 1 || g.producedAt != at17(o.hhmm) || g.partition != w.partition {
+			t.Errorf("%s: seq %d, type %s, schema %d, produced_at %s, partition_key %q; want %d, %s, 1, %s, %q",
+				o.kind, g.seq, g.typ, g.schema, g.producedAt, g.partition, o.id, o.kind, at17(o.hhmm), w.partition)
+		}
+		if !eventIDPattern.MatchString(g.id) || g.id != string(qid.FromSeq[qid.Event](o.id, at)) {
+			t.Errorf("%s: id %q, want qid.FromSeq(%d, %s)", o.kind, g.id, o.id, at17(o.hhmm))
+		}
+		if !reflect.DeepEqual(g.payload, w.payload) {
+			t.Errorf("%s: payload %v, want %v", o.kind, g.payload, w.payload)
+		}
+		if !reflect.DeepEqual(g.source, w.source) {
+			t.Errorf("%s: source %v, want %v", o.kind, g.source, w.source)
+		}
+	}
+	// The new rows take seq on from the old ids.
+	var top int64
+	if err := st.DB.QueryRow("SELECT MAX(seq) FROM event").Scan(&top); err != nil || top != 21 {
+		t.Errorf("MAX(seq) = %d (%v), want 21", top, err)
+	}
+}
+
+// A detail that isn't a JSON object is kept, as text, under "detail"; a
+// time that doesn't parse dates the id at the Unix epoch. Neither fails
+// the migration (F1).
+func TestMigration22KeepsAPlainTextDetail(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 21)
+	olds := []oldEvent{
+		{id: 1, hhmm: "08:00", kind: "about_set", task: "T", actor: "user", detail: "not json"},
+		{id: 2, hhmm: "08:01", kind: "about_set", task: "T", actor: "user", detail: `[1,2]`},
+		{id: 3, hhmm: "08:02", kind: "about_set", task: "T", actor: "user", detail: `"quoted"`},
+		{id: 4, at: "yesterday", kind: "about_set", task: "T", actor: "user", detail: `{"about":"x"}`},
+		{id: 5, at: "", hhmm: "08:04", kind: "about_set", task: "T", actor: "user"},
+	}
+	for _, e := range olds {
+		execAll(t, st, e.insert())
+	}
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatalf("migrating: %v", err)
+	}
+	defer st.Close()
+	got := readEvents(t, st)
+	if len(got) != len(olds) {
+		t.Fatalf("%d events, want %d", len(got), len(olds))
+	}
+	type obj = map[string]any
+	for i, want := range []obj{
+		{"task": "T", "detail": "not json"},
+		{"task": "T", "detail": "[1,2]"},
+		{"task": "T", "detail": `"quoted"`},
+		{"task": "T", "about": "x"},
+		{"task": "T"},
+	} {
+		if !reflect.DeepEqual(got[i].payload, want) {
+			t.Errorf("event %d: payload %v, want %v", got[i].seq, got[i].payload, want)
+		}
+	}
+	if want := string(qid.FromSeq[qid.Event](4, time.Unix(0, 0))); got[3].id != want || got[3].producedAt != "yesterday" {
+		t.Errorf("the event at %q: id %s, want %s at the epoch, and its at kept", got[3].producedAt, got[3].id, want)
+	}
+}
+
+func TestMigration22Schema(t *testing.T) {
+	p := testPath(t)
+	openAt(t, p, 21).Close()
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	wantColumns(t, st.DB, "event", []string{"id|TEXT|1||1", "seq|INTEGER|1||0", "type|TEXT|1||0",
+		"schema|INTEGER|1|1|0", "partition_key|TEXT|1|''|0", "payload|TEXT|1|'{}'|0", "produced_at|TEXT|1||0",
+		"source|TEXT|1|'{}'|0"})
+	wantColumns(t, st.DB, "event_consumer", []string{"consumer|TEXT|1||1", "last_event_id|TEXT|0||0",
+		"last_seq|INTEGER|1|0|0", "failing_since|TEXT|0||0", "error|TEXT|0||0"})
+	wantColumns(t, st.DB, "hook_inbox", []string{"id|TEXT|1||1", "harness|TEXT|1||0", "applied_at|TEXT|1||0"})
+	for _, index := range []string{"event_type", "event_partition"} {
+		var n int
+		if err := st.DB.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?", index).Scan(&n); err != nil || n != 1 {
+			t.Errorf("index %s: %d (%v), want it", index, n, err)
+		}
+	}
+	// seq is unique: two events can't share a place.
+	execAll(t, st, `INSERT INTO event (id, seq, type, produced_at) VALUES ('qid::event:a', 1, 'x', 'now')`)
+	if _, err := st.DB.Exec(`INSERT INTO event (id, seq, type, produced_at) VALUES ('qid::event:b', 1, 'x', 'now')`); err == nil {
+		t.Error("two events took seq 1")
+	}
+}
+
+// Each new table's key is never NULL, and an event's id is an event's
+// qid, as pane's and workflow_run's ids are theirs.
+func TestMigration22RefusesAMissingOrMalformedKey(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, q := range []string{
+		`INSERT INTO event (id, seq, type, produced_at) VALUES (NULL, 1, 'x', 'now')`,
+		`INSERT INTO event (id, seq, type, produced_at) VALUES ('qid::task:a', 2, 'x', 'now')`,
+		`INSERT INTO event (id, seq, type, produced_at) VALUES ('17', 3, 'x', 'now')`,
+		`INSERT INTO event_consumer (consumer) VALUES (NULL)`,
+		`INSERT INTO hook_inbox (id, harness, applied_at) VALUES (NULL, 'claude', 'now')`,
+	} {
+		if _, err := st.DB.Exec(q); err == nil {
+			t.Errorf("%s succeeded, want it refused", q)
+		}
+	}
+	execAll(t, st,
+		`INSERT INTO event (id, seq, type, produced_at) VALUES ('qid::event:a', 1, 'x', 'now')`,
+		`INSERT INTO event_consumer (consumer) VALUES ('status/notify')`,
+		`INSERT INTO hook_inbox (id, harness, applied_at) VALUES ('0193b1c2-0000-7000-8000-000000000001', 'claude', 'now')`)
 }

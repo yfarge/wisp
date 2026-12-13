@@ -182,12 +182,12 @@ func TestResolveTagsPassesQidsThroughWithoutAQuery(t *testing.T) {
 
 // Only tags.go reads @ws_session and @ws_pane: everything else gets them
 // through it, as qids. tmux.PaneInfo and tmux.ListPanes read them raw, so
-// they're called only there too, and so is tmux.ListAllPanes, except
-// where captureSnapshots lists snapshotFormat and resolves each line. pick,
-// taskhook and the apps don't read the tags at all.
+// they're called only there too, and so is tmux.ListAllPanes: snapshots
+// are captured by domain-session's snapshot.Capturer, which resolves each
+// line through what it's given. pick, taskhook and the apps don't read the
+// tags at all; wispd passes the tmux reads to the domains as values.
 func TestOnlyTagsGoReadsTheTags(t *testing.T) {
-	raw := regexp.MustCompile(`@ws_session|@ws_pane|\btmux\.(PaneInfo|ListPanes|SessionOption|ListAllPanes)\(|\b(sessionTag|paneTag|snapshotFormat)\b`)
-	const snapshotRead = "tmux.ListAllPanes(snapshotFormat)"
+	raw := regexp.MustCompile(`@ws_session|@ws_pane|\btmux\.(PaneInfo|ListPanes|SessionOption|ListAllPanes)\(|\b(sessionTag|paneTag)\b`)
 	var files []string
 	for _, dir := range []string{".", "../pick", "../taskhook", "../apps"} {
 		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
@@ -216,9 +216,6 @@ func TestOnlyTagsGoReadsTheTags(t *testing.T) {
 		}
 		for i, line := range strings.Split(string(data), "\n") {
 			code, _, _ := strings.Cut(line, "//")
-			if f == "restore.go" && strings.Count(code, "snapshotFormat") == 1 && strings.Contains(code, snapshotRead) {
-				continue
-			}
 			if raw.MatchString(code) {
 				t.Errorf("%s:%d reads a tag outside tags.go: %s", f, i+1, strings.TrimSpace(line))
 			}

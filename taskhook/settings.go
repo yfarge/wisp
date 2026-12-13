@@ -1,8 +1,3 @@
-// Package taskhook is the hook router of a task: the settings file wisp
-// writes into a task folder, and the routing of each tool call to the
-// hooks of the repo it's about. It knows nothing of wisp's store or
-// commands; the caller gives it the task's worktrees, a way to read a
-// worktree's settings and a way to run a hook.
 package taskhook
 
 import (
@@ -19,7 +14,8 @@ import (
 const RouterTimeout = 1800
 
 // ToolEvents are the events the router is registered for: the ones about
-// a tool call, which can be routed to a repo.
+// a tool call, which can be routed to a repo. They are
+// permissions.ToolEvents, pinned equal by a test in command.
 var ToolEvents = []string{"PreToolUse", "PostToolUse"}
 
 // TaskSettings is <task>/.claude/settings.json: base (the [task] settings

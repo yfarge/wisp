@@ -788,3 +788,142 @@ func TestSetFirstTokenHashKeepsATokenTheAgentHolds(t *testing.T) {
 		t.Error("the agent's first token no longer matches")
 	}
 }
+
+// startIn starts the pane's agent in a transaction of its own, as of at.
+func (f *fixture) startIn(t *testing.T, paneID pane.ID, source, sessionID string, at time.Time) (ID, bool) {
+	t.Helper()
+	tx, err := f.st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	id, applies, err := StartIn(tx, paneID, f.taskID, "claude", source, sessionID, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return id, applies
+}
+
+// startedAt reads an agent's started_at.
+func (f *fixture) startedAt(t *testing.T, id ID) string {
+	t.Helper()
+	var at string
+	if err := f.st.DB.QueryRow(`SELECT started_at FROM agent WHERE id = ?`, string(id)).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+// A start as of a time stamps the agent it begins and the one it ends with
+// that time, not with now.
+func TestStartInStampsItsTime(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	t1 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	first, applies := f.startIn(t, paneOf(t, "p1"), SourceStartup, "", t1)
+	if !applies || f.startedAt(t, first) != sqlite.Stamp(t1) {
+		t.Fatalf("a start at t1: applies %v, started_at %s; want it to apply, at %s", applies, f.startedAt(t, first), sqlite.Stamp(t1))
+	}
+	t2 := t1.Add(time.Minute)
+	second, applies := f.startIn(t, paneOf(t, "p1"), SourceStartup, "", t2)
+	if !applies || second == first {
+		t.Fatalf("a fresh start at t2: agent %s, applies %v; want a new one", second, applies)
+	}
+	if at, _ := f.ended(t, first); at != sqlite.Stamp(t2) {
+		t.Errorf("the first agent ended at %q, want %s", at, sqlite.Stamp(t2))
+	}
+}
+
+// A start older than the pane's open agent keeps that agent, ends nothing,
+// and the change it came with doesn't apply: a late SessionStart can't end
+// an agent that started after it.
+func TestALateStartKeepsTheNewerAgent(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	t2 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	newer, _ := f.startIn(t, paneOf(t, "p1"), SourceStartup, "", t2)
+	for _, source := range []string{SourceStartup, SourceHook, SourceClear, SourceResume} {
+		got, applies := f.startIn(t, paneOf(t, "p1"), source, "S", t2.Add(-time.Second))
+		if got != newer || applies {
+			t.Errorf("a %s start before the open agent: agent %s, applies %v; want %s kept, not applying", source, got, applies, newer)
+		}
+	}
+	if got := f.current(t, paneOf(t, "p1")); got != newer {
+		t.Errorf("the pane's agent = %s, want %s still open", got, newer)
+	}
+}
+
+// In a pane whose last agent ended after a start, the start begins
+// nothing: a late hook makes no agent that nothing will end.
+func TestALateStartInAPaneWhoseAgentEndedSinceStartsNone(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	t1 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	f.startIn(t, paneOf(t, "p1"), SourceStartup, "", t1)
+	tx, err := f.st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := EndIn(tx, paneOf(t, "p1"), t1.Add(2*time.Second), t1.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{SourceHook, SourceClear, SourceCompact, SourceStartup} {
+		if got, applies := f.startIn(t, paneOf(t, "p1"), source, "", t1.Add(time.Second)); got != "" || applies {
+			t.Errorf("a late %s start: agent %q, applies %v; want none", source, got, applies)
+		}
+	}
+	if got := f.current(t, paneOf(t, "p1")); got != "" {
+		t.Errorf("the pane's agent = %s, want none", got)
+	}
+	// One after the end starts one, as a hook in an empty pane does.
+	if got, applies := f.startIn(t, paneOf(t, "p1"), SourceHook, "", t1.Add(3*time.Second)); got == "" || !applies {
+		t.Errorf("a start after the end: agent %q, applies %v; want a new one", got, applies)
+	}
+}
+
+// A start with no time is now, as Start's is: it always applies.
+func TestAStartWithNoTimeIsNow(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	future := time.Now().Add(time.Hour)
+	ahead, _ := f.startIn(t, paneOf(t, "p1"), SourceStartup, "", future) // a clock that ran ahead
+	got, applies := f.startIn(t, paneOf(t, "p1"), SourceHook, "", time.Time{})
+	if got != ahead || !applies {
+		t.Errorf("a hook with no time: agent %s, applies %v; want %s kept, applying", got, applies, ahead)
+	}
+}
+
+// EndIn ends only an agent started by startedBy, and stamps it endedAt.
+func TestEndInStampsItsTime(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	t1 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	id, _ := f.startIn(t, paneOf(t, "p1"), SourceStartup, "", t1)
+	end := func(startedBy, endedAt time.Time) {
+		t.Helper()
+		tx, err := f.st.DB.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := EndIn(tx, paneOf(t, "p1"), startedBy, endedAt); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end(t1.Add(-time.Second), t1.Add(-time.Second)) // a SessionEnd from before it started
+	if f.current(t, paneOf(t, "p1")) != id {
+		t.Fatalf("a late end ended the agent that started after it")
+	}
+	end(t1.Add(time.Second), t1.Add(time.Second))
+	if at, _ := f.ended(t, id); at != sqlite.Stamp(t1.Add(time.Second)) {
+		t.Errorf("ended_at = %q, want %s", at, sqlite.Stamp(t1.Add(time.Second)))
+	}
+}

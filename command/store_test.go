@@ -59,10 +59,12 @@ func TestACommandWithWispdDownKicksAndFails(t *testing.T) {
 	}
 }
 
-// A hook that finds the store behind this build kicks wispd, which migrates
-// it, and stops quietly: exit 0, no output, the store as it was.
+// A hook never opens the store, even one behind this build: with wispd
+// down it spools its event and kicks wispd, which migrates the store when
+// it starts, and stops quietly: exit 0, no output, the store as it was.
 func TestAHookWithADatabaseBehindStopsQuietly(t *testing.T) {
 	s := newSandbox(t, "").withoutDaemon()
+	pane := s.wispSessionPane()
 	db := s.path("state/wisp/wisp.db")
 	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
 		t.Fatal(err)
@@ -73,13 +75,16 @@ func TestAHookWithADatabaseBehindStopsQuietly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, stderr, code := s.wispSplit("hook", s.home, []string{"TMUX_PANE=%1"}, `{"session_id":"C"}`, "hook", "claude", "Stop")
+	stdout, stderr, code := s.wispSplit("hook", s.home, append([]string{"TMUX_PANE=" + pane}, realBudget...), `{"session_id":"C"}`, "hook", "claude", "Stop")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Errorf("wisp hook claude Stop = %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
 	}
 	s.launchctl.WaitCalls(1)
 	if n := s.launchctl.Kicked(); n != 1 {
 		t.Errorf("launchctl kickstart ran %d times, want once: %v", n, s.launchctl.Calls())
+	}
+	if n := len(s.spooled()); n != 1 {
+		t.Errorf("spool/new holds %d envelopes, want the hook's", n)
 	}
 	if after, err := os.ReadFile(db); err != nil || string(after) != string(before) {
 		t.Errorf("the hook changed wisp.db (%v)", err)

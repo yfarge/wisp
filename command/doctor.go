@@ -31,9 +31,11 @@ func RunDoctor(args []string) error {
 }
 
 // doctorMain reports wispd's build and uptime against this wisp, launchd's
-// state, the spool's counts, and the parked and interrupted runs. It uses
-// Check, which never kicks launchd, so a wispd that is down is reported and
-// not started. self is the wisp the plist runs. It returns 1 when wispd doesn't answer.
+// state, the spool's counts, the parked and interrupted runs, and the
+// failing event consumers. It uses Check, which never kicks launchd, so a
+// wispd that is down is reported and not started. self is the wisp the
+// plist runs. It returns 1 when wispd doesn't answer or a consumer is
+// failing.
 func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer, now func() time.Time, self string) int {
 	if len(args) != 0 {
 		fmt.Fprintln(stderr, doctorUsage)
@@ -104,8 +106,15 @@ func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer, no
 		problems = true
 		fmt.Fprintf(stdout, "interrupted: %s %s %s: %s; wisp workflow show %s\n", r.DisplayID, r.Workflow, r.Task, interruptedWhy(r), r.DisplayID)
 	}
+	for _, c := range d.Consumers {
+		problems = true
+		fmt.Fprintf(stdout, "consumer %s failing since %s: %s\n", c.Name, c.FailingSince.Local().Format("Jan 2 15:04:05"), c.Error)
+	}
 	if !problems {
 		fmt.Fprintln(stdout, "all good")
+	}
+	if len(d.Consumers) > 0 {
+		return 1
 	}
 	return 0
 }

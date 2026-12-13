@@ -91,7 +91,7 @@ func StartWithToken(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, harness, s
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
-	id, err := start(tx, paneID, taskID, harness, source, sessionID)
+	id, _, err := StartIn(tx, paneID, taskID, harness, source, sessionID, time.Time{})
 	if err != nil {
 		return "", err
 	}
@@ -107,12 +107,52 @@ func StartWithToken(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, harness, s
 	return id, tx.Commit()
 }
 
-// start is Start's choice of agent, in tx, which it doesn't commit.
-func start(tx *sql.Tx, paneID pane.ID, taskID qid.Qid, harness, source, sessionID string) (ID, error) {
+// StartIn is Start inside the caller's transaction, as of at: the time
+// the harness's hook ran. The agent it begins starts at at, and one it
+// ends ends at at. A zero at is now, and always applies.
+//
+// A start older than what the pane holds doesn't apply: it returns
+// applies false, and changes nothing.
+//   - When the pane's open agent started after at, StartIn keeps it,
+//     whatever the source: a late SessionStart can't end a newer agent,
+//     and a late hook's change belongs to the agent before it.
+//   - When the pane has no open agent and its last agent ended after at,
+//     StartIn begins none and returns no id: a late hook makes no agent
+//     that nothing will end.
+func StartIn(tx *sql.Tx, paneID pane.ID, taskID qid.Qid, harness, source, sessionID string, at time.Time) (id ID, applies bool, err error) {
 	cur, open, err := current(tx, paneID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
+	if !at.IsZero() {
+		stamp := sqlite.Stamp(at)
+		if open {
+			started, err := db.New(tx).AgentStartedAt(background, string(cur))
+			if err != nil {
+				return "", false, err
+			}
+			if stamp < started {
+				return cur, false, nil
+			}
+		} else {
+			ended, err := db.New(tx).LastEndOfPane(background, sqlite.Value(string(paneID)))
+			if err != nil {
+				return "", false, err
+			}
+			if ended != "" && stamp < ended {
+				return "", false, nil
+			}
+		}
+	} else {
+		at = time.Now()
+	}
+	id, err = start(tx, cur, open, paneID, taskID, harness, source, sessionID, at)
+	return id, err == nil, err
+}
+
+// start is Start's choice of agent, in tx, which it doesn't commit. cur
+// is the pane's open agent, when open.
+func start(tx *sql.Tx, cur ID, open bool, paneID pane.ID, taskID qid.Qid, harness, source, sessionID string, at time.Time) (ID, error) {
 	switch source {
 	case SourceClear, SourceCompact, SourceHook:
 		if open {
@@ -140,7 +180,7 @@ func start(tx *sql.Tx, paneID pane.ID, taskID qid.Qid, harness, source, sessionI
 		switch {
 		case found && ended:
 			if open {
-				if err := end(tx, cur); err != nil {
+				if err := end(tx, cur, at); err != nil {
 					return "", err
 				}
 			}
@@ -154,13 +194,12 @@ func start(tx *sql.Tx, paneID pane.ID, taskID qid.Qid, harness, source, sessionI
 	// whose agent is open in another pane, and any start the rules above
 	// don't keep or reopen an agent for.
 	if open {
-		if err := end(tx, cur); err != nil {
+		if err := end(tx, cur, at); err != nil {
 			return "", err
 		}
 	}
-	now := time.Now()
-	id := qid.NewOf[qid.Agent](now)
-	if err := db.New(tx).InsertAgent(background, insertParams(id, taskID, paneID, harness, now)); err != nil {
+	id := qid.NewOf[qid.Agent](time.Now())
+	if err := db.New(tx).InsertAgent(background, insertParams(id, taskID, paneID, harness, at)); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -171,8 +210,17 @@ func start(tx *sql.Tx, paneID pane.ID, taskID qid.Qid, harness, source, sessionI
 // left alone. Its resume record stays as it is. A pane with no open agent
 // is left alone.
 func End(st *sqlite.Store, paneID pane.ID, startedBy time.Time) error {
-	return db.New(st.DB).EndPaneAgent(background, db.EndPaneAgentParams{
-		EndedAt: sqlite.NullText(sqlite.Now()), PaneID: sqlite.Value(string(paneID)), StartedBy: sqlite.Stamp(startedBy),
+	return EndIn(st.DB, paneID, startedBy, time.Time{})
+}
+
+// EndIn is End in the caller's transaction, stamping the agent it ends
+// endedAt: the time its harness quit. A zero endedAt is now.
+func EndIn(q sqlite.Execer, paneID pane.ID, startedBy, endedAt time.Time) error {
+	if endedAt.IsZero() {
+		endedAt = time.Now()
+	}
+	return db.New(q).EndPaneAgent(background, db.EndPaneAgentParams{
+		EndedAt: sqlite.NullText(sqlite.Stamp(endedAt)), PaneID: sqlite.Value(string(paneID)), StartedBy: sqlite.Stamp(startedBy),
 	})
 }
 
@@ -191,9 +239,9 @@ func conversationAgent(tx sqlite.Tx, sessionID string) (id ID, ended, found bool
 	return ID(row.ID), row.Ended, err == nil, err
 }
 
-// end ends an agent now.
-func end(tx sqlite.Tx, id ID) error {
-	return db.New(tx).EndAgent(background, db.EndAgentParams{EndedAt: sqlite.NullText(sqlite.Now()), ID: string(id)})
+// end ends an agent at at.
+func end(tx sqlite.Tx, id ID, at time.Time) error {
+	return db.New(tx).EndAgent(background, db.EndAgentParams{EndedAt: sqlite.NullText(sqlite.Stamp(at)), ID: string(id)})
 }
 
 // reopen makes an ended agent the open agent of a pane, in the pane's
@@ -255,7 +303,12 @@ type Resume struct {
 // SetResume records the resume command of a pane's open agent, which also
 // clears any earlier restore attempt: the agent came back.
 func SetResume(st *sqlite.Store, paneID pane.ID, r Resume) error {
-	id, ok, err := Current(st, paneID)
+	return SetResumeIn(st.DB, paneID, r)
+}
+
+// SetResumeIn is SetResume in the caller's transaction.
+func SetResumeIn(q sqlite.Tx, paneID pane.ID, r Resume) error {
+	id, ok, err := current(q, paneID)
 	if err != nil {
 		return err
 	}
@@ -266,7 +319,7 @@ func SetResume(st *sqlite.Store, paneID pane.ID, r Resume) error {
 	if err != nil {
 		return err
 	}
-	return db.New(st.DB).SetResume(background, p)
+	return db.New(q).SetResume(background, p)
 }
 
 // HasResume reports whether a pane's agent has a resume command recorded.
@@ -281,7 +334,12 @@ func HasResume(st *sqlite.Store, paneID pane.ID) bool {
 // SetResumeCwd keeps the directory of a pane's open agent current, when it
 // has a resume command.
 func SetResumeCwd(st *sqlite.Store, paneID pane.ID, cwd string) error {
-	return db.New(st.DB).SetOpenResumeCwd(background, db.SetOpenResumeCwdParams{
+	return SetResumeCwdIn(st.DB, paneID, cwd)
+}
+
+// SetResumeCwdIn is SetResumeCwd in the caller's transaction.
+func SetResumeCwdIn(q sqlite.Execer, paneID pane.ID, cwd string) error {
+	return db.New(q).SetOpenResumeCwd(background, db.SetOpenResumeCwdParams{
 		ResumeCwd: sqlite.Value(cwd), PaneID: sqlite.Value(string(paneID)),
 	})
 }
@@ -316,7 +374,12 @@ func ClearResume(st *sqlite.Store, paneID pane.ID) error {
 // check doesn't record the same conversation again. The next resume command
 // recorded (a new conversation's) replaces the mark.
 func DeclineResume(st *sqlite.Store, paneID pane.ID) error {
-	return db.New(st.DB).DeclineResume(background, db.DeclineResumeParams{
+	return DeclineResumeIn(st.DB, paneID)
+}
+
+// DeclineResumeIn is DeclineResume in the caller's transaction.
+func DeclineResumeIn(q sqlite.DBTX, paneID pane.ID) error {
+	return db.New(q).DeclineResume(background, db.DeclineResumeParams{
 		RestoreState: sqlite.NullText(RestoreDeclined), PaneID: sqlite.Value(string(paneID)),
 	})
 }

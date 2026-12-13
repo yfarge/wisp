@@ -44,6 +44,8 @@ func TestEnvelopeRoundTripsThroughJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Pane, e.PPID, e.Cwd, e.Agent = "%3", 99, "/work", "agent-1"
+	e.TmuxSocket, e.WsPane = "/tmp/tmux-501/default", "qid::pane:00000000-0000-7000-8000-000000000001"
+	e.Owner = &HookOwner{PID: 7, Started: "Sun Dec 13 12:00:00 2026", Args: []string{"claude", "--model", "opus"}}
 	data, err := json.Marshal(e)
 	if err != nil {
 		t.Fatal(err)
@@ -95,4 +97,77 @@ func TestValidRefusesABadEnvelope(t *testing.T) {
 	if _, err := NewEnvelope("claude", "Stop", []byte(`{bad`), time.Now()); err == nil {
 		t.Error("NewEnvelope accepted a payload that isn't JSON")
 	}
+}
+
+// An envelope of a newer format is one this build can't read, but a newer
+// one can: Newer tells it from one that is broken.
+func TestNewerTellsALaterFormatFromABrokenOne(t *testing.T) {
+	e, err := NewEnvelope("claude", "Stop", []byte(`{}`), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Newer() {
+		t.Error("this build's format is newer")
+	}
+	e.Format = EnvelopeFormat + 1
+	if !e.Newer() || e.Valid() == nil {
+		t.Errorf("format %d: Newer %v, Valid %v; want newer and not valid", e.Format, e.Newer(), e.Valid())
+	}
+	e.Format = 0
+	if e.Newer() {
+		t.Error("format 0 is newer")
+	}
+}
+
+// A hook's answer is what it prints, the verdict on the tokens it sent,
+// by their place in the header, and the error that applying it met. An
+// answer with none of them is {}.
+func TestAHookAnswerRoundTrips(t *testing.T) {
+	data, err := json.Marshal(HookAnswer{})
+	if err != nil || string(data) != `{}` {
+		t.Fatalf("an empty answer = %s, %v; want {}", data, err)
+	}
+	a := HookAnswer{Stdout: "hi\n", Tokens: &HeldVerdict{Dead: []int{0, 2}}, Error: &Error{Code: "conflict", Message: "busy"}}
+	data, err = json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got HookAnswer
+	if err := json.Unmarshal(data, &got); err != nil || !reflect.DeepEqual(got, a) {
+		t.Errorf("round trip = %+v, %v; want %+v", got, err, a)
+	}
+	if strings.Contains(string(data), "token\"") {
+		t.Errorf("the answer carries a token field: %s", data)
+	}
+}
+
+// A wisp pane command's envelope carries its own payload, with only the
+// fields it sets.
+func TestAPaneHookRoundTrips(t *testing.T) {
+	data, err := json.Marshal(PaneHook{Status: "working", Agent: "claude"})
+	if err != nil || string(data) != `{"status":"working","agent":"claude"}` {
+		t.Fatalf("a pane-status payload = %s, %v", data, err)
+	}
+	e, err := NewEnvelope(HarnessWisp, EventPaneSetResume, mustJSON(t, PaneHook{Command: []string{"claude", "--resume", "s1"}}), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got PaneHook
+	if err := json.Unmarshal(e.Payload, &got); err != nil || !reflect.DeepEqual(got.Command, []string{"claude", "--resume", "s1"}) {
+		t.Errorf("payload = %+v, %v", got, err)
+	}
+	for _, ev := range []string{EventPaneRegister, EventPaneSeen, EventPaneStatus, EventPaneSetResume} {
+		if !strings.HasPrefix(ev, "pane-") {
+			t.Errorf("event %q isn't a pane event", ev)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

@@ -15,6 +15,10 @@
 //
 // The domains' SQL runs through sqlc. This package's own SQL stays hand-written:
 // the migration runner, backups and log moves.
+//
+// Unavailable sorts a write's error: one that fails every write (busy,
+// locked, damaged, closed, or the caller gave up) or one that belongs to
+// what was written. wispd's spool replay keeps a batch on the first kind.
 package sqlite
 
 import (
@@ -297,6 +301,28 @@ func isDamaged(err error) bool {
 		}
 	}
 	return false
+}
+
+// Unavailable reports whether err fails every write, not just the one
+// that met it: the store is busy past its timeout, locked, damaged, can't
+// be opened, read or written, or closed, or the caller gave up. A caller
+// applying a batch keeps it for later on such an error.
+func Unavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, sql.ErrConnDone) {
+		return true
+	}
+	var coded interface{ Code() int }
+	if errors.As(err, &coded) {
+		switch coded.Code() & 0xff {
+		case 5, 6, 8, 10, 11, 13, 14, 26: // busy, locked, readonly, ioerr, corrupt, full, cantopen, notadb
+			return true
+		}
+	}
+	// database/sql's own error for a closed *sql.DB isn't exported.
+	return strings.Contains(err.Error(), "sql: database is closed")
 }
 
 func damagedError(path string) error {

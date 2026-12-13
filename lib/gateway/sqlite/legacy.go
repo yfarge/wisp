@@ -21,9 +21,28 @@ import (
 //     migration.
 //   - wisp_display_id(qid): the qid's display id. A value that isn't a qid
 //     fails the statement.
+//
+// Migration 22 calls a third, wisp_event_qid(seq, at), for each old event's
+// id: qid.FromSeq of the event entity, pinned by its own golden test. It
+// never fails a row: an at that isn't RFC 3339 text uses the Unix epoch.
 func init() {
 	sqlite.MustRegisterDeterministicScalarFunction("wisp_legacy_qid", 3, legacyQid)
 	sqlite.MustRegisterDeterministicScalarFunction("wisp_display_id", 1, displayID)
+	sqlite.MustRegisterDeterministicScalarFunction("wisp_event_qid", 2, eventQid)
+}
+
+func eventQid(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+	// An event's old id is its INTEGER PRIMARY KEY, so always an integer.
+	seq, ok := args[0].(int64)
+	if !ok {
+		return nil, fmt.Errorf("wisp_event_qid(%v, %v): the seq must be an integer", args[0], args[1])
+	}
+	stamp, _ := args[1].(string)
+	at, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil {
+		at = time.Unix(0, 0)
+	}
+	return string(qid.FromSeq[qid.Event](seq, at)), nil
 }
 
 func legacyQid(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {

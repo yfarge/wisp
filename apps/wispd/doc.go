@@ -1,7 +1,7 @@
 // Package wispd is the wispd daemon, which the wisp binary runs as
 // `wisp _daemon`. Run keeps it to one per user, opens the store and
 // migrates it before it listens (internal/compose), reads config.toml,
-// serves its socket, drains the hook spool, and returns ErrRestart when
+// serves its socket, applies the hook spool, and returns ErrRestart when
 // wisp's executable, the socket file or wisp.db's file changes, or a client
 // asks it to (POST /v1/restart), so launchd starts it again. Only wispd
 // migrates the store: every other wisp process opens it with
@@ -9,15 +9,44 @@
 // copies: then wisp.db was moved aside to be restored, and Run fails to
 // start, logging why, rather than make an empty one hooks would write into.
 //
+// It runs the event consumers with a consumer.Dispatcher: Options.Consumers,
+// and with a Notifier the note consumers, status/notify, which schedules
+// the note a status.changed owes, and desktop, which posts each
+// notification.requested, best effort. A consumer's name is its place in
+// the log: a new one starts at the end. Each consumer gets its place
+// before the first drain, so what the drain writes is handed on; one that
+// can't be placed is tried again, and wispd doesn't start without them
+// all. The dispatcher passes every 1 s, for other processes' writes, and
+// when wispd's own writes wake it (api.Deps.Wake, the drain and the
+// chores); a Deliver gets its consumer's timeout, so one that hangs holds
+// up neither the others nor a stop.
+//
+// Its chores (internal/chores) run on their own timers: the status check
+// every 5 s (report.Check, the snapshots, forgetting the resume command of
+// an agent that exited), which reads tmux, ps and `claude agents --json`
+// with no transaction open, and logs a listing the check can't use
+// (report.Check.MissedClaude) once while it lasts; the notify chore every 250 ms, which records
+// notification.requested for the notes due (notify.Deliver); and the
+// events chore at start and hourly, which deletes the agent activity
+// (status.changed, turn.started, turn.ended, notification.requested) more
+// than a week old that every consumer wispd runs has passed, never the
+// newest event, and the hook inbox's ids more than a week old. In a
+// test build, WISP_TEST_CHORES=manual turns the dispatcher's and the
+// chores' timers off, and POST /v1/test/chores/status and
+// /v1/test/chores/notify run a chore once; a production build ignores
+// WISP_TEST_CHORES and serves neither route.
+//
 // It serves reads (internal/api): GET /v1/tasks, every task's item as
 // view.Assemble gives it; GET /v1/tasks/{ref}, the task a command's
 // argument names (task.Resolve, in one read-only transaction, with the
 // caller's Wisp-Cwd and the tmux session of its Wisp-Tmux-Pane, asked only
 // when its Wisp-Tmux-Socket is wispd's own tmux server); GET /v1/runs
 // (?all=1 for the ended ones too) and GET /v1/runs/{id}, where a run whose
-// owner is gone reads as interrupted; and GET /v1/doctor, which `wisp doctor`
-// prints: wispd's version, the schema it runs, and the parked and
-// interrupted runs. A failure answers as wire.Error with
+// owner is gone reads as interrupted; GET /v1/queue, the sessions waiting
+// on you, which `wisp status-line` prints and `wisp jump` goes to; and GET
+// /v1/doctor, which `wisp doctor`
+// prints: wispd's version, the schema it runs, the parked and interrupted
+// runs, and the failing event consumers. A failure answers as wire.Error with
 // its errs code, and a read that finds the database damaged gives the
 // recovery steps. A tmux error while reading is logged once for each
 // change of its text.
@@ -34,4 +63,35 @@
 // (agent/start). POST /v1/agents/own gives a token for the open agent of
 // the caller's own pane, which Decide finds from its processes, to a
 // caller that sent none, when that agent holds none (conflict otherwise).
+//
+// POST /v1/hooks/{harness} applies a hook's envelope (internal/hooks,
+// through domain-status/report) and answers what the hook prints, with,
+// for a SessionStart, which of the tokens Claude's env file holds
+// (Wisp-Held-Tokens, agent ids and hashes only) no longer hold. It never
+// decides who is calling: the envelope says, and a token the request sent
+// keeps its agent. The apply isn't cancelled when the hook gives up, and
+// the transcript is read after the answer. Spooled envelopes apply the
+// same way (Options.Apply defaults to hooks.ApplyAll), each in its own
+// transaction and once: hook_inbox holds every id applied, so a hook that
+// posted and then spooled applies once. An envelope that fails on its own,
+// a spooled one of another harness included, is logged and counts as
+// applied, and a posted one is answered with its error, which the hook
+// reports; one of a newer format stays in the spool for a newer wispd. A
+// hook dropped because its pane can't be confirmed is logged with the
+// reason. An envelope with no time is taken as of its arrival, and one
+// from a clock ahead of wispd's as of now. Neither path logs a token. The
+// hook router's envelopes (harness router) are its blocks and its own
+// failures, which wispd records as hook_blocked and router_error by the
+// agent open in the router's pane, and a PostToolUse wispd didn't answer,
+// which records nothing.
+//
+// POST /v1/router answers the hook router (wisp _hook) about one tool
+// call: the call's task, and for each repo of the task the call is about,
+// the hooks of its settings that take the call, why its settings can't be
+// read, and on PreToolUse what its permission rules decide
+// (domain-repo/permissions). A call outside any task is about no repo. It
+// never decides who is calling: the router can't wait for ps and tmux. It
+// stores nothing and never logs the call, whose input carries only its
+// tool_name, tool_input and cwd; the router runs the hooks itself, and
+// posts what they blocked to POST /v1/hooks/router.
 package wispd

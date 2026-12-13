@@ -6,9 +6,11 @@ import (
 	"time"
 
 	"wisp/apps/wispd/internal/compose"
+	"wisp/apps/wispd/internal/hooks"
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
+	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
@@ -39,22 +41,40 @@ type Deps struct {
 	Panes   func() ([]tmux.Pane, error)
 	TagPane func(tmuxPane, id string) (string, error)
 	Logf    func(format string, args ...any) // logs nothing when nil
+	// Wake asks the event dispatcher for a pass soon: a handler calls it
+	// after it commits a write. Failing lists the consumers whose last try
+	// failed, which GET /v1/doctor reports. Either may be nil.
+	Wake    func()
+	Failing func() []consumer.Failure
+	// Hooks applies the hooks POST /v1/hooks/{harness} takes; nil
+	// answers that route with an error.
+	Hooks *hooks.Deps
+}
+
+// wake is Wake, when there is one.
+func (d Deps) wake() {
+	if d.Wake != nil {
+		d.Wake()
+	}
 }
 
 // Register adds the routes, each behind the edge, which decides who is
 // calling when a handler asks: the reads, GET /v1/tasks, /v1/tasks/{ref},
-// /v1/runs, /v1/runs/{id} and /v1/doctor, and POST /v1/agents and
-// /v1/agents/own. Health, version and restart are the server's own, and
-// don't pass the edge.
+// /v1/runs, /v1/runs/{id}, /v1/doctor and /v1/queue, and POST /v1/agents,
+// /v1/agents/own, and /v1/hooks/{harness} and /v1/router, which never ask. Health,
+// version and restart are the server's own, and don't pass the edge.
 func Register(s *server.Server, d Deps) {
 	for pattern, h := range map[string]http.HandlerFunc{
-		http.MethodGet + " " + wire.PathTasks:     d.tasks,
-		http.MethodGet + " " + wire.PathTask:      d.task,
-		http.MethodGet + " " + wire.PathRuns:      d.runs,
-		http.MethodGet + " " + wire.PathRun:       d.run,
-		http.MethodGet + " " + wire.PathDoctor:    d.doctor,
-		http.MethodPost + " " + wire.PathAgents:   d.startAgent,
-		http.MethodPost + " " + wire.PathOwnAgent: d.ownAgent,
+		http.MethodGet + " " + wire.PathTasks:                d.tasks,
+		http.MethodGet + " " + wire.PathTask:                 d.task,
+		http.MethodGet + " " + wire.PathRuns:                 d.runs,
+		http.MethodGet + " " + wire.PathRun:                  d.run,
+		http.MethodGet + " " + wire.PathDoctor:               d.doctor,
+		http.MethodGet + " " + wire.PathQueue:                d.queue,
+		http.MethodPost + " " + wire.PathAgents:              d.startAgent,
+		http.MethodPost + " " + wire.PathOwnAgent:            d.ownAgent,
+		http.MethodPost + " " + wire.PathHooks + "{harness}": d.hook,
+		http.MethodPost + " " + wire.PathRouter:              d.router,
 	} {
 		s.Handle(pattern, edge(d, h))
 	}

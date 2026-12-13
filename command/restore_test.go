@@ -181,55 +181,6 @@ exec `+realTmux+` "$@"
 	s.waitFor("the agent to start", func() bool { return exists(marker) })
 }
 
-// ps prints start times in the local time zone: a recorded agent mustn't
-// look like a different process after the Mac changes zone.
-func TestStartTimesDontDependOnTheTimeZone(t *testing.T) {
-	pid := os.Getpid()
-	t.Setenv("TZ", "America/Chicago")
-	chicago := startTimes([]int{pid})[pid]
-	t.Setenv("TZ", "Asia/Tokyo")
-	tokyo := startTimes([]int{pid})[pid]
-	if chicago == "" || chicago != tokyo {
-		t.Errorf("start time %q in Chicago, %q in Tokyo", chicago, tokyo)
-	}
-}
-
-// ps formats start times by the locale too, and a hook and the check can
-// run with different ones.
-func TestStartTimesDontDependOnTheLocale(t *testing.T) {
-	pid := os.Getpid()
-	t.Setenv("LC_ALL", "en_US.UTF-8")
-	us := startTimes([]int{pid})[pid]
-	t.Setenv("LC_ALL", "de_DE.UTF-8")
-	de := startTimes([]int{pid})[pid]
-	if us == "" || us != de {
-		t.Errorf("start time %q in en_US, %q in de_DE", us, de)
-	}
-}
-
-// Records written before start times were zone-independent hold local
-// time: they still match the agent that wrote them.
-func TestAStartTimeInLocalTimeStillMatches(t *testing.T) {
-	// Go reads TZ once, at start, so setting it here would change nothing:
-	// set time.Local itself.
-	loc, err := time.LoadLocation("America/Chicago")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := time.Local
-	time.Local = loc
-	t.Cleanup(func() { time.Local = old })
-	if !sameStart("Mon Dec 7 10:13:28 2026", "Mon Dec 7 16:13:28 2026") {
-		t.Error("a local-time record doesn't match its UTC start time")
-	}
-	if sameStart("Mon Dec 7 10:13:29 2026", "Mon Dec 7 16:13:28 2026") {
-		t.Error("another process's start time matches")
-	}
-	if !sameStart("Mon Dec 7 16:13:28 2026", "Mon Dec 7 16:13:28 2026") {
-		t.Error("the same UTC start time doesn't match")
-	}
-}
-
 // resume --all switches to the most recently active session it restored:
 // one it skipped doesn't exist.
 func TestResumeAllSwitchesToASessionItRestored(t *testing.T) {

@@ -12,3 +12,22 @@ func TestOfFollowsParentsToThePaneShell(t *testing.T) {
 		t.Errorf("Of(900) = %q, want none", got)
 	}
 }
+
+// The setup window's name is made and recognised in one place: setup
+// opens it by SetupWindowName, and snapshots leave out what IsSetupWindow
+// names.
+func TestSetupWindowNamesAreRecognised(t *testing.T) {
+	for _, name := range []string{SetupWindowName("backend", true), SetupWindowName("backend", false)} {
+		if !IsSetupWindow(name) {
+			t.Errorf("IsSetupWindow(%q) = false", name)
+		}
+	}
+	if SetupWindowName("backend", true) != "backend:setup" || SetupWindowName("x", false) != "setup" {
+		t.Errorf("names = %q, %q", SetupWindowName("backend", true), SetupWindowName("x", false))
+	}
+	for _, name := range []string{"terminal", "backend:terminal", "setups"} {
+		if IsSetupWindow(name) {
+			t.Errorf("IsSetupWindow(%q) = true", name)
+		}
+	}
+}

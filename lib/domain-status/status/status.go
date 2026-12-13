@@ -3,14 +3,18 @@ package status
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/status/internal/db"
 	"wisp/lib/gateway/sqlite"
@@ -84,6 +88,74 @@ type Change struct {
 	// and focus decide from a row read earlier, and a hook that wrote in
 	// between wins.
 	Expect *Expect
+	// At is when the change happened, from the hook's envelope. Zero
+	// means now: a local write, which always applies.
+	At time.Time
+	// Notify is whether the change asks for a note when it is to needs you
+	// or done.
+	Notify bool
+	// By, when set, is who made the change, recorded as its event's
+	// source; Set fills in the status's owner as its agent. Unset, Source
+	// decides it.
+	By *log.Source
+}
+
+// Changed is the type of the event Set records for each change, with a
+// ChangedPayload. Its partition key is the agent's id, else the setup
+// run's.
+const Changed = "status.changed"
+
+// ChangedPayload is a status.changed event's payload. AgentID or SetupRunID
+// is the status's owner, the other left out. From and To are "" for none.
+type ChangedPayload struct {
+	PaneID     pane.ID  `json:"pane_id"`
+	AgentID    agent.ID `json:"agent_id,omitempty"`
+	SetupRunID int64    `json:"setup_run_id,omitempty"`
+	From       Status   `json:"from"`
+	To         Status   `json:"to"`
+	Reason     string   `json:"reason"`
+	Source     string   `json:"source"`
+	Notify     bool     `json:"notify"`
+}
+
+func init() {
+	log.Register(Changed, changedKey)
+}
+
+// changedKey is a status.changed event's partition key: its agent's id, else
+// its setup run's.
+func changedKey(payload json.RawMessage) string {
+	var p ChangedPayload
+	_ = json.Unmarshal(payload, &p) // Append wrote it, so it is an object
+	if p.AgentID != "" {
+		return string(p.AgentID)
+	}
+	if p.SetupRunID != 0 {
+		return strconv.FormatInt(p.SetupRunID, 10)
+	}
+	return ""
+}
+
+// changedBy is who a change's event says wrote it: the agent for a hook's,
+// you for focus, and wisp itself for the check's and setup's.
+func changedBy(o owner, c Change) log.Source {
+	if c.By != nil {
+		src := *c.By
+		if src.AgentID == "" {
+			src.AgentID = string(o.agentID)
+		}
+		return src
+	}
+	src := log.Source{Pane: string(c.PaneID)}
+	switch c.Source {
+	case SourceHook:
+		src.Kind, src.AgentID = actor.Agent, string(o.agentID)
+	case SourceFocus:
+		src.Kind = actor.User
+	case SourceCheck, SourceSetup:
+		src.Kind = actor.System
+	}
+	return src
 }
 
 // Expect is a pane's status as read before deciding a change.
@@ -186,6 +258,16 @@ func Icon(s Status, reason string) string {
 // changed, and reports whether it did. The status is the setup run's when
 // the change names one, otherwise the pane's open agent's; a pane with
 // neither has no one to hold a status, and Set fails.
+//
+// The change's At is the status's since. A change older than the owner's
+// last change writes nothing, not even the pane's place: a hook that
+// arrives late never overwrites a newer status, nor brings back one a
+// None change cleared. One of the same time applies, so two hooks in one
+// millisecond keep their order of arrival. A change with no At is a local
+// write, as of now, and always applies, even when the stored since is
+// ahead of this machine's clock. Each change is recorded as a
+// status_history row and a status.changed event, in the change's
+// transaction.
 func Set(st *sqlite.Store, c Change) (bool, error) {
 	tx, err := st.DB.Begin()
 	if err != nil {
@@ -195,9 +277,18 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 
 	// The store begins every transaction immediate, holding the write lock,
 	// so a pane.Register from another process can't add the pane between
-	// this read and the Insert below.
+	// this read and the Insert in SetIn.
+	changed, err := SetIn(tx, c)
+	if err != nil {
+		return false, err
+	}
+	return changed, tx.Commit()
+}
+
+// SetIn is Set inside the caller's transaction, which it doesn't commit.
+func SetIn(tx *sql.Tx, c Change) (bool, error) {
 	q := db.New(tx)
-	_, err = q.PaneRegistered(background, string(c.PaneID))
+	_, err := q.PaneRegistered(background, string(c.PaneID))
 	registered := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
@@ -224,6 +315,15 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 	if c.Expect != nil && !c.Expect.matches(cur.status, cur.since) {
 		return false, nil // changed since it was read
 	}
+	at := c.At
+	if at.IsZero() {
+		at = time.Now()
+	} else {
+		late, err := o.changedAfter(q, c.PaneID, at, found, cur.since)
+		if err != nil || late {
+			return false, err // a newer change was made since this happened
+		}
+	}
 
 	if !registered {
 		if c.SessionID == "" {
@@ -241,11 +341,10 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 
 	from := cur.status
 	if from == c.Status && cur.reason == c.Reason {
-		return false, tx.Commit()
+		return false, nil
 	}
 
-	now := time.Now()
-	next := record{owner: o, status: c.Status, reason: c.Reason, since: now, seen: c.Status != Done}
+	next := record{owner: o, status: c.Status, reason: c.Reason, since: at, seen: c.Status != Done}
 	switch {
 	case c.Status == None:
 		err = o.delete(q)
@@ -257,11 +356,42 @@ func Set(st *sqlite.Store, c Change) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	e := Event{PaneID: c.PaneID, At: now, From: from, To: c.Status, Reason: c.Reason, Source: c.Source}
+	e := Event{PaneID: c.PaneID, At: at, From: from, To: c.Status, Reason: c.Reason, Source: c.Source}
 	if err := q.InsertHistory(background, historyParams(o, e)); err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	payload := ChangedPayload{PaneID: c.PaneID, AgentID: o.agentID, SetupRunID: o.runID, From: from, To: c.Status,
+		Reason: c.Reason, Source: c.Source, Notify: c.Notify}
+	if _, err := log.Append(tx, Changed, payload, changedBy(o, c), at); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// PaneChangedAfter reports whether a status in a pane changed after at,
+// whoever held it: a pane whose agent moved to another pane keeps its
+// history, so a late hook from it can tell it is late. The check's
+// changes to none don't count (LastChangeOfPane); a hook's do.
+func PaneChangedAfter(q sqlite.DBTX, paneID pane.ID, at time.Time) (bool, error) {
+	last, err := db.New(q).LastChangeOfPane(background, sqlite.NullText(string(paneID)))
+	return last != "" && sqlite.Stamp(at) < last, err
+}
+
+// changedAfter reports whether the owner's status changed after at: its
+// stored since, or, with no status row, its last change in the history,
+// which a None change leaves behind.
+func (o owner) changedAfter(q *db.Queries, paneID pane.ID, at time.Time, found bool, since time.Time) (bool, error) {
+	if found {
+		return at.Before(since), nil
+	}
+	var last string
+	var err error
+	if o.runID != 0 {
+		last, err = q.LastChangeOfRun(background, db.LastChangeOfRunParams{SetupRunID: o.runColumn(), PaneID: sqlite.NullText(string(paneID))})
+	} else {
+		last, err = q.LastChangeOfAgent(background, o.agentColumn())
+	}
+	return last != "" && sqlite.Stamp(at) < last, err
 }
 
 // owner is whose status a change is: an agent's or a setup run's. Each
@@ -295,17 +425,37 @@ func (o owner) delete(q *db.Queries) error {
 // Seen marks a done pane idle once you've looked at it. needs you stays:
 // only answering clears it.
 func Seen(st *sqlite.Store, paneID pane.ID) (bool, error) {
-	p, err := Get(st, paneID)
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	changed, err := SeenIn(tx, paneID, time.Time{})
+	if err != nil {
+		return false, err
+	}
+	return changed, tx.Commit()
+}
+
+// SeenIn is Seen in the caller's transaction, as of at, when you looked:
+// a done newer than that stays. A zero at is now.
+func SeenIn(tx *sql.Tx, paneID pane.ID, at time.Time) (bool, error) {
+	p, err := GetIn(tx, paneID)
 	if err != nil || p == nil || p.Status != Done {
 		return false, err
 	}
-	return Set(st, Change{PaneID: paneID, Status: Idle, Source: SourceFocus, SetupRunID: p.SetupRunID,
-		Expect: &Expect{Status: Done, Since: p.StatusSince}})
+	return SetIn(tx, Change{PaneID: paneID, Status: Idle, Source: SourceFocus, SetupRunID: p.SetupRunID,
+		Expect: &Expect{Status: Done, Since: p.StatusSince}, At: at})
 }
 
 // Get reads a pane, or nil when it isn't registered.
 func Get(st *sqlite.Store, paneID pane.ID) (*Pane, error) {
-	row, err := db.New(st.DB).PaneByID(background, string(paneID))
+	return GetIn(st.DB, paneID)
+}
+
+// GetIn is Get in the caller's transaction.
+func GetIn(q sqlite.DBTX, paneID pane.ID) (*Pane, error) {
+	row, err := db.New(q).PaneByID(background, string(paneID))
 	return paneOrNil(db.PanesRow(row), err)
 }
 
@@ -438,6 +588,28 @@ func Queue(st *sqlite.Store) ([]Entry, error) {
 		return out[i].Since.Before(out[j].Since)
 	})
 	return out, nil
+}
+
+// Line renders the queue for the status bar: each session's icon, with
+// how many of its panes wait when more than one, and its name; at most
+// five sessions, then how many more. "" when nothing waits.
+func Line(q []Entry) string {
+	if len(q) == 0 {
+		return ""
+	}
+	var parts []string
+	for i, e := range q {
+		if i == 5 {
+			parts = append(parts, fmt.Sprintf("#[dim]+%d#[default]", len(q)-5))
+			break
+		}
+		icon := Icon(e.Status, e.Reason)
+		if e.Count > 1 {
+			icon += fmt.Sprintf("#[fg=colour245]%d#[default]", e.Count)
+		}
+		parts = append(parts, icon+" "+e.Session)
+	}
+	return strings.Join(parts, "  ") + "  "
 }
 
 // Events lists the most recent changes of a pane's status, newest first:

@@ -2,7 +2,8 @@
 //
 // Each event is one file, named by its envelope id. A hook writes it into tmp/
 // and renames it into new/, so a reader never sees half a file. wispd drains new/
-// and moves what it can't read into bad/.
+// and moves what it can't read into bad/; an envelope of a newer format than
+// this build reads stays in new/ for a newer wispd.
 package spool
 
 import (

@@ -113,12 +113,18 @@ func refuseDaemon(stderr io.Writer) bool {
 // XDG_STATE_HOME, WISP_TMUX_SOCKET and TMUX_TMPDIR when set. XDG_STATE_HOME
 // must go along, or the daemon's socket would be somewhere other than the
 // client's. TMUX_TMPDIR must too, or the daemon's tmux would ask a server
-// other than the user's, and every task would read as not running. Nothing
-// else goes in, so an agent's variables (actor.AgentVars) and CLAUDE_* stay
-// out.
+// other than the user's, and every task would read as not running.
+//
+// wispd posts the notes and runs the status check, which read these from
+// your terminal, so they go along too when set (F14): __CFBundleIdentifier,
+// the terminal a click on a note brings forward; WISP_NOTIFIER and
+// WISP_NOTIFIER_APP, how notes are posted; and CLAUDE_CONFIG_DIR, where the
+// check finds Claude's conversations. Nothing else goes in, so an agent's
+// variables (actor.AgentVars) stay out.
 func daemonEnv(getenv func(string) string) map[string]string {
 	env := map[string]string{"PATH": getenv("PATH")}
-	for _, k := range []string{"XDG_STATE_HOME", "WISP_TMUX_SOCKET", "TMUX_TMPDIR"} {
+	for _, k := range []string{"XDG_STATE_HOME", "WISP_TMUX_SOCKET", "TMUX_TMPDIR",
+		"__CFBundleIdentifier", "WISP_NOTIFIER", "WISP_NOTIFIER_APP", "CLAUDE_CONFIG_DIR"} {
 		if v := getenv(k); v != "" {
 			env[k] = v
 		}

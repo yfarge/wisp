@@ -3,3 +3,14 @@
 //   sqlc v1.31.1
 
 package db
+
+type Event struct {
+	ID           string
+	Seq          int64
+	Type         string
+	Schema       int64
+	PartitionKey string
+	Payload      string
+	ProducedAt   string
+	Source       string
+}

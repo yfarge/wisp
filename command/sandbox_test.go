@@ -67,12 +67,18 @@ func TestMain(m *testing.M) {
 	}
 	// A command reaching wispd kicks launchd when none answers. A test that
 	// didn't put launchdtest.Fake first on PATH finds this launchctl
-	// instead of the real one: wispd isn't installed.
+	// instead of the real one: wispd isn't installed. A failing claude sits
+	// beside it.
 	noLaunchd := filepath.Join(sockDir, "bin")
 	if err := os.MkdirAll(noLaunchd, 0o755); err != nil {
 		panic(err)
 	}
 	if err := os.WriteFile(filepath.Join(noLaunchd, "launchctl"), []byte("#!/bin/sh\nexit 113\n"), 0o755); err != nil {
+		panic(err)
+	}
+	// Nor does any test, or a wispd it starts, find a real Claude: the
+	// claude first on PATH fails. A sandbox puts its own before it.
+	if err := os.WriteFile(filepath.Join(noLaunchd, "claude"), []byte("#!/bin/sh\necho 'claude: not in a test' >&2\nexit 1\n"), 0o755); err != nil {
 		panic(err)
 	}
 	if err := os.Setenv("PATH", noLaunchd+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
@@ -169,6 +175,13 @@ func newSandbox(t *testing.T, config string) *sandbox {
 		}
 		s.env = append(s.env, kv)
 	}
+	// bin/ comes first on PATH, with a claude that fails: no test reaches
+	// a real Claude. A test that wants one replaces it (F5).
+	for i, kv := range s.env {
+		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
+			s.env[i] = "PATH=" + filepath.Join(home, "bin") + string(os.PathListSeparator) + path
+		}
+	}
 	s.env = append(s.env,
 		"HOME="+home,
 		"XDG_STATE_HOME="+filepath.Join(home, "state"),
@@ -177,7 +190,12 @@ func newSandbox(t *testing.T, config string) *sandbox {
 		"GIT_CONFIG_GLOBAL="+filepath.Join(home, ".gitconfig"),
 		"GIT_CONFIG_NOSYSTEM=1",
 		"SHELL=/bin/sh",
+		// A hook waits this long for the sandbox's wispd, not 30 ms, which
+		// a loaded machine misses; the tests of the miss path set it back
+		// (realBudget). Only the test build reads it (F5).
+		"WISP_TEST_HOOK_BUDGET="+sandboxHookBudget.String(),
 	)
+	s.noClaude()
 	s.write(".gitconfig", "[user]\n\tname = t\n\temail = t@t\n[init]\n\tdefaultBranch = main\n")
 	if config == "" {
 		config = "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"
@@ -200,7 +218,7 @@ func newSandbox(t *testing.T, config string) *sandbox {
 }
 
 // waitForDetached waits for the wisp processes a test left running
-// (_purge, _run, _notify, _watch-agent), which would write into
+// (_purge, _run, _watch-agent), which would write into
 // the sandbox after it's gone. It never signals them: one still running
 // after a while fails the test, naming its pid. Tests run one at a time,
 // so every one running the binary is this test's. A wispd (wisp _daemon)
@@ -251,7 +269,7 @@ func (s *sandbox) run(dir, name string, args ...string) string {
 
 func (s *sandbox) try(dir, name string, args ...string) (string, error) {
 	if name == "sqlite3" {
-		// A wisp process in the sandbox (a waker, a hook) may be writing:
+		// A wisp process in the sandbox (wispd, a hook) may be writing:
 		// wait for it, as wisp's own connections do, instead of failing
 		// with "database is locked".
 		args = append([]string{"-cmd", ".timeout 5000"}, args...)
@@ -283,8 +301,19 @@ func (s *sandbox) startWispd() {
 	if s.wispd != nil || s.noDaemon {
 		return
 	}
-	s.wispd = launchDaemon(s.t, s.env) // the sandbox's cleanup stops it
+	s.wispd = launchDaemon(s.t, s.daemonEnv()) // the sandbox's cleanup stops it
 	waitHealthy(s.t, s.socket())
+}
+
+// sandboxHookBudget is how long a sandbox's hooks wait for its wispd.
+const sandboxHookBudget = 10 * time.Second
+
+// daemonEnv is the environment of the sandbox's wispd: the sandbox's,
+// with notes written to notes.log, where the tests read them (s.notes),
+// and no chores on a timer behind the tests' backs (F5): a test runs one
+// through its test route (s.chore).
+func (s *sandbox) daemonEnv() []string {
+	return slices.Concat(s.env, []string{"WISP_NOTIFIER=log:" + s.path("notes.log"), "WISP_TEST_CHORES=manual"})
 }
 
 // restartWispd stops the sandbox's wispd, if it runs, and starts another
@@ -292,7 +321,7 @@ func (s *sandbox) startWispd() {
 func (s *sandbox) restartWispd(env ...string) {
 	s.t.Helper()
 	s.stopWispd()
-	s.wispd = launchDaemon(s.t, slices.Concat(s.env, env))
+	s.wispd = launchDaemon(s.t, slices.Concat(s.daemonEnv(), env))
 	waitHealthy(s.t, s.socket())
 }
 
@@ -316,7 +345,8 @@ func (s *sandbox) wispdFailsToStart() {
 	s.noDaemon = true
 	cmd := exec.Command(s.bin, "_daemon")
 	cmd.Dir = s.home
-	cmd.Env = s.env
+	cmd.Env = s.daemonEnv()
+	checkDaemonEnv(s.t, cmd.Env)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {

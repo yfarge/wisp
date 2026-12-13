@@ -620,6 +620,8 @@ exit 0
 $ wisp _hook PreToolUse
 exit 0
 --- stdout
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"wisp couldn't reach wispd; asking you"}}
+(no trailing newline)
 --- stderr
 === pane register: no pane
 $ wisp pane register

@@ -801,8 +801,9 @@ func TestSessionStartWritesTheTokenToClaudesEnvFile(t *testing.T) {
 	s.tokenStaysOut(pane, secret, "feat")
 }
 
-// With wispd down, SessionStart still records the pane's agent and exits
-// 0, and writes no token. The next SessionStart with wispd up writes one.
+// With wispd down, SessionStart spools its event and exits 0, and writes
+// no token; wispd records the pane's agent when it starts. The next
+// SessionStart with wispd up writes one.
 func TestSessionStartWithWispdDownWritesNoToken(t *testing.T) {
 	s, pane := inAgentPane(t)
 	s.stopWispd()
@@ -813,14 +814,17 @@ func TestSessionStartWithWispdDownWritesNoToken(t *testing.T) {
 	if toks := envTokens(t, envFile); len(toks) != 0 {
 		t.Errorf("with wispd down, Claude's env file exports WISP_AGENT=%v, want no token", toks)
 	}
-	if s.agentColumn(pane, "id") == "" {
-		t.Error("with wispd down, SessionStart recorded no agent for the pane")
+	if n := len(s.spooled()); n != 1 {
+		t.Errorf("with wispd down, spool/new holds %d envelopes, want the SessionStart", n)
 	}
 	if b, _ := os.ReadFile(s.path("state/wisp/logs/hook.log")); !strings.Contains(string(b), "giving Claude its wisp token: ") {
 		t.Errorf("hook.log doesn't say why Claude has no token:\n%s", b)
 	}
 
-	s.startWispd()
+	s.startWispd() // drains the spool before it serves
+	if s.agentColumn(pane, "id") == "" {
+		t.Error("once wispd started, the spooled SessionStart recorded no agent for the pane")
+	}
 	if out, err := s.sessionStartIn(pane, envFile, `"session_id":"A","source":"clear"`); err != nil {
 		t.Fatalf("SessionStart with wispd up: %v\n%s", err, out)
 	}

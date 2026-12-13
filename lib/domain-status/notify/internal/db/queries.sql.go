@@ -16,7 +16,7 @@ RETURNING agent_id, setup_run_id, pane_id, status_since, due_at
 `
 
 // Claims the rows due by now: one statement deletes them and returns them,
-// so two wakers at once never both get a row.
+// so two passes at once never both get a row.
 func (q *Queries) ClaimDue(ctx context.Context, now string) ([]PendingNotification, error) {
 	rows, err := q.db.QueryContext(ctx, claimDue, now)
 	if err != nil {

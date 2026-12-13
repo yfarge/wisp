@@ -22,17 +22,29 @@ CREATE TABLE conversation (
   PRIMARY KEY (agent_id, session_id));
 
 CREATE TABLE "event" (
-  id         INTEGER PRIMARY KEY,
-  at         TEXT NOT NULL,
-  kind       TEXT NOT NULL,                 -- task_created, worktree_added, ...
-  task       TEXT NOT NULL,                 -- the task's name at the time
-  task_id    TEXT,
-  repo       TEXT,                          -- backend: for one worktree's events
-  actor      TEXT NOT NULL,                 -- user | agent
-  actor_task TEXT,                          -- the task whose pane ran it
-  actor_pane TEXT,                          -- that pane's @ws_pane
-  detail     TEXT                           -- JSON
-, run_id TEXT);
+  id            TEXT NOT NULL PRIMARY KEY CHECK (id GLOB 'qid::event:*'),
+  seq           INTEGER NOT NULL UNIQUE, -- commit order
+  type          TEXT NOT NULL,
+  schema        INTEGER NOT NULL DEFAULT 1,
+  partition_key TEXT NOT NULL DEFAULT '',
+  payload       TEXT NOT NULL DEFAULT '{}',
+  produced_at   TEXT NOT NULL,
+  source        TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE event_consumer (
+  consumer      TEXT NOT NULL PRIMARY KEY,
+  last_event_id TEXT,
+  last_seq      INTEGER NOT NULL DEFAULT 0,
+  failing_since TEXT,
+  error         TEXT
+);
+
+CREATE TABLE hook_inbox (
+  id         TEXT NOT NULL PRIMARY KEY, -- the envelope's UUIDv7, not a qid
+  harness    TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
 
 CREATE TABLE "pane" (
   id         TEXT PRIMARY KEY CHECK (id GLOB 'qid::pane:*'),  -- tmux option @ws_pane
@@ -169,9 +181,9 @@ CREATE UNIQUE INDEX agent_token_hash ON agent(token_hash) WHERE token_hash IS NO
 
 CREATE INDEX conversation_session ON conversation(session_id);
 
-CREATE INDEX events_kind ON "event"(kind, at);
+CREATE INDEX event_partition ON event(partition_key, seq);
 
-CREATE INDEX events_task ON "event"(task, at);
+CREATE INDEX event_type ON event(type, seq);
 
 CREATE INDEX pane_session ON pane(session_id);
 

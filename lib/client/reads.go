@@ -13,8 +13,8 @@ import (
 // and the build of the wispd that answered ("" when none did), which the
 // picker compares with its own.
 func (c *Client) Tasks(ctx context.Context, budget time.Duration) (tasks wire.Tasks, build string, err error) {
-	build, err = c.do(ctx, budget, http.MethodGet, wire.PathTasks, nil, &tasks)
-	return tasks, build, err
+	rep, err := c.do(ctx, budget, http.MethodGet, wire.PathTasks, nil, nil, &tasks)
+	return tasks, rep.build, err
 }
 
 // Task is GET /v1/tasks/{ref}: the task ref names, as wisp info takes it,
@@ -42,5 +42,13 @@ func (c *Client) Runs(ctx context.Context, budget time.Duration, all bool) (wire
 func (c *Client) Run(ctx context.Context, budget time.Duration, id string) (wire.Run, error) {
 	var out wire.Run
 	err := c.Do(ctx, budget, http.MethodGet, wire.PathRun+url.PathEscape(id), nil, &out)
+	return out, err
+}
+
+// Queue is GET /v1/queue: the sessions waiting on you, as the status line
+// prints them and wisp jump goes to them.
+func (c *Client) Queue(ctx context.Context, budget time.Duration) (wire.Queue, error) {
+	var out wire.Queue
+	err := c.Do(ctx, budget, http.MethodGet, wire.PathQueue, nil, &out)
 	return out, err
 }

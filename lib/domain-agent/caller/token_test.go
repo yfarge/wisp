@@ -72,3 +72,38 @@ func TestMatchesIsFalseForAnotherSecret(t *testing.T) {
 		t.Fatal("a claim without a well-formed token matched")
 	}
 }
+
+// The tokens an env file holds go to wispd as their agent ids and their
+// secrets' hashes, never the secrets. What it can't read holds nothing,
+// and keeps its place, so wispd's answer names the same lines.
+func TestHeldTokensCarryNoSecret(t *testing.T) {
+	tok, hash, err := caller.Issue(agent1, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, secret, _ := caller.Parse(tok)
+	held, ok := caller.HeldOf(tok)
+	if !ok || held.AgentID != agent1 || !held.Holds(hash) {
+		t.Fatalf("HeldOf(token) = %+v, %v; want agent1 holding its hash", held, ok)
+	}
+	if _, ok := caller.HeldOf("junk"); ok {
+		t.Error("HeldOf took a malformed token")
+	}
+	header := caller.FormatHeld([]caller.HeldToken{held, held})
+	if strings.Contains(header, secret) || strings.Contains(header, tok) {
+		t.Fatalf("the header %q holds the token's secret", header)
+	}
+	got := caller.ParseHeld(header + ",junk")
+	if len(got) != 3 || got[0] != held || got[1] != held {
+		t.Fatalf("ParseHeld = %+v, want the two tokens and a third that holds nothing", got)
+	}
+	if got[2].Holds(hash) || got[2].Holds([32]byte{}) {
+		t.Error("an entry that isn't a token held a hash")
+	}
+	if caller.ParseHeld("") != nil {
+		t.Error("an empty header named tokens")
+	}
+	if n := len(caller.ParseHeld(strings.Repeat(header+",", 100))); n != caller.MaxHeld {
+		t.Errorf("ParseHeld kept %d entries, want at most %d", n, caller.MaxHeld)
+	}
+}

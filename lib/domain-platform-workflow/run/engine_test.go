@@ -348,7 +348,7 @@ func TestALocalActivityCommitsWithItsCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r.count("SELECT count(*) FROM scratch WHERE run = ?", string(ok.ID)) != 1 ||
-		r.count("SELECT count(*) FROM event WHERE run_id = ? AND actor = 'user'", string(ok.ID)) != 1 {
+		r.count("SELECT count(*) FROM event WHERE json_extract(source, '$.run_id') = ? AND json_extract(source, '$.kind') = 'user'", string(ok.ID)) != 1 {
 		t.Error("a done local activity's row or event (naming the run and its caller) isn't there")
 	}
 
@@ -361,7 +361,7 @@ func TestALocalActivityCommitsWithItsCheckpoint(t *testing.T) {
 	if n := r.count("SELECT count(*) FROM scratch WHERE run = ?", string(failed.ID)); n != 0 {
 		t.Errorf("%d rows of the failed activity committed, want none", n)
 	}
-	if n := r.count("SELECT count(*) FROM event WHERE run_id = ?", string(failed.ID)); n != 0 {
+	if n := r.count("SELECT count(*) FROM event WHERE json_extract(source, '$.run_id') = ?", string(failed.ID)); n != 0 {
 		t.Errorf("%d events of the failed activity committed, want none", n)
 	}
 	got := r.get(failed.ID)

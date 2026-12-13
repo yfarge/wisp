@@ -1,5 +1,9 @@
 // Package wire holds the API's request, response, event and error types, which the apps and wispd share over the socket.
 //
 // It holds the version handshake (API, MinAPI and the Wisp-* headers), the error codes,
-// and the hook envelope. Of wisp's packages it imports only `common/errs`.
+// the hook envelope, with what only a hook can read (its tmux socket, the pane's @ws_pane
+// and the agent's process), and a hook's answer (HookAnswer): what the hook prints,
+// which of the tokens it named in Wisp-Held-Tokens don't hold, and the error a wisp
+// pane command met. A pane command is a hook of harness wisp, its payload a PaneHook. The router's call (RouterCall, POST /v1/router) and wispd's answer (RouterAnswer: each repo's hooks, settings error and rule) are here too, as are the router's own envelopes, of harness router: its blocks (RouterBlocked), its failures (RouterFailed) and a spooled PostToolUse (RouterPostToolUse). An envelope never carries a
+// token's secret. Of wisp's packages it imports only `common/errs`.
 package wire

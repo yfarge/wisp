@@ -16,9 +16,13 @@ func goldenJob() launchd.Job {
 		Program: "/Users/me/.local/bin/wisp",
 		Args:    []string{"_daemon"},
 		Env: map[string]string{
-			"XDG_STATE_HOME":   "/Users/me/state",
-			"PATH":             "/usr/bin:/bin",
-			"WISP_TMUX_SOCKET": "wisp-test",
+			"XDG_STATE_HOME":       "/Users/me/state",
+			"PATH":                 "/usr/bin:/bin",
+			"WISP_TMUX_SOCKET":     "wisp-test",
+			"CLAUDE_CONFIG_DIR":    "/Users/me/.claude-work",
+			"WISP_NOTIFIER":        "off",
+			"WISP_NOTIFIER_APP":    "/Applications/notifier.app",
+			"__CFBundleIdentifier": "com.example.terminal",
 		},
 		LogPath: "/Users/me/state/wisp/logs/wispd.log",
 	}

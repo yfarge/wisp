@@ -43,3 +43,26 @@ func FromLegacy(entity, id string, at time.Time) (Qid, error) {
 	copy(random[5:], b)
 	return Qid(fmt.Sprintf("qid::%s:%s", entity, newUUIDv7(at, random))), nil
 }
+
+// FromSeq makes the qid of entity E for the row at place seq, written at
+// at. The output is fixed by migration 22, which stores it as each old
+// event's id: never change it.
+//
+// Bytes 0-5 hold at's Unix milliseconds, truncated; a time before 1970 or
+// past the 48 bits uses the Unix epoch, so it never fails. The 74 bits a
+// UUIDv7 leaves hold seq: its low 62 bits in the low 6 bits of byte 8 and
+// bytes 9-15, its top 2 in byte 7. So two rows of one millisecond never
+// share an id.
+func FromSeq[E Entity](seq int64, at time.Time) Of[E] {
+	if ms := at.UnixMilli(); ms < 0 || ms > maxMillis {
+		at = time.UnixMilli(0)
+	}
+	u := uint64(seq)
+	var random [10]byte
+	for i := 0; i < 7; i++ {
+		random[9-i] = byte(u >> (8 * i))
+	}
+	random[2] = byte(u>>56) & 0x3f
+	random[1] = byte(u >> 62)
+	return Of[E](fmt.Sprintf("qid::%s:%s", entityName[E](), newUUIDv7(at, random)))
+}

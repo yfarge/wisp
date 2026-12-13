@@ -254,6 +254,55 @@ func (q *Queries) InsertStatus(ctx context.Context, arg InsertStatusParams) erro
 	return err
 }
 
+const lastChangeOfAgent = `-- name: LastChangeOfAgent :one
+SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history WHERE agent_id = ?1
+`
+
+// When an owner's status last changed, empty for never: a None change
+// deletes its status row, and a change older than it must not bring one
+// back.
+func (q *Queries) LastChangeOfAgent(ctx context.Context, agentID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastChangeOfAgent, agentID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const lastChangeOfPane = `-- name: LastChangeOfPane :one
+SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history
+WHERE pane_id = ?1
+  AND NOT (COALESCE(to_status, '') = '' AND origin = 'check')
+`
+
+// When a status in a pane was last set, whoever held it; empty for never.
+// The check's change to none, which it writes when it finds Claude gone,
+// doesn't count: it is as of its own pass, and a SessionStart that ran
+// after Claude was listed would look late. A hook's change to none (its
+// SessionEnd) counts.
+func (q *Queries) LastChangeOfPane(ctx context.Context, paneID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastChangeOfPane, paneID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const lastChangeOfRun = `-- name: LastChangeOfRun :one
+SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history
+WHERE setup_run_id = ?1 AND pane_id = ?2
+`
+
+type LastChangeOfRunParams struct {
+	SetupRunID sql.NullInt64
+	PaneID     sql.NullString
+}
+
+func (q *Queries) LastChangeOfRun(ctx context.Context, arg LastChangeOfRunParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastChangeOfRun, arg.SetupRunID, arg.PaneID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const lastUsed = `-- name: LastUsed :one
 SELECT at FROM status_history WHERE pane_id = ?1 AND origin IN (?2, ?3)
 ORDER BY at DESC LIMIT 1

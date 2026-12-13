@@ -21,7 +21,7 @@ WHERE excluded.status_since > pending_notification.status_since;
 DELETE FROM pending_notification WHERE pane_id = sqlc.arg(pane_id);
 
 -- Claims the rows due by now: one statement deletes them and returns them,
--- so two wakers at once never both get a row.
+-- so two passes at once never both get a row.
 -- name: ClaimDue :many
 DELETE FROM pending_notification WHERE due_at <= sqlc.arg(now)
 RETURNING agent_id, setup_run_id, pane_id, status_since, due_at;

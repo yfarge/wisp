@@ -1,4 +1,4 @@
-package taskhook
+package permissions
 
 import (
 	"encoding/json"

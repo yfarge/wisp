@@ -1,9 +1,13 @@
 package status
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +15,7 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
@@ -891,5 +896,336 @@ func TestPaneCarriesItsLatestAgent(t *testing.T) {
 	}
 	if p, err := ByTmuxPane(f.st, "%1"); err != nil || p.AgentID != a {
 		t.Errorf("ByTmuxPane(%%1) = %+v, %v; want agent %s", p, err, a)
+	}
+}
+
+// statusChanged reads the status.changed events in seq order.
+func (f *fixture) statusChanged(t *testing.T) []log.Envelope {
+	t.Helper()
+	all, err := log.After(f.st.DB, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []log.Envelope
+	for _, e := range all {
+		if e.Type == Changed {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// setAt reports a status from the pane's agent with the hook's time.
+func (f *fixture) setAt(t *testing.T, id pane.ID, s Status, at time.Time) bool {
+	t.Helper()
+	applied, err := Set(f.st, Change{PaneID: id, Status: s, Agent: "claude", Source: SourceHook, At: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return applied
+}
+
+func (f *fixture) count(t *testing.T, table string) int {
+	t.Helper()
+	var n int
+	if err := f.st.DB.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A hook that arrives late, from the spool, says what was true before the
+// status the pane has now. It changes nothing: not the status, not the
+// pane's place, and it records no event.
+func TestAnOlderHookNeverOverwritesANewerStatus(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	if !f.setAt(t, p1, Working, at) {
+		t.Fatal("working at t didn't apply")
+	}
+	applied, err := Set(f.st, Change{PaneID: p1, TmuxPane: "%7", Window: "@7", Status: Done, Agent: "claude",
+		Source: SourceHook, Notify: true, At: at.Add(-time.Second)})
+	if err != nil || applied {
+		t.Errorf("done at t-1s: Set = %v, %v; want not applied, no error", applied, err)
+	}
+
+	p, err := Get(f.st, p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != Working || !p.StatusSince.Equal(at) {
+		t.Errorf("status = %q since %v, want working since %v", p.Status, p.StatusSince, at)
+	}
+	if p.TmuxPane != "%1" || p.Window != "@1" {
+		t.Errorf("place = %s %s, want %%1 @1: an older change moves nothing", p.TmuxPane, p.Window)
+	}
+	if got := f.statusChanged(t); len(got) != 1 {
+		t.Errorf("status.changed events = %d, want only working's", len(got))
+	}
+	if n := f.count(t, "status_history"); n != 1 {
+		t.Errorf("status_history rows = %d, want 1", n)
+	}
+	if n := f.count(t, "pending_notification"); n != 0 {
+		t.Errorf("pending_notification rows = %d, want 0", n)
+	}
+}
+
+// Two hooks in one millisecond keep their order of arrival: a change as
+// old as the status applies.
+func TestASameTimeChangeApplies(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	f.setAt(t, p1, Working, at)
+	if !f.setAt(t, p1, Done, at) {
+		t.Error("done at the same time as working didn't apply")
+	}
+	if p, _ := Get(f.st, p1); p.Status != Done {
+		t.Errorf("status = %q, want done", p.Status)
+	}
+	if got := f.statusChanged(t); len(got) != 2 {
+		t.Errorf("status.changed events = %d, want 2", len(got))
+	}
+}
+
+// A status's since, its history row and its event all carry the time the
+// change happened, not the time it was applied. A change with no time is
+// stamped now.
+func TestSinceIsTheChangesTime(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC) // before now, so the change stamped now is newer
+
+	f.setAt(t, p1, Working, at)
+	if p, _ := Get(f.st, p1); !p.StatusSince.Equal(at) {
+		t.Errorf("since = %v, want %v", p.StatusSince, at)
+	}
+	if ev := f.events(t, p1); len(ev) != 1 || !ev[0].At.Equal(at) {
+		t.Errorf("history = %+v, want one row at %v", ev, at)
+	}
+	if got := f.statusChanged(t); len(got) != 1 || !got[0].ProducedAt.Equal(at) {
+		t.Errorf("status.changed = %+v, want one produced at %v", got, at)
+	}
+
+	before := time.Now()
+	f.setAt(t, p1, Done, time.Time{})
+	if p, _ := Get(f.st, p1); p.StatusSince.Before(before) {
+		t.Errorf("with no time, since = %v, want now (not before %v)", p.StatusSince, before)
+	}
+}
+
+func TestAChangeRecordsStatusChanged(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	a := f.start(t, p1, agent.SourceHook)
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	f.setAt(t, p1, Working, at)
+	if _, err := Set(f.st, Change{PaneID: p1, Status: NeedsYou, Reason: ReasonApproval, Agent: "claude", Source: SourceHook,
+		Notify: true, At: at.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := Set(f.st, Change{PaneID: p1, Status: NeedsYou, Reason: ReasonApproval, Agent: "claude",
+		Source: SourceHook, At: at.Add(2 * time.Second)}); err != nil || applied { // the same status: no event
+		t.Fatalf("the same status again: Set = %v, %v", applied, err)
+	}
+	if _, err := Seen(f.st, p1); err != nil { // needs you stays: no change
+		t.Fatal(err)
+	}
+
+	got := f.statusChanged(t)
+	if len(got) != 2 {
+		t.Fatalf("status.changed events = %d, want 2: %+v", len(got), got)
+	}
+	payload := func(e log.Envelope) map[string]any {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal(e.Payload, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	first := map[string]any{"pane_id": string(p1), "agent_id": a, "from": "", "to": "working", "reason": "",
+		"source": "hook", "notify": false}
+	if m := payload(got[0]); !reflect.DeepEqual(m, first) {
+		t.Errorf("first payload = %v, want %v", m, first)
+	}
+	second := map[string]any{"pane_id": string(p1), "agent_id": a, "from": "working", "to": "needs_you",
+		"reason": "approval", "source": "hook", "notify": true}
+	if m := payload(got[1]); !reflect.DeepEqual(m, second) {
+		t.Errorf("second payload = %v, want %v", m, second)
+	}
+	if got[1].PartitionKey != a {
+		t.Errorf("partition key = %q, want the agent's id %q", got[1].PartitionKey, a)
+	}
+	if !got[1].ProducedAt.Equal(at.Add(time.Second)) {
+		t.Errorf("produced at %v, want %v", got[1].ProducedAt, at.Add(time.Second))
+	}
+	if want := (log.Source{Kind: "agent", AgentID: a, Pane: string(p1)}); got[1].Source != want {
+		t.Errorf("source = %+v, want %+v", got[1].Source, want)
+	}
+
+	// A setup run's status is keyed by the run.
+	s1 := paneQid(t, "s1")
+	f.register(t, s1, "%2", "@2")
+	run := f.setupRun(t, s1)
+	if _, err := Set(f.st, Change{PaneID: s1, Status: NeedsYou, Reason: ReasonSetupFailed, Agent: "setup",
+		Source: SourceSetup, SetupRunID: run, Notify: true}); err != nil {
+		t.Fatal(err)
+	}
+	got = f.statusChanged(t)
+	if len(got) != 3 {
+		t.Fatalf("status.changed events = %d, want 3", len(got))
+	}
+	setup := map[string]any{"pane_id": string(s1), "setup_run_id": float64(run), "from": "", "to": "needs_you",
+		"reason": "setup failed", "source": "setup", "notify": true}
+	if m := payload(got[2]); !reflect.DeepEqual(m, setup) {
+		t.Errorf("setup payload = %v, want %v", m, setup)
+	}
+	if want := strconv.FormatInt(run, 10); got[2].PartitionKey != want {
+		t.Errorf("setup partition key = %q, want the run's id %q", got[2].PartitionKey, want)
+	}
+	if want := (log.Source{Kind: "system", Pane: string(s1)}); got[2].Source != want {
+		t.Errorf("setup source = %+v, want %+v", got[2].Source, want)
+	}
+}
+
+// The event goes with the change: a change that fails to commit records
+// none, and one that commits records exactly one.
+func TestAStatusAndItsEventCommitTogether(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+	if _, err := f.st.DB.Exec(`CREATE TRIGGER no_history BEFORE INSERT ON status_history BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Set(f.st, Change{PaneID: p1, Status: Working, Agent: "claude", Source: SourceHook}); err == nil {
+		t.Fatal("Set succeeded with status_history refusing rows")
+	}
+	if got := f.statusChanged(t); len(got) != 0 {
+		t.Errorf("status.changed events = %d after a failed change, want 0", len(got))
+	}
+}
+
+// A None change deletes the status row, so nothing stored holds its time.
+// A change older than it still doesn't bring a status back: the owner's
+// last change in the history is newer.
+func TestALateChangeAfterNoneBringsNoStatusBack(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	f.setAt(t, p1, Working, at)
+	if !f.setAt(t, p1, None, at.Add(2*time.Second)) {
+		t.Fatal("none at t+2s didn't apply")
+	}
+	if f.setAt(t, p1, Working, at.Add(time.Second)) {
+		t.Error("working at t+1s, after none at t+2s, applied")
+	}
+	if p, _ := Get(f.st, p1); p.Status != None {
+		t.Errorf("status = %q, want none", p.Status)
+	}
+	if f.setAt(t, p1, Working, at.Add(3*time.Second)); func() bool { p, _ := Get(f.st, p1); return p.Status != Working }() {
+		t.Error("working at t+3s, after none at t+2s, didn't apply")
+	}
+}
+
+// A change with no time is a local write, as of now: it always applies,
+// even when the stored since is ahead of this machine's clock (the clock
+// stepped back, or a hook's was ahead).
+func TestAChangeWithNoTimeAlwaysApplies(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+	ahead := time.Now().Add(time.Hour)
+
+	f.setAt(t, p1, Working, ahead)
+	if !f.setAt(t, p1, Done, time.Time{}) {
+		t.Error("a change with no time, behind a since ahead of the clock, didn't apply")
+	}
+	if p, _ := Get(f.st, p1); p.Status != Done {
+		t.Errorf("status = %q, want done", p.Status)
+	}
+}
+
+// SetIn is Set inside the caller's transaction: it commits nothing, and
+// what it writes goes with the transaction.
+func TestSetInWritesInTheCallersTransaction(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+
+	tx, err := f.st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := SetIn(tx, Change{PaneID: p1, Status: Working, Agent: "claude", Source: SourceHook}); err != nil || !changed {
+		t.Fatalf("SetIn = %v, %v", changed, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, p1); p.Status != None {
+		t.Errorf("after a rollback, status = %q, want none", p.Status)
+	}
+	if n := f.count(t, "event"); n != 0 {
+		t.Errorf("after a rollback, %d events, want none", n)
+	}
+}
+
+// A change that says who made it records that as its event's source: a
+// hook's envelope names its agent's task as well as its pane.
+func TestAChangeRecordsWhoItSaysMadeIt(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	id := f.start(t, p1, agent.SourceHook)
+	by := log.Source{Kind: "agent", TaskID: string(f.ws.TaskID), Task: "feat", Pane: string(p1)}
+	if _, err := Set(f.st, Change{PaneID: p1, Status: Working, Agent: "claude", Source: SourceHook, By: &by}); err != nil {
+		t.Fatal(err)
+	}
+	got := f.statusChanged(t)
+	if len(got) != 1 {
+		t.Fatalf("status.changed events = %d, want 1", len(got))
+	}
+	want := by
+	want.AgentID = id // the status's owner, filled in
+	if got[0].Source != want {
+		t.Errorf("source = %+v, want %+v", got[0].Source, want)
+	}
+}
+
+// The status bar's text: each session's icon, a count when more than one
+// pane waits, and at most five sessions, then how many more.
+func TestLineRendersTheQueue(t *testing.T) {
+	if got := Line(nil); got != "" {
+		t.Errorf("empty queue = %q, want nothing", got)
+	}
+	q := []Entry{{Session: "a", Status: NeedsYou, Count: 2}, {Session: "b", Status: Done, Count: 1}}
+	want := Icon(NeedsYou, "") + "#[fg=colour245]2#[default] a  " + Icon(Done, "") + " b  "
+	if got := Line(q); got != want {
+		t.Errorf("Line = %q, want %q", got, want)
+	}
+	var seven []Entry
+	for _, s := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		seven = append(seven, Entry{Session: s, Status: Done, Count: 1})
+	}
+	if got := Line(seven); !strings.HasSuffix(got, Icon(Done, "")+" e  #[dim]+2#[default]  ") || strings.Contains(got, " f") {
+		t.Errorf("Line of seven = %q, want five and +2", got)
 	}
 }

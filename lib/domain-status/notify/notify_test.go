@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,8 @@ import (
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-platform-events/consumer"
+	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-notification/channel"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
@@ -22,23 +25,25 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// recorder is a channel that keeps every note it's given.
-type recorder struct {
-	mu    sync.Mutex
-	notes []channel.Note
-}
-
-func (r *recorder) Deliver(n channel.Note) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.notes = append(r.notes, n)
-	return nil
-}
-
-func (r *recorder) got() []channel.Note {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]channel.Note(nil), r.notes...)
+// requested is every note notification.requested asked for, in order.
+func (f *fixture) requested(t *testing.T) []channel.Note {
+	t.Helper()
+	evs, err := log.After(f.st.DB, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []channel.Note
+	for _, e := range evs {
+		if e.Type != channel.Requested {
+			continue
+		}
+		n, err := channel.NoteOf(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 // lookAt is a Look for a pane in the session named session, which you are
@@ -51,15 +56,17 @@ type fixture struct {
 	path string
 	st   *sqlite.Store
 	ws   *task.Worktree
-	rec  *recorder
-	r    *channel.Requests
+	disp *consumer.Dispatcher // runs the status/notify consumer alone
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{path: filepath.Join(t.TempDir(), "ws.db"), rec: &recorder{}}
+	f := &fixture{path: filepath.Join(t.TempDir(), "ws.db")}
 	f.st = f.open(t)
-	f.r = channel.New(f.rec)
+	f.disp = consumer.NewDispatcher(f.st, []consumer.Consumer{Consumer()}, nil, func(format string, args ...any) { t.Errorf(format, args...) })
+	if err := f.disp.PlaceNew(); err != nil {
+		t.Fatal(err)
+	}
 	f.ws = &task.Worktree{Name: "feat", Repo: "github.com/acme/backend", RepoName: "backend", Path: t.TempDir()}
 	tasktest.MustAddOldLayout(t, f.st, f.ws)
 	if _, err := session.Create(f.st.DB, f.ws.TaskID.Qid(), f.ws.Qualified()); err != nil {
@@ -96,7 +103,7 @@ func (f *fixture) say(t *testing.T, id pane.ID, s status.Status, reason string) 
 	if _, err := agent.Start(f.st, id, f.ws.TaskID.Qid(), "claude", agent.SourceHook, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := status.Set(f.st, status.Change{PaneID: id, Status: s, Reason: reason, Agent: "claude", Source: status.SourceHook}); err != nil {
+	if _, err := status.Set(f.st, status.Change{PaneID: id, Status: s, Reason: reason, Agent: "claude", Source: status.SourceHook, Notify: true}); err != nil {
 		t.Fatal(err)
 	}
 	return f.since(t, id)
@@ -111,16 +118,19 @@ func (f *fixture) since(t *testing.T, id pane.ID) time.Time {
 	return p.StatusSince
 }
 
-func (f *fixture) schedule(t *testing.T, id pane.ID) {
+// schedule runs the status/notify consumer over the status changes since
+// it last ran: it schedules the notes they owe.
+func (f *fixture) schedule(t *testing.T) {
 	t.Helper()
-	if err := Schedule(f.st, id); err != nil {
-		t.Fatal(err)
+	f.disp.Pass(context.Background())
+	if got := f.disp.Failing(); len(got) != 0 {
+		t.Fatalf("the consumer is failing: %+v", got)
 	}
 }
 
 func (f *fixture) deliver(t *testing.T, now time.Time, look Look) {
 	t.Helper()
-	if err := Deliver(f.st, now, look, f.r); err != nil {
+	if _, err := Deliver(f.st, now, look); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -174,7 +184,7 @@ func (f *fixture) wantNothingPending(t *testing.T) {
 
 func (f *fixture) wantNoNotes(t *testing.T) {
 	t.Helper()
-	if got := f.rec.got(); len(got) != 0 {
+	if got := f.requested(t); len(got) != 0 {
 		t.Errorf("notes = %+v, want none", got)
 	}
 }
@@ -186,7 +196,7 @@ func TestDeliverWaitsTwoSeconds(t *testing.T) {
 	if err := conversation.New(f.st, id, agent.Info{SessionID: "c1", Title: "Fix login"}); err != nil {
 		t.Fatal(err)
 	}
-	f.schedule(t, id)
+	f.schedule(t)
 
 	f.deliver(t, since.Add(1900*time.Millisecond), lookAt("feat", false))
 	f.wantNoNotes(t)
@@ -194,7 +204,7 @@ func TestDeliverWaitsTwoSeconds(t *testing.T) {
 
 	f.deliver(t, since.Add(2*time.Second), lookAt("feat", false))
 	want := []channel.Note{{Title: "feat", Message: "needs you (approval) · Fix login", Mood: "needs-you", Pane: "%3"}}
-	if got := f.rec.got(); !reflect.DeepEqual(got, want) {
+	if got := f.requested(t); !reflect.DeepEqual(got, want) {
 		t.Errorf("notes = %+v, want %+v", got, want)
 	}
 	f.wantNothingPending(t)
@@ -204,10 +214,10 @@ func TestANewerStatusDropsIt(t *testing.T) {
 	f := newFixture(t)
 	id := f.pane(t, 1, "%3")
 	since := f.say(t, id, status.NeedsYou, status.ReasonApproval)
-	f.schedule(t, id)
+	f.schedule(t)
 	f.mustBePending(t)
 	f.say(t, id, status.Working, "") // in the real flow, a second later
-	f.schedule(t, id)
+	f.schedule(t)
 
 	f.deliver(t, since.Add(2*time.Second), lookAt("feat", false))
 	f.wantNoNotes(t)
@@ -239,7 +249,7 @@ func TestTwoDeliversRequestOnce(t *testing.T) {
 	f := newFixture(t)
 	id := f.pane(t, 1, "%3")
 	since := f.say(t, id, status.Done, "")
-	f.schedule(t, id)
+	f.schedule(t)
 	f.mustBePending(t)
 
 	stores := []*sqlite.Store{f.open(t), f.open(t)}
@@ -251,7 +261,8 @@ func TestTwoDeliversRequestOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			errs <- Deliver(st, since.Add(2*time.Second), lookAt("feat", false), f.r)
+			_, err := Deliver(st, since.Add(2*time.Second), lookAt("feat", false))
+			errs <- err
 		}()
 	}
 	close(start)
@@ -262,7 +273,7 @@ func TestTwoDeliversRequestOnce(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if got := f.rec.got(); len(got) != 1 {
+	if got := f.requested(t); len(got) != 1 {
 		t.Errorf("notes = %+v, want exactly one", got)
 	}
 }
@@ -271,7 +282,7 @@ func TestFocusDropsIt(t *testing.T) {
 	f := newFixture(t)
 	id := f.pane(t, 1, "%3")
 	since := f.say(t, id, status.NeedsYou, status.ReasonQuestion)
-	f.schedule(t, id)
+	f.schedule(t)
 	f.mustBePending(t)
 
 	if err := Drop(f.st, id); err != nil {
@@ -286,7 +297,7 @@ func TestLookingAtThePaneDropsIt(t *testing.T) {
 	f := newFixture(t)
 	id := f.pane(t, 1, "%3")
 	since := f.say(t, id, status.Done, "")
-	f.schedule(t, id)
+	f.schedule(t)
 	f.mustBePending(t)
 
 	f.deliver(t, since.Add(2*time.Second), lookAt("feat", true))
@@ -298,7 +309,7 @@ func TestAGonePaneIsntNotified(t *testing.T) {
 	f := newFixture(t)
 	id := f.pane(t, 1, "%3")
 	since := f.say(t, id, status.Done, "")
-	f.schedule(t, id)
+	f.schedule(t)
 	f.mustBePending(t)
 	if err := pane.Forget(f.st, id); err != nil { // tmux lost it
 		t.Fatal(err)
@@ -317,7 +328,7 @@ func TestALateRowIsDroppedUndelivered(t *testing.T) {
 	f := newFixture(t)
 	id := f.pane(t, 1, "%3")
 	since := f.say(t, id, status.Done, "")
-	f.schedule(t, id)
+	f.schedule(t)
 	f.mustBePending(t)
 
 	due := since.Add(Delay)
@@ -347,11 +358,11 @@ func TestAFailedSetupIsNotifiedByItsRun(t *testing.T) {
 	id := f.pane(t, 1, "%3")
 	run := f.setupRun(t, id)
 	if _, err := status.Set(f.st, status.Change{PaneID: id, Status: status.NeedsYou, Reason: status.ReasonSetupFailed,
-		Agent: "setup", Source: status.SourceSetup, SetupRunID: run}); err != nil {
+		Agent: "setup", Source: status.SourceSetup, SetupRunID: run, Notify: true}); err != nil {
 		t.Fatal(err)
 	}
 	since := f.since(t, id)
-	f.schedule(t, id)
+	f.schedule(t)
 
 	row := f.mustBePending(t)
 	if row.agentID.Valid || !row.runID.Valid || row.runID.Int64 != run {
@@ -360,22 +371,50 @@ func TestAFailedSetupIsNotifiedByItsRun(t *testing.T) {
 
 	f.deliver(t, since.Add(Delay), lookAt("feat", false))
 	want := []channel.Note{{Title: "feat", Message: "needs you (setup failed)", Mood: "failed", Pane: "%3"}}
-	if got := f.rec.got(); !reflect.DeepEqual(got, want) {
+	if got := f.requested(t); !reflect.DeepEqual(got, want) {
 		t.Errorf("notes = %+v, want %+v", got, want)
 	}
 }
 
-func TestScheduleIgnoresWorkingAndIdle(t *testing.T) {
+func TestOnlyANeedsYouOrDoneThatAsksIsScheduled(t *testing.T) {
 	f := newFixture(t)
 	id := f.pane(t, 1, "%3")
 	for _, s := range []status.Status{status.Working, status.Idle} {
 		f.say(t, id, s, "")
-		f.schedule(t, id)
+		f.schedule(t)
 		f.wantNothingPending(t)
 	}
+	// A needs you that doesn't ask (the check's first sight of an agent).
+	if _, err := status.Set(f.st, status.Change{PaneID: id, Status: status.NeedsYou, Reason: status.ReasonQuestion, Agent: "claude", Source: status.SourceCheck}); err != nil {
+		t.Fatal(err)
+	}
+	f.schedule(t)
+	f.wantNothingPending(t)
 	f.say(t, id, status.NeedsYou, status.ReasonApproval)
-	f.schedule(t, id)
+	f.schedule(t)
 	f.mustBePending(t)
+}
+
+// Only the consumer schedules: a status change schedules nothing itself,
+// and the consumer schedules each change's note once, at the change's
+// since, however often it runs (F11).
+func TestANoteIsScheduledOnce(t *testing.T) {
+	f := newFixture(t)
+	id := f.pane(t, 1, "%3")
+	since := f.say(t, id, status.Done, "")
+	f.wantNothingPending(t)
+	f.schedule(t)
+	f.schedule(t)
+	row := f.mustBePending(t)
+	if row.since != sqlite.Stamp(since) || row.due != sqlite.Stamp(since.Add(Delay)) {
+		t.Errorf("row = %+v, want since %s, due %s", row, sqlite.Stamp(since), sqlite.Stamp(since.Add(Delay)))
+	}
+	f.deliver(t, since.Add(Delay), lookAt("feat", false))
+	f.schedule(t)
+	f.deliver(t, since.Add(2*Delay), lookAt("feat", false))
+	if got := f.requested(t); len(got) != 1 {
+		t.Errorf("notes = %+v, want exactly one", got)
+	}
 }
 
 func TestMood(t *testing.T) {
@@ -460,8 +499,7 @@ func TestDropLeavesAnotherPanesRow(t *testing.T) {
 	b := f.pane(t, 2, "%4")
 	f.say(t, a, status.Done, "")
 	f.say(t, b, status.Done, "")
-	f.schedule(t, a)
-	f.schedule(t, b)
+	f.schedule(t)
 	if rows := f.pending(t); len(rows) != 2 {
 		t.Fatalf("pending rows = %+v, want two", rows)
 	}
@@ -478,12 +516,12 @@ func TestARowWithAnUnreadableDueTimeIsReportedNotNotified(t *testing.T) {
 	f := newFixture(t)
 	id := f.pane(t, 1, "%3")
 	since := f.say(t, id, status.Done, "")
-	f.schedule(t, id)
+	f.schedule(t)
 	if _, err := f.st.DB.Exec(`UPDATE pending_notification SET due_at = '0 soon'`); err != nil {
 		t.Fatal(err)
 	}
 
-	err := Deliver(f.st, since.Add(2*time.Second), lookAt("feat", false), f.r)
+	_, err := Deliver(f.st, since.Add(2*time.Second), lookAt("feat", false))
 	if err == nil || !strings.Contains(err.Error(), "0 soon") {
 		t.Errorf("Deliver error = %v, want one naming the due time %q", err, "0 soon")
 	}
