@@ -30,16 +30,16 @@ var commandClass = map[string]string{
 	"setup":   scoped, // --run too, by the run's task
 	"about":   scoped,
 	"done":    scoped,
-	// wisp starts it, once it has checked the run, without CLAUDECODE;
-	// an agent may not run it itself.
+	// wisp starts it, once it has checked the run, without an agent's
+	// variables; an agent may not run it itself.
 	"_run": userOnly,
 	// list and show read; an agent may resume or cancel only its own
 	// task's runs, and never abandon one.
 	"workflow": scoped,
 
 	"migrate":       userOnly,
-	"pick":          userOnly, // prefix + s runs it as you (--serve drops CLAUDECODE)
-	"jump":          userOnly, // prefix + N runs it as you (env -u CLAUDECODE)
+	"pick":          userOnly, // prefix + s runs it as you (--serve drops actor.AgentVars)
+	"jump":          userOnly, // prefix + N runs it as you (env -u each of actor.AgentVars)
 	"db":            userOnly,
 	"import":        userOnly,
 	"install-hooks": userOnly,
@@ -60,7 +60,7 @@ var commandClass = map[string]string{
 	// checks.
 	"prune": open,
 	// It only empties the trash a checked add or remove filled; add and
-	// remove start it, an agent's add with CLAUDECODE.
+	// remove start it, an agent's add as that agent.
 	"_purge": open,
 	// It writes only wisp's own fixed hooks and keys, again and again;
 	// refusing it would break tmux starting on a server started under
@@ -79,6 +79,10 @@ var commandClass = map[string]string{
 	// launchd runs it; it opens no database and answers only health and
 	// version.
 	"_daemon": open,
+	// It only runs a command, with a token when wispd gives one; wispd
+	// refuses an agent the token (agent/start), and the command runs
+	// without one.
+	"agent": open,
 }
 
 // mainCommands reads the switch in main.go's run: each command name and
@@ -160,6 +164,9 @@ func calls(t *testing.T) map[string][]string {
 					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "policycheck" && fun.Sel.Name == "Check" {
 						out[fn.Name.Name] = append(out[fn.Name.Name], "policycheck.Check")
 					}
+					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "policycheck" && fun.Sel.Name == "CheckActor" {
+						out[fn.Name.Name] = append(out[fn.Name.Name], "policycheck.CheckActor")
+					}
 				}
 				return true
 			})
@@ -197,11 +204,11 @@ func TestEveryCommandHasAClass(t *testing.T) {
 			t.Errorf("wisp %s has no class in commandClass: read, scoped, user only or open", name)
 			continue
 		}
-		checks := run != "" && reaches(graph, run, "refuseAgent", "refuseAgentDaemon", "policycheck.Check")
+		checks := run != "" && reaches(graph, run, "refuseAgent", "policycheck.Check", "policycheck.CheckActor")
 		switch class {
 		case scoped, userOnly:
 			if !checks {
-				t.Errorf("wisp %s is %s, but %s never asks the policy (refuseAgent or policycheck.Check)", name, class, run)
+				t.Errorf("wisp %s is %s, but %s never asks the policy (refuseAgent, policycheck.Check or policycheck.CheckActor)", name, class, run)
 			}
 		case read, open:
 			if checks {

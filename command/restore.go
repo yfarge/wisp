@@ -38,22 +38,10 @@ const agentBatch = 4
 // shells are the programs a pane runs when nothing is in front.
 var shells = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true, "-zsh": true, "-bash": true}
 
-// processes lists every process with its parent, state and arguments.
+// processes lists every process with its parent, state and arguments:
+// none when ps fails.
 func processes() []snapshot.Proc {
-	out, err := process.TableWithArgs()
-	if err != nil {
-		return nil
-	}
-	var procs []snapshot.Proc
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 {
-			continue
-		}
-		pid, _ := strconv.Atoi(f[0])
-		ppid, _ := strconv.Atoi(f[1])
-		procs = append(procs, snapshot.Proc{PID: pid, PPID: ppid, Stat: f[2], Args: strings.Join(f[3:], " ")})
-	}
+	procs, _ := snapshot.Procs()
 	return procs
 }
 
@@ -568,15 +556,16 @@ func rebuild(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, num
 	return starts, nil
 }
 
-// startAgents starts agents agentBatch at a time. Each resumed one (marked
+// startAgents starts agents agentBatch at a time, typing each one's line
+// (agentLine) into its pane with send. Each resumed one (marked
 // tried by rebuild) is watched: if it exits within a few seconds, the pane gets
 // a fresh agent and the record is marked failed, so a crash never loops.
-func startAgents(st *sqlite.Store, starts []agentStart, sum *summary) {
+func startAgents(starts []agentStart, sum *summary, send func(tmuxPane, line string) error) {
 	for i, s := range starts {
 		if i > 0 && i%agentBatch == 0 {
 			time.Sleep(2 * time.Second)
 		}
-		if err := runIn(s.tmuxPane, s.plan.Command); err != nil {
+		if err := send(s.tmuxPane, agentLine(s.plan.Command)); err != nil {
 			sum.problems = append(sum.problems, fmt.Sprintf("starting the agent in %s: %v", s.tmuxPane, err))
 			continue
 		}
@@ -625,7 +614,7 @@ func markResumeFailed(st *sqlite.Store, arg, tmuxPane, fresh string) {
 	}
 	logErr("marking the restore failed", agent.MarkRestore(st, pane.ID(paneID), agent.RestoreFailed))
 	if fresh != "" {
-		logErr("starting a fresh agent", runIn(tmuxPane, fresh))
+		logErr("starting a fresh agent", runIn(tmuxPane, agentLine(fresh)))
 	}
 }
 
@@ -778,7 +767,7 @@ func resumeAll(noAttach bool) error {
 			sum.sessions++
 		}
 	}
-	startAgents(st, starts, &sum)
+	startAgents(starts, &sum, runIn)
 	fmt.Println("wisp:", sum)
 	if noAttach {
 		return nil

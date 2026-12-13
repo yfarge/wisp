@@ -13,7 +13,7 @@ CREATE TABLE "agent" (
   restore_state  TEXT,
   started_at     TEXT NOT NULL,
   ended_at       TEXT
-);
+, token_hash TEXT);
 
 CREATE TABLE conversation (
   agent_id TEXT NOT NULL REFERENCES agent(id) ON DELETE CASCADE, session_id TEXT NOT NULL,
@@ -164,6 +164,8 @@ CREATE TABLE "worktree" (
 CREATE UNIQUE INDEX agent_open_pane ON agent(pane_id) WHERE ended_at IS NULL;
 
 CREATE INDEX agent_pane ON agent(pane_id, ended_at);
+
+CREATE UNIQUE INDEX agent_token_hash ON agent(token_hash) WHERE token_hash IS NOT NULL;
 
 CREATE INDEX conversation_session ON conversation(session_id);
 

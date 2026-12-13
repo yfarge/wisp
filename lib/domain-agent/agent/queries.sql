@@ -26,8 +26,11 @@ WHERE pane_id = sqlc.arg(pane_id) AND ended_at IS NULL AND started_at <= sqlc.ar
 -- name: EndAgent :exec
 UPDATE agent SET ended_at = sqlc.arg(ended_at) WHERE id = sqlc.arg(id);
 
+-- A reopened agent holds no token: the one it held before it ended stays
+-- dead. wisp gives it a new one.
 -- name: ReopenAgent :exec
-UPDATE agent SET pane_id = sqlc.arg(pane_id), task_id = sqlc.arg(task_id), ended_at = NULL WHERE id = sqlc.arg(id);
+UPDATE agent SET pane_id = sqlc.arg(pane_id), task_id = sqlc.arg(task_id), ended_at = NULL, token_hash = NULL
+WHERE id = sqlc.arg(id);
 
 -- agent reads conversation's table: a join of two folders of domain-agent.
 -- conversation sits above agent.
@@ -103,5 +106,15 @@ SELECT p.id, p.session_id, p.tmux_pane, a.resume_command, a.resume_cwd, a.owner_
 FROM pane p LEFT JOIN agent a ON a.id = (SELECT l.id FROM agent l WHERE l.pane_id = p.id
   ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1)
 WHERE a.resume_command IS NOT NULL AND p.session_id = sqlc.arg(session_id);
+
+-- name: AgentByID :one
+SELECT id, task_id, pane_id, harness, ended_at IS NULL AS open, token_hash FROM agent WHERE id = sqlc.arg(id);
+
+-- name: SetTokenHash :execrows
+UPDATE agent SET token_hash = sqlc.arg(token_hash) WHERE id = sqlc.arg(id);
+
+-- name: SetFirstTokenHash :execrows
+UPDATE agent SET token_hash = sqlc.arg(token_hash)
+WHERE id = sqlc.arg(id) AND ended_at IS NULL AND token_hash IS NULL;
 
 -- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

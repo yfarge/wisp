@@ -156,6 +156,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunDaemon(rest)
 	case "doctor":
 		err = command.RunDoctor(rest)
+	case "agent":
+		err = command.RunAgent(rest)
 	case "_daemon":
 		return runDaemon(stderr, wispd.DefaultOptions)
 	case "help", "--help", "-h":
@@ -222,6 +224,7 @@ Usage:
   wisp about [<task>] "<outcome>" | --clear
   wisp done [<task>] "<reason>" | --clear
   wisp title "<name>"
+  wisp agent claude -- <command…>
   wisp pick
   wisp setup [<task>[/<repo>]]
   wisp workflow list [--all] | show <id> | resume <id> | cancel <id> [--abandon]
@@ -255,6 +258,8 @@ Commands:
   about      Set a task's one-line outcome, shown in the picker, list and info; --clear removes it
   done       Mark a task ready to remove, with why; the user removes it; --clear withdraws
   title      For an agent: name its own conversation, from the user's next message; a /rename stays
+  agent      Run an agent's command with a token of its pane's agent, which wispd starts, so wisp
+             knows the agent by it; agent windows type it. Without wispd it runs without one
   prune      List tasks untouched for 30 days; --yes asks to archive or remove each
   resume     Switch to a task, rebuilding its session from its snapshot if it
              isn't running; --all restores every session tmux lost

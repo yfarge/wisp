@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/gateway/process"
 	"wisp/lib/wire"
 )
 
@@ -53,10 +54,16 @@ func (f *daemonFixture) serveDoctorReply(t *testing.T, v wire.Version, reply fun
 // doctorNow is the clock doctor runs by.
 var doctorNow = time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 
-func runDoctor(t *testing.T, args ...string) (int, string, string) {
+func (f *daemonFixture) runDoctor(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	return runDoctorAs(t, f.self, args...)
+}
+
+// runDoctorAs runs wisp doctor as the wisp at self.
+func runDoctorAs(t *testing.T, self string, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := doctorMain(context.Background(), args, &stdout, &stderr, func() time.Time { return doctorNow })
+	code := doctorMain(context.Background(), args, &stdout, &stderr, func() time.Time { return doctorNow }, self)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -70,7 +77,7 @@ func TestDoctorReportsAHealthyDaemon(t *testing.T) {
 	f := newDaemonFixture(t, nil)
 	f.serveDoctor(t, answeringVersion(4242), wire.Doctor{Schema: 7})
 	f.loaded(f.self, 4242)
-	code, out, errOut := runDoctor(t)
+	code, out, errOut := f.runDoctor(t)
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, errOut, out)
 	}
@@ -93,7 +100,7 @@ func TestDoctorListsParkedRuns(t *testing.T) {
 		Parked:      []wire.Run{{ID: "r1", DisplayID: "r-1abc", Workflow: "add", Task: "feat-x", State: "parked", Reason: "the push was refused"}},
 		Interrupted: []wire.Run{{ID: "r2", DisplayID: "r-2def", Workflow: "remove", Task: "other", State: "interrupted"}},
 	})
-	code, out, errOut := runDoctor(t)
+	code, out, errOut := f.runDoctor(t)
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, errOut, out)
 	}
@@ -114,7 +121,7 @@ func TestDoctorListsParkedRuns(t *testing.T) {
 func TestDoctorReportsADownDaemonWithTheLogTail(t *testing.T) {
 	f := newDaemonFixture(t, nil)
 	f.writeLog(t, 25)
-	code, out, _ := runDoctor(t)
+	code, out, _ := f.runDoctor(t)
 	if code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
@@ -145,7 +152,7 @@ func TestDoctorCountsTheSpool(t *testing.T) {
 			}
 		}
 	}
-	_, out, _ := runDoctor(t)
+	_, out, _ := f.runDoctor(t)
 	if want := "spool:   3 waiting, 1 being written, 2 bad"; !strings.Contains(out, want) {
 		t.Errorf("doctor lacks %q:\n%s", want, out)
 	}
@@ -156,7 +163,7 @@ func TestDoctorSaysWhenWispIsAnotherBuild(t *testing.T) {
 	v := answeringVersion(4242)
 	v.Build = "oldbuild"
 	f.serveDoctor(t, v, wire.Doctor{})
-	code, out, errOut := runDoctor(t)
+	code, out, errOut := f.runDoctor(t)
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, errOut, out)
 	}
@@ -171,16 +178,16 @@ func TestDoctorSaysWhenWispIsAnotherBuild(t *testing.T) {
 }
 
 func TestDoctorTakesNoArguments(t *testing.T) {
-	newDaemonFixture(t, nil)
-	if code, _, errOut := runDoctor(t, "--bogus"); code != 1 || !strings.Contains(errOut, "usage: wisp doctor") {
+	f := newDaemonFixture(t, nil)
+	if code, _, errOut := f.runDoctor(t, "--bogus"); code != 1 || !strings.Contains(errOut, "usage: wisp doctor") {
 		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
 }
 
 func TestDoctorAgainstARealDaemon(t *testing.T) {
 	w := testDaemon(t)
-	w.Fake.Answer("print", loadedPrint(selfPath(), 4242), 0)
-	code, out, errOut := runDoctor(t)
+	w.Fake.Answer("print", loadedPrint(process.Self(), 4242), 0)
+	code, out, errOut := runDoctorAs(t, process.Self())
 	if code != 0 || !strings.Contains(out, "all good") {
 		t.Fatalf("exit %d: %s\n%s", code, errOut, out)
 	}
@@ -200,7 +207,7 @@ func TestDoctorPrintsTheSkewWhenWispdRefusesDoctor(t *testing.T) {
 		w.Header().Set(wire.HeaderAPI, strconv.Itoa(wire.API))
 		w.WriteHeader(http.StatusUpgradeRequired)
 	})
-	code, out, _ := runDoctor(t)
+	code, out, _ := f.runDoctor(t)
 	if code != 1 {
 		t.Errorf("exit %d, want 1", code)
 	}
@@ -222,7 +229,7 @@ func TestDoctorIsNotAllGoodWithBadSpoolEvents(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bad, "e.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, out, _ := runDoctor(t)
+	_, out, _ := f.runDoctor(t)
 	if strings.Contains(out, "all good") || !strings.Contains(out, "1 bad") {
 		t.Errorf("doctor with a bad spool event:\n%s", out)
 	}
@@ -231,7 +238,7 @@ func TestDoctorIsNotAllGoodWithBadSpoolEvents(t *testing.T) {
 func TestDoctorIsNotAllGoodWhenLaunchdDoesntHaveTheAgent(t *testing.T) {
 	f := newDaemonFixture(t, nil) // launchctl print says not loaded
 	f.serveDoctor(t, answeringVersion(4242), wire.Doctor{})
-	_, out, _ := runDoctor(t)
+	_, out, _ := f.runDoctor(t)
 	if strings.Contains(out, "all good") || !strings.Contains(out, "not loaded") {
 		t.Errorf("doctor with launchd's agent not loaded:\n%s", out)
 	}

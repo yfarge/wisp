@@ -10,6 +10,33 @@ import (
 	"database/sql"
 )
 
+const agentByID = `-- name: AgentByID :one
+SELECT id, task_id, pane_id, harness, ended_at IS NULL AS open, token_hash FROM agent WHERE id = ?1
+`
+
+type AgentByIDRow struct {
+	ID        string
+	TaskID    string
+	PaneID    sql.NullString
+	Harness   string
+	Open      bool
+	TokenHash sql.NullString
+}
+
+func (q *Queries) AgentByID(ctx context.Context, id string) (AgentByIDRow, error) {
+	row := q.db.QueryRowContext(ctx, agentByID, id)
+	var i AgentByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.TaskID,
+		&i.PaneID,
+		&i.Harness,
+		&i.Open,
+		&i.TokenHash,
+	)
+	return i, err
+}
+
 const clearResume = `-- name: ClearResume :exec
 UPDATE agent SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL, owner_started = NULL, restore_state = NULL
 WHERE id = (SELECT l.id FROM agent l WHERE l.pane_id = ?1
@@ -277,7 +304,8 @@ func (q *Queries) RecordedResumes(ctx context.Context) ([]RecordedResumesRow, er
 }
 
 const reopenAgent = `-- name: ReopenAgent :exec
-UPDATE agent SET pane_id = ?1, task_id = ?2, ended_at = NULL WHERE id = ?3
+UPDATE agent SET pane_id = ?1, task_id = ?2, ended_at = NULL, token_hash = NULL
+WHERE id = ?3
 `
 
 type ReopenAgentParams struct {
@@ -286,6 +314,8 @@ type ReopenAgentParams struct {
 	ID     string
 }
 
+// A reopened agent holds no token: the one it held before it ended stays
+// dead. wisp gives it a new one.
 func (q *Queries) ReopenAgent(ctx context.Context, arg ReopenAgentParams) error {
 	_, err := q.db.ExecContext(ctx, reopenAgent, arg.PaneID, arg.TaskID, arg.ID)
 	return err
@@ -427,6 +457,24 @@ func (q *Queries) SessionResumes(ctx context.Context, sessionID string) ([]Sessi
 	return items, nil
 }
 
+const setFirstTokenHash = `-- name: SetFirstTokenHash :execrows
+UPDATE agent SET token_hash = ?1
+WHERE id = ?2 AND ended_at IS NULL AND token_hash IS NULL
+`
+
+type SetFirstTokenHashParams struct {
+	TokenHash sql.NullString
+	ID        string
+}
+
+func (q *Queries) SetFirstTokenHash(ctx context.Context, arg SetFirstTokenHashParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setFirstTokenHash, arg.TokenHash, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setOpenResumeCwd = `-- name: SetOpenResumeCwd :exec
 UPDATE agent SET resume_cwd = ?1
 WHERE pane_id = ?2 AND ended_at IS NULL AND resume_command IS NOT NULL
@@ -479,4 +527,21 @@ type SetResumeCwdParams struct {
 func (q *Queries) SetResumeCwd(ctx context.Context, arg SetResumeCwdParams) error {
 	_, err := q.db.ExecContext(ctx, setResumeCwd, arg.ResumeCwd, arg.ID)
 	return err
+}
+
+const setTokenHash = `-- name: SetTokenHash :execrows
+UPDATE agent SET token_hash = ?1 WHERE id = ?2
+`
+
+type SetTokenHashParams struct {
+	TokenHash sql.NullString
+	ID        string
+}
+
+func (q *Queries) SetTokenHash(ctx context.Context, arg SetTokenHashParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setTokenHash, arg.TokenHash, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

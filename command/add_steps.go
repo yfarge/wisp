@@ -216,7 +216,7 @@ func resumeOld(ctx context.Context, st *sqlite.Store, cfg *config.Config, in add
 	if err != nil {
 		return true, err
 	}
-	startAgents(st, starts, &summary{})
+	startAgents(starts, &summary{}, runIn)
 	return true, nil
 }
 

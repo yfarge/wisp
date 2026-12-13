@@ -86,7 +86,7 @@ func migrateSteps(st *sqlite.Store, cfg *config.Config) migrate.Steps {
 			snap, _ := snapshot.Get(st, taskID.Qid())
 			starts, err := buildSession(st, cfg, members, snap, loadRecords(st, []string{string(taskID)}))
 			// Started even when building failed partway, as wisp resume does.
-			startAgents(st, starts, &summary{})
+			startAgents(starts, &summary{}, runIn)
 			if err != nil {
 				return err
 			}

@@ -122,3 +122,25 @@ func TestClaudeResumeFromARunningClaudesCommandLine(t *testing.T) {
 		}
 	}
 }
+
+// ResumedSession is the conversation a claude command line resumes: the
+// value of --resume or -r, "" when it starts a new one or opens the picker.
+func TestResumedSessionReadsTheResume(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"claude", "--resume", "abc", "--model", "opus"}, "abc"},
+		{[]string{"claude", "-r", "abc"}, "abc"},
+		{[]string{"claude", "--resume=abc"}, "abc"},
+		{[]string{"node", "/x/claude", "--resume", "abc"}, "abc"},
+		{[]string{"claude", "--resume", "--model", "opus"}, ""}, // the picker
+		{[]string{"claude", "--resume"}, ""},
+		{[]string{"claude", "--model", "opus"}, ""},
+		{[]string{"claude", "--session-id", "abc"}, ""}, // a new conversation, named
+	} {
+		if got := ResumedSession(c.args); got != c.want {
+			t.Errorf("ResumedSession(%q) = %q, want %q", c.args, got, c.want)
+		}
+	}
+}

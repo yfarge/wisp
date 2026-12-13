@@ -140,14 +140,64 @@ func TestWispRemindsTheAgentToNameItsConversation(t *testing.T) {
 	}
 }
 
-// wisp title is an agent's: the user names a conversation with /rename.
-func TestOnlyAnAgentInATaskNamesItsConversation(t *testing.T) {
-	s, pane := titleSandbox(t, "")
-	_ = pane
-	if out, err := s.wisp(s.home, "title", "Mine"); err == nil || !strings.Contains(out, "/rename") {
-		t.Errorf("the user ran wisp title: %v\n%s", err, out)
+// paneEnv is what tmux puts in the environment of a process in pane:
+// $TMUX, naming the sandbox's server, and $TMUX_PANE.
+func (s *sandbox) paneEnv(pane string) []string {
+	s.t.Helper()
+	return []string{"TMUX=" + s.tmux("display-message", "-p", "#{socket_path}") + ",1,0", "TMUX_PANE=" + pane}
+}
+
+// asUserIn runs wisp as you would in the pane, with its $TMUX and
+// $TMUX_PANE.
+func (s *sandbox) asUserIn(pane string, args ...string) (string, error) {
+	s.t.Helper()
+	s.startWispd()
+	cmd := exec.Command(s.bin, args...)
+	cmd.Dir = s.home
+	cmd.Env = append(append([]string{}, s.env...), s.paneEnv(pane)...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// You name your conversation as an agent does, from the pane Claude runs in.
+func TestTitleNamesYourConversation(t *testing.T) {
+	s, pane := titleSandbox(t, `{"type":"ai-title","aiTitle":"Wayfinder map"}`+"\n")
+	out, err := s.asUserIn(pane, "title", "Notification layout")
+	if err != nil || !strings.Contains(out, "next message") {
+		t.Fatalf("wisp title as the user: %v\n%s", err, out)
 	}
-	if out, err := s.asAgent(s.home, "title", "Mine"); err == nil {
-		t.Errorf("an agent outside a task's pane ran wisp title: %s", out)
+	if got := sessionTitle(t, s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`)); got != "Notification layout" {
+		t.Errorf("the next message's hook set %q", got)
+	}
+}
+
+// Outside a pane with an open agent there is no conversation to name.
+func TestTitleOutsideAnAgentsPane(t *testing.T) {
+	s, _ := titleSandbox(t, "")
+	want := "wisp title names the conversation of an agent in a wisp task's pane; this isn't one"
+	if out, err := s.wisp(s.home, "title", "Mine"); err == nil || !strings.Contains(out, want) {
+		t.Errorf("you, outside a pane: %v\n%s", err, out)
+	}
+	if out, err := s.asAgent(s.home, "title", "Mine"); err == nil || !strings.Contains(out, want) {
+		t.Errorf("an agent outside a task's pane: %v\n%s", err, out)
+	}
+	other := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", s.pane("feat", "backend:terminal"))
+	if out, err := s.asUserIn(other, "title", "Mine"); err == nil || !strings.Contains(out, want) {
+		t.Errorf("you, in a pane with no agent: %v\n%s", err, out)
+	}
+}
+
+// A pane whose open agent has no conversation yet has none to name, and
+// wisp title says that, not that the pane has no agent.
+func TestTitleBeforeTheAgentsFirstConversation(t *testing.T) {
+	s, pane := inAgentPane(t)
+	s.startWispd()
+	s.wrapped(pane, "true") // wisp agent starts the pane's agent; Claude hasn't started a conversation
+	if s.agentColumn(pane, "id") == "" {
+		t.Fatal("wisp agent started no agent in the pane")
+	}
+	want := "wisp title names the conversation of this pane's agent, which has none yet"
+	if out, err := s.asUserIn(pane, "title", "Mine"); err == nil || !strings.Contains(out, want) {
+		t.Errorf("wisp title before the agent's first conversation: %v\n%s", err, out)
 	}
 }

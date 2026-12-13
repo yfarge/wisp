@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/domain-orchestration/add"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
@@ -28,8 +30,49 @@ import (
 	"wisp/taskhook"
 )
 
-// winSpec is one window to open: its name, folder and command.
-type winSpec struct{ name, dir, cmd string }
+// winSpec is one window to open: its name, folder and command, and whether
+// it is an agent window, whose command is typed through wisp agent.
+type winSpec struct {
+	name, dir, cmd string
+	agent          bool
+}
+
+// windowLine is the line typed into a window: an agent window's command
+// goes through wisp agent (agentLine).
+func windowLine(s winSpec) string {
+	if s.agent {
+		return agentLine(s.cmd)
+	}
+	return s.cmd
+}
+
+// agentLine is the line that starts an agent with command cmd. When the
+// claude adapter recognises cmd and its first word is a program on PATH,
+// it is `wisp agent claude -- cmd`, so wispd starts the pane's agent and
+// the agent runs with its token. Any other line is typed as it is, and its
+// agent starts without a token: wisp agent runs only a program, and the
+// pane's shell must run a line that starts with a builtin or keyword
+// (exec claude), an alias or function (a claude found on no PATH), or a
+// variable (FOO=1 claude).
+func agentLine(cmd string) string {
+	f := strings.Fields(cmd)
+	if len(f) == 0 || strings.Contains(f[0], "=") || shellWords[f[0]] || !(claudeh.Adapter{}).Recognises(f) {
+		return cmd
+	}
+	if _, err := exec.LookPath(f[0]); err != nil {
+		return cmd
+	}
+	return shellQuote(process.Self()) + " agent claude -- " + cmd
+}
+
+// shellWords are the builtins and keywords that run the command after
+// them: a line starting with one is the shell's to run.
+var shellWords = map[string]bool{
+	"exec": true, "command": true, "builtin": true, "eval": true, "source": true, ".": true,
+	"time": true, "noglob": true, "nocorrect": true, "-": true,
+	"if": true, "while": true, "until": true, "for": true, "case": true, "!": true,
+	"{": true, "(": true, "[[": true, "coproc": true, "function": true,
+}
 
 // taskWindows lays out a task's session: each agent window once, at the
 // task folder, so one Claude works across the repos; every other window
@@ -38,7 +81,7 @@ func taskWindows(cfg *config.Config, members []*task.Worktree, exePath string, h
 	var out []winSpec
 	for _, win := range cfg.Windows {
 		if isAgentCommand(win.Command, cfg.Restore.Allow) {
-			out = append(out, winSpec{win.Name, members[0].Folder, win.Command})
+			out = append(out, winSpec{win.Name, members[0].Folder, win.Command, true})
 		}
 	}
 	for _, w := range members {
@@ -54,7 +97,7 @@ func repoWindows(cfg *config.Config, w *task.Worktree, exePath string, hasSetup 
 		if isAgentCommand(win.Command, cfg.Restore.Allow) {
 			continue
 		}
-		out = append(out, winSpec{w.RepoName + ":" + win.Name, w.Path, waitWrap(win, w, exePath, hasSetup)})
+		out = append(out, winSpec{w.RepoName + ":" + win.Name, w.Path, waitWrap(win, w, exePath, hasSetup), false})
 	}
 	return out
 }
@@ -106,8 +149,9 @@ func windowOwner(name string, members []*task.Worktree) (*task.Worktree, string)
 
 // openWindows opens windows in a session, creating the session with the
 // first when it isn't running. Windows are addressed by id, since names
-// like backend:server read as targets. None of them gets CLAUDECODE: what
-// runs in them isn't the agent that may have run wisp.
+// like backend:server read as targets. None of them gets an agent's
+// variables (actor.AgentVars): what runs in them isn't the agent that may
+// have run wisp.
 func openWindows(session string, id task.ID, env map[string]string, specs []winSpec) error {
 	for i, s := range specs {
 		var out string
@@ -129,7 +173,7 @@ func openWindows(session string, id task.ID, env map[string]string, specs []winS
 			return fmt.Errorf("opening %s in %s: %v", s.name, session, err)
 		}
 		if s.cmd != "" {
-			if err := runIn(out, s.cmd); err != nil {
+			if err := runIn(out, windowLine(s)); err != nil {
 				return fmt.Errorf("running %s in %s: %v", s.name, session, err)
 			}
 		}
@@ -137,9 +181,9 @@ func openWindows(session string, id task.ID, env map[string]string, specs []winS
 	return nil
 }
 
-// keepAgentOut keeps CLAUDECODE out of a new session's windows; its first
-// pane, which started before that could be done, starts again in dir if
-// it got it.
+// keepAgentOut keeps an agent's variables (actor.AgentVars) out of a new
+// session's windows; its first pane, which started before that could be
+// done, starts again in dir if it got any.
 func keepAgentOut(session, firstPane, dir string) error {
 	had, err := tmux.KeepAgentOut(session)
 	if err != nil || !had {
@@ -218,7 +262,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		return err
 	}
 	by := currentActor(st)
-	agent := isAgent()
+	agent := by.Kind == actor.Agent
 	if agent {
 		opt.NoAttach = true // an agent's add never takes over your screen
 	}

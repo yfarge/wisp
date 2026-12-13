@@ -82,6 +82,26 @@ func countValues(rest []string, v values) int {
 	return n
 }
 
+// ResumedSession is the conversation a claude command line resumes: the
+// value of its --resume or -r. It is "" for a new conversation, and for a
+// --resume with no value, which opens Claude's picker.
+func ResumedSession(args []string) string {
+	for i, a := range args {
+		name, value, hasValue := strings.Cut(a, "=")
+		if name != "--resume" && name != "-r" {
+			continue
+		}
+		if hasValue {
+			return value
+		}
+		if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			return args[i+1]
+		}
+		return ""
+	}
+	return ""
+}
+
 // WithoutResume is a resume command without its --resume, to start a new
 // conversation with the same flags.
 func WithoutResume(cmd []string) []string {

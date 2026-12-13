@@ -22,6 +22,7 @@ import (
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 )
@@ -732,5 +733,38 @@ func TestSkipLineNamesTheTaskOnce(t *testing.T) {
 		if got := skipLine("a", fmt.Errorf("%s", c.err)); got != c.want {
 			t.Errorf("skipLine(%q) = %q, want %q", c.err, got, c.want)
 		}
+	}
+}
+
+// Restore types each agent's command through wisp agent, so its agent
+// gets a token, when the claude adapter recognises it: the line is built
+// when it's typed, and the plan keeps the command as recorded. Nothing
+// here types into a pane.
+func TestStartAgentsTypesWispAgentClaude(t *testing.T) {
+	bin := claudeOnPath(t)
+	starts := []agentStart{
+		{tmuxPane: "%1", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: "claude --model opus"}, reason: "transcript gone"},
+		{tmuxPane: "%2", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: bin + " --permission-mode=auto"}},
+		{tmuxPane: "%3", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: "agentx --resume abc"}},
+	}
+	typed := map[string]string{}
+	var sum summary
+	startAgents(starts, &sum, func(pane, line string) error { typed[pane] = line; return nil })
+	wisp := shellQuote(process.Self())
+	for pane, want := range map[string]string{
+		"%1": wisp + " agent claude -- claude --model opus",
+		"%2": wisp + " agent claude -- " + bin + " --permission-mode=auto",
+		"%3": "agentx --resume abc",
+	} {
+		if typed[pane] != want {
+			t.Errorf("typed in %s: %q, want %q", pane, typed[pane], want)
+		}
+	}
+	if starts[0].plan.Command != "claude --model opus" || len(sum.fresh) != 3 {
+		t.Errorf("plan %q, %d started fresh: want the plan as recorded and 3", starts[0].plan.Command, len(sum.fresh))
+	}
+	// A resume's plan is typed the same way: the line keeps every flag.
+	if got, want := agentLine("claude --resume abc --model opus"), wisp+" agent claude -- claude --resume abc --model opus"; got != want {
+		t.Errorf("agentLine of a resume = %q, want %q", got, want)
 	}
 }

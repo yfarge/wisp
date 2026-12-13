@@ -21,6 +21,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/launchd/launchdtest"
+	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
 
@@ -35,8 +36,8 @@ type daemonFixture struct {
 	launchctl   *launchdtest.Fake
 }
 
-// newDaemonFixture sets HOME, XDG_STATE_HOME and the fake launchctl, points
-// selfPath at a wisp in the test's folder, and stubs daemonUp with up.
+// newDaemonFixture sets HOME, XDG_STATE_HOME and the fake launchctl, gives
+// the commands a wisp in the test's folder as self, and stubs daemonUp with up.
 // launchctl print says the agent isn't loaded until the test answers otherwise.
 func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire.Version, error)) *daemonFixture {
 	t.Helper()
@@ -46,13 +47,19 @@ func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire
 	f.self = filepath.Join(t.TempDir(), "bin", "wisp")
 	t.Setenv("HOME", f.home)
 	t.Setenv("XDG_STATE_HOME", f.state)
-	t.Setenv("CLAUDECODE", "")
+	t.Setenv("AI_AGENT", "")
 	t.Setenv("WISP_TMUX_SOCKET", "")
 	f.launchctl.Answer("print", "", 113)
+	// With no WISP_TMUX_SOCKET, tmux would ask the developer's server, and
+	// the parent check would find the Claude running the tests in one of
+	// its panes: who calls is decided with no pane instead.
+	oldPanes := listPanes
+	listPanes = func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }
+	forgetActor()
+	t.Cleanup(func() { listPanes = oldPanes; forgetActor() })
 
-	oldSelf, oldUp := selfPath, daemonUp
-	t.Cleanup(func() { selfPath, daemonUp = oldSelf, oldUp })
-	selfPath = func() string { return f.self }
+	oldUp := daemonUp
+	t.Cleanup(func() { daemonUp = oldUp })
 	if up != nil {
 		daemonUp = up
 	}
@@ -92,6 +99,7 @@ func thisBuild(pid int) wire.Version {
 // fails a test quickly.
 func (f *daemonFixture) reach() (reach, error) {
 	r, err := defaultReach()
+	r.launch.Self = f.self
 	r.wait = 200 * time.Millisecond
 	return r, err
 }
@@ -144,7 +152,7 @@ func down(context.Context, client.Paths) (wire.Version, error) {
 func (f *daemonFixture) run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := daemonMainWith(context.Background(), args, &stdout, &stderr, f.reach)
+	code := daemonMainWith(context.Background(), args, &stdout, &stderr, f.reach, f.self)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -274,7 +282,7 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 	f.serveVersion(t, thisBuild(4242))
 	t.Setenv("WISP_TMUX_SOCKET", "wisp-test-sock")
 	t.Setenv("TMUX_TMPDIR", "/tmux/tmpdir") // where the user's tmux keeps its sockets
-	t.Setenv("WISP_AGENT", "wisp_agent_token")
+	t.Setenv("CLAUDECODE", "1")             // alone it is still you
 	t.Setenv("CLAUDE_CONFIG_DIR", "/claude/config")
 	check := func(name, plist string) {
 		t.Helper()
@@ -288,7 +296,7 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 				t.Errorf("%s lacks %q:\n%s", name, want, plist)
 			}
 		}
-		for _, leak := range []string{"WISP_AGENT", "wisp_agent_token", "CLAUDECODE", "CLAUDE_CONFIG_DIR", "/claude/config"} {
+		for _, leak := range []string{"WISP_AGENT", "wisp_agent_token", "AI_AGENT", "claude-code", "CLAUDECODE", "CLAUDE_CONFIG_DIR", "/claude/config"} {
 			if strings.Contains(plist, leak) {
 				t.Errorf("%s carries %q:\n%s", name, leak, plist)
 			}
@@ -304,8 +312,9 @@ func TestDaemonInstallCarriesTheStateFolderPathAndTmuxSocket(t *testing.T) {
 	}
 	check("the plist", string(plist))
 
-	// An agent's environment, which only a dry run accepts.
-	t.Setenv("CLAUDECODE", "1")
+	// An agent's environment, with its token, which only a dry run accepts.
+	actAsAgent(t)
+	t.Setenv("WISP_AGENT", "wisp_agent_token")
 	code, out, errOut := f.run(t, "install", "--dry-run")
 	if code != 0 {
 		t.Fatalf("dry run: exit %d: %s", code, errOut)
@@ -323,13 +332,16 @@ func TestDaemonEnvLeavesOutWhatIsntSet(t *testing.T) {
 	}
 }
 
-func TestDaemonInstallRefusesAnAgentButNotItsDryRun(t *testing.T) {
+// The refusal's text is the policy's: daemon/install says what it is and
+// why an agent can't.
+func TestDaemonInstallRefusesAnAgentThroughThePolicy(t *testing.T) {
 	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123"}))
-	t.Setenv("CLAUDECODE", "1")
+	actAsAgent(t)
 	for _, verb := range []string{"install", "uninstall"} {
 		code, _, errOut := f.run(t, verb)
-		if code != 1 || !strings.Contains(errOut, "agents can't") {
-			t.Errorf("%s: exit %d, stderr %q; want 1 and a refusal", verb, code, errOut)
+		want := "wisp: agents can't install or remove wispd's launch agent: it changes what runs at the user's login; ask the user\n"
+		if code != 1 || !strings.Contains(errOut, want) {
+			t.Errorf("%s: exit %d, stderr %q; want 1 and %q", verb, code, errOut, want)
 		}
 	}
 	if calls := f.launchctl.Calls(); len(calls) != 0 {

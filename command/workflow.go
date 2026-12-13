@@ -245,7 +245,8 @@ func wireRun(r run.Run, alive func(run.Owner) bool) wire.Run {
 		ID: string(r.ID.Qid()), DisplayID: r.DisplayID, Workflow: r.Workflow, Version: r.Version,
 		TaskID: string(r.TaskID), Task: r.Task, State: string(r.State),
 		Reason: r.Reason, Error: r.Error, At: r.At(), OwnerPID: r.Owner.PID,
-		Caller:    wire.Caller{Kind: r.Caller.Kind, Task: r.Caller.Task, TaskID: r.Caller.TaskID, Pane: r.Caller.Pane},
+		Caller: wire.Caller{Kind: r.Caller.Kind, Task: r.Caller.Task, TaskID: r.Caller.TaskID, Pane: r.Caller.Pane,
+			AgentID: r.Caller.AgentID},
 		StartedAt: r.StartedAt, UpdatedAt: r.UpdatedAt, EndedAt: r.EndedAt,
 		Activities: []wire.Activity{},
 	}

@@ -11,6 +11,7 @@ import (
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/wire"
 )
 
 // fill sets every field of v to a distinct non-zero value, rows included.
@@ -101,5 +102,19 @@ func TestRunOfSaysInterrupted(t *testing.T) {
 	}
 	if got := RunOf(r, true).State; got != "interrupted" {
 		t.Errorf("RunOf(r, true).State = %q, want interrupted", got)
+	}
+}
+
+// A run's caller names its agent when wisp knew which agent it was.
+func TestRunOfCarriesTheCallersAgent(t *testing.T) {
+	r := run.Run{DisplayID: "r1", Workflow: "add", State: run.Running,
+		Caller: actor.Actor{Kind: actor.Agent, Task: "P", TaskID: "qid::task:p", Pane: "qid::pane:p", AgentID: "qid::agent:a"}}
+	want := wire.Caller{Kind: "agent", Task: "P", TaskID: "qid::task:p", Pane: "qid::pane:p", AgentID: "qid::agent:a"}
+	if got := RunOf(r, false).Caller; got != want {
+		t.Errorf("RunOf's caller = %+v, want %+v", got, want)
+	}
+	data, err := json.Marshal(wire.Caller{Kind: "user"})
+	if err != nil || string(data) != `{"kind":"user"}` {
+		t.Errorf("the user's caller = %s, %v; want only its kind", data, err)
 	}
 }

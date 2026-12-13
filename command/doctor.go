@@ -13,6 +13,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/launchd"
+	"wisp/lib/gateway/process"
 	"wisp/lib/wire"
 )
 
@@ -23,7 +24,7 @@ const doctorUsage = "usage: wisp doctor"
 func RunDoctor(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if doctorMain(ctx, args, os.Stdout, os.Stderr, time.Now) != 0 {
+	if doctorMain(ctx, args, os.Stdout, os.Stderr, time.Now, process.Self()) != 0 {
 		return errs.Quiet(errs.Internal)
 	}
 	return nil
@@ -32,8 +33,8 @@ func RunDoctor(args []string) error {
 // doctorMain reports wispd's build and uptime against this wisp, launchd's
 // state, the spool's counts, and the parked and interrupted runs. It uses
 // Check, which never kicks launchd, so a wispd that is down is reported and
-// not started. It returns 1 when wispd doesn't answer.
-func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer, now func() time.Time) int {
+// not started. self is the wisp the plist runs. It returns 1 when wispd doesn't answer.
+func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer, now func() time.Time, self string) int {
 	if len(args) != 0 {
 		fmt.Fprintln(stderr, doctorUsage)
 		return 1
@@ -88,7 +89,7 @@ func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer, no
 	// this wisp refuses it.
 	if skew != nil {
 		problems = true
-		fmt.Fprintf(stdout, "warning: %s; %s\n", skew.Summary(), client.SkewAdvice(st.Program, selfPath()))
+		fmt.Fprintf(stdout, "warning: %s; %s\n", skew.Summary(), client.SkewAdvice(st.Program, self))
 	}
 	var d wire.Doctor
 	if err := c.Do(ctx, readBudget, "GET", wire.PathDoctor, nil, &d); err != nil {

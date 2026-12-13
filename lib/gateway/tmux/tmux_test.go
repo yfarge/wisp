@@ -139,6 +139,11 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 	if p.ID == "" || p.PID == 0 || p.Window == "" || p.Session != "backend/p" || p.WsSession != taskID || p.WsPane != "" {
 		t.Errorf("listed pane = %+v", p)
 	}
+	// The server's socket, as $TMUX names it in the pane: pane ids repeat
+	// across servers.
+	if !filepath.IsAbs(p.Socket) || filepath.Base(p.Socket) != os.Getenv("WISP_TMUX_SOCKET") {
+		t.Errorf("listed pane's socket = %q, want the private server's", p.Socket)
+	}
 	if err := SetPaneOption(p.ID, "@ws_pane", paneID); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +151,7 @@ func TestPaneInfoReadsThePaneAndSessionIds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.WsPane != paneID || got.WsSession != taskID || got.ID != p.ID || got.Window != p.Window {
+	if got.WsPane != paneID || got.WsSession != taskID || got.ID != p.ID || got.Window != p.Window || got.Socket != p.Socket {
 		t.Errorf("PaneInfo = %+v", got)
 	}
 	if got.Looking {
@@ -460,6 +465,46 @@ func TestNoServerIsEachWayTmuxSaysNoServerAnswers(t *testing.T) {
 	} {
 		if got := noServer(c.err); got != c.want {
 			t.Errorf("%s: noServer = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// tmux runs without an agent's variables: a server it starts keeps the
+// environment it started with and hands it to every window.
+func TestTmuxRunsWithoutAnAgentsVariables(t *testing.T) {
+	got := withoutAgent([]string{"PATH=/bin", "CLAUDECODE=1", "AI_AGENT=claude-code", "WISP_AGENT=wa1.x.y", "AI_AGENT_X=1"})
+	if want := []string{"PATH=/bin", "AI_AGENT_X=1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("withoutAgent = %q, want %q", got, want)
+	}
+}
+
+// A server started under an agent hands its variables to every window:
+// KeepAgentOut says so, and stops the session's next windows getting them.
+func TestKeepAgentOutRemovesEveryAgentVariable(t *testing.T) {
+	privateServer(t)
+	for _, name := range []string{"backend/c", "backend/k"} {
+		if err := CreateSession(name, t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if had, err := KeepAgentOut("backend/c"); err != nil || had {
+		t.Fatalf("KeepAgentOut on a clean server = %v, %v; want false", had, err)
+	}
+	for _, kv := range [][2]string{{"AI_AGENT", "claude-code"}, {"WISP_AGENT", "wa1.x.y"}} {
+		if err := run("set-environment", "-g", kv[0], kv[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if had, err := KeepAgentOut("backend/k"); err != nil || !had {
+		t.Fatalf("KeepAgentOut on a server with AI_AGENT = %v, %v; want true", had, err)
+	}
+	out, err := command("show-environment", "-t", SessionTarget("backend/k")).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"CLAUDECODE", "AI_AGENT", "WISP_AGENT"} {
+		if !strings.Contains(string(out), "-"+name+"\n") {
+			t.Errorf("the session's environment doesn't remove %s:\n%s", name, out)
 		}
 	}
 }

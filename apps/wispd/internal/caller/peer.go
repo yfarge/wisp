@@ -1,7 +1,7 @@
 // Package caller gathers what wispd knows about a request's caller: the peer
 // process at the other end of the socket, the agent token it claims, and the
-// hints its headers give. It is evidence, not a verdict: nothing in 7a
-// authorizes on it.
+// hints its headers give. It is evidence, not a verdict: api's edge
+// decides who is calling from it (caller.Decide in domain-agent).
 package caller
 
 import (

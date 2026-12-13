@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,11 @@ import (
 // With WISP_GATEWAY_TEST_SELF set, this test binary stands in for wisp: it
 // prints its arguments and working folder instead of running tests.
 func TestMain(m *testing.M) {
+	if prog := os.Getenv("WISP_GATEWAY_TEST_EXEC"); prog != "" {
+		err := Exec([]string{prog, "-c", `printf '%s %s' "$$" "$EXECED"`}, append(os.Environ(), "EXECED=yes"))
+		os.Stderr.WriteString("Exec returned: " + err.Error() + "\n")
+		os.Exit(3)
+	}
 	if os.Getenv("WISP_GATEWAY_TEST_SELF") != "" {
 		wd, _ := os.Getwd()
 		os.Stdout.WriteString("args=" + strings.Join(os.Args[1:], " ") + " wd=" + wd + "\n")
@@ -105,5 +111,26 @@ func TestRunSelfAttachedSharesThisProcesssOutput(t *testing.T) {
 	b, _ := os.ReadFile(out.Name())
 	if !strings.Contains(string(b), "args=_run x wd=") || !strings.Contains(string(b), "to stderr\n") {
 		t.Errorf("wisp wrote %q, want its arguments and its stderr line", b)
+	}
+}
+
+// Exec runs a program found on PATH in this process's place, with the
+// environment given: the same pid, the new variable.
+func TestExecReplacesThisProcess(t *testing.T) {
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "WISP_GATEWAY_TEST_EXEC=sh")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if want := strconv.Itoa(cmd.Process.Pid) + " yes"; string(out) != want {
+		t.Errorf("the program printed %q, want %q: its pid, and the variable Exec set", out, want)
+	}
+}
+
+// A program that isn't there is Exec's error, and this process goes on.
+func TestExecOfAMissingProgramIsAnError(t *testing.T) {
+	if err := Exec([]string{"wisp-test-no-such-program"}, nil); err == nil || !strings.Contains(err.Error(), "wisp-test-no-such-program") {
+		t.Errorf("Exec = %v, want an error naming the program", err)
 	}
 }

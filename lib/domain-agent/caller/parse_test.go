@@ -1,11 +1,11 @@
-package wire
+package caller
 
 import (
 	"strings"
 	"testing"
 )
 
-func TestParseAgentToken(t *testing.T) {
+func TestParse(t *testing.T) {
 	secret := strings.Repeat("A", 22)
 	const a = "qid::agent:00000000-0000-7000-8000-000000000001"
 	for _, tc := range []struct {
@@ -28,7 +28,7 @@ func TestParseAgentToken(t *testing.T) {
 		// the same 16 bytes as "A", and a token has one spelling.
 		{"secret with stray trailing bits", "wa1." + a + "." + secret[:21] + "B", "", "", false},
 	} {
-		id, sec, ok := ParseAgentToken(tc.tok)
+		id, sec, ok := Parse(tc.tok)
 		if ok != tc.ok || id != tc.id || sec != tc.secret {
 			t.Errorf("%s: got (%q, %q, %v), want (%q, %q, %v)", tc.name, id, sec, ok, tc.id, tc.secret, tc.ok)
 		}
@@ -40,13 +40,13 @@ func TestParseAgentToken(t *testing.T) {
 func TestAgentTokenTakesAnAgentQid(t *testing.T) {
 	secret := strings.Repeat("A", 22)
 	const agent = "qid::agent:01a2554f-7380-7fff-bfff-ffffffffffff"
-	id, sec, ok := ParseAgentToken("wa1." + agent + "." + secret)
+	id, sec, ok := Parse("wa1." + agent + "." + secret)
 	if !ok || id != agent || sec != secret {
-		t.Errorf("ParseAgentToken = (%q, %q, %v), want (%q, %q, true)", id, sec, ok, agent, secret)
+		t.Errorf("Parse = (%q, %q, %v), want (%q, %q, true)", id, sec, ok, agent, secret)
 	}
 	for _, id := range []string{"k7wq2m3x", "qid::pane:01a2554f-7380-7fff-bfff-ffffffffffff"} {
-		if got, _, ok := ParseAgentToken("wa1." + id + "." + secret); ok {
-			t.Errorf("ParseAgentToken took %q as an agent id: %q", id, got)
+		if got, _, ok := Parse("wa1." + id + "." + secret); ok {
+			t.Errorf("Parse took %q as an agent id: %q", id, got)
 		}
 	}
 }

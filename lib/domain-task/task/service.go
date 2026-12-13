@@ -128,11 +128,11 @@ func changedMeanwhile(name string) error {
 }
 
 // addedBy is who a worktree the caller adds is added by: the user, or an
-// agent with its task and pane.
+// agent with its task, pane and id.
 func addedBy(ctx context.Context) worktree.AddedBy {
 	a, _ := actor.From(ctx)
 	if a.Kind == actor.Agent {
-		return worktree.AddedBy{Kind: a.Kind, TaskID: a.TaskID, Pane: a.Pane}
+		return worktree.AddedBy{Kind: a.Kind, TaskID: a.TaskID, Pane: a.Pane, AgentID: a.AgentID}
 	}
 	return worktree.AddedBy{Kind: a.Kind}
 }

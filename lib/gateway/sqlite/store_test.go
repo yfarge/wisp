@@ -2740,8 +2740,8 @@ func TestMigration20ConvertsTheProgressColumns(t *testing.T) {
 	}
 	defer st.Close()
 
-	if n, _ := schemaOf(t, filepath.Join(BackupDir(p), "wisp-before-20.db")); n != 19 {
-		t.Errorf("wisp-before-20.db is at migration %d, want 19", n)
+	if n, _ := schemaOf(t, preMigrationBackup(p)); n != 19 {
+		t.Errorf("the backup before migrating is at migration %d, want 19", n)
 	}
 	for _, col := range []string{"migrate_rebuild", "migrate_finish", "migrate_name"} {
 		if columnExists(st, "task", col) {
@@ -3010,4 +3010,62 @@ func TestOpenCurrentReadsWithoutTheWriteLock(t *testing.T) {
 		t.Fatalf("OpenCurrent while another holds the write lock: %v", err)
 	}
 	st.Close()
+}
+
+func TestMigration21AddsTokenHash(t *testing.T) {
+	p := testPath(t)
+	st := openAt(t, p, 20)
+	a := qidtest.ID[qid.Agent](1)
+	execAll(t, st, task17("T", "T", "08:00"), fmt.Sprintf(
+		`INSERT INTO agent (id, display_id, task_id, harness, started_at) VALUES ('%s', '%s', '%s', 'claude', '%s')`,
+		a, a.DisplayID(), id17("task", "T"), at17("08:00")))
+	st.Close()
+
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if n, _ := schemaOf(t, filepath.Join(BackupDir(p), "wisp-before-21.db")); n != 20 {
+		t.Errorf("wisp-before-21.db is at migration %d, want 20", n)
+	}
+	if !columnExists(st, "agent", "token_hash") {
+		t.Fatal("agent has no token_hash")
+	}
+	var hash sql.NullString
+	if err := st.DB.QueryRow(`SELECT token_hash FROM agent WHERE id = ?`, string(a)).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if hash.Valid {
+		t.Errorf("an existing agent's token_hash = %q, want NULL", hash.String)
+	}
+}
+
+func TestTwoAgentsCantShareAHash(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	execAll(t, st, task17("T", "T", "08:00"))
+	insert := func(n uint64, hash string) error {
+		a := qidtest.ID[qid.Agent](n)
+		_, err := st.DB.Exec(`INSERT INTO agent (id, display_id, task_id, harness, started_at, token_hash) VALUES (?, ?, ?, 'claude', ?, NULLIF(?, ''))`,
+			string(a), a.DisplayID(), id17("task", "T"), at17("08:00"), hash)
+		return err
+	}
+	if err := insert(1, "aa"); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert(2, "aa"); err == nil {
+		t.Error("a second agent took the first one's token_hash")
+	}
+	// Agents with no hash don't collide.
+	if err := insert(3, ""); err != nil {
+		t.Error(err)
+	}
+	if err := insert(4, ""); err != nil {
+		t.Errorf("two agents with no token_hash: %v", err)
+	}
 }

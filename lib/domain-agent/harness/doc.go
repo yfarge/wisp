@@ -1,2 +1,2 @@
-// Package harness will hold the adapter interface and a lookup of adapters by name. Each harness has its own folder below it, starting with claude.
+// Package harness holds the Adapter interface, what wisp knows about one agent harness, and Adapters, every harness it knows. Each harness has its own folder below it, starting with claude.
 package harness

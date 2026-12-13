@@ -1,6 +1,7 @@
 package command
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -75,7 +76,7 @@ func TestAnAgentOutsideAnyPaneHasNoScope(t *testing.T) {
 	}
 	const refusal = "agents can't set another task's outcome line: it belongs to that task's agents; ask the user"
 	inA := "TMUX_PANE=" + s.pane("A", "agent")
-	for _, env := range [][]string{{"CLAUDECODE=1"}, {"CLAUDECODE=1", inA}} {
+	for _, env := range [][]string{asAgent(nil), asAgent([]string{inA})} {
 		if out, err := s.wispWith(env, s.home, "about", "A", "x"); err == nil || !strings.Contains(out, refusal) {
 			t.Errorf("%v wisp about A x from outside any pane: err = %v, want %q\n%s", env, err, refusal, out)
 		}
@@ -84,7 +85,7 @@ func TestAnAgentOutsideAnyPaneHasNoScope(t *testing.T) {
 		t.Errorf("A's about = %q, want none", got)
 	}
 
-	if out, err := s.wispWith([]string{"CLAUDECODE=1", inA}, s.path("src/backend"), "add", "N", "--no-attach"); err != nil {
+	if out, err := s.wispWith(asAgent([]string{inA}), s.path("src/backend"), "add", "N", "--no-attach"); err != nil {
 		t.Fatalf("wisp add N from outside any pane: %v\n%s", err, out)
 	}
 	st := s.store()
@@ -95,5 +96,45 @@ func TestAnAgentOutsideAnyPaneHasNoScope(t *testing.T) {
 	}
 	if parent != "" {
 		t.Errorf("N's parent = %q, want none", parent)
+	}
+}
+
+// P's agent, under a harness, removes its sub task C from inside C's
+// session (its $TMUX_PANE is C's pane), so the remove hands its run off to
+// a detached _run. That _run decides its caller from its environment
+// alone, which ResumeEnv leaves without AI_AGENT: the hand-off finishes.
+// (TestAnAgentsCommandFinishesAnInterruptedRunInItsChild is the _run whose
+// parent, the agent's command, waits on it.)
+func TestAnAgentsRemoveOfItsSubTaskHandsOffAndFinishes(t *testing.T) {
+	s := newSandbox(t, agentShell)
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+		t.Fatalf("wisp add P: %v\n%s", err, out)
+	}
+	agent := s.pane("P", "agent")
+	if out, err := s.asAgentIn(agent, "", nil, "add", "C", "--repos", "backend", "--no-attach"); err != nil {
+		t.Fatalf("P's agent's wisp add C: %v\n%s", err, out)
+	}
+	s.attach("C")
+	// A shell script named claude, which the claude adapter recognises,
+	// runs wisp, as Claude runs its commands: env runs it after the
+	// variables, and it runs the rest.
+	harness := s.path("bin/claude")
+	s.write("bin/claude", "#!/bin/sh\n\"$@\"\n")
+	if err := os.Chmod(harness, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.asAgentIn(agent, "", []string{"TMUX_PANE=" + s.pane("C", "agent"), harness}, "remove", "C")
+	if err != nil || !strings.Contains(out, "finishing in the background") {
+		t.Fatalf("P's agent's wisp remove C: %v, want it handed off\n%s", err, out)
+	}
+	s.waitForDetached()
+	if s.hasRecord(s.path("worktrees/C/backend")) || s.hasSession("C") {
+		log, _ := os.ReadFile(s.path("state/wisp/logs/runs.log"))
+		t.Errorf("C is still there; runs.log:\n%s", log)
+	}
+	got := s.events("task_removed", "C", "")
+	if len(got) != 1 || got[0].Actor.Kind != "agent" || got[0].Actor.Task != "P" {
+		t.Errorf("task_removed events for C = %+v, want one by P's agent", got)
 	}
 }

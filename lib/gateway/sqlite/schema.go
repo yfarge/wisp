@@ -946,4 +946,8 @@ ALTER TABLE task DROP COLUMN migrate_rebuild;
 ALTER TABLE task DROP COLUMN migrate_finish;
 ALTER TABLE task DROP COLUMN migrate_name;
 `},
+	{21, "agent-token-hash", `
+ALTER TABLE agent ADD COLUMN token_hash TEXT;
+CREATE UNIQUE INDEX agent_token_hash ON agent(token_hash) WHERE token_hash IS NOT NULL;
+`},
 }

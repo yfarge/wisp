@@ -3,6 +3,7 @@ package actor
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -32,5 +33,36 @@ func TestWithAndFrom(t *testing.T) {
 	got, ok := From(With(context.Background(), want))
 	if !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("From(With(a)) = %+v, %v; want %+v, true", got, ok, want)
+	}
+}
+
+// AgentVars holds the named variables, CLAUDECODE among them.
+func TestAgentVarsHoldsTheNamedVariables(t *testing.T) {
+	want := []string{EnvClaudeCode, EnvAIAgent, EnvToken}
+	if got := AgentVars(); !slices.Equal(got, want) || want[0] != "CLAUDECODE" || want[1] != "AI_AGENT" || want[2] != "WISP_AGENT" {
+		t.Errorf("AgentVars() = %v, want %v", got, want)
+	}
+}
+
+// A decider runs on the first From only, and every later From gets its
+// answer; With on top of it gives the actor With names.
+func TestFromRunsADeciderOnceWhenAsked(t *testing.T) {
+	runs := 0
+	want := Actor{Kind: Agent, TaskID: "qid::task:x"}
+	ctx := WithDecider(context.Background(), func() Actor { runs++; return want })
+	if runs != 0 {
+		t.Fatalf("WithDecider ran the decider %d times before anything asked", runs)
+	}
+	for range 3 {
+		if got, ok := From(ctx); !ok || !reflect.DeepEqual(got, want) {
+			t.Fatalf("From = %+v, %v; want %+v, true", got, ok, want)
+		}
+	}
+	if runs != 1 {
+		t.Errorf("the decider ran %d times, want once", runs)
+	}
+	user := Actor{Kind: User}
+	if got, _ := From(With(ctx, user)); !reflect.DeepEqual(got, user) {
+		t.Errorf("From(With(decider ctx, user)) = %+v, want %+v", got, user)
 	}
 }

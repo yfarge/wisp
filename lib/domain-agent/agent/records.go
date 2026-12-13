@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -71,13 +72,43 @@ func current(q sqlite.Tx, paneID pane.ID) (ID, bool, error) {
 //   - a fresh start, resuming a conversation whose agent is open in another
 //     pane, or any other start in a pane with no open agent, ends the
 //     pane's open agent and starts a new one, in the pane's task.
+//
+// An agent it reopens holds no token: the one it held before it ended
+// stays dead.
 func Start(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, harness, source, sessionID string) (ID, error) {
+	return StartWithToken(st, paneID, taskID, harness, source, sessionID, nil)
+}
+
+// StartWithToken starts the pane's agent as Start does and, in the same
+// transaction, stores the hash of the token that token makes for it
+// (SetTokenHash), so no agent it starts or reopens is left holding no
+// token, or an old one. When token fails, nothing changes. A nil token is
+// Start.
+func StartWithToken(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, harness, source, sessionID string, token func(ID) ([32]byte, error)) (ID, error) {
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
+	id, err := start(tx, paneID, taskID, harness, source, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if token != nil {
+		hash, err := token(id)
+		if err != nil {
+			return "", err
+		}
+		if err := SetTokenHash(tx, id, hash); err != nil {
+			return "", err
+		}
+	}
+	return id, tx.Commit()
+}
+
+// start is Start's choice of agent, in tx, which it doesn't commit.
+func start(tx *sql.Tx, paneID pane.ID, taskID qid.Qid, harness, source, sessionID string) (ID, error) {
 	cur, open, err := current(tx, paneID)
 	if err != nil {
 		return "", err
@@ -132,7 +163,7 @@ func Start(st *sqlite.Store, paneID pane.ID, taskID qid.Qid, harness, source, se
 	if err := db.New(tx).InsertAgent(background, insertParams(id, taskID, paneID, harness, now)); err != nil {
 		return "", err
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // End ends the pane's open agent: its harness quit. Only an agent that
@@ -166,14 +197,11 @@ func end(tx sqlite.Tx, id ID) error {
 }
 
 // reopen makes an ended agent the open agent of a pane, in the pane's
-// task, and commits.
+// task, holding no token.
 func reopen(tx *sql.Tx, id ID, paneID pane.ID, taskID qid.Qid) error {
-	if err := db.New(tx).ReopenAgent(background, db.ReopenAgentParams{
+	return db.New(tx).ReopenAgent(background, db.ReopenAgentParams{
 		PaneID: sqlite.Value(string(paneID)), TaskID: string(taskID), ID: string(id),
-	}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // Info is what wisp knows of the conversation a pane's agent is in, for the
@@ -348,4 +376,61 @@ func SessionResumes(st *sqlite.Store, sessionID qid.Qid) ([]Resume, error) {
 		out = append(out, fromResumeRow(db.ResumeOfPaneRow(r)))
 	}
 	return out, nil
+}
+
+// Agent is one agent's row, as a caller check needs it.
+type Agent struct {
+	ID        ID
+	TaskID    qid.Qid
+	PaneID    pane.ID // empty when its pane is gone
+	Harness   string
+	Open      bool     // it hasn't ended
+	HasToken  bool     // a token was issued for it
+	TokenHash [32]byte // the sha256 of the newest token's secret, when HasToken
+}
+
+// ByID reads an agent by its id; ok is false when there is none.
+func ByID(q sqlite.DBTX, id ID) (a Agent, ok bool, err error) {
+	row, err := db.New(q).AgentByID(background, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Agent{}, false, nil
+	}
+	if err != nil {
+		return Agent{}, false, err
+	}
+	a = Agent{ID: ID(row.ID), TaskID: qid.Qid(row.TaskID), PaneID: pane.ID(sqlite.Text(row.PaneID)), Harness: row.Harness, Open: row.Open}
+	if row.TokenHash.Valid {
+		raw, err := hex.DecodeString(row.TokenHash.String)
+		if err != nil || len(raw) != len(a.TokenHash) {
+			return Agent{}, false, fmt.Errorf("agent %s has a token_hash that isn't a sha256 in hex", id)
+		}
+		a.HasToken = true
+		copy(a.TokenHash[:], raw)
+	}
+	return a, true, nil
+}
+
+// SetTokenHash stores the hash of the agent's newest secret, as lowercase
+// hex; the old one stops matching. It refuses an agent that doesn't exist.
+func SetTokenHash(q sqlite.Execer, id ID, hash [32]byte) error {
+	n, err := db.New(q).SetTokenHash(background, db.SetTokenHashParams{
+		TokenHash: sqlite.Value(hex.EncodeToString(hash[:])), ID: string(id),
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("no agent %s to give a token", id)
+	}
+	return nil
+}
+
+// SetFirstTokenHash stores the hash of an open agent's first token, when
+// it holds none: a token it holds is never replaced here. It reports
+// whether it stored it.
+func SetFirstTokenHash(q sqlite.Execer, id ID, hash [32]byte) (bool, error) {
+	n, err := db.New(q).SetFirstTokenHash(background, db.SetFirstTokenHashParams{
+		TokenHash: sqlite.Value(hex.EncodeToString(hash[:])), ID: string(id),
+	})
+	return n == 1, err
 }

@@ -16,7 +16,10 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
 
@@ -285,6 +288,12 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Session:  opts.Session,
 		Version:  srv.Version(),
 		Schema:   sqlite.Schema(),
+		Procs:    snapshot.Procs,
+		Panes:    tmux.ListPanes,
+		TagPane: func(tmuxPane, id string) (string, error) {
+			return tmux.ClaimPaneOption(tmuxPane, pane.Tag, id)
+		},
+		Logf: opts.Logf,
 	})
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()

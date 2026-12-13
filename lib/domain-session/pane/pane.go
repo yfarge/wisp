@@ -16,6 +16,9 @@ var background = context.Background()
 // ID is a pane's id: a qid of entity pane. It is the tmux @ws_pane tag.
 type ID = qid.Of[qid.Pane]
 
+// Tag is the tmux pane option that holds a pane's ID.
+const Tag = "@ws_pane"
+
 // Pane is a pane's registration: wisp's id for it, the session it belongs
 // to, and where it is in tmux.
 type Pane struct {

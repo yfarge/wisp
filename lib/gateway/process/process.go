@@ -13,11 +13,6 @@ import (
 	"syscall"
 )
 
-// Table is every process's pid and parent pid, one per line.
-func Table() ([]byte, error) {
-	return exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
-}
-
 // TableWithArgs is every process's pid, parent pid, state and arguments.
 func TableWithArgs() ([]byte, error) {
 	return exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=,args=").Output()
@@ -165,6 +160,22 @@ func RunSelfAttached(args, env []string) error {
 // same arguments and environment. It returns only if that fails.
 func ReplaceSelf() error {
 	return syscall.Exec(Self(), os.Args, os.Environ())
+}
+
+// Exec runs argv in this process's place, with env as its environment:
+// argv[0] is looked up on PATH. It returns only if that fails.
+func Exec(argv, env []string) error {
+	if len(argv) == 0 {
+		return errors.New("exec: no command")
+	}
+	path, err := exec.LookPath(argv[0])
+	if err != nil {
+		return err
+	}
+	if err := syscall.Exec(path, argv, env); err != nil {
+		return fmt.Errorf("exec %s: %w", argv[0], err)
+	}
+	return nil
 }
 
 // detachedCmd is argv in a session of its own, so it survives the

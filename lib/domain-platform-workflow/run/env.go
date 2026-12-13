@@ -3,6 +3,8 @@ package run
 import (
 	"slices"
 	"strings"
+
+	"wisp/lib/common/actor"
 )
 
 // secretWords are what make a variable's name secret, in any case.
@@ -32,16 +34,19 @@ func varName(pair string) string {
 // resumes a run rather than from the run's row.
 func takenFromResumer(name string) bool { return SecretName(name) || name == failVar }
 
-// Storable is env without its secret-named variables and the failpoint:
-// what a run stores, so no row, backup or wisp-before copy holds a
-// secret. nil stays nil, a run with no environment.
+// tokenVar is an agent's token, a secret whose name says nothing of one.
+const tokenVar = actor.EnvToken
+
+// Storable is env without its secret-named variables, an agent's token
+// and the failpoint: what a run stores, so no row, backup or wisp-before
+// copy holds a secret. nil stays nil, a run with no environment.
 func Storable(env []string) []string {
 	if env == nil {
 		return nil
 	}
 	out := []string{}
 	for _, pair := range env {
-		if !takenFromResumer(varName(pair)) {
+		if name := varName(pair); !takenFromResumer(name) && name != tokenVar {
 			out = append(out, pair)
 		}
 	}
@@ -50,12 +55,14 @@ func Storable(env []string) []string {
 
 // ResumeEnv is the environment a process that executes a stored run
 // starts with: the stored one, plus the secret-named variables and the
-// failpoint of own (the resuming process's environment), less CLAUDECODE.
-// A run with no stored environment resumes with own, less CLAUDECODE.
+// failpoint of own (the resuming process's environment), less an agent's
+// variables (actor.AgentVars), from either: the run acts as its stored
+// caller, never as the process that resumes it. A run with no stored
+// environment resumes with own, less those.
 func ResumeEnv(stored, own []string) []string {
 	var out []string
 	keep := func(pair string, ok bool) {
-		if ok && varName(pair) != "CLAUDECODE" {
+		if ok && !slices.Contains(actor.AgentVars(), varName(pair)) {
 			out = append(out, pair)
 		}
 	}
