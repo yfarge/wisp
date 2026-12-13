@@ -167,6 +167,16 @@ SELECT id FROM setup_run WHERE pane_id = sqlc.arg(pane_id) ORDER BY id DESC LIMI
 
 -- A pane's history is its agent's, its setup run's, or the rows recorded in
 -- it: one query each, newest first.
+-- When an owner's status last changed, '' for never: a None change
+-- deletes its status row, and a change older than it must not bring one
+-- back.
+-- name: LastChangeOfAgent :one
+SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history WHERE agent_id = sqlc.arg(agent_id);
+
+-- name: LastChangeOfRun :one
+SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history
+WHERE setup_run_id = sqlc.arg(setup_run_id) AND pane_id = sqlc.arg(pane_id);
+
 -- name: HistoryOfAgent :many
 SELECT * FROM status_history WHERE agent_id = sqlc.arg(agent_id) ORDER BY id DESC LIMIT sqlc.arg(max_rows);
 

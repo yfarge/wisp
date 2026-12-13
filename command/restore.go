@@ -25,7 +25,6 @@ import (
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
-	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -189,35 +188,6 @@ func RunSnapshot(args []string) error {
 	defer st.Close()
 	captureSnapshots(st, processes())
 	return nil
-}
-
-// recordClaude records `claude --resume <id>` for the pane on SessionStart.
-// Subagents and -p runs aren't recorded.
-func recordClaude(st *sqlite.Store, target string, in claude.Input) {
-	if in.AgentType != "" || in.SessionID == "" {
-		return
-	}
-	p, err := registerPane(st, target)
-	if err != nil || p.WsPane == "" {
-		return
-	}
-	// ps gives a command line, not argv: an argument with a space in it
-	// comes back split.
-	owner, args := claudeh.AgentArgs(os.Getppid(), p.PID, processes())
-	if owner == 0 {
-		return
-	}
-	cmd, ok := claudeh.ClaudeResume(args, in.SessionID)
-	if !ok {
-		return
-	}
-	cwd := in.Cwd
-	if cwd == "" {
-		cwd, _ = os.Getwd()
-	}
-	logErr("recording the resume command", agent.SetResume(st, pane.ID(p.WsPane), agent.Resume{
-		Command: cmd, Cwd: cwd, OwnerPID: owner, OwnerStarted: startTimes([]int{owner})[owner],
-	}))
 }
 
 const setResumeUsage = "usage: wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear"

@@ -20,7 +20,7 @@ type pending struct {
 // Drain reads new/ in name order, hands apply up to batch envelopes at a time,
 // and removes a batch's files once apply returns nil. It stops at the first
 // apply error, keeping that batch and the rest. Entries it can't use go to
-// bad/. An entry it couldn't read stays for the next drain, and Drain reports
+// bad/; an envelope of a newer format stays in new/ for a newer wispd. An entry it couldn't read stays for the next drain, and Drain reports
 // it; one that is gone since Drain listed new/ is skipped.
 //
 // When removing an applied file fails, Drain skips that file for the rest of
@@ -73,6 +73,8 @@ func (s *Spool) Drain(ctx context.Context, batch int, apply func(context.Context
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			continue // gone since ReadDir
+		case env.Newer():
+			continue // for a newer wispd: kept after a rollback
 		case err != nil:
 			readErrs = append(readErrs, fmt.Errorf("read spooled event %s: %w", name, err))
 			continue
@@ -141,7 +143,13 @@ func (s *Spool) read(name string) (e wire.HookEnvelope, bad bool, err error) {
 	if err != nil {
 		return e, false, err
 	}
-	if err := json.Unmarshal(data, &e); err != nil || e.Valid() != nil || name != e.ID+ext {
+	if err := json.Unmarshal(data, &e); err != nil {
+		return wire.HookEnvelope{}, true, nil
+	}
+	if e.Newer() {
+		return wire.HookEnvelope{Format: e.Format}, false, nil
+	}
+	if e.Valid() != nil || name != e.ID+ext {
 		return wire.HookEnvelope{}, true, nil
 	}
 	return e, false, nil

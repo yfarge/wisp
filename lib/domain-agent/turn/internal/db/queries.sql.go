@@ -9,8 +9,9 @@ import (
 	"context"
 )
 
-const addToInbox = `-- name: AddToInbox :exec
+const addToInbox = `-- name: AddToInbox :execrows
 INSERT INTO hook_inbox (id, harness, applied_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (id) DO NOTHING
 `
 
 type AddToInboxParams struct {
@@ -19,10 +20,14 @@ type AddToInboxParams struct {
 	AppliedAt string
 }
 
-// An envelope's id goes in with what it changed, in one transaction.
-func (q *Queries) AddToInbox(ctx context.Context, arg AddToInboxParams) error {
-	_, err := q.db.ExecContext(ctx, addToInbox, arg.ID, arg.Harness, arg.AppliedAt)
-	return err
+// An envelope's id goes in with what it changed, in one transaction. A
+// second copy inserts nothing: it was applied.
+func (q *Queries) AddToInbox(ctx context.Context, arg AddToInboxParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, addToInbox, arg.ID, arg.Harness, arg.AppliedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const inInbox = `-- name: InInbox :one

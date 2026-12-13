@@ -37,6 +37,17 @@ func (q *Queries) AgentByID(ctx context.Context, id string) (AgentByIDRow, error
 	return i, err
 }
 
+const agentStartedAt = `-- name: AgentStartedAt :one
+SELECT started_at FROM agent WHERE id = ?1
+`
+
+func (q *Queries) AgentStartedAt(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, agentStartedAt, id)
+	var started_at string
+	err := row.Scan(&started_at)
+	return started_at, err
+}
+
 const clearResume = `-- name: ClearResume :exec
 UPDATE agent SET resume_command = NULL, resume_cwd = NULL, owner_pid = NULL, owner_started = NULL, restore_state = NULL
 WHERE id = (SELECT l.id FROM agent l WHERE l.pane_id = ?1
@@ -223,6 +234,18 @@ func (q *Queries) LastAgentOfConversation(ctx context.Context, sessionID string)
 	var i LastAgentOfConversationRow
 	err := row.Scan(&i.ID, &i.Ended)
 	return i, err
+}
+
+const lastEndOfPane = `-- name: LastEndOfPane :one
+SELECT CAST(COALESCE(MAX(ended_at), '') AS TEXT) FROM agent WHERE pane_id = ?1
+`
+
+// The newest end of a pane's agents, ” when none has ended.
+func (q *Queries) LastEndOfPane(ctx context.Context, paneID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastEndOfPane, paneID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const latestAgentOfPane = `-- name: LatestAgentOfPane :one

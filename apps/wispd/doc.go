@@ -1,7 +1,7 @@
 // Package wispd is the wispd daemon, which the wisp binary runs as
 // `wisp _daemon`. Run keeps it to one per user, opens the store and
 // migrates it before it listens (internal/compose), reads config.toml,
-// serves its socket, drains the hook spool, and returns ErrRestart when
+// serves its socket, applies the hook spool, and returns ErrRestart when
 // wisp's executable, the socket file or wisp.db's file changes, or a client
 // asks it to (POST /v1/restart), so launchd starts it again. Only wispd
 // migrates the store: every other wisp process opens it with
@@ -41,4 +41,17 @@
 // (agent/start). POST /v1/agents/own gives a token for the open agent of
 // the caller's own pane, which Decide finds from its processes, to a
 // caller that sent none, when that agent holds none (conflict otherwise).
+//
+// POST /v1/hooks/{harness} applies a hook's envelope (internal/hooks,
+// through domain-status/report) and answers what the hook prints, with,
+// for a SessionStart, which of the tokens Claude's env file holds
+// (Wisp-Held-Tokens, agent ids and hashes only) no longer hold. It never
+// decides who is calling: the envelope says, and a token the request sent
+// keeps its agent. The apply isn't cancelled when the hook gives up, and
+// the transcript is read after the answer. Spooled envelopes apply the
+// same way (Options.Apply defaults to hooks.ApplyAll), each in its own
+// transaction and once: hook_inbox holds every id applied, so a hook that
+// posted and then spooled applies once. An envelope that fails on its own
+// is logged and counts as applied; one of a newer format stays in the
+// spool for a newer wispd. Neither path logs a token.
 package wispd

@@ -1116,3 +1116,95 @@ func TestAStatusAndItsEventCommitTogether(t *testing.T) {
 		t.Errorf("status.changed events = %d after a failed change, want 0", len(got))
 	}
 }
+
+// A None change deletes the status row, so nothing stored holds its time.
+// A change older than it still doesn't bring a status back: the owner's
+// last change in the history is newer.
+func TestALateChangeAfterNoneBringsNoStatusBack(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	f.setAt(t, p1, Working, at)
+	if !f.setAt(t, p1, None, at.Add(2*time.Second)) {
+		t.Fatal("none at t+2s didn't apply")
+	}
+	if f.setAt(t, p1, Working, at.Add(time.Second)) {
+		t.Error("working at t+1s, after none at t+2s, applied")
+	}
+	if p, _ := Get(f.st, p1); p.Status != None {
+		t.Errorf("status = %q, want none", p.Status)
+	}
+	if f.setAt(t, p1, Working, at.Add(3*time.Second)); func() bool { p, _ := Get(f.st, p1); return p.Status != Working }() {
+		t.Error("working at t+3s, after none at t+2s, didn't apply")
+	}
+}
+
+// A change with no time is a local write, as of now: it always applies,
+// even when the stored since is ahead of this machine's clock (the clock
+// stepped back, or a hook's was ahead).
+func TestAChangeWithNoTimeAlwaysApplies(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+	ahead := time.Now().Add(time.Hour)
+
+	f.setAt(t, p1, Working, ahead)
+	if !f.setAt(t, p1, Done, time.Time{}) {
+		t.Error("a change with no time, behind a since ahead of the clock, didn't apply")
+	}
+	if p, _ := Get(f.st, p1); p.Status != Done {
+		t.Errorf("status = %q, want done", p.Status)
+	}
+}
+
+// SetIn is Set inside the caller's transaction: it commits nothing, and
+// what it writes goes with the transaction.
+func TestSetInWritesInTheCallersTransaction(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	f.start(t, p1, agent.SourceHook)
+
+	tx, err := f.st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := SetIn(tx, Change{PaneID: p1, Status: Working, Agent: "claude", Source: SourceHook}); err != nil || !changed {
+		t.Fatalf("SetIn = %v, %v", changed, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(f.st, p1); p.Status != None {
+		t.Errorf("after a rollback, status = %q, want none", p.Status)
+	}
+	if n := f.count(t, "event"); n != 0 {
+		t.Errorf("after a rollback, %d events, want none", n)
+	}
+}
+
+// A change that says who made it records that as its event's source: a
+// hook's envelope names its agent's task as well as its pane.
+func TestAChangeRecordsWhoItSaysMadeIt(t *testing.T) {
+	f := newFixture(t)
+	p1 := paneQid(t, "p1")
+	f.register(t, p1, "%1", "@1")
+	id := f.start(t, p1, agent.SourceHook)
+	by := log.Source{Kind: "agent", TaskID: string(f.ws.TaskID), Task: "feat", Pane: string(p1)}
+	if _, err := Set(f.st, Change{PaneID: p1, Status: Working, Agent: "claude", Source: SourceHook, By: &by}); err != nil {
+		t.Fatal(err)
+	}
+	got := f.statusChanged(t)
+	if len(got) != 1 {
+		t.Fatalf("status.changed events = %d, want 1", len(got))
+	}
+	want := by
+	want.AgentID = id // the status's owner, filled in
+	if got[0].Source != want {
+		t.Errorf("source = %+v, want %+v", got[0].Source, want)
+	}
+}

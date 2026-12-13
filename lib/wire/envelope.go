@@ -24,7 +24,20 @@ type HookEnvelope struct {
 	PPID    int             `json:"ppid,omitempty"`
 	Cwd     string          `json:"cwd,omitempty"`
 	Agent   string          `json:"agent,omitempty"` // the agent id from WISP_AGENT, never its secret
-	Payload json.RawMessage `json:"payload"`
+	Payload json.RawMessage `json:"payload"`         // the harness's hook input, its known fields only
+
+	// What only the hook can read, for wispd to apply it by.
+	TmuxSocket string     `json:"tmux_socket,omitempty"` // the socket of the hook's tmux server
+	WsPane     string     `json:"ws_pane,omitempty"`     // the pane's @ws_pane when the hook ran
+	Owner      *HookOwner `json:"owner,omitempty"`       // the agent's process, sent with SessionStart
+}
+
+// HookOwner is the agent's own process, as the hook found it among its
+// parents: SessionStart records it to resume the conversation by.
+type HookOwner struct {
+	PID     int      `json:"pid"`
+	Started string   `json:"started,omitempty"` // ps's lstart, to tell a reused pid
+	Args    []string `json:"args,omitempty"`
 }
 
 // NewEnvelope wraps a hook's payload with a fresh id. The payload must be JSON.
@@ -46,6 +59,10 @@ func NewEnvelope(harness, event string, payload []byte, now time.Time) (HookEnve
 	}
 	return e, nil
 }
+
+// Newer reports whether the envelope is of a format later than this
+// build's: one a newer wispd reads, so it is kept, not thrown away.
+func (e HookEnvelope) Newer() bool { return e.Format > EnvelopeFormat }
 
 // Valid reports why the envelope can't be used, or nil.
 func (e HookEnvelope) Valid() error {

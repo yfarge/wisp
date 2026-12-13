@@ -33,11 +33,16 @@ type Pane struct {
 // one statement, so two processes registering the same new pane at once
 // leave one row. It refuses an id that isn't a pane qid.
 func Register(st *sqlite.Store, p Pane) error {
+	return RegisterIn(st.DB, p)
+}
+
+// RegisterIn is Register in the caller's transaction.
+func RegisterIn(q sqlite.Execer, p Pane) error {
 	displayID, err := displayIDOf(p.ID)
 	if err != nil {
 		return err
 	}
-	return db.New(st.DB).RegisterPane(background, registerParams(p, displayID, sqlite.Now()))
+	return db.New(q).RegisterPane(background, registerParams(p, displayID, sqlite.Now()))
 }
 
 // Insert adds a pane that isn't registered yet to its session, created

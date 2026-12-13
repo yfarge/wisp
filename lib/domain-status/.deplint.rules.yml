@@ -2,3 +2,4 @@ allow:
   status: ['-']
   history: [status]
   notify: [status]
+  report: [status, notify]

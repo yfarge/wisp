@@ -71,8 +71,6 @@ type HistoryOfAgentParams struct {
 	MaxRows int64
 }
 
-// A pane's history is its agent's, its setup run's, or the rows recorded in
-// it: one query each, newest first.
 func (q *Queries) HistoryOfAgent(ctx context.Context, arg HistoryOfAgentParams) ([]StatusHistory, error) {
 	rows, err := q.db.QueryContext(ctx, historyOfAgent, arg.AgentID, arg.MaxRows)
 	if err != nil {
@@ -252,6 +250,39 @@ func (q *Queries) InsertStatus(ctx context.Context, arg InsertStatusParams) erro
 		arg.Seen,
 	)
 	return err
+}
+
+const lastChangeOfAgent = `-- name: LastChangeOfAgent :one
+SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history WHERE agent_id = ?1
+`
+
+// A pane's history is its agent's, its setup run's, or the rows recorded in
+// it: one query each, newest first.
+// When an owner's status last changed, ” for never: a None change
+// deletes its status row, and a change older than it must not bring one
+// back.
+func (q *Queries) LastChangeOfAgent(ctx context.Context, agentID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastChangeOfAgent, agentID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const lastChangeOfRun = `-- name: LastChangeOfRun :one
+SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history
+WHERE setup_run_id = ?1 AND pane_id = ?2
+`
+
+type LastChangeOfRunParams struct {
+	SetupRunID sql.NullInt64
+	PaneID     sql.NullString
+}
+
+func (q *Queries) LastChangeOfRun(ctx context.Context, arg LastChangeOfRunParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastChangeOfRun, arg.SetupRunID, arg.PaneID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const lastUsed = `-- name: LastUsed :one

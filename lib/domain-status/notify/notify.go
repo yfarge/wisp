@@ -28,15 +28,21 @@ const Late = 30 * time.Second
 // records it as pending until its since + Delay, keyed by its agent or
 // setup run. It keeps a pending row whose status_since is newer.
 func Schedule(st *sqlite.Store, paneID pane.ID) error {
-	p, err := status.Get(st, paneID)
+	return ScheduleIn(st.DB, paneID)
+}
+
+// ScheduleIn is Schedule in the caller's transaction, so the note goes
+// with the change that owes it.
+func ScheduleIn(tx sqlite.Tx, paneID pane.ID) error {
+	p, err := status.GetIn(tx, paneID)
 	if err != nil || p == nil || !Owed(p.Status) {
 		return err
 	}
-	o, ok, err := ownerOf(st, p)
+	o, ok, err := ownerOf(tx, p)
 	if err != nil || !ok {
 		return err
 	}
-	return schedule(st.DB, o, paneID, p.StatusSince)
+	return schedule(tx, o, paneID, p.StatusSince)
 }
 
 // schedule records a pending row for o's status since since, in pane
@@ -98,7 +104,7 @@ func note(st *sqlite.Store, now time.Time, look Look, row pending) (channel.Note
 	if err != nil || p == nil || !Owed(p.Status) || sqlite.Stamp(p.StatusSince) != row.since || p.TmuxPane == "" {
 		return channel.Note{}, false, err // it changed since, or it's gone
 	}
-	o, ok, err := ownerOf(st, p)
+	o, ok, err := ownerOf(st.DB, p)
 	if err != nil || !ok || o != row.owner {
 		return channel.Note{}, false, err // another agent or run holds it now
 	}
@@ -135,11 +141,11 @@ type owner struct {
 
 // ownerOf is whose status the pane shows: its setup run's when it names
 // one, otherwise its open agent's. ok is false when it has neither.
-func ownerOf(st *sqlite.Store, p *status.Pane) (o owner, ok bool, err error) {
+func ownerOf(q sqlite.Tx, p *status.Pane) (o owner, ok bool, err error) {
 	if p.SetupRunID != 0 {
 		return owner{runID: p.SetupRunID}, true, nil
 	}
-	id, open, err := agent.Current(st, p.ID)
+	id, open, err := agent.CurrentIn(q, p.ID)
 	if err != nil || !open {
 		return owner{}, false, err
 	}

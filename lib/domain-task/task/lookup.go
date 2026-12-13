@@ -26,6 +26,9 @@ type Task struct {
 // GetTask reads a task by its id.
 func GetTask(st *sqlite.Store, id ID) (*Task, error) { return getTask(st.DB, id) }
 
+// GetTaskIn is GetTask in the caller's transaction.
+func GetTaskIn(q sqlite.Tx, id ID) (*Task, error) { return getTask(q, id) }
+
 // getTask is GetTask, read through q.
 func getTask(q sqlite.Tx, id ID) (*Task, error) {
 	t, err := oneTask(q, byIDParams(id))

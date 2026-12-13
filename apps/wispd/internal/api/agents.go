@@ -18,6 +18,7 @@ import (
 	"wisp/lib/domain-agent/harness"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-status/report"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -137,7 +138,7 @@ func (d Deps) wispPane(socket, tmuxPane string) (pane.ID, task.ID, error) {
 	if p == nil || socket == "" || p.Socket != socket {
 		return "", "", errs.New(errs.NotFound, "pane %s isn't a pane of wispd's tmux server", tmuxPane)
 	}
-	taskID, err := sessionTask(d, p.WsSession)
+	taskID, err := report.SessionTask(d.Store.DB, p.WsSession)
 	if err != nil {
 		return "", "", err
 	}

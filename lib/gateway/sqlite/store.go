@@ -299,6 +299,28 @@ func isDamaged(err error) bool {
 	return false
 }
 
+// Unavailable reports whether err fails every write, not just the one
+// that met it: the store is busy past its timeout, locked, damaged, can't
+// be opened, read or written, or closed, or the caller gave up. A caller
+// applying a batch keeps it for later on such an error.
+func Unavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, sql.ErrConnDone) {
+		return true
+	}
+	var coded interface{ Code() int }
+	if errors.As(err, &coded) {
+		switch coded.Code() & 0xff {
+		case 5, 6, 8, 10, 11, 13, 14, 26: // busy, locked, readonly, ioerr, corrupt, full, cantopen, notadb
+			return true
+		}
+	}
+	// database/sql's own error for a closed *sql.DB isn't exported.
+	return strings.Contains(err.Error(), "sql: database is closed")
+}
+
 func damagedError(path string) error {
 	return fmt.Errorf("the wisp database at %s is damaged or is not a SQLite database. "+
 		"To recover, run `wisp daemon uninstall` so wispd lets go of it, "+

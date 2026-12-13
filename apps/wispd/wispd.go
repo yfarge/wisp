@@ -11,6 +11,7 @@ import (
 
 	"wisp/apps/wispd/internal/api"
 	"wisp/apps/wispd/internal/compose"
+	"wisp/apps/wispd/internal/hooks"
 	"wisp/apps/wispd/internal/instance"
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/client"
@@ -19,6 +20,7 @@ import (
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -69,10 +71,15 @@ type Options struct {
 	FailedStartWait time.Duration
 	// Sleep waits d, or until ctx ends. nil is the real wait; tests record it.
 	Sleep func(ctx context.Context, d time.Duration)
-	// Apply takes drained hook events. nil until 7b: then the spool is
-	// counted and swept, and nothing in new/ is removed.
+	// Apply takes drained hook events. nil applies them as POST
+	// /v1/hooks/{harness} does, once each (hooks.ApplyAll); Run sets it.
 	Apply func(context.Context, []wire.HookEnvelope) error
-	Now   func() time.Time
+	// PaneInfo reads a pane of wispd's tmux server; tmux.PaneInfo when
+	// nil. Notify starts the waker that delivers the notes a hook's change
+	// owes; DefaultOptions starts `wisp _notify`, and nil starts none.
+	PaneInfo func(target string) (tmux.Pane, error)
+	Notify   func()
+	Now      func() time.Time
 	// Alive reports whether a run's owner still runs; compose.OwnerAlive
 	// when nil. Session is the tmux session a pane is in, "" for none;
 	// compose.PaneSession when nil, which answers only for a pane of
@@ -110,6 +117,7 @@ func DefaultOptions() (Options, error) {
 		SweepAfter: defaultSweepAfter,
 		LockWait:   defaultLockWait,
 		Now:        defaultNow(),
+		Notify:     spawnNotify(self()),
 
 		DispatchEvery:   consumer.Every,
 		ManualChores:    manualChores(),
@@ -134,6 +142,16 @@ func WaitAfterFailedStart(ctx context.Context, opts Options) {
 	case <-t.C:
 	case <-ctx.Done():
 	}
+}
+
+// spawnNotify starts a detached `wisp _notify` from exe, the waker: it
+// delivers the notifications due by then. Best effort: the next change's
+// waker delivers what this one misses.
+func spawnNotify(exe string) func() {
+	if exe == "" {
+		return nil
+	}
+	return func() { _ = process.SpawnDetached([]string{exe, "_notify"}) }
 }
 
 // self is this executable's path with links resolved, as gateway/process.Self
@@ -173,6 +191,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.Session == nil {
 		o.Session = compose.PaneSession
+	}
+	if o.PaneInfo == nil {
+		o.PaneInfo = tmux.PaneInfo
 	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
@@ -267,12 +288,23 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if err := disp.PlaceNew(); err != nil {
 		opts.Logf("%v", err)
 	}
+	applier := hooks.Deps{
+		Store:   st,
+		Now:     opts.Now,
+		Logf:    opts.Logf,
+		Pane:    opts.PaneInfo,
+		TagPane: tagPane,
+		SetIcon: func(window, icon string) error { return tmux.SetWindowOption(window, "@ws_icon", icon) },
+		Notify:  opts.Notify,
+		Wake:    disp.Wake,
+	}
+	if opts.Apply == nil {
+		opts.Apply = func(ctx context.Context, envs []wire.HookEnvelope) error { return hooks.ApplyAll(ctx, applier, envs) }
+	}
 	d := &daemon{opts: opts, st: st, cfg: cfg, spool: sp, disp: disp}
 	began := time.Now()
 	d.drain(ctx)
-	if opts.Apply != nil {
-		opts.Logf("the start drain took %s", time.Since(began).Round(time.Millisecond))
-	}
+	opts.Logf("the start drain took %s", time.Since(began).Round(time.Millisecond))
 
 	ln, err := inst.Listen(p.Socket)
 	if err != nil {
@@ -315,12 +347,11 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Schema:   sqlite.Schema(),
 		Procs:    snapshot.Procs,
 		Panes:    tmux.ListPanes,
-		TagPane: func(tmuxPane, id string) (string, error) {
-			return tmux.ClaimPaneOption(tmuxPane, pane.Tag, id)
-		},
-		Logf:    opts.Logf,
-		Wake:    disp.Wake,
-		Failing: disp.Failing,
+		TagPane:  tagPane,
+		Logf:     opts.Logf,
+		Wake:     disp.Wake,
+		Failing:  disp.Failing,
+		Hooks:    &applier,
 	})
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
@@ -371,6 +402,12 @@ func Run(ctx context.Context, opts Options) (err error) {
 		opts.Logf("wispd stopped: %s", why)
 	}
 	return err
+}
+
+// tagPane tags a tmux pane with a pane id unless it has one, and gives
+// the one it holds.
+func tagPane(tmuxPane, id string) (string, error) {
+	return tmux.ClaimPaneOption(tmuxPane, pane.Tag, id)
 }
 
 // acquire takes the lock, trying again until wait passes: a daemon launchd
@@ -429,12 +466,11 @@ func ExitCode(err error) int {
 
 // daemon is a running wispd: its store, its config and its timers.
 type daemon struct {
-	opts    Options
-	st      *sqlite.Store
-	cfg     compose.Config
-	spool   *spool.Spool
-	disp    *consumer.Dispatcher
-	counted spool.Counts // what the spool held when last logged, without an applier
+	opts  Options
+	st    *sqlite.Store
+	cfg   compose.Config
+	spool *spool.Spool
+	disp  *consumer.Dispatcher
 	// failing is each step's last error logged, so a lasting one is logged
 	// once. A step's entry goes when the step next succeeds.
 	failing map[string]string
@@ -469,28 +505,18 @@ func (d *daemon) loop(ctx context.Context, served <-chan struct{}, w *watch, ask
 	}
 }
 
-// drain hands spooled events to Apply, or with no applier only counts them,
-// then sweeps tmp/.
+// drain hands spooled events to Apply, then sweeps tmp/.
 func (d *daemon) drain(ctx context.Context) {
 	logf := d.opts.Logf
-	if d.opts.Apply != nil {
-		n, err := d.spool.Drain(ctx, drainBatch, d.opts.Apply)
-		if n > 0 {
-			logf("applied %d spooled hook events", n)
-			d.disp.Wake()
-		}
-		if ctx.Err() == nil {
-			d.result("drain the spool", err)
-		}
-	} else {
-		c, err := d.spool.Count()
-		d.result("count the spool", err)
-		if err == nil && c != d.counted {
-			d.counted = c
-			logf("the spool holds %d hook events in new/, %d in tmp/ and %d in bad/; nothing applies them yet", c.New, c.Tmp, c.Bad)
-		}
+	n, err := d.spool.Drain(ctx, drainBatch, d.opts.Apply)
+	if n > 0 {
+		logf("applied %d spooled hook events", n)
+		d.disp.Wake()
 	}
-	n, err := d.spool.Sweep(d.opts.Now(), d.opts.SweepAfter)
+	if ctx.Err() == nil {
+		d.result("drain the spool", err)
+	}
+	n, err = d.spool.Sweep(d.opts.Now(), d.opts.SweepAfter)
 	if n > 0 {
 		logf("swept %d stale files from the spool's tmp/", n)
 	}

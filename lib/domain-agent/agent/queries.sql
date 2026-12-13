@@ -16,6 +16,13 @@ SELECT id FROM agent WHERE pane_id = sqlc.arg(pane_id) AND ended_at IS NULL;
 SELECT l.id FROM agent l WHERE l.pane_id = sqlc.arg(pane_id)
 ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1;
 
+-- name: AgentStartedAt :one
+SELECT started_at FROM agent WHERE id = sqlc.arg(id);
+
+-- The newest end of a pane's agents, '' when none has ended.
+-- name: LastEndOfPane :one
+SELECT CAST(COALESCE(MAX(ended_at), '') AS TEXT) FROM agent WHERE pane_id = sqlc.arg(pane_id);
+
 -- name: InsertAgent :exec
 INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES (?, ?, ?, ?, ?, ?);
 
