@@ -39,8 +39,12 @@ func defaultHookReach() (hookReach, error) {
 }
 
 // client is a hook's client of wispd, sending r's environment.
-func (r hookReach) client() *client.Client {
-	return client.New(r.paths.Socket, client.WithKind("hook"), client.WithEnv(r.getenv))
+func (r hookReach) client() *client.Client { return r.clientAs("hook") }
+
+// clientAs is a client of wispd of kind (hook, router), sending r's
+// environment.
+func (r hookReach) clientAs(kind string) *client.Client {
+	return client.New(r.paths.Socket, client.WithKind(kind), client.WithEnv(r.getenv))
 }
 
 // postHook gives env to wispd (POST /v1/hooks/{harness}) within r's
@@ -63,13 +67,24 @@ func (r hookReach) postHook(ctx context.Context, env wire.HookEnvelope, held str
 	default:
 		return wire.HookAnswer{Error: &wire.Error{Code: wire.CodeInternal, Message: err.Error()}}, true
 	}
+	r.spool(env)
+	return wire.HookAnswer{}, false
+}
+
+// spool keeps env for wispd to apply when it starts (spool.Put), and kicks
+// launchd (kickQuietly). With no state folder known it can do neither.
+// What goes wrong goes to hook.log.
+func (r hookReach) spool(env wire.HookEnvelope) {
+	if r.paths.Spool == "" {
+		logHook("spooling hook "+env.ID+" ("+env.Event+"): no state folder to spool to", "")
+		return
+	}
 	sp, err := spool.Open(r.paths.Spool)
 	if err == nil {
 		err = sp.Put(env)
 	}
 	logErr("spooling hook "+env.ID+" ("+env.Event+")", err)
 	kickQuietly(r.paths, r.kick, r.now())
-	return wire.HookAnswer{}, false
 }
 
 // ownToken asks wispd, once, within client.ProbeBudget, for a token of

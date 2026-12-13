@@ -110,8 +110,8 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 	var err error
 	now := d.now()
 	switch {
-	case env.Harness != "claude" && env.Harness != wire.HarnessWisp:
-		err = errs.New(errs.Usage, "wispd applies claude's and wisp's hooks, not %q's", env.Harness)
+	case env.Harness != "claude" && env.Harness != wire.HarnessWisp && env.Harness != wire.HarnessRouter:
+		err = errs.New(errs.Usage, "wispd applies claude's, wisp's and the router's hooks, not %q's", env.Harness)
 		if req != nil {
 			return wire.HookAnswer{}, none, err // the route answers 400
 		}
@@ -167,13 +167,18 @@ func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request) 
 	if done, err := turn.Applied(d.Store.DB, env.ID); err != nil || done {
 		return ans, res, false, err
 	}
-	p, dropped, err := d.paneOf(env, req != nil)
-	if err != nil {
-		return ans, res, false, err
-	}
-	if dropped != "" {
-		d.logf("dropping hook %s: %s", nameOf(env), dropped)
-		return ans, res, false, nil
+	var p tmux.Pane
+	if env.Harness == wire.HarnessRouter {
+		p = d.routerPane(env)
+	} else {
+		var dropped string
+		if p, dropped, err = d.paneOf(env, req != nil); err != nil {
+			return ans, res, false, err
+		}
+		if dropped != "" {
+			d.logf("dropping hook %s: %s", nameOf(env), dropped)
+			return ans, res, false, nil
+		}
 	}
 
 	tx, err := d.Store.DB.BeginTx(ctx, nil)
@@ -195,8 +200,21 @@ func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request) 
 type applyFunc func(tx *sql.Tx, p tmux.Pane) (wire.HookAnswer, report.Result, error)
 
 // applier decodes env's payload, and gives what applies it: a Claude
-// hook (report.ApplyHook), or a wisp pane command (report.ApplyPane).
+// hook (report.ApplyHook), a wisp pane command (report.ApplyPane), or one
+// of the router's events (report.ApplyRouter).
 func (d Deps) applier(env wire.HookEnvelope, req *Request) (applyFunc, error) {
+	if env.Harness == wire.HarnessRouter {
+		h, record, err := routerHook(env)
+		if err != nil {
+			return nil, err
+		}
+		return func(tx *sql.Tx, p tmux.Pane) (wire.HookAnswer, report.Result, error) {
+			if !record {
+				return wire.HookAnswer{}, report.Result{}, nil
+			}
+			return wire.HookAnswer{}, report.Result{}, report.ApplyRouter(tx, p, h)
+		}, nil
+	}
 	if env.Harness == wire.HarnessWisp {
 		h, err := paneHook(env)
 		if err != nil {
@@ -262,6 +280,48 @@ func paneHook(env wire.HookEnvelope) (report.PaneHook, error) {
 		h.Owner = &report.Owner{PID: env.Owner.PID, Started: env.Owner.Started, Args: env.Owner.Args}
 	}
 	return h, nil
+}
+
+// routerHook reads one of the router's envelopes. record is false for a
+// spooled PostToolUse, which records nothing yet: it only keeps the call's
+// place (a later stage reads calls in flight).
+func routerHook(env wire.HookEnvelope) (h report.RouterHook, record bool, err error) {
+	switch env.Event {
+	case "PostToolUse":
+		return h, false, nil
+	case wire.EventRouterBlocked:
+		var in wire.RouterBlocked
+		if err := json.Unmarshal(env.Payload, &in); err != nil {
+			return h, false, errs.New(errs.Usage, "reading the router's block: %v", err)
+		}
+		h = report.RouterHook{At: env.At, Event: in.Event, Cwd: in.Cwd, Tool: in.Tool}
+		for _, b := range in.Blocks {
+			h.Blocks = append(h.Blocks, report.RouterBlock{Repo: b.Repo, Hook: b.Hook, Target: b.Target})
+		}
+		return h, true, nil
+	case wire.EventRouterError:
+		var in wire.RouterFailed
+		if err := json.Unmarshal(env.Payload, &in); err != nil {
+			return h, false, errs.New(errs.Usage, "reading the router's error: %v", err)
+		}
+		if in.Error == "" {
+			in.Error = "the router failed and gave no reason"
+		}
+		return report.RouterHook{At: env.At, Event: in.Event, Cwd: in.Cwd, Error: in.Error}, true, nil
+	}
+	return h, false, errs.New(errs.Usage, "wispd applies no router event %q", env.Event)
+}
+
+// routerPane is the pane a router's envelope ran in, as paneOf reads a
+// spooled hook's, posted or not: its event is recorded by the pane's
+// agent only while wispd can be sure the pane is the one it ran in. It
+// never tags a pane. With none, the event is recorded all the same.
+func (d Deps) routerPane(env wire.HookEnvelope) tmux.Pane {
+	p, dropped, _ := d.paneOf(env, false) // only a posted hook's tagging fails
+	if dropped != "" {
+		return tmux.Pane{}
+	}
+	return p
 }
 
 // claimOnly puts env's id in the inbox by itself.

@@ -115,3 +115,63 @@ func TestPostHookToAWispdThatNeverAnswersIsAMissAtTheBudget(t *testing.T) {
 		t.Errorf("err = %v, want a miss at the budget", err)
 	}
 }
+
+// The router's call goes to POST /v1/router, kind router, and gives
+// wispd's answer; a miss is told from a refusal as a hook's is.
+func TestPostRouterSendsTheCallAndTellsAMissFromARefusal(t *testing.T) {
+	var got wire.RouterCall
+	var path, kind string
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, kind = r.Method+" "+r.URL.Path, r.Header.Get(wire.HeaderClient)
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_ = json.NewEncoder(w).Encode(wire.RouterAnswer{Task: "feat", Repos: []wire.RouterRepo{{Name: "backend", Dir: "/b", Hooks: json.RawMessage(`[]`)}}})
+	}))
+	call := wire.RouterCall{Event: "PreToolUse", Cwd: "/b", Input: json.RawMessage(`{"tool_name":"Bash"}`)}
+	ans, err := client.New(p.Socket, client.WithKind("router")).PostRouter(context.Background(), time.Second, call)
+	if err != nil || ans.Task != "feat" || len(ans.Repos) != 1 || ans.Repos[0].Name != "backend" {
+		t.Fatalf("PostRouter = %+v, %v", ans, err)
+	}
+	if path != "POST "+wire.PathRouter || kind != "router" || got.Event != "PreToolUse" || string(got.Input) != `{"tool_name":"Bash"}` {
+		t.Errorf("wispd saw %s from %q with %+v", path, kind, got)
+	}
+
+	for _, c := range []struct {
+		status int
+		missed bool
+	}{{http.StatusNotFound, true}, {http.StatusUpgradeRequired, true}, {http.StatusInternalServerError, true}, {http.StatusBadRequest, false}} {
+		p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(c.status)
+			_ = json.NewEncoder(w).Encode(wire.Error{Code: "usage", Message: "no"})
+		}))
+		_, err := client.New(p.Socket).PostRouter(context.Background(), time.Second, call)
+		if got := errors.Is(err, client.ErrMissed); got != c.missed {
+			t.Errorf("%d: err = %v, missed %v; want %v", c.status, err, got, c.missed)
+		}
+	}
+	if _, err := client.New(clienttest.Paths(t).Socket).PostRouter(context.Background(), time.Second, call); !errors.Is(err, client.ErrMissed) {
+		t.Errorf("no wispd: err = %v, want a miss", err)
+	}
+}
+
+// A wispd that never answers the router is a miss at the budget given.
+func TestPostRouterToAWispdThatNeverAnswersIsAMissAtTheBudget(t *testing.T) {
+	p := clienttest.Paths(t)
+	l, err := net.Listen("unix", p.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = c.Close() })
+		}
+	}()
+	_, err = client.New(p.Socket).PostRouter(context.Background(), client.RouterBudget, wire.RouterCall{Event: "PreToolUse", Input: json.RawMessage(`{}`)})
+	if !errors.Is(err, client.ErrMissed) || !errors.Is(err, client.ErrTimeout) {
+		t.Errorf("err = %v, want a miss at the budget", err)
+	}
+}

@@ -60,8 +60,8 @@ func (d Deps) wake() {
 
 // Register adds the routes, each behind the edge, which decides who is
 // calling when a handler asks: the reads, GET /v1/tasks, /v1/tasks/{ref},
-// /v1/runs, /v1/runs/{id} and /v1/doctor, and POST /v1/agents,
-// /v1/agents/own and /v1/hooks/{harness}, which never asks. Health,
+// /v1/runs, /v1/runs/{id}, /v1/doctor and /v1/queue, and POST /v1/agents,
+// /v1/agents/own, and /v1/hooks/{harness} and /v1/router, which never ask. Health,
 // version and restart are the server's own, and don't pass the edge.
 func Register(s *server.Server, d Deps) {
 	for pattern, h := range map[string]http.HandlerFunc{
@@ -74,6 +74,7 @@ func Register(s *server.Server, d Deps) {
 		http.MethodPost + " " + wire.PathAgents:              d.startAgent,
 		http.MethodPost + " " + wire.PathOwnAgent:            d.ownAgent,
 		http.MethodPost + " " + wire.PathHooks + "{harness}": d.hook,
+		http.MethodPost + " " + wire.PathRouter:              d.router,
 	} {
 		s.Handle(pattern, edge(d, h))
 	}

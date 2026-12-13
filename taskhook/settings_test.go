@@ -92,3 +92,9 @@ func TestTaskSettingsRefusesABaseThatIsNotAnObject(t *testing.T) {
 		t.Error("a base that isn't a JSON object was taken")
 	}
 }
+
+// group is one of a settings file's hook groups, as the tests read them.
+type group struct {
+	Matcher string     `json:"matcher"`
+	Hooks   []hookSpec `json:"hooks"`
+}

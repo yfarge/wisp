@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,79 +12,114 @@ import (
 	"strings"
 	"time"
 
-	"wisp/lib/common/actor"
-	"wisp/lib/common/qid"
-	eventlog "wisp/lib/domain-platform-events/log"
-	"wisp/lib/domain-task/task"
+	"wisp/lib/client"
+	"wisp/lib/domain-repo/permissions"
 	"wisp/lib/gateway/scripts"
+	"wisp/lib/gateway/tmux"
+	"wisp/lib/wire"
 	"wisp/taskhook"
 )
 
 // RunHookRouter handles `wisp _hook <PreToolUse|PostToolUse>`, the hook a
-// task folder's settings run on every tool call: it runs the hooks and
-// applies the permission rules of the repo the call is about (see
-// taskhook.Route) and answers Claude Code with their result.
+// task folder's settings run on every tool call. It asks wispd which
+// repos the call is about, with their hooks and what their permission
+// rules say (POST /v1/router, within routerBudget), runs those hooks
+// itself, in each repo's folder, and answers Claude Code with their result
+// (taskhook.Run). It never opens the store: its blocks and its own
+// failures are posted to wispd, which records them.
 //
 // Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
 // caller check scopes it.
 //
 // It returns the exit code for Claude Code: a repo hook's 2 still blocks.
 func RunHookRouter(args []string) int {
-	return hookRouter(args, os.Stdin, os.Stdout, os.Stderr)
+	reach, err := defaultHookReach()
+	if err != nil {
+		// No state folder: wispd misses every call, and nothing spools.
+		logErr("finding wispd", err)
+		reach = hookReach{kick: detachedKick, budget: hookBudget(), now: time.Now, getenv: os.Getenv}
+	}
+	return hookRouter(args, os.Stdin, os.Stdout, os.Stderr,
+		hookRouterDeps{reach: reach, budget: routerBudget(), run: runRepoHook, pane: tmux.ReadPane})
 }
 
-// hookTask is the task a call was made in: its name, id and worktrees.
-type hookTask struct {
-	Name  string
-	ID    qid.Qid
-	Repos []taskhook.RepoDir
+// hookRouterDeps are what _hook works with, passed in (R14): how it
+// reaches wispd, and posts or spools its envelopes (reach, within the hook
+// budget); how long it waits for wispd's answer (budget: routerBudget);
+// how it runs a repo's hook; and how it reads its tmux pane.
+type hookRouterDeps struct {
+	reach  hookReach
+	budget time.Duration
+	run    taskhook.Runner
+	pane   func(target string) (tmux.Pane, error)
 }
 
-// lookupHookTask, hookSettings and hookRecord are where the router finds
-// a call's task and a worktree's settings, and records its events; tests
-// replace them.
-var (
-	lookupHookTask = taskOfCwd
-	hookSettings   = taskhook.ReadSettings
-	hookRecord     = recordHookEvents
-)
+// routerAsk is PreToolUse's answer when wispd misses the call (Decision
+// 22): it asks you, and never allows.
+const routerAsk = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"wisp couldn't reach wispd; asking you"}}`
 
 // hookRouter routes one call and returns the exit code for Claude Code.
-// Every block is recorded as a hook_blocked event. Its own failures (bad
-// input, a store it can't read, a crash) let the call through: they go
-// to hook.log and a router_error event, since a router problem mustn't
-// stop all work.
-func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer) (exit int) {
+// A call that no repo can be about (MayTarget) is answered without asking
+// wispd. When wispd misses the call (down, past the budget, a wispd
+// without the route or of another API, or one failing), PreToolUse asks
+// you and runs no hook, and PostToolUse is spooled for wispd and runs no
+// hook: wispd's answer is the list of hooks to run. Every block is posted
+// to wispd as a router envelope, which it records as hook_blocked. The
+// router's own failures (bad input, a refusal from wispd, a crash) let
+// the call through: they go to hook.log and are posted for wispd to record
+// as router_error, since a router problem mustn't stop all work.
+func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer, d hookRouterDeps) (exit int) {
 	hookEvent := strings.Join(args, " ")
-	var t *hookTask
+	var task, cwd string // the call's task, once wispd names it, and its folder
 	defer func() {
 		if r := recover(); r != nil {
-			routerFailed(hookEvent, t, fmt.Sprintf("panic: %v", r), string(debug.Stack()))
+			d.failed(hookEvent, task, cwd, fmt.Sprintf("panic: %v", r), string(debug.Stack()))
 			exit = 0
 		}
 	}()
 	if len(args) != 1 {
-		routerFailed(hookEvent, nil, fmt.Sprintf("want one hook event, got %q", args), "")
+		d.failed(hookEvent, "", "", fmt.Sprintf("want one hook event, got %q", args), "")
 		return 0
 	}
 	input, err := io.ReadAll(stdin)
 	if err != nil {
-		routerFailed(hookEvent, nil, "reading the call: "+err.Error(), "")
+		d.failed(hookEvent, "", "", "reading the call: "+err.Error(), "")
 		return 0
 	}
-	lookup := func(cwd string) (*hookTask, error) {
-		var err error
-		t, err = lookupHookTask(cwd)
-		return t, err
+	if !json.Valid(input) {
+		d.failed(hookEvent, "", "", fmt.Sprintf("the call isn't JSON: %.200q", input), "")
+		return 0
 	}
-	res, err := routeHook(hookEvent, input, lookup, hookSettings, runRepoHook)
+	if !permissions.MayTarget(hookEvent, input) {
+		return 0
+	}
+	var in struct {
+		Cwd string `json:"cwd"`
+	}
+	if json.Unmarshal(input, &in) != nil || in.Cwd == "" {
+		return 0
+	}
+	cwd = in.Cwd
+	sent, err := routerInput(input)
 	if err != nil {
-		routerFailed(hookEvent, t, err.Error(), "")
+		d.failed(hookEvent, "", cwd, err.Error(), "")
 		return 0
 	}
+	ans, err := d.reach.clientAs("router").PostRouter(context.Background(), d.budget,
+		wire.RouterCall{Event: hookEvent, Cwd: cwd, Input: sent})
+	if errors.Is(err, client.ErrMissed) {
+		d.missed(hookEvent, input, stdout, err)
+		return 0
+	}
+	if err != nil {
+		d.failed(hookEvent, "", cwd, "wispd refused the call: "+err.Error(), "")
+		return 0
+	}
+	task = ans.Task
+	res := taskhook.Run(hookEvent, routerAnswer(ans), input, d.run)
 	// The answer first: whatever happens while recording can't lose it.
-	stdout.Write(res.Stdout)
-	stderr.Write(res.Stderr)
+	_, _ = stdout.Write(res.Stdout)
+	_, _ = stderr.Write(res.Stderr)
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -91,77 +127,125 @@ func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer) (exit 
 			}
 		}()
 		for _, line := range res.Log {
-			logHook(hookEvent+taskSuffix(t)+": "+line, "")
+			logHook(hookEvent+taskSuffix(task)+": "+line, "")
 		}
-		if len(res.Blocks) > 0 && t != nil {
-			recordBlocks(hookEvent, input, t, res.Blocks)
+		if len(res.Blocks) > 0 {
+			d.postBlocks(hookEvent, input, cwd, res.Blocks)
 		}
 	}()
 	return res.Exit
 }
 
-// taskSuffix names the task in a log line, when it's known.
-func taskSuffix(t *hookTask) string {
-	if t == nil {
-		return ""
-	}
-	return " (" + t.Name + ")"
-}
-
-// routeHook routes one call. It runs on every tool call, so it looks up
-// the task (from the call's cwd) only for a call that could be about a
-// repo; one outside any task goes through. An error is the router's own:
-// input that isn't JSON, or a task it couldn't look up.
-func routeHook(event string, input []byte, lookup func(cwd string) (*hookTask, error), settings func(dir string) ([]byte, error), run taskhook.Runner) (taskhook.Result, error) {
-	if !json.Valid(input) {
-		return taskhook.Result{}, fmt.Errorf("the call isn't JSON: %.200q", input)
-	}
-	if !taskhook.MayTarget(event, input) {
-		return taskhook.Result{}, nil
-	}
+// routerInput is what _hook sends wispd of a call: its tool_name,
+// tool_input and cwd, the fields wispd decides by, never the rest of
+// Claude's input (F15).
+func routerInput(input []byte) (json.RawMessage, error) {
 	var in struct {
-		Cwd string `json:"cwd"`
+		Tool  string          `json:"tool_name"`
+		Input json.RawMessage `json:"tool_input,omitempty"`
+		Cwd   string          `json:"cwd"`
 	}
-	if json.Unmarshal(input, &in) != nil || in.Cwd == "" {
-		return taskhook.Result{}, nil
+	if err := json.Unmarshal(input, &in); err != nil {
+		return nil, fmt.Errorf("reading the call: %w", err)
 	}
-	t, err := lookup(in.Cwd)
-	if errors.Is(err, task.ErrNotInTask) || (err == nil && t == nil) {
-		return taskhook.Result{}, nil
-	}
-	if err != nil {
-		return taskhook.Result{}, fmt.Errorf("finding the task of %s: %v", in.Cwd, err)
-	}
-	if len(t.Repos) == 0 {
-		return taskhook.Result{}, nil
-	}
-	return taskhook.Route(event, input, t.Repos, settings, run), nil
+	return json.Marshal(in)
 }
 
-// taskOfCwd is the task whose folder holds cwd, with its worktrees. It
-// reads the store (quietStore) and nothing else: no config, no import of
-// old records.
-func taskOfCwd(cwd string) (*hookTask, error) {
-	st, err := quietStore()
-	if err != nil {
-		return nil, err
+// routerAnswer is wispd's answer as taskhook runs it.
+func routerAnswer(a wire.RouterAnswer) taskhook.Answer {
+	var out taskhook.Answer
+	for _, r := range a.Repos {
+		repo := taskhook.Repo{Name: r.Name, Dir: r.Dir, Hooks: r.Hooks, Error: r.Error}
+		if r.Rule != nil {
+			repo.Decision, repo.Rule = r.Rule.Decision, r.Rule.Rule
+		}
+		out.Repos = append(out.Repos, repo)
 	}
-	defer st.Close()
-	t, err := task.Current(st.DB, cwd)
-	if err != nil {
-		return nil, err
+	return out
+}
+
+// missed answers a call wispd missed, and logs why, without the call's
+// input. PreToolUse asks you and kicks launchd; PostToolUse spools the
+// call, with only the fields that name it, for wispd to apply when it
+// starts (and kicks). Neither runs a repo hook.
+func (d hookRouterDeps) missed(hookEvent string, input []byte, stdout io.Writer, why error) {
+	if hookEvent != "PostToolUse" {
+		_, _ = io.WriteString(stdout, routerAsk)
+		logHook(fmt.Sprintf("%s: wispd didn't answer (%v); asked you", hookEvent, why), "")
+		if d.reach.paths.Spool != "" {
+			kickQuietly(d.reach.paths, d.reach.kick, d.reach.now())
+		}
+		return
 	}
-	members, err := task.Members(st, t.ID)
+	logHook(fmt.Sprintf("%s: wispd didn't answer (%v); spooled the call and ran no repo hook", hookEvent, why), "")
+	var call wire.RouterPostToolUse
+	_ = json.Unmarshal(input, &call) // input is JSON: what doesn't fit is left out
+	env, err := d.envelope(hookEvent, call)
 	if err != nil {
-		return nil, err
+		logErr("spooling "+hookEvent, err)
+		return
 	}
-	ht := &hookTask{Name: t.Name, ID: t.ID.Qid()}
-	for _, m := range members {
-		if m.Path != "" {
-			ht.Repos = append(ht.Repos, taskhook.RepoDir{Name: m.RepoName, Dir: m.Path})
+	d.reach.spool(env)
+}
+
+// failed logs a router error of its own, under the task when it's known,
+// and posts it for wispd to record as router_error, with the call's
+// folder, which names its task, when the router read one.
+func (d hookRouterDeps) failed(hookEvent, task, cwd, msg, more string) {
+	defer func() { _ = recover() }() // reporting a failure mustn't be one
+	logHook(fmt.Sprintf("%s%s: %s; let the call through", hookEvent, taskSuffix(task), msg), more)
+	d.post(wire.EventRouterError, wire.RouterFailed{Event: hookEvent, Error: msg, Cwd: cwd})
+}
+
+// postBlocks posts the call's blocks for wispd to record, each as a
+// hook_blocked event.
+func (d hookRouterDeps) postBlocks(hookEvent string, input []byte, cwd string, blocks []taskhook.Block) {
+	var in struct {
+		Tool string `json:"tool_name"`
+	}
+	if err := json.Unmarshal(input, &in); err != nil {
+		logErr("reading the blocked call", err) // the blocks still post, without the tool
+	}
+	b := wire.RouterBlocked{Event: hookEvent, Tool: in.Tool, Cwd: cwd}
+	for _, bl := range blocks {
+		b.Blocks = append(b.Blocks, wire.RouterBlock{Repo: bl.Repo, Hook: bl.Hook, Target: bl.Target})
+	}
+	d.post(wire.EventRouterBlocked, b)
+}
+
+// post gives wispd one of the router's envelopes, within the hook budget,
+// or spools it (postHook). What wispd says of it goes to hook.log.
+func (d hookRouterDeps) post(event string, payload any) {
+	env, err := d.envelope(event, payload)
+	if err != nil {
+		logErr("posting the router's "+event, err)
+		return
+	}
+	if ans, ok := d.reach.postHook(context.Background(), env, ""); ok && ans.Error != nil {
+		logHook("posting the router's "+event+": "+ans.Error.Message, "")
+	}
+}
+
+// envelope is one of the router's envelopes, from the tmux pane it runs
+// in, read now: wispd names the pane's agent by it.
+func (d hookRouterDeps) envelope(event string, payload any) (wire.HookEnvelope, error) {
+	var p tmux.Pane
+	if target := d.reach.getenv("TMUX_PANE"); target != "" {
+		var err error
+		if p, err = d.pane(target); err != nil {
+			logErr("reading the router's pane", err) // its envelope names none
+			p = tmux.Pane{}
 		}
 	}
-	return ht, nil
+	return d.reach.newHookEnvelope(wire.HarnessRouter, event, payload, p)
+}
+
+// taskSuffix names the task in a log line, when it's known.
+func taskSuffix(task string) string {
+	if task == "" {
+		return ""
+	}
+	return " (" + task + ")"
 }
 
 // hookLog is the router's log, in logs/ beside wisp.db.
@@ -189,54 +273,6 @@ func logHook(line, more string) {
 	fmt.Fprintf(f, "%s %s\n", time.Now().Format(time.RFC3339), line)
 	if more = strings.TrimSpace(more); more != "" {
 		fmt.Fprintf(f, "%s\n", more)
-	}
-}
-
-// routerFailed logs a router error of its own and records a router_error
-// event, under the task when it's known.
-func routerFailed(hookEvent string, t *hookTask, msg, more string) {
-	defer func() { _ = recover() }() // reporting a failure mustn't be one
-	logHook(fmt.Sprintf("%s%s: %s; let the call through", hookEvent, taskSuffix(t), msg), more)
-	e := eventlog.Event{Kind: eventlog.RouterError, Detail: map[string]any{"event": hookEvent, "error": msg}}
-	if t != nil {
-		e.Task, e.TaskID = t.Name, t.ID
-	}
-	hookRecord(e)
-}
-
-// recordBlocks records each block as a hook_blocked event.
-func recordBlocks(hookEvent string, input []byte, t *hookTask, blocks []taskhook.Block) {
-	var in struct {
-		Tool string `json:"tool_name"`
-	}
-	if err := json.Unmarshal(input, &in); err != nil {
-		logErr("reading the blocked call", err) // the events still record, without the tool
-	}
-	var es []eventlog.Event
-	for _, b := range blocks {
-		es = append(es, eventlog.Event{Kind: eventlog.HookBlocked, Task: t.Name, TaskID: t.ID, Repo: b.Repo,
-			Detail: map[string]any{"event": hookEvent, "tool": in.Tool, "hook": b.Hook, "repo": b.Repo, "target": b.Target}})
-	}
-	hookRecord(es...)
-}
-
-// recordHookEvents adds the router's events to the log, by the task's
-// agent. A failure goes to hook.log, never to Claude Code: the router's
-// stderr is its answer.
-func recordHookEvents(es ...eventlog.Event) {
-	st, err := quietStore()
-	if err != nil {
-		logHook("can't record "+es[0].Kind+": "+err.Error(), "")
-		return
-	}
-	defer st.Close()
-	by := currentActor(st)
-	by.Kind = actor.Agent // a hook call is always an agent's
-	for _, e := range es {
-		e.Actor = by
-		if err := eventlog.Record(st.DB, e); err != nil {
-			logHook("can't record "+e.Kind+": "+err.Error(), "")
-		}
 	}
 }
 

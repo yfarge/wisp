@@ -39,6 +39,11 @@
 // LivePanes read tmux panes' tags as qids, re-tagging a pane whose tag
 // names no row: the CLI's reading and the check's.
 //
+// ApplyRouter records the hook router's events in the caller's
+// transaction: each block as hook_blocked, its own failure as
+// router_error, by the agent open in the router's pane and as of when the
+// router ran.
+//
 // PaneOf reads a pane's tags as its pane's and task's ids and the task's
 // name, never re-tagging: wispd's caller check, the CLI's and the hooks
 // share it. Tag and Register tag a new pane in a wisp session through a

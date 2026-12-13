@@ -9,7 +9,8 @@
 // hook's envelope, with the tokens Claude's env file holds named in
 // Wisp-Held-Tokens, and tells a miss (ErrMissed: no daemon, no answer
 // within the budget, 404, 426 or 5xx), which the hook spools, from
-// wispd's refusal. Ensure is the one call that waits
+// wispd's refusal. PostRouter (POST /v1/router) asks wispd about a tool
+// call for the router, and tells a miss the same way. Ensure is the one call that waits
 // for the daemon: given a way to have launchd start it, it asks until a daemon
 // of this build answers, and restarts one of another build when launchd runs
 // this wisp. What to do when the daemon stays unavailable is the caller's call.
