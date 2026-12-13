@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 
@@ -24,9 +25,11 @@ const agentUsage = "usage: wisp agent claude -- <command…>"
 // agent in WISP_AGENT, so wisp knows that agent by its token. In a pane
 // of a wisp task, with wispd answering, wispd starts the pane's agent
 // (POST /v1/agents) and gives the token. Otherwise (outside tmux, wispd
-// not answering, a pane outside wisp's tasks, an agent's own call) it
-// says why on stderr and runs the command without one: it never keeps the
-// agent from starting.
+// not answering, a pane outside wisp's tasks, an agent's own call, a
+// program it can't find) it says why on stderr and runs the command
+// without one. It never keeps the agent from starting: a command whose
+// program isn't on PATH, or that it can't run, goes to the user's shell
+// ($SHELL -c, or sh), which may know it as a function or alias.
 //
 // Agents may run it: wispd refuses them a token (agent/start), and the
 // command runs as they do.
@@ -36,16 +39,41 @@ func RunAgent(args []string) error {
 		return err
 	}
 	env := os.Environ()
-	tok, why := agentToken(context.Background(), name, argv)
+	_, err = exec.LookPath(argv[0])
+	found := err == nil
+	tok, why := "", argv[0]+" isn't a program on PATH: the shell runs it"
+	if found {
+		tok, why = agentToken(context.Background(), name, argv)
+	}
 	if why != "" {
 		fmt.Fprintf(os.Stderr, "wisp: starting without a wisp token: %s\n", why)
 	} else {
 		env = append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, actor.EnvToken+"=") }), actor.EnvToken+"="+tok)
 	}
-	if err := process.Exec(argv, env); err != nil {
-		return errs.New(errs.Internal, "starting %s: %w", argv[0], err)
+	if found {
+		err = process.Exec(argv, env) // it returns only when it fails
+		fmt.Fprintf(os.Stderr, "wisp: %v: the shell runs it\n", err)
 	}
-	return nil
+	// The shell runs the line, as it would have without wisp agent.
+	shell := shellArgv(os.Getenv, argv)
+	if err = process.Exec(shell, env); err != nil && shell[0] != "/bin/sh" {
+		err = process.Exec(append([]string{"/bin/sh"}, shell[1:]...), env)
+	}
+	return errs.New(errs.Internal, "starting %s: %w", argv[0], err)
+}
+
+// shellArgv runs argv through the user's shell ($SHELL, or /bin/sh):
+// shell -c with each argument quoted, so the shell sees the same words.
+func shellArgv(getenv func(string) string, argv []string) []string {
+	shell := getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	quoted := make([]string, len(argv))
+	for i, a := range argv {
+		quoted[i] = shellQuote(a)
+	}
+	return []string{shell, "-c", strings.Join(quoted, " ")}
 }
 
 // agentArgs splits wisp agent's arguments into a harness wisp knows and

@@ -34,3 +34,14 @@ func TestAgentArgs(t *testing.T) {
 		}
 	}
 }
+
+// A command wisp agent can't find runs through the user's shell, or sh.
+func TestAProgramWispAgentCantFindRunsInTheShell(t *testing.T) {
+	argv := []string{"my-claude", "--resume", "it's"}
+	if got, want := shellArgv(func(string) string { return "/bin/zsh" }, argv), []string{"/bin/zsh", "-c", `'my-claude' '--resume' 'it'\''s'`}; !reflect.DeepEqual(got, want) {
+		t.Errorf("shellArgv = %q, want %q", got, want)
+	}
+	if got := shellArgv(func(string) string { return "" }, argv); got[0] != "/bin/sh" {
+		t.Errorf("shellArgv with no SHELL = %q, want /bin/sh", got)
+	}
+}

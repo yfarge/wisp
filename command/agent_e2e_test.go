@@ -640,3 +640,22 @@ func TestAWrappedStartIsOneAgent(t *testing.T) {
 	s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellQuote(out)+` && `+shellQuote(s.bin)+` hook claude SessionStart < `+shellQuote(payload))
 	s.tokenIn(out, pane)
 }
+
+// A command whose program wisp agent can't find, such as a function the
+// user's shell defines, still runs: through $SHELL -c, without a token,
+// and wisp agent says why.
+func TestAgentRunsAProgramItCantFindThroughTheShell(t *testing.T) {
+	s := newSandbox(t, "").withoutDaemon()
+	out := s.path("ran")
+	s.write("fake-shell", "#!/bin/sh\nmy_claude() { printf '%s' \"$1 ${WISP_AGENT-none}\" > "+shellQuote(out)+"; }\n[ \"$1\" = -c ] || exit 9\neval \"$2\"\n")
+	if err := os.Chmod(s.path("fake-shell"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code := s.wispSplit("unknown program", s.home, []string{"SHELL=" + s.path("fake-shell")}, "", "agent", "claude", "--", "my_claude", "--model")
+	if code != 0 || !strings.HasPrefix(stderr, "wisp: starting without a wisp token: ") || !strings.Contains(stderr, "my_claude") {
+		t.Errorf("exit %d, stderr %q; want 0 and why, naming my_claude", code, stderr)
+	}
+	if b, err := os.ReadFile(out); err != nil || string(b) != "--model none" {
+		t.Errorf("the shell ran %q (%v), want the function with its argument and no token", b, err)
+	}
+}

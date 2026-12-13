@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,16 +47,31 @@ func windowLine(s winSpec) string {
 }
 
 // agentLine is the line that starts an agent with command cmd. When the
-// claude adapter recognises cmd, it is `wisp agent claude -- cmd`, so
-// wispd starts the pane's agent and the agent runs with its token. Any
-// other command, or one that sets a variable first (FOO=1 claude), which
-// wisp agent couldn't run, is typed as it is.
+// claude adapter recognises cmd and its first word is a program on PATH,
+// it is `wisp agent claude -- cmd`, so wispd starts the pane's agent and
+// the agent runs with its token. Any other line is typed as it is, and its
+// agent starts without a token: wisp agent runs only a program, and the
+// pane's shell must run a line that starts with a builtin or keyword
+// (exec claude), an alias or function (a claude found on no PATH), or a
+// variable (FOO=1 claude).
 func agentLine(cmd string) string {
 	f := strings.Fields(cmd)
-	if len(f) == 0 || strings.Contains(f[0], "=") || !(claudeh.Adapter{}).Recognises(f) {
+	if len(f) == 0 || strings.Contains(f[0], "=") || shellWords[f[0]] || !(claudeh.Adapter{}).Recognises(f) {
+		return cmd
+	}
+	if _, err := exec.LookPath(f[0]); err != nil {
 		return cmd
 	}
 	return shellQuote(process.Self()) + " agent claude -- " + cmd
+}
+
+// shellWords are the builtins and keywords that run the command after
+// them: a line starting with one is the shell's to run.
+var shellWords = map[string]bool{
+	"exec": true, "command": true, "builtin": true, "eval": true, "source": true, ".": true,
+	"time": true, "noglob": true, "nocorrect": true, "-": true,
+	"if": true, "while": true, "until": true, "for": true, "case": true, "!": true,
+	"{": true, "(": true, "[[": true, "coproc": true, "function": true,
 }
 
 // taskWindows lays out a task's session: each agent window once, at the

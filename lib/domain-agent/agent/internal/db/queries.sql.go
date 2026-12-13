@@ -304,7 +304,8 @@ func (q *Queries) RecordedResumes(ctx context.Context) ([]RecordedResumesRow, er
 }
 
 const reopenAgent = `-- name: ReopenAgent :exec
-UPDATE agent SET pane_id = ?1, task_id = ?2, ended_at = NULL WHERE id = ?3
+UPDATE agent SET pane_id = ?1, task_id = ?2, ended_at = NULL, token_hash = NULL
+WHERE id = ?3
 `
 
 type ReopenAgentParams struct {
@@ -313,6 +314,8 @@ type ReopenAgentParams struct {
 	ID     string
 }
 
+// A reopened agent holds no token: the one it held before it ended stays
+// dead. wisp gives it a new one.
 func (q *Queries) ReopenAgent(ctx context.Context, arg ReopenAgentParams) error {
 	_, err := q.db.ExecContext(ctx, reopenAgent, arg.PaneID, arg.TaskID, arg.ID)
 	return err
@@ -452,6 +455,24 @@ func (q *Queries) SessionResumes(ctx context.Context, sessionID string) ([]Sessi
 		return nil, err
 	}
 	return items, nil
+}
+
+const setFirstTokenHash = `-- name: SetFirstTokenHash :execrows
+UPDATE agent SET token_hash = ?1
+WHERE id = ?2 AND ended_at IS NULL AND token_hash IS NULL
+`
+
+type SetFirstTokenHashParams struct {
+	TokenHash sql.NullString
+	ID        string
+}
+
+func (q *Queries) SetFirstTokenHash(ctx context.Context, arg SetFirstTokenHashParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setFirstTokenHash, arg.TokenHash, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setOpenResumeCwd = `-- name: SetOpenResumeCwd :exec

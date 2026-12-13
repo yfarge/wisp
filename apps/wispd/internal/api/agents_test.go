@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"wisp/apps/wispd/internal/caller"
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
@@ -186,6 +188,7 @@ func TestAgentStartTagsANewPane(t *testing.T) {
 func TestOwnAgentGivesThePanesOpenAgentAToken(t *testing.T) {
 	f := newEdgeFixture(t)
 	hook := caller.Evidence{Peer: caller.Peer{PID: 102}, TmuxPane: "%9", TmuxSocket: tmuxSocket}
+	f.dropToken(t)
 	rec := f.serve(http.HandlerFunc(f.d.ownAgent), hook, http.MethodPost, wire.PathOwnAgent, nil)
 	got, e := answer(t, rec)
 	if rec.Code != http.StatusOK || got.AgentID != string(f.agent) {
@@ -211,5 +214,78 @@ func TestOwnAgentGivesThePanesOpenAgentAToken(t *testing.T) {
 	}
 	if row, _, _ := agent.ByID(f.d.Store.DB, f.agent); !agentcaller.ClaimOf(got.Token).Matches(row.TokenHash) {
 		t.Error("a refused request changed the agent's token")
+	}
+}
+
+// dropToken leaves the fixture's agent holding no token, as a reopen does.
+func (f *edgeFixture) dropToken(t *testing.T) {
+	t.Helper()
+	if _, err := f.d.Store.DB.Exec(`UPDATE agent SET token_hash = NULL WHERE id = ?`, string(f.agent)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The pane's open agent already holds a token: /own gives no other, so no
+// process in the pane can revoke the one the agent runs with.
+func TestOwnAgentLeavesATokenTheAgentHolds(t *testing.T) {
+	f := newEdgeFixture(t)
+	hook := caller.Evidence{Peer: caller.Peer{PID: 102}, TmuxSocket: tmuxSocket}
+	rec := f.serve(http.HandlerFunc(f.d.ownAgent), hook, http.MethodPost, wire.PathOwnAgent, nil)
+	if _, e := answer(t, rec); rec.Code != http.StatusConflict || e.Code != "conflict" {
+		t.Errorf("POST %s for an agent with a token: %d %+v, want 409 conflict", wire.PathOwnAgent, rec.Code, e)
+	}
+	if row, _, _ := agent.ByID(f.d.Store.DB, f.agent); !agentcaller.ClaimOf(f.token).Matches(row.TokenHash) {
+		t.Error("the agent's token no longer matches")
+	}
+}
+
+// The agent ends, then comes back as a resume of its conversation (an
+// unwrapped Claude's SessionStart, restore and the check reopen it the
+// same way): its old token names no task. The agent's own process gets a
+// new one from /own.
+func TestAReopenedAgentsOldTokenIsRefused(t *testing.T) {
+	f := newEdgeFixture(t)
+	if _, err := f.d.Store.DB.Exec(`INSERT INTO conversation (agent_id, session_id, started_at) VALUES (?, 'conv-1', '2026-12-12T00:00:00Z')`, string(f.agent)); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.End(f.d.Store, featPane, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := agent.Start(f.d.Store, featPane, featID.Qid(), "claude", agent.SourceResume, "conv-1"); err != nil || id != f.agent {
+		t.Fatalf("the resume gave %s, %v; want %s reopened", id, err, f.agent)
+	}
+	old := caller.Evidence{Peer: caller.Peer{PID: 300}, Token: agentcaller.ClaimOf(f.token)}
+	if got := f.actorOf(t, old); got.Kind != actor.Agent || got.TaskID != "" || got.AgentID != "" {
+		t.Errorf("the old token gives %+v, want an agent with no task", got)
+	}
+
+	rec := f.serve(http.HandlerFunc(f.d.ownAgent), caller.Evidence{Peer: caller.Peer{PID: 102}, TmuxSocket: tmuxSocket}, http.MethodPost, wire.PathOwnAgent, nil)
+	got, e := answer(t, rec)
+	if rec.Code != http.StatusOK || got.AgentID != string(f.agent) {
+		t.Fatalf("POST %s: %d %+v, want a new token for %s", wire.PathOwnAgent, rec.Code, e, f.agent)
+	}
+	if a := f.actorOf(t, caller.Evidence{Peer: caller.Peer{PID: 300}, Token: agentcaller.ClaimOf(got.Token)}); a.AgentID != string(f.agent) || a.TaskID != string(featID) {
+		t.Errorf("the new token gives %+v, want agent %s of feat", a, f.agent)
+	}
+}
+
+// POST /v1/agents resuming an ended agent's conversation reopens it with a
+// new token, and the one it held before stays dead.
+func TestAgentStartReopeningAnAgentRevokesItsOldToken(t *testing.T) {
+	f := newEdgeFixture(t)
+	if _, err := f.d.Store.DB.Exec(`INSERT INTO conversation (agent_id, session_id, started_at) VALUES (?, 'conv-1', '2026-12-12T00:00:00Z')`, string(f.agent)); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.End(f.d.Store, featPane, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.serve(http.HandlerFunc(f.d.startAgent), you, http.MethodPost, wire.PathAgents, wire.AgentStart{Harness: "claude", Pane: "%1", Session: "conv-1"})
+	got, e := answer(t, rec)
+	if rec.Code != http.StatusOK || got.AgentID != string(f.agent) {
+		t.Fatalf("POST %s: %d %+v, want agent %s reopened", wire.PathAgents, rec.Code, e, f.agent)
+	}
+	row, _, _ := agent.ByID(f.d.Store.DB, f.agent)
+	if !row.Open || !agentcaller.ClaimOf(got.Token).Matches(row.TokenHash) || agentcaller.ClaimOf(f.token).Matches(row.TokenHash) {
+		t.Errorf("agent = %+v: want open, the new token matching and the old one not", row)
 	}
 }

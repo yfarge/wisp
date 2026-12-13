@@ -741,9 +741,10 @@ func TestSkipLineNamesTheTaskOnce(t *testing.T) {
 // when it's typed, and the plan keeps the command as recorded. Nothing
 // here types into a pane.
 func TestStartAgentsTypesWispAgentClaude(t *testing.T) {
+	bin := claudeOnPath(t)
 	starts := []agentStart{
 		{tmuxPane: "%1", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: "claude --model opus"}, reason: "transcript gone"},
-		{tmuxPane: "%2", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: "/usr/local/bin/claude --permission-mode=auto"}},
+		{tmuxPane: "%2", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: bin + " --permission-mode=auto"}},
 		{tmuxPane: "%3", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: "agentx --resume abc"}},
 	}
 	typed := map[string]string{}
@@ -752,7 +753,7 @@ func TestStartAgentsTypesWispAgentClaude(t *testing.T) {
 	wisp := shellQuote(process.Self())
 	for pane, want := range map[string]string{
 		"%1": wisp + " agent claude -- claude --model opus",
-		"%2": wisp + " agent claude -- /usr/local/bin/claude --permission-mode=auto",
+		"%2": wisp + " agent claude -- " + bin + " --permission-mode=auto",
 		"%3": "agentx --resume abc",
 	} {
 		if typed[pane] != want {

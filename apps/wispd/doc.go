@@ -30,7 +30,8 @@
 // restart don't pass it. POST /v1/agents, which `wisp agent` asks, starts
 // the agent of a pane of a wisp task's session on wispd's server, tagging
 // and registering the pane when wisp hasn't yet, and gives a token for it,
-// keeping only its hash; agents may not ask it (agent/start). POST
-// /v1/agents/own gives a token for the open agent of the caller's own
-// pane, which Decide finds from its processes, to a caller that sent none.
+// keeping only its hash, stored as the agent starts; agents may not ask it
+// (agent/start). POST /v1/agents/own gives a token for the open agent of
+// the caller's own pane, which Decide finds from its processes, to a
+// caller that sent none, when that agent holds none (conflict otherwise).
 package wispd

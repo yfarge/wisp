@@ -441,16 +441,31 @@ func TestAnAddGoesOnlyIntoTheCheckedTask(t *testing.T) {
 	}
 }
 
+// claudeOnPath puts a stand-in claude, which is never run, in a folder
+// that is the whole PATH, and gives its path.
+func claudeOnPath(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	return bin
+}
+
 // An agent window's command is typed through wisp agent, so its agent
-// gets a token, when it runs Claude; any other window's is typed as it is.
+// gets a token, when it runs Claude by a program on PATH; any other
+// window's is typed as it is.
 func TestAnAgentWindowsLineGoesThroughWispAgent(t *testing.T) {
+	bin := claudeOnPath(t)
 	wisp := shellQuote(process.Self())
 	for _, c := range []struct {
 		spec winSpec
 		want string
 	}{
 		{winSpec{"claude", "/wt", "claude --permission-mode=auto", true}, wisp + " agent claude -- claude --permission-mode=auto"},
-		{winSpec{"claude", "/wt", "/opt/bin/claude", true}, wisp + " agent claude -- /opt/bin/claude"},
+		{winSpec{"claude", "/wt", bin, true}, wisp + " agent claude -- " + bin},
 		{winSpec{"omp", "/wt", "omp", true}, "omp"},
 		{winSpec{"claude", "/wt", "FOO=1 claude", true}, "FOO=1 claude"},
 		{winSpec{"backend:claude", "/wt", "claude", false}, "claude"},
@@ -459,5 +474,22 @@ func TestAnAgentWindowsLineGoesThroughWispAgent(t *testing.T) {
 		if got := windowLine(c.spec); got != c.want {
 			t.Errorf("windowLine(%+v) = %q, want %q", c.spec, got, c.want)
 		}
+	}
+}
+
+// wisp agent can run only a program: a line the shell must run itself (a
+// builtin or keyword first, or a claude that is an alias or a function,
+// found on no PATH) is typed as it is, and its agent starts without a
+// token, as before.
+func TestALineOnlyTheShellCanRunIsTypedAsItIs(t *testing.T) {
+	claudeOnPath(t)
+	for _, line := range []string{"exec claude", "command claude --model opus", "builtin claude", "time claude", "noglob claude"} {
+		if got := agentLine(line); got != line {
+			t.Errorf("agentLine(%q) = %q, want it typed as it is", line, got)
+		}
+	}
+	t.Setenv("PATH", t.TempDir()) // claude is an alias or a function
+	if got := agentLine("claude --model opus"); got != "claude --model opus" {
+		t.Errorf("agentLine of a claude on no PATH = %q, want it typed as it is", got)
 	}
 }

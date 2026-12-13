@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -91,7 +92,7 @@ func newEdgeFixture(t *testing.T) *edgeFixture {
 			t.Errorf("tagged %s: every pane here is tagged", tmuxPane)
 			return id, nil
 		},
-		Logf: func(format string, args ...any) { _, _ = io.WriteString(f.logs, format+"\n") },
+		Logf: func(format string, args ...any) { _, _ = fmt.Fprintf(f.logs, format+"\n", args...) },
 	}
 	return f
 }

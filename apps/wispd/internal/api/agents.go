@@ -27,8 +27,9 @@ import (
 // agent's command: the user starts the agent of a pane of a wisp task's
 // session, on wispd's own tmux server, and gets a token for it. The
 // agent starts as agent.Start starts one: a fresh start (startup), or a
-// resume when the request names the conversation. Only the token's hash
-// is kept, and the token is never logged. An agent may not start one
+// resume when the request names the conversation; its token's hash is
+// stored in the same transaction, so a reopened agent never holds its old
+// token. Only the token's hash is kept, and the token is never logged. An agent may not start one
 // (agent/start): an agent's token is for the process wisp starts.
 func (d Deps) startAgent(w http.ResponseWriter, r *http.Request) {
 	if err := check.Check(r.Context(), "agent", "start", check.Facts{}); err != nil {
@@ -58,20 +59,25 @@ func (d Deps) startAgent(w http.ResponseWriter, r *http.Request) {
 	if in.Session != "" {
 		source = agent.SourceResume
 	}
-	id, err := agent.Start(d.Store, paneID, taskID.Qid(), in.Harness, source, in.Session)
+	var tok string
+	id, err := agent.StartWithToken(d.Store, paneID, taskID.Qid(), in.Harness, source, in.Session, func(id agent.ID) (hash [32]byte, err error) {
+		tok, hash, err = agentcaller.Issue(string(id), rand.Reader)
+		return hash, err
+	})
 	if err != nil {
 		d.reply(w, nil, fmt.Errorf("starting the agent of %s: %w", in.Pane, err))
 		return
 	}
-	tok, err := d.issue(id)
-	d.reply(w, tok, err)
+	d.reply(w, wire.AgentToken{AgentID: string(id), Token: tok}, nil)
 }
 
 // ownAgent is POST /v1/agents/own: a token for the open agent of the
 // caller's own pane, as caller.Decide finds it from the caller's
-// processes, never from what the request names. It starts no agent, and
-// refuses a caller that sent a token: that caller has its agent's
-// already.
+// processes, never from what the request names, when the agent holds none
+// (a reopened agent, or one wisp agent didn't start). It starts no agent,
+// refuses a caller that sent a token (that caller has its agent's
+// already), and never replaces a token the agent holds (conflict), so no
+// process in the pane can revoke the one the agent runs with.
 func (d Deps) ownAgent(w http.ResponseWriter, r *http.Request) {
 	if ev, _ := caller.FromContext(r.Context()); ev.Token.Sent {
 		d.reply(w, nil, errs.New(errs.RefusedForAgent, "this caller sent a token: it has its agent's already"))
@@ -82,21 +88,20 @@ func (d Deps) ownAgent(w http.ResponseWriter, r *http.Request) {
 		d.reply(w, nil, errs.New(errs.NotFound, "the caller isn't an open agent's process in a wisp task's pane"))
 		return
 	}
-	tok, err := d.issue(agent.ID(a.AgentID))
-	d.reply(w, tok, err)
-}
-
-// issue gives agent id a new token and keeps its hash; the agent's
-// earlier token stops matching.
-func (d Deps) issue(id agent.ID) (wire.AgentToken, error) {
+	id := agent.ID(a.AgentID)
 	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+	var stored bool
 	if err == nil {
-		err = agent.SetTokenHash(d.Store.DB, id, hash)
+		stored, err = agent.SetFirstTokenHash(d.Store.DB, id, hash)
 	}
-	if err != nil {
-		return wire.AgentToken{}, fmt.Errorf("giving agent %s a token: %w", id, err)
+	switch {
+	case err != nil:
+		d.reply(w, nil, fmt.Errorf("giving agent %s a token: %w", id, err))
+	case !stored:
+		d.reply(w, nil, errs.New(errs.Conflict, "agent %s already holds a token", id))
+	default:
+		d.reply(w, wire.AgentToken{AgentID: string(id), Token: tok}, nil)
 	}
-	return wire.AgentToken{AgentID: string(id), Token: tok}, nil
 }
 
 // wispPane is the pane id and task of tmuxPane, a pane of a wisp task's

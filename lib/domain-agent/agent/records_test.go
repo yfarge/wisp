@@ -708,3 +708,83 @@ func TestByIDSaysWhetherTheAgentHasEnded(t *testing.T) {
 		t.Errorf("ByID of an ended agent = %+v, %v, %v; want found and not open", got, ok, err)
 	}
 }
+
+// An agent that ends and comes back (a resume of its conversation,
+// restore, the check finding its harness) holds no token: the one it held
+// before it ended stays dead. It gets a new one when wisp gives it one.
+func TestAReopenedAgentHoldsNoToken(t *testing.T) {
+	for _, reopen := range []struct {
+		name   string
+		source string
+	}{
+		{"a resume", SourceResume},
+		{"restore", SourceRestore},
+		{"the check", SourceCheck},
+	} {
+		t.Run(reopen.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.register(t, paneOf(t, "p1"), "%1", "@1")
+			id := f.start(t, paneOf(t, "p1"), SourceStartup, "S")
+			f.converse(t, id, "S", "")
+			if err := SetTokenHash(f.st.DB, id, sha256.Sum256([]byte("old"))); err != nil {
+				t.Fatal(err)
+			}
+			if err := End(f.st, paneOf(t, "p1"), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.start(t, paneOf(t, "p1"), reopen.source, "S"); got != id {
+				t.Fatalf("%s gave agent %s, want %s reopened", reopen.name, got, id)
+			}
+			if a, _, _ := ByID(f.st.DB, id); !a.Open || a.HasToken {
+				t.Errorf("the reopened agent = %+v, want open and holding no token", a)
+			}
+		})
+	}
+}
+
+// StartWithToken starts the agent and stores its token's hash at once; a
+// token that can't be made leaves no agent started.
+func TestStartWithTokenIsOneStep(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	hash := sha256.Sum256([]byte("new"))
+	var gave ID
+	id, err := StartWithToken(f.st, paneOf(t, "p1"), f.taskID, "claude", SourceStartup, "", func(id ID) ([32]byte, error) {
+		gave = id
+		return hash, nil
+	})
+	if err != nil || id != gave {
+		t.Fatalf("StartWithToken = %s, %v; the token was for %s", id, err, gave)
+	}
+	if a, _, _ := ByID(f.st.DB, id); !a.Open || a.TokenHash != hash {
+		t.Errorf("the agent = %+v, want open, holding the token", a)
+	}
+
+	_, err = StartWithToken(f.st, paneOf(t, "p1"), f.taskID, "claude", SourceStartup, "", func(ID) ([32]byte, error) {
+		return [32]byte{}, errors.New("no randomness")
+	})
+	if err == nil {
+		t.Fatal("StartWithToken with no token succeeded")
+	}
+	if got := f.current(t, paneOf(t, "p1")); got != id {
+		t.Errorf("the pane's agent = %s, want %s still: a start whose token failed changes nothing", got, id)
+	}
+}
+
+// SetFirstTokenHash gives an open agent its first token, and never
+// replaces one it holds.
+func TestSetFirstTokenHashKeepsATokenTheAgentHolds(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, paneOf(t, "p1"), "%1", "@1")
+	id := f.start(t, paneOf(t, "p1"), SourceStartup, "")
+	first, second := sha256.Sum256([]byte("one")), sha256.Sum256([]byte("two"))
+	if ok, err := SetFirstTokenHash(f.st.DB, id, first); !ok || err != nil {
+		t.Fatalf("the first token: %v, %v", ok, err)
+	}
+	if ok, err := SetFirstTokenHash(f.st.DB, id, second); ok || err != nil {
+		t.Errorf("a second token: %v, %v; want it refused", ok, err)
+	}
+	if a, _, _ := ByID(f.st.DB, id); a.TokenHash != first {
+		t.Error("the agent's first token no longer matches")
+	}
+}
