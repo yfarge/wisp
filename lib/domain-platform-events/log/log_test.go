@@ -2,15 +2,16 @@ package log
 
 import (
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/gateway/sqlite"
 )
 
 var (
@@ -20,32 +21,10 @@ var (
 	runID   = qidtest.ID[qid.Run](1).Qid()
 )
 
-// eventsTable is the event table as wisp's store creates it.
-const eventsTable = `CREATE TABLE event (
-  id         INTEGER PRIMARY KEY,
-  at         TEXT NOT NULL,
-  kind       TEXT NOT NULL,
-  task       TEXT NOT NULL,
-  task_id    TEXT,
-  repo       TEXT,
-  actor      TEXT NOT NULL,
-  actor_task TEXT,
-  actor_pane TEXT,
-  detail     TEXT,
-  run_id     TEXT
-)`
-
+// openDB opens a store with wisp's schema.
 func openDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(eventsTable); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return openRealStore(t).DB
 }
 
 func TestFindFiltersAndListsNewestFirst(t *testing.T) {
@@ -193,5 +172,241 @@ func TestFindAppliesEveryFilterTogether(t *testing.T) {
 	got, err := Find(st, WorktreeAdded, "feat", "backend", taskID)
 	if err != nil || len(got) != 1 || got[0].At != at {
 		t.Errorf("Find(kind, task, repo, taskID) = %+v (%v), want only the first event", got, err)
+	}
+}
+
+// testType is a type only these tests write. Its partition key is its
+// payload's key.
+const testType = "test.happened"
+
+type testPayload struct {
+	Key  string `json:"key"`
+	Note string `json:"note,omitempty"`
+}
+
+func init() {
+	Register(testType, func(p json.RawMessage) string {
+		var t testPayload
+		_ = json.Unmarshal(p, &t)
+		return t.Key
+	})
+}
+
+func openAt(t *testing.T, p string) *sqlite.Store {
+	t.Helper()
+	st, err := sqlite.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// Two writers, each in its own BEGIN IMMEDIATE transaction: the second
+// waits for the first's commit, so it takes the next seq, even though its
+// time, and so its id, is earlier (Decision 17).
+func TestAppendTakesTheNextSeqInCommitOrder(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "wisp.db")
+	a, b := openAt(t, p), openAt(t, p)
+	early := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	late := early.Add(time.Second)
+
+	txA, err := a.DB.Begin() // BEGIN IMMEDIATE, from the store's settings
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := make(chan *sql.Tx)
+	failed := make(chan error, 1)
+	go func() {
+		tx, err := b.DB.Begin() // waits for A's write lock
+		if err != nil {
+			failed <- err
+			close(began)
+			return
+		}
+		began <- tx
+	}()
+	idA, err := Append(txA, testType, testPayload{Key: "a"}, Source{Kind: User}, late)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := txA.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	txB, ok := <-began
+	if !ok {
+		t.Fatal(<-failed)
+	}
+	idB, err := Append(txB, testType, testPayload{Key: "b"}, Source{Kind: User}, early)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := txB.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := After(a.DB, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != idA || got[1].ID != idB || got[0].Seq != 1 || got[1].Seq != 2 {
+		t.Fatalf("After(0) = %+v, want A at seq 1, then B at seq 2", got)
+	}
+	if string(idB) >= string(idA) {
+		t.Errorf("B's id %s sorts after A's %s; the test needs it before", idB, idA)
+	}
+}
+
+// After hands out events past a place, in seq order, a page at a time:
+// what a consumer reads.
+func TestAfterReturnsEventsInSeqOrder(t *testing.T) {
+	st := openRealStore(t)
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var ids []ID
+	for i, key := range []string{"a", "b", "c"} {
+		// Times run backwards, so only seq gives this order.
+		id, err := Append(st.DB, testType, testPayload{Key: key, Note: "n"}, Source{Kind: Agent, AgentID: "qid::agent:x", RequestID: "r1"},
+			at.Add(-time.Duration(i)*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	first, err := After(st.DB, 0, 2)
+	if err != nil || len(first) != 2 || first[0].ID != ids[0] || first[1].ID != ids[1] {
+		t.Fatalf("After(0, 2) = %+v (%v), want the first two", first, err)
+	}
+	rest, err := After(st.DB, first[1].Seq, 2)
+	if err != nil || len(rest) != 1 || rest[0].ID != ids[2] {
+		t.Fatalf("After(%d, 2) = %+v (%v), want the third", first[1].Seq, rest, err)
+	}
+	none, err := After(st.DB, rest[0].Seq, 2)
+	if err != nil || len(none) != 0 {
+		t.Errorf("After the last = %+v (%v), want none", none, err)
+	}
+
+	e := first[0]
+	want := Envelope{ID: ids[0], Seq: 1, Type: testType, Schema: 1, PartitionKey: "a",
+		Payload: json.RawMessage(`{"key":"a","note":"n"}`), ProducedAt: at,
+		Source: Source{Kind: Agent, AgentID: "qid::agent:x", RequestID: "r1"}}
+	if !reflect.DeepEqual(e, want) {
+		t.Errorf("envelope = %+v, want %+v", e, want)
+	}
+	if _, err := qid.ParseOf[qid.Event](string(e.ID)); err != nil {
+		t.Errorf("id %q: %v", e.ID, err)
+	}
+	var source string
+	if err := st.DB.QueryRow("SELECT source FROM event WHERE seq = 1").Scan(&source); err != nil || source != `{"kind":"agent","agent_id":"qid::agent:x","request_id":"r1"}` {
+		t.Errorf("stored source = %s (%v), want only the keys that have values", source, err)
+	}
+}
+
+// Only a registered type is written, and its payload must be a JSON
+// object.
+func TestAnUnregisteredTypeIsRefused(t *testing.T) {
+	st := openRealStore(t)
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	if _, err := Append(st.DB, "test.never_registered", testPayload{Key: "a"}, Source{Kind: User}, at); err == nil ||
+		!strings.Contains(err.Error(), "test.never_registered") {
+		t.Errorf("Append of an unregistered type: %v, want an error naming it", err)
+	}
+	if err := Record(st.DB, Event{Kind: "never_registered", Task: "feat", Actor: Actor{Kind: User}}); err == nil {
+		t.Error("Record of an unregistered kind succeeded")
+	}
+	for _, p := range []any{"text", 3, []string{"a"}, nil} {
+		if _, err := Append(st.DB, testType, p, Source{Kind: User}, at); err == nil {
+			t.Errorf("Append(%#v) succeeded, want a payload that isn't an object refused", p)
+		}
+	}
+	var n int
+	if err := st.DB.QueryRow("SELECT count(*) FROM event").Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d events written (%v), want none", n, err)
+	}
+}
+
+func TestRegisterRefusesATypeTwice(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("registering test.happened again didn't panic")
+		}
+	}()
+	Register(testType, func(json.RawMessage) string { return "" })
+}
+
+// Record still writes each of the 14 old kinds, as an envelope: the
+// payload is the detail with the task, its id and the repo; the source is
+// the actor and the run; the partition key is the task's id. Find reads
+// them back as they were written.
+func TestRecordStillWritesTheOldKinds(t *testing.T) {
+	st := openRealStore(t)
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	agentID := string(qidtest.ID[qid.Agent](1))
+	by := Actor{Kind: Agent, Task: "other", TaskID: string(otherID), Pane: paneID, AgentID: agentID}
+	kinds := []string{TaskCreated, WorktreeAdded, WorktreeRemoved, TaskArchived, TaskResumed, TaskRenamed, TaskRemoved,
+		SetupFinished, AboutSet, DoneMarked, DoneCleared, HookBlocked, RouterError, Migrated}
+	for i, kind := range kinds {
+		e := Event{At: at.Add(time.Duration(i) * time.Second), Kind: kind, Task: "feat", TaskID: taskID, Repo: "backend",
+			Actor: by, Detail: map[string]any{"n": float64(i)}, RunID: runID}
+		if err := Record(st.DB, e); err != nil {
+			t.Fatalf("Record(%s): %v", kind, err)
+		}
+	}
+	rows, err := After(st.DB, 0, 100)
+	if err != nil || len(rows) != len(kinds) {
+		t.Fatalf("After = %d events (%v), want %d", len(rows), err, len(kinds))
+	}
+	wantSource := Source{Kind: Agent, AgentID: agentID, TaskID: string(otherID), Task: "other", Pane: paneID, RunID: string(runID)}
+	for i, r := range rows {
+		var payload map[string]any
+		if err := json.Unmarshal(r.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		wantPayload := map[string]any{"n": float64(i), "task": "feat", "task_id": string(taskID), "repo": "backend"}
+		if r.Type != kinds[i] || r.Seq != int64(i+1) || r.PartitionKey != string(taskID) || !reflect.DeepEqual(payload, wantPayload) ||
+			r.Source != wantSource || !r.ProducedAt.Equal(at.Add(time.Duration(i)*time.Second)) {
+			t.Errorf("%s: %+v, payload %v; want its type, seq %d, the task's partition key, payload %v and source %+v",
+				kinds[i], r, payload, i+1, wantPayload, wantSource)
+		}
+	}
+
+	for i, kind := range kinds {
+		got, err := Find(st.DB, kind, "feat", "backend", taskID)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("Find(%s) = %+v (%v), want one", kind, got, err)
+		}
+		g := got[0]
+		// The actor reads back as before the envelope: its kind, task and
+		// pane. The source has the rest.
+		want := Event{At: at.Add(time.Duration(i) * time.Second), Kind: kind, Task: "feat", TaskID: taskID, Repo: "backend",
+			Actor: Actor{Kind: Agent, Task: "other", Pane: paneID}, Detail: map[string]any{"n": float64(i)}, RunID: runID,
+			ID: rows[i].ID, Seq: rows[i].Seq, Type: kind, Payload: rows[i].Payload, Source: wantSource}
+		if kind == HookBlocked { // its writer names the repo in the detail too
+			want.Detail["repo"] = "backend"
+		}
+		if !reflect.DeepEqual(g, want) {
+			t.Errorf("Find(%s) = %+v, want %+v", kind, g, want)
+		}
+	}
+}
+
+// An old row's payload kept a detail that wasn't an object under
+// "detail", and a router error may have no task: Find reads both.
+func TestFindReadsWhatMigration22Kept(t *testing.T) {
+	st := openRealStore(t)
+	if _, err := st.DB.Exec(`INSERT INTO event (id, seq, type, partition_key, payload, produced_at, source) VALUES
+		('qid::event:00000000-0000-7000-8000-000000000001', 1, 'about_set', '', '{"task":"feat","detail":"plain"}', 'yesterday', '{"kind":"user"}'),
+		('qid::event:00000000-0000-7000-8000-000000000002', 2, 'router_error', '', '{"error":"x"}', '2026-12-08T10:00:00.000000000Z', '{"kind":"agent"}')`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Find(st.DB, "", "", "", "")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("Find = %+v (%v), want 2", got, err)
+	}
+	// Newest first, by produced_at as text: "yesterday" sorts after every stamp.
+	if got[0].Kind != AboutSet || got[0].Task != "feat" || got[0].Detail["detail"] != "plain" || !got[0].At.IsZero() {
+		t.Errorf("the plain detail = %+v, want feat's about_set with its text under detail, at the zero time", got[0])
+	}
+	if got[1].Kind != RouterError || got[1].Task != "" || got[1].Detail["error"] != "x" || got[1].Actor.Kind != Agent {
+		t.Errorf("the router error = %+v, want no task and its detail", got[1])
 	}
 }

@@ -21,3 +21,13 @@ func TestRunQid(t *testing.T) {
 		t.Errorf("DisplayID() = %q, want 8 characters", id.DisplayID())
 	}
 }
+
+func TestEventQid(t *testing.T) {
+	id := NewOf[Event](time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC))
+	if !strings.HasPrefix(string(id), "qid::event:") {
+		t.Errorf("NewOf[Event] = %q, want qid::event:…", id)
+	}
+	if _, err := ParseOf[Event](string(id)); err != nil {
+		t.Errorf("ParseOf[Event](%q): %v", id, err)
+	}
+}

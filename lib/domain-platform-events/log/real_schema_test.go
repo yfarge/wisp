@@ -109,7 +109,7 @@ func TestRecordInNamesTheRun(t *testing.T) {
 		t.Errorf("actor = %+v, want the context's %+v", got[1].Actor, want)
 	}
 	var runIDs []sql.NullString
-	rows, err := st.DB.Query("SELECT run_id FROM event ORDER BY id")
+	rows, err := st.DB.Query("SELECT json_extract(source, '$.run_id') FROM event ORDER BY seq")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestRecordInNamesTheRun(t *testing.T) {
 		runIDs = append(runIDs, r)
 	}
 	if len(runIDs) != 2 || runIDs[1].Valid || got[0].Actor.Kind != User {
-		t.Errorf("the event outside a run: run_id = %v, actor = %+v; want NULL and the user", runIDs, got[0].Actor)
+		t.Errorf("the event outside a run: run_id = %v, actor = %+v; want none and the user", runIDs, got[0].Actor)
 	}
 
 	// With no actor in the event or the context, there is no one to record.

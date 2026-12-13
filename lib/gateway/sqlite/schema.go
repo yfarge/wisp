@@ -950,4 +950,68 @@ ALTER TABLE task DROP COLUMN migrate_name;
 ALTER TABLE agent ADD COLUMN token_hash TEXT;
 CREATE UNIQUE INDEX agent_token_hash ON agent(token_hash) WHERE token_hash IS NOT NULL;
 `},
+	{22, "event-envelope", `
+-- event is rebuilt as the design's envelope (Decision 17), one row per old
+-- row:
+--   id: wisp_event_qid(old id, at) (legacy.go), a UUIDv7 of at's
+--     millisecond with the old id in its random bits. It never fails: an
+--     at that isn't RFC 3339 dates it at the Unix epoch.
+--   seq: the old id, so the order stays. A new event takes MAX(seq) + 1 in
+--     its BEGIN IMMEDIATE transaction, so seq follows commit order.
+--   type: the old kind, unchanged.
+--   partition_key: the task's id, or '' for none.
+--   payload: the old detail, with task, task_id and repo added. A detail
+--     that isn't a JSON object is kept, as text, under "detail"; none is {}.
+--   produced_at: the old at, unchanged.
+--   source: the actor's kind, task and pane, and the run, with the agent
+--     open in the actor's pane at the time when the actor was an agent.
+-- json_patch drops null members, so a key with no value is left out of
+-- payload and source.
+CREATE TABLE event_new (
+  id            TEXT PRIMARY KEY,        -- qid::event:<uuidv7>
+  seq           INTEGER NOT NULL UNIQUE, -- commit order
+  type          TEXT NOT NULL,
+  schema        INTEGER NOT NULL DEFAULT 1,
+  partition_key TEXT NOT NULL DEFAULT '',
+  payload       TEXT NOT NULL DEFAULT '{}',
+  produced_at   TEXT NOT NULL,
+  source        TEXT NOT NULL DEFAULT '{}'
+);
+INSERT INTO event_new (id, seq, type, schema, partition_key, payload, produced_at, source)
+SELECT wisp_event_qid(e.id, e.at), e.id, e.kind, 1, coalesce(e.task_id, ''),
+  json_patch(
+    CASE WHEN e.detail IS NULL THEN '{}'
+      WHEN NOT json_valid(e.detail) THEN json_object('detail', e.detail)
+      WHEN json_type(e.detail) = 'object' THEN e.detail
+      ELSE json_object('detail', e.detail) END,
+    json_object('task', NULLIF(e.task, ''), 'task_id', NULLIF(e.task_id, ''), 'repo', NULLIF(e.repo, ''))),
+  e.at,
+  json_patch('{}', json_object('kind', e.actor, 'task', NULLIF(e.actor_task, ''), 'pane', NULLIF(e.actor_pane, ''),
+    'run_id', NULLIF(e.run_id, ''),
+    'agent_id', CASE WHEN e.actor = 'agent' THEN (SELECT a.id FROM agent a
+      WHERE a.pane_id = e.actor_pane AND a.started_at <= e.at AND (a.ended_at IS NULL OR a.ended_at >= e.at)
+      ORDER BY a.started_at DESC LIMIT 1) END))
+FROM event e;
+DROP TABLE event;
+ALTER TABLE event_new RENAME TO event;
+CREATE INDEX event_type ON event(type, seq);
+CREATE INDEX event_partition ON event(partition_key, seq);
+
+-- Each consumer's place in the log (Decision 18).
+CREATE TABLE event_consumer (
+  consumer      TEXT PRIMARY KEY,
+  last_event_id TEXT,
+  last_seq      INTEGER NOT NULL DEFAULT 0,
+  failing_since TEXT,
+  error         TEXT
+);
+
+-- The ids of the hook envelopes wispd has applied, so a spooled copy of
+-- one applies once (Decision 19).
+CREATE TABLE hook_inbox (
+  id         TEXT PRIMARY KEY,
+  harness    TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+`},
 }

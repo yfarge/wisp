@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// An event with every column set, and one with every nullable column NULL,
-// read back as what was written. A NULL reads as the zero value.
+// An event with every field set, and one with every optional field empty,
+// read back as what was written. A field left out reads as the zero value.
 func TestCodecEventRoundTrips(t *testing.T) {
 	st := openRealStore(t)
 	at := time.Date(2026, 12, 8, 10, 0, 0, 123456789, time.UTC)
@@ -30,10 +30,17 @@ func TestCodecEventRoundTrips(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("events = %+v, want 2", got)
 	}
-	if !reflect.DeepEqual(got[1], full) {
-		t.Errorf("full event = %+v, want %+v", got[1], full)
+	// The envelope's own fields are TestRecordStillWritesTheOldKinds's.
+	if g := oldFields(got[1]); !reflect.DeepEqual(g, full) {
+		t.Errorf("full event = %+v, want %+v", g, full)
 	}
-	if !reflect.DeepEqual(got[0], bare) {
-		t.Errorf("bare event = %+v, want %+v", got[0], bare)
+	if g := oldFields(got[0]); !reflect.DeepEqual(g, bare) {
+		t.Errorf("bare event = %+v, want %+v", g, bare)
 	}
+}
+
+// oldFields is e with only the fields Event had before the envelope.
+func oldFields(e Event) Event {
+	e.ID, e.Seq, e.Type, e.Payload, e.Source = "", 0, "", nil, Source{}
+	return e
 }

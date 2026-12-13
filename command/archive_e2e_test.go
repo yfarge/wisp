@@ -62,7 +62,7 @@ func TestArchivingATaskCompletesItsRun(t *testing.T) {
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'archive'"); got != "completed" {
 		t.Errorf("the run is %q, want completed", got)
 	}
-	if got := s.query("SELECT count(*) FROM event WHERE kind = 'task_archived' AND run_id = (SELECT id FROM workflow_run WHERE workflow = 'archive')"); got != "1" {
+	if got := s.query("SELECT count(*) FROM event WHERE type = 'task_archived' AND json_extract(source, '$.run_id') = (SELECT id FROM workflow_run WHERE workflow = 'archive')"); got != "1" {
 		t.Errorf("%s task_archived events name the run, want 1", got)
 	}
 

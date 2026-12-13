@@ -84,3 +84,46 @@ func TestFromLegacyRefusesATimeOutsideItsRange(t *testing.T) {
 		}
 	}
 }
+
+// These are golden vectors. Migration 22 stores what FromSeq returns as
+// each old event's id: never change them.
+func TestFromSeqIsFixed(t *testing.T) {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 123456789, time.UTC)
+	cases := []struct {
+		seq  int64
+		at   time.Time
+		want string
+	}{
+		{1, at, "qid::event:01a25518-857b-7000-8000-000000000001"},
+		{17, at, "qid::event:01a25518-857b-7000-8000-000000000011"},
+		{1<<56 + 2, at, "qid::event:01a25518-857b-7000-8100-000000000002"},
+		{-1, at, "qid::event:01a25518-857b-7003-bfff-ffffffffffff"},
+		// A time a qid can't hold is the Unix epoch.
+		{1, time.Time{}, "qid::event:00000000-0000-7000-8000-000000000001"},
+		{1, time.UnixMilli(maxMillis).Add(time.Millisecond), "qid::event:00000000-0000-7000-8000-000000000001"},
+		{2, time.Date(1969, 12, 31, 0, 0, 0, 0, time.UTC), "qid::event:00000000-0000-7000-8000-000000000002"},
+	}
+	for _, c := range cases {
+		got := FromSeq[Event](c.seq, c.at)
+		if string(got) != c.want {
+			t.Errorf("FromSeq(%d, %v) = %q, want %q", c.seq, c.at, got, c.want)
+		}
+		if _, err := ParseOf[Event](string(got)); err != nil {
+			t.Errorf("FromSeq(%d, %v) doesn't parse as an event id: %v", c.seq, c.at, err)
+		}
+	}
+}
+
+// Two events in one millisecond get different ids: the seq is in the
+// random bits.
+func TestFromSeqKeepsEventsOfOneMillisecondApart(t *testing.T) {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	seen := map[Of[Event]]int64{}
+	for _, seq := range []int64{0, 1, 2, 1 << 40, 1<<40 + 1, 1 << 56, 1 << 62, 1<<63 - 1, -1} {
+		id := FromSeq[Event](seq, at)
+		if prev, ok := seen[id]; ok {
+			t.Errorf("seq %d and %d both give %s", prev, seq, id)
+		}
+		seen[id] = seq
+	}
+}

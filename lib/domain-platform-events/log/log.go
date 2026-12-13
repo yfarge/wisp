@@ -5,10 +5,10 @@ package log
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"wisp/lib/common/actor"
@@ -29,10 +29,16 @@ const (
 	Agent = actor.Agent
 )
 
-// Event is one thing that happened to a task. Task is its name at the
-// time; TaskID ties together a task's events across renames. Repo is the
-// repo's short name (backend), for events about one worktree. RunID is the
-// workflow run it was written in; "" outside a run.
+// Event is one thing that happened to a task, as Record writes it and Find
+// reads it. Task is its name at the time; TaskID ties together a task's
+// events across renames. Repo is the repo's short name (backend), for
+// events about one worktree. RunID is the workflow run it was written in;
+// "" outside a run.
+//
+// ID, Seq, Type, Payload and Source are the envelope Find read it from:
+// Record ignores them. Kind is Type; Detail is the payload without task,
+// task_id and repo (hook_blocked keeps its repo, which its writer puts in
+// its detail); Actor is the source's kind, task and pane.
 type Event struct {
 	At               time.Time
 	Kind, Task, Repo string
@@ -40,6 +46,12 @@ type Event struct {
 	Actor            Actor
 	Detail           map[string]any
 	RunID            qid.Qid
+
+	ID      ID
+	Seq     int64
+	Type    string
+	Payload json.RawMessage
+	Source  Source
 }
 
 // Kinds of events.
@@ -60,10 +72,34 @@ const (
 	Migrated        = "migrated"       // wisp migrate moved it into tasks_dir
 )
 
+// oldKinds are the kinds Record writes: the event log's types from before
+// the envelope, named as they were. Each is partitioned by its task's id.
+var oldKinds = []string{TaskCreated, WorktreeAdded, WorktreeRemoved, TaskArchived, TaskResumed, TaskRenamed,
+	TaskRemoved, SetupFinished, AboutSet, DoneMarked, DoneCleared, HookBlocked, RouterError, Migrated}
+
+func init() {
+	for _, kind := range oldKinds {
+		Register(kind, taskKey)
+	}
+}
+
+// taskKey is an old kind's partition key: its payload's task_id.
+func taskKey(payload json.RawMessage) string {
+	var p struct {
+		TaskID string `json:"task_id"`
+	}
+	_ = json.Unmarshal(payload, &p) // Append wrote it, so it is an object
+	return p.TaskID
+}
+
 // Record adds an event to the log, stamped now when At is zero. Every
 // event needs a task but router_error, which can come before the router
 // knows one. Writing through a transaction makes the event part of the
 // change it records.
+//
+// It appends an envelope of type Kind: the payload is Detail with the task,
+// its id and the repo added, each left out when empty; the source is the
+// actor and the run.
 func Record(tx sqlite.DBTX, e Event) error {
 	switch {
 	case e.Kind == "":
@@ -74,18 +110,17 @@ func Record(tx sqlite.DBTX, e Event) error {
 	case e.Actor.Kind == "":
 		return fmt.Errorf("a %s event needs an actor", e.Kind)
 	}
-	if e.At.IsZero() {
-		e.At = time.Now()
-	}
-	var detail sql.NullString
-	if e.Detail != nil {
-		b, err := json.Marshal(e.Detail)
-		if err != nil {
-			return fmt.Errorf("a %s event's detail: %v", e.Kind, err)
+	payload := make(map[string]any, len(e.Detail)+3)
+	maps.Copy(payload, e.Detail)
+	for k, v := range map[string]string{"task": e.Task, "task_id": string(e.TaskID), "repo": e.Repo} {
+		if v != "" {
+			payload[k] = v
 		}
-		detail = sqlite.Value(string(b))
 	}
-	return db.New(tx).InsertEvent(background, insertParams(e, detail))
+	src := Source{Kind: e.Actor.Kind, AgentID: e.Actor.AgentID, TaskID: e.Actor.TaskID, Task: e.Actor.Task,
+		Pane: e.Actor.Pane, RunID: string(e.RunID)}
+	_, err := appendTo(tx, e.Kind, payload, src, e.At)
+	return err
 }
 
 // runKey is the context key the run's id travels under.
