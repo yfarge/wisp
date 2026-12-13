@@ -5,6 +5,7 @@ package actor
 import (
 	"context"
 	"slices"
+	"sync"
 )
 
 // Actor is who did something: Kind "user", "agent" or "system". When the
@@ -64,8 +65,30 @@ func With(ctx context.Context, a Actor) context.Context {
 	return context.WithValue(ctx, ctxKey{}, a)
 }
 
-// From is the caller ctx carries, and whether it carries one.
+// WithDecider returns ctx carrying decide, which decides the caller: the
+// first From runs it, and every later From gets what it decided. So the
+// caller is decided only when something asks, and once. wispd's edge puts
+// one on every request: a read that never authorizes doesn't pay for it.
+func WithDecider(ctx context.Context, decide func() Actor) context.Context {
+	return context.WithValue(ctx, ctxKey{}, &decider{decide: decide})
+}
+
+// decider is a caller decided on first use.
+type decider struct {
+	once   sync.Once
+	decide func() Actor
+	a      Actor
+}
+
+// From is the caller ctx carries, and whether it carries one; a decider's
+// caller is decided now if it hasn't been.
 func From(ctx context.Context) (Actor, bool) {
-	a, ok := ctx.Value(ctxKey{}).(Actor)
-	return a, ok
+	switch v := ctx.Value(ctxKey{}).(type) {
+	case Actor:
+		return v, true
+	case *decider:
+		v.once.Do(func() { v.a = v.decide() })
+		return v.a, true
+	}
+	return Actor{}, false
 }

@@ -39,9 +39,9 @@ type Lookups struct {
 // the caller with no scope; the edge adds subtasks.Scope.
 //
 //   - A token that matches its agent's stored hash names that agent, with
-//     its pane and task.
+//     its pane and task, while the agent is open.
 //   - Otherwise the caller is an agent when it sent a token (a token that
-//     matches nothing names no task), when AI_AGENT was set, or when a
+//     matches nothing, or names an agent that has ended, names no task), when AI_AGENT was set, or when a
 //     process a harness adapter recognises runs between it and its pane's
 //     first process (#{pane_pid}), both included. With no pane there is no
 //     parent to count. An agent's pane is that pane, never TmuxPane, and
@@ -86,8 +86,8 @@ func Decide(e Evidence, l Lookups) (actor.Actor, error) {
 }
 
 // byToken decides a caller that sent a token: the agent whose row the
-// claim's id names, when the claim matches that row's hash, and otherwise
-// an agent with no task.
+// claim's id names, when the claim matches that row's hash and the agent
+// is open, and otherwise an agent with no task.
 func byToken(claim TokenClaim, l Lookups) (actor.Actor, error) {
 	none := actor.Actor{Kind: actor.Agent}
 	if !claim.WellFormed {
@@ -98,6 +98,12 @@ func byToken(claim TokenClaim, l Lookups) (actor.Actor, error) {
 		return none, fmt.Errorf("reading the token's agent: %w", err)
 	}
 	if !ok || !ag.HasToken || string(ag.ID) != claim.AgentID || !claim.Matches(ag.TokenHash) {
+		return none, nil
+	}
+	// An agent that has ended (its harness quit, or another took its
+	// pane) acts on nothing: what still holds its token is a process it
+	// left behind.
+	if !ag.Open {
 		return none, nil
 	}
 	a := actor.Actor{Kind: actor.Agent, AgentID: string(ag.ID)}
@@ -153,13 +159,16 @@ func recognised(args []string) bool {
 }
 
 // hinted is the pane TmuxPane names, when it is a pane of the server
-// panes lists: nil otherwise.
+// panes lists: nil otherwise. A hint that names its server (TmuxSocket)
+// counts only for a pane listed with that socket; one that doesn't (the
+// CLI's $TMUX_PANE without $TMUX) counts for the pane of that id. wispd's
+// edge drops a hint that names no server.
 func hinted(e Evidence, panes []tmux.Pane) *tmux.Pane {
 	if e.TmuxPane == "" {
 		return nil
 	}
 	for i, p := range panes {
-		if p.ID == e.TmuxPane && (e.TmuxSocket == "" || p.Socket == "" || p.Socket == e.TmuxSocket) {
+		if p.ID == e.TmuxPane && (e.TmuxSocket == "" || p.Socket == e.TmuxSocket) {
 			return &panes[i]
 		}
 	}

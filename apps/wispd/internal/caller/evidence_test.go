@@ -47,9 +47,17 @@ func TestEvidenceFromRequest(t *testing.T) {
 		}
 	})
 
+	t.Run("AI_AGENT", func(t *testing.T) {
+		r := httptest.NewRequest("GET", wire.PathHealth, nil)
+		r.Header.Set(wire.HeaderAIAgent, "1")
+		if ev := caller.FromRequest(r, peer); !ev.AIAgent {
+			t.Fatalf("FromRequest = %+v, want AIAgent", ev)
+		}
+	})
+
 	t.Run("no token", func(t *testing.T) {
 		ev := caller.FromRequest(httptest.NewRequest("GET", wire.PathHealth, nil), peer)
-		if ev.Token.Sent || ev.Token.WellFormed || ev.Token.AgentID != "" || ev.Client != "" || ev.TmuxPane != "" || ev.TmuxSocket != "" {
+		if ev.Token.Sent || ev.Token.WellFormed || ev.Token.AgentID != "" || ev.Client != "" || ev.TmuxPane != "" || ev.TmuxSocket != "" || ev.AIAgent {
 			t.Fatalf("FromRequest = %+v, want nothing but the peer", ev)
 		}
 	})

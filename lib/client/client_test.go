@@ -51,7 +51,7 @@ func TestEveryRequestCarriesTheBuildAPIClientAndAgentHeaders(t *testing.T) {
 		mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
-	env := map[string]string{wire.EnvAgent: "wa1.a.tok", "TMUX": "/tmp/tmux-501/default,123,0", "TMUX_PANE": "%7"}
+	env := map[string]string{wire.EnvAgent: "wa1.a.tok", "AI_AGENT": "claude-code", "TMUX": "/tmp/tmux-501/default,123,0", "TMUX_PANE": "%7"}
 	c := client.New(p.Socket, client.WithBuild("b1"), client.WithKind("hook"), client.WithAPI(1),
 		client.WithEnv(func(k string) string { return env[k] }))
 	if _, err := c.Health(context.Background(), time.Second); err != nil {
@@ -83,14 +83,14 @@ func TestEveryRequestCarriesTheBuildAPIClientAndAgentHeaders(t *testing.T) {
 	for i, hd := range seen[:2] {
 		for k, want := range map[string]string{
 			wire.HeaderBuild: "b1", wire.HeaderAPI: "1", wire.HeaderClient: "hook",
-			wire.HeaderAgent: "wa1.a.tok", wire.HeaderTmuxPane: "%7", wire.HeaderTmuxSocket: "/tmp/tmux-501/default",
+			wire.HeaderAgent: "wa1.a.tok", wire.HeaderAIAgent: "1", wire.HeaderTmuxPane: "%7", wire.HeaderTmuxSocket: "/tmp/tmux-501/default",
 		} {
 			if got := hd.Get(k); got != want {
 				t.Errorf("request %d: %s = %q, want %q", i, k, got, want)
 			}
 		}
 	}
-	for _, k := range []string{wire.HeaderAgent, wire.HeaderTmuxPane, wire.HeaderTmuxSocket} {
+	for _, k := range []string{wire.HeaderAgent, wire.HeaderAIAgent, wire.HeaderTmuxPane, wire.HeaderTmuxSocket} {
 		if _, ok := seen[2][k]; ok {
 			t.Errorf("%s is set with nothing in the environment", k)
 		}

@@ -123,3 +123,8 @@ workflow/run:
   deny:
     - roles: [agent]
       reason: only wisp starts it, once it has checked the run
+agent/start:
+  what: start an agent in a pane
+  deny:
+    - roles: [agent]
+      reason: an agent's token is for the process wisp starts

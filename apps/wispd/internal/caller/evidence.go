@@ -8,14 +8,15 @@ import (
 	"wisp/lib/wire"
 )
 
-// Evidence is what the daemon knows about a request's caller. 7b turns it
-// into an actor; nothing in 7a authorizes on it.
+// Evidence is what the daemon knows about a request's caller. api's edge
+// turns it into an actor (caller.Decide), when a handler asks.
 type Evidence struct {
 	Peer       Peer
 	Client     string // Wisp-Client
 	TmuxPane   string // Wisp-Tmux-Pane: a hint only
 	TmuxSocket string // Wisp-Tmux-Socket: the server TmuxPane is a pane of
 	Token      agentcaller.TokenClaim
+	AIAgent    bool // Wisp-AI-Agent: the caller's AI_AGENT is set
 }
 
 // FromRequest reads a request's evidence: p, read from its connection, and
@@ -27,6 +28,7 @@ func FromRequest(r *http.Request, p Peer) Evidence {
 		TmuxPane:   r.Header.Get(wire.HeaderTmuxPane),
 		TmuxSocket: r.Header.Get(wire.HeaderTmuxSocket),
 		Token:      agentcaller.ClaimOf(r.Header.Get(wire.HeaderAgent)),
+		AIAgent:    r.Header.Get(wire.HeaderAIAgent) != "",
 	}
 }
 

@@ -18,7 +18,7 @@ import (
 // command gets qids.
 const (
 	sessionTag = "@ws_session"
-	paneTag    = "@ws_pane"
+	paneTag    = pane.Tag
 )
 
 // resolveTags gives p's tags as qids. A tag set before migration 16 holds a

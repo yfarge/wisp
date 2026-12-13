@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/wire"
 )
 
@@ -35,7 +36,7 @@ func WithBuild(build string) Option { return func(c *Client) { c.build = build }
 // WithKind sets the Wisp-Client header: cli, hook, router or picker.
 func WithKind(kind string) Option { return func(c *Client) { c.kind = kind } }
 
-// WithEnv sets where WISP_AGENT, TMUX and TMUX_PANE come from. os.Getenv by default.
+// WithEnv sets where WISP_AGENT, AI_AGENT, TMUX and TMUX_PANE come from. os.Getenv by default.
 func WithEnv(getenv func(string) string) Option { return func(c *Client) { c.getenv = getenv } }
 
 // WithAPI sets the API the client speaks, for tests of an older or newer client.
@@ -176,6 +177,9 @@ func (c *Client) setHeaders(req *http.Request) {
 	}
 	if agent := c.getenv(wire.EnvAgent); agent != "" {
 		req.Header.Set(wire.HeaderAgent, agent)
+	}
+	if c.getenv(actor.EnvAIAgent) != "" {
+		req.Header.Set(wire.HeaderAIAgent, "1")
 	}
 	// Inside tmux only: a TMUX_PANE without TMUX is a stale copy. The
 	// server's socket goes with the pane, whose id another server reuses.

@@ -43,3 +43,26 @@ func TestAgentVarsHoldsTheNamedVariables(t *testing.T) {
 		t.Errorf("AgentVars() = %v, want %v", got, want)
 	}
 }
+
+// A decider runs on the first From only, and every later From gets its
+// answer; With on top of it gives the actor With names.
+func TestFromRunsADeciderOnceWhenAsked(t *testing.T) {
+	runs := 0
+	want := Actor{Kind: Agent, TaskID: "qid::task:x"}
+	ctx := WithDecider(context.Background(), func() Actor { runs++; return want })
+	if runs != 0 {
+		t.Fatalf("WithDecider ran the decider %d times before anything asked", runs)
+	}
+	for range 3 {
+		if got, ok := From(ctx); !ok || !reflect.DeepEqual(got, want) {
+			t.Fatalf("From = %+v, %v; want %+v, true", got, ok, want)
+		}
+	}
+	if runs != 1 {
+		t.Errorf("the decider ran %d times, want once", runs)
+	}
+	user := Actor{Kind: User}
+	if got, _ := From(With(ctx, user)); !reflect.DeepEqual(got, user) {
+		t.Errorf("From(With(decider ctx, user)) = %+v, want %+v", got, user)
+	}
+}

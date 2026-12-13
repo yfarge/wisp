@@ -343,3 +343,43 @@ func TestALookupThatFailsIsAnError(t *testing.T) {
 		t.Errorf("Decide = %+v, %v; want %+v and the lookup's error", got, err, noTask)
 	}
 }
+
+// A token whose agent has ended names no task: the Claude it was issued to
+// quit, or another agent took its pane, and what still holds the token
+// (a background shell it left) acts on nothing.
+func TestAnEndedAgentsTokenHasNoTask(t *testing.T) {
+	tok, hash, err := caller.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := lookups(hash)
+	open := l.AgentByID
+	l.AgentByID = func(id agent.ID) (agent.Agent, bool, error) {
+		a, ok, err := open(id)
+		a.Open = false
+		return a, ok, err
+	}
+	e := caller.Evidence{
+		Token: caller.ClaimOf(tok),
+		Procs: notRead[[]snapshot.Proc](t, "the process table"),
+		Panes: notRead[[]tmux.Pane](t, "tmux's panes"),
+	}
+	if got := decide(t, e, l); !reflect.DeepEqual(got, noTask) {
+		t.Errorf("Decide = %+v, want %+v", got, noTask)
+	}
+}
+
+// A pane listed with no server socket can't vouch for a hint that names
+// one: pane ids repeat across servers.
+func TestAPaneThatDoesntSayItsServerCantVouchForAHint(t *testing.T) {
+	e := evidence(chain(500, "-zsh", "wisp add"))
+	e.TmuxPane, e.TmuxSocket = "%1", socket
+	e.Panes = func() ([]tmux.Pane, error) {
+		bare := append([]tmux.Pane{}, panes...)
+		bare[0].Socket = ""
+		return bare, nil
+	}
+	if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, actor.Actor{Kind: actor.User}) {
+		t.Errorf("Decide = %+v, want the user with no pane", got)
+	}
+}
