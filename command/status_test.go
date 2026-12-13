@@ -2,6 +2,7 @@ package command
 
 import (
 	"crypto/rand"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -22,6 +23,7 @@ import (
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
 )
 
 // paneStatus is a wisp pane's status, read with wisp info's sibling: the
@@ -1033,17 +1035,26 @@ func TestPaneStatusOutsideAPaneIsNotFound(t *testing.T) {
 	codeErr(t, RunPane([]string{"set-resume", "--", "claude"}), errs.NotFound, "not in a tmux pane (no $TMUX_PANE); run set-resume from the agent's pane")
 }
 
-// Claude's env file gets one export WISP_AGENT= line, after what it holds:
-// wispd is asked only when the file has none, and a failure, or an answer
-// that isn't a token, writes nothing.
-func TestAppendClaudeTokenAsksOnlyWhenTheFileHasNone(t *testing.T) {
-	tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+// Claude's env file ends up with one export WISP_AGENT= line, after
+// what it holds, and only of a token that works: wispd isn't asked while
+// the file's token holds the pane's agent. A line whose token doesn't is
+// removed first, and stays removed when wispd gives no token (a 409, or
+// wispd down), so the parent check decides. An answer that isn't a token
+// writes nothing. The file is 0600, whoever made it.
+func TestWriteClaudeTokenKeepsOnlyATokenThatWorks(t *testing.T) {
+	issue := func() string {
+		tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
 	}
+	tok, holding, dead := issue(), issue(), issue()
+	conflict := &wire.Error{Code: string(errs.Conflict), Message: "agent x already holds a token"}
 	for _, c := range []struct {
 		name, before string
 		missing      bool
+		mode         os.FileMode
 		answer       string
 		answerErr    error
 		asks         bool
@@ -1052,22 +1063,35 @@ func TestAppendClaudeTokenAsksOnlyWhenTheFileHasNone(t *testing.T) {
 	}{
 		{name: "no file yet", missing: true, answer: tok, asks: true, after: "export WISP_AGENT=" + tok + "\n"},
 		{name: "other lines", before: "export A=1\nexport B=2", answer: tok, asks: true, after: "export A=1\nexport B=2\nexport WISP_AGENT=" + tok + "\n"},
-		{name: "a token already", before: "export A=1\nexport WISP_AGENT=wa1.x.y\n", asks: false, after: "export A=1\nexport WISP_AGENT=wa1.x.y\n"},
-		{name: "wispd fails", before: "export A=1\n", answerErr: errs.New(errs.Conflict, "agent x already holds a token"), asks: true, after: "export A=1\n", fails: true},
+		{name: "a file Claude made 0644", before: "export A=1\n", mode: 0o644, answer: tok, asks: true, after: "export A=1\nexport WISP_AGENT=" + tok + "\n"},
+		{name: "a token that holds", before: "export A=1\nexport WISP_AGENT=" + holding + "\n", asks: false, after: "export A=1\nexport WISP_AGENT=" + holding + "\n"},
+		{name: "a dead token", before: "export A=1\nexport WISP_AGENT=" + dead + "\nexport B=2\n", answer: tok, asks: true, after: "export A=1\nexport B=2\nexport WISP_AGENT=" + tok + "\n"},
+		{name: "a dead token after one that holds", before: "export WISP_AGENT=" + holding + "\nexport WISP_AGENT=" + dead + "\n", answer: tok, asks: true, after: "export WISP_AGENT=" + tok + "\n"},
+		{name: "a dead token and a 409", before: "export A=1\nexport WISP_AGENT=" + dead + "\n", answerErr: conflict, asks: true, after: "export A=1\n", fails: true},
+		{name: "a dead token and wispd down", before: "export WISP_AGENT=" + dead + "\nexport A=1", answerErr: errors.New("dial unix wispd.sock: connect: no such file or directory"), asks: true, after: "export A=1", fails: true},
+		{name: "wispd fails", before: "export A=1\n", answerErr: conflict, asks: true, after: "export A=1\n", fails: true},
 		{name: "not a token", before: "", answer: "x; touch y", asks: true, after: "", fails: true},
 	} {
-		file := filepath.Join(t.TempDir(), "claude-env.sh")
+		dir := t.TempDir()
+		file := filepath.Join(dir, "claude-env.sh")
 		if !c.missing {
-			if err := os.WriteFile(file, []byte(c.before), 0o600); err != nil {
+			mode := c.mode
+			if mode == 0 {
+				mode = 0o600
+			}
+			if err := os.WriteFile(file, []byte(c.before), mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(file, mode); err != nil { // past the umask
 				t.Fatal(err)
 			}
 		}
 		asked := false
-		err := appendClaudeToken(file, func() (string, error) { asked = true; return c.answer, c.answerErr })
+		err := writeClaudeToken(file, func(t string) bool { return t == holding }, func() (string, error) { asked = true; return c.answer, c.answerErr })
 		if asked != c.asks || (err != nil) != c.fails {
 			t.Errorf("%s: asked %v, err %v; want asked %v, fails %v", c.name, asked, err, c.asks, c.fails)
 		}
-		if err != nil && strings.Contains(err.Error(), c.answer) && c.answer != "" {
+		if err != nil && c.answer != "" && strings.Contains(err.Error(), c.answer) {
 			t.Errorf("%s: the error %q holds wispd's answer", c.name, err)
 		}
 		got, rerr := os.ReadFile(file)
@@ -1077,5 +1101,52 @@ func TestAppendClaudeTokenAsksOnlyWhenTheFileHasNone(t *testing.T) {
 		if string(got) != c.after {
 			t.Errorf("%s: Claude's env file is %q, want %q", c.name, got, c.after)
 		}
+		if fi, err := os.Stat(file); err == nil && strings.Contains(c.after, "WISP_AGENT") && fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: Claude's env file is %v, want 0600", c.name, fi.Mode().Perm())
+		}
+		if left, _ := os.ReadDir(dir); len(left) != 1 {
+			t.Errorf("%s: the folder holds %d files, want only Claude's env file", c.name, len(left))
+		}
+	}
+}
+
+// tokenForClaude asks nothing for a Claude that holds a token already
+// (WISP_AGENT: /own refuses a caller that sends one), or that has no env
+// file. It logs why Claude has no token, except a 409: the pane's agent
+// holds one already, which a /clear with a new env file meets.
+func TestTokenForClaudeAsksOnlyWithoutATokenAndLogsNoConflict(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	file := filepath.Join(t.TempDir(), "claude-env.sh")
+	const dead = "export WISP_AGENT=wa1.dead.token\n"
+	if err := os.WriteFile(file, []byte(dead), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	never := func(string) bool { return false }
+	for name, env := range map[string]map[string]string{
+		"a Claude holding a token": {"CLAUDE_ENV_FILE": file, actor.EnvToken: "wa1.its.own"},
+		"no env file":              {},
+	} {
+		asked := false
+		tokenForClaude(func(k string) string { return env[k] }, never, func() (string, error) { asked = true; return "", nil })
+		if asked {
+			t.Errorf("%s: wispd was asked", name)
+		}
+		if b, _ := os.ReadFile(file); string(b) != dead {
+			t.Errorf("%s: Claude's env file is %q, want it as it was", name, b)
+		}
+	}
+
+	env := map[string]string{"CLAUDE_ENV_FILE": file}
+	tokenForClaude(func(k string) string { return env[k] }, never, func() (string, error) {
+		return "", &wire.Error{Code: string(errs.Conflict), Message: "agent x already holds a token"}
+	})
+	if b, _ := os.ReadFile(hookLog()); strings.Contains(string(b), "giving Claude its wisp token") {
+		t.Errorf("a 409 is logged:\n%s", b)
+	}
+	tokenForClaude(func(k string) string { return env[k] }, never, func() (string, error) {
+		return "", &wire.Error{Code: string(errs.NotFound), Message: "the caller isn't an open agent's process"}
+	})
+	if b, _ := os.ReadFile(hookLog()); !strings.Contains(string(b), "giving Claude its wisp token: not_found: ") {
+		t.Errorf("hook.log = %q, want why Claude has no token", b)
 	}
 }

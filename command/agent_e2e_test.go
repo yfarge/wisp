@@ -1,6 +1,7 @@
 package command
 
 import (
+	"crypto/rand"
 	"fmt"
 	"os"
 	"slices"
@@ -746,10 +747,11 @@ func oneToken(t *testing.T, file string) string {
 
 // A Claude you start yourself in a wisp task's pane gets its pane's
 // agent's token at SessionStart, in Claude's env file, which Claude Code
-// sources for its Bash tool: one export WISP_AGENT= line. A /clear sees
-// the same file (Claude Code's hooks get Claude's environment, not the
-// file's exports) and adds or replaces nothing; nor does a Claude that
-// holds a token already. The token goes nowhere else.
+// sources for its Bash tool: one export WISP_AGENT= line. A /clear that
+// sees the same file (Claude Code's hooks get Claude's environment, not
+// the file's exports), whose token still works, adds or replaces
+// nothing; a file whose token is dead loses it; a Claude that holds a
+// token already gets nothing. The token goes nowhere else.
 func TestSessionStartWritesTheTokenToClaudesEnvFile(t *testing.T) {
 	s, pane := inAgentPane(t)
 	s.startWispd() // the hook is typed into the pane (F23)
@@ -765,6 +767,24 @@ func TestSessionStartWritesTheTokenToClaudesEnvFile(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(envFile); string(after) != string(before) {
 		t.Errorf("after /clear, Claude's env file is\n%s\nwant it as it was:\n%s", after, before)
+	}
+	s.paneToken(tok, pane)
+
+	// An env file whose token is dead loses its line. The pane's agent
+	// holds a token already (409), so it gets no other: the parent check
+	// decides, and the agent's token stays as it was.
+	stale := s.path("claude-env-stale.sh")
+	id, _, _ := agentcaller.Parse(tok)
+	forged, _, err := agentcaller.Issue(id, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.write("claude-env-stale.sh", "export A=1\nexport WISP_AGENT="+forged+"\n")
+	if out, err := s.sessionStartIn(pane, stale, `"session_id":"B","source":"clear"`); err != nil {
+		t.Fatalf("SessionStart with a dead token in Claude's env file: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(stale); string(b) != "export A=1\n" {
+		t.Errorf("after a 409, Claude's env file is %q, want its dead line gone and no other", b)
 	}
 	s.paneToken(tok, pane)
 
@@ -809,7 +829,8 @@ func TestSessionStartWithWispdDownWritesNoToken(t *testing.T) {
 
 // A /resume of a conversation whose agent has ended reopens that agent,
 // which holds no token: the one it held stays dead. The SessionStart
-// that reopens it writes it a new one.
+// that reopens it replaces the dead token in Claude's env file with a new
+// one.
 func TestAResumedAgentGetsANewTokenAtSessionStart(t *testing.T) {
 	s, pane := inAgentPane(t)
 	s.startWispd() // the hook is typed into the pane (F23)
@@ -826,11 +847,12 @@ func TestAResumedAgentGetsANewTokenAtSessionStart(t *testing.T) {
 	}
 	b := s.paneToken(oneToken(t, second), pane)
 
-	resumed := s.path("claude-env-a-resumed.sh")
-	if out, err := s.sessionStartIn(pane, resumed, `"session_id":"A","source":"resume"`); err != nil {
+	// The resume gets A's env file back, with A's old token, which the
+	// reopen killed: the hook replaces it.
+	if out, err := s.sessionStartIn(pane, first, `"session_id":"A","source":"resume"`); err != nil {
 		t.Fatalf("SessionStart of A's resume: %v\n%s", err, out)
 	}
-	tok := s.paneToken(oneToken(t, resumed), pane)
+	tok := s.paneToken(oneToken(t, first), pane)
 	oldID, _, _ := agentcaller.Parse(old)
 	if id, _, _ := agentcaller.Parse(tok); id != oldID || tok == old {
 		t.Errorf("the resume's token is for %s, want a new one for A's agent, %s", id, oldID)

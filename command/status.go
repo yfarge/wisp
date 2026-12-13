@@ -304,8 +304,9 @@ func RunHook(args []string) error {
 	// status but may change the conversation.
 	switch event {
 	case "SessionStart":
-		if startClaude(st, target, in) {
-			tokenForClaude(os.Getenv)
+		if paneID, ok := startClaude(st, target, in); ok {
+			holds := func(tok string) bool { return tokenHolds(st, paneID, tok) }
+			tokenForClaude(os.Getenv, holds, ownToken(os.Getenv))
 		}
 		recordClaude(st, target, in)
 	case "CwdChanged":
@@ -373,69 +374,109 @@ func RunHook(args []string) error {
 // compaction, a resume) or a new one. A subagent's SessionStart isn't the
 // pane's agent's. A Claude wisp agent started holds the token of the
 // agent wispd started for it: while that is the pane's open agent, it
-// goes on, whatever Claude's source. It reports whether it recorded the
-// pane's agent.
-func startClaude(st *sqlite.Store, target string, in claude.Input) bool {
+// goes on, whatever Claude's source. It gives the pane it recorded the
+// agent of, and whether it recorded one.
+func startClaude(st *sqlite.Store, target string, in claude.Input) (pane.ID, bool) {
 	if in.AgentType != "" {
-		return false
+		return "", false
 	}
 	p, err := registerPane(st, target)
 	if err != nil || p.WsPane == "" {
-		return false
+		return "", false
 	}
 	if heldByToken(st, pane.ID(p.WsPane)) {
-		return false
+		return "", false
 	}
 	_, err = agent.Start(st, pane.ID(p.WsPane), qid.Qid(p.WsSession), "claude", in.Source, in.SessionID)
 	logErr("starting the agent of "+p.WsPane, err)
-	return err == nil
+	return pane.ID(p.WsPane), err == nil
 }
 
 // tokenForClaude gives a Claude you started yourself, whose SessionStart
-// has just recorded its pane's agent, that agent's token: it asks wispd
-// once, within client.ProbeBudget (POST /v1/agents/own, which finds the
-// pane from this hook's processes), and appends export WISP_AGENT=<token>
-// to Claude's env file ($CLAUDE_ENV_FILE). Claude Code sources that file
-// for its Bash tool only, so the token never reaches the pane's shell. A
-// Claude that holds a token already (WISP_AGENT; wisp agent started it),
-// or whose env file exports one, asks for none. With no answer, Claude
-// has no token, and the parent check still finds it. Failures go to
-// hook.log; the token never does.
-func tokenForClaude(getenv func(string) string) {
+// has just recorded its pane's agent, that agent's token in Claude's env
+// file ($CLAUDE_ENV_FILE), which Claude Code sources for its Bash tool
+// only, so the token never reaches the pane's shell (writeClaudeToken).
+// own asks wispd for it. A Claude that holds a token already (WISP_AGENT:
+// wisp agent started it) asks for none: /own refuses a caller that sends
+// one. With no answer, Claude has no token, and the parent check still
+// finds it. Why goes to hook.log, except a 409: the pane's agent holds a
+// token already, which a /clear that gets a new env file meets, and that
+// token stays the agent's. The token never goes to hook.log.
+func tokenForClaude(getenv func(string) string, holds func(tok string) bool, own func() (string, error)) {
 	file := getenv("CLAUDE_ENV_FILE")
 	if file == "" || getenv(actor.EnvToken) != "" {
 		return
 	}
-	p, err := client.DefaultPaths()
-	if err != nil {
-		logErr("finding wispd for Claude's token", err)
-		return
-	}
-	c := client.New(p.Socket, client.WithKind("hook"), client.WithEnv(getenv))
-	err = appendClaudeToken(file, func() (string, error) {
-		got, err := c.OwnAgent(context.Background(), client.ProbeBudget)
-		return got.Token, err
-	})
-	// Conflict: the pane's agent holds a token already, which a /clear
-	// that gets a new env file meets. That token stays the agent's.
+	err := writeClaudeToken(file, holds, own)
 	if we := (*wire.Error)(nil); !errors.As(err, &we) || we.Code != string(errs.Conflict) {
 		logErr("giving Claude its wisp token", err)
 	}
 }
 
-// appendClaudeToken appends export WISP_AGENT=<token> to Claude's env
-// file, with the token own gives, unless the file exports WISP_AGENT
-// already, in which case own isn't asked. An answer that isn't a token
-// writes nothing. Its errors never hold the token.
-func appendClaudeToken(file string, own func() (string, error)) error {
+// ownToken asks wispd, once, within client.ProbeBudget, for a token of
+// the open agent of this hook's pane (POST /v1/agents/own, which finds the
+// pane from the hook's processes). It sends no token: getenv's WISP_AGENT
+// is unset when tokenForClaude asks.
+func ownToken(getenv func(string) string) func() (string, error) {
+	return func() (string, error) {
+		p, err := client.DefaultPaths()
+		if err != nil {
+			return "", err
+		}
+		got, err := client.New(p.Socket, client.WithKind("hook"), client.WithEnv(getenv)).OwnAgent(context.Background(), client.ProbeBudget)
+		return got.Token, err
+	}
+}
+
+// tokenHolds reports whether tok is a token of the pane's open agent: it
+// names that agent, which is open, and matches its stored hash. It reads
+// the store only, as caller.Decide does for a token.
+func tokenHolds(st *sqlite.Store, paneID pane.ID, tok string) bool {
+	id, _, ok := agentcaller.Parse(tok)
+	if !ok {
+		return false
+	}
+	row, found, err := agent.ByID(st.DB, agent.ID(id))
+	logErr("reading the agent of Claude's token", err)
+	open, isOpen, err := agent.Current(st, paneID)
+	logErr("reading the agent of "+string(paneID), err)
+	return found && isOpen && row.Open && row.ID == open && row.HasToken && agentcaller.ClaimOf(tok).Matches(row.TokenHash)
+}
+
+// claudeTokenLine is the start of the line Claude's env file exports a
+// token with.
+const claudeTokenLine = "export " + actor.EnvToken + "="
+
+// writeClaudeToken leaves Claude's env file exporting one token that
+// works, or none. When the file's last WISP_AGENT line holds a token that
+// holds (the pane's open agent's), it changes nothing and doesn't ask
+// own. Otherwise it removes every WISP_AGENT line, so a dead token never
+// outlives its agent: a token that matches nothing makes Claude an agent
+// with no task, where no token leaves the parent check to decide. Then it
+// appends export WISP_AGENT=<token> with the token own gives; when own
+// fails, or gives an answer that isn't a token, the file keeps none. The
+// file is 0600 before the token goes in, whoever made it. Its errors
+// never hold the token.
+func writeClaudeToken(file string, holds func(tok string) bool, own func() (string, error)) error {
 	have, err := os.ReadFile(file)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	prefix := "export " + actor.EnvToken + "="
-	for _, line := range strings.Split(string(have), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), prefix) {
-			return nil
+	var kept strings.Builder
+	last, found := "", false
+	for _, line := range strings.SplitAfter(string(have), "\n") {
+		if tok, ok := strings.CutPrefix(strings.TrimSpace(line), claudeTokenLine); ok {
+			last, found = tok, true
+			continue
+		}
+		kept.WriteString(line)
+	}
+	if found && holds(last) {
+		return nil
+	}
+	if found {
+		if err := replaceFile(file, kept.String()); err != nil {
+			return err
 		}
 	}
 	tok, err := own()
@@ -445,15 +486,47 @@ func appendClaudeToken(file string, own func() (string, error)) error {
 	if _, _, ok := agentcaller.Parse(tok); !ok {
 		return errs.New(errs.Internal, "wispd's answer isn't an agent's token")
 	}
-	line := prefix + tok + "\n"
-	if len(have) > 0 && have[len(have)-1] != '\n' {
-		line = "\n" + line
-	}
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	return appendLine(file, claudeTokenLine+tok+"\n")
+}
+
+// replaceFile makes file hold text, at once: a 0600 file in the same
+// folder, renamed over it.
+func replaceFile(file, text string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+".*")
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(line)
+	_, err = tmp.WriteString(text)
+	if err = errors.Join(err, tmp.Chmod(0o600), tmp.Close()); err == nil {
+		err = os.Rename(tmp.Name(), file)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name()) // best effort: the error says what failed
+	}
+	return err
+}
+
+// appendLine appends line to file, which it makes 0600 first, in one
+// write. When the file doesn't end in a newline as it is written, one
+// goes first, so the line never joins the one before it.
+func appendLine(file, line string) error {
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	err = f.Chmod(0o600)
+	if err == nil {
+		var fi os.FileInfo
+		if fi, err = f.Stat(); err == nil && fi.Size() > 0 {
+			end := make([]byte, 1)
+			if _, err = f.ReadAt(end, fi.Size()-1); err == nil && end[0] != '\n' {
+				line = "\n" + line
+			}
+		}
+	}
+	if err == nil {
+		_, err = f.WriteString(line)
+	}
 	return errors.Join(err, f.Close())
 }
 
