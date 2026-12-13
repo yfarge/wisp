@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,6 +211,51 @@ func TestARunInterruptedBeforeWispdStartedIsFinished(t *testing.T) {
 	}
 }
 
+// A run stored with no environment (nil, as migration 20 left stage 6's,
+// or empty) resumes with wispd's own, less what a run never stores: no
+// secret-named variable, no agent's variable, never wispd's environment
+// as it is.
+func TestARunStoredWithNoEnvironmentResumesWithoutWispdsSecrets(t *testing.T) {
+	t.Setenv("X_API_TOKEN", "wispd's own")
+	t.Setenv("X_FROM_SHELL", "wispd")
+	t.Setenv(actor.EnvAIAgent, "wispd's")
+	for _, c := range []struct {
+		name string
+		env  []string
+	}{{"nil", nil}, {"empty", []string{}}} {
+		t.Run(c.name, func(t *testing.T) {
+			j := newJournal()
+			var agentVar string
+			w := testResume(j)
+			two := w.Activities["two"]
+			do := two.Do
+			two.Do = func(ctx context.Context, call activity.Call) (any, error) {
+				agentVar = stdio.Getenv(ctx, actor.EnvAIAgent)
+				return do(ctx, call)
+			}
+			w.Activities["two"] = two
+			g := resumeRig(t, j, func(d *runner.Deps) {
+				d.Workflows = func(compose.Config) *run.Registry { return run.NewRegistry(w) }
+			})
+			key := qid.NewOf[qid.Task](time.Now())
+			id := store(t, g.st, storedRun{task: "feat-1", taskID: key.Qid(), by: user, state: run.Running, owner: gone,
+				pivot: 2, one: activity.Done, env: c.env})
+			if n := g.resume(); n != 1 {
+				t.Errorf("ResumeUnfinished = %d, want 1", n)
+			}
+			if e := end(t, all(t, g.watch(id))); e.Error != nil {
+				t.Fatalf("end = %+v, want completed", e.Error)
+			}
+			if saw := j.seen("two"); saw != "user of , scope []; shell=wispd secret=" {
+				t.Errorf("two saw %q, want wispd's environment without its secret", saw)
+			}
+			if agentVar != "" {
+				t.Errorf("two saw %s=%q, want no agent's variable", actor.EnvAIAgent, agentVar)
+			}
+		})
+	}
+}
+
 // A run left undoing is undone to the end: what it did is undone, nothing
 // is done again, and it ends as its undo would have, cancelled.
 func TestAnUndoingRunIsUndoneToTheEnd(t *testing.T) {
@@ -248,8 +294,10 @@ func TestAParkedRunWaits(t *testing.T) {
 	if n := g.resume(); n != 0 {
 		t.Errorf("ResumeUnfinished = %d, want 0", n)
 	}
-	time.Sleep(50 * time.Millisecond) // an execution would have claimed by now
 	for id, was := range before {
+		if err := g.r.Signal(id, run.Cancel); errs.CodeOf(err) != errs.Conflict {
+			t.Errorf("Signal(%s) = %v, want a conflict: no execution here holds it", id.DisplayID(), err)
+		}
 		if got := g.get(id); got.State != was.State || got.Owner != was.Owner || got.Epoch != was.Epoch {
 			t.Errorf("%s is %s, owner %+v, epoch %d; want it as it was: %s, %+v, %d",
 				got.DisplayID, got.State, got.Owner, got.Epoch, was.State, was.Owner, was.Epoch)
@@ -269,10 +317,20 @@ func TestARunOfAWorkflowWispdDoesntRunIsLeft(t *testing.T) {
 	key := qid.NewOf[qid.Task](time.Now())
 	id := store(t, g.st, storedRun{task: "feat-1", taskID: key.Qid(), by: user, state: run.Running, owner: gone,
 		pivot: 2, one: activity.Done, flow: "remove", version: 1})
+	// The CLI runs this one now: it isn't left, and isn't logged.
+	running := store(t, g.st, storedRun{task: "feat-2", taskID: qid.NewOf[qid.Task](time.Now()).Qid(), by: user,
+		state: run.Running, owner: other, pivot: 2, one: activity.Done, flow: "remove", version: 1})
 	was := g.get(id)
 
 	if n := g.resume(); n != 0 {
 		t.Errorf("ResumeUnfinished = %d, want 0", n)
+	}
+	log := g.logged.String()
+	if want := "wispd: leaving " + id.DisplayID() + " (remove of feat-1): this wispd doesn't run remove v1"; !strings.Contains(log, want) {
+		t.Errorf("the log is %q, want %q", log, want)
+	}
+	if strings.Contains(log, running.DisplayID()) {
+		t.Errorf("the log is %q, want nothing of %s, which a live process runs", log, running.DisplayID())
 	}
 	b := begin(1)
 	b.LockKey, b.TaskID = string(key.Qid()), key.Qid()
@@ -352,5 +410,50 @@ func TestAStartThatMeetsAnInterruptedRunResumesIt(t *testing.T) {
 	}
 	if !strings.Contains(g.logged.String(), "wispd: resuming "+id.DisplayID()+" (test/resume of feat-1)") {
 		t.Errorf("the log is %q, want the resume", g.logged.String())
+	}
+}
+
+// A start that meets an interrupted holder, which another process claims
+// before wispd's execution of it can, is told what it met: the holder,
+// interrupted, as Start gave it.
+func TestAStartWhoseHolderAnotherProcessClaimsFirstGetsWhatItMet(t *testing.T) {
+	j := newJournal()
+	var st *sqlite.Store
+	var id run.ID
+	var calls atomic.Int32
+	g := resumeRig(t, j, func(d *runner.Deps) {
+		d.Alive = func(o run.Owner) (bool, error) {
+			if o != gone {
+				return o == self || o == other, nil
+			}
+			// Start's look at the holder, then resume's Claimable, then
+			// the execution's claim: before that claim, another process
+			// takes the run over.
+			if calls.Add(1) == 3 {
+				if _, err := st.DB.Exec("UPDATE workflow_run SET epoch = epoch + 1, owner_pid = ?, owner_started = ? WHERE id = ?",
+					other.PID, other.Started, string(id)); err != nil {
+					t.Error(err)
+				}
+			}
+			return false, nil
+		}
+	})
+	st = g.st
+	key := qid.NewOf[qid.Task](time.Now())
+	id = store(t, g.st, storedRun{task: "feat-1", taskID: key.Qid(), by: user, state: run.Running, owner: gone, pivot: 2,
+		one: activity.Done, env: []string{"PATH=" + os.Getenv("PATH")}})
+
+	b := begin(1)
+	b.LockKey, b.TaskID = string(key.Qid()), key.Qid()
+	_, err := g.r.Start(actor.With(context.Background(), user), b, runner.Command{})
+	var busy *run.BusyError
+	if !errors.As(err, &busy) || !busy.Interrupted || busy.Holder.ID != id {
+		t.Errorf("Start = %v, want the interrupted holder it met", err)
+	}
+	if got := g.get(id); got.Owner != other {
+		t.Errorf("the holder's owner is %+v, want the process that claimed it", got.Owner)
+	}
+	if did := j.list(); len(did) != 0 {
+		t.Errorf("the activities did %q, want nothing here", did)
 	}
 }

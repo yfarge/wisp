@@ -110,15 +110,17 @@
 // wait, it waits 5 s at most (Options.ReleaseWait).
 //
 // When it starts, after the start drain and before it serves, wispd
-// executes again every running or undoing run whose owner has stopped,
-// stage 6's interrupted runs and the ones the last wispd left included
+// executes again every running or undoing run of a workflow it runs whose
+// owner has stopped, the ones the last wispd left included
 // (runner.ResumeUnfinished), logging `wispd: resuming <display id>
 // (<workflow> of <task>)` for each. Each runs as its stored caller, its
 // scope worked out again before each activity, so an agent's run on a
 // task that has left its task's scope is refused and parks; and with its
 // stored environment, which holds no secret-named variable: none is
-// added. A parked run waits for you, and a run of a workflow wispd doesn't
-// run is left as it is. A start that meets an interrupted run holding its
+// added. A run stored with no environment gets wispd's own, less every
+// secret-named variable and an agent's variables. A parked run waits for
+// you, and a run of a workflow wispd doesn't run yet (stage 6's, until its
+// command moves here) is left as it is, for the CLI. A start that meets an interrupted run holding its
 // task resumes that run the same way and is told the task is busy
 // (conflict: <task> is busy). The registry holds none of wisp's own
 // workflows yet; in a test build it has test/steps, which POST

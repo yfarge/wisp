@@ -12,14 +12,15 @@
 // ResumeUnfinished, when wispd starts, executes again every running or
 // undoing run whose owner has stopped, and Start does the same for one
 // that holds the task it meets: each as its stored caller, with its
-// stored environment, which has no secret-named variable. A parked run
-// waits for you.
+// stored environment, which has no secret-named variable (resumeEnv). A
+// parked run waits for you.
 package runner
 
 import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -215,7 +216,7 @@ func scopeOf(logf func(string, ...any)) func(q sqlite.Tx, a actor.Actor) (actor.
 func (r *Runner) Start(ctx context.Context, b run.Begin, c Command) (run.ID, error) {
 	id, holder, err := r.start(ctx, b, c)
 	if holder != nil {
-		return "", r.busy(holder, err)
+		return "", r.busy(ctx, holder, err)
 	}
 	return id, err
 }
@@ -253,10 +254,10 @@ func (r *Runner) start(ctx context.Context, b run.Begin, c Command) (run.ID, *ex
 
 // busy is what a start that met h, the holder it resumed, is told once h's
 // execution has claimed it: the task is busy, with wispd as its owner.
-// When another process claimed h first, it is met's, the *run.BusyError
-// as Start gave it.
-func (r *Runner) busy(h *execution, met error) error {
-	if !h.waitClaim(context.Background()) {
+// When another process claimed h first, or ctx (the request's) ends
+// first, it is met, the *run.BusyError as Start gave it.
+func (r *Runner) busy(ctx context.Context, h *execution, met error) error {
+	if !h.waitClaim(ctx) {
 		return met
 	}
 	holder := h.first
@@ -273,9 +274,10 @@ func (r *Runner) busy(h *execution, met error) error {
 // undoing run whose owner has stopped (run.Engine.Claimable), oldest
 // first, under the config Deps.Config reads. Each runs as its stored
 // caller, its scope worked out again before each activity, with its
-// stored environment: the run's row holds no secret-named variable, and
-// none is added. A parked run waits for you, and a run of a workflow
-// wispd doesn't run is left for the CLI. It returns once each has been
+// stored environment (resumeEnv): the run's row holds no secret-named
+// variable, and none is added. A parked run waits for you, and an
+// interrupted run of a workflow wispd doesn't run is logged and left for
+// the CLI. It returns once each has been
 // claimed, with how many were; a run another process claimed first isn't
 // counted.
 func (r *Runner) ResumeUnfinished(ctx context.Context) (int, error) {
@@ -297,7 +299,8 @@ func (r *Runner) ResumeUnfinished(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return n, err
 		}
-		if _, ok := reg.Get(got.Workflow, got.Version); !ok && resumable(got) {
+		// Only one left interrupted: a live process (the CLI) runs the rest.
+		if _, ok := reg.Get(got.Workflow, got.Version); !ok && resumable(got) && run.Interrupted(got, r.d.Alive) {
 			r.d.Logf("wispd: leaving %s (%s of %s): this wispd doesn't run %s v%d", got.DisplayID, got.Workflow, got.Task,
 				got.Workflow, got.Version)
 			continue
@@ -329,7 +332,7 @@ func (r *Runner) ResumeUnfinished(ctx context.Context) (int, error) {
 func resumable(got run.Run) bool { return got.State == run.Running || got.State == run.Undoing }
 
 // resume executes got again, in a goroutine, as its stored caller, with
-// its stored environment, less WISP_FORBID_STORE, with reg's workflows:
+// its stored environment (resumeEnv), with reg's workflows:
 // got is running or undoing, of a workflow reg has, no execution here
 // holds it, and its owner has stopped (run.Engine.Claimable). It gives
 // the execution, which claims the run first, or nil, leaving the run as
@@ -342,7 +345,7 @@ func (r *Runner) resume(got run.Run, reg *run.Registry) *execution {
 	if !ok {
 		return nil
 	}
-	env := without(run.ResumeEnv(got.Env, nil), forbidVar)
+	env := resumeEnv(got.Env)
 	x := newExecution()
 	e := r.engine(reg, x, env, false)
 	if e.Claimable(got) != nil {
@@ -353,6 +356,23 @@ func (r *Runner) resume(got run.Run, reg *run.Registry) *execution {
 	go x.forward()
 	go r.execute(e, w, x, got.ID, env)
 	return x
+}
+
+// resumeEnv is the environment of a run wispd resumes, stored as stored:
+// that, adding none of wispd's variables (run.ResumeEnv); for a run
+// stored with none, nil or empty, wispd's own less what no run stores
+// (run.Storable: secret-named variables, an agent's token, the failpoint)
+// and an agent's variables. Never wispd's environment as it is, and never
+// nil, which the engine would take for it. WISP_FORBID_STORE is dropped.
+func resumeEnv(stored []string) []string {
+	env := run.ResumeEnv(stored, nil)
+	if len(stored) == 0 {
+		env = run.ResumeEnv(nil, run.Storable(os.Environ()))
+	}
+	if env = without(env, forbidVar); env == nil {
+		env = []string{}
+	}
+	return env
 }
 
 // engine is an execution's engine: the run's caller's environment, the

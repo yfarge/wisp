@@ -232,18 +232,17 @@ var ownerOf = func(fi os.FileInfo) (uint32, bool) {
 var releaseLock = (*instance.Instance).Release
 
 // Run: Paths.Check, the folder 0700 and the owner's, Acquire, open the store
-// (migrating it) and read config.toml, place the event consumers, drain the
-// spool, Listen, resume the runs a stopped process left
-// (runner.ResumeUnfinished), serve health, version and the reads
-// (api.Register); drain and sweep the
-// spool at start and every DrainEvery; run the consumers (a pass at start,
-// every DispatchEvery and on each wake); watch Exe, the socket file and the
+// (migrating it) and read config.toml, place the event consumers, drain and
+// sweep the spool (at start, then every DrainEvery), Listen, resume the runs
+// a stopped process left (runner.ResumeUnfinished), serve health, version
+// and the reads (api.Register); run the consumers (a pass at start, every
+// DispatchEvery and on each wake); watch Exe, the socket file and the
 // store's file every WatchEvery. Returns nil when ctx ends, ErrRunning when
 // the lock is still held after LockWait, ErrRestart when the executable,
 // socket or store's file changed or a client asked it to restart (POST
-// /v1/restart). A store that won't open, or a config.toml it can't read, is
-// its error before it listens. It logs every error it returns, so its
-// caller needn't.
+// /v1/restart), once its runs are released. A store that won't open, or a
+// config.toml it can't read, is its error before it listens. It logs every
+// error it returns, so its caller needn't.
 func Run(ctx context.Context, opts Options) (err error) {
 	opts = opts.withDefaults()
 	p := opts.Paths
