@@ -100,7 +100,7 @@ wisp add <task> --repos <repo> add a repo to a task (from inside it, `wisp add -
 wisp about [<task>] "<outcome>" set a task's one-line outcome (--clear removes it)
 wisp done [<task>] "<reason>"   an agent marks its task ready to remove, with why; you remove it
                                (x in the picker, or wisp remove); --clear withdraws the mark
-wisp title "<name>"             an agent names its own conversation, from your next message
+wisp title "<name>"             names the conversation of the agent in your pane (an agent names its own), from your next message
 wisp agent claude -- <command…> run an agent's command with a token of its pane's agent (agent windows type it)
 wisp migrate [--yes] [--name <old>=<new>]
                                move every lone worktree and task from the old layout into tasks_dir;

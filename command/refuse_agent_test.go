@@ -61,12 +61,12 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 					name = "refuseAgent"
 				}
 			case *ast.SelectorExpr:
-				if x, ok := fun.X.(*ast.Ident); ok && checkName != "" && x.Name == checkName && fun.Sel.Name == "Check" {
-					name = checkName + ".Check"
+				if x, ok := fun.X.(*ast.Ident); ok && checkName != "" && x.Name == checkName && (fun.Sel.Name == "Check" || fun.Sel.Name == "CheckActor") {
+					name = checkName + "." + fun.Sel.Name
 				}
 			}
-			if name == "" {
-				return true
+			if name == "" || (strings.HasSuffix(name, ".CheckActor") && filepath.Base(path) == "actor.go") {
+				return true // refuseAgent itself passes on what its callers name
 			}
 			pos := fset.Position(call.Pos())
 			if len(call.Args) != 4 {
@@ -152,5 +152,33 @@ func TestRefuseAgentRefusesAgentsOnly(t *testing.T) {
 			}
 			codeErr(t, err, errs.RefusedForAgent, c.want)
 		}
+	}
+}
+
+// Every refusal of an agent goes through the policy file: nothing but
+// actor.go asks isAgent, so no command decides on its own to turn an agent
+// away. A command that needs the caller's kind reads caller().Kind.
+func TestEveryRefusalGoesThroughThePolicy(t *testing.T) {
+	fset := token.NewFileSet()
+	names, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name == "actor.go" || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "isAgent" {
+					t.Errorf("%s: isAgent() outside actor.go; use refuseAgent, or caller().Kind", fset.Position(call.Pos()))
+				}
+			}
+			return true
+		})
 	}
 }

@@ -128,3 +128,8 @@ agent/start:
   deny:
     - roles: [agent]
       reason: an agent's token is for the process wisp starts
+daemon/install:
+  what: install or remove wispd's launch agent
+  deny:
+    - roles: [agent]
+      reason: it changes what runs at the user's login

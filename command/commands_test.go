@@ -164,6 +164,9 @@ func calls(t *testing.T) map[string][]string {
 					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "policycheck" && fun.Sel.Name == "Check" {
 						out[fn.Name.Name] = append(out[fn.Name.Name], "policycheck.Check")
 					}
+					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "policycheck" && fun.Sel.Name == "CheckActor" {
+						out[fn.Name.Name] = append(out[fn.Name.Name], "policycheck.CheckActor")
+					}
 				}
 				return true
 			})
@@ -201,11 +204,11 @@ func TestEveryCommandHasAClass(t *testing.T) {
 			t.Errorf("wisp %s has no class in commandClass: read, scoped, user only or open", name)
 			continue
 		}
-		checks := run != "" && reaches(graph, run, "refuseAgent", "refuseAgentDaemon", "policycheck.Check")
+		checks := run != "" && reaches(graph, run, "refuseAgent", "policycheck.Check", "policycheck.CheckActor")
 		switch class {
 		case scoped, userOnly:
 			if !checks {
-				t.Errorf("wisp %s is %s, but %s never asks the policy (refuseAgent or policycheck.Check)", name, class, run)
+				t.Errorf("wisp %s is %s, but %s never asks the policy (refuseAgent, policycheck.Check or policycheck.CheckActor)", name, class, run)
 			}
 		case read, open:
 			if checks {

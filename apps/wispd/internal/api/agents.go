@@ -76,7 +76,7 @@ func (d Deps) startAgent(w http.ResponseWriter, r *http.Request) {
 // processes, never from what the request names, when the agent holds none
 // (a reopened agent, or one wisp agent didn't start). It starts no agent,
 // refuses a caller that sent a token (that caller has its agent's
-// already), and never replaces a token the agent holds (conflict), so no
+// already), and never replaces a token the agent holds (conflict, which also says when the agent ended meanwhile), so no
 // process in the pane can revoke the one the agent runs with.
 func (d Deps) ownAgent(w http.ResponseWriter, r *http.Request) {
 	if ev, _ := caller.FromContext(r.Context()); ev.Token.Sent {
@@ -98,10 +98,20 @@ func (d Deps) ownAgent(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		d.reply(w, nil, fmt.Errorf("giving agent %s a token: %w", id, err))
 	case !stored:
-		d.reply(w, nil, errs.New(errs.Conflict, "agent %s already holds a token", id))
+		d.reply(w, nil, d.ownConflict(id))
 	default:
 		d.reply(w, wire.AgentToken{AgentID: string(id), Token: tok}, nil)
 	}
+}
+
+// ownConflict is the conflict ownAgent answers when it stored no token: the
+// agent holds one already, or it ended while the request ran (a token is
+// stored only for an open agent). It says which.
+func (d Deps) ownConflict(id agent.ID) error {
+	if row, found, err := agent.ByID(d.Store.DB, id); err == nil && (!found || !row.Open) {
+		return errs.New(errs.Conflict, "agent %s ended while the request ran; it has no token to give", id)
+	}
+	return errs.New(errs.Conflict, "agent %s already holds a token", id)
 }
 
 // wispPane is the pane id and task of tmuxPane, a pane of a wisp task's

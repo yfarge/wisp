@@ -90,7 +90,7 @@ var exitCases = []exitCase{
 		prep: func(s *sandbox) { s.write("brief.md", "Do the thing.\n") },
 		args: []string{"add", "P", "--repos", "backend", "--brief", "$HOME/brief.md", "--no-attach"},
 	},
-	{name: "usage: title as the user", args: []string{"title", "x"}},
+	{name: "not found: title outside an agent's pane", args: []string{"title", "x"}},
 	{name: "usage: older-than", args: []string{"prune", "--older-than", "x"}},
 	{name: "conflict: repo's name", args: []string{"add", "backend", "--repos", "backend", "--no-attach"}},
 	{name: "conflict: running", args: []string{"rename", "P", "Q"}},

@@ -10,6 +10,7 @@ import (
 
 	"wisp/apps/wispd/internal/caller"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
@@ -236,6 +237,25 @@ func TestOwnAgentLeavesATokenTheAgentHolds(t *testing.T) {
 	}
 	if row, _, _ := agent.ByID(f.d.Store.DB, f.agent); !agentcaller.ClaimOf(f.token).Matches(row.TokenHash) {
 		t.Error("the agent's token no longer matches")
+	}
+}
+
+// /own answers 409 for two reasons, and says which: the agent holds a token
+// already, or it ended while the request ran (the first token is stored
+// only for an open agent).
+func TestOwnAgentsConflictSaysWhy(t *testing.T) {
+	f := newEdgeFixture(t)
+	err := f.d.ownConflict(f.agent)
+	if errs.CodeOf(err) != errs.Conflict || !strings.Contains(err.Error(), "already holds a token") {
+		t.Errorf("for an agent with a token: %v, want a conflict saying it holds one", err)
+	}
+
+	if err := agent.End(f.d.Store, featPane, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	err = f.d.ownConflict(f.agent)
+	if errs.CodeOf(err) != errs.Conflict || !strings.Contains(err.Error(), "ended") || strings.Contains(err.Error(), "holds a token") {
+		t.Errorf("for an agent that ended: %v, want a conflict saying it ended", err)
 	}
 }
 

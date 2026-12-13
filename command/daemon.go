@@ -16,6 +16,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
 	"wisp/lib/common/errs"
+	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/process"
 	"wisp/lib/wire"
@@ -30,10 +31,8 @@ const (
 	followEvery    = 250 * time.Millisecond // how often logs -f looks for new lines
 )
 
-// Seams the tests replace.
+// Seams the tests replace. The wisp the plist runs is a parameter: self.
 var (
-	// selfPath is the wisp the plist runs.
-	selfPath = process.Self
 	// daemonUp asks the daemon on p's socket for its version, within client.ProbeBudget.
 	daemonUp = func(ctx context.Context, p client.Paths) (wire.Version, error) {
 		return client.New(p.Socket, client.WithKind("cli")).Check(ctx, client.ProbeBudget)
@@ -54,22 +53,23 @@ func RunDaemon(args []string) error {
 }
 
 func daemonMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return daemonMainWith(ctx, args, stdout, stderr, defaultReach)
+	return daemonMainWith(ctx, args, stdout, stderr, defaultReach, process.Self())
 }
 
-// daemonMainWith is daemonMain reaching wispd as reachFn says.
-func daemonMainWith(ctx context.Context, args []string, stdout, stderr io.Writer, reachFn func() (reach, error)) int {
+// daemonMainWith is daemonMain reaching wispd as reachFn says, with self
+// the wisp the plist runs.
+func daemonMainWith(ctx context.Context, args []string, stdout, stderr io.Writer, reachFn func() (reach, error), self string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, daemonUsage)
 		return 1
 	}
 	switch args[0] {
 	case "install":
-		return daemonInstall(ctx, args[1:], stdout, stderr, reachFn)
+		return daemonInstall(ctx, args[1:], stdout, stderr, reachFn, self)
 	case "uninstall":
 		return daemonUninstall(args[1:], stdout, stderr)
 	case "status":
-		return daemonStatus(ctx, args[1:], stdout, stderr)
+		return daemonStatus(ctx, args[1:], stdout, stderr, self)
 	case "logs":
 		return daemonLogs(ctx, args[1:], stdout, stderr)
 	}
@@ -96,13 +96,16 @@ func loadDaemonSetup() (daemonSetup, error) {
 	return daemonSetup{paths: paths, plist: launchd.PlistPath(home), uid: os.Getuid()}, nil
 }
 
-// refuseAgentDaemon stops an agent from changing the launch agent: it's the
-// user's call. 7b moves this into the policy file.
-func refuseAgentDaemon(what string, stderr io.Writer) bool {
-	if !isAgent() {
+// refuseDaemon prints the policy's refusal when an agent runs wisp daemon
+// install or uninstall, and reports whether it did: the policy file's
+// daemon/install covers both. The kind is enough, so it asks before the
+// store is open.
+func refuseDaemon(what string, stderr io.Writer) bool {
+	err := refuseAgent(caller(), "daemon", "install", policycheck.Facts{})
+	if err == nil {
 		return false
 	}
-	fmt.Fprintf(stderr, "wisp: agents can't %s wispd's launch agent; ask the user\n", what)
+	fmt.Fprintf(stderr, "wisp: %v\n", err)
 	return true
 }
 
@@ -123,7 +126,7 @@ func daemonEnv(getenv func(string) string) map[string]string {
 	return env
 }
 
-func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer, reachFn func() (reach, error)) int {
+func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer, reachFn func() (reach, error), self string) int {
 	dryRun := false
 	for _, a := range args {
 		if a != "--dry-run" {
@@ -132,7 +135,7 @@ func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer,
 		}
 		dryRun = true
 	}
-	if !dryRun && refuseAgentDaemon("install", stderr) {
+	if !dryRun && refuseDaemon("install", stderr) {
 		return 1
 	}
 	if !dryRun {
@@ -146,7 +149,7 @@ func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer,
 		}
 		return 0
 	}
-	s, plist, err := daemonPlist()
+	s, plist, err := daemonPlist(self)
 	if err != nil {
 		fmt.Fprintf(stderr, "wisp: %v\n", err)
 		return 1
@@ -162,8 +165,9 @@ func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer,
 	return 0
 }
 
-// daemonPlist is the launch agent's setup and the plist to write.
-func daemonPlist() (daemonSetup, []byte, error) {
+// daemonPlist is the launch agent's setup and the plist to write, for the
+// wisp at self.
+func daemonPlist(self string) (daemonSetup, []byte, error) {
 	s, err := loadDaemonSetup()
 	if err != nil {
 		return s, nil, err
@@ -173,7 +177,7 @@ func daemonPlist() (daemonSetup, []byte, error) {
 	}
 	plist, err := launchd.Plist(launchd.Job{
 		Label:   launchd.Label,
-		Program: selfPath(),
+		Program: self,
 		Args:    []string{"_daemon"},
 		Env:     daemonEnv(os.Getenv),
 		LogPath: s.paths.Log,
@@ -190,7 +194,7 @@ func installDaemon(ctx context.Context, r reach, stdout, stderr io.Writer) error
 		fmt.Fprintf(stderr, "wisp: "+format+"\n", a...)
 		return errs.Quiet(errs.Internal)
 	}
-	s, plist, err := daemonPlist()
+	s, plist, err := daemonPlist(r.launch.Self)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -206,8 +210,7 @@ func installDaemon(ctx context.Context, r reach, stdout, stderr io.Writer) error
 	}
 	fmt.Fprintf(stdout, "wisp: installed wispd's launch agent at %s\n", s.plist)
 
-	// The wisp launchd runs is the plist's program.
-	r.launch.Self = selfPath()
+	// The wisp launchd runs is the plist's program, r.launch.Self.
 	v, err := client.New(r.paths.Socket, client.WithKind("cli")).Ensure(ctx, r.launch, r.wait)
 	var stale *client.StaleError
 	switch {
@@ -227,7 +230,7 @@ func daemonUninstall(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: wisp daemon uninstall")
 		return 1
 	}
-	if refuseAgentDaemon("uninstall", stderr) {
+	if refuseDaemon("uninstall", stderr) {
 		return 1
 	}
 	s, err := loadDaemonSetup()
@@ -244,7 +247,7 @@ func daemonUninstall(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func daemonStatus(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func daemonStatus(ctx context.Context, args []string, stdout, stderr io.Writer, self string) int {
 	if len(args) != 0 {
 		fmt.Fprintln(stderr, "usage: wisp daemon status")
 		return 1
@@ -261,7 +264,6 @@ func daemonStatus(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		fmt.Fprintf(stdout, "plist:   %s (not installed)\n", s.plist)
 	}
 
-	self := selfPath()
 	st, stErr := launchd.Status(s.uid, launchd.Label)
 	v, upErr := daemonUp(ctx, s.paths)
 	var skew *client.SkewError

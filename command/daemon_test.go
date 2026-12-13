@@ -36,8 +36,8 @@ type daemonFixture struct {
 	launchctl   *launchdtest.Fake
 }
 
-// newDaemonFixture sets HOME, XDG_STATE_HOME and the fake launchctl, points
-// selfPath at a wisp in the test's folder, and stubs daemonUp with up.
+// newDaemonFixture sets HOME, XDG_STATE_HOME and the fake launchctl, gives
+// the commands a wisp in the test's folder as self, and stubs daemonUp with up.
 // launchctl print says the agent isn't loaded until the test answers otherwise.
 func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire.Version, error)) *daemonFixture {
 	t.Helper()
@@ -58,9 +58,8 @@ func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire
 	forgetActor()
 	t.Cleanup(func() { listPanes = oldPanes; forgetActor() })
 
-	oldSelf, oldUp := selfPath, daemonUp
-	t.Cleanup(func() { selfPath, daemonUp = oldSelf, oldUp })
-	selfPath = func() string { return f.self }
+	oldUp := daemonUp
+	t.Cleanup(func() { daemonUp = oldUp })
 	if up != nil {
 		daemonUp = up
 	}
@@ -100,6 +99,7 @@ func thisBuild(pid int) wire.Version {
 // fails a test quickly.
 func (f *daemonFixture) reach() (reach, error) {
 	r, err := defaultReach()
+	r.launch.Self = f.self
 	r.wait = 200 * time.Millisecond
 	return r, err
 }
@@ -152,7 +152,7 @@ func down(context.Context, client.Paths) (wire.Version, error) {
 func (f *daemonFixture) run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := daemonMainWith(context.Background(), args, &stdout, &stderr, f.reach)
+	code := daemonMainWith(context.Background(), args, &stdout, &stderr, f.reach, f.self)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -332,13 +332,16 @@ func TestDaemonEnvLeavesOutWhatIsntSet(t *testing.T) {
 	}
 }
 
-func TestDaemonInstallRefusesAnAgentButNotItsDryRun(t *testing.T) {
+// The refusal's text is the policy's: daemon/install says what it is and
+// why an agent can't.
+func TestDaemonInstallRefusesAnAgentThroughThePolicy(t *testing.T) {
 	f := newDaemonFixture(t, answering(wire.Version{Build: "abc123"}))
 	actAsAgent(t)
 	for _, verb := range []string{"install", "uninstall"} {
 		code, _, errOut := f.run(t, verb)
-		if code != 1 || !strings.Contains(errOut, "agents can't") {
-			t.Errorf("%s: exit %d, stderr %q; want 1 and a refusal", verb, code, errOut)
+		want := "wisp: agents can't install or remove wispd's launch agent: it changes what runs at the user's login; ask the user\n"
+		if code != 1 || !strings.Contains(errOut, want) {
+			t.Errorf("%s: exit %d, stderr %q; want 1 and %q", verb, code, errOut, want)
 		}
 	}
 	if calls := f.launchctl.Calls(); len(calls) != 0 {

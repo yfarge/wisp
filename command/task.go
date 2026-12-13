@@ -262,7 +262,7 @@ func addTask(name string, repos []string, baseRef string, opt addOptions) error 
 		return err
 	}
 	by := currentActor(st)
-	agent := isAgent()
+	agent := by.Kind == actor.Agent
 	if agent {
 		opt.NoAttach = true // an agent's add never takes over your screen
 	}

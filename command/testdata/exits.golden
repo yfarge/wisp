@@ -533,12 +533,12 @@ exit 1
 --- stdout
 --- stderr
 wisp: --brief is only for a new task
-=== usage: title as the user
+=== not found: title outside an agent's pane
 $ wisp title x
 exit 1
 --- stdout
 --- stderr
-wisp: wisp title is for an agent naming its conversation; name it yourself with /rename
+wisp: wisp title names the conversation of an agent in a wisp task's pane; this isn't one
 === usage: older-than
 $ wisp prune --older-than x
 exit 1

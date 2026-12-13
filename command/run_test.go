@@ -140,10 +140,10 @@ func TestSmallWritersRejectArgumentsWithAUsageError(t *testing.T) {
 	usageErr(t, RunInstallHooks([]string{"--bogus"}), "usage: wisp install-hooks [--remove]")
 }
 
-func TestTitleAsTheUserIsUsage(t *testing.T) {
+func TestTitleAsTheUserOutsideAPaneIsNotFound(t *testing.T) {
 	isolatedState(t)
 	t.Setenv("AI_AGENT", "")
-	codeErr(t, RunTitle([]string{"x"}), errs.Usage, "wisp title is for an agent naming its conversation; name it yourself with /rename")
+	codeErr(t, RunTitle([]string{"x"}), errs.NotFound, "wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
 }
 
 func TestAgentTitleOutsideAPaneIsNotFound(t *testing.T) {
