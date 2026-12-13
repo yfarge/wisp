@@ -506,20 +506,65 @@ func TestRouterUnreadableRepoSettingsBlockThatRepo(t *testing.T) {
 
 // A settings file whose parts are of the wrong type blocks with the text
 // the in-process router gave, byte for byte: Go's type names in it are
-// taskhook's, as they were.
+// taskhook's, as they were. The text is Go's own, which differs between
+// Go versions, so the old text is computed here: this Go's error for the
+// old router's types, with their package, taskhook (oldSettingsError).
 func TestRouterSettingsOfTheWrongTypeBlockWithTheOldText(t *testing.T) {
-	for _, c := range []struct{ settings, stderr string }{
-		{`{"hooks": {"PreToolUse": {}}}`, "backend: can't read .claude/settings.json: json: cannot unmarshal object into Go struct field repoSettings.hooks.PreToolUse of type []taskhook.group"},
-		{`{"hooks": {"PreToolUse": [{"hooks": {}}]}}`, "backend: can't read .claude/settings.json: json: cannot unmarshal object into Go struct field repoSettings.hooks.PreToolUse.0.hooks of type []taskhook.hookSpec"},
-		{`{"permissions": []}`, "backend: can't read .claude/settings.json: json: cannot unmarshal array into Go struct field repoSettings.permissions of type taskhook.Permissions"},
+	const prefix = "backend: can't read .claude/settings.json: "
+	for _, c := range []struct{ settings, oldType string }{
+		{`{"hooks": {"PreToolUse": {}}}`, "taskhook.group"},
+		{`{"hooks": {"PreToolUse": [{"hooks": {}}]}}`, "taskhook.hookSpec"},
+		{`{"permissions": []}`, "taskhook.Permissions"},
 	} {
+		want := prefix + oldSettingsError(t, c.settings)
+		if !strings.Contains(want, "of type ") || !strings.Contains(want, c.oldType) {
+			t.Fatalf("%s: the old types' error is %q, want it to name %s", c.settings, want, c.oldType)
+		}
 		f := &fakeRepos{settings: map[string]string{"/tasks/feat/backend": c.settings}}
 		in := input(t, call("Edit", map[string]any{"file_path": "/tasks/feat/backend/a.go"}, taskDir))
 		res := routed("PreToolUse", in, featRepos, f.readSettings, f.run)
-		if res.Exit != 2 || string(res.Stderr) != c.stderr {
-			t.Errorf("%s: Exit = %d, Stderr = %q; want 2 and %q", c.settings, res.Exit, res.Stderr, c.stderr)
+		if res.Exit != 2 || string(res.Stderr) != want {
+			t.Errorf("%s: Exit = %d, Stderr = %q; want 2 and %q", c.settings, res.Exit, res.Stderr, want)
+		}
+		if strings.Contains(string(res.Stderr), "permissions.") {
+			t.Errorf("%s: Stderr = %q names permissions' types", c.settings, res.Stderr)
 		}
 	}
+}
+
+// repoSettings, group, hookSpec and Permissions are the old in-process
+// router's settings types, copied from taskhook at d99b9492 with their
+// names: Go's error names the types, and on some versions the field path
+// by type name too (repoSettings.hooks, group.hooks.hooks).
+type (
+	repoSettings struct {
+		Hooks       map[string][]group `json:"hooks"`
+		Permissions Permissions        `json:"permissions"`
+	}
+	group struct {
+		Matcher string     `json:"matcher"`
+		Hooks   []hookSpec `json:"hooks"`
+	}
+	hookSpec struct {
+		Type      string   `json:"type"`
+		Command   string   `json:"command"`
+		Args      []string `json:"args"`
+		Timeout   float64  `json:"timeout"`
+		OnFailure string   `json:"onFailure"`
+	}
+	Permissions struct{ Allow, Ask, Deny []string }
+)
+
+// oldSettingsError is the error the old router's types gave for settings,
+// as this Go words it, with their package named taskhook, as it was.
+func oldSettingsError(t *testing.T, settings string) string {
+	t.Helper()
+	var s repoSettings
+	err := json.Unmarshal([]byte(settings), &s)
+	if err == nil {
+		t.Fatalf("%s decodes into the old types", settings)
+	}
+	return strings.ReplaceAll(err.Error(), "command.", "taskhook.")
 }
 
 func TestRouterRouteBlocksWhenAHookThatMustNotFailFails(t *testing.T) {
