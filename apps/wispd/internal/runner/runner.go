@@ -14,6 +14,13 @@
 // that holds the task it meets: each as its stored caller, with its
 // stored environment, which has no secret-named variable (resumeEnv). A
 // parked run waits for you.
+//
+// Resume, Cancel and Abandon are a command's: Resume executes a parked or
+// interrupted run again, its secret-named variables the resumer's; Cancel
+// sends Cancel to a run executing here, asks one another process runs to
+// cancel, and undoes a parked or interrupted one in an execution of its
+// own, to watch; Abandon ends a run past its pivot failed, undoing
+// nothing.
 package runner
 
 import (
@@ -61,10 +68,15 @@ type Deps struct {
 	Config func() (compose.Config, error)
 }
 
-// Command is what the request that starts a run sends with it.
+// Command is what the request that starts, resumes or cancels a run sends
+// with it.
 type Command struct {
 	Config  compose.Config // loaded for the request
 	Verbose bool           // the client's -v: a line per activity
+	// Env is the environment of whoever resumes or cancels a run: the
+	// run's secret-named variables come from it (run.ResumeEnv). A start
+	// sends its own as run.Begin.Env.
+	Env []string
 }
 
 // Runner executes runs in wispd. Its zero value isn't usable: use New.
@@ -244,11 +256,9 @@ func (r *Runner) start(ctx context.Context, b run.Begin, c Command) (run.ID, *ex
 		return "", nil, err
 	}
 	x.b.add(wire.RunUpdate{State: ptr(RunOf(started, false))})
-	r.live[started.ID] = x
 	r.d.Wake()
 	w, _ := reg.Get(started.Workflow, started.Version)
-	go x.forward()
-	go r.execute(e, w, x, started.ID, b.Env)
+	r.begin(e, w, x, started.ID, b.Env, func() (run.Run, error) { return e.Execute(r.ctx, started.ID, x.sig) })
 	return started.ID, nil, nil
 }
 
@@ -352,10 +362,16 @@ func (r *Runner) resume(got run.Run, reg *run.Registry) *execution {
 		return nil
 	}
 	r.d.Logf("wispd: resuming %s (%s of %s)", got.DisplayID, got.Workflow, got.Task)
-	r.live[got.ID] = x
-	go x.forward()
-	go r.execute(e, w, x, got.ID, env)
+	r.begin(e, w, x, got.ID, env, func() (run.Run, error) { return e.Execute(r.ctx, got.ID, x.sig) })
 	return x
+}
+
+// begin registers x, an execution of the run id, and starts it: do, then
+// its end to its watchers. r.mu is held.
+func (r *Runner) begin(e *run.Engine, w run.Workflow, x *execution, id run.ID, env []string, do func() (run.Run, error)) {
+	r.live[id] = x
+	go x.forward()
+	go r.execute(e, w, x, id, env, do)
 }
 
 // resumeEnv is the environment of a run wispd resumes, stored as stored:
@@ -404,10 +420,11 @@ func (r *Runner) committed(x *execution, id run.ID) {
 	r.d.Wake()
 }
 
-// execute runs the run id to its end, then Completed when it completed,
-// and gives its watchers its end. A run released or taken over has no end
-// here: its watchers' streams stop, and they read it again.
-func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID, env []string) {
+// execute runs do, which takes the run id to its end (Execute, or
+// CancelParked's undo), then Completed when the run completed, and gives
+// its watchers its end. A run released or taken over has no end here:
+// its watchers' streams stop, and they read it again.
+func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID, env []string, do func() (run.Run, error)) {
 	defer func() {
 		r.mu.Lock()
 		delete(r.live, id)
@@ -415,14 +432,14 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 		close(x.done)
 	}()
 	defer x.b.close()
-	got, err := e.Execute(r.ctx, id, x.sig)
+	got, err := do()
 	x.err = err
 	r.d.Wake()
 	if errors.Is(err, run.ErrReleased) || errors.Is(err, run.ErrLostClaim) {
 		r.d.Logf("wispd: run %s stopped: %v", got.DisplayID, err)
 		return
 	}
-	if err == nil && w.Completed != nil {
+	if err == nil && got.State == run.Completed && w.Completed != nil {
 		r.completed(w, x, got, env)
 	}
 	x.b.add(wire.RunUpdate{End: endOf(err)})
@@ -460,7 +477,10 @@ func endOf(err error) *wire.End {
 // is the park's error). Of one running or undoing elsewhere, or with no
 // owner: its state, then each change, polled, until it ends here or
 // there. The channel closes after the end, when ctx ends, or with no end
-// when the run is released. A run that isn't one is not found.
+// when the run is released. While ReleaseAll runs, a run released has no
+// update: its channel closes, with none, when ctx ends (wispd stopping
+// serving ends it), and the next wispd resumes it. A run that isn't one is
+// not found.
 func (r *Runner) Watch(ctx context.Context, id run.ID) (<-chan wire.RunUpdate, error) {
 	if x := r.executing(id); x != nil {
 		return x.b.watch(ctx), nil
@@ -470,8 +490,25 @@ func (r *Runner) Watch(ctx context.Context, id run.ID) (<-chan wire.RunUpdate, e
 		return nil, err
 	}
 	out := make(chan wire.RunUpdate)
+	if r.restarting() && run.Interrupted(got, r.d.Alive) {
+		// Released for the next wispd, which resumes it: no update, and
+		// the stream stops when wispd stops serving or the watcher goes,
+		// so the watcher reads it again from the next wispd.
+		go func() {
+			<-ctx.Done()
+			close(out)
+		}()
+		return out, nil
+	}
 	go r.poll(ctx, got, out)
 	return out, nil
+}
+
+// restarting reports whether ReleaseAll has begun.
+func (r *Runner) restarting() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.releasing
 }
 
 func (r *Runner) executing(id run.ID) *execution {

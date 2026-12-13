@@ -9,9 +9,14 @@ var logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 	Level: slog.LevelInfo,
 }))
 
-func Init(verbose bool) {
+// verbose is Init's: whether -v was given.
+var verbose bool
+
+// Init sets the logger's level: debug with -v (verbose), else info.
+func Init(v bool) {
+	verbose = v
 	level := slog.LevelInfo
-	if verbose {
+	if v {
 		level = slog.LevelDebug
 	}
 	logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
@@ -23,3 +28,7 @@ func Debug(msg string, args ...any) { logger.Debug(msg, args...) }
 func Info(msg string, args ...any)  { logger.Info(msg, args...) }
 func Warn(msg string, args ...any)  { logger.Warn(msg, args...) }
 func Error(msg string, args ...any) { logger.Error(msg, args...) }
+
+// Verbose reports whether -v was given (Init's verbose): a command sends
+// it with a run, which then says each activity it begins.
+func Verbose() bool { return verbose }

@@ -12,36 +12,19 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/wire"
 )
 
-// PathTestRun starts test/steps, in a test build only.
-const PathTestRun = "/v1/test/run"
-
-// TestRun is POST /v1/test/run's body: test/steps on the lock key
-// test:<Task>, writing its files in Dir, with the client's environment
-// and -v.
-type TestRun struct {
-	Task    string   `json:"task"`
-	Dir     string   `json:"dir"`
-	Env     []string `json:"env"`
-	Verbose bool     `json:"verbose"`
-}
-
-// TestRunStarted is its reply: the run's id, to watch.
-type TestRunStarted struct {
-	ID string `json:"id"`
-}
-
-// testRoutes are a test build's: POST /v1/test/run, which starts
+// testRoutes are a test build's: POST wire.PathTestRun, which starts
 // test/steps (apps/wispd's workflows_wisptest.go) as the caller, its
 // steps step1 to step4, its pivot step3, with the config loaded for the
 // request.
 func (d Deps) testRoutes() map[string]http.HandlerFunc {
-	return map[string]http.HandlerFunc{http.MethodPost + " " + PathTestRun: d.testRun}
+	return map[string]http.HandlerFunc{http.MethodPost + " " + wire.PathTestRun: d.testRun}
 }
 
 func (d Deps) testRun(w http.ResponseWriter, r *http.Request) {
-	var in TestRun
+	var in wire.TestRun
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Task == "" || in.Dir == "" {
 		d.reply(w, nil, errs.New(errs.Usage, "a test run needs a task and a folder"))
 		return
@@ -71,5 +54,5 @@ func (d Deps) testRun(w http.ResponseWriter, r *http.Request) {
 		d.reply(w, nil, err)
 		return
 	}
-	d.reply(w, TestRunStarted{ID: string(id.Qid())}, nil)
+	d.reply(w, wire.Started{ID: string(id.Qid()), DisplayID: id.DisplayID()}, nil)
 }

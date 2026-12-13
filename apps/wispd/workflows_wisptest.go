@@ -27,9 +27,9 @@ type testStepArgs struct {
 }
 
 // testSteps is test/steps: step1 to step4, checked, each writing its file
-// with who ran it (the caller in its context) and WISP_TEST_TOKEN from
-// the run's environment, a secret-named variable no run stores, then a
-// line on each stream. Its pivot is step3. The probe looks for the file,
+// with who ran it (the caller in its context), and SECRET_TOKEN and
+// WISP_TEST_TOKEN from the run's environment, secret-named variables no
+// run stores, then a line on each stream. Its pivot is step3. The probe looks for the file,
 // and the undo removes it.
 func testSteps() run.Workflow {
 	file := func(c activity.Call) (string, error) {
@@ -47,7 +47,8 @@ func testSteps() run.Workflow {
 				return nil, err
 			}
 			by, _ := actor.From(ctx)
-			text := fmt.Sprintf("caller=%s task=%s token=%s\n", by.Kind, by.TaskID, stdio.Getenv(ctx, "WISP_TEST_TOKEN"))
+			text := fmt.Sprintf("caller=%s task=%s secret=%s token=%s\n", by.Kind, by.TaskID,
+				stdio.Getenv(ctx, "SECRET_TOKEN"), stdio.Getenv(ctx, "WISP_TEST_TOKEN"))
 			if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
 				return nil, err
 			}

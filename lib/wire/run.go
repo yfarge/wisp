@@ -1,6 +1,9 @@
 package wire
 
-import "time"
+import (
+	"net/url"
+	"time"
+)
 
 // Caller is who started a run. AgentID is the agent's qid, when wisp knew
 // which agent it was.
@@ -75,4 +78,41 @@ type RunUpdate struct {
 // (parked for a parked run) and its message.
 type End struct {
 	Error *Error `json:"error,omitempty"`
+}
+
+// RunCommand is what every command endpoint takes, beside its own input:
+// the client's whole environment, which the run's activities use and
+// whose secret-named variables wispd never stores, and its -v, a line per
+// activity.
+type RunCommand struct {
+	Env     []string `json:"env"`
+	Verbose bool     `json:"verbose,omitempty"`
+}
+
+// Started is a command endpoint's reply: the run it started, which the
+// client then watches (GET PathRun+id+"?watch").
+type Started struct {
+	ID        string `json:"id"`
+	DisplayID string `json:"display_id"`
+}
+
+// The actions on a run, POST RunAction(id, action):
+//   - RunResume, with a RunCommand: Started. wispd executes a parked or
+//     interrupted run again, its secret-named variables from the
+//     resumer's environment.
+//   - RunCancel, with a RunCommand: the Run as it was. A run wispd
+//     executes is sent Cancel, and its engine says on the run's stream
+//     what it does; one another process runs is asked to cancel; a parked
+//     or interrupted one is undone by wispd, to watch.
+//   - RunAbandon: the Run as it ends, failed, undoing nothing.
+const (
+	RunResume  = "resume"
+	RunCancel  = "cancel"
+	RunAbandon = "abandon"
+)
+
+// RunAction is the path of an action on the run id names, by its qid or
+// display id.
+func RunAction(id, action string) string {
+	return PathRun + url.PathEscape(id) + "/" + action
 }

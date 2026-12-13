@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"wisp/apps/wispd/internal/api"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/common/errs"
@@ -30,9 +29,9 @@ import (
 // startTestRun posts test/steps for task, writing in dir, with env as the
 // client's environment, and gives its id, or the error.
 func startTestRun(p client.Paths, task, dir string, env ...string) (string, error) {
-	var got api.TestRunStarted
-	err := client.New(p.Socket).Do(context.Background(), client.CommandBudget, http.MethodPost, api.PathTestRun,
-		api.TestRun{Task: task, Dir: dir, Env: append([]string{"PATH=" + os.Getenv("PATH")}, env...)}, &got)
+	var got wire.Started
+	err := client.New(p.Socket).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathTestRun,
+		wire.TestRun{RunCommand: wire.RunCommand{Env: append([]string{"PATH=" + os.Getenv("PATH")}, env...)}, Task: task, Dir: dir}, &got)
 	return got.ID, err
 }
 
@@ -98,7 +97,7 @@ func TestATestRunRunsInWispdWithTheClientsEnvironment(t *testing.T) {
 		}
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "step1"))
-	if err != nil || string(b) != "caller=user task= token=from-the-cli\n" {
+	if err != nil || string(b) != "caller=user task= secret= token=from-the-cli\n" {
 		t.Errorf("step1 wrote %q (%v), want the user and the client's token", b, err)
 	}
 }

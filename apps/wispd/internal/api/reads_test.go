@@ -75,6 +75,13 @@ type daemon struct {
 // the old layout, backend/old, each with its folder on disk.
 func fixture(t *testing.T, seed ...func(st *sqlite.Store)) daemon {
 	t.Helper()
+	return fixtureWith(t, nil, seed...)
+}
+
+// fixtureWith is fixture, with wispd's options changed by opt (nil for
+// none) before it starts.
+func fixtureWith(t *testing.T, opt func(*wispd.Options), seed ...func(st *sqlite.Store)) daemon {
+	t.Helper()
 	p := clienttest.Paths(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -132,6 +139,9 @@ func fixture(t *testing.T, seed ...func(st *sqlite.Store)) daemon {
 		},
 		Logf:  t.Logf,
 		Ready: func() { close(ready) },
+	}
+	if opt != nil {
+		opt(&opts)
 	}
 	go func() { done <- wispd.Run(ctx, opts) }()
 	t.Cleanup(func() {

@@ -93,3 +93,31 @@ func TestRunUpdatesKeepTheirJSONNames(t *testing.T) {
 		}
 	}
 }
+
+// A command endpoint takes the client's environment and -v beside its
+// own input, and answers with the run it started, to watch. The run
+// actions are POSTs under the run's path.
+func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want string
+	}{
+		{RunCommand{Env: []string{"A=1"}}, `{"env":["A=1"]}`},
+		{RunCommand{Env: []string{}, Verbose: true}, `{"env":[],"verbose":true}`},
+		{Started{ID: "qid::run:r", DisplayID: "r"}, `{"id":"qid::run:r","display_id":"r"}`},
+	} {
+		b, err := json.Marshal(c.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != c.want {
+			t.Errorf("%+v = %s, want %s", c.v, b, c.want)
+		}
+	}
+	if got := RunAction("qid::run:r", RunCancel); got != "/v1/runs/qid::run:r/cancel" {
+		t.Errorf("RunAction = %q", got)
+	}
+	if got := RunAction("a/b", RunResume); got != "/v1/runs/a%2Fb/resume" {
+		t.Errorf("RunAction of an id with a slash = %q, want it escaped", got)
+	}
+}

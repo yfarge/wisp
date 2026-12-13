@@ -21,7 +21,6 @@ import (
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/gateway/sqlite"
-	"wisp/lib/wire"
 )
 
 // withWorkflow adds w to workflows() for this test.
@@ -300,8 +299,9 @@ func TestAJustStartedRunIsntInterrupted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := wireRun(got, liveOwner).State; s != "running" || got.Owner.PID != os.Getpid() {
-		t.Errorf("just started, the run reads %s, owner pid %d; want running, this process (%d)", s, got.Owner.PID, os.Getpid())
+	if run.Interrupted(got, ownerAlive) || got.Owner.PID != os.Getpid() {
+		t.Errorf("just started, the run reads interrupted (%v), owner pid %d; want running, this process (%d)",
+			run.Interrupted(got, ownerAlive), got.Owner.PID, os.Getpid())
 	}
 }
 
@@ -464,13 +464,4 @@ func addTaskIn(t *testing.T, st *sqlite.Store, cfg *config.Config, name string) 
 		t.Fatal(err)
 	}
 	return w
-}
-
-// wireRun is api.RunOf's copy: a run's caller names its agent there too.
-func TestWireRunCarriesTheCallersAgent(t *testing.T) {
-	r := run.Run{Caller: actor.Actor{Kind: actor.Agent, Task: "P", TaskID: "qid::task:p", Pane: "qid::pane:p", AgentID: "qid::agent:a"}}
-	want := wire.Caller{Kind: "agent", Task: "P", TaskID: "qid::task:p", Pane: "qid::pane:p", AgentID: "qid::agent:a"}
-	if got := wireRun(r, liveOwner).Caller; got != want {
-		t.Errorf("wireRun's caller = %+v, want %+v", got, want)
-	}
 }

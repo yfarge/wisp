@@ -18,16 +18,20 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
 )
 
 // A test build of wisp (go build -tags wisptest, as builtWisp does) has
 // the workflow test/steps and the hidden command _test-run, which starts
 // it, so the e2e tests can drive a run through Ctrl-C, a kill and a
-// hand-off.
+// hand-off. wispd runs test/steps too (apps/wispd's
+// workflows_wisptest.go): _test-run sends it there, and a command
+// resumes, cancels and abandons a run of it through wispd.
 
 func init() {
 	testWorkflows = append(testWorkflows, testSteps)
 	hidden["_test-run"] = runTestRun
+	inWispd["test/steps"] = true
 }
 
 // testStepArgs are a test/steps step's arguments: the file it writes.
@@ -88,17 +92,34 @@ func testSteps(*sqlite.Store, *config.Config) run.Workflow {
 	}}
 }
 
-const testRunUsage = "usage: wisp _test-run <task> <dir> [--hand-off]"
+const testRunUsage = "usage: wisp _test-run <task> <dir> [--here] [--hand-off]"
 
-// runTestRun is `wisp _test-run <task> <dir> [--hand-off]`: it starts
-// test/steps on the lock key test:<task>, as whoever runs it, writing its
-// files in dir, and runs it here, or hands it off with --hand-off.
+// runTestRun is `wisp _test-run <task> <dir> [--here] [--hand-off]`: it
+// starts test/steps on the lock key test:<task>, as whoever runs it,
+// writing its files in dir. wispd runs it (POST wire.PathTestRun), and
+// this watches it (runThroughWispd). With --here it runs here, as stage 6
+// ran every run, or hands it off with --hand-off, which implies --here:
+// the stage-6 tests of the hand-off, a kill and the third Ctrl-C, until
+// the CLI's own runs go.
 func runTestRun(args []string) error {
 	args, off := takeFlag(args, "--hand-off")
+	args, here := takeFlag(args, "--here")
 	if len(args) != 2 {
 		return errs.UsageText(testRunUsage)
 	}
 	name, dir := args[0], args[1]
+	if !here && !off {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		ctx := context.Background()
+		c, err := daemon(ctx)
+		if err != nil {
+			return err
+		}
+		return runThroughWispd(ctx, c, wire.PathTestRun, wire.TestRun{RunCommand: runCommand(), Task: name, Dir: abs})
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

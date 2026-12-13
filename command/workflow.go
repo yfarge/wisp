@@ -4,33 +4,39 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
 	"wisp/config"
+	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/migrate"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
-	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
 
 const workflowUsage = "usage: wisp workflow list [--all] | show <id> | resume <id> | cancel <id> [--abandon]"
 
-// showEvery is how often show reads a run another process runs.
+// showEvery is how often show draws a run again when it changed.
 const showEvery = 250 * time.Millisecond
 
 // RunWorkflow is `wisp workflow list [--all] | show <id> | resume <id> | cancel <id> [--abandon]`.
-// <id> is a run's display id or qid. list and show read, through wispd.
-// resume, cancel and abandon check the policy as the caller, with the
-// run's caller as RunTask: an agent may resume or cancel only a run an
-// agent of its own task started, and may never abandon one.
+// <id> is a run's display id or qid. Each reads the run through wispd. A
+// run of a workflow wispd runs (inWispd) is resumed, cancelled and
+// abandoned there; a run of any other, here, until its command moves to
+// wispd. Each checks the policy as the caller, with the run's caller as
+// RunTask: an agent may resume or cancel only a run an agent of its own
+// task started, and may never abandon one.
 func RunWorkflow(args []string) error {
 	if len(args) == 0 {
 		return errs.UsageText(workflowUsage)
@@ -60,17 +66,41 @@ func RunWorkflow(args []string) error {
 		}
 	}
 
-	if sub == "list" || sub == "show" {
-		return readRuns(context.Background(), sub == "list", all, rest)
+	ctx := context.Background()
+	c, err := daemon(ctx)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "list":
+		got, err := c.Runs(ctx, readBudget, all)
+		if err != nil {
+			return fromWire(err)
+		}
+		printRuns(os.Stdout, got.Runs, time.Now())
+		return nil
+	case "show":
+		sigs := make(chan os.Signal, 1)
+		signal.Notify(sigs, os.Interrupt)
+		defer signal.Stop(sigs)
+		_, _, err := watchStates(ctx, c, rest[0], sigs, os.Stdout)
+		return err
+	}
+	r, err := c.Run(ctx, readBudget, rest[0])
+	if err != nil {
+		return fromWire(err)
+	}
+	if inWispd[r.Workflow] {
+		return actInWispd(ctx, c, sub, r, abandon)
 	}
 
-	// resume and cancel read and change the store themselves until 7b-4.
+	// The CLI runs the rest until their commands move to wispd.
 	st, err := openStore()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	r, err := run.Find(st.DB, rest[0])
+	x, err := run.Find(st.DB, r.ID)
 	if err != nil {
 		return err
 	}
@@ -78,44 +108,77 @@ func RunWorkflow(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx := actor.With(context.Background(), currentActor(st))
+	ctx = actor.With(ctx, currentActor(st))
 	if sub == "resume" {
-		return resumeRun(ctx, st, cfg, r)
+		return resumeRun(ctx, c, st, cfg, x)
 	}
-	return cancelRun(ctx, st, cfg, r, abandon)
+	return cancelRun(ctx, c, st, cfg, x, r, abandon)
 }
 
-// readRuns is workflow list, or workflow show of the run args[0] names,
-// read through wispd. show follows a run another process runs, reading it
-// again until it ends (watchRun).
-func readRuns(ctx context.Context, list, all bool, args []string) error {
-	c, err := daemon(ctx)
-	if err != nil {
-		return err
-	}
-	if list {
-		got, err := c.Runs(ctx, readBudget, all)
-		if err != nil {
+// actInWispd resumes, cancels or abandons r, a run wispd runs, through
+// wispd, which checks the policy as the caller. resume watches the run
+// (runThroughWispd) and shows it. cancel of a run wispd executes asks it
+// to cancel, and shows it until it ends; of a parked or interrupted one,
+// watches wispd undo it, as resume watches, and shows it. abandon shows
+// the run as it ends.
+func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, abandon bool) error {
+	switch {
+	case abandon:
+		var got wire.Run
+		if err := c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(r.ID, wire.RunAbandon), runCommand(), &got); err != nil {
 			return fromWire(err)
 		}
-		printRuns(os.Stdout, got.Runs, time.Now())
+		printRun(os.Stdout, got, time.Now())
 		return nil
+	case sub == "resume":
+		if err := runThroughWispd(ctx, c, wire.RunAction(r.ID, wire.RunResume), runCommand()); err != nil {
+			return err
+		}
+		return showAgain(ctx, c, r.ID)
 	}
-	r, err := c.Run(ctx, readBudget, args[0])
-	if err != nil {
+	sigs := make(chan os.Signal, 4)
+	stop := notifySignals(sigs)
+	defer stop()
+	var was wire.Run
+	if err := c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(r.ID, wire.RunCancel), runCommand(), &was); err != nil {
 		return fromWire(err)
 	}
-	_, _, err = watchRun(r, func() (wire.Run, error) {
-		got, err := c.Run(ctx, readBudget, r.ID)
-		return got, fromWire(err)
-	}, os.Stdout)
-	return err
+	if ownerRuns(was) {
+		return followCancel(ctx, c, was, sigs)
+	}
+	// wispd undoes it. A watch that comes once the undo has ended gets
+	// the cancelled run's end, its cancel: the run then shows cancelled,
+	// as asked.
+	err := watchCommand(ctx, c, wire.Started{ID: r.ID, DisplayID: r.DisplayID}, sigs, os.Stdout, os.Stderr)
+	got, rerr := c.Run(ctx, readBudget, r.ID)
+	switch {
+	case rerr == nil && got.State == string(run.Cancelled):
+	case err != nil:
+		return err
+	case rerr != nil:
+		return fromWire(rerr)
+	}
+	printRun(os.Stdout, got, time.Now())
+	return nil
 }
 
-// resumeRun finishes a parked or interrupted run in a foreground `wisp
-// _run`, then shows it. An ended run, or one a live process runs, is a
-// conflict.
-func resumeRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.Run) error {
+// followCancel says that r, which a live process runs, was asked to
+// cancel, and shows it until it ends (watchStates): nil once it is
+// cancelled, else what became of it (cancelOutcome). A signal stops
+// watching.
+func followCancel(ctx context.Context, c *client.Client, r wire.Run, sigs <-chan os.Signal) error {
+	fmt.Fprintf(os.Stderr, "wisp: asked run %s to cancel; pid %d undoes it after its current activity\n", r.DisplayID, r.OwnerPID)
+	last, stopped, err := watchStates(ctx, c, r.ID, sigs, os.Stdout)
+	if err != nil || stopped {
+		return err
+	}
+	return cancelOutcome(last)
+}
+
+// resumeRun finishes r, a parked or interrupted run of a workflow the CLI
+// runs, in a foreground `wisp _run`, then shows it. An ended run, or one
+// a live process runs, is a conflict.
+func resumeRun(ctx context.Context, c *client.Client, st *sqlite.Store, cfg *config.Config, r run.Run) error {
 	if err := policycheck.Check(ctx, "workflow", "resume", policycheck.Facts{RunTask: run.RunTask(r)}); err != nil {
 		return err
 	}
@@ -129,17 +192,18 @@ func resumeRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.
 	if err := resumeInChild(r); err != nil {
 		return err
 	}
-	return showAgain(st, r.ID)
+	return showAgain(ctx, c, string(r.ID))
 }
 
-// cancelRun cancels a run, checked as the caller (workflow/cancel). A run
-// a live process runs is asked to cancel (RequestCancel), and shown until
-// it ends; a parked or interrupted one is undone here (CancelParked), a
+// cancelRun cancels r, a run of a workflow the CLI runs, checked as the
+// caller (workflow/cancel); w is r as wispd reads it. A run a live
+// process runs is asked to cancel (RequestCancel), and shown until it
+// ends; a parked or interrupted one is undone here (CancelParked), a
 // migrate run once the migrate lock is free (waitForMigrateLock). With
 // abandon, which the engine checks as workflow/abandon, the user's alone,
 // a run parked in its undo, or a parked or interrupted run past its
 // pivot, ends failed, undoing nothing (Abandon). Each then shows it.
-func cancelRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.Run, abandon bool) error {
+func cancelRun(ctx context.Context, c *client.Client, st *sqlite.Store, cfg *config.Config, r run.Run, w wire.Run, abandon bool) error {
 	if !abandon {
 		if err := policycheck.Check(ctx, "workflow", "cancel", policycheck.Facts{RunTask: run.RunTask(r)}); err != nil {
 			return err
@@ -154,24 +218,14 @@ func cancelRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.
 		if _, err := e.Abandon(ctx, r.ID); err != nil {
 			return err
 		}
-	case beingRun(r):
+	case ownerRuns(w):
 		if err := e.RequestCancel(ctx, r.ID); err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "wisp: asked run %s to cancel; pid %d undoes it after its current activity\n", r.DisplayID, r.Owner.PID)
-		// Read from the store until 7b-4.
-		last := r
-		_, stopped, err := watchRun(wireRun(r, liveOwner), func() (wire.Run, error) {
-			got, err := run.Get(st.DB, r.ID)
-			if err == nil {
-				last = got
-			}
-			return wireRun(got, liveOwner), err
-		}, os.Stdout)
-		if err != nil || stopped {
-			return err
-		}
-		return cancelOutcome(last)
+		sigs := make(chan os.Signal, 1)
+		signal.Notify(sigs, os.Interrupt)
+		defer signal.Stop(sigs)
+		return followCancel(ctx, c, w, sigs)
 	default:
 		if r.Workflow == migrate.Name {
 			// Its undo moves the task's folder back, here: one migrate
@@ -186,80 +240,37 @@ func cancelRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, r run.
 			return err
 		}
 	}
-	return showAgain(st, r.ID)
+	return showAgain(ctx, c, string(r.ID))
 }
 
 // cancelOutcome is nil when a run asked to cancel was cancelled; else the
 // error that says what became of it. One cut short while it was undone
-// finishes that undo when cancelled or resumed.
-func cancelOutcome(r run.Run) error {
+// (an activity of it is undone) finishes that undo when cancelled or
+// resumed.
+func cancelOutcome(r wire.Run) error {
 	id := r.DisplayID
 	switch r.State {
-	case run.Cancelled:
+	case string(run.Cancelled):
 		return nil
-	case run.Parked:
-		return &run.ParkedError{Run: r}
-	case run.Running:
+	case string(run.Parked):
+		return errs.New(errs.Parked, "%s: %s parked at %s: %s; wisp workflow show %s", r.Task, r.Workflow, r.At, r.Reason, id)
+	case "interrupted":
+		if slices.ContainsFunc(r.Activities, func(a wire.Activity) bool { return a.State == string(activity.Undone) }) {
+			return errs.New(errs.Conflict, "run %[1]s was cut short while it was undone: wisp workflow cancel %[1]s finishes the undo", id)
+		}
 		return errs.New(errs.Conflict, "run %[1]s was cut short before it was cancelled: wisp workflow cancel %[1]s cancels it", id)
-	case run.Undoing:
-		return errs.New(errs.Conflict, "run %[1]s was cut short while it was undone: wisp workflow cancel %[1]s finishes the undo", id)
 	}
 	return errs.New(errs.Conflict, "run %s wasn't cancelled: it ended %s", id, r.State)
 }
 
-// showAgain reads the run and shows it.
-func showAgain(st *sqlite.Store, id run.ID) error {
-	r, err := run.Get(st.DB, id)
+// showAgain reads the run id names through wispd and shows it.
+func showAgain(ctx context.Context, c *client.Client, id string) error {
+	r, err := c.Run(ctx, readBudget, id)
 	if err != nil {
-		return err
+		return fromWire(err)
 	}
-	printRun(os.Stdout, wireRun(r, liveOwner), time.Now())
+	printRun(os.Stdout, r, time.Now())
 	return nil
-}
-
-// liveOwner reports whether a run's owner still runs. One ps can't check
-// counts as running, as the engine counts it.
-func liveOwner(o run.Owner) bool {
-	live, err := process.Alive(o.PID, o.Started)
-	return err != nil || live
-}
-
-// beingRun reports whether a live process runs r.
-func beingRun(r run.Run) bool {
-	return (r.State == run.Running || r.State == run.Undoing) && !interrupted(r, liveOwner)
-}
-
-// interrupted reports whether r is running or undoing with no live owner
-// (Decision 12).
-func interrupted(r run.Run, alive func(run.Owner) bool) bool {
-	return run.Interrupted(r, func(o run.Owner) (bool, error) { return alive(o), nil })
-}
-
-// wireRun is r as wispd sends it, for resume and cancel, which read the
-// store until 7b-4: apps/wispd/internal/api's RunOf, with alive for its
-// Alive. A running or undoing run whose owner has gone is interrupted. It
-// leaves out the input, the environment and each activity's arguments and
-// output.
-func wireRun(r run.Run, alive func(run.Owner) bool) wire.Run {
-	w := wire.Run{
-		ID: string(r.ID.Qid()), DisplayID: r.DisplayID, Workflow: r.Workflow, Version: r.Version,
-		TaskID: string(r.TaskID), Task: r.Task, State: string(r.State),
-		Reason: r.Reason, Error: r.Error, At: r.At(), OwnerPID: r.Owner.PID,
-		Caller: wire.Caller{Kind: r.Caller.Kind, Task: r.Caller.Task, TaskID: r.Caller.TaskID, Pane: r.Caller.Pane,
-			AgentID: r.Caller.AgentID},
-		StartedAt: r.StartedAt, UpdatedAt: r.UpdatedAt, EndedAt: r.EndedAt,
-		Activities: []wire.Activity{},
-	}
-	if interrupted(r, alive) {
-		w.State = "interrupted"
-	}
-	for _, a := range r.Activities {
-		w.Activities = append(w.Activities, wire.Activity{
-			Seq: a.Seq, Name: a.Name, Kind: string(a.Kind), State: string(a.State),
-			Attempts: a.Attempts, Error: a.Error,
-		})
-	}
-	return w
 }
 
 // ownerRuns reports whether a live process runs r, as its state says: an
@@ -268,38 +279,73 @@ func ownerRuns(r wire.Run) bool {
 	return r.State == string(run.Running) || r.State == string(run.Undoing)
 }
 
-// watchRun shows r. While another live process runs it, it reads it again
-// with get every 250 ms and shows it again when it changes, until it ends,
-// parks or is cut short; Ctrl-C stops watching (stopped). It returns the
-// run as last read.
-func watchRun(r wire.Run, get func() (wire.Run, error), out io.Writer) (got wire.Run, stopped bool, err error) {
-	// Ctrl-C is caught before the run is shown, so one pressed once it
-	// shows only stops watching.
-	interrupt := make(chan os.Signal, 1)
-	signal.Notify(interrupt, os.Interrupt)
-	defer signal.Stop(interrupt)
-	text := runText(r, time.Now())
-	fmt.Fprint(out, text)
-	if !ownerRuns(r) {
-		return r, false, nil
+// watchStates shows the run ref names, its display id or qid, as its
+// watch gives its state (follow, which reads it again across a wispd
+// restart): at once, then again every 250 ms when it changed, until it
+// isn't running or undoing (it ended, parked, or its owner has gone) or
+// its watch ends. A signal on sigs stops watching (stopped). It returns
+// the run as last shown.
+func watchStates(ctx context.Context, c *client.Client, ref string, sigs <-chan os.Signal, out io.Writer) (last wire.Run, stopped bool, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var mu sync.Mutex
+	var latest *wire.Run
+	changed := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := follow(ctx, c, ref, func(u wire.RunUpdate) {
+			if u.State == nil {
+				return
+			}
+			mu.Lock()
+			s := *u.State
+			latest = &s
+			mu.Unlock()
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		}, os.Stderr)
+		done <- err
+	}()
+	text := ""
+	// draw shows the latest state when it changed, and reports whether
+	// there is one, and whether it is one watching stops at.
+	draw := func() (shown, ends bool) {
+		mu.Lock()
+		r := latest
+		mu.Unlock()
+		if r == nil {
+			return false, false
+		}
+		last = *r
+		next := runText(*r, time.Now())
+		switch {
+		case text == "":
+			fmt.Fprint(out, next)
+		case next != text:
+			redraw(out, text, next)
+		}
+		text = next
+		return true, !ownerRuns(*r)
 	}
 	tick := time.NewTicker(showEvery)
 	defer tick.Stop()
 	for {
 		select {
-		case <-interrupt:
-			return r, true, nil
+		case <-sigs:
+			return last, true, nil
+		case err := <-done:
+			draw()
+			return last, false, err
+		case <-changed:
+			if text != "" {
+				continue // drawn again at the next tick
+			}
 		case <-tick.C:
 		}
-		if r, err = get(); err != nil {
-			return r, false, err
-		}
-		if next := runText(r, time.Now()); next != text {
-			redraw(out, text, next)
-			text = next
-		}
-		if !ownerRuns(r) {
-			return r, false, nil
+		if shown, ends := draw(); shown && ends {
+			return last, false, nil
 		}
 	}
 }

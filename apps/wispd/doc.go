@@ -107,7 +107,23 @@
 // finishes its current activity and is left running with no owner, for
 // the next wispd, and refuses new runs (conflict: wispd is restarting;
 // try again in a moment); once its context ends, before or during that
-// wait, it waits 5 s at most (Options.ReleaseWait).
+// wait, it waits 5 s at most (Options.ReleaseWait). A watch of a run it
+// has released gets no update until wispd stops serving, which cuts it
+// short: the watcher reads the run again from the next wispd.
+//
+// POST /v1/runs/{id}/resume, cancel and abandon act on a run of a
+// workflow wispd runs, each checked as the caller (workflow/resume,
+// workflow/cancel; workflow/abandon, the user's alone, whatever the run),
+// each taking a wire.RunCommand: the caller's environment and -v. resume
+// executes a parked or interrupted run again, with its stored environment
+// and the resumer's secret-named variables, and answers wire.Started, to
+// watch. cancel sends Cancel to a run executing here, whose engine says
+// on the run's stream that it cancels, or, past its pivot, that it
+// finishes, and answers the run as it was, or the conflict of one past
+// its pivot; a parked or interrupted run is undone in an execution of its
+// own, to watch. abandon ends a run past its pivot failed, undoing
+// nothing, and answers it as it ends. A run of a workflow wispd doesn't
+// run is a conflict: the CLI acts on it.
 //
 // When it starts, after the start drain and before it serves, wispd
 // executes again every running or undoing run of a workflow it runs whose

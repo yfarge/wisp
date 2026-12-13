@@ -11,7 +11,6 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/wire"
 )
@@ -19,23 +18,7 @@ import (
 // wfNow is the fixed now the run tables are drawn at.
 var wfNow = time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 
-// live is the owner the tables' alive says still runs.
-var live = run.Owner{PID: 100, Started: "Fri Dec 11 09:00:00 2026"}
-
-func aliveIfLive(o run.Owner) bool { return o == live }
-
-// builtRun is a run of workflow on task, in state, started ago before
-// wfNow, with activities named and in the states given.
-func builtRun(display, workflow, task string, state run.State, ago time.Duration, acts ...string) run.Run {
-	r := run.Run{DisplayID: display, Workflow: workflow, Version: 1, Task: task, State: state,
-		Caller: actor.Actor{Kind: actor.User}, StartedAt: wfNow.Add(-ago), UpdatedAt: wfNow.Add(-ago)}
-	for i := 0; i+1 < len(acts); i += 2 {
-		r.Activities = append(r.Activities, activity.Row{Seq: i/2 + 1, Name: acts[i], State: activity.State(acts[i+1]), Attempts: 1})
-	}
-	return r
-}
-
-// wireRun is a run as wispd sends it: workflow on task, in state,
+// wireRunOf is a run as wispd sends it: workflow on task, in state,
 // started ago before wfNow, at the activity at, with activities named and
 // in the states given.
 func wireRunOf(display, workflow, task, state string, ago time.Duration, at string, acts ...string) wire.Run {
@@ -152,33 +135,6 @@ func TestShowListsEachActivity(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "\nat ") {
 		t.Errorf("show of an ended run names an activity it is at:\n%s", out.String())
-	}
-}
-
-// cancel and resume read the run from the store until 7b-4, and show it
-// as wispd would send it: a running or undoing run whose owner has gone
-// is interrupted, and the activity it is at is the store's.
-func TestARunFromTheStoreShowsAsWispdSendsIt(t *testing.T) {
-	cutShort := builtRun("bbbb2222", "remove", "Q", run.Running, 3*time.Hour, "trash", "done", "forget", "pending")
-	cutShort.Owner = run.Owner{PID: 200, Started: "Fri Dec 11 07:00:00 2026"}
-	parked := builtRun("cccc3333", "add", "R", run.Parked, 3*24*time.Hour,
-		"records", "done", "checkout:backend", "undone", "windows", "pending")
-	parked.ParkedSeq = 1
-	running := builtRun("aaaa1111", "add", "P", run.Running, 5*time.Minute, "records", "started")
-	running.Owner = live
-	for _, c := range []struct {
-		r         run.Run
-		state, at string
-		pid       int
-	}{
-		{cutShort, "interrupted", "forget", 200},
-		{parked, "parked", "records", 0},
-		{running, "running", "records", 100},
-	} {
-		w := wireRun(c.r, aliveIfLive)
-		if w.State != c.state || w.At != c.at || w.OwnerPID != c.pid || w.DisplayID != c.r.DisplayID || len(w.Activities) != len(c.r.Activities) {
-			t.Errorf("%s: %+v, want state %s at %s, pid %d", c.r.DisplayID, w, c.state, c.at, c.pid)
-		}
 	}
 }
 
@@ -332,31 +288,26 @@ func TestWorkflowUsage(t *testing.T) {
 // A run asked to cancel that stopped before it ended says what became of
 // it: one cut short while undone finishes the undo when cancelled.
 func TestCancelOutcome(t *testing.T) {
-	for state, want := range map[run.State]string{
-		run.Cancelled: "",
-		run.Running:   "run aaaa1111 was cut short before it was cancelled: wisp workflow cancel aaaa1111 cancels it",
-		run.Undoing:   "run aaaa1111 was cut short while it was undone: wisp workflow cancel aaaa1111 finishes the undo",
-		run.Completed: "run aaaa1111 wasn't cancelled: it ended completed",
+	undone := wireRunOf("aaaa1111", "add", "P", "interrupted", time.Minute, "records", "records", "done", "windows", "undone")
+	for _, c := range []struct {
+		r    wire.Run
+		want string
+	}{
+		{wireRunOf("aaaa1111", "add", "P", "cancelled", time.Minute, ""), ""},
+		{wireRunOf("aaaa1111", "add", "P", "interrupted", time.Minute, "windows", "records", "done", "windows", "started"),
+			"run aaaa1111 was cut short before it was cancelled: wisp workflow cancel aaaa1111 cancels it"},
+		{undone, "run aaaa1111 was cut short while it was undone: wisp workflow cancel aaaa1111 finishes the undo"},
+		{wireRunOf("aaaa1111", "add", "P", "completed", time.Minute, ""), "run aaaa1111 wasn't cancelled: it ended completed"},
 	} {
-		err := cancelOutcome(builtRun("aaaa1111", "add", "P", state, time.Minute))
-		if got := fmt.Sprint(err); (want == "" && err != nil) || (want != "" && got != want) {
-			t.Errorf("%s: cancelOutcome = %v, want %q", state, err, want)
+		err := cancelOutcome(c.r)
+		if got := fmt.Sprint(err); (c.want == "" && err != nil) || (c.want != "" && got != c.want) {
+			t.Errorf("%s: cancelOutcome = %v, want %q", c.r.State, err, c.want)
 		}
 	}
-}
-
-// list and show never print a run's environment: a sentinel value in it,
-// secret-named or not, appears nowhere in their output, for a run read
-// from the store either.
-func TestListAndShowNeverPrintTheEnvironment(t *testing.T) {
-	r := builtRun("aaaa1111", "add", "P", run.Parked, time.Minute, "records", "done", "checkout:backend", "pending")
-	r.Env = []string{"GH_TOKEN=sentinel-7f3a", "PLAIN=sentinel-7f3a"}
-	r.Reason = "stopped by Ctrl-C"
-	w := wireRun(r, aliveIfLive)
-	var b bytes.Buffer
-	printRuns(&b, []wire.Run{w}, wfNow)
-	printRun(&b, w, wfNow)
-	if strings.Contains(b.String(), "sentinel") || !strings.Contains(b.String(), "aaaa1111") {
-		t.Errorf("list and show printed:\n%s\nwant the run, and no environment", b.String())
+	parked := wireRunOf("aaaa1111", "add", "P", "parked", time.Minute, "windows", "records", "done", "windows", "failed")
+	parked.Reason = "the window is gone"
+	if err := cancelOutcome(parked); errs.CodeOf(err) != errs.Parked ||
+		err.Error() != "P: add parked at windows: the window is gone; wisp workflow show aaaa1111" {
+		t.Errorf("parked: cancelOutcome = %v, want the park", err)
 	}
 }

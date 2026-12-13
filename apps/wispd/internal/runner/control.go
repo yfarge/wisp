@@ -1,0 +1,140 @@
+package runner
+
+import (
+	"context"
+
+	"wisp/lib/common/errs"
+	"wisp/lib/domain-platform-workflow/run"
+)
+
+// Resume executes again a parked or interrupted run, as its stored
+// caller, with its stored environment and the secret-named variables of
+// c.Env, the resumer's (run.ResumeEnv), under c's config and -v. It
+// returns the run as wispd claimed it, once it has, to watch. A run this
+// wispd executes, one another live process runs, one that has ended, and
+// one of a workflow wispd doesn't run are conflicts, and stay as they
+// are; so is every run while ReleaseAll runs. The caller's policy check
+// (workflow/resume) is the request's.
+func (r *Runner) Resume(ctx context.Context, id run.ID, c Command) (run.Run, error) {
+	x, err := r.claimFor(id, c, func(e *run.Engine, x *execution) func() (run.Run, error) {
+		return func() (run.Run, error) { return e.Execute(r.ctx, id, x.sig) }
+	})
+	if err != nil {
+		return run.Run{}, err
+	}
+	return r.claimed(ctx, x)
+}
+
+// Cancel cancels a run, and returns it as it was. Of a run this wispd
+// executes, it sends the execution Cancel, whose engine says on the run's
+// stream what it does (cancelling, or past the point of no return,
+// finishing), and asks it to cancel as RequestCancel does, with its
+// conflicts: undoing already, or past its pivot. Of one another live
+// process runs, it asks it to cancel (RequestCancel). A parked or
+// interrupted run is undone by wispd (CancelParked), as an execution to
+// watch, with the canceller's secret-named variables, as Resume runs
+// one; Cancel returns once wispd has claimed it, or with the conflict of
+// one past its pivot. An ended run is a conflict. The caller's policy
+// check (workflow/cancel) is the request's.
+func (r *Runner) Cancel(ctx context.Context, id run.ID, c Command) (run.Run, error) {
+	got, err := run.Get(r.d.Store.DB, id)
+	if err != nil {
+		return got, err
+	}
+	if x := r.executing(id); x != nil {
+		x.signal(run.Cancel)
+		return got, r.control(c).RequestCancel(ctx, id)
+	}
+	if !run.Interrupted(got, r.d.Alive) && (got.State == run.Running || got.State == run.Undoing) {
+		return got, r.control(c).RequestCancel(ctx, id)
+	}
+	x, err := r.claimFor(id, c, func(e *run.Engine, _ *execution) func() (run.Run, error) {
+		return func() (run.Run, error) { return e.CancelParked(r.ctx, id) }
+	})
+	if err != nil {
+		return got, err
+	}
+	if _, err := r.claimed(ctx, x); err != nil {
+		return got, err
+	}
+	return got, nil
+}
+
+// Abandon ends a parked or interrupted run past its pivot, or one parked
+// in its undo, failed, undoing nothing (run.Engine.Abandon, which checks
+// workflow/abandon as ctx's actor), and returns it as it ends. A run this
+// wispd executes is a conflict.
+func (r *Runner) Abandon(ctx context.Context, id run.ID, c Command) (run.Run, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.live[id] != nil {
+		return run.Run{}, r.beingRun(id)
+	}
+	got, err := r.control(c).Abandon(ctx, id)
+	r.d.Wake()
+	return got, err
+}
+
+// claimFor starts an execution of the run id, under r.mu, doing what do
+// gives, once the run is one this process could claim now
+// (run.Engine.Claimable) of a workflow wispd runs. Its engine has c's
+// config and -v, and the run's stored environment with the secret-named
+// variables of c.Env (run.ResumeEnv), less WISP_FORBID_STORE.
+func (r *Runner) claimFor(id run.ID, c Command, do func(e *run.Engine, x *execution) func() (run.Run, error)) (*execution, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.releasing {
+		return nil, errs.New(errs.Conflict, "wispd is restarting; try again in a moment")
+	}
+	if r.live[id] != nil {
+		return nil, r.beingRun(id)
+	}
+	got, err := run.Get(r.d.Store.DB, id)
+	if err != nil {
+		return nil, err
+	}
+	env := without(run.ResumeEnv(got.Env, c.Env), forbidVar)
+	if env == nil {
+		env = []string{}
+	}
+	reg := r.d.Workflows(c.Config)
+	x := newExecution()
+	e := r.engine(reg, x, env, c.Verbose)
+	if err := e.Claimable(got); err != nil {
+		return nil, err
+	}
+	w, ok := reg.Get(got.Workflow, got.Version)
+	if !ok {
+		return nil, errs.New(errs.Conflict, "wispd doesn't run %s v%d", got.Workflow, got.Version)
+	}
+	r.begin(e, w, x, id, env, do(e, x))
+	return x, nil
+}
+
+// claimed waits until x has claimed its run, and gives the run as
+// claimed; the execution's error when it stopped first (another process
+// claimed the run, or a check refused it); ctx's when it ends first.
+func (r *Runner) claimed(ctx context.Context, x *execution) (run.Run, error) {
+	if x.waitClaim(ctx) {
+		return x.first, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return run.Run{}, err
+	}
+	return run.Run{}, x.err
+}
+
+// control is an engine for what changes a run without executing it here
+// (RequestCancel, Abandon): c's config, no writers.
+func (r *Runner) control(c Command) *run.Engine {
+	return run.New(r.d.Store, r.d.Workflows(c.Config), run.Options{
+		Self: r.d.Self, Alive: r.d.Alive, Scope: r.d.Scope, Now: r.d.Now,
+		Committed: func(run.ID) { r.d.Wake() },
+	})
+}
+
+// beingRun is the conflict of a run this wispd executes, as the engine
+// words one another process runs.
+func (r *Runner) beingRun(id run.ID) error {
+	return errs.New(errs.Conflict, "run %s is being run by pid %d", id.DisplayID(), r.d.Self.PID)
+}

@@ -21,7 +21,8 @@ import (
 )
 
 // These run test/steps, the workflow a test build of wisp has (see
-// workflow_test_wisptest.go): `wisp _test-run <task> <dir>` writes
+// workflow_test_wisptest.go), in the CLI, as stage 6 ran every run:
+// `wisp _test-run <task> <dir> --here` writes
 // <dir>/step1 to step4, each holding who ran it and WISP_TEST_TOKEN; its
 // pivot is step3. WISP_FAIL_ACTIVITY=test/steps/step2=pause stops it
 // after step2's file is written, until the test removes the pause file.
@@ -223,7 +224,7 @@ func wantSteps(t *testing.T, dir string, want ...string) {
 func killedAtStep2(t *testing.T, s *sandbox, env ...string) string {
 	t.Helper()
 	dir := s.path("one")
-	w := s.start(append(env, pauseAt("step2")), "_test-run", "K", dir)
+	w := s.start(append(env, pauseAt("step2")), "_test-run", "K", dir, "--here")
 	s.waitForPause()
 	w.signal(syscall.SIGKILL)
 	if _, code := w.wait(); code != -1 {
@@ -237,45 +238,10 @@ func killedAtStep2(t *testing.T, s *sandbox, env ...string) string {
 	return dir
 }
 
-func TestCtrlCBeforeThePivotUndoes(t *testing.T) {
-	s := newSandbox(t, "")
-	dir := s.path("one")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir)
-	pause := s.waitForPause()
-	w.signal(os.Interrupt)
-	w.waitForLine("wisp: cancelling: finishing step2, then undoing")
-	os.Remove(pause)
-	out, code := w.wait()
-	if code != 1 || !strings.Contains(out, "wisp: cancelled: test/steps of K undone\n") {
-		t.Errorf("exit %d, want 1 saying it was cancelled:\n%s", code, out)
-	}
-	wantSteps(t, dir)
-	if got := s.query("SELECT state FROM workflow_run"); got != "cancelled" {
-		t.Errorf("the run is %q, want cancelled", got)
-	}
-}
-
-func TestCtrlCAfterThePivotFinishes(t *testing.T) {
-	s := newSandbox(t, "")
-	dir := s.path("one")
-	w := s.start([]string{pauseAt("step3")}, "_test-run", "K", dir)
-	pause := s.waitForPause()
-	w.signal(os.Interrupt)
-	w.waitForLine("wisp: past the point of no return; finishing")
-	os.Remove(pause)
-	if out, code := w.wait(); code != 0 {
-		t.Errorf("exit %d, want 0:\n%s", code, out)
-	}
-	wantSteps(t, dir, steps...)
-	if got := s.query("SELECT state FROM workflow_run"); got != "completed" {
-		t.Errorf("the run is %q, want completed", got)
-	}
-}
-
 func TestASecondCtrlCParks(t *testing.T) {
 	s := newSandbox(t, "")
 	dir := s.path("one")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir)
+	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir, "--here")
 	pause := s.waitForPause()
 	w.signal(os.Interrupt)
 	w.waitForLine("wisp: cancelling: finishing step2, then undoing")
@@ -297,7 +263,7 @@ func TestASecondCtrlCParks(t *testing.T) {
 // The third Ctrl-C is Go's: the process dies, and the run is interrupted.
 func TestAThirdCtrlCEndsTheProcess(t *testing.T) {
 	s := newSandbox(t, "")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
+	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"), "--here")
 	s.waitForPause()
 	w.signal(os.Interrupt)
 	w.waitForLine("wisp: cancelling:")
@@ -318,7 +284,7 @@ func TestAKilledRunIsInterruptedAndFinishedByTheNextStart(t *testing.T) {
 	one := killedAtStep2(t, s)
 	id := s.query("SELECT display_id FROM workflow_run")
 	two := s.path("two")
-	_, stderr, code := s.wispSplit("the next start", s.home, nil, "", "_test-run", "K", two)
+	_, stderr, code := s.wispSplit("the next start", s.home, nil, "", "_test-run", "K", two, "--here")
 	if code != 0 {
 		t.Fatalf("the next start exited %d:\n%s", code, stderr)
 	}
@@ -340,7 +306,7 @@ func TestAnAgentDoesntFinishTheUsersInterruptedRun(t *testing.T) {
 	}
 	one := killedAtStep2(t, s)
 	before := s.query("SELECT state, owner_pid, epoch FROM workflow_run")
-	out, err := s.asAgentIn(s.pane("T", "agent"), s.home, nil, "_test-run", "K", s.path("two"))
+	out, err := s.asAgentIn(s.pane("T", "agent"), s.home, nil, "_test-run", "K", s.path("two"), "--here")
 	const want = "wisp: K has an unfinished test/steps started by the user; ask the user"
 	if err == nil || !strings.Contains(out, want) {
 		t.Errorf("the agent's start: %v, want it to fail saying %q:\n%s", err, want, out)
@@ -358,7 +324,7 @@ func TestAResumedRunKeepsItsCaller(t *testing.T) {
 	s := newSandbox(t, "")
 	one := killedAtStep2(t, s, agentEnv)
 	two := s.path("two")
-	if out, err := s.wisp(s.home, "_test-run", "K", two); err != nil {
+	if out, err := s.wisp(s.home, "_test-run", "K", two, "--here"); err != nil {
 		t.Fatalf("the user's start: %v\n%s", err, out)
 	}
 	for step, text := range stepFiles(one) {
@@ -383,7 +349,7 @@ func TestAResumedRunTakesSecretsFromTheResumingProcess(t *testing.T) {
 	if env := s.query("SELECT env FROM workflow_run"); env == "" || strings.Contains(env, "WISP_TEST_TOKEN") {
 		t.Errorf("the stored environment is %q, want it without WISP_TEST_TOKEN", env)
 	}
-	if _, stderr, code := s.wispSplit("the next start", s.home, []string{"WISP_TEST_TOKEN=two"}, "", "_test-run", "K", s.path("two")); code != 0 {
+	if _, stderr, code := s.wispSplit("the next start", s.home, []string{"WISP_TEST_TOKEN=two"}, "", "_test-run", "K", s.path("two"), "--here"); code != 0 {
 		t.Fatalf("the next start exited %d:\n%s", code, stderr)
 	}
 	got := stepFiles(one)
@@ -493,7 +459,7 @@ func TestAnAgentsCommandFinishesAnInterruptedRunInItsChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	two := s.path("two")
-	if out, err := s.asAgentIn(agentPane, s.home, []string{harness}, "_test-run", "K", two); err != nil {
+	if out, err := s.asAgentIn(agentPane, s.home, []string{harness}, "_test-run", "K", two, "--here"); err != nil {
 		t.Fatalf("the agent's start: %v\n%s", err, out)
 	}
 	wantSteps(t, one, steps...)
@@ -502,7 +468,7 @@ func TestAnAgentsCommandFinishesAnInterruptedRunInItsChild(t *testing.T) {
 
 func TestRunIsRefusedToAgents(t *testing.T) {
 	s := newSandbox(t, "")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
+	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"), "--here")
 	s.waitForPause()
 	id := s.query("SELECT display_id FROM workflow_run")
 	out, err := s.wispWith(asAgent(nil), s.home, "_run", id)
