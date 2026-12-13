@@ -70,23 +70,26 @@ func (s *Status) Pass(ctx context.Context) {
 	// A pane whose tags can't be read would look gone, and its agent end:
 	// no check then.
 	panes, err := report.LivePanes(s.Store.DB, s.ListPanes, s.SetPaneTag, logf)
-	s.once.result(s.Logf, "listing the panes", err)
+	s.once.result(s.Logf, "listing the panes for the check", err)
 	if err == nil {
 		run := s.runCheck
 		if run == nil {
 			run = func(st *sqlite.Store, c report.Check, now time.Time) { c.Run(st, now) }
 		}
-		run(s.Store, report.Check{
+		check := report.Check{
 			Panes: panes, Agents: agents, AgentsOK: aerr == nil, ReadAt: readAt,
 			Procs: procs, StartTimes: s.StartTimes, Focused: s.Focused,
 			ProjectsDir: s.ProjectsDir, Tag: s.ClaimPaneTag, SetIcon: s.SetIcon, Logf: logf,
-		}, now)
+		}
+		// The check skips such a listing; it is logged once while it lasts.
+		s.once.result(s.Logf, "reading claude agents", check.MissedClaude())
+		run(s.Store, check, now)
 	}
 	if s.Capture != nil {
 		s.Capture(s.Store, procs)
 	}
 	panes, err = report.LivePanes(s.Store.DB, s.ListPanes, s.SetPaneTag, logf)
-	s.once.result(s.Logf, "listing the panes", err)
+	s.once.result(s.Logf, "listing the panes for the resume commands", err)
 	if err == nil {
 		live := map[string]tmux.Pane{}
 		for _, p := range panes {

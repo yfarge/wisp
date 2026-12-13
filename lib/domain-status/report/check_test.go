@@ -166,3 +166,53 @@ func TestTheCheckStartsNoAgentAfterAQuitItDidntSee(t *testing.T) {
 		})
 	}
 }
+
+// `claude agents` answering an empty list while a Claude runs under a wisp
+// pane (in wispd's environment, say, with another config folder) can't be
+// told from every Claude quitting at once. That list is unusable: the
+// check clears no pane and ends no agent that pass. An empty list with no
+// Claude under a wisp pane clears as before.
+func TestAnEmptyAgentsListWithAClaudeInAPaneClearsNothing(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		procs   []snapshot.Proc
+		cleared bool
+	}{
+		{"a Claude still in a pane", []snapshot.Proc{{PID: 500, PPID: 100, Args: "claude --resume A"}}, false},
+		{"a Claude after an interpreter", []snapshot.Proc{{PID: 500, PPID: 100, Args: "node /usr/local/bin/claude"}}, false},
+		{"no Claude process", []snapshot.Proc{{PID: 500, PPID: 100, Args: "vim a.go"}}, true},
+		{"a Claude outside wisp's panes", []snapshot.Proc{{PID: 500, PPID: 42, Args: "claude"}}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := newStore(t)
+			t0 := time.Now().Add(-time.Minute)
+			started := applyHook(t, st, Hook{Event: "SessionStart", Input: claude.Input{Source: "startup", SessionID: "A"}, At: t0}).Started
+			applyHook(t, st, Hook{Event: "UserPromptSubmit", Input: claude.Input{SessionID: "A"}, At: t0.Add(time.Second)})
+
+			ch := Check{Panes: []tmux.Pane{feat1}, Agents: []claude.Agent{}, AgentsOK: true, ReadAt: t0.Add(2 * time.Second), Procs: c.procs}
+			ch.Run(st, time.Now())
+			p, err := status.Get(st, featPane)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.cleared {
+				if got := open(t, st); got != "" || (p != nil && p.Status != status.None) {
+					t.Errorf("agent %q, status %+v; want both cleared: Claude quit", got, p)
+				}
+				if err := ch.MissedClaude(); err != nil {
+					t.Errorf("MissedClaude = %v, want nil", err)
+				}
+				return
+			}
+			if got := open(t, st); got != started {
+				t.Errorf("%%1's agent = %q, want %s still open", got, started)
+			}
+			if p == nil || p.Status != status.Working {
+				t.Errorf("status = %+v, want working still", p)
+			}
+			if err := ch.MissedClaude(); err == nil {
+				t.Error("MissedClaude = nil, want the reason the list is unusable")
+			}
+		})
+	}
+}

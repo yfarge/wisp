@@ -24,7 +24,8 @@
 // Its chores (internal/chores) run on their own timers: the status check
 // every 5 s (report.Check, the snapshots, forgetting the resume command of
 // an agent that exited), which reads tmux, ps and `claude agents --json`
-// with no transaction open; the notify chore every 250 ms, which records
+// with no transaction open, and logs a listing the check can't use
+// (report.Check.MissedClaude) once while it lasts; the notify chore every 250 ms, which records
 // notification.requested for the notes due (notify.Deliver); and the
 // events chore at start and hourly, which deletes the agent activity
 // (status.changed, turn.started, turn.ended, notification.requested) more

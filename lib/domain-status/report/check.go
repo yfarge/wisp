@@ -1,6 +1,7 @@
 package report
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -48,25 +49,55 @@ type Check struct {
 	Logf    Logf
 }
 
+// ErrMissedClaude is why the check can't use a listing: `claude agents`
+// listed no Claude, yet the process table shows one under a wisp pane.
+var ErrMissedClaude = errors.New("claude agents listed no Claude while one runs in a wisp pane: the check clears no pane until it lists them")
+
+// MissedClaude is ErrMissedClaude when `claude agents` answered an empty
+// list (AgentsOK, no Agents) while Procs shows a claude process under a
+// pane of a wisp session, else nil. Such a list can't be told from every
+// Claude quitting at once (wispd may run with another config folder, or
+// without a terminal), so the check doesn't use it: it clears no pane and
+// ends no agent that pass.
+func (c Check) MissedClaude() error {
+	if !c.AgentsOK || len(c.Agents) > 0 {
+		return nil
+	}
+	parents, panePids := snapshot.Parents(c.Procs), c.panePids()
+	for _, p := range c.Procs {
+		if claudeh.IsClaude(strings.Fields(p.Args)) && pane.Of(p.PID, parents, panePids) != "" {
+			return ErrMissedClaude
+		}
+	}
+	return nil
+}
+
+// panePids are the tmux panes of wisp's sessions by their shell's pid.
+func (c Check) panePids() map[int]string {
+	out := map[int]string{}
+	for _, p := range c.Panes {
+		if p.WsSession != "" {
+			out[p.PID] = p.ID
+		}
+	}
+	return out
+}
+
 // Run corrects pane statuses as of now: panes that are gone lose their
 // status and their agent, panes that moved window take their icon along,
-// and each Claude's status is checked against Claude's own view (Agents).
-// A Claude wisp has heard nothing from gets an agent, its conversation and
-// its resume command (LearnAgent). Then it prunes old status events.
+// and each Claude's status is checked against Claude's own view (Agents),
+// unless that view is unusable (MissedClaude). A Claude wisp has heard
+// nothing from gets an agent, its conversation and its resume command
+// (LearnAgent). Then it prunes old status events.
 func (c Check) Run(st *sqlite.Store, now time.Time) {
 	live := map[string]tmux.Pane{}
 	for _, p := range c.Panes {
 		live[p.ID] = p
 	}
+	agentsOK := c.AgentsOK && c.MissedClaude() == nil
 	byPane := map[string]claude.Agent{}
-	if c.AgentsOK && len(c.Agents) > 0 {
-		parents := snapshot.Parents(c.Procs)
-		panePids := map[int]string{}
-		for _, p := range c.Panes {
-			if p.WsSession != "" {
-				panePids[p.PID] = p.ID
-			}
-		}
+	if agentsOK && len(c.Agents) > 0 {
+		parents, panePids := snapshot.Parents(c.Procs), c.panePids()
 		for _, a := range c.Agents {
 			if id := pane.Of(a.PID, parents, panePids); id != "" {
 				byPane[id] = a
@@ -142,7 +173,7 @@ func (c Check) Run(st *sqlite.Store, now time.Time) {
 			icon(row.Window)
 			icon(lp.Window)
 		}
-		if row.Agent != "claude" || !c.AgentsOK || now.Sub(row.StatusSince) < Settle {
+		if row.Agent != "claude" || !agentsOK || now.Sub(row.StatusSince) < Settle {
 			continue
 		}
 		read := status.Expect{Status: row.Status, Since: row.StatusSince}

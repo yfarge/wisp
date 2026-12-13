@@ -3,6 +3,7 @@ package chores
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,7 +78,8 @@ func TestAStatusPassChecksAsOfTheListing(t *testing.T) {
 
 // When tmux can't list the panes, the check doesn't run (every pane
 // would look gone, and its agent end), but the capture does, and the
-// consumers are woken. The lasting error is logged once.
+// consumers are woken. The lasting error is logged once for each of the
+// pass's two listings.
 func TestAStatusPassWhoseTmuxFailsSkipsTheCheckOnly(t *testing.T) {
 	f := newFixture(t)
 	c := newStatusChore(f)
@@ -87,12 +89,56 @@ func TestAStatusPassWhoseTmuxFailsSkipsTheCheckOnly(t *testing.T) {
 	if len(c.checks) != 0 || c.captures != 2 || c.wakes != 2 {
 		t.Errorf("checks %d, captures %d, wakes %d; want 0, 2, 2", len(c.checks), c.captures, c.wakes)
 	}
-	if n := f.logged("tmux: no server"); n != 1 {
-		t.Errorf("the failure was logged %d times, want once", n)
+	for _, step := range []string{"listing the panes for the check", "listing the panes for the resume commands"} {
+		if n := f.logged(step + ": tmux: no server"); n != 1 {
+			t.Errorf("%s: the failure was logged %d times, want once", step, n)
+		}
 	}
 	c.panesErr = nil
 	c.Pass(context.Background())
 	if len(c.checks) != 1 {
 		t.Errorf("after tmux came back: %d checks, want 1", len(c.checks))
+	}
+}
+
+// An empty `claude agents` list while a Claude runs under a wisp pane is
+// unusable (report.Check.MissedClaude): the check is told so, and it is
+// logged once however many passes see it.
+func TestAnEmptyAgentsListWithAClaudeInAPaneIsLoggedOnce(t *testing.T) {
+	f := newFixture(t)
+	c := newStatusChore(f)
+	c.ListPanes = func() ([]tmux.Pane, error) {
+		return []tmux.Pane{{ID: "%1", PID: 100, Window: "@1", WsPane: string(featPane), WsSession: string(featID)}}, nil
+	}
+	c.Procs = func() ([]snapshot.Proc, error) { return []snapshot.Proc{{PID: 500, PPID: 100, Args: "claude"}}, nil }
+	c.Pass(context.Background())
+	c.Pass(context.Background())
+	if len(c.checks) != 2 || c.checks[0].MissedClaude() == nil {
+		t.Fatalf("checks %+v, want two that know the list missed a Claude", c.checks)
+	}
+	if n := f.logged("claude agents"); n != 1 {
+		t.Errorf("the unusable list was logged %d times, want once:\n%s", n, strings.Join(f.logs, "\n"))
+	}
+}
+
+// The status pass lists the panes twice, for the check and for the resume
+// commands. Each listing logs under its own step, so one that fails while
+// the other succeeds is logged once, not every pass.
+func TestOneFailingPaneListingIsLoggedOnce(t *testing.T) {
+	f := newFixture(t)
+	c := newStatusChore(f)
+	n := 0
+	c.ListPanes = func() ([]tmux.Pane, error) {
+		n++
+		if n%2 == 1 { // the check's listing
+			return nil, errors.New("tmux: list-panes failed")
+		}
+		return nil, nil
+	}
+	for range 3 {
+		c.Pass(context.Background())
+	}
+	if got := f.logged("list-panes failed"); got != 1 {
+		t.Errorf("the failing listing was logged %d times, want once:\n%s", got, strings.Join(f.logs, "\n"))
 	}
 }

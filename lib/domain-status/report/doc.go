@@ -34,7 +34,10 @@
 // from (LearnAgent), as of when Claude was listed (ReadAt): its
 // corrections, starts, ends and conversations are stamped then, so a hook
 // that ran after the listing isn't taken for a late one. It tags an
-// untagged pane of a wisp session before correcting it. ClearExitedOwners forgets
+// untagged pane of a wisp session before correcting it. An empty listing
+// while ps shows a claude process under a wisp pane is unusable
+// (MissedClaude): that pass clears no pane and ends no agent, since it
+// can't be told from every Claude quitting at once. ClearExitedOwners forgets
 // the resume command of an agent that exited. ResolveTags, PaneInfo and
 // LivePanes read tmux panes' tags as qids, re-tagging a pane whose tag
 // names no row: the CLI's reading and the check's.
