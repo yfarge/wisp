@@ -29,8 +29,9 @@ import (
 // agent starts as agent.Start starts one: a fresh start (startup), or a
 // resume when the request names the conversation; its token's hash is
 // stored in the same transaction, so a reopened agent never holds its old
-// token. Only the token's hash is kept, and the token is never logged. An agent may not start one
-// (agent/start): an agent's token is for the process wisp starts.
+// token. Only the token's hash is kept, and the token is never logged. An
+// agent may not start one (agent/start): an agent's token is for the
+// process wisp starts.
 func (d Deps) startAgent(w http.ResponseWriter, r *http.Request) {
 	if err := check.Check(r.Context(), "agent", "start", check.Facts{}); err != nil {
 		d.reply(w, nil, err)
@@ -76,8 +77,9 @@ func (d Deps) startAgent(w http.ResponseWriter, r *http.Request) {
 // processes, never from what the request names, when the agent holds none
 // (a reopened agent, or one wisp agent didn't start). It starts no agent,
 // refuses a caller that sent a token (that caller has its agent's
-// already), and never replaces a token the agent holds (conflict, which also says when the agent ended meanwhile), so no
-// process in the pane can revoke the one the agent runs with.
+// already), and never replaces a token the agent holds (conflict, which
+// also says when the agent ended meanwhile), so no process in the pane
+// can revoke the one the agent runs with.
 func (d Deps) ownAgent(w http.ResponseWriter, r *http.Request) {
 	if ev, _ := caller.FromContext(r.Context()); ev.Token.Sent {
 		d.reply(w, nil, errs.New(errs.RefusedForAgent, "this caller sent a token: it has its agent's already"))

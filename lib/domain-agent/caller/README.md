@@ -14,7 +14,7 @@ A caller is an agent when any of three things is true:
 
 `CLAUDECODE` alone is not evidence: it is you.
 
-Anyone else is you, in the pane the `TmuxPane` hint names when that pane is on the hint's tmux server (`TmuxSocket`). An agent's pane is the one found from its processes, never the hint.
+Anyone else is you, in the pane the `TmuxPane` hint names when that pane is on the hint's tmux server (`TmuxSocket`). An agent's pane is the one found from its processes, never the hint. The CLI and wispd's edge give no hint without `$TMUX`: a `$TMUX_PANE` outside tmux is a stale copy.
 
 Every signal can only restrict. When a read fails, `Decide` returns the caller as decided without it, and an error that says what failed: a process table that can't be read leaves the parent signal out, and a token and `AI_AGENT` need neither read.
 
@@ -26,7 +26,7 @@ A token is `wa1.<agent id>.<secret>`. `Issue` makes one and the sha256 of its se
 - An ended agent's token names an agent with no task.
 - A token goes to one process and what it runs, never to the pane's shell, tmux's environment, a stored workflow run or a log.
 
-`wisp agent claude -- <command>` asks wispd for a token (`POST /v1/agents`, users only) and runs the command with it. A Claude you start yourself gets its token from its `SessionStart` hook (`POST /v1/agents/own`, the caller's own pane, 409 when the agent already holds a token or has ended).
+`wisp agent claude -- <command>` asks wispd for a token (`POST /v1/agents`, users only) and runs the command with it. A Claude you start yourself gets its token from its `SessionStart` hook (`POST /v1/agents/own`, the caller's own pane). `/own` answers 404 when the caller's pane has no open agent, 403 when the caller sent a token, and 409 when the agent already holds a token or ended while the request ran.
 
 ## Where it may import
 
