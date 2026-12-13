@@ -212,7 +212,7 @@ func newSandbox(t *testing.T, config string) *sandbox {
 }
 
 // waitForDetached waits for the wisp processes a test left running
-// (_purge, _run, _notify, _watch-agent), which would write into
+// (_purge, _run, _watch-agent), which would write into
 // the sandbox after it's gone. It never signals them: one still running
 // after a while fails the test, naming its pid. Tests run one at a time,
 // so every one running the binary is this test's. A wispd (wisp _daemon)
@@ -263,7 +263,7 @@ func (s *sandbox) run(dir, name string, args ...string) string {
 
 func (s *sandbox) try(dir, name string, args ...string) (string, error) {
 	if name == "sqlite3" {
-		// A wisp process in the sandbox (a waker, a hook) may be writing:
+		// A wisp process in the sandbox (wispd, a hook) may be writing:
 		// wait for it, as wisp's own connections do, instead of failing
 		// with "database is locked".
 		args = append([]string{"-cmd", ".timeout 5000"}, args...)
@@ -303,8 +303,9 @@ func (s *sandbox) startWispd() {
 const sandboxHookBudget = 10 * time.Second
 
 // daemonEnv is the environment of the sandbox's wispd: the sandbox's,
-// with notes written to notes.log, where the tests read them, and no
-// chores on a timer behind the tests' backs (F5).
+// with notes written to notes.log, where the tests read them (s.notes),
+// and no chores on a timer behind the tests' backs (F5): a test runs one
+// through its test route (s.chore).
 func (s *sandbox) daemonEnv() []string {
 	return slices.Concat(s.env, []string{"WISP_NOTIFIER=log:" + s.path("notes.log"), "WISP_TEST_CHORES=manual"})
 }

@@ -80,8 +80,8 @@ type Result struct {
 //   - CwdChanged keeps the agent's resume folder current.
 //   - A status event changes the pane's status (status.Map), as of h.At:
 //     a pane with no agent gets one, unless the change is older than the
-//     pane's agent or the end of its last one. It touches the task and
-//     schedules the note a change owes.
+//     pane's agent or the end of its last one. It touches the task; the
+//     status.changed it records carries whether a note is asked for.
 //   - SessionEnd, other than /clear's and /resume's, ends the pane's agent.
 //   - UserPromptSubmit records turn.started; when posted, it answers with
 //     the title (TitleAnswer). Stop records turn.ended.

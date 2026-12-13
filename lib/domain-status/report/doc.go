@@ -12,8 +12,10 @@
 // whose status changed since, gets none, and a status a later change set
 // or cleared stays. SessionStart records the pane's agent and its resume
 // command, keeping the agent whose token the caller holds; one older than
-// the agent's current conversation changes neither; a status event changes the pane's status, touches its
-// task and schedules the note it owes; SessionEnd ends the agent;
+// the agent's current conversation changes neither; a status event
+// changes the pane's status, recording status.changed, whose note
+// notify's consumer schedules, and touches its task; SessionEnd ends the
+// agent;
 // UserPromptSubmit records turn.started and, when someone waits for the
 // answer, names the conversation or reminds its agent to (TitleAnswer);
 // Stop and StopFailure record turn.ended. The events it records name the hook's agent,
@@ -25,6 +27,15 @@
 // seen marks a done pane idle only while you look at it, status is a hook
 // status change, and set-resume records the agent and its resume command
 // with the owner process the command read.
+//
+// Check is one pass of the status check, which wispd runs every 5 s: it
+// corrects statuses against Claude's own view, ends the agents of panes
+// that are gone, and catches wisp up on a Claude it has heard nothing
+// from (LearnAgent), as of when Claude was listed, so a hook that ran
+// after the listing isn't taken for a late one. ClearExitedOwners forgets
+// the resume command of an agent that exited. ResolveTags, PaneInfo and
+// LivePanes read tmux panes' tags as qids, re-tagging a pane whose tag
+// names no row: the CLI's reading and the check's.
 //
 // PaneOf reads a pane's tags as its pane's and task's ids and the task's
 // name, never re-tagging: wispd's caller check, the CLI's and the hooks

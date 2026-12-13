@@ -9,12 +9,27 @@
 // copies: then wisp.db was moved aside to be restored, and Run fails to
 // start, logging why, rather than make an empty one hooks would write into.
 //
-// It runs the event consumers (Options.Consumers, none yet) with a
-// consumer.Dispatcher. Each consumer gets its place before the first drain,
-// so what the drain writes is handed on. The dispatcher passes every 1 s, for
-// other processes' writes, and when wispd's own writes wake it (api.Deps.Wake,
-// and the drain). In a test build, WISP_TEST_CHORES=manual turns its timer
-// off, so it passes only when woken; a production build ignores it.
+// It runs the event consumers with a consumer.Dispatcher: Options.Consumers,
+// and with a Notifier the note consumers, status/notify, which schedules
+// the note a status.changed owes, and desktop, which posts each
+// notification.requested, best effort. A consumer's name is its place in
+// the log: a new one starts at the end. Each consumer gets its place
+// before the first drain, so what the drain writes is handed on; one that
+// can't be placed is tried again, and wispd doesn't start without them
+// all. The dispatcher passes every 1 s, for other processes' writes, and
+// when wispd's own writes wake it (api.Deps.Wake, the drain and the
+// chores); a Deliver gets its consumer's timeout, so one that hangs holds
+// up neither the others nor a stop.
+//
+// Its chores (internal/chores) run on their own timers: the status check
+// every 5 s (report.Check, the snapshots, forgetting the resume command of
+// an agent that exited), which reads tmux, ps and `claude agents --json`
+// with no transaction open; and the notify chore every 250 ms, which
+// records notification.requested for the notes due (notify.Deliver). In a
+// test build, WISP_TEST_CHORES=manual turns the dispatcher's and the
+// chores' timers off, and POST /v1/test/chores/status and
+// /v1/test/chores/notify run a chore once; a production build ignores
+// WISP_TEST_CHORES and serves neither route.
 //
 // It serves reads (internal/api): GET /v1/tasks, every task's item as
 // view.Assemble gives it; GET /v1/tasks/{ref}, the task a command's
@@ -22,7 +37,9 @@
 // caller's Wisp-Cwd and the tmux session of its Wisp-Tmux-Pane, asked only
 // when its Wisp-Tmux-Socket is wispd's own tmux server); GET /v1/runs
 // (?all=1 for the ended ones too) and GET /v1/runs/{id}, where a run whose
-// owner is gone reads as interrupted; and GET /v1/doctor, which `wisp doctor`
+// owner is gone reads as interrupted; GET /v1/queue, the sessions waiting
+// on you, which `wisp status-line` prints and `wisp jump` goes to; and GET
+// /v1/doctor, which `wisp doctor`
 // prints: wispd's version, the schema it runs, the parked and interrupted
 // runs, and the failing event consumers. A failure answers as wire.Error with
 // its errs code, and a read that finds the database damaged gives the

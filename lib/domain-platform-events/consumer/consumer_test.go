@@ -599,3 +599,56 @@ func TestNewDispatcherRefusesABadConsumer(t *testing.T) {
 		})
 	}
 }
+
+// A Deliver that never returns gives up at its consumer's Timeout: that
+// consumer fails, and the others still get their events, as does the
+// next pass. Stopping the dispatcher doesn't wait for it either.
+func TestAHangingDeliveryBlocksNeitherTheOthersNorShutdown(t *testing.T) {
+	st := openStore(t)
+	l := &logs{}
+	hang := make(chan struct{}) // never closed until the test ends
+	t.Cleanup(func() { close(hang) })
+	s := &seen{}
+	d := NewDispatcher(st, []Consumer{
+		{Name: "stuck", Types: []string{typeA}, Timeout: 50 * time.Millisecond, Deliver: func(context.Context, log.Envelope) error {
+			<-hang // ignores its context, as a stuck program would
+			return nil
+		}},
+		{Name: "after", Types: []string{typeA}, Handle: s.handle},
+	}, (&clock{t: t0}).now, l.logf)
+	if err := d.PlaceNew(); err != nil {
+		t.Fatal(err)
+	}
+	seq := add(t, st, typeA, "x")
+
+	d.Pass(context.Background())
+	if got := s.got(); !reflect.DeepEqual(got, []int64{seq}) {
+		t.Errorf("the consumer after a stuck one got %v, want [%d]", got, seq)
+	}
+	f := d.Failing()
+	if len(f) != 1 || f[0].Consumer != "stuck" || !strings.Contains(f[0].Error, "50ms") {
+		t.Errorf("Failing = %+v, want stuck, timed out after 50ms", f)
+	}
+	if got, _ := place(t, st, "stuck"); got != 0 {
+		t.Errorf("stuck's place = %d, want 0: its event wasn't delivered", got)
+	}
+
+	// Stopping: a pass in a stuck Deliver returns once its context ends.
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	slow := NewDispatcher(st, []Consumer{{Name: "stuck2", Types: []string{typeA}, Timeout: time.Hour, Deliver: func(context.Context, log.Envelope) error {
+		<-hang
+		return nil
+	}}}, (&clock{t: t0}).now, l.logf)
+	if _, err := st.DB.Exec(`INSERT INTO event_consumer (consumer, last_seq) VALUES ('stuck2', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	go func() { slow.RunEvery(ctx, 0); close(stopped) }()
+	time.Sleep(20 * time.Millisecond) // into its Deliver, or about to be
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunEvery didn't return while a Deliver hung")
+	}
+}

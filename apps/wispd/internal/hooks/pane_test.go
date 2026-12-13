@@ -49,8 +49,8 @@ func (f *fixture) look(target string, looking bool) {
 }
 
 // wisp pane status sets the pane's status as of the command's time,
-// starting an agent of the harness it names in a pane with none; a note
-// it owes starts the waker, and the window's icon is redrawn.
+// starting an agent of the harness it names in a pane with none; its
+// status.changed asks for a note, and the window's icon is redrawn.
 func TestPaneStatusSetsThePanesStatus(t *testing.T) {
 	f := newFixture(t)
 	if ans := f.paneCmd("%1", wire.EventPaneStatus, at(0), wire.PaneHook{Status: "needs_you", Agent: "omp"}); ans.Error != nil {
@@ -65,8 +65,8 @@ func TestPaneStatusSetsThePanesStatus(t *testing.T) {
 	if got := f.value(`SELECT since FROM status`); got != sqlite.Stamp(at(0)) {
 		t.Errorf("since = %q, want the command's time", got)
 	}
-	if f.notified != 1 || f.icons["@1"] == "" {
-		t.Errorf("wakers started %d, icon %q; want one waker and the icon drawn", f.notified, f.icons["@1"])
+	if c := f.lastChange(); !c.Notify || f.icons["@1"] == "" {
+		t.Errorf("status.changed %+v, icon %q; want a note asked for and the icon drawn", c, f.icons["@1"])
 	}
 
 	f.paneCmd("%1", wire.EventPaneStatus, at(1), wire.PaneHook{})

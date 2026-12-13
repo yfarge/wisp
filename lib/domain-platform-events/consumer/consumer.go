@@ -40,7 +40,15 @@ type Consumer struct {
 	Types   []string // the types it reads; others move its place without calling it
 	Handle  Handler
 	Deliver Deliverer
+	// Timeout is how long one Deliver may take, DeliverTimeout when 0. One
+	// that takes longer fails, and is tried again as any failure is; one
+	// that never returns blocks neither the other consumers nor a stop.
+	Timeout time.Duration
 }
+
+// DeliverTimeout is how long a Deliver may take when its consumer names
+// no Timeout.
+const DeliverTimeout = 10 * time.Second
 
 // Failure is a consumer whose last try failed: since when, and its latest
 // error.
@@ -177,6 +185,10 @@ func (d *Dispatcher) Failing() []Failure {
 	return out
 }
 
+// Pass hands each consumer the events past its place now, as a timed
+// pass does.
+func (d *Dispatcher) Pass(ctx context.Context) { d.pass(ctx) }
+
 // pass hands each consumer that isn't waiting to retry the events past its
 // place.
 func (d *Dispatcher) pass(ctx context.Context) {
@@ -244,7 +256,7 @@ func (d *Dispatcher) catchUp(ctx context.Context, s *state) error {
 // Handle's writes, or after Deliver.
 func (d *Dispatcher) hand(ctx context.Context, s *state, e log.Envelope) error {
 	if s.c.Deliver != nil {
-		if err := s.c.Deliver(ctx, e); err != nil {
+		if err := deliver(ctx, s.c, e); err != nil {
 			return err
 		}
 		return d.save(ctx, d.st.DB, s, e)
@@ -261,6 +273,29 @@ func (d *Dispatcher) hand(ctx context.Context, s *state, e log.Envelope) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// deliver runs c's Deliver on e within its timeout. It doesn't wait for a
+// Deliver that ignores its context past the timeout, or past ctx's end:
+// that one is left to finish on its own.
+func deliver(ctx context.Context, c Consumer, e log.Envelope) error {
+	limit := c.Timeout
+	if limit <= 0 {
+		limit = DeliverTimeout
+	}
+	dctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.Deliver(dctx, e) }()
+	select {
+	case err := <-done:
+		return err
+	case <-dctx.Done():
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("delivering took longer than %s", limit)
+	}
 }
 
 // save stores s's place as e, in q. The caller moves s.seq once that

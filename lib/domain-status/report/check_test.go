@@ -1,0 +1,110 @@
+package report
+
+import (
+	"testing"
+	"time"
+
+	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/gateway/claude"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/tmux"
+)
+
+// feat1 is featPane's tmux pane as the check lists it: %1, running pid 100.
+var feat1 = tmux.Pane{ID: "%1", PID: 100, Window: "@1", Session: "feat-s", WsPane: string(featPane), WsSession: string(featID)}
+
+// applyHook applies a Claude hook in %1 in one transaction.
+func applyHook(t *testing.T, st *sqlite.Store, h Hook) Result {
+	t.Helper()
+	tx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := ApplyHook(tx, feat1, h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// open is %1's open agent, "" for none.
+func open(t *testing.T, st *sqlite.Store) agent.ID {
+	t.Helper()
+	tx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	id, ok, err := agent.CurrentIn(tx, featPane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		return ""
+	}
+	return id
+}
+
+// The check lists Claude at readAt and finds none in %1: Claude quit, and
+// it clears the pane's status and ends its agent, writing after the
+// listing. A new Claude whose SessionStart ran after the listing, but
+// reaches wispd after the check's write, starts its agent: neither the
+// check's clear nor the end it stamps makes the start look late.
+func TestTheChecksClearDoesntMakeALaterSessionStartLate(t *testing.T) {
+	st := newStore(t)
+	t0 := time.Now().Add(-time.Minute)
+	old := applyHook(t, st, Hook{Event: "SessionStart", Input: claude.Input{Source: "startup", SessionID: "A"}, At: t0}).Started
+	applyHook(t, st, Hook{Event: "UserPromptSubmit", Input: claude.Input{SessionID: "A"}, At: t0.Add(time.Second)})
+
+	Check{Panes: []tmux.Pane{feat1}, AgentsOK: true, ReadAt: t0.Add(2 * time.Second)}.Run(st, time.Now())
+	if got := open(t, st); got != "" {
+		t.Fatalf("after the check, %%1's agent = %s, want none: Claude quit", got)
+	}
+
+	started := applyHook(t, st, Hook{Event: "SessionStart", Input: claude.Input{Source: "startup", SessionID: "B"}, At: t0.Add(3 * time.Second)}).Started
+	if started == "" || started == old {
+		t.Fatalf("the SessionStart that ran after the listing started %q, want a new agent", started)
+	}
+	if got := open(t, st); got != started {
+		t.Errorf("%%1's agent = %s, want the new one, %s", got, started)
+	}
+}
+
+// The check learns a conversation Claude is in, from a listing at readAt,
+// and writes it after. A /resume whose SessionStart ran after the listing,
+// but reaches wispd after the check's write, isn't stale: its resume
+// command is recorded.
+func TestTheChecksConversationDoesntMakeALaterResumeStale(t *testing.T) {
+	st := newStore(t)
+	t0 := time.Now().Add(-time.Minute)
+	applyHook(t, st, Hook{Event: "SessionStart", Input: claude.Input{Source: "startup", SessionID: "A"}, At: t0})
+
+	claudeB := claude.Agent{PID: 500, Kind: "interactive", Status: "idle", SessionID: "B", Cwd: t.TempDir()}
+	Check{
+		Panes:  []tmux.Pane{feat1},
+		Agents: []claude.Agent{claudeB}, AgentsOK: true, ReadAt: t0.Add(2 * time.Second),
+		Procs: []snapshot.Proc{{PID: 500, PPID: 100}}, // no command line: the check records no resume
+	}.Run(st, time.Now())
+
+	applyHook(t, st, Hook{Event: "SessionStart", Input: claude.Input{Source: "resume", SessionID: "B"}, At: t0.Add(3 * time.Second),
+		Owner: &Owner{PID: 500, Args: []string{"claude", "--resume", "B"}}})
+	a, err := agent.Get(st, featPane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.SessionID != "B" {
+		t.Fatalf("conversation = %q, want B", a.SessionID)
+	}
+	var cmd string
+	if err := st.DB.QueryRow(`SELECT COALESCE(resume_command, '') FROM agent WHERE pane_id = ? AND ended_at IS NULL`, string(featPane)).Scan(&cmd); err != nil {
+		t.Fatal(err)
+	}
+	if cmd != `["claude","--resume","B"]` {
+		t.Errorf("resume command = %q, want the /resume's: it isn't stale", cmd)
+	}
+}

@@ -269,11 +269,13 @@ func (q *Queries) LastChangeOfAgent(ctx context.Context, agentID sql.NullString)
 }
 
 const lastChangeOfPane = `-- name: LastChangeOfPane :one
-SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history WHERE pane_id = ?1
+SELECT CAST(COALESCE(MAX(at), '') AS TEXT) FROM status_history
+WHERE pane_id = ?1 AND COALESCE(to_status, '') != ''
 `
 
-// When any status in a pane last changed, whoever held it; empty for
-// never.
+// When a status in a pane was last set, whoever held it; empty for never.
+// A change to none, which the check writes when Claude quit, doesn't
+// count: the agent's end says when it quit.
 func (q *Queries) LastChangeOfPane(ctx context.Context, paneID sql.NullString) (string, error) {
 	row := q.db.QueryRowContext(ctx, lastChangeOfPane, paneID)
 	var column_1 string

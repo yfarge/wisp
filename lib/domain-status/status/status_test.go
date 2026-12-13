@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1206,5 +1207,25 @@ func TestAChangeRecordsWhoItSaysMadeIt(t *testing.T) {
 	want.AgentID = id // the status's owner, filled in
 	if got[0].Source != want {
 		t.Errorf("source = %+v, want %+v", got[0].Source, want)
+	}
+}
+
+// The status bar's text: each session's icon, a count when more than one
+// pane waits, and at most five sessions, then how many more.
+func TestLineRendersTheQueue(t *testing.T) {
+	if got := Line(nil); got != "" {
+		t.Errorf("empty queue = %q, want nothing", got)
+	}
+	q := []Entry{{Session: "a", Status: NeedsYou, Count: 2}, {Session: "b", Status: Done, Count: 1}}
+	want := Icon(NeedsYou, "") + "#[fg=colour245]2#[default] a  " + Icon(Done, "") + " b  "
+	if got := Line(q); got != want {
+		t.Errorf("Line = %q, want %q", got, want)
+	}
+	var seven []Entry
+	for _, s := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		seven = append(seven, Entry{Session: s, Status: Done, Count: 1})
+	}
+	if got := Line(seven); !strings.HasSuffix(got, Icon(Done, "")+" e  #[dim]+2#[default]  ") || strings.Contains(got, " f") {
+		t.Errorf("Line of seven = %q, want five and +2", got)
 	}
 }

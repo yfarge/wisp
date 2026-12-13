@@ -25,6 +25,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-repo/repo"
+	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -1008,7 +1009,7 @@ func ownTaskID(st *sqlite.Store) task.ID {
 	if name == "" {
 		return ""
 	}
-	if id, _ := resolveSessionTag(st, sessionTagOf(name)); id != "" {
+	if id, _ := statusreport.SessionTask(st.DB, sessionTagOf(name)); id != "" {
 		return id
 	}
 	if t, _ := findTask(st, name); t != nil {

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
 	"wisp/apps/wispd/internal/api"
+	"wisp/apps/wispd/internal/chores"
 	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/hooks"
 	"wisp/apps/wispd/internal/instance"
@@ -17,10 +19,12 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
 	"wisp/lib/domain-platform-events/consumer"
+	"wisp/lib/domain-platform-notification/desktop"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
-	"wisp/lib/gateway/process"
+	"wisp/lib/domain-status/notify"
+	gwnotify "wisp/lib/gateway/notify"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -43,6 +47,9 @@ const (
 	lockRetryEvery = 50 * time.Millisecond
 	// drainBatch is the most spooled events handed to Apply at once.
 	drainBatch = 100
+	// placeWait is how long Run tries again to place the event consumers
+	// before it gives up starting.
+	placeWait = 10 * time.Second
 )
 
 // Options are what Run needs.
@@ -57,13 +64,25 @@ type Options struct {
 	DrainEvery time.Duration // 2 s
 	SweepAfter time.Duration // 1 h: stale files in spool/tmp
 	LockWait   time.Duration // 2 s: how long a held lock is tried again before ErrRunning
-	// Consumers are the event consumers wispd runs. DispatchEvery is how
-	// often the dispatcher passes when nothing wakes it (1 s); ManualChores
-	// turns that timer off, so it passes only on a wake. DefaultOptions sets
-	// ManualChores only in a test build run with WISP_TEST_CHORES=manual.
+	// Consumers are the event consumers wispd runs, besides the note
+	// consumers (status/notify and desktop), which it runs when Notifier is
+	// set. DispatchEvery is how often the dispatcher passes when nothing
+	// wakes it (1 s). StatusEvery is how often the status chore checks the
+	// panes (5 s) and NotifyEvery how often the notify chore asks for the
+	// notes due (250 ms); 0 turns a chore off, and the notify chore runs
+	// only with a Notifier. ManualChores turns all three timers off, so the
+	// dispatcher passes only on a wake. DefaultOptions sets ManualChores
+	// only in a test build run with WISP_TEST_CHORES=manual.
 	Consumers     []consumer.Consumer
+	Notifier      gwnotify.Notifier
 	DispatchEvery time.Duration
+	StatusEvery   time.Duration
+	NotifyEvery   time.Duration
 	ManualChores  bool
+	// StatusPass and NotifyPass are one pass of each chore; nil is the
+	// chore itself (package chores). Tests count them.
+	StatusPass func(context.Context)
+	NotifyPass func(context.Context)
 	// FailedStartWait is how long Run waits, once it couldn't start and has
 	// logged why, before it returns. launchd starts wispd again as soon as
 	// it exits, so without the wait a damaged store or a bad config.toml
@@ -75,10 +94,8 @@ type Options struct {
 	// /v1/hooks/{harness} does, once each (hooks.ApplyAll); Run sets it.
 	Apply func(context.Context, []wire.HookEnvelope) error
 	// PaneInfo reads a pane of wispd's tmux server; tmux.PaneInfo when
-	// nil. Notify starts the waker that delivers the notes a hook's change
-	// owes; DefaultOptions starts `wisp _notify`, and nil starts none.
+	// nil.
 	PaneInfo func(target string) (tmux.Pane, error)
-	Notify   func()
 	Now      func() time.Time
 	// Alive reports whether a run's owner still runs; compose.OwnerAlive
 	// when nil. Session is the tmux session a pane is in, "" for none;
@@ -117,9 +134,11 @@ func DefaultOptions() (Options, error) {
 		SweepAfter: defaultSweepAfter,
 		LockWait:   defaultLockWait,
 		Now:        defaultNow(),
-		Notify:     spawnNotify(self()),
+		Notifier:   gwnotify.FromEnv(),
 
 		DispatchEvery:   consumer.Every,
+		StatusEvery:     chores.StatusEvery,
+		NotifyEvery:     chores.NotifyEvery,
 		ManualChores:    manualChores(),
 		FailedStartWait: failedStartWait(),
 	}, nil
@@ -142,16 +161,6 @@ func WaitAfterFailedStart(ctx context.Context, opts Options) {
 	case <-t.C:
 	case <-ctx.Done():
 	}
-}
-
-// spawnNotify starts a detached `wisp _notify` from exe, the waker: it
-// delivers the notifications due by then. Best effort: the next change's
-// waker delivers what this one misses.
-func spawnNotify(exe string) func() {
-	if exe == "" {
-		return nil
-	}
-	return func() { _ = process.SpawnDetached([]string{exe, "_notify"}) }
 }
 
 // self is this executable's path with links resolved, as gateway/process.Self
@@ -283,10 +292,11 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 	// The consumers get their places before the first drain, so the
 	// events it writes are handed to them rather than passed over as
-	// history. A consumer that can't be placed now is placed by a pass.
-	disp := consumer.NewDispatcher(st, opts.Consumers, opts.Now, opts.Logf)
-	if err := disp.PlaceNew(); err != nil {
-		opts.Logf("%v", err)
+	// history. One that can't be placed is tried again; wispd doesn't
+	// start without them all placed, so it loses no event (7b.16 M1).
+	disp := consumer.NewDispatcher(st, append(opts.Consumers, noteConsumers(opts)...), opts.Now, opts.Logf)
+	if err := place(ctx, disp); err != nil {
+		return err
 	}
 	applier := hooks.Deps{
 		Store:   st,
@@ -294,8 +304,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Logf:    opts.Logf,
 		Pane:    opts.PaneInfo,
 		TagPane: tagPane,
-		SetIcon: func(window, icon string) error { return tmux.SetWindowOption(window, "@ws_icon", icon) },
-		Notify:  opts.Notify,
+		SetIcon: setIcon,
 		Wake:    disp.Wake,
 	}
 	if opts.Apply == nil {
@@ -353,6 +362,8 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Failing:  disp.Failing,
 		Hooks:    &applier,
 	})
+	statusPass, notifyPass := passes(opts, st, disp)
+	registerTestRoutes(srv, disp, statusPass, notifyPass)
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
 	var serveErr error
@@ -365,11 +376,16 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if opts.ManualChores {
 		every = 0
 	}
-	dispatched := make(chan struct{}) // closed once the dispatcher stops
-	go func() {
-		disp.RunEvery(serveCtx, every)
-		close(dispatched)
-	}()
+	var background sync.WaitGroup // the dispatcher and the chores, stopped before the store closes
+	background.Go(func() { disp.RunEvery(serveCtx, every) })
+	for _, c := range []struct {
+		every time.Duration
+		pass  func(context.Context)
+	}{{opts.StatusEvery, statusPass}, {opts.NotifyEvery, notifyPass}} {
+		if c.every > 0 && c.pass != nil && !opts.ManualChores {
+			background.Go(func() { chores.Run(serveCtx, c.every, c.pass) })
+		}
+	}
 	started = true
 	opts.Logf("wispd started: pid %d, build %s, socket %s", opts.PID, opts.Build, p.Socket)
 	if opts.Ready != nil {
@@ -379,7 +395,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	why, err := d.loop(ctx, served, w, asked)
 	stopServing()
 	<-served
-	<-dispatched // before the store closes
+	background.Wait() // before the store closes
 	switch {
 	case err != nil:
 	case serveErr != nil:
@@ -403,6 +419,75 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 	return err
 }
+
+// place places disp's consumers, trying again every lockRetryEvery until
+// placeWait passes or ctx ends.
+func place(ctx context.Context, disp *consumer.Dispatcher) error {
+	deadline := time.Now().Add(placeWait)
+	for {
+		err := disp.PlaceNew()
+		if err == nil || !time.Now().Before(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(lockRetryEvery):
+		}
+	}
+}
+
+// noteConsumers are the consumers that turn a status change into a desktop
+// notification, when opts has a Notifier: status/notify schedules the note
+// a change owes, and desktop posts each notification.requested.
+func noteConsumers(opts Options) []consumer.Consumer {
+	if opts.Notifier == nil {
+		return nil
+	}
+	return []consumer.Consumer{
+		notify.Consumer(),
+		desktop.New(opts.Notifier).Consumer(opts.Now, notify.Late, opts.Logf),
+	}
+}
+
+// passes are one pass of the status chore and of the notify chore: opts'
+// StatusPass and NotifyPass, or the chores themselves. The notify chore
+// is nil without a Notifier.
+func passes(opts Options, st *sqlite.Store, disp *consumer.Dispatcher) (status, notes func(context.Context)) {
+	status, notes = opts.StatusPass, opts.NotifyPass
+	if status == nil {
+		c := &chores.Status{
+			Store: st, Now: opts.Now, Logf: opts.Logf,
+			ListPanes: tmux.ListPanes, ReadPane: opts.PaneInfo,
+			SetPaneTag:   func(tmuxPane, id string) error { return tmux.SetPaneOption(tmuxPane, pane.Tag, id) },
+			ClaimPaneTag: tagPane,
+			SetIcon:      setIcon,
+			Focused:      tmux.FocusedSessions,
+			ListAgents:   chores.ClaudeAgents,
+			Procs:        snapshot.Procs,
+			StartTimes:   snapshot.StartTimes,
+			ProjectsDir:  chores.ClaudeProjectsDir(),
+			Wake:         disp.Wake,
+		}
+		c.Capture = c.Capturer().Capture
+		status = c.Pass
+	}
+	if notes == nil && opts.Notifier != nil {
+		read := opts.PaneInfo
+		c := &chores.Notify{
+			Store: st, Now: opts.Now, Logf: opts.Logf, Wake: disp.Wake,
+			Look: func(tmuxPane string) (string, bool, error) {
+				p, err := read(tmuxPane)
+				return p.Session, p.Looking, err
+			},
+		}
+		notes = c.Pass
+	}
+	return status, notes
+}
+
+// setIcon sets a window's @ws_icon.
+func setIcon(window, icon string) error { return tmux.SetWindowOption(window, "@ws_icon", icon) }
 
 // tagPane tags a tmux pane with a pane id unless it has one, and gives
 // the one it holds.

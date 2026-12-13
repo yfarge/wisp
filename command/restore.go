@@ -45,137 +45,18 @@ func processes() []snapshot.Proc {
 	return procs
 }
 
-// startTimes reads when each process started, in UTC and the C locale, so
-// a reused pid isn't mistaken for the agent that had it, and a change of
-// time zone or language doesn't make every agent look like another process.
-func startTimes(pids []int) map[int]string {
-	m := map[int]string{}
-	if len(pids) == 0 {
-		return m
-	}
-	ids := make([]string, len(pids))
-	for i, p := range pids {
-		ids[i] = strconv.Itoa(p)
-	}
-	out, _ := process.StartTimes(ids)
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 {
-			continue
-		}
-		pid, _ := strconv.Atoi(f[0])
-		m[pid] = strings.Join(f[1:], " ")
-	}
-	return m
-}
-
 // captureSnapshots saves each running wisp session's snapshot when it
-// changed, and marks stopped the sessions this tmux server lost.
+// changed, and marks stopped the sessions this tmux server lost
+// (snapshot.Capturer), reading the pane tags as the CLI does.
 func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
-	server, err := tmux.DisplayMessage("", "#{start_time}")
-	if err != nil || server == "" {
-		return // tmux isn't running: the last snapshot stands
-	}
-	out, err := tmux.ListAllPanes(snapshotFormat)
-	if err != nil {
-		return
-	}
-	snaps := map[string]*snapshot.Snapshot{} // by wisp session id
-	lastWindow := map[string]string{}        // the tmux window each session's last snapshot window came from
-	live := map[qid.Qid]bool{}               // running sessions by id, so one renamed in tmux still runs
-	var order []string
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Split(line, "\t")
-		if len(f) != 12 {
-			continue
-		}
-		// A session whose tag can't be read would be marked stopped.
-		p, err := resolveTags(st, tmux.Pane{ID: f[6], WsSession: f[1], WsPane: f[7]})
-		if err != nil {
-			logErr("reading the tags of pane "+f[6], err)
-			return
-		}
-		sid, winID, winName, wsPane := p.WsSession, f[2], f[3], p.WsPane
-		live[qid.Qid(sid)] = true
-		if sid == "" || isSetupWindow(winName) {
-			continue
-		}
-		if wsPane == "" {
-			p, err := registerPane(st, f[6])
-			if err != nil || p.WsPane == "" {
-				continue
-			}
-			wsPane = p.WsPane
-		}
-		snap, ok := snaps[sid]
-		if !ok {
-			act, _ := strconv.ParseInt(f[11], 10, 64)
-			snap = &snapshot.Snapshot{Server: server, Activity: time.Unix(act, 0).UTC()}
-			snaps[sid] = snap
-			order = append(order, sid)
-		}
-		if lastWindow[sid] != winID {
-			snap.Windows = append(snap.Windows, snapshot.Window{Name: winName, Layout: f[4], Active: f[5] == "1"})
-			lastWindow[sid] = winID
-		}
-		pid, _ := strconv.Atoi(f[9])
-		w := &snap.Windows[len(snap.Windows)-1]
-		w.Panes = append(w.Panes, snapshot.Pane{ID: pane.ID(wsPane), Dir: f[8], Command: snapshot.ForegroundCommand(pid, procs), Active: f[10] == "1"})
-	}
-	for _, sid := range order {
-		_, err := snapshot.Save(st, qid.Qid(sid), *snaps[sid])
-		logErr("saving the snapshot of "+sid, err)
-	}
-	logErr("marking sessions gone", snapshot.MarkGone(st, live, server))
-}
-
-// clearExitedOwners forgets the resume command of each live pane whose
-// agent has exited while tmux runs, so a Claude you quit isn't revived.
-func clearExitedOwners(st *sqlite.Store, procs []snapshot.Proc, live map[string]tmux.Pane) {
-	recs, err := agent.Recorded(st)
-	if err != nil {
-		return
-	}
-	alive := map[int]bool{}
-	for _, p := range procs {
-		alive[p.PID] = true
-	}
-	var check []int
-	for _, r := range recs {
-		if lp, ok := live[r.TmuxPane]; ok && lp.WsPane == string(r.PaneID) && r.OwnerPID > 0 && alive[r.OwnerPID] {
-			check = append(check, r.OwnerPID)
-		}
-	}
-	started := startTimes(check)
-	for _, r := range recs {
-		lp, ok := live[r.TmuxPane]
-		if !ok || lp.WsPane != string(r.PaneID) || r.OwnerPID == 0 {
-			continue // the pane isn't live: tmux may have died with it
-		}
-		now, read := started[r.OwnerPID]
-		if !read && alive[r.OwnerPID] {
-			continue // it exited after ps -A, perhaps with its pane: the next check tells
-		}
-		if !alive[r.OwnerPID] || (r.OwnerStarted != "" && !sameStart(r.OwnerStarted, now)) {
-			logErr("clearing the resume of "+string(r.PaneID), agent.ClearResume(st, r.PaneID))
-		}
-	}
-}
-
-// keepRestore is the status check's part in restore: it saves snapshots
-// and forgets the resume commands of agents that exited.
-func keepRestore(st *sqlite.Store) {
-	procs := processes()
-	captureSnapshots(st, procs)
-	panes, err := livePanes(st)
-	if err != nil {
-		return
-	}
-	live := map[string]tmux.Pane{}
-	for _, p := range panes {
-		live[p.ID] = p
-	}
-	clearExitedOwners(st, procs, live)
+	snapshot.Capturer{
+		Resolve: func(p tmux.Pane) (tmux.Pane, error) { return resolveTags(st, p) },
+		Register: func(tmuxPane string) (string, error) {
+			p, err := registerPane(st, tmuxPane)
+			return p.WsPane, err
+		},
+		Logf: hookLogf,
+	}.Capture(st, procs)
 }
 
 // RunSnapshot is `wisp snapshot`, which tmux hooks run when windows and
@@ -843,20 +724,6 @@ func goneWorktrees(members []*task.Worktree) string {
 		}
 	}
 	return strings.Join(gone, ", ")
-}
-
-// startLayout is how ps prints lstart, with its spaces collapsed.
-const startLayout = "Mon Jan 2 15:04:05 2006"
-
-// sameStart reports whether a recorded start time is now's, a UTC start
-// time from startTimes. Records from before start times were UTC hold
-// local time, and match when they're the same moment.
-func sameStart(recorded, now string) bool {
-	if recorded == now {
-		return true
-	}
-	t, err := time.ParseInLocation(startLayout, now, time.UTC)
-	return err == nil && t.In(time.Local).Format(startLayout) == recorded
 }
 
 // worktreeRows is each worktree's own record, as task.Archived takes it.

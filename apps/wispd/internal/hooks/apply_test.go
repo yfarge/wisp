@@ -43,16 +43,15 @@ var (
 func at(n int) time.Time { return base.Add(time.Duration(n) * time.Second) }
 
 type fixture struct {
-	t        *testing.T
-	d        Deps
-	st       *sqlite.Store
-	mu       sync.Mutex
-	panes    map[string]tmux.Pane
-	tagged   []string          // the tmux panes wispd tagged
-	icons    map[string]string // window: the icon set last
-	notified int               // wakers started
-	woken    int               // dispatcher wakes
-	logs     []string
+	t      *testing.T
+	d      Deps
+	st     *sqlite.Store
+	mu     sync.Mutex
+	panes  map[string]tmux.Pane
+	tagged []string          // the tmux panes wispd tagged
+	icons  map[string]string // window: the icon set last
+	woken  int               // dispatcher wakes
+	logs   []string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -104,8 +103,7 @@ func newFixture(t *testing.T) *fixture {
 			f.icons[window] = icon
 			return nil
 		},
-		Notify: func() { f.mu.Lock(); f.notified++; f.mu.Unlock() },
-		Wake:   func() { f.mu.Lock(); f.woken++; f.mu.Unlock() },
+		Wake: func() { f.mu.Lock(); f.woken++; f.mu.Unlock() },
 	}
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -383,9 +381,24 @@ func TestCwdChangedKeepsTheResumeFolderCurrent(t *testing.T) {
 	}
 }
 
-// A turn that ends in a pane you aren't looking at is done, and owes you a
-// note: wispd schedules it and starts the waker, once. One you watched
-// finish is idle, and owes nothing.
+// lastChange is the newest status.changed's payload.
+func (f *fixture) lastChange() status.ChangedPayload {
+	f.t.Helper()
+	var raw string
+	if err := f.st.DB.QueryRow(`SELECT payload FROM event WHERE type = ? ORDER BY seq DESC LIMIT 1`, status.Changed).Scan(&raw); err != nil {
+		f.t.Fatal(err)
+	}
+	var c status.ChangedPayload
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		f.t.Fatal(err)
+	}
+	return c
+}
+
+// A turn that ends in a pane you aren't looking at is done, and asks for a
+// note: its status.changed says so, for notify's consumer to schedule;
+// the hook schedules nothing itself (F11). One you watched finish is
+// idle, which owes nothing.
 func TestAStopNotifiesUnlessYouWatchedItFinish(t *testing.T) {
 	f := newFixture(t)
 	f.startAgent(at(0), "startup")
@@ -394,8 +407,11 @@ func TestAStopNotifiesUnlessYouWatchedItFinish(t *testing.T) {
 	if got := f.status("%1"); got != status.Done {
 		t.Errorf("status = %q, want done", got)
 	}
-	if n := f.value(`SELECT COUNT(*) FROM pending_notification`); n != "1" || f.notified != 1 {
-		t.Errorf("pending notes %s, wakers %d; want 1 and 1", n, f.notified)
+	if c := f.lastChange(); c.To != status.Done || !c.Notify {
+		t.Errorf("status.changed = %+v, want to done, asking for a note", c)
+	}
+	if n := f.value(`SELECT COUNT(*) FROM pending_notification`); n != "0" {
+		t.Errorf("pending notes %s, want none: only the consumer schedules", n)
 	}
 	if f.icons["@1"] == "" {
 		t.Error("the window's icon wasn't redrawn")
@@ -411,8 +427,8 @@ func TestAStopNotifiesUnlessYouWatchedItFinish(t *testing.T) {
 	if got := f.status("%1"); got != status.Idle {
 		t.Errorf("a turn you watched finish: status = %q, want idle", got)
 	}
-	if f.notified != 1 {
-		t.Errorf("wakers = %d, want still 1", f.notified)
+	if c := f.lastChange(); c.To != status.Idle {
+		t.Errorf("status.changed = %+v, want to idle, which owes nothing", c)
 	}
 }
 

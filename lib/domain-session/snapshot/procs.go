@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"wisp/lib/gateway/process"
 )
@@ -43,4 +44,43 @@ func Parents(procs []Proc) map[int]int {
 		m[p.PID] = p.PPID
 	}
 	return m
+}
+
+// StartTimes reads when each process started, in UTC and the C locale, so
+// a reused pid isn't mistaken for the agent that had it, and a change of
+// time zone or language doesn't make every agent look like another
+// process. A process ps doesn't list has none.
+func StartTimes(pids []int) map[int]string {
+	m := map[int]string{}
+	if len(pids) == 0 {
+		return m
+	}
+	ids := make([]string, len(pids))
+	for i, p := range pids {
+		ids[i] = strconv.Itoa(p)
+	}
+	out, _ := process.StartTimes(ids)
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		pid, _ := strconv.Atoi(f[0])
+		m[pid] = strings.Join(f[1:], " ")
+	}
+	return m
+}
+
+// StartLayout is how ps prints lstart, with its spaces collapsed.
+const StartLayout = "Mon Jan 2 15:04:05 2006"
+
+// SameStart reports whether a recorded start time is now's, a UTC start
+// time from StartTimes. Records from before start times were UTC hold
+// local time, and match when they're the same moment.
+func SameStart(recorded, now string) bool {
+	if recorded == now {
+		return true
+	}
+	t, err := time.ParseInLocation(StartLayout, now, time.UTC)
+	return err == nil && t.In(time.Local).Format(StartLayout) == recorded
 }

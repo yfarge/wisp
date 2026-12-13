@@ -70,6 +70,7 @@ func Register(s *server.Server, d Deps) {
 		http.MethodGet + " " + wire.PathRuns:                 d.runs,
 		http.MethodGet + " " + wire.PathRun:                  d.run,
 		http.MethodGet + " " + wire.PathDoctor:               d.doctor,
+		http.MethodGet + " " + wire.PathQueue:                d.queue,
 		http.MethodPost + " " + wire.PathAgents:              d.startAgent,
 		http.MethodPost + " " + wire.PathOwnAgent:            d.ownAgent,
 		http.MethodPost + " " + wire.PathHooks + "{harness}": d.hook,

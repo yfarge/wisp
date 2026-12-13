@@ -23,8 +23,6 @@ import (
 	"wisp/lib/gateway/tmux"
 )
 
-const setupWindow = "setup"
-
 const setupUsage = "usage: wisp setup [<task>[/<repo>]]"
 
 // RunSetup handles `wisp setup [<task>[/<repo>]]`, which reruns the setup of

@@ -44,3 +44,11 @@ func (c *Client) Run(ctx context.Context, budget time.Duration, id string) (wire
 	err := c.Do(ctx, budget, http.MethodGet, wire.PathRun+url.PathEscape(id), nil, &out)
 	return out, err
 }
+
+// Queue is GET /v1/queue: the sessions waiting on you, as the status line
+// prints them and wisp jump goes to them.
+func (c *Client) Queue(ctx context.Context, budget time.Duration) (wire.Queue, error) {
+	var out wire.Queue
+	err := c.Do(ctx, budget, http.MethodGet, wire.PathQueue, nil, &out)
+	return out, err
+}

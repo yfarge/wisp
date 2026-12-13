@@ -138,3 +138,71 @@ func DeadTokens(q sqlite.Tx, paneID pane.ID, held []agentcaller.HeldToken) ([]in
 	}
 	return dead, nil
 }
+
+// SetTag sets a tmux pane's @ws_pane tag to id.
+type SetTag func(tmuxPane, id string) error
+
+// ResolveTags gives p's tags, as tmux holds them, as qids: the CLI's and
+// the check's reading, which re-tags. A tag set before migration 16 holds
+// a display id: it is looked up, and tmux is left as it is. A pane tag
+// that names no row is replaced in tmux, through set, by a new pane qid
+// (wisp never recorded that pane, so a rollback loses nothing); a session
+// tag that names no task becomes "". A qid tag costs no query.
+func ResolveTags(q sqlite.Tx, p tmux.Pane, set SetTag, logf Logf) (tmux.Pane, error) {
+	sid, err := session.ResolveTag(q, p.WsSession)
+	if err != nil {
+		return p, err
+	}
+	p.WsSession = ""
+	if sid != "" {
+		if taskID, err := task.ParseID(string(sid)); err == nil { // a tag that isn't a task's names none
+			p.WsSession = string(taskID)
+		}
+	}
+	p.WsPane, err = resolvePaneTag(q, p.ID, p.WsPane, set, logf)
+	return p, err
+}
+
+// resolvePaneTag is the id of the pane a tmux pane's @ws_pane tag names,
+// as pane.ResolveTag reads it. A tag that names no row is replaced by a new
+// pane qid. When tmux won't take the new tag, the pane is left with no id,
+// as an untagged one is: no row names it, so nothing recorded depends on
+// it.
+func resolvePaneTag(q sqlite.Tx, tmuxPane, tag string, set SetTag, logf Logf) (string, error) {
+	id, err := pane.ResolveTag(q, tag)
+	if err != nil || id != "" || tag == "" {
+		return string(id), err
+	}
+	newID := string(qid.NewOf[qid.Pane](time.Now()))
+	if err := set(tmuxPane, newID); err != nil {
+		logf.err("tagging pane "+tmuxPane, err)
+		return "", nil
+	}
+	return newID, nil
+}
+
+// PaneInfo reads one tmux pane with read, its tags as qids (ResolveTags).
+func PaneInfo(q sqlite.Tx, target string, read func(target string) (tmux.Pane, error), set SetTag, logf Logf) (tmux.Pane, error) {
+	p, err := read(target)
+	if err != nil {
+		return p, err
+	}
+	return ResolveTags(q, p, set, logf)
+}
+
+// LivePanes lists every pane of the tmux server with list, its tags as
+// qids (ResolveTags). It fails when tmux can't list them or a tag can't be
+// looked up, rather than leave a pane whose id isn't known: it would look
+// gone, and its agent with it.
+func LivePanes(q sqlite.Tx, list func() ([]tmux.Pane, error), set SetTag, logf Logf) ([]tmux.Pane, error) {
+	panes, err := list()
+	if err != nil {
+		return nil, err
+	}
+	for i := range panes {
+		if panes[i], err = ResolveTags(q, panes[i], set, logf); err != nil {
+			return nil, err
+		}
+	}
+	return panes, nil
+}

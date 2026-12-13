@@ -42,8 +42,6 @@ type Deps struct {
 	TagPane func(tmuxPane, id string) (string, error)
 	// SetIcon sets a window's @ws_icon.
 	SetIcon func(window, icon string) error
-	// Notify starts the waker, which delivers the notes due.
-	Notify func()
 	// Wake tells the event consumers there are new events.
 	Wake func()
 }
@@ -58,7 +56,7 @@ type Request struct {
 
 // Apply applies a posted hook's envelope and gives the hook its answer,
 // and after: what follows the answer (redrawing the icon, reading the
-// transcript, starting the waker). After is never nil. A copy applied
+// transcript). After is never nil. A copy applied
 // already answers nothing. An error that belongs to this envelope is
 // logged and the envelope counts as applied; a wisp pane command's is its
 // answer's Error too, for the command to report. Apply returns only an
@@ -320,9 +318,6 @@ func nameOf(env wire.HookEnvelope) string {
 // after is what follows a hook's answer.
 func (d Deps) after(res report.Result) {
 	report.After(d.Store, res, d.SetIcon, d.Logf)
-	if res.Changed.Owed && d.Notify != nil {
-		d.Notify()
-	}
 }
 
 func (d Deps) now() time.Time {

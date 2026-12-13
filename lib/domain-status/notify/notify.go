@@ -2,11 +2,15 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-platform-events/consumer"
+	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-notification/channel"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/notify/internal/db"
@@ -21,28 +25,35 @@ var background = context.Background()
 const Delay = 2 * time.Second
 
 // Late is how far past due a pending row may be and still be delivered. A
-// row later than that is dropped undelivered: its waker never ran.
+// row later than that is dropped undelivered: wispd wasn't running to
+// deliver it.
 const Late = 30 * time.Second
 
-// Schedule reads the pane's status. If it is needs you or done, Schedule
-// records it as pending until its since + Delay, keyed by its agent or
-// setup run. It keeps a pending row whose status_since is newer.
-func Schedule(st *sqlite.Store, paneID pane.ID) error {
-	return ScheduleIn(st.DB, paneID)
+// ConsumerName is the status/notify consumer's name, its place in the
+// event log.
+const ConsumerName = "status/notify"
+
+// Consumer is the status/notify consumer: it reads status.changed and,
+// for a change that asks to notify (its notify) into a status you're
+// notified of (Owed), records the note as pending until the change's
+// since + Delay, keyed by the status's owner, an agent or a setup run. It
+// runs in the transaction that moves its place, so each change's note is
+// scheduled once. A pending row whose since is newer is kept.
+func Consumer() consumer.Consumer {
+	return consumer.Consumer{Name: ConsumerName, Types: []string{status.Changed}, Handle: handle}
 }
 
-// ScheduleIn is Schedule in the caller's transaction, so the note goes
-// with the change that owes it.
-func ScheduleIn(tx sqlite.Tx, paneID pane.ID) error {
-	p, err := status.GetIn(tx, paneID)
-	if err != nil || p == nil || !Owed(p.Status) {
-		return err
+// handle schedules the note a status.changed event owes, in tx.
+func handle(_ context.Context, tx sqlite.Tx, e log.Envelope) error {
+	var c status.ChangedPayload
+	if err := json.Unmarshal(e.Payload, &c); err != nil {
+		return fmt.Errorf("event %s's change: %w", e.ID, err)
 	}
-	o, ok, err := ownerOf(tx, p)
-	if err != nil || !ok {
-		return err
+	o := owner{agentID: c.AgentID, runID: c.SetupRunID}
+	if !c.Notify || !Owed(c.To) || o == (owner{}) {
+		return nil
 	}
-	return schedule(tx, o, paneID, p.StatusSince)
+	return schedule(tx, o, c.PaneID, e.ProducedAt)
 }
 
 // schedule records a pending row for o's status since since, in pane
@@ -68,20 +79,25 @@ func DropIn(q sqlite.DBTX, paneID pane.ID) error {
 // Look reads a tmux pane: its session's name, and whether you're looking at it.
 type Look func(tmuxPane string) (session string, looking bool, err error)
 
-// Deliver deletes every row due by now, in one transaction. Then it
-// requests a note for each row that is:
+// Deliver claims every row due by now, deleting them in one statement,
+// so two passes at once never both get a row. Then, with no transaction
+// open, it builds the note each row is owed when it is:
 //   - no more than Late past due;
 //   - for a pane whose status still has the row's owner and since,
 //     and is needs you or done;
 //   - for a pane with a tmux pane, that look says you aren't looking at.
 //
-// It returns the errors of reading the store and of the requests, joined.
-func Deliver(st *sqlite.Store, now time.Time, look Look, r *channel.Requests) error {
+// It records notification.requested for those, as of now, in one
+// transaction, and gives how many. A crash between the claim and the
+// record loses those notes. It returns the errors of reading the store,
+// joined.
+func Deliver(st *sqlite.Store, now time.Time, look Look) (int, error) {
 	rows, err := db.New(st.DB).ClaimDue(background, sqlite.Stamp(now))
-	if err != nil {
-		return err
+	if err != nil || len(rows) == 0 {
+		return 0, err
 	}
 	var errs []error
+	var notes []channel.Note
 	for _, row := range rows {
 		pend, err := fromRow(row)
 		if err != nil {
@@ -94,16 +110,35 @@ func Deliver(st *sqlite.Store, now time.Time, look Look, r *channel.Requests) er
 			continue
 		}
 		if ok {
-			errs = append(errs, r.Request(n))
+			notes = append(notes, n)
 		}
 	}
-	return errors.Join(errs...)
+	if len(notes) > 0 {
+		errs = append(errs, request(st, notes, now))
+	}
+	return len(notes), errors.Join(errs...)
+}
+
+// request records notification.requested for each note, in one
+// transaction.
+func request(st *sqlite.Store, notes []channel.Note, at time.Time) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	for _, n := range notes {
+		if err := channel.Request(tx, n, at); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // note builds the note a claimed row is owed, if it's still owed.
 func note(st *sqlite.Store, now time.Time, look Look, row pending) (channel.Note, bool, error) {
 	if now.Sub(row.due) > Late {
-		return channel.Note{}, false, nil // its waker never ran
+		return channel.Note{}, false, nil // wispd wasn't running when it was due
 	}
 	p, err := status.Get(st, row.paneID)
 	if err != nil || p == nil || !Owed(p.Status) || sqlite.Stamp(p.StatusSince) != row.since || p.TmuxPane == "" {

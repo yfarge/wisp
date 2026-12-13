@@ -103,12 +103,6 @@ func TestInstallHooksIntoEmptySettings(t *testing.T) {
 	}
 }
 
-func TestQueueLine(t *testing.T) {
-	if got := queueLine(nil); got != "" {
-		t.Errorf("empty queue = %q", got)
-	}
-}
-
 func TestInstallHooksInstallsTheSkill(t *testing.T) {
 	configDir := t.TempDir()
 	if did, err := installSkill(configDir); err != nil || did != "installed" {

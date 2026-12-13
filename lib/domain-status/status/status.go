@@ -589,6 +589,28 @@ func Queue(st *sqlite.Store) ([]Entry, error) {
 	return out, nil
 }
 
+// Line renders the queue for the status bar: each session's icon, with
+// how many of its panes wait when more than one, and its name; at most
+// five sessions, then how many more. "" when nothing waits.
+func Line(q []Entry) string {
+	if len(q) == 0 {
+		return ""
+	}
+	var parts []string
+	for i, e := range q {
+		if i == 5 {
+			parts = append(parts, fmt.Sprintf("#[dim]+%d#[default]", len(q)-5))
+			break
+		}
+		icon := Icon(e.Status, e.Reason)
+		if e.Count > 1 {
+			icon += fmt.Sprintf("#[fg=colour245]%d#[default]", e.Count)
+		}
+		parts = append(parts, icon+" "+e.Session)
+	}
+	return strings.Join(parts, "  ") + "  "
+}
+
 // Events lists the most recent changes of a pane's status, newest first:
 // the history of its agent (the open one, else the one that left it last),
 // which a fresh start in the pane begins anew. A setup window shows its

@@ -4,12 +4,20 @@
 <dict>
 	<key>EnvironmentVariables</key>
 	<dict>
+		<key>CLAUDE_CONFIG_DIR</key>
+		<string>/Users/me/.claude-work</string>
 		<key>PATH</key>
 		<string>/usr/bin:/bin</string>
+		<key>WISP_NOTIFIER</key>
+		<string>off</string>
+		<key>WISP_NOTIFIER_APP</key>
+		<string>/Applications/notifier.app</string>
 		<key>WISP_TMUX_SOCKET</key>
 		<string>wisp-test</string>
 		<key>XDG_STATE_HOME</key>
 		<string>/Users/me/state</string>
+		<key>__CFBundleIdentifier</key>
+		<string>com.example.terminal</string>
 	</dict>
 	<key>KeepAlive</key>
 	<dict>

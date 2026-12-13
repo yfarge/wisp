@@ -26,7 +26,7 @@ const maxHookBytes = 1 << 20
 // An envelope of a newer format is a skew: 426, and the hook spools it
 // for a newer wispd. The apply isn't cancelled when the hook gives up
 // waiting: the inbox drops the copy it spools. What follows the answer
-// (the transcript, the icon, the waker) runs once it is sent.
+// (the transcript, the icon) runs once it is sent.
 func (d Deps) hook(w http.ResponseWriter, r *http.Request) {
 	var env wire.HookEnvelope
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHookBytes)).Decode(&env); err != nil {

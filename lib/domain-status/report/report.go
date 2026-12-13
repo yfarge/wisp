@@ -7,7 +7,6 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-session/pane"
-	"wisp/lib/domain-status/notify"
 	"wisp/lib/domain-status/status"
 	taskmembers "wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task"
@@ -17,12 +16,10 @@ import (
 )
 
 // Changed is what a status change did, for the work after its commit: the
-// window whose icon to redraw, and whether a note is owed (start the
-// waker).
+// window whose icon to redraw.
 type Changed struct {
 	Changed bool
 	Window  string
-	Owed    bool
 	// Agent is the pane's agent the change went to; "" when it went to a
 	// setup run, or to none.
 	Agent agent.ID
@@ -30,8 +27,8 @@ type Changed struct {
 
 // Report applies a status change to pane p, whose tags are qids, in one
 // transaction: the CLI's report, for `wisp pane status` and setup's
-// window. It doesn't tag p (Tag). Redraw the icon and start the waker
-// after it (After).
+// window, and the check. It doesn't tag p (Tag). Redraw the icon after
+// it (RefreshIcon).
 func Report(st *sqlite.Store, p tmux.Pane, c status.Change, source, conversationID string, logf Logf) (Changed, error) {
 	if p.WsPane == "" || p.WsSession == "" {
 		return Changed{}, nil
@@ -56,8 +53,8 @@ func Report(st *sqlite.Store, p tmux.Pane, c status.Change, source, conversation
 // one, or than the pane's last status change when it has no agent
 // (lateForPane), applies nothing (agent.StartIn). A setup window's status
 // is its setup run's. A done you watched happen is idle. When it changes
-// the status, it touches the task's worktrees and, when the change asks,
-// schedules the note it owes.
+// the status, it touches the task's worktrees. The note a change owes is
+// scheduled by notify's consumer, from the status.changed it records.
 func change(tx *sql.Tx, p tmux.Pane, c status.Change, source, conversationID string, logf Logf) (Changed, error) {
 	paneID, taskID := pane.ID(p.WsPane), qid.Qid(p.WsSession)
 	if err := pane.RegisterIn(tx, pane.Pane{ID: paneID, SessionID: taskID, TmuxPane: p.ID, Window: p.Window}); err != nil {
@@ -96,11 +93,6 @@ func change(tx *sql.Tx, p tmux.Pane, c status.Change, source, conversationID str
 		at = time.Now()
 	}
 	logf.err("touching task "+p.WsSession, TouchTask(tx, task.ID(p.WsSession), at))
-	if c.Notify && notify.Owed(c.Status) {
-		err := notify.ScheduleIn(tx, paneID)
-		logf.err("scheduling a notification for "+p.WsPane, err)
-		out.Owed = err == nil
-	}
 	return out, nil
 }
 

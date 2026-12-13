@@ -14,6 +14,7 @@ import (
 	"wisp/lib/client/clienttest"
 	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-events/log"
+	gwnotify "wisp/lib/gateway/notify"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
@@ -152,7 +153,112 @@ func TestAProductionBuildIgnoresWISP_TEST_CHORES(t *testing.T) {
 	if opts.ManualChores {
 		t.Error("ManualChores is set in a production build")
 	}
-	if opts.DispatchEvery != time.Second {
-		t.Errorf("DispatchEvery = %v, want 1s", opts.DispatchEvery)
+	if opts.DispatchEvery != time.Second || opts.StatusEvery != 5*time.Second || opts.NotifyEvery != 250*time.Millisecond {
+		t.Errorf("DispatchEvery, StatusEvery, NotifyEvery = %v, %v, %v; want 1s, 5s, 250ms", opts.DispatchEvery, opts.StatusEvery, opts.NotifyEvery)
+	}
+
+	// Nor does it serve the test routes.
+	p := clienttest.Paths(t)
+	start(t, options(t, p))
+	err = client.New(p.Socket, client.WithBuild("b-test")).Do(context.Background(), 5*time.Second, http.MethodPost, "/v1/test/chores/status", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "404") && !strings.Contains(err.Error(), "not_found") {
+		t.Errorf("POST /v1/test/chores/status = %v, want 404", err)
+	}
+}
+
+// wispd's chores run on their own timers: the status check passes once
+// at the start and then every StatusEvery, however often the queue is
+// read; ManualChores turns both off.
+func TestTheStatusChoreRunsOnItsTimerAlone(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		p := clienttest.Paths(t)
+		opts := options(t, p)
+		var mu sync.Mutex
+		passes := 0
+		opts.StatusEvery, opts.NotifyEvery, opts.ManualChores = time.Hour, time.Hour, manual
+		opts.StatusPass = func(context.Context) { mu.Lock(); passes++; mu.Unlock() }
+		opts.NotifyPass = func(context.Context) {}
+		r := start(t, opts)
+		c := client.New(p.Socket, client.WithBuild(opts.Build))
+		for range 20 {
+			var q wire.Queue
+			if err := c.Do(context.Background(), 5*time.Second, http.MethodGet, wire.PathQueue, nil, &q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(5 * tick)
+		r.cancel()
+		if err := r.result(t); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		want := 1
+		if manual {
+			want = 0
+		}
+		if passes != want {
+			t.Errorf("manual %v: %d status passes, want %d", manual, passes, want)
+		}
+		mu.Unlock()
+	}
+}
+
+// A consumer wispd can't place at its start is tried again before the
+// first drain, so the events that drain writes still reach it (7b.16 M1).
+func TestRunRetriesPlacingAConsumerBeforeItsFirstDrain(t *testing.T) {
+	p := clienttest.Paths(t)
+	st, err := sqlite.Open(p.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`CREATE TRIGGER no_place BEFORE INSERT ON event_consumer BEGIN SELECT RAISE(ABORT, 'not now'); END`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	s := openSpool(t, p)
+	if err := s.Put(envelope(t)); err != nil {
+		t.Fatal(err)
+	}
+	h := &handled{}
+	var wrote int64
+	opts := options(t, p)
+	opts.Consumers = []consumer.Consumer{{Name: "test", Types: []string{happened}, Handle: h.handle}}
+	opts.Apply = func(context.Context, []wire.HookEnvelope) error {
+		wrote = appendEvent(t, p.DB)
+		return nil
+	}
+	go func() {
+		time.Sleep(10 * tick)
+		st, err := sqlite.OpenCurrent(p.DB)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer st.Close()
+		if _, err := st.DB.Exec(`DROP TRIGGER no_place`); err != nil {
+			t.Error(err)
+		}
+	}()
+	start(t, opts)
+	if wrote == 0 {
+		t.Fatal("the start drain didn't apply the spooled envelope")
+	}
+	eventually(t, "the event the start drain wrote wasn't handed to the consumer", func() bool { return h.has(wrote) })
+}
+
+// A consumer's name is its place in the log: one renamed is a new consumer,
+// which starts at the end and misses what came before. These are the
+// names wispd's note consumers keep (F24).
+func TestTheNoteConsumersKeepTheirNames(t *testing.T) {
+	opts := Options{Notifier: gwnotify.FromEnv()}
+	var names []string
+	for _, c := range noteConsumers(opts.withDefaults()) {
+		names = append(names, c.Name)
+	}
+	if want := []string{"status/notify", "desktop"}; strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Errorf("names = %q, want %q", names, want)
+	}
+	if got := noteConsumers(Options{}.withDefaults()); len(got) != 0 {
+		t.Errorf("with no notifier: %d consumers, want none", len(got))
 	}
 }
