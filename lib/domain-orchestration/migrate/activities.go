@@ -92,54 +92,37 @@ func sessionOf(key qid.Qid, name string) (string, error) {
 }
 
 // stopOutput is what stop did: stopped the task's session, after
-// switching Clients away from it. stop always gives one, so the steps
+// switching the terminals showing it away (Moved, each with the session it
+// went to). Clients are the terminals an older build's stop switched
+// away, read still for its runs. stop always gives one, so the steps
 // after it can tell "stopped nothing" from "no output".
 type stopOutput struct {
-	Stopped bool     `json:"stopped"`
-	Clients []string `json:"clients,omitempty"`
+	Stopped bool            `json:"stopped"`
+	Clients []string        `json:"clients,omitempty"`
+	Moved   []session.Moved `json:"moved,omitempty"`
 }
 
 // stopped reports whether stop stopped the task's session, and the
-// terminals to switch back to it: those wisp migrate switched away
-// (Input.Clients), and those stop did. A stop a probe found done has no
-// output: it was cut short, and is taken to have stopped the session
-// only when the session ran when the run started (Input.SessionRan), so
-// a run never starts a session that wasn't running.
-func stopped(c activity.Call, in Input) (bool, []string, error) {
+// terminals to switch back to it: those an older wisp migrate or stop
+// switched away (Input.Clients, stopOutput.Clients), and those stop
+// moved. A stop a probe found done has no output: it was cut short, and
+// is taken to have stopped the session only when the session ran when
+// the run started (Input.SessionRan), so a run never starts a session
+// that wasn't running.
+func stopped(c activity.Call, in Input) (bool, []string, []session.Moved, error) {
 	out, ok, err := outputOf[stopOutput](c, "stop")
 	if err != nil {
-		return false, nil, err
+		return false, nil, nil, err
 	}
-	return out.Stopped || !ok && in.SessionRan, append(slices.Clone(in.Clients), out.Clients...), nil
-}
-
-// warnOr returns err when it is the policy's (check.Refused): a Steps
-// switch fails only so (Steps.SwitchAway). Any other error, such as a
-// terminal closed since, it prints on out as a warning, and returns
-// nil.
-func warnOr(out io.Writer, err error, format string, a ...any) error {
-	if err == nil || check.Refused(err) {
-		return err
-	}
-	fmt.Fprintf(out, "wisp: "+format+": %v\n", append(a, err)...)
-	return nil
-}
-
-// switchBack switches each of clients to session (Steps.SwitchBack), one
-// at a time, so one that can't switch, a warning, leaves the others.
-func switchBack(ctx context.Context, s Steps, out io.Writer, clients []string, session string) error {
-	for _, client := range clients {
-		if err := warnOr(out, s.SwitchBack(ctx, []string{client}, session), "couldn't switch %s to %s", client, session); err != nil {
-			return err
-		}
-	}
-	return nil
+	return out.Stopped || !ok && in.SessionRan, append(slices.Clone(in.Clients), out.Clients...), out.Moved, nil
 }
 
 // comeBack starts the task's session again when stopped says stop
-// stopped it and it isn't running (Steps.ResumeSession), and switches
-// clients to it once it runs (switchBack).
-func comeBack(ctx context.Context, s Steps, out io.Writer, in Input, wasStopped bool, clients []string) error {
+// stopped it and it isn't running (steps.ResumeSession), and switches the
+// terminals back to it once it runs: those stop moved, each still where
+// it went (session.SwitchBack), and an older build's clients
+// (switchClients). A terminal it can't switch is a warning.
+func comeBack(ctx context.Context, s steps, out io.Writer, in Input, wasStopped bool, clients []string, moved []session.Moved) error {
 	key := in.TaskID.Qid()
 	name, err := session.FindTagged(key)
 	if err != nil {
@@ -156,19 +139,29 @@ func comeBack(ctx context.Context, s Steps, out io.Writer, in Input, wasStopped 
 	if name == "" {
 		return nil
 	}
-	return switchBack(ctx, s, out, clients, name)
+	if len(moved) > 0 {
+		if err := session.SwitchBack(ctx, key, moved, name); check.Refused(err) {
+			return err
+		} else if err != nil {
+			fmt.Fprintf(out, "wisp: warning: switching the terminals back to %s: %v\n", name, err)
+		}
+	}
+	return switchClients(ctx, in.TaskID, clients, name)
 }
 
-// stop ends the task's running session before its folder moves: it
-// snapshots it (Steps.CaptureSnapshot), switches the terminals on it
-// away (Steps.SwitchAway; one that can't switch is a warning) and stops
-// it (session.Stop). A task whose session isn't running is left; one
-// whose name an untagged session has is a conflict (sessionOf). Its
-// probe: the session isn't running; but a caller the policy refuses, or
-// an untagged session of the task's name, means it stopped nothing. Its
-// undo starts the session again where it was, and switches the terminals
-// back (comeBack).
-func stop(c Config, s Steps) activity.Def {
+// stop ends the task's running session before its folder moves. First it
+// checks again that the session is ready to stop (readySession: no agent
+// in it mid-turn or waiting on you; a session of its name with no tag is
+// tagged), so a run resumed meets the check wisp migrate makes. Then it
+// snapshots it (steps.CaptureSnapshot), switches every terminal showing it
+// to its last session, or the next, and stops it
+// (session.SwitchAwayAndStop, which switches them back when it won't
+// stop). A task whose session isn't running is left; one whose name an
+// untagged session has is a conflict (sessionOf). Its probe: the session
+// isn't running; but a caller the policy refuses, or an untagged session
+// of the task's name, means it stopped nothing. Its undo starts the
+// session again where it was, and switches the terminals back (comeBack).
+func stop(d Deps, s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, call activity.Call) (any, error) {
@@ -176,8 +169,11 @@ func stop(c Config, s Steps) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			_, ws, err := placeOf(c, c.Store.DB, in)
+			_, ws, err := placeOf(d.Config, d.Store.DB, in)
 			if err != nil {
+				return nil, err
+			}
+			if _, err := readySession(d.Store, ws[0]); err != nil {
 				return nil, err
 			}
 			key := in.TaskID.Qid()
@@ -188,23 +184,11 @@ func stop(c Config, s Steps) activity.Def {
 			if err := s.CaptureSnapshot(ctx, in.TaskID); err != nil {
 				return nil, err
 			}
-			out := stopOutput{Stopped: true}
-			// failed switches back the terminals switched away so far.
-			failed := func(err error) (any, error) {
-				return nil, errors.Join(err, switchBack(ctx, s, call.Out, out.Clients, name))
+			moved, err := session.SwitchAwayAndStop(ctx, key, name)
+			if err != nil {
+				return nil, err
 			}
-			for _, client := range s.ClientsOn(name) {
-				// One that can't switch away is a warning; it was on the
-				// session, so it goes back to it.
-				if err := warnOr(call.Out, s.SwitchAway(ctx, client), "couldn't switch %s away from %s", client, name); err != nil {
-					return failed(err)
-				}
-				out.Clients = append(out.Clients, client)
-			}
-			if err := session.Stop(ctx, key); err != nil {
-				return failed(err)
-			}
-			return out, nil
+			return stopOutput{Stopped: true, Moved: moved}, nil
 		},
 		Probe: func(ctx context.Context, call activity.Call) (probe.Outcome, error) {
 			in, err := begin(ctx, call)
@@ -215,7 +199,7 @@ func stop(c Config, s Steps) activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			_, ws, err := placeOf(c, c.Store.DB, in)
+			_, ws, err := placeOf(d.Config, d.Store.DB, in)
 			if err != nil {
 				return probe.Unknown, err
 			}
@@ -235,11 +219,11 @@ func stop(c Config, s Steps) activity.Def {
 			if err != nil {
 				return err
 			}
-			wasStopped, clients, err := stopped(call, in)
+			wasStopped, clients, moved, err := stopped(call, in)
 			if err != nil {
 				return err
 			}
-			return comeBack(ctx, s, call.Out, in, wasStopped, clients)
+			return comeBack(ctx, s, call.Out, in, wasStopped, clients, moved)
 		},
 	}
 }
@@ -261,7 +245,7 @@ type moveOutput struct {
 // moves the folder back, tells git (worktree.Repair), and removes the
 // task folder a lone worktree's move made, once empty. A folder back
 // already is told to git still, as git may have it at the new place.
-func move(c Config) activity.Def {
+func move(d Deps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, call activity.Call) (any, error) {
@@ -269,7 +253,7 @@ func move(c Config) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			p, ws, err := placeOf(c, c.Store.DB, in)
+			p, ws, err := placeOf(d.Config, d.Store.DB, in)
 			if err != nil {
 				return nil, err
 			}
@@ -282,9 +266,12 @@ func move(c Config) activity.Def {
 			}
 			moved, err := task.MoveFolder(ctx, check.Migrate, in.TaskID, p.From, p.To)
 			if err != nil {
+				if p.Folder != p.To {
+					_ = os.Remove(p.Folder) // made for the move; only when empty
+				}
 				return nil, otherDisk(err)
 			}
-			if moved && p.Lone && paths.Inside(filepath.Dir(p.From), c.OldRoot) {
+			if moved && p.Lone && paths.Inside(filepath.Dir(p.From), d.Config.Worktree.OldRoot) {
 				_ = os.Remove(filepath.Dir(p.From)) // only when empty
 			}
 			return moveOutput{Moved: moved}, nil
@@ -294,7 +281,7 @@ func move(c Config) activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			p, ws, err := placeOf(c, c.Store.DB, in)
+			p, ws, err := placeOf(d.Config, d.Store.DB, in)
 			if err != nil {
 				return probe.Unknown, err
 			}
@@ -330,7 +317,7 @@ func move(c Config) activity.Def {
 			if err != nil || ok && !out.Moved {
 				return err
 			}
-			p, ws, err := placeOf(c, c.Store.DB, in)
+			p, ws, err := placeOf(d.Config, d.Store.DB, in)
 			if err != nil {
 				return err
 			}
@@ -372,7 +359,7 @@ func move(c Config) activity.Def {
 // repair tells git where each of the task's worktrees is now
 // (worktree.Repair). Its probe: git has each at its new place
 // (worktree.LinkedAt). It has no undo: move's undo tells git again.
-func repair(c Config) activity.Def {
+func repair(d Deps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, call activity.Call) (any, error) {
@@ -380,7 +367,7 @@ func repair(c Config) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			p, ws, err := placeOf(c, c.Store.DB, in)
+			p, ws, err := placeOf(d.Config, d.Store.DB, in)
 			if err != nil {
 				return nil, err
 			}
@@ -396,7 +383,7 @@ func repair(c Config) activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			p, ws, err := placeOf(c, c.Store.DB, in)
+			p, ws, err := placeOf(d.Config, d.Store.DB, in)
 			if err != nil {
 				return probe.Unknown, err
 			}
@@ -421,10 +408,10 @@ func repair(c Config) activity.Def {
 }
 
 // links links Claude's folders for the task's conversations to its new
-// place (Steps.LinkConversations), before the records forget the old
+// place (steps.LinkConversations), before the records forget the old
 // one. Unchecked and best effort: a link already there stays, so it is
 // safe to run again, and a failure is a warning.
-func links(c Config, s Steps) activity.Def {
+func links(d Deps, s steps) activity.Def {
 	return activity.Def{
 		Kind:       activity.Unchecked,
 		BestEffort: true,
@@ -433,7 +420,7 @@ func links(c Config, s Steps) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			p, _, err := placeOf(c, c.Store.DB, in)
+			p, _, err := placeOf(d.Config, d.Store.DB, in)
 			if err != nil {
 				return nil, err
 			}
@@ -449,7 +436,7 @@ func links(c Config, s Steps) activity.Def {
 // agents' resume folders (agent.MoveResumeDirsIn), with the migrated
 // event. An agent's folder moves as its pane's window says: the snapshot
 // tells which panes are in agent windows.
-func records(c Config) activity.Def {
+func records(d Deps) activity.Def {
 	return activity.Def{
 		Kind: activity.Local,
 		Do: func(ctx context.Context, call activity.Call) (any, error) {
@@ -457,12 +444,12 @@ func records(c Config) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			p, ws, err := placeOf(c, call.Tx, in)
+			p, ws, err := placeOf(d.Config, call.Tx, in)
 			if err != nil {
 				return nil, err
 			}
 			key := in.TaskID.Qid()
-			m := task.Move{Name: in.Name, From: p.From, To: p.To, Folder: p.Folder, AgentWindow: c.AgentWindow}
+			m := task.Move{Name: in.Name, From: p.From, To: p.To, Folder: p.Folder, AgentWindow: d.Config.agentWindow}
 			if p.Lone {
 				m.Repo = p.Repo
 			}
@@ -489,8 +476,8 @@ func records(c Config) activity.Def {
 
 // folderOf is the task's folder, as its records say: after the pivot,
 // its new one.
-func folderOf(c Config, in Input) (string, error) {
-	t, err := task.GetTask(c.Store, in.TaskID)
+func folderOf(d Deps, in Input) (string, error) {
+	t, err := task.GetTask(d.Store, in.TaskID)
 	if err != nil {
 		return "", err
 	}
@@ -498,8 +485,8 @@ func folderOf(c Config, in Input) (string, error) {
 }
 
 // settings writes the task's settings in its new folder
-// (Steps.Settings). Its probe: the settings file is there.
-func settings(c Config, s Steps) activity.Def {
+// (steps.Settings). Its probe: the settings file is there.
+func settings(d Deps, s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, call activity.Call) (any, error) {
@@ -507,7 +494,7 @@ func settings(c Config, s Steps) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			folder, err := folderOf(c, in)
+			folder, err := folderOf(d, in)
 			if err != nil {
 				return nil, err
 			}
@@ -518,7 +505,7 @@ func settings(c Config, s Steps) activity.Def {
 			if err != nil {
 				return probe.Unknown, err
 			}
-			folder, err := folderOf(c, in)
+			folder, err := folderOf(d, in)
 			if err != nil {
 				return probe.Unknown, err
 			}
@@ -535,9 +522,9 @@ func settings(c Config, s Steps) activity.Def {
 }
 
 // rebuild starts the task's session again at its new place, when stop
-// stopped it (Steps.ResumeSession), and switches the terminals back to
+// stopped it (steps.ResumeSession), and switches the terminals back to
 // it (comeBack). Its probe: the session runs.
-func rebuild(s Steps) activity.Def {
+func rebuild(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, call activity.Call) (any, error) {
@@ -545,11 +532,11 @@ func rebuild(s Steps) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			wasStopped, clients, err := stopped(call, in)
+			wasStopped, clients, moved, err := stopped(call, in)
 			if err != nil {
 				return nil, err
 			}
-			return nil, comeBack(ctx, s, call.Out, in, wasStopped, clients)
+			return nil, comeBack(ctx, s, call.Out, in, wasStopped, clients, moved)
 		},
 		Probe: func(_ context.Context, call activity.Call) (probe.Outcome, error) {
 			in, err := inputOf(call)

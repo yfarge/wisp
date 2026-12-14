@@ -12,6 +12,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/paths"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-worktree/worktree"
 )
@@ -45,30 +46,30 @@ func Worktree(ctx context.Context, taskID qid.Qid, w worktree.Worktree, name, tr
 		}
 	}
 	if !force {
-		if err := worktree.RefuseUnsaved(w.Path, name, allowUnpushed); err != nil {
+		if err := worktree.RefuseUnsaved(ctx, w.Path, name, allowUnpushed); err != nil {
 			return "", err
 		}
 	}
 	root := filepath.Dir(trashDir)
 	if worktree.Exists(w.Path) && paths.Inside(w.Path, root) {
-		entry, err := Trash(w.Path, trashDir, Label(w), now)
+		entry, err := Trash(ctx, w.Path, trashDir, Label(w), now)
 		if err == nil {
 			return entry, nil
 		}
-		fmt.Fprintf(os.Stderr, "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", w.Path, err)
+		fmt.Fprintf(stdio.Stderr(ctx), "wisp: warning: couldn't move %s to the trash (%v); removing it here\n", w.Path, err)
 	}
 	if worktree.IsWorktree(w.Path) {
-		if err := worktree.Remove(w.Path); err != nil {
+		if err := worktree.Remove(ctx, w.Path); err != nil {
 			return "", errs.New(errs.Internal, "failed to remove worktree: %w", err)
 		}
 	}
 	if worktree.Exists(w.Path) {
 		if paths.Inside(w.Path, root) {
 			if err := os.RemoveAll(w.Path); err != nil {
-				fmt.Fprintf(os.Stderr, "wisp: warning: removing %s: %v\n", w.Path, err)
+				fmt.Fprintf(stdio.Stderr(ctx), "wisp: warning: removing %s: %v\n", w.Path, err)
 			}
 		} else {
-			fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", w.Path, root)
+			fmt.Fprintf(stdio.Stderr(ctx), "wisp: left %s in place: it's outside %s\n", w.Path, root)
 		}
 	}
 	return "", nil
@@ -99,6 +100,16 @@ func EntriesOf(trashDir string, w worktree.Worktree) []string {
 	return out
 }
 
+// PurgeCommand is wisp's _purge, which empties the trash, at background
+// priority (taskpolicy -b, on macOS, when lookPath finds it), so the
+// deletion doesn't slow down what you're doing.
+func PurgeCommand(exe string, lookPath func(string) (string, error)) []string {
+	if tp, err := lookPath("taskpolicy"); err == nil {
+		return []string{tp, "-b", exe, "_purge"}
+	}
+	return []string{exe, "_purge"}
+}
+
 // StartPurge calls start, which starts a purge of the trashes dirs
 // (Purge), when any of them holds an entry, and gives its error. An empty
 // trash, or none, starts nothing.
@@ -109,4 +120,24 @@ func StartPurge(dirs []string, start func() error) error {
 		}
 	}
 	return nil
+}
+
+// Dirs are the trashes wisp moves worktrees into, and the purge empties:
+// the tasks folder's, and the old root's when there is one, where a
+// worktree not yet migrated is trashed.
+func Dirs(tasksDir, oldRoot string) []string {
+	dirs := []string{filepath.Join(tasksDir, ".trash")}
+	if oldRoot != "" {
+		dirs = append(dirs, filepath.Join(oldRoot, ".trash"))
+	}
+	return dirs
+}
+
+// DirFor is the trash path is moved into: the one in its own root, so the
+// move is a rename on the same disk.
+func DirFor(tasksDir, oldRoot, path string) string {
+	if paths.Inside(path, oldRoot) && !paths.Inside(path, tasksDir) {
+		return filepath.Join(oldRoot, ".trash")
+	}
+	return filepath.Join(tasksDir, ".trash")
 }

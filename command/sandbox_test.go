@@ -19,9 +19,7 @@ import (
 	"time"
 
 	"wisp/lib/client"
-	"wisp/lib/common/errs"
 	"wisp/lib/common/testenv"
-	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/sqlite"
 )
@@ -48,11 +46,7 @@ func TestMain(m *testing.M) {
 	// and WISP_STATE_DIR could name the developer's state folder, with its
 	// wispd.sock and wisp.db. Tests that want any of these set them
 	// themselves.
-	for _, name := range []string{"CLAUDECODE", "AI_AGENT", "WISP_AGENT", "CLAUDE_ENV_FILE", "TMUX", "TMUX_PANE", "XDG_STATE_HOME", "WISP_STATE_DIR"} {
-		if err := os.Unsetenv(name); err != nil {
-			panic(err)
-		}
-	}
+	testenv.UnsetShellVars()
 	// A wispd that can't start waits 30 s before it exits; the test build
 	// of wisp reads this instead, so tests of one don't wait.
 	if err := os.Setenv("WISP_FAILED_START_WAIT", "0s"); err != nil {
@@ -83,12 +77,6 @@ func TestMain(m *testing.M) {
 	}
 	if err := os.Setenv("PATH", noLaunchd+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		panic(err)
-	}
-	// os.Executable is this test binary: a test that reached runInChild
-	// would run it again as `wisp _run`. A test that wants a child stubs
-	// resumeInChild itself.
-	resumeInChild = func(r run.Run) error {
-		return errs.New(errs.Internal, "test: resumeInChild would run the test binary as wisp _run %s", r.DisplayID)
 	}
 	code := testenv.Run(m)
 	os.RemoveAll(sockDir)
@@ -277,6 +265,9 @@ func (s *sandbox) try(dir, name string, args ...string) (string, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = s.env
+	if name == s.bin {
+		cmd.Env = slices.Concat(s.env, forbidStoreFor(args))
+	}
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
@@ -355,6 +346,17 @@ func (s *sandbox) wispdFailsToStart() {
 	s.write("state/wisp/logs/wispd.log", string(out))
 }
 
+// forbidStoreFor is what a wisp command with args runs with besides the
+// sandbox's environment: WISP_FORBID_STORE=1 for the commands that run
+// through wispd (wisp add, remove, archive, rename and migrate) and those that ask it (wisp about, done and title), so every test of
+// one shows it never opened the store itself.
+func forbidStoreFor(args []string) []string {
+	if len(args) > 0 && slices.Contains([]string{"add", "remove", "archive", "rename", "migrate", "about", "done", "title"}, args[0]) {
+		return []string{"WISP_FORBID_STORE=1"}
+	}
+	return nil
+}
+
 // socket is the sandbox's wispd's socket.
 func (s *sandbox) socket() string { return s.path("state/wisp/wispd.sock") }
 
@@ -377,7 +379,7 @@ func (s *sandbox) wispSplit(name, dir string, env []string, stdin string, args .
 	cmd.WaitDelay = time.Second
 	cmd.Dir = dir
 	// exec uses the last of two values for one name, so env overrides.
-	cmd.Env = slices.Concat(s.env, s.cliEnv, env)
+	cmd.Env = slices.Concat(s.env, forbidStoreFor(args), s.cliEnv, env)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errOut
@@ -414,6 +416,7 @@ func (s *sandbox) repo(name string) string {
 // attach attaches a client to the server, as a terminal would.
 func (s *sandbox) attach(session string) {
 	s.t.Helper()
+	before := s.clientCount()
 	// BSD script takes the command after the log file; util-linux's takes it
 	// as one -c string.
 	cmd := exec.Command("script", "-q", "/dev/null", "tmux", "-L", s.sock, "attach", "-t", "="+session)
@@ -431,10 +434,13 @@ func (s *sandbox) attach(session string) {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() }) // teardown: the process may be gone already
-	s.waitFor("a client attached", func() bool {
-		out, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients")
-		return out != ""
-	})
+	s.waitFor("a client attached", func() bool { return s.clientCount() > before })
+}
+
+// clientCount is how many terminals are attached to the sandbox's tmux.
+func (s *sandbox) clientCount() int {
+	out, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients", "-F", "#{client_name}")
+	return len(strings.Fields(out))
 }
 
 // pane is the pane of a session's window with this name.
@@ -487,8 +493,21 @@ func (s *sandbox) asAgentOutlivingItsPane(pane, dir string, env []string, args .
 
 func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...string) (string, error) {
 	s.t.Helper()
+	return s.agentStart(pane, dir, env, nohup, args...)()
+}
+
+// asAgentStarting is asAgentIn that doesn't wait: it gives the wait,
+// for a command that ends only once the test has done something, such
+// as start the next wispd.
+func (s *sandbox) asAgentStarting(pane, dir string, env []string, args ...string) func() (string, error) {
+	s.t.Helper()
+	return s.agentStart(pane, dir, env, false, args...)
+}
+
+func (s *sandbox) agentStart(pane, dir string, env []string, nohup bool, args ...string) func() (string, error) {
+	s.t.Helper()
 	s.startWispd()
-	words := []string{"env", agentEnv}
+	words := slices.Concat([]string{"env", agentEnv}, forbidStoreFor(args))
 	for _, w := range slices.Concat(env, []string{s.bin}, args) {
 		words = append(words, shellQuote(w))
 	}
@@ -496,7 +515,7 @@ func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...s
 	if dir != "" {
 		command = "cd " + shellQuote(dir) + " && " + command
 	}
-	return s.runTyped(pane, command, nohup, fmt.Sprint("wisp ", args))
+	return s.startTyped(pane, command, nohup, fmt.Sprint("wisp ", args))
 }
 
 // runTyped types command, a shell command line, into pane, to run in the
@@ -504,6 +523,12 @@ func (s *sandbox) agentRun(pane, dir string, env []string, nohup bool, args ...s
 // it in a failure. It doesn't start wispd: its callers do, when they want
 // it.
 func (s *sandbox) runTyped(pane, command string, nohup bool, what string) (string, error) {
+	s.t.Helper()
+	return s.startTyped(pane, command, nohup, what)()
+}
+
+// startTyped is runTyped that gives the wait rather than waiting.
+func (s *sandbox) startTyped(pane, command string, nohup bool, what string) func() (string, error) {
 	s.t.Helper()
 	n := agentRuns.Add(1)
 	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
@@ -516,6 +541,14 @@ func (s *sandbox) runTyped(pane, command string, nohup bool, what string) (strin
 	}
 	s.tmux("send-keys", "-t", pane, "-l", run)
 	s.tmux("send-keys", "-t", pane, "Enter")
+	return func() (string, error) {
+		s.t.Helper()
+		return s.waitTyped(pane, channel, outFile, codeFile, what)
+	}
+}
+
+func (s *sandbox) waitTyped(pane, channel, outFile, codeFile, what string) (string, error) {
+	s.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	wait := exec.CommandContext(ctx, "tmux", "-L", s.sock, "wait-for", channel)

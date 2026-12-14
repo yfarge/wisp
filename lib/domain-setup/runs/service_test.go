@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"wisp/lib/common/actor"
@@ -281,5 +282,41 @@ func TestTeardownRunsItsCommandsInItsFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.ws.Path, "never")); !os.IsNotExist(err) {
 		t.Errorf("a command after the failure ran: %v", err)
+	}
+}
+
+// RunRenameHooks runs the after-worktree-rename commands in the worktree,
+// renamed, with WISP_OLD_NAME, and no terminal input. One that fails is a
+// warning on out, naming the worktree by its new name, as wisp rename has
+// always said it; the rename is done. It checks task/rename on the task:
+// with no caller, and for an agent outside its sub tasks, it runs nothing.
+func TestRunRenameHooksWarnsOfAHookThatFails(t *testing.T) {
+	f := newFixture(t)
+	hooks := teardownOf(f.ws, `printf '%s %s ' "$WISP_OLD_NAME" "$WISP_NAME" > hooked; cat >> hooked`, "exit 3", "touch never")
+	hooks.Env.Name = "feat-2"
+	var out strings.Builder
+	if err := RunRenameHooks(asUser, hooks, "feat", "feat-2", &out); err != nil {
+		t.Fatalf("RunRenameHooks = %v, want a failed hook only warned of", err)
+	}
+	if want := "wisp: warning: backend/feat-2: after-worktree-rename command failed (exit 3): exit status 3\n"; out.String() != want {
+		t.Errorf("RunRenameHooks said %q, want %q", out.String(), want)
+	}
+	if b, err := os.ReadFile(filepath.Join(f.ws.Path, "hooked")); err != nil || string(b) != "feat feat-2 " {
+		t.Errorf("the hook wrote %q, %v; want the old name, the new, and nothing read", b, err)
+	}
+	if exists(filepath.Join(f.ws.Path, "never")) {
+		t.Error("a hook after the failure ran")
+	}
+
+	touch := teardownOf(f.ws, "touch refused")
+	if err := RunRenameHooks(context.Background(), touch, "feat", "feat-2", &out); !errors.Is(err, check.ErrNoCaller) {
+		t.Errorf("RunRenameHooks with no caller = %v, want ErrNoCaller", err)
+	}
+	// The agent's scope holds the task, but not as a sub task of its own.
+	if err := RunRenameHooks(agentOf(f.ws), touch, "feat", "feat-2", &out); err == nil {
+		t.Error("RunRenameHooks for an agent of the task itself = nil, want refused")
+	}
+	if exists(filepath.Join(f.ws.Path, "refused")) {
+		t.Error("a refused RunRenameHooks ran its hook")
 	}
 }

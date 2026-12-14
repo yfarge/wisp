@@ -1,7 +1,7 @@
 package command
 
 import (
-	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -13,19 +13,20 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
-	"wisp/lib/domain-agent/agent"
-	agentcaller "wisp/lib/domain-agent/caller"
-	"wisp/lib/domain-session/pane"
-	"wisp/lib/wire"
+	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/domain-platform-workflow/lock"
+	"wisp/lib/domain-platform-workflow/run"
 )
 
-// These run test/steps, the workflow a test build of wisp has (see
-// workflow_test_wisptest.go): `wisp _test-run <task> <dir>` writes
-// <dir>/step1 to step4, each holding who ran it and WISP_TEST_TOKEN; its
-// pivot is step3. WISP_FAIL_ACTIVITY=test/steps/step2=pause stops it
-// after step2's file is written, until the test removes the pause file.
-// A test signals only the wisp it started, by its own pid.
+// These run test/steps, the workflow a test build of wispd has (see
+// apps/wispd's workflows_wisptest.go): `wisp _test-run <task> <dir>`
+// has wispd run it, writing <dir>/step1 to step4, each holding who ran
+// it and WISP_TEST_TOKEN; its pivot is step3.
+// WISP_FAIL_ACTIVITY=test/steps/step2=pause stops it after step2's file
+// is written, until the test removes the pause file. A test signals only
+// the wisp it started, by its own pid.
 
 // pauseAt is the failpoint that pauses test/steps after this step.
 func pauseAt(step string) string { return "WISP_FAIL_ACTIVITY=test/steps/" + step + "=pause" }
@@ -85,7 +86,7 @@ func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, ar
 	w := &runningWisp{s: s, exited: make(chan struct{})}
 	w.cmd = exec.Command(s.bin, args...)
 	w.cmd.Dir = dir
-	w.cmd.Env = slices.Concat(s.env, s.cliEnv, env)
+	w.cmd.Env = slices.Concat(s.env, forbidStoreFor(args), s.cliEnv, env)
 	w.cmd.Stdout, w.cmd.Stderr = w, w
 	w.cmd.SysProcAttr = attr
 	if err := w.cmd.Start(); err != nil {
@@ -218,297 +219,172 @@ func wantSteps(t *testing.T, dir string, want ...string) {
 	}
 }
 
-// killedAtStep2 starts test/steps on task K with env, pauses it after
-// step2, and kills it: the run is interrupted. It gives the run's dir.
-func killedAtStep2(t *testing.T, s *sandbox, env ...string) string {
+// cutShortAtStep2 stores a test/steps run of the user's on task K,
+// writing its files in dir, as a process that stopped after step2 left
+// it: step1 and step2 done, their files written, owned by a process that
+// no longer runs, holding its lock. The sandbox's wispd, already running,
+// leaves it as it is. It gives the run.
+func cutShortAtStep2(t *testing.T, s *sandbox, dir string) run.Run {
 	t.Helper()
-	dir := s.path("one")
-	w := s.start(append(env, pauseAt("step2")), "_test-run", "K", dir)
-	s.waitForPause()
-	w.signal(syscall.SIGKILL)
-	if _, code := w.wait(); code != -1 {
-		t.Fatalf("the killed wisp exited %d", code)
-	}
-	s.removePauses()
-	// wisp add's own runs may be there too: the killed one is K's.
-	if got := s.query("SELECT state FROM workflow_run WHERE task = 'K'"); got != "running" {
-		t.Fatalf("the killed run is %q, want running", got)
-	}
-	return dir
+	s.startWispd()
+	return s.storeSteps(dir, "test:K", "K", stoppedOwner())
 }
 
-func TestCtrlCBeforeThePivotUndoes(t *testing.T) {
-	s := newSandbox(t, "")
-	dir := s.path("one")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir)
-	pause := s.waitForPause()
-	w.signal(os.Interrupt)
-	w.waitForLine("wisp: cancelling: finishing step2, then undoing")
-	os.Remove(pause)
-	out, code := w.wait()
-	if code != 1 || !strings.Contains(out, "wisp: cancelled: test/steps of K undone\n") {
-		t.Errorf("exit %d, want 1 saying it was cancelled:\n%s", code, out)
+// stoppedOwner is a process that has stopped: this test's pid, at a start
+// time it never had.
+func stoppedOwner() run.Owner {
+	return run.Owner{PID: os.Getpid(), Started: "Thu Jan  1 00:00:00 1970"}
+}
+
+// olderBuilds is what storeSteps writes in the files of the steps it
+// stores done: no step of test/steps writes it, so a step done again
+// shows.
+const olderBuilds = "written by the older build\n"
+
+// storeSteps stores a test/steps run of the user's on lock key key, its
+// task id, named task, with step1 and step2 done and their files written
+// in dir (olderBuilds), as owner left it, owner zero for none. Its
+// environment is the sandbox's with WISP_TEST_MARK=stored. It holds its
+// lock.
+func (s *sandbox) storeSteps(dir, key, task string, owner run.Owner) run.Run {
+	s.t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		s.t.Fatal(err)
 	}
-	wantSteps(t, dir)
-	if got := s.query("SELECT state FROM workflow_run"); got != "cancelled" {
-		t.Errorf("the run is %q, want cancelled", got)
+	now := time.Now()
+	id := qid.NewOf[qid.Run](now)
+	r := run.Run{
+		ID: id, DisplayID: id.DisplayID(), Workflow: "test/steps", Version: 1, TaskID: qid.Qid(key), Task: task,
+		Caller: actor.Actor{Kind: actor.User}, Env: append(slices.Clone(s.env), "WISP_TEST_MARK=stored"), State: run.Running, Pivot: 3, Owner: owner, Epoch: 1,
+		StartedAt: now, UpdatedAt: now,
+	}
+	for i, name := range steps {
+		file := filepath.Join(dir, name)
+		args, err := json.Marshal(map[string]string{"file": file})
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		a := activity.Row{Seq: i + 1, Name: name, Kind: activity.Checked, Args: args, State: activity.Pending}
+		if i < 2 {
+			a.State, a.Attempts, a.StartedAt, a.FinishedAt = activity.Done, 1, now, now
+			if err := os.WriteFile(file, []byte(olderBuilds), 0o600); err != nil {
+				s.t.Fatal(err)
+			}
+		}
+		r.Activities = append(r.Activities, a)
+	}
+	st := s.store()
+	defer st.Close()
+	tx, err := st.DB.Begin()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := run.Insert(tx, r); err != nil {
+		s.t.Fatal(err)
+	}
+	if _, err := lock.Take(tx, key, id.Qid()); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		s.t.Fatal(err)
+	}
+	return r
+}
+
+// A run an older build left goes on in wispd: an older build handed a
+// run off to its `wisp _run`, releasing it first, and this build has no
+// such command, an unknown command (exits.golden's "unknown command"), so
+// the run is left released, with no owner. wispd finishes it as it starts
+// next, as its stored caller, doing again nothing that was done.
+func TestARunAnOlderBuildLeftIsFinishedByWispdAsItStarts(t *testing.T) {
+	s := newSandbox(t, "")
+	s.startWispd()
+	dir := s.path("one")
+	s.storeSteps(dir, "test:K", "K", run.Owner{}) // released by an older build's hand-off
+	if got := s.query("SELECT state, owner_pid IS NULL FROM workflow_run"); got != "running|1" {
+		t.Fatalf("the run is %q, want it left released", got)
+	}
+	s.restartWispd()
+	s.waitFor("the next wispd to finish the run", func() bool { return s.query("SELECT state FROM workflow_run") == "completed" })
+	finishedAsStored(t, dir)
+}
+
+// finishedAsStored fails unless the steps in dir were finished as
+// storeSteps stored their run: step1 and step2 as the older build left
+// them, not done again, and step3 and step4 written as the user, with
+// the run's stored environment.
+func finishedAsStored(t *testing.T, dir string) {
+	t.Helper()
+	got := stepFiles(dir)
+	for _, step := range []string{"step1", "step2"} {
+		if got[step] != strings.TrimSuffix(olderBuilds, "\n") {
+			t.Errorf("%s holds %q, want it as the older build left it: done, so not done again", step, got[step])
+		}
+	}
+	for _, step := range []string{"step3", "step4"} {
+		if !strings.HasPrefix(got[step], "caller=user ") || !strings.HasSuffix(got[step], " mark=stored") {
+			t.Errorf("%s holds %q, want it written as the user with the run's stored WISP_TEST_MARK", step, got[step])
+		}
 	}
 }
 
-func TestCtrlCAfterThePivotFinishes(t *testing.T) {
+// With wispd running, a run an older build's command left as that
+// command stopped holds its task until a start meets it: wispd then
+// finishes it, as its stored caller, and the start is told the task is
+// busy, as wisp add, remove, archive, rename and migrate are.
+func TestAStartThatMeetsAnOlderBuildsRunHasWispdFinishIt(t *testing.T) {
 	s := newSandbox(t, "")
-	dir := s.path("one")
-	w := s.start([]string{pauseAt("step3")}, "_test-run", "K", dir)
-	pause := s.waitForPause()
-	w.signal(os.Interrupt)
-	w.waitForLine("wisp: past the point of no return; finishing")
-	os.Remove(pause)
-	if out, code := w.wait(); code != 0 {
-		t.Errorf("exit %d, want 0:\n%s", code, out)
-	}
-	wantSteps(t, dir, steps...)
-	if got := s.query("SELECT state FROM workflow_run"); got != "completed" {
-		t.Errorf("the run is %q, want completed", got)
-	}
-}
-
-func TestASecondCtrlCParks(t *testing.T) {
-	s := newSandbox(t, "")
-	dir := s.path("one")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir)
-	pause := s.waitForPause()
-	w.signal(os.Interrupt)
-	w.waitForLine("wisp: cancelling: finishing step2, then undoing")
-	w.signal(os.Interrupt)
-	id := s.query("SELECT display_id FROM workflow_run")
-	w.waitForLine("wisp: stopping after step2; wisp workflow resume " + id + " goes on, wisp workflow cancel " + id + " undoes it")
-	os.Remove(pause)
-	out, code := w.wait()
-	want := "wisp: K: test/steps parked at step3: stopped by Ctrl-C; wisp workflow show " + id + "\n"
-	if code != 1 || !strings.HasSuffix(out, want) {
-		t.Errorf("exit %d, want 1 ending %q:\n%s", code, want, out)
-	}
-	if got := s.query("SELECT state, reason, owner_pid IS NULL FROM workflow_run"); got != "parked|stopped by Ctrl-C|1" {
-		t.Errorf("the run is %q, want parked by Ctrl-C with no owner", got)
-	}
-	wantSteps(t, dir, "step1", "step2")
-}
-
-// The third Ctrl-C is Go's: the process dies, and the run is interrupted.
-func TestAThirdCtrlCEndsTheProcess(t *testing.T) {
-	s := newSandbox(t, "")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
-	s.waitForPause()
-	w.signal(os.Interrupt)
-	w.waitForLine("wisp: cancelling:")
-	w.signal(os.Interrupt)
-	w.waitForLine("wisp: stopping after step2")
-	w.signal(os.Interrupt)
-	out, code := w.wait()
-	if code != -1 || w.cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT {
-		t.Errorf("exit %d, want killed by SIGINT:\n%s", code, out)
-	}
+	s.env = append(s.env, "WISP_TEST_RESUME=manual")
+	s.startWispd()
+	one := s.path("one")
+	r := cutShortAtStep2(t, s, one)
+	s.restartWispd() // it leaves the run as it is (WISP_TEST_RESUME=manual)
 	if got := s.query("SELECT state FROM workflow_run"); got != "running" {
-		t.Errorf("the run is %q, want running (interrupted)", got)
+		t.Fatalf("after wispd started again the run is %q, want it left running", got)
 	}
+	out, code := s.start(nil, "_test-run", "K", s.path("two")).wait()
+	if want := "wisp: K is busy: test/steps run " + r.DisplayID; code != 1 || !strings.Contains(out, want) {
+		t.Errorf("the start exited %d, want 1 saying %q:\n%s", code, want, out)
+	}
+	s.waitFor("wispd to finish the run", func() bool {
+		return s.query("SELECT state FROM workflow_run WHERE id = '"+string(r.ID)+"'") == "completed"
+	})
+	finishedAsStored(t, one)
+	if out, code := s.start(nil, "_test-run", "K", s.path("two")).wait(); code != 0 {
+		t.Errorf("the start after it exited %d:\n%s", code, out)
+	}
+	wantSteps(t, s.path("two"), steps...)
 }
 
-func TestAKilledRunIsInterruptedAndFinishedByTheNextStart(t *testing.T) {
+// wisp resume meets a run cut short that holds its task by having wispd
+// finish it, as its stored caller, with the environment it stored (F14),
+// and, as the user resumes the user's own run, the user's secret-named
+// variables, as wisp workflow resume would; it follows it to its end,
+// then resumes the task.
+func TestResumeHasWispdFinishARunCutShortHoldingItsTask(t *testing.T) {
 	s := newSandbox(t, "")
-	one := killedAtStep2(t, s)
-	id := s.query("SELECT display_id FROM workflow_run")
-	two := s.path("two")
-	_, stderr, code := s.wispSplit("the next start", s.home, nil, "", "_test-run", "K", two)
-	if code != 0 {
-		t.Fatalf("the next start exited %d:\n%s", code, stderr)
-	}
-	if want := "wisp: finishing the test/steps of K that was cut short (run " + id + ")\n"; !strings.HasPrefix(stderr, want) {
-		t.Errorf("the next start said:\n%s\nwant it to start %q", stderr, want)
-	}
-	wantSteps(t, one, steps...)
-	wantSteps(t, two, steps...)
-	if got := s.query("SELECT group_concat(state) FROM workflow_run"); got != "completed,completed" {
-		t.Errorf("the runs are %q, want both completed", got)
-	}
-}
-
-func TestAnAgentDoesntFinishTheUsersInterruptedRun(t *testing.T) {
-	s := newSandbox(t, agentShell)
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "T", "--no-attach"); err != nil {
 		t.Fatalf("wisp add T: %v\n%s", err, out)
 	}
-	one := killedAtStep2(t, s)
-	before := s.query("SELECT state, owner_pid, epoch FROM workflow_run")
-	out, err := s.asAgentIn(s.pane("T", "agent"), s.home, nil, "_test-run", "K", s.path("two"))
-	const want = "wisp: K has an unfinished test/steps started by the user; ask the user"
-	if err == nil || !strings.Contains(out, want) {
-		t.Errorf("the agent's start: %v, want it to fail saying %q:\n%s", err, want, out)
-	}
-	if after := s.query("SELECT state, owner_pid, epoch FROM workflow_run"); after != before {
-		t.Errorf("the run changed from %q to %q", before, after)
-	}
-	wantSteps(t, one, "step1", "step2")
-	wantSteps(t, s.path("two"))
-}
-
-// An agent's run, cut short, is finished by the user's next command, but
-// as the agent: each step is checked as whoever started the run.
-func TestAResumedRunKeepsItsCaller(t *testing.T) {
-	s := newSandbox(t, "")
-	one := killedAtStep2(t, s, agentEnv)
-	two := s.path("two")
-	if out, err := s.wisp(s.home, "_test-run", "K", two); err != nil {
-		t.Fatalf("the user's start: %v\n%s", err, out)
-	}
-	for step, text := range stepFiles(one) {
-		if !strings.HasPrefix(text, "caller=agent ") {
-			t.Errorf("the agent's run's %s ran as %q, want the agent", step, text)
-		}
-	}
-	wantSteps(t, one, steps...)
-	wantSteps(t, two, steps...)
-	for step, text := range stepFiles(two) {
-		if !strings.HasPrefix(text, "caller=user ") {
-			t.Errorf("the user's run's %s ran as %q, want the user", step, text)
-		}
-	}
-}
-
-// Secrets aren't stored: a resumed run takes them from the process that
-// resumes it.
-func TestAResumedRunTakesSecretsFromTheResumingProcess(t *testing.T) {
-	s := newSandbox(t, "")
-	one := killedAtStep2(t, s, "WISP_TEST_TOKEN=one")
-	if env := s.query("SELECT env FROM workflow_run"); env == "" || strings.Contains(env, "WISP_TEST_TOKEN") {
-		t.Errorf("the stored environment is %q, want it without WISP_TEST_TOKEN", env)
-	}
-	if _, stderr, code := s.wispSplit("the next start", s.home, []string{"WISP_TEST_TOKEN=two"}, "", "_test-run", "K", s.path("two")); code != 0 {
-		t.Fatalf("the next start exited %d:\n%s", code, stderr)
-	}
-	got := stepFiles(one)
-	for step, want := range map[string]string{"step1": "token=one", "step2": "token=one", "step3": "token=two", "step4": "token=two"} {
-		if !strings.HasSuffix(got[step], want) {
-			t.Errorf("%s holds %q, want it to end %q", step, got[step], want)
-		}
-	}
-}
-
-func TestHandOffRunsDetached(t *testing.T) {
-	s := newSandbox(t, "")
-	t.Cleanup(s.removePauses) // a failure below leaves the detached run paused
+	tid := s.query("SELECT id FROM task WHERE name = 'T'")
 	dir := s.path("one")
-	// It pauses after step2 in the background, so this returns first.
-	out, stderr, code := s.wispSplit("the hand-off", s.home, []string{pauseAt("step2"), "WISP_TEST_TOKEN=one"}, "",
-		"_test-run", "K", dir, "--hand-off")
-	log := s.path("state/wisp/logs/runs.log")
-	id := s.query("SELECT display_id FROM workflow_run")
-	if code != 0 || !strings.Contains(out, "wisp: finishing in the background: wisp workflow show "+id+" (log: "+log+")") {
-		t.Fatalf("the hand-off exited %d:\n%s%s", code, out, stderr)
+	r := s.storeSteps(dir, tid, "T", stoppedOwner())
+	_, stderr, code := s.wispSplit("wisp resume T", s.home, []string{"WISP_TEST_TOKEN=the-resumer", "WISP_TEST_MARK=the-resumer"}, "", "resume", "T", "--no-attach")
+	if code != 0 {
+		t.Fatalf("wisp resume T exited %d:\n%s", code, stderr)
 	}
-	pause := s.waitForPause()
-	wantSteps(t, dir, "step1", "step2")
-	os.Remove(pause)
-	s.waitForDetached()
-	wantSteps(t, dir, steps...)
-	for step, text := range stepFiles(dir) {
-		if !strings.HasSuffix(text, "token=one") {
-			t.Errorf("%s holds %q: the detached run didn't see the starter's token", step, text)
-		}
+	if want := "wisp: finishing the test/steps of T that was cut short (run " + r.DisplayID + ")\n"; !strings.HasPrefix(stderr, want) {
+		t.Errorf("wisp resume said:\n%s\nwant it to start %q", stderr, want)
 	}
-	if got := s.query("SELECT state FROM workflow_run"); got != "completed" {
+	if got := s.query("SELECT state FROM workflow_run WHERE id = '" + string(r.ID) + "'"); got != "completed" {
 		t.Errorf("the run is %q, want completed", got)
 	}
-	b, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{" running test/steps of K (run " + id + ")", "wisp: wrote " + filepath.Join(dir, "step4")} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("runs.log lacks %q:\n%s", want, b)
+	finishedAsStored(t, dir)
+	for step, text := range stepFiles(dir) {
+		if (step == "step3" || step == "step4") && !strings.Contains(text, " token=the-resumer ") {
+			t.Errorf("%s holds %q, want the resumer's WISP_TEST_TOKEN: the user's own run", step, text)
 		}
-	}
-}
-
-func TestAFailedHandOffShowsInTmux(t *testing.T) {
-	s := newSandbox(t, "")
-	s.attach("keep")
-	out, stderr, code := s.wispSplit("the hand-off", s.home, []string{"WISP_FAIL_ACTIVITY=test/steps/step4=fail"}, "",
-		"_test-run", "K", s.path("one"), "--hand-off")
-	if code != 0 {
-		t.Fatalf("the hand-off exited %d:\n%s%s", code, out, stderr)
-	}
-	s.waitForDetached()
-	id := s.query("SELECT display_id FROM workflow_run")
-	want := "wisp: couldn't finish test/steps of K: parked at step4: failpoint: test/steps/step4 failed; wisp workflow show " + id
-	s.waitFor("tmux to show the failure", func() bool {
-		out, _ := s.try(s.home, "tmux", "-L", s.sock, "show-messages")
-		return strings.Contains(out, want)
-	})
-}
-
-// An agent's command finishes its task's interrupted run in a foreground
-// _run, its child, which runs under the agent's processes while it waits:
-// here a harness between the pane and wisp. _run decides its caller from
-// its environment alone, which ResumeEnv leaves without AI_AGENT and the
-// token, so it runs the run as its stored caller rather than refusing
-// itself.
-func TestAnAgentsCommandFinishesAnInterruptedRunInItsChild(t *testing.T) {
-	s := newSandbox(t, agentShell)
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--no-attach"); err != nil {
-		t.Fatalf("wisp add X: %v\n%s", err, out)
-	}
-	agentPane := s.pane("X", "agent")
-	// X's agent, by its token, starts a run from outside any pane, which
-	// is cut short: the run's caller is X's agent.
-	st := s.store()
-	id, err := agent.Start(st, pane.ID(s.tmux("show-options", "-p", "-v", "-t", agentPane, "@ws_pane")),
-		qid.Qid(s.query("SELECT id FROM task WHERE name = 'X'")), "claude", "startup", "S1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
-	if err == nil {
-		err = agent.SetTokenHash(st.DB, id, hash)
-	}
-	st.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	one := killedAtStep2(t, s, wire.EnvAgent+"="+tok)
-	// The cut-short run's row keeps its environment, without the token.
-	if n := s.query("SELECT count(*) FROM workflow_run WHERE env LIKE '%WISP_AGENT%'"); n != "0" {
-		t.Errorf("%s runs store WISP_AGENT, want none", n)
-	}
-	if n := s.query("SELECT count(*) FROM workflow_run WHERE env IS NOT NULL"); n != "1" {
-		t.Errorf("%s runs keep an environment, want the cut-short one", n)
-	}
-	// A shell script named claude, which the claude adapter recognises,
-	// runs wisp, as Claude runs its commands: env runs it after the
-	// variables, and it runs the rest.
-	harness := s.path("bin/claude")
-	s.write("bin/claude", "#!/bin/sh\n\"$@\"\n")
-	if err := os.Chmod(harness, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	two := s.path("two")
-	if out, err := s.asAgentIn(agentPane, s.home, []string{harness}, "_test-run", "K", two); err != nil {
-		t.Fatalf("the agent's start: %v\n%s", err, out)
-	}
-	wantSteps(t, one, steps...)
-	wantSteps(t, two, steps...)
-}
-
-func TestRunIsRefusedToAgents(t *testing.T) {
-	s := newSandbox(t, "")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
-	s.waitForPause()
-	id := s.query("SELECT display_id FROM workflow_run")
-	out, err := s.wispWith(asAgent(nil), s.home, "_run", id)
-	refused(t, []string{"_run", id}, out, err, "agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user")
-	s.removePauses()
-	if out, code := w.wait(); code != 0 {
-		t.Errorf("the run exited %d:\n%s", code, out)
 	}
 }

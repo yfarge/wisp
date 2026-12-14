@@ -282,7 +282,7 @@ func records() activity.Def {
 				Detail: map[string]any{"from": in.oldSession(), "to": in.NewSession}}); err != nil {
 				return nil, err
 			}
-			fmt.Printf("wisp: renamed %s to %s\n", in.oldSession(), in.NewSession)
+			fmt.Fprintf(call.Stdout, "wisp: renamed %s to %s\n", in.oldSession(), in.NewSession)
 			return nil, nil
 		},
 	}
@@ -328,7 +328,7 @@ func branch() activity.Def {
 			case err != nil:
 				fmt.Fprintf(call.Out, "wisp: kept %s's branch %s: %v\n", mv.Repo, in.OldName, err)
 			default:
-				fmt.Printf("wisp: renamed %s's branch to %s\n", mv.Repo, in.NewName)
+				fmt.Fprintf(call.Stdout, "wisp: renamed %s's branch to %s\n", mv.Repo, in.NewName)
 			}
 			return nil, nil
 		},
@@ -336,9 +336,9 @@ func branch() activity.Def {
 }
 
 // links links Claude's folders for the task's conversations to its new
-// folder (Steps.LinkConversations). Unchecked and best effort: a link
+// folder (steps.LinkConversations). Unchecked and best effort: a link
 // already there stays, so it is safe to run again.
-func links(s Steps) activity.Def {
+func links(s steps) activity.Def {
 	return activity.Def{
 		Kind:       activity.Unchecked,
 		BestEffort: true,
@@ -347,15 +347,15 @@ func links(s Steps) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			return nil, s.LinkConversations(ctx, in.TaskID, in.OldFolder, in.NewFolder)
+			return nil, s.LinkConversations(ctx, in.TaskID, in.OldFolder, in.NewFolder, call.Out)
 		},
 	}
 }
 
-// hooks runs the after-worktree-rename hooks (Steps.RunRenameHooks).
+// hooks runs the after-worktree-rename hooks (steps.RunRenameHooks).
 // Unchecked, so a run that resumes runs them again, and says so; best
 // effort, so a failure is a warning.
-func hooks(s Steps) activity.Def {
+func hooks(s steps) activity.Def {
 	return activity.Def{
 		Kind:       activity.Unchecked,
 		BestEffort: true,
@@ -364,7 +364,7 @@ func hooks(s Steps) activity.Def {
 			if err != nil {
 				return nil, err
 			}
-			return nil, s.RunRenameHooks(ctx, in.TaskID, in.OldName)
+			return nil, s.RunRenameHooks(ctx, in.TaskID, in.OldName, call.Out)
 		},
 	}
 }

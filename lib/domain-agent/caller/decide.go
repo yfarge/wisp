@@ -46,6 +46,9 @@ type Lookups struct {
 //     first process (#{pane_pid}), both included. With no pane there is no
 //     parent to count. An agent's pane is that pane, never TmuxPane, and
 //     its task is the pane's session's.
+//   - A caller the process table doesn't list, read because panes are
+//     listed, has gone: it is an agent with no task. That only restricts:
+//     a client is alive mid-request.
 //   - Anyone else is you, with the task and pane of TmuxPane's tags when
 //     TmuxPane is a pane of the server Panes lists.
 //
@@ -68,6 +71,9 @@ func Decide(e Evidence, l Lookups) (actor.Actor, error) {
 	}
 	own, harnessed, procsErr := ownPane(e, panes)
 	err = errors.Join(err, procsErr)
+	if errors.Is(procsErr, errGone) {
+		return actor.Actor{Kind: actor.Agent}, nil
+	}
 	if e.AIAgent || harnessed {
 		a := actor.Actor{Kind: actor.Agent}
 		if own == nil {
@@ -115,10 +121,14 @@ func byToken(claim TokenClaim, l Lookups) (actor.Actor, error) {
 	return a, err
 }
 
+// errGone is ownPane's when the process table doesn't list the caller:
+// it has gone, and Decide makes it an agent with no task.
+var errGone = errors.New("the caller has gone")
+
 // ownPane walks up from the caller to the nearest pane's first process,
 // and reports the pane (nil for none) and whether a harness runs on the
 // way. The walk stops at pid 1, a pid ps didn't list, or after 64 parents.
-// With no pane listed, ps isn't read.
+// With no pane listed, ps isn't read. A caller ps doesn't list is errGone.
 func ownPane(e Evidence, panes []tmux.Pane) (*tmux.Pane, bool, error) {
 	if len(panes) == 0 {
 		return nil, false, nil
@@ -130,6 +140,9 @@ func ownPane(e Evidence, panes []tmux.Pane) (*tmux.Pane, bool, error) {
 	byPID := make(map[int]snapshot.Proc, len(procs))
 	for _, p := range procs {
 		byPID[p.PID] = p
+	}
+	if _, ok := byPID[e.Self]; !ok && e.Self > 1 {
+		return nil, false, errGone
 	}
 	harnessed := false
 	for pid, i := e.Self, 0; pid > 1 && i < 64; i++ {

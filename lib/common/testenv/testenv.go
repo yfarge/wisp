@@ -1,5 +1,7 @@
-// Package testenv isolates a test binary from the developer's home folder.
-// It is for TestMain in packages whose tests start tmux servers.
+// Package testenv isolates a test binary from the developer's home folder
+// and shell. Run is for TestMain in packages whose tests start tmux
+// servers; UnsetShellVars is for TestMain in packages whose tests start a
+// wispd or a client of one.
 package testenv
 
 import (

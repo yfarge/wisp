@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -10,8 +11,8 @@ import (
 
 // DetectRepoName returns the repository name derived from the git root
 // directory basename. Works from both the main repo and worktrees.
-func DetectRepoName() (string, error) {
-	repoRoot := MainCheckout("")
+func DetectRepoName(ctx context.Context) (string, error) {
+	repoRoot := MainCheckout(ctx, "")
 	if repoRoot == "" {
 		return "", fmt.Errorf("not inside a git repository")
 	}
@@ -20,8 +21,8 @@ func DetectRepoName() (string, error) {
 
 // FindMainCheckout is the folder of the main checkout of the repo that path
 // (or the current folder, for "") is in, or git's error when it is in none.
-func FindMainCheckout(path string) (string, error) {
-	out, err := git.CommonDir(path)
+func FindMainCheckout(ctx context.Context, path string) (string, error) {
+	out, err := git.CommonDir(ctx, path)
 	if err != nil {
 		return "", err
 	}
@@ -30,8 +31,8 @@ func FindMainCheckout(path string) (string, error) {
 
 // MainCheckout is the repo a worktree belongs to: the folder of its main
 // checkout, or "" when path is in no repo.
-func MainCheckout(path string) string {
-	dir, err := FindMainCheckout(path)
+func MainCheckout(ctx context.Context, path string) string {
+	dir, err := FindMainCheckout(ctx, path)
 	if err != nil {
 		return ""
 	}
@@ -40,10 +41,10 @@ func MainCheckout(path string) string {
 
 // Of is a worktree's repo: its origin remote, or with none, its main
 // checkout's folder, so two local repos never look like one.
-func Of(path string) string {
-	out, err := git.RemoteURL(path)
+func Of(ctx context.Context, path string) string {
+	out, err := git.RemoteURL(ctx, path)
 	if err != nil || strings.TrimSpace(string(out)) == "" {
-		return MainCheckout(path)
+		return MainCheckout(ctx, path)
 	}
 	return NormalizeRemoteURL(strings.TrimSpace(string(out)))
 }

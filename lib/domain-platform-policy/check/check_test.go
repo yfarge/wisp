@@ -86,11 +86,6 @@ workflow/abandon:
   deny:
     - roles: [agent]
       reason: it leaves the work half done
-workflow/run:
-  what: run a workflow by its id
-  deny:
-    - roles: [agent]
-      reason: only wisp starts it, once it has checked the run
 `
 
 // mustPolicy parses a policy file and checks its conditions, as the
@@ -159,7 +154,6 @@ func TestCheckFollowsTheScopeTable(t *testing.T) {
 		{"workflow/cancel", Facts{RunTask: "P"}, ""},
 		{"workflow/cancel", Facts{RunTask: "U"}, "agents can't cancel that run: another caller started it; ask the user"},
 		{"workflow/abandon", Facts{RunTask: "P"}, "agents can't abandon a run: it leaves the work half done; ask the user"},
-		{"workflow/run", Facts{RunTask: "P"}, "agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user"},
 	} {
 		res, act, _ := strings.Cut(c.key, "/")
 		check := func(name string, err error, want string) {
@@ -384,19 +378,14 @@ func TestNotItsRun(t *testing.T) {
 	}
 }
 
-func TestWorkflowAbandonAndRunRefuseEveryAgent(t *testing.T) {
-	for _, c := range []struct{ action, what, reason string }{
-		{"abandon", "abandon a run", "it leaves the work half done"},
-		{"run", "run a workflow by its id", "only wisp starts it, once it has checked the run"},
-	} {
-		want := "agents can't " + c.what + ": " + c.reason + "; ask the user"
-		for _, f := range []Facts{{}, {RunTask: "P"}, {Task: "P", RunTask: "P"}} {
-			if err := CheckActor(parentAgent, "workflow", c.action, f); err == nil || err.Error() != want {
-				t.Errorf("agent, workflow/%s %+v: got %v, want %q", c.action, f, err, want)
-			}
-			if err := CheckActor(user, "workflow", c.action, f); err != nil {
-				t.Errorf("user, workflow/%s %+v: got %v, want nil", c.action, f, err)
-			}
+func TestWorkflowAbandonRefusesEveryAgent(t *testing.T) {
+	want := "agents can't abandon a run: it leaves the work half done; ask the user"
+	for _, f := range []Facts{{}, {RunTask: "P"}, {Task: "P", RunTask: "P"}} {
+		if err := CheckActor(parentAgent, "workflow", "abandon", f); err == nil || err.Error() != want {
+			t.Errorf("agent, workflow/abandon %+v: got %v, want %q", f, err, want)
+		}
+		if err := CheckActor(user, "workflow", "abandon", f); err != nil {
+			t.Errorf("user, workflow/abandon %+v: got %v, want nil", f, err)
 		}
 	}
 }

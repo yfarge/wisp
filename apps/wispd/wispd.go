@@ -16,9 +16,11 @@ import (
 	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/hooks"
 	"wisp/apps/wispd/internal/instance"
+	"wisp/apps/wispd/internal/runner"
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
+	"wisp/lib/common/errs"
 	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-notification/desktop"
 	"wisp/lib/domain-platform-workflow/run"
@@ -26,6 +28,7 @@ import (
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/notify"
 	gwnotify "wisp/lib/gateway/notify"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -44,6 +47,8 @@ const (
 	defaultDrainEvery = 2 * time.Second
 	defaultSweepAfter = time.Hour
 	defaultLockWait   = 2 * time.Second
+	// defaultReleaseWait is how long a stopping wispd waits for its runs.
+	defaultReleaseWait = 5 * time.Second
 	// lockRetryEvery is how often Run tries a held lock again.
 	lockRetryEvery = 50 * time.Millisecond
 	// drainBatch is the most spooled events handed to Apply at once.
@@ -76,6 +81,12 @@ type Options struct {
 	// timer off, so the dispatcher passes only on a wake. DefaultOptions
 	// sets ManualChores only in a test build run with
 	// WISP_TEST_CHORES=manual.
+	//
+	// ManualResume leaves the runs a stopped process left as they are when
+	// wispd starts (runner.ResumeUnfinished doesn't run), so a test's
+	// interrupted runs stay interrupted; a start that meets one still
+	// resumes it. DefaultOptions sets it only in a test build run with
+	// WISP_TEST_RESUME=manual.
 	Consumers     []consumer.Consumer
 	Notifier      gwnotify.Notifier
 	DispatchEvery time.Duration
@@ -83,6 +94,7 @@ type Options struct {
 	NotifyEvery   time.Duration
 	EventsEvery   time.Duration
 	ManualChores  bool
+	ManualResume  bool
 	// StatusPass and NotifyPass are one pass of each chore; nil is the
 	// chore itself (package chores). Tests count them.
 	StatusPass func(context.Context)
@@ -111,6 +123,19 @@ type Options struct {
 	Session func(tmuxSocket, tmuxPane string) string
 	Logf    func(format string, args ...any)
 	Ready   func() // tests: called once it serves
+	// StartWithin is how long a command that starts a run may take to
+	// check and plan it before wispd answers that it started nothing;
+	// wire.StartWithin when 0.
+	StartWithin time.Duration
+	// Workflows are run besides wispd's own and a test build's
+	// (test/steps); tests add theirs.
+	Workflows []run.Workflow
+	// ReleaseWait is how long wispd waits, once ctx has ended, for its runs
+	// to stop after their current activity (5 s, under launchd's 20 s); the
+	// rest are left interrupted, for the next wispd. On a restart it waits
+	// for each, serving meanwhile, until ctx ends: then ReleaseWait more at
+	// most.
+	ReleaseWait time.Duration
 }
 
 // DefaultOptions are what `wisp _daemon` runs with: the state folder's
@@ -132,8 +157,8 @@ func DefaultOptions() (Options, error) {
 		Build:      wire.ThisBuild(),
 		UID:        os.Getuid(),
 		PID:        os.Getpid(),
-		Exe:        self(),
-		WatchEvery: defaultWatchEvery,
+		Exe:        process.Self(),
+		WatchEvery: watchEvery(),
 		DrainEvery: defaultDrainEvery,
 		SweepAfter: defaultSweepAfter,
 		LockWait:   defaultLockWait,
@@ -145,6 +170,7 @@ func DefaultOptions() (Options, error) {
 		NotifyEvery:     chores.NotifyEvery,
 		EventsEvery:     chores.EventsEvery,
 		ManualChores:    manualChores(),
+		ManualResume:    manualResume(),
 		FailedStartWait: failedStartWait(),
 	}, nil
 }
@@ -166,19 +192,6 @@ func WaitAfterFailedStart(ctx context.Context, opts Options) {
 	case <-t.C:
 	case <-ctx.Done():
 	}
-}
-
-// self is this executable's path with links resolved, as gateway/process.Self
-// gives it, so installing a new wisp over it is seen. "" when it can't be found.
-func self() string {
-	p, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
 }
 
 func (o Options) withDefaults() Options {
@@ -212,6 +225,9 @@ func (o Options) withDefaults() Options {
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
 	}
+	if o.ReleaseWait <= 0 {
+		o.ReleaseWait = defaultReleaseWait
+	}
 	return o
 }
 
@@ -228,16 +244,17 @@ var ownerOf = func(fi os.FileInfo) (uint32, bool) {
 var releaseLock = (*instance.Instance).Release
 
 // Run: Paths.Check, the folder 0700 and the owner's, Acquire, open the store
-// (migrating it) and read config.toml, place the event consumers, Listen,
-// serve health, version and the reads (api.Register); drain and sweep the
-// spool at start and every DrainEvery; run the consumers (a pass at start,
-// every DispatchEvery and on each wake); watch Exe, the socket file and the
+// (migrating it) and read config.toml, place the event consumers, drain and
+// sweep the spool (at start, then every DrainEvery), Listen, resume the runs
+// a stopped process left (runner.ResumeUnfinished), serve health, version
+// and the reads (api.Register); run the consumers (a pass at start, every
+// DispatchEvery and on each wake); watch Exe, the socket file and the
 // store's file every WatchEvery. Returns nil when ctx ends, ErrRunning when
 // the lock is still held after LockWait, ErrRestart when the executable,
 // socket or store's file changed or a client asked it to restart (POST
-// /v1/restart). A store that won't open, or a config.toml it can't read, is
-// its error before it listens. It logs every error it returns, so its
-// caller needn't.
+// /v1/restart), once its runs are released. A store that won't open, or a
+// config.toml it can't read, is its error before it listens. It logs every
+// error it returns, so its caller needn't.
 func Run(ctx context.Context, opts Options) (err error) {
 	opts = opts.withDefaults()
 	p := opts.Paths
@@ -290,6 +307,10 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", opts.ConfigPath, err)
 	}
+	self, err := owner(opts.PID)
+	if err != nil {
+		return err
+	}
 
 	sp, err := spool.Open(p.Spool)
 	if err != nil {
@@ -335,6 +356,47 @@ func Run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 
+	// config.toml as it reads now, with its warnings: a request's, which
+	// a command says, and a run's wispd resumes, which go to the log.
+	readConfig := func() (compose.Config, []string, error) {
+		cfg, warnings, err := compose.ReadConfig(opts.ConfigPath, opts.Home)
+		if err != nil {
+			return compose.Config{}, nil, errs.New(errs.Internal, "failed to load config: %w", err)
+		}
+		return cfg, warnings, nil
+	}
+	loadConfig := func() (compose.Config, error) {
+		cfg, warnings, err := readConfig()
+		for _, w := range warnings {
+			opts.Logf("%s", w)
+		}
+		return cfg, err
+	}
+	// One status chore, whose Capturer takes the runs' snapshots too
+	// (F18), whether or not a test's StatusPass stands in for its pass.
+	chore := statusChore(opts, st, disp)
+	capturer := chore.Capturer()
+	host := compose.Host{Exe: process.Self(), Logf: opts.Logf, Capturer: capturer}
+	runs := runner.New(runner.Deps{
+		Store: st,
+		Workflows: func(cfg compose.Config) *run.Registry {
+			return compose.Workflows(st, cfg, host, slices.Concat(opts.Workflows, testWorkflows())...)
+		},
+		Self:   self,
+		Alive:  opts.Alive,
+		Now:    opts.Now,
+		Wake:   disp.Wake,
+		Logf:   opts.Logf,
+		Config: loadConfig,
+	})
+	// The runs a stopped process left go on before wispd serves, so a
+	// command that meets one finds it running here: busy.
+	if opts.ManualResume {
+		opts.Logf("wispd: leaving the unfinished runs as they are (WISP_TEST_RESUME=manual)")
+	} else if _, err := runs.ResumeUnfinished(ctx); err != nil {
+		opts.Logf("wispd: resuming the unfinished runs: %v", err)
+	}
+
 	asked := make(chan string, 1) // why a client asked wispd to restart
 	srv := server.New(server.Config{
 		Build:   opts.Build,
@@ -351,23 +413,26 @@ func Run(ctx context.Context, opts Options) (err error) {
 		},
 	})
 	api.Register(srv, api.Deps{
-		Store:    st,
-		Config:   func() compose.Config { return cfg },
-		Composer: compose.Composer(st, cfg, opts.Logf),
-		Now:      opts.Now,
-		Alive:    opts.Alive,
-		Session:  opts.Session,
-		Version:  srv.Version(),
-		Schema:   sqlite.Schema(),
-		Procs:    snapshot.Procs,
-		Panes:    tmux.ListPanes,
-		TagPane:  tagPane,
-		Logf:     opts.Logf,
-		Wake:     disp.Wake,
-		Failing:  disp.Failing,
-		Hooks:    &applier,
+		Store:       st,
+		Config:      func() compose.Config { return cfg },
+		Composer:    compose.Composer(st, cfg, opts.Logf),
+		Now:         opts.Now,
+		Alive:       opts.Alive,
+		Session:     opts.Session,
+		Version:     srv.Version(),
+		Schema:      sqlite.Schema(),
+		Procs:       snapshot.Procs,
+		Panes:       tmux.ListPanes,
+		TagPane:     tagPane,
+		Logf:        opts.Logf,
+		Wake:        disp.Wake,
+		Failing:     disp.Failing,
+		Hooks:       &applier,
+		Runner:      runs,
+		LoadConfig:  readConfig,
+		StartWithin: opts.StartWithin,
 	})
-	statusPass, notifyPass := passes(opts, st, disp)
+	statusPass, notifyPass := passes(opts, st, disp, chore, capturer)
 	// Only the consumers this wispd runs hold pruning back (F24).
 	eventsPass := (&chores.Events{Store: st, Now: opts.Now, Logf: opts.Logf, Consumers: disp.Names()}).Pass
 	registerTestRoutes(srv, disp, statusPass, notifyPass)
@@ -395,6 +460,10 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 
 	why, err := d.loop(ctx, served, w, asked)
+	if errors.Is(err, ErrRestart) {
+		opts.Logf("wispd restarting: %s; releasing its runs first", why)
+	}
+	release(ctx, runs, opts)
 	stopServing()
 	<-served
 	background.Wait() // before the store closes
@@ -474,27 +543,33 @@ func noteConsumers(opts Options) []consumer.Consumer {
 	}
 }
 
+// statusChore is wispd's status chore over st, reading and tagging panes
+// in its tmux server: the runs take their snapshots with its Capturer.
+func statusChore(opts Options, st *sqlite.Store, disp *consumer.Dispatcher) *chores.Status {
+	return &chores.Status{
+		Store: st, Now: opts.Now, Logf: opts.Logf,
+		ListPanes: tmux.ListPanes, ReadPane: opts.PaneInfo,
+		SetPaneTag:   func(tmuxPane, id string) error { return tmux.SetPaneOption(tmuxPane, pane.Tag, id) },
+		ClaimPaneTag: tagPane,
+		SetIcon:      setIcon,
+		Focused:      tmux.FocusedSessions,
+		ListAgents:   chores.ClaudeAgents,
+		Procs:        snapshot.Procs,
+		StartTimes:   snapshot.StartTimes,
+		ProjectsDir:  chores.ClaudeProjectsDir(),
+		Wake:         disp.Wake,
+	}
+}
+
 // passes are one pass of the status chore and of the notify chore: opts'
-// StatusPass and NotifyPass, or the chores themselves. The notify chore
-// is nil without a Notifier.
-func passes(opts Options, st *sqlite.Store, disp *consumer.Dispatcher) (status, notes func(context.Context)) {
+// StatusPass and NotifyPass, or the chores themselves, the status chore
+// being chore, capturing with capturer, the runs' Capturer too. The
+// notify chore is nil without a Notifier.
+func passes(opts Options, st *sqlite.Store, disp *consumer.Dispatcher, chore *chores.Status, capturer snapshot.Capturer) (status, notes func(context.Context)) {
 	status, notes = opts.StatusPass, opts.NotifyPass
 	if status == nil {
-		c := &chores.Status{
-			Store: st, Now: opts.Now, Logf: opts.Logf,
-			ListPanes: tmux.ListPanes, ReadPane: opts.PaneInfo,
-			SetPaneTag:   func(tmuxPane, id string) error { return tmux.SetPaneOption(tmuxPane, pane.Tag, id) },
-			ClaimPaneTag: tagPane,
-			SetIcon:      setIcon,
-			Focused:      tmux.FocusedSessions,
-			ListAgents:   chores.ClaudeAgents,
-			Procs:        snapshot.Procs,
-			StartTimes:   snapshot.StartTimes,
-			ProjectsDir:  chores.ClaudeProjectsDir(),
-			Wake:         disp.Wake,
-		}
-		c.Capture = c.Capturer().Capture
-		status = c.Pass
+		chore.Capture = capturer.Capture
+		status = chore.Pass
 	}
 	if notes == nil && opts.Notifier != nil {
 		read := opts.PaneInfo
@@ -648,4 +723,31 @@ func (d *daemon) result(step string, err error) {
 	}
 	d.failing[step] = msg
 	d.opts.Logf("%s: %s", step, msg)
+}
+
+// owner is wispd as its runs' owner: pid and its start time. A run is
+// claimed only with both, so another process can tell when wispd has
+// stopped.
+func owner(pid int) (run.Owner, error) {
+	started, err := process.Started(pid)
+	if err != nil {
+		return run.Owner{}, fmt.Errorf("read wispd's start time: %w", err)
+	}
+	if started == "" {
+		return run.Owner{}, fmt.Errorf("ps gave no start time for wispd (pid %d)", pid)
+	}
+	return run.Owner{PID: pid, Started: started}, nil
+}
+
+// release stops wispd's runs after their current activities, serving
+// meanwhile, and starting none. On a restart (ctx still on) it waits for
+// each; once ctx ends, before or during the wait, for opts.ReleaseWait at
+// most: a run still in its activity then is left for the next wispd.
+func release(ctx context.Context, runs *runner.Runner, opts Options) {
+	wait, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The timer may fire after release returns: cancelling again is a no-op.
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(opts.ReleaseWait, cancel) })
+	defer stop()
+	runs.ReleaseAll(wait)
 }

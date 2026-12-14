@@ -2,6 +2,7 @@
 package git
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,10 +36,10 @@ func newRepo(t *testing.T) string {
 
 func TestRefExists(t *testing.T) {
 	dir := newRepo(t)
-	if !RefExists(dir, "refs/heads/main") {
+	if !RefExists(context.Background(), dir, "refs/heads/main") {
 		t.Error("refs/heads/main should exist")
 	}
-	if RefExists(dir, "refs/heads/nope") {
+	if RefExists(context.Background(), dir, "refs/heads/nope") {
 		t.Error("refs/heads/nope should not exist")
 	}
 }
@@ -48,7 +49,7 @@ func TestStatusPorcelainShowsUntracked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := StatusPorcelain(dir)
+	out, err := StatusPorcelain(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,11 +60,11 @@ func TestStatusPorcelainShowsUntracked(t *testing.T) {
 
 func TestOnBranchFalseWhenDetached(t *testing.T) {
 	dir := newRepo(t)
-	if !OnBranch(dir) {
+	if !OnBranch(context.Background(), dir) {
 		t.Error("a fresh repo is on a branch")
 	}
 	run(t, dir, "checkout", "-q", "--detach")
-	if OnBranch(dir) {
+	if OnBranch(context.Background(), dir) {
 		t.Error("a detached HEAD is not on a branch")
 	}
 }
@@ -72,7 +73,7 @@ func TestCommonDirOfWorktree(t *testing.T) {
 	dir := newRepo(t)
 	wt := filepath.Join(t.TempDir(), "wt")
 	run(t, dir, "worktree", "add", "-q", "-b", "other", wt)
-	out, err := CommonDir(wt)
+	out, err := CommonDir(context.Background(), wt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestCommonDirOfWorktree(t *testing.T) {
 
 func TestLastCommitUnix(t *testing.T) {
 	dir := newRepo(t)
-	out, err := LastCommitUnix(dir)
+	out, err := LastCommitUnix(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}

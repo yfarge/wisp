@@ -1,10 +1,10 @@
 allow:
-  add: ['-']
+  add: [resume]
   archive: ['-']
-  remove: ['-']
+  remove: [resume]
   rename: ['-']
   restore: ['-']
   resume: ['-']
-  migrate: ['-']
+  migrate: [resume]
   prune: [archive, remove]
   view: ['-']

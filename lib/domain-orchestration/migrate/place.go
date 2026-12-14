@@ -32,7 +32,7 @@ func placeOf(c Config, q sqlite.Tx, in Input) (Place, []*task.Worktree, error) {
 		return Place{}, nil, errs.New(errs.NotFound, "task %s has no worktrees to move", in.TaskID.DisplayID())
 	}
 	first := ws[0]
-	p := Place{Folder: filepath.Join(c.TasksDir, in.Name)}
+	p := Place{Folder: filepath.Join(c.Task.TasksDir, in.Name)}
 	if first.InTask {
 		p.From, p.To = first.Folder, p.Folder
 	} else {

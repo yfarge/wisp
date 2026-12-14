@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,10 +11,12 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/resume"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	repoconfig "wisp/lib/domain-repo/config"
 	"wisp/lib/domain-session/pane"
-	"wisp/lib/domain-setup/ports"
+	setupconfig "wisp/lib/domain-setup/config"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
@@ -49,7 +52,7 @@ func RunSetup(args []string) error {
 		if err != nil {
 			return err
 		}
-		w, err := lookupWorktree(st, cfg, args[1])
+		w, err := lookupWorktree(st, cfg.Task, args[1])
 		if err != nil {
 			return err
 		}
@@ -80,7 +83,7 @@ func rerun(name string) error {
 	if err != nil {
 		return err
 	}
-	t, err := lookupChange(st, cfg, name)
+	t, err := lookupChange(st, cfg.Task, name)
 	if err != nil {
 		return err
 	}
@@ -89,7 +92,7 @@ func rerun(name string) error {
 	}
 	failed := false
 	for _, w := range t.Worktrees() {
-		if err := rerunOne(st, cfg, w); err != nil {
+		if err := rerunOne(st, cfg.Repo, cfg.Setup, w); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 			failed = true
 		}
@@ -100,8 +103,8 @@ func rerun(name string) error {
 	return nil
 }
 
-func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
-	cmds := cfg.SetupFor(w.Repo)
+func rerunOne(st *sqlite.Store, repos repoconfig.Section, setup setupconfig.Section, w *task.Worktree) error {
+	cmds := repos.SetupFor(w.Repo)
 	if len(cmds) == 0 {
 		fmt.Printf("wisp: no setup configured for %s (add setup = [...] to config.toml)\n", w.Address())
 		return nil
@@ -141,7 +144,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 		return err
 	}
 	started := time.Now()
-	r, err := setupruns.Execute(st, id, cmds, setupEnv(cfg, w, number), os.Stdout)
+	r, err := setupruns.Execute(context.Background(), st, id, cmds, setupEnv(setup, w, number), os.Stdout)
 	if err != nil {
 		return err
 	}
@@ -176,7 +179,7 @@ func runInWindow(id int64, name string) error {
 	if err != nil {
 		return err
 	}
-	w, err := lookupWorktree(st, cfg, name)
+	w, err := lookupWorktree(st, cfg.Task, name)
 	if err != nil {
 		return err
 	}
@@ -192,12 +195,12 @@ func runInWindow(id int64, name string) error {
 	}
 	// The run's number is the task's, which Begin gave it before the window
 	// opened; this process reads it from ports.
-	number, err := taskNumber(st, w.TaskID, w.SessionName())
+	number, err := resume.Number(st, w.TaskID, w.SessionName())
 	if err != nil {
 		return err
 	}
-	cmds := cfg.SetupFor(w.Repo)
-	env := setupEnv(cfg, w, number)
+	cmds := cfg.Repo.SetupFor(w.Repo)
+	env := setupEnv(cfg.Setup, w, number)
 
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Address())
 	tmuxPane := os.Getenv("TMUX_PANE")
@@ -228,7 +231,7 @@ func runInWindow(id int64, name string) error {
 		}
 		setStatus(status.Working, "")
 		started := time.Now()
-		r, err := setupruns.Execute(st, id, cmds, env, os.Stdout)
+		r, err := setupruns.Execute(context.Background(), st, id, cmds, env, os.Stdout)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 			waitKey("q close")
@@ -289,8 +292,8 @@ func waitKey(keys string) byte {
 // beginSetup records a run before the session is built, for wisp add and wisp
 // resume (0 when no setup is configured). It comes before the session's
 // windows so wait_for_setup windows find the run and wait for it.
-func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) (int64, error) {
-	if len(cfg.SetupFor(w.Repo)) == 0 {
+func beginSetup(st *sqlite.Store, repos repoconfig.Section, w *task.Worktree) (int64, error) {
+	if len(repos.SetupFor(w.Repo)) == 0 {
 		return 0, nil
 	}
 	id, _, err := beginSetupRun(st, w)
@@ -318,64 +321,32 @@ func beginSetupRun(st *sqlite.Store, w *task.Worktree) (id int64, number int, er
 }
 
 func openSetupWindow(w *task.Worktree, id int64) error {
-	cmd := strings.Join([]string{shellQuote(process.Self()), "setup", "--run", strconv.FormatInt(id, 10), shellQuote(w.Address())}, " ")
-	return tmux.RunInWindow(w.SessionName(), setupWindowName(w), w.Path, cmd, passThroughEnv())
+	return setupruns.OpenWindow(w.SessionName(), setupWindowName(w), w.Path, process.Self(), id, w.Address())
 }
 
 // setupEnv is what setup, teardown and hook scripts run in: number is the
 // task's, from ports.
-func setupEnv(cfg *config.Config, w *task.Worktree, number int) scripts.Env {
+func setupEnv(setup setupconfig.Section, w *task.Worktree, number int) scripts.Env {
 	return scripts.Env{
 		Name:          w.Name,
 		Repo:          w.Repo,
 		WorktreePath:  w.Path,
 		SessionName:   w.SessionName(),
-		Exec:          cfg.Exec,
+		Exec:          setup.Exec,
 		Number:        number,
 		TaskQID:       string(w.TaskID),
 		TaskDisplayID: w.TaskID.DisplayID(),
 	}
 }
 
-// taskNumber is a task's number, from ports: 0 before its first setup.
-// name says whose number failed to read.
-func taskNumber(st *sqlite.Store, id task.ID, name string) (int, error) {
-	number, err := ports.Number(st.DB, id.Qid())
-	if err != nil {
-		return 0, errs.New(errs.Internal, "reading %s's port number: %w", name, err)
-	}
-	return number, nil
-}
-
-// sessionEnv is what a task's session carries in its environment: its
-// number, from ports. A task with none (0) gets nothing.
-func sessionEnv(number int) map[string]string {
-	if number == 0 {
-		return nil
-	}
-	return map[string]string{"WISP_NUMBER": strconv.Itoa(number)}
-}
-
-// passThroughEnv carries the variables that point wisp at its state into a
-// new tmux window, which otherwise gets the tmux server's environment.
-func passThroughEnv() map[string]string {
-	env := map[string]string{}
-	for _, k := range []string{"XDG_STATE_HOME", "WISP_STATE_DIR", "WISP_TMUX_SOCKET"} {
-		if v, ok := os.LookupEnv(k); ok {
-			env[k] = v
-		}
-	}
-	return env
-}
-
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func loadConfig() (*config.Config, error) {
+func loadConfig() (config.Sections, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, errs.New(errs.Internal, "failed to load config: %w", err)
+		return config.Sections{}, errs.New(errs.Internal, "failed to load config: %w", err)
 	}
-	return cfg, nil
+	return cfg.Sections(), nil
 }

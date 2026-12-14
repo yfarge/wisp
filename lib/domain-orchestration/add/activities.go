@@ -306,7 +306,7 @@ func checkout() activity.Def {
 					"there); remove it yourself if it is", rp.Path)
 			}
 			return worktree.Uncheckout(ctx, a.In.TaskID.Qid(), rp.WorktreeID, recs.AddedBy[rp.RepoName], rp.Dir, rp.Path, a.In.Name, m,
-				discardInto(a.In.TrashDir, worktree.Worktree{RepoName: rp.RepoName, Name: a.In.Name}))
+				discardInto(ctx, a.In.TrashDir, worktree.Worktree{RepoName: rp.RepoName, Name: a.In.Name}))
 		},
 	}
 }
@@ -315,12 +315,12 @@ func checkout() activity.Def {
 // moves it into trashDir (trash.Trash), named as wisp remove names w's
 // entries, for the purge to delete. nil, for a run from before the trash
 // (no trashDir), has Uncheckout remove it with git.
-func discardInto(trashDir string, w worktree.Worktree) func(path string) error {
+func discardInto(ctx context.Context, trashDir string, w worktree.Worktree) func(path string) error {
 	if trashDir == "" {
 		return nil
 	}
 	return func(path string) error {
-		_, err := trash.Trash(path, trashDir, trash.Label(w), time.Now())
+		_, err := trash.Trash(ctx, path, trashDir, trash.Label(w), time.Now())
 		return err
 	}
 }
@@ -480,7 +480,7 @@ func fileHash(path string) (string, error) {
 }
 
 // settings writes the task's Claude settings and links its repos' skills
-// (Steps.Settings), and gives the hash of the file it wrote. A file it
+// (steps.Settings), and gives the hash of the file it wrote. A file it
 // can't write is a warning, and the add goes on without it. Any error
 // reading the file back counts as having written none: the output has no
 // hash. Its undo removes a new task's settings file when it still holds
@@ -491,7 +491,7 @@ func fileHash(path string) (string, error) {
 // undo can remove the folder; anything else there stays. A task joined
 // had its settings before, as the add rewrote them; wisp add links its
 // skills again once a run completes.
-func settings(s Steps) activity.Def {
+func settings(s steps) activity.Def {
 	file := func(in Input) string { return filepath.Join(in.Folder, ".claude", "settings.json") }
 	return activity.Def{
 		Kind: activity.Checked,
@@ -581,7 +581,7 @@ func settings(s Steps) activity.Def {
 // if it was (unresume); with no output (it started nothing, or a probe
 // found the session running, or its Do failed) the session is left
 // running, as wisp can't tell it started it.
-func resume(s Steps) activity.Def {
+func resume(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, c activity.Call) (any, error) {
@@ -619,11 +619,11 @@ func resume(s Steps) activity.Def {
 	}
 }
 
-// resumeIt brings your stopped task back (Steps.ResumeSession), noting
+// resumeIt brings your stopped task back (steps.ResumeSession), noting
 // first whether the task was archived. Resumed says this call started the
 // session; when it then fails, it puts the task back as it found it
 // (unresume), so a try again starts from there.
-func resumeIt(ctx context.Context, s Steps, in Input) (windowsOutput, error) {
+func resumeIt(ctx context.Context, s steps, in Input) (windowsOutput, error) {
 	var out windowsOutput
 	if err := s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error {
 		was, err := wasArchived(tx, in)
@@ -632,7 +632,7 @@ func resumeIt(ctx context.Context, s Steps, in Input) (windowsOutput, error) {
 	}); err != nil {
 		return windowsOutput{}, err
 	}
-	resumed, err := s.ResumeSession(ctx, in.TaskID)
+	resumed, err := s.ResumeSession(ctx, in)
 	out.Resumed = resumed
 	if err != nil && resumed {
 		err = errors.Join(err, unresume(ctx, s, in, out))
@@ -749,8 +749,13 @@ func setupTarget(in Input, rp Repo) runs.Target {
 // setup records a repo's setup run before its window starts it
 // (runs.BeginIn), so the windows that wait for setup wait. Its undo
 // deletes the run and its log, and gives the port block back when the run
-// took it (runs.DeleteRun).
-func setup() activity.Def {
+// took it (runs.DeleteRun). Before that, when the run had started (its
+// window recorded its pane: steps.SetupStarted), it tears the repo down
+// as wisp remove would (Decision 34), outside the undo's transaction
+// (UndoFirst), as a script may take its time. A teardown that fails
+// parks the run there, saying the first line of why (teardownFailed): the
+// setup run and the worktree stay, for you to clear.
+func setup(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Local,
 		Do: func(ctx context.Context, c activity.Call) (any, error) {
@@ -785,6 +790,28 @@ func setup() activity.Def {
 			t := setupTarget(a.In, rp)
 			return runs.DeleteRun(ctx, c.Tx, &t, out.Run, out.TookBlock)
 		},
+		UndoFirst: func(ctx context.Context, c activity.Call) error {
+			a, err := argsOf(c)
+			if err != nil {
+				return err
+			}
+			rp, err := a.repo()
+			if err != nil {
+				return err
+			}
+			out, ok, err := outputOf[setupOutput](c, "setup:"+rp.RepoName)
+			if err != nil || !ok {
+				return err
+			}
+			started, err := s.SetupStarted(ctx, out.Run)
+			if err != nil || !started {
+				return err
+			}
+			if err := s.Teardown(ctx, a.In, rp); err != nil {
+				return teardownFailed(ctx, err)
+			}
+			return nil
+		},
 	}
 }
 
@@ -815,8 +842,8 @@ type windowsOutput struct {
 	Archived    bool `json:"archived,omitempty"`
 }
 
-// windows opens a new task's session (Steps.OpenSession), or each new
-// repo's windows in the task's session (Steps.OpenRepoWindows). Its probe
+// windows opens a new task's session (steps.OpenSession), or each new
+// repo's windows in the task's session (steps.OpenRepoWindows). Its probe
 // asks tmux (windowsOpen). The task's session is the one tagged with its
 // id (session.Tagged), which OpenSession tags.
 //
@@ -832,7 +859,7 @@ type windowsOutput struct {
 // session it resumed and archives the task again if it was, or brings
 // back the worktrees it archived. A session that only has the task's name
 // may not be wisp's: the undo leaves it, and its windows, alone.
-func windows(s Steps) activity.Def {
+func windows(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, c activity.Call) (any, error) {
@@ -849,7 +876,7 @@ func windows(s Steps) activity.Def {
 				return nil, err
 			}
 			if in.New {
-				return nil, s.OpenSession(ctx, in, setups)
+				return nil, s.OpenSession(ctx, in, setups, c.Stdout)
 			}
 			var out windowsOutput
 			if session.IsRunning(in.TaskID.Qid(), in.Name) == probe.NotHappened {
@@ -936,7 +963,7 @@ func windows(s Steps) activity.Def {
 
 // unresume undoes windows' resume of your stopped task: it stops the
 // session tagged with the task, and archives the task again if it was.
-func unresume(ctx context.Context, s Steps, in Input, out windowsOutput) error {
+func unresume(ctx context.Context, s steps, in Input, out windowsOutput) error {
 	if err := session.Stop(ctx, in.TaskID.Qid()); err != nil {
 		return err
 	}
@@ -991,10 +1018,10 @@ func windowsOpen(in Input) (probe.Outcome, error) {
 }
 
 // setupWindow opens a repo's setup window, which runs the setup run its
-// setup step recorded (Steps.OpenSetupWindow). Its probe is whether the
+// setup step recorded (steps.OpenSetupWindow). Its probe is whether the
 // window is there, in the session tagged with the task; windows' undo
 // closes it with the rest.
-func setupWindow(s Steps) activity.Def {
+func setupWindow(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, c activity.Call) (any, error) {

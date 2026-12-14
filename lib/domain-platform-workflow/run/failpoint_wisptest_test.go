@@ -95,3 +95,19 @@ func TestAMalformedFailpointIsAnError(t *testing.T) {
 		t.Errorf("Execute = %v (ran %v), want the internal error %q", err, ran, want)
 	}
 }
+
+// In wispd the failpoint is the run's caller's (Options.Environ), not
+// wispd's own.
+func TestTheFailpointComesFromTheRunsEnvironment(t *testing.T) {
+	w := Workflow{Name: "test/steps", Version: 1, Activities: map[string]activity.Def{
+		"one": {Kind: activity.Checked, Do: func(context.Context, activity.Call) (any, error) { return nil, nil },
+			Probe: func(context.Context, activity.Call) (probe.Outcome, error) { return probe.NotHappened, nil }},
+	}}
+	t.Setenv(failVar, "test/steps/one=fail") // this process's, which a run with its own environment ignores
+	r := newRig(t, w)
+	r.o.Environ = []string{"PATH=/bin", failVar + "=test/steps/one=conflict"}
+	run := r.start("test/steps", steps("one"))
+	if _, err := r.execute(run.ID); errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("Execute = %v, want the run's failpoint's conflict", err)
+	}
+}

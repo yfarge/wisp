@@ -81,7 +81,7 @@ func damaged(t *testing.T) Deps {
 	}
 	for n := uint64(1); n <= 200; n++ {
 		id := qidtest.ID[qid.Run](n)
-		r := run.Run{ID: id, DisplayID: id.DisplayID(), Workflow: "add", Version: 1, TaskID: qidtest.ID[qid.Task](n).Qid(),
+		r := run.Run{ID: id, DisplayID: id.DisplayID(), Workflow: "remove", Version: 1, TaskID: qidtest.ID[qid.Task](n).Qid(),
 			Task: "T", Caller: actor.Actor{Kind: actor.User}, State: run.Running, Reason: strings.Repeat("x", 500)}
 		if err := run.Insert(st.DB, r); err != nil {
 			t.Fatal(err)

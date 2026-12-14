@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,14 +19,19 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
+	agentconfig "wisp/lib/domain-agent/config"
 	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
+	sessionconfig "wisp/lib/domain-session/config"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-session/snapshot"
+	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
+	worktreeconfig "wisp/lib/domain-worktree/config"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git/gittest"
 	"wisp/lib/gateway/sqlite"
@@ -37,27 +43,16 @@ var (
 	asUser = actor.Actor{Kind: actor.User}
 )
 
-// fakes are the Steps wisp's command fills: each records its call with
+// fakes stand in for the migrate's steps: each records its call with
 // the caller from its context, refusing with no caller as the real ones
-// do. ClientsOn gives clients. With tmux, ResumeSession starts the task's
-// session again, tagged with its id, on the test's own server
-// (tmuxServer). Settings writes the settings file, as the real one does.
+// do. With tmux, ResumeSession starts the task's session again, tagged
+// with its id, on the test's own server (tmuxServer). Settings writes the
+// settings file, as the real one does.
 type fakes struct {
-	mu      sync.Mutex
-	calls   []string
-	tmux    bool
-	names   map[task.ID]string // each task's session name, for ResumeSession
-	clients []string           // the terminals on a session
-	broken  string             // a terminal closed since: switching it fails
-}
-
-// switchTo records a switch of clients, or fails, as tmux does, for the
-// broken terminal.
-func (f *fakes) switchTo(ctx context.Context, clients []string, format string, args ...any) error {
-	if _, ok := actor.From(ctx); ok && f.broken != "" && slices.Contains(clients, f.broken) {
-		return fmt.Errorf("can't find client: %s", f.broken)
-	}
-	return f.call(ctx, format, args...)
+	mu    sync.Mutex
+	calls []string
+	tmux  bool
+	names map[task.ID]string // each task's session name, for ResumeSession
 }
 
 func (f *fakes) call(ctx context.Context, format string, args ...any) error {
@@ -77,16 +72,9 @@ func (f *fakes) called() []string {
 	return slices.Clone(f.calls)
 }
 
-func (f *fakes) steps() Steps {
-	return Steps{
+func (f *fakes) steps() steps {
+	return steps{
 		CaptureSnapshot: func(ctx context.Context, taskID task.ID) error { return f.call(ctx, "snapshot") },
-		ClientsOn:       func(string) []string { return f.clients },
-		SwitchAway: func(ctx context.Context, client string) error {
-			return f.switchTo(ctx, []string{client}, "away %s", client)
-		},
-		SwitchBack: func(ctx context.Context, clients []string, session string) error {
-			return f.switchTo(ctx, clients, "back %s to %s", strings.Join(clients, ","), session)
-		},
 		ResumeSession: func(ctx context.Context, taskID task.ID) error {
 			if err := f.call(ctx, "resume"); err != nil {
 				return err
@@ -148,8 +136,15 @@ func newRig(t *testing.T) *rig {
 	return r
 }
 
-func (r *rig) config() Config {
-	return Config{TasksDir: r.tasks, OldRoot: r.old, AgentWindow: func(w string) bool { return w == "agent" }, Store: r.st}
+// deps are the migrate's Deps over the rig: its tasks folder and old
+// root, and a window agent, which runs an agent.
+func (r *rig) deps() Deps {
+	return Deps{Store: r.st, Config: Config{
+		Task:     taskconfig.Section{TasksDir: r.tasks},
+		Worktree: worktreeconfig.Section{OldRoot: r.old},
+		Session:  sessionconfig.Section{Windows: []sessionconfig.Window{{Name: "agent", Command: "claude"}}},
+		Agent:    agentconfig.Section{Restore: agentconfig.Restore{Allow: []string{"claude"}}},
+	}, Procs: func() ([]snapshot.Proc, error) { return nil, nil }}
 }
 
 // made is a record of the old layout the rig made: a lone worktree, or a
@@ -227,7 +222,7 @@ func (r *rig) inTx(f func(tx sqlite.Tx) error) {
 
 // engine runs migrate with the fakes.
 func (r *rig) engine() *run.Engine {
-	return run.New(r.st, run.NewRegistry(Workflow(r.config(), r.f.steps())), run.Options{
+	return run.New(r.st, run.NewRegistry(workflow(r.deps(), r.f.steps())), run.Options{
 		Self:    self,
 		Alive:   func(o run.Owner) (bool, error) { return o == self, nil },
 		Scope:   scope,
@@ -406,7 +401,11 @@ func TestPlanIsTheSameSevenSteps(t *testing.T) {
 	if p.Pivot != "records" {
 		t.Errorf("pivot %q, want records", p.Pivot)
 	}
-	acts := Workflow(Config{}, Steps{}).Activities
+	w := Workflow(Deps{})
+	if !w.OneAtATime || w.Ready == nil {
+		t.Errorf("one at a time %v, ready check %v; want wispd to execute one migrate at a time, and check a resume", w.OneAtATime, w.Ready != nil)
+	}
+	acts := w.Activities
 	for name, want := range map[string]activity.Kind{
 		"stop": activity.Checked, "move": activity.Checked, "repair": activity.Checked, "links": activity.Unchecked,
 		"records": activity.Local, "settings": activity.Checked, "rebuild": activity.Checked,
@@ -471,23 +470,20 @@ func TestMigrateMovesATaskFolder(t *testing.T) {
 	}
 }
 
-// A running session is stopped before the move, after its snapshot, with
-// the terminals on it switched away; once moved, it is rebuilt, and
-// those terminals, and the ones the command switched away, come back.
+// A running session is stopped before the move, after its snapshot; once
+// moved, it is rebuilt.
 func TestMigrateStopsAndRebuildsItsSession(t *testing.T) {
 	r := newRig(t)
 	tmuxServer(t, r)
 	m := r.oldTask("X", "mobile")
 	r.openSession(m)
-	r.f.clients = []string{"/dev/ttys002"}
 
-	got, err := r.migrate(asUser, m, "X", "/dev/ttys001")
+	got, err := r.migrate(asUser, m, "X")
 	if err != nil || got.State != run.Completed {
 		t.Fatalf("migrate = %v, state %s; want completed", err, got.State)
 	}
 	r.moved(m, "X")
-	want := []string{"snapshot as user", "away /dev/ttys002 as user", "links as user", "settings in X as user", "resume as user",
-		"back /dev/ttys001 to X as user", "back /dev/ttys002 to X as user"}
+	want := []string{"snapshot as user", "links as user", "settings in X as user", "resume as user"}
 	if !reflect.DeepEqual(r.f.called(), want) {
 		t.Errorf("steps called\n%q\nwant\n%q", r.f.called(), want)
 	}
@@ -504,7 +500,6 @@ func TestAFailedRepairMovesTheFolderBack(t *testing.T) {
 	tmuxServer(t, r)
 	m := r.oldTask("X", "mobile", "tools")
 	r.openSession(m)
-	r.f.clients = []string{"/dev/ttys002"}
 	r.fail = func(_, name string) error {
 		if name == "repair" {
 			return errors.New("failpoint: migrate/repair failed")
@@ -526,7 +521,7 @@ func TestAFailedRepairMovesTheFolderBack(t *testing.T) {
 	if session.Tagged(m.id.Qid()) == "" {
 		t.Error("X's session isn't running again")
 	}
-	want := []string{"snapshot as user", "away /dev/ttys002 as user", "resume as user", "back /dev/ttys002 to X as user"}
+	want := []string{"snapshot as user", "resume as user"}
 	if !reflect.DeepEqual(r.f.called(), want) {
 		t.Errorf("steps called\n%q\nwant\n%q", r.f.called(), want)
 	}
@@ -606,10 +601,11 @@ func TestAFailureAfterRecordsParks(t *testing.T) {
 	}
 }
 
-// A session of the task's name that isn't tagged with its id may not be
-// wisp's: the run won't stop it, nor move the folder under it. It is a
-// conflict, and nothing changes.
-func TestAnUntaggedSessionOfTheTasksNameIsAConflict(t *testing.T) {
+// A session of the task's name that isn't tagged with its id, made before
+// sessions were tagged, is tagged with it by stop's first check, as wisp
+// migrate tags it before the run (readySession): the run stops it as the
+// task's, and rebuilds it once moved.
+func TestAnUntaggedSessionOfTheTasksNameIsTaggedAndStopped(t *testing.T) {
 	r := newRig(t)
 	tmuxServer(t, r)
 	m := r.oldTask("X", "mobile")
@@ -618,12 +614,12 @@ func TestAnUntaggedSessionOfTheTasksNameIsAConflict(t *testing.T) {
 	}
 
 	got, err := r.migrate(asUser, m, "X")
-	if errs.CodeOf(err) != errs.Conflict || !strings.Contains(err.Error(), "isn't tagged") || got.State != run.Failed {
-		t.Fatalf("migrate = %v, state %s; want a conflict about the untagged session, failed", err, got.State)
+	if err != nil || got.State != run.Completed {
+		t.Fatalf("migrate = %v, state %s; want completed", err, got.State)
 	}
-	r.kept(m)
-	if !tmux.SessionExists("X") || len(r.f.called()) != 0 {
-		t.Errorf("session running %v, steps called %q; want it running, none called", tmux.SessionExists("X"), r.f.called())
+	r.moved(m, "X")
+	if want := []string{"snapshot as user", "links as user", "settings in X as user", "resume as user"}; !reflect.DeepEqual(r.f.called(), want) {
+		t.Errorf("steps called %q, want %q: X's session stopped, and was rebuilt", r.f.called(), want)
 	}
 }
 
@@ -660,7 +656,7 @@ func TestEveryMigrateActivityRefusesAnAgent(t *testing.T) {
 	outputs := map[string]json.RawMessage{"stop": stopped, "move": json.RawMessage(`{"moved":true}`)}
 	asAgent := actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(m.id),
 		Scope: actor.Scope{Tasks: []string{string(m.id)}}})
-	for name, d := range Workflow(r.config(), r.f.steps()).Activities {
+	for name, d := range workflow(r.deps(), r.f.steps()).Activities {
 		for who, ctx := range map[string]context.Context{"an agent": asAgent, "no caller": context.Background()} {
 			want := func(err error) bool { return errs.CodeOf(err) == errs.RefusedForAgent }
 			if who == "no caller" {
@@ -670,7 +666,7 @@ func TestEveryMigrateActivityRefusesAnAgent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c := activity.Call{Input: in, Outputs: outputs, Tx: tx, Out: &r.out}
+			c := activity.Call{Input: in, Outputs: outputs, Tx: tx, Out: &r.out, Stdout: io.Discard}
 			if _, err := d.Do(ctx, c); !want(err) {
 				t.Errorf("%s's Do as %s = %v, want it refused", name, who, err)
 			}
@@ -688,10 +684,10 @@ func TestEveryMigrateActivityRefusesAnAgent(t *testing.T) {
 	}
 }
 
-// A terminal closed since wisp switched it away can't be switched back:
-// that is a warning, as it is today, never the run's error. After the
-// pivot the run completes; before it, it is undone, with the other
-// terminals back on the session.
+// A terminal an older wisp migrate switched away (Input.Clients) that
+// can't be switched back, closed since, is a warning, never the run's
+// error. After the pivot the run completes; before it, it is undone, with
+// the session running again.
 func TestATerminalThatCantSwitchIsAWarning(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -699,18 +695,14 @@ func TestATerminalThatCantSwitchIsAWarning(t *testing.T) {
 		state run.State
 		want  []string
 	}{
-		{name: "completed", state: run.Completed, want: []string{"snapshot as user", "away /dev/ttys003 as user",
-			"links as user", "settings in X as user", "resume as user", "back /dev/ttys001 to X as user", "back /dev/ttys003 to X as user"}},
-		{name: "undone", fail: "repair", state: run.Failed, want: []string{"snapshot as user", "away /dev/ttys003 as user",
-			"resume as user", "back /dev/ttys001 to X as user", "back /dev/ttys003 to X as user"}},
+		{name: "completed", state: run.Completed, want: []string{"snapshot as user", "links as user", "settings in X as user", "resume as user"}},
+		{name: "undone", fail: "repair", state: run.Failed, want: []string{"snapshot as user", "resume as user"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
 			tmuxServer(t, r)
 			m := r.oldTask("X", "mobile")
 			r.openSession(m)
-			r.f.clients = []string{"/dev/ttys002", "/dev/ttys003"}
-			r.f.broken = "/dev/ttys002"
 			r.fail = func(_, name string) error {
 				if name == tc.fail {
 					return errors.New("failpoint: migrate/" + name + " failed")
@@ -718,17 +710,15 @@ func TestATerminalThatCantSwitchIsAWarning(t *testing.T) {
 				return nil
 			}
 
-			got, err := r.migrate(asUser, m, "X", "/dev/ttys001")
+			got, err := r.migrate(asUser, m, "X", "/dev/ttys-gone")
 			if got.State != tc.state || tc.fail == "" && err != nil || tc.fail != "" && !strings.Contains(fmt.Sprint(err), "failpoint") {
 				t.Fatalf("migrate = %v, state %s; want state %s, and the failpoint's error if any", err, got.State, tc.state)
 			}
 			if !reflect.DeepEqual(r.f.called(), tc.want) {
 				t.Errorf("steps called\n%q\nwant\n%q", r.f.called(), tc.want)
 			}
-			for _, line := range []string{"couldn't switch /dev/ttys002 away from X: can't find client", "couldn't switch /dev/ttys002 to X: can't find client"} {
-				if !strings.Contains(r.out.String(), line) {
-					t.Errorf("output %q doesn't warn %q", r.out.String(), line)
-				}
+			if line := "wisp: couldn't switch /dev/ttys-gone to X: "; !strings.Contains(r.out.String(), line) {
+				t.Errorf("output %q doesn't warn %q", r.out.String(), line)
 			}
 			if session.Tagged(m.id.Qid()) == "" {
 				t.Error("X's session isn't running")
@@ -796,7 +786,7 @@ func TestAWorktreeTheProbesCantLookAtIsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acts := Workflow(r.config(), r.f.steps()).Activities
+	acts := workflow(r.deps(), r.f.steps()).Activities
 	for _, name := range []string{"move", "repair"} {
 		got, err := acts[name].Probe(context.Background(), activity.Call{Input: in})
 		if got != probe.Unknown || err == nil || !strings.Contains(err.Error(), "locked") {

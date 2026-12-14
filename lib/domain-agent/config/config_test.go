@@ -43,3 +43,15 @@ func TestRestoreAllowDefaultsToClaudeAndOmp(t *testing.T) {
 		t.Errorf("a shorter allow list = %q, want just aider", got)
 	}
 }
+
+func TestIsAgentByTheCommandsProgram(t *testing.T) {
+	s := Section{Restore: Restore{Allow: []string{"claude", "omp"}}}
+	for cmd, want := range map[string]bool{
+		"claude --model opus": true, "/opt/bin/claude": true, "omp": true,
+		"nvim .": false, "": false, "FOO=1 claude": false,
+	} {
+		if got := s.IsAgent(cmd); got != want {
+			t.Errorf("IsAgent(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}

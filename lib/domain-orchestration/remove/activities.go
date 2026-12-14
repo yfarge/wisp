@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"slices"
 	"time"
@@ -124,9 +124,8 @@ func unknown(format string, a ...any) (probe.Outcome, error) {
 }
 
 // teardown runs a repo's teardown commands in its worktree
-// (runs.Teardown): in wisp's own process group with its stdin when the
-// run is in the foreground (scripts.InForeground), else in a group of
-// their own. It checks every key the run needs first (mayRemove).
+// (runs.Teardown): in a process group of their own, with no terminal
+// input. It checks every key the run needs first (mayRemove).
 // Unchecked, so it is never tried again. What it did can't be undone: its
 // undo says so, and how to set the worktree up again.
 func teardown() activity.Def {
@@ -159,22 +158,32 @@ func teardown() activity.Def {
 type stopOutput struct {
 	Stopped bool     `json:"stopped,omitempty"`
 	Closed  []string `json:"closed,omitempty"`
+	// Moved are the terminals that showed the session, which stop
+	// switched away before it stopped it, and where each went.
+	Moved []session.Moved `json:"moved,omitempty"`
 }
 
 // stop ends what runs in the worktrees before they move, in the task's
 // session: the one tagged with its id. When the task goes, it snapshots
-// that session (Steps.CaptureSnapshot) and stops it (session.Stop). Else
+// that session (steps.CaptureSnapshot), switches every terminal showing
+// it to its last session, or the next (session.SwitchAway), so stopping
+// it detaches none, and stops it (session.SwitchAwayAndStop), which
+// switches them back when the session won't stop. A terminal with no
+// other session to go to stays, and is detached. Else
 // it closes each repo's windows in it (session.CloseRepoWindows): a window
 // that won't close is said and passed over, as wisp remove always has. A
 // session that only has the task's name may not be wisp's: stop leaves it,
 // and its windows, and says so. A tmux error is stop's error, and makes
 // its probe unknown: it never reads as the session having stopped.
 //
-// Its undo brings back what it closed: the session (Steps.ResumeSession),
-// or each repo's windows (Steps.OpenRepoWindows). With no output (a probe
+// Its undo brings back what it closed: the session (steps.ResumeSession),
+// switching the terminals it switched away back to it, each that still
+// shows the session it went to (session.SwitchBack; one it can't switch
+// is a warning), or each repo's windows
+// (steps.OpenRepoWindows). With no output (a probe
 // found it done after wisp stopped), it brings them back when the session
 // ran when planned. A session, or windows, running already are left.
-func stop(s Steps) activity.Def {
+func stop(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, c activity.Call) (any, error) {
@@ -192,17 +201,18 @@ func stop(s Steps) activity.Def {
 				return nil, err
 			}
 			if tagged == "" {
-				sayUntagged(in)
+				sayUntagged(c.Out, in)
 				return stopOutput{}, nil
 			}
 			if in.TaskGoes {
 				if err := s.CaptureSnapshot(ctx, in.TaskID); err != nil {
 					return nil, err
 				}
-				if err := session.Stop(ctx, key); err != nil {
+				moved, err := session.SwitchAwayAndStop(ctx, key, tagged)
+				if err != nil {
 					return nil, err
 				}
-				return stopOutput{Stopped: true}, nil
+				return stopOutput{Stopped: true, Moved: moved}, nil
 			}
 			name, open, err := repoWindows(in)
 			if err != nil {
@@ -219,7 +229,7 @@ func stop(s Steps) activity.Def {
 				if errs.CodeOf(err) == errs.RefusedForAgent || errors.Is(err, check.ErrNoCaller) {
 					return nil, err
 				}
-				sayEach(err)
+				sayEach(c.Stdout, err)
 			}
 			return out, nil
 		},
@@ -263,7 +273,15 @@ func stop(s Steps) activity.Def {
 				if !stopped || session.Tagged(key) != "" {
 					return nil
 				}
-				return s.ResumeSession(ctx, in.TaskID)
+				if err := s.ResumeSession(ctx, in.TaskID); err != nil {
+					return err
+				}
+				if name := session.Tagged(key); name != "" && len(out.Moved) > 0 {
+					if err := session.SwitchBack(ctx, key, out.Moved, name); err != nil {
+						fmt.Fprintf(c.Out, "wisp: warning: switching the terminals back to %s: %v\n", name, err)
+					}
+				}
+				return nil
 			}
 			repos := out.Closed
 			if !ok && in.Running {
@@ -316,23 +334,23 @@ func repoWindows(in Input) (name string, open map[string]bool, err error) {
 // sayUntagged says stop left a session named in.Session that runs but
 // isn't tagged with the task's id: one made before sessions were tagged,
 // or someone else's.
-func sayUntagged(in Input) {
+func sayUntagged(stderr io.Writer, in Input) {
 	running, err := session.Running()
 	if _, ok := running[in.Session]; err != nil || !ok {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "wisp: left the session %s as it is: it isn't tagged with %s's id\n", in.Session, in.Task)
+	fmt.Fprintf(stderr, "wisp: left the session %s as it is: it isn't tagged with %s's id\n", in.Session, in.Task)
 }
 
-// sayEach prints each of err's errors on its own line, as wisp remove
-// says a window that won't close.
-func sayEach(err error) {
+// sayEach prints each of err's errors on its own line of stdout, as wisp
+// remove says a window that won't close.
+func sayEach(stdout io.Writer, err error) {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		for _, e := range joined.Unwrap() {
-			fmt.Printf("wisp: %v\n", e)
+			fmt.Fprintf(stdout, "wisp: %v\n", e)
 		}
 	} else if err != nil {
-		fmt.Printf("wisp: %v\n", err)
+		fmt.Fprintf(stdout, "wisp: %v\n", err)
 	}
 }
 
@@ -370,7 +388,7 @@ func trashIt() activity.Def {
 			}
 			if !in.Force && t.Worktree.ID == in.Targets[0].Worktree.ID {
 				for _, o := range in.Targets {
-					if err := worktree.RefuseUnsaved(o.Worktree.Path, o.Address, in.AllowUnpushed); err != nil {
+					if err := worktree.RefuseUnsaved(ctx, o.Worktree.Path, o.Address, in.AllowUnpushed); err != nil {
 						return nil, err
 					}
 				}
@@ -380,7 +398,7 @@ func trashIt() activity.Def {
 				return nil, err
 			}
 			if entry != "" {
-				fmt.Printf("wisp: deleting its files in the background (log: %s)\n", in.PurgeLog)
+				fmt.Fprintf(c.Stdout, "wisp: deleting its files in the background (log: %s)\n", in.PurgeLog)
 			}
 			return trashOutput{Entry: entry}, nil
 		},
@@ -449,12 +467,12 @@ func forget() activity.Def {
 			}
 			return nil, worktree.Forget(ctx, a.In.TaskID.Qid(), t.Worktree, t.RepoDir)
 		},
-		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+		Probe: func(ctx context.Context, c activity.Call) (probe.Outcome, error) {
 			_, t, err := argsAndTarget(c)
 			if err != nil {
 				return probe.Unknown, err
 			}
-			return worktree.Forgotten(t.RepoDir, t.Worktree.Path), nil
+			return worktree.Forgotten(ctx, t.RepoDir, t.Worktree.Path), nil
 		},
 	}
 }
@@ -483,23 +501,23 @@ func branch() activity.Def {
 					return nil, err
 				}
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "wisp: kept branch %s: %v\n", t.Branch, err)
+					fmt.Fprintf(c.Out, "wisp: kept branch %s: %v\n", t.Branch, err)
 				} else {
-					fmt.Printf("wisp: deleted branch %s\n", t.Branch)
+					fmt.Fprintf(c.Stdout, "wisp: deleted branch %s\n", t.Branch)
 				}
 			case t.Worktree.Missing && t.RepoDir == "":
-				fmt.Fprintf(os.Stderr, "wisp: kept branch: the worktree is gone, and wisp couldn't find the %s repo to delete it from; in that repo, git worktree prune frees it for git branch -d\n", t.Worktree.RepoName)
+				fmt.Fprintf(c.Out, "wisp: kept branch: the worktree is gone, and wisp couldn't find the %s repo to delete it from; in that repo, git worktree prune frees it for git branch -d\n", t.Worktree.RepoName)
 			case t.Worktree.Missing:
-				fmt.Fprintf(os.Stderr, "wisp: kept branch: the worktree is gone, and git no longer records which branch it had\n")
+				fmt.Fprintf(c.Out, "wisp: kept branch: the worktree is gone, and git no longer records which branch it had\n")
 			}
 			return nil, nil
 		},
-		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
+		Probe: func(ctx context.Context, c activity.Call) (probe.Outcome, error) {
 			_, t, err := argsAndTarget(c)
 			if err != nil {
 				return probe.Unknown, err
 			}
-			if t.Branch == "" || t.RepoDir == "" || !git.LocalBranchExists(t.RepoDir, t.Branch) {
+			if t.Branch == "" || t.RepoDir == "" || !git.LocalBranchExists(ctx, t.RepoDir, t.Branch) {
 				return probe.Happened, nil
 			}
 			return probe.NotHappened, nil
@@ -587,7 +605,7 @@ func records() activity.Def {
 					return nil, err
 				}
 			}
-			fmt.Printf("wisp: removed %s\n", t.Address)
+			fmt.Fprintf(c.Stdout, "wisp: removed %s\n", t.Address)
 			return nil, nil
 		},
 	}
@@ -671,10 +689,10 @@ func folder() activity.Def {
 	}
 }
 
-// purge starts emptying the trash in the background (Steps.Purge), when
+// purge starts emptying the trash in the background (steps.Purge), when
 // it holds anything (trash.StartPurge). Best effort: the next remove
 // starts it again.
-func purge(s Steps) activity.Def {
+func purge(s steps) activity.Def {
 	return activity.Def{
 		Kind:       activity.Unchecked,
 		BestEffort: true,

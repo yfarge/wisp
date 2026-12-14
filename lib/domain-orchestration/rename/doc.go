@@ -7,11 +7,15 @@
 // for, links Claude's folders for the task's conversations, and runs the
 // after-worktree-rename hooks.
 //
-// wisp rename checks every collision before it plans (Plan); a branch
-// step's args name its repo, and every step reads the run's Input. The
-// records are the pivot. Until they are renamed a failure or a cancel
-// undoes the run: the folder goes back and git is told. The steps after
-// it are best effort: a failure is a warning, as it always was. Workflow
-// is the registered workflow, with the Steps that stay in wisp's command
-// until the daemon (Decision 16).
+// wispd runs it. Prepare is wisp rename's checks and plan, as the
+// request's caller, in its folder and with its environment: what the ref
+// names (a task is renamed whole), task/rename, a run that holds the
+// task, that the session is stopped, and every collision at once, before
+// it plans (Plan). A branch --branch keeps is a line Prepare says, with
+// the collisions too when it refuses; a branch step's args name its repo, and every step
+// reads the run's Input. The records are the pivot. Until they are
+// renamed a failure or a cancel undoes the run: the folder goes back and
+// git is told. The steps after it are best effort: a failure is a
+// warning, as it always was. Workflow is the registered workflow, working
+// with Deps; its Completed says how to bring the task back.
 package rename

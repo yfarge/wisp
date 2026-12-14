@@ -18,6 +18,7 @@ import (
 
 	"wisp/apps/wispd"
 	"wisp/apps/wispd/internal/api"
+	"wisp/apps/wispd/internal/runner"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/common/actor"
@@ -35,8 +36,10 @@ import (
 
 // Gather asks tmux what runs. Every tmux call goes to the -L name
 // <tempdir>/no-server, where no server runs and none can start, never to
-// yours.
+// yours. The test binary drops your shell's agent, tmux and state
+// variables (testenv.ShellVars).
 func TestMain(m *testing.M) {
+	testenv.UnsetShellVars()
 	dir, err := os.MkdirTemp("", "wisp-api-test-")
 	if err != nil {
 		panic(err)
@@ -69,10 +72,18 @@ type daemon struct {
 
 // fixture seeds a store and starts wispd on it, with the clock at now, the
 // owner live alive and every other dead, and pane %1 of tmux server socket
-// in feat-x's session.
+// in feat-x's session. wispd leaves the runs it seeds as they are as it
+// starts (ManualResume).
 // It has feat-x (backend, frontend), other (backend) and a record from
 // the old layout, backend/old, each with its folder on disk.
 func fixture(t *testing.T, seed ...func(st *sqlite.Store)) daemon {
+	t.Helper()
+	return fixtureWith(t, nil, seed...)
+}
+
+// fixtureWith is fixture, with wispd's options changed by opt (nil for
+// none) before it starts.
+func fixtureWith(t *testing.T, opt func(*wispd.Options), seed ...func(st *sqlite.Store)) daemon {
 	t.Helper()
 	p := clienttest.Paths(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -131,6 +142,12 @@ func fixture(t *testing.T, seed ...func(st *sqlite.Store)) daemon {
 		},
 		Logf:  t.Logf,
 		Ready: func() { close(ready) },
+		// The runs a test stores stay as it stored them: wispd's resuming
+		// them as it starts is the runner's tests'.
+		ManualResume: true,
+	}
+	if opt != nil {
+		opt(&opts)
 	}
 	go func() { done <- wispd.Run(ctx, opts) }()
 	t.Cleanup(func() {
@@ -336,7 +353,7 @@ func runAt(n uint64, state run.State, owner run.Owner) run.Run {
 	id := qidtest.ID[qid.Run](n)
 	started := now.Add(-time.Hour).Add(time.Duration(n) * time.Minute)
 	r := run.Run{
-		ID: id, DisplayID: id.DisplayID(), Workflow: "add", Version: 1,
+		ID: id, DisplayID: id.DisplayID(), Workflow: "remove", Version: 1, // left as stored (ManualResume)
 		TaskID: qidtest.ID[qid.Task](n).Qid(), Task: fmt.Sprintf("T%d", n), Caller: actor.Actor{Kind: actor.User},
 		State: state, Owner: owner, StartedAt: started, UpdatedAt: started,
 		Activities: []activity.Row{{Seq: 1, Name: "records", Kind: activity.Local, State: activity.Started, StartedAt: started}},
@@ -399,7 +416,7 @@ func TestRunsListsUnfinishedAndAll(t *testing.T) {
 func TestRunByDisplayIDAndQid(t *testing.T) {
 	d := fixture(t, withRuns(t))
 	r := runAt(1, run.Running, live)
-	want := api.RunOf(r, false)
+	want := runner.RunOf(r, false)
 	for _, ref := range []string{r.DisplayID, string(r.ID)} {
 		var got wire.Run
 		if err := d.get(t, d.home, wire.PathRun+ref, &got); err != nil {

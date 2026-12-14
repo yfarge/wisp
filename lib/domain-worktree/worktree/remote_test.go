@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ func TestCreateBranchesFromTheRemoteWhenTheLocalBranchIsBehind(t *testing.T) {
 	newer := gittest.Run(t, teammate, "rev-parse", "HEAD")
 
 	wt := filepath.Join(dir, "wt")
-	if err := CreateIn(clone, wt, "feat", "main"); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "feat", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != newer {
@@ -36,7 +37,7 @@ func TestCreateUsesTheLastFetchWhenTheRemoteIsUnreachable(t *testing.T) {
 	gittest.Run(t, clone, "remote", "set-url", "origin", filepath.Join(dir, "gone.git"))
 
 	wt := filepath.Join(dir, "wt")
-	if err := CreateIn(clone, wt, "feat", "main"); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "feat", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != fetched {
@@ -51,7 +52,7 @@ func TestCreateUsesARefWithNoRemoteAsItIs(t *testing.T) {
 	want := gittest.Run(t, clone, "rev-parse", "HEAD")
 
 	wt := filepath.Join(dir, "wt")
-	if err := CreateIn(clone, wt, "feat", "local-base"); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "feat", "local-base"); err != nil {
 		t.Fatal(err)
 	}
 	if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != want {
@@ -66,7 +67,7 @@ func TestDeleteMergedBranchDeletesABranchWithNoCommitsOfItsOwn(t *testing.T) {
 	gittest.Run(t, clone, "switch", "-q", "--orphan", "elsewhere")
 	gittest.Run(t, clone, "commit", "-q", "--allow-empty", "-m", "elsewhere")
 
-	if err := DeleteMergedBranch(clone, "feat", "main"); err != nil {
+	if err := DeleteMergedBranch(context.Background(), clone, "feat", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := gittest.Try(clone, "rev-parse", "--verify", "-q", "refs/heads/feat"); err == nil {
@@ -85,7 +86,7 @@ func TestDeleteMergedBranchDeletesABranchMergedIntoTheRemote(t *testing.T) {
 	gittest.Run(t, teammate, "push", "-q", "origin", "main")
 	gittest.Run(t, clone, "fetch", "-q", "origin")
 
-	if err := DeleteMergedBranch(clone, "feat", "main"); err != nil {
+	if err := DeleteMergedBranch(context.Background(), clone, "feat", "main"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -96,7 +97,7 @@ func TestDeleteMergedBranchKeepsUnmergedWork(t *testing.T) {
 	gittest.Run(t, clone, "commit", "-q", "--allow-empty", "-m", "work")
 	gittest.Run(t, clone, "switch", "-q", "main")
 
-	err := DeleteMergedBranch(clone, "feat", "main")
+	err := DeleteMergedBranch(context.Background(), clone, "feat", "main")
 	if err == nil || !strings.Contains(err.Error(), "origin/main") {
 		t.Errorf("err = %v, want one naming origin/main", err)
 	}
@@ -112,7 +113,7 @@ func TestCreateChecksOutABranchThatOnlyTheRemoteHas(t *testing.T) {
 
 	for _, base := range []string{"main", ""} {
 		wt := filepath.Join(dir, "wt-"+base)
-		if err := CreateIn(clone, wt, "review-me", base); err != nil {
+		if err := CreateIn(context.Background(), clone, wt, "review-me", base); err != nil {
 			t.Fatal(err)
 		}
 		if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != theirs {
@@ -136,7 +137,7 @@ func TestCreateMakesANewBranchWhenTheRemoteDeletedItsCopy(t *testing.T) {
 	main := gittest.Run(t, clone, "rev-parse", "origin/main")
 
 	wt := filepath.Join(dir, "wt")
-	if err := CreateIn(clone, wt, "old", "main"); err != nil {
+	if err := CreateIn(context.Background(), clone, wt, "old", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if got := gittest.Run(t, wt, "rev-parse", "HEAD"); got != main {

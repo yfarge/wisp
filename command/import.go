@@ -92,10 +92,10 @@ func adoptWorktrees(st *sqlite.Store, dryRun bool) error {
 	if err != nil {
 		return err
 	}
-	if cfg.OldRoot == "" {
+	if cfg.Worktree.OldRoot == "" {
 		return nil
 	}
-	rep, err := task.Adopt(st, cfg.OldRoot, worktree.IsLinked, repo.Of, saveOldLayout(st), dryRun)
+	rep, err := task.Adopt(st, cfg.Worktree.OldRoot, worktree.IsLinked, func(p string) string { return repo.Of(context.Background(), p) }, saveOldLayout(st), dryRun)
 	if err != nil {
 		return errs.New(errs.Internal, "adopting worktrees: %w", err)
 	}
@@ -104,7 +104,7 @@ func adoptWorktrees(st *sqlite.Store, dryRun bool) error {
 		verb = "would adopt"
 	}
 	if len(rep.Adopted) > 0 {
-		fmt.Printf("wisp: %s %d %s under %s with no record, as archived:\n", verb, len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"), cfg.OldRoot)
+		fmt.Printf("wisp: %s %d %s under %s with no record, as archived:\n", verb, len(rep.Adopted), plural(len(rep.Adopted), "worktree", "worktrees"), cfg.Worktree.OldRoot)
 		for _, n := range rep.Adopted {
 			fmt.Printf("    %s\n", n)
 		}

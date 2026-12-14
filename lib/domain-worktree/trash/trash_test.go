@@ -1,6 +1,7 @@
 package trash
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,7 +26,7 @@ func TestTrashMovesTheWorktreeAndGitForgetsIt(t *testing.T) {
 	}
 	trash := filepath.Join(dir, ".trash")
 
-	got, err := Trash(wt, trash, "backend-feat", trashNow)
+	got, err := Trash(context.Background(), wt, trash, "backend-feat", trashNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestTrashGivesTheSameNameInOneSecondItsOwnEntry(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(p, n+".txt"), []byte(n), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		moved, err := Trash(p, trash, "backend-x", trashNow)
+		moved, err := Trash(context.Background(), p, trash, "backend-x", trashNow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +79,7 @@ func TestTrashMovesAPlainFolder(t *testing.T) {
 	if err := os.MkdirAll(p, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Trash(p, filepath.Join(dir, ".trash"), "backend-plain", trashNow)
+	got, err := Trash(context.Background(), p, filepath.Join(dir, ".trash"), "backend-plain", trashNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestTrashRefusesAWorktreeWhoseAdminFolderPointsElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-wt", trashNow); err == nil {
+	if _, err := Trash(context.Background(), wt, filepath.Join(dir, ".trash"), "backend-wt", trashNow); err == nil {
 		t.Error("trashed a worktree git would still have registered")
 	}
 	if _, err := os.Stat(admin); err != nil {
@@ -125,7 +126,7 @@ func TestTrashMovesAWorktreeGitHasForgotten(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-feat", trashNow)
+	got, err := Trash(context.Background(), wt, filepath.Join(dir, ".trash"), "backend-feat", trashNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestTrashForgetsAWorktreeWithRelativePaths(t *testing.T) {
 	wt := filepath.Join(dir, "wt")
 	gittest.Run(t, clone, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "feat", wt)
 
-	if _, err := Trash(wt, filepath.Join(dir, ".trash"), "backend-feat", trashNow); err != nil {
+	if _, err := Trash(context.Background(), wt, filepath.Join(dir, ".trash"), "backend-feat", trashNow); err != nil {
 		t.Fatal(err)
 	}
 	if list := gittest.Run(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, "wt") {
@@ -160,7 +161,7 @@ func TestTrashFailsRatherThanHangingOnANameTooLong(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := Trash(p, filepath.Join(dir, ".trash"), strings.Repeat("a", 300), trashNow)
+		_, err := Trash(context.Background(), p, filepath.Join(dir, ".trash"), strings.Repeat("a", 300), trashNow)
 		done <- err
 	}()
 	select {
@@ -315,7 +316,7 @@ func TestTrashRefusesAMainCheckout(t *testing.T) {
 	_, clone, _ := gittest.RemoteRepos(t)
 	trash := filepath.Join(t.TempDir(), ".trash")
 
-	if _, err := Trash(clone, trash, "backend-clone", trashNow); err == nil || !strings.Contains(err.Error(), "main checkout") {
+	if _, err := Trash(context.Background(), clone, trash, "backend-clone", trashNow); err == nil || !strings.Contains(err.Error(), "main checkout") {
 		t.Errorf("err = %v, want one saying it's a main checkout", err)
 	}
 	if _, err := os.Stat(filepath.Join(clone, ".git", "HEAD")); err != nil {
@@ -335,7 +336,7 @@ func TestEntriesOfFindsAWorktreesEntries(t *testing.T) {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		got, err := Trash(p, trash, label, trashNow)
+		got, err := Trash(context.Background(), p, trash, label, trashNow)
 		if err != nil {
 			t.Fatal(err)
 		}

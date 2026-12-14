@@ -313,8 +313,7 @@ func (s *sandbox) latestRun(taskName, repo string) string {
 }
 
 // wisp's internal commands follow the scope table too: setup --run is
-// checked against its run's task and must name that run's worktree, and
-// _run, which only wisp starts, refuses an agent.
+// checked against its run's task and must name that run's worktree.
 func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 	s, agent := scopeSandbox(t)
 	uRun := s.latestRun("U", "backend")
@@ -325,7 +324,6 @@ func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 	}{
 		{[]string{"setup", "--run", uRun, "U/backend"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
 		{[]string{"setup", "--run", uRun, "C/backend"}, "setup run " + uRun + " isn't C/backend's"},
-		{[]string{"_run", "x"}, "agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user"},
 	} {
 		out, err := s.asAgentIn(agent, "", nil, c.args...)
 		refused(t, c.args, out, err, c.want)
@@ -361,8 +359,8 @@ func TestAnAgentRemovesTheRepoItRunsIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the agent's wisp remove feat/frontend: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "finishing in the background") {
-		t.Fatalf("the remove didn't finish in the background:\n%s", out)
+	if !strings.Contains(out, "wisp: remove goes on in wispd: wisp workflow show ") {
+		t.Fatalf("the remove didn't go on in wispd:\n%s", out)
 	}
 	s.waitFor("frontend's record to go", func() bool { return !s.hasRecord(frontend) })
 	for w := range s.windowsOf("feat") {

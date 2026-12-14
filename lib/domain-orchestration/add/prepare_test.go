@@ -1,0 +1,116 @@
+package add
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-platform-workflow/run"
+	taskconfig "wisp/lib/domain-task/config"
+)
+
+func TestBriefOutcome(t *testing.T) {
+	for in, want := range map[string]string{
+		"# Title\nbody": "Title", "\n  \n### A  b\n": "A b", "plain": "plain", "": "", "#\n#  \nx": "x",
+	} {
+		if got := BriefOutcome(in); got != want {
+			t.Errorf("BriefOutcome(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// prepareCfg is the config Prepare reads in these tests: tasks in the
+// rig's tasks folder.
+func (r *rig) prepareCfg() Config {
+	return Config{Task: taskconfig.Section{TasksDir: filepath.Join(r.root, "tasks")}}
+}
+
+// --repos with no name joins the task the caller's folder is in; outside
+// a task it still needs a name.
+func TestPrepareJoinsTheTaskTheFolderIsIn(t *testing.T) {
+	r := newRig(t)
+	x := r.made(r.newTask("X", "backend"))
+	ctx := actor.With(context.Background(), asUser)
+	p, err := Prepare(ctx, r.st, r.prepareCfg(), Request{Repos: []string{"frontend"}}, x.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, ok := p.Begin.Input.(Input)
+	if !ok || p.Begin.Task != "X" || in.New || in.TaskID != x.TaskID || len(in.Repos) != 1 || in.Repos[0].RepoName != "frontend" {
+		t.Errorf("Prepare = %+v, want frontend joining X", p.Begin)
+	}
+	if p.Attach != "X" {
+		t.Errorf("Attach = %q, want X: your add attaches", p.Attach)
+	}
+	_, err = Prepare(ctx, r.st, r.prepareCfg(), Request{Repos: []string{"frontend"}}, r.root)
+	if errs.CodeOf(err) != errs.Usage || err.Error() != Usage {
+		t.Errorf("outside a task = %v, want the usage line", err)
+	}
+}
+
+// A brief, even an empty file, is only for a new task.
+func TestPrepareRefusesABriefForAnExistingTask(t *testing.T) {
+	r := newRig(t)
+	x := r.made(r.newTask("X", "backend"))
+	_, err := Prepare(actor.With(context.Background(), asUser), r.st, r.prepareCfg(),
+		Request{Name: "X", Repos: []string{"frontend"}, BriefGiven: true}, x.Folder)
+	if errs.CodeOf(err) != errs.Usage || err.Error() != "--brief is only for a new task" {
+		t.Errorf("Prepare = %v, want --brief is only for a new task", err)
+	}
+}
+
+// An agent's add, or one with --no-attach, never takes over your screen.
+func TestPrepareAttachesOnlyYourAdd(t *testing.T) {
+	r := newRig(t)
+	x := r.made(r.newTask("X", "backend"))
+	lead := actor.Actor{Kind: actor.Agent, Task: "X", TaskID: string(x.TaskID)}
+	for _, c := range []struct {
+		name string
+		by   actor.Actor
+		req  Request
+		want string
+	}{
+		{"yours", asUser, Request{Name: "Y", Repos: []string{"backend"}}, "Y"},
+		{"--no-attach", asUser, Request{Name: "Y", Repos: []string{"backend"}, NoAttach: true}, ""},
+		{"an agent's", lead, Request{Name: "Y", Repos: []string{"backend"}}, ""},
+	} {
+		p, err := Prepare(actor.With(context.Background(), c.by), r.st, r.prepareCfg(), c.req, r.repos["backend"])
+		if err != nil || p.Attach != c.want {
+			t.Errorf("%s: Attach = %q, %v; want %q", c.name, p.Attach, err, c.want)
+		}
+	}
+}
+
+// An unfinished add of a new task of the same name is met here, as its
+// lock is another task id: parked, it is the parked error; else it is
+// the busy holder, which wispd meets (runner.Meet): one interrupted, it
+// resumes.
+func TestPrepareMeetsAnUnfinishedAddOfTheName(t *testing.T) {
+	for _, state := range []run.State{run.Parked, run.Running} {
+		r := newRig(t)
+		now := time.Now()
+		id := qid.NewOf[qid.Run](now)
+		held := run.Run{ID: id, DisplayID: id.DisplayID(), Workflow: Name, Version: Version, TaskID: qid.NewOf[qid.Task](now).Qid(),
+			Task: "Y", Caller: asUser, State: state, MakesTask: true, Owner: run.Owner{PID: 1, Started: "gone"}, StartedAt: now, UpdatedAt: now}
+		if state == run.Parked {
+			held.Owner, held.Reason, held.ParkedSeq = run.Owner{}, "x", 1
+		}
+		if err := run.Insert(r.st.DB, held); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Prepare(actor.With(context.Background(), asUser), r.st, r.prepareCfg(), Request{Name: "Y", Repos: []string{"backend"}}, r.root)
+		var parked *run.ParkedError
+		var busy *run.BusyError
+		switch {
+		case state == run.Parked && (!errors.As(err, &parked) || !parked.Held || parked.Run.ID != id):
+			t.Errorf("parked: %v, want the parked holder", err)
+		case state == run.Running && (!errors.As(err, &busy) || busy.Holder.ID != id):
+			t.Errorf("interrupted: %v, want the holder, to meet", err)
+		}
+	}
+}

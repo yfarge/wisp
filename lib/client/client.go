@@ -25,6 +25,11 @@ const (
 	RouterBudget  = 150 * time.Millisecond
 	ProbeBudget   = 300 * time.Millisecond
 	CommandBudget = 2 * time.Second
+	// StartBudget is what a command that starts a run waits for wispd's
+	// answer: its checks, which read git for each worktree, then the
+	// start. wispd answers within wire.StartWithin, so the client never
+	// gives up on a start that then goes on.
+	StartBudget = wire.StartWithin + 30*time.Second
 )
 
 // Option changes a Client.

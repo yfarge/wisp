@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
 
 	"wisp/apps/wispd/internal/caller"
+	"wisp/apps/wispd/internal/runner"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-workflow/run"
@@ -110,19 +112,54 @@ func (d Deps) runs(w http.ResponseWriter, r *http.Request) {
 	}
 	out := wire.Runs{Runs: make([]wire.Run, 0, len(rs))}
 	for _, x := range rs {
-		out.Runs = append(out.Runs, RunOf(x, run.Interrupted(x, d.Alive)))
+		out.Runs = append(out.Runs, runner.RunOf(x, run.Interrupted(x, d.Alive)))
 	}
 	d.reply(w, out, nil)
 }
 
 // run is GET /v1/runs/{id}: the run id names, by its qid or display id.
+// With ?watch it is the run's updates instead (watch).
 func (d Deps) run(w http.ResponseWriter, r *http.Request) {
 	x, err := run.Find(d.Store.DB, strings.TrimPrefix(r.URL.Path, wire.PathRun))
 	if err != nil {
 		d.reply(w, nil, err)
 		return
 	}
-	d.reply(w, RunOf(x, run.Interrupted(x, d.Alive)), nil)
+	if r.URL.Query().Has("watch") {
+		d.watch(w, r, x.ID)
+		return
+	}
+	d.reply(w, runner.RunOf(x, run.Interrupted(x, d.Alive)), nil)
+}
+
+// watch streams the run id's updates (runner.Watch), newline-delimited
+// JSON, each flushed as it comes, until the last or the client goes. A
+// stream that stops without an end was cut short: the client reads it
+// again.
+func (d Deps) watch(w http.ResponseWriter, r *http.Request, id run.ID) {
+	if d.Runner == nil {
+		d.reply(w, nil, errs.New(errs.Internal, "this wispd runs no workflows"))
+		return
+	}
+	updates, err := d.Runner.Watch(r.Context(), id)
+	if err != nil {
+		d.reply(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	flush := http.NewResponseController(w)
+	// The headers go at once: a watch may wait long for its first update,
+	// as one of a run released for a restart does.
+	if flush.Flush() != nil {
+		return
+	}
+	enc := json.NewEncoder(w)
+	for u := range updates {
+		if enc.Encode(u) != nil || flush.Flush() != nil {
+			return // the client went; the watch ends with r's context
+		}
+	}
 }
 
 // doctor is GET /v1/doctor: wispd's version and schema, its parked runs
@@ -135,7 +172,7 @@ func (d Deps) doctor(w http.ResponseWriter, r *http.Request) {
 	}
 	out := wire.Doctor{Version: d.Version, Schema: d.Schema, Parked: []wire.Run{}, Interrupted: []wire.Run{}, Consumers: []wire.Consumer{}}
 	for _, x := range rs {
-		switch wr := RunOf(x, run.Interrupted(x, d.Alive)); wr.State {
+		switch wr := runner.RunOf(x, run.Interrupted(x, d.Alive)); wr.State {
 		case string(run.Parked):
 			out.Parked = append(out.Parked, wr)
 		case "interrupted":

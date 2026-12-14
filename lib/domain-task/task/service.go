@@ -15,6 +15,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/paths"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/task/internal/db"
@@ -258,7 +259,7 @@ func RemoveFolder(ctx context.Context, taskID ID, folder, root string, others []
 		return err
 	}
 	if !paths.Inside(folder, root) {
-		fmt.Fprintf(os.Stderr, "wisp: left %s in place: it's outside %s\n", folder, root)
+		fmt.Fprintf(stdio.Stderr(ctx), "wisp: left %s in place: it's outside %s\n", folder, root)
 		return nil
 	}
 	if !holdsOtherWork(folder, others) {
@@ -266,7 +267,7 @@ func RemoveFolder(ctx context.Context, taskID ID, folder, root string, others []
 	}
 	err := os.RemoveAll(filepath.Join(folder, ".claude"))
 	removeEmptyDirs(folder)
-	fmt.Fprintf(os.Stderr, "wisp: left %s: it holds a worktree that isn't the task's\n", folder)
+	fmt.Fprintf(stdio.Stderr(ctx), "wisp: left %s: it holds a worktree that isn't the task's\n", folder)
 	return err
 }
 

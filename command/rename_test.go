@@ -1,7 +1,10 @@
 package command
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,50 +12,13 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-orchestration/rename"
-	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
-
-func TestRenamedFolderKeepsTheParent(t *testing.T) {
-	tk := &task.Worktree{Name: "ENG-1", RepoName: "backend", Path: "/wt/ENG-1/backend", Folder: "/wt/ENG-1", InTask: true}
-	if old, nw := renamedFolder(tk, "ENG-2"); old != "/wt/ENG-1" || nw != "/wt/ENG-2" {
-		t.Errorf("task: %q → %q", old, nw)
-	}
-	lone := &task.Worktree{Name: "a", RepoName: "backend", Path: "/wt/backend/a", Folder: "/wt/backend/a"}
-	if old, nw := renamedFolder(lone, "b"); old != "/wt/backend/a" || nw != "/wt/backend/b" {
-		t.Errorf("lone: %q → %q", old, nw)
-	}
-	// Records from before sessions had a folder use the worktree.
-	bare := &task.Worktree{Name: "a", RepoName: "backend", Path: "/wt/backend/a"}
-	if old, nw := renamedFolder(bare, "b"); old != "/wt/backend/a" || nw != "/wt/backend/b" {
-		t.Errorf("no folder: %q → %q", old, nw)
-	}
-}
-
-func TestClaudeProjectLinkFollowsClaudesFolderNames(t *testing.T) {
-	tr := "/h/.claude/projects/-wt-ENG-1-backend/abc.jsonl"
-	link, target, ok := claudeProjectLink(tr, "/wt/ENG-1", "/wt/ENG-2")
-	if !ok || target != "/h/.claude/projects/-wt-ENG-1-backend" || link != "/h/.claude/projects/-wt-ENG-2-backend" {
-		t.Errorf("link %q → %q, %v", link, target, ok)
-	}
-	// The folder itself, and one whose name has . and _, which become dashes too.
-	if link, _, ok := claudeProjectLink("/h/p/-wt-ENG-1/i.jsonl", "/wt/ENG-1", "/wt/ENG-2"); !ok || link != "/h/p/-wt-ENG-2" {
-		t.Errorf("the folder itself: %q, %v", link, ok)
-	}
-	if link, _, ok := claudeProjectLink("/h/p/-wt-a-b--claude/i.jsonl", "/wt/a_b", "/wt/c.d"); !ok || link != "/h/p/-wt-c-d--claude" {
-		t.Errorf("with . and _: %q, %v", link, ok)
-	}
-	// A conversation started outside the folder isn't touched, nor a sibling sharing the prefix.
-	for _, tr := range []string{"/h/p/-somewhere-else/i.jsonl", "/h/p/-wt-ENG-10/i.jsonl"} {
-		if _, _, ok := claudeProjectLink(tr, "/wt/ENG-1", "/wt/ENG-2"); ok {
-			t.Errorf("linked %s", tr)
-		}
-	}
-}
 
 // movingTask is a store holding task ENG-1, in folder, with backend's
 // worktree, a snapshot whose pane is in that worktree, and pane p1, whose
@@ -223,25 +189,34 @@ func TestRenameKeepsAStoppedSessionStoppedWithItsSnapshot(t *testing.T) {
 	}
 }
 
-// A rename meeting a rename of the task to the same name, cut short in
-// its undo, finishes that undo, which leaves the task with its old name,
-// then renames it with a run of its own: the undone run renamed nothing.
-func TestRenameMeetingARenameCutShortInItsUndoStartsItsOwn(t *testing.T) {
-	st, cfg := storeAndConfig(t)
-	w := addTaskIn(t, st, cfg, "ENG-1")
-	in := rename.Input{TaskID: w.TaskID, OldName: "ENG-1", NewName: "ENG-2", NewSession: "ENG-2",
-		OldFolder: filepath.Join(cfg.TasksDir, "ENG-1"), NewFolder: filepath.Join(cfg.TasksDir, "ENG-2")}
-	held := undoingRun(t, st, cfg, run.Begin{Workflow: rename.Name, Plan: rename.Plan(in), LockKey: string(w.TaskID),
-		TaskID: w.TaskID.Qid(), Task: "ENG-1", Input: in})
-	finishInThisProcess(t, st, cfg)
-
-	var done bool
-	var err error
-	stderrOf(t, func() { _, _, done, err = settledRename(st, cfg, "ENG-1", "ENG-2") })
-	if err != nil || done {
-		t.Fatalf("settledRename = done %v, %v; want the undone run counted as not done, and no error", done, err)
+// renameRecords runs the rename workflow's records step alone, as the
+// user, in one transaction, as the engine runs it: taskID's worktrees
+// take newName, and the task and its session newTaskName, each path
+// moving from oldFolder to newFolder. A failure in any part rolls it all
+// back.
+func renameRecords(st *sqlite.Store, taskID task.ID, newName, newTaskName, oldFolder, newFolder string) error {
+	members, err := task.Members(st, taskID)
+	if err != nil {
+		return err
 	}
-	if got, err := run.Get(st.DB, held.ID); err != nil || got.State != run.Cancelled {
-		t.Errorf("the held run is %s, %v; want cancelled", got.State, err)
+	in := rename.Input{TaskID: taskID, OldName: members[0].Name, NewName: newName, NewSession: newTaskName,
+		OldFolder: oldFolder, NewFolder: newFolder}
+	for _, w := range members {
+		in.Moves = append(in.Moves, rename.Move{Worktree: w.ID, Repo: w.RepoName, From: w.Path, To: task.MovePath(w.Path, oldFolder, newFolder)})
 	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	records := rename.Workflow(rename.Deps{Store: st, Logf: hookLogf}).Activities["records"]
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	ctx := actor.With(context.Background(), actor.Actor{Kind: actor.User})
+	if _, err := records.Do(ctx, activity.Call{Input: raw, Tx: tx, Out: io.Discard, Stdout: io.Discard}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

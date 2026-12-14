@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -39,6 +40,16 @@ func tmuxServer(t *testing.T, r *rig) {
 		_ = os.Remove(filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), label))
 	})
 	r.f.tmux = true
+}
+
+// socketOf is the socket of the tmux server target is in.
+func socketOf(t *testing.T, target string) string {
+	t.Helper()
+	out, err := tmux.DisplayMessage(target, "#{socket_path}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(out)
 }
 
 // openSession starts m's session as wisp add does: named after it, tagged
@@ -348,7 +359,7 @@ func TestStopFailsOnATmuxError(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := activity.Call{Args: args, Outputs: map[string]json.RawMessage{}, Out: &r.out}
+		c := activity.Call{Args: args, Outputs: map[string]json.RawMessage{}, Out: &r.out, Stdout: io.Discard}
 		d := stop(r.f.steps())
 		if _, err := d.Do(actor.With(context.Background(), asUser), c); err == nil || !strings.Contains(err.Error(), "lost server") {
 			t.Errorf("task goes %v: stop = %v, want tmux's error", in.TaskGoes, err)
@@ -362,7 +373,7 @@ func TestStopFailsOnATmuxError(t *testing.T) {
 	}
 }
 
-// A remove parked after stop, by a second Ctrl-C or a hang-up, may find
+// A remove released after its stop, as wispd restarts, may find
 // the session running again when it goes on: you brought it back by hand
 // (wisp resume doesn't take the task's lock). The pivot checks first, so
 // the worktrees aren't trashed under its agents: a conflict, which undoes
@@ -376,13 +387,13 @@ func TestTheTrashFindsTheSessionRunningAgain(t *testing.T) {
 	in.Running = true
 	in.Force = true // it is checked whether or not the remove is forced
 
-	parked := r.parkAfterStop(in)
+	stopped := r.releaseAfterStop(in)
 	if session.Tagged(x.id.Qid()) != "" {
 		t.Fatal("stop left X's session running")
 	}
 	r.openSession(x) // wisp resume X, by hand
 
-	got, err := r.engine().Execute(context.Background(), parked.ID, r.sig)
+	got, err := r.engine().Execute(context.Background(), stopped.ID, r.sig)
 	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed ||
 		err.Error() != "X's session runs again; run wisp remove X again" {
 		t.Fatalf("resume = %v, state %s; want the pivot's conflict, failed", err, got.State)
@@ -406,7 +417,7 @@ func TestTheTrashFindsTheReposWindowsOpenAgain(t *testing.T) {
 	in := r.input(x, "frontend")
 	in.Running = true
 
-	parked := r.parkAfterStop(in)
+	stopped := r.releaseAfterStop(in)
 	if want := []string{"agent", "backend:terminal"}; !reflect.DeepEqual(windowsOf(t, "X"), want) {
 		t.Fatalf("after stop, X's windows %q, want %q", windowsOf(t, "X"), want)
 	}
@@ -414,7 +425,7 @@ func TestTheTrashFindsTheReposWindowsOpenAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := r.engine().Execute(context.Background(), parked.ID, r.sig)
+	got, err := r.engine().Execute(context.Background(), stopped.ID, r.sig)
 	if errs.CodeOf(err) != errs.Conflict || got.State != run.Failed ||
 		err.Error() != "X/frontend's windows are open again; run wisp remove X/frontend again" {
 		t.Fatalf("resume = %v, state %s; want the pivot's conflict, failed", err, got.State)
@@ -425,19 +436,20 @@ func TestTheTrashFindsTheReposWindowsOpenAgain(t *testing.T) {
 	}
 }
 
-// parkAfterStop starts the remove of in and parks it once stop is done,
-// as a second Ctrl-C would.
-func (r *rig) parkAfterStop(in Input) run.Run {
+// releaseAfterStop starts the remove of in and releases it once stop is
+// done, as wispd restarting would: it is left running, at the trash, with
+// no owner.
+func (r *rig) releaseAfterStop(in Input) run.Run {
 	r.t.Helper()
 	r.fail = func(_, name string) error {
 		if name == "stop" {
-			r.sig <- run.Park
+			r.sig <- run.Release
 		}
 		return nil
 	}
 	got, err := r.remove(asUser, in)
-	if errs.CodeOf(err) != errs.Parked || got.State != run.Parked || got.At() != "trash:"+in.Targets[0].Worktree.RepoName {
-		r.t.Fatalf("remove = %v, state %s at %s; want parked before the trash", err, got.State, got.At())
+	if !errors.Is(err, run.ErrReleased) || got.State != run.Running || got.At() != "trash:"+in.Targets[0].Worktree.RepoName {
+		r.t.Fatalf("remove = %v, state %s at %s; want released before the trash", err, got.State, got.At())
 	}
 	r.fail = nil
 	return got

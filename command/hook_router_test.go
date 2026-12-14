@@ -16,9 +16,9 @@ import (
 	"testing/iotest"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/domain-repo/permissions"
+	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -679,7 +679,7 @@ func TestTaskSettingsReplaceALinkAndLeaveItsTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeTaskSettings(&config.Config{Task: config.Task{Settings: base}}, folder, os.Stderr)
+	writeTaskSettings(taskconfig.Section{Task: taskconfig.Task{Settings: base}}, folder, os.Stderr)
 
 	fi, err := os.Lstat(link)
 	if err != nil {

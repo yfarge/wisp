@@ -1,6 +1,7 @@
 package trash
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-worktree/worktree"
 )
 
@@ -19,7 +21,7 @@ import (
 // delete later, and makes git forget the worktree, so its branch is free.
 // A rename on the same disk is instant, however many files the folder
 // holds. It returns where the folder went; on error nothing has moved.
-func Trash(path, trashDir, label string, now time.Time) (string, error) {
+func Trash(ctx context.Context, path, trashDir, label string, now time.Time) (string, error) {
 	admin, err := adminDir(path)
 	if err != nil {
 		return "", err
@@ -44,7 +46,7 @@ func Trash(path, trashDir, label string, now time.Time) (string, error) {
 	}
 	if admin != "" {
 		if err := os.RemoveAll(admin); err != nil {
-			fmt.Fprintf(os.Stderr, "wisp: warning: git still lists %s; git worktree prune forgets it: %v\n", path, err)
+			fmt.Fprintf(stdio.Stderr(ctx), "wisp: warning: git still lists %s; git worktree prune forgets it: %v\n", path, err)
 		}
 	}
 	return dest, nil

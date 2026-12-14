@@ -82,8 +82,8 @@ func AllIn(q sqlite.Tx) ([]Session, error) {
 	return out, nil
 }
 
-// Window is a window of a running tmux session.
-type Window struct {
+// RunningWindow is a window of a running tmux session.
+type RunningWindow struct {
 	ID    string // @N
 	Index int
 	Name  string
@@ -101,10 +101,10 @@ func FindTagged(key qid.Qid) (string, error) { return tmux.FindSessionWithID(str
 // Running is every running tmux session's windows in order, by session
 // name: one tmux call. No server running gives an empty map and no error.
 // Output where no window parses is an error.
-func Running() (map[string][]Window, error) {
+func Running() (map[string][]RunningWindow, error) {
 	out, err := tmux.ListAllWindows("#{session_name}\t#{window_id}\t#{window_index}\t#{window_name}")
 	if errors.Is(err, tmux.ErrNoServer) {
-		return map[string][]Window{}, nil
+		return map[string][]RunningWindow{}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -114,8 +114,8 @@ func Running() (map[string][]Window, error) {
 
 // parseWindows reads Running's tmux output. Output where no line parses is
 // an error, so a format tmux mangled never reads as nothing running.
-func parseWindows(out string) (map[string][]Window, error) {
-	running := map[string][]Window{}
+func parseWindows(out string) (map[string][]RunningWindow, error) {
+	running := map[string][]RunningWindow{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.SplitN(line, "\t", 4)
 		if len(f) != 4 {
@@ -125,7 +125,7 @@ func parseWindows(out string) (map[string][]Window, error) {
 		if err != nil {
 			continue
 		}
-		running[f[0]] = append(running[f[0]], Window{ID: f[1], Index: index, Name: f[3]})
+		running[f[0]] = append(running[f[0]], RunningWindow{ID: f[1], Index: index, Name: f[3]})
 	}
 	if len(running) == 0 && strings.TrimSpace(out) != "" {
 		return nil, fmt.Errorf("tmux list-windows: no window in %q", firstLine(out))

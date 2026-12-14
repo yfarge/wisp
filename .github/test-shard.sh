@@ -7,6 +7,9 @@ shard=$1 n=$2
 if [ "$shard" = 0 ]; then
   # shellcheck disable=SC2046
   go test -count=1 $(go list ./... | grep -v '/command$')
+  # The packages with tests only a test build has: wispd's runs over
+  # HTTP, its restart, and the failpoint read from a run's environment.
+  go test -tags wisptest -count=1 ./apps/wispd/... ./lib/domain-platform-workflow/...
   exit 0
 fi
 names=$(go test -list '.*' ./command | grep -E '^(Test|Example|Fuzz)' | sort | awk -v n="$n" -v s="$shard" 'NR % n == s % n')

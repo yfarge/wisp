@@ -3,39 +3,27 @@ package command
 import (
 	"bytes"
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
 
 // wfNow is the fixed now the run tables are drawn at.
 var wfNow = time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 
-// live is the owner the tables' alive says still runs.
-var live = run.Owner{PID: 100, Started: "Fri Dec 11 09:00:00 2026"}
-
-func aliveIfLive(o run.Owner) bool { return o == live }
-
-// builtRun is a run of workflow on task, in state, started ago before
-// wfNow, with activities named and in the states given.
-func builtRun(display, workflow, task string, state run.State, ago time.Duration, acts ...string) run.Run {
-	r := run.Run{DisplayID: display, Workflow: workflow, Version: 1, Task: task, State: state,
-		Caller: actor.Actor{Kind: actor.User}, StartedAt: wfNow.Add(-ago), UpdatedAt: wfNow.Add(-ago)}
-	for i := 0; i+1 < len(acts); i += 2 {
-		r.Activities = append(r.Activities, activity.Row{Seq: i/2 + 1, Name: acts[i], State: activity.State(acts[i+1]), Attempts: 1})
-	}
-	return r
-}
-
-// wireRun is a run as wispd sends it: workflow on task, in state,
+// wireRunOf is a run as wispd sends it: workflow on task, in state,
 // started ago before wfNow, at the activity at, with activities named and
 // in the states given.
 func wireRunOf(display, workflow, task, state string, ago time.Duration, at string, acts ...string) wire.Run {
@@ -155,62 +143,54 @@ func TestShowListsEachActivity(t *testing.T) {
 	}
 }
 
-// cancel and resume read the run from the store until 7b-4, and show it
-// as wispd would send it: a running or undoing run whose owner has gone
-// is interrupted, and the activity it is at is the store's.
-func TestARunFromTheStoreShowsAsWispdSendsIt(t *testing.T) {
-	cutShort := builtRun("bbbb2222", "remove", "Q", run.Running, 3*time.Hour, "trash", "done", "forget", "pending")
-	cutShort.Owner = run.Owner{PID: 200, Started: "Fri Dec 11 07:00:00 2026"}
-	parked := builtRun("cccc3333", "add", "R", run.Parked, 3*24*time.Hour,
-		"records", "done", "checkout:backend", "undone", "windows", "pending")
-	parked.ParkedSeq = 1
-	running := builtRun("aaaa1111", "add", "P", run.Running, 5*time.Minute, "records", "started")
-	running.Owner = live
-	for _, c := range []struct {
-		r         run.Run
-		state, at string
-		pid       int
-	}{
-		{cutShort, "interrupted", "forget", 200},
-		{parked, "parked", "records", 0},
-		{running, "running", "records", 100},
-	} {
-		w := wireRun(c.r, aliveIfLive)
-		if w.State != c.state || w.At != c.at || w.OwnerPID != c.pid || w.DisplayID != c.r.DisplayID || len(w.Activities) != len(c.r.Activities) {
-			t.Errorf("%s: %+v, want state %s at %s, pid %d", c.r.DisplayID, w, c.state, c.at, c.pid)
+// stepsRun stores a test/steps run of the user's on task K, in an
+// isolated state whose wispd (a test build's) runs test/steps: its pivot
+// step3, its first done steps done and the rest pending, in state. It
+// gives the run.
+func stepsRun(t *testing.T, state run.State, done int) run.Run {
+	t.Helper()
+	w := isolatedWispd(t)
+	now := time.Now()
+	id := qid.NewOf[qid.Run](now)
+	r := run.Run{ID: id, DisplayID: id.DisplayID(), Workflow: "test/steps", Version: 1, TaskID: "test:K", Task: "K",
+		Caller: actor.Actor{Kind: actor.User}, Env: []string{}, State: state, Pivot: 3, StartedAt: now, UpdatedAt: now}
+	if state == run.Parked {
+		r.Reason, r.ParkedSeq = "stopped by Ctrl-C", done+1
+	}
+	if state == run.Completed {
+		r.EndedAt = now
+	}
+	dir := t.TempDir()
+	for i, name := range []string{"step1", "step2", "step3", "step4"} {
+		args, err := json.Marshal(map[string]string{"file": filepath.Join(dir, name)})
+		if err != nil {
+			t.Fatal(err)
 		}
+		a := activity.Row{Seq: i + 1, Name: name, Kind: activity.Checked, Args: args, State: activity.Pending}
+		if i < done {
+			a.State, a.Attempts, a.StartedAt, a.FinishedAt = activity.Done, 1, now, now
+		}
+		r.Activities = append(r.Activities, a)
 	}
-}
-
-// parkedTwo is test/two on K, parked at b, past its pivot a.
-func parkedTwo(t *testing.T) run.Run {
-	t.Helper()
-	withWorkflow(t, twoSteps(true))
-	st, cfg := storeAndConfig(t)
-	r, err := startTwo(st, cfg, actor.Actor{Kind: actor.User})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, err := newEngine(st, cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parked *run.ParkedError
-	if _, err := e.Execute(context.Background(), r.ID, nil); !errors.As(err, &parked) {
-		t.Fatalf("Execute = %v, want it parked", err)
-	}
-	return r
-}
-
-// stateOf reads the run's state from the store.
-func stateOf(t *testing.T, id run.ID) run.State {
-	t.Helper()
-	st, err := openStore()
+	st, err := sqlite.OpenCurrent(w.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	r, err := run.Get(st.DB, id)
+	if err := run.Insert(st.DB, r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// stateOf reads the run's state through wispd.
+func stateOf(t *testing.T, id run.ID) string {
+	t.Helper()
+	c, err := daemon(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := c.Run(context.Background(), readBudget, string(id.Qid()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,19 +198,7 @@ func stateOf(t *testing.T, id run.ID) run.State {
 }
 
 func TestResumeAndCancelOfAnEndedRunAreConflicts(t *testing.T) {
-	withWorkflow(t, twoSteps(false))
-	st, cfg := storeAndConfig(t)
-	r, err := startTwo(st, cfg, actor.Actor{Kind: actor.User})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, err := newEngine(st, cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.Execute(context.Background(), r.ID, nil); err != nil {
-		t.Fatal(err)
-	}
+	r := stepsRun(t, run.Completed, 4)
 	want := "run " + r.DisplayID + " has ended (completed)"
 	for _, args := range [][]string{
 		{"resume", r.DisplayID}, {"cancel", r.DisplayID}, {"cancel", "--abandon", string(r.ID)},
@@ -239,14 +207,14 @@ func TestResumeAndCancelOfAnEndedRunAreConflicts(t *testing.T) {
 	}
 }
 
-// Cancel past the pivot can't undo the run: it says how to finish it, or
-// to leave it as it is. --abandon then ends it, undoing nothing.
+// Cancel past the pivot can't undo the run: wispd says how to finish it,
+// or to leave it as it is. --abandon then ends it, undoing nothing.
 func TestCancelPastThePivotSaysHowToFinish(t *testing.T) {
-	r := parkedTwo(t)
+	r := stepsRun(t, run.Parked, 3)
 	id := r.DisplayID
 	codeErr(t, RunWorkflow([]string{"cancel", id}), errs.Conflict, "run "+id+" is past the point of no return: "+
 		"wisp workflow resume "+id+" finishes it, or wisp workflow cancel --abandon "+id+" leaves it as it is")
-	if got := stateOf(t, r.ID); got != run.Parked {
+	if got := stateOf(t, r.ID); got != "parked" {
 		t.Fatalf("the run is %s, want it parked still", got)
 	}
 
@@ -255,32 +223,26 @@ func TestCancelPastThePivotSaysHowToFinish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cancel --abandon = %v", err)
 	}
-	if got := stateOf(t, r.ID); got != run.Failed {
+	if got := stateOf(t, r.ID); got != "failed" {
 		t.Errorf("abandoned, the run is %s, want failed", got)
 	}
-	for _, line := range []string{"state     failed\n", "error     abandoned\n", "1. a  done\n", "2. b  failed"} {
+	for _, line := range []string{"state     failed\n", "error     abandoned\n", "3. step3  done\n", "4. step4  pending"} {
 		if !strings.Contains(out, line) {
 			t.Errorf("cancel --abandon printed no %q:\n%s", line, out)
 		}
 	}
 }
 
-// A run parked before its pivot is undone by cancel, which then shows it.
+// A run parked before its pivot is undone by cancel, in wispd, which
+// then shows it.
 func TestCancelUndoesAParkedRunBeforeItsPivot(t *testing.T) {
-	withWorkflow(t, twoSteps(false))
-	st, cfg := storeAndConfig(t)
-	r, err := startTwo(st, cfg, actor.Actor{Kind: actor.User})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec("UPDATE workflow_run SET state = 'parked', reason = 'stopped by Ctrl-C' WHERE id = ?", string(r.ID)); err != nil {
-		t.Fatal(err)
-	}
+	r := stepsRun(t, run.Parked, 1)
+	var err error
 	out := stdoutOf(t, func() { err = RunWorkflow([]string{"cancel", r.DisplayID}) })
 	if err != nil {
 		t.Fatalf("cancel = %v", err)
 	}
-	if got := stateOf(t, r.ID); got != run.Cancelled {
+	if got := stateOf(t, r.ID); got != "cancelled" {
 		t.Errorf("the run is %s, want cancelled", got)
 	}
 	if !strings.Contains(out, "state     cancelled\n") {
@@ -293,27 +255,28 @@ func TestCancelUndoesAParkedRunBeforeItsPivot(t *testing.T) {
 // undoes it. Once its undo parks, as when a probe can't tell what an
 // activity left, --abandon ends it, undoing and deleting nothing.
 func TestAbandonEndsARunParkedInItsUndo(t *testing.T) {
-	withWorkflow(t, twoSteps(false))
-	st, cfg := storeAndConfig(t)
-	r, err := startTwo(st, cfg, actor.Actor{Kind: actor.User})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec("UPDATE workflow_run SET state = 'parked', reason = 'stopped by Ctrl-C' WHERE id = ?", string(r.ID)); err != nil {
-		t.Fatal(err)
-	}
+	r := stepsRun(t, run.Parked, 1)
 	id := r.DisplayID
 	codeErr(t, RunWorkflow([]string{"cancel", "--abandon", id}), errs.Conflict, "run "+id+" hasn't passed its point of no return "+
 		"and isn't parked in its undo: wisp workflow cancel "+id+" undoes it")
 
-	if _, err := st.DB.Exec("UPDATE workflow_run SET undo = 1, reason = 'couldn''t tell whether b happened' WHERE id = ?", string(r.ID)); err != nil {
+	p, err := client.DefaultPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := sqlite.OpenCurrent(p.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.DB.Exec("UPDATE workflow_run SET undo = 1, reason = 'couldn''t tell whether step1 happened' WHERE id = ?", string(r.ID)); err != nil {
 		t.Fatal(err)
 	}
 	out := stdoutOf(t, func() { err = RunWorkflow([]string{"cancel", "--abandon", id}) })
 	if err != nil {
 		t.Fatalf("cancel --abandon = %v", err)
 	}
-	if got := stateOf(t, r.ID); got != run.Failed {
+	if got := stateOf(t, r.ID); got != "failed" {
 		t.Errorf("abandoned, the run is %s, want failed", got)
 	}
 	if !strings.Contains(out, "error     abandoned\n") {
@@ -332,31 +295,29 @@ func TestWorkflowUsage(t *testing.T) {
 // A run asked to cancel that stopped before it ended says what became of
 // it: one cut short while undone finishes the undo when cancelled.
 func TestCancelOutcome(t *testing.T) {
-	for state, want := range map[run.State]string{
-		run.Cancelled: "",
-		run.Running:   "run aaaa1111 was cut short before it was cancelled: wisp workflow cancel aaaa1111 cancels it",
-		run.Undoing:   "run aaaa1111 was cut short while it was undone: wisp workflow cancel aaaa1111 finishes the undo",
-		run.Completed: "run aaaa1111 wasn't cancelled: it ended completed",
+	// Cut short in its undo before it undid an activity: what it was
+	// doing comes from the run, not its activities.
+	undone := wireRunOf("aaaa1111", "add", "P", "interrupted", time.Minute, "records", "records", "done", "windows", "done")
+	undone.Undoing = true
+	for _, c := range []struct {
+		r    wire.Run
+		want string
+	}{
+		{wireRunOf("aaaa1111", "add", "P", "cancelled", time.Minute, ""), ""},
+		{wireRunOf("aaaa1111", "add", "P", "interrupted", time.Minute, "windows", "records", "done", "windows", "started"),
+			"run aaaa1111 was cut short before it was cancelled: wisp workflow cancel aaaa1111 cancels it"},
+		{undone, "run aaaa1111 was cut short while it was undone: wisp workflow cancel aaaa1111 finishes the undo"},
+		{wireRunOf("aaaa1111", "add", "P", "completed", time.Minute, ""), "run aaaa1111 wasn't cancelled: it ended completed"},
 	} {
-		err := cancelOutcome(builtRun("aaaa1111", "add", "P", state, time.Minute))
-		if got := fmt.Sprint(err); (want == "" && err != nil) || (want != "" && got != want) {
-			t.Errorf("%s: cancelOutcome = %v, want %q", state, err, want)
+		err := cancelOutcome(c.r)
+		if got := fmt.Sprint(err); (c.want == "" && err != nil) || (c.want != "" && got != c.want) {
+			t.Errorf("%s: cancelOutcome = %v, want %q", c.r.State, err, c.want)
 		}
 	}
-}
-
-// list and show never print a run's environment: a sentinel value in it,
-// secret-named or not, appears nowhere in their output, for a run read
-// from the store either.
-func TestListAndShowNeverPrintTheEnvironment(t *testing.T) {
-	r := builtRun("aaaa1111", "add", "P", run.Parked, time.Minute, "records", "done", "checkout:backend", "pending")
-	r.Env = []string{"GH_TOKEN=sentinel-7f3a", "PLAIN=sentinel-7f3a"}
-	r.Reason = "stopped by Ctrl-C"
-	w := wireRun(r, aliveIfLive)
-	var b bytes.Buffer
-	printRuns(&b, []wire.Run{w}, wfNow)
-	printRun(&b, w, wfNow)
-	if strings.Contains(b.String(), "sentinel") || !strings.Contains(b.String(), "aaaa1111") {
-		t.Errorf("list and show printed:\n%s\nwant the run, and no environment", b.String())
+	parked := wireRunOf("aaaa1111", "add", "P", "parked", time.Minute, "windows", "records", "done", "windows", "failed")
+	parked.Reason = "the window is gone"
+	if err := cancelOutcome(parked); errs.CodeOf(err) != errs.Parked ||
+		err.Error() != "P: add parked at windows: the window is gone; wisp workflow show aaaa1111" {
+		t.Errorf("parked: cancelOutcome = %v, want the park", err)
 	}
 }

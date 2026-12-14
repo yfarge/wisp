@@ -100,12 +100,9 @@ func TestAnAgentOutsideAnyPaneHasNoScope(t *testing.T) {
 }
 
 // P's agent, under a harness, removes its sub task C from inside C's
-// session (its $TMUX_PANE is C's pane), so the remove hands its run off to
-// a detached _run. That _run decides its caller from its environment
-// alone, which ResumeEnv leaves without AI_AGENT: the hand-off finishes.
-// (TestAnAgentsCommandFinishesAnInterruptedRunInItsChild is the _run whose
-// parent, the agent's command, waits on it.)
-func TestAnAgentsRemoveOfItsSubTaskHandsOffAndFinishes(t *testing.T) {
+// session (its $TMUX_PANE is C's pane), so the remove goes on in wispd,
+// unwatched, as P's agent: the run its caller started finishes.
+func TestAnAgentsRemoveOfItsSubTaskGoesOnInWispdAndFinishes(t *testing.T) {
 	s := newSandbox(t, agentShell)
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
@@ -125,13 +122,14 @@ func TestAnAgentsRemoveOfItsSubTaskHandsOffAndFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := s.asAgentIn(agent, "", []string{"TMUX_PANE=" + s.pane("C", "agent"), harness}, "remove", "C")
-	if err != nil || !strings.Contains(out, "finishing in the background") {
-		t.Fatalf("P's agent's wisp remove C: %v, want it handed off\n%s", err, out)
+	if err != nil || !strings.Contains(out, "wisp: remove goes on in wispd: wisp workflow show ") {
+		t.Fatalf("P's agent's wisp remove C: %v, want it to go on in wispd\n%s", err, out)
 	}
-	s.waitForDetached()
+	s.waitFor("the remove to complete", func() bool {
+		return s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'") == "completed"
+	})
 	if s.hasRecord(s.path("worktrees/C/backend")) || s.hasSession("C") {
-		log, _ := os.ReadFile(s.path("state/wisp/logs/runs.log"))
-		t.Errorf("C is still there; runs.log:\n%s", log)
+		t.Error("C is still there")
 	}
 	got := s.events("task_removed", "C", "")
 	if len(got) != 1 || got[0].Actor.Kind != "agent" || got[0].Actor.Task != "P" {

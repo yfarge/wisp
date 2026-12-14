@@ -19,9 +19,14 @@ import (
 type Signal int
 
 const (
-	Cancel  Signal = iota + 1 // the first Ctrl-C
-	Park                      // the second
-	Release                   // SIGHUP, SIGTERM
+	// Cancel undoes the run before its pivot. wispd's runner sends it when
+	// a client asks to cancel the run (POST /v1/runs/{id}/cancel, which a
+	// command's first Ctrl-C posts).
+	Cancel Signal = iota + 1
+	// Release leaves the run with no owner, for the next wispd to finish.
+	// wispd's runner sends it to each run it executes as wispd restarts
+	// (ReleaseAll).
+	Release
 )
 
 // ErrCancelled is in the chain of the error a cancelled run returns, whose
@@ -37,10 +42,10 @@ func (e *cancelledError) Error() string {
 
 func (e *cancelledError) Unwrap() error { return ErrCancelled }
 
-// ErrReleased is Execute's error when a hang-up or a shutdown stopped it:
-// the run is left running with no owner, and the next process that needs
-// it finishes it.
-var ErrReleased error = errs.New(errs.Internal, "stopped by a hang-up or shutdown; the next command finishes the run")
+// ErrReleased is Execute's error when a Release stopped it, as wispd
+// stopped: the run is left in its state with no owner, and the next
+// wispd finishes it as it starts.
+var ErrReleased error = errs.New(errs.Internal, "released as wispd stopped; the next wispd finishes the run")
 
 // RequestCancel marks a running run to be cancelled; its owner sees it
 // between activities, and ignores it once the pivot has started. Any
@@ -153,35 +158,21 @@ func (e *Engine) Abandon(ctx context.Context, id ID) (Run, error) {
 	return x.result(x.end(Failed, errors.New("abandoned"), nil))
 }
 
-// Release leaves a run this process owns with no owner, in its state and
-// keeping its lock, so another process may claim it: what a hand-off does
-// before it spawns the process that runs the run. A run this process
-// doesn't own, or one that changed since it was read (the write carries
-// its epoch), is a conflict and stays as it is.
-func (e *Engine) Release(id ID) error {
-	r, err := Get(e.st.DB, id)
-	if err != nil {
-		return err
+// EndErr is the error Execute returned for r, as it now reads, for one
+// that didn't see it end (wispd's watch of a run it didn't execute): nil
+// for a completed run, or one still running or undoing; ErrCancelled's
+// for a cancelled one; the stored error for a failed one, as an internal
+// error, its code not being stored; and a *ParkedError for a parked one.
+func EndErr(r Run) error {
+	switch r.State {
+	case Cancelled:
+		return &cancelledError{workflow: r.Workflow, task: r.Task}
+	case Failed:
+		return errs.New(errs.Internal, "%s", r.Error)
+	case Parked:
+		return &ParkedError{Run: r}
 	}
-	if ended(r) {
-		return endedError(r)
-	}
-	if r.Owner == (Owner{}) || r.Owner != e.o.Self {
-		return errs.New(errs.Conflict, "run %s isn't this process's to release", r.DisplayID)
-	}
-	tx, err := e.st.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	ok, err := release(tx, id, r.Epoch, e.o.Now())
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return errs.New(errs.Conflict, "run %s changed while wisp released it", r.DisplayID)
-	}
-	return tx.Commit()
+	return nil
 }
 
 // ended reports whether r is in an end state.
@@ -201,6 +192,37 @@ func (e *Engine) Claimable(r Run) error {
 		return endedError(r)
 	}
 	return e.ownerStopped(r)
+}
+
+// ReleaseOwn leaves the run id with no owner, in its state, as a Release
+// does, when this process owns it and it hasn't ended. It is for a
+// process whose Execute stopped on an error of its own, such as a failed
+// write, with the run still its own: the run then reads as interrupted,
+// so the next start that meets it, or a resume, finishes it. It reports
+// whether it released the run. A run another process owns, one with no
+// owner, and one that has ended stay as they are.
+func (e *Engine) ReleaseOwn(id ID) (bool, error) {
+	if err := e.hasSelf(); err != nil {
+		return false, err
+	}
+	r, err := Get(e.st.DB, id)
+	if err != nil {
+		return false, err
+	}
+	if ended(r) || r.Owner != e.o.Self {
+		return false, nil
+	}
+	tx, err := e.st.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	// The epoch read: a process that claimed the run since leaves it be.
+	ok, err := release(tx, id, r.Epoch, e.o.Now())
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // RunTask is the task id of the agent that started r, as the policy's
@@ -290,24 +312,6 @@ func (x *execution) handle(s Signal) {
 		default:
 			x.printf("past the point of no return; finishing")
 		}
-	case Park:
-		if x.stop {
-			return
-		}
-		x.stop = true
-		id := x.run.DisplayID
-		switch {
-		case x.undoing && a.name == "": // a resumed or cancelled undo, before its first
-			x.printf("stopping; wisp workflow resume %s finishes the undo", id)
-		case a.name == "": // before the first activity this process ran
-			x.printf("stopping; wisp workflow resume %s goes on", id)
-		case x.undoing:
-			x.printf("stopping after undoing %s; wisp workflow resume %s finishes the undo", a.name, id)
-		case x.beforePivot(a.seq) && !a.passed:
-			x.printf("stopping after %s; wisp workflow resume %s goes on, wisp workflow cancel %s undoes it", a.name, id, id)
-		default:
-			x.printf("stopping after %s; wisp workflow resume %s goes on", a.name, id)
-		}
 	case Release:
 		x.release = true
 	}
@@ -331,20 +335,17 @@ func (x *execution) drain() {
 	}
 }
 
-// interrupt is what a Park or Release asked for, between activities: the
-// run parked or released, or nil to go on.
+// interrupt is what a Release asked for, between activities: the run
+// released, or nil to go on.
 func (x *execution) interrupt() error {
-	switch {
-	case x.release:
-		now := x.e.o.Now()
-		if stop := x.write(func(tx *sql.Tx) (bool, error) { return release(tx, x.run.ID, x.run.Epoch, now) }); stop != nil {
-			return stop
-		}
-		return ErrReleased
-	case x.stop:
-		return x.park("stopped by Ctrl-C")
+	if !x.release {
+		return nil
 	}
-	return nil
+	now := x.e.o.Now()
+	if stop := x.write(func(tx *sql.Tx) (bool, error) { return release(tx, x.run.ID, x.run.Epoch, now) }); stop != nil {
+		return stop
+	}
+	return ErrReleased
 }
 
 // cancelled reports whether the run is to be cancelled now: a Cancel

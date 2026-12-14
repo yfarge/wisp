@@ -35,12 +35,11 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 }
 
 // background are the commands you don't type: Claude Code's and tmux's
-// hooks, the status line, what wisp starts detached or in a child (_run),
-// and a test build's _test-run.
+// hooks, the status line, and what wisp starts detached.
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
 	"_watch-agent": true, "_purge": true,
-	"_hook": true, "_daemon": true, "_run": true, "_test-run": true,
+	"_hook": true, "_daemon": true,
 }
 
 // isBackground reports whether wisp runs for a hook or for Tab completion
@@ -148,8 +147,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunMigrate(rest)
 	case "workflow":
 		err = command.RunWorkflow(rest)
-	case "_run":
-		err = command.RunRunner(rest)
 	case "daemon":
 		err = command.RunDaemon(rest)
 	case "doctor":

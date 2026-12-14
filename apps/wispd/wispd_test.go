@@ -19,6 +19,12 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/client/spool"
+	"wisp/lib/common/actor"
+	"wisp/lib/common/probe"
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/domain-platform-workflow/lock"
+	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/sqlite/sqlitetest"
 	"wisp/lib/wire"
@@ -809,5 +815,167 @@ func TestWaitAfterAFailedStartEndsWithItsContext(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the wait didn't end with its context")
+	}
+}
+
+// gate is test/gate's: its activity one waits at it until the test opens
+// it, and each activity counts its runs.
+type gate struct {
+	reached chan struct{} // closed when one first waits
+	opened  chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+	ran     map[string]int
+}
+
+func (g *gate) runs(name string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.ran[name]
+}
+
+// gateFlow is test/gate: two checked activities, one and two, whose
+// probes say they didn't happen; one waits at g.
+func gateFlow(g *gate) run.Workflow {
+	step := func(name string) activity.Def {
+		return activity.Def{
+			Kind: activity.Checked,
+			Do: func(context.Context, activity.Call) (any, error) {
+				g.mu.Lock()
+				g.ran[name]++
+				g.mu.Unlock()
+				if name == "one" {
+					g.once.Do(func() { close(g.reached) })
+					<-g.opened
+				}
+				return nil, nil
+			},
+			Probe: func(context.Context, activity.Call) (probe.Outcome, error) { return probe.NotHappened, nil },
+		}
+	}
+	return run.Workflow{Name: "test/gate", Version: 1, Activities: map[string]activity.Def{"one": step("one"), "two": step("two")}}
+}
+
+// storeInterrupted writes a test/gate run into p's store, running with
+// nothing done, as a process that has stopped left it, and gives its id.
+func storeInterrupted(t *testing.T, p client.Paths) run.ID {
+	t.Helper()
+	if err := os.MkdirAll(p.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := sqlite.Open(p.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	id, key := qid.NewOf[qid.Run](now), qid.NewOf[qid.Task](now).Qid()
+	r := run.Run{
+		ID: id, DisplayID: id.DisplayID(), Workflow: "test/gate", Version: 1, TaskID: key, Task: "feat-x",
+		Caller: actor.Actor{Kind: actor.User}, Env: []string{"PATH=" + os.Getenv("PATH")}, State: run.Running,
+		// This process, at a start time it never had: a process that has stopped.
+		Owner:     run.Owner{PID: os.Getpid(), Started: "Thu Jan  1 00:00:00 1970"},
+		StartedAt: now, UpdatedAt: now,
+		Activities: []activity.Row{
+			{Seq: 1, Name: "one", Kind: activity.Checked, State: activity.Pending},
+			{Seq: 2, Name: "two", Kind: activity.Checked, State: activity.Pending},
+		},
+	}
+	tx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := run.Insert(tx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lock.Take(tx, string(key), id.Qid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// readRun reads the run id from p's store.
+func readRun(t *testing.T, p client.Paths, id run.ID) run.Run {
+	t.Helper()
+	st, err := sqlite.Open(p.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	got, err := run.Get(st.DB, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// wispd resumes the runs a stopped process left when it starts. Asked to
+// restart, it lets each finish its current activity and releases it, and
+// only then returns ErrRestart, which exits 75; the next wispd finishes
+// it, without doing again what was done.
+func TestARestartReleasesRunsThenExits75(t *testing.T) {
+	p := clienttest.Paths(t)
+	g := &gate{reached: make(chan struct{}), opened: make(chan struct{}), ran: map[string]int{}}
+	id := storeInterrupted(t, p)
+	opts := options(t, p)
+	opts.Workflows = []run.Workflow{gateFlow(g)}
+	r := start(t, opts)
+	select {
+	case <-g.reached:
+	case <-time.After(wait):
+		t.Fatal("wispd didn't resume the run it found interrupted")
+	}
+	if err := client.New(p.Socket).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-r.done:
+		r.done <- err
+		close(g.opened)
+		t.Fatalf("Run returned %v while its run's activity ran", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(g.opened)
+	err := r.result(t)
+	if !errors.Is(err, ErrRestart) || ExitCode(err) != 75 {
+		t.Fatalf("Run = %v (exit %d), want ErrRestart, 75", err, ExitCode(err))
+	}
+	got := readRun(t, p, id)
+	if got.State != run.Running || got.Owner != (run.Owner{}) || got.Activities[0].State != activity.Done ||
+		got.Activities[1].State != activity.Pending {
+		t.Fatalf("after the restart the run = %s, owner %+v, %s %s; want running, no owner, one done, two not begun",
+			got.State, got.Owner, got.Activities[0].State, got.Activities[1].State)
+	}
+
+	start(t, opts)
+	eventually(t, "the next wispd didn't finish the run", func() bool { return readRun(t, p, id).State == run.Completed })
+	if g.runs("one") != 1 || g.runs("two") != 1 {
+		t.Errorf("one ran %d times and two %d, want once each", g.runs("one"), g.runs("two"))
+	}
+}
+
+// With ManualResume, wispd leaves the runs a stopped process left as they
+// are, and says so once: a test's fixture keeps its interrupted runs.
+func TestManualResumeLeavesTheUnfinishedRuns(t *testing.T) {
+	p := clienttest.Paths(t)
+	g := &gate{reached: make(chan struct{}), opened: make(chan struct{}), ran: map[string]int{}}
+	close(g.opened)
+	id := storeInterrupted(t, p)
+	opts := options(t, p)
+	opts.Workflows = []run.Workflow{gateFlow(g)}
+	opts.ManualResume = true
+	l := &logs{}
+	opts.Logf = l.logf
+	start(t, opts)
+	time.Sleep(100 * time.Millisecond) // a resumed run would have run one by now
+	if got := readRun(t, p, id); got.State != run.Running || g.runs("one") != 0 {
+		t.Errorf("the run is %s, one ran %d times; want it left running, nothing run", got.State, g.runs("one"))
+	}
+	if want := "wispd: leaving the unfinished runs as they are (WISP_TEST_RESUME=manual)"; !strings.Contains(l.String(), want) {
+		t.Errorf("wispd's log lacks %q:\n%s", want, l)
 	}
 }

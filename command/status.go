@@ -22,6 +22,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/domain-orchestration/resume"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
 	statusreport "wisp/lib/domain-status/report"
@@ -175,28 +176,10 @@ func (r hookReach) postPane(event string, h wire.PaneHook, p tmux.Pane, owner *w
 }
 
 // registerPane tags a pane in a wisp session with @ws_pane and records it
-// (report.Register). It returns the pane, with WsPane "" when it isn't in
+// (resume.Deps.RegisterPane). It returns the pane, with WsPane "" when it isn't in
 // a wisp session.
 func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
-	p, err := paneInfo(st, target)
-	if err != nil {
-		return p, err
-	}
-	return statusreport.Register(st.DB, p, claimPaneTag)
-}
-
-// tagPanes registers every pane of a session wisp just built.
-func tagPanes(st *sqlite.Store, session string) {
-	panes, err := livePanes(st)
-	if err != nil {
-		return
-	}
-	for _, p := range panes {
-		if p.Session == session {
-			_, err := registerPane(st, p.ID)
-			logErr("registering pane "+p.ID, err)
-		}
-	}
+	return resumeDeps(st, resume.Config{}).RegisterPane(target)
 }
 
 // report applies a status change to the pane target (report.Report) and
@@ -656,7 +639,7 @@ func RunExplain(args []string) error {
 			if err != nil {
 				return err
 			}
-			t, err := lookupTarget(st, cfg, arg)
+			t, err := lookupTarget(st, cfg.Task, arg)
 			if err != nil {
 				return err
 			}
@@ -699,7 +682,8 @@ func RunExplain(args []string) error {
 // started under Claude Code.
 func RunTmuxInit(args []string) error {
 	if cfg, err := config.Load(); err == nil {
-		startPurge(cfg) // finishes deletions a remove left unfinished
+		s := cfg.Sections()
+		startPurge(s.Task, s.Worktree) // finishes deletions a remove left unfinished
 	}
 	ws := shellQuote(process.Self())
 	option := func(name, value string) func() error {

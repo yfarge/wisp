@@ -2,6 +2,7 @@ package scripts
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestRunCommandWritesOutputAndReturnsExitError(t *testing.T) {
 	dir := t.TempDir()
 	var out bytes.Buffer
 	t.Setenv("WISP_NUMBER", "3") // dropped, like for every hook command
-	err := RunCommand(`echo "out $WISP_NAME [$WISP_NUMBER] $X"; pwd; echo err >&2; cat; exit 4`, dir, Env{Name: "w", Exec: "env X=1"}, &out)
+	err := RunCommand(context.Background(), `echo "out $WISP_NAME [$WISP_NUMBER] $X"; pwd; echo err >&2; cat; exit 4`, dir, Env{Name: "w", Exec: "env X=1"}, &out)
 	if c, ok := ExitCode(err); !ok || c != 4 {
 		t.Fatalf("ExitCode = %d, %v (err %v), want 4", c, ok, err)
 	}

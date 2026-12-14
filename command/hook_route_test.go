@@ -71,12 +71,9 @@ func call(tool string, input map[string]any, cwd string) map[string]any {
 	return map[string]any{"tool_name": tool, "tool_input": input, "cwd": cwd, "hook_event_name": "PreToolUse"}
 }
 
-// taskhook keeps its own copy of the router's events and of the settings
-// file's place, since it may import nothing: they are permissions'.
+// taskhook keeps its own copy of the settings file's place and of a
+// hook's shape, since it may import nothing: they are permissions'.
 func TestTaskhookAgreesWithPermissions(t *testing.T) {
-	if !reflect.DeepEqual(taskhook.ToolEvents, permissions.ToolEvents) {
-		t.Errorf("taskhook.ToolEvents = %v, permissions.ToolEvents = %v", taskhook.ToolEvents, permissions.ToolEvents)
-	}
 	// A hook's shape: permissions reads a settings file by it, and refuses
 	// one whose hooks don't fit; taskhook runs the hooks by it.
 	if p, h := fieldsOf(reflect.TypeOf(permissions.HookSpec{})), fieldsOf(reflect.TypeOf(taskhook.HookSpec{})); !reflect.DeepEqual(p, h) {

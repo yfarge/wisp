@@ -7,6 +7,7 @@ import (
 
 	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/hooks"
+	"wisp/apps/wispd/internal/runner"
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
@@ -20,11 +21,18 @@ import (
 
 // Deps are what the routes read from.
 type Deps struct {
-	Store    *sqlite.Store
-	Config   func() compose.Config // the config in force
-	Composer *view.Composer        // one for wispd's life, so its caches last
-	Now      func() time.Time
-	Alive    func(run.Owner) (bool, error) // whether a run's owner still runs
+	Store  *sqlite.Store
+	Config func() compose.Config // the config in force
+	// LoadConfig reads config.toml again: a command loads it per request,
+	// so a run uses the config as it is when it starts. warnings are its
+	// warnings, a line each, which a command says on stderr.
+	LoadConfig func() (cfg compose.Config, warnings []string, err error)
+	// StartWithin is how long a command that starts a run may take to
+	// check and plan it (startInTime); wire.StartWithin when 0.
+	StartWithin time.Duration
+	Composer    *view.Composer // one for wispd's life, so its caches last
+	Now         func() time.Time
+	Alive       func(run.Owner) (bool, error) // whether a run's owner still runs
 	// Session is the pane's session when the socket is wispd's own tmux
 	// server's; "" when it isn't, or there's none.
 	Session func(tmuxSocket, tmuxPane string) string
@@ -49,6 +57,9 @@ type Deps struct {
 	// Hooks applies the hooks POST /v1/hooks/{harness} takes; nil
 	// answers that route with an error.
 	Hooks *hooks.Deps
+	// Runner executes wispd's runs, and gives GET /v1/runs/{id}?watch
+	// their updates; nil answers a watch with an error.
+	Runner *runner.Runner
 }
 
 // wake is Wake, when there is one.
@@ -60,8 +71,9 @@ func (d Deps) wake() {
 
 // Register adds the routes, each behind the edge, which decides who is
 // calling when a handler asks: the reads, GET /v1/tasks, /v1/tasks/{ref},
-// /v1/runs, /v1/runs/{id}, /v1/doctor and /v1/queue, and POST /v1/agents,
-// /v1/agents/own, and /v1/hooks/{harness} and /v1/router, which never ask. Health,
+// /v1/runs, /v1/runs/{id} (?watch streams it), /v1/doctor and /v1/queue;
+// POST /v1/runs/{id}/resume, cancel and abandon, /v1/tasks/add, /v1/agents,
+// /v1/agents/own and /v1/agents/title; and /v1/hooks/{harness} and /v1/router, which never ask. Health,
 // version and restart are the server's own, and don't pass the edge.
 func Register(s *server.Server, d Deps) {
 	for pattern, h := range map[string]http.HandlerFunc{
@@ -73,9 +85,19 @@ func Register(s *server.Server, d Deps) {
 		http.MethodGet + " " + wire.PathQueue:                d.queue,
 		http.MethodPost + " " + wire.PathAgents:              d.startAgent,
 		http.MethodPost + " " + wire.PathOwnAgent:            d.ownAgent,
+		http.MethodPost + " " + wire.PathTitle:               d.agentTitle,
 		http.MethodPost + " " + wire.PathHooks + "{harness}": d.hook,
 		http.MethodPost + " " + wire.PathRouter:              d.router,
 	} {
+		s.Handle(pattern, edge(d, h))
+	}
+	for pattern, h := range d.runRoutes() {
+		s.Handle(pattern, edge(d, h))
+	}
+	for pattern, h := range d.taskRoutes() {
+		s.Handle(pattern, edge(d, h))
+	}
+	for pattern, h := range d.testRoutes() {
 		s.Handle(pattern, edge(d, h))
 	}
 }

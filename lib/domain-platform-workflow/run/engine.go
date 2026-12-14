@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/activity"
@@ -37,6 +39,7 @@ type Options struct {
 	// Default: none.
 	Scope   func(q sqlite.Tx, a actor.Actor) (actor.Scope, error)
 	Out     io.Writer       // stderr's lines: retries, undo, the pivot, parking; default none
+	Stdout  io.Writer       // stdout's lines: what a command prints as its result; default this process's
 	Verbose bool            // also a line per activity
 	Backoff []time.Duration // the waits between tries; default {500 * time.Millisecond, 2 * time.Second}
 	Limit   time.Duration   // an activity's deadline after the pivot; default 10 * time.Minute
@@ -44,6 +47,16 @@ type Options struct {
 	// checkpoint; an error it returns is the activity's. Tests set it.
 	// Test builds map WISP_FAIL_ACTIVITY onto it.
 	Fail func(workflow, activity string) error
+	// Environ is the environment of the run's caller: its activities'
+	// programs start with it (stdio.WithEnv), and a test build reads
+	// WISP_FAIL_ACTIVITY from it. nil is this process's, as for a run the
+	// CLI executes.
+	Environ []string
+	// Committed, when set, is called with the run's id after each commit
+	// of a run this engine executes, cancels or abandons: the run then
+	// reads as committed. wispd shows the run's state to its watchers, and
+	// wakes the event dispatcher.
+	Committed func(ID)
 }
 
 // Engine executes workflow runs stored in one database. It has no state
@@ -69,13 +82,16 @@ func New(st *sqlite.Store, reg *Registry, o Options) *Engine {
 	if o.Out == nil {
 		o.Out = io.Discard
 	}
+	if o.Stdout == nil {
+		o.Stdout = os.Stdout
+	}
 	if o.Backoff == nil {
 		o.Backoff = []time.Duration{500 * time.Millisecond, 2 * time.Second}
 	}
 	if o.Limit == 0 {
 		o.Limit = 10 * time.Minute
 	}
-	e := &Engine{st: st, reg: reg, o: o, fail: envFail(filepath.Dir(st.Path))}
+	e := &Engine{st: st, reg: reg, o: o, fail: envFail(filepath.Dir(st.Path), o.Environ)}
 	if o.Fail != nil {
 		e.fail = func(r Run, name string, _ activity.Kind) error { return o.Fail(r.Workflow, name) }
 	}
@@ -304,10 +320,33 @@ func (e *Engine) Execute(ctx context.Context, id ID, sig <-chan Signal) (Run, er
 	return x.result(x.forward())
 }
 
-// newExecution is an execution of r, which this process has claimed.
+// newExecution is an execution of r, which this process has claimed. Its
+// context carries the run's id, its caller's environment (Options.Environ)
+// and the engine's writers (package stdio), so what the activities' gateways
+// run and print is the run's. A writer that is a file goes as the file, so
+// a program a gateway runs writes to it directly, a terminal included.
 func (e *Engine) newExecution(ctx context.Context, r Run, sig <-chan Signal) *execution {
-	return &execution{e: e, ctx: log.WithRun(ctx, r.ID.Qid()), run: r, outputs: map[string]json.RawMessage{},
-		sig: sig, out: &syncWriter{w: e.o.Out}}
+	x := &execution{e: e, run: r, outputs: map[string]json.RawMessage{},
+		sig: sig, out: &syncWriter{w: e.o.Out}, stdout: &syncWriter{w: e.o.Stdout}}
+	ctx = stdio.WithOutput(stdio.WithEnv(ctx, e.o.Environ), fileOr(e.o.Stdout, x.stdout), fileOr(e.o.Out, x.out))
+	x.ctx = log.WithRun(ctx, r.ID.Qid())
+	return x
+}
+
+// fileOr is w when it is a file, which needs no lock and which a program
+// a gateway runs can write to itself (the CLI's terminal), else locked.
+func fileOr(w io.Writer, locked io.Writer) io.Writer {
+	if f, ok := w.(*os.File); ok {
+		return f
+	}
+	return locked
+}
+
+// committed tells Options.Committed that the run id's change is committed.
+func (e *Engine) committed(id ID) {
+	if e.o.Committed != nil {
+		e.o.Committed(id)
+	}
 }
 
 // result is the run as it now reads, with err; a *ParkedError gets that
@@ -388,6 +427,7 @@ func (e *Engine) claim(id ID, check func(Run) error) (Run, error) {
 	if err := tx.Commit(); err != nil {
 		return r, err
 	}
+	e.committed(id)
 	return claimed, nil
 }
 
@@ -426,6 +466,7 @@ type execution struct {
 	run     Run
 	outputs map[string]json.RawMessage // done activities', by name
 	out     io.Writer                  // Options.Out, shared with the goroutine that handles signals
+	stdout  io.Writer                  // Options.Stdout, shared with the activity's goroutines
 	sig     <-chan Signal
 
 	// Set while the run runs, only by the goroutine that called Execute
@@ -433,7 +474,6 @@ type execution struct {
 	// on sets it before watch returns.
 	current current
 	cancel  bool // a Cancel came while an activity before the pivot ran
-	stop    bool // a Park came
 	release bool // a Release came
 	undoing bool
 	undid   bool  // an Undo ran
@@ -485,7 +525,7 @@ func (x *execution) forward() error {
 		}
 	}
 	// What came during the last activity is acted on as before any other:
-	// a Park parks the run, as its line said, and a cancel undoes it.
+	// a Release releases the run, and a cancel undoes it.
 	if stop := x.between(); stop != nil {
 		return stop
 	}
@@ -614,7 +654,7 @@ func (x *execution) try(a *activity.Row, d activity.Def) (failure, stop error) {
 	}
 	now := x.e.o.Now()
 	x.failedOutput = nil
-	c := activity.Call{Args: a.Args, Input: x.run.Input, Outputs: x.outputs, Out: x.out}
+	c := x.call(a)
 	if d.Kind != activity.Local {
 		row := *a
 		row.State, row.StartedAt, row.Error = activity.Started, now, ""
@@ -677,7 +717,13 @@ func (x *execution) probe(a *activity.Row, d activity.Def) (probe.Outcome, error
 	if err != nil {
 		return 0, err
 	}
-	return d.Probe(ctx, activity.Call{Args: a.Args, Input: x.run.Input, Outputs: x.outputs, Out: x.out})
+	return d.Probe(ctx, x.call(a))
+}
+
+// call is what the activity a gets: its args, the run's input, the
+// outputs so far and the run's writers.
+func (x *execution) call(a *activity.Row) activity.Call {
+	return activity.Call{Args: a.Args, Input: x.run.Input, Outputs: x.outputs, Out: x.out, Stdout: x.stdout}
 }
 
 // done records an activity as done with output. tx is a local
@@ -702,6 +748,7 @@ func (x *execution) done(a *activity.Row, output json.RawMessage, tx *sql.Tx) er
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+		x.e.committed(x.run.ID)
 	}
 	*a = row
 	x.outputs[a.Name] = output
@@ -835,7 +882,11 @@ func (x *execution) write(f func(tx *sql.Tx) (bool, error)) error {
 	if !ok {
 		return ErrLostClaim
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	x.e.committed(x.run.ID)
+	return nil
 }
 
 // callerCtx is the execution's context with the run's caller in it, its

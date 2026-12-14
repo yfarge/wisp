@@ -1,13 +1,15 @@
 package command
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
 
 	"wisp/config"
 	"wisp/lib/common/errs"
-	"wisp/lib/common/paths"
+	taskconfig "wisp/lib/domain-task/config"
+	worktreeconfig "wisp/lib/domain-worktree/config"
 	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -15,32 +17,20 @@ import (
 
 // trashDir is where remove moves worktrees, for _purge to delete. It's
 // inside the tasks folder, so the move is a rename on the same disk.
-func trashDir(cfg *config.Config) string { return trashDirs(cfg)[0] }
-
-// trashDirs are the trashes _purge empties: the tasks folder's, and the
-// old root's when there is one, where a worktree not yet migrated is
-// trashed.
-func trashDirs(cfg *config.Config) []string {
-	dirs := []string{filepath.Join(cfg.TasksDir, ".trash")}
-	if cfg.OldRoot != "" {
-		dirs = append(dirs, filepath.Join(cfg.OldRoot, ".trash"))
-	}
-	return dirs
+func trashDir(tasks taskconfig.Section, worktrees worktreeconfig.Section) string {
+	return trashDirs(tasks, worktrees)[0]
 }
 
-// trashDirFor is the trash a path is moved into: the one in its own root.
-func trashDirFor(cfg *config.Config, path string) string {
-	if paths.Inside(path, cfg.OldRoot) && !paths.Inside(path, cfg.TasksDir) {
-		return filepath.Join(cfg.OldRoot, ".trash")
-	}
-	return trashDir(cfg)
+// trashDirs are the trashes _purge empties (trash.Dirs).
+func trashDirs(tasks taskconfig.Section, worktrees worktreeconfig.Section) []string {
+	return trash.Dirs(tasks.TasksDir, worktrees.OldRoot)
 }
 
 // purgeAll purges each trash in turn, returning the first failure. Tests
 // replace it.
-var purgeAll = func(cfg *config.Config, log io.Writer) error {
+var purgeAll = func(dirs []string, log io.Writer) error {
 	var first error
-	for _, d := range trashDirs(cfg) {
+	for _, d := range dirs {
 		if _, err := trash.Purge(d, log); err != nil && first == nil {
 			first = err
 		}
@@ -56,20 +46,11 @@ func stateLog(name string) string {
 	return filepath.Join(filepath.Dir(sqlite.DefaultPath()), "logs", name)
 }
 
-// purgeCommand runs _purge at background priority (taskpolicy -b, on
-// macOS) so the deletion doesn't slow down what you're doing.
-func purgeCommand(exe string, lookPath func(string) (string, error)) []string {
-	if tp, err := lookPath("taskpolicy"); err == nil {
-		return []string{tp, "-b", exe, "_purge"}
-	}
-	return []string{exe, "_purge"}
-}
-
 // startPurge starts _purge, detached so it outlives this command and the
 // terminal, when the trash holds anything.
-func startPurge(cfg *config.Config) {
-	_ = trash.StartPurge(trashDirs(cfg), func() error { // best effort; the next remove tries again
-		return process.SpawnDetached(purgeCommand(process.Self(), process.LookPath))
+func startPurge(tasks taskconfig.Section, worktrees worktreeconfig.Section) {
+	_ = trash.StartPurge(trashDirs(tasks, worktrees), func() error { // best effort; the next remove tries again
+		return process.SpawnDetached(context.Background(), trash.PurgeCommand(process.Self(), process.LookPath))
 	})
 }
 
@@ -91,7 +72,8 @@ func RunPurge(args []string) error {
 		return err
 	}
 	defer f.Close()
-	if err := purgeAll(cfg, f); err != nil {
+	s := cfg.Sections()
+	if err := purgeAll(trashDirs(s.Task, s.Worktree), f); err != nil {
 		return errs.Quiet(errs.Internal)
 	}
 	return nil

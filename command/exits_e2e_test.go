@@ -151,13 +151,10 @@ var exitCases = []exitCase{
 		},
 		args: []string{"add", "P", "--repos", "api", "--no-attach"},
 	},
-	// wisp workflow and _run (Decision 23).
+	// wisp workflow (Decision 23).
 	{name: "usage workflow", args: []string{"workflow"}},
 	{name: "not found: run", args: []string{"workflow", "show", "nosuch"}},
 	{name: "refused: workflow abandon", env: asAgent(nil), args: []string{"workflow", "cancel", "--abandon", "x"}},
-	{name: "usage _run", args: []string{"_run"}},
-	{name: "refused: _run", env: asAgent(nil), args: []string{"_run", "x"}},
-	{name: "usage: _run's id", args: []string{"_run", "nosuch"}},
 	// The fixture configures no setup, so no setup run exists. With a
 	// second home whose config has one, wisp setup starts run 1 for
 	// P/backend in its setup window; a setup window for P/frontend then

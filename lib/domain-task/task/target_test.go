@@ -214,6 +214,18 @@ func TestAnOldLayoutRecordResolvesAndIsOld(t *testing.T) {
 	}
 }
 
+// ResolveChange finds what Resolve finds, for a command that changes it,
+// and refuses a record of the old layout: only wisp migrate changes one.
+func TestResolveChangeRefusesTheOldLayout(t *testing.T) {
+	f := newTargetFixture(t, map[string][]string{"feat": {"backend"}})
+	tg, err := task.ResolveChange(f.st, f.tasksDir, "", filepath.Join(f.tasksDir, "feat", "backend"), "")
+	if err != nil || tg.Task == nil || tg.Task.Name != "feat" {
+		t.Errorf("ResolveChange from feat's folder = %+v, %v; want feat", tg, err)
+	}
+	_, err = task.ResolveChange(f.st, f.tasksDir, "old", f.root, "")
+	codeErr(t, err, errs.Conflict, "backend/old is in the old layout: run wisp migrate first")
+}
+
 // A lookup failure says what kind it is, and its text is unchanged.
 func TestTargetErrorsHaveCodes(t *testing.T) {
 	f := newTargetFixture(t, map[string][]string{"a": {"backend"}, "two": {"backend", "frontend"}})

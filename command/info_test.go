@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
@@ -63,7 +64,7 @@ func TestATaskWhoseSetupNeverRanHasNoNumber(t *testing.T) {
 	if got := numberLine(n, 0, 0); got != "none yet (given at first setup)" {
 		t.Errorf("numberLine = %q", got)
 	}
-	if env := sessionEnv(n); env != nil {
+	if env := resume.SessionEnv(n); env != nil {
 		t.Errorf("sessionEnv = %v, want no WISP_NUMBER", env)
 	}
 }

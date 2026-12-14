@@ -1,10 +1,10 @@
 // Package scripts builds and runs the commands wisp starts for setup,
 // teardown and hooks: global and repo commands, and the repo hook
 // commands that Claude Code events route to. A workflow runs its scripts
-// through RunContext, under the run's deadline: in a process group of
-// their own, or, in the foreground of the command that asked
-// (InForeground), in wisp's; InBackground undoes that for commands that
-// never read the terminal.
+// through RunContext, under the run's deadline, in a process group of
+// their own with no terminal input. RunContext and RunCommand take the environment
+// and the output of the run in their context (package stdio): in wispd,
+// the run's caller's and its watchers'; elsewhere, wisp's own.
 package scripts
 
 import (
@@ -21,6 +21,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"wisp/lib/common/stdio"
 )
 
 // Env contains the environment variables passed to hook commands.
@@ -51,13 +53,14 @@ func Resolve(event string, global map[string][]string, repoHooks map[string][]st
 // If any command fails, execution stops and the error, which starts with
 // label (such as "teardown"), is returned.
 func Run(label string, globalCmds, repoCmds []string, workdir string, env Env) error {
+	ctx := context.Background()
 	for _, cmdStr := range globalCmds {
-		if err := runOne(label, cmdStr, workdir, env); err != nil {
+		if err := runOne(ctx, label, cmdStr, workdir, env); err != nil {
 			return err
 		}
 	}
 	for _, cmdStr := range repoCmds {
-		if err := runOne(label, cmdStr, workdir, env); err != nil {
+		if err := runOne(ctx, label, cmdStr, workdir, env); err != nil {
 			return err
 		}
 	}
@@ -65,15 +68,13 @@ func Run(label string, globalCmds, repoCmds []string, workdir string, env Env) e
 }
 
 // RunContext is Run under ctx's deadline, in its own process group, with
-// no terminal input; past the deadline it ends that group, which it
-// started. A terminal's Ctrl-C reaches its foreground group, so a script
+// no terminal input, and with the environment and output of ctx's run
+// (stdio); past the deadline it ends that group, which it started. A
+// process a command leaves in the background that still holds its output
+// doesn't hold RunContext up: after drainGrace its output goes nowhere,
+// and the command counts as done. A terminal's Ctrl-C reaches its foreground group, so a script
 // in a group of its own isn't stopped by it, and finishes. Past the
 // deadline the error wraps ctx's, and no later command runs.
-//
-// When ctx is InForeground's, it runs each command as Run does instead:
-// in wisp's own process group, with wisp's stdin, so a command can prompt
-// and the terminal's Ctrl-C reaches it. Past the deadline it ends only the
-// command's own process, as the group is wisp's.
 func RunContext(ctx context.Context, label string, globalCmds, repoCmds []string, workdir string, env Env) error {
 	for _, cmdStr := range slices.Concat(globalCmds, repoCmds) {
 		if err := runOneContext(ctx, label, cmdStr, workdir, env); err != nil {
@@ -83,85 +84,19 @@ func RunContext(ctx context.Context, label string, globalCmds, repoCmds []string
 	return nil
 }
 
-// foregroundKey is the context key InForeground sets.
-type foregroundKey struct{}
-
-// InForeground is ctx for commands wisp runs in the foreground of the
-// command that asked for them, from a terminal or an agent's shell, not
-// detached: RunContext then runs them in wisp's own process group, with
-// wisp's stdin, as Run does.
-func InForeground(ctx context.Context) context.Context {
-	return context.WithValue(ctx, foregroundKey{}, true)
-}
-
-// InBackground is ctx with InForeground undone: RunContext runs its
-// commands in a process group of their own, with no stdin, for commands
-// that never read the terminal, whoever runs them.
-func InBackground(ctx context.Context) context.Context {
-	return context.WithValue(ctx, foregroundKey{}, false)
-}
-
-// inForeground reports whether ctx is InForeground's.
-func inForeground(ctx context.Context) bool {
-	on, _ := ctx.Value(foregroundKey{}).(bool)
-	return on
-}
-
 func runOneContext(ctx context.Context, label, cmdStr, workdir string, env Env) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%s command not run (%s): %w", label, cmdStr, err)
 	}
-	if inForeground(ctx) {
-		return runOneForeground(ctx, label, cmdStr, workdir, env)
-	}
-	cmd := command(cmdStr, workdir, env)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd := command(ctx, cmdStr, workdir, env)
+	toOutput(ctx, cmd)
 	cmd.Stdin = nil // /dev/null
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, err)
 	}
 	killed, err := waitGroup(ctx, cmd, nil)
-	if killed {
-		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, ctx.Err())
-	}
-	if err != nil {
-		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, err)
-	}
-	return nil
-}
-
-// runOneForeground runs one command in wisp's own process group, with
-// wisp's stdin, as runOne does. Past ctx's deadline it kills the command's
-// own process, the shell, never the group, which is wisp's: what the shell
-// started outlives it. As waitGroup does, it
-// waits for the process to exit without reaping it (waitExited), and
-// signals it only while it is unreaped; where it can't wait that way, it
-// fails closed, and a command past its deadline runs on.
-func runOneForeground(ctx context.Context, label, cmdStr, workdir string, env Env) error {
-	cmd := command(cmdStr, workdir, env)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, err)
-	}
-	pid := cmd.Process.Pid
-	// Closed once the command has exited, or once waitExited can't wait
-	// for it: only cmd.Wait reaps it, below.
-	exited := make(chan struct{})
-	go func() { _ = waitExited(pid); close(exited) }()
-	killed := false
-	select {
-	case <-exited:
-	case <-ctx.Done():
-		select {
-		case <-exited: // it exited first: act on that
-		default:
-			_ = syscall.Kill(pid, syscall.SIGKILL) // unreaped, so pid is still the command's
-			killed = true
-			<-exited
-		}
-	}
-	err := cmd.Wait()
+	err = leftOutput(err)
 	if killed {
 		return fmt.Errorf("%s command failed (%s): %w", label, cmdStr, ctx.Err())
 	}
@@ -172,25 +107,53 @@ func runOneForeground(ctx context.Context, label, cmdStr, workdir string, env En
 }
 
 // command builds the process for one hook or setup command: sh -c, behind
-// the exec prefix if one is set, in workdir, with the WISP_* variables.
-func command(cmdStr, workdir string, env Env) *exec.Cmd {
+// the exec prefix if one is set, in workdir, with the environment of ctx's
+// run and the WISP_* variables. The program is found on that
+// environment's PATH.
+func command(ctx context.Context, cmdStr, workdir string, env Env) *exec.Cmd {
 	argv := append(strings.Fields(env.Exec), "sh", "-c", cmdStr)
 	cmd := exec.Command(argv[0], argv[1:]...)
+	if path, err := stdio.LookPath(ctx, argv[0]); err != nil {
+		cmd.Err = err
+	} else {
+		cmd.Path = path
+	}
 	cmd.Dir = workdir
-	cmd.Env = append(inherited(), env.Vars()...)
+	cmd.Env = append(inherited(ctx), env.Vars()...)
 	return cmd
+}
+
+// toOutput sends cmd's stdout and stderr to ctx's run's (stdio). A file,
+// as the CLI's terminal, the command writes to itself. A writer that isn't
+// a file (wispd's run's watchers) is copied to through a pipe, and Wait
+// gives up on a pipe drainGrace after the command exits, rather than wait
+// for a process it left in the background: the pipe is then closed, so
+// such a process loses its output, and a write after that gets SIGPIPE.
+func toOutput(ctx context.Context, cmd *exec.Cmd) {
+	cmd.Stdout, cmd.Stderr = stdio.Stdout(ctx), stdio.Stderr(ctx)
+	cmd.WaitDelay = drainGrace
+}
+
+// leftOutput is err, but nil for a command that succeeded and left its
+// output to a process in the background, which wisp doesn't wait for.
+func leftOutput(err error) error {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
 }
 
 // worktreeVars are the variables Vars can set. Settings such as
 // WISP_TMUX_SOCKET aren't among them, and pass through.
 var worktreeVars = []string{"WISP_NAME", "WISP_REPO", "WISP_WORKTREE_PATH", "WISP_SESSION_NAME", "WISP_NUMBER", "WISP_OLD_NAME", "WISP_TASK_QID", "WISP_TASK_DISPLAY_ID"}
 
-// inherited is wisp's own environment without the worktree variables: wisp
-// often runs inside a worktree, and a hook for another worktree mustn't
-// see that one's number or old name.
-func inherited() []string {
+// inherited is the environment of ctx's run (stdio.Env: wisp's own,
+// outside wispd) without the worktree variables: wisp often runs inside a
+// worktree, and a hook for another worktree mustn't see that one's number
+// or old name.
+func inherited(ctx context.Context) []string {
 	var kept []string
-	for _, kv := range os.Environ() {
+	for _, kv := range stdio.Env(ctx) {
 		name, _, _ := strings.Cut(kv, "=")
 		if !slices.Contains(worktreeVars, name) {
 			kept = append(kept, kv)
@@ -222,8 +185,8 @@ func (e Env) Vars() []string {
 	return vars
 }
 
-func runOne(label, cmdStr, workdir string, env Env) error {
-	cmd := command(cmdStr, workdir, env)
+func runOne(ctx context.Context, label, cmdStr, workdir string, env Env) error {
+	cmd := command(ctx, cmdStr, workdir, env)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -233,11 +196,11 @@ func runOne(label, cmdStr, workdir string, env Env) error {
 }
 
 // RunCommand runs one setup command like a hook: sh -c, behind the exec
-// prefix if one is set, in workdir, with the WISP_* variables. Its output
-// goes to out and it has no stdin. The error is the command's own, so
-// ExitCode reads its exit code.
-func RunCommand(cmdStr, workdir string, env Env, out io.Writer) error {
-	cmd := command(cmdStr, workdir, env)
+// prefix if one is set, in workdir, with the environment of ctx's run and
+// the WISP_* variables. Its output goes to out and it has no stdin. The
+// error is the command's own, so ExitCode reads its exit code.
+func RunCommand(ctx context.Context, cmdStr, workdir string, env Env, out io.Writer) error {
+	cmd := command(ctx, cmdStr, workdir, env)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.Stdin = nil
 	return cmd.Run()

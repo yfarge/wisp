@@ -39,13 +39,34 @@ func defaultReach() (reach, error) {
 	return reach{
 		paths: p,
 		launch: client.Launcher{
-			Kick:    func() error { return launchd.Kickstart(uid, launchd.Label) },
-			Restart: func() error { return launchd.Restart(uid, launchd.Label) },
-			Program: launchdProgram(uid),
-			Self:    process.Self(),
+			Kick:     func() error { return launchd.Kickstart(uid, launchd.Label) },
+			Restart:  func() error { return launchd.Restart(uid, launchd.Label) },
+			Program:  launchdProgram(uid),
+			Self:     process.Self(),
+			Replaced: selfReplaced,
 		},
 		wait: daemonWait,
 	}, nil
+}
+
+// selfAtStart is this wisp's executable as the process started (the
+// package's init, before main), compared as wispd's watch compares it
+// (process.FileID); ok is false when it couldn't be read.
+var selfAtStart, selfReadAtStart = func() (process.FileID, bool) {
+	id, err := process.FileIDOf(process.Self())
+	return id, err == nil
+}()
+
+// selfReplaced reports whether this wisp's executable is no longer the
+// file it started from (selfAtStart): an install put another build in its
+// place, whatever time it kept, or is putting it there, the file gone
+// for now. Unread at start, it can't tell: false.
+func selfReplaced() bool {
+	if !selfReadAtStart {
+		return false
+	}
+	id, err := process.FileIDOf(process.Self())
+	return err != nil || id != selfAtStart
 }
 
 // launchdProgram reads the wisp launchd runs as wispd from launchctl print:

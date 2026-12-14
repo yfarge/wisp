@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -39,7 +40,7 @@ var (
 	asUser = actor.Actor{Kind: actor.User}
 )
 
-// fakes are the Steps wisp's command fills: each records its call with
+// fakes stand in for the remove's steps: each records its call with
 // the caller from its context, refusing with no caller as the real ones
 // do. With tmux, ResumeSession starts the task's session again, tagged
 // with its id, and OpenRepoWindows opens a repo:terminal window in it,
@@ -68,8 +69,8 @@ func (f *fakes) called() []string {
 	return slices.Clone(f.calls)
 }
 
-func (f *fakes) steps() Steps {
-	return Steps{
+func (f *fakes) steps() steps {
+	return steps{
 		CaptureSnapshot: func(ctx context.Context, taskID task.ID) error { return f.call(ctx, "snapshot") },
 		ResumeSession: func(ctx context.Context, taskID task.ID) error {
 			if err := f.call(ctx, "resume"); err != nil {
@@ -97,7 +98,7 @@ func (f *fakes) steps() Steps {
 }
 
 // rig is a temp store, two clones with a remote (backend and frontend, on
-// main, pushed), a tasks folder, and the fake Steps.
+// main, pushed), a tasks folder, and the fake steps.
 type rig struct {
 	t     *testing.T
 	st    *sqlite.Store
@@ -108,6 +109,9 @@ type rig struct {
 	fail  func(workflow, activity string) error
 	sig   chan run.Signal
 	out   bytes.Buffer // the engine's lines
+	// stdout is what the command prints as its result: in wispd, the run's
+	// watchers' stdout.
+	stdout bytes.Buffer
 	// backoff is the waits between tries; none: a failure isn't tried
 	// again.
 	backoff []time.Duration
@@ -242,13 +246,14 @@ func (r *rig) input(m made, repos ...string) Input {
 
 // engine runs remove with the fakes.
 func (r *rig) engine() *run.Engine {
-	return run.New(r.st, run.NewRegistry(Workflow(r.f.steps())), run.Options{
+	return run.New(r.st, run.NewRegistry(workflow(r.f.steps())), run.Options{
 		Self:    self,
 		Alive:   func(o run.Owner) (bool, error) { return o == self, nil },
 		Scope:   scope,
 		Backoff: r.backoff,
 		Sleep:   func(time.Duration) {},
 		Out:     &r.out,
+		Stdout:  &r.stdout,
 		Fail:    r.fail,
 	})
 }
@@ -447,6 +452,12 @@ func TestRemoveCompletes(t *testing.T) {
 	if want := []string{"purge as user"}; !reflect.DeepEqual(r.f.called(), want) {
 		t.Errorf("steps called %q, want %q: no session ran", r.f.called(), want)
 	}
+	for _, line := range []string{"wisp: deleted branch X\n", "wisp: removed X/backend\n", "wisp: removed X/frontend\n",
+		"wisp: deleting its files in the background (log: "} {
+		if !strings.Contains(r.stdout.String(), line) {
+			t.Errorf("stdout = %q, want %q in it", r.stdout.String(), line)
+		}
+	}
 }
 
 // One worktree of two goes; the task, its session, its other worktree and
@@ -545,12 +556,12 @@ func TestEveryRemoveActivityRefusesWithoutACaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, d := range Workflow(r.f.steps()).Activities {
+	for name, d := range workflow(r.f.steps()).Activities {
 		tx, err := r.st.DB.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = d.Do(context.Background(), activity.Call{Args: args, Outputs: map[string]json.RawMessage{}, Tx: tx, Out: &r.out})
+		_, err = d.Do(context.Background(), activity.Call{Args: args, Outputs: map[string]json.RawMessage{}, Tx: tx, Out: &r.out, Stdout: io.Discard})
 		_ = tx.Rollback()
 		if !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", name, err)

@@ -185,7 +185,7 @@ func TestInheritedDropsTaskDisplayID(t *testing.T) {
 	t.Setenv("WISP_TASK_DISPLAY_ID", "other")
 	const script = `echo "[$WISP_TASK_DISPLAY_ID]"`
 	for _, c := range []struct{ id, want string }{{"3qmlt4wf", "[3qmlt4wf]"}, {"", "[]"}} {
-		out, err := command(script, t.TempDir(), Env{Name: "new", TaskDisplayID: c.id}).Output()
+		out, err := command(context.Background(), script, t.TempDir(), Env{Name: "new", TaskDisplayID: c.id}).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +211,7 @@ func TestVarsCarryTheTaskQid(t *testing.T) {
 
 func TestAScriptSeesItsOwnTaskQid(t *testing.T) {
 	t.Setenv("WISP_TASK_QID", "other")
-	out, err := command(`echo "[$WISP_TASK_QID]"`, t.TempDir(), Env{Name: "new", TaskQID: testTaskQid}).Output()
+	out, err := command(context.Background(), `echo "[$WISP_TASK_QID]"`, t.TempDir(), Env{Name: "new", TaskQID: testTaskQid}).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestCommandDropsInheritedWispVars(t *testing.T) {
 	t.Setenv("WISP_NUMBER", "3")
 	t.Setenv("WISP_OLD_NAME", "stale")
 	t.Setenv("WISP_TMUX_SOCKET", "sock") // a setting, which hooks keep
-	out, err := command(`echo "[$WISP_NUMBER][$WISP_OLD_NAME][$WISP_NAME][$WISP_TMUX_SOCKET]"`, t.TempDir(), Env{Name: "new"}).Output()
+	out, err := command(context.Background(), `echo "[$WISP_NUMBER][$WISP_OLD_NAME][$WISP_NAME][$WISP_TMUX_SOCKET]"`, t.TempDir(), Env{Name: "new"}).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestHookEnvUnchanged(t *testing.T) {
 		t.Errorf("Vars() = %v, want %v", got, wantVars)
 	}
 
-	cmd := command("true", t.TempDir(), env)
+	cmd := command(context.Background(), "true", t.TempDir(), env)
 	if n := len(cmd.Env); n < len(wantVars) || !slices.Equal(cmd.Env[n-len(wantVars):], wantVars) {
 		t.Fatalf("command env doesn't end with the WISP_* variables: %v", cmd.Env)
 	}
@@ -344,94 +344,5 @@ func TestRunContextRunsLikeRunWithNoInput(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "never")); err == nil {
 		t.Error("a command ran after one failed")
-	}
-}
-
-// In the foreground (InForeground), RunContext runs its commands as Run
-// does: in this process's group, with its stdin, so a command can prompt
-// and a terminal's Ctrl-C reaches it.
-func TestRunContextInTheForegroundSharesWispsGroupAndStdin(t *testing.T) {
-	dir := t.TempDir()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if _, err := w.WriteString("yes\n"); err != nil {
-		t.Fatal(err)
-	}
-	w.Close()
-	stdin := os.Stdin
-	os.Stdin = r
-	defer func() { os.Stdin = stdin }()
-
-	script := `read answer; echo "$answer" > answer; ps -o pgid= -p $$ | tr -d ' ' > pgid`
-	if err := RunContext(InForeground(context.Background()), "teardown", []string{script}, nil, dir, Env{Name: "test"}); err != nil {
-		t.Fatal(err)
-	}
-	if b, err := os.ReadFile(filepath.Join(dir, "answer")); err != nil || string(b) != "yes\n" {
-		t.Errorf("the command read %q, %v; want this process's stdin, yes", b, err)
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "pgid"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pgid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pgid != syscall.Getpgrp() {
-		t.Errorf("the command's group is %d, want this process's, %d", pgid, syscall.Getpgrp())
-	}
-}
-
-// InBackground undoes InForeground: RunContext runs its commands in a
-// group of their own, with no stdin, though the ctx it was given was in
-// the foreground.
-func TestRunContextInBackgroundUndoesInForeground(t *testing.T) {
-	dir := t.TempDir()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if _, err := w.WriteString("yes\n"); err != nil {
-		t.Fatal(err)
-	}
-	w.Close()
-	stdin := os.Stdin
-	os.Stdin = r
-	defer func() { os.Stdin = stdin }()
-
-	script := `cat > answer; ps -o pgid= -p $$ | tr -d ' ' > pgid`
-	ctx := InBackground(InForeground(context.Background()))
-	if err := RunContext(ctx, "after-worktree-rename", []string{script}, nil, dir, Env{Name: "test"}); err != nil {
-		t.Fatal(err)
-	}
-	if b, err := os.ReadFile(filepath.Join(dir, "answer")); err != nil || len(b) != 0 {
-		t.Errorf("the command read %q, %v; want no stdin", b, err)
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "pgid"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pgid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pgid == syscall.Getpgrp() {
-		t.Errorf("the command's group is this process's, %d; want one of its own", pgid)
-	}
-}
-
-// In the foreground, a command past ctx's deadline is ended, and no later
-// one runs; only the command's own process is signalled, never the group
-// it shares with wisp.
-func TestRunContextInTheForegroundEndsTheCommandAtTheDeadline(t *testing.T) {
-	dir := t.TempDir()
-	ctx, cancel := context.WithTimeout(InForeground(context.Background()), 100*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	err := RunContext(ctx, "teardown", []string{"exec sleep 30", "touch never"}, nil, dir, Env{})
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), "teardown command failed") {
-		t.Errorf("RunContext = %v, want a teardown failure wrapping the deadline", err)
-	}
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("RunContext took %v; want it to end at the deadline", took)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "never")); err == nil {
-		t.Error("a command ran after the deadline")
 	}
 }

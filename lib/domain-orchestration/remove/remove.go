@@ -1,8 +1,6 @@
 package remove
 
 import (
-	"context"
-
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/task"
@@ -65,25 +63,6 @@ type Input struct {
 	Others                             []string
 }
 
-// Steps are what stays in wisp's command until the daemon (Decision 16).
-// Each checks the policy first, as the caller ctx carries, and refuses
-// with no caller.
-type Steps struct {
-	// CaptureSnapshot saves the task's running session, so ResumeSession
-	// can rebuild it as it was. stop takes one only when the session
-	// stops, as the task goes: only that undo needs it.
-	CaptureSnapshot func(ctx context.Context, taskID task.ID) error
-	// ResumeSession rebuilds the task's stopped session from its
-	// snapshot, as wisp resume does.
-	ResumeSession func(ctx context.Context, taskID task.ID) error
-	// OpenRepoWindows opens a repo's windows in the task's running
-	// session again.
-	OpenRepoWindows func(ctx context.Context, taskID task.ID, repo string) error
-	// Purge starts emptying the trash in the background (wisp _purge).
-	// The purge activity checks worktree/remove on each worktree first.
-	Purge func(ctx context.Context) error
-}
-
 // Plan is Decision 19's table for in: teardown and the trash per repo,
 // then git forgets each worktree, their branches go (--delete-branch) and
 // their setup logs; when the task goes, its listeners stop and its folder
@@ -131,8 +110,8 @@ func Plan(in Input) run.Plan {
 	return p
 }
 
-// Workflow is remove, with s for the steps that stay in wisp's command.
-func Workflow(s Steps) run.Workflow {
+// workflow is remove, with s for its steps.
+func workflow(s steps) run.Workflow {
 	return run.Workflow{Name: Name, Version: Version, Activities: map[string]activity.Def{
 		"teardown":  teardown(),
 		"stop":      stop(s),

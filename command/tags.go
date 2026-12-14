@@ -1,8 +1,6 @@
 package command
 
 import (
-	"fmt"
-
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
@@ -72,26 +70,8 @@ func setSessionTag(session string, taskID task.ID) error {
 	return tmux.SetSessionOption(session, sessionTag, string(taskID))
 }
 
-// tagIfUntagged tags session, the task's session found by its name, with
-// the task's id when no running session is tagged with it: one made
-// before sessions were tagged. wisp migrate and wisp archive stop only
-// the tagged session, so they tag it first.
-func tagIfUntagged(session string, taskID task.ID) error {
-	if tmux.SessionWithID(string(taskID)) != "" {
-		return nil
-	}
-	if err := setSessionTag(session, taskID); err != nil {
-		return fmt.Errorf("tagging the session %s with its task's id: %w", session, err)
-	}
-	return nil
-}
+// sessionTagOf reads a session's @ws_session as tmux has it (session.TagOf).
+func sessionTagOf(name string) string { return session.TagOf(name) }
 
-// sessionTagOf reads a session's @ws_session as tmux has it: "" when
-// unset, a display id when set before migration 16.
-func sessionTagOf(session string) string { return tmux.SessionOption(session, sessionTag) }
-
-// tagNames reports whether a session tag names the task: its qid, or the
-// display id a tag set before migration 16 holds.
-func tagNames(tag string, taskID task.ID) bool {
-	return tag != "" && (tag == string(taskID) || tag == taskID.DisplayID())
-}
+// tagNames reports whether a session tag names the task (session.TagNames).
+func tagNames(tag string, taskID task.ID) bool { return session.TagNames(tag, taskID.Qid()) }

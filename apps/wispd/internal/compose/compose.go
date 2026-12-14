@@ -25,19 +25,32 @@ import (
 type Config = config.Sections
 
 // LoadConfig reads config.toml at path, with home for ~, through the root
-// config package's decoder. Its warnings go to logf, a line each.
+// config package's decoder (ReadConfig). Its warnings go to logf, a line
+// each.
 func LoadConfig(path, home string, logf func(string, ...any)) (Config, error) {
-	var warnings bytes.Buffer
-	cfg, err := config.Decode(path, home, &warnings)
-	if err != nil {
-		return Config{}, err
+	cfg, warnings, err := ReadConfig(path, home)
+	for _, line := range warnings {
+		logf("%s", line)
 	}
-	for _, line := range strings.Split(strings.TrimSuffix(warnings.String(), "\n"), "\n") {
+	return cfg, err
+}
+
+// ReadConfig reads config.toml at path, with home for ~, through the root
+// config package's decoder, and gives its warnings, a line each, for a
+// command to say, as wisp's commands always have.
+func ReadConfig(path, home string) (Config, []string, error) {
+	var buf bytes.Buffer
+	cfg, err := config.Decode(path, home, &buf)
+	if err != nil {
+		return Config{}, nil, err
+	}
+	var warnings []string
+	for _, line := range strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n") {
 		if line != "" {
-			logf("%s", line)
+			warnings = append(warnings, line)
 		}
 	}
-	return cfg, nil
+	return cfg, warnings, nil
 }
 
 // Open opens the store at path, migrating, and checks it (quick_check).

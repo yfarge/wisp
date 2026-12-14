@@ -229,9 +229,11 @@ func commitIn(t *testing.T, s *sandbox, task, repo string, at time.Time) {
 // Neither has a session. W has a remove parked at trash:backend, its
 // pivot. V has an add running at checkout:backend whose owner is a child
 // this test started and waited for: it has exited, so the run is
-// interrupted. The runs' ids and times are fixed.
+// interrupted. The sandbox's wispd leaves it as it is when it starts
+// again (WISP_TEST_RESUME=manual). The runs' ids and times are fixed.
 func runsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	t.Helper()
+	s.env = append(s.env, "WISP_TEST_RESUME=manual")
 	fixNow = time.Now().Truncate(time.Minute)
 	fixed := func(minute int) string {
 		return sqlite.Stamp(time.Date(2026, 11, 2, 10, minute, 0, 0, time.UTC))

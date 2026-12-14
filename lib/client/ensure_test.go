@@ -342,6 +342,49 @@ func TestEnsureLeavesADaemonLaunchdRunsForAnotherWisp(t *testing.T) {
 	}
 }
 
+// A wisp whose own executable was replaced since it started is the old
+// build: the wispd answering is the new one, launched from the same path.
+// Ensure leaves it running, and says this wisp was replaced, rather than
+// restart the new wispd onto the same new build.
+func TestEnsureLeavesTheWispdOfTheBuildThatReplacedThisWisp(t *testing.T) {
+	s := &daemonStub{build: "new"}
+	p := clienttest.Stub(t, s)
+	clock := newClock()
+	var kick, restart counter
+	l := launcher(&kick, &restart, self)
+	l.Replaced = func() bool { return true }
+	_, err := client.New(p.Socket, client.WithBuild("old"), client.WithClock(clock)).
+		Ensure(context.Background(), l, ensureWait)
+	var stale *client.StaleError
+	if !errors.As(err, &stale) || errors.Is(err, client.ErrUnavailable) {
+		t.Fatalf("err = %v, want a *StaleError", err)
+	}
+	if want := stale.Skew.Summary() + "; " + self + " was replaced since this wisp started: run the command again"; err.Error() != want {
+		t.Errorf("err = %q, want %q", err, want)
+	}
+	if s.restarted() != 0 || restart.count() != 0 || kick.count() != 0 || clock.sleeps() != 0 {
+		t.Errorf("restart requests %d, launchctl restarts %d, kicks %d, sleeps %d; want none",
+			s.restarted(), restart.count(), kick.count(), clock.sleeps())
+	}
+}
+
+// One whose executable is still the one it started from restarts a wispd
+// of another build, as before.
+func TestEnsureRestartsWhenThisWispIsStillOnDisk(t *testing.T) {
+	s := &daemonStub{build: "old", onRestart: func(s *daemonStub) { s.setBuild("new") }}
+	p := clienttest.Stub(t, s)
+	var kick, restart counter
+	l := launcher(&kick, &restart, self)
+	l.Replaced = func() bool { return false }
+	if v, err := client.New(p.Socket, client.WithBuild("new"), client.WithClock(newClock())).
+		Ensure(context.Background(), l, ensureWait); err != nil || v.Build != "new" {
+		t.Fatalf("Ensure = %+v, %v", v, err)
+	}
+	if s.restarted() != 1 {
+		t.Errorf("POST /v1/restart came %d times, want 1", s.restarted())
+	}
+}
+
 func TestEnsureEndsWhenTheCallersContextEnds(t *testing.T) {
 	p := clienttest.Paths(t)
 	clock := newClock()

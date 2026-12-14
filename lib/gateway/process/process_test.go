@@ -2,6 +2,7 @@
 package process
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,7 +26,7 @@ func TestSpawnDetachedSetsSetsid(t *testing.T) {
 // for the file and signals nothing.
 func TestSpawnDetachedOutlivesParent(t *testing.T) {
 	done := filepath.Join(t.TempDir(), "done")
-	if err := SpawnDetached([]string{"sh", "-c", "sleep 1; touch " + done}); err != nil {
+	if err := SpawnDetached(context.Background(), []string{"sh", "-c", "sleep 1; touch " + done}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(done); err == nil {

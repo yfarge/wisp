@@ -7,11 +7,13 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/tmux"
+	"wisp/lib/gateway/tmux/tmuxtest"
 )
 
 var (
@@ -67,6 +69,10 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"CloseRepoWindows", func(ctx context.Context) error {
 			return CloseRepoWindows(ctx, task1, worktree1, "", "ENG-1", "backend")
 		}},
+		{"SwitchAway", func(ctx context.Context) error { _, err := SwitchAway(ctx, task1, "/dev/ttys999"); return err }},
+		{"SwitchBack", func(ctx context.Context) error {
+			return SwitchBack(ctx, task1, []Moved{{Client: "/dev/ttys999", To: "B"}}, "ENG-1")
+		}},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -101,6 +107,12 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 		{"CloseRepoWindows", "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user",
 			func(ctx context.Context) error {
 				return CloseRepoWindows(ctx, task2, worktree1, string(task1), "ENG-1", "backend")
+			}},
+		{"SwitchAway", "agents can't stop that task's session: it stops every agent in the task; ask the user",
+			func(ctx context.Context) error { _, err := SwitchAway(ctx, task1, "/dev/ttys999"); return err }},
+		{"SwitchBack", "agents can't stop that task's session: it stops every agent in the task; ask the user",
+			func(ctx context.Context) error {
+				return SwitchBack(ctx, task1, []Moved{{Client: "/dev/ttys999", To: "B"}}, "ENG-1")
 			}},
 	} {
 		if err := c.call(asAgentOfT1); err == nil || err.Error() != c.want {
@@ -233,5 +245,100 @@ func TestCloseRepoWindowsClosesOnlyThatRepos(t *testing.T) {
 	}
 	if got, want := windowNames(t, "ENG-1"), []string{"agent", "frontend:terminal", "frontend:server"}; !slices.Equal(got, want) {
 		t.Errorf("after closing in no session, windows = %q, want %q", got, want)
+	}
+}
+
+// ClientsOn lists the terminals showing a session: none for a session no
+// terminal shows, or with no server.
+func TestClientsOnASessionNoTerminalShows(t *testing.T) {
+	if got := ClientsOn("ENG-1"); got != nil {
+		t.Errorf("ClientsOn with no server = %q, want none", got)
+	}
+	sandboxServer(t)
+	newSession(t, "ENG-1", "agent")
+	if got := ClientsOn("ENG-1"); got != nil {
+		t.Errorf("ClientsOn = %q, want none", got)
+	}
+}
+
+// SwitchAway moves each terminal off the task's session and says where
+// to; SwitchBack brings back those still there, and leaves one you have
+// moved since where you put it.
+func TestSwitchBackLeavesATerminalYouMovedSince(t *testing.T) {
+	sandboxServer(t)
+	newSession(t, "B", "w")
+	newSession(t, "C", "w")
+	newSession(t, "ENG-1", "agent")
+	first, second := tmuxtest.Attach(t, "ENG-1"), tmuxtest.Attach(t, "ENG-1")
+	var moved []Moved
+	for _, c := range []string{first, second} {
+		m, err := SwitchAway(asUser, task1, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Client != c || m.To == "" || m.To == "ENG-1" || clientSession(c) != m.To {
+			t.Fatalf("SwitchAway(%s) = %+v, the terminal on %s", c, m, clientSession(c))
+		}
+		moved = append(moved, m)
+	}
+	if err := tmux.SwitchClient(second, tmux.SessionTarget("C")); err != nil {
+		t.Fatal(err)
+	}
+	if moved[1].To == "C" {
+		if err := tmux.SwitchClient(second, tmux.SessionTarget("B")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elsewhere := clientSession(second)
+	if err := SwitchBack(asUser, task1, moved, "ENG-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := clientSession(first); got != "ENG-1" {
+		t.Errorf("the terminal left where SwitchAway put it is on %s, want ENG-1", got)
+	}
+	if got := clientSession(second); got != elsewhere {
+		t.Errorf("the terminal you moved to %s is on %s, want it left there", elsewhere, got)
+	}
+}
+
+// SwitchAwayAndStop switches each terminal off the session before it stops
+// it, and says where each went; when the session won't stop, it switches
+// them back before it fails (moved from wisp remove's stop).
+func TestSwitchAwayAndStopSwitchesBackWhenTheSessionWontStop(t *testing.T) {
+	sandboxServer(t)
+	t.Cleanup(func() { _ = tmux.KillServer() })
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "X", Window: "agent", Dir: t.TempDir(),
+		Format: "#{window_id}", ID: string(task1)}); err != nil {
+		t.Fatal(err)
+	}
+	newSession(t, "other", "w")
+	client := tmuxtest.Attach(t, "X")
+	wontStop := func(context.Context, qid.Qid) error { return errors.New("lost server") }
+	if moved, err := switchAwayAndStop(asUser, task1, "X", wontStop); err == nil || moved != nil {
+		t.Fatalf("switchAwayAndStop with a stop that fails = %+v, %v; want its error", moved, err)
+	}
+	if got := tmuxtest.Showing(client); got != "X" {
+		t.Errorf("after a stop that failed, the terminal shows %q, want X again", got)
+	}
+	moved, err := SwitchAwayAndStop(asUser, task1, "X")
+	if err != nil || len(moved) != 1 || moved[0].Client != client || moved[0].To != "other" {
+		t.Fatalf("SwitchAwayAndStop = %+v, %v; want the terminal moved to other", moved, err)
+	}
+	if got := tmuxtest.Showing(client); got != "other" || tmux.SessionExists("X") {
+		t.Errorf("after the stop, the terminal shows %q and X runs %v; want other, and X gone", got, tmux.SessionExists("X"))
+	}
+	// Refused, it moves no terminal and stops nothing.
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "Y", Window: "agent", Dir: t.TempDir(),
+		Format: "#{window_id}", ID: string(task2)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tmux.SwitchClient(client, tmux.SessionTarget("Y")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SwitchAwayAndStop(asAgentOfT1, task2, "Y"); errs.CodeOf(err) != errs.RefusedForAgent {
+		t.Errorf("SwitchAwayAndStop of another task's session as an agent = %v, want refused", err)
+	}
+	if got := tmuxtest.Showing(client); got != "Y" || !tmux.SessionExists("Y") {
+		t.Errorf("after a refusal the terminal shows %q and Y runs %v; want Y, running", got, tmux.SessionExists("Y"))
 	}
 }

@@ -113,13 +113,13 @@ func TestForbidStoreFailsEveryOpen(t *testing.T) {
 	}
 
 	w := testDaemon(t)
-	// workflow resume opens the store itself until 7b-4; list reads through wispd.
-	cmd := exec.Command(builtWisp(t), "workflow", "resume", "nosuch")
+	// resume opens the store itself until it moves to wispd.
+	cmd := exec.Command(builtWisp(t), "resume", "nosuch")
 	cmd.Env = append(os.Environ(), "WISP_FORBID_STORE=1") // testDaemon's HOME, XDG_STATE_HOME and PATH
 	out, err := cmd.CombinedOutput()
 	var exit interface{ ExitCode() int }
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), "wisp: "+forbidden) {
-		t.Errorf("wisp workflow resume with the store forbidden: %v\n%s\nwant exit 1 and %q", err, out, forbidden)
+		t.Errorf("wisp resume with the store forbidden: %v\n%s\nwant exit 1 and %q", err, out, forbidden)
 	}
 	if !healthy(w.Socket) {
 		t.Error("wispd stopped answering")

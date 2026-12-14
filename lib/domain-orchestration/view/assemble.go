@@ -175,7 +175,7 @@ func worktreesOf(f Facts, id task.ID) []worktree.Worktree {
 
 // repoRow is one worktree's row. windows are its task's session's, where
 // its setup window would be.
-func repoRow(f Facts, w *task.Worktree, windows []session.Window) RepoRow {
+func repoRow(f Facts, w *task.Worktree, windows []session.RunningWindow) RepoRow {
 	return RepoRow{
 		ID: string(w.ID), Repo: w.RepoName, RepoURL: w.Repo, Name: w.Name, Address: w.Address(),
 		Path: w.Path, Branch: f.Branches[w.ID], Created: w.CreatedAt, Archived: w.Archived,
@@ -204,7 +204,7 @@ func setupRow(p runs.Probe, windowOpen bool) SetupRow {
 	return row
 }
 
-func hasWindow(windows []session.Window, name string) bool {
+func hasWindow(windows []session.RunningWindow, name string) bool {
 	for _, w := range windows {
 		if w.Name == name {
 			return true
@@ -214,7 +214,7 @@ func hasWindow(windows []session.Window, name string) bool {
 }
 
 // windowNamesOf is every running session's windows' names, by window id.
-func windowNamesOf(running map[string][]session.Window) map[string]string {
+func windowNamesOf(running map[string][]session.RunningWindow) map[string]string {
 	names := map[string]string{}
 	for _, ws := range running {
 		for _, w := range ws {

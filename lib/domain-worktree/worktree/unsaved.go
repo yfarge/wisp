@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -15,13 +16,13 @@ type Unsaved struct{ Dirty, Unpushed int }
 
 // UnsavedIn counts the worktree at path's unsaved work. err says git
 // couldn't tell, which is no reason to think nothing would be lost.
-func UnsavedIn(path string) (Unsaved, error) {
-	out, err := git.StatusPorcelain(path)
+func UnsavedIn(ctx context.Context, path string) (Unsaved, error) {
+	out, err := git.StatusPorcelain(ctx, path)
 	if err != nil {
 		return Unsaved{}, fmt.Errorf("git status: %v", gitErr(err))
 	}
 	dirty := countLines(string(out))
-	out, err = git.UnpushedCount(path)
+	out, err = git.UnpushedCount(ctx, path)
 	if err != nil {
 		return Unsaved{}, fmt.Errorf("git rev-list: %v", gitErr(err))
 	}
@@ -41,16 +42,16 @@ func UnsavedIn(path string) (Unsaved, error) {
 // allowUnpushed lets commits no remote has through, as the picker does
 // once you confirmed them: a branch keeps them. On a detached HEAD no
 // branch does, so they are still refused. Uncommitted changes always are.
-func RefuseUnsaved(path, name string, allowUnpushed bool) error {
+func RefuseUnsaved(ctx context.Context, path, name string, allowUnpushed bool) error {
 	if !IsWorktree(path) {
 		return nil
 	}
-	u, err := UnsavedIn(path)
+	u, err := UnsavedIn(ctx, path)
 	if err != nil {
 		return errs.New(errs.Conflict, "couldn't check %s for unsaved work (%v); pass --force to remove it anyway", name, err)
 	}
 	if allowUnpushed && u.Unpushed > 0 {
-		if !git.OnBranch(path) {
+		if !git.OnBranch(ctx, path) {
 			return errs.New(errs.Conflict, "%s has %d %s on a detached HEAD, which no branch keeps; check out a branch, or pass --force", name, u.Unpushed, plural(u.Unpushed, "commit", "commits"))
 		}
 		u.Unpushed = 0

@@ -3,8 +3,10 @@ package trash
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git/gittest"
@@ -144,42 +147,16 @@ func TestTrashOutsideItsFolderLeavesItToGit(t *testing.T) {
 	}
 	write(t, filepath.Join(plain, "notes.txt"), "mine")
 	w.Path = plain
-	var got string
-	said := stderrOf(t, func() { got, err = Worktree(asUser, taskP, w, "P/backend", trashDir, false, false, trashNow) })
+	// What it leaves, it says on the run's stderr: in wispd, its watchers'.
+	var stderr strings.Builder
+	got, err := Worktree(stdio.WithOutput(asUser, io.Discard, &stderr), taskP, w, "P/backend", trashDir, false, false, trashNow)
+	said := stderr.String()
 	if err != nil || got != "" || !worktree.Exists(filepath.Join(plain, "notes.txt")) {
 		t.Errorf("a plain folder outside: %q, %v, kept %v; want it kept", got, err, worktree.Exists(plain))
 	}
 	if want := "wisp: left " + plain + " in place: it's outside " + filepath.Dir(trashDir) + "\n"; said != want {
 		t.Errorf("said %q, want %q", said, want)
 	}
-}
-
-// stderrOf runs f and gives what it wrote to stderr.
-func stderrOf(t *testing.T, f func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := os.Stderr
-	os.Stderr = w
-	done := make(chan string)
-	go func() {
-		var b strings.Builder
-		buf := make([]byte, 4096)
-		for {
-			n, err := r.Read(buf)
-			b.Write(buf[:n])
-			if err != nil {
-				break
-			}
-		}
-		done <- b.String()
-	}()
-	f()
-	os.Stderr = saved
-	w.Close()
-	return <-done
 }
 
 func TestStartPurgeStartsOnlyForSomethingInTheTrash(t *testing.T) {
@@ -197,5 +174,28 @@ func TestStartPurgeStartsOnlyForSomethingInTheTrash(t *testing.T) {
 	boom := errors.New("boom")
 	if err := StartPurge([]string{full}, func() error { return boom }); !errors.Is(err, boom) {
 		t.Errorf("a start that fails = %v, want its error", err)
+	}
+}
+
+// The trashes are the tasks folder's, then the old root's when there is
+// one; a path is trashed in the one of its own root.
+func TestDirsAndDirFor(t *testing.T) {
+	if got := Dirs("/t", ""); !slices.Equal(got, []string{"/t/.trash"}) {
+		t.Errorf("Dirs without an old root = %q", got)
+	}
+	if got, want := Dirs("/t", "/o"), []string{"/t/.trash", "/o/.trash"}; !slices.Equal(got, want) {
+		t.Errorf("Dirs = %q, want %q", got, want)
+	}
+	for _, c := range []struct{ path, want string }{
+		{"/t/feat/backend", "/t/.trash"},
+		{"/o/backend/feat", "/o/.trash"},
+		{"/elsewhere/x", "/t/.trash"},
+	} {
+		if got := DirFor("/t", "/o", c.path); got != c.want {
+			t.Errorf("DirFor(%s) = %s, want %s", c.path, got, c.want)
+		}
+	}
+	if got := DirFor("/o/tasks", "/o", "/o/tasks/feat/backend"); got != "/o/tasks/.trash" {
+		t.Errorf("DirFor of a task inside the old root = %s, want the tasks folder's trash", got)
 	}
 }

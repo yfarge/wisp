@@ -3,6 +3,7 @@ package process
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"wisp/lib/common/stdio"
 )
 
 // TableWithArgs is every process's pid, parent pid, state and arguments.
@@ -146,16 +149,6 @@ func RunSelfIn(dir string, args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
-// RunSelfAttached runs wisp itself with args and env as its environment,
-// on this process's stdin, stdout and stderr, and waits for it. Its error
-// is an *exec.ExitError when wisp ran and failed.
-func RunSelfAttached(args, env []string) error {
-	cmd := exec.Command(Self(), args...)
-	cmd.Env = env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
-}
-
 // ReplaceSelf runs this wisp binary again in this process's place, with the
 // same arguments and environment. It returns only if that fails.
 func ReplaceSelf() error {
@@ -187,31 +180,18 @@ func detachedCmd(argv []string) *exec.Cmd {
 }
 
 // SpawnDetached starts argv in a session of its own and lets it go: wisp
-// doesn't wait for it.
-func SpawnDetached(argv []string) error {
+// doesn't wait for it. It starts with the environment of ctx's run
+// (stdio.Env: in wispd its caller's, else wisp's own), and argv[0] is found
+// on that environment's PATH.
+func SpawnDetached(ctx context.Context, argv []string) error {
 	cmd := detachedCmd(argv)
+	path, err := stdio.LookPath(ctx, argv[0])
+	if err != nil {
+		return err
+	}
+	cmd.Path, cmd.Env = path, stdio.Env(ctx)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	return cmd.Process.Release() // only errors if already released; the child runs on
-}
-
-// selfDetachedCmd is wisp itself with args in a session of its own, with
-// env as its environment (nil: this process's), its output going to log.
-func selfDetachedCmd(args, env []string, log *os.File) *exec.Cmd {
-	cmd := detachedCmd(append([]string{Self()}, args...))
-	cmd.Env = env
-	cmd.Stdout, cmd.Stderr = log, log
-	return cmd
-}
-
-// SpawnSelfDetached starts wisp itself with args in a session of its own,
-// with env as its environment (nil: this process's), its output going to
-// log, and lets it go. The caller may close log once this returns.
-func SpawnSelfDetached(args, env []string, log *os.File) error {
-	cmd := selfDetachedCmd(args, env, log)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
 }

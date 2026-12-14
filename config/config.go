@@ -152,6 +152,19 @@ func Load() (*Config, error) {
 	return LoadFromPath(path)
 }
 
+// Sections is c split back into each domain's section, for the domains'
+// code a command calls, until 7b.32 has every command read the sections.
+func (c *Config) Sections() Sections {
+	return Sections{
+		Task:     taskconfig.Section{TasksDir: c.TasksDir, Task: c.Task},
+		Worktree: worktreeconfig.Section{OldRoot: c.OldRoot, DefaultBaseRef: c.DefaultBaseRef},
+		Repo:     repoconfig.Section{Setup: c.Setup, Teardown: c.Teardown, Hooks: c.Hooks, Repos: c.Repos},
+		Setup:    setupconfig.Section{Exec: c.Exec},
+		Session:  sessionconfig.Section{Windows: c.Windows},
+		Agent:    agentconfig.Section{Restore: c.Restore},
+	}
+}
+
 // SetupFor returns the setup commands for a repo: the global ones, then
 // the repo's own.
 func (c *Config) SetupFor(repo string) []string {

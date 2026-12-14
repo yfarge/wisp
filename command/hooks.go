@@ -13,6 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/errs"
+	claudeh "wisp/lib/domain-agent/harness/claude"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/process"
 	"wisp/skill"
@@ -91,7 +92,7 @@ func runInstallHooks(args []string, reachFn func() (reach, error)) error {
 	if !remove {
 		if cfg, err := config.Load(); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: not trusting the tasks folder: %v\n", err)
-		} else if did, err := trustTasksFolder(cfg.TasksDir); err != nil {
+		} else if did, err := claudeh.TrustTasksFolder(cfg.TasksDir); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: trusting %s for Claude Code: %v\n", cfg.TasksDir, err)
 		} else if did {
 			dir := cfg.TasksDir

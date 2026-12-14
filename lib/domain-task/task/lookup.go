@@ -4,7 +4,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
+
+	"wisp/lib/common/errs"
 
 	"wisp/lib/domain-task/task/internal/db"
 	"wisp/lib/gateway/sqlite"
@@ -111,4 +114,20 @@ func SetDone(tx sqlite.Execer, id ID, reason string, at time.Time) error {
 		err = fmt.Errorf("no task with id %s: %w", id, sql.ErrNoRows)
 	}
 	return err
+}
+
+// RefuseRepoName keeps a task from being named like a repo, which would
+// make wisp's names read two ways: a conflict when name is one of repos,
+// the repos it is for, or the repo of any recorded worktree.
+func RefuseRepoName(st *sqlite.Store, name string, repos []string) error {
+	taken := slices.Contains(repos, name)
+	if all, err := List(st); err == nil {
+		for _, w := range all {
+			taken = taken || w.RepoName == name
+		}
+	}
+	if taken {
+		return errs.New(errs.Conflict, "%s is a repo's name; name the task something else", name)
+	}
+	return nil
 }

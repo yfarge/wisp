@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -36,7 +37,7 @@ var (
 	asUser = actor.Actor{Kind: actor.User}
 )
 
-// fakes are the Steps wisp's command fills: CaptureSnapshot records its
+// fakes stand in for the archive's steps: CaptureSnapshot records its
 // call with the caller from its context, and Archived says the task is
 // archived unless resumed, or fails with archivedErr; each refuses with no
 // caller as the real ones do.
@@ -47,8 +48,8 @@ type fakes struct {
 	archivedErr error // Archived fails with it
 }
 
-func (f *fakes) steps() Steps {
-	return Steps{
+func (f *fakes) steps() steps {
+	return steps{
 		CaptureSnapshot: func(ctx context.Context, taskID task.ID) error {
 			a, ok := actor.From(ctx)
 			if !ok {
@@ -74,7 +75,7 @@ func (f *fakes) called() []string {
 	return slices.Clone(f.calls)
 }
 
-// rig is a temp store, a tasks folder, and the fake Steps.
+// rig is a temp store, a tasks folder, and the fake steps.
 type rig struct {
 	t     *testing.T
 	st    *sqlite.Store
@@ -139,7 +140,7 @@ func (r *rig) inTx(f func(tx sqlite.Tx) error) {
 }
 
 func (r *rig) engine() *run.Engine {
-	return run.New(r.st, run.NewRegistry(Workflow(r.f.steps())), run.Options{
+	return run.New(r.st, run.NewRegistry(workflow(r.f.steps())), run.Options{
 		Self:    self,
 		Alive:   func(o run.Owner) (bool, error) { return o == self, nil },
 		Scope:   scope,
@@ -420,18 +421,18 @@ func TestEveryArchiveActivityRefusesWithoutACaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, d := range Workflow(r.f.steps()).Activities {
+	for name, d := range workflow(r.f.steps()).Activities {
 		tx, err := r.st.DB.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = d.Do(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{}, Tx: tx, Out: &r.out})
+		_, err = d.Do(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{}, Tx: tx, Out: &r.out, Stdout: io.Discard})
 		_ = tx.Rollback()
 		if !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", name, err)
 		}
 	}
-	d := Workflow(r.f.steps()).Activities["archive"]
+	d := workflow(r.f.steps()).Activities["archive"]
 	tx, err := r.st.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +442,7 @@ func TestEveryArchiveActivityRefusesWithoutACaller(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = d.Undo(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{"archive": out}, Tx: tx, Out: &r.out})
+		err = d.Undo(context.Background(), activity.Call{Input: in, Outputs: map[string]json.RawMessage{"archive": out}, Tx: tx, Out: &r.out, Stdout: io.Discard})
 		if !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("archive's undo (was archived %v) with no caller = %v, want ErrNoCaller", was, err)
 		}
@@ -551,7 +552,7 @@ func TestStopFailsOnATmuxError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := activity.Call{Input: in, Outputs: map[string]json.RawMessage{}, Out: &r.out}
+	c := activity.Call{Input: in, Outputs: map[string]json.RawMessage{}, Out: &r.out, Stdout: io.Discard}
 	ctx := actor.With(context.Background(), asUser)
 	for name, d := range map[string]activity.Def{"stop": stop(r.f.steps()), "snapshot": snapshot(r.f.steps())} {
 		if _, err := d.Do(ctx, c); err == nil || !strings.Contains(err.Error(), "lost server") {

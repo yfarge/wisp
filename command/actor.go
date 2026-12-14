@@ -52,20 +52,6 @@ func caller() actor.Actor {
 	return decided.a
 }
 
-// envCaller is who runs this command by its environment alone: an agent
-// when it holds a token (WISP_AGENT) or AI_AGENT is set. Only `wisp _run`
-// asks this way. wisp starts it, as the run's caller, from an agent's
-// command too: its parents are then that agent's (runInChild waits on it,
-// and detach's parent may still run when it starts), so they are no
-// evidence, and ResumeEnv leaves the agent's variables out of its
-// environment. It goes with _run in 7b.31.
-func envCaller() actor.Actor {
-	if os.Getenv(actor.EnvToken) != "" || os.Getenv(actor.EnvAIAgent) != "" {
-		return actor.Actor{Kind: actor.Agent}
-	}
-	return actor.Actor{Kind: actor.User}
-}
-
 // currentActor is who is running this command, as caller.Decide decides
 // it from this process's evidence: the user or an agent, and the task and
 // pane it runs from when that's a pane in a wisp session. The task is the

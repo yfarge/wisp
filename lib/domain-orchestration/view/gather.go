@@ -91,7 +91,7 @@ type fileStat struct {
 func New(st *sqlite.Store, tasksDir string) *Composer {
 	return &Composer{
 		st: st, tasksDir: tasksDir,
-		now: time.Now, alive: process.Alive, lastCommit: worktree.LastCommit, hashLockfiles: runs.LockfileHashes,
+		now: time.Now, alive: process.Alive, lastCommit: func(p string) time.Time { return worktree.LastCommit(context.Background(), p) }, hashLockfiles: runs.LockfileHashes,
 		locked:  func(id worktree.ID) bool { return runs.Locked(st, id) },
 		commits: map[string]commitRead{},
 		locks:   map[worktree.ID]lockRead{},
@@ -137,7 +137,7 @@ func (c *Composer) Gather(ctx context.Context) (Facts, error) {
 	running, err := session.Running()
 	if err != nil {
 		// tmux failing reads as nothing running, as it does today.
-		running = map[string][]session.Window{}
+		running = map[string][]session.RunningWindow{}
 		if c.Report != nil {
 			c.Report(err)
 		}

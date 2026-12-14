@@ -43,6 +43,10 @@ type Launcher struct {
 	Restart func() error           // stop and start it: launchctl kickstart -k
 	Program func() (string, error) // the wisp launchd runs as wispd; "" when it isn't loaded
 	Self    string                 // this wisp's executable, links resolved
+	// Replaced reports whether Self was written since this wisp started:
+	// an install put another build in its place, which a wispd launchd
+	// started since runs. nil is never.
+	Replaced func() bool
 }
 
 // StaleError is Ensure's error for a wispd that answers with another build
@@ -52,10 +56,16 @@ type StaleError struct {
 	Skew    *SkewError
 	Program string // the wisp launchd runs; "" when that isn't known
 	Self    string // this wisp
+	// Replaced says this wisp is the old build: Self was replaced since it
+	// started (Launcher.Replaced).
+	Replaced bool
 }
 
 // Error is the skew and what ends it, as wisp daemon status says them.
 func (e *StaleError) Error() string {
+	if e.Replaced {
+		return e.Skew.Summary() + "; " + e.Self + " was replaced since this wisp started: run the command again"
+	}
 	return e.Skew.Summary() + "; " + SkewAdvice(e.Program, e.Self)
 }
 
@@ -66,7 +76,9 @@ func (e *StaleError) Unwrap() error { return e.Skew }
 // until wait has passed.
 //
 // One answering with another build is restarted only when launchd runs this
-// wisp (l.Program is l.Self): Ensure asks it to restart (POST /v1/restart),
+// wisp (l.Program is l.Self) and this wisp is still the one on disk
+// (l.Replaced is false; else this wisp is the old build, and the wispd the
+// new one launched from the same path): Ensure asks it to restart (POST /v1/restart),
 // then waits for it the same way, and kicks again once the old one has gone,
 // so launchd starts the new one without waiting out its throttle. A wispd
 // with no restart route (7a's), or that can't take this client's API, is
@@ -93,6 +105,9 @@ func (c *Client) Ensure(ctx context.Context, l Launcher, wait time.Duration) (wi
 		case ctx.Err() != nil:
 			return v, ctx.Err()
 		case errors.As(err, &skew) && !restarted:
+			if l.Replaced != nil && l.Replaced() {
+				return v, &StaleError{Skew: skew, Program: l.Self, Self: l.Self, Replaced: true}
+			}
 			if program, perr := l.Program(); perr != nil || program != l.Self {
 				return v, &StaleError{Skew: skew, Program: program, Self: l.Self}
 			}

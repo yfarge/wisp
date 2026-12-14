@@ -2,6 +2,7 @@ package command
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -69,7 +70,7 @@ func RunPrune(args []string) error {
 			live[s] = true
 		}
 	}
-	cands := pruneCandidates(all, live, worktree.LastCommit, worktree.IsWorktree, time.Now(), age)
+	cands := pruneCandidates(all, live, func(p string) time.Time { return worktree.LastCommit(context.Background(), p) }, worktree.IsWorktree, time.Now(), age)
 	if len(cands) == 0 {
 		fmt.Printf("wisp: nothing untouched for %s\n", days(age))
 		return nil

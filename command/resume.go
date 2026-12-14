@@ -6,6 +6,7 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/resume"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
@@ -48,7 +49,7 @@ func RunResume(args []string) error {
 	if err != nil {
 		return err
 	}
-	t, err := lookupChange(st, cfg, name)
+	t, err := lookupChange(st, cfg.Task, name)
 	if err != nil {
 		return err
 	}
@@ -60,10 +61,10 @@ func RunResume(args []string) error {
 	// finished, and a parked or busy one is the error: an archive going on
 	// would stop the session this brings back. The finished run may have
 	// archived the task, or removed it, so it is read again.
-	if h, err := meetTaskHolder(st, by, t.Task.ID); err != nil {
+	if h, err := meetTaskHolder(st, t.Task.ID); err != nil {
 		return err
 	} else if h != nil {
-		if t, err = lookupChange(st, cfg, name); err != nil {
+		if t, err = lookupChange(st, cfg.Task, name); err != nil {
 			return err
 		}
 	}
@@ -76,8 +77,8 @@ func RunResume(args []string) error {
 	// to wisp's path), or a skill a repo gained, reaches the task before
 	// its agent starts.
 	if ws.Folder != "" {
-		writeTaskSettings(cfg, ws.Folder, os.Stderr)
-		linkTaskSkills(ws.Folder, members, false)
+		writeTaskSettings(cfg.Task, ws.Folder, os.Stderr)
+		resume.LinkSkills(os.Stderr, ws.Folder, members, false)
 	}
 	sessionName := ws.SessionName()
 	if renamed := tmux.SessionWithID(string(ws.TaskID)); renamed != "" {
@@ -97,7 +98,7 @@ func RunResume(args []string) error {
 	if !tmux.SessionExists(sessionName) {
 		snap, _ := snapshot.Get(st, ws.TaskID.Qid())
 		recs := loadRecords(st, []string{string(ws.TaskID)})
-		starts, err := buildSession(st, cfg, members, snap, recs)
+		starts, err := buildSession(st, resume.Config{Repo: cfg.Repo, Session: cfg.Session, Agent: cfg.Agent}, members, snap, recs)
 		// Started even when building failed partway: their records are
 		// marked tried, so the next resume would start them fresh.
 		var sum summary
@@ -121,13 +122,13 @@ func RunResume(args []string) error {
 			return err
 		}
 	}
-	tagPanes(st, sessionName)
+	resumeDeps(st, resume.Config{}).TagPanes(sessionName)
 
 	// A running session whose last setup failed gets a fresh setup window,
 	// unless the failed one is still open with its retry key.
 	for _, m := range members {
 		if !built && setupruns.NeedsRerun(st, m.ID) && !tmux.WindowExists(sessionName, setupWindowName(m)) {
-			id, err := beginSetup(st, cfg, m)
+			id, err := beginSetup(st, cfg.Repo, m)
 			if err != nil {
 				return err
 			}

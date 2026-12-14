@@ -11,18 +11,18 @@ import (
 	"testing"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	domainconv "wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-orchestration/resume"
+	repoconfig "wisp/lib/domain-repo/config"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 )
@@ -569,7 +569,7 @@ func failSetup(t *testing.T, st *sqlite.Store, w *task.Worktree) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setupruns.Execute(st, id, []string{"exit 1"}, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
+	if _, err := setupruns.Execute(context.Background(), st, id, []string{"exit 1"}, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !setupruns.NeedsRerun(st, w.ID) {
@@ -602,7 +602,7 @@ func TestBuildSessionReturnsASetupRunThatCantBegin(t *testing.T) {
 	failSetup(t, st, w)
 	noSetupRuns(t, st)
 	noTmux(t)
-	cfg := &config.Config{Setup: []string{"true"}}
+	cfg := resume.Config{Repo: repoconfig.Section{Setup: []string{"true"}}}
 	starts, err := buildSession(st, cfg, []*task.Worktree{w}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "no setup runs") {
 		t.Errorf("buildSession: %v, want the setup run's error, no setup runs", err)
@@ -658,23 +658,6 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 	}
 }
 
-// Decision 8: when migrate can't build a task's session again because its
-// setup run can't be recorded, that is the error of its rebuild step,
-// which parks the run, and wisp migrate reports it as that task's failure.
-func TestMigrateResumeSessionFailsOnASetupRunThatCantBegin(t *testing.T) {
-	isolatedState(t)
-	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "A")
-	failSetup(t, st, w)
-	noSetupRuns(t, st)
-	noTmux(t)
-	ctx := actor.With(context.Background(), actor.Actor{Kind: actor.User})
-	err := migrateSteps(st, &config.Config{Setup: []string{"true"}}).ResumeSession(ctx, w.TaskID)
-	if err == nil || !strings.Contains(err.Error(), "no setup runs") {
-		t.Errorf("ResumeSession: %v, want …no setup runs…", err)
-	}
-}
-
 func TestSkipLineNamesTheTaskOnce(t *testing.T) {
 	for _, c := range []struct{ err, want string }{
 		{"a has a parked add run: wisp workflow show x", "a has a parked add run: wisp workflow show x"},
@@ -684,38 +667,5 @@ func TestSkipLineNamesTheTaskOnce(t *testing.T) {
 		if got := skipLine("a", fmt.Errorf("%s", c.err)); got != c.want {
 			t.Errorf("skipLine(%q) = %q, want %q", c.err, got, c.want)
 		}
-	}
-}
-
-// Restore types each agent's command through wisp agent, so its agent
-// gets a token, when the claude adapter recognises it: the line is built
-// when it's typed, and the plan keeps the command as recorded. Nothing
-// here types into a pane.
-func TestStartAgentsTypesWispAgentClaude(t *testing.T) {
-	bin := claudeOnPath(t)
-	starts := []agentStart{
-		{tmuxPane: "%1", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: "claude --model opus"}, reason: "transcript gone"},
-		{tmuxPane: "%2", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: bin + " --permission-mode=auto"}},
-		{tmuxPane: "%3", plan: snapshot.Plan{Kind: snapshot.Fresh, Command: "agentx --resume abc"}},
-	}
-	typed := map[string]string{}
-	var sum summary
-	startAgents(starts, &sum, func(pane, line string) error { typed[pane] = line; return nil })
-	wisp := shellQuote(process.Self())
-	for pane, want := range map[string]string{
-		"%1": wisp + " agent claude -- claude --model opus",
-		"%2": wisp + " agent claude -- " + bin + " --permission-mode=auto",
-		"%3": "agentx --resume abc",
-	} {
-		if typed[pane] != want {
-			t.Errorf("typed in %s: %q, want %q", pane, typed[pane], want)
-		}
-	}
-	if starts[0].plan.Command != "claude --model opus" || len(sum.fresh) != 3 {
-		t.Errorf("plan %q, %d started fresh: want the plan as recorded and 3", starts[0].plan.Command, len(sum.fresh))
-	}
-	// A resume's plan is typed the same way: the line keeps every flag.
-	if got, want := agentLine("claude --resume abc --model opus"), wisp+" agent claude -- claude --resume abc --model opus"; got != want {
-		t.Errorf("agentLine of a resume = %q, want %q", got, want)
 	}
 }
