@@ -1040,17 +1040,23 @@ CREATE TABLE hook_inbox (
 --   $.setup_run_id in each status.changed event's payload, which becomes
 --     $.setup_run, its partition key the qid.
 -- An old id whose run is gone (pruned, or removed with its worktree) names
--- no run after it: a status_history row keeps its pane and statuses with
--- a NULL setup_run_id, an output or a payload loses the field, and that
+-- no run after it. Nor does a history row or an event from before the run
+-- with its id began: an INTEGER PRIMARY KEY reuses the highest id once its
+-- row is deleted, so such a row is an earlier, gone run's. "Before" has a
+-- second's slack, for clocks and julianday's rounding; a time julianday
+-- can't read is taken as the run's.
+-- A status_history row of a gone run keeps its pane and statuses with a
+-- NULL setup_run_id; an output or a payload loses the field, and that
 -- event's partition key is ''. A status or pending notification of a gone
 -- run, which its foreign key would have deleted, goes. An ended add run's
 -- outputs are left as they are: nothing reads them again.
 CREATE TEMP TABLE setup_run_map (
-  old INTEGER PRIMARY KEY,
-  id  TEXT NOT NULL
+  old   INTEGER PRIMARY KEY,
+  id    TEXT NOT NULL,
+  since REAL                -- julianday(started_at) less a second; NULL when unreadable
 );
-INSERT INTO setup_run_map (old, id)
-SELECT id, wisp_seq_qid('setup_run', id, started_at) FROM setup_run;
+INSERT INTO setup_run_map (old, id, since)
+SELECT id, wisp_seq_qid('setup_run', id, started_at), julianday(started_at) - 1.0 / 86400 FROM setup_run;
 
 -- The old tables are dropped and the new ones renamed into their places,
 -- as migration 16 did: the references name setup_run, so they reach the
@@ -1076,6 +1082,7 @@ FROM setup_run r JOIN setup_run_map m ON m.old = r.id;
 DROP TABLE setup_run;
 ALTER TABLE setup_run_new RENAME TO setup_run;
 CREATE INDEX setup_run_worktree ON setup_run(worktree_id, seq);
+CREATE INDEX setup_run_pane ON setup_run(pane_id, seq);  -- a setup window's newest run (status's setup_pane)
 
 CREATE TABLE status_new (
   agent_id     TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
@@ -1105,7 +1112,8 @@ CREATE TABLE status_history_new (
   origin       TEXT NOT NULL);
 INSERT INTO status_history_new (id, agent_id, setup_run_id, pane_id, task, at, from_status, to_status, reason, origin)
 SELECT h.id, h.agent_id, m.id, h.pane_id, h.task, h.at, h.from_status, h.to_status, h.reason, h.origin
-FROM status_history h LEFT JOIN setup_run_map m ON m.old = h.setup_run_id;
+FROM status_history h LEFT JOIN setup_run_map m ON m.old = h.setup_run_id
+  AND (m.since IS NULL OR julianday(h.at) IS NULL OR julianday(h.at) >= m.since);
 DROP TABLE status_history;
 ALTER TABLE status_history_new RENAME TO status_history;
 CREATE INDEX status_history_at ON status_history(at);
@@ -1139,11 +1147,13 @@ WHERE name GLOB 'setup:*'
 
 UPDATE event SET
   payload = CASE
-    WHEN (SELECT m.id FROM setup_run_map m WHERE m.old = event.payload ->> '$.setup_run_id') IS NULL
+    WHEN (SELECT m.id FROM setup_run_map m WHERE m.old = event.payload ->> '$.setup_run_id'
+        AND (m.since IS NULL OR julianday(event.produced_at) IS NULL OR julianday(event.produced_at) >= m.since)) IS NULL
       THEN json_remove(payload, '$.setup_run_id')
     ELSE json_set(json_remove(payload, '$.setup_run_id'), '$.setup_run',
       (SELECT m.id FROM setup_run_map m WHERE m.old = event.payload ->> '$.setup_run_id')) END,
-  partition_key = COALESCE((SELECT m.id FROM setup_run_map m WHERE m.old = event.payload ->> '$.setup_run_id'), '')
+  partition_key = COALESCE((SELECT m.id FROM setup_run_map m WHERE m.old = event.payload ->> '$.setup_run_id'
+    AND (m.since IS NULL OR julianday(event.produced_at) IS NULL OR julianday(event.produced_at) >= m.since)), '')
 WHERE type = 'status.changed'
   AND CASE WHEN json_valid(payload) THEN json_type(payload, '$.setup_run_id') END = 'integer';
 
@@ -1152,8 +1162,17 @@ DROP TABLE setup_run_map;
 -- The tool calls in flight in each agent's conversations, which tell a !
 -- command you typed from the agent's own (Decision 37; 7b-5 F16, F17).
 -- It is in this migration so one backup, wisp-before-23.db, covers 7b-5.
--- Its columns are as F17 gives them; 7b.40 writes and reads it.
-CREATE TABLE tool_call (agent_id, session_id, tool_use_id, started_at, until, approved, background,
+-- F17's columns and key, typed (fix round 1): ids and times are TEXT, as
+-- elsewhere, the key is never NULL, and the flags are 0 or 1.
+-- 7b.40 writes and reads it.
+CREATE TABLE tool_call (
+  agent_id    TEXT NOT NULL,
+  session_id  TEXT,
+  tool_use_id TEXT NOT NULL,
+  started_at  TEXT,
+  until       TEXT,
+  approved    INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
+  background  INTEGER NOT NULL DEFAULT 0 CHECK (background IN (0, 1)),
   PRIMARY KEY (agent_id, tool_use_id));
 `},
 }

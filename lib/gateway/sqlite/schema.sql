@@ -129,7 +129,14 @@ CREATE TABLE task_member (
   task_id     TEXT NOT NULL REFERENCES task(id)
 );
 
-CREATE TABLE tool_call (agent_id, session_id, tool_use_id, started_at, until, approved, background,
+CREATE TABLE tool_call (
+  agent_id    TEXT NOT NULL,
+  session_id  TEXT,
+  tool_use_id TEXT NOT NULL,
+  started_at  TEXT,
+  until       TEXT,
+  approved    INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
+  background  INTEGER NOT NULL DEFAULT 0 CHECK (background IN (0, 1)),
   PRIMARY KEY (agent_id, tool_use_id));
 
 CREATE TABLE workflow_activity (
@@ -208,6 +215,8 @@ CREATE INDEX pane_session ON pane(session_id);
 CREATE INDEX pane_tmux_pane ON pane(tmux_pane);
 
 CREATE INDEX pending_notification_due ON pending_notification(due_at);
+
+CREATE INDEX setup_run_pane ON setup_run(pane_id, seq);
 
 CREATE INDEX setup_run_worktree ON setup_run(worktree_id, seq);
 

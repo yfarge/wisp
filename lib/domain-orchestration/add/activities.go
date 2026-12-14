@@ -1018,7 +1018,8 @@ func windowsOpen(in Input) (probe.Outcome, error) {
 }
 
 // setupWindow opens a repo's setup window, which runs the setup run its
-// setup step recorded (steps.OpenSetupWindow). Its probe is whether the
+// setup step recorded (steps.OpenSetupWindow); with no run recorded it
+// opens none. Its probe is whether the
 // window is there, in the session tagged with the task; windows' undo
 // closes it with the rest.
 func setupWindow(s steps) activity.Def {
@@ -1040,7 +1041,9 @@ func setupWindow(s steps) activity.Def {
 				return nil, err // kept stopped: your wisp resume runs the setup
 			}
 			out, _, err := outputOf[setupOutput](c, "setup:"+rp.RepoName)
-			if err != nil {
+			if err != nil || out.Run == "" {
+				// No run to type: migration 23 removed a gone run's, and a
+				// setup step a probe found had happened has no output.
 				return nil, err
 			}
 			return nil, s.OpenSetupWindow(ctx, a.In, rp.RepoName, out.Run)

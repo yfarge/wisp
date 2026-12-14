@@ -3100,7 +3100,13 @@ type newEvent struct {
 
 func readEvents(t *testing.T, st *Store) []newEvent {
 	t.Helper()
-	rows, err := st.DB.Query(`SELECT id, seq, type, schema, partition_key, payload, produced_at, source FROM event ORDER BY seq`)
+	return readEventsWhere(t, st, "1")
+}
+
+// readEventsWhere reads the events where holds, in seq order.
+func readEventsWhere(t *testing.T, st *Store, where string) []newEvent {
+	t.Helper()
+	rows, err := st.DB.Query(`SELECT id, seq, type, schema, partition_key, payload, produced_at, source FROM event WHERE ` + where + ` ORDER BY seq`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3346,7 +3352,12 @@ func TestMigration22RefusesAMissingOrMalformedKey(t *testing.T) {
 //     setup:frontend run 4, and setup:api the gone run 2; and add run E,
 //     completed, whose setup:backend output names run 1;
 //   - status.changed events: one of run 3, one of agent a, one of the
-//     gone run 11.
+//     gone run 11;
+//   - run 5, begun at 10:00 with an id an earlier, deleted run had: a
+//     history row and a status.changed event of each, the earlier's
+//     before 10:00 and the later's after;
+//   - in R, a setup:x output that isn't JSON and a setup:y output with no
+//     run, and a status.changed event whose payload isn't JSON.
 func fixture23(t *testing.T, p string) map[int64]string {
 	t.Helper()
 	st := openAt(t, p, 22)
@@ -3376,10 +3387,14 @@ func fixture23(t *testing.T, p string) map[int64]string {
 		return fmt.Sprintf(`INSERT INTO workflow_activity (run_id, seq, name, kind, state, attempts, output)
 			VALUES ('%s', %d, '%s', 'local', 'done', 1, '%s')`, id17("run", runKey), seq, name, output)
 	}
-	changed := func(seq int64, key, payload string) string {
+	changedAt := func(seq int64, key, payload, at string) string {
 		return fmt.Sprintf(`INSERT INTO event (id, seq, type, partition_key, payload, produced_at, source)
 			VALUES ('%s', %d, 'status.changed', '%s', '%s', '%s', '{"kind":"system"}')`,
-			qid.FromSeq[qid.Event](seq, time.Unix(0, 0)), seq, key, payload, at17("10:00"))
+			qid.FromSeq[qid.Event](seq, time.Unix(0, 0)), seq, key, payload, at)
+	}
+	changed := func(seq int64, key, payload string) string { return changedAt(seq, key, payload, at17("10:00")) }
+	runChange := func(run int64) string {
+		return `{"pane_id":"` + id17("pane", "q") + `","setup_run_id":` + fmt.Sprint(run) + `,"from":"","to":"working","reason":"","source":"setup","notify":false}`
 	}
 	threeAt, threeLater := "2026-12-11T09:10:00.123456000Z", "2026-12-11T09:10:00.123987000Z"
 	execAll(t, st, task17("T", "T", "08:00"), pane17("p", "T"),
@@ -3407,9 +3422,17 @@ func fixture23(t *testing.T, p string) map[int64]string {
 		changed(1, "3", `{"pane_id":"`+id17("pane", "q")+`","setup_run_id":3,"from":"working","to":"needs_you","reason":"setup failed","source":"setup","notify":true}`),
 		changed(2, id17("agent", "a"), `{"pane_id":"`+id17("pane", "p")+`","agent_id":"`+id17("agent", "a")+`","from":"","to":"working","reason":"","source":"hook","notify":false}`),
 		changed(3, "11", `{"pane_id":"`+id17("pane", "q")+`","setup_run_id":11,"from":"","to":"working","reason":"","source":"setup","notify":false}`),
+		run(5, "b", at17("10:00"), ""),
+		history("", 5, "q", at17("09:30"), "", "working"),
+		history("", 5, "q", at17("10:05"), "working", "needs_you"),
+		changedAt(4, "5", runChange(5), at17("09:30")),
+		changedAt(5, "5", runChange(5), at17("10:05")),
+		changed(6, "x", `not json`),
+		activity("R", 5, "setup:x", `not json`),
+		activity("R", 6, "setup:y", `{"took_block":false}`),
 	)
 	ids := map[int64]string{}
-	for old, at := range map[int64]string{1: at17("09:00"), 3: threeAt, 4: threeLater} {
+	for old, at := range map[int64]string{1: at17("09:00"), 3: threeAt, 4: threeLater, 5: at17("10:00")} {
 		when, err := time.Parse(time.RFC3339Nano, at)
 		if err != nil {
 			t.Fatal(err)
@@ -3467,6 +3490,7 @@ func TestMigration23GivesSetupRunsQids(t *testing.T) {
 		"1 b " + at17("09:00") + " " + at17("09:00") + " 1 /logs/setup-1.log {\"uv.lock\":\"ab\"} " + id17("pane", "q"),
 		"3 b 2026-12-11T09:10:00.123456000Z 2026-12-11T09:10:00.123456000Z 1 /logs/setup-3.log {\"uv.lock\":\"ab\"} " + id17("pane", "q"),
 		"4 f 2026-12-11T09:10:00.123987000Z 2026-12-11T09:10:00.123987000Z 0 /logs/setup-4.log {\"uv.lock\":\"ab\"} ",
+		"5 b " + at17("10:00") + " " + at17("10:00") + " 1 /logs/setup-5.log {\"uv.lock\":\"ab\"} ",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("setup runs:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -3481,7 +3505,10 @@ func TestMigration23GivesSetupRunsQids(t *testing.T) {
 		t.Errorf("statuses = %v", got)
 	}
 	if got := readPairs(t, st.DB, `SELECT at, COALESCE(agent_id, setup_run_id, '') FROM status_history`); !maps.Equal(got, map[string]string{
-		at17("09:00"): ids[1], at17("09:10"): ids[3], at17("09:11"): ids[3], at17("08:30"): "", at17("09:12"): id17("agent", "a")}) {
+		at17("09:00"): ids[1], at17("09:10"): ids[3], at17("09:11"): ids[3], at17("08:30"): "", at17("09:12"): id17("agent", "a"),
+		// Run 5's id was an earlier run's: the row from before run 5 began
+		// is that run's, which is gone.
+		at17("09:30"): "", at17("10:05"): ids[5]}) {
 		t.Errorf("status_history owners = %v", got)
 	}
 	if got := readPairs(t, st.DB, `SELECT pane_id, setup_run_id FROM pending_notification`); !maps.Equal(got, map[string]string{
@@ -3497,6 +3524,8 @@ func TestMigration23GivesSetupRunsQids(t *testing.T) {
 		"R setup:frontend": `{"run":"` + ids[4] + `","took_block":false}`,
 		"R setup:api":      `{"took_block":false}`,
 		"R windows":        `{"resumed":true}`,
+		"R setup:x":        `not json`,
+		"R setup:y":        `{"took_block":false}`,
 		"E setup:backend":  `{"run":1,"took_block":true}`,
 	} {
 		if outputs[key] != want {
@@ -3505,7 +3534,12 @@ func TestMigration23GivesSetupRunsQids(t *testing.T) {
 	}
 
 	type obj = map[string]any
-	events := readEvents(t, st)
+	var payload6, key6 string
+	if err := st.DB.QueryRow(`SELECT payload, partition_key FROM event WHERE seq = 6`).Scan(&payload6, &key6); err != nil ||
+		payload6 != "not json" || key6 != "x" {
+		t.Errorf("the event that isn't JSON = %q, key %q, %v; want it as it was", payload6, key6, err)
+	}
+	events := readEventsWhere(t, st, "seq <> 6")
 	wantEvents := []struct {
 		partition string
 		payload   obj
@@ -3516,6 +3550,10 @@ func TestMigration23GivesSetupRunsQids(t *testing.T) {
 			"reason": "", "source": "hook", "notify": false}},
 		// Run 11 is gone: its change names no run.
 		{"", obj{"pane_id": id17("pane", "q"), "from": "", "to": "working", "reason": "", "source": "setup", "notify": false}},
+		// The earlier run with run 5's id is gone too; run 5's own change
+		// names it.
+		{"", obj{"pane_id": id17("pane", "q"), "from": "", "to": "working", "reason": "", "source": "setup", "notify": false}},
+		{ids[5], obj{"pane_id": id17("pane", "q"), "setup_run": ids[5], "from": "", "to": "working", "reason": "", "source": "setup", "notify": false}},
 	}
 	if len(events) != len(wantEvents) {
 		t.Fatalf("%d events, want %d", len(events), len(wantEvents))
@@ -3545,11 +3583,11 @@ func TestMigration23LeavesNoDanglingReference(t *testing.T) {
 		`SELECT count(*) FROM status_history WHERE setup_run_id IS NOT NULL AND setup_run_id NOT IN (SELECT id FROM setup_run)`,
 		`SELECT count(*) FROM pending_notification WHERE setup_run_id IS NOT NULL AND setup_run_id NOT IN (SELECT id FROM setup_run)`,
 		`SELECT count(*) FROM workflow_activity a JOIN workflow_run r ON r.id = a.run_id
-			WHERE r.workflow = 'add' AND r.ended_at IS NULL AND a.name LIKE 'setup:%'
-			AND json_type(a.output, '$.run') IS NOT NULL AND a.output ->> '$.run' NOT IN (SELECT id FROM setup_run)`,
+			WHERE r.workflow = 'add' AND r.ended_at IS NULL AND a.name LIKE 'setup:%' AND json_valid(a.output)
+			AND CASE WHEN json_valid(a.output) THEN a.output ->> '$.run' NOT IN (SELECT id FROM setup_run) END`,
 		`SELECT count(*) FROM event WHERE type = 'status.changed'
-			AND (json_type(payload, '$.setup_run_id') IS NOT NULL
-				OR (json_type(payload, '$.setup_run') IS NOT NULL AND payload ->> '$.setup_run' NOT IN (SELECT id FROM setup_run)))`,
+			AND CASE WHEN json_valid(payload) THEN json_type(payload, '$.setup_run_id') IS NOT NULL
+				OR payload ->> '$.setup_run' NOT IN (SELECT id FROM setup_run) END`,
 		`SELECT count(*) FROM pragma_foreign_key_check`,
 	} {
 		var n int
@@ -3583,9 +3621,10 @@ func TestMigration23Schema(t *testing.T) {
 		"reason|TEXT|0||0", "origin|TEXT|1||0"})
 	wantColumns(t, st.DB, "pending_notification", []string{"agent_id|TEXT|0||0", "setup_run_id|TEXT|0||0",
 		"pane_id|TEXT|1||0", "status_since|TEXT|1||0", "due_at|TEXT|1||0"})
-	// F17: 7b.40's calls in flight, in this migration so one backup covers both.
-	wantColumns(t, st.DB, "tool_call", []string{"agent_id||0||1", "session_id||0||0", "tool_use_id||0||2",
-		"started_at||0||0", "until||0||0", "approved||0||0", "background||0||0"})
+	// F17: 7b.40's calls in flight, in this migration so one backup covers
+	// both; typed, its key never NULL, and its flags 0 or 1 (fix round 1).
+	wantColumns(t, st.DB, "tool_call", []string{"agent_id|TEXT|1||1", "session_id|TEXT|0||0", "tool_use_id|TEXT|1||2",
+		"started_at|TEXT|0||0", "until|TEXT|0||0", "approved|INTEGER|1|0|0", "background|INTEGER|1|0|0"})
 	for table, want := range map[string]map[string]string{
 		"setup_run":            {"worktree_id": "worktree(id) CASCADE"},
 		"status":               {"agent_id": "agent(id) CASCADE", "setup_run_id": "setup_run(id) CASCADE"},
@@ -3596,7 +3635,7 @@ func TestMigration23Schema(t *testing.T) {
 			t.Errorf("%s's foreign keys = %v, want %v", table, fks, want)
 		}
 	}
-	for _, index := range []string{"setup_run_worktree", "status_history_agent", "status_history_at", "status_history_pane",
+	for _, index := range []string{"setup_run_worktree", "setup_run_pane", "status_history_agent", "status_history_at", "status_history_pane",
 		"pending_notification_due"} {
 		if !indexExists(st, index) {
 			t.Errorf("no index %s", index)
@@ -3625,6 +3664,27 @@ func TestMigration23Schema(t *testing.T) {
 	} {
 		if err == nil {
 			t.Errorf("%s was taken", name)
+		}
+	}
+
+	call := func(agent, toolUse any, approved, background any) error {
+		_, err := st.DB.Exec(`INSERT INTO tool_call (agent_id, session_id, tool_use_id, started_at, approved, background)
+			VALUES (?, 's', ?, ?, ?, ?)`, agent, toolUse, at17("09:00"), approved, background)
+		return err
+	}
+	if err := call("a", "toolu_1", 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"a NULL agent":       call(nil, "toolu_2", 0, 0),
+		"a NULL tool use":    call("a", nil, 0, 0),
+		"a key taken":        call("a", "toolu_1", 1, 0),
+		"approved 2":         call("a", "toolu_3", 2, 0),
+		"background NULL":    call("a", "toolu_4", 0, nil),
+		"approved as text 1": call("a", "toolu_5", "yes", 0),
+	} {
+		if err == nil {
+			t.Errorf("tool_call took %s", name)
 		}
 	}
 }

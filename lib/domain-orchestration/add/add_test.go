@@ -827,6 +827,29 @@ func TestEveryAddActivityRefusesWithoutACaller(t *testing.T) {
 	}
 }
 
+// A setup step's output with no run (migration 23 removed a gone run's,
+// and a probe's happened leaves none) opens no setup window: there is no
+// run for it to type.
+func TestASetupWindowWithNoRunIsNotOpened(t *testing.T) {
+	r := newRig(t)
+	in := r.newTask("X", "backend")
+	in.Repos[0].HasSetup = true
+	args, err := json.Marshal(stepArgs{In: in, Repo: "backend"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{`{"took_block":false}`, ``} {
+		outputs := map[string]json.RawMessage{"setup:backend": json.RawMessage(out)}
+		if _, err := setupWindow(r.f.steps()).Do(actor.With(context.Background(), asUser),
+			activity.Call{Args: args, Outputs: outputs, Out: io.Discard, Stdout: io.Discard}); err != nil {
+			t.Errorf("setup output %q: %v, want no error", out, err)
+		}
+	}
+	if len(r.f.calls) != 0 {
+		t.Errorf("calls %q, want no setup window opened", r.f.calls)
+	}
+}
+
 func TestAnAgentsAddOutsideItsScopeIsRefusedAtRecords(t *testing.T) {
 	r := newRig(t)
 	p := r.made(r.newTask("P", "backend"))
