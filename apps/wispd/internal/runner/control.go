@@ -112,6 +112,8 @@ func (r *Runner) Abandon(ctx context.Context, id run.ID, c Command) (run.Run, er
 	if r.live[id] != nil {
 		return run.Run{}, r.beingRun(id)
 	}
+	// The run's last end here, a park, is over: a watch reads the abandon.
+	delete(r.ended, id)
 	was, err := run.Get(r.d.Store.DB, id)
 	if err != nil {
 		return was, err

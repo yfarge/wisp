@@ -533,7 +533,7 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 	}
 	got, err := do()
 	x.err = err
-	r.unstrand(e, id, err)
+	stranded := r.unstrand(e, id, err)
 	r.d.Wake()
 	if errors.Is(err, run.ErrReleased) || errors.Is(err, run.ErrLostClaim) {
 		r.d.Logf("wispd: run %s stopped: %v", got.DisplayID, err)
@@ -544,7 +544,9 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 	}
 	leave()
 	x.b.add(wire.RunUpdate{End: endOf(err)})
-	ended = true
+	// A run unstrand released has no end in the store: it is interrupted,
+	// and a late watch reads it so.
+	ended = !stranded
 }
 
 // unstrand releases the run id when do stopped on err with the run still
@@ -553,18 +555,22 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 // the run would read as running in wispd, which executes it no more,
 // until wispd restarts. Released, it is interrupted: the next start that
 // meets its task, or a resume, finishes it. A release that fails is
-// logged; a resume still takes the run.
-func (r *Runner) unstrand(e *run.Engine, id run.ID, err error) {
+// logged; a resume still takes the run. It reports whether the run did
+// not end: released, or left as it was after a release failed.
+func (r *Runner) unstrand(e *run.Engine, id run.ID, err error) bool {
 	if err == nil || errors.Is(err, run.ErrReleased) || errors.Is(err, run.ErrLostClaim) {
-		return
+		return false
 	}
 	released, rerr := e.ReleaseOwn(id)
 	switch {
 	case rerr != nil:
 		r.d.Logf("wispd: run %s stopped (%v), and couldn't be left interrupted: %v", id.DisplayID(), err, rerr)
+		return true
 	case released:
 		r.d.Logf("wispd: run %s stopped (%v); it is interrupted, for the next start or resume", id.DisplayID(), err)
+		return true
 	}
+	return false
 }
 
 // takeTurn waits until x, an execution of the run id of the OneAtATime
@@ -755,7 +761,9 @@ type endedExecution struct {
 // keep keeps x, an execution of the run id that ended with an end, for
 // KeepEnded, dropping what has been kept longer, and the oldest past
 // maxEnded. A run released, or taken over, has no end here and isn't
-// kept. r.mu is held.
+// kept; nor is one unstrand released after an error of the engine's own,
+// which is interrupted. Abandon, and a new execution of the run, drop
+// what is kept. r.mu is held.
 func (r *Runner) keep(id run.ID, x *execution) {
 	now := r.d.Now()
 	r.pruneEnded(now)

@@ -105,3 +105,19 @@ func TestARunStoppedByAFailedWriteIsResumedByResume(t *testing.T) {
 		t.Fatalf("the resumed run ended %+v, want completed", e.Error)
 	}
 }
+
+// A run released after an error of the engine's own isn't kept for a late
+// watch: the watch reads it from the store, interrupted, not as running.
+func TestAWatchOfAStrandedRunReadsItInterrupted(t *testing.T) {
+	g, id := strand(t)
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	ch, err := g.r.Watch(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := <-ch
+	if u.State == nil || u.State.State != "interrupted" {
+		t.Errorf("the watch's first update = %+v, want the run interrupted", u)
+	}
+}

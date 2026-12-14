@@ -648,3 +648,42 @@ func TestAWatchAfterTheRunEndedGetsItsLinesAndEnd(t *testing.T) {
 		t.Errorf("end = %+v, want completed", e.Error)
 	}
 }
+
+// parkAtTwo is a run on task 1 whose pivot, one, is done and whose
+// second activity, two, finds a conflict, so it parks: past its pivot,
+// so it may be abandoned.
+func parkAtTwo(t *testing.T) (*rig, run.ID) {
+	t.Helper()
+	w := testSteps(t, newGates(), func(_ context.Context, c activity.Call) error {
+		var a stepArgs
+		_ = json.Unmarshal(c.Args, &a)
+		if strings.HasSuffix(a.Gate, ":two") {
+			return errs.New(errs.Conflict, "two found a conflict")
+		}
+		return nil
+	})
+	g := newRig(t, w)
+	b := begin(1)
+	b.Plan = run.Plan{Pivot: "one", Steps: []run.Step{{Name: "one", Args: stepArgs{Gate: "1:one"}}, {Name: "two", Args: stepArgs{Gate: "1:two"}}}}
+	id := g.start(b)
+	if e := end(t, all(t, g.watch(id))); e.Error == nil || e.Error.Code != string(errs.Parked) {
+		t.Fatalf("end = %+v, want parked", e.Error)
+	}
+	return g, id
+}
+
+// A run abandoned soon after it parked here is watched as abandoned:
+// failed, not the park its execution here ended with.
+func TestAWatchAfterAnAbandonShowsTheAbandon(t *testing.T) {
+	g, id := parkAtTwo(t)
+	if _, err := g.r.Abandon(actor.With(context.Background(), user), id, runner.Command{}); err != nil {
+		t.Fatal(err)
+	}
+	us := all(t, g.watch(id))
+	if s := lastState(t, us); s.State != "failed" {
+		t.Errorf("the watch's last state is %q, want failed", s.State)
+	}
+	if e := end(t, us); e.Error == nil || e.Error.Code == string(errs.Parked) {
+		t.Errorf("end = %+v, want the abandon's failure, not the park", e.Error)
+	}
+}
