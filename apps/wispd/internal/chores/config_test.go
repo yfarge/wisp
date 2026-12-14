@@ -148,3 +148,31 @@ func TestABadConfigKeepsTheOldOne(t *testing.T) {
 		t.Errorf("once fixed, Error() = %q, want none", e)
 	}
 }
+
+// Each read of a changed config.toml calls Changed once, whether it
+// decodes or not, after Error says what it read: wispd's task watch
+// reads the config's error then. A check that finds the file unchanged
+// calls nothing.
+func TestAConfigReadPokes(t *testing.T) {
+	x := newReloadFixture(t)
+	var seen []string // Error() as each call of Changed found it
+	x.r.Changed = func() { seen = append(seen, x.r.Error()) }
+	x.pass()
+	if len(seen) != 0 {
+		t.Fatalf("an unchanged file called Changed %d times", len(seen))
+	}
+	x.replace("tasks_dir = [\n")
+	x.pass()
+	if len(seen) != 1 || seen[0] == "" {
+		t.Fatalf("a file that doesn't decode: Changed saw %q, want its error once", seen)
+	}
+	x.pass()
+	if len(seen) != 1 {
+		t.Fatalf("the same bad file, unchanged: Changed called %d times in all, want 1", len(seen))
+	}
+	x.replace("tasks_dir = \"~/fixed\"\n")
+	x.pass()
+	if len(seen) != 2 || seen[1] != "" {
+		t.Errorf("a file that decodes: Changed saw %q, want no error the second time", seen)
+	}
+}

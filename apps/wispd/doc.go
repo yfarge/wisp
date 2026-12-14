@@ -25,8 +25,10 @@
 // writes is handed on; one that can't be placed is tried again, and wispd
 // doesn't start without them all. The dispatcher passes every 1 s, for
 // other processes' writes, and when wispd's own writes wake it
-// (api.Deps.Wake, the drain and the chores); a Deliver gets its consumer's
-// timeout, so one that hangs holds up neither the others nor a stop.
+// (api.Deps.Wake, the hooks' apply, the runner, the drain and the
+// chores), and that wake pokes the task watch too (below); a Deliver gets
+// its consumer's timeout, so one that hangs holds up neither the others
+// nor a stop.
 //
 // Its chores (internal/chores, Decision 38) run on one scheduler, each on
 // its own timer and one run at a time, logging an error once while it
@@ -54,20 +56,26 @@
 // or modification time changed, reads it again: what decodes is the
 // config wispd's reads, composer and chores use from then on, and what
 // doesn't keeps the previous one, is logged once and GET /v1/doctor shows
-// it; and wispd.log's rotation at start and daily, which copies a log past
-// 10 MB to wispd.log.1 and truncates it, so launchd's open file stays the
-// log. A poke before the scheduler starts, as a resumed remove makes, is
-// kept for it. In a test build, WISP_TEST_CHORES=manual turns the
-// dispatcher's and the chores' timers off (a poke still runs a chore), and
-// POST /v1/test/chores/status, /v1/test/chores/notify and
-// /v1/test/chores/snapshot run a chore once; a production build ignores
-// WISP_TEST_CHORES and serves none of them.
+// it, and after each read of a changed file, good or bad, it pokes the
+// task watch (chores.Reload.Changed); and wispd.log's rotation at start
+// and daily, which copies a log past 10 MB to wispd.log.1 and truncates
+// it, so launchd's open file stays the log. A poke before the scheduler
+// starts, as a resumed remove makes, is kept for it. In a test build,
+// WISP_TEST_CHORES=manual turns the dispatcher's, the chores' and the
+// task watch's timers off (a poke still runs a chore, and still makes the
+// task watch read), unless WISP_TEST_WATCH_TASK_EVERY (a duration) sets
+// the task watch's; and POST /v1/test/chores/status,
+// /v1/test/chores/notify, /v1/test/chores/snapshot and
+// /v1/test/chores/config run a chore once. A production build ignores
+// WISP_TEST_CHORES and WISP_TEST_WATCH_TASK_EVERY and serves none of
+// them.
 //
 // It serves reads (internal/api): GET /v1/tasks, every task's item as
-// view.Assemble gives it; GET /v1/tasks/{ref}, the task a command's
-// argument names (task.Resolve, in one read-only transaction, with the
-// caller's Wisp-Cwd and the tmux session of its Wisp-Tmux-Pane, asked only
-// when its Wisp-Tmux-Socket is wispd's own tmux server); GET /v1/runs
+// view.Assemble gives it; GET /v1/watch, the task watch (below); GET
+// /v1/tasks/{ref}, the task a command's argument names (task.Resolve, in
+// one read-only transaction, with the caller's Wisp-Cwd and the tmux
+// session of its Wisp-Tmux-Pane, asked only when its Wisp-Tmux-Socket is
+// wispd's own tmux server); GET /v1/runs
 // (?all=1 for the ended ones too) and GET /v1/runs/{id}, where a run whose
 // owner is gone reads as interrupted; GET /v1/queue, the sessions waiting
 // on you, which `wisp status-line` prints and `wisp jump` goes to; GET
@@ -79,6 +87,40 @@
 // its errs code, and a read that finds the database damaged gives the
 // recovery steps. A tmux error while reading is logged once for each
 // change of its text.
+//
+// GET /v1/watch is the task watch (internal/taskwatch), made for the
+// picker, which doesn't follow it yet: the picker still reads GET
+// /v1/tasks each second. It answers newline-delimited JSON
+// (wire.WatchFrame): a snapshot of every task's row, as GET /v1/tasks
+// gives it, from a read begun after the request; then a change each time
+// a read finds a row, the order, the config's error or the read's error
+// different; and a heartbeat after 15 s with no frame. Every frame
+// carries wispd's epoch, 16 hex characters new each time wispd starts,
+// and a seq that counts the changes. One hub reads for every watcher,
+// with the reads' composer (Gather, then Assemble) and the config chore's
+// error. It starts before wispd serves, and reads only while someone
+// watches: a new watcher's read starts at once; after that, 100 ms after
+// the first poke and at least 250 ms after the last read began, one read
+// at a time. A poke with nobody watching reads nothing. wispd pokes it
+// with every wake: a
+// hook's apply, the API's writes (a non-dry import included), each of a
+// run's commits, a drain that applied something, each pass of the status
+// chore and each note the notify chore asks for. It pokes it too after
+// each dispatcher pass in which a consumer was handed an event
+// (consumer.Dispatcher.AfterHandled), on each POST /v1/snapshot, and
+// after each read of a changed config.toml. While anyone watches, the hub
+// also reads every 2 s (Options.WatchTaskEvery), for what pokes nothing:
+// a session killed with tmux, a branch checked out, a worktree folder
+// deleted, setup's lock, a lockfile, a task turning dormant, an agent
+// whose resume failed, which wispd marks failed and starts fresh
+// (agent.ResumeFailed), and the run sweep. A watcher whose queue of 64
+// frames is full gets a start-over frame ("fell behind"), and its stream
+// ends. As wispd stops, once its runs are released and before the server
+// stops serving, each watcher gets a stopping frame with the reason
+// wispd's log gives, or "wispd stopped" when ctx ended and the hub, which
+// ends with it, saw that first. A read that fails keeps the last rows,
+// with its error, logged once while it lasts; a read over 500 ms is
+// logged at most once a minute.
 //
 // Each of those routes passes the edge, which decides who is calling when
 // a handler first asks (actor.From), once a request: caller.Decide, from
