@@ -16,13 +16,14 @@
 // for a setup run's end, which its caller spools. Watch (GET
 // /v1/runs/{id}?watch) gives a run's updates as they come, with no budget:
 // a stream that stops before the run's end is ErrCutShort, and the caller
-// reads the run again. WatchTasks (GET /v1/watch), for the picker, which
-// doesn't call it yet, keeps the task list from wispd's snapshot and each
-// change after it, and gives the whole list (TaskList) after each, also
-// with no budget. It ends with the stream: ErrCutShort with no stopping
-// frame, a *StoppingError when wispd said it stops, ErrStartOver when
-// told to or when a frame comes out of order, and ErrSilent after three
-// heartbeats with no frame; each is ErrUnavailable, and the caller
+// reads the run again. WatchTasks (GET /v1/watch), which the picker
+// follows, keeps the task list from wispd's snapshot and each change
+// after it, and gives the whole list (TaskList) after each, also with no
+// budget; the callback must return promptly, since the silence clock runs
+// meanwhile. It ends with the stream: ErrCutShort with no stopping frame,
+// a *StoppingError when wispd said it stops, ErrStartOver when told to or
+// when a frame comes out of order or doesn't decode, and ErrSilent after
+// three heartbeats with no frame; each is ErrUnavailable, and the caller
 // watches again. Both watches share one way to open a stream. Ensure is
 // the one call that waits for the daemon: given a way to have launchd
 // start it, it asks until a daemon of this

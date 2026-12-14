@@ -88,9 +88,8 @@
 // recovery steps. A tmux error while reading is logged once for each
 // change of its text.
 //
-// GET /v1/watch is the task watch (internal/taskwatch), made for the
-// picker, which doesn't follow it yet: the picker still reads GET
-// /v1/tasks each second. It answers newline-delimited JSON
+// GET /v1/watch is the task watch (internal/taskwatch), which the
+// picker follows: it reads nothing else. It answers newline-delimited JSON
 // (wire.WatchFrame): a snapshot of every task's row, as GET /v1/tasks
 // gives it, from a read begun after the request; then a change each time
 // a read finds a row, the order, the config's error or the read's error

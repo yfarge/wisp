@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
@@ -28,44 +26,6 @@ import (
 // task watch is named for the tasks: watch.go beside this file is the
 // executable's watch. None runs the hub's timer (WatchTaskEvery is 0),
 // so only a poke delivers a change.
-
-// watchTasks opens GET /v1/watch on socket, and gives its frames as they
-// come; the channel closes at the stream's end, and the stream at the
-// test's.
-func watchTasks(t *testing.T, socket string) <-chan wire.WatchFrame {
-	t.Helper()
-	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, "unix", socket)
-	}}}
-	req, err := http.NewRequest(http.MethodGet, "http://wispd"+wire.PathWatch, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set(wire.HeaderBuild, "b-test")
-	req.Header.Set(wire.HeaderAPI, strconv.Itoa(wire.API))
-	resp, err := c.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { resp.Body.Close() })
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /v1/watch: %d", resp.StatusCode)
-	}
-	out := make(chan wire.WatchFrame, 64)
-	go func() {
-		defer close(out)
-		dec := json.NewDecoder(resp.Body)
-		for {
-			var f wire.WatchFrame
-			if dec.Decode(&f) != nil {
-				return
-			}
-			out <- f
-		}
-	}()
-	return out
-}
 
 // frameThat waits up to 5 s for a frame that ok accepts, and fails the
 // test on a stream that ends first.
@@ -142,8 +102,8 @@ func TestTheWatchSnapshotIsWhatTasksReads(t *testing.T) {
 	}
 	start(t, opts)
 
-	snap := snapshotOf(t, watchTasks(t, p.Socket))
-	tasks, _, err := client.New(p.Socket, client.WithBuild("b-test")).Tasks(context.Background(), 5*time.Second)
+	snap := snapshotOf(t, clienttest.WatchFrames(t, p.Socket, "b-test"))
+	tasks, err := client.New(p.Socket, client.WithBuild("b-test")).Tasks(context.Background(), 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +121,7 @@ func TestABadConfigReachesTheWatch(t *testing.T) {
 	opts := options(t, p)
 	opts.ConfigEvery = tick
 	start(t, opts)
-	fs := watchTasks(t, p.Socket)
+	fs := clienttest.WatchFrames(t, p.Socket, "b-test")
 	if snap := snapshotOf(t, fs); snap.Config != "" {
 		t.Fatalf("the snapshot's config error is %q, want none", snap.Config)
 	}
@@ -206,7 +166,7 @@ func TestAnImportReachesTheWatch(t *testing.T) {
 	opts.LegacyDir = filepath.Join(opts.Home, "records")
 	opts.ManualChores = true
 	start(t, opts)
-	fs := watchTasks(t, p.Socket)
+	fs := clienttest.WatchFrames(t, p.Socket, "b-test")
 	snapshotOf(t, fs)
 
 	// After wispd started, which imports what it finds there as it starts.
@@ -233,7 +193,7 @@ func TestADrainReachesTheWatch(t *testing.T) {
 	opts.ManualChores = true
 	opts.Apply = func(context.Context, []wire.HookEnvelope) error { return addTask(p, opts.Home, "feat-x") }
 	start(t, opts)
-	fs := watchTasks(t, p.Socket)
+	fs := clienttest.WatchFrames(t, p.Socket, "b-test")
 	snapshotOf(t, fs)
 
 	s, err := spool.Open(p.Spool)
@@ -290,7 +250,7 @@ func TestAConsumersPassReachesTheWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	start(t, opts)
-	fs := watchTasks(t, p.Socket)
+	fs := clienttest.WatchFrames(t, p.Socket, "b-test")
 	snapshotOf(t, fs)
 
 	st, err = sqlite.OpenCurrent(p.DB)

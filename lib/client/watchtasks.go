@@ -14,8 +14,9 @@ import (
 
 var (
 	// ErrStartOver ends a task watch that wispd told to start over (it
-	// fell behind), or whose frames came out of order. The caller
-	// watches again, from a new snapshot.
+	// fell behind), whose frames came out of order, or one of whose
+	// frames doesn't decode. The caller watches again, from a new
+	// snapshot.
 	ErrStartOver = fmt.Errorf("%w: the watch must start over", ErrUnavailable)
 	// ErrSilent ends a task watch that heard no frame, not even a
 	// heartbeat, for three wire.WatchHeartbeat.
@@ -49,19 +50,21 @@ type TaskList struct {
 
 // WatchTasks is GET /v1/watch (Decision 15). It keeps the task list from
 // the snapshot and each change after it, and calls each with the whole
-// list, in order, after each; each may keep the list it gets. It has no
+// list, in order, after each; each may keep the list it gets, and must
+// return promptly: the silence clock runs meanwhile. It has no
 // budget: it waits as long as ctx does, and wispd's reply headers within
 // CommandBudget, as Watch. A heartbeat only says the stream is alive, and
 // one before the snapshot is fine.
 //
 // It returns when the stream ends: ErrCutShort when it ended with no
 // stopping frame, a *StoppingError when wispd said it stops, ErrStartOver
-// when wispd said to start over or a frame came out of order (a first
-// frame that isn't a snapshot, a change of another epoch, or whose seq
-// isn't the last one plus one, or whose order names a task the list
-// hasn't got), ErrSilent when no frame came for three heartbeats, ErrDown
-// when wispd went away, a *SkewError for a 426, a refusal's *wire.Error,
-// or ctx's error. Each but the last three is ErrUnavailable.
+// when wispd said to start over, a frame doesn't decode, or a frame came
+// out of order (a first frame that isn't a snapshot, a change of another
+// epoch, or whose seq isn't the last one plus one, or whose order names a
+// task the list hasn't got), ErrSilent when no frame came for three
+// heartbeats, ErrDown when wispd went away, a *SkewError for a 426, a
+// refusal's *wire.Error, or ctx's error. Each but the last three is
+// ErrUnavailable.
 func (c *Client) WatchTasks(ctx context.Context, each func(TaskList)) error {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -88,6 +91,8 @@ func (c *Client) WatchTasks(ctx context.Context, each func(TaskList)) error {
 				return ErrSilent
 			case errors.Is(err, io.EOF):
 				return ErrCutShort
+			case garbled(err):
+				return fmt.Errorf("%w (a frame that doesn't decode: %v)", ErrStartOver, err)
 			}
 			return classify(err)
 		}
@@ -102,6 +107,15 @@ func (c *Client) WatchTasks(ctx context.Context, each func(TaskList)) error {
 			each(w.copy())
 		}
 	}
+}
+
+// garbled reports whether a frame's bytes came but aren't a frame. A
+// stream cut mid-frame is io.ErrUnexpectedEOF, which classify reads as
+// ErrDown.
+func garbled(err error) bool {
+	var syntax *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	return errors.As(err, &syntax) || errors.As(err, &typ)
 }
 
 // taskWatch is the task list WatchTasks keeps: the rows by id, in order.

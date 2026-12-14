@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"wisp/apps/wispd/internal/taskwatch"
+	"wisp/lib/client/clienttest"
 	"wisp/lib/wire"
 )
 
@@ -98,24 +98,6 @@ func headers(t *testing.T, got <-chan *http.Response) *http.Response {
 	}
 }
 
-// frames decodes body's frames as they come; the channel closes at the
-// stream's end.
-func frames(body io.Reader) <-chan wire.WatchFrame {
-	out := make(chan wire.WatchFrame, 64)
-	go func() {
-		defer close(out)
-		dec := json.NewDecoder(body)
-		for {
-			var f wire.WatchFrame
-			if err := dec.Decode(&f); err != nil {
-				return
-			}
-			out <- f
-		}
-	}()
-	return out
-}
-
 func nextFrame(t *testing.T, fs <-chan wire.WatchFrame) wire.WatchFrame {
 	t.Helper()
 	select {
@@ -146,7 +128,7 @@ func TestWatchStreamsTheHubsFrames(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/x-ndjson" {
 		t.Fatalf("GET /v1/watch: %d %s, want 200 application/x-ndjson", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	fs := frames(resp.Body)
+	fs := clienttest.ReadFrames(resp.Body)
 
 	a, b := wire.Task{ID: "a", Name: "feat-a"}, wire.Task{ID: "b", Name: "feat-b"}
 	read.give <- taskwatch.State{Tasks: []wire.Task{a, b}}
@@ -182,7 +164,7 @@ func TestWatchSendsAHeartbeat(t *testing.T) {
 	t.Cleanup(func() { heartbeatEvery = prev })
 	read := newHeldRead()
 	srv, hub := watchServer(t, read)
-	fs := frames(headers(t, startWatch(t, srv)).Body)
+	fs := clienttest.ReadFrames(headers(t, startWatch(t, srv)).Body)
 	a := wire.Task{ID: "a", Name: "feat-a"}
 	read.next(t, taskwatch.State{Tasks: []wire.Task{a}})
 	hub.Poke()

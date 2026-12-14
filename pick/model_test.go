@@ -54,11 +54,11 @@ func (f *fakeActions) Create(from *view.Item, name string) error {
 
 var now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
-// item is a task with one repo, as Assemble makes it. A name repo/branch
-// names its repo and branch.
+// item is a task with one repo, as Assemble makes it, whose id is
+// qid::task:<name>. A name repo/branch names its repo and branch.
 func item(name string, live bool, agents ...view.AgentRow) view.Item {
 	repo, branch, _ := strings.Cut(name, "/")
-	it := view.Item{Name: name, Session: name, Live: live, Agents: agents,
+	it := view.Item{ID: "qid::task:" + name, Name: name, Session: name, Live: live, Agents: agents,
 		Repos: []view.RepoRow{{Repo: repo, Name: branch, Branch: branch, Created: now.Add(-48 * time.Hour)}}}
 	settle(&it)
 	return it
@@ -699,13 +699,10 @@ func TestRemoveRefusesCommitsNoBranchKeeps(t *testing.T) {
 }
 
 // A newer wisp replaces the picker's process, which would cut off a wisp
-// remove (or resume) it's running: the restart waits for it.
-func TestARestartWaitsForActionsInFlight(t *testing.T) {
-	acts := &fakeActions{}
-	m := New(Options{Serve: true, Actions: acts, Now: func() time.Time { return now },
-		Load: func() ([]view.Item, error) { return sample(), nil }, Restart: func() bool { return true }})
-	m.Init()
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+// remove (or resume) it's running: the restart waits for it. The feed's
+// Restart (wispd runs another build) and Options.Restart (a newer wisp is
+// on disk), checked on each tick, both wait the same way.
+func TestARestartFromTheFeedWaitsForActionsInFlight(t *testing.T) {
 	quits := func(cmd tea.Cmd) bool {
 		if cmd == nil {
 			return false
@@ -714,13 +711,29 @@ func TestARestartWaitsForActionsInFlight(t *testing.T) {
 		return ok
 	}
 
+	m, _, _ := feedModel(t, Options{Serve: true})
 	_, archive := m.Update(key("a")) // in flight until its command returns
-	if _, cmd := m.Update(reloadMsg{}); quits(cmd) || m.Restart() {
-		t.Error("restarted with an archive in flight")
+	if m.Update(Feed{Restart: true}); m.Restart() {
+		t.Error("the feed's restart restarted with an archive in flight")
 	}
-	m.Update(archive())
-	if _, cmd := m.Update(reloadMsg{}); !quits(cmd) || !m.Restart() {
-		t.Error("didn't restart once the archive finished")
+	if _, cmd := m.Update(archive()); !quits(cmd) || !m.Restart() {
+		t.Error("the archive's end didn't restart the picker")
+	}
+
+	onDisk := false
+	m, _, _ = feedModel(t, Options{Serve: true, Restart: func() bool { return onDisk }})
+	_, archive = m.Update(key("a"))
+	onDisk = true
+	if _, cmd := m.Update(tickMsg{}); cmd == nil || m.Restart() {
+		t.Errorf("a tick with a newer wisp on disk and an archive in flight: restarted %v, next tick %v; want no restart, the next tick", m.Restart(), cmd != nil)
+	}
+	if _, cmd := m.Update(archive()); !quits(cmd) || !m.Restart() {
+		t.Error("the archive's end didn't restart the picker for the newer wisp on disk")
+	}
+
+	m, _, _ = feedModel(t, Options{Serve: true, Restart: func() bool { return true }})
+	if _, cmd := m.Update(tickMsg{}); !quits(cmd) || !m.Restart() {
+		t.Error("a tick with a newer wisp on disk and nothing in flight didn't restart the picker")
 	}
 }
 
@@ -769,9 +782,9 @@ func TestRerunSetupIsOfferedOnlyWhenARepoWantsIt(t *testing.T) {
 func TestOpeningThePickerSelectsWhereYouCameFrom(t *testing.T) {
 	from := "backend/waiting"
 	m := New(Options{Serve: true, Actions: &fakeActions{}, Now: func() time.Time { return now },
-		Load: func() ([]view.Item, error) { return sample(), nil },
 		From: func() string { return from }})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.Update(Feed{List: &List{Items: sample()}})
 
 	press(m, "f12")
 	if got := m.Selected(); got == nil || got.Session != from {
@@ -1034,33 +1047,6 @@ func TestATaskWithNoWorktreeHasNoRow(t *testing.T) {
 	}
 }
 
-// A reload that fails keeps the rows the picker has and says why.
-func TestAFailingReloadKeepsTheRowsAndSaysWhy(t *testing.T) {
-	var loadErr error
-	m := New(Options{Actions: &fakeActions{}, Now: func() time.Time { return now },
-		Load: func() ([]view.Item, error) {
-			if loadErr != nil {
-				return nil, loadErr
-			}
-			return sample(), nil
-		}})
-	m.Init()
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	before := rowNames(m)
-	if len(before) == 0 {
-		t.Fatal("no rows after the first load")
-	}
-
-	loadErr = errors.New("reading tasks: database is locked")
-	m.Update(reloadMsg{})
-	if after := rowNames(m); !reflect.DeepEqual(after, before) {
-		t.Errorf("rows after a failing reload = %v, want %v", after, before)
-	}
-	if line := bottomLine(m); !strings.Contains(line, "reload: reading tasks: database is locked") {
-		t.Errorf("bottom line = %q, want the reload's error", line)
-	}
-}
-
 // A task with an unfinished run shows before . is pressed, though it has
 // no session or is archived: a parked remove, archive or migrate lives
 // there, and the picker is where you see it. A run that is parked, busy
@@ -1086,5 +1072,184 @@ func TestATaskWithARunIsNeverHidden(t *testing.T) {
 	}
 	if strings.Contains(text, "backend/no-session") {
 		t.Errorf("a task with no session and no run shows before . is pressed:\n%s", text)
+	}
+}
+
+// feedModel is a picker on a 120×30 screen whose rows came from a Feed of
+// sample(), with fake actions, a feed channel nobody writes to, and opt's
+// Serve, From and Restart. Its clock is opt.Now, or now.
+func feedModel(t *testing.T, opt Options) (*Model, *fakeActions, chan Feed) {
+	t.Helper()
+	acts := &fakeActions{}
+	feed := make(chan Feed)
+	opt.Actions, opt.Feed = acts, feed
+	if opt.Now == nil {
+		opt.Now = func() time.Time { return now }
+	}
+	m := New(opt)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	if cmd := m.Init(); cmd == nil {
+		t.Fatal("Init returned no command: no tick, no wait on the feed")
+	}
+	if _, cmd := m.Update(Feed{List: &List{Items: sample()}}); cmd == nil {
+		t.Fatal("a Feed returned no command: it doesn't wait for the next")
+	}
+	return m, acts, feed
+}
+
+// A list replaces the rows, and the selection stays on its task, which
+// moved to another section.
+func TestAFeedReplacesTheRowsAndKeepsTheSelection(t *testing.T) {
+	m, _, _ := feedModel(t, Options{})
+	press(m, "j", "j", "j") // old-wait → waiting → finished → busy
+	if got := m.Selected().Name; got != "frontend/busy" {
+		t.Fatalf("selected %q, want frontend/busy", got)
+	}
+	items := sample()
+	busy := named(t, items, "frontend/busy")
+	busy.Agents[0].Status = string(status.NeedsYou)
+	settle(busy)
+	m.Update(Feed{List: &List{Items: sorted(items)}})
+	if got := m.Selected().Name; got != "frontend/busy" {
+		t.Errorf("after the list, %q is selected, want frontend/busy", got)
+	}
+	if text := strings.Join(listText(m), "\n"); !strings.Contains(text, "NEEDS YOU · 3") || strings.Contains(text, "WORKING") {
+		t.Errorf("the rows aren't the new list's:\n%s", text)
+	}
+}
+
+// The selection is kept by the task's id, so a task renamed while
+// selected stays selected (Decision 19).
+func TestTheSelectionFollowsARenamedTask(t *testing.T) {
+	m, _, _ := feedModel(t, Options{})
+	press(m, "j") // old-wait → waiting
+	if got := m.Selected().Name; got != "backend/waiting" {
+		t.Fatalf("selected %q, want backend/waiting", got)
+	}
+	items := sample()
+	waiting := named(t, items, "backend/waiting")
+	waiting.Name, waiting.Session = "backend/waiting2", "backend/waiting2"
+	m.Update(Feed{List: &List{Items: sorted(items)}})
+	if got := m.Selected(); got == nil || got.Name != "backend/waiting2" {
+		t.Errorf("after the rename, %v is selected, want backend/waiting2", got)
+	}
+}
+
+// Before the first list, the list is blank: no "No tasks yet" (Decision 20).
+func TestNothingShowsUntilTheFirstList(t *testing.T) {
+	m := New(Options{Actions: &fakeActions{}, Feed: make(chan Feed), Now: func() time.Time { return now }})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	if text := ansi.Strip(m.View()); strings.Contains(text, "No tasks yet") {
+		t.Errorf("before the first list the picker says there are no tasks:\n%s", text)
+	}
+	m.Update(Feed{List: &List{}})
+	if text := ansi.Strip(m.View()); !strings.Contains(text, "No tasks yet. c creates one.") {
+		t.Errorf("after an empty list the picker doesn't say there are no tasks:\n%s", text)
+	}
+}
+
+// A problem stays in the bottom line past a toast's 4 s, with the rows as
+// they were; a Restart alone leaves it; the next list replaces it with its
+// own, or none.
+func TestAProblemStaysUntilTheNextListAndKeepsTheRows(t *testing.T) {
+	clock := now
+	m, _, _ := feedModel(t, Options{Now: func() time.Time { return clock }})
+	before := rowNames(m)
+
+	m.Update(Feed{Problem: "wispd isn't answering; trying again"})
+	clock = clock.Add(10 * time.Second)
+	if line := bottomLine(m); !strings.Contains(line, "wispd isn't answering; trying again") {
+		t.Errorf("10 s on, the bottom line is %q, want the problem", line)
+	}
+	if after := rowNames(m); !reflect.DeepEqual(after, before) {
+		t.Errorf("rows with a problem = %v, want %v", after, before)
+	}
+	m.Update(Feed{Restart: true})
+	if line := bottomLine(m); !strings.Contains(line, "wispd isn't answering; trying again") {
+		t.Errorf("after a Restart alone, the bottom line is %q, want the problem still", line)
+	}
+
+	m.Update(Feed{List: &List{Items: sample()}})
+	if line := bottomLine(m); strings.Contains(line, "wispd") || !strings.Contains(line, "? keys") {
+		t.Errorf("after a list with no problem, the bottom line is %q, want the keys", line)
+	}
+	m.Update(Feed{List: &List{Items: sample()}, Problem: "wispd: reading tasks: database is locked"})
+	if line := bottomLine(m); !strings.Contains(line, "wispd: reading tasks: database is locked") {
+		t.Errorf("after a list with a problem, the bottom line is %q, want that problem", line)
+	}
+}
+
+// prefix + s (F12) shows the rows the picker has, selecting From's row by
+// its task id, and returns no command: it asks wispd nothing (Decision 18).
+func TestOpeningThePickerAsksWispdNothing(t *testing.T) {
+	m, _, _ := feedModel(t, Options{Serve: true, From: func() string { return "backend/waiting" }})
+	before := rowNames(m)
+	_, cmd := m.Update(key("f12"))
+	if cmd != nil {
+		t.Error("F12 returned a command; it reads nothing")
+	}
+	if after := rowNames(m); !reflect.DeepEqual(after, before) {
+		t.Errorf("rows after F12 = %v, want %v", after, before)
+	}
+	if got := m.Selected(); got == nil || got.ID != "qid::task:backend/waiting" {
+		t.Errorf("after F12, %v is selected, want qid::task:backend/waiting", got)
+	}
+}
+
+// prefix + s before a list has From's row (a picker that has just
+// restarted, or one opened while wispd is down) keeps From until a list
+// that has it arrives, and selects its row then. Moving first drops it.
+func TestOpeningThePickerBeforeItsRowArrivesSelectsItWhenItDoes(t *testing.T) {
+	m := New(Options{Serve: true, Actions: &fakeActions{}, Feed: make(chan Feed),
+		Now: func() time.Time { return now }, From: func() string { return "backend/waiting" }})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	press(m, "f12")
+
+	m.Update(Feed{List: &List{}}) // a list without it: still wanted
+	m.Update(Feed{List: &List{Items: sample()}})
+	if got := m.Selected(); got == nil || got.ID != "qid::task:backend/waiting" {
+		t.Fatalf("after the list with its row, %v is selected, want qid::task:backend/waiting", got)
+	}
+
+	press(m, "f12")
+	m.Update(Feed{List: &List{Items: sample()[:1]}}) // From's row is gone
+	press(m, "j")                                    // you moved: From is no longer wanted
+	m.Update(Feed{List: &List{Items: sample()}})
+	if got := m.Selected(); got == nil || got.ID == "qid::task:backend/waiting" {
+		t.Errorf("after moving, a list with From's row selected %v, want the row you moved to", got)
+	}
+}
+
+// The tick redraws ages on the picker's own clock, and asks for the next.
+func TestTheTickRedrawsAges(t *testing.T) {
+	clock := now
+	m, _, _ := feedModel(t, Options{Now: func() time.Time { return clock }})
+	m.Update(Feed{List: &List{Items: []view.Item{item("backend/feat", true, agent("1", status.Working, 59*time.Second))}}})
+	if row := rowWith(m, "backend/feat"); !strings.HasSuffix(row, " now") {
+		t.Fatalf("an agent 59 s old reads %q, want now", row)
+	}
+	clock = clock.Add(2 * time.Minute)
+	if _, cmd := m.Update(tickMsg{}); cmd == nil {
+		t.Error("the tick doesn't ask for the next")
+	}
+	if row := rowWith(m, "backend/feat"); !strings.HasSuffix(row, " 2m") {
+		t.Errorf("two minutes on, the row reads %q, want 2m", row)
+	}
+}
+
+// An action's end reads nothing: the rows stay as they were until wispd's
+// change brings the next list (Decision 18).
+func TestAnActionsEndReadsNothing(t *testing.T) {
+	m, acts, _ := feedModel(t, Options{})
+	before := rowNames(m)
+	_, archive := m.Update(key("a"))
+	if _, cmd := m.Update(archive()); cmd != nil {
+		t.Error("the archive's end returned a command; it reads nothing")
+	}
+	if !slices.Equal(acts.calls, []string{"archive frontend/old-wait"}) {
+		t.Errorf("calls = %q, want the archive", acts.calls)
+	}
+	if after := rowNames(m); !reflect.DeepEqual(after, before) {
+		t.Errorf("rows after the archive's end = %v, want %v until the next list", after, before)
 	}
 }

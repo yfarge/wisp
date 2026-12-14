@@ -21,6 +21,7 @@ import (
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
+	"wisp/lib/wire"
 	"wisp/pick"
 )
 
@@ -59,8 +60,19 @@ func RunPick(args []string) error {
 		return err
 	}
 
-	m, _ := newPicker(c, r.paths, detachedKick, serve, time.Now)
-	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+	// The feed runs beside the program, and stops with it.
+	ctx, cancel := context.WithCancel(context.Background())
+	out := make(chan pick.Feed, 1)
+	fed := make(chan struct{})
+	go func() {
+		defer close(fed)
+		pickerFeed(ctx, c, r.paths, detachedKick, nil, out)
+	}()
+	m, _ := newPicker(serve, time.Now, out)
+	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	cancel()
+	<-fed
+	if err != nil {
 		return err
 	}
 	if m.Restart() {
@@ -72,66 +84,171 @@ func RunPick(args []string) error {
 	return nil
 }
 
-// pickerBudget is how long the picker waits for a reload, after its
-// first, which has no cap: wispd's Gather may run cold then.
-const pickerBudget = time.Second
-
-// newPicker builds the picker RunPick runs: its loader and actions. It
-// reads the items through c, from wispd, whose one Composer keeps the
-// reload each second cheap (Decision 8). Its errors never go to stderr,
-// which is the picker's screen: wispd logs tmux's. p and kick are wispd's
-// files and how the picker has launchd start it when it isn't answering.
-// now is the clock it draws ages with.
-func newPicker(c *client.Client, p client.Paths, kick func() error, serve bool, now func() time.Time) (*pick.Model, *pickActions) {
+// newPicker builds the picker RunPick runs: its options and actions. feed
+// is pickerFeed's slot, which brings the rows. Its errors never go to
+// stderr, which is the picker's screen: wispd logs tmux's. now is the
+// clock it draws ages with.
+func newPicker(serve bool, now func() time.Time, feed <-chan pick.Feed) (*pick.Model, *pickActions) {
 	acts := &pickActions{serve: serve}
-	opt := pickerOptions(c, p, kick, serve, now)
+	opt := pickerOptions(serve, now, feed)
 	opt.Actions = acts
 	return pick.New(opt), acts
 }
 
-// pickerOptions are the picker's options but its actions: Load reads
-// through wispd (pickerLoad), and Restart says to run the wisp on disk
-// once it is a newer one than this, or the last reload's reply came from
-// a wispd of another build.
-func pickerOptions(c *client.Client, p client.Paths, kick func() error, serve bool, now func() time.Time) pick.Options {
+// pickerOptions are the picker's options but its actions: the feed's
+// slot, and Restart, which says to run the wisp on disk once it is a
+// newer one than this. A wispd of another build says so through the
+// feed.
+func pickerOptions(serve bool, now func() time.Time, feed <-chan pick.Feed) pick.Options {
 	self := process.Self()
 	built := modTime(self)
-	load, otherBuild := pickerLoad(c, p, kick)
 	return pick.Options{
-		Serve: serve,
-		Load:  load,
-		From:  func() string { return pickOpener().prev },
-		Restart: func() bool {
-			return !modTime(self).Equal(built) || otherBuild()
-		},
-		Now: now,
+		Serve:   serve,
+		Feed:    feed,
+		From:    func() string { return pickOpener().prev },
+		Restart: func() bool { return !modTime(self).Equal(built) },
+		Now:     now,
 	}
 }
 
-// pickerLoad gives the picker's Load: GET /v1/tasks, the first time with
-// no cap, then within pickerBudget. When wispd isn't running it kicks
-// launchd quietly, without waiting (kickQuietly), and says wispd isn't
-// answering; the picker keeps the rows it has, as it does on any error.
-// otherBuild reports whether the last reply came from a wispd of another
-// build than c's, or refused c's API, so a reload is one call to wispd.
-func pickerLoad(c *client.Client, p client.Paths, kick func() error) (load func() ([]view.Item, error), otherBuild func() bool) {
-	budget := time.Duration(0)
-	other := false
-	load = func() ([]view.Item, error) {
-		got, build, err := c.Tasks(context.Background(), budget)
-		budget = pickerBudget
-		var skew *client.SkewError
-		other = errors.As(err, &skew) || (build != "" && build != c.Build())
-		if errors.Is(err, client.ErrDown) {
-			kickQuietly(p, kick, time.Now())
-			return nil, errors.New("wispd isn't answering")
-		}
-		if err != nil {
-			return nil, fromWire(err)
-		}
-		return itemsOf(got), nil
+const (
+	// pickerGrace is how long the picker says nothing after wispd's watch
+	// ends: a wispd back within it shows no problem (Decision 17).
+	pickerGrace = 2 * time.Second
+	// pickerFirstWait and pickerMaxWait bound the wait between attempts
+	// to watch: none after a watch that gave a list, else 100 ms,
+	// doubling to 2 s.
+	pickerFirstWait = 100 * time.Millisecond
+	pickerMaxWait   = 2 * time.Second
+)
+
+// pickerFeed watches wispd's tasks and hands the picker each list, and
+// what's wrong while it can't (Decision 17), until ctx ends or wispd runs
+// another build. out holds one Feed, the latest.
+//
+// A list goes out as it comes, with wispd's read error as its problem.
+// When the watch ends, the feed watches again: at once after a watch that
+// gave a list, else after 100 ms, doubling to 2 s. On ErrDown it kicks
+// launchd quietly (kickQuietly). For pickerGrace after a watch ends it
+// says nothing; past that, until a list comes, its problem is that wispd
+// is restarting after a stopping frame (and ErrDown after one), that it
+// isn't answering after ErrDown, and wispd's error otherwise. A reply
+// from another build, or a 426, sends Restart, and the feed stops. clock
+// is the time it waits on; nil is the real one.
+func pickerFeed(ctx context.Context, c *client.Client, p client.Paths, kick func() error, clock client.Clock, out chan pick.Feed) {
+	if clock == nil {
+		clock = realClock{}
 	}
-	return load, func() bool { return other }
+	var (
+		ended   time.Time         // when the watch ended with no list since; zero while lists come
+		stopped bool              // the last end since the last list was a stopping frame
+		said    string            // the problem last sent
+		wait    = pickerFirstWait // before the next attempt
+	)
+	for {
+		listed, other := false, false
+		wctx, cancel := context.WithCancel(ctx)
+		err := c.WatchTasks(wctx, func(l client.TaskList) {
+			if l.Build != "" && l.Build != c.Build() {
+				other = true
+				cancel()
+				return
+			}
+			listed = true
+			said = ""
+			if l.Error != "" {
+				said = "wispd: " + l.Error
+			}
+			offer(out, pick.Feed{List: &pick.List{Items: itemsOf(wire.Tasks{Tasks: l.Tasks}), Config: l.Config}, Problem: said})
+		})
+		cancel()
+		var skew *client.SkewError
+		if other || errors.As(err, &skew) {
+			offer(out, pick.Feed{Restart: true})
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if listed {
+			ended, stopped, wait = time.Time{}, false, 0
+		}
+		now := clock.Now()
+		if ended.IsZero() {
+			ended = now
+		}
+		var stopping *client.StoppingError
+		down := errors.Is(err, client.ErrDown)
+		switch {
+		case errors.As(err, &stopping):
+			stopped = true
+		case down:
+			kickQuietly(p, kick, now)
+		default:
+			stopped = false
+		}
+		text := watchProblem(err)
+		switch {
+		case stopped:
+			text = "wispd is restarting; trying again"
+		case down:
+			text = "wispd isn't answering; trying again"
+		}
+		if now.Sub(ended) >= pickerGrace && text != said {
+			said = text
+			offer(out, pick.Feed{Problem: text})
+		}
+		if wait > 0 && clock.Sleep(ctx, wait) != nil {
+			return
+		}
+		wait = min(max(2*wait, pickerFirstWait), pickerMaxWait)
+	}
+}
+
+// watchProblem is how the picker says why wispd's watch ended: "wispd: "
+// and the error, without a "wispd: " or "wispd is unavailable: " of its
+// own (fromWire adds the first to a code wisp doesn't know).
+func watchProblem(err error) string {
+	text := fromWire(err).Error()
+	text = strings.TrimPrefix(text, client.ErrUnavailable.Error()+": ")
+	text = strings.TrimPrefix(text, "wispd: ")
+	return "wispd: " + text
+}
+
+// offer puts f in out, the feed's slot of one, merged with a Feed still
+// waiting there, so the model gets the latest without losing a list: the
+// newer list, else the older; the newer problem, unless f says only
+// Restart; and Restart from either. Only the feed sends, so the send
+// never blocks.
+func offer(out chan pick.Feed, f pick.Feed) {
+	select {
+	case old := <-out:
+		if f.Restart && f.List == nil && f.Problem == "" {
+			f.Problem = old.Problem
+		}
+		if f.List == nil {
+			f.List = old.List
+		}
+		f.Restart = f.Restart || old.Restart
+	default:
+	}
+	out <- f
+}
+
+// realClock is the time pickerFeed waits on outside tests.
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+func (realClock) Sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func modTime(path string) time.Time {

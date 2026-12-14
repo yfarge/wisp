@@ -72,7 +72,7 @@ func TestTestDaemonsWispdAsksOnlyTheTestsTmuxServer(t *testing.T) {
 	}
 	addTaskWorktree(t, st, "backend", "a")
 	st.Close()
-	if _, _, err := client.New(w.Socket).Tasks(context.Background(), 5*time.Second); err != nil {
+	if _, err := client.New(w.Socket).Tasks(context.Background(), 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
 

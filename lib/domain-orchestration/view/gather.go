@@ -34,7 +34,7 @@ const (
 )
 
 // Composer gathers Facts. It holds the caches (Decision 5); keep one for
-// as long as a UI reloads.
+// as long as its caller reads again, as wispd does for its life.
 type Composer struct {
 	// Report, when not nil, is told each error Gather reads past rather
 	// than fails on: today, tmux's, which reads as nothing running. nil

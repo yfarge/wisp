@@ -380,8 +380,7 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, _ := newPicker(c, r.paths, detachedKick, false, func() time.Time { return fixNow })
-	m.Init()
+	m := pickerWithFirstList(t, c, r.paths, func() time.Time { return fixNow })
 	m.Update(tea.WindowSizeMsg{Width: pickerWidth, Height: pickerHeight})
 	var frames []string
 	// A frame is a case whose command names the keys pressed so far, and

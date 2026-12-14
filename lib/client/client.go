@@ -115,11 +115,9 @@ func (c *Client) Do(ctx context.Context, budget time.Duration, method, path stri
 // Build is the build the client reports, and expects of wispd.
 func (c *Client) Build() string { return c.build }
 
-// reply is what do read of a reply besides its body: the build it came
-// from (its Wisp-Build header) and its status. Both are zero when no reply
-// came.
+// reply is what do read of a reply besides its body: its status, zero
+// when no reply came.
 type reply struct {
-	build  string
 	status int
 }
 
@@ -157,7 +155,7 @@ func (c *Client) do(ctx context.Context, budget time.Duration, method, path stri
 		return rep, classify(err)
 	}
 	defer resp.Body.Close()
-	rep = reply{build: resp.Header.Get(wire.HeaderBuild), status: resp.StatusCode}
+	rep = reply{status: resp.StatusCode}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return rep, classify(err)

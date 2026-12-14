@@ -21,21 +21,12 @@ var (
 	taskB2 = wire.Task{ID: "b", Name: "feat-b2"}
 )
 
-// writeFrames writes each frame a line, flushing each, as wispd's watch does.
-func writeFrames(w http.ResponseWriter, fs ...wire.WatchFrame) {
-	enc := json.NewEncoder(w)
-	for _, f := range fs {
-		_ = enc.Encode(f)
-		w.(http.Flusher).Flush()
-	}
-}
-
 // frames answers GET /v1/watch from build with fs, then ends the stream.
 func frames(build string, fs ...wire.WatchFrame) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(wire.HeaderBuild, build)
 		w.Header().Set("Content-Type", "application/x-ndjson")
-		writeFrames(w, fs...)
+		clienttest.WriteFrames(w, fs...)
 	}
 }
 
@@ -156,6 +147,18 @@ func TestWatchTasksStartsOverOnAGap(t *testing.T) {
 	}
 }
 
+// A frame that doesn't decode is ErrStartOver, which is ErrUnavailable:
+// the caller watches again from a new snapshot.
+func TestWatchTasksStartsOverOnAGarbledFrame(t *testing.T) {
+	got, err := watchTasks(t, context.Background(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		frames("b1", snapshot("e1", 0, taskA))(w, r)
+		_, _ = w.Write([]byte("{\"epoch\":\njunk\n"))
+	}))
+	if !errors.Is(err, client.ErrStartOver) || !errors.Is(err, client.ErrUnavailable) || len(got) != 1 {
+		t.Errorf("a garbled frame: WatchTasks = %v after %d lists, want ErrStartOver after 1", err, len(got))
+	}
+}
+
 // A start-over frame is ErrStartOver, and a stopping frame a
 // *StoppingError with wispd's why; both are ErrUnavailable.
 func TestWatchTasksEndsOnStartOverAndStopping(t *testing.T) {
@@ -213,9 +216,9 @@ func TestWatchTasksGoesSilent(t *testing.T) {
 	got, err = watchTasks(t, context.Background(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		frames("b1", snapshot("e1", 0, taskA))(w, r)
 		for end := time.Now().Add(1200 * time.Millisecond); time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
-			writeFrames(w, wire.WatchFrame{Epoch: "e1"})
+			clienttest.WriteFrames(w, wire.WatchFrame{Epoch: "e1"})
 		}
-		writeFrames(w, stopping("e1", 0))
+		clienttest.WriteFrames(w, stopping("e1", 0))
 	}))
 	var se *client.StoppingError
 	if !errors.As(err, &se) || len(got) != 1 {

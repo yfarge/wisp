@@ -46,8 +46,7 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	}
 
 	p := client.PathsIn(s.path("state/wisp"))
-	m, _ := newPicker(client.New(p.Socket, client.WithKind("picker")), p, detachedKick, false, time.Now)
-	m.Init()
+	m := pickerWithFirstList(t, client.New(p.Socket, client.WithKind("picker")), p, time.Now)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // it's archived
 	if it := m.Selected(); it == nil || it.Name != "gone" {
@@ -276,8 +275,7 @@ func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 			"list": func() error { return RunList(nil) },
 			"info": func() error { return RunInfo([]string{"a"}) },
 			"picker": func() error {
-				m, _ := newPicker(client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick, false, time.Now)
-				m.Init() // its first load
+				pickerWithFirstList(t, client.New(w.Socket, client.WithKind("picker")), w.Paths, time.Now)
 				return nil
 			},
 		} {
