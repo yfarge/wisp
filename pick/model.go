@@ -1,7 +1,8 @@
 // Package pick is wisp pick, the task picker on prefix + s: tasks
 // in status sections on the left, the selected one's agents on the right.
-// It draws view.Items, which the composer gathers and assembles; it reads
-// nothing itself.
+// It draws the view.Items each Feed brings (Options.Feed: wisp pick's
+// follows wispd's watch), and the problem and config error it says; it
+// reads nothing itself. Its rows stay until the next list replaces them.
 package pick
 
 import (
