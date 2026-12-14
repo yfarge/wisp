@@ -2,7 +2,10 @@ package runner_test
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"wisp/apps/wispd/internal/runner"
 	"wisp/lib/common/actor"
@@ -227,4 +230,65 @@ func TestRunsIsWhatThisWispdHas(t *testing.T) {
 	if g.r.Runs(first) {
 		t.Error("Runs of an ended run, want false")
 	}
+}
+
+// A run counted in line that takes its turn at once, as the run ahead of
+// it ended meanwhile, isn't queued: only a run that waits is. Here a
+// cancelled queued run, its claim held up, stays in line without the
+// turn while the run that had it ends; the next run takes it at once.
+func TestARunThatTakesItsTurnAtOnceIsntQueued(t *testing.T) {
+	gs := newGates("1:one")
+	var armed atomic.Bool
+	hold, held := make(chan struct{}), make(chan struct{})
+	var heldOnce sync.Once
+	w := oneAtATime(t, gs)
+	g := newRig(t, w, func(d *runner.Deps) {
+		d.Alive = func(o run.Owner) (bool, error) {
+			if o == gone && armed.Load() {
+				heldOnce.Do(func() { close(held) })
+				<-hold
+			}
+			return o == self || o == other, nil
+		}
+	})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(hold) }) }
+	t.Cleanup(release)
+
+	first := g.start(begin(1))
+	gs.at(t, "1:one")
+	// A run another wispd left, resumed: it waits behind the first.
+	theirs := run.New(g.st, run.NewRegistry(w), run.Options{Self: gone,
+		Alive: func(o run.Owner) (bool, error) { return o == gone, nil }})
+	behind, err := theirs.Start(actor.With(context.Background(), user), begin(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.r.Resume(actor.With(context.Background(), user), behind.ID, runner.Command{}); err != nil {
+		t.Fatal(err)
+	}
+	// Cancelled, it is undone without the turn, and its claim waits here.
+	armed.Store(true)
+	if _, err := g.r.Cancel(actor.With(context.Background(), user), behind.ID, runner.Command{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-held:
+	case <-time.After(wait):
+		t.Fatal("the cancelled run never claimed")
+	}
+	gs.open("1:one")
+	if e := end(t, all(t, g.watch(first))); e.Error != nil {
+		t.Fatalf("the first run ended %+v, want completed", e.Error)
+	}
+
+	next := g.start(begin(3))
+	if g.r.Queued(next) {
+		t.Error("the run that took its turn at once is queued")
+	}
+	release()
+	if e := end(t, all(t, g.watch(next))); e.Error != nil {
+		t.Errorf("the next run ended %+v, want completed", e.Error)
+	}
+	all(t, g.watch(behind.ID))
 }

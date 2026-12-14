@@ -112,6 +112,8 @@ type execution struct {
 
 	// A run of a OneAtATime workflow waits its turn, queued: waiting
 	// closes once it does, and cancelled once a Cancel comes meanwhile.
+	// queued is set as begin counts the run in line behind another, and
+	// once takeTurn has run, only while it waits.
 	queued     atomic.Bool
 	waiting    chan struct{}
 	waitOnce   sync.Once
@@ -627,10 +629,17 @@ func nothingStarted(got run.Run) bool {
 func (r *Runner) Runs(id run.ID) bool { return r.executing(id) != nil }
 
 // Queued reports whether the run id waits its turn in this wispd: a run
-// of a OneAtATime workflow while another executes.
+// of a OneAtATime workflow while another executes. It first waits until
+// the execution has claimed the run, or waits its turn, or has stopped
+// (waitClaim), so a run counted in line that takes its turn at once, as
+// the run ahead of it ended meanwhile, isn't queued.
 func (r *Runner) Queued(id run.ID) bool {
 	x := r.executing(id)
-	return x != nil && x.queued.Load()
+	if x == nil {
+		return false
+	}
+	x.waitClaim(r.ctx)
+	return x.queued.Load()
 }
 
 // completed runs w.Completed for got, which completed: as its caller, its
