@@ -27,13 +27,17 @@ import (
 // Follow is a run of the command under way, which holds the task: the
 // caller follows it. Again is a Follow the plan's checks finished
 // themselves, a run cut short holding the task, whose Lines say so: the
-// caller follows it, then asks again. FollowTaken is a command that follows such a run
-// too when it meets it only as it starts its own, the task's holder.
+// caller follows it, then asks again. Meet is a run cut short holding
+// the task, which wispd finishes first (meet), once the start is in time:
+// a Follow, Again, saying so (meetLine). FollowTaken is a command that
+// follows such a run too when it meets it only as it starts its own, the
+// task's holder.
 type plan struct {
 	Begin        run.Begin
 	Resume       run.ID
 	Follow       run.ID
 	Again        bool
+	Meet         *run.Run
 	FollowTaken  bool
 	Lines        []wire.Line
 	After        []wire.Line
@@ -108,7 +112,15 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 	}
 	id, err := p.Resume, error(nil)
 	following := p.Follow != ""
+	workflow := name
 	switch {
+	case p.Meet != nil:
+		cmd.Env = rc.Env
+		var got run.Run
+		if got, err = d.meet(ctx, *p.Meet, cmd); err == nil {
+			id, following, workflow = got.ID, true, p.Meet.Workflow
+			lines = append(lines, meetLine(*p.Meet))
+		}
 	case following:
 		id = p.Follow
 	case id != "":
@@ -131,14 +143,27 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		}
 		p.After, p.InOwnSession = nil, false
 	}
-	queued, waiting := d.waiting(id, name)
+	queued, waiting := d.waiting(id, workflow)
 	started := wire.Started{ID: string(id.Qid()), DisplayID: id.DisplayID(), Lines: append(lines, waiting...), After: p.After,
-		Attach: p.Attach, InOwnSession: p.InOwnSession, Queued: queued, Following: following, Again: p.Again}
+		Attach: p.Attach, InOwnSession: p.InOwnSession, Queued: queued, Following: following, Again: p.Again,
+		Undoing: p.Meet != nil && metUndoing(*p.Meet)}
 	if p.InOwnSession {
 		started.Lines = append(started.Lines, lineOn("wisp: "+name+" goes on in wispd: wisp workflow show "+id.DisplayID(), false))
 	}
 	d.reply(w, started, nil)
 }
+
+// meetLine says wispd finishes x, the run cut short that holds the task
+// (plan.Meet): its undo first, when it was being undone.
+func meetLine(x run.Run) wire.Line {
+	if metUndoing(x) {
+		return lineOn(fmt.Sprintf("wisp: finishing the undo of the %s of %s first (run %s)", x.Workflow, x.Task, x.DisplayID), false)
+	}
+	return lineOn(fmt.Sprintf("wisp: finishing the %s of %s that was cut short (run %s)", x.Workflow, x.Task, x.DisplayID), false)
+}
+
+// metUndoing reports whether x, a run a start meets, was being undone.
+func metUndoing(x run.Run) bool { return x.Undo || x.State == run.Undoing }
 
 // prepareLine is a line a workflow's Prepare says: add.Line, remove.Line,
 // rename.Line and migrate.Line.

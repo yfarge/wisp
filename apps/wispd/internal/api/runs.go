@@ -15,39 +15,18 @@ import (
 	"wisp/lib/wire"
 )
 
-// runRoutes are POST /v1/runs/{id}/resume, cancel, abandon and meet.
+// runRoutes are POST /v1/runs/{id}/resume, cancel and abandon.
 func (d Deps) runRoutes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunResume:  d.resumeRun,
 		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunCancel:  d.cancelRun,
 		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunAbandon: d.abandonRun,
-		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunMeet:    d.meetRun,
 	}
 }
 
-// meetRun is POST /v1/runs/{id}/meet: the run, cut short, holding a
-// task its caller resumes, which wispd finishes first (meet), answered as
-// a run to follow (Following), once its execution has claimed it,
-// however soon it ends: the answer comes from that claim. wisp resume
-// meets its task's holder itself (resumeTask); this is the same meet by
-// the run's id.
-func (d Deps) meetRun(w http.ResponseWriter, r *http.Request) {
-	x, c, err := d.runAction(r, nil)
-	if err != nil {
-		d.reply(w, nil, err)
-		return
-	}
-	got, err := d.meet(r.Context(), x, c)
-	if err != nil {
-		d.reply(w, nil, err)
-		return
-	}
-	queued, lines := d.waiting(got.ID, got.Workflow)
-	d.reply(w, wire.Started{ID: string(got.ID.Qid()), DisplayID: got.DisplayID, Lines: lines, Queued: queued, Following: true}, nil)
-}
-
-// meet finishes x, a run cut short holding a task ctx's caller resumes
-// (F14): the caller must be allowed to resume the run's task
+// meet finishes x, a run cut short holding the task ctx's caller
+// resumes (F14), as wisp resume's start does (startTask, plan.Meet): the
+// caller must be allowed to resume the run's task
 // (task/resume); the run's own rule (workflow/resume) isn't asked, as
 // wispd would finish the run as it starts anyway, so this stays stricter
 // than wisp workflow resume. A parked run is its ParkedError, held, and

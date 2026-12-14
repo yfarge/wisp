@@ -5,9 +5,11 @@
 // forward and a Ctrl-C finishes it; unarchive; rebuild, which builds a
 // stopped task's session (Rebuild), from its snapshot when it has one,
 // else from [[windows]] (session.Layout), and tags a running one; setup,
-// which reruns a failed setup in its setup window, a warning when it
-// can't; and agents, which starts the agents the rebuild gives
-// (agent.Starts), each resumed one watched by wispd. A completed run's
+// which reruns a failed setup in its setup window, the resume's error
+// (Result.Error) when it can't; and agents, which starts the agents the
+// rebuild gives (agent.Starts), each resumed one watched by wispd, each
+// line typed only into the pane the rebuild tagged. A rebuild cut short
+// starts no agents when its run is resumed (rebuild). A completed run's
 // result (Result) is what it did. Add, remove and migrate's steps call
 // Rebuild when they bring a session back. Deps.Open opens windows with
 // each agent window's command through its harness, then tags the

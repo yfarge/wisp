@@ -34,10 +34,20 @@ type fakeWispd struct {
 	// down is how many cancels to answer by closing the connection, as a
 	// wispd that has stopped serving does.
 	down int
-	// run answers GET /v1/runs/{id}, when set.
-	run func() wire.Run
+	// run answers GET /v1/runs/{id}, when set, once runGate (when set)
+	// is closed.
+	run     func() wire.Run
+	runGate chan struct{}
+	// unheld, when set, hears each held watch end, as the client stops it.
+	unheld chan struct{}
 	// conflict, when set, answers each cancel: a run past its pivot.
 	conflict *wire.Error
+	// resume answers the n-th POST /v1/tasks/resume (from 1), when set:
+	// what it started, or its refusal.
+	resume  func(n int) (wire.Started, *wire.Error)
+	resumes int
+	// plan answers GET /v1/restore, when set.
+	plan *wire.RestorePlan
 }
 
 const fakeStart = "/v1/test/start"
@@ -48,6 +58,20 @@ func (f *fakeWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == fakeStart:
 		_ = json.NewEncoder(w).Encode(started)
+	case r.Method == http.MethodGet && r.URL.Path == wire.PathRestore && f.plan != nil:
+		_ = json.NewEncoder(w).Encode(f.plan)
+	case r.Method == http.MethodPost && r.URL.Path == wire.PathResumeTask && f.resume != nil:
+		f.mu.Lock()
+		f.resumes++
+		n := f.resumes
+		f.mu.Unlock()
+		got, refused := f.resume(n)
+		if refused != nil {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(refused)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(got)
 	case r.Method == http.MethodPost && r.URL.Path == wire.RunAction(started.ID, wire.RunCancel):
 		f.mu.Lock()
 		f.cancels++
@@ -66,6 +90,9 @@ func (f *fakeWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(wire.Run{ID: started.ID, DisplayID: started.DisplayID, State: "parked"})
 	case r.Method == http.MethodGet && r.URL.Path == wire.PathRun+started.ID && !r.URL.Query().Has("watch") && f.run != nil:
+		if f.runGate != nil {
+			<-f.runGate
+		}
 		_ = json.NewEncoder(w).Encode(f.run())
 	case r.Method == http.MethodGet && r.URL.Query().Has("watch"):
 		f.mu.Lock()
@@ -81,6 +108,9 @@ func (f *fakeWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if hold {
 			<-r.Context().Done()
+			if f.unheld != nil {
+				f.unheld <- struct{}{}
+			}
 		}
 	default:
 		http.NotFound(w, r)
@@ -250,6 +280,8 @@ func TestCtrlCOnAReleasedRunPastItsPivotSaysSo(t *testing.T) {
 					return wire.Run{ID: started.ID, DisplayID: started.DisplayID, State: state, OwnerPID: 1}
 				},
 				conflict: &wire.Error{Code: string(errs.Conflict), Message: "run rrrr1111 is past the point of no return"},
+				runGate:  make(chan struct{}),
+				unheld:   make(chan struct{}, 1),
 			}
 			c := clientOf(t, f)
 			done := make(chan struct{})
@@ -260,8 +292,9 @@ func TestCtrlCOnAReleasedRunPastItsPivotSaysSo(t *testing.T) {
 			}()
 			sigs <- os.Interrupt
 			waitFor(t, "the cancel", func() bool { _, cancels := f.counts(); return cancels == 1 })
-			time.Sleep(100 * time.Millisecond) // for the line, if any
-			sigs <- os.Interrupt
+			sigs <- os.Interrupt // at once: the line is said all the same
+			<-f.unheld           // the second Ctrl-C has stopped the watch
+			close(f.runGate)     // only now is the run read answered
 			<-done
 			if got := strings.TrimSuffix(stderr, "wisp: stopped watching; the run goes on: wisp workflow show rrrr1111\n"); got != want {
 				t.Errorf("stderr %q, want %q", stderr, want)
@@ -271,7 +304,10 @@ func TestCtrlCOnAReleasedRunPastItsPivotSaysSo(t *testing.T) {
 }
 
 // A run wispd's runner left interrupted ends its watch with an end that
-// says so: the command's error, and the watch stops there.
+// says so: the command's error, word for word, and the watch stops there,
+// though the run itself hasn't ended. What it adds is the client's side:
+// an end is the end, whatever the run's state; the suffix itself is
+// runner's (TestTheEndOfAStrandedRunSaysItIsInterrupted).
 func TestTheEndOfARunLeftInterruptedIsTheCommandsError(t *testing.T) {
 	signals(t)
 	msg := "database or disk is full; the run is interrupted: wisp workflow resume rrrr1111 finishes it"

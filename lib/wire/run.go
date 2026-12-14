@@ -123,7 +123,10 @@ type RunCommand struct {
 // move of a task: the client follows it to its end, and a signal only
 // stops it watching, never cancels it. Again is a run the command met
 // holding its task, cut short, which wispd finishes first, as wisp resume
-// meets one: once it has followed it, the client asks again.
+// meets one: once it has followed it, the client asks again. Undoing is
+// such a run met while it was undone: once the undo has ended it,
+// cancelled or failed, the command goes on; another that doesn't
+// complete is the command's error.
 type Started struct {
 	ID           string `json:"id"`
 	DisplayID    string `json:"display_id"`
@@ -135,6 +138,7 @@ type Started struct {
 	Queued       bool   `json:"queued,omitempty"`
 	Following    bool   `json:"following,omitempty"`
 	Again        bool   `json:"again,omitempty"`
+	Undoing      bool   `json:"undoing,omitempty"`
 }
 
 // Line is a line a command says, on its stream (StreamOut or StreamErr).
@@ -152,18 +156,10 @@ type Line struct {
 //     what it does; one another process runs is asked to cancel; a parked
 //     or interrupted one is undone by wispd, to watch.
 //   - RunAbandon: the Run as it ends, failed, undoing nothing.
-//   - RunMeet, with a RunCommand: Started, Following. wisp resume met the
-//     run, cut short, holding the task it resumes: wispd resumes it as
-//     its stored caller, with its stored environment, and the client
-//     follows it. The run's secret-named variables come from the
-//     command's environment only when its caller is the run's own, as
-//     RunResume's do; another caller's are left out. Its -v is the
-//     run's, as RunResume's is.
 const (
 	RunResume  = "resume"
 	RunCancel  = "cancel"
 	RunAbandon = "abandon"
-	RunMeet    = "meet"
 )
 
 // RunAction is the path of an action on the run id names, by its qid or

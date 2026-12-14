@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -46,6 +45,7 @@ type fakes struct {
 	rebuilt Rebuilt
 	started agent.Started
 	starts  []agent.ToStart // what Agents was given
+	setup   error           // what Setup returns
 }
 
 func (f *fakes) call(ctx context.Context, what string) error {
@@ -65,7 +65,12 @@ func (f *fakes) steps() steps {
 		Rebuild: func(ctx context.Context, _ Input) (Rebuilt, error) {
 			return f.rebuilt, f.call(ctx, "rebuild")
 		},
-		Setup: func(ctx context.Context, _ Input) error { return f.call(ctx, "setup") },
+		Setup: func(ctx context.Context, _ Input) error {
+			if err := f.call(ctx, "setup"); err != nil {
+				return err
+			}
+			return f.setup
+		},
 		Agents: func(ctx context.Context, starts []agent.ToStart) agent.Started {
 			_ = f.call(ctx, "agents")
 			f.mu.Lock()
@@ -178,7 +183,7 @@ func scope(q sqlite.Tx, a actor.Actor) (actor.Scope, error) {
 func (r *rig) resume(by actor.Actor, m made) (run.Run, error) {
 	r.t.Helper()
 	e := r.engine()
-	in := Input{TaskID: m.id, Task: m.name, Session: m.name}
+	in := Input{TaskID: m.id, Task: m.name}
 	got, err := e.Start(actor.With(context.Background(), by), run.Begin{
 		Workflow: Name, Plan: Plan(), LockKey: string(in.TaskID), TaskID: in.TaskID.Qid(), Task: in.Task, Input: in,
 	})
@@ -399,24 +404,41 @@ func TestTheAgentsAreNeverStartedTwice(t *testing.T) {
 	}
 }
 
-// A setup that fails to run again is a warning: the run goes on to the
-// agents.
-func TestASetupThatFailsIsAWarning(t *testing.T) {
+// A setup that fails to run again is the resume's error, as it was
+// before wispd ran resumes: the run completes, holding no lock, and its
+// result says why, with the error's code, for wisp resume to exit with.
+func TestASetupThatFailsIsTheResumesError(t *testing.T) {
 	r := newRig(t)
 	x := r.makeTask("X", "", "backend")
 	r.f.rebuilt = Rebuilt{Session: "X", Running: true}
-	r.fail = func(_, name string) error {
-		if name == "setup" {
-			return errors.New("no setup runs")
-		}
-		return nil
-	}
+	r.f.setup = errs.New(errs.Conflict, "no setup runs")
 
 	got, err := r.resume(asUser, x)
 	if err != nil || got.State != run.Completed {
 		t.Fatalf("resume = %v, state %s; want completed", err, got.State)
 	}
-	if !slices.Contains(r.f.called(), "agents as user") {
-		t.Errorf("steps called %q, want the agents started", r.f.called())
+	if want := (Result{Session: "X", Running: true, Error: "no setup runs", Code: string(errs.Conflict)}); !reflect.DeepEqual(r.resultOf(got), want) {
+		t.Errorf("result %+v, want %+v", r.resultOf(got), want)
+	}
+}
+
+// The agents step types a line into a pane only while it is the pane the
+// rebuild tagged: a tmux server that restarted since may give its %N to
+// another session's pane, which gets nothing, and the start's problem
+// says why.
+func TestAnAgentsLineGoesOnlyToItsOwnPane(t *testing.T) {
+	starts := []agent.ToStart{{TmuxPane: "%1", PaneID: "p1"}, {TmuxPane: "%2", PaneID: "p2"}}
+	tags := map[string]string{"%1": "p1", "%2": "someone-else"}
+	var sent []string
+	send := sendToItsPane(starts, func(tp string) (string, error) { return tags[tp], nil },
+		func(tp, line string) error { sent = append(sent, tp+" "+line); return nil })
+	if err := send("%1", "claude --resume a"); err != nil {
+		t.Errorf("send to its own pane: %v", err)
+	}
+	if err := send("%2", "claude --resume b"); err == nil || !strings.Contains(err.Error(), "%2") {
+		t.Errorf("send to a pane tagged otherwise = %v, want refused", err)
+	}
+	if want := []string{"%1 claude --resume a"}; !slices.Equal(sent, want) {
+		t.Errorf("sent %q, want %q", sent, want)
 	}
 }

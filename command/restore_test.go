@@ -2,10 +2,12 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -168,7 +170,7 @@ exec `+realTmux+` "$@"
 
 	resume := exec.Command(s.bin, "resume", "--no-attach", "feat")
 	resume.Dir = s.home
-	resume.Env = append(append([]string{}, s.env...), "PATH="+s.path("bin")+":"+os.Getenv("PATH"))
+	resume.Env = slices.Concat(s.env, []string{"PATH=" + s.path("bin") + ":" + os.Getenv("PATH")}, forbidStoreFor(resume.Args[1:]))
 	out, err := resume.CombinedOutput()
 	if err == nil {
 		t.Fatalf("the failed build went unreported:\n%s", out)
@@ -399,7 +401,7 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 
 	resume := exec.Command(s.bin, "resume", "--no-attach", "feat")
 	resume.Dir = s.home
-	resume.Env = append(append([]string{}, s.env...), "PATH="+s.path("bin")+":"+os.Getenv("PATH"))
+	resume.Env = slices.Concat(s.env, []string{"PATH=" + s.path("bin") + ":" + os.Getenv("PATH")}, forbidStoreFor(resume.Args[1:]))
 	if out, err := resume.CombinedOutput(); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
@@ -462,7 +464,7 @@ func TestRestoreFromASnapshotTakenBefore16(t *testing.T) {
 	b.startWispd() // resume runs below without s.wisp
 	resume := exec.Command(b.bin, "resume", "--no-attach", "feat")
 	resume.Dir = b.home
-	resume.Env = append(append([]string{}, b.env...), "PATH="+b.path("bin")+":"+os.Getenv("PATH"))
+	resume.Env = slices.Concat(b.env, []string{"PATH=" + b.path("bin") + ":" + os.Getenv("PATH")}, forbidStoreFor(resume.Args[1:]))
 	if out, err := resume.CombinedOutput(); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
@@ -550,5 +552,33 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 		if s.hasSession(name) {
 			t.Errorf("resume --all built %s, want no window made", name)
 		}
+	}
+}
+
+// A failed setup that can't be run again in a running session is wisp
+// resume's error, as before wispd ran resumes: it exits with it, and
+// says why.
+func TestAResumeWhoseSetupCantRunAgainFails(t *testing.T) {
+	s := newSandbox(t, "setup = [\"true\"]\n")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	st := s.store()
+	w, err := task.ResolveWorktree(st, "backend/feat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := setupruns.WindowName(w.RepoName, w.InTask)
+	_, _ = s.try(s.home, "tmux", "-L", s.sock, "kill-window", "-t", "=feat:"+window) // gone or never opened
+	failSetup(t, st, w)
+	noSetupRuns(t, st)
+	st.Close()
+
+	out, err := s.wisp(s.home, "resume", "feat", "--no-attach")
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() == 0 || !strings.Contains(out, "no setup runs") {
+		t.Errorf("wisp resume = %v, want it to fail saying no setup runs\n%s", err, out)
 	}
 }

@@ -70,8 +70,7 @@ func RunResume(args []string) error {
 // its end (watchCommand), with sigs as its signals, giving the run's
 // result. A run cut short that held the task is finished first: wispd
 // answers it to follow (Again), and once it has ended the task is asked
-// for again. Once its undo has ended it, cancelled or failed, this says
-// the resume goes on. A task to restore with nothing to run (NoRun)
+// for again (goOnAfter). A task to restore with nothing to run (NoRun)
 // gives nothing. stopped is set when a signal stopped it watching.
 func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs <-chan os.Signal) (got wire.Resumed, stopped bool, err error) {
 	met := map[string]bool{}
@@ -94,8 +93,8 @@ func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs 
 				return got, false, errs.New(errs.Internal, "run %s still holds %s", started.DisplayID, in.Ref)
 			}
 			met[started.ID] = true
-			if x, err := c.Run(ctx, readBudget, started.ID); err == nil && (x.State == "cancelled" || x.State == "failed") {
-				fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", x.Workflow, x.Task)
+			if err := goOnAfter(ctx, c, started, werr); err != nil {
+				return got, false, err
 			}
 			continue
 		}
@@ -118,12 +117,31 @@ func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs 
 	}
 }
 
+// goOnAfter is whether a resume goes on once the holder it followed,
+// started, has ended, as werr: completed, or once its undo (Undoing) has
+// ended it, cancelled or failed, saying so. A holder that parks again,
+// or ends any other way, is the resume's error, with its own reason.
+func goOnAfter(ctx context.Context, c *client.Client, started wire.Started, werr error) error {
+	x, err := c.Run(ctx, readBudget, started.ID)
+	switch {
+	case err != nil:
+		return fromWire(err)
+	case x.State == "completed":
+		return nil
+	case started.Undoing && (x.State == "cancelled" || x.State == "failed"):
+		fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", x.Workflow, x.Task)
+		return nil
+	case werr != nil:
+		return werr
+	}
+	return errs.New(errs.Internal, "the %s of %s (run %s) didn't finish: it is %s; wisp workflow show %s", x.Workflow, x.Task, x.DisplayID, x.State, x.DisplayID)
+}
+
 // resumeAll is `wisp resume --all`: wispd's plan, then each task in it
 // restored in a run of its own (resumeTask), then a summary of them all,
 // and the most recently active session it restored attached to, unless
-// noAttach. A task that fails is skipped, with why; one whose session was
-// built but went wrong along the way is a problem. A signal finishes the
-// task in hand, and stops.
+// noAttach (summary.add). A signal finishes the task in hand, and, with
+// tasks left, stops, saying what it restored.
 func resumeAll(ctx context.Context, c *client.Client, sigs <-chan os.Signal, noAttach bool) error {
 	// One relay for the whole restore: a signal goes to the run in hand
 	// (watchCommand), and ends the restore once that run is done with.
@@ -154,33 +172,17 @@ func resumeAll(ctx context.Context, c *client.Client, sigs <-chan os.Signal, noA
 		return nil
 	}
 	first := ""
-	for _, t := range plan.Tasks {
+	for i, t := range plan.Tasks {
 		if signalled.Load() {
-			return resumeStopped()
+			return resumeStopped(sum)
 		}
 		got, _, err := resumeTask(ctx, c, wire.ResumeTask{RunCommand: runCommand(), TaskRef: wire.TaskRef{Ref: t.Task}, Restore: true}, toRun)
-		if signalled.Load() {
-			return resumeStopped()
-		}
-		switch {
-		case err != nil:
-			if e, ok := errors.AsType[*errs.Error](err); !ok || !e.Quiet {
-				sum.skipped = append(sum.skipped, restore.SkipLine(t.Task, err))
-			}
-			continue
-		case got.Error != "" && !got.Running:
-			sum.skipped = append(sum.skipped, t.Task+": "+got.Error)
-		case got.Error != "":
-			sum.sessions++
-			sum.problems = append(sum.problems, t.Task+": "+got.Error)
-		case got.Built:
-			sum.sessions++
-		}
-		sum.resumed += got.Resumed
-		sum.fresh = append(sum.fresh, got.Fresh...)
-		sum.problems = append(sum.problems, got.Problems...)
-		if first == "" && got.Built && got.Running {
+		sum.add(t.Task, got, err)
+		if first == "" && err == nil && got.Built && got.Running {
 			first = got.Session
+		}
+		if signalled.Load() && i < len(plan.Tasks)-1 {
+			return resumeStopped(sum)
 		}
 	}
 	fmt.Println("wisp:", sum)
@@ -193,9 +195,34 @@ func resumeAll(ctx context.Context, c *client.Client, sigs <-chan os.Signal, noA
 	return nil
 }
 
-// resumeStopped says wisp resume --all stopped, on a Ctrl-C, hang-up or
-// shutdown, and is its error: the tasks left wait for the next run.
-func resumeStopped() error {
+// add counts what restoring task did: got, or err. A task that fails is
+// skipped, with why, unless the error was said already (quiet); one
+// whose session was built but went wrong along the way is a problem.
+func (s *summary) add(task string, got wire.Resumed, err error) {
+	switch {
+	case err != nil:
+		if e, ok := errors.AsType[*errs.Error](err); !ok || !e.Quiet {
+			s.skipped = append(s.skipped, restore.SkipLine(task, err))
+		}
+		return
+	case got.Error != "" && !got.Running:
+		s.skipped = append(s.skipped, task+": "+got.Error)
+	case got.Error != "":
+		s.sessions++
+		s.problems = append(s.problems, task+": "+got.Error)
+	case got.Built:
+		s.sessions++
+	}
+	s.resumed += got.Resumed
+	s.fresh = append(s.fresh, got.Fresh...)
+	s.problems = append(s.problems, got.Problems...)
+}
+
+// resumeStopped says what wisp resume --all restored (sum), and that it
+// stopped, on a Ctrl-C, hang-up or shutdown, with tasks left; it is its
+// error: those tasks wait for the next run.
+func resumeStopped(sum summary) error {
+	fmt.Println("wisp:", sum)
 	fmt.Fprintln(os.Stderr, "wisp: stopped; run wisp resume --all again to restore the rest")
 	return errs.Quiet(errs.Internal)
 }

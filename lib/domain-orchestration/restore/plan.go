@@ -15,7 +15,6 @@ import (
 	"wisp/lib/domain-session/snapshot"
 	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -112,7 +111,7 @@ func Restorable(st *sqlite.Store) (map[qid.Qid]snapshot.Snapshot, map[string][]*
 	for _, s := range sessions {
 		snap, ok := saved[s.ID]
 		listed := byTask[task.ID(s.ID)]
-		if !ok || s.Stopped || snap.Server != lastDead || len(listed) == 0 || task.Archived(rows(listed)) {
+		if !ok || s.Stopped || snap.Server != lastDead || len(listed) == 0 || task.Archived(resume.WorktreeRows(listed)) {
 			continue
 		}
 		w := listed[0] // any of them: they share the task's session name
@@ -138,13 +137,4 @@ func SkipLine(name string, err error) string {
 		return err.Error()
 	}
 	return name + ": " + err.Error()
-}
-
-// rows is each worktree's own record, as task.Archived takes it.
-func rows(ws []*task.Worktree) []worktree.Worktree {
-	out := make([]worktree.Worktree, len(ws))
-	for i, w := range ws {
-		out[i] = w.WorktreeRow()
-	}
-	return out
 }

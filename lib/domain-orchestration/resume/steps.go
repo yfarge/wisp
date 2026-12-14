@@ -8,6 +8,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-setup/runs"
@@ -119,9 +120,33 @@ func (d Deps) steps() steps {
 			return nil
 		},
 		// Agents starts the agents a few at a time (agent.Starts), each
-		// one resumed watched (Watch).
+		// one resumed watched (Watch), each line typed only into the pane
+		// the rebuild tagged (sendToItsPane).
 		Agents: func(ctx context.Context, starts []agent.ToStart) agent.Started {
-			return agent.Starts(ctx, starts, d.Exe, tmux.SendLine, d.Watch.For(ctx))
+			send := sendToItsPane(starts, func(tp string) (string, error) { return tmux.DisplayMessage(tp, "#{"+pane.Tag+"}") }, tmux.SendLine)
+			return agent.Starts(ctx, starts, d.Exe, send, d.Watch.For(ctx))
 		},
+	}
+}
+
+// sendToItsPane is send for starts, the agents a rebuild gave: a line
+// goes to a pane only while its tag (tagOf) is the start's pane id. The
+// %N ids are the rebuild's output, so a tmux server that restarted before
+// a resumed run's agents step may have given one to another session's
+// pane, which must not get the line: that start fails, and says why.
+func sendToItsPane(starts []agent.ToStart, tagOf func(tmuxPane string) (string, error), send func(tmuxPane, line string) error) func(string, string) error {
+	ids := map[string]string{}
+	for _, s := range starts {
+		ids[s.TmuxPane] = s.PaneID
+	}
+	return func(tmuxPane, line string) error {
+		tag, err := tagOf(tmuxPane)
+		if err != nil {
+			return err
+		}
+		if want := ids[tmuxPane]; want == "" || tag != want {
+			return errs.New(errs.Conflict, "pane %s is no longer the one wisp rebuilt", tmuxPane)
+		}
+		return send(tmuxPane, line)
 	}
 }

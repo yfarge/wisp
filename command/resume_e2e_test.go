@@ -10,6 +10,7 @@ import (
 	domainconv "wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 )
 
@@ -46,8 +47,8 @@ func (s *sandbox) lost(names ...string) {
 
 // A Ctrl-C while wisp resume --all restores its first task finishes that
 // task, as a Ctrl-C of wisp resume does: its first step is its point of
-// no return. The restore stops there, and the next wisp resume --all
-// restores only the task left.
+// no return. The restore stops there, saying what it restored, and the
+// next wisp resume --all restores only the task left.
 func TestCtrlCDuringResumeAllStopsAfterTheCurrentTask(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.sock)
@@ -62,6 +63,9 @@ func TestCtrlCDuringResumeAllStopsAfterTheCurrentTask(t *testing.T) {
 
 	if code != 1 || !strings.Contains(out, "wisp: stopped; run wisp resume --all again to restore the rest") {
 		t.Errorf("exit %d, want 1 saying it stopped:\n%s", code, out)
+	}
+	if !strings.Contains(out, "wisp: 1 session, 0 agents resumed") {
+		t.Errorf("it said:\n%s\nwant what it restored, feat, before it stopped", out)
 	}
 	if !s.hasSession("feat") || s.hasSession("other") {
 		t.Errorf("feat restored %v, other %v; want feat alone:\n%s", s.hasSession("feat"), s.hasSession("other"), out)
@@ -155,5 +159,58 @@ func TestAResumedAgentIsWatchedByWispd(t *testing.T) {
 	}
 	if got := s.query("SELECT restore_state FROM agent WHERE pane_id = '" + string(p) + "' ORDER BY started_at DESC LIMIT 1"); got != "failed" {
 		t.Errorf("the agent's restore is %q, want failed", got)
+	}
+}
+
+// Two tasks' panes on one conversation: wisp resume --all restores each
+// task in a run of its own, most recently active first, so the pane of
+// the task restored first resumes it, and is live by the next task's
+// turn; the later task's pane starts fresh, though you used it last
+// (Decision 40, ruled as F6's consequence).
+func TestResumeAllGivesASharedConversationToTheTaskRestoredFirst(t *testing.T) {
+	s := newSandbox(t, "[restore]\nallow = [\"fakeagent\"]\n")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	s.write("bin/fakeagent", "#!/bin/sh\necho \"${2:-fresh} $(basename \"$(dirname \"$PWD\")\")\" >> "+s.path("argv")+"\nexec sleep 600\n")
+	if err := os.Chmod(s.path("bin/fakeagent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.lost("a", "b") // a is the most recently active
+	st := s.store()
+	for i, name := range []string{"a", "b"} {
+		w, err := task.ResolveWorktree(st, "backend/"+name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := pane.ID(fakePane(uint64(i + 1)))
+		if err := pane.Register(st, pane.Pane{ID: p, SessionID: w.TaskID.Qid()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := agent.Start(st, p, w.TaskID.Qid(), "fakeagent", agent.SourceStartup, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.SetResume(st, p, agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "c"}, Cwd: w.Path}); err != nil {
+			t.Fatal(err)
+		}
+		if err := domainconv.New(st, p, agent.Info{SessionID: "c"}); err != nil {
+			t.Fatal(err)
+		}
+		// b's pane is used after a's: you used it last.
+		if _, err := status.Set(st, status.Change{PaneID: p, Status: status.Working, Source: status.SourceHook}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond) // distinct times: the second is used last
+	}
+	st.Close()
+
+	out, err := s.wisp(s.home, "resume", "--all", "--no-attach")
+	if err != nil {
+		t.Fatalf("wisp resume --all: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "2 sessions, 1 agent resumed, 1 started fresh") || !strings.Contains(out, "another pane has its conversation") {
+		t.Errorf("resume --all said:\n%s\nwant one resumed, one fresh as another pane has its conversation", out)
+	}
+	s.waitFor("both agents to start", func() bool { return strings.Count(s.argv(), "\n") == 2 })
+	if got := s.argv(); !strings.Contains(got, "c a\n") || !strings.Contains(got, "fresh b\n") {
+		t.Errorf("the agents ran %q, want a's resuming c and b's fresh", got)
 	}
 }

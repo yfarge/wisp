@@ -32,16 +32,37 @@ type Host struct {
 	Watch    agent.Watcher
 }
 
-// Watcher watches each agent a workflow resumed in a goroutine of its
-// own, which wg counts, until life ends: wispd stopping forgets the
-// watch. One whose resume failed (claude.WatchResumed) is marked failed,
-// and its pane starts fresh (agent.ResumeFailed), with the environment of
-// the run that started it. What fails is logged.
-func Watcher(life context.Context, wg *sync.WaitGroup, st *sqlite.Store, exe string, logf func(format string, args ...any)) agent.Watcher {
+// Watches are wispd's watches of the agents its workflows resumed, each
+// in a goroutine of its own, until Stop: wispd stopping forgets them.
+type Watches struct {
+	mu      sync.Mutex
+	stopped bool
+	wg      sync.WaitGroup
+	life    context.Context
+	end     context.CancelFunc
+}
+
+// NewWatches gives the watches of a wispd whose life is ctx.
+func NewWatches(ctx context.Context) *Watches {
+	life, end := context.WithCancel(ctx)
+	return &Watches{life: life, end: end}
+}
+
+// Watcher watches each agent a workflow resumed (agent.Watcher). One
+// whose resume failed (claude.WatchResumed) is marked failed, and its
+// pane starts fresh (agent.ResumeFailed), with the environment of the run
+// that started it. What fails is logged. Once Stop has begun it starts
+// none: a run's agents step may outlive wispd's release of its runs.
+func (w *Watches) Watcher(st *sqlite.Store, exe string, logf func(format string, args ...any)) agent.Watcher {
 	return func(ctx context.Context, s agent.ToStart) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.stopped {
+			return
+		}
 		wctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		stop := context.AfterFunc(life, cancel)
-		wg.Go(func() {
+		stop := context.AfterFunc(w.life, cancel)
+		w.wg.Go(func() {
 			defer cancel()
 			defer stop()
 			if !claude.WatchResumed(wctx, s.TmuxPane) || wctx.Err() != nil {
@@ -52,6 +73,16 @@ func Watcher(life context.Context, wg *sync.WaitGroup, st *sqlite.Store, exe str
 			}
 		})
 	}
+}
+
+// Stop ends every watch, and waits for each to return; a watch asked for
+// after starts nothing. wispd stops them before its store closes.
+func (w *Watches) Stop() {
+	w.mu.Lock()
+	w.stopped = true
+	w.mu.Unlock()
+	w.end()
+	w.wg.Wait()
 }
 
 // Workflows is the registry of the workflows wispd runs over st, under

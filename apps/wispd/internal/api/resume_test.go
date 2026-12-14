@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,4 +192,250 @@ func TestACompletedRunIsReadWithItsResult(t *testing.T) {
 	if err := d.get(t, d.home, wire.PathRun+qidtest.ID[qid.Run](57).DisplayID(), &other); err != nil || other.Result != nil {
 		t.Errorf("a remove's result = %s (%v), want none", other.Result, err)
 	}
+}
+
+// subTaskOf records the task name, with backend, as a sub task of
+// parent, its folder beside parent's in the tasks folder.
+func subTaskOf(t *testing.T, st *sqlite.Store, name, parent string) {
+	t.Helper()
+	p, err := task.FindTask(st, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(filepath.Dir(p.Folder), name)
+	w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(folder, "backend"), CreatedAt: now.Add(-time.Hour)}
+	tasktest.MustAdd(t, st, w, folder)
+	if err := os.MkdirAll(w.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE task SET parent_id = ? WHERE id = ?", string(p.ID), string(w.TaskID)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// resumeAndFollow posts wisp resume ref as c, from env, and watches the
+// holder it answers to its end, completed.
+func resumeAndFollow(t *testing.T, d daemon, c *client.Client, ref string, env ...string) wire.Started {
+	t.Helper()
+	var started wire.Started
+	if err := post(c, wire.PathResumeTask, resumeOf(ref, env...), &started); err != nil {
+		t.Fatalf("resume %s: %v", ref, err)
+	}
+	if !started.Following || !started.Again {
+		t.Errorf("resume %s answered %+v, want its holder to follow, again", ref, started)
+	}
+	if _, _, us := d.watch(t, started.ID); func() string { s, _ := lastOf(us); return s }() != "completed" {
+		t.Errorf("the holder of %s's watch = %+v, want it completed", ref, us)
+	}
+	return started
+}
+
+// The holder a resume finishes runs as its stored caller, whoever asks:
+// an agent that may resume the task finishes the user's run as the user.
+// One that may not resume the task is refused, and the run stays.
+func TestAResumeFinishesTheHolderAsItsStoredCaller(t *testing.T) {
+	var who actor.Actor
+	var feat, other func(daemon) *client.Client
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testWho(&who)} }, func(st *sqlite.Store) {
+		feat, other = agentOf(t, st, "feat-x", 7), agentOf(t, st, "other", 8)
+		subTaskOf(t, st, "sub", "feat-x")
+		cutShortOn(t, st, 61, "test/who", "sub", actor.Actor{Kind: actor.User})
+	})
+	id := qidtest.ID[qid.Run](61)
+	err := post(other(d), wire.PathResumeTask, resumeOf("sub"), nil)
+	var we *wire.Error
+	const refusal = "agents can't resume a task: it restarts every agent in the task; ask the user"
+	if !errors.As(err, &we) || we.Code != string(errs.RefusedForAgent) || we.Message != refusal {
+		t.Errorf("another task's agent's resume = %v, want %q", err, refusal)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+id.DisplayID(), &got); err != nil || got.State != "interrupted" {
+		t.Fatalf("after the refusal the run is %+v (%v), want it interrupted still", got, err)
+	}
+	if s := resumeAndFollow(t, d, feat(d), "sub"); s.ID != string(id.Qid()) {
+		t.Errorf("the agent's resume follows %s, want run 61", s.DisplayID)
+	}
+	if who.Kind != actor.User {
+		t.Errorf("the holder ran as %+v, want its stored caller, the user", who)
+	}
+}
+
+// The holder gets the resumer's secret-named variables only when the
+// resumer is its stored caller, as wisp workflow resume gives them: an
+// agent's own run on its sub task; not the user's run there.
+func TestAnAgentsResumeFillsSecretsOnlyForItsOwnRun(t *testing.T) {
+	saw := &sawEnv{runs: map[string]string{}}
+	var feat func(daemon) *client.Client
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testEnv(saw)} }, func(st *sqlite.Store) {
+		feat = agentOf(t, st, "feat-x", 7)
+		x, err := task.FindTask(st, "feat-x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		subTaskOf(t, st, "mine", "feat-x")
+		subTaskOf(t, st, "users", "feat-x")
+		cutShortOn(t, st, 62, "test/env", "mine", actor.Actor{Kind: actor.Agent, Task: "feat-x", TaskID: string(x.ID)})
+		cutShortOn(t, st, 63, "test/env", "users", actor.Actor{Kind: actor.User})
+	})
+	resumeAndFollow(t, d, feat(d), "mine", "X_TOKEN=resumer", "X_PLAIN=resumer")
+	resumeAndFollow(t, d, feat(d), "users", "X_TOKEN=resumer", "X_PLAIN=resumer")
+	for task, want := range map[string]string{"mine": "token=resumer plain=stored", "users": "token= plain=stored"} {
+		if got := saw.of(`"` + task + `"`); got != want {
+			t.Errorf("the run on %s saw %q, want %q", task, got, want)
+		}
+	}
+}
+
+// An agent's resume of its own task is refused before its holder is
+// touched: the run stays as it is.
+func TestAnAgentsResumeOfItsOwnTaskLeavesItsHolder(t *testing.T) {
+	var who actor.Actor
+	var feat func(daemon) *client.Client
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testWho(&who)} }, func(st *sqlite.Store) {
+		feat = agentOf(t, st, "feat-x", 7)
+		cutShortOn(t, st, 64, "test/who", "feat-x", actor.Actor{Kind: actor.User})
+	})
+	err := post(feat(d), wire.PathResumeTask, resumeOf("feat-x"), nil)
+	var we *wire.Error
+	if !errors.As(err, &we) || we.Code != string(errs.RefusedForAgent) {
+		t.Errorf("the agent's resume of its own task = %v, want refused", err)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+qidtest.ID[qid.Run](64).DisplayID(), &got); err != nil || got.State != "interrupted" {
+		t.Errorf("the run is %+v (%v), want it interrupted still", got, err)
+	}
+}
+
+// A holder of a workflow or version wispd doesn't run, as a newer
+// build's after a rollback, is a conflict that says so, and stays.
+func TestAResumeMeetingAHolderWispdDoesntRunIsAConflict(t *testing.T) {
+	d := fixture(t, func(st *sqlite.Store) {
+		cutShortOn(t, st, 65, "remove", "feat-x", actor.Actor{Kind: actor.User})
+		if _, err := st.DB.Exec("UPDATE workflow_run SET version = 2"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	err := post(d.client(d.home, "", ""), wire.PathResumeTask, resumeOf("feat-x"), nil)
+	var we *wire.Error
+	if !errors.As(err, &we) || we.Code != string(errs.Conflict) || we.Message != "wispd doesn't run remove v2" {
+		t.Errorf("resume = %v, want the conflict", err)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+qidtest.ID[qid.Run](65).DisplayID(), &got); err != nil || got.State != "interrupted" {
+		t.Errorf("the run is %+v (%v), want it interrupted still", got, err)
+	}
+}
+
+// The holder is answered to follow while it runs on: its end waits for
+// the answer, and the watch gives it after.
+func TestAResumeIsAnsweredBeforeItsHolderEnds(t *testing.T) {
+	gate := make(chan struct{})
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testGated(gate)} }, func(st *sqlite.Store) {
+		cutShortOn(t, st, 66, "test/gated", "feat-x", actor.Actor{Kind: actor.User})
+	})
+	id := qidtest.ID[qid.Run](66)
+	var started wire.Started
+	if err := post(d.client(d.home, "", ""), wire.PathResumeTask, resumeOf("feat-x"), &started); err != nil || !started.Following {
+		close(gate)
+		t.Fatalf("resume = %+v, %v; want its holder followed", started, err)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+id.DisplayID(), &got); err != nil || !got.EndedAt.IsZero() || got.Activities[0].State != "started" {
+		t.Errorf("once the resume answered the holder is %+v (%v), want it at one still", got, err)
+	}
+	close(gate)
+	if _, _, us := d.watch(t, started.ID); func() string { s, _ := lastOf(us); return s }() != "completed" {
+		t.Errorf("the watch = %+v, want the holder completed", us)
+	}
+}
+
+// A holder that ends at once is still followed, never busy.
+func TestAResumeOfAHolderThatEndsAtOnceFollowsIt(t *testing.T) {
+	names := []string{"feat-x", "other"}
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testOne()} }, func(st *sqlite.Store) {
+		for i := range 8 {
+			name := fmt.Sprintf("t%d", i)
+			subTaskOf(t, st, name, "feat-x")
+			cutShortOn(t, st, uint64(70+i), "test/one", name, actor.Actor{Kind: actor.User})
+			names = append(names, name)
+		}
+	})
+	for _, name := range names[2:] {
+		var started wire.Started
+		if err := post(d.client(d.home, "", ""), wire.PathResumeTask, resumeOf(name), &started); err != nil || !started.Following || !started.Again {
+			t.Fatalf("resume %s = %+v, %v; want its holder followed", name, started, err)
+		}
+	}
+}
+
+// A holder met while it was undone says so (Undoing), for the client
+// to go on once the undo ended it; one met going forward doesn't.
+func TestAResumeSaysWhetherItsHolderWasUndoing(t *testing.T) {
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testOne()} }, func(st *sqlite.Store) {
+		cutShortOn(t, st, 67, "test/one", "other", actor.Actor{Kind: actor.User})
+		x, err := task.FindTask(st, "feat-x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := runAt(68, run.Undoing, run.Owner{PID: 200, Started: "Sat Dec 12 08:00:00 2026"})
+		r.Workflow, r.TaskID, r.Task, r.Error, r.Undo = "test/one", x.ID.Qid(), "feat-x", "it failed", true
+		r.Activities[0].Name, r.Activities[0].Kind, r.Activities[0].State = "one", activity.Checked, activity.Done
+		if err := run.Insert(st.DB, r); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for ref, undoing := range map[string]bool{"other": false, "feat-x": true} {
+		var started wire.Started
+		if err := post(d.client(d.home, "", ""), wire.PathResumeTask, resumeOf(ref), &started); err != nil || started.Undoing != undoing {
+			t.Errorf("resume %s = %+v, %v; want Undoing %v", ref, started, err, undoing)
+		}
+		d.watch(t, started.ID)
+	}
+}
+
+// A resume whose checks overran the start's budget starts nothing, its
+// holder included: the run cut short stays as it was, for the next
+// resume to finish.
+func TestAResumeWhoseChecksTakeTooLongLeavesItsHolder(t *testing.T) {
+	var who actor.Actor
+	d := fixtureWith(t, func(o *wispd.Options) {
+		o.Workflows, o.StartWithin = []run.Workflow{testWho(&who)}, time.Nanosecond
+	}, func(st *sqlite.Store) {
+		cutShortOn(t, st, 69, "test/who", "feat-x", actor.Actor{Kind: actor.User})
+	})
+	err := post(d.client(d.home, "", ""), wire.PathResumeTask, resumeOf("feat-x"), nil)
+	if err == nil || !strings.Contains(err.Error(), "started nothing") {
+		t.Errorf("resume = %v, want it to start nothing", err)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+qidtest.ID[qid.Run](69).DisplayID(), &got); err != nil || got.State != "interrupted" {
+		t.Errorf("the holder is %+v (%v), want it interrupted still", got, err)
+	}
+}
+
+// A task wisp resume --all restores says no config warning: its plan said
+// them. So too when the task's holder is finished first.
+func TestATaskToRestoreSaysNoConfigWarning(t *testing.T) {
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testOne()} }, func(st *sqlite.Store) {
+		cutShortOn(t, st, 80, "test/one", "feat-x", actor.Actor{Kind: actor.User})
+	})
+	cfg := filepath.Join(d.home, ".config", "wisp", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("bogus = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in := resumeOf("feat-x")
+	in.Restore = true
+	var started wire.Started
+	if err := post(d.client(d.home, "", ""), wire.PathResumeTask, in, &started); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range started.Lines {
+		if strings.Contains(l.Text, "bogus") {
+			t.Errorf("the restore said %q, want no config warning", l.Text)
+		}
+	}
+	d.watch(t, started.ID)
 }

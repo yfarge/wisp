@@ -120,7 +120,7 @@
 // stops to restart, never a run's own lines, and wisp workflow show reads
 // each activity's state and error from the store.
 //
-// POST /v1/runs/{id}/resume, cancel, abandon and meet act on a run of a
+// POST /v1/runs/{id}/resume, cancel and abandon act on a run of a
 // workflow wispd runs, each checked as the caller (workflow/resume,
 // workflow/cancel; workflow/abandon, the user's alone, whatever the run),
 // each taking a wire.RunCommand: the caller's environment and -v. resume
@@ -133,16 +133,7 @@
 // restart, is asked to cancel, and its owner or the next wispd undoes it;
 // a parked or interrupted run is undone in an execution of its own, to
 // watch. abandon ends a run past its pivot failed, undoing
-// nothing, and answers it as it ends. meet, checked as task/resume on the
-// run's task, is the meet wisp resume's start does itself (POST
-// /v1/tasks/resume), by the run's id: it resumes an interrupted run that
-// holds the task as resume does, as its stored caller with its stored
-// environment, whoever asks, and answers wire.Started with Following, to
-// watch, once wispd's execution has claimed the run; the meeter's
-// secret-named variables are added only when it is the run's own caller
-// (the user of the user's run, an agent of a run an agent of its task
-// started); a parked run is its *run.ParkedError, and one another
-// process runs is busy. A run of a workflow or version wispd
+// nothing, and answers it as it ends. A run of a workflow or version wispd
 // doesn't run, as a newer build's once an older one is installed again,
 // is a conflict (wispd doesn't run <workflow> v<n>). Every workflow runs
 // in wispd: no wisp command runs one itself.
@@ -244,19 +235,26 @@
 // and plan as the caller in the Wisp-Cwd folder (resume.Prepare), and the
 // run started with the request's environment, its pivot its first
 // activity, so a cancel finishes it. A run cut short that holds the task
-// is finished first, as meet does, the caller's secret-named variables
-// added only when it is the run's own: the answer is that run, Following
-// and Again, with the line `wisp: finishing the <workflow> of <task> that
-// was cut short (run <id>)`, or for one being undone `wisp: finishing the
-// undo of the <workflow> of <task> first (run <id>)`, and the client
-// follows it, then posts again. GET /v1/restore is wisp resume --all's
+// is finished first, once the start is in time (startTask's plan.Meet,
+// meet): checked as task/resume on its task, resumed as its stored
+// caller with its stored environment, whoever asks, the caller's
+// secret-named variables added only when it is the run's own (the user of
+// the user's run, an agent of a run an agent of its task started); a
+// parked one is its *run.ParkedError, and one another process runs is
+// busy. The answer is that run, Following and Again (Undoing when it was
+// being undone), with the line `wisp: finishing the <workflow> of <task>
+// that was cut short (run <id>)`, or `wisp: finishing the undo of the
+// <workflow> of <task> first (run <id>)`, once wispd's execution has
+// claimed it; the client follows it, then posts again, or ends with the
+// run's own error when it parks or fails going forward. GET /v1/restore is wisp resume --all's
 // plan (restore.PlanOf, wire.RestorePlan), the user's alone; the client
 // posts each task in it with Restore set, one run each, and a task
 // archived since, or whose session runs by now, has no run (NoRun). GET
 // /v1/runs/{id} of a completed resume carries its result (wire.Resumed,
 // run.Workflow.Result). wispd watches each agent a run resumed
 // (claude.WatchResumed): one whose resume failed is marked failed and
-// started fresh in its pane (agent.ResumeFailed).
+// started fresh in its pane (agent.ResumeFailed); a watch asked for once
+// wispd has begun to stop starts nothing (compose.Watches).
 //
 // wisp about, wisp done and wisp title run no workflow: each asks one
 // request and says the lines wispd answers (wire.Said), the config's

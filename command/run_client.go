@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -100,6 +101,8 @@ func runThroughWispd(ctx context.Context, c *client.Client, path string, in any)
 // cancelled: any signal stops watching, saying nothing. stopped is set
 // when a signal stopped it watching: the run goes on.
 func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-chan os.Signal, stdout, stderr io.Writer) (stopped bool, err error) {
+	var asking sync.WaitGroup
+	defer asking.Wait() // after the cancel below: what askToCancel says is said
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
@@ -129,7 +132,7 @@ func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-
 				return true, errs.Quiet(errs.Internal)
 			}
 			if interrupts++; interrupts == 1 {
-				go askToCancel(ctx, c, s, stderr)
+				asking.Go(func() { askToCancel(ctx, c, s, stderr) })
 				continue
 			}
 			cancel()
@@ -143,7 +146,8 @@ func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-
 // no return, or undoing already) says nothing when an engine runs the
 // run: it says it on the run's stream. A run past its pivot that no
 // process runs now, as one wispd released (interrupted), has no engine to
-// say it, so this says it finishes. A wispd that doesn't answer, as while it restarts, is asked
+// say it, so this says it finishes, even once a second Ctrl-C has ended
+// ctx: watchCommand waits for it. A wispd that doesn't answer, as while it restarts, is asked
 // again every 200 ms until it does or ctx ends, so the Ctrl-C isn't lost:
 // the next wispd, resuming the run, cancels it. Any other failure is said
 // on stderr.
@@ -152,7 +156,8 @@ func askToCancel(ctx context.Context, c *client.Client, s wire.Started, stderr i
 		err := fromWire(c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(s.ID, wire.RunCancel), runCommand(), nil))
 		switch {
 		case errs.CodeOf(err) == errs.Conflict:
-			if got, rerr := c.Run(ctx, readBudget, s.ID); rerr == nil && got.State == "interrupted" && !got.Undoing {
+			// A second Ctrl-C ends ctx; the read is answered all the same.
+			if got, rerr := c.Run(context.WithoutCancel(ctx), readBudget, s.ID); rerr == nil && got.State == "interrupted" && !got.Undoing {
 				fmt.Fprintln(stderr, "wisp: past the point of no return; finishing")
 			}
 			return

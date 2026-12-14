@@ -15,9 +15,6 @@ import (
 	"wisp/lib/gateway/tmux"
 )
 
-// Usage is wisp resume's usage line.
-const Usage = "usage: wisp resume <task> [--no-attach]\n       wisp resume --all [--no-attach]"
-
 // Request is a wisp resume as its caller asked for it: the task to
 // resume, "" for the one the caller's folder, or else its tmux session,
 // is in. Restore is a task wisp resume --all restores, which its plan
@@ -58,13 +55,13 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 		return Prepared{}, errs.New(errs.NotFound, "the worktree of %s no longer exists", gone)
 	}
 	name := sessionOf(t.Members[0])
-	if req.Restore && (task.Archived(rows(t.Members)) || tmux.SessionExists(name)) {
+	if req.Restore && (task.Archived(WorktreeRows(t.Members)) || tmux.SessionExists(name)) {
 		return Prepared{NoRun: true}, nil
 	}
 	if err := run.Held(st.DB, id.Qid()); err != nil {
 		return Prepared{}, err
 	}
-	in := Input{TaskID: id, Task: t.Task.Name, Session: name}
+	in := Input{TaskID: id, Task: t.Task.Name}
 	return Prepared{
 		Begin:  run.Begin{Workflow: Name, Plan: Plan(), LockKey: string(id), TaskID: id.Qid(), Task: in.Task, Input: in},
 		Attach: name,
@@ -91,8 +88,8 @@ func GoneWorktrees(members []*task.Worktree) string {
 	return strings.Join(gone, ", ")
 }
 
-// rows is each worktree's own record, as task.Archived takes it.
-func rows(ws []*task.Worktree) []worktree.Worktree {
+// WorktreeRows is each worktree's own record, as task.Archived takes it.
+func WorktreeRows(ws []*task.Worktree) []worktree.Worktree {
 	out := make([]worktree.Worktree, len(ws))
 	for i, w := range ws {
 		out[i] = w.WorktreeRow()

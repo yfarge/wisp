@@ -3,6 +3,7 @@ package resume
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	taskconfig "wisp/lib/domain-task/config"
+	"wisp/lib/gateway/tmux"
 )
 
 // prepare is Prepare of ref as by, from the rig's root.
@@ -48,7 +50,7 @@ func TestPreparePlansTheResume(t *testing.T) {
 	if b.Workflow != Name || b.LockKey != string(x.id) || b.TaskID != x.id.Qid() || b.Task != "X" || got.Attach != "X" || got.NoRun {
 		t.Errorf("Prepare = %+v, want a resume of X, locking it, attaching to X", got)
 	}
-	if in, ok := b.Input.(Input); !ok || in != (Input{TaskID: x.id, Task: "X", Session: "X"}) {
+	if in, ok := b.Input.(Input); !ok || in != (Input{TaskID: x.id, Task: "X"}) {
 		t.Errorf("the run's input = %+v, want X's", b.Input)
 	}
 }
@@ -109,5 +111,37 @@ func TestPrepareRefusesAnAgentOutsideItsScope(t *testing.T) {
 	agentOf := actor.Actor{Kind: actor.Agent, Task: "mine", TaskID: string(mine.id)}
 	if _, err := r.prepare(agentOf, Request{Ref: "other"}); errs.CodeOf(err) != errs.RefusedForAgent {
 		t.Errorf("the agent's Prepare of other = %v, want refused", err)
+	}
+}
+
+// wisp resume --all asks for each task its plan found: one whose session
+// runs by its turn, as another wisp resume brought it back meanwhile, has
+// nothing to run. wisp resume of it still resumes it, a running session
+// included.
+func TestPrepareOfATaskToRestoreWhoseSessionRunsByItsTurnRunsNothing(t *testing.T) {
+	r := newRig(t)
+	x := r.makeTask("X", "", "backend")
+	label := fmt.Sprintf("wisp-resume-%d-%s", os.Getpid(), t.Name())
+	t.Setenv("WISP_TMUX_SOCKET", label)
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		dir = "/tmp"
+	}
+	t.Cleanup(func() {
+		if err := tmux.KillServer(); err != nil && !errors.Is(err, tmux.ErrNoServer) {
+			t.Errorf("ending the test's tmux server: %v", err)
+		}
+		_ = os.Remove(filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), label))
+	})
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "X", Window: "agent", Dir: filepath.Join(r.tasks, "X"), ID: string(x.id)}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.prepare(asUser, Request{Ref: "X", Restore: true})
+	if err != nil || !got.NoRun {
+		t.Errorf("Prepare = %+v, %v; want nothing to run", got, err)
+	}
+	if got, err := r.prepare(asUser, Request{Ref: "X"}); err != nil || got.NoRun {
+		t.Errorf("wisp resume X = %+v, %v; want it resumed", got, err)
 	}
 }

@@ -25,13 +25,12 @@ const (
 	Version = 1
 )
 
-// Input is the task a resume brings back: its id, its name, and the name
-// of its session as Prepare found it: the one tagged with its id, else
-// the task's. Every step reads it from the run (activity.Call.Input).
+// Input is the task a resume brings back: its id and its name. Every
+// step reads it from the run (activity.Call.Input), and finds the task's
+// session again by its id.
 type Input struct {
-	TaskID  task.ID `json:"task_id"`
-	Task    string  `json:"task"`
-	Session string  `json:"session"`
+	TaskID task.ID `json:"task_id"`
+	Task   string  `json:"task"`
 }
 
 // Rebuilt is what the rebuild step did: the session it found or built;
@@ -207,7 +206,12 @@ func archivedIn(tx sqlite.Tx, id task.ID) (bool, error) {
 // (steps.Rebuild), and records task_resumed when it built it, unless
 // unarchive did. A build that fails is in its output, not its error: the
 // agents it planned start all the same. Its probe: a session tagged with
-// the task's id runs.
+// the task's id runs. A rebuild cut short, as when wispd stopped partway,
+// starts no agents when the run is resumed: the probe finds the session
+// tagged, and the step is done with no output, or the rerun finds it
+// running, which plans none. So the session runs without its agents, as
+// it did when the old command was killed while it built it; the next
+// wisp resume --all after tmux dies restores them.
 func rebuild(st *sqlite.Store, s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -246,14 +250,21 @@ func rebuild(st *sqlite.Store, s steps) activity.Def {
 	}
 }
 
+// failed is what a step that fails without failing the run did: why,
+// and that error's code. setup's output: a run that failed past its pivot
+// would park holding the task's lock.
+type failed struct {
+	Error string `json:"error,omitempty"`
+	Code  string `json:"code,omitempty"`
+}
+
 // setup runs a failed setup again in a session that was running
 // (steps.Setup): a session rebuild built has its setup windows already.
-// Best effort: a setup it can't start again is a warning, and the agents
-// still start.
+// A setup it can't start again is its output's error, which the run's
+// result gives (Result.Error), as wisp resume says it.
 func setup(s steps) activity.Def {
 	return activity.Def{
-		Kind:       activity.Unchecked,
-		BestEffort: true,
+		Kind: activity.Unchecked,
 		Do: func(ctx context.Context, c activity.Call) (any, error) {
 			in, err := allowed(ctx, c)
 			if err != nil {
@@ -263,7 +274,10 @@ func setup(s steps) activity.Def {
 			if err != nil || got.Built {
 				return nil, err
 			}
-			return nil, s.Setup(ctx, in)
+			if err := s.Setup(ctx, in); err != nil {
+				return failed{Error: err.Error(), Code: string(errs.CodeOf(err))}, nil
+			}
+			return nil, nil
 		},
 	}
 }
@@ -300,14 +314,20 @@ func rebuiltOf(c activity.Call) (Rebuilt, error) {
 	return got, nil
 }
 
-// result is a completed resume's Result, from rebuild's and agents'
-// outputs; what it can't read is left out.
+// result is a completed resume's Result, from rebuild's, setup's and
+// agents' outputs: rebuild's error, else setup's. What it can't read is
+// left out.
 func result(outputs map[string]json.RawMessage) any {
 	got, _ := rebuiltOf(activity.Call{Outputs: outputs})
 	var started agent.Started
 	if raw := outputs["agents"]; len(raw) > 0 {
 		_ = json.Unmarshal(raw, &started)
 	}
-	return Result{Session: got.Session, Built: got.Built, Running: got.Running, Error: got.Error, Code: got.Code,
+	res := Result{Session: got.Session, Built: got.Built, Running: got.Running, Error: got.Error, Code: got.Code,
 		Resumed: started.Resumed, Fresh: started.Fresh, Problems: started.Problems}
+	var set failed
+	if raw := outputs["setup"]; res.Error == "" && len(raw) > 0 && json.Unmarshal(raw, &set) == nil {
+		res.Error, res.Code = set.Error, set.Code
+	}
+	return res
 }
