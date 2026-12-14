@@ -190,33 +190,6 @@ func TestAnInterruptedUndoGoesOnUndoing(t *testing.T) {
 	}
 }
 
-// A Park that comes before a resumed undo has undone anything stops it
-// there, and says resuming finishes the undo, not that it goes on.
-func TestAParkBeforeAResumedUndoSaysItFinishesTheUndo(t *testing.T) {
-	tp := &tape{}
-	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
-		"a": tp.undoable("a"), "b": tp.undoable("b"),
-	}})
-	run := r.start("test", steps("a", "b"))
-	r.sql("UPDATE workflow_activity SET state = 'done' WHERE run_id = ?", string(run.ID))
-	r.sql("UPDATE workflow_run SET state = 'undoing', undo = 1, cancel = 1, owner_pid = ?, owner_started = ?, epoch = 3 WHERE id = ?",
-		other.PID, other.Started, string(run.ID))
-	sig := make(chan Signal, 1)
-	sig <- Park
-
-	got, err := r.executeSig(run.ID, sig)
-	var p *ParkedError
-	if !errors.As(err, &p) || got.State != Parked || !got.Undo {
-		t.Fatalf("Execute = %v, state %s, undo %v; want parked while undoing", err, got.State, got.Undo)
-	}
-	if len(tp.did) != 0 {
-		t.Errorf("did %q, want nothing undone", tp.did)
-	}
-	if want := fmt.Sprintf("wisp: stopping; wisp workflow resume %s finishes the undo\n", run.DisplayID); r.out.String() != want {
-		t.Errorf("printed %q\nwant %q", r.out, want)
-	}
-}
-
 func TestAnUndoThatFindsChangedStateParks(t *testing.T) {
 	tp := &tape{}
 	a := tp.undoable("a")
@@ -375,45 +348,6 @@ func TestCancelAtOrAfterThePivotFinishes(t *testing.T) {
 			}
 			if want := "wisp: past the point of no return; finishing\n"; r.out.String() != want {
 				t.Errorf("printed %q, want %q", r.out, want)
-			}
-		})
-	}
-}
-
-func TestParkStopsAfterTheCurrentActivity(t *testing.T) {
-	for _, c := range []struct {
-		name, during, lines, at string
-	}{
-		{"before the pivot", "b",
-			"wisp: cancelling: finishing b, then undoing\n" +
-				"wisp: stopping after b; wisp workflow resume %[1]s goes on, wisp workflow cancel %[1]s undoes it\n", "c"},
-		{"at the pivot", "c",
-			"wisp: past the point of no return; finishing\n" +
-				"wisp: stopping after c; wisp workflow resume %[1]s goes on\n", "d"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			tp, sig := &tape{}, make(chan Signal)
-			r := newRig(t, four(tp, sig, map[string][]Signal{c.during: {Cancel, Park}}))
-			plan := steps("a", "b", "c", "d")
-			plan.Pivot = "c"
-			run := r.start("test", plan)
-
-			got, err := r.executeSig(run.ID, sig)
-			var p *ParkedError
-			if !errors.As(err, &p) || errs.CodeOf(err) != errs.Parked {
-				t.Fatalf("Execute = %v, want a *ParkedError", err)
-			}
-			if want := fmt.Sprintf("T: test parked at %s: stopped by Ctrl-C; wisp workflow show %s", c.at, run.DisplayID); err.Error() != want {
-				t.Errorf("text = %q, want %q", err.Error(), want)
-			}
-			if got.State != Parked || got.Reason != "stopped by Ctrl-C" || got.Owner != (Owner{}) || !r.lockHeld(run.ID) {
-				t.Errorf("run = %s (%q), owner %+v; want parked, stopped by Ctrl-C, unowned, the lock held", got.State, got.Reason, got.Owner)
-			}
-			if last := tp.did[len(tp.did)-1]; last != "do "+c.during {
-				t.Errorf("did %q; want to stop after %s, undoing nothing", tp.did, c.during)
-			}
-			if want := fmt.Sprintf(c.lines, run.DisplayID); r.out.String() != want {
-				t.Errorf("printed %q\nwant %q", r.out, want)
 			}
 		})
 	}
@@ -692,44 +626,6 @@ func TestResumingAParkedRunForgetsAnOldCancel(t *testing.T) {
 	}
 }
 
-// The second Ctrl-C during the last activity parks the run, as its line
-// says, rather than let it complete; resuming it then completes it.
-func TestParkDuringTheLastActivityParks(t *testing.T) {
-	for _, c := range []struct {
-		name, pivot, lines string
-	}{
-		{"no pivot", "",
-			"wisp: cancelling: finishing d, then undoing\n" +
-				"wisp: stopping after d; wisp workflow resume %[1]s goes on, wisp workflow cancel %[1]s undoes it\n"},
-		{"past the pivot", "b",
-			"wisp: past the point of no return; finishing\n" +
-				"wisp: stopping after d; wisp workflow resume %[1]s goes on\n"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			tp, sig := &tape{}, make(chan Signal)
-			r := newRig(t, four(tp, sig, map[string][]Signal{"d": {Cancel, Park}}))
-			plan := steps("a", "b", "c", "d")
-			plan.Pivot = c.pivot
-			run := r.start("test", plan)
-
-			got, err := r.executeSig(run.ID, sig)
-			var p *ParkedError
-			if !errors.As(err, &p) || got.State != Parked || got.Reason != "stopped by Ctrl-C" || !r.lockHeld(run.ID) {
-				t.Fatalf("Execute = %v, run %s (%q); want parked, stopped by Ctrl-C, the lock held", err, got.State, got.Reason)
-			}
-			if want := []string{"do a", "do b", "do c", "do d"}; !reflect.DeepEqual(tp.did, want) {
-				t.Errorf("did %q, want %q: nothing undone", tp.did, want)
-			}
-			if want := fmt.Sprintf(c.lines, run.DisplayID); r.out.String() != want {
-				t.Errorf("printed %q\nwant %q", r.out, want)
-			}
-			if got, err := r.execute(run.ID); err != nil || got.State != Completed {
-				t.Errorf("resuming = %v, state %s; want completed", err, got.State)
-			}
-		})
-	}
-}
-
 // A hang-up during the last activity releases the run too.
 func TestReleaseDuringTheLastActivityReleases(t *testing.T) {
 	tp, sig := &tape{}, make(chan Signal)
@@ -745,8 +641,8 @@ func TestReleaseDuringTheLastActivityReleases(t *testing.T) {
 // undoParks is test workflow a to d, with its pivot d. c fails when fail
 // is set. b's first Undo finds a change (a conflict) when conflict is
 // set; its later ones succeed. during[name] are sent on sig while that
-// activity's Do runs, and undoing[name] while its first Undo runs.
-func undoParks(tp *tape, sig chan<- Signal, fail, conflict bool, during, undoing map[string][]Signal) (Workflow, Plan) {
+// activity's Do runs.
+func undoParks(tp *tape, sig chan<- Signal, fail, conflict bool, during map[string][]Signal) (Workflow, Plan) {
 	w := four(tp, sig, during)
 	if fail {
 		c := w.Activities["c"]
@@ -763,11 +659,6 @@ func undoParks(tp *tape, sig chan<- Signal, fail, conflict bool, during, undoing
 		tries := 0
 		d.Undo = func(ctx context.Context, c activity.Call) error {
 			tries++
-			if tries == 1 {
-				for _, s := range undoing[name] {
-					sig <- s
-				}
-			}
 			if name == "b" && conflict && tries == 1 {
 				return errs.New(errs.Conflict, "b has changes")
 			}
@@ -780,40 +671,34 @@ func undoParks(tp *tape, sig chan<- Signal, fail, conflict bool, during, undoing
 	return w, plan
 }
 
-// A run that parks while it is undone, after a failure, a cancel or a
-// second Ctrl-C, keeps undoing when it is resumed: it never goes forward,
+// A run that parks while it is undone, after a failure or a cancel,
+// keeps undoing when it is resumed: it never goes forward,
 // and it ends as the undo would have, failed with the first error or
 // cancelled.
 func TestAResumedUndoFinishesTheUndo(t *testing.T) {
 	for _, c := range []struct {
-		name            string
-		fail, conflict  bool
-		during, undoing map[string][]Signal
-		parkedAt, lines string
-		resumed         []string // what resuming did
-		state           State
+		name           string
+		fail, conflict bool
+		during         map[string][]Signal
+		parkedAt       string
+		resumed        []string // what resuming did
+		state          State
 	}{
 		{name: "a failure's undo, parked by a conflict", fail: true, conflict: true,
 			parkedAt: "b", resumed: []string{"undo b", "undo a"}, state: Failed},
 		{name: "a cancel's undo, parked by a conflict", conflict: true, during: map[string][]Signal{"b": {Cancel}},
 			parkedAt: "b", resumed: []string{"undo b", "undo a"}, state: Cancelled},
-		{name: "a failure's undo, parked by Ctrl-C", fail: true, undoing: map[string][]Signal{"b": {Park}},
-			parkedAt: "a", resumed: []string{"undo a"}, state: Failed,
-			lines: "wisp: stopping after undoing b; wisp workflow resume %[1]s finishes the undo\n"},
 	} {
 		for _, how := range []string{"resume", "cancel"} {
 			t.Run(c.name+", then "+how, func(t *testing.T) {
 				tp, sig := &tape{}, make(chan Signal)
-				w, plan := undoParks(tp, sig, c.fail, c.conflict, c.during, c.undoing)
+				w, plan := undoParks(tp, sig, c.fail, c.conflict, c.during)
 				r := newRig(t, w)
 				run := r.start("test", plan)
 
 				parked, err := r.executeSig(run.ID, sig)
 				if errs.CodeOf(err) != errs.Parked || parked.At() != c.parkedAt {
 					t.Fatalf("Execute = %v, at %q; want parked at %s", err, parked.At(), c.parkedAt)
-				}
-				if c.lines != "" && !strings.Contains(r.out.String(), fmt.Sprintf(c.lines, run.DisplayID)) {
-					t.Errorf("printed %q\nwant it to say %q", r.out, fmt.Sprintf(c.lines, run.DisplayID))
 				}
 				tp.did = nil
 

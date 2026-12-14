@@ -411,15 +411,15 @@ func TestReleaseAllStopsEachRunAfterItsActivity(t *testing.T) {
 	}
 }
 
-// Signal sends Cancel to a run wispd executes: before the pivot, the run
-// is undone, and its end is the cancel's.
-func TestSignalCancelsARunBeforeThePivot(t *testing.T) {
+// Cancel of a run wispd executes sends it Cancel: before the pivot, the
+// run is undone, and its end is the cancel's.
+func TestCancelUndoesARunWispdExecutesBeforeThePivot(t *testing.T) {
 	gs := newGates("1:one")
 	g := newRig(t, testSteps(t, gs, nil))
 	id := g.start(begin(1))
 	ch := g.watch(id)
 	gs.at(t, "1:one")
-	if err := g.r.Signal(id, run.Cancel); err != nil {
+	if _, err := g.r.Cancel(actor.With(context.Background(), user), id, runner.Command{}); err != nil {
 		t.Fatal(err)
 	}
 	gs.open("1:one")
@@ -430,8 +430,8 @@ func TestSignalCancelsARunBeforeThePivot(t *testing.T) {
 	if e := end(t, us); e.Error == nil || e.Error.Message != "cancelled: test/steps of feat-1 undone" {
 		t.Errorf("end = %+v, want the cancel", e.Error)
 	}
-	if err := g.r.Signal(id, run.Cancel); errs.CodeOf(err) != errs.Conflict {
-		t.Errorf("Signal of an ended run = %v, want a conflict", err)
+	if _, err := g.r.Cancel(actor.With(context.Background(), user), id, runner.Command{}); errs.CodeOf(err) != errs.Conflict {
+		t.Errorf("Cancel of an ended run = %v, want a conflict", err)
 	}
 }
 
@@ -583,9 +583,6 @@ func TestWatchOfNoRun(t *testing.T) {
 	if errs.CodeOf(err) != errs.NotFound {
 		t.Errorf("Watch = %v, want not found", err)
 	}
-	if err := g.r.Signal(qidtest.ID[qid.Run](9), run.Cancel); errs.CodeOf(err) != errs.Conflict {
-		t.Errorf("Signal = %v, want a conflict", err)
-	}
 }
 
 // Completed runs with the caller's scope worked out again, as each
@@ -604,5 +601,25 @@ func TestCompletedRunsWithTheCallersScope(t *testing.T) {
 	end(t, all(t, g.watch(g.start(begin(1)))))
 	if !slices.Equal(saw.Tasks, scoped.Tasks) {
 		t.Errorf("Completed's caller's scope = %+v, want %+v", saw, scoped)
+	}
+}
+
+// wispd.log says what happens to a run ReleaseAll stops: the next wispd
+// finishes it.
+func TestTheLogSaysTheNextWispdFinishesAReleasedRun(t *testing.T) {
+	gs := newGates("1:one")
+	g := newRig(t, testSteps(t, gs, nil))
+	id := g.start(begin(1))
+	gs.at(t, "1:one")
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		g.r.ReleaseAll(context.Background())
+	}()
+	gs.open("1:one")
+	<-released
+	want := "wispd: run " + id.DisplayID() + " stopped: released as wispd stopped; the next wispd finishes the run\n"
+	if !strings.Contains(g.logged.String(), want) {
+		t.Errorf("the log is %q, want %q", g.logged.String(), want)
 	}
 }

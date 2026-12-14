@@ -29,7 +29,7 @@
 // run rather than lose work, naming its ways out: clear what it found and
 // cancel again, or abandon. After the pivot a failure, or an activity
 // past its time limit, parks the run. The process's signals (Signal)
-// cancel, park or release the run after the current activity
+// cancel or release the run after the current activity
 // (control.go); an activity before the pivot that fails while a cancel
 // is pending is undone as a cancel.
 //

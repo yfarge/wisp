@@ -162,7 +162,10 @@
 // it starts (Options.ManualResume), so a test can see a run as it stored
 // it. A start that meets an interrupted run holding its
 // task resumes that run the same way and is told the task is busy
-// (conflict: <task> is busy). The registry holds add, remove, archive,
+// (conflict: <task> is busy). A run whose execution here stopped on an
+// error of the engine's own, such as a failed write, is released, so it
+// reads as interrupted and the next start or resume finishes it, rather
+// than stay held by this wispd until it restarts. The registry holds add, remove, archive,
 // rename and migrate (compose.Workflows, with wisp's path and wispd's
 // log); in a test build it has test/steps too, which POST
 // /v1/test/run starts, and WISP_FAIL_ACTIVITY comes from the request's

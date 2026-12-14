@@ -20,6 +20,23 @@ func oneAtATime(t *testing.T, g *gates) run.Workflow {
 	return w
 }
 
+// parkedRun is a test/steps run on the task n, started by another process
+// and parked at its first activity, with no owner, waiting for a resume.
+func parkedRun(t *testing.T, g *rig, w run.Workflow, n int) run.ID {
+	t.Helper()
+	theirs := run.New(g.st, run.NewRegistry(w), run.Options{Self: other,
+		Alive: func(o run.Owner) (bool, error) { return o == other, nil }})
+	r, err := theirs.Start(actor.With(context.Background(), user), begin(n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.DB.Exec("UPDATE workflow_run SET state = 'parked', reason = 'stopped', parked_seq = 1, owner_pid = NULL, owner_started = NULL WHERE id = ?",
+		string(r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	return r.ID
+}
+
 // A run of a workflow executed one at a time waits, queued, while another
 // executes, and executes once that one ends: the second run's first
 // activity starts only after the first run completed.
@@ -78,18 +95,10 @@ func TestCancellingAQueuedRunEndsItAtOnce(t *testing.T) {
 // Resuming a run while another of its workflow executes answers once the
 // resume is queued, the run as it was: it waits its turn.
 func TestAResumedRunWaitsItsTurn(t *testing.T) {
-	gs := newGates("1:one", "2:one")
-	g := newRig(t, oneAtATime(t, gs))
-	parked := g.start(begin(2))
-	gs.at(t, "2:one")
-	if err := g.r.Signal(parked, run.Park); err != nil {
-		t.Fatal(err)
-	}
-	gs.open("2:one")
-	all(t, g.watch(parked))
-	if got := g.get(parked); got.State != run.Parked {
-		t.Fatalf("the run is %s, want parked", got.State)
-	}
+	gs := newGates("1:one")
+	w := oneAtATime(t, gs)
+	g := newRig(t, w)
+	parked := parkedRun(t, g, w, 2)
 	first := g.start(begin(1))
 	gs.at(t, "1:one")
 
@@ -131,8 +140,7 @@ func TestAReleasedQueuedRunExecutesNothing(t *testing.T) {
 // is the resume's error; it runs as the resumer, with the resumer's
 // environment.
 func TestAResumeTheWorkflowsReadyCheckRefusesLeavesTheRun(t *testing.T) {
-	gs := newGates("1:one")
-	w := testSteps(t, gs, nil)
+	w := testSteps(t, newGates(), nil)
 	var env string
 	w.Ready = func(ctx context.Context, _ *sqlite.Store, r run.Run) error {
 		env = stdio.Getenv(ctx, "WISP_READY_TEST")
@@ -142,13 +150,7 @@ func TestAResumeTheWorkflowsReadyCheckRefusesLeavesTheRun(t *testing.T) {
 		return errs.New(errs.Conflict, "not ready: %s", r.Task)
 	}
 	g := newRig(t, w)
-	id := g.start(begin(1))
-	gs.at(t, "1:one")
-	if err := g.r.Signal(id, run.Park); err != nil {
-		t.Fatal(err)
-	}
-	gs.open("1:one")
-	all(t, g.watch(id))
+	id := parkedRun(t, g, w, 1)
 
 	_, err := g.r.Resume(actor.With(context.Background(), user), id, runner.Command{Env: []string{"WISP_READY_TEST=yes"}})
 	if errs.CodeOf(err) != errs.Conflict || err.Error() != "not ready: feat-1" {
@@ -169,26 +171,18 @@ func TestCancellingAQueuedParkedRunEndsItAtOnce(t *testing.T) {
 	gs := newGates("1:one")
 	w := oneAtATime(t, gs)
 	g := newRig(t, w)
-	theirs := run.New(g.st, run.NewRegistry(w), run.Options{Self: other,
-		Alive: func(o run.Owner) (bool, error) { return o == other, nil }})
-	r, err := theirs.Start(actor.With(context.Background(), user), begin(2))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := g.st.DB.Exec("UPDATE workflow_run SET state = 'parked', owner_pid = NULL, owner_started = NULL WHERE id = ?", string(r.ID)); err != nil {
-		t.Fatal(err)
-	}
+	id := parkedRun(t, g, w, 2)
 	first := g.start(begin(1))
 	gs.at(t, "1:one")
-	if _, err := g.r.Resume(actor.With(context.Background(), user), r.ID, runner.Command{}); err != nil || !g.r.Queued(r.ID) {
-		t.Fatalf("Resume = %v, queued %v; want it queued", err, g.r.Queued(r.ID))
+	if _, err := g.r.Resume(actor.With(context.Background(), user), id, runner.Command{}); err != nil || !g.r.Queued(id) {
+		t.Fatalf("Resume = %v, queued %v; want it queued", err, g.r.Queued(id))
 	}
-	ch := g.watch(r.ID)
-	if _, err := g.r.Cancel(actor.With(context.Background(), user), r.ID, runner.Command{}); err != nil {
+	ch := g.watch(id)
+	if _, err := g.r.Cancel(actor.With(context.Background(), user), id, runner.Command{}); err != nil {
 		t.Errorf("Cancel = %v, want nil", err)
 	}
 	all(t, ch)
-	if got := g.get(r.ID); got.State != run.Cancelled || got.Activities[0].State != activity.Pending {
+	if got := g.get(id); got.State != run.Cancelled || got.Activities[0].State != activity.Pending {
 		t.Errorf("the queued run is %s, its first activity %s; want cancelled, nothing started", got.State, got.Activities[0].State)
 	}
 	gs.open("1:one")

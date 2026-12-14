@@ -101,7 +101,7 @@ type execution struct {
 	sig  chan run.Signal // the engine's: forward sends on it
 	done chan struct{}   // closed once the execution has stopped
 
-	signals  chan run.Signal // Cancel and Park, waiting for forward
+	signals  chan run.Signal // Cancels, waiting for forward
 	released chan struct{}   // closed by release
 	once     sync.Once
 
@@ -119,8 +119,8 @@ type execution struct {
 	cancelOnce sync.Once
 }
 
-// maxSignals is how many Cancels and Parks wait for the engine; more are
-// dropped, as the engine would make nothing more of them.
+// maxSignals is how many Cancels wait for the engine; more are dropped,
+// as the engine would make nothing more of them.
 const maxSignals = 4
 
 func newExecution() *execution {
@@ -152,8 +152,8 @@ func (x *execution) waitClaim(ctx context.Context) bool {
 }
 
 // forward hands the signals to the engine until the execution stops:
-// each Cancel and Park as it comes, and a Release, which no number of
-// those can crowd out, last.
+// each Cancel as it comes, and a Release, which no number of those can
+// crowd out, last.
 func (x *execution) forward() {
 	send := func(s run.Signal) bool {
 		select {
@@ -178,8 +178,8 @@ func (x *execution) forward() {
 	}
 }
 
-// signal queues a Cancel or Park for the engine, dropping it when
-// maxSignals wait already.
+// signal queues a Cancel for the engine (Runner.Cancel), dropping it
+// when maxSignals wait already; a Release is release's.
 func (x *execution) signal(s run.Signal) {
 	if s == run.Release {
 		x.release()
@@ -755,18 +755,6 @@ func (r *Runner) poll(ctx context.Context, got run.Run, out chan<- wire.RunUpdat
 			}
 		}
 	}
-}
-
-// Signal sends Cancel, Park or Release to a run this wispd executes; the
-// engine acts on it after the current activity. Any other run is a
-// conflict.
-func (r *Runner) Signal(id run.ID, s run.Signal) error {
-	x := r.executing(id)
-	if x == nil {
-		return errs.New(errs.Conflict, "run %s isn't running in wispd", id.DisplayID())
-	}
-	x.signal(s)
-	return nil
 }
 
 // ReleaseAll releases every run this wispd executes and waits until each

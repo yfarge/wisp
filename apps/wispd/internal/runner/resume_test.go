@@ -295,8 +295,8 @@ func TestAParkedRunWaits(t *testing.T) {
 		t.Errorf("ResumeUnfinished = %d, want 0", n)
 	}
 	for id, was := range before {
-		if err := g.r.Signal(id, run.Cancel); errs.CodeOf(err) != errs.Conflict {
-			t.Errorf("Signal(%s) = %v, want a conflict: no execution here holds it", id.DisplayID(), err)
+		if g.r.Runs(id) {
+			t.Errorf("wispd has %s, want no execution here to hold it", id.DisplayID())
 		}
 		if got := g.get(id); got.State != was.State || got.Owner != was.Owner || got.Epoch != was.Epoch {
 			t.Errorf("%s is %s, owner %+v, epoch %d; want it as it was: %s, %+v, %d",

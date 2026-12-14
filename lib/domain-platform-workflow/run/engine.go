@@ -474,7 +474,6 @@ type execution struct {
 	// on sets it before watch returns.
 	current current
 	cancel  bool // a Cancel came while an activity before the pivot ran
-	stop    bool // a Park came
 	release bool // a Release came
 	undoing bool
 	undid   bool  // an Undo ran
@@ -526,7 +525,7 @@ func (x *execution) forward() error {
 		}
 	}
 	// What came during the last activity is acted on as before any other:
-	// a Park parks the run, as its line said, and a cancel undoes it.
+	// a Release releases the run, and a cancel undoes it.
 	if stop := x.between(); stop != nil {
 		return stop
 	}
