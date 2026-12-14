@@ -36,8 +36,10 @@ import (
 
 // Gather asks tmux what runs. Every tmux call goes to the -L name
 // <tempdir>/no-server, where no server runs and none can start, never to
-// yours.
+// yours. The test binary drops your shell's agent, tmux and state
+// variables (testenv.ShellVars).
 func TestMain(m *testing.M) {
+	testenv.UnsetShellVars()
 	dir, err := os.MkdirTemp("", "wisp-api-test-")
 	if err != nil {
 		panic(err)

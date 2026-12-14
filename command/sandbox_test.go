@@ -46,11 +46,7 @@ func TestMain(m *testing.M) {
 	// and WISP_STATE_DIR could name the developer's state folder, with its
 	// wispd.sock and wisp.db. Tests that want any of these set them
 	// themselves.
-	for _, name := range []string{"CLAUDECODE", "AI_AGENT", "WISP_AGENT", "CLAUDE_ENV_FILE", "TMUX", "TMUX_PANE", "XDG_STATE_HOME", "WISP_STATE_DIR"} {
-		if err := os.Unsetenv(name); err != nil {
-			panic(err)
-		}
-	}
+	testenv.UnsetShellVars()
 	// A wispd that can't start waits 30 s before it exits; the test build
 	// of wisp reads this instead, so tests of one don't wait.
 	if err := os.Setenv("WISP_FAILED_START_WAIT", "0s"); err != nil {
