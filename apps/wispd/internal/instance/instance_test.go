@@ -180,3 +180,20 @@ func TestListenRefusesAPathOverTheLimit(t *testing.T) {
 		t.Errorf("error %q doesn't name the path", err)
 	}
 }
+
+// wisp db restore holds the lock wispd takes (client.HoldLock): while it
+// does, no wispd starts.
+func TestALockTheRestoreHoldsIsErrRunning(t *testing.T) {
+	p := privatePaths(t)
+	held, err := client.HoldLock(p.Lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i, err := Acquire(p.Lock); !errors.Is(err, ErrRunning) {
+		t.Fatalf("Acquire under a held lock = %v, %v; want ErrRunning", i, err)
+	}
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	acquire(t, p.Lock)
+}

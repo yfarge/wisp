@@ -264,3 +264,23 @@ func TestDoctorReportsAFailingConsumer(t *testing.T) {
 		t.Errorf("doctor says all good with a failing consumer:\n%s", out)
 	}
 }
+
+// A config.toml that wispd couldn't read again is printed, saying who
+// keeps the config before it, and doctor exits 1 (Decision 39; F12).
+func TestDoctorReportsABadConfig(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	f.serveDoctor(t, answeringVersion(4242), wire.Doctor{
+		Config: &wire.ConfigError{Error: "decode /h/.config/wisp/config.toml: toml: line 1: expected value"},
+	})
+	f.loaded(f.self, 4242)
+	code, out, errOut := f.runDoctor(t)
+	if code != 1 {
+		t.Errorf("exit %d, want 1: %s", code, errOut)
+	}
+	if want := "config.toml: decode /h/.config/wisp/config.toml: toml: line 1: expected value (wispd's chores keep the previous one; commands fail until it's fixed)\n"; !strings.Contains(out, want) {
+		t.Errorf("doctor lacks %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "all good") {
+		t.Errorf("doctor says all good with a bad config:\n%s", out)
+	}
+}

@@ -737,8 +737,8 @@ func wasArchived(tx sqlite.Tx, in Input) (bool, error) {
 // setupOutput is the setup run setup recorded, and whether it gave the
 // task its port block.
 type setupOutput struct {
-	Run       int64 `json:"run"`
-	TookBlock bool  `json:"took_block"`
+	Run       runs.ID `json:"run"`
+	TookBlock bool    `json:"took_block"`
 }
 
 // setupTarget is the repo's worktree as its setup runs see it.
@@ -816,8 +816,8 @@ func setup(s steps) activity.Def {
 }
 
 // setupRuns are the setup runs the setup steps recorded, by repo name.
-func setupRuns(c activity.Call, in Input) (map[string]int64, error) {
-	out := map[string]int64{}
+func setupRuns(c activity.Call, in Input) (map[string]runs.ID, error) {
+	out := map[string]runs.ID{}
 	for _, rp := range in.Repos {
 		if !rp.HasSetup {
 			continue
@@ -1018,9 +1018,21 @@ func windowsOpen(in Input) (probe.Outcome, error) {
 }
 
 // setupWindow opens a repo's setup window, which runs the setup run its
-// setup step recorded (steps.OpenSetupWindow). Its probe is whether the
+// setup step recorded (steps.OpenSetupWindow); with no run recorded it
+// opens none. Its probe is whether the
 // window is there, in the session tagged with the task; windows' undo
 // closes it with the rest.
+// errStoppedMeanwhile is OpenSetupWindow's for an agent's add to a task
+// whose session stopped after the windows step: it opens no window.
+var errStoppedMeanwhile = errors.New("the task's session stopped meanwhile")
+
+// setupWindowOutput is setup_window's output when it opened no window as
+// the task stopped meanwhile (Kept), so the add says it kept the task
+// stopped, as windows' Kept does.
+type setupWindowOutput struct {
+	Kept bool `json:"kept,omitempty"`
+}
+
 func setupWindow(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -1040,10 +1052,17 @@ func setupWindow(s steps) activity.Def {
 				return nil, err // kept stopped: your wisp resume runs the setup
 			}
 			out, _, err := outputOf[setupOutput](c, "setup:"+rp.RepoName)
-			if err != nil {
+			if err != nil || out.Run == "" {
+				// No run to type: migration 23 removed a gone run's, and a
+				// setup step a probe found had happened has no output.
 				return nil, err
 			}
-			return nil, s.OpenSetupWindow(ctx, a.In, rp.RepoName, out.Run)
+			err = s.OpenSetupWindow(ctx, a.In, rp.RepoName, out.Run)
+			if errors.Is(err, errStoppedMeanwhile) {
+				// The run reads as died: the user's resume reruns it.
+				return setupWindowOutput{Kept: true}, nil
+			}
+			return nil, err
 		},
 		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
 			a, err := argsOf(c)

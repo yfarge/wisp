@@ -18,16 +18,13 @@ import (
 // that needs config takes the section it uses (a domain's config type),
 // from loadConfig. Each entry must still name one of them.
 //
-// The last group are 7b-5's: they still open the store (main_store_test.go's
-// storeCallers, and openStore's legacy import), and 7b-5 empties it the same
-// way.
+// RunPurge reads the trashes from config.toml itself, as wispd's purge
+// chore runs it (7b-5 F10). openStore's legacy import went to wispd's
+// start in 7b.39 (F25).
 var rootConfigReaders = []string{
 	"loadConfig",
 	"runInstallHooks",
-	"RunTmuxInit",
-	// 7b-5:
 	"RunPurge",
-	"openStore",
 }
 
 // TestRootConfigIsOnlyReadBy walks command's non-test files and fails for

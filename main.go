@@ -35,11 +35,12 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 }
 
 // background are the commands you don't type: Claude Code's and tmux's
-// hooks, the status line, and what wisp starts detached.
+// hooks, the status line, and what wisp and wispd start (wispd's purge
+// chore runs _purge).
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
-	"_watch-agent": true, "_purge": true,
-	"_hook": true, "_daemon": true,
+	"_purge": true,
+	"_hook":  true, "_daemon": true,
 }
 
 // isBackground reports whether wisp runs for a hook or for Tab completion
@@ -66,6 +67,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 // run is wisp: it returns the process's exit code, which main exits with.
 // Nothing else in wisp exits; TestOnlyMainExits keeps it so.
 func run(args []string, stdout, stderr io.Writer) int {
+	noteArgs(args)
 	filtered, verbose := takeVerbose(args)
 	log.Init(verbose)
 	if movesWsState(filtered) {
@@ -99,6 +101,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunList(rest)
 	case "setup":
 		err = command.RunSetup(rest)
+	case "_setup":
+		err = command.RunInternalSetup(rest)
 	case "pane":
 		err = command.RunPane(rest)
 	case "hook":
@@ -129,8 +133,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunTitle(rest)
 	case "snapshot":
 		err = command.RunSnapshot(rest)
-	case "_watch-agent":
-		err = command.RunWatchAgent(rest)
 	case "pick":
 		err = command.RunPick(rest)
 	case "info":
@@ -272,8 +274,7 @@ Commands:
   install-hooks  Add the status hooks to ~/.claude/settings.json and install wispd
              (--remove takes the hooks out and leaves wispd)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
-  import     Import the old JSON records (a command that opens the database does this
-             once on its own)
+  import     Import the old JSON records (wispd does this once, as it starts)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
              tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
              as the task y. Safe to run again
@@ -284,8 +285,9 @@ Commands:
              installs: install (--dry-run prints it), uninstall, status, logs (-n lines,
              -f follows)
   doctor     What wispd knows: its build and uptime against this wisp, launchd's state, the
-             spool's counts, and parked and interrupted runs; it doesn't start wispd, and
-             exits 1 when it doesn't answer
+             spool's counts, parked and interrupted runs, failing event consumers, and a
+             config.toml that no longer decodes; it doesn't start wispd, and exits 1 when
+             it doesn't answer, a consumer is failing or config.toml doesn't decode
 
 A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
 of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.

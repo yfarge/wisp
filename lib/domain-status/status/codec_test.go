@@ -1,7 +1,6 @@
 package status
 
 import (
-	"database/sql"
 	"reflect"
 	"testing"
 	"time"
@@ -95,10 +94,11 @@ func TestCodecStatusHistoryRoundTrips(t *testing.T) {
 		From: Working, To: NeedsYou, Reason: ReasonQuestion, Source: SourceHook}
 	setup := Event{PaneID: paneQid(t, "s1"), At: at(t, "2026-12-10T20:01:00Z"), To: Working, Source: SourceSetup}
 	sparse := Event{At: at(t, "2026-12-10T20:02:00Z"), Source: SourceCheck}
+	run7 := qidtest.ID[qid.SetupRun](7).Qid()
 	for _, w := range []struct {
 		o owner
 		e Event
-	}{{owner{agentID: a1}, full}, {owner{runID: 7}, setup}, {owner{agentID: a2}, sparse}} {
+	}{{owner{agentID: a1}, full}, {owner{runID: run7}, setup}, {owner{agentID: a2}, sparse}} {
 		if err := q.InsertHistory(background, historyParams(w.o, w.e)); err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestCodecStatusHistoryRoundTrips(t *testing.T) {
 	}
 	rows, err := q.HistoryOfAgent(background, db.HistoryOfAgentParams{AgentID: sqlite.Value(string(a1)), MaxRows: 10})
 	read("every column set", rows, err, full)
-	rows, err = q.HistoryOfRun(background, db.HistoryOfRunParams{SetupRunID: sql.NullInt64{Int64: 7, Valid: true}, PaneID: sqlite.Value(string(paneQid(t, "s1"))), MaxRows: 10})
+	rows, err = q.HistoryOfRun(background, db.HistoryOfRunParams{SetupRunID: sqlite.Value(string(run7)), PaneID: sqlite.Value(string(paneQid(t, "s1"))), MaxRows: 10})
 	read("a setup run's row", rows, err, setup)
 	rows, err = q.HistoryOfAgent(background, db.HistoryOfAgentParams{AgentID: sqlite.Value(string(a2)), MaxRows: 10})
 	read("every nullable column NULL", rows, err, sparse)
@@ -242,8 +242,8 @@ func TestLastUsedIsTheNewestHookOrFocus(t *testing.T) {
 	}
 }
 
-// A setup window's history is its highest run's, the run whose status it
-// shows, even when an earlier run has a later started_at.
+// A setup window's history is its newest run's, by seq, the run whose
+// status it shows, even when an earlier run has a later started_at.
 func TestASetupWindowsHistoryIsTheRunItShows(t *testing.T) {
 	f := newFixture(t)
 	s1 := paneQid(t, "s1")
@@ -254,7 +254,7 @@ func TestASetupWindowsHistoryIsTheRunItShows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		run int64
+		run qid.Qid
 		s   Status
 	}{{older, NeedsYou}, {newer, Working}} {
 		if _, err := Set(f.st, Change{PaneID: s1, Status: c.s, Source: SourceSetup, SetupRunID: c.run}); err != nil {
@@ -262,10 +262,10 @@ func TestASetupWindowsHistoryIsTheRunItShows(t *testing.T) {
 		}
 	}
 	if p, _ := Get(f.st, s1); p == nil || p.SetupRunID != newer || p.Status != Working {
-		t.Fatalf("Get(s1) = %+v, want run %d working", p, newer)
+		t.Fatalf("Get(s1) = %+v, want run %s working", p, newer)
 	}
 	if ev := f.events(t, s1); len(ev) != 1 || ev[0].To != Working {
-		t.Errorf("events = %+v, want run %d's working", ev, newer)
+		t.Errorf("events = %+v, want run %s's working", ev, newer)
 	}
 }
 

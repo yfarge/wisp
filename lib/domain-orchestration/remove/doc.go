@@ -3,7 +3,7 @@
 // (or closes the repos' windows when the task stays), moves each worktree
 // into the trash, makes git forget it, and deletes its branch when asked
 // and its setup logs; when the task goes, it stops the task's servers and
-// deletes its folder; it starts the purge; and last, it deletes the
+// deletes its folder; it asks wispd for a purge; and last, it deletes the
 // records with the events.
 //
 // Its pivot is the first trash. Until then a failure or a cancel undoes

@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"strings"
 
@@ -31,6 +32,10 @@ type Workflow struct {
 	// caller (ctx), what its first activity would check again: a refusal
 	// leaves the run as it is.
 	Ready func(ctx context.Context, st *sqlite.Store, r Run) error
+	// Result, when set, is what a completed run of this workflow did, for
+	// its command to say, read from its activities' outputs, by name: a
+	// resume's sessions and agents, which wisp resume --all adds up.
+	Result func(outputs map[string]json.RawMessage) any
 }
 
 // def is the activity a plan's step names; "checkout:backend" is

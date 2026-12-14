@@ -11,6 +11,7 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/gateway/process"
 )
@@ -99,7 +100,7 @@ func withPrefix(all []string, prefix string) []string {
 // completionScript is what `wisp completion <shell>` prints for the shell
 // to eval: Tab runs wisp itself, with COMP_LINE set, for both wisp and ws.
 func completionScript(shell, exe string) string {
-	line := "complete -C " + shellQuote(exe) + " wisp ws\n"
+	line := "complete -C " + shellquote.Quote(exe) + " wisp ws\n"
 	if shell == "zsh" {
 		return "autoload -U +X bashcompinit && bashcompinit && " + line
 	}

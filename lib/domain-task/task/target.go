@@ -36,6 +36,28 @@ func (t Target) Worktrees() []*Worktree {
 	return t.Members
 }
 
+// One is the one worktree the target names, as wisp's own commands name
+// one (wisp _setup, wisp setup --wait): a task with one worktree names
+// it too. A task with more is a usage error, and one with none is
+// not_found.
+func (t Target) One() (*Worktree, error) {
+	switch {
+	case t.Worktree != nil:
+		return t.Worktree, nil
+	case len(t.Members) == 1:
+		return t.Members[0], nil
+	case len(t.Members) == 0:
+		return nil, errs.New(errs.NotFound, "%s has no worktrees", t.Task.Name)
+	}
+	return nil, MoreThanOne(t.Task.Name, t.Members[0].Address())
+}
+
+// MoreThanOne is the usage error of a task named where one worktree must
+// be: first is the address of its first worktree.
+func MoreThanOne(name, first string) error {
+	return errs.New(errs.Usage, "%s has more than one worktree; name one, as %s", name, first)
+}
+
 // OldLayout reports whether any worktree the target names is in the old
 // layout (InOldLayout): a command that changes things refuses it.
 func (t Target) OldLayout(tasksDir string) bool {
@@ -45,6 +67,15 @@ func (t Target) OldLayout(tasksDir string) bool {
 		}
 	}
 	return false
+}
+
+// RefuseOldLayout is the conflict of a target in the old layout
+// (OldLayout), which only wisp migrate changes; nil for one that isn't.
+func (t Target) RefuseOldLayout(tasksDir string) error {
+	if t.OldLayout(tasksDir) {
+		return errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", t.Name())
+	}
+	return nil
 }
 
 // ErrNotInTask is Current's answer for a folder outside every task.
@@ -80,8 +111,8 @@ func ResolveChange(st *sqlite.Store, tasksDir, arg, cwd, session string) (Target
 	if err != nil {
 		return t, err
 	}
-	if t.OldLayout(tasksDir) {
-		return Target{}, errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", t.Name())
+	if err := t.RefuseOldLayout(tasksDir); err != nil {
+		return Target{}, err
 	}
 	return t, nil
 }

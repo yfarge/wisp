@@ -14,36 +14,19 @@ import (
 	"syscall"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/common/qid"
-	"wisp/lib/domain-agent/agent"
+	"wisp/lib/common/shellquote"
 	agentcaller "wisp/lib/domain-agent/caller"
 	claudeh "wisp/lib/domain-agent/harness/claude"
-	"wisp/lib/domain-orchestration/resume"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-session/pane"
-	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
-
-// quietStore opens wisp.db for the commands tmux and Claude run many times a
-// minute: no wait for wispd, no migration, no import, no backup, and no
-// output when it fails. A database behind this build kicks wispd.
-func quietStore() (*sqlite.Store, error) {
-	p, err := client.DefaultPaths()
-	if err != nil {
-		return nil, err
-	}
-	return openQuietly(p, detachedKick, time.Now())
-}
 
 const paneUsage = "usage: wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       wisp pane register [%N]\n       wisp pane seen [%N]\n       wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear"
 
@@ -173,50 +156,6 @@ func (r hookReach) postPane(event string, h wire.PaneHook, p tmux.Pane, owner *w
 		return nil
 	}
 	return fromWire(ans.Error)
-}
-
-// registerPane tags a pane in a wisp session with @ws_pane and records it
-// (resume.Deps.RegisterPane). It returns the pane, with WsPane "" when it isn't in
-// a wisp session.
-func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
-	return resumeDeps(st, resume.Config{}).RegisterPane(target)
-}
-
-// report applies a status change to the pane target (report.Report) and
-// updates the window's icon. Its status.changed carries the change's
-// Notify, for wispd's status/notify consumer to schedule the note. A status is held by the
-// pane's agent, so a change in a pane with no open agent starts one,
-// named by the harness the change names, if any. A setup window's status
-// is its setup run's. Panes outside wisp sessions are left alone.
-func report(st *sqlite.Store, target string, c status.Change) (bool, error) {
-	return reportFrom(st, target, c, agent.SourceHook, "")
-}
-
-// reportFrom is report, with the source and the harness's conversation
-// that agent.StartIn gets when the change needs the pane's agent.
-func reportFrom(st *sqlite.Store, target string, c status.Change, source, conversationID string) (bool, error) {
-	p, err := paneInfo(st, target)
-	if err != nil {
-		return false, err
-	}
-	if p, err = statusreport.Tag(p, claimPaneTag); err != nil || p.WsPane == "" {
-		return false, err
-	}
-	ch, err := statusreport.Report(st, p, c, source, conversationID, hookLogf)
-	if err != nil || !ch.Changed {
-		return false, err
-	}
-	refreshIcon(st, ch.Window)
-	return true, nil
-}
-
-func refreshIcon(st *sqlite.Store, window string) {
-	statusreport.RefreshIcon(st, window, setWindowIcon)
-}
-
-// setWindowIcon sets a window's @ws_icon.
-func setWindowIcon(window, icon string) error {
-	return tmux.SetWindowOption(window, "@ws_icon", icon)
 }
 
 // hookLogf is logErr for report's Logf: a line in hook.log.
@@ -608,48 +547,23 @@ func RunJump(args []string) error {
 const explainUsage = "usage: wisp explain <task | %N | pane id>"
 
 // RunExplain is `wisp explain <task | %N | pane id>`: a pane's recent status
-// events and where they came from, for a status that looks wrong.
+// events and where they came from, for a status that looks wrong, as
+// wispd reads them (GET /v1/explain/{ref}).
 func RunExplain(args []string) error {
 	if len(args) != 1 {
 		return errs.UsageText(explainUsage)
 	}
-	st, err := openStore()
+	ctx := context.Background()
+	c, err := daemon(ctx)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
-
-	var panes []*status.Pane
-	arg := args[0]
-	switch {
-	case strings.HasPrefix(arg, "%"):
-		if p, _ := status.ByTmuxPane(st, arg); p != nil {
-			panes = append(panes, p)
-		}
-	default:
-		// People see a pane's display id: it names the pane as its qid does.
-		id, _ := qid.ParseOf[qid.Pane](arg)
-		if byDisplay, _ := pane.ByDisplayID(st.DB, arg); byDisplay != "" {
-			id = byDisplay
-		}
-		if p, _ := status.Get(st, id); p != nil {
-			panes = append(panes, p)
-		} else {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			t, err := lookupTarget(st, cfg.Task, arg)
-			if err != nil {
-				return err
-			}
-			panes, _ = status.SessionPanes(st, t.Task.ID.Qid())
-		}
+	got, err := c.Explain(ctx, readBudget, args[0])
+	sayLines(err, got.Lines)
+	if err != nil {
+		return fromWire(err)
 	}
-	if len(panes) == 0 {
-		return errs.New(errs.NotFound, "no panes recorded for %s", arg)
-	}
-	for _, p := range panes {
+	for _, p := range got.Panes {
 		where := p.TmuxPane
 		if where == "" {
 			where = "gone"
@@ -658,15 +572,13 @@ func RunExplain(args []string) error {
 		if agent == "" {
 			agent = "no agent"
 		}
-		fmt.Printf("pane %s (%s, window %s, %s): %s", p.ID.DisplayID(), where, p.Window, agent, status.Describe(p.Status, p.Reason))
-		if !p.StatusSince.IsZero() {
-			fmt.Printf(" since %s", p.StatusSince.Local().Format("Jan 2 15:04:05"))
+		fmt.Printf("pane %s (%s, window %s, %s): %s", p.ID, where, p.Window, agent, p.Status)
+		if !p.Since.IsZero() {
+			fmt.Printf(" since %s", p.Since.Local().Format("Jan 2 15:04:05"))
 		}
 		fmt.Println()
-		events, _ := status.Events(st, p.ID, 15)
-		for _, e := range events {
-			fmt.Printf("  %s  %-6s %s → %s\n", e.At.Local().Format("Jan 2 15:04:05"), e.Source,
-				status.Describe(e.From, ""), status.Describe(e.To, e.Reason))
+		for _, e := range p.Events {
+			fmt.Printf("  %s  %-6s %s → %s\n", e.At.Local().Format("Jan 2 15:04:05"), e.Source, e.From, e.To)
 		}
 	}
 	return nil
@@ -676,16 +588,13 @@ func RunExplain(args []string) error {
 // `run-shell "wisp tmux-init"`. It sets up what status needs: pane ids for
 // windows and splits you add, focus tracking, the 5-second redraw, the
 // window icons, the queue on the right of the status bar, prefix + N, and
-// prefix + s for the picker.
+// prefix + s for the picker. It reads no config and starts no purge:
+// wispd's purge chore empties the trash a remove left (7b-5 F10).
 // It's safe to run again. Agents may run it: it sets only wisp's own fixed
 // hooks and keys, and refusing it would stop tmux setting up on a server
 // started under Claude Code.
 func RunTmuxInit(args []string) error {
-	if cfg, err := config.Load(); err == nil {
-		s := cfg.Sections()
-		startPurge(s.Task, s.Worktree) // finishes deletions a remove left unfinished
-	}
-	ws := shellQuote(process.Self())
+	ws := shellquote.Quote(process.Self())
 	option := func(name, value string) func() error {
 		return func() error { return tmux.SetGlobalOption(name, value) }
 	}

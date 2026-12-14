@@ -21,6 +21,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
@@ -199,15 +200,23 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	logPath := func(task, repo, started string) string {
 		return s.path(fmt.Sprintf("state/wisp/logs/setup-%s--%s-20261101-%s-fixedlog.log", repo, task, started))
 	}
-	s.sql(`INSERT INTO setup_run (worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id)
-		VALUES (`+worktreeOf+`, ?, ?, 0, ?, '{}', ?)`, "P", "backend", fixed(10, 1, 0), fixed(10, 1, 42), logPath("P", "backend", "100100"), p92)
-	s.sql(`INSERT INTO setup_run (worktree_id, started_at, finished_at, exit_code, log_path)
-		VALUES (`+worktreeOf+`, ?, ?, 2, ?)`, "P", "frontend", fixed(10, 2, 0), fixed(10, 2, 9), logPath("P", "frontend", "100200"))
-	s.sql(`INSERT INTO setup_run (worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes)
-		VALUES (`+worktreeOf+`, ?, ?, 0, ?, ?)`, "S", "backend", fixed(10, 3, 0), fixed(10, 3, 30), logPath("S", "backend", "100300"),
-		`{"pnpm-lock.yaml":"`+strings.Repeat("0", 64)+`"}`)
-	s.sql(`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES (`+worktreeOf+`, ?, ?)`,
-		"S", "backend", fixed(10, 5, 0), logPath("S", "backend", "100500"))
+	// Each run's id is a setup run's qid; its seq is the order they began.
+	runN := 0
+	run := func() []any {
+		runN++
+		id := qidtest.ID[qid.SetupRun](uint64(runN))
+		return []any{string(id), id.DisplayID(), runN}
+	}
+	const runCols = "id, display_id, seq, "
+	s.sql(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id)
+		VALUES (?, ?, ?, `+worktreeOf+`, ?, ?, 0, ?, '{}', ?)`, append(run(), "P", "backend", fixed(10, 1, 0), fixed(10, 1, 42), logPath("P", "backend", "100100"), p92)...)
+	s.sql(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, finished_at, exit_code, log_path)
+		VALUES (?, ?, ?, `+worktreeOf+`, ?, ?, 2, ?)`, append(run(), "P", "frontend", fixed(10, 2, 0), fixed(10, 2, 9), logPath("P", "frontend", "100200"))...)
+	s.sql(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes)
+		VALUES (?, ?, ?, `+worktreeOf+`, ?, ?, 0, ?, ?)`, append(run(), "S", "backend", fixed(10, 3, 0), fixed(10, 3, 30), logPath("S", "backend", "100300"),
+		`{"pnpm-lock.yaml":"`+strings.Repeat("0", 64)+`"}`)...)
+	s.sql(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, log_path) VALUES (?, ?, ?, `+worktreeOf+`, ?, ?)`,
+		append(run(), "S", "backend", fixed(10, 5, 0), logPath("S", "backend", "100500"))...)
 	return fixNow
 }
 

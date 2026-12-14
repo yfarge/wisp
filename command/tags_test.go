@@ -14,6 +14,7 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	domainconv "wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
@@ -269,17 +270,17 @@ func fakeTmuxPanes(t *testing.T, panes []tmux.Pane, err error) {
 	t.Cleanup(func() { listPanes = old })
 }
 
-// runningAgentIsLive reports whether loadRecords and liveTest, as wisp
+// runningAgentIsLive reports whether resume's Records and LiveTest, as wisp
 // migrate's plan reads statuses with it, both take the running agent for
 // live: restoring's record is then a duplicate, and the running pane's
 // worktree has an agent working.
 func runningAgentIsLive(t *testing.T, st *sqlite.Store, restoring string, w *task.Worktree) (bool, bool) {
 	t.Helper()
-	recs := loadRecords(st, []string{fakeTask(1)})
+	recs := resumeDeps(st, resume.Config{}).Records([]string{fakeTask(1)})
 	if recs[restoring] == nil {
-		t.Fatalf("loadRecords has no record of %s", restoring)
+		t.Fatalf("Records has no record of %s", restoring)
 	}
-	isLive := liveTest(st)
+	isLive := resumeDeps(st, resume.Config{}).LiveTest()
 	panes, err := status.SessionPanes(st, w.TaskID.Qid())
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +310,7 @@ func TestOneUnresolvablePaneLeavesTheOthersLive(t *testing.T) {
 	t.Cleanup(func() { setPaneOption = old })
 
 	if inRecords, inMigrate := runningAgentIsLive(t, st, restoring, w); !inRecords || !inMigrate {
-		t.Errorf("the running agent is live to loadRecords: %v, to liveTest: %v; want both", inRecords, inMigrate)
+		t.Errorf("the running agent is live to Records: %v, to LiveTest: %v; want both", inRecords, inMigrate)
 	}
 	panes, err := livePanes(st)
 	if err != nil || len(panes) != 2 || panes[1].WsPane != "" {
@@ -325,13 +326,13 @@ func TestListingPanesFailsKeepsRunningAgentsConversations(t *testing.T) {
 	st, restoring, w := twoConversations(t)
 	fakeTmuxPanes(t, nil, errors.New("tmux list-panes: exit status 1"))
 	if inRecords, inMigrate := runningAgentIsLive(t, st, restoring, w); !inRecords || !inMigrate {
-		t.Errorf("after a failed listing, the running agent is live to loadRecords: %v, to liveTest: %v; want both", inRecords, inMigrate)
+		t.Errorf("after a failed listing, the running agent is live to Records: %v, to LiveTest: %v; want both", inRecords, inMigrate)
 	}
 
 	st, restoring, w = twoConversations(t)
 	fakeTmuxPanes(t, nil, fmt.Errorf("tmux list-panes: %w", tmux.ErrNoServer))
 	if inRecords, inMigrate := runningAgentIsLive(t, st, restoring, w); inRecords || inMigrate {
-		t.Errorf("with no tmux server, the running agent is live to loadRecords: %v, to liveTest: %v; want neither", inRecords, inMigrate)
+		t.Errorf("with no tmux server, the running agent is live to Records: %v, to LiveTest: %v; want neither", inRecords, inMigrate)
 	}
 	if _, err := os.Stat(hookLog()); err == nil {
 		b, _ := os.ReadFile(hookLog())
@@ -345,7 +346,7 @@ func TestNoTmuxBinaryMeansNoAgentIsLive(t *testing.T) {
 	st, restoring, w := twoConversations(t)
 	fakeTmuxPanes(t, nil, fmt.Errorf("tmux list-panes: %w", &exec.Error{Name: "tmux", Err: exec.ErrNotFound}))
 	if inRecords, inMigrate := runningAgentIsLive(t, st, restoring, w); inRecords || inMigrate {
-		t.Errorf("with no tmux binary, the running agent is live to loadRecords: %v, to liveTest: %v; want neither", inRecords, inMigrate)
+		t.Errorf("with no tmux binary, the running agent is live to Records: %v, to LiveTest: %v; want neither", inRecords, inMigrate)
 	}
 	if _, err := os.Stat(hookLog()); err == nil {
 		b, _ := os.ReadFile(hookLog())

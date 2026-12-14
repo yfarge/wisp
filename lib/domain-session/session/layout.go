@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/common/stdio"
 	sessionconfig "wisp/lib/domain-session/config"
 	"wisp/lib/gateway/tmux"
@@ -76,14 +77,9 @@ func RepoLayout(t Task, r Repo, cfg sessionconfig.Section, isAgent func(cmd stri
 // succeeds when the window waits for setup and the repo has setup.
 func WaitForSetup(win sessionconfig.Window, r Repo, exe string) string {
 	if r.HasSetup && win.WaitForSetup && win.Command != "" {
-		return ShellQuote(exe) + " setup --wait " + ShellQuote(r.Address) + " && " + win.Command
+		return shellquote.Quote(exe) + " setup --wait " + shellquote.Quote(r.Address) + " && " + win.Command
 	}
 	return win.Command
-}
-
-// ShellQuote quotes s as one word for a POSIX shell.
-func ShellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Open opens the windows ws in the session name, in order, starting the

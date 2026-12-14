@@ -121,7 +121,9 @@ func moveLogPaths(dbPath, oldLogs, newLogs string) error {
 	if err != nil {
 		return err
 	}
-	rows, err := db.Query("SELECT id, log_path FROM " + table)
+	// By rowid: a run's id is an integer before migration 23 and a qid
+	// after it.
+	rows, err := db.Query("SELECT rowid, log_path FROM " + table)
 	if err != nil {
 		return err
 	}
@@ -142,7 +144,7 @@ func moveLogPaths(dbPath, oldLogs, newLogs string) error {
 		return err
 	}
 	for id, path := range moved {
-		if _, err := db.Exec("UPDATE "+table+" SET log_path = ? WHERE id = ?", path, id); err != nil {
+		if _, err := db.Exec("UPDATE "+table+" SET log_path = ? WHERE rowid = ?", path, id); err != nil {
 			return err
 		}
 	}

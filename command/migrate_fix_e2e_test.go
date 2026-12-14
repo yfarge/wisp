@@ -170,9 +170,8 @@ func TestMigrateStartsAgainASessionAnEarlierRunStoppedWhenTheMoveFails(t *testin
 	s.repo("backend")
 	old := s.oldLone("backend", "feat")
 	s.oldSession("backend/feat", old)
-	if out, err := s.wisp(s.home, "snapshot"); err != nil {
-		t.Fatalf("wisp snapshot: %v\n%s", err, out)
-	}
+	// The snapshots wisp snapshot asks for, taken now.
+	s.chore("snapshot")
 	s.tmux("kill-session", "-t", "=backend/feat:")
 	s.at19(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
 	os.RemoveAll(s.path("src/backend/.git/worktrees/feat"))
@@ -335,9 +334,8 @@ func TestResumingAMigrateRunTagsAnUntaggedSessionOfItsName(t *testing.T) {
 	s.repo("backend")
 	old := s.oldLone("backend", "feat")
 	s.tmux("new-session", "-d", "-s", "backend/feat", "-n", "terminal", "-c", old) // no @ws_session
-	if out, err := s.wisp(s.home, "snapshot"); err != nil {
-		t.Fatalf("wisp snapshot: %v\n%s", err, out)
-	}
+	// The snapshots wisp snapshot asks for, taken now.
+	s.chore("snapshot")
 	s.at19(`UPDATE task SET migrate_name = 'feat' WHERE name = 'backend/feat'`)
 	if out, err := s.wisp(s.home, "workflow", "list"); err != nil { // migration 20 runs here
 		t.Fatalf("wisp workflow list: %v\n%s", err, out)

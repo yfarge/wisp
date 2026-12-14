@@ -27,4 +27,8 @@
 // has it, or a live process runs it) is never one cut short: Prepare
 // follows it. Undoing lists the runs whose undo wispd finishes first,
 // and MoveOldTrash moves the old trash into the trash.
+//
+// SaveOldLayout records a worktree of the old layout as a task of its own,
+// with its session: task.Import and task.Adopt save through it, as wispd
+// imports the old JSON records as it starts and as wisp import asks.
 package migrate

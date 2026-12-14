@@ -17,7 +17,7 @@ import (
 const dbUsage = "usage: wisp db restore [backup]"
 
 // RunDB handles `wisp db <subcommand>`.
-func RunDB(args []string) error {
+func RunDB(args []string) (err error) {
 	if len(args) < 1 || args[0] != "restore" || len(args) > 2 {
 		return errs.UsageText(dbUsage)
 	}
@@ -57,8 +57,29 @@ func RunDB(args []string) error {
 		backup = latest
 	}
 
-	// Not openStore: the database may be damaged, and its daily backup
-	// would become the newest backup, a copy of the database being replaced.
+	// wispd's lock, held while it restores: a wispd launchd starts
+	// meanwhile waits for it, then gives up (7b-5 F14). One that holds it
+	// already is starting or still stopping, with the database open, or is
+	// another restore.
+	if err := os.MkdirAll(p.Dir, 0o700); err != nil {
+		return errs.New(errs.Internal, "%w", err)
+	}
+	held, err := client.HoldLock(p.Lock)
+	if errors.Is(err, client.ErrLockHeld) {
+		return errs.New(errs.Conflict, "wispd's lock %s is held (a wispd starting or stopping, or another wisp db restore): wait for it to finish and run wisp db restore again; if wispd keeps starting, wisp daemon uninstall first", p.Lock)
+	}
+	if err != nil {
+		return errs.New(errs.Internal, "%w", err)
+	}
+	defer func() {
+		if rerr := held.Release(); rerr != nil && err == nil {
+			err = errs.New(errs.Internal, "%w", rerr)
+		}
+	}()
+	duringRestore(p.Lock)
+
+	// The database may be damaged: sqlite.Restore replaces it as a file
+	// when it won't open. wispd takes the daily backup, never this.
 	replaced, err := sqlite.Restore(path, backup)
 	if err != nil {
 		return errs.New(errs.Internal, "restoring %s: %w", backup, err)

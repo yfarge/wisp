@@ -3,6 +3,7 @@ package migrate
 import (
 	"encoding/json"
 
+	"wisp/lib/domain-agent/agent"
 	agentconfig "wisp/lib/domain-agent/config"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
@@ -81,6 +82,7 @@ type Deps struct {
 	Capturer snapshot.Capturer
 	Procs    func() ([]snapshot.Proc, error)
 	Going    func(run.Run) bool
+	Watch    agent.Watcher // watches each agent a step resumed
 }
 
 // going reports whether r is under way (Deps.Going).

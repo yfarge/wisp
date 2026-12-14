@@ -346,3 +346,74 @@ func TestRunContextRunsLikeRunWithNoInput(t *testing.T) {
 		t.Error("a command ran after one failed")
 	}
 }
+
+// A hook may exit without reading its input: the write then fails with
+// EPIPE, which is no failure of the hook's. Any other error writing its
+// input is reported: the hook ran on input it didn't all get.
+func TestTheStdinWriterReportsAllButEPIPE(t *testing.T) {
+	big := []byte(strings.Repeat("x", 1<<20)) // more than a pipe holds
+	code, _, stderr := RunHook(Hook{Command: "exit 0", Dir: t.TempDir(), Stdin: big, Timeout: 10 * time.Second})
+	if code != 0 || len(stderr) != 0 {
+		t.Errorf("a hook that reads none of its input: code %d, stderr %q; want 0 and nothing", code, stderr)
+	}
+
+	real := writeStdin
+	t.Cleanup(func() { writeStdin = real })
+	writeStdin = func(w *os.File, b []byte) error {
+		_, _ = w.Write(b)
+		return syscall.EIO
+	}
+	code, _, stderr = RunHook(Hook{Command: "cat >/dev/null", Dir: t.TempDir(), Stdin: []byte("{}"), Timeout: 10 * time.Second})
+	if code != 1 || !strings.Contains(string(stderr), "writing the hook's input: "+syscall.EIO.Error()) {
+		t.Errorf("a hook whose input couldn't be written: code %d, stderr %q; want 1 and the error", code, stderr)
+	}
+}
+
+// A failure to write a hook's input never takes the place of the hook's
+// own answer, so a hook that blocks still blocks (fail closed): exit 2
+// stays 2, and an answer it printed stays, each with the error added to
+// stderr. Only a hook that exited 0 saying nothing fails, with code 1.
+func TestAnUnwrittenInputKeepsTheHooksOwnAnswer(t *testing.T) {
+	real := writeStdin
+	t.Cleanup(func() { writeStdin = real })
+	writeStdin = func(w *os.File, b []byte) error {
+		_, _ = w.Write(b)
+		return syscall.EIO
+	}
+	const deny = `{"hookSpecificOutput":{"permissionDecision":"deny"}}`
+	for _, c := range []struct {
+		name, command string
+		code          int
+		stdout        string
+	}{
+		{"exit 2", "cat >/dev/null; echo no >&2; exit 2", 2, ""},
+		{"a deny", "cat >/dev/null; echo '" + deny + "'", 0, deny + "\n"},
+		{"exit 3", "cat >/dev/null; exit 3", 3, ""},
+		{"nothing said", "cat >/dev/null", 1, ""},
+	} {
+		code, stdout, stderr := RunHook(Hook{Command: c.command, Dir: t.TempDir(), Stdin: []byte("{}"), Timeout: 10 * time.Second})
+		if code != c.code || string(stdout) != c.stdout || !strings.Contains(string(stderr), "writing the hook's input: "+syscall.EIO.Error()) {
+			t.Errorf("%s: code %d, stdout %q, stderr %q; want %d, %q and the error", c.name, code, stdout, stderr, c.code, c.stdout)
+		}
+	}
+}
+
+// wispd sends a setup's variables to the process that runs it, which reads
+// them back as the Env they came from (EnvFrom), its exec prefix apart.
+func TestAnEnvsVarsReadBackAsTheEnv(t *testing.T) {
+	for _, e := range []Env{
+		{Name: "feat", Repo: "github.com/acme/backend", WorktreePath: "/w/feat/backend", SessionName: "feat",
+			Number: 3, TaskQID: "qid::task:x", TaskDisplayID: "abcdefgh"},
+		{Name: "feat", WorktreePath: "/w", SessionName: "feat"},
+	} {
+		got := EnvFrom(e.Map(), "env A=1")
+		want := e
+		want.Exec = "env A=1"
+		if got != want {
+			t.Errorf("EnvFrom(%v) = %+v, want %+v", e.Map(), got, want)
+		}
+		if len(e.Map()) != len(e.Vars()) {
+			t.Errorf("Map() = %v, want each of Vars() %v", e.Map(), e.Vars())
+		}
+	}
+}

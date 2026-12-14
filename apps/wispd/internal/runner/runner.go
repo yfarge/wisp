@@ -25,6 +25,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -543,9 +544,13 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 		r.completed(w, x, got, env)
 	}
 	leave()
-	x.b.add(wire.RunUpdate{End: endOf(err)})
-	// A run unstrand released has no end in the store: it is interrupted,
-	// and a late watch reads it so.
+	end := endOf(err)
+	if stranded {
+		// A run unstrand released has no end in the store: it is
+		// interrupted, its end says so, and a late watch reads it so.
+		end.Error.Message += "; the run is interrupted: wisp workflow resume " + id.DisplayID() + " finishes it"
+	}
+	x.b.add(wire.RunUpdate{End: end})
 	ended = !stranded
 }
 
@@ -645,6 +650,32 @@ func nothingStarted(got run.Run) bool {
 		}
 	}
 	return true
+}
+
+// Result is the result of x, a completed run, as its workflow reads it
+// from its done activities' outputs (run.Workflow.Result): nil for a run
+// that hasn't completed, or of a workflow that gives none. It reads no
+// config: the outputs are all a result reads.
+func (r *Runner) Result(x run.Run) json.RawMessage {
+	if x.State != run.Completed {
+		return nil
+	}
+	w, ok := r.d.Workflows(compose.Config{}).Get(x.Workflow, x.Version)
+	if !ok || w.Result == nil {
+		return nil
+	}
+	outputs := map[string]json.RawMessage{}
+	for _, a := range x.Activities {
+		if a.State == activity.Done {
+			outputs[a.Name] = a.Output
+		}
+	}
+	raw, err := json.Marshal(w.Result(outputs))
+	if err != nil {
+		r.d.Logf("wispd: the result of run %s: %v", x.DisplayID, err)
+		return nil
+	}
+	return raw
 }
 
 // Runs reports whether this wispd has the run id: executing it, or

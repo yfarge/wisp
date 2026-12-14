@@ -29,6 +29,23 @@ import (
 // said, or it would die with its window. Until the first worktree is in
 // the trash, a failure or a cancel undoes it; after, it is finished.
 func RunRemove(args []string) error {
+	in, err := removeRequest(args)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	c, err := daemon(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = runThroughWispd(ctx, c, wire.PathRemoveTask, in)
+	return err
+}
+
+// removeRequest is wisp remove args…'s request: the task or worktree,
+// its flags and the caller's command (runCommand), its terminal's
+// environment included. wisp prune's removes are built here too.
+func removeRequest(args []string) (wire.RemoveTask, error) {
 	in := wire.RemoveTask{RunCommand: runCommand()}
 	args, in.Force = takeFlag(args, "--force")
 	// The picker's: you confirmed the unpushed commits, which stay on the
@@ -37,16 +54,10 @@ func RunRemove(args []string) error {
 	args, in.DeleteBranch = takeFlag(args, "--delete-branch")
 	args, _ = takeFlag(args, "--task")
 	if len(args) != 1 {
-		return errs.UsageText(remove.Usage)
+		return wire.RemoveTask{}, errs.UsageText(remove.Usage)
 	}
 	in.Ref = args[0]
-	ctx := context.Background()
-	c, err := daemon(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = runThroughWispd(ctx, c, wire.PathRemoveTask, in)
-	return err
+	return in, nil
 }
 
 // gitUnsaved counts a worktree's uncommitted changes and its commits that

@@ -374,8 +374,8 @@ func TestStopFailsOnATmuxError(t *testing.T) {
 }
 
 // A remove released after its stop, as wispd restarts, may find
-// the session running again when it goes on: you brought it back by hand
-// (wisp resume doesn't take the task's lock). The pivot checks first, so
+// the session running again when it goes on: you brought it back by hand,
+// outside the run's lock. The pivot checks first, so
 // the worktrees aren't trashed under its agents: a conflict, which undoes
 // the run, and every worktree stays.
 func TestTheTrashFindsTheSessionRunningAgain(t *testing.T) {

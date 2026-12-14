@@ -14,8 +14,10 @@ import (
 	"wisp/lib/domain-agent/turn"
 	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
+	"wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -69,6 +71,9 @@ type Result struct {
 	// says it was SessionStart's, which After records with conversation.New.
 	transcript *agent.Info
 	isNew      bool
+	// prune is the worktree whose old setup runs After prunes: a setup
+	// run's end was recorded (FinishSetup).
+	prune worktree.ID
 }
 
 // ApplyHook applies a Claude hook to tmux pane p, whose tags are as tmux
@@ -297,6 +302,9 @@ func TitleReminder(shown, goal string) string {
 func After(st *sqlite.Store, res Result, set SetIcon, logf Logf) {
 	if res.Changed.Changed {
 		RefreshIcon(st, res.Changed.Window, set)
+	}
+	if res.prune != "" {
+		logf.err("pruning old setup runs", runs.Prune(st, res.prune))
 	}
 	if res.transcript == nil {
 		return

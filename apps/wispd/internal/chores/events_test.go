@@ -237,3 +237,47 @@ func TestTheEventsChoreRunsHourlyAndKeepsAWeek(t *testing.T) {
 		t.Errorf("EventsEvery, EventsKeep, turn.InboxKeep = %v, %v, %v; want 1h, 7 days, 7 days", EventsEvery, EventsKeep, turn.InboxKeep)
 	}
 }
+
+// The events chore also deletes the tool calls whose end, or timeout, came
+// more than a day before (turn.CallsKeep, F17): those still in flight, and
+// a background call's, which has no end, stay.
+func TestTheEventsChoreForgetsToolCallsADayAfterTheyEnd(t *testing.T) {
+	if turn.CallsKeep != day {
+		t.Errorf("turn.CallsKeep = %v, want a day", turn.CallsKeep)
+	}
+	f := newEventsFixture(t)
+	call := func(id string, until *time.Time) {
+		t.Helper()
+		var u any
+		if until != nil {
+			u = sqlite.Stamp(*until)
+		}
+		if _, err := f.st.DB.Exec(`INSERT INTO tool_call (agent_id, session_id, tool_use_id, started_at, until)
+			VALUES ('qid::agent:a', 's1', ?, ?, ?)`, id, sqlite.Stamp(t0.Add(-3*day)), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(d time.Duration) *time.Time { x := t0.Add(d); return &x }
+	call("ended-two-days-ago", at(-2*day))
+	call("timed-out-a-day-and-a-minute-ago", at(-day-time.Minute))
+	call("ended-an-hour-ago", at(-time.Hour))
+	call("in-flight", at(time.Minute))
+	call("background", nil)
+	f.pass()
+	rows, err := f.st.DB.Query(`SELECT tool_use_id FROM tool_call ORDER BY tool_use_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var left []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		left = append(left, id)
+	}
+	if want := []string{"background", "ended-an-hour-ago", "in-flight"}; !slices.Equal(left, want) {
+		t.Errorf("tool calls left = %q, want %q", left, want)
+	}
+}

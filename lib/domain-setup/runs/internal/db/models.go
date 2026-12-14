@@ -9,7 +9,9 @@ import (
 )
 
 type SetupRun struct {
-	ID             int64
+	ID             string
+	DisplayID      string
+	Seq            int64
 	WorktreeID     string
 	StartedAt      string
 	FinishedAt     sql.NullString
@@ -17,4 +19,5 @@ type SetupRun struct {
 	LogPath        string
 	LockfileHashes sql.NullString
 	PaneID         sql.NullString
+	Script         sql.NullString
 }

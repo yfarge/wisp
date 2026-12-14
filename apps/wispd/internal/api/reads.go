@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"wisp/apps/wispd/internal/caller"
+	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/runner"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
@@ -68,12 +69,17 @@ func (d Deps) task(w http.ResponseWriter, r *http.Request) {
 // resolve is task.Resolve in one read-only transaction, so it reads the
 // database at one moment.
 func (d Deps) resolve(ctx context.Context, ref, cwd, session string) (task.Target, error) {
+	return d.resolveIn(ctx, d.Config(), ref, cwd, session)
+}
+
+// resolveIn is resolve under cfg, a config read for the request.
+func (d Deps) resolveIn(ctx context.Context, cfg compose.Config, ref, cwd, session string) (task.Target, error) {
 	tx, err := d.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return task.Target{}, err
 	}
 	defer func() { _ = tx.Rollback() }() // nothing was written
-	return task.Resolve(tx, d.Config().Task.TasksDir, ref, cwd, session)
+	return task.Resolve(tx, cfg.Task.TasksDir, ref, cwd, session)
 }
 
 // items gathers every fact and assembles the items at Now.
@@ -129,7 +135,11 @@ func (d Deps) run(w http.ResponseWriter, r *http.Request) {
 		d.watch(w, r, x.ID)
 		return
 	}
-	d.reply(w, runner.RunOf(x, run.Interrupted(x, d.Alive)), nil)
+	got := runner.RunOf(x, run.Interrupted(x, d.Alive))
+	if d.Runner != nil {
+		got.Result = d.Runner.Result(x)
+	}
+	d.reply(w, got, nil)
 }
 
 // watch streams the run id's updates (runner.Watch), newline-delimited
@@ -163,7 +173,8 @@ func (d Deps) watch(w http.ResponseWriter, r *http.Request, id run.ID) {
 }
 
 // doctor is GET /v1/doctor: wispd's version and schema, its parked runs
-// and its interrupted ones, and the event consumers that are failing.
+// and its interrupted ones, the event consumers that are failing, and
+// why config.toml doesn't decode, when it doesn't.
 func (d Deps) doctor(w http.ResponseWriter, r *http.Request) {
 	rs, err := run.List(d.Store.DB, false)
 	if err != nil {
@@ -182,6 +193,11 @@ func (d Deps) doctor(w http.ResponseWriter, r *http.Request) {
 	if d.Failing != nil {
 		for _, f := range d.Failing() {
 			out.Consumers = append(out.Consumers, wire.Consumer{Name: f.Consumer, FailingSince: f.Since, Error: f.Error})
+		}
+	}
+	if d.ConfigError != nil {
+		if e := d.ConfigError(); e != "" {
+			out.Config = &wire.ConfigError{Error: e}
 		}
 	}
 	d.reply(w, out, nil)

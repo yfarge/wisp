@@ -287,6 +287,26 @@ func TestAnAgentMarksOnlyInScope(t *testing.T) {
 	}
 }
 
+// A setup run's window is a pane of the run's own task's session: an
+// agent that names another task's pane, as its own run's window, is
+// refused, and that pane gets no setup status.
+func TestAnAgentCantAimItsSetupRunAtAnotherTasksPane(t *testing.T) {
+	s, agent := scopeSandbox(t)
+	pRun := s.latestRun("P", "backend")
+	other := s.pane("U", "backend:terminal")
+	marks := func() string {
+		return s.idOf(`SELECT (SELECT COUNT(*) FROM setup_run r JOIN pane p ON p.id = r.pane_id WHERE p.tmux_pane = ?) || ' ' ||
+			(SELECT COUNT(*) FROM status_history h JOIN pane p ON p.id = h.pane_id WHERE p.tmux_pane = ?)`, other, other)
+	}
+	before := marks()
+	args := []string{"_setup", pRun, "P/backend"}
+	out, err := s.asAgentIn(agent, "", []string{"TMUX_PANE=" + other}, args...)
+	refused(t, args, out, err, "pane "+other+" isn't in P's session")
+	if after := marks(); after != before {
+		t.Errorf("U's pane %s: setup runs and status changes %s, want %s as before", other, after, before)
+	}
+}
+
 // idOf reads one id from the sandbox's database.
 func (s *sandbox) idOf(query string, args ...any) string {
 	s.t.Helper()
@@ -309,21 +329,24 @@ func (s *sandbox) worktreeID(taskName, repo string) string {
 // latestRun is a task's worktree's newest setup run's id.
 func (s *sandbox) latestRun(taskName, repo string) string {
 	s.t.Helper()
-	return s.idOf(`SELECT MAX(id) FROM setup_run WHERE worktree_id = ?`, s.worktreeID(taskName, repo))
+	return s.idOf(`SELECT id FROM setup_run WHERE worktree_id = ? ORDER BY seq DESC LIMIT 1`, s.worktreeID(taskName, repo))
 }
 
-// wisp's internal commands follow the scope table too: setup --run is
-// checked against its run's task and must name that run's worktree.
+// wisp's internal commands follow the scope table too: wispd checks
+// wisp _setup against its run's task, and the run must be the worktree's
+// it names; by its qid or its display id.
 func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 	s, agent := scopeSandbox(t)
 	uRun := s.latestRun("U", "backend")
+	uDisplay := s.idOf(`SELECT display_id FROM setup_run WHERE id = ?`, uRun)
 	finished := len(s.events("setup_finished", "U", "backend"))
 	for _, c := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"setup", "--run", uRun, "U/backend"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
-		{[]string{"setup", "--run", uRun, "C/backend"}, "setup run " + uRun + " isn't C/backend's"},
+		{[]string{"_setup", uRun, "U/backend"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
+		{[]string{"_setup", uRun, "C/backend"}, "setup run " + uDisplay + " isn't C/backend's"},
+		{[]string{"_setup", uDisplay, "C/backend"}, "setup run " + uDisplay + " isn't C/backend's"},
 	} {
 		out, err := s.asAgentIn(agent, "", nil, c.args...)
 		refused(t, c.args, out, err, c.want)

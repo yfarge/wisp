@@ -3,6 +3,13 @@
 // window, the window's pane, and answers whether setup needs rerunning or
 // has gone stale.
 //
+// wispd writes every run: Begin, Started (its script and pane) and
+// Finished (its end, the lockfiles' hashes on success, and setup.failed,
+// SetupFailed, for a non-zero exit), then Prune. RunScript runs the
+// commands with no store, in the setup window's process (wisp _setup,
+// which OpenWindow types) or in wisp setup's terminal, which holds the
+// worktree's lock by its path (LockFile, Hold).
+//
 // Where setup stands and whether it went stale are pure rules over what was
 // read: StateFrom, StaleFrom and WantsRerun. StateOf reads one worktree
 // and calls StateFrom; LatestFor and LatestSuccessFor read many worktrees'
@@ -20,5 +27,8 @@
 // worktree/remove on it (TeardownTarget). RunRenameHooks runs a renamed
 // worktree's after-worktree-rename hooks the same way, with
 // WISP_OLD_NAME, checking task/rename, and warns of one that fails.
-// Get reads one run, which wisp setup --run checks is its worktree's.
+// A run's id is a qid (ID); its seq orders runs by when they began, and
+// the latest run is the one with the highest seq. Get reads one run, which
+// wispd checks is the worktree's wisp _setup names; ByDisplayID finds a
+// run by its display id.
 package runs

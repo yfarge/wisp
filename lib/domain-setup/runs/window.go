@@ -2,18 +2,19 @@ package runs
 
 import (
 	"os"
-	"strconv"
 	"strings"
 
+	"wisp/lib/common/shellquote"
 	"wisp/lib/gateway/tmux"
 )
 
 // OpenWindow opens a worktree's setup window (WindowName) in session, in
-// dir, running setup run id with exe (`wisp setup --run <id> <address>`).
-// The window carries the variables that point wisp at its state, which
-// it would otherwise take from the tmux server.
-func OpenWindow(session, window, dir, exe string, id int64, address string) error {
-	cmd := strings.Join([]string{quote(exe), "setup", "--run", strconv.FormatInt(id, 10), quote(address)}, " ")
+// dir, running setup run id with exe (`wisp _setup <qid> <address>`),
+// which reports the run to wispd. The window carries the variables that
+// point wisp at its state, which it would otherwise take from the tmux
+// server.
+func OpenWindow(session, window, dir, exe string, id ID, address string) error {
+	cmd := strings.Join([]string{shellquote.Quote(exe), "_setup", shellquote.Quote(string(id)), shellquote.Quote(address)}, " ")
 	return tmux.RunInWindow(session, window, dir, cmd, passThroughEnv())
 }
 
@@ -26,9 +27,6 @@ func passThroughEnv() map[string]string {
 			env[k] = v
 		}
 	}
+	testWindowEnv(env)
 	return env
-}
-
-func quote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

@@ -1,27 +1,19 @@
 package command
 
 import (
-	"crypto/rand"
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
-	"wisp/lib/domain-agent/agent"
-	agentcaller "wisp/lib/domain-agent/caller"
 	eventlog "wisp/lib/domain-platform-events/log"
-	"wisp/lib/domain-session/pane"
-	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -35,36 +27,6 @@ func fakeAgent(n uint64) string { return string(qidtest.ID[qid.Agent](n)) }
 
 // displayOf is a fake id's display id, for a row a test writes itself.
 func displayOf(id string) string { return qid.Qid(id).DisplayID() }
-
-// actorStore is a store holding task other, with pane p1 (tmux %5) in it.
-func actorStore(t *testing.T) *sqlite.Store {
-	t.Helper()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	folder := filepath.Join(t.TempDir(), "other")
-	w := &task.Worktree{Name: "other", Repo: "github.com/acme/backend", RepoName: "backend",
-		Path: filepath.Join(folder, "backend"), CreatedAt: time.Now()}
-	if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%5"}); err != nil {
-		t.Fatal(err)
-	}
-	return st
-}
-
-// taskNamed is the id of the task called name.
-func taskNamed(t *testing.T, st *sqlite.Store, name string) string {
-	t.Helper()
-	var id string
-	if err := st.DB.QueryRow(`SELECT id FROM task WHERE name = ?`, name).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
 
 // actingPID is the pane PID this test process runs under in fakeProcesses.
 const actingPID = 100
@@ -112,99 +74,11 @@ func inTmuxPane(t *testing.T, pane string) {
 	t.Setenv("TMUX_PANE", pane)
 }
 
-// The user's task and pane are $TMUX_PANE's, as tmux lists its tags.
-// CLAUDECODE plays no part: Claude Code sets it in the shells it runs, and
-// alone it is no agent. A $TMUX_PANE without $TMUX is a stale copy, as the
-// client and wispd take it: it names no pane.
-func TestCurrentActor(t *testing.T) {
-	st := actorStore(t)
-	other := taskNamed(t, st, "other")
-	fakeProcesses(t, []tmux.Pane{
-		{ID: "%5", PID: 200, WsPane: fakePane(1), WsSession: other},
-		{ID: "%7", PID: 300, WsPane: displayOf(fakePane(1)), WsSession: displayOf(other)},
-		{ID: "%9", PID: 400},
-	}, nil)
-	for _, c := range []struct {
-		name, tmux, tmuxPane, claudecode string
-		want                             actor.Actor
-	}{
-		{"you in a wisp pane", fakeTMUX, "%5", "", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
-		{"you outside tmux", "", "", "", actor.Actor{Kind: "user"}},
-		{"a TMUX_PANE without TMUX", "", "%5", "", actor.Actor{Kind: "user"}},
-		{"a pane outside wisp", fakeTMUX, "%9", "", actor.Actor{Kind: "user"}},
-		{"a pane tmux doesn't list", fakeTMUX, "%8", "", actor.Actor{Kind: "user"}},
-		{"a pane tagged before migration 16", fakeTMUX, "%7", "", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
-		{"CLAUDECODE alone", fakeTMUX, "%5", "1", actor.Actor{Kind: "user", Task: "other", TaskID: other, Pane: fakePane(1)}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			forgetActor()
-			t.Setenv("CLAUDECODE", c.claudecode)
-			t.Setenv("TMUX", c.tmux)
-			t.Setenv("TMUX_PANE", c.tmuxPane)
-			if got := currentActor(st); !reflect.DeepEqual(got, c.want) {
-				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
-			}
-		})
-	}
-}
-
-// An agent's task, pane and scope come from the pane its process runs
-// under; $TMUX_PANE, which names another pane, plays no part. AI_AGENT
-// makes it an agent, as CLAUDECODE did.
-func TestAnAgentsActorComesFromItsProcessesPane(t *testing.T) {
-	st := actorStore(t)
-	other := taskNamed(t, st, "other")
-	var worktree string
-	if err := st.DB.QueryRow(`SELECT worktree_id FROM task_member WHERE task_id = ?`, other).Scan(&worktree); err != nil {
-		t.Fatal(err)
-	}
-	scope := actor.Scope{Tasks: []string{other}, Worktrees: []string{worktree}}
-	// $TMUX_PANE's pane is other's, with its tags, in every case.
-	acting := func(id, wsPane, wsSession string) []tmux.Pane {
-		return []tmux.Pane{{ID: "%5", PID: 200, WsPane: fakePane(1), WsSession: other}, {ID: id, PID: actingPID, WsPane: wsPane, WsSession: wsSession}}
-	}
-	for _, c := range []struct {
-		name  string
-		panes []tmux.Pane
-		err   error
-		want  actor.Actor
-	}{
-		{"an agent in a wisp pane", acting("%6", fakePane(1), other), nil,
-			actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(1), Scope: scope}},
-		{"an agent outside tmux", nil, tmux.ErrNoServer, actor.Actor{Kind: "agent"}},
-		{"tmux failing", nil, errors.New("tmux list-panes: exit 1"), actor.Actor{Kind: "agent"}},
-		{"an agent outside any pane", acting("%6", fakePane(1), other)[:1], nil, actor.Actor{Kind: "agent"}},
-		{"a pane outside wisp", acting("%9", "", ""), nil, actor.Actor{Kind: "agent"}},
-		{"a tagged pane with no record", acting("%6", fakePane(2), other), nil,
-			actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(2), Scope: scope}},
-		{"a pane wisp never tagged", acting("%8", "", other), nil,
-			actor.Actor{Kind: "agent", Task: "other", TaskID: other, Scope: scope}},
-		{"a pane tagged before migration 16", acting("%7", displayOf(fakePane(1)), displayOf(other)), nil,
-			actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(1), Scope: scope}},
-		// Its task's row is gone, so it has no task and no scope, and its
-		// new task gets no parent rather than being refused.
-		{"a session whose task is gone", acting("%10", "", fakeTask(9)), nil, actor.Actor{Kind: "agent"}},
-		{"a pane in a session whose task is gone", acting("%11", fakePane(1), fakeTask(9)), nil,
-			actor.Actor{Kind: "agent", Pane: fakePane(1)}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			fakeProcesses(t, c.panes, c.err)
-			t.Setenv("AI_AGENT", "claude-code")
-			t.Setenv("TMUX_PANE", "%5")
-			if got := currentActor(st); !reflect.DeepEqual(got, c.want) {
-				t.Errorf("currentActor() = %+v, want %+v", got, c.want)
-			}
-		})
-	}
-}
-
 // Claude among this process's parents, below its pane's shell, makes it
 // an agent with no AI_AGENT; Claude above the pane (it started the tmux
 // server, or runs the tests) doesn't.
 func TestAClaudeParentInThePaneIsAnAgent(t *testing.T) {
-	st := actorStore(t)
-	other := taskNamed(t, st, "other")
-	panes := []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}
+	panes := []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: fakeTask(1)}}
 	for _, c := range []struct {
 		name  string
 		procs []snapshot.Proc
@@ -217,132 +91,45 @@ func TestAClaudeParentInThePaneIsAnAgent(t *testing.T) {
 			fakeProcesses(t, panes, nil)
 			fakeProcessTable(t, c.procs, nil)
 			inTmuxPane(t, "%5") // where you typed it
-			if got := currentActor(st); got.Kind != c.want || got.TaskID != other {
-				t.Errorf("currentActor() = %+v, want a %s in other's pane", got, c.want)
+			if got := caller().Kind; got != c.want {
+				t.Errorf("caller().Kind = %s, want %s", got, c.want)
 			}
 		})
 	}
 }
 
-// The pane's open agent is the actor's agent, and a token that matches
-// names its agent with no ps or tmux at all.
-func TestAnAgentsActorNamesItsAgent(t *testing.T) {
-	st := actorStore(t)
-	other := taskNamed(t, st, "other")
-	id, err := agent.Start(st, pane.ID(fakePane(1)), qid.Qid(other), "claude", "startup", "S1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var worktree string
-	if err := st.DB.QueryRow(`SELECT worktree_id FROM task_member WHERE task_id = ?`, other).Scan(&worktree); err != nil {
-		t.Fatal(err)
-	}
-	want := actor.Actor{Kind: "agent", Task: "other", TaskID: other, Pane: fakePane(1), AgentID: string(id),
-		Scope: actor.Scope{Tasks: []string{other}, Worktrees: []string{worktree}}}
-
-	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
-	t.Setenv("AI_AGENT", "claude-code")
-	if got := currentActor(st); !reflect.DeepEqual(got, want) {
-		t.Errorf("by its pane: currentActor() = %+v, want %+v", got, want)
-	}
-
-	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := agent.SetTokenHash(st.DB, id, hash); err != nil {
-		t.Fatal(err)
-	}
-	fakeProcesses(t, nil, errors.New("tmux listed panes for a token"))
-	fakeProcessTable(t, nil, errors.New("ps listed processes for a token"))
-	t.Setenv("AI_AGENT", "")
-	t.Setenv(wire.EnvAgent, tok)
-	if got := currentActor(st); !reflect.DeepEqual(got, want) {
-		t.Errorf("by its token: currentActor() = %+v, want %+v", got, want)
-	}
-}
-
-// An agent's actor is read once per process, even when the command opens
-// the store again (remove opens one per worktree): one ps and one tmux
-// list-panes per command.
-func TestAnAgentsActorIsReadOnce(t *testing.T) {
-	st := actorStore(t)
-	other := taskNamed(t, st, "other")
-	again, err := sqlite.Open(st.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { again.Close() })
-	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
-	lists := 0
-	listed := listPanes
-	listPanes = func() ([]tmux.Pane, error) { lists++; return listed() }
-	t.Setenv("AI_AGENT", "claude-code")
-	first := currentActor(st)
-	if second := currentActor(again); !reflect.DeepEqual(first, second) || first.TaskID != other {
-		t.Errorf("currentActor() = %+v, then %+v; want other's twice", first, second)
-	}
-	if !isAgent() {
-		t.Error("isAgent() = false after currentActor found an agent")
-	}
-	if lists != 1 {
-		t.Errorf("tmux listed panes %d times, want once", lists)
-	}
-}
-
-// A command that asks who calls by kind first (caller) and then with the
-// store (currentActor), as resume and migrate do, reads ps and tmux once:
-// the second decision is only store reads.
-func TestTwoDecisionsReadPsAndTmuxOnce(t *testing.T) {
-	st := actorStore(t)
-	other := taskNamed(t, st, "other")
-	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
+// The caller is decided once per process: one ps and one tmux
+// list-panes per command, however often it asks.
+func TestTheCallerIsDecidedOnce(t *testing.T) {
+	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: fakeTask(1)}}, nil)
 	lists, reads := 0, 0
 	listed, read := listPanes, readProcesses
 	listPanes = func() ([]tmux.Pane, error) { lists++; return listed() }
 	readProcesses = func() ([]snapshot.Proc, error) { reads++; return read() }
-	inTmuxPane(t, "%5")
-	if k := caller().Kind; k != actor.User {
-		t.Fatalf("caller().Kind = %s, want user", k)
+	t.Setenv("AI_AGENT", "claude-code")
+	if first, second := caller(), caller(); first.Kind != actor.Agent || !reflect.DeepEqual(second, first) {
+		t.Errorf("caller() = %+v, then %+v; want an agent twice", first, second)
 	}
-	if got := currentActor(st); got.TaskID != other {
-		t.Errorf("currentActor() = %+v, want other's task", got)
+	if !isAgent() {
+		t.Error("isAgent() = false after caller found an agent")
 	}
-	if lists != 1 || reads != 1 {
-		t.Errorf("tmux listed panes %d times and ps ran %d times, want once each", lists, reads)
+	if lists > 1 || reads > 1 {
+		t.Errorf("tmux listed panes %d times and ps ran %d times, want at most once each", lists, reads)
 	}
 }
 
-// When ps fails the agent has no pane, task or scope, and hook.log says
-// why.
-func TestAnAgentWhosePsFailsActsFromNoPane(t *testing.T) {
+// When ps fails an agent is still an agent, and hook.log says why.
+func TestAnAgentWhosePsFailsIsStillAnAgent(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	st := actorStore(t)
-	other := taskNamed(t, st, "other")
-	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: other}}, nil)
+	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: fakeTask(1)}}, nil)
 	fakeProcessTable(t, nil, errors.New("ps: exit status 1"))
 	t.Setenv("AI_AGENT", "claude-code")
-	if got, want := currentActor(st), (actor.Actor{Kind: "agent"}); !reflect.DeepEqual(got, want) {
-		t.Errorf("currentActor() = %+v, want %+v", got, want)
+	if got := caller().Kind; got != actor.Agent {
+		t.Errorf("caller().Kind = %s, want agent", got)
 	}
 	b, err := os.ReadFile(hookLog())
 	if err != nil || !strings.Contains(string(b), "reading this process's parents: ps: exit status 1") {
 		t.Errorf("hook.log = %q (%v), want it to say ps failed", b, err)
-	}
-}
-
-// The acting task is named by its session's tmux name, which can differ
-// from its task's name.
-func TestActorTaskIsThePanesSessionName(t *testing.T) {
-	st := actorStore(t)
-	other := taskNamed(t, st, "other")
-	if err := session.Rename(st.DB, qid.Qid(other), "other-session"); err != nil {
-		t.Fatal(err)
-	}
-	fakeProcesses(t, []tmux.Pane{{ID: "%5", PID: 200, WsPane: fakePane(1), WsSession: other}}, nil)
-	inTmuxPane(t, "%5")
-	if got, want := currentActor(st), (actor.Actor{Kind: "user", Task: "other-session", TaskID: other, Pane: fakePane(1)}); !reflect.DeepEqual(got, want) {
-		t.Errorf("currentActor() = %+v, want %+v", got, want)
 	}
 }
 

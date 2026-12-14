@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-platform-workflow/run"
 	repoconfig "wisp/lib/domain-repo/config"
 	"wisp/lib/domain-session/pane"
@@ -30,7 +32,7 @@ func (r *rig) withTeardown(fails bool) string {
 }
 
 // setupStarts records, as its window does when it starts, that the latest
-// setup run of the add's backend has its pane (setup --run's SetPane).
+// setup run of the add's backend has its pane (runs.Started, as wispd records the window's started).
 func (r *rig) setupStarts(in Input) {
 	r.t.Helper()
 	latest, err := runs.Latest(r.st, in.Repos[0].WorktreeID)
@@ -41,7 +43,7 @@ func (r *rig) setupStarts(in Input) {
 	if err := pane.Register(r.st, p); err != nil {
 		r.t.Fatal(err)
 	}
-	if err := runs.SetPane(r.st, latest.ID, p.ID); err != nil {
+	if err := runs.Started(r.st.DB, latest.ID, p.ID, nil); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -174,7 +176,7 @@ func TestAddsUndoSkipsTeardownWhenSetupHadntStarted(t *testing.T) {
 // DeleteRun) finds nothing to tear down: the run is undone already.
 func TestAddsUndoFindsASetupRunGoneUndoneAlready(t *testing.T) {
 	r := newRig(t)
-	started, err := Deps{Store: r.st, Exe: "/bin/wisp"}.steps().SetupStarted(context.Background(), 999)
+	started, err := Deps{Store: r.st, Exe: "/bin/wisp"}.steps().SetupStarted(context.Background(), qidtest.ID[qid.SetupRun](999))
 	if err != nil || started {
 		t.Errorf("SetupStarted of a run that is gone = %v, %v; want false, nil", started, err)
 	}

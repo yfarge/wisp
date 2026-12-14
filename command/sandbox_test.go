@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"wisp/lib/client"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/common/testenv"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/sqlite"
@@ -126,6 +127,10 @@ type sandbox struct {
 	// and start run, and not to the sandbox's wispd's: WISP_FORBID_STORE=1
 	// shows a command never opened the store.
 	cliEnv []string
+	// setupRun and setupRunDisplay are the setup run an exit case's prep
+	// names: $SETUP_RUN in its args is the run's qid, and its display id
+	// prints as <display id>.
+	setupRun, setupRunDisplay string
 }
 
 // newSandbox makes a fake HOME with a config whose only window is a shell,
@@ -206,7 +211,7 @@ func newSandbox(t *testing.T, config string) *sandbox {
 }
 
 // waitForDetached waits for the wisp processes a test left running
-// (_purge, _run, _watch-agent), which would write into
+// (_purge, _run), which would write into
 // the sandbox after it's gone. It never signals them: one still running
 // after a while fails the test, naming its pid. Tests run one at a time,
 // so every one running the binary is this test's. A wispd (wisp _daemon)
@@ -301,10 +306,12 @@ const sandboxHookBudget = 10 * time.Second
 
 // daemonEnv is the environment of the sandbox's wispd: the sandbox's,
 // with notes written to notes.log, where the tests read them (s.notes),
-// and no chores on a timer behind the tests' backs (F5): a test runs one
-// through its test route (s.chore).
+// no chores on a timer behind the tests' backs (F5): a test runs one
+// through its test route (s.chore), and setup windows whose wisp _setup
+// may not open the store (WISP_TEST_WINDOW_FORBID_STORE).
 func (s *sandbox) daemonEnv() []string {
-	return slices.Concat(s.env, []string{"WISP_NOTIFIER=log:" + s.path("notes.log"), "WISP_TEST_CHORES=manual"})
+	return slices.Concat(s.env, []string{"WISP_NOTIFIER=log:" + s.path("notes.log"), "WISP_TEST_CHORES=manual",
+		"WISP_TEST_WINDOW_FORBID_STORE=1"})
 }
 
 // restartWispd stops the sandbox's wispd, if it runs, and starts another
@@ -348,10 +355,13 @@ func (s *sandbox) wispdFailsToStart() {
 
 // forbidStoreFor is what a wisp command with args runs with besides the
 // sandbox's environment: WISP_FORBID_STORE=1 for the commands that run
-// through wispd (wisp add, remove, archive, rename and migrate) and those that ask it (wisp about, done and title), so every test of
-// one shows it never opened the store itself.
+// through wispd (wisp add, remove, archive, rename, migrate, resume and
+// prune) and those that ask it (wisp about, done, title, setup, _setup,
+// snapshot, import, explain and install-hooks), and tmux-init, which needs
+// neither, so every test of one shows it never opened the store itself.
+// wisp db restore restores with wispd down, through sqlite.Restore.
 func forbidStoreFor(args []string) []string {
-	if len(args) > 0 && slices.Contains([]string{"add", "remove", "archive", "rename", "migrate", "about", "done", "title"}, args[0]) {
+	if len(args) > 0 && slices.Contains([]string{"add", "remove", "archive", "rename", "migrate", "resume", "prune", "about", "done", "title", "setup", "_setup", "snapshot", "import", "explain", "install-hooks", "tmux-init"}, args[0]) {
 		return []string{"WISP_FORBID_STORE=1"}
 	}
 	return nil
@@ -509,11 +519,11 @@ func (s *sandbox) agentStart(pane, dir string, env []string, nohup bool, args ..
 	s.startWispd()
 	words := slices.Concat([]string{"env", agentEnv}, forbidStoreFor(args))
 	for _, w := range slices.Concat(env, []string{s.bin}, args) {
-		words = append(words, shellQuote(w))
+		words = append(words, shellquote.Quote(w))
 	}
 	command := strings.Join(words, " ")
 	if dir != "" {
-		command = "cd " + shellQuote(dir) + " && " + command
+		command = "cd " + shellquote.Quote(dir) + " && " + command
 	}
 	return s.startTyped(pane, command, nohup, fmt.Sprint("wisp ", args))
 }
@@ -534,8 +544,8 @@ func (s *sandbox) startTyped(pane, command string, nohup bool, what string) func
 	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
 	channel := fmt.Sprintf("wisp-agent-%d", n)
 	script := fmt.Sprintf("{ %s; } >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
-		command, shellQuote(outFile), shellQuote(codeFile), shellQuote(s.sock), channel)
-	run := "sh -c " + shellQuote(script) + " </dev/null >/dev/null 2>&1 &"
+		command, shellquote.Quote(outFile), shellquote.Quote(codeFile), shellquote.Quote(s.sock), channel)
+	run := "sh -c " + shellquote.Quote(script) + " </dev/null >/dev/null 2>&1 &"
 	if nohup {
 		run = "nohup " + run
 	}

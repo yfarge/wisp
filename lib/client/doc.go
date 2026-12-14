@@ -1,24 +1,29 @@
-// Package client is the socket client that the cli, hooks and picker use to call wispd.
+// Package client is the socket client that the cli, hooks and picker use
+// to call wispd.
 //
-// A call has a budget: the longest it waits, from dialing to reading the reply;
-// a budget of 0 has no cap. The client never retries inside a budget. Tasks,
-// Task, Runs and Run are the reads; Task and Run escape the ref or id they
-// put in the path. StartAgent (POST /v1/agents, which `wisp agent` asks)
-// and OwnAgent (POST /v1/agents/own, which Claude's SessionStart hook
-// asks) give an agent's token. PostHook (POST /v1/hooks/{harness}) gives a
-// hook's envelope, with the tokens Claude's env file holds named in
-// Wisp-Held-Tokens, and tells a miss (ErrMissed: no daemon, no answer
-// within the budget, 404, 426 or 5xx), which the hook spools, from
-// wispd's refusal. PostRouter (POST /v1/router) asks wispd about a tool
-// call for the router, and tells a miss the same way. Watch (GET
-// /v1/runs/{id}?watch) gives a run's updates as they come, with no
-// budget: a stream that stops before the run's end is ErrCutShort, and
-// the caller reads the run again. Ensure is the one call that waits
-// for the daemon: given a way to have launchd start it, it asks until a daemon
-// of this build answers, and restarts one of another build when launchd runs
-// this wisp, unless this wisp's executable was replaced since it started
+// A call has a budget: the longest it waits, from dialing to reading the
+// reply; a budget of 0 has no cap. The client never retries inside a
+// budget. Tasks, Task, Runs, Run, Queue and Explain are the reads; Task,
+// Run and Explain escape the ref or id they put in the path. StartAgent
+// (POST /v1/agents, which `wisp agent` asks) and OwnAgent (POST
+// /v1/agents/own, which Claude's SessionStart hook asks) give an agent's
+// token. PostHook (POST /v1/hooks/{harness}) gives a hook's envelope, with
+// the tokens Claude's env file holds named in Wisp-Held-Tokens, and tells
+// a miss (ErrMissed: no daemon, no answer within the budget, 404, 426 or
+// 5xx), which the hook spools, from wispd's refusal. PostRouter (POST
+// /v1/router) asks wispd about a tool call for the router, and tells a
+// miss the same way, as SetupFinished (POST /v1/setup/{id}/finished) does
+// for a setup run's end, which its caller spools. Watch (GET
+// /v1/runs/{id}?watch) gives a run's updates as they come, with no budget:
+// a stream that stops before the run's end is ErrCutShort, and the caller
+// reads the run again. Ensure is the one call that waits for the daemon:
+// given a way to have launchd start it, it asks until a daemon of this
+// build answers, and restarts one of another build when launchd runs this
+// wisp, unless this wisp's executable was replaced since it started
 // (Launcher.Replaced, comparing the file as wispd's watch does,
-// process.FileID): the daemon of the new build is left running, and
-// the StaleError says to run the command again. What to do when the
-// daemon stays unavailable is the caller's call.
+// process.FileID): the daemon of the new build is left running, and the
+// StaleError says to run the command again. What to do when the daemon
+// stays unavailable is the caller's call. HoldLock holds wispd's lock file
+// (Paths.Lock): wispd for its whole life, and wisp db restore while it
+// restores with wispd down, so no wispd starts meanwhile.
 package client

@@ -14,6 +14,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/domain-orchestration/migrate"
 	eventlog "wisp/lib/domain-platform-events/log"
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/pane"
@@ -52,7 +53,7 @@ func (s *sandbox) oldLone(repo, name string) string {
 	st := s.store()
 	defer st.Close()
 	w := &task.Worktree{Name: name, Repo: repopkg.Of(context.Background(), path), RepoName: repo, Path: path, CreatedAt: time.Now().UTC()}
-	if err := saveOldLayout(st)(w); err != nil {
+	if err := migrate.SaveOldLayout(st)(w); err != nil {
 		s.t.Fatal(err)
 	}
 	return path
@@ -363,9 +364,8 @@ func TestMigrateCtrlCUndoesTheTaskInHandAndStops(t *testing.T) {
 	feat := s.oldLone("backend", "feat")
 	other := s.oldLone("backend", "other")
 	s.oldSession("backend/feat", feat)
-	if out, err := s.wisp(s.home, "snapshot"); err != nil {
-		t.Fatalf("wisp snapshot: %v\n%s", err, out)
-	}
+	// The snapshots wisp snapshot asks for, taken now.
+	s.chore("snapshot")
 
 	w := s.start([]string{pauseMigrate("move")}, "migrate", "--yes")
 	pause := s.waitForPause()
@@ -514,9 +514,8 @@ func TestMigrateRebuildsASessionItStoppedBeforeTheInterruption(t *testing.T) {
 			s.repo("backend")
 			old := s.oldLone("backend", "feat")
 			s.oldSession("backend/feat", old)
-			if out, err := s.wisp(s.home, "snapshot"); err != nil {
-				t.Fatalf("wisp snapshot: %v\n%s", err, out)
-			}
+			// The snapshots wisp snapshot asks for, taken now.
+			s.chore("snapshot")
 			switch how {
 			case "killed":
 				s.killMigrateAt("stop")
@@ -687,9 +686,8 @@ func TestAConvertedMigrateResumesInWispd(t *testing.T) {
 	s.repo("backend")
 	old := s.oldLone("backend", "feat")
 	s.oldSession("backend/feat", old)
-	if out, err := s.wisp(s.home, "snapshot"); err != nil {
-		t.Fatalf("wisp snapshot: %v\n%s", err, out)
-	}
+	// The snapshots wisp snapshot asks for, taken now.
+	s.chore("snapshot")
 	s.tmux("kill-session", "-t", "=backend/feat:")
 	s.at19(`UPDATE task SET migrate_rebuild = 1, migrate_name = 'feat' WHERE name = 'backend/feat'`)
 	if out, err := s.wisp(s.home, "workflow", "list"); err != nil { // migration 20 runs here

@@ -4,37 +4,64 @@
 // serves its socket, applies the hook spool, and returns ErrRestart when
 // wisp's executable, the socket file or wisp.db's file changes, or a client
 // asks it to (POST /v1/restart), so launchd starts it again. Only wispd
-// migrates the store: every other wisp process opens it with
-// sqlite.OpenCurrent. With no wisp.db it makes one, unless backups/ holds
-// copies: then wisp.db was moved aside to be restored, and Run fails to
-// start, logging why, rather than make an empty one hooks would write into.
+// opens the store: every command reads and writes through it, and wisp db
+// restore restores with wispd down, holding wispd's lock
+// (client.HoldLock) so no wispd starts meanwhile. As it starts, once
+// config.toml is read, it imports the old JSON records in
+// Options.LegacyDir and adopts the worktrees under worktree_dir with no
+// record (compose.ImportLegacy), logging what it did. With no wisp.db it
+// makes one, unless backups/ holds copies: then wisp.db was moved aside
+// to be restored, and Run fails to start, logging why, rather than make
+// an empty one hooks would write into.
 //
-// It runs the event consumers with a consumer.Dispatcher: Options.Consumers,
-// and with a Notifier the note consumers, status/notify, which schedules
-// the note a status.changed owes, and desktop, which posts each
-// notification.requested, best effort. A consumer's name is its place in
-// the log: a new one starts at the end. Each consumer gets its place
-// before the first drain, so what the drain writes is handed on; one that
-// can't be placed is tried again, and wispd doesn't start without them
-// all. The dispatcher passes every 1 s, for other processes' writes, and
-// when wispd's own writes wake it (api.Deps.Wake, the drain and the
-// chores); a Deliver gets its consumer's timeout, so one that hangs holds
-// up neither the others nor a stop.
+// It runs the event consumers with a consumer.Dispatcher: first the setup
+// consumers, status/setup, which makes a failed setup run's window need
+// you, and status/setup-icon, which redraws its icon; then
+// Options.Consumers, and with a Notifier the note consumers,
+// status/notify, which schedules the note a status.changed owes, and
+// desktop, which posts each notification.requested, best effort. A
+// consumer's name is its place in the log: a new one starts at the end.
+// Each consumer gets its place before the first drain, so what the drain
+// writes is handed on; one that can't be placed is tried again, and wispd
+// doesn't start without them all. The dispatcher passes every 1 s, for
+// other processes' writes, and when wispd's own writes wake it
+// (api.Deps.Wake, the drain and the chores); a Deliver gets its consumer's
+// timeout, so one that hangs holds up neither the others nor a stop.
 //
-// Its chores (internal/chores) run on their own timers: the status check
-// every 5 s (report.Check, the snapshots, forgetting the resume command of
-// an agent that exited), which reads tmux, ps and `claude agents --json`
-// with no transaction open, and logs a listing the check can't use
-// (report.Check.MissedClaude) once while it lasts; the notify chore every 250 ms, which records
-// notification.requested for the notes due (notify.Deliver); and the
-// events chore at start and hourly, which deletes the agent activity
+// Its chores (internal/chores, Decision 38) run on one scheduler, each on
+// its own timer and one run at a time, logging an error once while it
+// lasts: the status check every 5 s (report.Check, the snapshots,
+// forgetting the resume command of an agent that exited), which reads
+// tmux, ps and `claude agents --json` with no transaction open, and logs
+// a listing the check can't use (report.Check.MissedClaude) once while it
+// lasts; the notify chore every 250 ms, which records
+// notification.requested for the notes due (notify.Deliver); the events
+// chore at start and hourly, which deletes the agent activity
 // (status.changed, turn.started, turn.ended, notification.requested) more
 // than a week old that every consumer wispd runs has passed, never the
-// newest event, and the hook inbox's ids more than a week old. In a
-// test build, WISP_TEST_CHORES=manual turns the dispatcher's and the
-// chores' timers off, and POST /v1/test/chores/status and
-// /v1/test/chores/notify run a chore once; a production build ignores
-// WISP_TEST_CHORES and serves neither route.
+// newest event, the hook inbox's ids more than a week old, and the tool
+// calls that ended or timed out more than a day ago (none: nothing records
+// a tool call, so tool_call stays empty); the purge at start,
+// hourly and when a remove, an add or a migrate pokes it, which runs wisp
+// _purge as wispd's child at background priority and waits for it, up to
+// an hour, then stops it; the daily backup at start and hourly, which
+// takes backups/wisp-<date>.db once a day and keeps seven; the snapshots,
+// 500 ms after the last POST /v1/snapshot (wisp snapshot, from tmux's
+// hooks), and as wispd stops when one was asked for; the status history at
+// start and hourly, which keeps seven days; the run sweep at start and
+// hourly, which deletes the runs that ended more than 30 days ago; the
+// config reload, which looks at config.toml every 2 s and, when its inode
+// or modification time changed, reads it again: what decodes is the
+// config wispd's reads, composer and chores use from then on, and what
+// doesn't keeps the previous one, is logged once and GET /v1/doctor shows
+// it; and wispd.log's rotation at start and daily, which copies a log past
+// 10 MB to wispd.log.1 and truncates it, so launchd's open file stays the
+// log. A poke before the scheduler starts, as a resumed remove makes, is
+// kept for it. In a test build, WISP_TEST_CHORES=manual turns the
+// dispatcher's and the chores' timers off (a poke still runs a chore), and
+// POST /v1/test/chores/status, /v1/test/chores/notify and
+// /v1/test/chores/snapshot run a chore once; a production build ignores
+// WISP_TEST_CHORES and serves none of them.
 //
 // It serves reads (internal/api): GET /v1/tasks, every task's item as
 // view.Assemble gives it; GET /v1/tasks/{ref}, the task a command's
@@ -43,10 +70,12 @@
 // when its Wisp-Tmux-Socket is wispd's own tmux server); GET /v1/runs
 // (?all=1 for the ended ones too) and GET /v1/runs/{id}, where a run whose
 // owner is gone reads as interrupted; GET /v1/queue, the sessions waiting
-// on you, which `wisp status-line` prints and `wisp jump` goes to; and GET
-// /v1/doctor, which `wisp doctor`
+// on you, which `wisp status-line` prints and `wisp jump` goes to; GET
+// /v1/explain/{ref}, a pane's status and its recent status events, which
+// `wisp explain` prints; and GET /v1/doctor, which `wisp doctor`
 // prints: wispd's version, the schema it runs, the parked and interrupted
-// runs, and the failing event consumers. A failure answers as wire.Error with
+// runs, the failing event consumers, and a config.toml that no longer
+// decodes. A failure answers as wire.Error with
 // its errs code, and a read that finds the database damaged gives the
 // recovery steps. A tmux error while reading is logged once for each
 // change of its text.
@@ -55,11 +84,14 @@
 // a handler first asks (actor.From), once a request: caller.Decide, from
 // the caller's token (Wisp-Agent), Wisp-AI-Agent, its pid's processes and
 // the panes of wispd's tmux server, adding an agent's task scope. A pane
-// hint counts only when its socket is wispd's server. A caller the
-// process table no longer lists has gone: an agent with no task. Health,
-// version and restart don't pass it. POST /v1/agents, which `wisp agent` asks, starts
-// the agent of a pane of a wisp task's session on wispd's server, tagging
-// and registering the pane when wisp hasn't yet, and gives a token for it,
+// hint counts only when its socket is wispd's server. A caller the process
+// table no longer lists has gone: an agent with no task. A command you
+// type with ! in Claude runs under that agent's Claude, so it is the
+// agent's, as any command Claude runs: wispd records no tool calls to tell
+// the two apart (the 7b plan's Decision 37). Health, version and restart
+// don't pass it. POST /v1/agents, which `wisp agent` asks, starts the
+// agent of a pane of a wisp task's session on wispd's server, tagging and
+// registering the pane when wisp hasn't yet, and gives a token for it,
 // keeping only its hash, stored as the agent starts; agents may not ask it
 // (agent/start). POST /v1/agents/own gives a token for the open agent of
 // the caller's own pane, which Decide finds from its processes, to a
@@ -87,40 +119,40 @@
 // which records nothing.
 //
 // It executes workflow runs (internal/runner). A run starts as the
-// request's caller, with the request's environment less
-// WISP_FORBID_STORE, and the config loaded for the request; Start returns
-// once the run is stored, and the run executes in a goroutine on the
-// runner's own context, never the request's, with an engine of its own:
-// its activities' git, scripts and spawned processes get the run's
-// environment, and their lines go to the run's broadcast, each with its
-// stream (stdout or stderr). After each commit the runner shows the run's
-// state to its watchers and wakes the dispatcher. A run that completed
-// then gets its workflow's Completed. GET /v1/runs/{id}?watch streams a
-// run's updates as newline-delimited JSON (wire.RunUpdate): for a run
-// executing here, every line and state since its execution began, then
-// each new one, then its end; for one whose execution here ended in the
-// last 60 s (runner.Deps.KeepEnded), the same, kept, so a client that
-// posts a start and then opens the watch sees every line of a quick run;
-// for one that has ended or is parked otherwise, its state and its end
-// at once; for one running elsewhere or with no owner,
-// its state as it changes, polled every 250 ms. A line goes to the
-// watchers once it ends, at a \n or a \r (a line ended at a \r alone is
-// marked Redraw, once the next byte shows it), and an execution keeps its last
-// 10000 updates for a watcher that comes late. A watcher that goes leaves
-// the run going. When wispd restarts it keeps serving while each run
-// finishes its current activity and is left running with no owner, for
-// the next wispd, and refuses new runs (conflict: wispd is restarting;
-// try again in a moment); once its context ends, before or during that
-// wait, it waits 5 s at most (Options.ReleaseWait). A watch of a run it
-// has released gets no update until wispd stops serving, which cuts it
-// short: the watcher reads the run again from the next wispd. Its
-// headers go at once, so the watcher doesn't wait for them in vain. A
-// run's lines go only to its watchers, and are kept no longer than 60 s
-// after its execution ends (none for a run released to restart): wispd's log has a line for each run it resumes, leaves or
-// stops to restart, never a run's own lines, and wisp workflow show reads
-// each activity's state and error from the store.
+// request's caller, with the request's environment less WISP_FORBID_STORE,
+// and the config loaded for the request; Start returns once the run is
+// stored, and the run executes in a goroutine on the runner's own context,
+// never the request's, with an engine of its own: its activities' git,
+// scripts and spawned processes get the run's environment, and their lines
+// go to the run's broadcast, each with its stream (stdout or stderr).
+// After each commit the runner shows the run's state to its watchers and
+// wakes the dispatcher. A run that completed then gets its workflow's
+// Completed. GET /v1/runs/{id}?watch streams a run's updates as
+// newline-delimited JSON (wire.RunUpdate): for a run executing here, every
+// line and state since its execution began, then each new one, then its
+// end; for one whose execution here ended in the last 60 s
+// (runner.Deps.KeepEnded), the same, kept, so a client that posts a start
+// and then opens the watch sees every line of a quick run; for one that
+// has ended or is parked otherwise, its state and its end at once; for one
+// running elsewhere or with no owner, its state as it changes, polled
+// every 250 ms. A line goes to the watchers once it ends, at a \n or a \r
+// (a line ended at a \r alone is marked Redraw, once the next byte shows
+// it), and an execution keeps its last 10000 updates for a watcher that
+// comes late. A watcher that goes leaves the run going. When wispd
+// restarts it keeps serving while each run finishes its current activity
+// and is left running with no owner, for the next wispd, and refuses new
+// runs (conflict: wispd is restarting; try again in a moment); once its
+// context ends, before or during that wait, it waits 5 s at most
+// (Options.ReleaseWait). A watch of a run it has released gets no update
+// until wispd stops serving, which cuts it short: the watcher reads the
+// run again from the next wispd. Its headers go at once, so the watcher
+// doesn't wait for them in vain. A run's lines go only to its watchers,
+// and are kept no longer than 60 s after its execution ends (none for a
+// run released to restart): wispd's log has a line for each run it
+// resumes, leaves or stops to restart, never a run's own lines, and wisp
+// workflow show reads each activity's state and error from the store.
 //
-// POST /v1/runs/{id}/resume, cancel, abandon and meet act on a run of a
+// POST /v1/runs/{id}/resume, cancel and abandon act on a run of a
 // workflow wispd runs, each checked as the caller (workflow/resume,
 // workflow/cancel; workflow/abandon, the user's alone, whatever the run),
 // each taking a wire.RunCommand: the caller's environment and -v. resume
@@ -133,15 +165,7 @@
 // restart, is asked to cancel, and its owner or the next wispd undoes it;
 // a parked or interrupted run is undone in an execution of its own, to
 // watch. abandon ends a run past its pivot failed, undoing
-// nothing, and answers it as it ends. meet, checked as task/resume on the
-// run's task, is wisp resume's: it resumes an interrupted run that holds
-// the task as resume does, as its stored caller with its stored
-// environment, whoever asks, and answers wire.Started with Following, to
-// watch, once wispd's execution has claimed the run; the meeter's
-// secret-named variables are added only when it is the run's own caller
-// (the user of the user's run, an agent of a run an agent of its task
-// started); a parked run is its *run.ParkedError, and one another
-// process runs is busy. A run of a workflow or version wispd
+// nothing, and answers it as it ends. A run of a workflow or version wispd
 // doesn't run, as a newer build's once an older one is installed again,
 // is a conflict (wispd doesn't run <workflow> v<n>). Every workflow runs
 // in wispd: no wisp command runs one itself.
@@ -151,39 +175,39 @@
 // owner has stopped, the ones the last wispd left included
 // (runner.ResumeUnfinished), logging `wispd: resuming <display id>
 // (<workflow> of <task>)` for each. Each runs as its stored caller, its
-// scope worked out again before each activity, so an agent's run on a
-// task that has left its task's scope is refused and parks; and with its
-// stored environment, which holds no secret-named variable: none is
-// added. A run stored with no environment gets wispd's own, less every
-// secret-named variable and an agent's variables. A parked run waits for
-// you, and a run of a workflow or version wispd doesn't run is left as it
-// is, and logged (wispd: leaving <display id> (<workflow> of <task>):
-// this wispd doesn't run <workflow> v<n>). A run an older build left,
-// interrupted, or handed off to its `wisp _run`, which this build doesn't
-// have, and so released with no owner, is resumed the same way. A test
-// build's wispd started with WISP_TEST_RESUME=manual resumes nothing as
-// it starts (Options.ManualResume), so a test can see a run as it stored
-// it. A start that meets an interrupted run holding its
-// task resumes that run the same way and is told the task is busy
-// (conflict: <task> is busy). A run whose execution here stopped on an
-// error of the engine's own, such as a failed write, is released, so it
-// reads as interrupted and the next start or resume finishes it, rather
-// than stay held by this wispd until it restarts. The registry holds add, remove, archive,
-// rename and migrate (compose.Workflows, with wisp's path and wispd's
-// log); in a test build it has test/steps too, which POST
+// scope worked out again before each activity, so an agent's run on a task
+// that has left its task's scope is refused and parks; and with its stored
+// environment, which holds no secret-named variable: none is added. A run
+// stored with no environment gets wispd's own, less every secret-named
+// variable and an agent's variables. A parked run waits for you, and a run
+// of a workflow or version wispd doesn't run is left as it is, and logged
+// (wispd: leaving <display id> (<workflow> of <task>): this wispd doesn't
+// run <workflow> v<n>). A run an older build left, interrupted, or handed
+// off to its `wisp _run`, which this build doesn't have, and so released
+// with no owner, is resumed the same way. A test build's wispd started
+// with WISP_TEST_RESUME=manual resumes nothing as it starts
+// (Options.ManualResume), so a test can see a run as it stored it. A start
+// that meets an interrupted run holding its task resumes that run the same
+// way and is told the task is busy (conflict: <task> is busy). A run whose
+// execution here stopped on an error of the engine's own, such as a failed
+// write, is released, so it reads as interrupted and the next start or
+// resume finishes it, rather than stay held by this wispd until it
+// restarts. The registry holds add, remove, archive, rename, migrate and
+// resume (compose.Workflows, with wisp's path, wispd's log, and the
+// watcher of each agent a run resumes, whose goroutines end before the
+// store closes); in a test build it has test/steps too, which POST
 // /v1/test/run starts, and WISP_FAIL_ACTIVITY comes from the request's
 // environment.
 //
 // POST /v1/tasks/add is wisp add (wire.AddTask): with the config loaded
-// for the request, it starts wisp _purge, detached at background
-// priority with the request's environment, when a trash holds anything,
-// then checks and plans the add as the caller, in the folder the Wisp-Cwd
-// header names, its git reads with the request's environment
-// (add.Prepare), and starts the run with that environment. It answers
-// wire.Started: the run to watch, the lines to say first, each with its
-// stream, and the session to attach to once the run completes. With
-// nothing to add (NoRun) there is no run, and the lines are all. A parked
-// add of the same new name is the error; one that runs is busy; one
+// for the request, it pokes the purge chore, which finishes what a remove
+// left in the trash, then checks and plans the add as the caller, in the
+// folder the Wisp-Cwd header names, its git reads with the request's
+// environment (add.Prepare), and starts the run with that environment. It
+// answers wire.Started: the run to watch, the lines to say first, each
+// with its stream, and the session to attach to once the run completes.
+// With nothing to add (NoRun) there is no run, and the lines are all. A
+// parked add of the same new name is the error; one that runs is busy; one
 // interrupted is resumed, as a start resumes the holder of its task
 // (runner.Meet), and the add is told the task is busy. A holder of the
 // task is met as the run starts.
@@ -230,12 +254,52 @@
 // its own, and wisp migrate, once it ends, asks for the task again. The
 // move of the caller's own task answers InOwnSession, with the line that
 // says the migrate goes on in wispd last. POST /v1/migrate/trash moves
-// the old trash into the trash, and starts wisp _purge when any moved.
+// the old trash into the trash, and pokes the purge chore when any moved.
 // wispd executes one migrate run at a time (run.Workflow.OneAtATime): a
 // start or resume that waits its turn answers Queued, with the line
 // `wisp: waiting for wisp migrate`, and a cancel of a run still waiting
 // that has done nothing ends it at once; one that has waits its turn to be
 // undone. A run gives its turn back before its end goes to its watchers.
+//
+// POST /v1/tasks/resume is wisp resume (wire.ResumeTask), started as every
+// task command is: the config loaded for the request, the checks and plan
+// as the caller in the Wisp-Cwd folder (resume.Prepare), and the run
+// started with the request's environment, its pivot its first activity, so
+// a cancel finishes it. A run cut short that holds the task is finished
+// first, once the start is in time (startTask's plan.Meet, meet): checked
+// as task/resume on its task, resumed as its stored caller with its stored
+// environment, whoever asks, the caller's secret-named variables added
+// only when it is the run's own (the user of the user's run, an agent of a
+// run an agent of its task started); a parked one is its *run.ParkedError,
+// and one another process runs is busy. The answer is that run, Following
+// and Again (Undoing when it was being undone), with the line `wisp:
+// finishing the <workflow> of <task> that was cut short (run <id>)`, or
+// `wisp: finishing the undo of the <workflow> of <task> first (run <id>)`,
+// once wispd's execution has claimed it; the client follows it, then posts
+// again, or ends with the run's own error when it parks or fails going
+// forward. GET /v1/restore is wisp resume --all's plan (restore.PlanOf,
+// wire.RestorePlan), the user's alone; the client posts each task in it
+// with Restore set, one run each, and a task archived since, or whose
+// session runs by now, has no run (NoRun). GET /v1/runs/{id} of a
+// completed resume carries its result (wire.Resumed, run.Workflow.Result).
+// wispd watches each agent a run resumed (claude.WatchResumed): one whose
+// resume failed is marked failed and started fresh in its pane
+// (agent.ResumeFailed); a watch asked for once wispd has begun to stop
+// starts nothing (compose.Watches).
+//
+// GET /v1/prune?older-than=<days> is wisp prune's plan (prune.Plan,
+// wire.PrunePlan): the worktrees with no session untouched for that long,
+// and those whose worktree is gone, which anyone may read. wisp prune
+// asks about each, and posts each answer as wisp archive or wisp remove
+// would (POST /v1/tasks/archive, /v1/tasks/remove): a run of its own,
+// checked as the caller. wispd never prunes on its own.
+//
+// POST /v1/import is wisp import (wire.Import), answered with wire.Said:
+// checked as database/import (only you), it imports the old JSON records
+// in Options.LegacyDir, or on a dry run says what it would, then adopts
+// the worktrees under worktree_dir, read from the config loaded for the
+// request, with no record, as archived. wispd imports them as it starts,
+// so the request finds only those that came since.
 //
 // wisp about, wisp done and wisp title run no workflow: each asks one
 // request and says the lines wispd answers (wire.Said), the config's
@@ -248,6 +312,28 @@
 // (wire.Title) asks the name of the conversation of the open agent in
 // the pane the edge decided is the caller's, from you or an agent; it
 // names no pane itself.
+//
+// wispd is the only writer of a setup run; the process that runs its
+// commands posts each moment (internal/api's setup.go). POST
+// /v1/tasks/setup is wisp setup (wire.SetupTask), checked as task/setup:
+// for each worktree with a setup, wispd begins a run and opens its setup
+// window when the session runs, and otherwise answers a step the client
+// runs in your terminal, holding the worktree's setup lock, after asking
+// for its run (Here). The window's wisp _setup posts
+// /v1/setup/{id}/started, which records the window's pane, which must be
+// in the run's task's session, and the script, read from the config now,
+// and sets the window working (a run that ended is a conflict); finished,
+// which records the run's end
+// (report.FinishSetup), the lockfiles' hashes, setup_finished, and
+// setup.failed for a non-zero exit; retry, which begins the next run in
+// the window, once the run ended and while it is the worktree's latest;
+// and closed, which clears the window's status. Each is checked as
+// task/setup on the run's task, and a run that's gone is a conflict. An
+// end the process couldn't post comes spooled, a wisp envelope of event
+// setup-finished, which the hooks applier records the same way as it
+// drains the spool; posted live to /v1/hooks/wisp, which checks no
+// caller, it is refused. GET /v1/setup?ref= is wisp setup --wait's read: where
+// one worktree's setup stands (wire.SetupState), reading only it.
 //
 // Every task endpoint starts the same way (internal/api's startTask), its
 // command's Prepare the only difference. It gives the config's warnings

@@ -12,6 +12,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/domain-agent/harness"
 	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/gateway/process"
@@ -71,7 +72,7 @@ func shellArgv(getenv func(string) string, argv []string) []string {
 	}
 	quoted := make([]string, len(argv))
 	for i, a := range argv {
-		quoted[i] = shellQuote(a)
+		quoted[i] = shellquote.Quote(a)
 	}
 	return []string{shell, "-c", strings.Join(quoted, " ")}
 }

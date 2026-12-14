@@ -13,6 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/shellquote"
 	claudeh "wisp/lib/domain-agent/harness/claude"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/process"
@@ -110,8 +111,8 @@ func runInstallHooks(args []string, reachFn func() (reach, error)) error {
 		if remove {
 			return nil // wispd stays installed
 		}
-		// Before anything that opens the store, which needs wispd. When
-		// it can't be installed, the hooks stay written.
+		// Before the tasks are read, which needs wispd. When it can't be
+		// installed, the hooks stay written.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		r, err := reachFn()
@@ -122,7 +123,7 @@ func runInstallHooks(args []string, reachFn func() (reach, error)) error {
 			return err
 		}
 		// Tasks made before wisp linked their repos' skills get them.
-		linkEveryTaskSkills()
+		linkEveryTaskSkills(ctx, r)
 		return nil
 	}
 	if bytes.Equal(old, updated) {
@@ -220,7 +221,7 @@ func installHooks(settings []byte, exePath string, remove bool) ([]byte, error) 
 		for _, h := range claudeHooks {
 			g := map[string]any{"hooks": []any{map[string]any{
 				"type":    "command",
-				"command": shellQuote(exePath) + ourHook + h.event,
+				"command": shellquote.Quote(exePath) + ourHook + h.event,
 				"timeout": 10,
 			}}}
 			if h.matcher != "" {

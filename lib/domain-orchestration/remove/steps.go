@@ -5,7 +5,6 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/common/stdio"
 	"wisp/lib/domain-agent/agent"
 	agentconfig "wisp/lib/domain-agent/config"
 	rebuild "wisp/lib/domain-orchestration/resume"
@@ -19,8 +18,6 @@ import (
 	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
 	worktreeconfig "wisp/lib/domain-worktree/config"
-	"wisp/lib/domain-worktree/trash"
-	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -38,15 +35,18 @@ type Config struct {
 
 // Deps are what the remove's activities work with: the store, the config,
 // wisp's path (Exe), which a rebuilt session's windows and agents' lines
-// run and the purge starts, Logf, for bookkeeping that failed and doesn't
-// fail the remove, and Capturer, which saves the running sessions'
-// snapshots (snapshot.Capturer).
+// run, Logf, for bookkeeping that failed and doesn't fail the remove,
+// Capturer, which saves the running sessions' snapshots
+// (snapshot.Capturer), and Purge, which asks wispd's purge chore to empty
+// the trash (it runs wisp _purge, one at a time, at background priority).
 type Deps struct {
 	Store    *sqlite.Store
 	Config   Config
 	Exe      string
 	Logf     func(format string, args ...any)
 	Capturer snapshot.Capturer
+	Watch    agent.Watcher // watches each agent a step resumed
+	Purge    func()        // nil asks nothing
 }
 
 // rebuilder is resume's Deps for d.
@@ -71,8 +71,9 @@ type steps struct {
 	// OpenRepoWindows opens a repo's windows in the task's running
 	// session again.
 	OpenRepoWindows func(ctx context.Context, taskID task.ID, repo string) error
-	// Purge starts emptying the trash in the background (wisp _purge).
-	// The purge activity checks worktree/remove on each worktree first.
+	// Purge asks for the trash to be emptied in the background (wispd's
+	// purge chore, which runs wisp _purge). The purge activity checks
+	// worktree/remove on each worktree first.
 	Purge func(ctx context.Context) error
 }
 
@@ -120,7 +121,7 @@ func (d Deps) steps() steps {
 			}
 			snap, _ := snapshot.Get(st, taskID.Qid())
 			starts, err := rebuild.Rebuild(ctx, rb, ms, snap, rb.Records([]string{string(taskID)}))
-			agent.Starts(ctx, starts, d.Exe, tmux.SendLine)
+			agent.Starts(ctx, starts, d.Exe, tmux.SendLine, d.Watch.For(ctx))
 			return err
 		},
 		// OpenRepoWindows opens a repo's windows in the task's session, the
@@ -146,16 +147,17 @@ func (d Deps) steps() steps {
 			}
 			return errs.New(errs.Internal, "task %s has no %s worktree to open windows for", taskID.DisplayID(), repo)
 		},
-		// Purge starts wisp _purge, detached and at background priority
-		// (trash.PurgeCommand), as the run's caller would start it: with
-		// the run's environment, and taskpolicy found on its PATH. Any
-		// caller may: the purge activity has checked the worktrees.
+		// Purge pokes wispd's purge chore (Deps.Purge), which runs wisp
+		// _purge as wispd's child, at background priority. Any caller
+		// may: the purge activity has checked the worktrees.
 		Purge: func(ctx context.Context) error {
 			if _, ok := actor.From(ctx); !ok {
 				return check.ErrNoCaller
 			}
-			lookPath := func(file string) (string, error) { return stdio.LookPath(ctx, file) }
-			return process.SpawnDetached(ctx, trash.PurgeCommand(d.Exe, lookPath))
+			if d.Purge != nil {
+				d.Purge()
+			}
+			return nil
 		},
 	}
 }

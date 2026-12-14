@@ -5,5 +5,6 @@
 // applied, whose statements are in queries.sql: Claim puts an envelope's
 // id in with what it changed, so each envelope applies once. It keeps an
 // id for InboxKeep, a week; wispd drops an older envelope unapplied, and
-// its events chore deletes older ids (Forget).
+// its events chore deletes older ids (Forget), and the tool calls that
+// ended or timed out more than CallsKeep, a day, before (ForgetCalls).
 package turn

@@ -137,6 +137,27 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 				`"lines":[{"text":"wisp: warning: w","stream":"err"}]}`},
 		{MigrateDone{Lines: []Line{{Text: "l", Stream: StreamErr}}, Stuck: []string{"qid::task:t"}, Moved: 2},
 			`{"lines":[{"text":"l","stream":"err"}],"stuck":["qid::task:t"],"moved":2}`},
+		{SetupTask{TaskRef: TaskRef{Ref: "feat-x/backend"}, Here: true}, `{"ref":"feat-x/backend","here":true}`},
+		{SetupTask{}, `{"ref":""}`},
+		{SetupSteps{Steps: []SetupStep{{Lines: []Line{{Text: "wisp: setup started in feat-x:setup", Stream: StreamOut}}},
+			{Failed: true}, {Here: &SetupHere{Address: "feat-x/backend", Lock: "/s/setup-abcdefgh.lock"}}}},
+			`{"steps":[{"lines":[{"text":"wisp: setup started in feat-x:setup","stream":"out"}]},{"failed":true},` +
+				`{"here":{"address":"feat-x/backend","lock":"/s/setup-abcdefgh.lock"}}]}`},
+		{SetupStarted{TaskRef: TaskRef{Ref: "feat-x/backend"}, Pane: "%3"}, `{"ref":"feat-x/backend","pane":"%3"}`},
+		{SetupScript{Script: []string{"make"}, Env: map[string]string{"WISP_NAME": "feat-x"}, Exec: "env A=1", Log: "/l/1.log"},
+			`{"script":["make"],"env":{"WISP_NAME":"feat-x"},"exec":"env A=1","log":"/l/1.log"}`},
+		{SetupFinished{Exit: 3}, `{"exit":3}`},
+		{SetupFinished{}, `{"exit":0}`},
+		{SetupRun{ID: "qid::setup_run:r", DisplayID: "r", SetupScript: SetupScript{Script: []string{}, Log: "/l"}},
+			`{"id":"qid::setup_run:r","display_id":"r","script":[],"log":"/l"}`},
+		{SetupFinishedEvent{Run: "qid::setup_run:r", SetupFinished: SetupFinished{Exit: 1}}, `{"run":"qid::setup_run:r","exit":1}`},
+		{SetupState{State: "failed", Ended: true}, `{"state":"failed","ended":true}`},
+		{SetupState{State: "not run"}, `{"state":"not run"}`},
+		{PrunePlan{Candidates: []PruneCandidate{}}, `{"candidates":[]}`},
+		{PruneCandidate{Worktree: "feat/backend", Task: "feat", Path: "/w", State: "worktree gone"},
+			`{"worktree":"feat/backend","task":"feat","path":"/w","state":"worktree gone"}`},
+		{PruneCandidate{Worktree: "feat/backend", Task: "feat", Path: "/w", State: "archived", Archived: true, Idle: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)},
+			`{"worktree":"feat/backend","task":"feat","path":"/w","state":"archived","archived":true,"idle":"2026-12-01T00:00:00Z"}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {
@@ -159,15 +180,58 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		t.Errorf("PathRenameTask = %q", PathRenameTask)
 	}
 	for got, want := range map[string]string{PathMigrate: "/v1/migrate", PathMigrateUndo: "/v1/migrate/undo",
-		PathMigrateRun: "/v1/migrate/run", PathMigrateTrash: "/v1/migrate/trash"} {
+		PathMigrateRun: "/v1/migrate/run", PathMigrateTrash: "/v1/migrate/trash",
+		PathResumeTask: "/v1/tasks/resume", PathRestore: "/v1/restore", PathPrune: "/v1/prune",
+		PathImport: "/v1/import", PathExplain: "/v1/explain/"} {
 		if got != want {
 			t.Errorf("migrate path %q, want %q", got, want)
 		}
+	}
+	if PathSetupTask != "/v1/tasks/setup" || PathSetup != "/v1/setup/" || PathSetupState != "/v1/setup" || EventSetupFinished != "setup-finished" {
+		t.Errorf("setup's paths %q, %q and %q, its spooled event %q", PathSetupTask, PathSetup, PathSetupState, EventSetupFinished)
+	}
+	for action, want := range map[string]string{SetupStartedAction: "started", SetupFinishedAction: "finished",
+		SetupRetryAction: "retry", SetupClosedAction: "closed"} {
+		if action != want {
+			t.Errorf("setup action %q, want %q", action, want)
+		}
+	}
+	if got := SetupAction("qid::setup_run:r", SetupFinishedAction); got != "/v1/setup/qid::setup_run:r/finished" {
+		t.Errorf("SetupAction = %q", got)
+	}
+	if got := SetupAction("a/b", SetupRetryAction); got != "/v1/setup/a%2Fb/retry" {
+		t.Errorf("SetupAction of an id with a slash = %q, want it escaped", got)
 	}
 	if got := RunAction("qid::run:r", RunCancel); got != "/v1/runs/qid::run:r/cancel" {
 		t.Errorf("RunAction = %q", got)
 	}
 	if got := RunAction("a/b", RunResume); got != "/v1/runs/a%2Fb/resume" {
 		t.Errorf("RunAction of an id with a slash = %q, want it escaped", got)
+	}
+}
+
+// wisp explain's and wisp import's bodies keep their JSON names.
+func TestExplainAndImportKeepTheirJSONNames(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		v    any
+		want string
+	}{
+		{Import{DryRun: true}, `{"dry_run":true}`},
+		{Import{}, `{}`},
+		{Explain{Panes: []ExplainPane{{ID: "p1", TmuxPane: "%3", Window: "@1", Agent: "claude", Status: "needs you", Since: at,
+			Events: []ExplainEvent{{At: at, Source: "hook", From: "no status", To: "needs you"}}}}},
+			`{"panes":[{"id":"p1","tmux_pane":"%3","window":"@1","agent":"claude","status":"needs you","since":"2026-12-01T00:00:00Z",` +
+				`"events":[{"at":"2026-12-01T00:00:00Z","source":"hook","from":"no status","to":"needs you"}]}]}`},
+		{Explain{Panes: []ExplainPane{{ID: "p1", Events: []ExplainEvent{}}}, Lines: []Line{{Text: "w", Stream: StreamErr}}},
+			`{"lines":[{"text":"w","stream":"err"}],"panes":[{"id":"p1","tmux_pane":"","window":"","agent":"","status":"","events":[]}]}`},
+	} {
+		b, err := json.Marshal(c.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != c.want {
+			t.Errorf("%+v = %s, want %s", c.v, b, c.want)
+		}
 	}
 }

@@ -3,6 +3,8 @@ package command
 import (
 	"strings"
 	"testing"
+
+	"wisp/lib/common/shellquote"
 )
 
 // Commands only the user runs refuse an agent, wherever it runs, and
@@ -44,7 +46,7 @@ func TestTheJumpKeyRunsAsTheUser(t *testing.T) {
 		t.Fatalf("wisp tmux-init: %v\n%s", err, out)
 	}
 	binding := s.tmux("list-keys", "-T", "prefix", "N")
-	want := "env -u CLAUDECODE -u AI_AGENT -u WISP_AGENT " + shellQuote(s.bin) + " jump"
+	want := "env -u CLAUDECODE -u AI_AGENT -u WISP_AGENT " + shellquote.Quote(s.bin) + " jump"
 	if !strings.Contains(binding, want) {
 		t.Fatalf("prefix + N is %q, want it to run %q", binding, want)
 	}

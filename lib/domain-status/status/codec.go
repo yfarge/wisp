@@ -26,7 +26,7 @@ type record struct {
 // as before sqlc.
 func fromStatusRow(r db.Status) record {
 	rec := record{
-		owner:  owner{agentID: agent.ID(sqlite.Text(r.AgentID)), runID: r.SetupRunID.Int64},
+		owner:  owner{agentID: agent.ID(sqlite.Text(r.AgentID)), runID: qid.Qid(sqlite.Text(r.SetupRunID))},
 		status: Status(r.Status), reason: sqlite.Text(r.Reason), seen: r.Seen,
 	}
 	rec.since, _ = sqlite.ParseTime(r.Since)
@@ -62,7 +62,7 @@ func updateRunParams(r record) db.UpdateRunStatusParams {
 // columns: the one it doesn't have is NULL.
 func (o owner) agentColumn() sql.NullString { return sqlite.NullText(string(o.agentID)) }
 
-func (o owner) runColumn() sql.NullInt64 { return sql.NullInt64{Int64: o.runID, Valid: o.runID != 0} }
+func (o owner) runColumn() sql.NullString { return sqlite.NullText(string(o.runID)) }
 
 // historyParams is a status_history row: a change of o's status in a pane.
 // An empty pane, status or reason, and the owner it doesn't have, are NULL.
@@ -94,7 +94,7 @@ func fromPaneRow(r db.PanesRow) *Pane {
 	p := &Pane{
 		ID: pane.ID(r.ID), SessionID: qid.Qid(r.SessionID), TmuxPane: sqlite.Text(r.TmuxPane), Window: sqlite.Text(r.Window),
 		Agent: sqlite.Text(r.Harness), Status: Status(sqlite.Text(r.Status)), Reason: sqlite.Text(r.Reason),
-		StatusSince: sqlite.Time(r.Since), Seen: r.Seen, SetupRunID: r.SetupRunID.Int64,
+		StatusSince: sqlite.Time(r.Since), Seen: r.Seen, SetupRunID: qid.Qid(sqlite.Text(r.SetupRunID)),
 		AgentID: agent.ID(sqlite.Text(r.AgentID)),
 	}
 	if !r.Harness.Valid && r.SetupWindow {

@@ -118,6 +118,7 @@ type storedRun struct {
 	by      actor.Actor
 	state   run.State // running, undoing or parked
 	cancel  bool      // undoing: it was cancelled
+	undo    bool      // parked: in its undo
 	owner   run.Owner
 	pivot   int
 	one     activity.State // the first activity's state; the second's is pending
@@ -142,7 +143,7 @@ func store(t *testing.T, st *sqlite.Store, s storedRun) run.ID {
 	r := run.Run{
 		ID: id, DisplayID: id.DisplayID(), Workflow: s.flow, Version: s.version, TaskID: s.taskID, Task: s.task,
 		Caller: s.by, Env: s.env, State: s.state, Pivot: s.pivot, Owner: s.owner, Epoch: 3,
-		Cancel: s.cancel, Undo: s.state == run.Undoing, StartedAt: now, UpdatedAt: now,
+		Cancel: s.cancel, Undo: s.state == run.Undoing || s.undo, StartedAt: now, UpdatedAt: now,
 		Activities: []activity.Row{
 			{Seq: 1, Name: "one", Kind: activity.Checked, Args: args, State: s.one, Attempts: 1},
 			{Seq: 2, Name: "two", Kind: activity.Checked, Args: args, State: activity.Pending},
@@ -267,6 +268,31 @@ func TestAnUndoingRunIsUndoneToTheEnd(t *testing.T) {
 
 	if n := g.resume(); n != 1 {
 		t.Errorf("ResumeUnfinished = %d, want 1", n)
+	}
+	if e := end(t, all(t, g.watch(id))); e.Error == nil || e.Error.Message != "cancelled: test/resume of feat-1 undone" {
+		t.Errorf("end = %+v, want the cancel", e.Error)
+	}
+	got := g.get(id)
+	if got.State != run.Cancelled || got.Activities[0].State != activity.Undone || got.Activities[1].State != activity.Pending {
+		t.Errorf("the run = %s, %s %s; want cancelled, one undone, two not begun", got.State, got.Activities[0].State, got.Activities[1].State)
+	}
+	if did := j.list(); !slices.Equal(did, []string{"undo one"}) {
+		t.Errorf("the activities did %q, want one undone", did)
+	}
+}
+
+// A run parked in its undo, resumed by hand (wisp workflow resume),
+// finishes the undo: what it did is undone, nothing is done again, and it
+// ends as its undo would have, cancelled.
+func TestResumingARunParkedInItsUndoFinishesTheUndo(t *testing.T) {
+	j := newJournal()
+	g := resumeRig(t, j)
+	key := qid.NewOf[qid.Task](time.Now())
+	id := store(t, g.st, storedRun{task: "feat-1", taskID: key.Qid(), by: user, state: run.Parked, undo: true, cancel: true,
+		owner: gone, pivot: 2, one: activity.Done, env: []string{"PATH=" + os.Getenv("PATH")}})
+
+	if _, err := g.r.Resume(actor.With(context.Background(), user), id, runner.Command{}); err != nil {
+		t.Fatalf("Resume = %v, want nil", err)
 	}
 	if e := end(t, all(t, g.watch(id))); e.Error == nil || e.Error.Message != "cancelled: test/resume of feat-1 undone" {
 		t.Errorf("end = %+v, want the cancel", e.Error)

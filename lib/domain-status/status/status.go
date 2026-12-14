@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -50,9 +49,12 @@ const (
 	SourceSetup = "setup" // the setup window
 )
 
-// Retention is how long status events are kept: long enough for the
-// metrics to look back a quarter.
-const Retention = 90 * 24 * time.Hour
+// Retention is how long status events are kept, seven days: wispd's
+// history chore deletes older ones hourly (PruneEvents), and wisp explain
+// shows what is left. It also bounds LastUsed (7b-5 F13): two panes
+// recorded with one conversation, both idle for a week, both read as
+// never used, and the first wins the conversation (agent.Dedupe).
+const Retention = 7 * 24 * time.Hour
 
 // Pane is a pane's row.
 type Pane struct {
@@ -65,7 +67,7 @@ type Pane struct {
 	Reason      string
 	StatusSince time.Time
 	Seen        bool
-	SetupRunID  int64    // for a setup window: the run whose status it shows
+	SetupRunID  qid.Qid  // for a setup window: the run whose status it shows
 	AgentID     agent.ID // its latest agent's; "" for a setup window
 }
 
@@ -82,7 +84,8 @@ type Change struct {
 	Source    string
 	// SetupRunID, when set, makes the status the setup run's: a setup
 	// window has no agent. Otherwise the status is the pane's open agent's.
-	SetupRunID int64
+	// It is domain-setup's run id, held as a plain qid.
+	SetupRunID qid.Qid
 	// Expect, when set, is the status the change was decided from. The
 	// change applies only while the pane still has it: the 5-second check
 	// and focus decide from a row read earlier, and a hook that wrote in
@@ -105,17 +108,20 @@ type Change struct {
 // run's.
 const Changed = "status.changed"
 
-// ChangedPayload is a status.changed event's payload. AgentID or SetupRunID
+// ChangedPayload is a status.changed event's payload. AgentID or SetupRun
 // is the status's owner, the other left out. From and To are "" for none.
 type ChangedPayload struct {
-	PaneID     pane.ID  `json:"pane_id"`
-	AgentID    agent.ID `json:"agent_id,omitempty"`
-	SetupRunID int64    `json:"setup_run_id,omitempty"`
-	From       Status   `json:"from"`
-	To         Status   `json:"to"`
-	Reason     string   `json:"reason"`
-	Source     string   `json:"source"`
-	Notify     bool     `json:"notify"`
+	PaneID   pane.ID  `json:"pane_id"`
+	AgentID  agent.ID `json:"agent_id,omitempty"`
+	SetupRun qid.Qid  `json:"setup_run,omitempty"`
+	// Deprecated: the integer id a setup run had before migration 23,
+	// which rewrote every event that held one to SetupRun. Never written.
+	SetupRunID int64  `json:"setup_run_id,omitempty"`
+	From       Status `json:"from"`
+	To         Status `json:"to"`
+	Reason     string `json:"reason"`
+	Source     string `json:"source"`
+	Notify     bool   `json:"notify"`
 }
 
 func init() {
@@ -130,10 +136,7 @@ func changedKey(payload json.RawMessage) string {
 	if p.AgentID != "" {
 		return string(p.AgentID)
 	}
-	if p.SetupRunID != 0 {
-		return strconv.FormatInt(p.SetupRunID, 10)
-	}
-	return ""
+	return string(p.SetupRun)
 }
 
 // changedBy is who a change's event says wrote it: the agent for a hook's,
@@ -295,7 +298,7 @@ func SetIn(tx *sql.Tx, c Change) (bool, error) {
 	}
 
 	o := owner{runID: c.SetupRunID}
-	if o.runID == 0 {
+	if o.runID == "" {
 		id, open, err := agent.CurrentIn(tx, c.PaneID)
 		if err != nil {
 			return false, err
@@ -360,7 +363,7 @@ func SetIn(tx *sql.Tx, c Change) (bool, error) {
 	if err := q.InsertHistory(background, historyParams(o, e)); err != nil {
 		return false, err
 	}
-	payload := ChangedPayload{PaneID: c.PaneID, AgentID: o.agentID, SetupRunID: o.runID, From: from, To: c.Status,
+	payload := ChangedPayload{PaneID: c.PaneID, AgentID: o.agentID, SetupRun: o.runID, From: from, To: c.Status,
 		Reason: c.Reason, Source: c.Source, Notify: c.Notify}
 	if _, err := log.Append(tx, Changed, payload, changedBy(o, c), at); err != nil {
 		return false, err
@@ -386,7 +389,7 @@ func (o owner) changedAfter(q *db.Queries, paneID pane.ID, at time.Time, found b
 	}
 	var last string
 	var err error
-	if o.runID != 0 {
+	if o.runID != "" {
 		last, err = q.LastChangeOfRun(background, db.LastChangeOfRunParams{SetupRunID: o.runColumn(), PaneID: sqlite.NullText(string(paneID))})
 	} else {
 		last, err = q.LastChangeOfAgent(background, o.agentColumn())
@@ -398,26 +401,26 @@ func (o owner) changedAfter(q *db.Queries, paneID pane.ID, at time.Time, found b
 // read and write of a status has one query for each.
 type owner struct {
 	agentID agent.ID
-	runID   int64
+	runID   qid.Qid
 }
 
 func (o owner) read(q *db.Queries) (db.Status, error) {
-	if o.runID != 0 {
-		return q.RunStatus(background, sql.NullInt64{Int64: o.runID, Valid: true})
+	if o.runID != "" {
+		return q.RunStatus(background, o.runColumn())
 	}
 	return q.AgentStatus(background, sqlite.Value(string(o.agentID)))
 }
 
 func (o owner) update(q *db.Queries, r record) error {
-	if o.runID != 0 {
+	if o.runID != "" {
 		return q.UpdateRunStatus(background, updateRunParams(r))
 	}
 	return q.UpdateAgentStatus(background, updateAgentParams(r))
 }
 
 func (o owner) delete(q *db.Queries) error {
-	if o.runID != 0 {
-		return q.DeleteRunStatus(background, sql.NullInt64{Int64: o.runID, Valid: true})
+	if o.runID != "" {
+		return q.DeleteRunStatus(background, o.runColumn())
 	}
 	return q.DeleteAgentStatus(background, sqlite.Value(string(o.agentID)))
 }
@@ -616,10 +619,11 @@ func Line(q []Entry) string {
 // the history of its agent (the open one, else the one that left it last),
 // which a fresh start in the pane begins anew. A setup window shows its
 // latest setup run's rows in it, and a pane with neither the rows recorded
-// in it. A run's rows are also matched by pane: a run's id is freed when
-// its worktree is removed, and the history of the run that had it stays.
+// in it. A run's rows are also matched by pane: before migration 23 a run's
+// integer id was freed when its worktree was removed, and a later run could
+// take it, so a run's qid may name rows of the run that had its id before.
 //
-// A setup window's latest run is the one with the highest id, as the
+// A setup window's latest run is the one with the highest seq, as the
 // status it shows: setup_pane in queries.sql.
 func Events(st *sqlite.Store, paneID pane.ID, limit int) ([]Event, error) {
 	q := db.New(st.DB)
@@ -650,7 +654,7 @@ func history(q *db.Queries, paneID pane.ID, limit int64) ([]db.StatusHistory, er
 	switch {
 	case err == nil:
 		return q.HistoryOfRun(background, db.HistoryOfRunParams{
-			SetupRunID: sql.NullInt64{Int64: run, Valid: true}, PaneID: sqlite.Value(string(paneID)), MaxRows: limit})
+			SetupRunID: sqlite.Value(run), PaneID: sqlite.Value(string(paneID)), MaxRows: limit})
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
 	}
@@ -670,13 +674,25 @@ func LastUsed(st *sqlite.Store, paneID pane.ID) time.Time {
 	return t
 }
 
+// LatestRunOfPane is the newest setup run recorded in a setup window's
+// pane, the run whose status the window shows; "" when none is. It reads
+// setup_run's table, which domain-setup owns, until stage 7, as history
+// does.
+func LatestRunOfPane(q sqlite.DBTX, paneID pane.ID) (qid.Qid, error) {
+	run, err := db.New(q).LatestRunOfPane(background, sqlite.Value(string(paneID)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return qid.Qid(run), err
+}
+
 // ClearEarlierRuns deletes the statuses of the setup runs of runID's
 // worktree that came before it. A new run starts with no status, and a
 // failed run's needs you, hidden behind it, would otherwise stay. It reads
 // setup_run's table, which domain-setup owns, until stage 7: setup clears
 // them as a run starts, which isn't an Item.
-func ClearEarlierRuns(st *sqlite.Store, runID int64) error {
-	return db.New(st.DB).ClearEarlierRuns(background, runID)
+func ClearEarlierRuns(st *sqlite.Store, runID qid.Qid) error {
+	return db.New(st.DB).ClearEarlierRuns(background, string(runID))
 }
 
 // PruneEvents deletes status history older than Retention.

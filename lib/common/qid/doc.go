@@ -24,4 +24,7 @@
 // FromSeq makes the qid of a row from its place and time: the time in bytes
 // 0-5, the place in the 74 bits left. Migration 22 stores it as each old
 // event's id, so its output is fixed too, and pinned the same way.
+// FromEntitySeq is FromSeq for an entity named at run time, for SQL's
+// wisp_seq_qid; migration 23 stores it as each old setup run's id
+// (SetupRun, setup_run).
 package qid

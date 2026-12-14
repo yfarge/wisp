@@ -216,3 +216,19 @@ func TestAnEmptyAgentsListWithAClaudeInAPaneClearsNothing(t *testing.T) {
 		})
 	}
 }
+
+// The check no longer prunes the status history: wispd's history chore
+// does, hourly (7b-5 F11).
+func TestTheCheckLeavesTheHistoryToItsChore(t *testing.T) {
+	st := newStore(t)
+	now := time.Now()
+	if _, err := st.DB.Exec(`INSERT INTO status_history (pane_id, at, to_status, origin) VALUES (?, ?, 'working', 'hook')`,
+		string(featPane), sqlite.Stamp(now.Add(-100*24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	Check{Panes: []tmux.Pane{feat1}, AgentsOK: true, ReadAt: now}.Run(st, now)
+	var n int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM status_history WHERE at < ?`, sqlite.Stamp(now.Add(-99*24*time.Hour))).Scan(&n); err != nil || n != 1 {
+		t.Errorf("history 100 days old after the check: %d, %v; want it left", n, err)
+	}
+}

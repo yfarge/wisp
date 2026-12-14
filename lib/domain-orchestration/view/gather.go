@@ -42,7 +42,7 @@ type Composer struct {
 	Report func(error)
 
 	st       *sqlite.Store
-	tasksDir string
+	tasksDir func() string
 
 	// How Gather tells the time, reads git and the setup files, and asks
 	// whether a run's owner still runs; tests replace them.
@@ -65,7 +65,7 @@ type commitRead struct{ at, read time.Time }
 // lockRead is whether a process held a worktree's setup lock while run was
 // its latest run, and when that was read. A newer run reads it again.
 type lockRead struct {
-	run    int64
+	run    runs.ID
 	locked bool
 	read   time.Time
 }
@@ -89,6 +89,12 @@ type fileStat struct {
 
 // New is a Composer over st, whose tasks' folders are in tasksDir.
 func New(st *sqlite.Store, tasksDir string) *Composer {
+	return Following(st, func() string { return tasksDir })
+}
+
+// Following is a Composer over st, whose tasks' folders are in the folder
+// tasksDir gives at each Gather: wispd's, which follows config.toml.
+func Following(st *sqlite.Store, tasksDir func() string) *Composer {
 	return &Composer{
 		st: st, tasksDir: tasksDir,
 		now: time.Now, alive: process.Alive, lastCommit: func(p string) time.Time { return worktree.LastCommit(context.Background(), p) }, hashLockfiles: runs.LockfileHashes,
@@ -289,7 +295,7 @@ func (c *Composer) owners(runs map[task.ID]run.Run) map[run.ID]bool {
 // fills in its setup's lock and hashes. Last commits are read only for
 // tasks whose session isn't running.
 func (c *Composer) readFiles(f *Facts) {
-	now := c.now()
+	now, tasksDir := c.now(), c.tasksDir()
 	seen := map[worktree.ID]bool{}
 	var stopped []worktree.Worktree
 	for id, t := range f.Tasks {
@@ -301,7 +307,7 @@ func (c *Composer) readFiles(f *Facts) {
 			}
 			seen[wid] = true
 			f.OnDisk[wid] = worktree.IsWorktree(w.Path)
-			f.OldLayout[wid] = task.InOldLayout(c.tasksDir, w.Path)
+			f.OldLayout[wid] = task.InOldLayout(tasksDir, w.Path)
 			f.Branches[wid] = worktree.Branch(w.Path)
 			f.Setup[wid] = c.probe(f.Setup[wid], w, now)
 			if !live {
@@ -363,7 +369,7 @@ func (c *Composer) probe(p runs.Probe, w worktree.Worktree, now time.Time) runs.
 
 // lock is whether a process holds the worktree's setup lock, read again
 // after 3 seconds or once a newer run started.
-func (c *Composer) lock(id worktree.ID, run int64, now time.Time) bool {
+func (c *Composer) lock(id worktree.ID, run runs.ID, now time.Time) bool {
 	if r, ok := c.locks[id]; ok && r.run == run && now.Sub(r.read) < setupFor {
 		return r.locked
 	}

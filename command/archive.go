@@ -22,12 +22,9 @@ import (
 // said: the run's stop switches its terminal away first. Until the
 // session stops, a failure or a cancel undoes it.
 func RunArchive(args []string) error {
-	if len(args) > 1 {
-		return errs.UsageText(archive.Usage)
-	}
-	in := wire.ArchiveTask{RunCommand: runCommand()}
-	if len(args) == 1 {
-		in.Ref = args[0]
+	in, err := archiveRequest(args)
+	if err != nil {
+		return err
 	}
 	ctx := context.Background()
 	c, err := daemon(ctx)
@@ -36,4 +33,18 @@ func RunArchive(args []string) error {
 	}
 	_, err = runThroughWispd(ctx, c, wire.PathArchiveTask, in)
 	return err
+}
+
+// archiveRequest is wisp archive args…'s request: the task ("" for the
+// caller's own) and the caller's command (runCommand), its terminal's
+// environment included. wisp prune's archives are built here too.
+func archiveRequest(args []string) (wire.ArchiveTask, error) {
+	if len(args) > 1 {
+		return wire.ArchiveTask{}, errs.UsageText(archive.Usage)
+	}
+	in := wire.ArchiveTask{RunCommand: runCommand()}
+	if len(args) == 1 {
+		in.Ref = args[0]
+	}
+	return in, nil
 }

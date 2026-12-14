@@ -7,22 +7,24 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-setup/runs"
 )
 
 // Result is what a completed add tells its caller, read from its steps'
 // outputs: each repo's setup run, by repo name; whether an agent's add
 // kept its task stopped, as it found it when planned (keep_stopped) or
-// while it ran (windows); and whether the new worktrees were archived
+// while it ran (windows, or setup_window once the session stopped after
+// the windows step); and whether the new worktrees were archived
 // with that stopped task.
 type Result struct {
-	SetupRuns   map[string]int64
+	SetupRuns   map[string]runs.ID
 	KeptStopped bool
 	Archived    bool
 }
 
 // ResultOf reads r's Result. A step not done gives nothing.
 func ResultOf(r run.Run) (Result, error) {
-	res := Result{SetupRuns: map[string]int64{}}
+	res := Result{SetupRuns: map[string]runs.ID{}}
 	for _, a := range r.Activities {
 		if a.State == activity.Done && a.Name == "keep_stopped" {
 			res.KeptStopped = true // even with no output, as a probe can't find one
@@ -43,7 +45,11 @@ func ResultOf(r run.Run) (Result, error) {
 		case a.Name == "windows":
 			var w windowsOutput
 			err = json.Unmarshal(a.Output, &w)
-			res.KeptStopped, res.Archived = w.Kept, w.Archived
+			res.KeptStopped, res.Archived = res.KeptStopped || w.Kept, res.Archived || w.Archived
+		case strings.HasPrefix(a.Name, "setup_window:"):
+			var w setupWindowOutput
+			err = json.Unmarshal(a.Output, &w)
+			res.KeptStopped = res.KeptStopped || w.Kept
 		}
 		if err != nil {
 			return res, errs.New(errs.Internal, "reading %s's output: %w", a.Name, err)

@@ -48,7 +48,7 @@ func oldLoneRecord(t *testing.T, st *sqlite.Store, cfg *config.Config, repo, nam
 	t.Helper()
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo,
 		Path: filepath.Join(cfg.OldRoot, repo, name), CreatedAt: time.Now().UTC()}
-	if err := saveOldLayout(st)(w); err != nil {
+	if err := migrate.SaveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(w.Path, 0o755); err != nil {
@@ -121,7 +121,7 @@ func moveRecordsAs(st *sqlite.Store, cfg *config.Config, taskID task.ID, name st
 		return err
 	}
 	c := cfg.Sections()
-	records := migrate.Workflow(migrate.Deps{Store: st, Exe: process.Self(), Logf: hookLogf, Capturer: cliCapturer(st),
+	records := migrate.Workflow(migrate.Deps{Store: st, Exe: process.Self(), Logf: hookLogf, Capturer: testCapturer(st),
 		Config: migrate.Config{Task: c.Task, Worktree: c.Worktree, Repo: c.Repo, Session: c.Session, Agent: c.Agent}}).Activities["records"]
 	tx, err := st.DB.Begin()
 	if err != nil {

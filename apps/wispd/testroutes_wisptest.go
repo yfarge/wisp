@@ -13,8 +13,9 @@ import (
 // Test routes, served only by a test build, run a chore once, now, for a
 // sandbox test whose wispd runs no timers (WISP_TEST_CHORES=manual, F5).
 const (
-	pathTestStatus = "/v1/test/chores/status"
-	pathTestNotify = "/v1/test/chores/notify"
+	pathTestStatus   = "/v1/test/chores/status"
+	pathTestNotify   = "/v1/test/chores/notify"
+	pathTestSnapshot = "/v1/test/chores/snapshot"
 )
 
 // registerTestRoutes serves the test routes:
@@ -22,8 +23,10 @@ const (
 //     consumers, and answers once both are done;
 //   - POST /v1/test/chores/notify runs the consumers, so the changes so
 //     far are scheduled, the notify chore, then the consumers again, so
-//     what it requested is posted.
-func registerTestRoutes(srv *server.Server, disp *consumer.Dispatcher, status, notes func(context.Context)) {
+//     what it requested is posted;
+//   - POST /v1/test/chores/snapshot captures the running sessions now, as
+//     the snapshot chore does 500 ms after wisp snapshot asks.
+func registerTestRoutes(srv *server.Server, disp *consumer.Dispatcher, status, notes, snapshot func(context.Context)) {
 	run := func(steps ...func(context.Context)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			for _, step := range steps {
@@ -37,4 +40,5 @@ func registerTestRoutes(srv *server.Server, disp *consumer.Dispatcher, status, n
 	}
 	srv.Handle(http.MethodPost+" "+pathTestStatus, run(status, disp.Pass))
 	srv.Handle(http.MethodPost+" "+pathTestNotify, run(disp.Pass, notes, disp.Pass))
+	srv.Handle(http.MethodPost+" "+pathTestSnapshot, run(snapshot))
 }

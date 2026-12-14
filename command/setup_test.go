@@ -1,6 +1,8 @@
 package command
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,11 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/domain-orchestration/resume"
-	setupconfig "wisp/lib/domain-setup/config"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
@@ -33,8 +36,8 @@ func TestTaskNumberSaysWhoseNumberItReads(t *testing.T) {
 	}
 }
 
-// beginSetupRun returns the number Begin gave the task, the one ports
-// keeps, and setupEnv passes it on as WISP_NUMBER.
+// The setup run resume.BeginSetup begins gives the task its number, the
+// one ports keeps, and resume.SetupEnv passes it on as WISP_NUMBER.
 func TestSetupStillGetsItsNumber(t *testing.T) {
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
@@ -52,19 +55,23 @@ func TestSetupStillGetsItsNumber(t *testing.T) {
 	if n, err := ports.Number(st.DB, w.TaskID.Qid()); err != nil || n != 0 {
 		t.Fatalf("number %d, %v before setup, want none", n, err)
 	}
-	id, n, err := beginSetupRun(st, w)
+	id, err := resume.BeginSetup(st, w, func(what string, err error) {
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := ports.Number(st.DB, w.TaskID.Qid())
+	n, err := resume.Number(st, w.TaskID, w.SessionName())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want != 1 || n != want {
-		t.Errorf("beginSetupRun gave number %d and ports.Number reads %d; want both 1", n, want)
+	if n != 1 {
+		t.Errorf("the task's number after its first setup run = %d, want 1", n)
 	}
-	if env := setupEnv(setupconfig.Section{}, w, n); env.Number != want {
-		t.Errorf("setupEnv's number = %d, want %d", env.Number, want)
+	if env := resume.SetupEnv("", w, n); env.Number != n {
+		t.Errorf("SetupEnv's number = %d, want %d", env.Number, n)
 	}
 	// The log lands at logs/setup-<repo>--<name>-<time>-<id>.log.
 	r, err := setupruns.Latest(st, w.ID)
@@ -110,18 +117,16 @@ func TestSetupWithNoSessionRunsOnceAtATime(t *testing.T) {
 	}
 }
 
+// shellquote.Quote's words come back from sh as they were.
 func TestShellQuoteSurvivesTheShell(t *testing.T) {
-	for _, s := range []string{"plain", "with space", "it's", `a"b$c`} {
-		out, err := exec.Command("sh", "-c", "printf %s "+shellQuote(s)).Output()
+	for _, s := range []string{"plain", "with space", "it's", `a"b$c`, ""} {
+		out, err := exec.Command("sh", "-c", "printf %s "+shellquote.Quote(s)).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if string(out) != s {
-			t.Errorf("shellQuote(%q) came back as %q", s, out)
+			t.Errorf("shellquote.Quote(%q) came back as %q", s, out)
 		}
-	}
-	if !strings.HasPrefix(shellQuote("x"), "'") {
-		t.Error("not single-quoted")
 	}
 }
 
@@ -229,7 +234,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	})
 
 	db := s.path("state/wisp/wisp.db")
-	run := s.run(s.home, "sqlite3", db, "SELECT MAX(id) FROM setup_run")
+	run := s.run(s.home, "sqlite3", db, "SELECT id FROM setup_run ORDER BY seq DESC LIMIT 1")
 	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(agent_id, '-') || ' ' || setup_run_id || ' ' || status FROM status"); got != "- "+run+" needs_you" {
 		t.Errorf("status rows = %q, want run %s's needs_you, with no agent", got, run)
 	}
@@ -237,7 +242,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 		t.Errorf("the setup window has %s agents, want none", got)
 	}
 	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM setup_run r JOIN pane p ON p.id = r.pane_id "+
-		"WHERE r.id = "+run+" AND p.tmux_pane IS NOT NULL"); got != "1" {
+		"WHERE r.id = '"+run+"' AND p.tmux_pane IS NOT NULL"); got != "1" {
 		t.Errorf("run %s recorded %s live panes, want the setup window's", run, got)
 	}
 	if out, err := s.wisp(s.home, "status-line"); err != nil || !strings.Contains(out, "✗") || !strings.Contains(out, "feat") {
@@ -319,5 +324,20 @@ func TestPrivateTmuxServerReadsTheTestConfig(t *testing.T) {
 	out, err := exec.Command("tmux", "-L", sock, "show-options", "-gv", "@wisp_test_conf").Output()
 	if got := strings.TrimSpace(string(out)); err != nil || got != "1" {
 		t.Errorf("@wisp_test_conf = %q, %v; want 1 (the server did not read the test tmux.conf)", got, err)
+	}
+}
+
+// A wait whose wisp was replaced since it started (an upgrade) runs the
+// new build in its place, rather than wait on a wispd it can't talk to.
+func TestSetupWaitRunsTheNewBuildOnceReplaced(t *testing.T) {
+	realReconnect, realExec := reconnect, execSelf
+	t.Cleanup(func() { reconnect, execSelf = realReconnect, realExec })
+	reconnect = func(context.Context) (*client.Client, error) {
+		return nil, errs.New(errs.Internal, "%w", &client.StaleError{Skew: &client.SkewError{}, Replaced: true})
+	}
+	ran := errors.New("ran the new build")
+	execSelf = func() error { return ran }
+	if err := waitForSetup("feat/backend"); !errors.Is(err, ran) {
+		t.Errorf("waitForSetup once replaced = %v, want the new build run", err)
 	}
 }

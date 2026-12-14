@@ -94,7 +94,7 @@ WHERE excluded.status_since > pending_notification.status_since
 `
 
 type ScheduleForRunParams struct {
-	SetupRunID  sql.NullInt64
+	SetupRunID  sql.NullString
 	PaneID      string
 	StatusSince string
 	DueAt       string

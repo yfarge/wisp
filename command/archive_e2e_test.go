@@ -262,9 +262,8 @@ func TestResumeAllSkipsATaskARunHolds(t *testing.T) {
 			t.Fatalf("wisp add: %v\n%s", err, out)
 		}
 	}
-	if out, err := s.wisp(s.home, "snapshot"); err != nil {
-		t.Fatalf("wisp snapshot: %v\n%s", err, out)
-	}
+	// The snapshots wisp snapshot asks for, taken now.
+	s.chore("snapshot")
 	for _, name := range []string{"a", "b"} {
 		s.tmux("kill-session", "-t", "="+name)
 		// Running when an earlier tmux server died; none runs now.

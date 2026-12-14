@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"encoding/json"
 	"net/url"
 	"time"
 )
@@ -56,6 +57,10 @@ type Run struct {
 	UpdatedAt  time.Time  `json:"updated_at"`
 	EndedAt    time.Time  `json:"ended_at,omitzero"`
 	Activities []Activity `json:"activities"`
+	// Result is what a completed run of a workflow that gives one did, as
+	// its workflow reads it from its activities' outputs: a resume's is
+	// Resumed. Absent for any other run.
+	Result json.RawMessage `json:"result,omitempty"`
 }
 
 // Runs is the reply to PathRuns.
@@ -116,7 +121,12 @@ type RunCommand struct {
 // does while another executes. Following is a run the command found
 // under way, which it didn't start, as wisp migrate follows another's
 // move of a task: the client follows it to its end, and a signal only
-// stops it watching, never cancels it.
+// stops it watching, never cancels it. Again is a run the command met
+// holding its task, cut short, which wispd finishes first, as wisp resume
+// meets one: once it has followed it, the client asks again. Undoing is
+// such a run met while it was undone: once the undo has ended it,
+// cancelled or failed, the command goes on; another that doesn't
+// complete is the command's error.
 type Started struct {
 	ID           string `json:"id"`
 	DisplayID    string `json:"display_id"`
@@ -127,6 +137,8 @@ type Started struct {
 	After        []Line `json:"after,omitempty"`
 	Queued       bool   `json:"queued,omitempty"`
 	Following    bool   `json:"following,omitempty"`
+	Again        bool   `json:"again,omitempty"`
+	Undoing      bool   `json:"undoing,omitempty"`
 }
 
 // Line is a line a command says, on its stream (StreamOut or StreamErr).
@@ -144,18 +156,10 @@ type Line struct {
 //     what it does; one another process runs is asked to cancel; a parked
 //     or interrupted one is undone by wispd, to watch.
 //   - RunAbandon: the Run as it ends, failed, undoing nothing.
-//   - RunMeet, with a RunCommand: Started, Following. wisp resume met the
-//     run, cut short, holding the task it resumes: wispd resumes it as
-//     its stored caller, with its stored environment, and the client
-//     follows it. The run's secret-named variables come from the
-//     command's environment only when its caller is the run's own, as
-//     RunResume's do; another caller's are left out. Its -v is the
-//     run's, as RunResume's is.
 const (
 	RunResume  = "resume"
 	RunCancel  = "cancel"
 	RunAbandon = "abandon"
-	RunMeet    = "meet"
 )
 
 // RunAction is the path of an action on the run id names, by its qid or

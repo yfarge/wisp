@@ -15,54 +15,41 @@ import (
 	"wisp/lib/wire"
 )
 
-// runRoutes are POST /v1/runs/{id}/resume, cancel, abandon and meet.
+// runRoutes are POST /v1/runs/{id}/resume, cancel and abandon.
 func (d Deps) runRoutes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunResume:  d.resumeRun,
 		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunCancel:  d.cancelRun,
 		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunAbandon: d.abandonRun,
-		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunMeet:    d.meetRun,
 	}
 }
 
-// meetRun is POST /v1/runs/{id}/meet: wisp resume met the run, cut short,
-// holding the task it resumes (F14). The caller must be allowed to resume
-// the run's task (task/resume); the run's own rule (workflow/resume)
-// isn't asked, as wispd would finish the run as it starts anyway. A
-// parked run is its ParkedError, held, and one another process runs is
-// busy. wispd resumes any other as wisp workflow resume does
-// (runner.Resume), as its stored caller, and answers it as a run to
-// follow (Following), once its execution has claimed it, however soon it
-// ends: the answer comes from that claim. The run's secret-named
-// variables come from the caller's environment only when the caller is
-// the run's own (ownRun); another caller's are left out, so the run has
-// its stored environment alone. A run of a workflow wispd doesn't run is
-// a conflict, and stays as it is.
-func (d Deps) meetRun(w http.ResponseWriter, r *http.Request) {
-	x, c, err := d.runAction(r, func(x run.Run) error {
-		return check.Check(r.Context(), "task", "resume", check.Facts{Task: string(x.TaskID)})
-	})
+// meet finishes x, a run cut short holding the task ctx's caller
+// resumes (F14), as wisp resume's start does (startTask, plan.Meet): the
+// caller must be allowed to resume the run's task
+// (task/resume); the run's own rule (workflow/resume) isn't asked, as
+// wispd would finish the run as it starts anyway, so this stays stricter
+// than wisp workflow resume. A parked run is its ParkedError, held, and
+// one another process runs is busy. wispd resumes any other as wisp
+// workflow resume does (runner.Resume), as its stored caller. The run's
+// secret-named variables come from c's environment only when the caller
+// is the run's own (ownRun); another caller's are left out, so the run
+// has its stored environment alone. A run of a workflow wispd doesn't
+// run is a conflict, and stays as it is.
+func (d Deps) meet(ctx context.Context, x run.Run, c runner.Command) (run.Run, error) {
+	if err := check.Check(ctx, "task", "resume", check.Facts{Task: string(x.TaskID)}); err != nil {
+		return run.Run{}, err
+	}
 	switch {
-	case err != nil:
 	case x.State == run.Parked:
-		err = &run.ParkedError{Run: x, Held: true}
+		return run.Run{}, &run.ParkedError{Run: x, Held: true}
 	case !run.Interrupted(x, d.Alive):
-		err = &run.BusyError{Holder: x}
+		return run.Run{}, &run.BusyError{Holder: x}
 	}
-	if err != nil {
-		d.reply(w, nil, err)
-		return
-	}
-	if !ownRun(r.Context(), x) {
+	if !ownRun(ctx, x) {
 		c.Env = run.Storable(c.Env)
 	}
-	got, err := d.Runner.Resume(r.Context(), x.ID, c)
-	if err != nil {
-		d.reply(w, nil, err)
-		return
-	}
-	queued, lines := d.waiting(got.ID, got.Workflow)
-	d.reply(w, wire.Started{ID: string(got.ID.Qid()), DisplayID: got.DisplayID, Lines: lines, Queued: queued, Following: true}, nil)
+	return d.Runner.Resume(ctx, x.ID, c)
 }
 
 // ownRun reports whether ctx's caller is x's stored caller, as wisp

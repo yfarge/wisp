@@ -121,3 +121,24 @@ func TestAWatchOfAStrandedRunReadsItInterrupted(t *testing.T) {
 		t.Errorf("the watch's first update = %+v, want the run interrupted", u)
 	}
 }
+
+// The end its watchers get says the run is interrupted, not only the
+// error that stopped it, and how to finish it: its client exits saying
+// so, while the run waits for the next start or resume.
+func TestTheEndOfAStrandedRunSaysItIsInterrupted(t *testing.T) {
+	var g *rig
+	var once atomic.Bool
+	w := testSteps(t, newGates(), func(context.Context, activity.Call) error {
+		if !once.Swap(true) {
+			t.Cleanup(failActivityWrites(t, g.st))
+		}
+		return nil
+	})
+	g = newRig(t, w)
+	id := g.start(begin(1))
+	e := end(t, all(t, g.watch(id)))
+	want := "; the run is interrupted: wisp workflow resume " + id.DisplayID() + " finishes it"
+	if e.Error == nil || !strings.Contains(e.Error.Message, "database or disk is full") || !strings.HasSuffix(e.Error.Message, want) {
+		t.Errorf("end = %+v, want the failed write, then %q", e.Error, want)
+	}
+}

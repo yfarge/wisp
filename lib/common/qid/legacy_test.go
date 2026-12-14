@@ -127,3 +127,42 @@ func TestFromSeqKeepsEventsOfOneMillisecondApart(t *testing.T) {
 		seen[id] = seq
 	}
 }
+
+// These are golden vectors. Migration 23 stores what FromEntitySeq returns
+// as each old setup run's id: never change them.
+func TestFromEntitySeqIsFixed(t *testing.T) {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 123456789, time.UTC)
+	cases := []struct {
+		entity string
+		seq    int64
+		at     time.Time
+		want   string
+	}{
+		{"setup_run", 1, at, "qid::setup_run:01a25518-857b-7000-8000-000000000001"},
+		{"setup_run", 17, at, "qid::setup_run:01a25518-857b-7000-8000-000000000011"},
+		{"setup_run", 1<<56 + 2, at, "qid::setup_run:01a25518-857b-7000-8100-000000000002"},
+		{"setup_run", -1, at, "qid::setup_run:01a25518-857b-7003-bfff-ffffffffffff"},
+		{"setup_run", 1, time.Time{}, "qid::setup_run:00000000-0000-7000-8000-000000000001"},
+		{"event", 17, at, "qid::event:01a25518-857b-7000-8000-000000000011"},
+	}
+	for _, c := range cases {
+		got, err := FromEntitySeq(c.entity, c.seq, c.at)
+		if err != nil || string(got) != c.want {
+			t.Errorf("FromEntitySeq(%q, %d, %v) = %q, %v; want %q", c.entity, c.seq, c.at, got, err, c.want)
+		}
+	}
+	// FromSeq is FromEntitySeq of its entity.
+	if got, _ := FromEntitySeq("setup_run", 5, at); got != FromSeq[SetupRun](5, at).Qid() {
+		t.Errorf("FromEntitySeq(setup_run) = %q, FromSeq[SetupRun] = %q", got, FromSeq[SetupRun](5, at))
+	}
+}
+
+func TestFromEntitySeqRefusesABadEntity(t *testing.T) {
+	for _, entity := range []string{"", "Setup_run", "setup-run", "1run"} {
+		_, err := FromEntitySeq(entity, 1, time.Now())
+		want := fmt.Sprintf("not an entity name: %q", entity)
+		if err == nil || err.Error() != want {
+			t.Errorf("FromEntitySeq(%q) error = %v, want %q", entity, err, want)
+		}
+	}
+}

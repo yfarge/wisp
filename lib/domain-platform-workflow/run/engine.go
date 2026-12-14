@@ -811,8 +811,9 @@ func (x *execution) failed(a *activity.Row, d activity.Def, err error) error {
 }
 
 // end puts the run in an end state in one transaction: the failed
-// activity's row (if any), ended_at, no environment, no owner, the lock
-// released, and every run that ended more than 30 days before swept.
+// activity's row (if any), ended_at, no environment, no owner, and the
+// lock released. wispd's sweep chore deletes the runs that ended more
+// than 30 days before (Sweep).
 func (x *execution) end(state State, cause error, row *activity.Row) error {
 	now := x.e.o.Now()
 	errText := ""
@@ -831,8 +832,7 @@ func (x *execution) end(state State, cause error, row *activity.Row) error {
 		if err := lock.Release(tx, x.run.ID.Qid()); err != nil {
 			return false, err
 		}
-		_, err := Sweep(tx, now)
-		return err == nil, err
+		return true, nil
 	})
 }
 

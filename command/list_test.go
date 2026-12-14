@@ -232,7 +232,7 @@ func TestListJSONKeepsOnlyTheStoredOutcome(t *testing.T) {
 // printed (Decision 14).
 func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 	isolatedState(t)
-	st, err := openStore()
+	st, err := sqlite.OpenCurrent(sqlite.DefaultPath()) // isolatedState's wispd made it
 	if err != nil {
 		t.Fatal(err)
 	}

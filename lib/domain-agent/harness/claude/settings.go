@@ -7,8 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"wisp/lib/common/shellquote"
 	"wisp/lib/domain-repo/permissions"
 )
 
@@ -43,7 +43,7 @@ func TaskSettings(base []byte, exe string) ([]byte, error) {
 			"matcher": "*",
 			"hooks": []any{map[string]any{
 				"type":    "command",
-				"command": shellQuote(exe) + " _hook " + event,
+				"command": shellquote.Quote(exe) + " _hook " + event,
 				"timeout": RouterTimeout,
 			}},
 		})
@@ -132,10 +132,6 @@ func (o *object) marshal() ([]byte, error) {
 	}
 	b.WriteByte('}')
 	return b.Bytes(), nil
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // WriteTaskSettings writes the task folder's .claude/settings.json: the

@@ -16,11 +16,13 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	sessionconfig "wisp/lib/domain-session/config"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -35,12 +37,13 @@ func TestEveryAddStepChecksThePolicy(t *testing.T) {
 	in.Repos[0].HasSetup = true
 	folder := in.Folder
 	ctx := context.Background()
+	setupRun := qidtest.ID[qid.SetupRun](1)
 	for name, step := range map[string]func() error{
 		"Settings":        func() error { return s.Settings(ctx, in.TaskID, in.Folder, io.Discard) },
-		"OpenSession":     func() error { return s.OpenSession(ctx, in, map[string]int64{"backend": 1}, io.Discard) },
-		"OpenRepoWindows": func() error { return s.OpenRepoWindows(ctx, in, "backend", 1) },
+		"OpenSession":     func() error { return s.OpenSession(ctx, in, map[string]runs.ID{"backend": setupRun}, io.Discard) },
+		"OpenRepoWindows": func() error { return s.OpenRepoWindows(ctx, in, "backend", setupRun) },
 		"ResumeSession":   func() error { _, err := s.ResumeSession(ctx, in); return err },
-		"OpenSetupWindow": func() error { return s.OpenSetupWindow(ctx, in, "backend", 1) },
+		"OpenSetupWindow": func() error { return s.OpenSetupWindow(ctx, in, "backend", setupRun) },
 		"InTx": func() error {
 			return s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error { return os.MkdirAll(folder, 0o755) })
 		},
@@ -161,7 +164,7 @@ func TestTheAddStepsOpenNoWindowTwice(t *testing.T) {
 		t.Errorf("OpenSession again: X's windows are %q, want them as they were: %q", got, before)
 	}
 	in.New = false
-	if err := real.OpenRepoWindows(ctx, in, "frontend", 0); err != nil {
+	if err := real.OpenRepoWindows(ctx, in, "frontend", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := windowsOf(t, "X"); !slices.Equal(got, before) {
@@ -187,9 +190,13 @@ func TestACompletedAddTellsItsAgentFromTheRun(t *testing.T) {
 		r    run.Run
 		want string
 	}{
-		{"set up", completedRun(activity.Row{Name: "setup:backend", State: activity.Done, Output: json.RawMessage(`{"run":7}`)}),
+		{"set up", completedRun(activity.Row{Name: "setup:backend", State: activity.Done, Output: json.RawMessage(`{"run":"qid::setup_run:00000000-0000-7000-8000-000000000007"}`)}),
 			"wisp: added C/backend\n  folder: /t/C/backend\n" +
 				"  setup: running in the backend:setup window; wisp setup --wait C/backend waits for it to finish\n"},
+		{"stopped before its setup window", completedRun(
+			activity.Row{Name: "setup:backend", State: activity.Done, Output: json.RawMessage(`{"run":"qid::setup_run:00000000-0000-7000-8000-000000000007"}`)},
+			activity.Row{Name: "setup_window:backend", State: activity.Done, Output: json.RawMessage(`{"kept":true}`)}),
+			"wisp: added C/backend, but its session stopped meanwhile; the user's wisp resume C brings the task back\n"},
 		{"kept stopped", completedRun(activity.Row{Name: "keep_stopped", State: activity.Done, Output: json.RawMessage(`{"archived":true}`)}),
 			"wisp: added C/backend, but it was archived meanwhile, and the new worktree is archived with it; " +
 				"the user's wisp resume C brings the task back\n"},
@@ -224,10 +231,58 @@ func TestARepoWindowsSessionMadeAgainIsTaggedWithTheTask(t *testing.T) {
 	}
 	in.New = false
 	s := (Deps{Store: r.st, Exe: "/bin/wisp", Config: Config{Session: sessionconfig.Section{Windows: []sessionconfig.Window{{Name: "shell"}}}}}).steps()
-	if err := s.OpenRepoWindows(actor.With(context.Background(), asUser), in, "backend", 0); err != nil {
+	if err := s.OpenRepoWindows(actor.With(context.Background(), asUser), in, "backend", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := session.Tagged(in.TaskID.Qid()); got != "X" {
 		t.Errorf("the session tagged with X's task is %q, want X", got)
+	}
+}
+
+// An agent's add to a task whose session stopped since the add was
+// planned opens no setup window (errStoppedMeanwhile): opening one would
+// start a session of a lone window. The run it began reads as died, so
+// the user's resume, or wisp setup, reruns it. A session still running
+// gets its setup window.
+func TestAnAgentsAddOpensNoSetupWindowOnceItsSessionIsGone(t *testing.T) {
+	tmuxServer(t)
+	r := newRig(t)
+	in := r.made(r.newTask("X", "backend"))
+	in.New, in.Agent = false, true
+	in.Repos[0].HasSetup = true
+	rp := in.Repos[0]
+	id, err := runs.Begin(r.st, &runs.Target{ID: rp.WorktreeID, TaskID: in.TaskID.Qid(), Label: "backend/X", Path: rp.Path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wisp := filepath.Join(t.TempDir(), "wisp")
+	if err := os.WriteFile(wisp, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steps := (Deps{Store: r.st, Exe: wisp}).steps()
+	ctx := actor.With(context.Background(), asUser)
+	if tmux.SessionExists("X") {
+		if err := tmux.KillSession("X"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := steps.OpenSetupWindow(ctx, in, "backend", id); !errors.Is(err, errStoppedMeanwhile) {
+		t.Errorf("OpenSetupWindow with the session gone = %v, want errStoppedMeanwhile", err)
+	}
+	if tmux.SessionExists("X") {
+		t.Error("OpenSetupWindow with the session gone started X's session")
+	}
+	if !runs.NeedsRerun(r.st, rp.WorktreeID) {
+		t.Error("the run it began doesn't need a rerun, want the next resume to rerun it")
+	}
+
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "X", Window: "shell", Dir: r.root}); err != nil {
+		t.Fatal(err)
+	}
+	if err := steps.OpenSetupWindow(ctx, in, "backend", id); err != nil {
+		t.Fatalf("OpenSetupWindow with the session running = %v", err)
+	}
+	if got := windowsOf(t, "X"); !slices.Contains(got, "backend:setup") {
+		t.Errorf("X's windows are %q, want its backend:setup window", got)
 	}
 }

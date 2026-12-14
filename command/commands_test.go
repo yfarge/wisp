@@ -29,10 +29,12 @@ var commandClass = map[string]string{
 	"remove":  scopedInWispd,
 	"archive": scopedInWispd,
 	"rename":  scopedInWispd,
-	"resume":  scoped, // --all is user only: it resumes every task
-	"setup":   scoped, // --run too, by the run's task
-	"about":   scopedInWispd,
-	"done":    scopedInWispd,
+	"resume":  scopedInWispd, // --all is user only: it resumes every task
+	"setup":   scopedInWispd, // --wait reads
+	// The setup window's process: wispd checks the run's task.
+	"_setup": scopedInWispd,
+	"about":  scopedInWispd,
+	"done":   scopedInWispd,
 	// list and show read; an agent may resume or cancel only its own
 	// task's runs, and never abandon one.
 	"workflow": scoped,
@@ -56,11 +58,11 @@ var commandClass = map[string]string{
 
 	// It names only the agent's own conversation.
 	"title": open,
-	// Each answer runs archive or remove as a child, which the scope table
-	// checks.
+	// It lists what wispd plans, and posts each answer's archive or remove
+	// to wispd, which checks it as the caller.
 	"prune": open,
-	// It only empties the trash a checked add or remove filled; add and
-	// remove start it, an agent's add as that agent.
+	// It only empties the trash a checked add or remove filled; wispd's
+	// purge chore runs it, at its start, hourly and after a remove.
 	"_purge": open,
 	// It writes only wisp's own fixed hooks and keys, again and again;
 	// refusing it would break tmux starting on a server started under
@@ -69,12 +71,11 @@ var commandClass = map[string]string{
 	// Claude Code's hooks run these as the agent, and they change only
 	// pane status and what's recorded about the agent and its pane. Stage
 	// 7's caller check scopes them.
-	"pane":         open,
-	"hook":         open,
-	"_hook":        open,
-	"_watch-agent": open,
-	"snapshot":     open,
-	"status-line":  open,
+	"pane":        open,
+	"hook":        open,
+	"_hook":       open,
+	"snapshot":    open,
+	"status-line": open,
 	// launchd runs it; it opens no database and answers only health and
 	// version.
 	"_daemon": open,

@@ -18,6 +18,12 @@ import (
 // wispd drops it unapplied, and its id is then no longer needed.
 const InboxKeep = 7 * 24 * time.Hour
 
+// CallsKeep is how long a tool call is kept once it ended or timed out
+// (7b-5 F17). Nothing records a tool call: the ! commands they would have
+// told from the agent's own were dropped (Decision 37), so ForgetCalls
+// finds none to delete.
+const CallsKeep = 24 * time.Hour
+
 // Public functions take no context yet; stage 7 threads one through.
 var background = context.Background()
 
@@ -79,4 +85,11 @@ func Applied(q sqlite.DBTX, id string) (bool, error) {
 // many it deleted.
 func Forget(q sqlite.DBTX, before time.Time) (int64, error) {
 	return db.New(q).ForgetInbox(background, sqlite.Stamp(before))
+}
+
+// ForgetCalls deletes the tool calls whose end, or timeout, came before
+// before, and reports how many it deleted. A call with no end yet, as a
+// background call's, stays. wispd's events chore runs it hourly.
+func ForgetCalls(q sqlite.DBTX, before time.Time) (int64, error) {
+	return db.New(q).ForgetCalls(background, sqlite.Stamp(before))
 }

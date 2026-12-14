@@ -1,10 +1,10 @@
 package notify
 
 import (
-	"database/sql"
 	"fmt"
 	"time"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/notify/internal/db"
@@ -24,7 +24,7 @@ type pending struct {
 // A due_at that isn't a time is an error that names it.
 func fromRow(r db.PendingNotification) (pending, error) {
 	p := pending{
-		owner:  owner{agentID: agent.ID(sqlite.Text(r.AgentID)), runID: r.SetupRunID.Int64},
+		owner:  owner{agentID: agent.ID(sqlite.Text(r.AgentID)), runID: qid.Qid(sqlite.Text(r.SetupRunID))},
 		paneID: pane.ID(r.PaneID), since: r.StatusSince,
 	}
 	due, err := sqlite.ParseTime(r.DueAt)
@@ -44,9 +44,9 @@ func agentParams(id agent.ID, paneID pane.ID, since time.Time) db.ScheduleForAge
 }
 
 // runParams is a setup run's pending row, due Delay after since.
-func runParams(runID int64, paneID pane.ID, since time.Time) db.ScheduleForRunParams {
+func runParams(runID qid.Qid, paneID pane.ID, since time.Time) db.ScheduleForRunParams {
 	return db.ScheduleForRunParams{
-		SetupRunID: sql.NullInt64{Int64: runID, Valid: true}, PaneID: string(paneID),
+		SetupRunID: sqlite.Value(string(runID)), PaneID: string(paneID),
 		StatusSince: sqlite.Stamp(since), DueAt: sqlite.Stamp(since.Add(Delay)),
 	}
 }

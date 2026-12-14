@@ -119,15 +119,6 @@ func TestInfoOfAnUnknownTaskIsNotFound(t *testing.T) {
 	codeErr(t, RunInfo([]string{"nosuch"}), errs.NotFound, "no task called nosuch")
 }
 
-func TestWatchAgentWithBadArgumentsIsQuiet(t *testing.T) {
-	isolatedState(t)
-	err := RunWatchAgent([]string{"only", "two"})
-	e, ok := err.(*errs.Error)
-	if !ok || e.Code != errs.Usage || !e.Quiet {
-		t.Errorf("error %v (%T), want a quiet usage error", err, err)
-	}
-}
-
 func TestSmallWritersRejectArgumentsWithAUsageError(t *testing.T) {
 	isolatedState(t)
 	usageErr(t, RunAbout(nil), `usage: wisp about [<task>] "<outcome>" | wisp about [<task>] --clear`)
@@ -330,41 +321,9 @@ func TestSetupRejectsArgumentsWithAUsageError(t *testing.T) {
 	isolatedState(t)
 	const want = "usage: wisp setup [<task>[/<repo>]]"
 	usageErr(t, RunSetup([]string{"--bogus"}), want)
-	usageErr(t, RunSetup([]string{"--run", "x", "y"}), want)
-}
-
-func TestSetupWaitForATaskOfTwoIsUsage(t *testing.T) {
-	home := isolatedState(t)
-	t.Setenv("AI_AGENT", "")
-	recordTaskOf(t, home, "P", "backend", "frontend")
-	codeErr(t, RunSetup([]string{"--wait", "P"}), errs.Usage, "P has more than one worktree; name one, as P/backend")
-}
-
-// With no session, wisp setup runs each worktree's setup here. It goes on
-// past the first that fails, says why each failed, and then fails with
-// nothing more to say.
-func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
-	home := isolatedState(t, `setup = ["false"]`)
-	t.Setenv("AI_AGENT", "")
-	folder := recordTaskOf(t, home, "P", "backend", "frontend")
-	for _, r := range []string{"backend", "frontend"} {
-		if err := os.MkdirAll(filepath.Join(folder, r), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var err error
-	stderr := stderrOf(t, func() { stdoutOf(t, func() { err = RunSetup([]string{"P"}) }) })
-	for _, r := range []string{"backend", "frontend"} {
-		if !strings.Contains(stderr, "wisp: setup failed for P/"+r+" (exit 1); log: ") {
-			t.Errorf("stderr %q, want a line saying P/%s's setup failed", stderr, r)
-		}
-	}
-	if n := strings.Count(stderr, "wisp: "); n != 2 {
-		t.Errorf("stderr %q has %d wisp: lines, want 2", stderr, n)
-	}
-	e, ok := err.(*errs.Error)
-	if !ok || !e.Quiet || e.Code != errs.Internal {
-		t.Errorf("error %v (%T), want a quiet internal error", err, err)
+	usageErr(t, RunSetup([]string{"--run", "x", "y"}), want) // the setup window's process is wisp _setup now
+	for _, args := range [][]string{nil, {"x", "y"}, {"abcdefgh"}, {"abcdefgh", "P/backend", "z"}} {
+		usageErr(t, RunInternalSetup(args), "usage: wisp _setup <setup run> <task>/<repo>")
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/domain-agent/agent"
 	agentconfig "wisp/lib/domain-agent/config"
 	"wisp/lib/domain-agent/harness/claude"
@@ -55,6 +56,7 @@ type Deps struct {
 	Config Config
 	Exe    string
 	Logf   func(format string, args ...any)
+	Watch  agent.Watcher // watches each agent a step resumed
 }
 
 // rebuilder is resume's Deps for d.
@@ -75,10 +77,10 @@ type steps struct {
 	// OpenSession opens a new task's session and its windows; setupRuns
 	// are the setup runs by repo name, for the windows that wait for
 	// setup. What it says goes on stdout.
-	OpenSession func(ctx context.Context, in Input, setupRuns map[string]int64, stdout io.Writer) error
+	OpenSession func(ctx context.Context, in Input, setupRuns map[string]runs.ID, stdout io.Writer) error
 	// OpenRepoWindows opens one repo's windows in the task's running
-	// session; setupRun is its setup run, 0 for none.
-	OpenRepoWindows func(ctx context.Context, in Input, repo string, setupRun int64) error
+	// session; setupRun is its setup run, "" for none.
+	OpenRepoWindows func(ctx context.Context, in Input, repo string, setupRun runs.ID) error
 	// ResumeSession brings your stopped task back, as wisp resume does:
 	// it unarchives the task, records task_resumed (with ctx's run), and
 	// rebuilds its session. A checked activity has no transaction of its
@@ -87,8 +89,9 @@ type steps struct {
 	// is false. When it fails after it unarchived the task, resumed is
 	// true, so the caller can put the task back.
 	ResumeSession func(ctx context.Context, in Input) (resumed bool, err error)
-	// OpenSetupWindow opens the repo's setup window, which runs setupRun.
-	OpenSetupWindow func(ctx context.Context, in Input, repo string, setupRun int64) error
+	// OpenSetupWindow opens the repo's setup window, which runs setupRun:
+	// errStoppedMeanwhile for an agent's add whose task stopped since.
+	OpenSetupWindow func(ctx context.Context, in Input, repo string, setupRun runs.ID) error
 	// InTx runs f in one transaction of wisp's database, for the add to
 	// the task taskID, and commits it when f returns nil: a checked
 	// activity has no transaction of its own. It checks task/add-repo on
@@ -96,7 +99,7 @@ type steps struct {
 	InTx func(ctx context.Context, taskID task.ID, f func(tx sqlite.Tx) error) error
 	// SetupStarted reports whether setup run id started: its window
 	// recorded its pane (Decision 34).
-	SetupStarted func(ctx context.Context, id int64) (bool, error)
+	SetupStarted func(ctx context.Context, id runs.ID) (bool, error)
 	// Teardown runs rp's teardown commands in its worktree, as wisp
 	// remove does (runs.Teardown).
 	Teardown func(ctx context.Context, in Input, rp Repo) error
@@ -136,7 +139,7 @@ func (d Deps) steps() steps {
 		// repos' windows alone, as before. It may be tried again after it
 		// opened some: the session tagged with the task, or the one of its
 		// name, gets only the windows it hasn't got yet (session.Unopened).
-		OpenSession: func(ctx context.Context, in Input, setupRuns map[string]int64, stdout io.Writer) error {
+		OpenSession: func(ctx context.Context, in Input, setupRuns map[string]runs.ID, stdout io.Writer) error {
 			if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(in.TaskID)}); err != nil {
 				return err
 			}
@@ -144,7 +147,7 @@ func (d Deps) steps() steps {
 			if err != nil {
 				return err
 			}
-			hasRun := func(w *task.Worktree) bool { return setupRuns[w.RepoName] != 0 }
+			hasRun := func(w *task.Worktree) bool { return setupRuns[w.RepoName] != "" }
 			tags, err := sessionTags(st, in)
 			if err != nil {
 				return err
@@ -170,7 +173,7 @@ func (d Deps) steps() steps {
 		// that is, the one tagged with the task (session.Tagged), else the
 		// one of its name: only those it hasn't got yet, as it may be
 		// tried again.
-		OpenRepoWindows: func(ctx context.Context, in Input, repo string, setupRun int64) error {
+		OpenRepoWindows: func(ctx context.Context, in Input, repo string, setupRun runs.ID) error {
 			if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(in.TaskID)}); err != nil {
 				return err
 			}
@@ -186,7 +189,7 @@ func (d Deps) steps() steps {
 			if name == "" {
 				name = in.Name
 			}
-			return rb.Open(ctx, name, session.Unopened(name, rb.RepoLayoutOf(w, setupRun != 0)), tags)
+			return rb.Open(ctx, name, session.Unopened(name, rb.RepoLayoutOf(w, setupRun != "")), tags)
 		},
 		// ResumeSession brings the task in's add joins back as it was
 		// before the add, as wisp resume does, unless its session runs by
@@ -223,13 +226,20 @@ func (d Deps) steps() steps {
 			if err != nil {
 				return true, err
 			}
-			agent.Starts(ctx, starts, d.Exe, tmux.SendLine)
+			agent.Starts(ctx, starts, d.Exe, tmux.SendLine, d.Watch.For(ctx))
 			return true, nil
 		},
 		// OpenSetupWindow opens a repo's setup window, running setupRun.
-		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun int64) error {
+		// An agent's add to a task whose session stopped since the add
+		// was planned opens none, as that would start a session of a
+		// lone window: it is errStoppedMeanwhile, and the user's resume
+		// reruns the setup.
+		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun runs.ID) error {
 			if err := check.Check(ctx, "task", "setup", check.Facts{Task: string(in.TaskID)}); err != nil {
 				return err
+			}
+			if in.Agent && !in.New && session.Tagged(in.TaskID.Qid()) == "" && !tmux.SessionExists(in.Name) {
+				return errStoppedMeanwhile
 			}
 			w, err := addedWorktree(st, in, repo)
 			if err != nil {
@@ -252,7 +262,7 @@ func (d Deps) steps() steps {
 			}
 			return tx.Commit()
 		},
-		SetupStarted: func(_ context.Context, id int64) (bool, error) {
+		SetupStarted: func(_ context.Context, id runs.ID) (bool, error) {
 			r, err := runs.Get(st, id)
 			if errors.Is(err, sql.ErrNoRows) {
 				return false, nil // undone already: its row went with DeleteRun
@@ -319,7 +329,7 @@ func teardownFailed(ctx context.Context, err error) error {
 func withBrief(ws []session.Window, path string) bool {
 	for i, w := range ws {
 		if w.Agent {
-			ws[i].Command = w.Command + ` "$(cat ` + session.ShellQuote(path) + `)"`
+			ws[i].Command = w.Command + ` "$(cat ` + shellquote.Quote(path) + `)"`
 			return true
 		}
 	}

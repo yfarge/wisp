@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-workflow/activity"
@@ -396,9 +397,9 @@ func TestSetupRow(t *testing.T) {
 	started, finished := ago(2*time.Hour), ago(time.Hour)
 	exit := func(n int) *int { return &n }
 	done := func(code int, hashes map[string]string) *runs.Run {
-		return &runs.Run{ID: 7, StartedAt: started, FinishedAt: &finished, ExitCode: exit(code), LogPath: "/logs/setup.log", LockfileHashes: hashes}
+		return &runs.Run{ID: qidtest.ID[qid.SetupRun](7), StartedAt: started, FinishedAt: &finished, ExitCode: exit(code), LogPath: "/logs/setup.log", LockfileHashes: hashes}
 	}
-	unfinished := &runs.Run{ID: 8, StartedAt: started, LogPath: "/logs/now.log"}
+	unfinished := &runs.Run{ID: qidtest.ID[qid.SetupRun](8), StartedAt: started, LogPath: "/logs/now.log"}
 	old := map[string]string{"uv.lock": "old"}
 	cases := map[string]struct {
 		probe    runs.Probe
@@ -733,7 +734,7 @@ func TestAssembleIsDeterministic(t *testing.T) {
 
 // A task's unfinished run, as run's rules say where it stands: a running
 // or undoing run whose owner has stopped is interrupted (run.Interrupted).
-// No run is the zero RunRow (preflight finding 18).
+// No run is the zero RunRow.
 func TestRunRow(t *testing.T) {
 	updated := ago(time.Hour)
 	acts := []activity.Row{
@@ -779,10 +780,11 @@ func TestRunRow(t *testing.T) {
 			run:  withRun(wfrun.Undoing, owner, "", 0),
 			want: row("interrupted", "trash:backend", ""),
 		},
-		// A run with no owner (a hang-up released it, or it was handed off
-		// and wisp _run hasn't claimed it yet) reads as interrupted, as
-		// the engine reads it. A run that has just started is owned by
-		// the command that started it, so it doesn't.
+		// A run with no owner (a wispd that restarted released it, and
+		// the next hasn't claimed it yet, or an older build handed it off
+		// to its wisp _run) reads as interrupted, as the engine reads it.
+		// A run that has just started is owned by the wispd that runs it,
+		// so it doesn't.
 		"running with no owner": {
 			run:  withRun(wfrun.Running, wfrun.Owner{}, "", 0),
 			want: row("interrupted", "trash:backend", ""),

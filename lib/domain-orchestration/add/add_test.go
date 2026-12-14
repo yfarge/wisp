@@ -25,6 +25,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/skills"
 	"wisp/lib/domain-task/subtasks"
@@ -119,10 +120,10 @@ func (f *fakes) steps() steps {
 			}
 			return nil
 		},
-		OpenSession: func(ctx context.Context, in Input, setupRuns map[string]int64, _ io.Writer) error {
+		OpenSession: func(ctx context.Context, in Input, setupRuns map[string]runs.ID, _ io.Writer) error {
 			repos := slices.Sorted(func(yield func(string) bool) {
 				for r, id := range setupRuns {
-					if !yield(fmt.Sprintf("%s=%t", r, id != 0)) {
+					if !yield(fmt.Sprintf("%s=%t", r, id != "")) {
 						return
 					}
 				}
@@ -149,7 +150,7 @@ func (f *fakes) steps() steps {
 			}
 			return nil
 		},
-		OpenRepoWindows: func(ctx context.Context, in Input, repo string, setupRun int64) error {
+		OpenRepoWindows: func(ctx context.Context, in Input, repo string, setupRun runs.ID) error {
 			if err := f.call(ctx, "open %s windows in %s", repo, in.Name); err != nil {
 				return err
 			}
@@ -194,8 +195,8 @@ func (f *fakes) steps() steps {
 			}
 			return true, nil
 		},
-		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun int64) error {
-			return f.call(ctx, "open %s's setup window, run set %t", repo, setupRun != 0)
+		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun runs.ID) error {
+			return f.call(ctx, "open %s's setup window, run set %t", repo, setupRun != "")
 		},
 		InTx: func(ctx context.Context, taskID task.ID, fn func(tx sqlite.Tx) error) error {
 			if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(taskID)}); err != nil {
@@ -823,6 +824,29 @@ func TestEveryAddActivityRefusesWithoutACaller(t *testing.T) {
 	}
 	if len(r.f.calls) != 0 || exists(in.Folder) || exists(in.Repos[0].Path) {
 		t.Errorf("a step ran with no caller: calls %q, folder made %v, worktree made %v", r.f.calls, exists(in.Folder), exists(in.Repos[0].Path))
+	}
+}
+
+// A setup step's output with no run (migration 23 removed a gone run's,
+// and a probe's happened leaves none) opens no setup window: there is no
+// run for it to type.
+func TestASetupWindowWithNoRunIsNotOpened(t *testing.T) {
+	r := newRig(t)
+	in := r.newTask("X", "backend")
+	in.Repos[0].HasSetup = true
+	args, err := json.Marshal(stepArgs{In: in, Repo: "backend"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{`{"took_block":false}`, ``} {
+		outputs := map[string]json.RawMessage{"setup:backend": json.RawMessage(out)}
+		if _, err := setupWindow(r.f.steps()).Do(actor.With(context.Background(), asUser),
+			activity.Call{Args: args, Outputs: outputs, Out: io.Discard, Stdout: io.Discard}); err != nil {
+			t.Errorf("setup output %q: %v, want no error", out, err)
+		}
+	}
+	if len(r.f.calls) != 0 {
+		t.Errorf("calls %q, want no setup window opened", r.f.calls)
 	}
 }
 

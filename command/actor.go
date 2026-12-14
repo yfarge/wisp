@@ -1,7 +1,6 @@
 package command
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -9,14 +8,8 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
-	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
-	statusreport "wisp/lib/domain-status/report"
-	"wisp/lib/domain-task/subtasks"
-	"wisp/lib/domain-task/task"
-	"wisp/lib/gateway/sqlite"
 )
 
 // isAgent reports whether an agent runs this wisp, as caller.Decide
@@ -39,65 +32,24 @@ func refuseAgent(by actor.Actor, resource, action string, f policycheck.Facts) e
 func caller() actor.Actor {
 	env := evidenceKey()
 	if decided != nil && decided.env == env {
-		return actor.Actor{Kind: decided.a.Kind}
+		return decided.a
 	}
-	ev := evidenceFor(env)
-	a, err := agentcaller.Decide(ev, agentcaller.Lookups{
+	a, err := agentcaller.Decide(evidence(), agentcaller.Lookups{
 		AgentByID:       func(agent.ID) (agent.Agent, bool, error) { return agent.Agent{}, false, nil },
 		OpenAgentInPane: func(string) (agent.ID, bool, error) { return "", false, nil },
 		PaneOf:          func(string, string, string) (string, string, string, error) { return "", "", "", nil },
 	})
 	logErr("deciding who is calling", err) // the kind as decided without what failed
-	decided = &decision{env: env, ev: ev, a: actor.Actor{Kind: a.Kind}}
+	decided = &decision{env: env, a: actor.Actor{Kind: a.Kind}}
 	return decided.a
 }
 
-// currentActor is who is running this command, as caller.Decide decides
-// it from this process's evidence: the user or an agent, and the task and
-// pane it runs from when that's a pane in a wisp session. The task is the
-// one the pane's session is tagged with, so a pane wisp never tagged still
-// has its task; a tag whose task is gone gives none, so that agent's new
-// task has no parent.
-//
-// For the user the pane is $TMUX_PANE, where the command was typed. An
-// agent's pane is the one its own process runs under, never $TMUX_PANE,
-// which it can set: its task decides its scope, what it may act on. The
-// scope is that task, its sub tasks and their worktrees; an agent with no
-// pane, or whose pane's session names no task, has an empty one. The
-// actor is read once per process and store, so once per command, however
-// often the command asks.
-func currentActor(st *sqlite.Store) actor.Actor {
-	env := evidenceKey()
-	if decided != nil && decided.env == env && decided.store == st.Path {
-		return decided.a
-	}
-	ev := evidenceFor(env)
-	a, err := agentcaller.Decide(ev, storeLookups(st))
-	logErr("deciding who is calling", err) // the caller as decided without what failed
-	if a.Kind == actor.Agent && a.TaskID != "" {
-		a.Scope = agentScope(st, a.TaskID)
-	}
-	decided = &decision{env: env, ev: ev, store: st.Path, a: a}
-	return a
-}
-
-// decision is this process's caller, once decided: from the environment's
-// evidence (evidenceKey) and what ps and tmux said (ev), with the store at
-// store ("" for none, the kind alone).
+// decision is this process's caller, once decided, by kind: for the
+// environment's evidence env (evidenceKey), so ps and tmux are read once
+// per command.
 type decision struct {
-	env, store string
-	ev         agentcaller.Evidence
-	a          actor.Actor
-}
-
-// evidenceFor is this process's evidence for the environment env: the one
-// decided with last when env is the same, so a second decision (caller,
-// then currentActor) reads ps and tmux no more, only the store.
-func evidenceFor(env string) agentcaller.Evidence {
-	if decided != nil && decided.env == env {
-		return decided.ev
-	}
-	return evidence()
+	env string
+	a   actor.Actor
 }
 
 // decided is the caller decided last.
@@ -149,42 +101,6 @@ func readOnce[T any](read func() (T, error)) func() (T, error) {
 
 // readProcesses is processes' ps, with its error; tests stand in for it.
 var readProcesses = snapshot.Procs
-
-// storeLookups are caller.Decide's store reads, from st.
-func storeLookups(st *sqlite.Store) agentcaller.Lookups {
-	return agentcaller.Lookups{
-		AgentByID: func(id agent.ID) (agent.Agent, bool, error) { return agent.ByID(st.DB, id) },
-		OpenAgentInPane: func(paneID string) (agent.ID, bool, error) {
-			return agent.Current(st, pane.ID(paneID))
-		},
-		PaneOf: func(_, wsPane, wsSession string) (string, string, string, error) {
-			return statusreport.PaneOf(st.DB, wsPane, wsSession)
-		},
-	}
-}
-
-// agentScope is what an agent whose task is taskID may act on: empty when
-// it can't be read.
-func agentScope(st *sqlite.Store, taskID string) actor.Scope {
-	id, err := task.ParseID(taskID)
-	if err == nil {
-		var scope actor.Scope
-		if scope, err = subtasks.Scope(st.DB, id); err == nil {
-			return scope
-		}
-	}
-	logErr("reading the acting task's scope", err) // an empty scope: the agent may act on nothing
-	return actor.Scope{}
-}
-
-// recordEvent adds an event to the log, by the given actor. Failing to record never
-// fails the command that changed the task: it warns and carries on.
-func recordEvent(st *sqlite.Store, by actor.Actor, e eventlog.Event) {
-	e.Actor = by
-	if err := eventlog.Record(st.DB, e); err != nil {
-		fmt.Fprintf(os.Stderr, "wisp: warning: recording %s for %s: %v\n", e.Kind, e.Task, err)
-	}
-}
 
 // withoutAgentVars is a shell command line that runs line without an
 // agent's variables (actor.AgentVars), for what tmux runs for you: a
