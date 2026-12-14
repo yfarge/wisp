@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,5 +77,16 @@ func TestLinkConversationsMovedUnchanged(t *testing.T) {
 	err := LinkConversations([]string{a}, old, moved)
 	if want := "linking Claude's conversations in " + filepath.Dir(a) + ": "; err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("LinkConversations into a folder it can't write = %v, want it to start %q", err, want)
+	}
+}
+
+// WarnLinks warns of each link LinkConversations couldn't make, a line
+// each, and of nothing when it made them all.
+func TestWarnLinksWarnsALineForEachLink(t *testing.T) {
+	var out bytes.Buffer
+	WarnLinks(&out, nil)
+	WarnLinks(&out, errors.Join(errors.New("linking a: denied"), errors.New("linking b: denied")))
+	if want := "wisp: warning: linking a: denied\nwisp: warning: linking b: denied\n"; out.String() != want {
+		t.Errorf("WarnLinks wrote %q, want %q", out.String(), want)
 	}
 }

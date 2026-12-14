@@ -62,7 +62,8 @@ type Error struct {
 	Message string `json:"message"`
 	// Lines are what a command says before its error, each on its
 	// stream: the config's warnings, which a refused start says first,
-	// as the command did when it read config.toml itself.
+	// as the command did when it read config.toml itself, then what its
+	// checks said before they refused.
 	Lines []Line `json:"lines,omitempty"`
 }
 

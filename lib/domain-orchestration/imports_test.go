@@ -1,4 +1,4 @@
-package archive
+package orchestration_test
 
 import (
 	"go/parser"
@@ -49,18 +49,36 @@ func imports(t *testing.T, root, dir string) map[string]bool {
 	return seen
 }
 
-// archive runs in wispd: it reads its config through its domains'
-// sections, and imports nothing of wisp's command or the root config
-// package, even through another package.
-func TestArchiveImportsNoCommandAndNoRootConfig(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+// The workflows wispd runs read their config through their domains'
+// sections, and import nothing of wisp's command or the root config
+// package, even through another package. add and remove rebuild a
+// stopped session with resume, and remove imports nothing of add.
+func TestTheWorkflowsWispdRunsImportNoCommandAndNoRootConfig(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := imports(t, root, ".")
-	for _, banned := range []string{"wisp/command", "wisp/config", "wisp/taskhook", "wisp"} {
-		if got[banned] {
-			t.Errorf("archive imports %s", banned)
+	banned := []string{"wisp/command", "wisp/config", "wisp/taskhook", "wisp"}
+	for _, c := range []struct {
+		name   string
+		banned []string
+		needs  []string
+	}{
+		{"add", banned, []string{"wisp/lib/domain-orchestration/resume"}},
+		{"remove", append(banned, "wisp/lib/domain-orchestration/add"), []string{"wisp/lib/domain-orchestration/resume"}},
+		{"archive", banned, nil},
+		{"rename", banned, nil},
+	} {
+		got := imports(t, root, c.name)
+		for _, b := range c.banned {
+			if got[b] {
+				t.Errorf("%s imports %s", c.name, b)
+			}
+		}
+		for _, n := range c.needs {
+			if !got[n] {
+				t.Errorf("%s doesn't import %s, which rebuilds a stopped task's session", c.name, n)
+			}
 		}
 	}
 }

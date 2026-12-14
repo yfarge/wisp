@@ -284,7 +284,7 @@ func TestYourArchiveDuringAnAgentsAddIsRefusedAsBusy(t *testing.T) {
 	// from outside tmux, so it would stop the session rather than switch
 	// a client.
 	s.write("src/frontend/.git/hooks/post-checkout", "#!/bin/sh\nif test -e $HOME/archive-now; then rm $HOME/archive-now; "+
-		"env -u CLAUDECODE -u AI_AGENT -u TMUX -u TMUX_PANE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE "+s.bin+" archive feat >$HOME/archive.out 2>&1; "+
+		"env -u CLAUDECODE -u AI_AGENT -u TMUX -u TMUX_PANE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE WISP_FORBID_STORE=1 "+s.bin+" archive feat >$HOME/archive.out 2>&1; "+
 		"echo $? >$HOME/archive.code; fi; true\n")
 	if err := os.Chmod(s.path("src/frontend/.git/hooks/post-checkout"), 0o755); err != nil {
 		t.Fatal(err)

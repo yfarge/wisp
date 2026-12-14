@@ -3,6 +3,7 @@ package claude
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,6 +31,17 @@ func LinkConversations(transcripts []string, oldFolder, newFolder string) error 
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// WarnLinks warns on out of each link LinkConversations couldn't make,
+// its error's lines, a line each; of nothing for nil.
+func WarnLinks(out io.Writer, err error) {
+	if err == nil {
+		return
+	}
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		fmt.Fprintf(out, "wisp: warning: %s\n", line)
+	}
 }
 
 // notAlnum is what Claude Code turns into - when naming a directory's

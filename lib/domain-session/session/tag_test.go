@@ -39,44 +39,44 @@ func TestResolveTagReadsQidsAndOldDisplayIDs(t *testing.T) {
 func TestRunningOfAndTagIfUntagged(t *testing.T) {
 	sandboxServer(t)
 	t.Cleanup(func() { _ = tmux.KillServer() })
-	if got := RunningOf(task1, "ENG-1"); got != "" {
+	if got := RunningOf(task1, "feat-x"); got != "" {
 		t.Errorf("RunningOf with no server = %q, want none", got)
 	}
-	newSession(t, "ENG-1", "agent")
-	newSession(t, "ENG-2", "agent")
-	if err := tmux.SetSessionOption("ENG-2", Tag, string(task1)); err != nil {
+	newSession(t, "feat-x", "agent")
+	newSession(t, "feat-y", "agent")
+	if err := tmux.SetSessionOption("feat-y", Tag, string(task1)); err != nil {
 		t.Fatal(err)
 	}
-	if got := RunningOf(task2, "ENG-2"); got != "" {
+	if got := RunningOf(task2, "feat-y"); got != "" {
 		t.Errorf("RunningOf a name another task's session has = %q, want none", got)
 	}
-	if got := RunningOf(task2, "ENG-1"); got != "ENG-1" {
-		t.Errorf("RunningOf an untagged session of the name = %q, want ENG-1", got)
+	if got := RunningOf(task2, "feat-x"); got != "feat-x" {
+		t.Errorf("RunningOf an untagged session of the name = %q, want feat-x", got)
 	}
-	if got := RunningOf(task1, "ENG-1"); got != "ENG-2" {
-		t.Errorf("RunningOf the tagged session = %q, want ENG-2, its own under another name", got)
+	if got := RunningOf(task1, "feat-x"); got != "feat-y" {
+		t.Errorf("RunningOf the tagged session = %q, want feat-y, its own under another name", got)
 	}
 
-	if err := TagIfUntagged("ENG-1", task1); err != nil {
+	if err := TagIfUntagged("feat-x", task1); err != nil {
 		t.Fatal(err)
 	}
-	if got := TagOf("ENG-1"); got != "" {
-		t.Errorf("ENG-1 is tagged %q, want it left: task1's session is tagged already", got)
+	if got := TagOf("feat-x"); got != "" {
+		t.Errorf("feat-x is tagged %q, want it left: task1's session is tagged already", got)
 	}
-	if err := TagIfUntagged("ENG-1", task2); err != nil {
+	if err := TagIfUntagged("feat-x", task2); err != nil {
 		t.Fatal(err)
 	}
-	if got := TagOf("ENG-1"); got != string(task2) {
-		t.Errorf("ENG-1 is tagged %q, want task2's id", got)
+	if got := TagOf("feat-x"); got != string(task2) {
+		t.Errorf("feat-x is tagged %q, want task2's id", got)
 	}
-	if !TagNames(TagOf("ENG-1"), task2) || !TagNames(task2.DisplayID(), task2) || TagNames("", task2) || TagNames(string(task1), task2) {
+	if !TagNames(TagOf("feat-x"), task2) || !TagNames(task2.DisplayID(), task2) || TagNames("", task2) || TagNames(string(task1), task2) {
 		t.Error("TagNames doesn't tell a tag of the task, its display id from before migration 16, from none or another's")
 	}
-	if err := tmux.SetSessionOption("ENG-1", Tag, task2.DisplayID()); err != nil {
+	if err := tmux.SetSessionOption("feat-x", Tag, task2.DisplayID()); err != nil {
 		t.Fatal(err)
 	}
-	if got := RunningOf(task2, "ENG-1"); got != "ENG-1" {
-		t.Errorf("RunningOf a session tagged with the task's display id = %q, want ENG-1", got)
+	if got := RunningOf(task2, "feat-x"); got != "feat-x" {
+		t.Errorf("RunningOf a session tagged with the task's display id = %q, want feat-x", got)
 	}
 }
 
@@ -85,15 +85,15 @@ func TestRunningOfAndTagIfUntagged(t *testing.T) {
 func TestAnotherRunsTellsASessionToSwitchTo(t *testing.T) {
 	sandboxServer(t)
 	t.Cleanup(func() { _ = tmux.KillServer() })
-	if AnotherRuns("ENG-1") {
+	if AnotherRuns("feat-x") {
 		t.Error("AnotherRuns with no server = true")
 	}
-	newSession(t, "ENG-1", "agent")
-	if AnotherRuns("ENG-1") {
-		t.Error("AnotherRuns with ENG-1 alone = true")
+	newSession(t, "feat-x", "agent")
+	if AnotherRuns("feat-x") {
+		t.Error("AnotherRuns with feat-x alone = true")
 	}
-	newSession(t, "ENG-2", "agent")
-	if !AnotherRuns("ENG-1") {
-		t.Error("AnotherRuns with ENG-2 running too = false")
+	newSession(t, "feat-y", "agent")
+	if !AnotherRuns("feat-x") {
+		t.Error("AnotherRuns with feat-y running too = false")
 	}
 }

@@ -103,6 +103,23 @@ func TestPrepareRenamesOnlyTheBranchesOfTheTasksName(t *testing.T) {
 	}
 }
 
+// A refused --branch rename still says which branch it keeps, before the
+// refusal, as wisp rename said it: Prepare gives the lines with the
+// conflict.
+func TestARefusedBranchRenameSaysWhatItKeeps(t *testing.T) {
+	r := newRig(t)
+	r.makeTask("X", "mobile", "tools")
+	gittest.Run(t, r.repos["mobile"], "branch", "Y")
+	gittest.Run(t, r.tasks+"/X/tools", "checkout", "-q", "-b", "other")
+	p, err := r.prepare(asUser, Request{Ref: "X", To: "Y", Branch: true})
+	if errs.CodeOf(err) != errs.Conflict || !strings.Contains(err.Error(), "mobile already has a branch Y") {
+		t.Fatalf("Prepare = %v, want mobile's branch Y refused", err)
+	}
+	if want := []Line{{Text: "wisp: tools/X's branch is other, not X; it keeps it"}}; !reflect.DeepEqual(p.Lines, want) {
+		t.Errorf("lines = %+v, want %+v", p.Lines, want)
+	}
+}
+
 // Prepare refuses, before anything changes: a worktree (a task is
 // renamed whole), no such task, the name it has, an agent's rename of its
 // own task, and no caller.

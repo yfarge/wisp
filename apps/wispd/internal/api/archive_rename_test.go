@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"wisp/apps/wispd"
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
@@ -20,6 +22,7 @@ import (
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/git/gittest"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
@@ -146,9 +149,10 @@ func TestAnArchiveOrRenameMeetsAnInterruptedRunOfItsTaskByResumingIt(t *testing.
 		step     string
 		path     string
 		in       func(daemon) any
+		ends     run.State
 	}{
-		{archive.Name, archive.Version, "archive", wire.PathArchiveTask, func(d daemon) any { return d.archiveOf("feat-x") }},
-		{rename.Name, rename.Version, "move", wire.PathRenameTask, func(d daemon) any { return d.renameOf("feat-x", "feat-y") }},
+		{archive.Name, archive.Version, "archive", wire.PathArchiveTask, func(d daemon) any { return d.archiveOf("feat-x") }, run.Failed},
+		{rename.Name, rename.Version, "move", wire.PathRenameTask, func(d daemon) any { return d.renameOf("feat-x", "feat-y") }, run.Parked},
 	} {
 		id := qidtest.ID[qid.Run](uint64(50 + i))
 		dead := run.Owner{PID: 999999, Started: "Thu Jan  1 00:00:00 1970"}
@@ -168,8 +172,9 @@ func TestAnArchiveOrRenameMeetsAnInterruptedRunOfItsTaskByResumingIt(t *testing.
 			}
 		}
 		at := now.Add(-time.Hour)
-		// Its step has no input to work from, so once resumed it fails
-		// before anything changes, and is undone.
+		// Its step has no input to work from, so once resumed it can't
+		// run, and nothing changes: archive's fails, and rename's move,
+		// which can't tell whether it happened, parks.
 		held := run.Run{ID: id, DisplayID: id.DisplayID(), Workflow: c.workflow, Version: c.version,
 			TaskID: feat.Qid(), Task: "feat-x", Caller: actor.Actor{Kind: actor.User}, State: run.Running,
 			Owner: dead, Epoch: 1, Env: []string{"PATH=" + os.Getenv("PATH")}, StartedAt: at, UpdatedAt: at,
@@ -186,8 +191,62 @@ func TestAnArchiveOrRenameMeetsAnInterruptedRunOfItsTaskByResumingIt(t *testing.
 		if !errors.As(err, &we) || we.Code != string(errs.Conflict) || we.Message != want {
 			t.Errorf("the next %s = %v, want %q", c.workflow, err, want)
 		}
-		if state, _ := lastOf(watched(t, d, string(id.Qid()))); state == "running" || strings.TrimSpace(state) == "" {
-			t.Errorf("the %s cut short didn't end: %s", c.workflow, state)
+		if state, end := lastOf(watched(t, d, string(id.Qid()))); state != string(c.ends) {
+			t.Errorf("the %s cut short ended %q (%+v), want %s", c.workflow, state, end, c.ends)
 		}
+	}
+}
+
+// A refused rename --branch says the branch it keeps before its refusal,
+// after the config's warnings, as wisp rename said it before the
+// collisions it refused. other's backend is a worktree on a branch of
+// another name, and feat-x, the new name, is taken.
+func TestARefusedBranchRenameSaysTheBranchItKeeps(t *testing.T) {
+	d := fixture(t)
+	path := filepath.Join(d.home, ".config", "wisp", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("bogus = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, clone, _ := gittest.RemoteRepos(t)
+	wt := filepath.Join(d.tasksDir, "other", "backend")
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, clone, "worktree", "add", "-q", "-b", "elsewhere", wt, "main")
+	in := d.renameOf("other", "feat-x")
+	in.Branch = true
+	_, err := d.postAs(wire.PathRenameTask, d.home, nil, in)
+	want := []wire.Line{
+		{Text: `wisp: warning: unknown config key "bogus"`, Stream: wire.StreamErr},
+		{Text: "wisp: backend/other's branch is elsewhere, not other; it keeps it", Stream: wire.StreamErr},
+	}
+	var we *wire.Error
+	if !errors.As(err, &we) || we.Code != string(errs.Conflict) || !reflect.DeepEqual(we.Lines, want) {
+		t.Errorf("rename other feat-x --branch = %+v, want a conflict after %+v", err, want)
+	}
+}
+
+// A start that wispd refuses once Prepare has planned it says what
+// Prepare said first, as the command said it before its run: here a
+// rename --branch that keeps a branch, whose checks outlast the time
+// wispd answers a start in.
+func TestAStartRefusedAfterItsChecksSaysWhatTheChecksSaid(t *testing.T) {
+	d := fixtureWith(t, func(o *wispd.Options) { o.StartWithin = time.Nanosecond })
+	_, clone, _ := gittest.RemoteRepos(t)
+	wt := filepath.Join(d.tasksDir, "other", "backend")
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, clone, "worktree", "add", "-q", "-b", "elsewhere", wt, "main")
+	in := d.renameOf("other", "other-y")
+	in.Branch = true
+	_, err := d.postAs(wire.PathRenameTask, d.home, nil, in)
+	want := []wire.Line{{Text: "wisp: backend/other's branch is elsewhere, not other; it keeps it", Stream: wire.StreamErr}}
+	var we *wire.Error
+	if !errors.As(err, &we) || !strings.Contains(we.Message, "so wispd started nothing") || !reflect.DeepEqual(we.Lines, want) {
+		t.Errorf("a slow rename other other-y --branch = %+v, want started nothing after %+v", err, want)
 	}
 }

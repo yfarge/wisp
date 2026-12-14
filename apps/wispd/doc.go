@@ -185,9 +185,12 @@
 // with no terminal. Once either run completes, it says on stdout how to
 // bring the task back.
 //
-// Every task endpoint gives the config's warnings as its first lines, on
-// stderr, and on a refusal as the error's lines (wire.Error.Lines). Each
-// answers within wire.StartWithin (Options.StartWithin in tests): checks that
+// Every task endpoint starts the same way (internal/api's startTask), its
+// command's Prepare the only difference. It gives the config's warnings
+// as its first lines, on stderr, then the lines its checks said, and on a
+// refusal the same lines before its error (wire.Error.Lines), as a
+// refused wisp rename --branch says the branch it keeps. Each answers
+// within wire.StartWithin (Options.StartWithin in tests): checks that
 // take longer start nothing, and say so, so a client, which waits
 // longer (client.StartBudget), never leaves a run going it doesn't know
 // of.

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 
 	"wisp/lib/domain-agent/conversation"
 	"wisp/lib/domain-agent/harness/claude"
@@ -80,11 +79,7 @@ func (d Deps) steps() steps {
 			if err != nil {
 				d.logf("reading %s's conversations to link them: %v", taskID.DisplayID(), err)
 			}
-			if err := claude.LinkConversations(transcripts, from, to); err != nil {
-				for line := range strings.SplitSeq(err.Error(), "\n") {
-					fmt.Fprintf(out, "wisp: warning: %s\n", line)
-				}
-			}
+			claude.WarnLinks(out, claude.LinkConversations(transcripts, from, to))
 			return nil
 		},
 		// RunRenameHooks runs the after-worktree-rename hooks, the global

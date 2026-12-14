@@ -52,8 +52,9 @@ type Prepared struct {
 // its session, which must be stopped, as its agents and servers hold the
 // old paths, and every collision at once: a worktree, task, folder, tmux
 // session or, with --branch, branch of the new name. A branch named
-// otherwise keeps its name, and Prepare says so. Nothing changes before
-// the run.
+// otherwise keeps its name, and Prepare says so, refused or not: its
+// Lines come with the collisions too, to say before them, as wisp rename
+// said them. Nothing changes before the run.
 func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd string) (Prepared, error) {
 	if err := task.ValidateName(req.To); err != nil {
 		return Prepared{}, err
@@ -119,7 +120,7 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 		in.Moves = append(in.Moves, mv)
 	}
 	if len(conflicts) > 0 {
-		return Prepared{}, errs.New(errs.Conflict, "can't rename %s to %s:\n  %s", oldSession, newName, strings.Join(conflicts, "\n  "))
+		return Prepared{Lines: p.Lines}, errs.New(errs.Conflict, "can't rename %s to %s:\n  %s", oldSession, newName, strings.Join(conflicts, "\n  "))
 	}
 	p.Begin = run.Begin{Workflow: Name, Plan: Plan(in), LockKey: string(in.TaskID), TaskID: in.TaskID.Qid(),
 		Task: oldSession, Input: in}
