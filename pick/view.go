@@ -79,9 +79,9 @@ func (m *Model) listWidth() int {
 		if r.it == nil {
 			continue
 		}
-		need = max(need, lipgloss.Width(r.it.Name)+9+2*r.depth) // icon, indent, name, age
+		need = max(need, lipgloss.Width(r.it.Name+hint(r.parent))+9) // icon, name, parent, age
 		if text, _ := aboutOrFallback(r.it); text != "" {
-			need = max(need, lipgloss.Width(oneLine(text))+4+2*r.depth) // indent, outcome
+			need = max(need, lipgloss.Width(oneLine(text))+4) // indent, outcome
 		}
 	}
 	return max(lw, min(need, m.w/2))
@@ -132,22 +132,21 @@ func (m *Model) viewList(lw, h int) string {
 			}
 			// The age is padded before it's styled, so colour codes can't
 			// shift its column.
-			indent := strings.Repeat("  ", r.depth)
-			line = fmt.Sprintf(" %s %s%s %s", ico, indent, pad(name, lw-9-2*r.depth), dim.Render(fmt.Sprintf("%4s", when)))
+			line = fmt.Sprintf(" %s %s %s", ico, nameAndHint(name, r.parent, lw-9), dim.Render(fmt.Sprintf("%4s", when)))
 			// The outcome (or, with none, the first agent's title) is a
 			// second line under the name, so a long name doesn't crowd
 			// it out. A row with neither stays one line. An unfinished
 			// run, then a done mark, takes the outcome's place.
 			if it.Run.State != "" {
-				second = "   " + indent + warn.Render(trunc("⚠ "+it.Run.Workflow+" "+it.Run.State, lw-4-2*r.depth))
+				second = "   " + warn.Render(trunc("⚠ "+it.Run.Workflow+" "+it.Run.State, lw-4))
 			} else if it.DoneReason != "" {
-				second = "   " + indent + accent.Render(trunc(oneLine("ready to remove: "+it.DoneReason), lw-4-2*r.depth))
+				second = "   " + accent.Render(trunc(oneLine("ready to remove: "+it.DoneReason), lw-4))
 			} else if text, dimmed := aboutOrFallback(it); text != "" {
-				text = trunc(oneLine(text), lw-4-2*r.depth)
+				text = trunc(oneLine(text), lw-4)
 				if dimmed {
 					text = dim.Render(text)
 				}
-				second = "   " + indent + text
+				second = "   " + text
 			}
 		}
 		if i == sel {
@@ -171,6 +170,28 @@ func (m *Model) viewList(lw, h int) string {
 		}
 	}
 	return lipgloss.NewStyle().Width(lw).Render(crop(lines, cursor, h))
+}
+
+// hint is what a sub task's row shows after its name: its live parent's
+// name, "  ↳ P", or nothing with none.
+func hint(parent string) string {
+	if parent == "" {
+		return ""
+	}
+	return "  ↳ " + parent
+}
+
+// nameAndHint is a row's name and its parent hint, dimmed, padded or cut to
+// n columns so the age after them keeps its column. The hint is cut first,
+// then the name. A cut hint keeps a letter of the parent's name at least,
+// or is left out, so a cut never leaves "  ↳…".
+func nameAndHint(name, parent string, n int) string {
+	h := hint(parent)
+	room := n - lipgloss.Width(name)
+	if h == "" || (room < lipgloss.Width(h) && room < lipgloss.Width("  ↳ x…")) {
+		return pad(name, n)
+	}
+	return pad(name+dim.Render(trunc(h, room)), n)
 }
 
 func (m *Model) viewDetail(rw, h int) string {

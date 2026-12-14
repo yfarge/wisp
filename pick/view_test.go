@@ -158,75 +158,84 @@ func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 	}
 }
 
-func TestViewIndentsASubTask(t *testing.T) {
-	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
-	c := nestedItem("C", "P", agent("c", status.Working, 5*time.Minute))
+// A sub task whose parent is running names it after its own name, on its
+// title line: `C  ↳ P`. No row is indented, so names, ages and
+// second lines all line up.
+func TestViewNamesASubTasksParentAfterItsName(t *testing.T) {
+	p := subTask("P", "", agent("p", status.Working, time.Minute))
+	c := subTask("C", "P", agent("c", status.Working, 5*time.Minute))
 	p.Outcome, c.Outcome = "parent outcome", "child outcome"
 	settle(&p)
 	settle(&c)
-	items := []view.Item{p, c}
-	items = sorted(items)
-	m, _ := newModel(t, items)
+	m, _ := newModel(t, sorted([]view.Item{p, c}))
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
 	lines := listText(m)
 	pi, ci := -1, -1
 	for i, l := range lines {
 		switch {
-		case strings.Contains(l, " P "):
-			pi = i
 		case strings.Contains(l, " C "):
 			ci = i
+		case strings.Contains(l, " P "):
+			pi = i
 		}
 	}
 	if pi < 0 || ci < 0 {
 		t.Fatalf("rows missing:\n%s", strings.Join(lines, "\n"))
 	}
 	pl, cl := lines[pi], lines[ci]
-	if strings.Index(cl, "C")-strings.Index(pl, "P") != 2 {
-		t.Errorf("C should be two columns right of P:\n%s\n%s", pl, cl)
+	if !strings.Contains(cl, " C  ↳ P ") || strings.Contains(pl, "↳") {
+		t.Errorf("C should name P after its name, and P name nothing:\n%s\n%s", pl, cl)
+	}
+	if strings.Index(cl, "C") != strings.Index(pl, "P") {
+		t.Errorf("C should start in P's column:\n%s\n%s", pl, cl)
 	}
 	if len([]rune(pl)) != len([]rune(cl)) {
 		t.Errorf("age columns out of line:\n%s\n%s", pl, cl)
 	}
-	if strings.Index(lines[ci+1], "child") != strings.Index(lines[pi+1], "parent")+2 {
-		t.Errorf("second line should sit two more columns in:\n%s\n%s", lines[pi+1], lines[ci+1])
+	if strings.Index(lines[ci+1], "child") != strings.Index(lines[pi+1], "parent") {
+		t.Errorf("second lines should start in one column:\n%s\n%s", lines[pi+1], lines[ci+1])
 	}
 }
 
-// A sub task's long name and outcome are cut to the list's width, with the
-// indent counted, so neither wraps and the age stays in its column.
-func TestViewCutsALongSubTaskToTheList(t *testing.T) {
-	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
-	c := nestedItem("C-"+strings.Repeat("n", 70), "P", agent("c", status.Working, 5*time.Minute))
-	c.Outcome = "child " + strings.Repeat("outcome ", 20)
-	settle(&c)
-	items := []view.Item{p, c}
-	items = sorted(items)
-	m, _ := newModel(t, items)
+// The hint never moves the age. When a name and its hint are too long for
+// the list, the hint is cut first, then the name, as the list cuts names. A
+// hint with no room for a letter of the parent's name is left out.
+func TestViewCutsTheHintBeforeTheName(t *testing.T) {
+	parent := "P-" + strings.Repeat("p", 70)
+	p := subTask(parent, "", agent("p", status.Working, time.Minute))
+	short := subTask("C", parent, agent("c", status.Working, 2*time.Minute))
+	full := subTask(strings.Repeat("f", 29), parent, agent("f", status.Working, 3*time.Minute))
+	long := subTask("C-"+strings.Repeat("n", 70), parent, agent("n", status.Working, 4*time.Minute))
+	long.Outcome = "child " + strings.Repeat("outcome ", 20)
+	settle(&long)
+	m, _ := newModel(t, sorted([]view.Item{p, short, full, long}))
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	lw := m.listWidth()
 	if lw != 40 {
 		t.Fatalf("listWidth = %d, want the cap, half of 80", lw)
 	}
-	lines := listText(m)
-	pi, ci := -1, -1
-	for i, l := range lines {
-		switch {
-		case strings.Contains(l, " P "):
-			pi = i
-		case strings.Contains(l, " C-n"):
-			ci = i
+	pl := rowWith(m, "◐ P-p")
+	if pl == "" {
+		t.Fatalf("P's row is missing:\n%s", strings.Join(listText(m), "\n"))
+	}
+	for _, c := range []struct {
+		find, why string
+		ok        func(line string) bool
+	}{
+		{" C  ↳ P-p", "C's name whole, the hint cut", func(l string) bool {
+			return strings.Contains(l, " C  ↳ P-pp") && strings.Contains(l, "…")
+		}},
+		{full.Name, "the name whole, no hint", func(l string) bool { return !strings.Contains(l, "↳") }},
+		{" C-n", "the name cut, no hint", func(l string) bool { return strings.Contains(l, "…") && !strings.Contains(l, "↳") }},
+	} {
+		l := rowWith(m, c.find)
+		if l == "" || !c.ok(l) || ansi.StringWidth(l) != ansi.StringWidth(pl) || ansi.StringWidth(l) > lw {
+			t.Errorf("want %s, its age under P's, within %d:\n%s\n%s", c.why, lw, pl, l)
 		}
 	}
-	if pi < 0 || ci < 0 || ci+1 >= len(lines) {
-		t.Fatalf("rows missing:\n%s", strings.Join(lines, "\n"))
-	}
-	name, outcome := lines[ci], lines[ci+1]
-	if !strings.Contains(name, "…") || ansi.StringWidth(name) > lw || ansi.StringWidth(name) != ansi.StringWidth(lines[pi]) {
-		t.Errorf("C's name line should be cut, within %d, its age under P's:\n%s\n%s", lw, lines[pi], name)
-	}
-	if !strings.HasPrefix(outcome, "     child") || !strings.HasSuffix(outcome, "…") || ansi.StringWidth(outcome) > lw {
-		t.Errorf("C's outcome should sit two columns in and be cut within %d:\n%s", lw, outcome)
+	outcome := rowWith(m, "child outcome")
+	if !strings.HasPrefix(outcome, "   child") || !strings.HasSuffix(outcome, "…") || ansi.StringWidth(outcome) > lw {
+		t.Errorf("the outcome should be cut within %d:\n%s", lw, outcome)
 	}
 }
 
@@ -275,30 +284,28 @@ func TestAnUnmarkedTasksConfirmationIsUnchanged(t *testing.T) {
 	}
 }
 
-// A marked sub task's reason sits under its name, indented with it, and is
-// cut within the list.
-func TestAMarkedSubTaskShowsWhyItsReadyIndented(t *testing.T) {
-	p := nestedItem("P", "", agent("p", status.Working, time.Minute))
-	c := nestedItem("C", "P", agent("c", status.Working, 5*time.Minute))
+// A marked sub task's reason sits under its name, where every row's second
+// line starts, and is cut within the list.
+func TestAMarkedSubTaskShowsWhyItsReadyUnderItsName(t *testing.T) {
+	p := subTask("P", "", agent("p", status.Working, time.Minute))
+	c := subTask("C", "P", agent("c", status.Working, 5*time.Minute))
 	c.DoneReason, c.DoneAt = "merged "+strings.Repeat("reason ", 20), now.Add(-time.Hour)
-	items := []view.Item{p, c}
-	items = sorted(items)
-	m, _ := newModel(t, items)
+	m, _ := newModel(t, sorted([]view.Item{p, c}))
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	lw := m.listWidth()
 	lines := listText(m)
 	ci := -1
 	for i, l := range lines {
-		if strings.Contains(l, " C ") {
+		if strings.Contains(l, " C  ↳ P") {
 			ci = i
 		}
 	}
 	if ci < 0 || ci+1 >= len(lines) {
-		t.Fatalf("C's row is missing:\n%s", strings.Join(lines, "\n"))
+		t.Fatalf("C's row, naming P, is missing:\n%s", strings.Join(lines, "\n"))
 	}
 	second := lines[ci+1]
-	if !strings.HasPrefix(second, "     ready to remove: merged") || !strings.HasSuffix(second, "…") || ansi.StringWidth(second) > lw {
-		t.Errorf("C's reason should sit two columns in and be cut within %d:\n%s", lw, second)
+	if !strings.HasPrefix(second, "   ready to remove: merged") || !strings.HasSuffix(second, "…") || ansi.StringWidth(second) > lw {
+		t.Errorf("C's reason should be under its name and cut within %d:\n%s", lw, second)
 	}
 }
 
