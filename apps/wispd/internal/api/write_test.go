@@ -70,6 +70,22 @@ func TestAReadOfADamagedDatabaseGivesTheRecoverySteps(t *testing.T) {
 	}
 }
 
+// wisp explain on a damaged database gives the recovery steps, as the
+// command gave them when it opened the store, not "no panes recorded".
+func TestExplainOfADamagedDatabaseGivesTheRecoverySteps(t *testing.T) {
+	d := damaged(t)
+	rec := httptest.NewRecorder()
+	d.explain(rec, httptest.NewRequest(http.MethodGet, wire.PathExplain+"%253", nil))
+	var got wire.Error
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusInternalServerError || got.Code != wire.CodeInternal ||
+		!strings.Contains(got.Message, "damaged") || !strings.Contains(got.Message, "wisp db restore") {
+		t.Errorf("GET %s on a damaged database: %d %+v", wire.PathExplain, rec.Code, got)
+	}
+}
+
 // damaged is Deps over a store whose workflow runs' pages are damaged
 // where opening it doesn't read.
 func damaged(t *testing.T) Deps {

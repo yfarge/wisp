@@ -1,9 +1,10 @@
 // Package sqlite opens wisp.db: connection settings, migrations, backups and
 // the damaged-database message.
 //
-// wispd opens the database with Open, which migrates it. Every other wisp
-// process opens it with OpenCurrent, which never migrates and refuses a
-// database behind this build. Open, OpenCurrent and Check give the
+// wispd is the only wisp process that opens the database: with
+// OpenCurrent, which never migrates and refuses a database behind this
+// build, then, when it is behind, with Open, which migrates it. wisp db
+// restore, with wispd down, puts a backup back with Restore. Open, OpenCurrent and Check give the
 // damaged-database message with its recovery steps, and Explain turns a
 // later statement's damage error into it. The settings, the migration
 // history check and the damaged-database message follow T3 Code's SQLite

@@ -1023,6 +1023,37 @@ func TestRunImportsTheOldRecordsBeforeItServes(t *testing.T) {
 	}
 }
 
+// An old record that doesn't import leaves wispd serving: the failure is
+// logged and the records stay where they are, for the next start.
+func TestRunServesWhenTheOldRecordsDontImport(t *testing.T) {
+	p := clienttest.Paths(t)
+	l := &logs{}
+	opts := options(t, p)
+	opts.Logf = l.logf
+	opts.LegacyDir = filepath.Join(opts.Home, "records")
+	if err := os.MkdirAll(opts.LegacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(opts.LegacyDir, "a.json"), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	served := false
+	opts.Ready = func() { served = true }
+	start(t, opts)
+	if !served {
+		t.Error("wispd didn't serve after the import failed")
+	}
+	if l.count("importing old records from "+opts.LegacyDir+": ") != 1 {
+		t.Errorf("the log lacks the import's failure:\n%s", l)
+	}
+	if _, err := os.Stat(filepath.Join(opts.LegacyDir, "a.json")); err != nil {
+		t.Errorf("the record didn't stay for the next start: %v", err)
+	}
+	if _, err := os.Stat(opts.LegacyDir + ".bak"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the records were moved aside: %v", err)
+	}
+}
+
 // With no folder of old records, wispd imports nothing and says nothing
 // of it.
 func TestRunWithNoOldRecordsImportsNothing(t *testing.T) {

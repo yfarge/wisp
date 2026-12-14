@@ -120,7 +120,7 @@ func TestDBRestoreWithWispdDownHoldsItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := s.wisp(s.home, "db", "restore")
-	want := "wisp: wispd's lock " + lock + " is held (a wispd starting, or another wisp db restore): wisp daemon uninstall, then wisp db restore, then wisp install-hooks"
+	want := "wisp: wispd's lock " + lock + " is held (a wispd starting or stopping, or another wisp db restore): wait for it to finish and run wisp db restore again; if wispd keeps starting, wisp daemon uninstall first"
 	if err == nil || !strings.Contains(out, want) {
 		t.Errorf("wisp db restore under a held lock: %v\n%s\nwant %q", err, out, want)
 	}

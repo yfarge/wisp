@@ -59,13 +59,14 @@ func RunDB(args []string) (err error) {
 
 	// wispd's lock, held while it restores: a wispd launchd starts
 	// meanwhile waits for it, then gives up (7b-5 F14). One that holds it
-	// already is starting, and would open the database being replaced.
+	// already is starting or still stopping, with the database open, or is
+	// another restore.
 	if err := os.MkdirAll(p.Dir, 0o700); err != nil {
 		return errs.New(errs.Internal, "%w", err)
 	}
 	held, err := client.HoldLock(p.Lock)
 	if errors.Is(err, client.ErrLockHeld) {
-		return errs.New(errs.Conflict, "wispd's lock %s is held (a wispd starting, or another wisp db restore): wisp daemon uninstall, then wisp db restore, then wisp install-hooks", p.Lock)
+		return errs.New(errs.Conflict, "wispd's lock %s is held (a wispd starting or stopping, or another wisp db restore): wait for it to finish and run wisp db restore again; if wispd keeps starting, wisp daemon uninstall first", p.Lock)
 	}
 	if err != nil {
 		return errs.New(errs.Internal, "%w", err)

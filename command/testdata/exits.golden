@@ -207,8 +207,7 @@ Commands:
   install-hooks  Add the status hooks to ~/.claude/settings.json and install wispd
              (--remove takes the hooks out and leaves wispd)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
-  import     Import the old JSON records (a command that opens the database does this
-             once on its own)
+  import     Import the old JSON records (wispd does this once, as it starts)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
              tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
              as the task y. Safe to run again
@@ -314,8 +313,7 @@ Commands:
   install-hooks  Add the status hooks to ~/.claude/settings.json and install wispd
              (--remove takes the hooks out and leaves wispd)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
-  import     Import the old JSON records (a command that opens the database does this
-             once on its own)
+  import     Import the old JSON records (wispd does this once, as it starts)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
              tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
              as the task y. Safe to run again
@@ -421,8 +419,7 @@ Commands:
   install-hooks  Add the status hooks to ~/.claude/settings.json and install wispd
              (--remove takes the hooks out and leaves wispd)
   tmux-init  Set tmux up for status; run it from tmux.conf: run-shell "wisp tmux-init"
-  import     Import the old JSON records (a command that opens the database does this
-             once on its own)
+  import     Import the old JSON records (wispd does this once, as it starts)
   migrate    Move every lone worktree and task from the old layout (worktree_dir) into
              tasks_dir; prints the plan, and --yes moves them. --name backend/x=y moves one
              as the task y. Safe to run again

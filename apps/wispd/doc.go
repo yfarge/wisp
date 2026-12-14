@@ -9,9 +9,10 @@
 // (client.HoldLock) so no wispd starts meanwhile. As it starts, once
 // config.toml is read, it imports the old JSON records in
 // Options.LegacyDir and adopts the worktrees under worktree_dir with no
-// record (compose.ImportLegacy), logging what it did. With no wisp.db it makes one, unless backups/ holds
-// copies: then wisp.db was moved aside to be restored, and Run fails to
-// start, logging why, rather than make an empty one hooks would write into.
+// record (compose.ImportLegacy), logging what it did. With no wisp.db it
+// makes one, unless backups/ holds copies: then wisp.db was moved aside
+// to be restored, and Run fails to start, logging why, rather than make
+// an empty one hooks would write into.
 //
 // It runs the event consumers with a consumer.Dispatcher: first the setup
 // consumers, status/setup, which makes a failed setup run's window need

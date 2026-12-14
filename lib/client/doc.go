@@ -3,9 +3,9 @@
 // A call has a budget: the longest it waits, from dialing to reading the reply;
 // a budget of 0 has no cap. The client never retries inside a budget. Tasks,
 // Task, Runs, Run, Queue and Explain are the reads; Task, Run and Explain
-// escape the ref or id they put in the path. StartAgent (POST /v1/agents, which `wisp agent` asks)
-// and OwnAgent (POST /v1/agents/own, which Claude's SessionStart hook
-// asks) give an agent's token. PostHook (POST /v1/hooks/{harness}) gives a
+// escape the ref or id they put in the path. StartAgent (POST /v1/agents,
+// which `wisp agent` asks) and OwnAgent (POST /v1/agents/own, which
+// Claude's SessionStart hook asks) give an agent's token. PostHook (POST /v1/hooks/{harness}) gives a
 // hook's envelope, with the tokens Claude's env file holds named in
 // Wisp-Held-Tokens, and tells a miss (ErrMissed: no daemon, no answer
 // within the budget, 404, 426 or 5xx), which the hook spools, from
