@@ -254,3 +254,35 @@ func TestAbandonEndsARunParkedInItsUndo(t *testing.T) {
 		t.Errorf("activities = %v, want %v, as they were", states(got), want)
 	}
 }
+
+// ReleaseOwn leaves a run this process owns, and executes no more, with
+// no owner, so it reads as interrupted; a run another process owns, one
+// with no owner, and one that has ended stay as they are.
+func TestReleaseOwnLeavesOnlyThisProcesssUnendedRunUnowned(t *testing.T) {
+	tp := &tape{}
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": tp.undoable("a")}})
+	mine := r.start("test", steps("a"))
+	ok, err := r.engine().ReleaseOwn(mine.ID)
+	if err != nil || !ok {
+		t.Fatalf("ReleaseOwn = %v, %v; want it released", ok, err)
+	}
+	if got := r.get(mine.ID); got.State != Running || got.Owner != (Owner{}) || !Interrupted(got, r.o.Alive) || !r.lockHeld(mine.ID) {
+		t.Errorf("run = %s, owner %+v; want running, unowned, interrupted, the lock held", got.State, got.Owner)
+	}
+	if ok, err := r.engine().ReleaseOwn(mine.ID); err != nil || ok {
+		t.Errorf("ReleaseOwn of a run with no owner = %v, %v; want nothing done", ok, err)
+	}
+
+	r.sql("UPDATE workflow_run SET owner_pid = ?, owner_started = ? WHERE id = ?", other.PID, other.Started, string(mine.ID))
+	if ok, err := r.engine().ReleaseOwn(mine.ID); err != nil || ok || r.get(mine.ID).Owner != other {
+		t.Errorf("ReleaseOwn of another's run = %v, %v, owner %+v; want it left as it is", ok, err, r.get(mine.ID).Owner)
+	}
+
+	r.sql("UPDATE workflow_run SET owner_pid = ?, owner_started = ? WHERE id = ?", self.PID, self.Started, string(mine.ID))
+	if _, err := r.execute(mine.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := r.engine().ReleaseOwn(mine.ID); err != nil || ok || r.get(mine.ID).State != Completed {
+		t.Errorf("ReleaseOwn of an ended run = %v, %v; want it left as it is", ok, err)
+	}
+}

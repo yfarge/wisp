@@ -475,7 +475,9 @@ func (r *Runner) committed(x *execution, id run.ID) {
 // execute runs do, which takes the run id to its end (Execute, or
 // CancelParked's undo), then Completed when the run completed, and gives
 // its watchers its end. A run released or taken over has no end here:
-// its watchers' streams stop, and they read it again. A run of a
+// its watchers' streams stop, and they read it again. A run do left
+// unended and this wispd's, after an error of the engine's own, is
+// released (unstrand). A run of a
 // OneAtATime workflow waits its turn first (takeTurn), and gives it back
 // before its end goes, so the next run a watcher starts at that end
 // doesn't wait.
@@ -513,6 +515,7 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 	}
 	got, err := do()
 	x.err = err
+	r.unstrand(e, id, err)
 	r.d.Wake()
 	if errors.Is(err, run.ErrReleased) || errors.Is(err, run.ErrLostClaim) {
 		r.d.Logf("wispd: run %s stopped: %v", got.DisplayID, err)
@@ -523,6 +526,26 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 	}
 	leave()
 	x.b.add(wire.RunUpdate{End: endOf(err)})
+}
+
+// unstrand releases the run id when do stopped on err with the run still
+// unended and this wispd's: an error of the engine's own, as a failed
+// write, rather than an end, a park, a release or a lost claim. Left so,
+// the run would read as running in wispd, which executes it no more,
+// until wispd restarts. Released, it is interrupted: the next start that
+// meets its task, or a resume, finishes it. A release that fails is
+// logged; a resume still takes the run.
+func (r *Runner) unstrand(e *run.Engine, id run.ID, err error) {
+	if err == nil || errors.Is(err, run.ErrReleased) || errors.Is(err, run.ErrLostClaim) {
+		return
+	}
+	released, rerr := e.ReleaseOwn(id)
+	switch {
+	case rerr != nil:
+		r.d.Logf("wispd: run %s stopped (%v), and couldn't be left interrupted: %v", id.DisplayID(), err, rerr)
+	case released:
+		r.d.Logf("wispd: run %s stopped (%v); it is interrupted, for the next start or resume", id.DisplayID(), err)
+	}
 }
 
 // takeTurn waits until x, an execution of the run id of the OneAtATime

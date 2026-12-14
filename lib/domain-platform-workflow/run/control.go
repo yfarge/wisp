@@ -189,6 +189,37 @@ func (e *Engine) Claimable(r Run) error {
 	return e.ownerStopped(r)
 }
 
+// ReleaseOwn leaves the run id with no owner, in its state, as a Release
+// does, when this process owns it and it hasn't ended. It is for a
+// process whose Execute stopped on an error of its own, such as a failed
+// write, with the run still its own: the run then reads as interrupted,
+// so the next start that meets it, or a resume, finishes it. It reports
+// whether it released the run. A run another process owns, one with no
+// owner, and one that has ended stay as they are.
+func (e *Engine) ReleaseOwn(id ID) (bool, error) {
+	if err := e.hasSelf(); err != nil {
+		return false, err
+	}
+	r, err := Get(e.st.DB, id)
+	if err != nil {
+		return false, err
+	}
+	if ended(r) || r.Owner != e.o.Self {
+		return false, nil
+	}
+	tx, err := e.st.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	// The epoch read: a process that claimed the run since leaves it be.
+	ok, err := release(tx, id, r.Epoch, e.o.Now())
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 // RunTask is the task id of the agent that started r, as the policy's
 // facts take it (check.Facts.RunTask): "" when the user did.
 func RunTask(r Run) string {
