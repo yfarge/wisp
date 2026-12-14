@@ -7,6 +7,20 @@ import "net/url"
 // refused outside its task and its sub tasks (task/setup).
 const PathSetupTask = "/v1/tasks/setup"
 
+// PathSetupState is wisp setup --wait's read: GET PathSetupState?ref=<ref>,
+// answered with SetupState, the one worktree ref names (a task's only
+// one). It reads only that worktree's setup, once a second while a
+// window waits.
+const PathSetupState = "/v1/setup"
+
+// SetupState is where a worktree's setup stands: its latest run's state
+// (the picker's: not run, succeeded, failed, running or died), and Ended
+// once that run has ended. A task with no worktrees is not run.
+type SetupState struct {
+	State string `json:"state"`
+	Ended bool   `json:"ended,omitempty"`
+}
+
 // SetupTask is POST PathSetupTask's body: the task, or one worktree of
 // it, whose setup to rerun. Here is a worktree with no session, whose
 // setup wisp setup runs in your terminal: the client holds its lock
@@ -100,7 +114,8 @@ type SetupRun struct {
 
 // EventSetupFinished is a setup run's end the process that ran it
 // couldn't post: it spools it as a HarnessWisp envelope, with
-// SetupFinishedEvent as its payload, for wispd to record when it starts.
+// SetupFinishedEvent as its payload, which wispd records as it drains the
+// spool: as it starts, and every 2 s while it runs.
 const EventSetupFinished = "setup-finished"
 
 // SetupFinishedEvent is EventSetupFinished's payload: the run, by its qid,

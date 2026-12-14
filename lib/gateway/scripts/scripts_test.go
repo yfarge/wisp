@@ -369,6 +369,35 @@ func TestTheStdinWriterReportsAllButEPIPE(t *testing.T) {
 	}
 }
 
+// A failure to write a hook's input never takes the place of the hook's
+// own answer, so a hook that blocks still blocks (fail closed): exit 2
+// stays 2, and an answer it printed stays, each with the error added to
+// stderr. Only a hook that exited 0 saying nothing fails, with code 1.
+func TestAnUnwrittenInputKeepsTheHooksOwnAnswer(t *testing.T) {
+	real := writeStdin
+	t.Cleanup(func() { writeStdin = real })
+	writeStdin = func(w *os.File, b []byte) error {
+		_, _ = w.Write(b)
+		return syscall.EIO
+	}
+	const deny = `{"hookSpecificOutput":{"permissionDecision":"deny"}}`
+	for _, c := range []struct {
+		name, command string
+		code          int
+		stdout        string
+	}{
+		{"exit 2", "cat >/dev/null; echo no >&2; exit 2", 2, ""},
+		{"a deny", "cat >/dev/null; echo '" + deny + "'", 0, deny + "\n"},
+		{"exit 3", "cat >/dev/null; exit 3", 3, ""},
+		{"nothing said", "cat >/dev/null", 1, ""},
+	} {
+		code, stdout, stderr := RunHook(Hook{Command: c.command, Dir: t.TempDir(), Stdin: []byte("{}"), Timeout: 10 * time.Second})
+		if code != c.code || string(stdout) != c.stdout || !strings.Contains(string(stderr), "writing the hook's input: "+syscall.EIO.Error()) {
+			t.Errorf("%s: code %d, stdout %q, stderr %q; want %d, %q and the error", c.name, code, stdout, stderr, c.code, c.stdout)
+		}
+	}
+}
+
 // wispd sends a setup's variables to the process that runs it, which reads
 // them back as the Env they came from (EnvFrom), its exec prefix apart.
 func TestAnEnvsVarsReadBackAsTheEnv(t *testing.T) {

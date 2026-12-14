@@ -339,12 +339,13 @@ func TestAResumeIsAnsweredBeforeItsHolderEnds(t *testing.T) {
 		close(gate)
 		t.Fatalf("resume = %+v, %v; want its holder followed", started, err)
 	}
-	// The answer comes once wispd has claimed the holder, which may not
-	// have started its gated activity yet: it is pending or started.
+	// The answer comes once wispd has claimed the holder (it owns it now,
+	// in place of the fixture's dead pid 200), which may not have started
+	// its gated activity yet: it is pending or started.
 	var got wire.Run
-	if err := d.get(t, d.home, wire.PathRun+id.DisplayID(), &got); err != nil || !got.EndedAt.IsZero() ||
+	if err := d.get(t, d.home, wire.PathRun+id.DisplayID(), &got); err != nil || !got.EndedAt.IsZero() || got.OwnerPID != os.Getpid() ||
 		(got.Activities[0].State != "pending" && got.Activities[0].State != "started") {
-		t.Errorf("once the resume answered the holder is %+v (%v), want it at one still", got, err)
+		t.Errorf("once the resume answered the holder is %+v (%v), want it claimed by wispd (pid %d) and at one still", got, err, os.Getpid())
 	}
 	close(gate)
 	if _, _, us := d.watch(t, started.ID); func() string { s, _ := lastOf(us); return s }() != "completed" {

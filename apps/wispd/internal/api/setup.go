@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -32,6 +33,7 @@ func (d Deps) setupRoutes() map[string]http.HandlerFunc {
 	action := func(a string) string { return http.MethodPost + " " + wire.PathSetup + "{id}/" + a }
 	return map[string]http.HandlerFunc{
 		http.MethodPost + " " + wire.PathSetupTask: d.setupTask,
+		http.MethodGet + " " + wire.PathSetupState: d.setupState,
 		action(wire.SetupStartedAction):            d.setupStarted,
 		action(wire.SetupFinishedAction):           d.setupFinished,
 		action(wire.SetupRetryAction):              d.setupRetry,
@@ -65,10 +67,35 @@ func (d Deps) setupTask(w http.ResponseWriter, r *http.Request) {
 	for _, wt := range t.Worktrees() {
 		steps = append(steps, d.setupStep(cfg, wt))
 	}
-	if len(steps) > 0 {
-		steps[0].Lines = append(lines, steps[0].Lines...)
+	if len(steps) == 0 {
+		steps = append(steps, wire.SetupStep{}) // the config's warnings are still said
 	}
+	steps[0].Lines = append(lines, steps[0].Lines...)
 	d.reply(w, wire.SetupSteps{Steps: steps}, nil)
+}
+
+// setupState is GET /v1/setup?ref=, wisp setup --wait's read: where the
+// setup of the one worktree ref names stands (runs.StateOf), reading only
+// that worktree, as a window waiting for it asks once a second. A task
+// with no worktrees has nothing to wait for: not run.
+func (d Deps) setupState(w http.ResponseWriter, r *http.Request) {
+	t, err := d.resolve(r.Context(), r.URL.Query().Get("ref"), r.Header.Get(wire.HeaderCwd), "")
+	if err != nil {
+		d.reply(w, nil, err)
+		return
+	}
+	if t.Worktree == nil && len(t.Members) == 0 {
+		d.reply(w, wire.SetupState{State: runs.NotRun.String()}, nil)
+		return
+	}
+	wt, err := t.One()
+	if err != nil {
+		d.reply(w, nil, err)
+		return
+	}
+	session, window := wt.SessionName(), runs.WindowName(wt.RepoName, wt.InTask)
+	state, run := runs.StateOf(d.Store, wt.ID, func() bool { return tmux.WindowExists(session, window) })
+	d.reply(w, wire.SetupState{State: state.String(), Ended: run != nil && run.Finished()}, nil)
 }
 
 // setupStep reruns wt's setup in its setup window, or gives the step that
@@ -101,11 +128,17 @@ func (d Deps) setupStep(cfg compose.Config, wt *task.Worktree) wire.SetupStep {
 }
 
 // setupHere begins a run of the one worktree t names, whose setup the
-// client runs in your terminal, holding its lock, and answers it.
+// client runs in your terminal, holding its lock, and answers it. A
+// session that started since wispd answered the step is a conflict: its
+// setup window is where the setup runs now.
 func (d Deps) setupHere(w http.ResponseWriter, ctx context.Context, cfg compose.Config, t task.Target, lines []wire.Line) {
 	wt, err := t.One()
 	if err != nil {
 		d.replyAfter(w, lines, err)
+		return
+	}
+	if session := wt.SessionName(); tmux.SessionExists(session) {
+		d.replyAfter(w, lines, errs.New(errs.Conflict, "%s's session %s started meanwhile; wisp setup %s again reruns it in its setup window", wt.Address(), session, wt.Address()))
 		return
 	}
 	if len(cfg.Repo.SetupFor(wt.Repo)) == 0 {
@@ -129,8 +162,10 @@ func (d Deps) setupHere(w http.ResponseWriter, ctx context.Context, cfg compose.
 // run id, of the worktree the body names, which must be the run's. When
 // task/setup lets the caller, wispd records the window's pane and the
 // script, sets the window working, and answers the run by its qid, with
-// the script, read from the config now. A pane it can't register is logged: the run goes on, with
-// no status.
+// the script, read from the config now. The pane must be a pane of the
+// run's own task's session, so a run's status never lands in another
+// task's pane; one it can't register is logged: the run goes on, with no
+// status.
 func (d Deps) setupStarted(w http.ResponseWriter, r *http.Request) {
 	var in wire.SetupStarted
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -155,8 +190,13 @@ func (d Deps) setupStarted(w http.ResponseWriter, r *http.Request) {
 	var paneID pane.ID
 	if in.Pane != "" {
 		ev, _ := caller.FromContext(r.Context())
-		if paneID, _, err = d.wispPane(ev.TmuxSocket, in.Pane); err != nil {
+		var paneTask task.ID
+		if paneID, paneTask, err = d.wispPane(ev.TmuxSocket, in.Pane); err != nil {
 			d.logf("setup run %s: its window's pane %s has no status: %v", id.DisplayID(), in.Pane, err)
+			paneID = ""
+		} else if paneTask != wt.TaskID {
+			d.replyAfter(w, lines, errs.New(errs.Usage, "pane %s isn't in %s's session, setup run %s's", in.Pane, wt.Name, id.DisplayID()))
+			return
 		}
 	}
 	script, err := d.startRun(r.Context(), cfg, id, wt, paneID)
@@ -257,13 +297,17 @@ func (d Deps) setupFinished(w http.ResponseWriter, r *http.Request) {
 // setupRetry is POST /v1/setup/{id}/retry, r in the setup window after
 // run id failed: when task/setup lets the caller, wispd begins the
 // worktree's next run in the same window, and answers it as it starts
-// (startRun).
+// (startRun). Run id must have ended and still be its worktree's latest,
+// so a second retry of it, as from a second window, begins nothing.
 func (d Deps) setupRetry(w http.ResponseWriter, r *http.Request) {
 	cfg, lines, ok := d.requestConfig(w)
 	if !ok {
 		return
 	}
-	_, run, wt, err := d.setupRunChecked(r)
+	id, run, wt, err := d.setupRunChecked(r)
+	if err == nil {
+		err = d.retryable(id, run, wt)
+	}
 	if err != nil {
 		d.replyAfter(w, lines, err)
 		return
@@ -279,6 +323,21 @@ func (d Deps) setupRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.reply(w, wire.SetupRun{ID: string(next), DisplayID: next.DisplayID(), SetupScript: script}, nil)
+}
+
+// retryable checks that run id of wt has ended and is wt's latest.
+func (d Deps) retryable(id runs.ID, run *runs.Run, wt *task.Worktree) error {
+	if !run.Finished() {
+		return errs.New(errs.Conflict, "setup run %s hasn't ended", id.DisplayID())
+	}
+	latest, err := runs.Latest(d.Store, wt.ID)
+	if err != nil {
+		return err
+	}
+	if latest == nil || latest.ID != id {
+		return errs.New(errs.Conflict, "setup run %s isn't %s's latest: it was retried already", id.DisplayID(), wt.Address())
+	}
+	return nil
 }
 
 // setupClosed is POST /v1/setup/{id}/closed, q in the setup window after
@@ -307,20 +366,28 @@ func (d Deps) setupClosed(w http.ResponseWriter, r *http.Request) {
 }
 
 // setupRun is the setup run the path's id names, by its qid or display
-// id, and its worktree. A run that isn't there fails as before wispd
+// id, and its worktree. A run that isn't there, or whose worktree is in
+// no task, is gone (its worktree was removed): a conflict, which the
+// process running it doesn't try again for, saying as before wispd
 // recorded runs: setup run <id>: sql: no rows in result set.
 func (d Deps) setupRun(r *http.Request) (runs.ID, *runs.Run, *task.Worktree, error) {
 	ref := r.PathValue("id")
 	id, err := qid.ParseOf[qid.SetupRun](ref)
 	if err != nil {
 		if id, err = runs.ByDisplayID(d.Store.DB, ref); err == nil && id == "" {
-			err = fmt.Errorf("setup run %s: %w", ref, sql.ErrNoRows)
+			err = errs.New(errs.Conflict, "setup run %s: %w", ref, sql.ErrNoRows)
 		}
 		if err != nil {
 			return "", nil, nil, err
 		}
 	}
 	run, wt, err := report.RunWorktree(d.Store.DB, id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		err = errs.New(errs.Conflict, "setup run %s: %w", id.DisplayID(), err)
+	case err != nil && errs.CodeOf(err) == errs.NotFound:
+		err = errs.New(errs.Conflict, "%w", err)
+	}
 	return id, run, wt, err
 }
 

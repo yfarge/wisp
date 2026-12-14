@@ -1022,6 +1022,17 @@ func windowsOpen(in Input) (probe.Outcome, error) {
 // opens none. Its probe is whether the
 // window is there, in the session tagged with the task; windows' undo
 // closes it with the rest.
+// errStoppedMeanwhile is OpenSetupWindow's for an agent's add to a task
+// whose session stopped after the windows step: it opens no window.
+var errStoppedMeanwhile = errors.New("the task's session stopped meanwhile")
+
+// setupWindowOutput is setup_window's output when it opened no window as
+// the task stopped meanwhile (Kept), so the add says it kept the task
+// stopped, as windows' Kept does.
+type setupWindowOutput struct {
+	Kept bool `json:"kept,omitempty"`
+}
+
 func setupWindow(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
@@ -1046,7 +1057,12 @@ func setupWindow(s steps) activity.Def {
 				// setup step a probe found had happened has no output.
 				return nil, err
 			}
-			return nil, s.OpenSetupWindow(ctx, a.In, rp.RepoName, out.Run)
+			err = s.OpenSetupWindow(ctx, a.In, rp.RepoName, out.Run)
+			if errors.Is(err, errStoppedMeanwhile) {
+				// The run reads as died: the user's resume reruns it.
+				return setupWindowOutput{Kept: true}, nil
+			}
+			return nil, err
 		},
 		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
 			a, err := argsOf(c)

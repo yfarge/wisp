@@ -151,6 +151,8 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		{SetupRun{ID: "qid::setup_run:r", DisplayID: "r", SetupScript: SetupScript{Script: []string{}, Log: "/l"}},
 			`{"id":"qid::setup_run:r","display_id":"r","script":[],"log":"/l"}`},
 		{SetupFinishedEvent{Run: "qid::setup_run:r", SetupFinished: SetupFinished{Exit: 1}}, `{"run":"qid::setup_run:r","exit":1}`},
+		{SetupState{State: "failed", Ended: true}, `{"state":"failed","ended":true}`},
+		{SetupState{State: "not run"}, `{"state":"not run"}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {
@@ -179,8 +181,8 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 			t.Errorf("migrate path %q, want %q", got, want)
 		}
 	}
-	if PathSetupTask != "/v1/tasks/setup" || PathSetup != "/v1/setup/" || EventSetupFinished != "setup-finished" {
-		t.Errorf("setup's paths %q and %q, its spooled event %q", PathSetupTask, PathSetup, EventSetupFinished)
+	if PathSetupTask != "/v1/tasks/setup" || PathSetup != "/v1/setup/" || PathSetupState != "/v1/setup" || EventSetupFinished != "setup-finished" {
+		t.Errorf("setup's paths %q, %q and %q, its spooled event %q", PathSetupTask, PathSetup, PathSetupState, EventSetupFinished)
 	}
 	for action, want := range map[string]string{SetupStartedAction: "started", SetupFinishedAction: "finished",
 		SetupRetryAction: "retry", SetupClosedAction: "closed"} {

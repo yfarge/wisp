@@ -287,6 +287,26 @@ func TestAnAgentMarksOnlyInScope(t *testing.T) {
 	}
 }
 
+// A setup run's window is a pane of the run's own task's session: an
+// agent that names another task's pane, as its own run's window, is
+// refused, and that pane gets no setup status.
+func TestAnAgentCantAimItsSetupRunAtAnotherTasksPane(t *testing.T) {
+	s, agent := scopeSandbox(t)
+	pRun := s.latestRun("P", "backend")
+	other := s.pane("U", "backend:terminal")
+	marks := func() string {
+		return s.idOf(`SELECT (SELECT COUNT(*) FROM setup_run r JOIN pane p ON p.id = r.pane_id WHERE p.tmux_pane = ?) || ' ' ||
+			(SELECT COUNT(*) FROM status_history h JOIN pane p ON p.id = h.pane_id WHERE p.tmux_pane = ?)`, other, other)
+	}
+	before := marks()
+	args := []string{"_setup", pRun, "P/backend"}
+	out, err := s.asAgentIn(agent, "", []string{"TMUX_PANE=" + other}, args...)
+	refused(t, args, out, err, "pane "+other+" isn't in P's session")
+	if after := marks(); after != before {
+		t.Errorf("U's pane %s: setup runs and status changes %s, want %s as before", other, after, before)
+	}
+}
+
 // idOf reads one id from the sandbox's database.
 func (s *sandbox) idOf(query string, args ...any) string {
 	s.t.Helper()

@@ -88,7 +88,8 @@ type steps struct {
 	// is false. When it fails after it unarchived the task, resumed is
 	// true, so the caller can put the task back.
 	ResumeSession func(ctx context.Context, in Input) (resumed bool, err error)
-	// OpenSetupWindow opens the repo's setup window, which runs setupRun.
+	// OpenSetupWindow opens the repo's setup window, which runs setupRun:
+	// errStoppedMeanwhile for an agent's add whose task stopped since.
 	OpenSetupWindow func(ctx context.Context, in Input, repo string, setupRun runs.ID) error
 	// InTx runs f in one transaction of wisp's database, for the add to
 	// the task taskID, and commits it when f returns nil: a checked
@@ -229,13 +230,15 @@ func (d Deps) steps() steps {
 		},
 		// OpenSetupWindow opens a repo's setup window, running setupRun.
 		// An agent's add to a task whose session stopped since the add
-		// was planned opens none: the user's resume sets the repo up.
+		// was planned opens none, as that would start a session of a
+		// lone window: it is errStoppedMeanwhile, and the user's resume
+		// reruns the setup.
 		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun runs.ID) error {
 			if err := check.Check(ctx, "task", "setup", check.Facts{Task: string(in.TaskID)}); err != nil {
 				return err
 			}
 			if in.Agent && !in.New && session.Tagged(in.TaskID.Qid()) == "" && !tmux.SessionExists(in.Name) {
-				return nil // stopped meanwhile: the user's resume sets it up
+				return errStoppedMeanwhile
 			}
 			w, err := addedWorktree(st, in, repo)
 			if err != nil {

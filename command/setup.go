@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"wisp/config"
@@ -16,7 +17,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	setupruns "wisp/lib/domain-setup/runs"
-	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/wire"
@@ -129,8 +130,8 @@ func setupHere(ctx context.Context, c *client.Client, h wire.SetupHere) error {
 // returns and the window closes; on failure it waits for r (retry: wispd
 // begins the next run) or q (close: wispd clears the window's status),
 // and then fails quietly: the window already shows why. The run, ref,
-// must be address's. With wispd not answering it says why and waits for
-// q. wisp opens the window without an agent's variables
+// must be address's. With wispd not answering, or refusing the start, it
+// says why and, in its window, waits for q. wisp opens the window without an agent's variables
 // (actor.AgentVars); an agent that runs this itself is checked against
 // the run's task, as wisp setup is.
 func setupInWindow(ref, address string) error {
@@ -145,7 +146,14 @@ func setupInWindow(ref, address string) error {
 	if err := c.Do(ctx, readBudget, http.MethodPost, wire.SetupAction(ref, wire.SetupStartedAction),
 		wire.SetupStarted{TaskRef: wire.TaskRef{Ref: address}, Pane: os.Getenv("TMUX_PANE")}, &run); err != nil {
 		sayLines(err, nil)
-		return fromWire(err)
+		err = fromWire(err)
+		if !onTerminal(os.Stdin) {
+			return err
+		}
+		// In its window: say why, and keep it open until q.
+		fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
+		waitKey("q close")
+		return errs.Quiet(errs.CodeOf(err))
 	}
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", address)
 	for {
@@ -177,6 +185,13 @@ func setupInWindow(ref, address string) error {
 	}
 }
 
+// onTerminal reports whether f is a terminal, as a setup window's stdin
+// is.
+func onTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
 // runSetupScript runs a setup run's commands as wispd gave them, here,
 // writing to the terminal and the run's log (setupruns.RunScript).
 func runSetupScript(ctx context.Context, s wire.SetupScript) (int, error) {
@@ -185,9 +200,10 @@ func runSetupScript(ctx context.Context, s wire.SetupScript) (int, error) {
 
 // finishSetup posts run id's end, with exit code code (POST
 // /v1/setup/{id}/finished). While wispd misses it, it tries again for
-// setupFinishRetry, then spools the end for wispd to record when it
-// starts (wire.EventSetupFinished), as a hook's event is spooled. A
-// refusal is said.
+// setupFinishRetry, then spools the end (wire.EventSetupFinished), as a
+// hook's event is spooled, which wispd records as it drains the spool:
+// as it starts, and every 2 s while it runs. A refusal, as for a run
+// that's gone, is said, and not tried again.
 func finishSetup(ctx context.Context, c *client.Client, id string, code int) {
 	in := wire.SetupFinished{Exit: code}
 	deadline := time.Now().Add(setupFinishRetry())
@@ -222,58 +238,80 @@ func finishSetup(ctx context.Context, c *client.Client, id string, code int) {
 }
 
 // waitForSetup is `wisp setup --wait <task>/<repo>`: it reads the
-// worktree's setup from wispd (GET /v1/tasks/{ref}) every second until it
+// worktree's setup from wispd (GET /v1/setup?ref=) every second until it
 // succeeds, saying what it waits for. With no runs it returns at once. A
-// failed run keeps it waiting for the retry.
+// failed run keeps it waiting for the retry. A wait window runs it before
+// its command (wisp setup --wait <repo> && <command>), so it outlasts
+// wispd restarting: while wispd misses, it says so once and tries again
+// every second; only a refusal, as for a worktree that's gone, ends it.
+// A wisp whose executable was replaced since it started runs the new one
+// in its place (execSelf), to wait on as this did.
 func waitForSetup(ref string) error {
 	ctx := context.Background()
-	c, err := daemon(ctx)
-	if err != nil {
-		return err
+	var c *client.Client
+	said, down := "", false
+	missed := func(err error) {
+		if !down {
+			fmt.Fprintf(os.Stderr, "wisp: %v\nwisp: trying again until wispd answers\n", err)
+			down = true
+		}
+		c = nil
+		time.Sleep(waitEvery)
 	}
-	said := ""
 	for {
-		info, err := c.Task(ctx, readBudget, ref)
+		if c == nil {
+			next, err := reconnect(ctx)
+			var stale *client.StaleError
+			switch {
+			case errors.As(err, &stale) && stale.Replaced:
+				return execSelf()
+			case errors.Is(err, launchd.ErrNotInstalled), errors.Is(err, launchd.ErrNoLaunchctl):
+				return err
+			case err != nil:
+				missed(err)
+				continue
+			}
+			c = next
+		}
+		s, err := c.SetupState(ctx, readBudget, ref)
 		if err != nil {
-			return fromWire(err)
+			if refusal(err) {
+				return fromWire(err)
+			}
+			missed(err)
+			continue
 		}
-		repo, err := oneRepo(info)
-		if err != nil || repo == nil {
-			return err
-		}
-		if s := repo.Setup; s.State == setupruns.NotRun.String() || s.State == setupruns.Succeeded.String() {
+		down = false
+		if s.State == setupruns.NotRun.String() || s.State == setupruns.Succeeded.String() {
 			return nil
 		}
 		msg := "wisp: waiting for setup to finish…"
-		if !repo.Setup.FinishedAt.IsZero() {
+		if s.Ended {
 			msg = "wisp: setup failed; waiting for it to be rerun (see the setup window)…"
 		}
 		if msg != said {
 			fmt.Println(msg)
 			said = msg
 		}
-		time.Sleep(time.Second)
+		time.Sleep(waitEvery)
 	}
 }
 
-// oneRepo is the one worktree info names (task.Target.One): the one its
-// argument named, or a task's only one; nil for a task with none.
-func oneRepo(info wire.TaskInfo) (*wire.TaskRepo, error) {
-	repos := info.Task.Repos
-	for i := range repos {
-		if info.Worktree != "" && repos[i].ID == info.Worktree {
-			return &repos[i], nil
-		}
-	}
-	switch {
-	case info.Worktree != "":
-		return nil, errs.New(errs.NotFound, "%s has no worktree %s", info.Task.Name, info.Worktree)
-	case len(repos) == 0:
-		return nil, nil
-	case len(repos) == 1:
-		return &repos[0], nil
-	}
-	return nil, task.MoreThanOne(info.Task.Name, repos[0].Address)
+// waitEvery is how often wisp setup --wait reads the setup again.
+const waitEvery = time.Second
+
+// refusal reports whether err is wispd's answer refusing the request, not
+// a miss: no wispd, no answer in time, or wispd's own failure.
+func refusal(err error) bool {
+	var we *wire.Error
+	return errors.As(err, &we) && we.Code != string(errs.Internal)
+}
+
+// execSelf runs this command again in this process, with the executable
+// now at this wisp's path: the new build, once an upgrade replaced it.
+// Tests replace it.
+var execSelf = func() error {
+	return syscall.Exec(process.Self(), os.Args, os.Environ())
 }
 
 // displayIDPattern is a display id: 8 characters of lowercase base32.

@@ -38,13 +38,16 @@ func (t Target) Worktrees() []*Worktree {
 
 // One is the one worktree the target names, as wisp's own commands name
 // one (wisp _setup, wisp setup --wait): a task with one worktree names
-// it too. A task with more is a usage error.
+// it too. A task with more is a usage error, and one with none is
+// not_found.
 func (t Target) One() (*Worktree, error) {
 	switch {
 	case t.Worktree != nil:
 		return t.Worktree, nil
 	case len(t.Members) == 1:
 		return t.Members[0], nil
+	case len(t.Members) == 0:
+		return nil, errs.New(errs.NotFound, "%s has no worktrees", t.Task.Name)
 	}
 	return nil, MoreThanOne(t.Task.Name, t.Members[0].Address())
 }

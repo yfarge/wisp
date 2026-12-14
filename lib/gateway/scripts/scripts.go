@@ -251,8 +251,10 @@ type Hook struct {
 // Past its timeout the hook and anything it started are killed, and it
 // fails with code 1 and "timed out after" on stderr. A hook that can't
 // start, or that a signal ended, also fails with code 1 and the error on
-// stderr, as does one whose input couldn't all be written to it, unless
-// that was because it exited without reading it (EPIPE).
+// stderr. An error writing its input, unless it exited without reading
+// it (EPIPE), is added to stderr, and never takes the place of the hook's
+// own answer: an exit 2 stays 2, and what it printed stays; only a hook
+// that exited 0 and printed nothing fails for it, with code 1.
 func RunHook(h Hook) (code int, stdout, stderr []byte) {
 	ctx, cancel := context.WithTimeout(context.Background(), h.Timeout)
 	defer cancel()
@@ -314,19 +316,28 @@ func RunHook(h Hook) (code int, stdout, stderr []byte) {
 		fmt.Fprintf(&errBuf, "timed out after %v", h.Timeout)
 		return 1, outBuf.Bytes(), errBuf.Bytes()
 	}
-	if inErr != nil {
-		fmt.Fprintf(&errBuf, "writing the hook's input: %v", inErr)
-		return 1, outBuf.Bytes(), errBuf.Bytes()
-	}
+	code = 1
 	c, isExit := ExitCode(err)
 	switch {
 	case err == nil:
-		return 0, outBuf.Bytes(), errBuf.Bytes()
+		code = 0
 	case isExit && c >= 0:
-		return c, outBuf.Bytes(), errBuf.Bytes()
+		code = c
+	default:
+		fmt.Fprintf(&errBuf, "%v", err)
 	}
-	fmt.Fprintf(&errBuf, "%v", err)
-	return 1, outBuf.Bytes(), errBuf.Bytes()
+	if inErr != nil {
+		// The hook's own answer stands, so one that blocks still blocks:
+		// only a hook that exited 0 saying nothing fails for it.
+		if errBuf.Len() > 0 && !bytes.HasSuffix(errBuf.Bytes(), []byte("\n")) {
+			errBuf.WriteByte('\n')
+		}
+		fmt.Fprintf(&errBuf, "writing the hook's input: %v", inErr)
+		if code == 0 && len(bytes.TrimSpace(outBuf.Bytes())) == 0 {
+			code = 1
+		}
+	}
+	return code, outBuf.Bytes(), errBuf.Bytes()
 }
 
 // writeStdin writes a hook's input to the write end of its stdin pipe;

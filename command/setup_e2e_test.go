@@ -121,3 +121,116 @@ func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
 		t.Errorf("exit %d, stderr %q with %d wisp: lines; want 1 and 2", code, stderr, n)
 	}
 }
+
+// wisp setup --wait, which a wait window runs before its command, waits
+// on across a wispd restart: it says once that wispd isn't answering,
+// tries again until one does, and ends once the setup succeeds, so the
+// window's command still runs.
+func TestSetupWaitGoesOnAcrossAWispdRestart(t *testing.T) {
+	s := newSandbox(t, "setup = [\"touch \\\"$HOME/started\\\"; while [ ! -e \\\"$HOME/go\\\" ]; do sleep 0.05; done\"]\n"+
+		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("backend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.waitFor("the setup to start", func() bool { return exists(s.path("started")) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.bin, "setup", "--wait", "feat/backend")
+	cmd.Dir = s.home
+	cmd.Env = slices.Concat(s.env, forbidStoreFor([]string{"setup"}))
+	out, err := os.Create(s.path("wait.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	said := func() string { b, _ := os.ReadFile(s.path("wait.out")); return string(b) }
+	s.waitFor("the wait to say it waits", func() bool { return strings.Contains(said(), "wisp: waiting for setup to finish") })
+
+	s.stopWispd()
+	select {
+	case err := <-done:
+		t.Fatalf("wisp setup --wait ended with wispd down: %v\n%s", err, said())
+	case <-time.After(2500 * time.Millisecond):
+	}
+	s.startWispd()
+	s.write("go", "")
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("wisp setup --wait = %v, want exit 0 once the setup succeeded\n%s", err, said())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("wisp setup --wait still waiting 30 s after the setup was let go\n%s", said())
+	}
+	if !strings.Contains(said(), "wisp: trying again until wispd answers") {
+		t.Errorf("the wait didn't say it was trying again:\n%s", said())
+	}
+}
+
+// A setup window whose start wispd refuses keeps saying why until you
+// press q, as one whose wispd can't start does: the window would close
+// with its message otherwise.
+func TestARefusedStartKeepsTheSetupWindowOpen(t *testing.T) {
+	s := newSandbox(t, "setup = [\"true\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--repos", "backend,frontend", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	backendRun := s.latestRun("feat", "backend")
+	display := s.idOf(`SELECT display_id FROM setup_run WHERE id = ?`, backendRun)
+	pane := s.pane("feat", "frontend:terminal")
+	s.typeIn(pane, "env WISP_FORBID_STORE=1 "+shellQuote(s.bin)+" _setup "+backendRun+" feat/frontend; echo exit=$?")
+	shows := func() string { return s.tmux("capture-pane", "-p", "-t", pane) }
+	s.waitFor("the refusal and q close", func() bool {
+		return strings.Contains(shows(), "wisp: setup run "+display+" isn't feat/frontend's") && strings.Contains(shows(), "q close")
+	})
+	if strings.Contains(shows(), "exit=0") || strings.Contains(shows(), "exit=1") { // the typed line shows exit=$?
+		t.Fatalf("wisp _setup ended before q:\n%s", shows())
+	}
+	s.tmux("send-keys", "-t", pane, "q")
+	s.waitFor("wisp _setup to exit 1 on q", func() bool { return strings.Contains(shows(), "exit=1") })
+}
+
+// With wispd down, a failed setup window's r and q still end readably: r
+// says why it can't begin the next run and waits for q; q closes the
+// window, its status left for wispd, and logs why it couldn't clear it.
+func TestAFailedSetupWindowsKeysWithWispdDown(t *testing.T) {
+	s := newSandbox(t, "setup = [\"exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.repo("backend")
+	s.repo("frontend")
+	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--repos", "backend,frontend", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	back, front := s.pane("feat", "backend:setup"), s.pane("feat", "frontend:setup")
+	shows := func(pane string) string {
+		out, _ := s.try(s.home, "tmux", "-L", s.sock, "capture-pane", "-p", "-t", pane)
+		return out
+	}
+	for _, p := range []string{back, front} {
+		s.waitFor("the failed setup's keys", func() bool { return strings.Contains(shows(p), "r retry · q close") })
+	}
+	s.stopWispd()
+
+	s.tmux("send-keys", "-t", back, "r")
+	s.waitFor("r to say why and offer q", func() bool {
+		after := shows(back)[strings.Index(shows(back), "r retry · q close"):]
+		return strings.Contains(after, "wisp: ") && strings.Contains(after, "q close")
+	})
+	s.tmux("send-keys", "-t", front, "q")
+	s.waitFor("q to close frontend's setup window", func() bool { _, open := s.windowsOf("feat")["frontend:setup"]; return !open })
+	s.waitFor("hook.log to say why the status stayed", func() bool {
+		b, _ := os.ReadFile(s.path("state/wisp/logs/hook.log"))
+		return strings.Contains(string(b), "clearing the setup window's status: ")
+	})
+	s.tmux("send-keys", "-t", back, "q")
+	s.waitFor("q to close backend's setup window", func() bool { _, open := s.windowsOf("feat")["backend:setup"]; return !open })
+}
