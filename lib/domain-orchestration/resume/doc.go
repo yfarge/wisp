@@ -9,5 +9,7 @@
 // with each agent window's command through its harness, then tags the
 // session's panes (report.Register), which domain-session can't;
 // RegisterPane registers one. Number and SessionEnv are a task's number
-// and the environment its session carries.
+// and the environment its session carries. LinkSkills links a task's
+// skills into its folder, for add, remove and wisp's commands that
+// change a task's repos.
 package resume

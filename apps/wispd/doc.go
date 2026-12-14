@@ -161,6 +161,19 @@
 // (runner.Meet), and the add is told the task is busy. A holder of the
 // task is met as the run starts.
 //
+// POST /v1/tasks/remove is wisp remove (wire.RemoveTask): with the config
+// loaded for the request, it checks and plans the remove as the caller,
+// in the Wisp-Cwd folder, its git and tmux reads with the request's
+// environment (remove.Prepare), and starts the run with that
+// environment. An unfinished run that holds the task is parked, the
+// parked error, or busy, and wispd resumes one interrupted (runner.Meet).
+// It answers wire.Started; for a remove that closes the window its
+// caller runs in, InOwnSession, with the line that says the remove goes
+// on in wispd last: the caller leaves without watching. Teardown runs in
+// wispd with no terminal: no stdin, its output through the run's stream,
+// and a cancel lets a running teardown finish before the undo. Both task
+// endpoints give the config's warnings as their first lines, on stderr.
+//
 // POST /v1/router answers the hook router (wisp _hook) about one tool
 // call: the call's task, and for each repo of the task the call is about,
 // the hooks of its settings that take the call, why its settings can't be

@@ -16,5 +16,8 @@
 // the caller reads the run again. Ensure is the one call that waits
 // for the daemon: given a way to have launchd start it, it asks until a daemon
 // of this build answers, and restarts one of another build when launchd runs
-// this wisp. What to do when the daemon stays unavailable is the caller's call.
+// this wisp, unless this wisp's executable was replaced since it started
+// (Launcher.Replaced): the daemon of the new build is left running, and
+// the StaleError says to run the command again. What to do when the
+// daemon stays unavailable is the caller's call.
 package client

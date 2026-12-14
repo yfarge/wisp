@@ -121,3 +121,23 @@ func StartPurge(dirs []string, start func() error) error {
 	}
 	return nil
 }
+
+// Dirs are the trashes wisp moves worktrees into, and the purge empties:
+// the tasks folder's, and the old root's when there is one, where a
+// worktree not yet migrated is trashed.
+func Dirs(tasksDir, oldRoot string) []string {
+	dirs := []string{filepath.Join(tasksDir, ".trash")}
+	if oldRoot != "" {
+		dirs = append(dirs, filepath.Join(oldRoot, ".trash"))
+	}
+	return dirs
+}
+
+// DirFor is the trash path is moved into: the one in its own root, so the
+// move is a rename on the same disk.
+func DirFor(tasksDir, oldRoot, path string) string {
+	if paths.Inside(path, oldRoot) && !paths.Inside(path, tasksDir) {
+		return filepath.Join(oldRoot, ".trash")
+	}
+	return filepath.Join(tasksDir, ".trash")
+}

@@ -159,22 +159,30 @@ func teardown() activity.Def {
 type stopOutput struct {
 	Stopped bool     `json:"stopped,omitempty"`
 	Closed  []string `json:"closed,omitempty"`
+	// Clients are the terminals that showed the session, which stop
+	// switched away before it stopped it.
+	Clients []string `json:"clients,omitempty"`
 }
 
 // stop ends what runs in the worktrees before they move, in the task's
 // session: the one tagged with its id. When the task goes, it snapshots
-// that session (Steps.CaptureSnapshot) and stops it (session.Stop). Else
+// that session (steps.CaptureSnapshot), switches every terminal showing
+// it to its last session, or the next (session.SwitchAway), so stopping
+// it detaches none, and stops it (session.Stop). A terminal with no other
+// session to go to stays, and is detached. Else
 // it closes each repo's windows in it (session.CloseRepoWindows): a window
 // that won't close is said and passed over, as wisp remove always has. A
 // session that only has the task's name may not be wisp's: stop leaves it,
 // and its windows, and says so. A tmux error is stop's error, and makes
 // its probe unknown: it never reads as the session having stopped.
 //
-// Its undo brings back what it closed: the session (Steps.ResumeSession),
-// or each repo's windows (Steps.OpenRepoWindows). With no output (a probe
+// Its undo brings back what it closed: the session (steps.ResumeSession),
+// switching the terminals it switched away back to it (session.SwitchBack;
+// one it can't switch is a warning), or each repo's windows
+// (steps.OpenRepoWindows). With no output (a probe
 // found it done after wisp stopped), it brings them back when the session
 // ran when planned. A session, or windows, running already are left.
-func stop(s Steps) activity.Def {
+func stop(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, c activity.Call) (any, error) {
@@ -199,10 +207,16 @@ func stop(s Steps) activity.Def {
 				if err := s.CaptureSnapshot(ctx, in.TaskID); err != nil {
 					return nil, err
 				}
+				clients := session.ClientsOn(tagged)
+				for _, cl := range clients {
+					if err := session.SwitchAway(ctx, key, cl); errs.CodeOf(err) == errs.RefusedForAgent || errors.Is(err, check.ErrNoCaller) {
+						return nil, err
+					}
+				}
 				if err := session.Stop(ctx, key); err != nil {
 					return nil, err
 				}
-				return stopOutput{Stopped: true}, nil
+				return stopOutput{Stopped: true, Clients: clients}, nil
 			}
 			name, open, err := repoWindows(in)
 			if err != nil {
@@ -263,7 +277,15 @@ func stop(s Steps) activity.Def {
 				if !stopped || session.Tagged(key) != "" {
 					return nil
 				}
-				return s.ResumeSession(ctx, in.TaskID)
+				if err := s.ResumeSession(ctx, in.TaskID); err != nil {
+					return err
+				}
+				if name := session.Tagged(key); name != "" && len(out.Clients) > 0 {
+					if err := session.SwitchBack(ctx, key, out.Clients, name); err != nil {
+						fmt.Fprintf(c.Out, "wisp: warning: switching the terminals back to %s: %v\n", name, err)
+					}
+				}
+				return nil
 			}
 			repos := out.Closed
 			if !ok && in.Running {
@@ -671,10 +693,10 @@ func folder() activity.Def {
 	}
 }
 
-// purge starts emptying the trash in the background (Steps.Purge), when
+// purge starts emptying the trash in the background (steps.Purge), when
 // it holds anything (trash.StartPurge). Best effort: the next remove
 // starts it again.
-func purge(s Steps) activity.Def {
+func purge(s steps) activity.Def {
 	return activity.Def{
 		Kind:       activity.Unchecked,
 		BestEffort: true,

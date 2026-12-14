@@ -24,8 +24,9 @@ type Deps struct {
 	Store  *sqlite.Store
 	Config func() compose.Config // the config in force
 	// LoadConfig reads config.toml again: a command loads it per request,
-	// so a run uses the config as it is when it starts.
-	LoadConfig func() (compose.Config, error)
+	// so a run uses the config as it is when it starts. warnings are its
+	// warnings, a line each, which a command says on stderr.
+	LoadConfig func() (cfg compose.Config, warnings []string, err error)
 	Composer   *view.Composer // one for wispd's life, so its caches last
 	Now        func() time.Time
 	Alive      func(run.Owner) (bool, error) // whether a run's owner still runs

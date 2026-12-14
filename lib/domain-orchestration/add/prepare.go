@@ -14,14 +14,15 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/common/paths"
 	"wisp/lib/common/qid"
+	rebuild "wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -208,7 +209,7 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 	in := Input{
 		Name: name, Folder: folder, BaseRef: baseRef, New: newTask, Checked: checked, Repos: added,
 		Running: running, Agent: agent, About: about, CreatedAt: now, Logs: runs.LogDir(st),
-		TrashDir: TrashDirFor(cfg, folder),
+		TrashDir: trash.DirFor(cfg.Task.TasksDir, cfg.Worktree.OldRoot, folder),
 	}
 	if newTask {
 		in.TaskID = qid.NewOf[qid.Task](now)
@@ -292,35 +293,17 @@ func BriefOutcome(text string) string {
 	return ""
 }
 
-// TrashDirs are the trashes wisp moves worktrees into: the tasks folder's,
-// and the old layout's when there is one.
-func TrashDirs(cfg Config) []string {
-	dirs := []string{filepath.Join(cfg.Task.TasksDir, ".trash")}
-	if cfg.Worktree.OldRoot != "" {
-		dirs = append(dirs, filepath.Join(cfg.Worktree.OldRoot, ".trash"))
-	}
-	return dirs
-}
-
-// TrashDirFor is the trash a path is moved into: the one in its own root.
-func TrashDirFor(cfg Config, path string) string {
-	if paths.Inside(path, cfg.Worktree.OldRoot) && !paths.Inside(path, cfg.Task.TasksDir) {
-		return filepath.Join(cfg.Worktree.OldRoot, ".trash")
-	}
-	return filepath.Join(cfg.Task.TasksDir, ".trash")
-}
-
 func exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
 }
 
 // completed is what follows an add that completed, wherever it ran: its
-// task's skills are linked again (LinkSkills), as a resumed run skips the
-// settings step that links them when the task's settings file is there,
-// saying on out what failed, always, and which skills it didn't link
-// when a link changed; then what the add tells its caller goes on stdout
-// (tellAdded).
+// task's skills are linked again (rebuild.LinkSkills), as a resumed run
+// skips the settings step that links them when the task's settings file
+// is there, saying on out what failed, always, and which skills it
+// didn't link when a link changed; then what the add tells its caller
+// goes on stdout (tellAdded).
 func completed(_ context.Context, st *sqlite.Store, r run.Run, out, stdout io.Writer) {
 	in, err := inputOf(r)
 	if err != nil {
@@ -330,7 +313,7 @@ func completed(_ context.Context, st *sqlite.Store, r run.Run, out, stdout io.Wr
 	if ms, err := task.Members(st, in.TaskID); err != nil {
 		fmt.Fprintf(out, "wisp: warning: not linking %s's skills: %v\n", in.Name, err)
 	} else {
-		LinkSkills(out, in.Folder, ms, false)
+		rebuild.LinkSkills(out, in.Folder, ms, false)
 	}
 	if err := tellAdded(r, in, stdout); err != nil {
 		fmt.Fprintf(out, "wisp: warning: %v\n", err)

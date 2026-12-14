@@ -922,7 +922,7 @@ func migrateRepoDir(st *sqlite.Store, w *task.Worktree, s migrateStep) string {
 			}
 		}
 	}
-	return findRepoOf(st, w)
+	return task.MainCheckoutOf(context.Background(), st, w, ".")
 }
 
 // agentWindow reports whether a [[windows]] window of this name starts an
@@ -936,21 +936,6 @@ func agentWindow(cfg *config.Config) func(string) bool {
 		}
 		return false
 	}
-}
-
-// clientsOn lists the terminals showing a session.
-func clientsOn(session string) []string {
-	out, err := tmux.ListClients(session, "#{client_name}")
-	if err != nil {
-		return nil
-	}
-	var cs []string
-	for _, c := range strings.Split(out, "\n") {
-		if c = strings.TrimSpace(c); c != "" {
-			cs = append(cs, c)
-		}
-	}
-	return cs
 }
 
 // handStartedClaudes lists the Claude Codes running in dir or below that

@@ -8,9 +8,10 @@ import (
 
 	"wisp/config"
 	"wisp/lib/domain-agent/conversation"
-	"wisp/lib/domain-orchestration/add"
 	"wisp/lib/domain-orchestration/migrate"
+	"wisp/lib/domain-orchestration/resume"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
@@ -41,7 +42,7 @@ func migrateSteps(st *sqlite.Store, cfg *config.Config) migrate.Steps {
 			captureSnapshots(st, processes())
 			return nil
 		},
-		ClientsOn: clientsOn,
+		ClientsOn: session.ClientsOn,
 		// SwitchAway moves a terminal to its last session, or the next, so
 		// stopping the task's session doesn't detach it. With no other
 		// session there is nowhere to go, and it stays: no error, as
@@ -117,7 +118,7 @@ func migrateSteps(st *sqlite.Store, cfg *config.Config) migrate.Steps {
 			}
 			writeTaskSettings(cfg, folder, os.Stderr)
 			if members, err := task.Members(st, taskID); err == nil {
-				add.LinkSkills(os.Stderr, folder, members, true)
+				resume.LinkSkills(os.Stderr, folder, members, true)
 			} else {
 				fmt.Fprintf(os.Stderr, "wisp: warning: not linking the task's skills: %v\n", err)
 			}

@@ -361,8 +361,8 @@ func TestAnAgentRemovesTheRepoItRunsIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the agent's wisp remove feat/frontend: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "finishing in the background") {
-		t.Fatalf("the remove didn't finish in the background:\n%s", out)
+	if !strings.Contains(out, "wisp: remove goes on in wispd: wisp workflow show ") {
+		t.Fatalf("the remove didn't go on in wispd:\n%s", out)
 	}
 	s.waitFor("frontend's record to go", func() bool { return !s.hasRecord(frontend) })
 	for w := range s.windowsOf("feat") {

@@ -20,12 +20,16 @@ func TestAProductionBuildIgnoresWISP_TEST_CHORES(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("WISP_TEST_CHORES", "manual")
+	t.Setenv("WISP_TEST_WATCH_EVERY", "100ms")
 	opts, err := DefaultOptions()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if opts.ManualChores {
 		t.Error("ManualChores is set in a production build")
+	}
+	if opts.WatchEvery != 10*time.Second {
+		t.Errorf("WatchEvery = %v in a production build, want 10s whatever WISP_TEST_WATCH_EVERY says", opts.WatchEvery)
 	}
 	if opts.DispatchEvery != time.Second || opts.StatusEvery != 5*time.Second || opts.NotifyEvery != 250*time.Millisecond || opts.EventsEvery != time.Hour {
 		t.Errorf("DispatchEvery, StatusEvery, NotifyEvery, EventsEvery = %v, %v, %v, %v; want 1s, 5s, 250ms, 1h", opts.DispatchEvery, opts.StatusEvery, opts.NotifyEvery, opts.EventsEvery)

@@ -347,7 +347,7 @@ func runAt(n uint64, state run.State, owner run.Owner) run.Run {
 	id := qidtest.ID[qid.Run](n)
 	started := now.Add(-time.Hour).Add(time.Duration(n) * time.Minute)
 	r := run.Run{
-		ID: id, DisplayID: id.DisplayID(), Workflow: "remove", Version: 1,
+		ID: id, DisplayID: id.DisplayID(), Workflow: "remove", Version: 2, // a newer build's, which wispd leaves alone
 		TaskID: qidtest.ID[qid.Task](n).Qid(), Task: fmt.Sprintf("T%d", n), Caller: actor.Actor{Kind: actor.User},
 		State: state, Owner: owner, StartedAt: started, UpdatedAt: started,
 		Activities: []activity.Row{{Seq: 1, Name: "records", Kind: activity.Local, State: activity.Started, StartedAt: started}},

@@ -147,7 +147,7 @@ func DefaultOptions() (Options, error) {
 		UID:        os.Getuid(),
 		PID:        os.Getpid(),
 		Exe:        process.Self(),
-		WatchEvery: defaultWatchEvery,
+		WatchEvery: watchEvery(),
 		DrainEvery: defaultDrainEvery,
 		SweepAfter: defaultSweepAfter,
 		LockWait:   defaultLockWait,
@@ -344,18 +344,28 @@ func Run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 
-	// config.toml as it reads now: a request's, and a run's wispd resumes.
-	loadConfig := func() (compose.Config, error) {
-		cfg, err := compose.LoadConfig(opts.ConfigPath, opts.Home, opts.Logf)
+	// config.toml as it reads now, with its warnings: a request's, which
+	// a command says, and a run's wispd resumes, which go to the log.
+	readConfig := func() (compose.Config, []string, error) {
+		cfg, warnings, err := compose.ReadConfig(opts.ConfigPath, opts.Home)
 		if err != nil {
-			return compose.Config{}, errs.New(errs.Internal, "failed to load config: %w", err)
+			return compose.Config{}, nil, errs.New(errs.Internal, "failed to load config: %w", err)
 		}
-		return cfg, nil
+		return cfg, warnings, nil
 	}
+	loadConfig := func() (compose.Config, error) {
+		cfg, warnings, err := readConfig()
+		for _, w := range warnings {
+			opts.Logf("%s", w)
+		}
+		return cfg, err
+	}
+	// The runs' snapshots are taken as the status chore takes them.
+	host := compose.Host{Exe: process.Self(), Logf: opts.Logf, Capturer: statusChore(opts, st, disp).Capturer()}
 	runs := runner.New(runner.Deps{
 		Store: st,
 		Workflows: func(cfg compose.Config) *run.Registry {
-			return compose.Workflows(st, cfg, compose.Host{Exe: process.Self(), Logf: opts.Logf}, slices.Concat(opts.Workflows, testWorkflows())...)
+			return compose.Workflows(st, cfg, host, slices.Concat(opts.Workflows, testWorkflows())...)
 		},
 		Self:   self,
 		Alive:  opts.Alive,
@@ -402,7 +412,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Failing:    disp.Failing,
 		Hooks:      &applier,
 		Runner:     runs,
-		LoadConfig: loadConfig,
+		LoadConfig: readConfig,
 	})
 	statusPass, notifyPass := passes(opts, st, disp)
 	// Only the consumers this wispd runs hold pruning back (F24).
@@ -432,6 +442,9 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 
 	why, err := d.loop(ctx, served, w, asked)
+	if errors.Is(err, ErrRestart) {
+		opts.Logf("wispd restarting: %s; releasing its runs first", why)
+	}
 	release(ctx, runs, opts)
 	stopServing()
 	<-served
@@ -512,25 +525,31 @@ func noteConsumers(opts Options) []consumer.Consumer {
 	}
 }
 
+// statusChore is wispd's status chore over st, reading and tagging panes
+// in its tmux server: the runs take their snapshots with its Capturer.
+func statusChore(opts Options, st *sqlite.Store, disp *consumer.Dispatcher) *chores.Status {
+	return &chores.Status{
+		Store: st, Now: opts.Now, Logf: opts.Logf,
+		ListPanes: tmux.ListPanes, ReadPane: opts.PaneInfo,
+		SetPaneTag:   func(tmuxPane, id string) error { return tmux.SetPaneOption(tmuxPane, pane.Tag, id) },
+		ClaimPaneTag: tagPane,
+		SetIcon:      setIcon,
+		Focused:      tmux.FocusedSessions,
+		ListAgents:   chores.ClaudeAgents,
+		Procs:        snapshot.Procs,
+		StartTimes:   snapshot.StartTimes,
+		ProjectsDir:  chores.ClaudeProjectsDir(),
+		Wake:         disp.Wake,
+	}
+}
+
 // passes are one pass of the status chore and of the notify chore: opts'
 // StatusPass and NotifyPass, or the chores themselves. The notify chore
 // is nil without a Notifier.
 func passes(opts Options, st *sqlite.Store, disp *consumer.Dispatcher) (status, notes func(context.Context)) {
 	status, notes = opts.StatusPass, opts.NotifyPass
 	if status == nil {
-		c := &chores.Status{
-			Store: st, Now: opts.Now, Logf: opts.Logf,
-			ListPanes: tmux.ListPanes, ReadPane: opts.PaneInfo,
-			SetPaneTag:   func(tmuxPane, id string) error { return tmux.SetPaneOption(tmuxPane, pane.Tag, id) },
-			ClaimPaneTag: tagPane,
-			SetIcon:      setIcon,
-			Focused:      tmux.FocusedSessions,
-			ListAgents:   chores.ClaudeAgents,
-			Procs:        snapshot.Procs,
-			StartTimes:   snapshot.StartTimes,
-			ProjectsDir:  chores.ClaudeProjectsDir(),
-			Wake:         disp.Wake,
-		}
+		c := statusChore(opts, st, disp)
 		c.Capture = c.Capturer().Capture
 		status = c.Pass
 	}

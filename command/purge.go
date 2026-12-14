@@ -8,7 +8,6 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/errs"
-	"wisp/lib/common/paths"
 	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -18,24 +17,8 @@ import (
 // inside the tasks folder, so the move is a rename on the same disk.
 func trashDir(cfg *config.Config) string { return trashDirs(cfg)[0] }
 
-// trashDirs are the trashes _purge empties: the tasks folder's, and the
-// old root's when there is one, where a worktree not yet migrated is
-// trashed.
-func trashDirs(cfg *config.Config) []string {
-	dirs := []string{filepath.Join(cfg.TasksDir, ".trash")}
-	if cfg.OldRoot != "" {
-		dirs = append(dirs, filepath.Join(cfg.OldRoot, ".trash"))
-	}
-	return dirs
-}
-
-// trashDirFor is the trash a path is moved into: the one in its own root.
-func trashDirFor(cfg *config.Config, path string) string {
-	if paths.Inside(path, cfg.OldRoot) && !paths.Inside(path, cfg.TasksDir) {
-		return filepath.Join(cfg.OldRoot, ".trash")
-	}
-	return trashDir(cfg)
-}
+// trashDirs are the trashes _purge empties (trash.Dirs).
+func trashDirs(cfg *config.Config) []string { return trash.Dirs(cfg.TasksDir, cfg.OldRoot) }
 
 // purgeAll purges each trash in turn, returning the first failure. Tests
 // replace it.

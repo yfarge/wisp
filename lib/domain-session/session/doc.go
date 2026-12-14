@@ -2,7 +2,7 @@
 //
 // The key is a task's id, which session stores without interpreting it. A session's id is its key, its task's qid: sessions get no qid of their own. Writes take the caller's transaction, so a command can create, rename or delete a session with its task. Deleting a session deletes its snapshot.
 //
-// The services in service.go check the policy first, as the caller ctx carries: CreateRecord and DeleteRecord write a task's session row, Stop ends its tmux session, the one tagged with its id (Tagged), CloseRepoWindows closes a repo's repo:<window> windows (IsRepoWindow), and RenameIn, for migrate and rename, records the session's new name, checking task/migrate or task/rename by the why it takes. IsRunning is a probe of whether a task's session runs: one tagged with its id has; one that only has its name is unknown.
+// The services in service.go check the policy first, as the caller ctx carries: CreateRecord and DeleteRecord write a task's session row, Stop ends its tmux session, the one tagged with its id (Tagged), CloseRepoWindows closes a repo's repo:<window> windows (IsRepoWindow), SwitchAway and SwitchBack move terminals off a session that stops and back onto it, and RenameIn, for migrate and rename, records the session's new name, checking task/migrate or task/rename by the why it takes. IsRunning is a probe of whether a task's session runs: one tagged with its id has; one that only has its name is unknown. ClientsOn lists the terminals showing a session.
 //
 // ResolveTag reads a session's @ws_session tag as its id without changing tmux: a qid is itself, a display id (a tag set before migration 16) is the session whose id has it, and one no session has is none.
 //

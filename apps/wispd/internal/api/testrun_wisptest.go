@@ -33,11 +33,12 @@ func (d Deps) testRun(w http.ResponseWriter, r *http.Request) {
 		d.reply(w, nil, errs.New(errs.Internal, "this wispd runs no workflows"))
 		return
 	}
-	cfg, err := d.LoadConfig()
+	cfg, warnings, err := d.LoadConfig()
 	if err != nil {
 		d.reply(w, nil, err)
 		return
 	}
+	d.logWarnings(warnings)
 	if err := os.MkdirAll(in.Dir, 0o700); err != nil {
 		d.reply(w, nil, err)
 		return

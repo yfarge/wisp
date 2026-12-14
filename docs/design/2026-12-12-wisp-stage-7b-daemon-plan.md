@@ -196,6 +196,7 @@ Each change needs the owner's answer (Question 4) and is pinned by a golden case
     - `wisp agent claude -- …` is new, and agent windows type it (Decision 13).
     - `install-hooks` installs wispd (Decision 9).
     - `remove`, `archive` and `migrate` from inside their own session say `wisp: <verb> goes on in wispd: wisp workflow show <display id>` in place of the `runs.log` lines. (`TestAFailedRemoveFromInsideTheSessionIsShown`, rewritten)
+    - Teardown runs in wispd: it no longer reads your terminal, its output comes through a pipe, and Ctrl-C lets a running teardown finish before undoing (F26). (`TestCtrlCFromTheTerminalLetsTeardownFinish`)
     - `_notify` and `_run` are gone; `exits.golden` loses `usage _run`, `refused: _run` and `usage: _run's id`.
     - `wisp explain` shows 7 days of history, not 90.
     - `wisp doctor` is new.

@@ -360,10 +360,10 @@ func (s *sandbox) wispdFailsToStart() {
 
 // forbidStoreFor is what a wisp command with args runs with besides the
 // sandbox's environment: WISP_FORBID_STORE=1 for the commands that run
-// through wispd (wisp add), so every test of one shows it never opened
-// the store itself.
+// through wispd (wisp add, wisp remove), so every test of one shows it
+// never opened the store itself.
 func forbidStoreFor(args []string) []string {
-	if len(args) > 0 && args[0] == "add" {
+	if len(args) > 0 && (args[0] == "add" || args[0] == "remove") {
 		return []string{"WISP_FORBID_STORE=1"}
 	}
 	return nil

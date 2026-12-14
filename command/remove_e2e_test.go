@@ -96,9 +96,9 @@ func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
 }
 
 // A session that only has the task's name keeps running when the task
-// goes, so a remove run from inside it doesn't hand off: it runs in the
-// foreground, where it says it left the session, and the client stays on
-// it rather than being switched away.
+// goes, so a remove run from inside it is watched to its end, as from
+// anywhere else: it says it left the session, and the client stays on it
+// rather than being switched away.
 func TestRemovingFromAnUntaggedSessionRunsInTheForeground(t *testing.T) {
 	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.repo("backend")
@@ -151,96 +151,72 @@ func TestRemovingATaskStopsAServerInItsWorktree(t *testing.T) {
 	}
 }
 
-// A remove from inside the session it stops runs in a detached _run
-// (Decision 26): its output goes to runs.log, and a failure shows in tmux
-// with Decision 11's text.
-func TestAFailedRemoveFromInsideTheSessionIsLoggedAndShown(t *testing.T) {
+// A remove from inside the session it stops goes on in wispd, which the
+// command says on stderr before it leaves (Decision 26, F8): wisp workflow
+// show reports a failure.
+func TestAFailedRemoveFromInsideTheSessionIsShown(t *testing.T) {
 	s := newSandbox(t, "teardown = [\"echo boom-from-the-hook; exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	s.attach("feat")
+	stderr := s.path("remove.err")
 
-	s.typeIn(s.pane("feat", "backend:terminal"), s.bin+" remove --force feat")
+	s.typeIn(s.pane("feat", "backend:terminal"), s.bin+" remove --force feat 2>"+stderr+".tmp; mv "+stderr+".tmp "+stderr)
 
-	log := s.path("state/wisp/logs/runs.log")
-	s.waitFor("the hook's output in runs.log", func() bool {
-		b, _ := exec.Command("cat", log).Output()
-		return strings.Contains(string(b), "boom-from-the-hook")
-	})
-	var id string
-	s.waitFor("the remove's run", func() bool {
-		id = s.query("SELECT display_id FROM workflow_run WHERE workflow = 'remove'")
-		return id != ""
-	})
-	// Decision 11's text, with teardown's error.
-	shown := func(l string) bool {
-		return strings.Contains(l, "wisp: couldn't finish remove of feat: ") && strings.Contains(l, "exit status 3") &&
-			strings.HasSuffix(l, "; wisp workflow show "+id)
+	s.waitFor("the remove's stderr", func() bool { return exists(stderr) })
+	id := s.query("SELECT display_id FROM workflow_run WHERE workflow = 'remove'")
+	b, _ := os.ReadFile(stderr)
+	if want := "wisp: remove goes on in wispd: wisp workflow show " + id + "\n"; string(b) != want {
+		t.Errorf("wisp remove said on stderr:\n%s\nwant:\n%s", b, want)
 	}
-	s.waitFor("tmux to show the failure", func() bool {
-		out, _ := s.try(s.home, "tmux", "-L", s.sock, "show-messages")
-		return slices.ContainsFunc(strings.Split(out, "\n"), shown)
+	s.waitFor("the run to fail", func() bool {
+		return s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'") == "failed"
 	})
-	// tmux is told before main.go writes the error, so wait for its line.
-	var lines []string
-	s.waitFor("the error as runs.log's last line", func() bool {
-		b, _ := exec.Command("cat", log).Output()
-		lines = strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-		return strings.HasPrefix(lines[len(lines)-1], "wisp: ")
-	})
-	if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, " running remove of feat (run "+id+")") }) {
-		t.Errorf("runs.log lacks the run's \"<time> running remove of feat (run %s)\" line:\n%s", id, strings.Join(lines, "\n"))
+	out, _ := s.wisp(s.home, "workflow", "show", id)
+	if !strings.Contains(out, "failed") || !strings.Contains(out, "exit status 3") {
+		t.Errorf("wisp workflow show %s doesn't report the failure:\n%s", id, out)
 	}
 	if !s.hasRecord(s.path("worktrees/feat/backend")) {
 		t.Error("the record went, though the hook failed")
 	}
-	s.waitForDetached()
-	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'"); got != "failed" {
-		t.Errorf("the run is %q, want failed", got)
-	}
 }
 
-// A remove from inside the session it stops hands its run off to a
-// detached _run, and says which run (Decision 26), before the session
-// goes. The run is paused before it stops the session, so the line can be
-// read first.
-func TestRemovingFromInsideTheSessionHandsOff(t *testing.T) {
+// A remove from inside the session it stops says what it removes, and
+// that it goes on in wispd, then leaves the run to wispd (F8): the run
+// is paused before it stops the session, so the lines can be read first.
+// Its stop switches the terminal to another session rather than leave it
+// detached.
+func TestRemovingFromInsideTheSessionGoesOnInWispd(t *testing.T) {
 	s := newSandbox(t, "")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	s.attach("feat")
-	t.Cleanup(s.removePauses) // a failure below leaves the detached run paused
-	out := s.path("remove.out")
+	t.Cleanup(s.removePauses) // a failure below leaves the run paused
+	out, errOut := s.path("remove.out"), s.path("remove.err")
 
 	s.typeIn(s.pane("feat", "backend:terminal"),
-		"env "+pauseRemove("teardown:backend")+" "+s.bin+" remove feat >"+out+".tmp 2>&1; mv "+out+".tmp "+out)
+		"env "+pauseRemove("teardown:backend")+" "+s.bin+" remove feat >"+out+".tmp 2>"+errOut+"; mv "+out+".tmp "+out)
 
 	pause := s.waitForPause()
 	s.waitFor("the remove's output", func() bool { return exists(out) })
-	b, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
 	id := s.query("SELECT display_id FROM workflow_run WHERE workflow = 'remove'")
-	want := "wisp: removing feat/backend\nwisp: finishing in the background: wisp workflow show " + id +
-		" (log: " + s.path("state/wisp/logs/runs.log") + ")\n"
-	if string(b) != want {
-		t.Errorf("wisp remove said:\n%s\nwant:\n%s", b, want)
+	if b, _ := os.ReadFile(out); string(b) != "wisp: removing feat/backend\n" {
+		t.Errorf("wisp remove said on stdout:\n%s\nwant wisp: removing feat/backend", b)
+	}
+	if b, _ := os.ReadFile(errOut); string(b) != "wisp: remove goes on in wispd: wisp workflow show "+id+"\n" {
+		t.Errorf("wisp remove said on stderr:\n%s\nwant the line saying it goes on in wispd", b)
 	}
 	os.Remove(pause)
-	s.waitForDetached()
-	if s.hasRecord(s.path("worktrees/feat/backend")) || exists(s.path("worktrees/feat")) {
-		t.Error("feat is still there")
-	}
-	if s.hasSession("feat") {
-		t.Error("feat's session is still running")
-	}
-	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'"); got != "completed" {
-		t.Errorf("the run is %q, want completed", got)
+	s.waitFor("the run to complete", func() bool {
+		return s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'") == "completed"
+	})
+	s.gone("feat")
+	if got := s.tmux("list-clients", "-F", "#{client_session}"); got != "keep" {
+		t.Errorf("the terminal is on %q, want it switched to keep", got)
 	}
 }
 
@@ -272,40 +248,29 @@ func (s *sandbox) gone(name string) {
 	}
 }
 
-// A terminal closed mid-remove, past the trash, leaves the run with no
-// owner (Decision 13). wisp list shows it interrupted, and the next wisp
-// remove of the task finishes it (Decision 12) without running teardown
-// again.
-func TestAHungUpRemoveIsFinishedByTheNextCommand(t *testing.T) {
+// A terminal closed mid-remove only stops the command watching: the run
+// goes on in wispd, and completes, running teardown once.
+func TestAHungUpRemoveGoesOnInWispd(t *testing.T) {
 	s := tornDownSandbox(t)
 	w := s.start([]string{pauseRemove("trash:backend")}, "remove", "X")
 	pause := s.waitForPause()
 	w.signal(syscall.SIGHUP)
-	os.Remove(pause)
 	if out, code := w.wait(); code == 0 {
 		t.Errorf("the hung-up remove exited 0:\n%s", out)
 	}
-	id := s.query("SELECT display_id FROM workflow_run WHERE workflow = 'remove'")
-	if got := s.query("SELECT state, owner_pid IS NULL FROM workflow_run WHERE workflow = 'remove'"); got != "running|1" {
-		t.Fatalf("the run is %q, want running with no owner", got)
-	}
-	if out, err := s.wisp(s.home, "list"); err != nil || !strings.Contains(out, "remove interrupted") {
-		t.Errorf("wisp list: %v, want it to show the remove interrupted:\n%s", err, out)
-	}
-
-	_, stderr, code := s.wispSplit("the next remove", s.home, nil, "", "remove", "X")
-	if code != 0 {
-		t.Fatalf("the next remove exited %d:\n%s", code, stderr)
-	}
-	if want := "wisp: finishing the remove of X that was cut short (run " + id + ")\n"; !strings.HasPrefix(stderr, want) {
-		t.Errorf("the next remove said:\n%s\nwant it to start %q", stderr, want)
-	}
+	os.Remove(pause)
+	defer func() {
+		if t.Failed() {
+			t.Logf("the run: %s\n%s", s.query("SELECT state, reason FROM workflow_run WHERE workflow = 'remove'"),
+				s.query("SELECT name, state, attempts, error FROM workflow_activity ORDER BY seq"))
+		}
+	}()
+	s.waitFor("the run to complete", func() bool {
+		return s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'") == "completed"
+	})
 	s.gone("X")
 	if b, _ := os.ReadFile(s.path("torn-down")); string(b) != "x\n" {
 		t.Errorf("teardown ran %d times, want once", strings.Count(string(b), "x"))
-	}
-	if got := s.query("SELECT group_concat(state) FROM workflow_run WHERE workflow = 'remove'"); got != "completed" {
-		t.Errorf("the remove runs are %q, want one, completed", got)
 	}
 }
 
@@ -327,11 +292,10 @@ func TestCtrlCAfterTheTrashFinishesTheRemove(t *testing.T) {
 	}
 }
 
-// A SIGINT to wisp alone during teardown, as wisp workflow's own Cancel
-// would be, lets teardown finish, then undoes the remove: the worktree,
-// its record and the session stay, and it says teardown ran. (Ctrl-C in
-// a terminal reaches teardown too: see
-// TestCtrlCFromTheTerminalDuringTeardownCancelsTheRemove.)
+// A SIGINT to wisp during teardown lets teardown finish, then undoes the
+// remove: the worktree, its record and the session stay, and it says
+// teardown ran. (Ctrl-C in a terminal does the same: see
+// TestCtrlCFromTheTerminalLetsTeardownFinish.)
 func TestCtrlCDuringTeardownUndoesTheRemove(t *testing.T) {
 	// Teardown waits for go-on, for 20s at most, so it never outlives the
 	// test.
@@ -369,16 +333,13 @@ func TestCtrlCDuringTeardownUndoesTheRemove(t *testing.T) {
 }
 
 // Ctrl-C in a terminal goes to its whole foreground process group, which
-// teardown shares with wisp (ruling 170): teardown stops part-way, and
-// the remove is undone as cancelled, not failed with teardown's error.
-// The test starts wisp in a process group of its own and signals that
-// group, as the terminal would.
-func TestCtrlCFromTheTerminalDuringTeardownCancelsTheRemove(t *testing.T) {
+// teardown no longer shares: it runs in wispd, so the Ctrl-C reaches wisp
+// alone, which asks wispd to cancel. Teardown runs to its end, then the
+// remove is undone (F26). The test starts wisp in a process group of its
+// own and signals that group, as the terminal would.
+func TestCtrlCFromTheTerminalLetsTeardownFinish(t *testing.T) {
 	// Teardown reads hold, a FIFO the test holds open, so it can't end
-	// until the signal stops it. If a shell gets a SIGINT while it waits
-	// on a command, and that command then exits normally, the shell goes
-	// on with its script. So the signal goes out only once teardown is
-	// in cat, which can't exit normally while the test holds the FIFO.
+	// until the test releases it.
 	s := newSandbox(t, "teardown = [\"cat $HOME/hold > /dev/null; touch $HOME/torn-down\"]\n"+
 		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.repo("backend")
@@ -392,15 +353,17 @@ func TestCtrlCFromTheTerminalDuringTeardownCancelsTheRemove(t *testing.T) {
 	t.Cleanup(h.release)
 	s.waitFor("teardown to read hold", h.readerOpen)
 	w.signalGroup(syscall.SIGINT)
+	w.waitForLine("wisp: cancelling: finishing teardown:backend, then undoing")
+	if exists(s.path("torn-down")) {
+		t.Error("teardown ended before the test released it")
+	}
+	h.release()
 	out, code := w.wait()
 	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: remove of X undone\n") {
 		t.Errorf("exit %d, want 1 ending with the cancelled line:\n%s", code, out)
 	}
-	if !strings.Contains(out, "wisp: teardown:backend failed: teardown command failed (") || !strings.Contains(out, "signal: interrupt\n") {
-		t.Errorf("the remove doesn't say teardown was stopped:\n%s", out)
-	}
-	if exists(s.path("torn-down")) {
-		t.Error("teardown ran to its end; want it stopped by the Ctrl-C")
+	if !exists(s.path("torn-down")) {
+		t.Error("teardown didn't run to its end")
 	}
 	wt := s.path("worktrees/X/backend")
 	if !s.hasRecord(wt) || !exists(wt) {
@@ -739,7 +702,7 @@ func TestAnOldRemoveHookRunsAsTeardown(t *testing.T) {
 
 	cmd := exec.Command(s.bin, "remove", "--force", "feat")
 	cmd.Dir = s.home
-	cmd.Env = append(append([]string{}, s.env...), "WISP_TASK_DISPLAY_ID=another-task", "WISP_TASK_QID=another-qid")
+	cmd.Env = slices.Concat(s.env, forbidStoreFor(cmd.Args[1:]), []string{"WISP_TASK_DISPLAY_ID=another-task", "WISP_TASK_QID=another-qid"})
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

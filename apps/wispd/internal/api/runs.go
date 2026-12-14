@@ -101,9 +101,10 @@ func (d Deps) runAction(r *http.Request, allowed func(run.Run) error) (run.Run, 
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 		return x, runner.Command{}, errs.New(errs.Usage, "the request's body isn't a run command: %v", err)
 	}
-	cfg, err := d.LoadConfig()
+	cfg, warnings, err := d.LoadConfig()
 	if err != nil {
 		return x, runner.Command{}, err
 	}
+	d.logWarnings(warnings)
 	return x, runner.Command{Config: cfg, Verbose: in.Verbose, Env: in.Env}, nil
 }

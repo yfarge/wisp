@@ -101,13 +101,17 @@ type RunCommand struct {
 // command says before its run, each on its stream. NoRun is a command
 // with nothing to run: its Lines say what it did, and there is no run to
 // watch. Attach is the tmux session the client attaches to once the run
-// completes ("" for none), as wisp add does.
+// completes ("" for none), as wisp add does. InOwnSession is a run that
+// closes the window the command runs in, as wisp remove from inside the
+// task's session does: the client says the Lines and leaves the run to
+// wispd, unwatched.
 type Started struct {
-	ID        string `json:"id"`
-	DisplayID string `json:"display_id"`
-	Lines     []Line `json:"lines,omitempty"`
-	NoRun     bool   `json:"no_run,omitempty"`
-	Attach    string `json:"attach,omitempty"`
+	ID           string `json:"id"`
+	DisplayID    string `json:"display_id"`
+	Lines        []Line `json:"lines,omitempty"`
+	NoRun        bool   `json:"no_run,omitempty"`
+	Attach       string `json:"attach,omitempty"`
+	InOwnSession bool   `json:"in_own_session,omitempty"`
 }
 
 // Line is a line a command says, on its stream (StreamOut or StreamErr).

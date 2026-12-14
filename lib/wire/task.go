@@ -21,6 +21,26 @@ type AddTask struct {
 	NoAttach   bool     `json:"no_attach,omitempty"`
 }
 
+// PathRemoveTask is wisp remove: POST RemoveTask, answered with Started.
+const PathRemoveTask = "/v1/tasks/remove"
+
+// TaskRef names the task, or the task's worktree (<task>/<repo>), that a
+// command acts on, as its argument gives it. It travels in the body, not
+// the path: a ref may hold a slash.
+type TaskRef struct {
+	Ref string `json:"ref"`
+}
+
+// RemoveTask is POST PathRemoveTask's body: what to remove, and wisp
+// remove's --force, --allow-unpushed and --delete-branch.
+type RemoveTask struct {
+	RunCommand
+	TaskRef
+	Force         bool `json:"force,omitempty"`
+	AllowUnpushed bool `json:"allow_unpushed,omitempty"`
+	DeleteBranch  bool `json:"delete_branch,omitempty"`
+}
+
 // Task is a task as the reads show it: view.Item on the wire, with the same
 // fields and the same JSON names.
 type Task struct {

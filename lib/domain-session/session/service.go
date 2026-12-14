@@ -101,6 +101,49 @@ func CloseRepoWindows(ctx context.Context, key qid.Qid, worktreeID qid.Qid, adde
 	return errors.Join(failed...)
 }
 
+// ClientsOn lists the terminals (tmux clients) showing the session name:
+// none when no terminal shows it, or tmux can't say. A read: it checks
+// nothing.
+func ClientsOn(name string) []string {
+	out, err := tmux.ListClients(name, "#{client_name}")
+	if err != nil {
+		return nil
+	}
+	var cs []string
+	for _, c := range strings.Split(out, "\n") {
+		if c = strings.TrimSpace(c); c != "" {
+			cs = append(cs, c)
+		}
+	}
+	return cs
+}
+
+// SwitchAway moves the terminal client, showing the task key's session, to
+// its last session, or the next, so stopping the session doesn't detach
+// it. It checks session/stop first. With no other session there is
+// nowhere to go: tmux's error is its error, and the terminal stays.
+func SwitchAway(ctx context.Context, key qid.Qid, client string) error {
+	if err := check.Check(ctx, "session", "stop", check.Facts{Task: string(key)}); err != nil {
+		return err
+	}
+	return tmux.SwitchToLast(client)
+}
+
+// SwitchBack switches the terminals clients to the session name, the task
+// key's, again: the undo of switching them away (SwitchAway), which it
+// checks as. One it can't switch, such as one closed since, is in its
+// error.
+func SwitchBack(ctx context.Context, key qid.Qid, clients []string, name string) error {
+	if err := check.Check(ctx, "session", "stop", check.Facts{Task: string(key)}); err != nil {
+		return err
+	}
+	var failed []error
+	for _, c := range clients {
+		failed = append(failed, tmux.SwitchClient(c, tmux.SessionTarget(name)))
+	}
+	return errors.Join(failed...)
+}
+
 // IsRepoWindow reports whether a task session's window belongs to a repo:
 // its name is repo:window, such as backend:server.
 func IsRepoWindow(window, repo string) bool {

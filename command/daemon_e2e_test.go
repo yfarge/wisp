@@ -91,8 +91,15 @@ func startDaemon(t *testing.T, env []string) *daemonProc {
 // Claude or the desktop (daemonEnvProblems).
 func launchDaemon(t *testing.T, env []string) *daemonProc {
 	t.Helper()
+	return launchDaemonFrom(t, builtWisp(t), env)
+}
+
+// launchDaemonFrom is launchDaemon, running the wisp at exe: a copy of the
+// test build a test may replace, as an upgrade does.
+func launchDaemonFrom(t *testing.T, exe string, env []string) *daemonProc {
+	t.Helper()
 	checkDaemonEnv(t, env)
-	cmd := exec.Command(builtWisp(t), "_daemon")
+	cmd := exec.Command(exe, "_daemon")
 	cmd.Env = env
 	d := &daemonProc{cmd: cmd, stderr: &lockedBuffer{}, done: make(chan struct{})}
 	cmd.Stderr = d.stderr

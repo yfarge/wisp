@@ -67,6 +67,8 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 		{"CloseRepoWindows", func(ctx context.Context) error {
 			return CloseRepoWindows(ctx, task1, worktree1, "", "ENG-1", "backend")
 		}},
+		{"SwitchAway", func(ctx context.Context) error { return SwitchAway(ctx, task1, "/dev/ttys999") }},
+		{"SwitchBack", func(ctx context.Context) error { return SwitchBack(ctx, task1, []string{"/dev/ttys999"}, "ENG-1") }},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", c.name, err)
@@ -102,6 +104,10 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 			func(ctx context.Context) error {
 				return CloseRepoWindows(ctx, task2, worktree1, string(task1), "ENG-1", "backend")
 			}},
+		{"SwitchAway", "agents can't stop that task's session: it stops every agent in the task; ask the user",
+			func(ctx context.Context) error { return SwitchAway(ctx, task1, "/dev/ttys999") }},
+		{"SwitchBack", "agents can't stop that task's session: it stops every agent in the task; ask the user",
+			func(ctx context.Context) error { return SwitchBack(ctx, task1, []string{"/dev/ttys999"}, "ENG-1") }},
 	} {
 		if err := c.call(asAgentOfT1); err == nil || err.Error() != c.want {
 			t.Errorf("%s as task1's agent = %v, want %q", c.name, err, c.want)
@@ -233,5 +239,18 @@ func TestCloseRepoWindowsClosesOnlyThatRepos(t *testing.T) {
 	}
 	if got, want := windowNames(t, "ENG-1"), []string{"agent", "frontend:terminal", "frontend:server"}; !slices.Equal(got, want) {
 		t.Errorf("after closing in no session, windows = %q, want %q", got, want)
+	}
+}
+
+// ClientsOn lists the terminals showing a session: none for a session no
+// terminal shows, or with no server.
+func TestClientsOnASessionNoTerminalShows(t *testing.T) {
+	if got := ClientsOn("ENG-1"); got != nil {
+		t.Errorf("ClientsOn with no server = %q, want none", got)
+	}
+	sandboxServer(t)
+	newSession(t, "ENG-1", "agent")
+	if got := ClientsOn("ENG-1"); got != nil {
+		t.Errorf("ClientsOn = %q, want none", got)
 	}
 }

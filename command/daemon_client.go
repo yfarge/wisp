@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"wisp/lib/client"
@@ -36,17 +37,27 @@ func defaultReach() (reach, error) {
 		return reach{}, err
 	}
 	uid := os.Getuid()
+	selfBuiltAt()
 	return reach{
 		paths: p,
 		launch: client.Launcher{
-			Kick:    func() error { return launchd.Kickstart(uid, launchd.Label) },
-			Restart: func() error { return launchd.Restart(uid, launchd.Label) },
-			Program: launchdProgram(uid),
-			Self:    process.Self(),
+			Kick:     func() error { return launchd.Kickstart(uid, launchd.Label) },
+			Restart:  func() error { return launchd.Restart(uid, launchd.Label) },
+			Program:  launchdProgram(uid),
+			Self:     process.Self(),
+			Replaced: selfReplaced,
 		},
 		wait: daemonWait,
 	}, nil
 }
+
+// selfBuiltAt is when this wisp's executable was last written, read the
+// first time a command reaches wispd: as it started.
+var selfBuiltAt = sync.OnceValue(func() time.Time { return modTime(process.Self()) })
+
+// selfReplaced reports whether this wisp's executable was written since
+// it started (selfBuiltAt): an install put another build in its place.
+func selfReplaced() bool { return !modTime(process.Self()).Equal(selfBuiltAt()) }
 
 // launchdProgram reads the wisp launchd runs as wispd from launchctl print:
 // "" when the agent isn't loaded.

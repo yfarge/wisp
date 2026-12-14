@@ -26,7 +26,7 @@ const (
 // command must be put in one.
 var commandClass = map[string]string{
 	"add":     scopedInWispd,
-	"remove":  scoped,
+	"remove":  scopedInWispd,
 	"archive": scoped,
 	"rename":  scoped,
 	"resume":  scoped, // --all is user only: it resumes every task

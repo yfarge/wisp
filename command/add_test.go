@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"slices"
 	"sync"
@@ -119,9 +120,20 @@ func TestAnAddWithNothingToRunSaysWispdsLines(t *testing.T) {
 // A command started deaf to hangups (nohup), as an agent runs one that
 // stops its own pane, stays deaf to them while it watches its run: the
 // run's end, not the pane's, ends it.
+//
+// It runs in a child of its own, this test binary again: Go can't undo
+// an ignore (signal.Reset puts SIG_IGN back), and every process a later
+// test started would inherit it, deaf to the hangups those tests send.
 func TestAWatchStartedUnderNohupIgnoresTheHangup(t *testing.T) {
+	if os.Getenv("WISP_TEST_DEAF_TO_HANGUPS") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestAWatchStartedUnderNohupIgnoresTheHangup$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "WISP_TEST_DEAF_TO_HANGUPS=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("the test, deaf to hangups: %v\n%s", err, out)
+		}
+		return
+	}
 	signal.Ignore(syscall.SIGHUP)
-	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
 	ch := make(chan os.Signal, 1)
 	stop := notifySignals(ch)
 	defer stop()

@@ -14,6 +14,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/remove"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/wire"
 	"wisp/log"
@@ -22,7 +23,7 @@ import (
 // inWispd are the workflows wispd runs: a command resumes, cancels and
 // abandons a run of one through wispd, and a run of any other itself,
 // until its command moves to wispd. A test build adds test/steps.
-var inWispd = map[string]bool{add.Name: true}
+var inWispd = map[string]bool{add.Name: true, remove.Name: true}
 
 // reconnectEvery is how long a watch waits before it reaches wispd again
 // once its stream stopped short.
@@ -54,8 +55,10 @@ func runCommand() wire.RunCommand {
 // on its stream, then watches the run (watchCommand), printing its lines
 // to stdout and stderr as it wrote them, and returns what wispd answered,
 // and the run's end as an error. With nothing to run (NoRun) the lines
-// are all. A signal that comes while the post is sent is handled once
-// the run is watched.
+// are all; so too for a run in the caller's own session (InOwnSession),
+// which goes on in wispd unwatched: its window closes as it runs. A
+// signal that comes while the post is sent is handled once the run is
+// watched.
 func runThroughWispd(ctx context.Context, c *client.Client, path string, in any) (wire.Started, error) {
 	sigs := make(chan os.Signal, 4)
 	stop := notifySignals(sigs)
@@ -67,7 +70,7 @@ func runThroughWispd(ctx context.Context, c *client.Client, path string, in any)
 	for _, l := range started.Lines {
 		printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, os.Stdout, os.Stderr)
 	}
-	if started.NoRun {
+	if started.NoRun || started.InOwnSession {
 		return started, nil
 	}
 	_, err := watchCommand(ctx, c, started, sigs, os.Stdout, os.Stderr)

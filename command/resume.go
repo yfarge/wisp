@@ -6,7 +6,7 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/resume"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
@@ -78,7 +78,7 @@ func RunResume(args []string) error {
 	// its agent starts.
 	if ws.Folder != "" {
 		writeTaskSettings(cfg, ws.Folder, os.Stderr)
-		add.LinkSkills(os.Stderr, ws.Folder, members, false)
+		resume.LinkSkills(os.Stderr, ws.Folder, members, false)
 	}
 	sessionName := ws.SessionName()
 	if renamed := tmux.SessionWithID(string(ws.TaskID)); renamed != "" {

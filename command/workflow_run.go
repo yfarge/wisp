@@ -58,10 +58,20 @@ func addWorkflow(st *sqlite.Store, cfg *config.Config) run.Workflow {
 		Config: add.Config{Task: s.Task, Worktree: s.Worktree, Repo: s.Repo, Setup: s.Setup, Session: s.Session, Agent: s.Agent}})
 }
 
+// removeWorkflow is remove as the CLI's registry holds it: wispd runs
+// wisp remove, and the CLI finishes only a run of it cut short before
+// 7b-4. Its snapshots read and register panes as the CLI does
+// (captureSnapshots).
+func removeWorkflow(st *sqlite.Store, cfg *config.Config) run.Workflow {
+	s := cfg.Sections()
+	return remove.Workflow(remove.Deps{Store: st, Exe: process.Self(), Logf: hookLogf, Capturer: cliCapturer(st),
+		Config: remove.Config{Task: s.Task, Worktree: s.Worktree, Repo: s.Repo, Setup: s.Setup, Session: s.Session, Agent: s.Agent}})
+}
+
 // workflows is the registry every command uses: add, remove, migrate,
 // archive and rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
-	ws := []run.Workflow{addWorkflow(st, cfg), remove.Workflow(removeSteps(st, cfg)),
+	ws := []run.Workflow{addWorkflow(st, cfg), removeWorkflow(st, cfg),
 		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg)), archive.Workflow(archiveSteps(st)),
 		rename.Workflow(renameSteps(st, cfg))}
 	for _, w := range testWorkflows {
@@ -426,7 +436,9 @@ func RunRunner(args []string) error {
 		// what its add made, as wispd does.
 		addWorkflow(st, cfg).Completed(ctx, st, got, os.Stderr, os.Stdout)
 	case got.Workflow == remove.Name:
-		relinkRemoved(st, got)
+		// It links the task's skills again when the task stays, as wispd
+		// does.
+		removeWorkflow(st, cfg).Completed(ctx, st, got, os.Stderr, os.Stdout)
 	}
 	return err
 }

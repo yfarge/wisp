@@ -1,7 +1,7 @@
 allow:
   add: [resume]
   archive: ['-']
-  remove: ['-']
+  remove: [resume]
   rename: ['-']
   restore: ['-']
   resume: ['-']

@@ -111,6 +111,10 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		{Started{ID: "qid::run:r", DisplayID: "r", Attach: "feat-x"}, `{"id":"qid::run:r","display_id":"r","attach":"feat-x"}`},
 		{AddTask{RunCommand: RunCommand{Env: []string{}}, Name: "feat-x", Base: "main", About: "a", Brief: "# b\n", BriefGiven: true, Repos: []string{"backend"}, NoAttach: true},
 			`{"env":[],"name":"feat-x","base":"main","about":"a","brief":"# b\n","brief_given":true,"repos":["backend"],"no_attach":true}`},
+		{RemoveTask{RunCommand: RunCommand{Env: []string{}}, TaskRef: TaskRef{Ref: "feat-x/backend"}, Force: true, AllowUnpushed: true, DeleteBranch: true},
+			`{"env":[],"ref":"feat-x/backend","force":true,"allow_unpushed":true,"delete_branch":true}`},
+		{RemoveTask{RunCommand: RunCommand{Env: []string{}}, TaskRef: TaskRef{Ref: "feat-x"}}, `{"env":[],"ref":"feat-x"}`},
+		{Started{ID: "qid::run:r", DisplayID: "r", InOwnSession: true}, `{"id":"qid::run:r","display_id":"r","in_own_session":true}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {
@@ -122,6 +126,9 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 	}
 	if PathAddTask != "/v1/tasks/add" {
 		t.Errorf("PathAddTask = %q", PathAddTask)
+	}
+	if PathRemoveTask != "/v1/tasks/remove" {
+		t.Errorf("PathRemoveTask = %q", PathRemoveTask)
 	}
 	if got := RunAction("qid::run:r", RunCancel); got != "/v1/runs/qid::run:r/cancel" {
 		t.Errorf("RunAction = %q", got)

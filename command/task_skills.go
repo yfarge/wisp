@@ -6,12 +6,12 @@ import (
 	"slices"
 	"strings"
 
-	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
 
-// linkEveryTaskSkills links every task's skills (add.LinkSkills), so tasks made
+// linkEveryTaskSkills links every task's skills (resume.LinkSkills), so tasks made
 // before wisp linked skills get theirs, and says which tasks' links
 // changed. With no database yet there are no tasks, and none is made.
 func linkEveryTaskSkills() {
@@ -42,7 +42,7 @@ func linkEveryTaskSkills() {
 	})
 	for _, id := range ids {
 		first := byTask[id][0]
-		if res := add.LinkSkills(os.Stderr, first.Folder, byTask[id], false); res.Changed > 0 {
+		if res := resume.LinkSkills(os.Stderr, first.Folder, byTask[id], false); res.Changed > 0 {
 			fmt.Printf("wisp: linked %d %s in %s\n", res.Linked, plural(res.Linked, "skill", "skills"), first.TaskName)
 		}
 	}

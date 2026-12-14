@@ -41,14 +41,20 @@ func processes() []snapshot.Proc {
 // changed, and marks stopped the sessions this tmux server lost
 // (snapshot.Capturer), reading the pane tags as the CLI does.
 func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
-	snapshot.Capturer{
+	cliCapturer(st).Capture(st, procs)
+}
+
+// cliCapturer is snapshot's Capturer over st, reading the pane tags as
+// the CLI does.
+func cliCapturer(st *sqlite.Store) snapshot.Capturer {
+	return snapshot.Capturer{
 		Resolve: func(p tmux.Pane) (tmux.Pane, error) { return resolveTags(st, p) },
 		Register: func(tmuxPane string) (string, error) {
 			p, err := registerPane(st, tmuxPane)
 			return p.WsPane, err
 		},
 		Logf: hookLogf,
-	}.Capture(st, procs)
+	}
 }
 
 // RunSnapshot is `wisp snapshot`, which tmux hooks run when windows and

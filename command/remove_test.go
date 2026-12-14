@@ -6,17 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"wisp/config"
 	"wisp/lib/common/actor"
-	"wisp/lib/common/qid"
-	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-orchestration/remove"
-	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-session/snapshot"
 	setupruns "wisp/lib/domain-setup/runs"
@@ -132,7 +127,7 @@ func removeRecords(ctx context.Context, st *sqlite.Store, w *task.Worktree) erro
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	step := remove.Workflow(remove.Steps{}).Activities["records"]
+	step := remove.Workflow(remove.Deps{}).Activities["records"]
 	if _, err := step.Do(ctx, activity.Call{Args: args, Tx: tx, Out: io.Discard, Stdout: io.Discard}); err != nil {
 		return err
 	}
@@ -342,69 +337,5 @@ func TestAddsRollbackLeavesNoMemberRow(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%d rows left in %s, want 0", n, table)
 		}
-	}
-}
-
-// An agent may remove a worktree of its own task only when its task's
-// agents added it, as added_by says; one of a sub task whoever added it;
-// and nothing outside its scope. Migration 17 gave each older worktree the
-// added_by of its newest worktree_added event, renamed tasks and the user
-// adding a repo again included (lib/gateway/sqlite's
-// TestMigration17RecordsWhoAddedEachWorktree), so these cases are what
-// the old event rule decided for it.
-func TestAnAgentRemovesOnlyWhatItsTasksAgentsAdded(t *testing.T) {
-	feat, other, sub := qidtest.ID[qid.Task](1), qidtest.ID[qid.Task](2), qidtest.ID[qid.Task](3)
-	scope := actor.Scope{Tasks: []string{string(feat), string(sub)}}
-	agentOf := actor.Actor{Kind: actor.Agent, Task: "feat", TaskID: string(feat), Scope: scope}
-	byAgentOf := func(id task.ID) worktree.AddedBy { return worktree.AddedBy{Kind: actor.Agent, TaskID: string(id)} }
-	const notAdded, outside = "their task's agents didn't add it", "it's outside their task and its sub tasks"
-	for _, c := range []struct {
-		name    string
-		by      actor.Actor
-		in      task.ID
-		addedBy worktree.AddedBy
-		wantErr string // "" allows the removal
-	}{
-		{"its task's agent added it", agentOf, feat, byAgentOf(feat), ""},
-		// A worktree added since 3f-1 records the acting task's id, whatever
-		// its session is called in tmux; the old rule compared names, and
-		// refused this one.
-		{"its task's agent added it, its session named otherwise", actor.Actor{Kind: actor.Agent, Task: "renamed-in-tmux", TaskID: string(feat), Scope: scope},
-			feat, byAgentOf(feat), ""},
-		{"you added it", agentOf, feat, worktree.AddedBy{Kind: actor.User}, notAdded},
-		{"another task's agent added it", agentOf, feat, byAgentOf(other), notAdded},
-		{"an agent of a task not known added it", agentOf, feat, worktree.AddedBy{Kind: actor.Agent}, notAdded},
-		{"who added it isn't known", agentOf, feat, worktree.AddedBy{}, notAdded},
-		{"it's in a sub task, which you added", agentOf, sub, worktree.AddedBy{Kind: actor.User}, ""},
-		{"it's in another task, which its agent added", agentOf, other, byAgentOf(other), outside},
-		{"the agent is of another task", actor.Actor{Kind: actor.Agent, Task: "other", TaskID: string(other), Scope: actor.Scope{Tasks: []string{string(other)}}},
-			feat, byAgentOf(feat), outside},
-		{"the agent has no task", actor.Actor{Kind: actor.Agent}, feat, byAgentOf(feat), outside},
-	} {
-		w := &task.Worktree{ID: qidtest.ID[qid.Worktree](9), TaskID: c.in, RepoName: "backend", InTask: true, AddedBy: c.addedBy}
-		err := policycheck.CheckActor(c.by, "worktree", "remove", worktreeFacts(w))
-		if c.wantErr == "" && err != nil {
-			t.Errorf("%s: refused: %v", c.name, err)
-		}
-		if c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
-			t.Errorf("%s: err = %v, want one saying %q", c.name, err, c.wantErr)
-		}
-	}
-}
-
-// A tmux that fails while wisp remove reads the task's session is the
-// error: the remove isn't planned as if no session ran.
-func TestRemoveInputFailsOnATmuxError(t *testing.T) {
-	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "ENG-1")
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'lost server' >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	_, err := removeInput(st, &config.Config{TasksDir: t.TempDir()}, &target{Members: []*task.Worktree{w}}, removeFlags{})
-	if err == nil || !strings.Contains(err.Error(), "lost server") {
-		t.Errorf("removeInput = %v, want tmux's error", err)
 	}
 }

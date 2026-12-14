@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,5 +174,28 @@ func TestStartPurgeStartsOnlyForSomethingInTheTrash(t *testing.T) {
 	boom := errors.New("boom")
 	if err := StartPurge([]string{full}, func() error { return boom }); !errors.Is(err, boom) {
 		t.Errorf("a start that fails = %v, want its error", err)
+	}
+}
+
+// The trashes are the tasks folder's, then the old root's when there is
+// one; a path is trashed in the one of its own root.
+func TestDirsAndDirFor(t *testing.T) {
+	if got := Dirs("/t", ""); !slices.Equal(got, []string{"/t/.trash"}) {
+		t.Errorf("Dirs without an old root = %q", got)
+	}
+	if got, want := Dirs("/t", "/o"), []string{"/t/.trash", "/o/.trash"}; !slices.Equal(got, want) {
+		t.Errorf("Dirs = %q, want %q", got, want)
+	}
+	for _, c := range []struct{ path, want string }{
+		{"/t/feat/backend", "/t/.trash"},
+		{"/o/backend/feat", "/o/.trash"},
+		{"/elsewhere/x", "/t/.trash"},
+	} {
+		if got := DirFor("/t", "/o", c.path); got != c.want {
+			t.Errorf("DirFor(%s) = %s, want %s", c.path, got, c.want)
+		}
+	}
+	if got := DirFor("/o/tasks", "/o", "/o/tasks/feat/backend"); got != "/o/tasks/.trash" {
+		t.Errorf("DirFor of a task inside the old root = %s, want the tasks folder's trash", got)
 	}
 }

@@ -17,9 +17,13 @@ import (
 	"wisp/lib/wire"
 )
 
-// taskRoutes are the task commands wispd runs: POST /v1/tasks/add.
+// taskRoutes are the task commands wispd runs: POST /v1/tasks/add and
+// POST /v1/tasks/remove.
 func (d Deps) taskRoutes() map[string]http.HandlerFunc {
-	return map[string]http.HandlerFunc{http.MethodPost + " " + wire.PathAddTask: d.addTask}
+	return map[string]http.HandlerFunc{
+		http.MethodPost + " " + wire.PathAddTask:    d.addTask,
+		http.MethodPost + " " + wire.PathRemoveTask: d.removeTask,
+	}
 }
 
 // addTask is POST /v1/tasks/add, wisp add: it checks and plans the add as
@@ -27,8 +31,9 @@ func (d Deps) taskRoutes() map[string]http.HandlerFunc {
 // config loaded for the request and the caller's environment for its git
 // reads (add.Prepare), starts its run with that environment
 // (runner.Start), and answers wire.Started, with the lines Prepare said
-// and the session to attach to once the run completes. An add with
-// nothing to run answers NoRun, with its lines. An unfinished add of a
+// and the session to attach to once the run completes, after the
+// config's warnings (configLines). An add with nothing to run answers
+// NoRun, with its lines. An unfinished add of a
 // new task of the same name is met as Start meets a holder
 // (runner.Meet): interrupted, wispd resumes it, and the task is busy.
 // Each add also starts wisp _purge, finishing what a remove left in the
@@ -43,14 +48,14 @@ func (d Deps) addTask(w http.ResponseWriter, r *http.Request) {
 		d.reply(w, nil, errs.New(errs.Internal, "this wispd runs no workflows"))
 		return
 	}
-	cfg, err := d.LoadConfig()
+	cfg, warnings, err := d.LoadConfig()
 	if err != nil {
 		d.reply(w, nil, err)
 		return
 	}
 	acfg := compose.AddConfig(cfg)
 	ctx := stdio.WithEnv(r.Context(), in.Env)
-	d.startPurge(ctx, add.TrashDirs(acfg))
+	d.startPurge(ctx, trash.Dirs(acfg.Task.TasksDir, acfg.Worktree.OldRoot))
 	cmd := runner.Command{Config: cfg, Verbose: in.Verbose}
 	p, err := add.Prepare(ctx, d.Store, acfg, add.Request{Name: in.Name, Base: in.Base, About: in.About,
 		Brief: in.Brief, BriefGiven: in.BriefGiven, Repos: in.Repos, NoAttach: in.NoAttach}, r.Header.Get(wire.HeaderCwd))
@@ -61,12 +66,9 @@ func (d Deps) addTask(w http.ResponseWriter, r *http.Request) {
 		d.reply(w, nil, err)
 		return
 	}
-	lines := make([]wire.Line, len(p.Lines))
-	for i, l := range p.Lines {
-		lines[i] = wire.Line{Text: l.Text, Stream: wire.StreamErr}
-		if l.Stdout {
-			lines[i].Stream = wire.StreamOut
-		}
+	lines := configLines(warnings)
+	for _, l := range p.Lines {
+		lines = append(lines, lineOn(l.Text, l.Stdout))
 	}
 	if p.NoRun {
 		d.wake()
@@ -95,5 +97,33 @@ func (d Deps) startPurge(ctx context.Context, dirs []string) {
 	})
 	if err != nil && d.Logf != nil {
 		d.Logf("wispd: starting the purge: %v", err)
+	}
+}
+
+// configLines are the config's warnings, each a line on stderr, as a
+// command that read config.toml itself said them.
+func configLines(warnings []string) []wire.Line {
+	lines := make([]wire.Line, 0, len(warnings))
+	for _, w := range warnings {
+		lines = append(lines, lineOn(w, false))
+	}
+	return lines
+}
+
+// lineOn is text as a line on stdout, or else stderr.
+func lineOn(text string, stdout bool) wire.Line {
+	if stdout {
+		return wire.Line{Text: text, Stream: wire.StreamOut}
+	}
+	return wire.Line{Text: text, Stream: wire.StreamErr}
+}
+
+// logWarnings logs the config's warnings, for a request that says
+// nothing of them.
+func (d Deps) logWarnings(warnings []string) {
+	for _, w := range warnings {
+		if d.Logf != nil {
+			d.Logf("%s", w)
+		}
 	}
 }
