@@ -53,16 +53,21 @@ func (d Deps) changeOfConfig(w http.ResponseWriter, r *http.Request, name string
 // requestConfig reads the config for a request; its warnings are the
 // lines to say first. A failure is answered, and ok is false.
 func (d Deps) requestConfig(w http.ResponseWriter) (cfg compose.Config, lines []wire.Line, ok bool) {
-	if d.LoadConfig == nil {
-		d.reply(w, nil, errs.New(errs.Internal, "this wispd reads no config"))
-		return cfg, nil, false
-	}
-	cfg, warnings, err := d.LoadConfig()
+	cfg, warnings, err := d.loadConfig()
 	if err != nil {
 		d.reply(w, nil, err)
 		return cfg, nil, false
 	}
 	return cfg, configLines(warnings), true
+}
+
+// loadConfig is LoadConfig, or an internal error when this wispd reads no
+// config.
+func (d Deps) loadConfig() (cfg compose.Config, warnings []string, err error) {
+	if d.LoadConfig == nil {
+		return cfg, nil, errs.New(errs.Internal, "this wispd reads no config")
+	}
+	return d.LoadConfig()
 }
 
 // aboutTask is POST /v1/tasks/about, wisp about: it sets the outcome line

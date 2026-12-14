@@ -4,8 +4,12 @@
 // serves its socket, applies the hook spool, and returns ErrRestart when
 // wisp's executable, the socket file or wisp.db's file changes, or a client
 // asks it to (POST /v1/restart), so launchd starts it again. Only wispd
-// migrates the store: every other wisp process opens it with
-// sqlite.OpenCurrent. With no wisp.db it makes one, unless backups/ holds
+// opens the store: every command reads and writes through it, and wisp db
+// restore restores with wispd down, holding wispd's lock
+// (client.HoldLock) so no wispd starts meanwhile. As it starts, once
+// config.toml is read, it imports the old JSON records in
+// Options.LegacyDir and adopts the worktrees under worktree_dir with no
+// record (compose.ImportLegacy), logging what it did. With no wisp.db it makes one, unless backups/ holds
 // copies: then wisp.db was moved aside to be restored, and Run fails to
 // start, logging why, rather than make an empty one hooks would write into.
 //
@@ -64,8 +68,9 @@
 // when its Wisp-Tmux-Socket is wispd's own tmux server); GET /v1/runs
 // (?all=1 for the ended ones too) and GET /v1/runs/{id}, where a run whose
 // owner is gone reads as interrupted; GET /v1/queue, the sessions waiting
-// on you, which `wisp status-line` prints and `wisp jump` goes to; and GET
-// /v1/doctor, which `wisp doctor`
+// on you, which `wisp status-line` prints and `wisp jump` goes to; GET
+// /v1/explain/{ref}, a pane's status and its recent status events, which
+// `wisp explain` prints; and GET /v1/doctor, which `wisp doctor`
 // prints: wispd's version, the schema it runs, the parked and interrupted
 // runs, the failing event consumers, and a config.toml that no longer
 // decodes. A failure answers as wire.Error with
@@ -283,6 +288,13 @@
 // asks about each, and posts each answer as wisp archive or wisp remove
 // would (POST /v1/tasks/archive, /v1/tasks/remove): a run of its own,
 // checked as the caller. wispd never prunes on its own.
+//
+// POST /v1/import is wisp import (wire.Import), answered with wire.Said:
+// checked as database/import (only you), it imports the old JSON records
+// in Options.LegacyDir, or on a dry run says what it would, then adopts
+// the worktrees under worktree_dir, read from the config loaded for the
+// request, with no record, as archived. wispd imports them as it starts,
+// so the request finds only those that came since.
 //
 // wisp about, wisp done and wisp title run no workflow: each asks one
 // request and says the lines wispd answers (wire.Said), the config's

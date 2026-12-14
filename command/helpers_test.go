@@ -13,22 +13,6 @@ import (
 // The helpers return their errors; none exits the process, so this test
 // binary lives to check them.
 
-func TestOpenStoreReturnsItsError(t *testing.T) {
-	isolatedState(t)
-	file := filepath.Join(t.TempDir(), "state")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_STATE_HOME", file) // a file, where the state folder goes
-	st, err := openStore()
-	if err == nil {
-		if st != nil {
-			st.Close()
-		}
-		t.Fatal("openStore() with a file for its state folder: no error, want one")
-	}
-}
-
 func TestLoadConfigSaysWhatFailed(t *testing.T) {
 	// Not isolatedState: its wispd wouldn't start on this config.
 	home := t.TempDir()

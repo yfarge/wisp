@@ -181,7 +181,8 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 	}
 	for got, want := range map[string]string{PathMigrate: "/v1/migrate", PathMigrateUndo: "/v1/migrate/undo",
 		PathMigrateRun: "/v1/migrate/run", PathMigrateTrash: "/v1/migrate/trash",
-		PathResumeTask: "/v1/tasks/resume", PathRestore: "/v1/restore", PathPrune: "/v1/prune"} {
+		PathResumeTask: "/v1/tasks/resume", PathRestore: "/v1/restore", PathPrune: "/v1/prune",
+		PathImport: "/v1/import", PathExplain: "/v1/explain/"} {
 		if got != want {
 			t.Errorf("migrate path %q, want %q", got, want)
 		}
@@ -206,5 +207,31 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 	}
 	if got := RunAction("a/b", RunResume); got != "/v1/runs/a%2Fb/resume" {
 		t.Errorf("RunAction of an id with a slash = %q, want it escaped", got)
+	}
+}
+
+// wisp explain's and wisp import's bodies keep their JSON names.
+func TestExplainAndImportKeepTheirJSONNames(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		v    any
+		want string
+	}{
+		{Import{DryRun: true}, `{"dry_run":true}`},
+		{Import{}, `{}`},
+		{Explain{Panes: []ExplainPane{{ID: "p1", TmuxPane: "%3", Window: "@1", Agent: "claude", Status: "needs you", Since: at,
+			Events: []ExplainEvent{{At: at, Source: "hook", From: "no status", To: "needs you"}}}}},
+			`{"panes":[{"id":"p1","tmux_pane":"%3","window":"@1","agent":"claude","status":"needs you","since":"2026-12-01T00:00:00Z",` +
+				`"events":[{"at":"2026-12-01T00:00:00Z","source":"hook","from":"no status","to":"needs you"}]}]}`},
+		{Explain{Panes: []ExplainPane{{ID: "p1", Events: []ExplainEvent{}}}, Lines: []Line{{Text: "w", Stream: StreamErr}}},
+			`{"lines":[{"text":"w","stream":"err"}],"panes":[{"id":"p1","tmux_pane":"","window":"","agent":"","status":"","events":[]}]}`},
+	} {
+		b, err := json.Marshal(c.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != c.want {
+			t.Errorf("%+v = %s, want %s", c.v, b, c.want)
+		}
 	}
 }

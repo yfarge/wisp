@@ -27,6 +27,9 @@ type Deps struct {
 	// so a run uses the config as it is when it starts. warnings are its
 	// warnings, a line each, which a command says on stderr.
 	LoadConfig func() (cfg compose.Config, warnings []string, err error)
+	// LegacyDir is the folder of the old JSON records, which POST
+	// /v1/import imports (task.LegacyDir); "" for none.
+	LegacyDir string
 	// StartWithin is how long a command that starts a run may take to
 	// check and plan it (startInTime); wire.StartWithin when 0.
 	StartWithin time.Duration
@@ -82,8 +85,9 @@ func (d Deps) wake() {
 
 // Register adds the routes, each behind the edge, which decides who is
 // calling when a handler asks: the reads, GET /v1/tasks, /v1/tasks/{ref},
-// /v1/runs, /v1/runs/{id} (?watch streams it), /v1/doctor and /v1/queue;
-// POST /v1/runs/{id}/resume, cancel and abandon, /v1/tasks/add, /v1/agents,
+// /v1/runs, /v1/runs/{id} (?watch streams it), /v1/doctor, /v1/queue and
+// /v1/explain/{ref}; POST /v1/import, /v1/runs/{id}/resume, cancel and
+// abandon, /v1/tasks/add, /v1/agents,
 // /v1/agents/own and /v1/agents/title; and /v1/hooks/{harness}, /v1/router
 // and /v1/snapshot, which never ask. Health, version and restart are the
 // server's own, and don't pass the edge.
@@ -95,6 +99,8 @@ func Register(s *server.Server, d Deps) {
 		http.MethodGet + " " + wire.PathRun:                  d.run,
 		http.MethodGet + " " + wire.PathDoctor:               d.doctor,
 		http.MethodGet + " " + wire.PathQueue:                d.queue,
+		http.MethodGet + " " + wire.PathExplain:              d.explain,
+		http.MethodPost + " " + wire.PathImport:              d.importRecords,
 		http.MethodPost + " " + wire.PathAgents:              d.startAgent,
 		http.MethodPost + " " + wire.PathOwnAgent:            d.ownAgent,
 		http.MethodPost + " " + wire.PathTitle:               d.agentTitle,

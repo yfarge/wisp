@@ -8,7 +8,7 @@ import (
 )
 
 // askWispd posts in to path, a command that runs no workflow (wisp about,
-// done and title) and answers wire.Said, and says the lines wispd
+// done, title and import) and answers wire.Said, and says the lines wispd
 // answered, each on its stream; a refusal says the lines its error
 // carries first (the config's warnings), then fails as wispd's error.
 func askWispd(path string, in any) error {

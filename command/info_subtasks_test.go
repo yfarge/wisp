@@ -9,6 +9,7 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
+	"wisp/lib/gateway/sqlite"
 )
 
 // infoKeys is each row's key in wisp info's output, in order: the first
@@ -163,11 +164,11 @@ func stderrOf(t *testing.T, f func()) string {
 }
 
 // A database that fails part-way fails info, and info prints nothing
-// before the error (Decision 14). lookupTarget doesn't read port_block, so
+// before the error (Decision 14). Resolving the task doesn't read port_block, so
 // the task is found first.
 func TestInfoFailsWhenTheDatabaseFails(t *testing.T) {
 	isolatedState(t)
-	st, err := openStore()
+	st, err := sqlite.OpenCurrent(sqlite.DefaultPath()) // isolatedState's wispd made it
 	if err != nil {
 		t.Fatal(err)
 	}

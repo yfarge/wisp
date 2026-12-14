@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/client"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -91,4 +92,59 @@ func TestDBRestoreRefusesWhileLaunchdHasWispdLoaded(t *testing.T) {
 	if kept, err := filepath.Glob(db + ".replaced-*"); err != nil || len(kept) != 0 {
 		t.Errorf("a replaced copy was kept: %v (%v)", kept, err)
 	}
+}
+
+// With wispd down, wisp db restore holds wispd's lock while it restores,
+// so a wispd launchd starts meanwhile waits for it (7b-5 F14), and
+// releases it after. A lock already held, by a wispd that is starting and
+// doesn't answer yet or by another restore, refuses the restore, and
+// leaves the database as it was.
+func TestDBRestoreWithWispdDownHoldsItsLock(t *testing.T) {
+	s := newSandbox(t, "").withoutDaemon()
+	db := s.path("state/wisp/wisp.db")
+	lock := s.path("state/wisp/wispd.lock")
+	for _, p := range []string{db, filepath.Join(sqlite.BackupDir(db), "wisp-2026-12-01.db")} {
+		st, err := sqlite.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+	}
+	before, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := client.HoldLock(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.wisp(s.home, "db", "restore")
+	want := "wisp: wispd's lock " + lock + " is held (a wispd starting, or another wisp db restore): wisp daemon uninstall, then wisp db restore, then wisp install-hooks"
+	if err == nil || !strings.Contains(out, want) {
+		t.Errorf("wisp db restore under a held lock: %v\n%s\nwant %q", err, out, want)
+	}
+	if after, err := os.ReadFile(db); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the database changed (%v)", err)
+	}
+	if kept, err := filepath.Glob(db + ".replaced-*"); err != nil || len(kept) != 0 {
+		t.Errorf("a replaced copy was kept: %v (%v)", kept, err)
+	}
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+
+	during := filepath.Join(t.TempDir(), "during")
+	out, err = s.wispWith([]string{"WISP_TEST_DURING_RESTORE=" + during}, s.home, "db", "restore")
+	if err != nil || !strings.Contains(out, "wisp: restored "+db+" from ") {
+		t.Fatalf("wisp db restore with wispd down: %v\n%s", err, out)
+	}
+	if got, err := os.ReadFile(during); err != nil || string(got) != "held" {
+		t.Errorf("wispd's lock during the restore: %q (%v), want held", got, err)
+	}
+	again, err := client.HoldLock(lock)
+	if err != nil {
+		t.Fatalf("wispd's lock after the restore: %v, want it released", err)
+	}
+	_ = again.Release()
 }

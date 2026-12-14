@@ -48,7 +48,7 @@ func oldLoneRecord(t *testing.T, st *sqlite.Store, cfg *config.Config, repo, nam
 	t.Helper()
 	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo,
 		Path: filepath.Join(cfg.OldRoot, repo, name), CreatedAt: time.Now().UTC()}
-	if err := saveOldLayout(st)(w); err != nil {
+	if err := migrate.SaveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(w.Path, 0o755); err != nil {

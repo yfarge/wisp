@@ -9,6 +9,7 @@ import (
 
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-orchestration/migrate"
 	"wisp/lib/domain-session/pane"
 	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-task/task"
@@ -25,7 +26,7 @@ func TestLearnAgentReadsTheConversationAndRecordsTheResume(t *testing.T) {
 	}
 	defer st.Close()
 	w := &task.Worktree{Name: "a", RepoName: "backend", Repo: "r", Path: "/wt/a"}
-	if err := saveOldLayout(st)(w); err != nil {
+	if err := migrate.SaveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%1"}); err != nil {
@@ -86,7 +87,7 @@ func TestLearnAgentRecordsTheResumeOfAKnownConversation(t *testing.T) {
 	}
 	defer st.Close()
 	w := &task.Worktree{Name: "a", RepoName: "backend", Repo: "r", Path: "/wt/a"}
-	if err := saveOldLayout(st)(w); err != nil {
+	if err := migrate.SaveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid(), TmuxPane: "%1"}); err != nil {

@@ -16,15 +16,11 @@ import (
 )
 
 // storeCallers are the functions outside wispd that still open the store,
-// each with the 7b-5 task that removes it. The list only shrinks: a
-// function that opens the store and isn't on it fails
-// TestOnlyWispdOpensTheStore, and so does one on it that no longer opens
-// the store.
-var storeCallers = map[string]string{
-	"command.RunImport":           "7b.39",
-	"command.RunExplain":          "7b.39",
-	"command.linkEveryTaskSkills": "7b.39", // install-hooks
-}
+// each with the task that removes it. 7b.39 emptied it: a function that
+// opens the store fails TestOnlyWispdOpensTheStore, and so would one on it
+// that no longer opens the store. wisp db restore restores through
+// sqlite.Restore, outside wispd's runs (7b-5 F14), which is no opener.
+var storeCallers = map[string]string{}
 
 // storeFunc is a function of wisp's, as TestOnlyWispdOpensTheStore reads
 // it: where it is, whether it gives a *sqlite.Store back, and the
@@ -36,8 +32,7 @@ type storeFunc struct {
 	names      []string // the functions and methods it names, its package's and wisp's others', as pkg.Name
 }
 
-// Only wispd opens the store (Decision 31), and the commands 7b-5 moves
-// to it. It reads every non-test file outside apps/wispd, the sqlite
+// Only wispd opens the store (Decision 31). It reads every non-test file outside apps/wispd, the sqlite
 // gateway and tools, test builds' files included. An opener is a function
 // that names sqlite.Open or sqlite.OpenCurrent, or another opener, and
 // gives a *sqlite.Store back, as openStore does; a caller is
@@ -84,7 +79,7 @@ func TestOnlyWispdOpensTheStore(t *testing.T) {
 		readStoreFuncs(fset, pkg, files, funcs)
 	}
 
-	openers, callers := storeOpeners(funcs)
+	_, callers := storeOpeners(funcs)
 	for _, name := range slices.Sorted(maps.Keys(callers)) {
 		if _, ok := storeCallers[name]; !ok {
 			t.Errorf("%s (%s) opens the store: only wispd does (Decision 31)", name, funcs[name].pos)
@@ -95,8 +90,14 @@ func TestOnlyWispdOpensTheStore(t *testing.T) {
 			t.Errorf("%s no longer opens the store: take it off storeCallers (it was %s's)", name, storeCallers[name])
 		}
 	}
-	if len(openers) == 0 {
-		t.Error("found no function that opens the store: the test no longer reads wisp's source")
+	// With no opener left outside wispd, the walk shows it read wisp's
+	// source by the packages it parsed: main and command, where the
+	// commands are. TestStoreOpenersAreFoundAcrossPackages shows the
+	// detector finds an opener (7b-5 F15).
+	for _, dir := range []string{".", "command"} {
+		if len(byDir[dir]) == 0 {
+			t.Errorf("the walk parsed nothing in %s: the test no longer reads wisp's source", dir)
+		}
 	}
 }
 

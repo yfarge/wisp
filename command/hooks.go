@@ -110,8 +110,8 @@ func runInstallHooks(args []string, reachFn func() (reach, error)) error {
 		if remove {
 			return nil // wispd stays installed
 		}
-		// Before anything that opens the store, which needs wispd. When
-		// it can't be installed, the hooks stay written.
+		// Before the tasks are read, which needs wispd. When it can't be
+		// installed, the hooks stay written.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		r, err := reachFn()
@@ -122,7 +122,7 @@ func runInstallHooks(args []string, reachFn func() (reach, error)) error {
 			return err
 		}
 		// Tasks made before wisp linked their repos' skills get them.
-		linkEveryTaskSkills()
+		linkEveryTaskSkills(ctx, r)
 		return nil
 	}
 	if bytes.Equal(old, updated) {

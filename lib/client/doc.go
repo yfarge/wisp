@@ -2,8 +2,8 @@
 //
 // A call has a budget: the longest it waits, from dialing to reading the reply;
 // a budget of 0 has no cap. The client never retries inside a budget. Tasks,
-// Task, Runs and Run are the reads; Task and Run escape the ref or id they
-// put in the path. StartAgent (POST /v1/agents, which `wisp agent` asks)
+// Task, Runs, Run, Queue and Explain are the reads; Task, Run and Explain
+// escape the ref or id they put in the path. StartAgent (POST /v1/agents, which `wisp agent` asks)
 // and OwnAgent (POST /v1/agents/own, which Claude's SessionStart hook
 // asks) give an agent's token. PostHook (POST /v1/hooks/{harness}) gives a
 // hook's envelope, with the tokens Claude's env file holds named in
@@ -22,5 +22,7 @@
 // (Launcher.Replaced, comparing the file as wispd's watch does,
 // process.FileID): the daemon of the new build is left running, and
 // the StaleError says to run the command again. What to do when the
-// daemon stays unavailable is the caller's call.
+// daemon stays unavailable is the caller's call. HoldLock holds wispd's
+// lock file (Paths.Lock): wispd for its whole life, and wisp db restore
+// while it restores with wispd down, so no wispd starts meanwhile.
 package client

@@ -14,6 +14,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/domain-orchestration/migrate"
 	eventlog "wisp/lib/domain-platform-events/log"
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/pane"
@@ -52,7 +53,7 @@ func (s *sandbox) oldLone(repo, name string) string {
 	st := s.store()
 	defer st.Close()
 	w := &task.Worktree{Name: name, Repo: repopkg.Of(context.Background(), path), RepoName: repo, Path: path, CreatedAt: time.Now().UTC()}
-	if err := saveOldLayout(st)(w); err != nil {
+	if err := migrate.SaveOldLayout(st)(w); err != nil {
 		s.t.Fatal(err)
 	}
 	return path

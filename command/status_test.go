@@ -20,6 +20,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-orchestration/migrate"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/notify"
 	statusreport "wisp/lib/domain-status/report"
@@ -300,7 +301,7 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 	}
 	defer st.Close()
 	w := &task.Worktree{Name: "feat", Repo: "r", RepoName: "backend", Path: t.TempDir()}
-	if err := saveOldLayout(st)(w); err != nil {
+	if err := migrate.SaveOldLayout(st)(w); err != nil {
 		t.Fatal(err)
 	}
 	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid()}); err != nil {

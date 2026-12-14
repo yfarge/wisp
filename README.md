@@ -85,7 +85,7 @@ For Tab completion of commands and task names (for `wisp` and `ws`), add to `~/.
 eval "$(wisp completion zsh)"
 ```
 
-The first `wisp` command moves the old JSON records (`~/.config/wisp/workspaces/`) into the state database and keeps them in `workspaces.bak/`. `wisp import --dry-run` previews that.
+wispd moves the old JSON records (`~/.config/wisp/workspaces/`) into the state database as it starts, keeps them in `workspaces.bak/`, and says so in its log. `wisp import --dry-run` asks it what records are left to import, and `wisp import` imports any that came since.
 
 ## Daily use
 
@@ -365,7 +365,7 @@ Everything `wisp` knows is in `~/.local/state/wisp/wisp.db` (SQLite):
 
 The `logs/` folder beside it holds `wispd.log`, wispd's output, `purge.log`, the trash's purges, `hook.log` and setup's logs. A workflow run's output goes to the command that watches it; `wisp workflow show` shows how each activity went, and why a run failed or parked.
 
-wispd writes a backup each day to `backups/` beside it, as it starts and then hourly once the day's is missing, and keeps 7. Before wispd migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good; no other wisp process migrates it. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open. It refuses while wispd runs or launchd has it loaded: run `wisp daemon uninstall`, then `wisp db restore`, then `wisp install-hooks`. When `wisp.db` is missing and `backups/` holds copies, wispd doesn't start: it logs that `wisp db restore` puts one back, rather than make an empty database. To start afresh instead, move `backups/` aside.
+wispd writes a backup each day to `backups/` beside it, as it starts and then hourly once the day's is missing, and keeps 7. Before wispd migrates the database, it also keeps a copy as it was, `wisp-before-<N>.db`, for good; no other wisp process migrates it. `wisp db restore` puts the newest daily backup back; when a newer wisp has migrated the database past this build, it puts back the newest pre-migration copy this build can open. It refuses while wispd runs or launchd has it loaded: run `wisp daemon uninstall`, then `wisp db restore`, then `wisp install-hooks`. While it restores it holds wispd's lock (`wispd.lock`), so a wispd that starts meanwhile waits, then gives up; it refuses when another holds that lock, a wispd starting or another restore. When `wisp.db` is missing and `backups/` holds copies, wispd doesn't start: it logs that `wisp db restore` puts one back, rather than make an empty database. To start afresh instead, move `backups/` aside.
 
 `XDG_STATE_HOME` moves the state folder. `WISP_TMUX_SOCKET` points `wisp` at another tmux server (`tmux -L`), which is how the tests stay off your real sessions. `WISP_NOTIFIER=off` turns notifications off. wispd runs under launchd, so `wisp install-hooks` copies these into its launch agent when they're set, with `TMUX_TMPDIR`, `CLAUDE_CONFIG_DIR`, `WISP_NOTIFIER_APP` and your terminal's `__CFBundleIdentifier` (the terminal a click on a notification brings forward): run it again from your terminal after changing one.
 
@@ -443,7 +443,7 @@ Every UI reads tasks the same way. `wisp list`, `wisp info` and the picker read 
 
 Each rule an Item shows stays in the domain that owns it (`task.Dormant`, `task.Archived`, `status.Before`, `runs.WantsRerun`, `ports.Block`, …), and `Assemble` is its only caller for display, so the three UIs can't disagree. wispd keeps one `Composer` for its life, whose caches keep the picker's reload each second from running git or hashing lockfiles every time; `list` and `info` share them. To show something new, add a read to `Gather`, a field to `Facts` and the `Item` field `Assemble` sets: `lib/domain-orchestration/README.md`, "Adding a fact", has the steps.
 
-`wisp explain` and restore still read through their own joins in `domain-status` and `domain-agent`. The daemon already serves `Gather` to `list`, `info` and the picker; these move to it in later stages, when `Item` moves into `wire`. `wisp prune` isn't a UI and doesn't read through `Gather`: wispd plans it (`prune.Plan`, `GET /v1/prune`) from `task.List` and tmux's sessions, and calls `task.Dormant` with the age you give it, to decide what to offer to archive or remove.
+`wisp explain` reads through wispd (`GET /v1/explain/{ref}`), and it and restore still read through their own joins in `domain-status` and `domain-agent`. The daemon already serves `Gather` to `list`, `info` and the picker; these move to it in later stages, when `Item` moves into `wire`. `wisp prune` isn't a UI and doesn't read through `Gather`: wispd plans it (`prune.Plan`, `GET /v1/prune`) from `task.List` and tmux's sessions, and calls `task.Dormant` with the age you give it, to decide what to offer to archive or remove.
 
 ### SQL and sqlc
 

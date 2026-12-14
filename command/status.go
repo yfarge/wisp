@@ -17,12 +17,10 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/common/qid"
 	agentcaller "wisp/lib/domain-agent/caller"
 	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/domain-orchestration/resume"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
@@ -557,48 +555,23 @@ func RunJump(args []string) error {
 const explainUsage = "usage: wisp explain <task | %N | pane id>"
 
 // RunExplain is `wisp explain <task | %N | pane id>`: a pane's recent status
-// events and where they came from, for a status that looks wrong.
+// events and where they came from, for a status that looks wrong, as
+// wispd reads them (GET /v1/explain/{ref}).
 func RunExplain(args []string) error {
 	if len(args) != 1 {
 		return errs.UsageText(explainUsage)
 	}
-	st, err := openStore()
+	ctx := context.Background()
+	c, err := daemon(ctx)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
-
-	var panes []*status.Pane
-	arg := args[0]
-	switch {
-	case strings.HasPrefix(arg, "%"):
-		if p, _ := status.ByTmuxPane(st, arg); p != nil {
-			panes = append(panes, p)
-		}
-	default:
-		// People see a pane's display id: it names the pane as its qid does.
-		id, _ := qid.ParseOf[qid.Pane](arg)
-		if byDisplay, _ := pane.ByDisplayID(st.DB, arg); byDisplay != "" {
-			id = byDisplay
-		}
-		if p, _ := status.Get(st, id); p != nil {
-			panes = append(panes, p)
-		} else {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			t, err := lookupTarget(st, cfg.Task, arg)
-			if err != nil {
-				return err
-			}
-			panes, _ = status.SessionPanes(st, t.Task.ID.Qid())
-		}
+	got, err := c.Explain(ctx, readBudget, args[0])
+	sayLines(err, got.Lines)
+	if err != nil {
+		return fromWire(err)
 	}
-	if len(panes) == 0 {
-		return errs.New(errs.NotFound, "no panes recorded for %s", arg)
-	}
-	for _, p := range panes {
+	for _, p := range got.Panes {
 		where := p.TmuxPane
 		if where == "" {
 			where = "gone"
@@ -607,15 +580,13 @@ func RunExplain(args []string) error {
 		if agent == "" {
 			agent = "no agent"
 		}
-		fmt.Printf("pane %s (%s, window %s, %s): %s", p.ID.DisplayID(), where, p.Window, agent, status.Describe(p.Status, p.Reason))
-		if !p.StatusSince.IsZero() {
-			fmt.Printf(" since %s", p.StatusSince.Local().Format("Jan 2 15:04:05"))
+		fmt.Printf("pane %s (%s, window %s, %s): %s", p.ID, where, p.Window, agent, p.Status)
+		if !p.Since.IsZero() {
+			fmt.Printf(" since %s", p.Since.Local().Format("Jan 2 15:04:05"))
 		}
 		fmt.Println()
-		events, _ := status.Events(st, p.ID, 15)
-		for _, e := range events {
-			fmt.Printf("  %s  %-6s %s → %s\n", e.At.Local().Format("Jan 2 15:04:05"), e.Source,
-				status.Describe(e.From, ""), status.Describe(e.To, e.Reason))
+		for _, e := range p.Events {
+			fmt.Printf("  %s  %-6s %s → %s\n", e.At.Local().Format("Jan 2 15:04:05"), e.Source, e.From, e.To)
 		}
 	}
 	return nil

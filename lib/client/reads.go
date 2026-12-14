@@ -52,3 +52,13 @@ func (c *Client) Queue(ctx context.Context, budget time.Duration) (wire.Queue, e
 	err := c.Do(ctx, budget, http.MethodGet, wire.PathQueue, nil, &out)
 	return out, err
 }
+
+// Explain is GET /v1/explain/{ref}: the panes ref names (a tmux pane id,
+// a pane's display id or qid, or a task), with their recent status
+// events, as wisp explain shows them. The ref goes escaped, so a %N is
+// one part of the path.
+func (c *Client) Explain(ctx context.Context, budget time.Duration, ref string) (wire.Explain, error) {
+	var out wire.Explain
+	err := c.Do(ctx, budget, http.MethodGet, wire.PathExplain+url.PathEscape(ref), nil, &out)
+	return out, err
+}

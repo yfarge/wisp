@@ -15,22 +15,20 @@ import (
 	"wisp/lib/gateway/sqlite/sqlitetest"
 )
 
-// A command waits for wispd, which migrated the store when it started, then
-// opens the store itself. wispd answering, nothing kicks launchd.
-func TestACommandWaitsForWispdThenOpens(t *testing.T) {
+// A command waits for wispd, which migrated the store when it started.
+// wispd answering, nothing kicks launchd.
+func TestACommandWaitsForWispd(t *testing.T) {
 	d := testDaemon(t)
-	st, err := openStore()
-	if err != nil {
-		t.Fatalf("openStore: %v", err)
+	if _, err := daemon(context.Background()); err != nil {
+		t.Fatalf("daemon: %v", err)
 	}
-	st.Close()
 	if n := d.Fake.Kicked(); n != 0 {
 		t.Errorf("launchctl kickstart ran %d times, want none: %v", n, d.Fake.Calls())
 	}
 }
 
 // With wispd down, a command kicks launchd once, waits, and fails with the
-// end of wispd's log (Decision 1). It never makes the store itself.
+// end of wispd's log (Decision 1). It never makes the store.
 func TestACommandWithWispdDownKicksAndFails(t *testing.T) {
 	state, p := daemonState(t)
 	t.Setenv("HOME", t.TempDir())
@@ -42,10 +40,8 @@ func TestACommandWithWispdDownKicksAndFails(t *testing.T) {
 	}
 	r.wait = 100 * time.Millisecond // nothing starts wispd: no need to wait 2 s for it
 
-	st, err := r.openStore(context.Background())
-	if err == nil {
-		st.Close()
-		t.Fatal("openStore opened the store with wispd down")
+	if _, err = r.daemon(context.Background()); err == nil {
+		t.Fatal("daemon reached a wispd with wispd down")
 	}
 	if errs.CodeOf(err) != errs.Internal || !strings.HasPrefix(err.Error(), "wispd isn't answering (") ||
 		!strings.Contains(err.Error(), "the end of "+p.Log+":") {
@@ -97,9 +93,10 @@ func TestAHookWithADatabaseBehindStopsQuietly(t *testing.T) {
 	}
 }
 
-// The test build's WISP_FORBID_STORE=1 fails every open of the store: wispd's
-// Open, so it never starts, and a command's OpenCurrent once wispd answers.
-// A test can then show a command never opened the store itself.
+// The test build's WISP_FORBID_STORE=1 fails every open of the store:
+// wispd's Open, so it never starts. A test can then show a command never
+// opened the store itself: with it in a command's environment, the
+// command's reads go through wispd, which opens the store without it.
 func TestForbidStoreFailsEveryOpen(t *testing.T) {
 	const forbidden = "wisp test: this process may not open the store"
 	home := t.TempDir()
@@ -111,15 +108,18 @@ func TestForbidStoreFailsEveryOpen(t *testing.T) {
 	if log := d.stderr.String(); !strings.Contains(log, forbidden) {
 		t.Errorf("wisp _daemon's log lacks %q:\n%s", forbidden, log)
 	}
+}
 
+// wisp explain reads through wispd (GET /v1/explain/{ref}): with the store
+// forbidden to it, it says wispd's answer, and wispd goes on serving.
+func TestExplainReadsThroughWispd(t *testing.T) {
 	w := testDaemon(t)
-	// explain opens the store itself until it moves to wispd.
 	cmd := exec.Command(builtWisp(t), "explain", "nosuch")
 	cmd.Env = append(os.Environ(), "WISP_FORBID_STORE=1") // testDaemon's HOME, XDG_STATE_HOME and PATH
 	out, err := cmd.CombinedOutput()
 	var exit interface{ ExitCode() int }
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), "wisp: "+forbidden) {
-		t.Errorf("wisp explain with the store forbidden: %v\n%s\nwant exit 1 and %q", err, out, forbidden)
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || strings.TrimSpace(string(out)) != "wisp: no task called nosuch" {
+		t.Errorf("wisp explain nosuch with the store forbidden: %v\n%s\nwant exit 1 and wisp: no task called nosuch", err, out)
 	}
 	if !healthy(w.Socket) {
 		t.Error("wispd stopped answering")

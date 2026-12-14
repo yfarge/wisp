@@ -28,6 +28,7 @@ import (
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/notify"
 	statusreport "wisp/lib/domain-status/report"
+	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/trash"
 	gwnotify "wisp/lib/gateway/notify"
 	"wisp/lib/gateway/process"
@@ -65,6 +66,10 @@ type Options struct {
 	Paths      client.Paths // the store is Paths.DB
 	ConfigPath string       // config.toml; a missing file is the defaults
 	Home       string       // what ~ means in config.toml
+	// LegacyDir is the folder of the old JSON records (task.LegacyDir),
+	// which wispd imports as it starts and wisp import asks it to; "" for
+	// none.
+	LegacyDir  string
 	Build      string
 	UID, PID   int
 	Exe        string        // the wisp executable, watched for changes; "" turns the watch off
@@ -171,6 +176,7 @@ func DefaultOptions() (Options, error) {
 		Paths:      paths,
 		ConfigPath: filepath.Join(home, ".config", "wisp", "config.toml"),
 		Home:       home,
+		LegacyDir:  task.LegacyDir(),
 		Build:      wire.ThisBuild(),
 		UID:        os.Getuid(),
 		PID:        os.Getpid(),
@@ -334,6 +340,8 @@ func Run(ctx context.Context, opts Options) (err error) {
 	// What the chores, the reads and the composer use: cfg, then each
 	// config.toml the config chore reads again that decodes (F12).
 	shared := compose.NewShared(cfg)
+	// The old JSON records, before anything reads the tasks (7b-5 F25).
+	compose.ImportLegacy(ctx, st, opts.LegacyDir, cfg.Worktree.OldRoot, opts.Logf)
 	self, err := owner(opts.PID)
 	if err != nil {
 		return err
@@ -468,6 +476,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Exe:         process.Self(),
 		Runner:      runs,
 		LoadConfig:  readConfig,
+		LegacyDir:   opts.LegacyDir,
 		StartWithin: opts.StartWithin,
 		Purge:       func() { pokes.poke("purge") },
 		Snapshot:    func() { pokes.poke("snapshot") },

@@ -10,38 +10,27 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"golang.org/x/sys/unix"
-
 	"wisp/lib/client"
 )
 
-// ErrRunning means another wispd holds the lock.
+// ErrRunning means another wispd holds the lock, or a wisp db restore.
 var ErrRunning = errors.New("another wispd holds the lock")
 
 // Instance is the lock file, held.
-type Instance struct{ lock *os.File }
+type Instance struct{ lock *client.Lock }
 
-// Acquire opens (creating, 0600) and flocks the lock file; ErrRunning when it's held.
-// flock is per open file, so a second Acquire in the same process is refused too.
+// Acquire holds the lock file (client.HoldLock, which wisp db restore
+// holds too); ErrRunning when it's held. flock is per open file, so a
+// second Acquire in the same process is refused too.
 func Acquire(lockPath string) (*Instance, error) {
-	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open wispd's lock file: %w", err)
-	}
-	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if !errors.Is(err, unix.EINTR) {
-			break
-		}
+	l, err := client.HoldLock(lockPath)
+	if errors.Is(err, client.ErrLockHeld) {
+		return nil, ErrRunning
 	}
 	if err != nil {
-		_ = f.Close()
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			return nil, ErrRunning
-		}
-		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
+		return nil, err
 	}
-	return &Instance{lock: f}, nil
+	return &Instance{lock: l}, nil
 }
 
 // Listen removes a socket file left at path (only a socket; anything else is
@@ -98,9 +87,4 @@ func checkFolder(dir string) error {
 
 // Release closes the lock file, which frees the lock. It never deletes it:
 // a third daemon could then lock a new file while a second held the old one.
-func (i *Instance) Release() error {
-	if err := i.lock.Close(); err != nil {
-		return fmt.Errorf("release wispd's lock: %w", err)
-	}
-	return nil
-}
+func (i *Instance) Release() error { return i.lock.Release() }
