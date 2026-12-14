@@ -4,18 +4,18 @@
 // wispd is the only wisp process that opens the database: with
 // OpenCurrent, which never migrates and refuses a database behind this
 // build, then, when it is behind, with Open, which migrates it. wisp db
-// restore, with wispd down, puts a backup back with Restore. Open, OpenCurrent and Check give the
-// damaged-database message with its recovery steps, and Explain turns a
-// later statement's damage error into it. The settings, the migration
-// history check and the damaged-database message follow T3 Code's SQLite
-// setup (see the wisp-next ERD).
+// restore, with wispd down, puts a backup back with Restore. Open,
+// OpenCurrent and Check give the damaged-database message with its
+// recovery steps, and Explain turns a later statement's damage error into
+// it. The settings, the migration history check and the damaged-database
+// message follow T3 Code's SQLite setup (see the wisp-next ERD).
 //
 // schema.sql is the schema the migrations in schema.go build, written out for
 // sqlc. TestSchemaFileIsCurrent keeps it current: after a migration, run
 // go test ./lib/gateway/sqlite -run TestSchemaFileIsCurrent -update.
 //
-// The domains' SQL runs through sqlc. This package's own SQL stays hand-written:
-// the migration runner, backups and log moves.
+// The domains' SQL runs through sqlc. This package's own SQL stays
+// hand-written: the migration runner, backups and log moves.
 //
 // Unavailable sorts a write's error: one that fails every write (busy,
 // locked, damaged, closed, or the caller gave up) or one that belongs to

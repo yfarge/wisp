@@ -6,5 +6,5 @@ allow:
   restore: [resume]
   resume: ['-']
   migrate: [resume]
-  prune: [archive, remove]
+  prune: ['-']
   view: ['-']

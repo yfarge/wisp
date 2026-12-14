@@ -2,9 +2,19 @@
 // teardown and hooks: global and repo commands, and the repo hook
 // commands that Claude Code events route to. A workflow runs its scripts
 // through RunContext, under the run's deadline, in a process group of
-// their own with no terminal input. RunContext and RunCommand take the environment
-// and the output of the run in their context (package stdio): in wispd,
-// the run's caller's and its watchers'; elsewhere, wisp's own.
+// their own with no terminal input. RunContext and RunCommand take the
+// environment and the output of the run in their context (package
+// stdio): in wispd, the run's caller's and its watchers'; elsewhere,
+// wisp's own.
+//
+// A deadline, or a hook's timeout, kills the command's process group: its
+// shell and what it started in that group. It doesn't reach a process
+// that left the group (one that called setsid, or a daemon a script
+// started that made a group of its own), which outlives the command.
+// Where the leader's exit can't be waited for without reaping it (a
+// platform other than macOS and Linux, or that wait failing), nothing is
+// killed: the command runs on until it ends by itself, so as not to
+// signal a group id another process may have been given.
 package scripts
 
 import (

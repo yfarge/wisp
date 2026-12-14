@@ -3,10 +3,10 @@
 Only coordination: the workflows behind each command, and the read composer.
 
 Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add`, `remove`, `migrate`, `archive`, `rename` and `resume` run on the workflow engine (`domain-platform-workflow`), in wispd: each command's endpoint calls its workflow's `Prepare` as the request's caller, starts the run, and the command watches it (`apps/wispd/internal/api`, `apps/wispd/internal/runner`). No wisp command runs a workflow itself.
-It is the only code that changes several domains at once. `prune` reuses archive and remove.
+It is the only code that changes several domains at once. `prune` imports neither archive nor remove: wisp prune posts each answer as their commands would.
 It owns no data of its own and no tables.
 
-`restore` and `prune` have no workflow of their own. `restore.PlanOf` is wisp resume --all's plan, and the command starts one `resume` run for each task in it, as wisp migrate does its moves. `prune.Plan` is wisp prune's plan, which wispd answers (`GET /v1/prune`); the command asks about each candidate and posts each answer as wisp archive or wisp remove would, so each answer is an archive or a remove run of its own. wispd never prunes on its own. wisp setup has no workflow yet: its runs report to the daemon in 7b.
+`restore` and `prune` have no workflow of their own. `restore.PlanOf` is wisp resume --all's plan, and the command starts one `resume` run for each task in it, as wisp migrate does its moves. `prune.Plan` is wisp prune's plan, which wispd answers (`GET /v1/prune`); the command asks about each candidate and posts each answer as wisp archive or wisp remove would, so each answer is an archive or a remove run of its own. wispd never prunes on its own. wisp setup has no workflow: wispd begins each setup run, and the setup window's `wisp _setup` reports its start and end to wispd (`domain-setup`).
 
 ## Steps: where each workflow's work lives
 
@@ -43,7 +43,7 @@ Setup runs and workflow runs, and whether a workflow run's owner still runs, are
 
 A rule that derives the field lives in the domain that owns it, and `assembleTask` calls it.
 
-Workflow runs came this way (Decision 8): `run.Unfinished` in `readDB`, `Facts.Runs map[task.ID]run.Run` and `Facts.RunOwners map[run.ID]bool`, and `Item.Run`, a `RunRow` set in `assembleTask`. A task with no unfinished run has the zero `RunRow`, whose `State` is `""`. Its `State` is `running`, `undoing` or `parked`, or `interrupted` for a running or undoing run whose owner has stopped or that has no owner. A run that has just started is owned by the command that started it, so it reads `running`; one released by a wispd that restarted, and not yet claimed by the next, or by an older build's hand-off, has no owner. `wisp list` adds `, <workflow> <state>` to its state cell, `wisp info` a `run` row, and the picker a `⚠ <workflow> <state>` line in place of the outcome and the `run` row in its detail pane (Decision 28).
+Workflow runs came this way (Decision 8): `run.Unfinished` in `readDB`, `Facts.Runs map[task.ID]run.Run` and `Facts.RunOwners map[run.ID]bool`, and `Item.Run`, a `RunRow` set in `assembleTask`. A task with no unfinished run has the zero `RunRow`, whose `State` is `""`. Its `State` is `running`, `undoing` or `parked`, or `interrupted` for a running or undoing run whose owner has stopped or that has no owner. A run that has just started is owned by the wispd that runs it, so it reads `running`; one released by a wispd that restarted, and not yet claimed by the next, or by an older build's hand-off, has no owner. `wisp list` adds `, <workflow> <state>` to its state cell, `wisp info` a `run` row, and the picker a `⚠ <workflow> <state>` line in place of the outcome and the `run` row in its detail pane (Decision 28).
 
 ## `add`: the workflow behind wisp add
 
@@ -81,7 +81,7 @@ The steps outside its records (`add/steps.go`) each check the policy first, as D
 | `branch:<repo>` (`--delete-branch`) | checked, best effort | `worktree.DeleteBranch`, merged only; says what it deleted or kept | the branch is gone | — |
 | `logs:<repo>` | checked, best effort | `runs.RemoveLogFiles` | none of its setup files is there | — |
 | `listeners` (the task goes) | unchecked, best effort | `ports.StopListeners`, for the servers running in the task's folder, a worktree's path, or the trash entry each worktree moved to (`trash:<repo>`'s output, or `trash.EntriesOf` when a probe found the trash done): a server started in a worktree runs in its entry by now | — | — |
-| `folder` (the task goes, its folder inside the roots) | checked | `task.RemoveFolder`, inside the folder that holds the trash | the folder is gone | — |
+| `folder` (the task goes, its folder inside the roots) | checked | `task.RemoveFolder`, inside the folder that holds the trash | the folder is gone. A folder it kept on purpose (it holds a worktree that isn't the task's, or it isn't inside the folder that holds the trash) reads as not done, so a resumed run runs the step again, which keeps it again | — |
 | `purge` | unchecked, best effort | `trash.StartPurge`, which calls `Steps.Purge` | — | — |
 | `records:<repo>` | local | `runs.DeleteRunsFor`, `task.DeleteRecords`, and for the last, `session.DeleteRecord` and `ports.FreeIn`; `worktree_removed`, and `task_removed` for the last; says `removed <address>` | — | — |
 
@@ -169,8 +169,7 @@ graph TD
   add --> resume
   archive
   migrate --> resume
-  prune --> archive
-  prune --> remove
+  prune
   remove --> resume
   rename
   restore --> resume

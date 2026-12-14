@@ -19,9 +19,9 @@ import (
 const InboxKeep = 7 * 24 * time.Hour
 
 // CallsKeep is how long a tool call is kept once it ended or timed out
-// (7b-5 F17). The calls in flight in an agent's conversations tell a !
-// command you typed from the agent's own (Decision 37); an old call tells
-// nothing.
+// (7b-5 F17). Nothing records a tool call: the ! commands they would have
+// told from the agent's own were dropped (Decision 37), so ForgetCalls
+// finds none to delete.
 const CallsKeep = 24 * time.Hour
 
 // Public functions take no context yet; stage 7 threads one through.

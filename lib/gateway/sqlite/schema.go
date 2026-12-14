@@ -1159,14 +1159,17 @@ WHERE type = 'status.changed'
 
 DROP TABLE setup_run_map;
 
--- The tool calls in flight in each agent's conversations, which tell a !
--- command you typed from the agent's own (Decision 37; 7b-5 F16, F17).
+-- The tool calls in flight in each agent's conversations, which would
+-- tell a ! command you typed from the agent's own (Decision 37; 7b-5
+-- F16, F17).
 -- It is in this migration so one backup, wisp-before-23.db, covers 7b-5.
 -- F17's columns and key, typed (fix round 1): ids and times are TEXT, as
 -- elsewhere, the key, the session and the start are never NULL (every
 -- PreToolUse carries a session id, and its start is known: F16), and the
 -- flags are 0 or 1.
--- 7b.40 writes and reads it.
+-- Nothing writes or reads it: 7b.40, which would have, was dropped
+-- (Decision 37). It stays for a later attempt, which needs it, since
+-- dropping it later costs a migration.
 CREATE TABLE tool_call (
   agent_id    TEXT NOT NULL,
   session_id  TEXT NOT NULL,
