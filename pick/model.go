@@ -97,6 +97,9 @@ type Model struct {
 
 	sel     string // the selected row: an item's task id, or moreRow
 	showAll bool   // show items with no session and archived ones
+	// want is From's session when prefix + s found no row for it: the
+	// first list that has its row selects it, unless you moved first.
+	want string
 
 	filter, agentFilter  string
 	typing, typingAgents bool
@@ -142,6 +145,9 @@ func (m *Model) Restart() bool { return m.restart }
 func (m *Model) SetItems(items []view.Item) {
 	m.items = slices.DeleteFunc(slices.Clone(items), func(it view.Item) bool { return len(it.Repos) == 0 })
 	m.loaded = true
+	if id := m.idOf(m.want); id != "" {
+		m.sel, m.want = id, ""
+	}
 	m.fixSelection()
 }
 
@@ -221,12 +227,16 @@ func (m *Model) restartNow() tea.Cmd {
 }
 
 // reset puts a serving picker back to a fresh list, as prefix + s opens
-// it, from the rows it has: it asks wispd nothing.
+// it, from the rows it has: it asks wispd nothing. When From's session
+// has no row yet, the first row is selected and From is kept in want.
 func (m *Model) reset() {
 	m.moves++
-	m.sel, m.showAll = "", false
+	m.sel, m.showAll, m.want = "", false, ""
 	if m.opt.From != nil {
-		m.sel = m.idOf(m.opt.From()) // kept if it's a row, else the first row
+		from := m.opt.From()
+		if m.sel = m.idOf(from); m.sel == "" {
+			m.want = from
+		}
 	}
 	m.filter, m.agentFilter, m.typing, m.typingAgents = "", "", false, false
 	m.inAgents, m.agentSel, m.help, m.confirm, m.creating, m.toast = false, 0, false, nil, nil, ""
@@ -446,6 +456,7 @@ func (m *Model) move(d int) {
 	if i < 0 {
 		return
 	}
+	m.want = ""
 	for j := i + d; j >= 0 && j < len(rows); j += d {
 		if rows[j].header == "" {
 			m.sel = rows[j].id()
@@ -701,9 +712,10 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 	case "k", "up", "ctrl+p":
 		m.move(-1)
 	case "g", "home":
-		m.sel = ""
+		m.sel, m.want = "", ""
 		m.fixSelection()
 	case "G", "end":
+		m.want = ""
 		rows := m.rows()
 		for i := len(rows) - 1; i >= 0; i-- {
 			if rows[i].header == "" {
@@ -838,7 +850,7 @@ func (m *Model) nextWaiting() {
 		m.say("nothing is waiting on you")
 		return
 	}
-	m.sel, m.inAgents, m.agentSel = best.ID, false, 0
+	m.sel, m.want, m.inAgents, m.agentSel = best.ID, "", false, 0
 }
 
 // ago is a short age: now, 5m, 3h, 2d.

@@ -1196,6 +1196,30 @@ func TestOpeningThePickerAsksWispdNothing(t *testing.T) {
 	}
 }
 
+// prefix + s before a list has From's row (a picker that has just
+// restarted, or one opened while wispd is down) keeps From until a list
+// that has it arrives, and selects its row then. Moving first drops it.
+func TestOpeningThePickerBeforeItsRowArrivesSelectsItWhenItDoes(t *testing.T) {
+	m := New(Options{Serve: true, Actions: &fakeActions{}, Feed: make(chan Feed),
+		Now: func() time.Time { return now }, From: func() string { return "backend/waiting" }})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	press(m, "f12")
+
+	m.Update(Feed{List: &List{}}) // a list without it: still wanted
+	m.Update(Feed{List: &List{Items: sample()}})
+	if got := m.Selected(); got == nil || got.ID != "qid::task:backend/waiting" {
+		t.Fatalf("after the list with its row, %v is selected, want qid::task:backend/waiting", got)
+	}
+
+	press(m, "f12")
+	m.Update(Feed{List: &List{Items: sample()[:1]}}) // From's row is gone
+	press(m, "j")                                    // you moved: From is no longer wanted
+	m.Update(Feed{List: &List{Items: sample()}})
+	if got := m.Selected(); got == nil || got.ID == "qid::task:backend/waiting" {
+		t.Errorf("after moving, a list with From's row selected %v, want the row you moved to", got)
+	}
+}
+
 // The tick redraws ages on the picker's own clock, and asks for the next.
 func TestTheTickRedrawsAges(t *testing.T) {
 	clock := now
