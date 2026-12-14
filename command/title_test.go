@@ -155,7 +155,7 @@ func (s *sandbox) asUserIn(pane string, args ...string) (string, error) {
 	s.startWispd()
 	cmd := exec.Command(s.bin, args...)
 	cmd.Dir = s.home
-	cmd.Env = append(append([]string{}, s.env...), s.paneEnv(pane)...)
+	cmd.Env = append(append(append([]string{}, s.env...), forbidStoreFor(args)...), s.paneEnv(pane)...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

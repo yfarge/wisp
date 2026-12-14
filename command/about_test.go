@@ -114,3 +114,29 @@ func TestAnAgentCanSetOnlyItsOwnTasksOutcome(t *testing.T) {
 		t.Errorf("other's about = %q, want unchanged", got)
 	}
 }
+
+// wispd checks task/set-about as the caller, so an agent outside its
+// scope is refused there, with the policy's text and the usual exit,
+// whatever the command sent; the other task's line is left alone.
+func TestAboutFromAnAgentOutsideItsScopeIsRefusedByWispd(t *testing.T) {
+	s := newSandbox(t, agentShell)
+	s.repo("backend")
+	for _, n := range []string{"feat", "other"} {
+		if out, err := s.wisp(s.path("src/backend"), "add", n, "--no-attach"); err != nil {
+			t.Fatalf("wisp add %s: %v\n%s", n, err, out)
+		}
+	}
+	agent := s.pane("feat", "agent")
+	for _, args := range [][]string{{"about", "other", "Not mine"}, {"about", "other", "--clear"}} {
+		out, err := s.asAgentIn(agent, s.home, nil, args...)
+		if err == nil || err.Error() != "exit status 1" || !strings.Contains(out, "agents can't set another task's outcome line") || !strings.Contains(out, "ask the user") {
+			t.Errorf("an agent's wisp %v: err = %v, want a refusal by wispd\n%s", args, err, out)
+		}
+	}
+	if got := s.aboutOf("other"); got != "" {
+		t.Errorf("other's about = %q, want unchanged", got)
+	}
+	if got := s.events(eventlog.AboutSet, "other", ""); len(got) != 0 {
+		t.Errorf("about_set events = %+v, want none", got)
+	}
+}

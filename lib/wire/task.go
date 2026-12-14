@@ -65,6 +65,45 @@ type RenameTask struct {
 	Branch bool   `json:"branch,omitempty"`
 }
 
+// Said is what a command that runs no workflow answers: the lines to say,
+// each on its stream, the config's warnings first.
+type Said struct {
+	Lines []Line `json:"lines,omitempty"`
+}
+
+// PathAboutTask is wisp about: POST About, answered with Said.
+const PathAboutTask = "/v1/tasks/about"
+
+// About is POST PathAboutTask's body: the task (empty for the caller's
+// own), its outcome line, or Clear to take it away. The line is on one
+// line already.
+type About struct {
+	TaskRef
+	Text  string `json:"text,omitempty"`
+	Clear bool   `json:"clear,omitempty"`
+}
+
+// PathDoneTask is wisp done: POST Done, answered with Said.
+const PathDoneTask = "/v1/tasks/done"
+
+// Done is POST PathDoneTask's body: the task (empty for the caller's
+// own), why it is ready to remove, or Clear to take the mark away.
+type Done struct {
+	TaskRef
+	Reason string `json:"reason,omitempty"`
+	Clear  bool   `json:"clear,omitempty"`
+}
+
+// PathTitle is wisp title: POST Title, answered with Said.
+const PathTitle = "/v1/agents/title"
+
+// Title is POST PathTitle's body: the name for the conversation of the
+// agent in the caller's pane, on one line already. Which pane is the
+// caller's is wispd's to decide.
+type Title struct {
+	Name string `json:"name"`
+}
+
 // Task is a task as the reads show it: view.Item on the wire, with the same
 // fields and the same JSON names.
 type Task struct {

@@ -31,8 +31,8 @@ var commandClass = map[string]string{
 	"rename":  scopedInWispd,
 	"resume":  scoped, // --all is user only: it resumes every task
 	"setup":   scoped, // --run too, by the run's task
-	"about":   scoped,
-	"done":    scoped,
+	"about":   scopedInWispd,
+	"done":    scopedInWispd,
 	// wisp starts it, once it has checked the run, without an agent's
 	// variables; an agent may not run it itself.
 	"_run": userOnly,

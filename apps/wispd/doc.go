@@ -211,6 +211,18 @@
 // that has done nothing ends it at once; one that has waits its turn to be
 // undone. A run gives its turn back before its end goes to its watchers.
 //
+// wisp about, wisp done and wisp title run no workflow: each asks one
+// request and says the lines wispd answers (wire.Said), the config's
+// warnings first for about and done, which also say them before a
+// refusal (Error.Lines). POST /v1/tasks/about (wire.About) and POST
+// /v1/tasks/done (wire.Done) name the task in the body (the caller's own
+// when empty: its Wisp-Cwd folder, else its tmux session), read the
+// config for the request, check task/set-about or task/done as the
+// caller, and record the change and its event. POST /v1/agents/title
+// (wire.Title) asks the name of the conversation of the open agent in
+// the pane the edge decided is the caller's, from you or an agent; it
+// names no pane itself.
+//
 // Every task endpoint starts the same way (internal/api's startTask), its
 // command's Prepare the only difference. It gives the config's warnings
 // as its first lines, on stderr, then the lines its checks said, and on a
