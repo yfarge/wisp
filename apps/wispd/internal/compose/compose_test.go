@@ -140,7 +140,7 @@ func TestComposerLogsATmuxErrorOncePerChange(t *testing.T) {
 	}
 	defer st.Close()
 	var l logs
-	c := Composer(st, Config{}, l.logf)
+	c := Composer(st, NewShared(Config{}), l.logf)
 	for _, e := range []string{"a", "a", "b", "b", "a"} {
 		c.Report(errors.New(e))
 	}

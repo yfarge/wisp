@@ -648,8 +648,11 @@ func TestTwoAddsOfOneNewNameDontUndoEachOther(t *testing.T) {
 	}
 }
 
-// An add finishes deleting what a remove left in the trash: wispd starts
-// wisp _purge, detached at background priority, which logs to purge.log.
+// An add finishes deleting what a remove left in the trash: it pokes
+// wispd's purge chore, which runs wisp _purge as wispd's child at
+// background priority, and _purge logs to purge.log. The sandbox's wispd
+// runs no chore on a timer (WISP_TEST_CHORES=manual), so only the poke
+// purges here.
 func TestAnAddFinishesThePurgeARemoveLeft(t *testing.T) {
 	s := newSandbox(t, "")
 	src := s.repo("backend")

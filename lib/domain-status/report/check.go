@@ -88,7 +88,7 @@ func (c Check) panePids() map[int]string {
 // and each Claude's status is checked against Claude's own view (Agents),
 // unless that view is unusable (MissedClaude). A Claude wisp has heard
 // nothing from gets an agent, its conversation and its resume command
-// (LearnAgent). Then it prunes old status events.
+// (LearnAgent). It leaves old status events to wispd's history chore.
 func (c Check) Run(st *sqlite.Store, now time.Time) {
 	live := map[string]tmux.Pane{}
 	for _, p := range c.Panes {
@@ -231,7 +231,6 @@ func (c Check) Run(st *sqlite.Store, now time.Time) {
 			}
 		}
 	}
-	c.Logf.err("pruning events", status.PruneEvents(st, now))
 }
 
 // focused is Focused's sessions, none when it is nil.

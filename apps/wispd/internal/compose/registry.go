@@ -23,13 +23,14 @@ import (
 // config: wisp's path (Exe), which their windows and agents' lines run,
 // wispd's log, for bookkeeping that failed, Capturer, which saves the
 // running sessions' snapshots, reading and registering panes as wispd's
-// status chore does, and Watch, which watches each agent a workflow
-// resumed (Watcher).
+// status chore does, Watch, which watches each agent a workflow resumed
+// (Watcher), and Purge, which pokes wispd's purge chore after a remove.
 type Host struct {
 	Exe      string
 	Logf     func(format string, args ...any)
 	Capturer snapshot.Capturer
 	Watch    agent.Watcher
+	Purge    func()
 }
 
 // Watches are wispd's watches of the agents its workflows resumed, each
@@ -92,7 +93,7 @@ func (w *Watches) Stop() {
 func Workflows(st *sqlite.Store, cfg Config, h Host, extra ...run.Workflow) *run.Registry {
 	own := []run.Workflow{
 		add.Workflow(add.Deps{Store: st, Config: AddConfig(cfg), Exe: h.Exe, Logf: h.Logf, Watch: h.Watch}),
-		remove.Workflow(remove.Deps{Store: st, Config: RemoveConfig(cfg), Exe: h.Exe, Logf: h.Logf, Capturer: h.Capturer, Watch: h.Watch}),
+		remove.Workflow(remove.Deps{Store: st, Config: RemoveConfig(cfg), Exe: h.Exe, Logf: h.Logf, Capturer: h.Capturer, Watch: h.Watch, Purge: h.Purge}),
 		archive.Workflow(archive.Deps{Store: st, Capturer: h.Capturer}),
 		rename.Workflow(rename.Deps{Store: st, Config: RenameConfig(cfg), Logf: h.Logf}),
 		migrate.Workflow(migrate.Deps{Store: st, Config: MigrateConfig(cfg), Exe: h.Exe, Logf: h.Logf, Capturer: h.Capturer, Watch: h.Watch}),

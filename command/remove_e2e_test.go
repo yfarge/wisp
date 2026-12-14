@@ -1020,9 +1020,8 @@ func TestRemovingTheLastWorktreeRemovesTheTask(t *testing.T) {
 // snapshotted is the task sandbox with a snapshot taken, and ENG-1's id.
 func snapshotted(t *testing.T) (*sandbox, task.ID) {
 	s := taskSandbox(t, "")
-	if out, err := s.wisp(s.home, "snapshot"); err != nil {
-		t.Fatalf("wisp snapshot: %v\n%s", err, out)
-	}
+	// The snapshots wisp snapshot asks for, taken now.
+	s.chore("snapshot")
 	st := s.store()
 	defer st.Close()
 	tk, err := task.FindTask(st, "ENG-1")
@@ -1030,7 +1029,7 @@ func snapshotted(t *testing.T) (*sandbox, task.ID) {
 		t.Fatal(err)
 	}
 	if snap, err := snapshot.Get(st, tk.ID.Qid()); err != nil || snap == nil {
-		t.Fatalf("no snapshot after wisp snapshot: %v", err)
+		t.Fatalf("no snapshot after the snapshot chore: %v", err)
 	}
 	return s, tk.ID
 }

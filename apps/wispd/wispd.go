@@ -28,6 +28,7 @@ import (
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/notify"
 	statusreport "wisp/lib/domain-status/report"
+	"wisp/lib/domain-worktree/trash"
 	gwnotify "wisp/lib/gateway/notify"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -74,12 +75,19 @@ type Options struct {
 	// Consumers are the event consumers wispd runs, besides the note
 	// consumers (status/notify and desktop), which it runs when Notifier is
 	// set. DispatchEvery is how often the dispatcher passes when nothing
-	// wakes it (1 s). StatusEvery is how often the status chore checks the
-	// panes (5 s), NotifyEvery how often the notify chore asks for the
-	// notes due (250 ms), and EventsEvery how often the events chore prunes
-	// agent activity and the hook inbox (1 h); 0 turns a chore off, and the
-	// notify chore runs only with a Notifier. ManualChores turns every
-	// timer off, so the dispatcher passes only on a wake. DefaultOptions
+	// wakes it (1 s). The rest are its chores' periods (Decision 38,
+	// package chores): StatusEvery, the status chore's (5 s); NotifyEvery,
+	// the notify chore's (250 ms); EventsEvery, the events chore's, which
+	// prunes agent activity, the hook inbox and the ended tool calls (1 h);
+	// PurgeEvery, the purge chore's (1 h); BackupEvery, the daily backup's
+	// (1 h); HistoryEvery, the status history's (1 h); SweepEvery, the run
+	// sweep's (1 h); ConfigEvery, how often config.toml is looked at
+	// (2 s); and LogsEvery, wispd.log's rotation (a day). A chore whose
+	// period is 0 has no timer and doesn't run at the start; a poke still
+	// runs it (the purge after a remove, and the snapshots, which have no
+	// timer). The notify chore runs only with a Notifier. ManualChores
+	// turns every timer off, so the dispatcher passes only on a wake and a
+	// chore runs only when poked or through a test route. DefaultOptions
 	// sets ManualChores only in a test build run with
 	// WISP_TEST_CHORES=manual.
 	//
@@ -94,12 +102,20 @@ type Options struct {
 	StatusEvery   time.Duration
 	NotifyEvery   time.Duration
 	EventsEvery   time.Duration
+	PurgeEvery    time.Duration
+	BackupEvery   time.Duration
+	HistoryEvery  time.Duration
+	SweepEvery    time.Duration
+	ConfigEvery   time.Duration
+	LogsEvery     time.Duration
 	ManualChores  bool
 	ManualResume  bool
-	// StatusPass and NotifyPass are one pass of each chore; nil is the
-	// chore itself (package chores). Tests count them.
+	// StatusPass and NotifyPass are one pass of each chore, and Snapshot
+	// one capture of the running sessions; nil is the chore itself
+	// (package chores). Tests count them.
 	StatusPass func(context.Context)
 	NotifyPass func(context.Context)
+	Snapshot   func()
 	// FailedStartWait is how long Run waits, once it couldn't start and has
 	// logged why, before it returns. launchd starts wispd again as soon as
 	// it exits, so without the wait a damaged store or a bad config.toml
@@ -170,6 +186,12 @@ func DefaultOptions() (Options, error) {
 		StatusEvery:     chores.StatusEvery,
 		NotifyEvery:     chores.NotifyEvery,
 		EventsEvery:     chores.EventsEvery,
+		PurgeEvery:      chores.PurgeEvery,
+		BackupEvery:     chores.BackupEvery,
+		HistoryEvery:    chores.HistoryEvery,
+		SweepEvery:      chores.SweepEvery,
+		ConfigEvery:     chores.ConfigEvery,
+		LogsEvery:       chores.LogsEvery,
 		ManualChores:    manualChores(),
 		ManualResume:    manualResume(),
 		FailedStartWait: failedStartWait(),
@@ -304,10 +326,14 @@ func Run(ctx context.Context, opts Options) (err error) {
 			err = errors.Join(err, cerr)
 		}
 	}()
+	seen := chores.ConfigStamp(opts.ConfigPath) // before the read: a change during it is read again
 	cfg, err := compose.LoadConfig(opts.ConfigPath, opts.Home, opts.Logf)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", opts.ConfigPath, err)
 	}
+	// What the chores, the reads and the composer use: cfg, then each
+	// config.toml the config chore reads again that decodes (F12).
+	shared := compose.NewShared(cfg)
 	self, err := owner(opts.PID)
 	if err != nil {
 		return err
@@ -337,7 +363,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if opts.Apply == nil {
 		opts.Apply = func(ctx context.Context, envs []wire.HookEnvelope) error { return hooks.ApplyAll(ctx, applier, envs) }
 	}
-	d := &daemon{opts: opts, st: st, cfg: cfg, spool: sp, disp: disp}
+	d := &daemon{opts: opts, st: st, spool: sp, disp: disp}
 	began := time.Now()
 	d.drain(ctx)
 	opts.Logf("the start drain took %s", time.Since(began).Round(time.Millisecond))
@@ -381,8 +407,11 @@ func Run(ctx context.Context, opts Options) (err error) {
 	// the store closes: a restart forgets them.
 	watches := compose.NewWatches(ctx)
 	defer watches.Stop()
+	// A poke before the chores start, as a run resumed below makes, is
+	// kept for them.
+	pokes := &pokes{early: map[string]bool{}}
 	host := compose.Host{Exe: process.Self(), Logf: opts.Logf, Capturer: capturer,
-		Watch: watches.Watcher(st, process.Self(), opts.Logf)}
+		Watch: watches.Watcher(st, process.Self(), opts.Logf), Purge: func() { pokes.poke("purge") }}
 	runs := runner.New(runner.Deps{
 		Store: st,
 		Workflows: func(cfg compose.Config) *run.Registry {
@@ -418,10 +447,12 @@ func Run(ctx context.Context, opts Options) (err error) {
 			}
 		},
 	})
+	reload := &chores.Reload{Path: opts.ConfigPath, Seen: seen, Shared: shared, Logf: opts.Logf,
+		Read: func() (compose.Config, []string, error) { return compose.ReadConfig(opts.ConfigPath, opts.Home) }}
 	api.Register(srv, api.Deps{
 		Store:       st,
-		Config:      func() compose.Config { return cfg },
-		Composer:    compose.Composer(st, cfg, opts.Logf),
+		Config:      shared.Get,
+		Composer:    compose.Composer(st, shared, opts.Logf),
 		Now:         opts.Now,
 		Alive:       opts.Alive,
 		Session:     opts.Session,
@@ -438,11 +469,16 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Runner:      runs,
 		LoadConfig:  readConfig,
 		StartWithin: opts.StartWithin,
+		Purge:       func() { pokes.poke("purge") },
+		Snapshot:    func() { pokes.poke("snapshot") },
+		ConfigError: reload.Error,
 	})
 	statusPass, notifyPass := passes(opts, st, disp, chore, capturer)
-	// Only the consumers this wispd runs hold pruning back (F24).
-	eventsPass := (&chores.Events{Store: st, Now: opts.Now, Logf: opts.Logf, Consumers: disp.Names()}).Pass
-	registerTestRoutes(srv, disp, statusPass, notifyPass)
+	capture := opts.Snapshot
+	if capture == nil {
+		capture = func() { procs, _ := snapshot.Procs(); capturer.Capture(st, procs) } // none when ps fails
+	}
+	registerTestRoutes(srv, disp, statusPass, notifyPass, func(context.Context) { capture() })
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
 	var serveErr error
@@ -457,9 +493,9 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 	var background sync.WaitGroup // the dispatcher and the chores, stopped before the store closes
 	background.Go(func() { disp.RunEvery(serveCtx, every) })
-	for _, c := range timedChores(opts, statusPass, notifyPass, eventsPass) {
-		background.Go(func() { chores.Run(serveCtx, c.every, c.pass) })
-	}
+	sched := chores.Schedule(serveCtx, timed(opts, wispdChores(opts, st, shared, disp, statusPass, notifyPass, capture, reload)), opts.Now, opts.Logf)
+	pokes.start(sched)
+	background.Go(sched.Wait)
 	started = true
 	opts.Logf("wispd started: pid %d, build %s, socket %s", opts.PID, opts.Build, p.Socket)
 	if opts.Ready != nil {
@@ -499,26 +535,86 @@ func Run(ctx context.Context, opts Options) (err error) {
 	return err
 }
 
-// timedChore is a chore Run passes at its start and then every every.
-type timedChore struct {
-	every time.Duration
-	pass  func(context.Context)
+// wispdChores are wispd's chores (Decision 38): the status chore's pass
+// and the notify chore's (nil without a Notifier), the events chore,
+// which only the consumers this wispd runs hold back (F24), the purge,
+// the daily backup, the snapshots (capture), the status history, the run
+// sweep, the config's reload and wispd.log's rotation.
+func wispdChores(opts Options, st *sqlite.Store, shared *compose.Shared, disp *consumer.Dispatcher,
+	status, notes func(context.Context), capture func(), reload *chores.Reload) []chores.Chore {
+	pass := func(name string, every time.Duration, pass func(context.Context)) chores.Chore {
+		return chores.Chore{Name: name, Every: every, AtStart: true, Run: func(ctx context.Context) error { pass(ctx); return nil }}
+	}
+	cs := []chores.Chore{pass("status", chores.StatusEvery, status)}
+	if notes != nil {
+		cs = append(cs, pass("notify", chores.NotifyEvery, notes))
+	}
+	purge := &chores.Purge{
+		Dirs: func() []string {
+			cfg := shared.Get()
+			return trash.Dirs(cfg.Task.TasksDir, cfg.Worktree.OldRoot)
+		},
+		Command: func() []string { return trash.PurgeCommand(process.Self(), process.LookPath) },
+		Start:   process.RunChild,
+	}
+	return append(cs,
+		(&chores.Events{Store: st, Now: opts.Now, Logf: opts.Logf, Consumers: disp.Names()}).Chore(),
+		purge.Chore(),
+		(&chores.Backup{Store: st, Now: opts.Now, Logf: opts.Logf}).Chore(),
+		chores.Snapshot(capture),
+		(&chores.History{Store: st, Now: opts.Now}).Chore(),
+		(&chores.Sweep{Store: st, Now: opts.Now, Logf: opts.Logf}).Chore(),
+		reload.Chore(),
+		(&chores.Logs{Path: opts.Paths.Log}).Chore(),
+	)
 }
 
-// timedChores are the chores Run gives a timer: the status, notify and
-// events chores, each with its period, leaving out one whose period is 0
-// or that has no pass. With ManualChores, none.
-func timedChores(opts Options, status, notes, events func(context.Context)) []timedChore {
-	if opts.ManualChores {
-		return nil
+// timed gives each chore its period from opts (its name's Options field;
+// the snapshots have none): one whose period is 0 gets no timer and
+// doesn't run at the start, and with ManualChores none does. A poke
+// still runs it.
+func timed(opts Options, cs []chores.Chore) []chores.Chore {
+	every := map[string]time.Duration{
+		"status": opts.StatusEvery, "notify": opts.NotifyEvery, "events": opts.EventsEvery,
+		"purge": opts.PurgeEvery, "backup": opts.BackupEvery, "history": opts.HistoryEvery,
+		"sweep": opts.SweepEvery, "config": opts.ConfigEvery, "logs": opts.LogsEvery,
 	}
-	var out []timedChore
-	for _, c := range []timedChore{{opts.StatusEvery, status}, {opts.NotifyEvery, notes}, {opts.EventsEvery, events}} {
-		if c.every > 0 && c.pass != nil {
-			out = append(out, c)
+	out := make([]chores.Chore, len(cs))
+	for i, c := range cs {
+		c.Every = every[c.Name]
+		if c.Every <= 0 || opts.ManualChores {
+			c.Every, c.AtStart = 0, false
 		}
+		out[i] = c
 	}
 	return out
+}
+
+// pokes hands a poke to the chores once they run (start); one asked for
+// before is kept until then.
+type pokes struct {
+	mu    sync.Mutex
+	sched *chores.Scheduler
+	early map[string]bool
+}
+
+func (p *pokes) poke(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sched == nil {
+		p.early[name] = true
+		return
+	}
+	p.sched.Poke(name)
+}
+
+func (p *pokes) start(s *chores.Scheduler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sched = s
+	for name := range p.early {
+		s.Poke(name)
+	}
 }
 
 // place places disp's consumers, trying again every lockRetryEvery until
@@ -656,11 +752,10 @@ func ExitCode(err error) int {
 	}
 }
 
-// daemon is a running wispd: its store, its config and its timers.
+// daemon is a running wispd: its store, its spool and its dispatcher.
 type daemon struct {
 	opts  Options
 	st    *sqlite.Store
-	cfg   compose.Config
 	spool *spool.Spool
 	disp  *consumer.Dispatcher
 	// failing is each step's last error logged, so a lasting one is logged

@@ -249,37 +249,3 @@ func TestADesktopFailureIsLoggedOnceDroppedAndBlocksNothing(t *testing.T) {
 		t.Errorf("notes = %+v, want the next one posted", got)
 	}
 }
-
-// The status chore passes once at its start and then once per tick of its
-// timer, every 5 s in wispd: nothing else runs it.
-func TestTheStatusChoreRunsOncePerFiveSeconds(t *testing.T) {
-	if StatusEvery != 5*time.Second || NotifyEvery != 250*time.Millisecond {
-		t.Errorf("StatusEvery, NotifyEvery = %v, %v; want 5s, 250ms", StatusEvery, NotifyEvery)
-	}
-	tick := make(chan time.Time)
-	passed := make(chan struct{}, 10)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		RunOn(ctx, tick, func(context.Context) { passed <- struct{}{} })
-		close(done)
-	}()
-	wait := func(what string) {
-		t.Helper()
-		select {
-		case <-passed:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no pass %s", what)
-		}
-	}
-	wait("at the start")
-	for i := range 3 {
-		tick <- t0.Add(time.Duration(i+1) * StatusEvery)
-		wait(fmt.Sprintf("on tick %d", i+1))
-	}
-	cancel()
-	<-done
-	if n := len(passed); n != 0 {
-		t.Errorf("%d passes more than the ticks", n)
-	}
-}

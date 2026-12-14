@@ -61,8 +61,8 @@ var commandClass = map[string]string{
 	// It lists what wispd plans, and posts each answer's archive or remove
 	// to wispd, which checks it as the caller.
 	"prune": open,
-	// It only empties the trash a checked add or remove filled; add and
-	// remove start it, an agent's add as that agent.
+	// It only empties the trash a checked add or remove filled; wispd's
+	// purge chore runs it, at its start, hourly and after a remove.
 	"_purge": open,
 	// It writes only wisp's own fixed hooks and keys, again and again;
 	// refusing it would break tmux starting on a server started under

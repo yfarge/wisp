@@ -2,13 +2,10 @@ package command
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"wisp/config"
-	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-task/task"
@@ -19,7 +16,8 @@ import (
 // openStore opens wisp.db for a command, once wispd answers with this build
 // (daemon): wispd has migrated it, and openStore never does. When it's
 // damaged, the error holds the recovery steps. The first time, it imports
-// the old JSON records and moves them aside; once a day it writes a backup.
+// the old JSON records and moves them aside. wispd takes the daily backup
+// (its backup chore).
 func openStore() (*sqlite.Store, error) {
 	r, err := defaultReach()
 	if err != nil {
@@ -70,26 +68,10 @@ func (r reach) openStore(ctx context.Context) (*sqlite.Store, error) {
 			}
 		}
 	}
-	if _, err := st.Backup(time.Now()); err != nil {
-		fmt.Fprintf(os.Stderr, "wisp: warning: daily backup failed: %v\n", err)
-	}
 	return st, nil
 }
 
 func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
-}
-
-// openQuietly opens p's wisp.db without migrating, for the commands tmux
-// and Claude run many times a minute (quietStore). A database behind this
-// build kicks wispd without waiting (kickQuietly), so wispd migrates it;
-// the caller stops as it does on any error.
-func openQuietly(p client.Paths, kick func() error, now time.Time) (*sqlite.Store, error) {
-	st, err := sqlite.OpenCurrent(p.DB)
-	var behind *sqlite.BehindError
-	if errors.As(err, &behind) {
-		kickQuietly(p, kick, now)
-	}
-	return st, err
 }

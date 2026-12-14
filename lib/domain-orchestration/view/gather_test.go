@@ -705,3 +705,22 @@ func TestGatherRunsGitAtMostEightAtOnce(t *testing.T) {
 		t.Errorf("LastCommit has %d worktrees, want 20", len(f.LastCommit))
 	}
 }
+
+// A Following composer reads its tasks folder at each Gather: wispd's
+// follows config.toml (7b-5 F12), so a worktree's layout is read against
+// the tasks folder in force.
+func TestAFollowingComposerReadsItsTasksFolderAtEachGather(t *testing.T) {
+	sandboxServer(t)
+	g := newGatherFixture(t)
+	w := g.add(t, "feat", "backend", false)
+	dir := g.tasksDir
+	g.c = Following(g.st, func() string { return dir })
+	g.c.now = func() time.Time { return g.clock }
+	if g.gather(t).OldLayout[w.ID] {
+		t.Error("a worktree in the tasks folder reads as the old layout")
+	}
+	dir = t.TempDir()
+	if !g.gather(t).OldLayout[w.ID] {
+		t.Error("once the tasks folder moved, the worktree still reads as in it")
+	}
+}

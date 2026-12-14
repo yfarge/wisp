@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -276,26 +275,4 @@ func TestRunPrunesAgentActivityForTheConsumersItRuns(t *testing.T) {
 		}
 		return n == 0
 	})
-}
-
-// Each chore gets a timer of its own period, the events chore included;
-// one whose period is 0, or that has no pass, gets none, and
-// ManualChores gives none a timer.
-func TestEachChoreRunsOnItsOwnTimerUnlessManual(t *testing.T) {
-	pass := func(context.Context) {}
-	opts := Options{StatusEvery: 5 * time.Second, NotifyEvery: 0, EventsEvery: time.Hour}
-	var got []time.Duration
-	for _, c := range timedChores(opts, pass, pass, pass) {
-		got = append(got, c.every)
-	}
-	if want := []time.Duration{5 * time.Second, time.Hour}; !slices.Equal(got, want) {
-		t.Errorf("timers = %v, want %v", got, want)
-	}
-	if got := timedChores(opts, pass, nil, nil); len(got) != 1 {
-		t.Errorf("with no notify or events pass: %d timers, want the status chore's alone", len(got))
-	}
-	opts.ManualChores = true
-	if got := timedChores(opts, pass, pass, pass); len(got) != 0 {
-		t.Errorf("manual chores: %d timers, want none", len(got))
-	}
 }

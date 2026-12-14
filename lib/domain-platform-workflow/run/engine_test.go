@@ -849,27 +849,6 @@ func TestAnUnknownVersionParks(t *testing.T) {
 	}
 }
 
-func TestAnEndDeletesRunsEndedThirtyDaysAgo(t *testing.T) {
-	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
-		"a": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, nil }},
-	}})
-	old, recent := newRun(7, 0), newRun(8, 0)
-	old.State, old.EndedAt = Completed, at.Add(-31*24*time.Hour)
-	recent.State, recent.EndedAt = Failed, at.Add(-29*24*time.Hour)
-	insert(t, r.st, old, recent)
-	run := r.start("test", steps("a"))
-
-	if _, err := r.execute(run.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Get(r.st.DB, old.ID); errs.CodeOf(err) != errs.NotFound {
-		t.Errorf("the run ended 31 days ago: %v, want it gone", err)
-	}
-	if _, err := Get(r.st.DB, recent.ID); err != nil {
-		t.Errorf("the run ended 29 days ago: %v, want it kept", err)
-	}
-}
-
 // Interrupted is a running (or undoing) run with no live owner. A parked
 // run isn't, and an owner ps can't check counts as live.
 func TestInterrupted(t *testing.T) {
@@ -1106,5 +1085,23 @@ func TestEveryActivityGetsTheRunsInput(t *testing.T) {
 	in := `{"name":"X"}`
 	if want := []string{"probe a " + in, "do b " + in, "undo a " + in}; !reflect.DeepEqual(seen, want) {
 		t.Errorf("seen %q\nwant %q", seen, want)
+	}
+}
+
+// A run's end sweeps nothing: wispd's sweep chore deletes the runs that
+// ended over 30 days before, hourly (Sweep; 7b-5's chores).
+func TestARunsEndLeavesTheSweepToItsChore(t *testing.T) {
+	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{
+		"a": {Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, nil }},
+	}})
+	old := newRun(9, 0)
+	old.TaskID, old.State, old.EndedAt = qidtest.ID[qid.Task](9).Qid(), Completed, at.Add(-31*24*time.Hour)
+	insert(t, r.st, old)
+	run := r.start("test", steps("a"))
+	if got, err := r.execute(run.ID); err != nil || got.State != Completed {
+		t.Fatalf("Execute = %+v, %v; want completed", got, err)
+	}
+	if n := r.count(`SELECT COUNT(*) FROM workflow_run WHERE id = ?`, string(old.ID)); n != 1 {
+		t.Error("the end of a run swept a run that ended 31 days before")
 	}
 }

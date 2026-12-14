@@ -21,7 +21,6 @@ import (
 // TestOnlyWispdOpensTheStore, and so does one on it that no longer opens
 // the store.
 var storeCallers = map[string]string{
-	"command.RunSnapshot":         "7b.38",
 	"command.RunImport":           "7b.39",
 	"command.RunExplain":          "7b.39",
 	"command.linkEveryTaskSkills": "7b.39", // install-hooks
@@ -41,7 +40,7 @@ type storeFunc struct {
 // to it. It reads every non-test file outside apps/wispd, the sqlite
 // gateway and tools, test builds' files included. An opener is a function
 // that names sqlite.Open or sqlite.OpenCurrent, or another opener, and
-// gives a *sqlite.Store back, as openStore and quietStore do; a caller is
+// gives a *sqlite.Store back, as openStore does; a caller is
 // any other function that names one of them, and so opens the store
 // itself. Each caller must be on storeCallers, and each name there a
 // caller.

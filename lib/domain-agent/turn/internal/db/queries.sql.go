@@ -30,6 +30,21 @@ func (q *Queries) AddToInbox(ctx context.Context, arg AddToInboxParams) (int64, 
 	return result.RowsAffected()
 }
 
+const forgetCalls = `-- name: ForgetCalls :execrows
+DELETE FROM tool_call WHERE until IS NOT NULL AND until < CAST(?1 AS TEXT)
+`
+
+// The tool calls whose end, or whose timeout, came before `before`: until
+// is when a call stops counting as in flight. A call with no until (a
+// background call's, until SessionEnd) stays.
+func (q *Queries) ForgetCalls(ctx context.Context, before string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, forgetCalls, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const forgetInbox = `-- name: ForgetInbox :execrows
 DELETE FROM hook_inbox WHERE applied_at < ?1
 `

@@ -63,6 +63,14 @@ type Deps struct {
 	// Runner executes wispd's runs, and gives GET /v1/runs/{id}?watch
 	// their updates; nil answers a watch with an error.
 	Runner *runner.Runner
+	// Purge pokes wispd's purge chore, which runs wisp _purge, and
+	// Snapshot its snapshot chore, which captures the running sessions
+	// (POST /v1/snapshot). ConfigError is why config.toml, changed since
+	// wispd read it, doesn't decode, "" when it does: GET /v1/doctor
+	// reports it. Any may be nil.
+	Purge       func()
+	Snapshot    func()
+	ConfigError func() string
 }
 
 // wake is Wake, when there is one.
@@ -76,8 +84,9 @@ func (d Deps) wake() {
 // calling when a handler asks: the reads, GET /v1/tasks, /v1/tasks/{ref},
 // /v1/runs, /v1/runs/{id} (?watch streams it), /v1/doctor and /v1/queue;
 // POST /v1/runs/{id}/resume, cancel and abandon, /v1/tasks/add, /v1/agents,
-// /v1/agents/own and /v1/agents/title; and /v1/hooks/{harness} and /v1/router, which never ask. Health,
-// version and restart are the server's own, and don't pass the edge.
+// /v1/agents/own and /v1/agents/title; and /v1/hooks/{harness}, /v1/router
+// and /v1/snapshot, which never ask. Health, version and restart are the
+// server's own, and don't pass the edge.
 func Register(s *server.Server, d Deps) {
 	for pattern, h := range map[string]http.HandlerFunc{
 		http.MethodGet + " " + wire.PathTasks:                d.tasks,
@@ -91,6 +100,7 @@ func Register(s *server.Server, d Deps) {
 		http.MethodPost + " " + wire.PathTitle:               d.agentTitle,
 		http.MethodPost + " " + wire.PathHooks + "{harness}": d.hook,
 		http.MethodPost + " " + wire.PathRouter:              d.router,
+		http.MethodPost + " " + wire.PathSnapshot:            d.snapshot,
 	} {
 		s.Handle(pattern, edge(d, h))
 	}

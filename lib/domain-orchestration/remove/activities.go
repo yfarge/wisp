@@ -690,9 +690,9 @@ func folder() activity.Def {
 	}
 }
 
-// purge starts emptying the trash in the background (steps.Purge), when
-// it holds anything (trash.StartPurge). Best effort: the next remove
-// starts it again.
+// purge asks for the trash to be emptied in the background (steps.Purge),
+// when it holds anything (trash.StartPurge). Best effort: wispd's purge
+// chore also empties it hourly.
 func purge(s steps) activity.Def {
 	return activity.Def{
 		Kind:       activity.Unchecked,

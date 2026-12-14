@@ -345,16 +345,16 @@ func TestQueueListsNeedsYouFirstThenOldest(t *testing.T) {
 	}
 }
 
-func TestStatusEventsAreKept90Days(t *testing.T) {
+func TestStatusEventsAreKeptSevenDays(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, paneQid(t, "p1"), "%1", "@1")
 	now := time.Now()
 	f.set(t, paneQid(t, "p1"), Working, "")
-	if _, err := f.st.DB.Exec(`UPDATE status_history SET at = ?`, sqlite.Stamp(now.Add(-91*24*time.Hour))); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE status_history SET at = ?`, sqlite.Stamp(now.Add(-8*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 	f.set(t, paneQid(t, "p1"), Done, "")
-	if _, err := f.st.DB.Exec(`UPDATE status_history SET at = ? WHERE to_status = 'done'`, sqlite.Stamp(now.Add(-89*24*time.Hour))); err != nil {
+	if _, err := f.st.DB.Exec(`UPDATE status_history SET at = ? WHERE to_status = 'done'`, sqlite.Stamp(now.Add(-6*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -362,7 +362,7 @@ func TestStatusEventsAreKept90Days(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ev := f.events(t, paneQid(t, "p1")); len(ev) != 1 || ev[0].To != Done {
-		t.Errorf("events after prune = %+v, want only the one 89 days old", ev)
+		t.Errorf("events after prune = %+v, want only the one 6 days old", ev)
 	}
 }
 

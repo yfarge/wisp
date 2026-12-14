@@ -24,6 +24,32 @@ import (
 // config package decodes them.
 type Config = config.Sections
 
+// Shared is the config wispd's chores, its reads and its composer use:
+// the one it read as it started, then each config.toml its config chore
+// read again that decoded (F12). A command reads config.toml per request
+// instead (ReadConfig).
+type Shared struct {
+	mu  sync.RWMutex
+	cfg Config
+}
+
+// NewShared is a Shared holding cfg.
+func NewShared(cfg Config) *Shared { return &Shared{cfg: cfg} }
+
+// Get is the config in force.
+func (s *Shared) Get() Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg
+}
+
+// Set puts cfg in force.
+func (s *Shared) Set(cfg Config) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg = cfg
+}
+
 // LoadConfig reads config.toml at path, with home for ~, through the root
 // config package's decoder (ReadConfig). Its warnings go to logf, a line
 // each.
@@ -101,12 +127,13 @@ func refuseNewBesideBackups(path string) error {
 }
 
 // Composer is the composer wispd keeps for its life, so its caches last:
-// over st, with the tasks' folders in cfg's tasks folder. A tmux error
+// over st, with the tasks' folders in the tasks folder of cfg as it is in
+// force at each read. A tmux error
 // reads as nothing running, as it does for wisp list, and goes to logf
 // once for each change of its text: a lasting one isn't logged on every
 // read.
-func Composer(st *sqlite.Store, cfg Config, logf func(string, ...any)) *view.Composer {
-	c := view.New(st, cfg.Task.TasksDir)
+func Composer(st *sqlite.Store, cfg *Shared, logf func(string, ...any)) *view.Composer {
+	c := view.Following(st, func() string { return cfg.Get().Task.TasksDir })
 	var mu sync.Mutex
 	last := ""
 	c.Report = func(err error) {

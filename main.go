@@ -35,7 +35,8 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 }
 
 // background are the commands you don't type: Claude Code's and tmux's
-// hooks, the status line, and what wisp starts detached.
+// hooks, the status line, and what wisp and wispd start (wispd's purge
+// chore runs _purge).
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
 	"_purge": true,

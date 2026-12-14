@@ -17,7 +17,6 @@ import (
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/wire"
 )
 
@@ -204,15 +203,15 @@ func (d Deps) migrateUndo(w http.ResponseWriter, r *http.Request) {
 }
 
 // migrateTrash is POST /v1/migrate/trash: it moves the old trash's
-// entries into the trash (migrate.MoveOldTrash), and starts the purge
-// when any moved. A move that failed is a warning line.
+// entries into the trash (migrate.MoveOldTrash), and pokes wispd's purge
+// chore when any moved. A move that failed is a warning line.
 func (d Deps) migrateTrash(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if err := mayMigrate(ctx); err != nil {
 		d.reply(w, nil, err)
 		return
 	}
-	in, cfg, err := d.readRunCommand(r)
+	_, cfg, err := d.readRunCommand(r)
 	if err != nil {
 		d.reply(w, nil, err)
 		return
@@ -224,7 +223,7 @@ func (d Deps) migrateTrash(w http.ResponseWriter, r *http.Request) {
 		done.Lines = append(done.Lines, lineOn(fmt.Sprintf("wisp: warning: moving the old trash: %v", err), false))
 	}
 	if n > 0 {
-		d.startPurge(stdio.WithEnv(ctx, in.Env), trash.Dirs(mc.Task.TasksDir, mc.Worktree.OldRoot))
+		d.purge()
 	}
 	d.reply(w, done, nil)
 }

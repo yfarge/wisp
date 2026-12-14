@@ -1,7 +1,6 @@
 package command
 
 import (
-	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 	taskconfig "wisp/lib/domain-task/config"
 	worktreeconfig "wisp/lib/domain-worktree/config"
 	"wisp/lib/domain-worktree/trash"
-	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -46,19 +44,12 @@ func stateLog(name string) string {
 	return filepath.Join(filepath.Dir(sqlite.DefaultPath()), "logs", name)
 }
 
-// startPurge starts _purge, detached so it outlives this command and the
-// terminal, when the trash holds anything.
-func startPurge(tasks taskconfig.Section, worktrees worktreeconfig.Section) {
-	_ = trash.StartPurge(trashDirs(tasks, worktrees), func() error { // best effort; the next remove tries again
-		return process.SpawnDetached(context.Background(), trash.PurgeCommand(process.Self(), process.LookPath))
-	})
-}
-
 // RunPurge is the internal _purge: it empties the trash, logging to
 // purgeLog. If another purge is running, that one finishes the job.
-// Agents may run it: it only deletes what a checked add or remove put in
-// the trash, and add and remove start it, an agent's as that agent.
-// A purge that fails says why in its log, and fails quietly.
+// Only wispd runs it, as its purge chore's child at background priority
+// (7b-5 F10); agents may run it too: it only deletes what a checked add
+// or remove put in the trash. A purge that fails says why in its log, and
+// fails quietly.
 func RunPurge(args []string) error {
 	cfg, err := config.Load()
 	if err != nil {

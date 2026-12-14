@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
@@ -31,17 +30,6 @@ import (
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
-
-// quietStore opens wisp.db for the commands tmux and Claude run many times a
-// minute: no wait for wispd, no migration, no import, no backup, and no
-// output when it fails. A database behind this build kicks wispd.
-func quietStore() (*sqlite.Store, error) {
-	p, err := client.DefaultPaths()
-	if err != nil {
-		return nil, err
-	}
-	return openQuietly(p, detachedKick, time.Now())
-}
 
 const paneUsage = "usage: wisp pane status <working|needs_you|done|idle|none> [--reason r] [--agent name] [--pane %N]\n       wisp pane register [%N]\n       wisp pane seen [%N]\n       wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear"
 
@@ -637,15 +625,12 @@ func RunExplain(args []string) error {
 // `run-shell "wisp tmux-init"`. It sets up what status needs: pane ids for
 // windows and splits you add, focus tracking, the 5-second redraw, the
 // window icons, the queue on the right of the status bar, prefix + N, and
-// prefix + s for the picker.
+// prefix + s for the picker. It reads no config and starts no purge:
+// wispd's purge chore empties the trash a remove left (7b-5 F10).
 // It's safe to run again. Agents may run it: it sets only wisp's own fixed
 // hooks and keys, and refusing it would stop tmux setting up on a server
 // started under Claude Code.
 func RunTmuxInit(args []string) error {
-	if cfg, err := config.Load(); err == nil {
-		s := cfg.Sections()
-		startPurge(s.Task, s.Worktree) // finishes deletions a remove left unfinished
-	}
 	ws := shellQuote(process.Self())
 	option := func(name, value string) func() error {
 		return func() error { return tmux.SetGlobalOption(name, value) }

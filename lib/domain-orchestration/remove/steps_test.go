@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/domain-platform-policy/check"
 )
 
@@ -24,5 +25,19 @@ func TestEveryRemoveStepChecksThePolicy(t *testing.T) {
 		if err := step(); !errors.Is(err, check.ErrNoCaller) {
 			t.Errorf("%s with no caller = %v, want ErrNoCaller", name, err)
 		}
+	}
+}
+
+// The purge step asks wispd's purge chore for a run (Deps.Purge), which
+// runs wisp _purge as wispd's child, one at a time: it starts no process
+// of its own.
+func TestThePurgeStepPokesThePurgeChore(t *testing.T) {
+	poked := 0
+	s := Deps{Exe: "/nonexistent/wisp", Purge: func() { poked++ }}.steps()
+	if err := s.Purge(actor.With(context.Background(), actor.Actor{Kind: actor.User})); err != nil {
+		t.Fatal(err)
+	}
+	if poked != 1 {
+		t.Errorf("poked the purge chore %d times, want once", poked)
 	}
 }

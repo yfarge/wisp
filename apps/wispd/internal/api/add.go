@@ -5,10 +5,7 @@ import (
 	"net/http"
 
 	"wisp/apps/wispd/internal/compose"
-	"wisp/lib/common/stdio"
 	"wisp/lib/domain-orchestration/add"
-	"wisp/lib/domain-worktree/trash"
-	"wisp/lib/gateway/process"
 	"wisp/lib/wire"
 )
 
@@ -40,32 +37,25 @@ func (d Deps) taskRoutes() map[string]http.HandlerFunc {
 // command is (startTask), with add.Prepare's checks and plan, the lines it
 // said, and the session to attach to once the run completes. An add with
 // nothing to run is NoRun. An unfinished add of a new task of the same
-// name is the task's holder, met as any is. Each add also starts wisp
-// _purge first, finishing what a remove left in the trash (startPurge).
+// name is the task's holder, met as any is. Each add also pokes wispd's
+// purge chore first, which finishes what a remove left in the trash.
 func (d Deps) addTask(w http.ResponseWriter, r *http.Request) {
 	var in wire.AddTask
 	d.startTask(w, r, "add", &in, &in.RunCommand, func(ctx context.Context, cfg compose.Config, cwd string) (plan, error) {
 		acfg := compose.AddConfig(cfg)
-		d.startPurge(ctx, trash.Dirs(acfg.Task.TasksDir, acfg.Worktree.OldRoot))
+		d.purge()
 		p, err := add.Prepare(ctx, d.Store, acfg, add.Request{Name: in.Name, Base: in.Base, About: in.About,
 			Brief: in.Brief, BriefGiven: in.BriefGiven, Repos: in.Repos, NoAttach: in.NoAttach}, cwd)
 		return plan{Begin: p.Begin, Lines: linesOf(p.Lines), NoRun: p.NoRun, Attach: p.Attach}, err
 	})
 }
 
-// startPurge starts wisp _purge, detached and at background priority
-// (trash.PurgeCommand), with ctx's environment, the caller's, when a trash
-// holds anything (trash.StartPurge), as the CLI did: it outlives the
-// request and logs to purge.log, and another purge running finishes the
-// job. A purge that can't start is logged; the next add tries again.
-func (d Deps) startPurge(ctx context.Context, dirs []string) {
-	bg := stdio.WithEnv(context.Background(), stdio.Env(ctx))
-	err := trash.StartPurge(dirs, func() error {
-		lookPath := func(file string) (string, error) { return stdio.LookPath(bg, file) }
-		return process.SpawnDetached(bg, trash.PurgeCommand(process.Self(), lookPath))
-	})
-	if err != nil && d.Logf != nil {
-		d.Logf("wispd: starting the purge: %v", err)
+// purge pokes wispd's purge chore (Purge), which runs wisp _purge as
+// wispd's child when a trash holds anything: it outlives the request,
+// logs to purge.log, and one runs at a time.
+func (d Deps) purge() {
+	if d.Purge != nil {
+		d.Purge()
 	}
 }
 

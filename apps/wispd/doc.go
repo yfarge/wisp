@@ -23,20 +23,38 @@
 // chores); a Deliver gets its consumer's timeout, so one that hangs holds
 // up neither the others nor a stop.
 //
-// Its chores (internal/chores) run on their own timers: the status check
-// every 5 s (report.Check, the snapshots, forgetting the resume command of
-// an agent that exited), which reads tmux, ps and `claude agents --json`
-// with no transaction open, and logs a listing the check can't use
-// (report.Check.MissedClaude) once while it lasts; the notify chore every 250 ms, which records
-// notification.requested for the notes due (notify.Deliver); and the
-// events chore at start and hourly, which deletes the agent activity
+// Its chores (internal/chores, Decision 38) run on one scheduler, each on
+// its own timer and one run at a time, logging an error once while it
+// lasts: the status check every 5 s (report.Check, the snapshots,
+// forgetting the resume command of an agent that exited), which reads
+// tmux, ps and `claude agents --json` with no transaction open, and logs
+// a listing the check can't use (report.Check.MissedClaude) once while it
+// lasts; the notify chore every 250 ms, which records
+// notification.requested for the notes due (notify.Deliver); the events
+// chore at start and hourly, which deletes the agent activity
 // (status.changed, turn.started, turn.ended, notification.requested) more
 // than a week old that every consumer wispd runs has passed, never the
-// newest event, and the hook inbox's ids more than a week old. In a
-// test build, WISP_TEST_CHORES=manual turns the dispatcher's and the
-// chores' timers off, and POST /v1/test/chores/status and
-// /v1/test/chores/notify run a chore once; a production build ignores
-// WISP_TEST_CHORES and serves neither route.
+// newest event, the hook inbox's ids more than a week old, and the tool
+// calls that ended or timed out more than a day ago; the purge at start,
+// hourly and when a remove, an add or a migrate pokes it, which runs wisp
+// _purge as wispd's child at background priority and waits for it; the
+// daily backup at start and hourly, which takes backups/wisp-<date>.db
+// once a day and keeps seven; the snapshots, 500 ms after the last POST
+// /v1/snapshot (wisp snapshot, from tmux's hooks); the status history at
+// start and hourly, which keeps seven days; the run sweep at start and
+// hourly, which deletes the runs that ended more than 30 days ago; the
+// config reload, which looks at config.toml every 2 s and, when its inode
+// or modification time changed, reads it again: what decodes is the
+// config wispd's reads, composer and chores use from then on, and what
+// doesn't keeps the previous one, is logged once and GET /v1/doctor shows
+// it; and wispd.log's rotation at start and daily, which copies a log past
+// 10 MB to wispd.log.1 and truncates it, so launchd's open file stays the
+// log. A poke before the scheduler starts, as a resumed remove makes, is
+// kept for it. In a test build, WISP_TEST_CHORES=manual turns the
+// dispatcher's and the chores' timers off (a poke still runs a chore), and
+// POST /v1/test/chores/status, /v1/test/chores/notify and
+// /v1/test/chores/snapshot run a chore once; a production build ignores
+// WISP_TEST_CHORES and serves none of them.
 //
 // It serves reads (internal/api): GET /v1/tasks, every task's item as
 // view.Assemble gives it; GET /v1/tasks/{ref}, the task a command's
@@ -48,7 +66,8 @@
 // on you, which `wisp status-line` prints and `wisp jump` goes to; and GET
 // /v1/doctor, which `wisp doctor`
 // prints: wispd's version, the schema it runs, the parked and interrupted
-// runs, and the failing event consumers. A failure answers as wire.Error with
+// runs, the failing event consumers, and a config.toml that no longer
+// decodes. A failure answers as wire.Error with
 // its errs code, and a read that finds the database damaged gives the
 // recovery steps. A tmux error while reading is logged once for each
 // change of its text.
@@ -170,9 +189,8 @@
 // environment.
 //
 // POST /v1/tasks/add is wisp add (wire.AddTask): with the config loaded
-// for the request, it starts wisp _purge, detached at background
-// priority with the request's environment, when a trash holds anything,
-// then checks and plans the add as the caller, in the folder the Wisp-Cwd
+// for the request, it pokes the purge chore, which finishes what a remove
+// left in the trash, then checks and plans the add as the caller, in the folder the Wisp-Cwd
 // header names, its git reads with the request's environment
 // (add.Prepare), and starts the run with that environment. It answers
 // wire.Started: the run to watch, the lines to say first, each with its
@@ -225,7 +243,7 @@
 // its own, and wisp migrate, once it ends, asks for the task again. The
 // move of the caller's own task answers InOwnSession, with the line that
 // says the migrate goes on in wispd last. POST /v1/migrate/trash moves
-// the old trash into the trash, and starts wisp _purge when any moved.
+// the old trash into the trash, and pokes the purge chore when any moved.
 // wispd executes one migrate run at a time (run.Workflow.OneAtATime): a
 // start or resume that waits its turn answers Queued, with the line
 // `wisp: waiting for wisp migrate`, and a cancel of a run still waiting

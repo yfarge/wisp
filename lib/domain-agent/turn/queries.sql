@@ -15,4 +15,10 @@ ON CONFLICT (id) DO NOTHING;
 -- name: ForgetInbox :execrows
 DELETE FROM hook_inbox WHERE applied_at < sqlc.arg(before);
 
+-- The tool calls whose end, or whose timeout, came before `before`: until
+-- is when a call stops counting as in flight. A call with no until (a
+-- background call's, until SessionEnd) stays.
+-- name: ForgetCalls :execrows
+DELETE FROM tool_call WHERE until IS NOT NULL AND until < CAST(sqlc.arg(before) AS TEXT);
+
 -- Regenerate: mise exec sqlc@1.31.1 -- sqlc generate (see README, SQL and sqlc)

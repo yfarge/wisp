@@ -49,9 +49,12 @@ const (
 	SourceSetup = "setup" // the setup window
 )
 
-// Retention is how long status events are kept: long enough for the
-// metrics to look back a quarter.
-const Retention = 90 * 24 * time.Hour
+// Retention is how long status events are kept, seven days: wispd's
+// history chore deletes older ones hourly (PruneEvents), and wisp explain
+// shows what is left. It also bounds LastUsed (7b-5 F13): two panes
+// recorded with one conversation, both idle for a week, both read as
+// never used, and the first wins the conversation (agent.Dedupe).
+const Retention = 7 * 24 * time.Hour
 
 // Pane is a pane's row.
 type Pane struct {

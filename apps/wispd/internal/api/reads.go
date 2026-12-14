@@ -173,7 +173,8 @@ func (d Deps) watch(w http.ResponseWriter, r *http.Request, id run.ID) {
 }
 
 // doctor is GET /v1/doctor: wispd's version and schema, its parked runs
-// and its interrupted ones, and the event consumers that are failing.
+// and its interrupted ones, the event consumers that are failing, and
+// why config.toml doesn't decode, when it doesn't.
 func (d Deps) doctor(w http.ResponseWriter, r *http.Request) {
 	rs, err := run.List(d.Store.DB, false)
 	if err != nil {
@@ -192,6 +193,11 @@ func (d Deps) doctor(w http.ResponseWriter, r *http.Request) {
 	if d.Failing != nil {
 		for _, f := range d.Failing() {
 			out.Consumers = append(out.Consumers, wire.Consumer{Name: f.Consumer, FailingSince: f.Since, Error: f.Error})
+		}
+	}
+	if d.ConfigError != nil {
+		if e := d.ConfigError(); e != "" {
+			out.Config = &wire.ConfigError{Error: e}
 		}
 	}
 	d.reply(w, out, nil)

@@ -17,9 +17,8 @@ import (
 // folder with the task's folder.
 func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 	s := taskSandbox(t, "")
-	if out, err := s.wisp(s.home, "snapshot"); err != nil {
-		t.Fatalf("wisp snapshot: %v\n%s", err, out)
-	}
+	// The snapshots wisp snapshot asks for, taken now.
+	s.chore("snapshot")
 	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}

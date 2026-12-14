@@ -1,6 +1,9 @@
 package command
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"os"
 	"strconv"
 
@@ -21,13 +24,6 @@ func processes() []snapshot.Proc {
 	return procs
 }
 
-// captureSnapshots saves each running wisp session's snapshot when it
-// changed, and marks stopped the sessions this tmux server lost
-// (snapshot.Capturer), reading the pane tags as the CLI does.
-func captureSnapshots(st *sqlite.Store, procs []snapshot.Proc) {
-	cliCapturer(st).Capture(st, procs)
-}
-
 // cliCapturer is snapshot's Capturer over st, reading the pane tags as
 // the CLI does.
 func cliCapturer(st *sqlite.Store) snapshot.Capturer {
@@ -42,16 +38,34 @@ func cliCapturer(st *sqlite.Store) snapshot.Capturer {
 }
 
 // RunSnapshot is `wisp snapshot`, which tmux hooks run when windows and
-// panes come, go or are renamed. Agents may run it: it only records what
-// tmux shows. Stage 7's caller check scopes it.
+// panes come, go or are renamed. It asks wispd for the snapshots (POST
+// /v1/snapshot), within the hook budget, and opens no store: wispd's
+// snapshot chore captures every running session once the asks stop for
+// 500 ms. When wispd doesn't answer, it kicks wispd and drops the ask:
+// wispd's status chore captures the sessions every 5 s (7b-5 F27).
+// Agents may run it: a capture records only what tmux shows.
 func RunSnapshot(args []string) error {
-	st, err := quietStore()
+	r, err := defaultHookReach()
 	if err != nil {
+		logErr("wisp snapshot", err)
 		return nil // a background command: it has no one to tell
 	}
-	defer st.Close()
-	captureSnapshots(st, processes())
+	askSnapshot(r)
 	return nil
+}
+
+// askSnapshot posts the ask for the snapshots through r. A refusal is
+// logged; a miss kicks wispd (kickQuietly).
+func askSnapshot(r hookReach) {
+	err := r.clientAs("hook").Do(context.Background(), r.budget, http.MethodPost, wire.PathSnapshot, wire.Snapshot{}, nil)
+	var refused *wire.Error
+	switch {
+	case err == nil:
+	case errors.As(err, &refused):
+		logErr("wisp snapshot", err)
+	default:
+		kickQuietly(r.paths, r.kick, r.now())
+	}
 }
 
 const setResumeUsage = "usage: wisp pane set-resume [--pid <owner>] [--cwd <dir>] -- <command…>\n       wisp pane set-resume --clear"

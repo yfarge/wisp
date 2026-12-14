@@ -12,8 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-
-	"wisp/lib/common/stdio"
+	"time"
 )
 
 // TableWithArgs is every process's pid, parent pid, state and arguments.
@@ -171,27 +170,24 @@ func Exec(argv, env []string) error {
 	return nil
 }
 
-// detachedCmd is argv in a session of its own, so it survives the
-// terminal closing.
-func detachedCmd(argv []string) *exec.Cmd {
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd
-}
+// childStopWait is how long RunChild waits for a child it asked to stop
+// before it kills it.
+const childStopWait = 2 * time.Second
 
-// SpawnDetached starts argv in a session of its own and lets it go: wisp
-// doesn't wait for it. It starts with the environment of ctx's run
-// (stdio.Env: in wispd its caller's, else wisp's own), and argv[0] is found
-// on that environment's PATH.
-func SpawnDetached(ctx context.Context, argv []string) error {
-	cmd := detachedCmd(argv)
-	path, err := stdio.LookPath(ctx, argv[0])
-	if err != nil {
-		return err
+// RunChild runs argv as this process's child, with its environment, and
+// waits for it to exit; argv[0] is found on PATH. Once ctx ends it sends
+// the child SIGTERM, then SIGKILL childStopWait after. Its output is
+// dropped: a child that logs writes its own log. A child that fails is
+// its exit status.
+func RunChild(ctx context.Context, argv []string) error {
+	if len(argv) == 0 {
+		return errors.New("run: no command")
 	}
-	cmd.Path, cmd.Env = path, stdio.Env(ctx)
-	if err := cmd.Start(); err != nil {
-		return err
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = childStopWait
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
 	}
-	return cmd.Process.Release() // only errors if already released; the child runs on
+	return nil
 }

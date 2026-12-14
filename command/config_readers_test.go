@@ -24,7 +24,6 @@ import (
 var rootConfigReaders = []string{
 	"loadConfig",
 	"runInstallHooks",
-	"RunTmuxInit",
 	// 7b-5:
 	"RunPurge",
 	"openStore",
