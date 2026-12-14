@@ -635,8 +635,10 @@ func TestTheLogSaysTheNextWispdFinishesAReleasedRun(t *testing.T) {
 func TestAWatchAfterTheRunEndedGetsItsLinesAndEnd(t *testing.T) {
 	g := newRig(t, testSteps(t, newGates(), nil))
 	id := g.start(begin(1))
-	for g.r.Runs(id) {
-		time.Sleep(time.Millisecond)
+	for deadline := time.Now().Add(wait); g.r.Runs(id); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the run never ended")
+		}
 	}
 	us := all(t, g.watch(id))
 	if want := []string{"err: wisp: at 1:one", "out: did 1:one", "err: wisp: at 1:two", "out: did 1:two"}; !slices.Equal(lines(us), want) {
