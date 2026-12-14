@@ -109,8 +109,10 @@ func TestMoveStatePointsSetupRunsAtTheMovedLogsAndKeepsOtherFiles(t *testing.T) 
 		VALUES (?, ?, 'r', 'backend', 'a', '/wt/a', 'now')`, moveWorktreeID, qid.Qid(moveWorktreeID).DisplayID()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES (?, 'now', ?), (?, 'now', '/elsewhere/x.log')`,
-		moveWorktreeID, filepath.Join(old, "logs", "setup.log"), moveWorktreeID); err != nil {
+	one, two := qidtest.ID[qid.SetupRun](1), qidtest.ID[qid.SetupRun](2)
+	if _, err := st.DB.Exec(`INSERT INTO setup_run (id, display_id, seq, worktree_id, started_at, log_path)
+		VALUES (?, ?, 1, ?, 'now', ?), (?, ?, 2, ?, 'now', '/elsewhere/x.log')`,
+		one, one.DisplayID(), moveWorktreeID, filepath.Join(old, "logs", "setup.log"), two, two.DisplayID(), moveWorktreeID); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -126,7 +128,7 @@ func TestMoveStatePointsSetupRunsAtTheMovedLogsAndKeepsOtherFiles(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer st.Close()
-	rows, err := st.DB.Query("SELECT log_path FROM setup_run ORDER BY id")
+	rows, err := st.DB.Query("SELECT log_path FROM setup_run ORDER BY seq")
 	if err != nil {
 		t.Fatal(err)
 	}

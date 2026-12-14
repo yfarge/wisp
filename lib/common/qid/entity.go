@@ -14,6 +14,7 @@ type Pane struct{}
 type Agent struct{}
 type Run struct{}   // a workflow run
 type Event struct{} // an event in the log
+type SetupRun struct{}
 
 func (Task) Name() string     { return "task" }
 func (Worktree) Name() string { return "worktree" }
@@ -21,6 +22,7 @@ func (Pane) Name() string     { return "pane" }
 func (Agent) Name() string    { return "agent" }
 func (Run) Name() string      { return "run" }
 func (Event) Name() string    { return "event" }
+func (SetupRun) Name() string { return "setup_run" }
 
 // Of is a qid of entity E.
 type Of[E Entity] string

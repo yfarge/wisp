@@ -31,3 +31,16 @@ func TestEventQid(t *testing.T) {
 		t.Errorf("ParseOf[Event](%q): %v", id, err)
 	}
 }
+
+func TestSetupRunQid(t *testing.T) {
+	id := NewOf[SetupRun](time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC))
+	if !strings.HasPrefix(string(id), "qid::setup_run:") {
+		t.Errorf("NewOf[SetupRun] = %q, want qid::setup_run:…", id)
+	}
+	if _, err := ParseOf[SetupRun](string(id)); err != nil {
+		t.Errorf("ParseOf[SetupRun](%q): %v", id, err)
+	}
+	if _, err := ParseOf[Run](string(id)); err == nil {
+		t.Errorf("ParseOf[Run](%q) took a setup run id", id)
+	}
+}

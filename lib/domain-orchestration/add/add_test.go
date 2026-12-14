@@ -25,6 +25,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/skills"
 	"wisp/lib/domain-task/subtasks"
@@ -119,10 +120,10 @@ func (f *fakes) steps() steps {
 			}
 			return nil
 		},
-		OpenSession: func(ctx context.Context, in Input, setupRuns map[string]int64, _ io.Writer) error {
+		OpenSession: func(ctx context.Context, in Input, setupRuns map[string]runs.ID, _ io.Writer) error {
 			repos := slices.Sorted(func(yield func(string) bool) {
 				for r, id := range setupRuns {
-					if !yield(fmt.Sprintf("%s=%t", r, id != 0)) {
+					if !yield(fmt.Sprintf("%s=%t", r, id != "")) {
 						return
 					}
 				}
@@ -149,7 +150,7 @@ func (f *fakes) steps() steps {
 			}
 			return nil
 		},
-		OpenRepoWindows: func(ctx context.Context, in Input, repo string, setupRun int64) error {
+		OpenRepoWindows: func(ctx context.Context, in Input, repo string, setupRun runs.ID) error {
 			if err := f.call(ctx, "open %s windows in %s", repo, in.Name); err != nil {
 				return err
 			}
@@ -194,8 +195,8 @@ func (f *fakes) steps() steps {
 			}
 			return true, nil
 		},
-		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun int64) error {
-			return f.call(ctx, "open %s's setup window, run set %t", repo, setupRun != 0)
+		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun runs.ID) error {
+			return f.call(ctx, "open %s's setup window, run set %t", repo, setupRun != "")
 		},
 		InTx: func(ctx context.Context, taskID task.ID, fn func(tx sqlite.Tx) error) error {
 			if err := check.Check(ctx, "task", "add-repo", check.Facts{Task: string(taskID)}); err != nil {

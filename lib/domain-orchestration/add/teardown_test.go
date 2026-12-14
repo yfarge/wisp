@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-platform-workflow/run"
 	repoconfig "wisp/lib/domain-repo/config"
 	"wisp/lib/domain-session/pane"
@@ -174,7 +176,7 @@ func TestAddsUndoSkipsTeardownWhenSetupHadntStarted(t *testing.T) {
 // DeleteRun) finds nothing to tear down: the run is undone already.
 func TestAddsUndoFindsASetupRunGoneUndoneAlready(t *testing.T) {
 	r := newRig(t)
-	started, err := Deps{Store: r.st, Exe: "/bin/wisp"}.steps().SetupStarted(context.Background(), 999)
+	started, err := Deps{Store: r.st, Exe: "/bin/wisp"}.steps().SetupStarted(context.Background(), qidtest.ID[qid.SetupRun](999))
 	if err != nil || started {
 		t.Errorf("SetupStarted of a run that is gone = %v, %v; want false, nil", started, err)
 	}

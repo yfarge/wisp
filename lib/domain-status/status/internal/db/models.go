@@ -10,7 +10,7 @@ import (
 
 type Status struct {
 	AgentID    sql.NullString
-	SetupRunID sql.NullInt64
+	SetupRunID sql.NullString
 	Status     string
 	Reason     sql.NullString
 	Since      string
@@ -20,7 +20,7 @@ type Status struct {
 type StatusHistory struct {
 	ID         int64
 	AgentID    sql.NullString
-	SetupRunID sql.NullInt64
+	SetupRunID sql.NullString
 	PaneID     sql.NullString
 	Task       sql.NullString
 	At         string

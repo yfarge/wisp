@@ -12,6 +12,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -331,6 +332,35 @@ func TestSetupRejectsArgumentsWithAUsageError(t *testing.T) {
 	const want = "usage: wisp setup [<task>[/<repo>]]"
 	usageErr(t, RunSetup([]string{"--bogus"}), want)
 	usageErr(t, RunSetup([]string{"--run", "x", "y"}), want)
+}
+
+// The setup window's process names its run by qid; a person may name it by
+// its display id. Either names the run, which must be the worktree's.
+func TestSetupRunNamesItsRunByQidOrDisplayID(t *testing.T) {
+	home := isolatedState(t)
+	t.Setenv("AI_AGENT", "")
+	recordTaskOf(t, home, "P", "backend", "frontend")
+	st, err := sqlite.Open(sqlite.DefaultPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := lookupWorktree(st, cfg.Task, "P/backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := setupruns.Begin(st, setupTarget(w))
+	st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "setup run " + id.DisplayID() + " isn't P/frontend's"
+	for _, ref := range []string{string(id), id.DisplayID()} {
+		codeErr(t, RunSetup([]string{"--run", ref, "P/frontend"}), errs.Usage, want)
+	}
 }
 
 func TestSetupWaitForATaskOfTwoIsUsage(t *testing.T) {

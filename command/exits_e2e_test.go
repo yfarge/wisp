@@ -156,11 +156,11 @@ var exitCases = []exitCase{
 	{name: "not found: run", args: []string{"workflow", "show", "nosuch"}},
 	{name: "refused: workflow abandon", env: asAgent(nil), args: []string{"workflow", "cancel", "--abandon", "x"}},
 	// The fixture configures no setup, so no setup run exists. With a
-	// second home whose config has one, wisp setup starts run 1 for
+	// second home whose config has one, wisp setup starts a run for
 	// P/backend in its setup window; a setup window for P/frontend then
 	// can't run it. These come last: the window runs on after its case.
 	{name: "setup: start a run", env: setupHomeEnv, prep: setupHome, args: []string{"setup", "P/backend"}},
-	{name: "usage: another worktree's setup run", args: []string{"setup", "--run", "1", "P/frontend"}},
+	{name: "usage: another worktree's setup run", prep: latestSetupRun("P", "backend"), args: []string{"setup", "--run", "$SETUP_RUN", "P/frontend"}},
 	// A task's unfinished run holds it (Decisions 14, 22 and 29). Each case
 	// makes a task of its own, with backend, for its run, and comes after
 	// the rest, which its task and run would change. The busy run's owner
@@ -196,6 +196,23 @@ func setupHome(s *sandbox) {
 }
 
 var setupHomeEnv = []string{"HOME=$HOME/setuphome"}
+
+// latestSetupRun is a prep that makes $SETUP_RUN the newest setup run of
+// the task's worktree of repo. Its qid and display id are new in each
+// test, so the case's output shows the display id as <display id>.
+func latestSetupRun(taskName, repo string) func(s *sandbox) {
+	return func(s *sandbox) {
+		s.t.Helper()
+		st := s.store()
+		defer st.Close()
+		if err := st.DB.QueryRow(`SELECT r.id, r.display_id FROM setup_run r
+			JOIN task_member m ON m.worktree_id = r.worktree_id JOIN task t ON t.id = m.task_id
+			JOIN worktree w ON w.id = r.worktree_id
+			WHERE t.name = ? AND w.repo_name = ? ORDER BY r.seq DESC LIMIT 1`, taskName, repo).Scan(&s.setupRun, &s.setupRunDisplay); err != nil {
+			s.t.Fatalf("%s/%s's latest setup run: %v", taskName, repo, err)
+		}
+	}
+}
 
 // exitSandbox is a sandbox with repos backend and frontend, and a running
 // task P with a worktree of each.
@@ -268,6 +285,9 @@ func (s *sandbox) runExitCase(c exitCase) string {
 		out := make([]string, len(words))
 		for i, w := range words {
 			out[i] = strings.ReplaceAll(w, "$HOME", s.home)
+			if s.setupRun != "" {
+				out[i] = strings.ReplaceAll(out[i], "$SETUP_RUN", s.setupRun)
+			}
 		}
 		return out
 	}
@@ -309,8 +329,9 @@ func (s *sandbox) caseText(name, command string, code int, stdout, stderr string
 // normalise replaces what differs between runs and machines: the
 // sandbox's home (as /private/tmp/… and /tmp/… on macOS) becomes $HOME,
 // the binary's path $WISP, the tmux socket's name $SOCK, and this test's
-// pid, as a run's owner, $PID. Longest first,
-// so one never eats part of another.
+// pid, as a run's owner, $PID, and the setup run a case's prep named
+// (setupRun) <display id>. Longest first, so one never eats part of
+// another.
 func (s *sandbox) normalise(text string) string {
 	pairs := [][2]string{
 		{s.home, "$HOME"},
@@ -320,6 +341,9 @@ func (s *sandbox) normalise(text string) string {
 		{s.sock, "$SOCK"},
 		// A run this test owns names it: conflict: a busy task.
 		{fmt.Sprintf("(pid %d)", os.Getpid()), "(pid $PID)"},
+	}
+	if s.setupRunDisplay != "" {
+		pairs = append(pairs, [2]string{s.setupRunDisplay, "<display id>"})
 	}
 	slices.SortStableFunc(pairs, func(a, b [2]string) int { return len(b[0]) - len(a[0]) })
 	for _, p := range pairs {

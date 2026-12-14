@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-events/log"
@@ -49,7 +50,7 @@ func handle(_ context.Context, tx sqlite.Tx, e log.Envelope) error {
 	if err := json.Unmarshal(e.Payload, &c); err != nil {
 		return fmt.Errorf("event %s's change: %w", e.ID, err)
 	}
-	o := owner{agentID: c.AgentID, runID: c.SetupRunID}
+	o := owner{agentID: c.AgentID, runID: c.SetupRun}
 	if !c.Notify || !Owed(c.To) || o == (owner{}) {
 		return nil
 	}
@@ -60,7 +61,7 @@ func handle(_ context.Context, tx sqlite.Tx, e log.Envelope) error {
 // paneID, unless o's pending row has a newer since.
 func schedule(tx sqlite.Tx, o owner, paneID pane.ID, since time.Time) error {
 	q := db.New(tx)
-	if o.runID != 0 {
+	if o.runID != "" {
 		return q.ScheduleForRun(background, runParams(o.runID, paneID, since))
 	}
 	return q.ScheduleForAgent(background, agentParams(o.agentID, paneID, since))
@@ -173,16 +174,17 @@ func Mood(s status.Status, reason string) string {
 // Owed reports whether a status is one you're notified of.
 func Owed(s status.Status) bool { return s == status.NeedsYou || s == status.Done }
 
-// owner is whose status a pending row is: an agent's or a setup run's.
+// owner is whose status a pending row is: an agent's or a setup run's,
+// domain-setup's run id held as a plain qid.
 type owner struct {
 	agentID agent.ID
-	runID   int64
+	runID   qid.Qid
 }
 
 // ownerOf is whose status the pane shows: its setup run's when it names
 // one, otherwise its open agent's. ok is false when it has neither.
 func ownerOf(q sqlite.Tx, p *status.Pane) (o owner, ok bool, err error) {
-	if p.SetupRunID != 0 {
+	if p.SetupRunID != "" {
 		return owner{runID: p.SetupRunID}, true, nil
 	}
 	id, open, err := agent.CurrentIn(q, p.ID)

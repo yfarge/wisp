@@ -11,29 +11,40 @@ import (
 	"strings"
 )
 
-const beginRun = `-- name: BeginRun :execlastid
-INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES (?, ?, ?)
+const beginRun = `-- name: BeginRun :exec
+INSERT INTO setup_run (id, display_id, seq, worktree_id, started_at, log_path)
+VALUES (?1, ?2, (SELECT coalesce(MAX(seq), 0) + 1 FROM setup_run),
+  ?3, ?4, ?5)
 `
 
 type BeginRunParams struct {
+	ID         string
+	DisplayID  string
 	WorktreeID string
 	StartedAt  string
 	LogPath    string
 }
 
-func (q *Queries) BeginRun(ctx context.Context, arg BeginRunParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, beginRun, arg.WorktreeID, arg.StartedAt, arg.LogPath)
-	if err != nil {
-		return 0, err
-	}
-	return result.LastInsertId()
+// A run's seq is its place in the order runs began: a new one takes the
+// next, in Begin's BEGIN IMMEDIATE transaction, so two runs never share
+// one. The newest run is the one with the highest seq: a qid orders only
+// by its millisecond.
+func (q *Queries) BeginRun(ctx context.Context, arg BeginRunParams) error {
+	_, err := q.db.ExecContext(ctx, beginRun,
+		arg.ID,
+		arg.DisplayID,
+		arg.WorktreeID,
+		arg.StartedAt,
+		arg.LogPath,
+	)
+	return err
 }
 
 const deleteRun = `-- name: DeleteRun :exec
 DELETE FROM setup_run WHERE id = ?1
 `
 
-func (q *Queries) DeleteRun(ctx context.Context, id int64) error {
+func (q *Queries) DeleteRun(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, deleteRun, id)
 	return err
 }
@@ -55,7 +66,7 @@ type FinishRunParams struct {
 	FinishedAt     sql.NullString
 	ExitCode       sql.NullInt64
 	LockfileHashes sql.NullString
-	ID             int64
+	ID             string
 }
 
 func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) error {
@@ -69,14 +80,16 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) error {
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id FROM setup_run WHERE id = ?1
+SELECT id, display_id, seq, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id, script FROM setup_run WHERE id = ?1
 `
 
-func (q *Queries) GetRun(ctx context.Context, id int64) (SetupRun, error) {
+func (q *Queries) GetRun(ctx context.Context, id string) (SetupRun, error) {
 	row := q.db.QueryRowContext(ctx, getRun, id)
 	var i SetupRun
 	err := row.Scan(
 		&i.ID,
+		&i.DisplayID,
+		&i.Seq,
 		&i.WorktreeID,
 		&i.StartedAt,
 		&i.FinishedAt,
@@ -84,12 +97,13 @@ func (q *Queries) GetRun(ctx context.Context, id int64) (SetupRun, error) {
 		&i.LogPath,
 		&i.LockfileHashes,
 		&i.PaneID,
+		&i.Script,
 	)
 	return i, err
 }
 
 const latestRun = `-- name: LatestRun :one
-SELECT id, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id FROM setup_run WHERE worktree_id = ?1 ORDER BY id DESC LIMIT 1
+SELECT id, display_id, seq, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id, script FROM setup_run WHERE worktree_id = ?1 ORDER BY seq DESC LIMIT 1
 `
 
 func (q *Queries) LatestRun(ctx context.Context, worktreeID string) (SetupRun, error) {
@@ -97,6 +111,8 @@ func (q *Queries) LatestRun(ctx context.Context, worktreeID string) (SetupRun, e
 	var i SetupRun
 	err := row.Scan(
 		&i.ID,
+		&i.DisplayID,
+		&i.Seq,
 		&i.WorktreeID,
 		&i.StartedAt,
 		&i.FinishedAt,
@@ -104,20 +120,23 @@ func (q *Queries) LatestRun(ctx context.Context, worktreeID string) (SetupRun, e
 		&i.LogPath,
 		&i.LockfileHashes,
 		&i.PaneID,
+		&i.Script,
 	)
 	return i, err
 }
 
 const latestRunInPane = `-- name: LatestRunInPane :one
-SELECT id, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id FROM setup_run WHERE pane_id = ?1 ORDER BY id DESC LIMIT 1
+SELECT id, display_id, seq, worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id, script FROM setup_run WHERE pane_id = ?1 ORDER BY seq DESC LIMIT 1
 `
 
-// The newest run recorded in a pane: the highest id, as domain-status reads it.
+// The newest run recorded in a pane: the highest seq, as domain-status reads it.
 func (q *Queries) LatestRunInPane(ctx context.Context, paneID sql.NullString) (SetupRun, error) {
 	row := q.db.QueryRowContext(ctx, latestRunInPane, paneID)
 	var i SetupRun
 	err := row.Scan(
 		&i.ID,
+		&i.DisplayID,
+		&i.Seq,
 		&i.WorktreeID,
 		&i.StartedAt,
 		&i.FinishedAt,
@@ -125,17 +144,18 @@ func (q *Queries) LatestRunInPane(ctx context.Context, paneID sql.NullString) (S
 		&i.LogPath,
 		&i.LockfileHashes,
 		&i.PaneID,
+		&i.Script,
 	)
 	return i, err
 }
 
 const latestRuns = `-- name: LatestRuns :many
-SELECT setup_run.id, setup_run.worktree_id, setup_run.started_at, setup_run.finished_at, setup_run.exit_code, setup_run.log_path, setup_run.lockfile_hashes, setup_run.pane_id FROM setup_run WHERE setup_run.id IN (
-  SELECT MAX(newest.id) FROM setup_run AS newest
+SELECT setup_run.id, setup_run.display_id, setup_run.seq, setup_run.worktree_id, setup_run.started_at, setup_run.finished_at, setup_run.exit_code, setup_run.log_path, setup_run.lockfile_hashes, setup_run.pane_id, setup_run.script FROM setup_run WHERE setup_run.seq IN (
+  SELECT MAX(newest.seq) FROM setup_run AS newest
   WHERE newest.worktree_id IN (/*SLICE:ids*/?) GROUP BY newest.worktree_id)
 `
 
-// Each worktree's newest run: the highest id, as LatestRun orders.
+// Each worktree's newest run: the highest seq, as LatestRun orders.
 func (q *Queries) LatestRuns(ctx context.Context, ids []string) ([]SetupRun, error) {
 	query := latestRuns
 	var queryParams []interface{}
@@ -157,6 +177,8 @@ func (q *Queries) LatestRuns(ctx context.Context, ids []string) ([]SetupRun, err
 		var i SetupRun
 		if err := rows.Scan(
 			&i.ID,
+			&i.DisplayID,
+			&i.Seq,
 			&i.WorktreeID,
 			&i.StartedAt,
 			&i.FinishedAt,
@@ -164,6 +186,7 @@ func (q *Queries) LatestRuns(ctx context.Context, ids []string) ([]SetupRun, err
 			&i.LogPath,
 			&i.LockfileHashes,
 			&i.PaneID,
+			&i.Script,
 		); err != nil {
 			return nil, err
 		}
@@ -179,12 +202,12 @@ func (q *Queries) LatestRuns(ctx context.Context, ids []string) ([]SetupRun, err
 }
 
 const latestSuccessfulRuns = `-- name: LatestSuccessfulRuns :many
-SELECT setup_run.id, setup_run.worktree_id, setup_run.started_at, setup_run.finished_at, setup_run.exit_code, setup_run.log_path, setup_run.lockfile_hashes, setup_run.pane_id FROM setup_run WHERE setup_run.id IN (
-  SELECT MAX(newest.id) FROM setup_run AS newest
+SELECT setup_run.id, setup_run.display_id, setup_run.seq, setup_run.worktree_id, setup_run.started_at, setup_run.finished_at, setup_run.exit_code, setup_run.log_path, setup_run.lockfile_hashes, setup_run.pane_id, setup_run.script FROM setup_run WHERE setup_run.seq IN (
+  SELECT MAX(newest.seq) FROM setup_run AS newest
   WHERE newest.exit_code = 0 AND newest.worktree_id IN (/*SLICE:ids*/?) GROUP BY newest.worktree_id)
 `
 
-// Each worktree's newest successful run: the highest id with exit code 0.
+// Each worktree's newest successful run: the highest seq with exit code 0.
 func (q *Queries) LatestSuccessfulRuns(ctx context.Context, ids []string) ([]SetupRun, error) {
 	query := latestSuccessfulRuns
 	var queryParams []interface{}
@@ -206,6 +229,8 @@ func (q *Queries) LatestSuccessfulRuns(ctx context.Context, ids []string) ([]Set
 		var i SetupRun
 		if err := rows.Scan(
 			&i.ID,
+			&i.DisplayID,
+			&i.Seq,
 			&i.WorktreeID,
 			&i.StartedAt,
 			&i.FinishedAt,
@@ -213,6 +238,7 @@ func (q *Queries) LatestSuccessfulRuns(ctx context.Context, ids []string) ([]Set
 			&i.LogPath,
 			&i.LockfileHashes,
 			&i.PaneID,
+			&i.Script,
 		); err != nil {
 			return nil, err
 		}
@@ -254,8 +280,19 @@ func (q *Queries) LogPathsOf(ctx context.Context, worktreeID string) ([]string, 
 	return items, nil
 }
 
+const runIDByDisplayID = `-- name: RunIDByDisplayID :one
+SELECT id FROM setup_run WHERE display_id = ?1
+`
+
+func (q *Queries) RunIDByDisplayID(ctx context.Context, displayID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, runIDByDisplayID, displayID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const runsPastKeep = `-- name: RunsPastKeep :many
-SELECT id, log_path FROM setup_run WHERE worktree_id = ?1 ORDER BY id DESC LIMIT -1 OFFSET ?2
+SELECT id, log_path FROM setup_run WHERE worktree_id = ?1 ORDER BY seq DESC LIMIT -1 OFFSET ?2
 `
 
 type RunsPastKeepParams struct {
@@ -264,7 +301,7 @@ type RunsPastKeepParams struct {
 }
 
 type RunsPastKeepRow struct {
-	ID      int64
+	ID      string
 	LogPath string
 }
 
@@ -297,10 +334,24 @@ UPDATE setup_run SET pane_id = ?1 WHERE id = ?2
 
 type SetRunPaneParams struct {
 	PaneID sql.NullString
-	ID     int64
+	ID     string
 }
 
 func (q *Queries) SetRunPane(ctx context.Context, arg SetRunPaneParams) error {
 	_, err := q.db.ExecContext(ctx, setRunPane, arg.PaneID, arg.ID)
+	return err
+}
+
+const setRunScript = `-- name: SetRunScript :exec
+UPDATE setup_run SET script = ?1 WHERE id = ?2
+`
+
+type SetRunScriptParams struct {
+	Script sql.NullString
+	ID     string
+}
+
+func (q *Queries) SetRunScript(ctx context.Context, arg SetRunScriptParams) error {
+	_, err := q.db.ExecContext(ctx, setRunScript, arg.Script, arg.ID)
 	return err
 }

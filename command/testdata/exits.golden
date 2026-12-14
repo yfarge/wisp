@@ -729,11 +729,11 @@ exit 0
 wisp: setup started in P:backend:setup
 --- stderr
 === usage: another worktree's setup run
-$ wisp setup --run 1 P/frontend
+$ wisp setup --run $SETUP_RUN P/frontend
 exit 1
 --- stdout
 --- stderr
-wisp: setup run 1 isn't P/frontend's
+wisp: setup run <display id> isn't P/frontend's
 === parked: add to a task with a parked run
 $ wisp add K --repos frontend --no-attach
 exit 1

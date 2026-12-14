@@ -2,18 +2,17 @@ package runs
 
 import (
 	"os"
-	"strconv"
 	"strings"
 
 	"wisp/lib/gateway/tmux"
 )
 
 // OpenWindow opens a worktree's setup window (WindowName) in session, in
-// dir, running setup run id with exe (`wisp setup --run <id> <address>`).
+// dir, running setup run id with exe (`wisp setup --run <qid> <address>`).
 // The window carries the variables that point wisp at its state, which
 // it would otherwise take from the tmux server.
-func OpenWindow(session, window, dir, exe string, id int64, address string) error {
-	cmd := strings.Join([]string{quote(exe), "setup", "--run", strconv.FormatInt(id, 10), quote(address)}, " ")
+func OpenWindow(session, window, dir, exe string, id ID, address string) error {
+	cmd := strings.Join([]string{quote(exe), "setup", "--run", quote(string(id)), quote(address)}, " ")
 	return tmux.RunInWindow(session, window, dir, cmd, passThroughEnv())
 }
 

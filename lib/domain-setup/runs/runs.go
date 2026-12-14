@@ -33,9 +33,13 @@ const Keep = 20
 // Lockfiles are the files whose change makes setup stale.
 var Lockfiles = []string{"pnpm-lock.yaml", "uv.lock"}
 
+// ID is a setup run's qid. Its display id is the 8 characters wisp
+// prints.
+type ID = qid.Of[qid.SetupRun]
+
 // Run is one setup run.
 type Run struct {
-	ID             int64
+	ID             ID
 	WorktreeID     worktree.ID
 	PaneID         pane.ID // the setup window's pane, once SetPane recorded it
 	StartedAt      time.Time
@@ -66,25 +70,27 @@ type Target struct {
 
 // Begin records a new run before it starts, so a run that dies half way
 // still shows as unfinished.
-func Begin(st *sqlite.Store, t *Target) (int64, error) {
+func Begin(st *sqlite.Store, t *Target) (ID, error) {
 	t.Logs = LogDir(st)
 	tx, err := st.DB.Begin()
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 	id, _, err := begin(tx, t)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	return id, tx.Commit()
 }
 
-// begin records a new run in tx, with its log in t.Logs. took says it
+// begin records a new run in tx, with its log in t.Logs, under a new qid.
+// Its seq is the next, taken in tx (BEGIN IMMEDIATE), so it orders after
+// every run begun before it, even in the same millisecond. took says it
 // gave the task its number now.
-func begin(tx sqlite.Tx, t *Target) (id int64, took bool, err error) {
+func begin(tx sqlite.Tx, t *Target) (id ID, took bool, err error) {
 	if err := os.MkdirAll(t.Logs, 0o700); err != nil {
-		return 0, false, err
+		return "", false, err
 	}
 	now := time.Now()
 	name := strings.ReplaceAll(t.Label, "/", "--")
@@ -92,11 +98,11 @@ func begin(tx sqlite.Tx, t *Target) (id int64, took bool, err error) {
 	// The first setup gives the task the lowest free number; Take picks and
 	// writes it in this transaction so two setups can't take the same one.
 	if t.Number, took, err = ports.Take(tx, t.TaskID, now); err != nil {
-		return 0, false, err
+		return "", false, err
 	}
-	id, err = db.New(tx).BeginRun(background, beginParams(t.ID, now, logPath))
-	if err != nil {
-		return 0, false, err
+	id = qid.NewOf[qid.SetupRun](now)
+	if err := db.New(tx).BeginRun(background, beginParams(id, t.ID, now, logPath)); err != nil {
+		return "", false, err
 	}
 	return id, took, nil
 }
@@ -104,18 +110,22 @@ func begin(tx sqlite.Tx, t *Target) (id int64, took bool, err error) {
 // SetPane records the pane of the setup window run id runs in, as the
 // window starts it. A setup window's status shows the newest run recorded
 // in its pane.
-func SetPane(st *sqlite.Store, id int64, paneID pane.ID) error {
+func SetPane(st *sqlite.Store, id ID, paneID pane.ID) error {
 	return db.New(st.DB).SetRunPane(background, setPaneParams(id, paneID))
 }
 
 // Execute runs the commands of run id in order, each under a heading,
 // with the environment of ctx's run (package stdio), writing to out and to
-// the run's log. It stops at the first failure. On
+// the run's log. It records the commands as the run's script before it
+// runs them, and stops at the first failure. On
 // success it records the lockfile hashes. The returned error is for wisp's
 // own failures; a failing command shows in the run's exit code.
-func Execute(ctx context.Context, st *sqlite.Store, id int64, cmds []string, env scripts.Env, out io.Writer) (*Run, error) {
+func Execute(ctx context.Context, st *sqlite.Store, id ID, cmds []string, env scripts.Env, out io.Writer) (*Run, error) {
 	r, err := Get(st, id)
 	if err != nil {
+		return nil, err
+	}
+	if err := db.New(st.DB).SetRunScript(background, scriptParams(id, cmds)); err != nil {
 		return nil, err
 	}
 	logf, err := os.OpenFile(r.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -222,7 +232,7 @@ func byWorktree(rows []db.SetupRun, err error) (map[worktree.ID]Run, error) {
 }
 
 // LatestInPane is the newest run recorded in a setup window's pane, the
-// highest id (the run status shows), or nil.
+// highest seq (the run status shows), or nil.
 func LatestInPane(st *sqlite.Store, paneID pane.ID) (*Run, error) {
 	row, err := db.New(st.DB).LatestRunInPane(background, sqlite.Value(string(paneID)))
 	return runOrNil(row, err)
@@ -414,13 +424,23 @@ func Wait(st *sqlite.Store, worktreeID worktree.ID, poll time.Duration, out io.W
 }
 
 // Get reads the run with this id.
-func Get(st *sqlite.Store, id int64) (*Run, error) {
-	row, err := db.New(st.DB).GetRun(background, id)
+func Get(st *sqlite.Store, id ID) (*Run, error) {
+	row, err := db.New(st.DB).GetRun(background, string(id))
 	if err != nil {
-		return nil, fmt.Errorf("setup run %d: %w", id, err)
+		return nil, fmt.Errorf("setup run %s: %w", id.DisplayID(), err)
 	}
 	r := fromRow(row)
 	return &r, nil
+}
+
+// ByDisplayID is the id of the run with this display id, "" when none has
+// it.
+func ByDisplayID(q sqlite.Tx, displayID string) (ID, error) {
+	id, err := db.New(q).RunIDByDisplayID(background, displayID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return ID(id), err
 }
 
 // prune keeps the last Keep runs of a worktree and deletes older logs.

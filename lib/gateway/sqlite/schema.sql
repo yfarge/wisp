@@ -55,9 +55,9 @@ CREATE TABLE "pane" (
   created_at TEXT NOT NULL
 );
 
-CREATE TABLE pending_notification (
+CREATE TABLE "pending_notification" (
   agent_id     TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
-  setup_run_id INTEGER UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
+  setup_run_id TEXT UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
   pane_id      TEXT NOT NULL REFERENCES pane(id) ON DELETE CASCADE,
   status_since TEXT NOT NULL,   -- the status's since, as status.since holds it
   due_at       TEXT NOT NULL,
@@ -75,30 +75,45 @@ CREATE TABLE session (
   stopped     INTEGER NOT NULL DEFAULT 0,     -- ended while tmux was running
   last_window TEXT);
 
-CREATE TABLE "setup_run" (                   -- last 20 per workspace
-  id              INTEGER PRIMARY KEY,
-  worktree_id    TEXT NOT NULL REFERENCES "worktree"(id) ON DELETE CASCADE,
+CREATE TABLE "setup_run" (                -- last 20 per worktree
+  id              TEXT NOT NULL PRIMARY KEY CHECK (id GLOB 'qid::setup_run:*'),
+  display_id      TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
+  seq             INTEGER NOT NULL UNIQUE,  -- the order the runs began in
+  worktree_id     TEXT NOT NULL REFERENCES worktree(id) ON DELETE CASCADE,
   started_at      TEXT NOT NULL,
   finished_at     TEXT,
   exit_code       INTEGER,
   log_path        TEXT NOT NULL,
-  lockfile_hashes TEXT                      -- JSON, on success
-, pane_id TEXT);
+  lockfile_hashes TEXT,                     -- JSON, on success
+  pane_id         TEXT,                     -- the setup window's pane, once it started the run
+  script          TEXT                      -- the commands run, one per line
+);
 
 CREATE TABLE snapshot (
   session_id TEXT PRIMARY KEY REFERENCES session(id) ON DELETE CASCADE,
   layout     TEXT NOT NULL,                   -- JSON: windows, layouts, panes
   taken_at   TEXT NOT NULL);
 
-CREATE TABLE status (
-  agent_id TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
-  setup_run_id INTEGER UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
-  status TEXT NOT NULL, reason TEXT, since TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 1,
+CREATE TABLE "status" (
+  agent_id     TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
+  setup_run_id TEXT UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
+  status       TEXT NOT NULL,
+  reason       TEXT,
+  since        TEXT NOT NULL,
+  seen         INTEGER NOT NULL DEFAULT 1,
   CHECK ((agent_id IS NULL) <> (setup_run_id IS NULL)));
 
-CREATE TABLE status_history (
-  id INTEGER PRIMARY KEY, agent_id TEXT, setup_run_id INTEGER, pane_id TEXT, task TEXT,
-  at TEXT NOT NULL, from_status TEXT, to_status TEXT, reason TEXT, origin TEXT NOT NULL);
+CREATE TABLE "status_history" (
+  id           INTEGER PRIMARY KEY,
+  agent_id     TEXT,
+  setup_run_id TEXT,
+  pane_id      TEXT,
+  task         TEXT,
+  at           TEXT NOT NULL,
+  from_status  TEXT,
+  to_status    TEXT,
+  reason       TEXT,
+  origin       TEXT NOT NULL);
 
 CREATE TABLE "task" (
   id              TEXT PRIMARY KEY CHECK (id GLOB 'qid::task:*'),
@@ -113,6 +128,9 @@ CREATE TABLE task_member (
   worktree_id TEXT PRIMARY KEY REFERENCES worktree(id),  -- a worktree is in one task
   task_id     TEXT NOT NULL REFERENCES task(id)
 );
+
+CREATE TABLE tool_call (agent_id, session_id, tool_use_id, started_at, until, approved, background,
+  PRIMARY KEY (agent_id, tool_use_id));
 
 CREATE TABLE workflow_activity (
   run_id      TEXT NOT NULL REFERENCES workflow_run(id) ON DELETE CASCADE,
@@ -191,7 +209,7 @@ CREATE INDEX pane_tmux_pane ON pane(tmux_pane);
 
 CREATE INDEX pending_notification_due ON pending_notification(due_at);
 
-CREATE INDEX setup_runs_worktree ON "setup_run"(worktree_id, started_at);
+CREATE INDEX setup_run_worktree ON setup_run(worktree_id, seq);
 
 CREATE INDEX status_history_agent ON status_history(agent_id, at);
 

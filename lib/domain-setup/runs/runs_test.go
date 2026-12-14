@@ -107,7 +107,7 @@ func TestExecuteRecordsASuccessfulRunWithLockfileHashes(t *testing.T) {
 		}
 	}
 	if got, _ := Latest(f.st, f.ws.ID); got == nil || got.ID != r.ID {
-		t.Errorf("Latest = %+v, want run %d", got, r.ID)
+		t.Errorf("Latest = %+v, want run %s", got, r.ID)
 	}
 }
 
@@ -423,10 +423,10 @@ func TestSetPaneRecordsTheWindowARunsIn(t *testing.T) {
 	if err := SetPane(f.st, retry, paneID); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[int64]string{first: "", retry: string(paneID)} {
+	for id, want := range map[ID]string{first: "", retry: string(paneID)} {
 		var pane string
 		if err := f.st.DB.QueryRow(`SELECT COALESCE(pane_id, '') FROM setup_run WHERE id = ?`, id).Scan(&pane); err != nil || pane != want {
-			t.Errorf("run %d's pane = %q, %v; want %q", id, pane, err, want)
+			t.Errorf("run %s's pane = %q, %v; want %q", id, pane, err, want)
 		}
 	}
 }
@@ -445,7 +445,7 @@ func TestDeleteRunsForDeletesOnlyThatWorktreesRuns(t *testing.T) {
 	f := newFixture(t)
 	w1 := f.ws
 	w2 := addWorktree(t, f.st, "other", t.TempDir())
-	var w1Run int64
+	var w1Run ID
 	for _, w := range []*Target{w1, w1, w2, w2} {
 		id, err := Begin(f.st, w)
 		if err != nil {
@@ -483,31 +483,32 @@ func TestDeleteRunsForDeletesOnlyThatWorktreesRuns(t *testing.T) {
 }
 
 // A run is recorded in a pane by SetPane. The newest is the one with the
-// highest id, the same run domain-status shows for the pane, even when a
-// lower id started later.
+// highest seq, the same run domain-status shows for the pane, even when a
+// lower seq started later.
 func TestLatestRunOfAPane(t *testing.T) {
 	f := newFixture(t)
 	inPane := qidtest.ID[qid.Pane](1)
 	elsewhere := qidtest.ID[qid.Pane](2)
-	add := func(w *Target, started time.Time, p pane.ID) int64 {
+	seq := 0
+	add := func(w *Target, started time.Time, p pane.ID) ID {
 		t.Helper()
-		res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, ?, NULLIF(?, ''))`,
-			w.ID, sqlite.Stamp(started), "/log", string(p))
-		if err != nil {
+		seq++
+		id := qid.NewOf[qid.SetupRun](started)
+		if _, err := f.st.DB.Exec(`INSERT INTO setup_run (id, display_id, seq, worktree_id, started_at, log_path, pane_id)
+			VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''))`, id, id.DisplayID(), seq, w.ID, sqlite.Stamp(started), "/log", string(p)); err != nil {
 			t.Fatal(err)
 		}
-		id, _ := res.LastInsertId()
 		return id
 	}
 	t0 := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-	add(f.ws, t0.Add(time.Hour), inPane) // lower id than the next, but started later
+	add(f.ws, t0.Add(time.Hour), inPane) // lower seq than the next, but started later
 	highest := add(f.ws, t0, inPane)
 	add(f.ws, t0.Add(2*time.Hour), elsewhere)
 	add(f.ws, t0.Add(3*time.Hour), "") // no pane
 
 	got, err := LatestInPane(f.st, inPane)
 	if err != nil || got == nil || got.ID != highest {
-		t.Fatalf("LatestInPane = %+v, %v; want run %d, the highest id", got, err, highest)
+		t.Fatalf("LatestInPane = %+v, %v; want run %s, the highest seq", got, err, highest)
 	}
 	if got.PaneID != inPane || got.WorktreeID != f.ws.ID {
 		t.Errorf("LatestInPane read pane %q, worktree %q; want %q, %q", got.PaneID, got.WorktreeID, inPane, f.ws.ID)
@@ -567,7 +568,7 @@ func TestLatestForKeepsEachWorktreesNewestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(latest) != 2 || latest[a.ID].ID != aLatest.ID || latest[b.ID].ID != bOnly.ID {
-		t.Errorf("LatestFor = %+v, want a: run %d and b: run %d only", latest, aLatest.ID, bOnly.ID)
+		t.Errorf("LatestFor = %+v, want a: run %s and b: run %s only", latest, aLatest.ID, bOnly.ID)
 	}
 	if r := latest[a.ID]; r.ExitCode == nil || *r.ExitCode != 1 || r.WorktreeID != a.ID {
 		t.Errorf("a's latest = %+v, want its failed run read whole", r)
@@ -578,7 +579,7 @@ func TestLatestForKeepsEachWorktreesNewestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(success) != 2 || success[a.ID].ID != aSuccess.ID || success[b.ID].ID != bOnly.ID {
-		t.Errorf("LatestSuccessFor = %+v, want a: run %d and b: run %d only", success, aSuccess.ID, bOnly.ID)
+		t.Errorf("LatestSuccessFor = %+v, want a: run %s and b: run %s only", success, aSuccess.ID, bOnly.ID)
 	}
 }
 
@@ -679,5 +680,86 @@ func TestWindowName(t *testing.T) {
 	}
 	if got := WindowName("backend", false); got != "setup" {
 		t.Errorf("old layout: %q, want setup", got)
+	}
+}
+
+// A run's id is a setup run's qid, and its display id, the 8 characters
+// wisp prints, is in display_id beside it; ByDisplayID finds the run by it.
+func TestASetupRunsDisplayIDIsShort(t *testing.T) {
+	f := newFixture(t)
+	id, err := Begin(f.st, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := qid.ParseOf[qid.SetupRun](string(id)); err != nil {
+		t.Fatalf("Begin gave %q: %v", id, err)
+	}
+	if len(id.DisplayID()) != 8 {
+		t.Errorf("display id %q, want 8 characters", id.DisplayID())
+	}
+	var display string
+	if err := f.st.DB.QueryRow(`SELECT display_id FROM setup_run WHERE id = ?`, id).Scan(&display); err != nil || display != id.DisplayID() {
+		t.Errorf("display_id = %q, %v; want %q", display, err, id.DisplayID())
+	}
+	if got, err := ByDisplayID(f.st.DB, id.DisplayID()); err != nil || got != id {
+		t.Errorf("ByDisplayID = %q, %v; want %s", got, err, id)
+	}
+	if got, err := ByDisplayID(f.st.DB, "zzzzzzzz"); err != nil || got != "" {
+		t.Errorf("ByDisplayID of no run = %q, %v; want none", got, err)
+	}
+	r, err := Get(f.st, id)
+	if err != nil || r.ID != id {
+		t.Errorf("Get = %+v, %v; want run %s", r, err, id)
+	}
+}
+
+// A qid orders runs only by their millisecond. Runs begun in one
+// millisecond keep their order by seq: the newest is the last begun, in
+// Latest, LatestFor and LatestInPane, and a new run's seq comes after
+// every other's.
+func TestTheNewestRunIsTheLastBegunInOneMillisecond(t *testing.T) {
+	f := newFixture(t)
+	p := qidtest.ID[qid.Pane](1)
+	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	// The first run's qid sorts after the second's.
+	first, second := qid.FromSeq[qid.SetupRun](1<<39, at), qid.FromSeq[qid.SetupRun](7, at)
+	for i, id := range []qid.Of[qid.SetupRun]{first, second} {
+		if _, err := f.st.DB.Exec(`INSERT INTO setup_run (id, display_id, seq, worktree_id, started_at, log_path, pane_id)
+			VALUES (?, ?, ?, ?, ?, '/log', ?)`, id, id.DisplayID(), i+1, f.ws.ID, sqlite.Stamp(at), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if string(first) < string(second) {
+		t.Fatalf("the fixture's first id %s sorts before %s", first, second)
+	}
+	if r, err := Latest(f.st, f.ws.ID); err != nil || r == nil || r.ID != second {
+		t.Errorf("Latest = %+v, %v; want %s", r, err, second)
+	}
+	if r, err := LatestInPane(f.st, p); err != nil || r == nil || r.ID != second {
+		t.Errorf("LatestInPane = %+v, %v; want %s", r, err, second)
+	}
+	if rs, err := LatestFor(f.st.DB, []worktree.ID{f.ws.ID}); err != nil || rs[f.ws.ID].ID != second {
+		t.Errorf("LatestFor = %+v, %v; want %s", rs, err, second)
+	}
+	next, err := Begin(f.st, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seq int
+	if err := f.st.DB.QueryRow(`SELECT seq FROM setup_run WHERE id = ?`, next).Scan(&seq); err != nil || seq != 3 {
+		t.Errorf("a new run's seq = %d, %v; want 3", seq, err)
+	}
+	if r, err := Latest(f.st, f.ws.ID); err != nil || r == nil || r.ID != next {
+		t.Errorf("Latest after Begin = %+v, %v; want %s", r, err, next)
+	}
+}
+
+// Execute records the commands it runs, one per line, as the run's script.
+func TestExecuteRecordsTheScript(t *testing.T) {
+	f := newFixture(t)
+	r := f.run(t, "", "true", "echo two")
+	var script sql.NullString
+	if err := f.st.DB.QueryRow(`SELECT script FROM setup_run WHERE id = ?`, r.ID).Scan(&script); err != nil || script.String != "true\necho two" {
+		t.Errorf("script = %q, %v; want the two commands", script.String, err)
 	}
 }

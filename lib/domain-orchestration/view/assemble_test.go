@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-workflow/activity"
@@ -396,9 +397,9 @@ func TestSetupRow(t *testing.T) {
 	started, finished := ago(2*time.Hour), ago(time.Hour)
 	exit := func(n int) *int { return &n }
 	done := func(code int, hashes map[string]string) *runs.Run {
-		return &runs.Run{ID: 7, StartedAt: started, FinishedAt: &finished, ExitCode: exit(code), LogPath: "/logs/setup.log", LockfileHashes: hashes}
+		return &runs.Run{ID: qidtest.ID[qid.SetupRun](7), StartedAt: started, FinishedAt: &finished, ExitCode: exit(code), LogPath: "/logs/setup.log", LockfileHashes: hashes}
 	}
-	unfinished := &runs.Run{ID: 8, StartedAt: started, LogPath: "/logs/now.log"}
+	unfinished := &runs.Run{ID: qidtest.ID[qid.SetupRun](8), StartedAt: started, LogPath: "/logs/now.log"}
 	old := map[string]string{"uv.lock": "old"}
 	cases := map[string]struct {
 		probe    runs.Probe

@@ -34,7 +34,7 @@ func (f *fixture) count(t *testing.T, q string, args ...any) int {
 }
 
 // beginIn is BeginIn as ctx's caller, in a transaction of its own.
-func (f *fixture) beginIn(t *testing.T, ctx context.Context, tg *Target) (int64, bool, error) {
+func (f *fixture) beginIn(t *testing.T, ctx context.Context, tg *Target) (ID, bool, error) {
 	t.Helper()
 	tx, err := f.st.DB.Begin()
 	if err != nil {

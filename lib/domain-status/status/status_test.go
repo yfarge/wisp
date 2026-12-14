@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -159,18 +158,22 @@ func TestSetRecordsAnEventOnlyWhenTheStatusChanges(t *testing.T) {
 
 // setupRun records a setup run of the fixture's worktree in a setup
 // window's pane, as domain-setup does, and returns its id.
-func (f *fixture) setupRun(t *testing.T, paneID pane.ID) int64 {
+func (f *fixture) setupRun(t *testing.T, paneID pane.ID) qid.Qid {
 	t.Helper()
-	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', NULLIF(?, ''))`,
-		f.ws.ID, sqlite.Now(), paneID)
-	if err != nil {
+	return insertSetupRun(t, f.st, f.ws.ID, paneID)
+}
+
+// insertSetupRun records a setup run of worktree wt in pane paneID, none
+// for "", as domain-setup does: a new qid, and the next seq.
+func insertSetupRun(t *testing.T, st *sqlite.Store, wt qid.Of[qid.Worktree], paneID pane.ID) qid.Qid {
+	t.Helper()
+	id := qid.NewOf[qid.SetupRun](time.Now())
+	if _, err := st.DB.Exec(`INSERT INTO setup_run (id, display_id, seq, worktree_id, started_at, log_path, pane_id)
+		VALUES (?, ?, (SELECT coalesce(MAX(seq), 0) + 1 FROM setup_run), ?, ?, '/setup.log', NULLIF(?, ''))`,
+		id, id.DisplayID(), wt, sqlite.Now(), paneID); err != nil {
 		t.Fatal(err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
+	return id.Qid()
 }
 
 // A setup window reports before anything registered its pane.
@@ -537,7 +540,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	f := newFixture(t)
 	f.register(t, paneQid(t, "s1"), "%2", "@2")
 	run := f.setupRun(t, paneQid(t, "s1"))
-	setup := func(run int64, s Status, reason string) {
+	setup := func(run qid.Qid, s Status, reason string) {
 		t.Helper()
 		if _, err := Set(f.st, Change{PaneID: paneQid(t, "s1"), Status: s, Reason: reason, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
 			t.Fatal(err)
@@ -551,11 +554,11 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 		t.Fatalf("Get(s1) = %+v, %v", p, err)
 	}
 	if p.Status != NeedsYou || p.Reason != ReasonSetupFailed || p.Agent != "setup" || p.SetupRunID != run {
-		t.Errorf("the setup window = %+v, want run %d's needs you (setup failed)", p, run)
+		t.Errorf("the setup window = %+v, want run %s's needs you (setup failed)", p, run)
 	}
-	var owner int64
+	var owner qid.Qid
 	if err := f.st.DB.QueryRow(`SELECT setup_run_id FROM status WHERE agent_id IS NULL`).Scan(&owner); err != nil || owner != run {
-		t.Errorf("the status row's setup run = %d, %v; want %d", owner, err, run)
+		t.Errorf("the status row's setup run = %s, %v; want %s", owner, err, run)
 	}
 	if _, open, _ := agent.Current(f.st, paneQid(t, "s1")); open {
 		t.Error("the setup window got an agent")
@@ -571,7 +574,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	next := f.setupRun(t, paneQid(t, "s1"))
 	setup(next, Working, "")
 	if p, _ := Get(f.st, paneQid(t, "s1")); p.Status != Working || p.SetupRunID != next {
-		t.Errorf("after a retry, the setup window = %+v, want run %d working", p, next)
+		t.Errorf("after a retry, the setup window = %+v, want run %s working", p, next)
 	}
 	if q, _ := Queue(f.st); len(q) != 0 {
 		t.Errorf("after a retry, queue = %+v, want none", q)
@@ -614,11 +617,11 @@ func TestStatusesAcceptOneOwner(t *testing.T) {
 }
 
 // A setup window's run is the newest run recorded in it. Removing a
-// worktree removes its runs, and a later run may take a freed id: the old
-// window then has no run, and only the new window shows the new run.
-func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
+// worktree removes its runs, and a later run never takes a freed id: the
+// old window then has no run, and only the new window shows the new run.
+func TestARemovedSetupRunsWindowShowsNoLaterRun(t *testing.T) {
 	f := newFixture(t)
-	setup := func(paneID pane.ID, run int64, s Status, reason string) {
+	setup := func(paneID pane.ID, run qid.Qid, s Status, reason string) {
 		t.Helper()
 		if _, err := Set(f.st, Change{PaneID: paneID, Status: s, Reason: reason, Agent: "setup", Source: SourceSetup, SetupRunID: run}); err != nil {
 			t.Fatal(err)
@@ -634,12 +637,12 @@ func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
 
 	f.register(t, paneQid(t, "new"), "%3", "@3")
 	reused := f.setupRun(t, paneQid(t, "new"))
-	if reused != run {
-		t.Fatalf("the new run's id = %d, want the freed %d", reused, run)
+	if reused == run {
+		t.Fatalf("the new run took the removed run's id %s", run)
 	}
 	setup(paneQid(t, "new"), reused, Working, "")
 
-	if p, _ := Get(f.st, paneQid(t, "old")); p == nil || p.Status != None || p.SetupRunID != 0 {
+	if p, _ := Get(f.st, paneQid(t, "old")); p == nil || p.Status != None || p.SetupRunID != "" {
 		t.Errorf("the old window = %+v, want no run and no status", p)
 	}
 	old := f.events(t, paneQid(t, "old"))
@@ -652,7 +655,7 @@ func TestAReusedSetupRunIDBelongsToItsNewWindowOnly(t *testing.T) {
 		t.Errorf("the old window's events = %+v, want its own two", old)
 	}
 	if p, _ := Get(f.st, paneQid(t, "new")); p == nil || p.Status != Working || p.SetupRunID != reused {
-		t.Errorf("the new window = %+v, want run %d working", p, reused)
+		t.Errorf("the new window = %+v, want run %s working", p, reused)
 	}
 	if ev := f.events(t, paneQid(t, "new")); len(ev) != 1 || ev[0].PaneID != paneQid(t, "new") || ev[0].To != Working {
 		t.Errorf("the new window's events = %+v, want its run's none → working", ev)
@@ -671,11 +674,7 @@ func TestANewSetupRunClearsTheEarlierRunsStatuses(t *testing.T) {
 	if _, err := Set(f.st, Change{PaneID: paneQid(t, "s1"), Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: failed}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', ?)`, other.ID, sqlite.Now(), paneQid(t, "s2"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherRun, _ := res.LastInsertId()
+	otherRun := insertSetupRun(t, f.st, other.ID, paneQid(t, "s2"))
 	if _, err := Set(f.st, Change{PaneID: paneQid(t, "s2"), Status: NeedsYou, Reason: ReasonSetupFailed, Source: SourceSetup, SetupRunID: otherRun}); err != nil {
 		t.Fatal(err)
 	}
@@ -877,7 +876,7 @@ func TestReportingSkipsUnplacedAndSilentPanes(t *testing.T) {
 		t.Fatalf("Reporting = %v, want a then s1: %v", ids, want)
 	}
 	if got[1].AgentID != "" || got[1].SetupRunID != run {
-		t.Errorf("the setup window = %+v, want no agent and run %d", got[1], run)
+		t.Errorf("the setup window = %+v, want no agent and run %s", got[1], run)
 	}
 }
 
@@ -1087,12 +1086,12 @@ func TestAChangeRecordsStatusChanged(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("status.changed events = %d, want 3", len(got))
 	}
-	setup := map[string]any{"pane_id": string(s1), "setup_run_id": float64(run), "from": "", "to": "needs_you",
+	setup := map[string]any{"pane_id": string(s1), "setup_run": string(run), "from": "", "to": "needs_you",
 		"reason": "setup failed", "source": "setup", "notify": true}
 	if m := payload(got[2]); !reflect.DeepEqual(m, setup) {
 		t.Errorf("setup payload = %v, want %v", m, setup)
 	}
-	if want := strconv.FormatInt(run, 10); got[2].PartitionKey != want {
+	if want := string(run); got[2].PartitionKey != want {
 		t.Errorf("setup partition key = %q, want the run's id %q", got[2].PartitionKey, want)
 	}
 	if want := (log.Source{Kind: "system", Pane: string(s1)}); got[2].Source != want {
@@ -1227,5 +1226,51 @@ func TestLineRendersTheQueue(t *testing.T) {
 	}
 	if got := Line(seven); !strings.HasSuffix(got, Icon(Done, "")+" e  #[dim]+2#[default]  ") || strings.Contains(got, " f") {
 		t.Errorf("Line of seven = %q, want five and +2", got)
+	}
+}
+
+// insertRun records setup run id of the fixture's worktree at place seq,
+// started at at, in pane paneID.
+func (f *fixture) insertRun(t *testing.T, id qid.Of[qid.SetupRun], seq int, at time.Time, paneID pane.ID) {
+	t.Helper()
+	if _, err := f.st.DB.Exec(`INSERT INTO setup_run (id, display_id, seq, worktree_id, started_at, log_path, pane_id)
+		VALUES (?, ?, ?, ?, ?, '/setup.log', ?)`, id, id.DisplayID(), seq, f.ws.ID, sqlite.Stamp(at), paneID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Two runs begun in one millisecond: the later one, by seq, is the run a
+// setup window shows and explains, though its qid sorts first, and
+// clearing the runs before it keeps its status (F2).
+func TestTheLaterRunOfOneMillisecondIsTheWindows(t *testing.T) {
+	f := newFixture(t)
+	s := paneQid(t, "s1")
+	f.register(t, s, "%2", "@2")
+	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	first, second := qid.FromSeq[qid.SetupRun](1<<39, at), qid.FromSeq[qid.SetupRun](7, at)
+	f.insertRun(t, first, 1, at, s)
+	f.insertRun(t, second, 2, at, s)
+	for _, c := range []struct {
+		run    qid.Of[qid.SetupRun]
+		status Status
+	}{{first, NeedsYou}, {second, Working}} {
+		if _, err := Set(f.st, Change{PaneID: s, Status: c.status, Agent: "setup", Source: SourceSetup, SetupRunID: c.run.Qid()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, err := Get(f.st, s); err != nil || p == nil || p.SetupRunID != second.Qid() || p.Status != Working {
+		t.Errorf("the window = %+v, %v; want run %s working", p, err, second)
+	}
+	if ev, err := Events(f.st, s, 10); err != nil || len(ev) != 1 || ev[0].To != Working {
+		t.Errorf("the window's events = %+v, %v; want the later run's one", ev, err)
+	}
+	if err := ClearEarlierRuns(f.st, second.Qid()); err != nil {
+		t.Fatal(err)
+	}
+	for run, want := range map[qid.Of[qid.SetupRun]]int{first: 0, second: 1} {
+		var n int
+		if err := f.st.DB.QueryRow(`SELECT COUNT(*) FROM status WHERE setup_run_id = ?`, run).Scan(&n); err != nil || n != want {
+			t.Errorf("run %s's statuses = %d, %v; want %d", run, n, err, want)
+		}
 	}
 }

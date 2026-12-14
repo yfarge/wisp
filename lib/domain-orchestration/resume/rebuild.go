@@ -167,7 +167,7 @@ func Number(st *sqlite.Store, id task.ID, name string) (int, error) {
 
 // OpenSetupWindow opens w's setup window, which runs setup run id
 // (runs.OpenWindow).
-func (d Deps) OpenSetupWindow(w *task.Worktree, id int64) error {
+func (d Deps) OpenSetupWindow(w *task.Worktree, id runs.ID) error {
 	return runs.OpenWindow(w.SessionName(), runs.WindowName(w.RepoName, w.InTask), w.Path, d.Exe, id, w.Address())
 }
 
@@ -242,7 +242,7 @@ func (d Deps) LiveTest() func(agent.Resume) bool {
 func Rebuild(ctx context.Context, d Deps, members []*task.Worktree, snap *snapshot.Snapshot, recs map[string]*agent.Record) ([]agent.ToStart, error) {
 	st := d.Store
 	w := members[0]
-	setups := map[*task.Worktree]int64{}
+	setups := map[*task.Worktree]runs.ID{}
 	for _, m := range members {
 		if runs.NeedsRerun(st, m.ID) && len(d.Config.Repo.SetupFor(m.Repo)) > 0 {
 			t := &runs.Target{ID: m.ID, TaskID: m.TaskID.Qid(), Label: m.Qualified(), Path: m.Path}
@@ -253,7 +253,7 @@ func Rebuild(ctx context.Context, d Deps, members []*task.Worktree, snap *snapsh
 			// The new run starts with no status, so the earlier runs'
 			// statuses go: a failed run's needs you would otherwise stay
 			// behind it.
-			d.logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(st, id))
+			d.logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(st, id.Qid()))
 			setups[m] = id
 		}
 	}

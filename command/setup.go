@@ -2,15 +2,17 @@ package command
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
+	"regexp"
 	"strings"
 	"time"
 
 	"wisp/config"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/resume"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
@@ -32,16 +34,17 @@ const setupUsage = "usage: wisp setup [<task>[/<repo>]]"
 // one repo's worktree, or of every worktree in the task, and the two forms
 // wisp uses inside the session:
 //
-//	wisp setup --run <id> <task>/<repo>   the setup window's process
-//	wisp setup --wait <task>/<repo>       holds a wait_for_setup window until setup succeeds
+//	wisp setup --run <run> <task>/<repo>   the setup window's process
+//	wisp setup --wait <task>/<repo>        holds a wait_for_setup window until setup succeeds
+//
+// The run is a setup run's qid, as its window types it, or its display id.
 func RunSetup(args []string) error {
 	switch {
 	case len(args) == 3 && args[0] == "--run":
-		id, err := strconv.ParseInt(args[1], 10, 64)
-		if err != nil {
+		if !isSetupRunRef(args[1]) {
 			return errs.UsageText(setupUsage)
 		}
-		return runInWindow(id, args[2])
+		return runInWindow(args[1], args[2])
 	case len(args) == 2 && args[0] == "--wait":
 		st, err := openStore()
 		if err != nil {
@@ -163,13 +166,37 @@ func setupStateOf(st *sqlite.Store, w *task.Worktree) (setupruns.State, *setupru
 	})
 }
 
+// displayIDPattern is a display id: 8 characters of lowercase base32.
+var displayIDPattern = regexp.MustCompile(`^[a-z2-7]{8}$`)
+
+// isSetupRunRef reports whether s names a setup run: its qid, or a display
+// id.
+func isSetupRunRef(s string) bool {
+	_, err := qid.ParseOf[qid.SetupRun](s)
+	return err == nil || displayIDPattern.MatchString(s)
+}
+
+// setupRunOf is the setup run ref names: its qid, or the run with that
+// display id. A display id no run has fails as Get fails for a run that
+// isn't there.
+func setupRunOf(st *sqlite.Store, ref string) (setupruns.ID, error) {
+	if id, err := qid.ParseOf[qid.SetupRun](ref); err == nil {
+		return id, nil
+	}
+	id, err := setupruns.ByDisplayID(st.DB, ref)
+	if err == nil && id == "" {
+		err = fmt.Errorf("setup run %s: %w", ref, sql.ErrNoRows)
+	}
+	return id, err
+}
+
 // runInWindow is the setup window's process. On success it returns and the
 // window closes; on failure it waits for r (retry) or q (close), and then
-// fails quietly: the window already shows why. The run must be name's.
-// wisp opens the window without an agent's variables (actor.AgentVars);
-// an agent that runs this itself is checked against the run's task, as
-// wisp setup is.
-func runInWindow(id int64, name string) error {
+// fails quietly: the window already shows why. The run, ref, must be
+// name's. wisp opens the window without an agent's variables
+// (actor.AgentVars); an agent that runs this itself is checked against
+// the run's task, as wisp setup is.
+func runInWindow(ref, name string) error {
 	st, err := openStore()
 	if err != nil {
 		return err
@@ -183,12 +210,16 @@ func runInWindow(id int64, name string) error {
 	if err != nil {
 		return err
 	}
+	id, err := setupRunOf(st, ref)
+	if err != nil {
+		return err
+	}
 	run, err := setupruns.Get(st, id)
 	if err != nil {
 		return err
 	}
 	if run.WorktreeID != w.ID {
-		return errs.New(errs.Usage, "setup run %d isn't %s's", id, w.Address())
+		return errs.New(errs.Usage, "setup run %s isn't %s's", id.DisplayID(), w.Address())
 	}
 	if err := refuseAgent(currentActor(st), "task", "setup", policycheck.Facts{Task: string(w.TaskID)}); err != nil {
 		return err
@@ -219,7 +250,7 @@ func runInWindow(id int64, name string) error {
 	// new run, so it reads id as it is at each report.
 	setStatus := func(s status.Status, reason string) {
 		if tmuxPane != "" {
-			_, err := report(st, tmuxPane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup, SetupRunID: id,
+			_, err := report(st, tmuxPane, status.Change{Status: s, Reason: reason, Agent: "setup", Source: status.SourceSetup, SetupRunID: id.Qid(),
 				Notify: s == status.NeedsYou})
 			logErr("reporting setup status", err)
 		}
@@ -290,11 +321,11 @@ func waitKey(keys string) byte {
 }
 
 // beginSetup records a run before the session is built, for wisp add and wisp
-// resume (0 when no setup is configured). It comes before the session's
+// resume ("" when no setup is configured). It comes before the session's
 // windows so wait_for_setup windows find the run and wait for it.
-func beginSetup(st *sqlite.Store, repos repoconfig.Section, w *task.Worktree) (int64, error) {
+func beginSetup(st *sqlite.Store, repos repoconfig.Section, w *task.Worktree) (setupruns.ID, error) {
 	if len(repos.SetupFor(w.Repo)) == 0 {
-		return 0, nil
+		return "", nil
 	}
 	id, _, err := beginSetupRun(st, w)
 	return id, err
@@ -310,17 +341,17 @@ func setupTarget(w *task.Worktree) *setupruns.Target {
 // Begin gave w's task, which setupEnv passes on as WISP_NUMBER. The new
 // run starts with no status, so the earlier runs' statuses go: a failed
 // run's needs you would otherwise stay behind it.
-func beginSetupRun(st *sqlite.Store, w *task.Worktree) (id int64, number int, err error) {
+func beginSetupRun(st *sqlite.Store, w *task.Worktree) (id setupruns.ID, number int, err error) {
 	t := setupTarget(w)
 	id, err = setupruns.Begin(st, t)
 	if err != nil {
-		return 0, 0, err
+		return "", 0, err
 	}
-	logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(st, id))
+	logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(st, id.Qid()))
 	return id, t.Number, nil
 }
 
-func openSetupWindow(w *task.Worktree, id int64) error {
+func openSetupWindow(w *task.Worktree, id setupruns.ID) error {
 	return setupruns.OpenWindow(w.SessionName(), setupWindowName(w), w.Path, process.Self(), id, w.Address())
 }
 

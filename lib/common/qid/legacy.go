@@ -54,6 +54,21 @@ func FromLegacy(entity, id string, at time.Time) (Qid, error) {
 // bytes 9-15, its top 2 in byte 7. So two rows of one millisecond never
 // share an id.
 func FromSeq[E Entity](seq int64, at time.Time) Of[E] {
+	return Of[E](fromSeq(entityName[E](), seq, at))
+}
+
+// FromEntitySeq is FromSeq of the entity named entity, for SQL, which
+// names it as text. Migration 23 stores it as each old setup run's id, so
+// its output is fixed too: never change it. It refuses a name that isn't
+// an entity name.
+func FromEntitySeq(entity string, seq int64, at time.Time) (Qid, error) {
+	if !entityPattern.MatchString(entity) {
+		return "", fmt.Errorf("not an entity name: %q", entity)
+	}
+	return fromSeq(entity, seq, at), nil
+}
+
+func fromSeq(entity string, seq int64, at time.Time) Qid {
 	if ms := at.UnixMilli(); ms < 0 || ms > maxMillis {
 		at = time.UnixMilli(0)
 	}
@@ -64,5 +79,5 @@ func FromSeq[E Entity](seq int64, at time.Time) Of[E] {
 	}
 	random[2] = byte(u>>56) & 0x3f
 	random[1] = byte(u >> 62)
-	return Of[E](fmt.Sprintf("qid::%s:%s", entityName[E](), newUUIDv7(at, random)))
+	return Qid(fmt.Sprintf("qid::%s:%s", entity, newUUIDv7(at, random)))
 }

@@ -350,7 +350,7 @@ func tellAdded(r run.Run, in Input, stdout io.Writer) error {
 	}
 	for _, rp := range in.Repos {
 		fmt.Fprintf(stdout, "wisp: added %s\n  folder: %s\n", address(rp), rp.Path)
-		if res.SetupRuns[rp.RepoName] != 0 {
+		if res.SetupRuns[rp.RepoName] != "" {
 			fmt.Fprintf(stdout, "  setup: running in the %s window; wisp setup --wait %s waits for it to finish\n",
 				runs.WindowName(rp.RepoName, true), address(rp))
 		} else {

@@ -20,5 +20,8 @@
 // worktree/remove on it (TeardownTarget). RunRenameHooks runs a renamed
 // worktree's after-worktree-rename hooks the same way, with
 // WISP_OLD_NAME, checking task/rename, and warns of one that fails.
-// Get reads one run, which wisp setup --run checks is its worktree's.
+// A run's id is a qid (ID); its seq orders runs by when they began, and
+// the latest run is the one with the highest seq. Get reads one run, which
+// wisp setup --run checks is its worktree's; ByDisplayID finds a run by
+// its display id.
 package runs

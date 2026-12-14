@@ -132,7 +132,7 @@ func RunResume(args []string) error {
 			if err != nil {
 				return err
 			}
-			if id != 0 {
+			if id != "" {
 				if err := openSetupWindow(m, id); err != nil {
 					return err
 				}

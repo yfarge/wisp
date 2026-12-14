@@ -30,8 +30,8 @@ func TestCodecRunRoundTrips(t *testing.T) {
 	}
 
 	for name, want := range map[string]Run{"every column set": every, "every nullable column NULL": none} {
-		id, err := q.BeginRun(background, beginParams(want.WorktreeID, want.StartedAt, want.LogPath))
-		if err != nil {
+		id := qid.NewOf[qid.SetupRun](want.StartedAt)
+		if err := q.BeginRun(background, beginParams(id, want.WorktreeID, want.StartedAt, want.LogPath)); err != nil {
 			t.Fatal(err)
 		}
 		if want.PaneID != "" {
@@ -44,7 +44,7 @@ func TestCodecRunRoundTrips(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		row, err := q.GetRun(background, id)
+		row, err := q.GetRun(background, string(id))
 		if err != nil {
 			t.Fatal(err)
 		}

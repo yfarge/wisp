@@ -61,7 +61,7 @@ func change(tx *sql.Tx, p tmux.Pane, c status.Change, source, conversationID str
 		return Changed{}, err
 	}
 	var out Changed
-	if c.SetupRunID == 0 {
+	if c.SetupRunID == "" {
 		if c.Status != status.None {
 			if late, err := lateForPane(tx, paneID, c.At); err != nil || late {
 				return Changed{}, err

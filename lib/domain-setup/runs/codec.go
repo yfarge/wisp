@@ -3,6 +3,7 @@ package runs
 import (
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"wisp/lib/domain-session/pane"
@@ -16,7 +17,7 @@ import (
 // time as the zero time: the old code ignored that error too.
 func fromRow(r db.SetupRun) Run {
 	run := Run{
-		ID: r.ID, WorktreeID: worktree.ID(r.WorktreeID), PaneID: pane.ID(sqlite.Text(r.PaneID)),
+		ID: ID(r.ID), WorktreeID: worktree.ID(r.WorktreeID), PaneID: pane.ID(sqlite.Text(r.PaneID)),
 		LogPath: r.LogPath, LockfileHashes: map[string]string{},
 	}
 	run.StartedAt, _ = sqlite.ParseTime(r.StartedAt)
@@ -34,22 +35,28 @@ func fromRow(r db.SetupRun) Run {
 	return run
 }
 
-// beginParams is a new run's row: it starts with no pane, no finish and no
-// hashes.
-func beginParams(worktreeID worktree.ID, started time.Time, logPath string) db.BeginRunParams {
-	return db.BeginRunParams{WorktreeID: string(worktreeID), StartedAt: sqlite.Stamp(started), LogPath: logPath}
+// beginParams is a new run's row, id with its display id: it starts with
+// no pane, no script, no finish and no hashes. Its seq is the query's.
+func beginParams(id ID, worktreeID worktree.ID, started time.Time, logPath string) db.BeginRunParams {
+	return db.BeginRunParams{ID: string(id), DisplayID: id.DisplayID(), WorktreeID: string(worktreeID),
+		StartedAt: sqlite.Stamp(started), LogPath: logPath}
 }
 
 // setPaneParams is the pane a run is recorded in.
-func setPaneParams(id int64, paneID pane.ID) db.SetRunPaneParams {
-	return db.SetRunPaneParams{ID: id, PaneID: sqlite.Value(string(paneID))}
+func setPaneParams(id ID, paneID pane.ID) db.SetRunPaneParams {
+	return db.SetRunPaneParams{ID: string(id), PaneID: sqlite.Value(string(paneID))}
+}
+
+// scriptParams is the commands a run runs, one per line.
+func scriptParams(id ID, cmds []string) db.SetRunScriptParams {
+	return db.SetRunScriptParams{ID: string(id), Script: sqlite.Value(strings.Join(cmds, "\n"))}
 }
 
 // finishParams is how a run ended. Hashes are recorded only on success; nil
 // stores NULL.
-func finishParams(id int64, finished time.Time, code int, hashes map[string]string) db.FinishRunParams {
+func finishParams(id ID, finished time.Time, code int, hashes map[string]string) db.FinishRunParams {
 	p := db.FinishRunParams{
-		ID: id, FinishedAt: sqlite.Value(sqlite.Stamp(finished)),
+		ID: string(id), FinishedAt: sqlite.Value(sqlite.Stamp(finished)),
 		ExitCode: sql.NullInt64{Int64: int64(code), Valid: true},
 	}
 	if hashes != nil {

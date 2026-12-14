@@ -737,8 +737,8 @@ func wasArchived(tx sqlite.Tx, in Input) (bool, error) {
 // setupOutput is the setup run setup recorded, and whether it gave the
 // task its port block.
 type setupOutput struct {
-	Run       int64 `json:"run"`
-	TookBlock bool  `json:"took_block"`
+	Run       runs.ID `json:"run"`
+	TookBlock bool    `json:"took_block"`
 }
 
 // setupTarget is the repo's worktree as its setup runs see it.
@@ -816,8 +816,8 @@ func setup(s steps) activity.Def {
 }
 
 // setupRuns are the setup runs the setup steps recorded, by repo name.
-func setupRuns(c activity.Call, in Input) (map[string]int64, error) {
-	out := map[string]int64{}
+func setupRuns(c activity.Call, in Input) (map[string]runs.ID, error) {
+	out := map[string]runs.ID{}
 	for _, rp := range in.Repos {
 		if !rp.HasSetup {
 			continue

@@ -1015,4 +1015,145 @@ CREATE TABLE hook_inbox (
   applied_at TEXT NOT NULL
 );
 `},
+	{23, "setup-run-qid", `
+-- setup_run is rebuilt with a qid for each run, one row per old row, in
+-- its rowid order:
+--   id: wisp_seq_qid('setup_run', old id, started_at) (legacy.go), a
+--     UUIDv7 of started_at's millisecond with the old id in its random
+--     bits, so two runs of one millisecond never share one. It never
+--     fails: a started_at that isn't RFC 3339 dates it at the Unix epoch.
+--   display_id: wisp_display_id of it.
+--   seq: the old id, so the order stays. A new run takes MAX(seq) + 1 in
+--     its BEGIN IMMEDIATE transaction. A worktree's or a pane's newest run
+--     is the one with the highest seq: qids order only by millisecond.
+--   script: the commands a run ran, one per line; NULL for these.
+--
+-- setup_run_map maps each old id to its qid, and every column and JSON
+-- field that holds an old id is rewritten through it, so it names the
+-- same run:
+--   status.setup_run_id and pending_notification.setup_run_id ->
+--     setup_run(id), ON DELETE CASCADE, and status_history.setup_run_id,
+--     with no foreign key: the three tables are rebuilt with text in the
+--     column, keeping their rowids;
+--   $.run in the output of each setup:<repo> activity of an unfinished
+--     add run, which its undo and its windows read;
+--   $.setup_run_id in each status.changed event's payload, which becomes
+--     $.setup_run, its partition key the qid.
+-- An old id whose run is gone (pruned, or removed with its worktree) names
+-- no run after it: a status_history row keeps its pane and statuses with
+-- a NULL setup_run_id, an output or a payload loses the field, and that
+-- event's partition key is ''. A status or pending notification of a gone
+-- run, which its foreign key would have deleted, goes. An ended add run's
+-- outputs are left as they are: nothing reads them again.
+CREATE TEMP TABLE setup_run_map (
+  old INTEGER PRIMARY KEY,
+  id  TEXT NOT NULL
+);
+INSERT INTO setup_run_map (old, id)
+SELECT id, wisp_seq_qid('setup_run', id, started_at) FROM setup_run;
+
+-- The old tables are dropped and the new ones renamed into their places,
+-- as migration 16 did: the references name setup_run, so they reach the
+-- new table once it has the name.
+CREATE TABLE setup_run_new (                -- last 20 per worktree
+  id              TEXT NOT NULL PRIMARY KEY CHECK (id GLOB 'qid::setup_run:*'),
+  display_id      TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
+  seq             INTEGER NOT NULL UNIQUE,  -- the order the runs began in
+  worktree_id     TEXT NOT NULL REFERENCES worktree(id) ON DELETE CASCADE,
+  started_at      TEXT NOT NULL,
+  finished_at     TEXT,
+  exit_code       INTEGER,
+  log_path        TEXT NOT NULL,
+  lockfile_hashes TEXT,                     -- JSON, on success
+  pane_id         TEXT,                     -- the setup window's pane, once it started the run
+  script          TEXT                      -- the commands run, one per line
+);
+INSERT INTO setup_run_new (rowid, id, display_id, seq, worktree_id, started_at, finished_at, exit_code, log_path,
+  lockfile_hashes, pane_id)
+SELECT r.rowid, m.id, wisp_display_id(m.id), r.id, r.worktree_id, r.started_at, r.finished_at, r.exit_code, r.log_path,
+  r.lockfile_hashes, r.pane_id
+FROM setup_run r JOIN setup_run_map m ON m.old = r.id;
+DROP TABLE setup_run;
+ALTER TABLE setup_run_new RENAME TO setup_run;
+CREATE INDEX setup_run_worktree ON setup_run(worktree_id, seq);
+
+CREATE TABLE status_new (
+  agent_id     TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
+  setup_run_id TEXT UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
+  status       TEXT NOT NULL,
+  reason       TEXT,
+  since        TEXT NOT NULL,
+  seen         INTEGER NOT NULL DEFAULT 1,
+  CHECK ((agent_id IS NULL) <> (setup_run_id IS NULL)));
+INSERT INTO status_new (rowid, agent_id, setup_run_id, status, reason, since, seen)
+SELECT s.rowid, s.agent_id, m.id, s.status, s.reason, s.since, s.seen
+FROM status s LEFT JOIN setup_run_map m ON m.old = s.setup_run_id
+WHERE s.setup_run_id IS NULL OR m.id IS NOT NULL;
+DROP TABLE status;
+ALTER TABLE status_new RENAME TO status;
+
+CREATE TABLE status_history_new (
+  id           INTEGER PRIMARY KEY,
+  agent_id     TEXT,
+  setup_run_id TEXT,
+  pane_id      TEXT,
+  task         TEXT,
+  at           TEXT NOT NULL,
+  from_status  TEXT,
+  to_status    TEXT,
+  reason       TEXT,
+  origin       TEXT NOT NULL);
+INSERT INTO status_history_new (id, agent_id, setup_run_id, pane_id, task, at, from_status, to_status, reason, origin)
+SELECT h.id, h.agent_id, m.id, h.pane_id, h.task, h.at, h.from_status, h.to_status, h.reason, h.origin
+FROM status_history h LEFT JOIN setup_run_map m ON m.old = h.setup_run_id;
+DROP TABLE status_history;
+ALTER TABLE status_history_new RENAME TO status_history;
+CREATE INDEX status_history_at ON status_history(at);
+CREATE INDEX status_history_agent ON status_history(agent_id, at);
+CREATE INDEX status_history_pane ON status_history(pane_id, at);
+
+CREATE TABLE pending_notification_new (
+  agent_id     TEXT UNIQUE REFERENCES agent(id) ON DELETE CASCADE,
+  setup_run_id TEXT UNIQUE REFERENCES setup_run(id) ON DELETE CASCADE,
+  pane_id      TEXT NOT NULL REFERENCES pane(id) ON DELETE CASCADE,
+  status_since TEXT NOT NULL,   -- the status's since, as status.since holds it
+  due_at       TEXT NOT NULL,
+  CHECK ((agent_id IS NULL) <> (setup_run_id IS NULL)));
+INSERT INTO pending_notification_new (rowid, agent_id, setup_run_id, pane_id, status_since, due_at)
+SELECT n.rowid, n.agent_id, m.id, n.pane_id, n.status_since, n.due_at
+FROM pending_notification n LEFT JOIN setup_run_map m ON m.old = n.setup_run_id
+WHERE n.setup_run_id IS NULL OR m.id IS NOT NULL;
+DROP TABLE pending_notification;
+ALTER TABLE pending_notification_new RENAME TO pending_notification;
+CREATE INDEX pending_notification_due ON pending_notification(due_at);
+
+-- A CASE, unlike AND, reads json_type only once json_valid has passed:
+-- json_type fails the statement on text that isn't JSON.
+UPDATE workflow_activity SET output = CASE
+    WHEN (SELECT m.id FROM setup_run_map m WHERE m.old = workflow_activity.output ->> '$.run') IS NULL
+      THEN json_remove(output, '$.run')
+    ELSE json_set(output, '$.run', (SELECT m.id FROM setup_run_map m WHERE m.old = workflow_activity.output ->> '$.run')) END
+WHERE name GLOB 'setup:*'
+  AND CASE WHEN json_valid(output) THEN json_type(output, '$.run') END = 'integer'
+  AND run_id IN (SELECT id FROM workflow_run WHERE workflow = 'add' AND ended_at IS NULL);
+
+UPDATE event SET
+  payload = CASE
+    WHEN (SELECT m.id FROM setup_run_map m WHERE m.old = event.payload ->> '$.setup_run_id') IS NULL
+      THEN json_remove(payload, '$.setup_run_id')
+    ELSE json_set(json_remove(payload, '$.setup_run_id'), '$.setup_run',
+      (SELECT m.id FROM setup_run_map m WHERE m.old = event.payload ->> '$.setup_run_id')) END,
+  partition_key = COALESCE((SELECT m.id FROM setup_run_map m WHERE m.old = event.payload ->> '$.setup_run_id'), '')
+WHERE type = 'status.changed'
+  AND CASE WHEN json_valid(payload) THEN json_type(payload, '$.setup_run_id') END = 'integer';
+
+DROP TABLE setup_run_map;
+
+-- The tool calls in flight in each agent's conversations, which tell a !
+-- command you typed from the agent's own (Decision 37; 7b-5 F16, F17).
+-- It is in this migration so one backup, wisp-before-23.db, covers 7b-5.
+-- Its columns are as F17 gives them; 7b.40 writes and reads it.
+CREATE TABLE tool_call (agent_id, session_id, tool_use_id, started_at, until, approved, background,
+  PRIMARY KEY (agent_id, tool_use_id));
+`},
 }

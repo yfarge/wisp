@@ -32,14 +32,14 @@ func (q *Queries) AgentStatus(ctx context.Context, agentID sql.NullString) (Stat
 
 const clearEarlierRuns = `-- name: ClearEarlierRuns :exec
 DELETE FROM status WHERE setup_run_id IN (
-  SELECT e.id FROM setup_run e
-  WHERE e.worktree_id = (SELECT r.worktree_id FROM setup_run r WHERE r.id = ?1) AND e.id < ?1)
+  SELECT e.id FROM setup_run e JOIN setup_run r ON r.id = ?1
+  WHERE e.worktree_id = r.worktree_id AND e.seq < r.seq)
 `
 
 // The statuses of the setup runs of a run's worktree that came before it.
 // status reads setup_run's table, which domain-setup owns, until stage 7:
 // setup clears them as a run starts, which isn't an Item.
-func (q *Queries) ClearEarlierRuns(ctx context.Context, runID int64) error {
+func (q *Queries) ClearEarlierRuns(ctx context.Context, runID string) error {
 	_, err := q.db.ExecContext(ctx, clearEarlierRuns, runID)
 	return err
 }
@@ -57,7 +57,7 @@ const deleteRunStatus = `-- name: DeleteRunStatus :exec
 DELETE FROM status WHERE setup_run_id = ?1
 `
 
-func (q *Queries) DeleteRunStatus(ctx context.Context, setupRunID sql.NullInt64) error {
+func (q *Queries) DeleteRunStatus(ctx context.Context, setupRunID sql.NullString) error {
 	_, err := q.db.ExecContext(ctx, deleteRunStatus, setupRunID)
 	return err
 }
@@ -156,7 +156,7 @@ ORDER BY id DESC LIMIT ?3
 `
 
 type HistoryOfRunParams struct {
-	SetupRunID sql.NullInt64
+	SetupRunID sql.NullString
 	PaneID     sql.NullString
 	MaxRows    int64
 }
@@ -204,7 +204,7 @@ VALUES (?1, ?2, ?3,
 
 type InsertHistoryParams struct {
 	AgentID    sql.NullString
-	SetupRunID sql.NullInt64
+	SetupRunID sql.NullString
 	PaneID     sql.NullString
 	At         string
 	FromStatus sql.NullString
@@ -235,7 +235,7 @@ INSERT INTO status (agent_id, setup_run_id, status, reason, since, seen) VALUES 
 
 type InsertStatusParams struct {
 	AgentID    sql.NullString
-	SetupRunID sql.NullInt64
+	SetupRunID sql.NullString
 	Status     string
 	Reason     sql.NullString
 	Since      string
@@ -292,7 +292,7 @@ WHERE setup_run_id = ?1 AND pane_id = ?2
 `
 
 type LastChangeOfRunParams struct {
-	SetupRunID sql.NullInt64
+	SetupRunID sql.NullString
 	PaneID     sql.NullString
 }
 
@@ -337,23 +337,23 @@ func (q *Queries) LatestAgentOfPane(ctx context.Context, paneID sql.NullString) 
 }
 
 const latestRunOfPane = `-- name: LatestRunOfPane :one
-SELECT id FROM setup_run WHERE pane_id = ?1 ORDER BY id DESC LIMIT 1
+SELECT id FROM setup_run WHERE pane_id = ?1 ORDER BY seq DESC LIMIT 1
 `
 
-// A setup window's latest run, the highest id, as setup_pane above has it.
+// A setup window's latest run, the highest seq, as setup_pane above has it.
 // status reads setup_run's table, which domain-setup owns, until stage 7:
 // explain, like hooks, reads one pane at a time.
-func (q *Queries) LatestRunOfPane(ctx context.Context, paneID sql.NullString) (int64, error) {
+func (q *Queries) LatestRunOfPane(ctx context.Context, paneID sql.NullString) (string, error) {
 	row := q.db.QueryRowContext(ctx, latestRunOfPane, paneID)
-	var id int64
+	var id string
 	err := row.Scan(&id)
 	return id, err
 }
 
 const paneByID = `-- name: PaneByID :one
 WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+  SELECT pane_id, id AS run_id FROM setup_run AS r
+  WHERE pane_id IS NOT NULL AND seq = (SELECT MAX(n.seq) FROM setup_run AS n WHERE n.pane_id = r.pane_id)),
 pane_status AS (
   SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM status s JOIN agent a ON a.id = s.agent_id
@@ -384,7 +384,7 @@ type PaneByIDRow struct {
 	Reason      sql.NullString
 	Since       sql.NullString
 	Seen        bool
-	SetupRunID  sql.NullInt64
+	SetupRunID  sql.NullString
 }
 
 // One pane by its id, which is the pane table's primary key. Panes without the
@@ -411,8 +411,8 @@ func (q *Queries) PaneByID(ctx context.Context, id string) (PaneByIDRow, error) 
 
 const paneByTmuxPane = `-- name: PaneByTmuxPane :one
 WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+  SELECT pane_id, id AS run_id FROM setup_run AS r
+  WHERE pane_id IS NOT NULL AND seq = (SELECT MAX(n.seq) FROM setup_run AS n WHERE n.pane_id = r.pane_id)),
 pane_status AS (
   SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM status s JOIN agent a ON a.id = s.agent_id
@@ -445,7 +445,7 @@ type PaneByTmuxPaneRow struct {
 	Reason      sql.NullString
 	Since       sql.NullString
 	Seen        bool
-	SetupRunID  sql.NullInt64
+	SetupRunID  sql.NullString
 }
 
 // One pane by its tmux %N, through the pane_tmux_pane index. Same as PaneByID otherwise; the lowest rowid wins if two panes share it, as Panes did.
@@ -497,8 +497,8 @@ func (q *Queries) PaneRegistered(ctx context.Context, id string) (int64, error) 
 
 const panes = `-- name: Panes :many
 WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+  SELECT pane_id, id AS run_id FROM setup_run AS r
+  WHERE pane_id IS NOT NULL AND seq = (SELECT MAX(n.seq) FROM setup_run AS n WHERE n.pane_id = r.pane_id)),
 pane_status AS (
   SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM status s JOIN agent a ON a.id = s.agent_id
@@ -540,11 +540,11 @@ type PanesRow struct {
 	Reason      sql.NullString
 	Since       sql.NullString
 	Seen        bool
-	SetupRunID  sql.NullInt64
+	SetupRunID  sql.NullString
 }
 
 // A pane's status is its open agent's or, for a pane with no open agent, its
-// latest setup run's: the newest run recorded in the pane, the highest id.
+// latest setup run's: the newest run recorded in the pane, the highest seq.
 // setup_pane is each setup window's pane and its latest run; pane_status is
 // each pane's status. Panes reads pane, agent and setup_run across their
 // owners until stage 7: hooks read one pane at a time, and the status line
@@ -609,7 +609,7 @@ const runStatus = `-- name: RunStatus :one
 SELECT agent_id, setup_run_id, status, reason, since, seen FROM status WHERE setup_run_id = ?1
 `
 
-func (q *Queries) RunStatus(ctx context.Context, setupRunID sql.NullInt64) (Status, error) {
+func (q *Queries) RunStatus(ctx context.Context, setupRunID sql.NullString) (Status, error) {
 	row := q.db.QueryRowContext(ctx, runStatus, setupRunID)
 	var i Status
 	err := row.Scan(
@@ -657,7 +657,7 @@ type UpdateRunStatusParams struct {
 	Reason     sql.NullString
 	Since      string
 	Seen       bool
-	SetupRunID sql.NullInt64
+	SetupRunID sql.NullString
 }
 
 func (q *Queries) UpdateRunStatus(ctx context.Context, arg UpdateRunStatusParams) error {
@@ -673,8 +673,8 @@ func (q *Queries) UpdateRunStatus(ctx context.Context, arg UpdateRunStatusParams
 
 const waiting = `-- name: Waiting :many
 WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+  SELECT pane_id, id AS run_id FROM setup_run AS r
+  WHERE pane_id IS NOT NULL AND seq = (SELECT MAX(n.seq) FROM setup_run AS n WHERE n.pane_id = r.pane_id)),
 pane_status AS (
   SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM status s JOIN agent a ON a.id = s.agent_id

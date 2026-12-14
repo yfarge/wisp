@@ -10,7 +10,7 @@ import (
 
 type PendingNotification struct {
 	AgentID     sql.NullString
-	SetupRunID  sql.NullInt64
+	SetupRunID  sql.NullString
 	PaneID      string
 	StatusSince string
 	DueAt       string

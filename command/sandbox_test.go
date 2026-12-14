@@ -126,6 +126,10 @@ type sandbox struct {
 	// and start run, and not to the sandbox's wispd's: WISP_FORBID_STORE=1
 	// shows a command never opened the store.
 	cliEnv []string
+	// setupRun and setupRunDisplay are the setup run an exit case's prep
+	// names: $SETUP_RUN in its args is the run's qid, and its display id
+	// prints as <display id>.
+	setupRun, setupRunDisplay string
 }
 
 // newSandbox makes a fake HOME with a config whose only window is a shell,

@@ -309,7 +309,7 @@ func (s *sandbox) worktreeID(taskName, repo string) string {
 // latestRun is a task's worktree's newest setup run's id.
 func (s *sandbox) latestRun(taskName, repo string) string {
 	s.t.Helper()
-	return s.idOf(`SELECT MAX(id) FROM setup_run WHERE worktree_id = ?`, s.worktreeID(taskName, repo))
+	return s.idOf(`SELECT id FROM setup_run WHERE worktree_id = ? ORDER BY seq DESC LIMIT 1`, s.worktreeID(taskName, repo))
 }
 
 // wisp's internal commands follow the scope table too: setup --run is
@@ -317,13 +317,14 @@ func (s *sandbox) latestRun(taskName, repo string) string {
 func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 	s, agent := scopeSandbox(t)
 	uRun := s.latestRun("U", "backend")
+	uDisplay := s.idOf(`SELECT display_id FROM setup_run WHERE id = ?`, uRun)
 	finished := len(s.events("setup_finished", "U", "backend"))
 	for _, c := range []struct {
 		args []string
 		want string
 	}{
 		{[]string{"setup", "--run", uRun, "U/backend"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
-		{[]string{"setup", "--run", uRun, "C/backend"}, "setup run " + uRun + " isn't C/backend's"},
+		{[]string{"setup", "--run", uRun, "C/backend"}, "setup run " + uDisplay + " isn't C/backend's"},
 	} {
 		out, err := s.asAgentIn(agent, "", nil, c.args...)
 		refused(t, c.args, out, err, c.want)

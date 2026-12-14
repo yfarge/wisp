@@ -16,11 +16,13 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	sessionconfig "wisp/lib/domain-session/config"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -35,12 +37,13 @@ func TestEveryAddStepChecksThePolicy(t *testing.T) {
 	in.Repos[0].HasSetup = true
 	folder := in.Folder
 	ctx := context.Background()
+	setupRun := qidtest.ID[qid.SetupRun](1)
 	for name, step := range map[string]func() error{
 		"Settings":        func() error { return s.Settings(ctx, in.TaskID, in.Folder, io.Discard) },
-		"OpenSession":     func() error { return s.OpenSession(ctx, in, map[string]int64{"backend": 1}, io.Discard) },
-		"OpenRepoWindows": func() error { return s.OpenRepoWindows(ctx, in, "backend", 1) },
+		"OpenSession":     func() error { return s.OpenSession(ctx, in, map[string]runs.ID{"backend": setupRun}, io.Discard) },
+		"OpenRepoWindows": func() error { return s.OpenRepoWindows(ctx, in, "backend", setupRun) },
 		"ResumeSession":   func() error { _, err := s.ResumeSession(ctx, in); return err },
-		"OpenSetupWindow": func() error { return s.OpenSetupWindow(ctx, in, "backend", 1) },
+		"OpenSetupWindow": func() error { return s.OpenSetupWindow(ctx, in, "backend", setupRun) },
 		"InTx": func() error {
 			return s.InTx(ctx, in.TaskID, func(tx sqlite.Tx) error { return os.MkdirAll(folder, 0o755) })
 		},
@@ -161,7 +164,7 @@ func TestTheAddStepsOpenNoWindowTwice(t *testing.T) {
 		t.Errorf("OpenSession again: X's windows are %q, want them as they were: %q", got, before)
 	}
 	in.New = false
-	if err := real.OpenRepoWindows(ctx, in, "frontend", 0); err != nil {
+	if err := real.OpenRepoWindows(ctx, in, "frontend", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := windowsOf(t, "X"); !slices.Equal(got, before) {
@@ -187,7 +190,7 @@ func TestACompletedAddTellsItsAgentFromTheRun(t *testing.T) {
 		r    run.Run
 		want string
 	}{
-		{"set up", completedRun(activity.Row{Name: "setup:backend", State: activity.Done, Output: json.RawMessage(`{"run":7}`)}),
+		{"set up", completedRun(activity.Row{Name: "setup:backend", State: activity.Done, Output: json.RawMessage(`{"run":"qid::setup_run:00000000-0000-7000-8000-000000000007"}`)}),
 			"wisp: added C/backend\n  folder: /t/C/backend\n" +
 				"  setup: running in the backend:setup window; wisp setup --wait C/backend waits for it to finish\n"},
 		{"kept stopped", completedRun(activity.Row{Name: "keep_stopped", State: activity.Done, Output: json.RawMessage(`{"archived":true}`)}),
@@ -224,7 +227,7 @@ func TestARepoWindowsSessionMadeAgainIsTaggedWithTheTask(t *testing.T) {
 	}
 	in.New = false
 	s := (Deps{Store: r.st, Exe: "/bin/wisp", Config: Config{Session: sessionconfig.Section{Windows: []sessionconfig.Window{{Name: "shell"}}}}}).steps()
-	if err := s.OpenRepoWindows(actor.With(context.Background(), asUser), in, "backend", 0); err != nil {
+	if err := s.OpenRepoWindows(actor.With(context.Background(), asUser), in, "backend", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := session.Tagged(in.TaskID.Qid()); got != "X" {

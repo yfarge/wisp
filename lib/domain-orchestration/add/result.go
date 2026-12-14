@@ -7,6 +7,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-setup/runs"
 )
 
 // Result is what a completed add tells its caller, read from its steps'
@@ -15,14 +16,14 @@ import (
 // while it ran (windows); and whether the new worktrees were archived
 // with that stopped task.
 type Result struct {
-	SetupRuns   map[string]int64
+	SetupRuns   map[string]runs.ID
 	KeptStopped bool
 	Archived    bool
 }
 
 // ResultOf reads r's Result. A step not done gives nothing.
 func ResultOf(r run.Run) (Result, error) {
-	res := Result{SetupRuns: map[string]int64{}}
+	res := Result{SetupRuns: map[string]runs.ID{}}
 	for _, a := range r.Activities {
 		if a.State == activity.Done && a.Name == "keep_stopped" {
 			res.KeptStopped = true // even with no output, as a probe can't find one

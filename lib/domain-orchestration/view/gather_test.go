@@ -131,7 +131,7 @@ func gitRepo(t *testing.T, w *task.Worktree, at time.Time) {
 }
 
 // beginSetup starts a setup run for w, which stays unfinished.
-func (g *gatherFixture) beginSetup(t *testing.T, w *task.Worktree) int64 {
+func (g *gatherFixture) beginSetup(t *testing.T, w *task.Worktree) runs.ID {
 	t.Helper()
 	id, err := runs.Begin(g.st, &runs.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path})
 	if err != nil {
@@ -142,7 +142,7 @@ func (g *gatherFixture) beginSetup(t *testing.T, w *task.Worktree) int64 {
 
 // finishSetup finishes run id with no commands: it succeeds, and records
 // w's lockfiles' hashes.
-func (g *gatherFixture) finishSetup(t *testing.T, w *task.Worktree, id int64) {
+func (g *gatherFixture) finishSetup(t *testing.T, w *task.Worktree, id runs.ID) {
 	t.Helper()
 	if _, err := runs.Execute(context.Background(), g.st, id, nil, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
 		t.Fatal(err)
@@ -442,7 +442,7 @@ func TestSetupReadsAreCachedForThreeSeconds(t *testing.T) {
 	f := g.gather(t)
 	want("first gather", 1, 1)
 	if p := f.Setup[w.ID]; p.Latest == nil || p.Latest.ID != second || !p.Locked || p.Hashes["pnpm-lock.yaml"] == "" {
-		t.Fatalf("first gather: Setup = %+v, want run %d, locked, and the lockfile's hash", p, second)
+		t.Fatalf("first gather: Setup = %+v, want run %s, locked, and the lockfile's hash", p, second)
 	}
 	before := f.Setup[w.ID].Hashes["pnpm-lock.yaml"]
 
@@ -456,7 +456,7 @@ func TestSetupReadsAreCachedForThreeSeconds(t *testing.T) {
 	f = g.gather(t)
 	want("after the run finished", 1, 1)
 	if p := f.Setup[w.ID]; p.Latest == nil || p.Latest.ID != second || !p.Latest.Succeeded() {
-		t.Errorf("after the run finished: Latest = %+v, want run %d, succeeded", p.Latest, second)
+		t.Errorf("after the run finished: Latest = %+v, want run %s, succeeded", p.Latest, second)
 	}
 
 	// A run that started reads the lock fresh (finding 18).
@@ -465,7 +465,7 @@ func TestSetupReadsAreCachedForThreeSeconds(t *testing.T) {
 	f = g.gather(t)
 	want("after a run started", 2, 1)
 	if p := f.Setup[w.ID]; p.Latest == nil || p.Latest.ID != third || !p.Locked {
-		t.Errorf("after a run started: Setup = %+v, want run %d, locked", p, third)
+		t.Errorf("after a run started: Setup = %+v, want run %s, locked", p, third)
 	}
 
 	// 3 s after the first gather the lockfiles are read again; the third

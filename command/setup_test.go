@@ -229,7 +229,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	})
 
 	db := s.path("state/wisp/wisp.db")
-	run := s.run(s.home, "sqlite3", db, "SELECT MAX(id) FROM setup_run")
+	run := s.run(s.home, "sqlite3", db, "SELECT id FROM setup_run ORDER BY seq DESC LIMIT 1")
 	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(agent_id, '-') || ' ' || setup_run_id || ' ' || status FROM status"); got != "- "+run+" needs_you" {
 		t.Errorf("status rows = %q, want run %s's needs_you, with no agent", got, run)
 	}
@@ -237,7 +237,7 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 		t.Errorf("the setup window has %s agents, want none", got)
 	}
 	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM setup_run r JOIN pane p ON p.id = r.pane_id "+
-		"WHERE r.id = "+run+" AND p.tmux_pane IS NOT NULL"); got != "1" {
+		"WHERE r.id = '"+run+"' AND p.tmux_pane IS NOT NULL"); got != "1" {
 		t.Errorf("run %s recorded %s live panes, want the setup window's", run, got)
 	}
 	if out, err := s.wisp(s.home, "status-line"); err != nil || !strings.Contains(out, "✗") || !strings.Contains(out, "feat") {

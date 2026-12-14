@@ -23,6 +23,7 @@ import (
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/gateway/sqlite/sqlitetest"
 )
 
 // requested is every note notification.requested asked for, in order.
@@ -138,7 +139,7 @@ func (f *fixture) deliver(t *testing.T, now time.Time, look Look) {
 // pendingRow is a pending_notification row as stored.
 type pendingRow struct {
 	agentID sql.NullString
-	runID   sql.NullInt64
+	runID   sql.NullString
 	paneID  string
 	since   string
 	due     string
@@ -339,18 +340,15 @@ func TestALateRowIsDroppedUndelivered(t *testing.T) {
 
 // setupRun records a setup run of the fixture's worktree in a setup
 // window's pane, as domain-setup does, and returns its id.
-func (f *fixture) setupRun(t *testing.T, paneID pane.ID) int64 {
+func (f *fixture) setupRun(t *testing.T, paneID pane.ID) qid.Qid {
 	t.Helper()
-	res, err := f.st.DB.Exec(`INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES (?, ?, '/setup.log', ?)`,
-		f.ws.ID, sqlite.Now(), paneID)
-	if err != nil {
+	id := qid.NewOf[qid.SetupRun](time.Now())
+	if _, err := f.st.DB.Exec(`INSERT INTO setup_run (id, display_id, seq, worktree_id, started_at, log_path, pane_id)
+		VALUES (?, ?, (SELECT coalesce(MAX(seq), 0) + 1 FROM setup_run), ?, ?, '/setup.log', ?)`,
+		id, id.DisplayID(), f.ws.ID, sqlite.Now(), paneID); err != nil {
 		t.Fatal(err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
+	return id.Qid()
 }
 
 func TestAFailedSetupIsNotifiedByItsRun(t *testing.T) {
@@ -365,8 +363,8 @@ func TestAFailedSetupIsNotifiedByItsRun(t *testing.T) {
 	f.schedule(t)
 
 	row := f.mustBePending(t)
-	if row.agentID.Valid || !row.runID.Valid || row.runID.Int64 != run {
-		t.Errorf("row = %+v, want setup run %d and no agent", row, run)
+	if row.agentID.Valid || !row.runID.Valid || row.runID.String != string(run) {
+		t.Errorf("row = %+v, want setup run %s and no agent", row, run)
 	}
 
 	f.deliver(t, since.Add(Delay), lookAt("feat", false))
@@ -527,4 +525,60 @@ func TestARowWithAnUnreadableDueTimeIsReportedNotNotified(t *testing.T) {
 	}
 	f.wantNoNotes(t)
 	f.wantNothingPending(t)
+}
+
+// A status.changed written before migration 23 named its setup run by the
+// old integer id. Once migrated, status/notify reads the run's qid from
+// it, as it reads a new one's, and the event is keyed by that qid (F3).
+func TestAChangeFromBeforeMigration23IsNotifiedByItsRunsQid(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wisp.db")
+	sqlitetest.At19(t, path)
+	tk, wt, pn := qidtest.ID[qid.Task](1), qidtest.ID[qid.Worktree](1), qidtest.ID[qid.Pane](1)
+	const started, changed = "2026-12-11T09:00:00.000000000Z", "2026-12-11T09:01:00.000000000Z"
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('` + string(tk) + `', '` + tk.DisplayID() + `', 'T', '/t', '` + started + `')`,
+		`INSERT INTO session (id, key, tmux_name) VALUES ('` + string(tk) + `', '` + string(tk) + `', 'T')`,
+		`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES ('` + string(pn) + `', '` + pn.DisplayID() + `', '` + string(tk) + `', '%3', '@1', '` + started + `')`,
+		`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, created_at) VALUES ('` + string(wt) + `', '` + wt.DisplayID() + `', 'github.com/acme/backend', 'backend', 'T', '/t/backend', '` + started + `')`,
+		`INSERT INTO task_member (worktree_id, task_id) VALUES ('` + string(wt) + `', '` + string(tk) + `')`,
+		`INSERT INTO setup_run (id, worktree_id, started_at, log_path, pane_id) VALUES (5, '` + string(wt) + `', '` + started + `', '/setup.log', '` + string(pn) + `')`,
+		`INSERT INTO event (at, kind, task, actor, detail) VALUES ('` + changed + `', 'status.changed', 'T', 'system',
+			'{"pane_id":"` + string(pn) + `","setup_run_id":5,"from":"working","to":"needs_you","reason":"setup failed","source":"setup","notify":true}')`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+
+	st, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var run, key string
+	if err := st.DB.QueryRow(`SELECT id FROM setup_run WHERE seq = 5`).Scan(&run); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB.QueryRow(`SELECT partition_key FROM event WHERE type = ?`, status.Changed).Scan(&key); err != nil || key != run {
+		t.Errorf("the change's partition key = %q, %v; want the run's qid %s", key, err, run)
+	}
+	// status/notify was placed before the change, as a wispd running then was.
+	if _, err := st.DB.Exec(`INSERT INTO event_consumer (consumer, last_seq) VALUES (?, 0)`, ConsumerName); err != nil {
+		t.Fatal(err)
+	}
+	disp := consumer.NewDispatcher(st, []consumer.Consumer{Consumer()}, nil, func(format string, args ...any) { t.Errorf(format, args...) })
+	disp.Pass(context.Background())
+	if got := disp.Failing(); len(got) != 0 {
+		t.Fatalf("the consumer is failing: %+v", got)
+	}
+	var owner, due string
+	if err := st.DB.QueryRow(`SELECT setup_run_id, due_at FROM pending_notification WHERE pane_id = ?`, pn).Scan(&owner, &due); err != nil ||
+		owner != run || due != "2026-12-11T09:01:02.000000000Z" {
+		t.Errorf("pending notification of run %q due %q, %v; want run %s due 2 seconds after the change", owner, due, err, run)
+	}
 }

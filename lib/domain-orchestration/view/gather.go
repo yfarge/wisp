@@ -65,7 +65,7 @@ type commitRead struct{ at, read time.Time }
 // lockRead is whether a process held a worktree's setup lock while run was
 // its latest run, and when that was read. A newer run reads it again.
 type lockRead struct {
-	run    int64
+	run    runs.ID
 	locked bool
 	read   time.Time
 }
@@ -363,7 +363,7 @@ func (c *Composer) probe(p runs.Probe, w worktree.Worktree, now time.Time) runs.
 
 // lock is whether a process holds the worktree's setup lock, read again
 // after 3 seconds or once a newer run started.
-func (c *Composer) lock(id worktree.ID, run int64, now time.Time) bool {
+func (c *Composer) lock(id worktree.ID, run runs.ID, now time.Time) bool {
 	if r, ok := c.locks[id]; ok && r.run == run && now.Sub(r.read) < setupFor {
 		return r.locked
 	}

@@ -50,7 +50,7 @@ VALUES (sqlc.narg(agent_id), sqlc.narg(setup_run_id), sqlc.narg(pane_id),
   sqlc.arg(at), sqlc.narg(from_status), sqlc.narg(to_status), sqlc.narg(reason), sqlc.arg(origin));
 
 -- A pane's status is its open agent's or, for a pane with no open agent, its
--- latest setup run's: the newest run recorded in the pane, the highest id.
+-- latest setup run's: the newest run recorded in the pane, the highest seq.
 -- setup_pane is each setup window's pane and its latest run; pane_status is
 -- each pane's status. Panes reads pane, agent and setup_run across their
 -- owners until stage 7: hooks read one pane at a time, and the status line
@@ -63,8 +63,8 @@ VALUES (sqlc.narg(agent_id), sqlc.narg(setup_run_id), sqlc.narg(pane_id),
 -- PaneByTmuxPane below are copies for one pane; change all three together.
 -- name: Panes :many
 WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+  SELECT pane_id, id AS run_id FROM setup_run AS r
+  WHERE pane_id IS NOT NULL AND seq = (SELECT MAX(n.seq) FROM setup_run AS n WHERE n.pane_id = r.pane_id)),
 pane_status AS (
   SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM status s JOIN agent a ON a.id = s.agent_id
@@ -90,8 +90,8 @@ ORDER BY p.rowid;
 -- filters, so a lookup doesn't scan every pane. Same columns and joins.
 -- name: PaneByID :one
 WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+  SELECT pane_id, id AS run_id FROM setup_run AS r
+  WHERE pane_id IS NOT NULL AND seq = (SELECT MAX(n.seq) FROM setup_run AS n WHERE n.pane_id = r.pane_id)),
 pane_status AS (
   SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM status s JOIN agent a ON a.id = s.agent_id
@@ -112,8 +112,8 @@ WHERE p.id = sqlc.arg(id);
 -- One pane by its tmux %N, through the pane_tmux_pane index. Same as PaneByID otherwise; the lowest rowid wins if two panes share it, as Panes did.
 -- name: PaneByTmuxPane :one
 WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+  SELECT pane_id, id AS run_id FROM setup_run AS r
+  WHERE pane_id IS NOT NULL AND seq = (SELECT MAX(n.seq) FROM setup_run AS n WHERE n.pane_id = r.pane_id)),
 pane_status AS (
   SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM status s JOIN agent a ON a.id = s.agent_id
@@ -139,8 +139,8 @@ LIMIT 1;
 -- setup_pane and pane_status are Panes's.
 -- name: Waiting :many
 WITH setup_pane AS (
-  SELECT pane_id, MAX(id) AS run_id FROM setup_run
-  WHERE pane_id IS NOT NULL GROUP BY pane_id),
+  SELECT pane_id, id AS run_id FROM setup_run AS r
+  WHERE pane_id IS NOT NULL AND seq = (SELECT MAX(n.seq) FROM setup_run AS n WHERE n.pane_id = r.pane_id)),
 pane_status AS (
   SELECT a.pane_id, s.setup_run_id, s.status, s.reason, s.since, s.seen
   FROM status s JOIN agent a ON a.id = s.agent_id
@@ -159,11 +159,11 @@ ORDER BY ps.since;
 SELECT l.id FROM agent l WHERE l.pane_id = sqlc.arg(pane_id)
 ORDER BY l.ended_at IS NULL DESC, l.ended_at DESC, l.started_at DESC, l.rowid DESC LIMIT 1;
 
--- A setup window's latest run, the highest id, as setup_pane above has it.
+-- A setup window's latest run, the highest seq, as setup_pane above has it.
 -- status reads setup_run's table, which domain-setup owns, until stage 7:
 -- explain, like hooks, reads one pane at a time.
 -- name: LatestRunOfPane :one
-SELECT id FROM setup_run WHERE pane_id = sqlc.arg(pane_id) ORDER BY id DESC LIMIT 1;
+SELECT id FROM setup_run WHERE pane_id = sqlc.arg(pane_id) ORDER BY seq DESC LIMIT 1;
 
 -- When an owner's status last changed, empty for never: a None change
 -- deletes its status row, and a change older than it must not bring one
@@ -208,8 +208,8 @@ ORDER BY at DESC LIMIT 1;
 -- setup clears them as a run starts, which isn't an Item.
 -- name: ClearEarlierRuns :exec
 DELETE FROM status WHERE setup_run_id IN (
-  SELECT e.id FROM setup_run e
-  WHERE e.worktree_id = (SELECT r.worktree_id FROM setup_run r WHERE r.id = sqlc.arg(run_id)) AND e.id < sqlc.arg(run_id));
+  SELECT e.id FROM setup_run e JOIN setup_run r ON r.id = sqlc.arg(run_id)
+  WHERE e.worktree_id = r.worktree_id AND e.seq < r.seq);
 
 -- name: PruneHistory :exec
 DELETE FROM status_history WHERE at < sqlc.arg(before);
