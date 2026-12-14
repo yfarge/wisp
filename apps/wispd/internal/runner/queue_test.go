@@ -131,6 +131,7 @@ func TestAReleasedQueuedRunExecutesNothing(t *testing.T) {
 		defer cancel()
 		g.r.ReleaseAll(ctx)
 	}()
+	g.releasing()
 	gs.open("1:one")
 	<-done
 	if got := g.get(second); got.Activities[0].State != activity.Pending {

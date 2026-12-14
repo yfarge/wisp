@@ -621,6 +621,7 @@ func TestTheLogSaysTheNextWispdFinishesAReleasedRun(t *testing.T) {
 		defer close(released)
 		g.r.ReleaseAll(context.Background())
 	}()
+	g.releasing()
 	gs.open("1:one")
 	<-released
 	want := "wispd: run " + id.DisplayID() + " stopped: released as wispd stopped; the next wispd finishes the run\n"
