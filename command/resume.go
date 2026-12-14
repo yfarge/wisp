@@ -140,8 +140,10 @@ func goOnAfter(ctx context.Context, c *client.Client, started wire.Started, werr
 // resumeAll is `wisp resume --all`: wispd's plan, then each task in it
 // restored in a run of its own (resumeTask), then a summary of them all,
 // and the most recently active session it restored attached to, unless
-// noAttach (summary.add). A signal finishes the task in hand, and, with
-// tasks left, stops, saying what it restored.
+// noAttach (summary.add). Any signal ends it as stopped, during the last
+// task too: a Ctrl-C finishes the task in hand, a second one or a hang-up
+// stops watching it; then it says what it restored, that it stopped, and
+// attaches to nothing.
 func resumeAll(ctx context.Context, c *client.Client, sigs <-chan os.Signal, noAttach bool) error {
 	// One relay for the whole restore: a signal goes to the run in hand
 	// (watchCommand), and ends the restore once that run is done with.
@@ -172,16 +174,24 @@ func resumeAll(ctx context.Context, c *client.Client, sigs <-chan os.Signal, noA
 		return nil
 	}
 	first := ""
-	for i, t := range plan.Tasks {
+	for _, t := range plan.Tasks {
 		if signalled.Load() {
 			return resumeStopped(sum)
 		}
-		got, _, err := resumeTask(ctx, c, wire.ResumeTask{RunCommand: runCommand(), TaskRef: wire.TaskRef{Ref: t.Task}, Restore: true}, toRun)
+		got, stopped, err := resumeTask(ctx, c, wire.ResumeTask{RunCommand: runCommand(), TaskRef: wire.TaskRef{Ref: t.Task}, Restore: true}, toRun)
+		if stopped {
+			// It stopped watching the task in hand, whose run goes on in
+			// wispd: not a task skipped. Say where, unless it's said.
+			if e, ok := errors.AsType[*errs.Error](err); ok && !e.Quiet {
+				fmt.Fprintln(os.Stderr, "wisp:", err)
+			}
+			return resumeStopped(sum)
+		}
 		sum.add(t.Task, got, err)
 		if first == "" && err == nil && got.Built && got.Running {
 			first = got.Session
 		}
-		if signalled.Load() && i < len(plan.Tasks)-1 {
+		if signalled.Load() {
 			return resumeStopped(sum)
 		}
 	}
@@ -219,8 +229,8 @@ func (s *summary) add(task string, got wire.Resumed, err error) {
 }
 
 // resumeStopped says what wisp resume --all restored (sum), and that it
-// stopped, on a Ctrl-C, hang-up or shutdown, with tasks left; it is its
-// error: those tasks wait for the next run.
+// stopped, on a Ctrl-C, hang-up or shutdown; it is its error, a quiet
+// exit 1: the tasks left wait for the next run.
 func resumeStopped(sum summary) error {
 	fmt.Println("wisp:", sum)
 	fmt.Fprintln(os.Stderr, "wisp: stopped; run wisp resume --all again to restore the rest")

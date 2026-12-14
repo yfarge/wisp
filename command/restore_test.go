@@ -578,7 +578,9 @@ func TestAResumeWhoseSetupCantRunAgainFails(t *testing.T) {
 
 	out, err := s.wisp(s.home, "resume", "feat", "--no-attach")
 	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() == 0 || !strings.Contains(out, "no setup runs") {
-		t.Errorf("wisp resume = %v, want it to fail saying no setup runs\n%s", err, out)
+	// The setup run's error, as the store gives it: the trigger's message
+	// and SQLite's code for a trigger's RAISE.
+	if !errors.As(err, &ee) || ee.ExitCode() != 1 || out != "wisp: constraint failed: no setup runs (1811)" {
+		t.Errorf("wisp resume = %v, said %q; want exit 1 with the setup run's error, as before wispd ran resumes", err, out)
 	}
 }

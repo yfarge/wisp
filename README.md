@@ -190,7 +190,7 @@ The first run also adopts the worktrees under `worktree_dir` (the old root) that
 
 `wisp` keeps a **snapshot** of each session: its windows, splits and layouts, and each pane's directory and command. Each Claude pane also keeps a **resume command**, `claude --resume <conversation>` plus the flags that shape a session (`--model`, `--permission-mode` and so on).
 - **When they're saved:** the snapshot every 5 s when something changed, and at once when windows and panes come, go or are renamed. The resume command on Claude's `SessionStart` and `CwdChanged` hooks.
-- **What comes back:** `wisp resume --all` rebuilds the sessions that were running when tmux died, most recently active first, each in a `resume` run of its own, and resumes each one's agents 4 at a time. A Ctrl-C finishes the task in hand, prints what it restored, and stops: `wisp: stopped; run wisp resume --all again to restore the rest`. A Ctrl-C during the last task just finishes it.
+- **What comes back:** `wisp resume --all` rebuilds the sessions that were running when tmux died, most recently active first, each in a `resume` run of its own, and resumes each one's agents 4 at a time. A Ctrl-C finishes the task in hand, prints what it restored, and stops: `wisp: stopped; run wisp resume --all again to restore the rest`, exit 1, attaching to nothing, during the last task too. A second Ctrl-C or a closed terminal stops it the same way, and the task in hand goes on in wispd.
   - Agents on `restore.allow` resume in their conversation.
   - `[[windows]]` commands run again.
   - Anything else, `pnpm dev` say, is typed at the prompt but not run, so nothing starts behind your back.

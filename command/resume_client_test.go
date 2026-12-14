@@ -230,32 +230,87 @@ func restoreOf(tasks ...string) *fakeWispd {
 	return f
 }
 
-// restoreWith runs wisp resume --all with f as wispd, Ctrl-C'd once its
-// first task's run is watched, and gives what it said.
-func restoreWith(t *testing.T, f *fakeWispd) (stdout, stderr string, err error) {
+// restoreWith runs wisp resume --all with f as wispd, attaching unless
+// noAttach, and sends it sigs once its first task's run is watched, each
+// after the first Ctrl-C has asked to cancel. It gives what it said,
+// and the sessions it attached to.
+func restoreWith(t *testing.T, f *fakeWispd, noAttach bool, sigs ...os.Signal) (stdout, stderr string, attached []string, err error) {
 	t.Helper()
 	c := clientOf(t, f)
-	sigs := make(chan os.Signal, 4)
+	saved := attachTo
+	attachTo = func(session string) error { attached = append(attached, session); return nil }
+	t.Cleanup(func() { attachTo = saved })
+	ch := make(chan os.Signal, 4)
 	stdout, stderr = captured(t, func() {
 		done := make(chan error, 1)
-		go func() { done <- resumeAll(context.Background(), c, sigs, true) }()
+		go func() { done <- resumeAll(context.Background(), c, ch, noAttach) }()
 		waitFor(t, "the first task watched", func() bool { w, _ := f.counts(); return w > 0 })
-		sigs <- os.Interrupt
+		for _, sig := range sigs {
+			ch <- sig
+			if sig == os.Interrupt { // the first asks to cancel; a second stops watching
+				waitFor(t, "the cancel", func() bool { _, cancels := f.counts(); return cancels >= 1 })
+			}
+		}
 		err = <-done
 	})
-	return stdout, stderr, err
+	return stdout, stderr, attached, err
 }
 
-// A Ctrl-C during wisp resume --all's last task finishes it, and the
-// restore ends as it would have: nothing is left to stop.
-func TestCtrlCDuringTheLastTaskEndsTheRestore(t *testing.T) {
-	f := restoreOf("T")
-	stdout, stderr, err := restoreWith(t, f)
-	if err != nil || strings.Contains(stderr, "stopped") {
-		t.Errorf("resume --all = %v, said %q; want it done, not stopped", err, stderr)
+// heldRestoreOf is restoreOf whose run's watch holds until the client
+// stops it.
+func heldRestoreOf(tasks ...string) *fakeWispd {
+	f := restoreOf(tasks...)
+	f.watch = func(int) ([]wire.RunUpdate, bool) { return nil, true }
+	return f
+}
+
+// endedStopped reports whether wisp resume --all ended as stopped: the
+// summary first, on stdout, then the stopped line last, and a quiet exit 1.
+func endedStopped(t *testing.T, stdout, stderr string, err error, summary string) {
+	t.Helper()
+	var e *errs.Error
+	if !errors.As(err, &e) || !e.Quiet || errs.CodeOf(err) != errs.Internal || !strings.HasSuffix(stderr, "wisp: stopped; run wisp resume --all again to restore the rest\n") {
+		t.Errorf("resume --all = %v, said %q; want it stopped, exit 1", err, stderr)
 	}
-	if want := "wisp: 1 session, 0 agents resumed\n"; stdout != want {
-		t.Errorf("printed %q, want %q", stdout, want)
+	if want := "wisp: " + summary + "\n"; stdout != want {
+		t.Errorf("printed %q, want %q: what it restored before it stopped", stdout, want)
+	}
+}
+
+// Any stop during wisp resume --all ends it as stopped, during its last
+// task too: a Ctrl-C, which finishes the task in hand; a second one, or a
+// hang-up, which stops watching it. It says what it restored, then that
+// it stopped, exits 1, and attaches to nothing (Ruling M10).
+func TestAnyStopDuringTheLastTaskEndsTheRestoreStopped(t *testing.T) {
+	for name, c := range map[string]struct {
+		f       *fakeWispd
+		sigs    []os.Signal
+		summary string
+	}{
+		"a Ctrl-C":        {restoreOf("T"), []os.Signal{os.Interrupt}, "1 session, 0 agents resumed"},
+		"a hang-up":       {heldRestoreOf("T"), []os.Signal{syscall.SIGHUP}, "0 sessions, 0 agents resumed"},
+		"a second Ctrl-C": {heldRestoreOf("T"), []os.Signal{os.Interrupt, os.Interrupt}, "0 sessions, 0 agents resumed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stdout, stderr, attached, err := restoreWith(t, c.f, false, c.sigs...)
+			endedStopped(t, stdout, stderr, err, c.summary)
+			if len(attached) != 0 {
+				t.Errorf("attached to %q, want nothing", attached)
+			}
+		})
+	}
+}
+
+// A second Ctrl-C stops watching the task in hand, whose run goes on: the
+// restore says so, and doesn't list the task as skipped.
+func TestASecondCtrlCIsNotASkippedTask(t *testing.T) {
+	stdout, stderr, _, err := restoreWith(t, heldRestoreOf("T", "U"), true, os.Interrupt, os.Interrupt)
+	endedStopped(t, stdout, stderr, err, "0 sessions, 0 agents resumed")
+	if strings.Contains(stdout, "skipped") {
+		t.Errorf("printed %q, want T not skipped: its run goes on", stdout)
+	}
+	if !strings.Contains(stderr, "wisp: stopped watching; the run goes on: wisp workflow show rrrr1111\n") {
+		t.Errorf("said %q, want where T's run goes on", stderr)
 	}
 }
 
@@ -263,14 +318,8 @@ func TestCtrlCDuringTheLastTaskEndsTheRestore(t *testing.T) {
 // done: it says what it restored, then that it stopped, and exits 1.
 func TestAStoppedRestoreSaysWhatItRestored(t *testing.T) {
 	f := restoreOf("T", "U")
-	stdout, stderr, err := restoreWith(t, f)
-	var e *errs.Error
-	if !errors.As(err, &e) || !e.Quiet || !strings.HasSuffix(stderr, "wisp: stopped; run wisp resume --all again to restore the rest\n") {
-		t.Errorf("resume --all = %v, said %q; want it stopped, exit 1", err, stderr)
-	}
-	if want := "wisp: 1 session, 0 agents resumed\n"; stdout != want {
-		t.Errorf("printed %q, want %q: what it restored before it stopped", stdout, want)
-	}
+	stdout, stderr, _, err := restoreWith(t, f, true, os.Interrupt)
+	endedStopped(t, stdout, stderr, err, "1 session, 0 agents resumed")
 	if f.resumes != 1 {
 		t.Errorf("%d tasks asked for, want only the first", f.resumes)
 	}
