@@ -12,5 +12,9 @@
 // each new error once, keeps its failure in event_consumer until it moves
 // on, and blocks only itself. Failing lists the failing ones for wisp
 // doctor. Passed is the place every named consumer has passed, which
-// wispd's events chore prunes up to.
+// wispd's events chore prunes up to. AfterHandled sets a function the
+// Dispatcher calls after each pass in which any consumer was handed an
+// event, outside the pass's lock: wispd pokes its task watch with it, so
+// what a consumer wrote, such as a failed setup's window needing you,
+// reaches the task watch without a wake.
 package consumer

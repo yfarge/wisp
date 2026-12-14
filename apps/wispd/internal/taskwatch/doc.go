@@ -15,8 +15,11 @@
 // the read's error). Every frame carries the epoch; seq counts the change
 // frames of the epoch across watchers, and a snapshot's is the last change
 // it includes. A failed read keeps the rows and sets Error; the next read
-// that succeeds clears it. The hub logs a failed read once while its error
-// lasts, and a read over 500 ms at most once a minute.
+// that succeeds clears it. The hub keeps the last good rows for as long
+// as it lives, so a watcher whose snapshot comes from a failed read gets
+// them with the error. The hub logs a failed read once while its error
+// lasts (`watch: reading the tasks: <err>`), and a read over 500 ms at
+// most once a minute (`watch: reading the tasks took <d>`).
 //
 // Each watcher has a queue of Queue (64) frames, and the hub never waits
 // on one: when its queue is full, the hub drops the queue for a start-over
@@ -25,7 +28,9 @@
 // queued; a later Watch gets only that frame. When Run's ctx ends without
 // a Stop, Run sends the stopping frames itself ("wispd stopped"), then
 // returns once its read in flight has returned, sending and logging
-// nothing of that read; a Stop after that does nothing. Closing a watcher's channel never drops a frame already queued
-// in it, except when it fell behind. A watcher whose ctx ends leaves:
-// its channel closes and the others go on.
+// nothing of that read; a Stop after that does nothing. Closing a
+// watcher's channel never drops a frame already queued in it, except when
+// it fell behind. A watcher whose ctx ends leaves: its channel closes and
+// the others go on. The hub sends no heartbeat: GET /v1/watch
+// (internal/api) writes one after 15 s with no frame.
 package taskwatch
