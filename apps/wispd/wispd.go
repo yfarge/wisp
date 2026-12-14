@@ -79,8 +79,9 @@ type Options struct {
 	UID, PID   int
 	Exe        string        // the wisp executable, watched for changes; "" turns the watch off
 	WatchEvery time.Duration // 10 s: the executable and the socket file
-	// WatchTaskEvery is the task watch's timer (DefaultOptions: 2 s): while anyone watches
-	// GET /v1/watch, the hub reads the tasks this often, for the changes
+	// WatchTaskEvery is the task watch's timer (DefaultOptions: 2 s):
+	// while anyone watches GET /v1/watch, the hub reads the tasks this
+	// often, for the changes
 	// that poke it with nothing (a session killed with tmux, a branch, a
 	// task turning dormant). 0 turns it off. DefaultOptions turns it off
 	// with ManualChores, unless a test build's WISP_TEST_WATCH_TASK_EVERY
