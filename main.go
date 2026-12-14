@@ -66,6 +66,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 // run is wisp: it returns the process's exit code, which main exits with.
 // Nothing else in wisp exits; TestOnlyMainExits keeps it so.
 func run(args []string, stdout, stderr io.Writer) int {
+	noteArgs(args)
 	filtered, verbose := takeVerbose(args)
 	log.Init(verbose)
 	if movesWsState(filtered) {

@@ -68,24 +68,32 @@ func runThroughWispd(ctx context.Context, c *client.Client, path string, in any)
 	sigs := make(chan os.Signal, 4)
 	stop := notifySignals(sigs)
 	defer stop()
-	var started wire.Started
+	started, _, err := runThroughWispdTo(ctx, c, path, in, sigs, os.Stdout, os.Stderr)
+	return started, err
+}
+
+// runThroughWispdTo is runThroughWispd with sigs as its signals, writing
+// each line to stdout or stderr; stopped is set when a signal stopped it
+// watching, and the run goes on. wisp prune watches each answer's run
+// into a buffer.
+func runThroughWispdTo(ctx context.Context, c *client.Client, path string, in any, sigs <-chan os.Signal, stdout, stderr io.Writer) (started wire.Started, stopped bool, err error) {
 	if err := c.Do(ctx, client.StartBudget, http.MethodPost, path, in, &started); err != nil {
 		// What wispd says before its error, as the config's warnings.
 		if we, ok := errors.AsType[*wire.Error](err); ok {
 			for _, l := range we.Lines {
-				printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, os.Stdout, os.Stderr)
+				printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, stdout, stderr)
 			}
 		}
-		return started, fromWire(err)
+		return started, false, fromWire(err)
 	}
 	for _, l := range started.Lines {
-		printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, os.Stdout, os.Stderr)
+		printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, stdout, stderr)
 	}
 	if started.NoRun || started.InOwnSession {
-		return started, nil
+		return started, false, nil
 	}
-	_, err := watchCommand(ctx, c, started, sigs, os.Stdout, os.Stderr)
-	return started, err
+	stopped, err = watchCommand(ctx, c, started, sigs, stdout, stderr)
+	return started, stopped, err
 }
 
 // watchCommand follows the run s until its end, writing each line to

@@ -21,7 +21,6 @@ import (
 // TestOnlyWispdOpensTheStore, and so does one on it that no longer opens
 // the store.
 var storeCallers = map[string]string{
-	"command.RunPrune":            "7b.37",
 	"command.RunSnapshot":         "7b.38",
 	"command.RunImport":           "7b.39",
 	"command.RunExplain":          "7b.39",

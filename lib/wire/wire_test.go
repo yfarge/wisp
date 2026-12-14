@@ -153,6 +153,11 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		{SetupFinishedEvent{Run: "qid::setup_run:r", SetupFinished: SetupFinished{Exit: 1}}, `{"run":"qid::setup_run:r","exit":1}`},
 		{SetupState{State: "failed", Ended: true}, `{"state":"failed","ended":true}`},
 		{SetupState{State: "not run"}, `{"state":"not run"}`},
+		{PrunePlan{Candidates: []PruneCandidate{}}, `{"candidates":[]}`},
+		{PruneCandidate{Worktree: "feat/backend", Task: "feat", Path: "/w", State: "worktree gone"},
+			`{"worktree":"feat/backend","task":"feat","path":"/w","state":"worktree gone"}`},
+		{PruneCandidate{Worktree: "feat/backend", Task: "feat", Path: "/w", State: "archived", Archived: true, Idle: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)},
+			`{"worktree":"feat/backend","task":"feat","path":"/w","state":"archived","archived":true,"idle":"2026-12-01T00:00:00Z"}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {
@@ -176,7 +181,7 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 	}
 	for got, want := range map[string]string{PathMigrate: "/v1/migrate", PathMigrateUndo: "/v1/migrate/undo",
 		PathMigrateRun: "/v1/migrate/run", PathMigrateTrash: "/v1/migrate/trash",
-		PathResumeTask: "/v1/tasks/resume", PathRestore: "/v1/restore"} {
+		PathResumeTask: "/v1/tasks/resume", PathRestore: "/v1/restore", PathPrune: "/v1/prune"} {
 		if got != want {
 			t.Errorf("migrate path %q, want %q", got, want)
 		}

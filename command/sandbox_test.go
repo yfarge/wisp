@@ -354,11 +354,11 @@ func (s *sandbox) wispdFailsToStart() {
 
 // forbidStoreFor is what a wisp command with args runs with besides the
 // sandbox's environment: WISP_FORBID_STORE=1 for the commands that run
-// through wispd (wisp add, remove, archive, rename, migrate and resume)
-// and those that ask it (wisp about, done, title, setup and _setup), so
-// every test of one shows it never opened the store itself.
+// through wispd (wisp add, remove, archive, rename, migrate, resume and
+// prune) and those that ask it (wisp about, done, title, setup and
+// _setup), so every test of one shows it never opened the store itself.
 func forbidStoreFor(args []string) []string {
-	if len(args) > 0 && slices.Contains([]string{"add", "remove", "archive", "rename", "migrate", "resume", "about", "done", "title", "setup", "_setup"}, args[0]) {
+	if len(args) > 0 && slices.Contains([]string{"add", "remove", "archive", "rename", "migrate", "resume", "prune", "about", "done", "title", "setup", "_setup"}, args[0]) {
 		return []string{"WISP_FORBID_STORE=1"}
 	}
 	return nil

@@ -6,7 +6,7 @@ Owns the workflows behind add, archive, remove, rename, restore, resume, migrate
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 
-`restore` and `prune` have no workflow of their own. `restore.PlanOf` is wisp resume --all's plan, and the command starts one `resume` run for each task in it, as wisp migrate does its moves. `prune` runs `wisp archive` and `wisp remove`, one per answer, so each answer is a run of its own already. wisp setup has no workflow yet: its runs report to the daemon in 7b.
+`restore` and `prune` have no workflow of their own. `restore.PlanOf` is wisp resume --all's plan, and the command starts one `resume` run for each task in it, as wisp migrate does its moves. `prune.Plan` is wisp prune's plan, which wispd answers (`GET /v1/prune`); the command asks about each candidate and posts each answer as wisp archive or wisp remove would, so each answer is an archive or a remove run of its own. wispd never prunes on its own. wisp setup has no workflow yet: its runs report to the daemon in 7b.
 
 ## Steps: where each workflow's work lives
 
@@ -33,7 +33,7 @@ It owns no data of its own and no tables.
 
 Setup runs and workflow runs, and whether a workflow run's owner still runs, are read fresh every time. wispd keeps one `Composer` for its life, and every reader shares it: the picker's reload each second runs no git and hashes nothing it hashed before, and `list` and `info` read the same caches.
 
-**Rules stay with their owners.** `Assemble` does no I/O, and it is the only caller, for display, of `task.Dormant`, `task.Archived`, `status.Before`, `status.MostUrgent`, `runs.StateFrom`, `runs.StaleFrom`, `runs.WantsRerun`, `ports.Block`, `run.Interrupted` and `run.Run.At`. A UI reads the fields `Assemble` set (`Dormant`, `Archived`, `Attention`, `Since`, `PortFirst`, `Repos[].Setup`, the order of `Agents`, `Run`) and computes no rule of its own. `prune` isn't a UI and doesn't read through `view` until stage 7: it decides what to offer to archive or remove from its own rows (`task.List`, tmux's sessions, `task.Dormant` with your age).
+**Rules stay with their owners.** `Assemble` does no I/O, and it is the only caller, for display, of `task.Dormant`, `task.Archived`, `status.Before`, `status.MostUrgent`, `runs.StateFrom`, `runs.StaleFrom`, `runs.WantsRerun`, `ports.Block`, `run.Interrupted` and `run.Run.At`. A UI reads the fields `Assemble` set (`Dormant`, `Archived`, `Attention`, `Since`, `PortFirst`, `Repos[].Setup`, the order of `Agents`, `Run`) and computes no rule of its own. `prune` isn't a UI and doesn't read through `view`: `prune.Plan`, in wispd, decides what to offer to archive or remove from its own rows (`task.List`, tmux's sessions, `task.Dormant` with your age).
 
 **Adding a fact.** A new fact takes three things, each with an `Assemble` table test (`assemble_test.go`), and each new batched read also gets a `Gather` test against SQLite in `t.TempDir()` (`gather_test.go`):
 

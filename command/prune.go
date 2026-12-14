@@ -2,28 +2,32 @@ package command
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/prune"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/process"
-	"wisp/lib/gateway/tmux"
+	"wisp/lib/wire"
 )
 
-// pruneCandidate is a worktree wisp prune offers to put away.
+// pruneCandidate is a worktree wisp prune offers to put away: wispd's
+// plan of it, and what measure found.
 type pruneCandidate struct {
-	w               *task.Worktree
-	state           string // dormant, archived, worktree gone
-	idle            time.Time
+	wire.PruneCandidate
 	dirty, unpushed int
 	checkErr        error // git couldn't count them
 	sizeKB          int64
@@ -31,12 +35,21 @@ type pruneCandidate struct {
 
 const pruneUsage = "usage: wisp prune [--yes] [--older-than <days, or 8w>]"
 
+// errPruneStopped ends wisp prune, quietly: a signal came during an
+// answer.
+var errPruneStopped = errs.Quiet(errs.Internal)
+
 // RunPrune is `wisp prune [--yes] [--older-than <days>]`: it lists the
 // worktrees with no session untouched for 30 days, archived or not, and
 // the records whose worktree is gone, with what removing each would lose.
 // With --yes it asks about each in turn: archive, remove or skip. Agents
-// may run it: each answer runs wisp archive or wisp remove, which follow
-// the scope table.
+// may run it.
+//
+// wispd plans it (GET /v1/prune), reading git for each worktree; this
+// measures each candidate's unsaved work and disk use, which only shows.
+// Each answer is an archive or a remove run in wispd (pruneAnswer), which
+// checks it as the caller, as wisp archive or wisp remove would. wispd
+// never prunes on its own.
 func RunPrune(args []string) error {
 	args, yes := takeFlag(args, "--yes")
 	age := task.DormantAfter
@@ -55,25 +68,23 @@ func RunPrune(args []string) error {
 		return errs.UsageText(pruneUsage)
 	}
 
-	st, err := openStore()
+	ctx := context.Background()
+	c, err := daemon(ctx)
 	if err != nil {
 		return err
 	}
-	all, err := task.List(st)
-	st.Close()
-	if err != nil {
-		return err
+	var plan wire.PrunePlan
+	path := wire.PathPrune + "?older-than=" + strconv.Itoa(int(age/(24*time.Hour)))
+	if err := c.Do(ctx, client.StartBudget, http.MethodGet, path, nil, &plan); err != nil {
+		return fromWire(err)
 	}
-	live := map[string]bool{}
-	if out, err := tmux.ListSessions("#{session_name}"); err == nil {
-		for _, s := range strings.Split(out, "\n") {
-			live[s] = true
-		}
-	}
-	cands := pruneCandidates(all, live, func(p string) time.Time { return worktree.LastCommit(context.Background(), p) }, worktree.IsWorktree, time.Now(), age)
-	if len(cands) == 0 {
+	if len(plan.Candidates) == 0 {
 		fmt.Printf("wisp: nothing untouched for %s\n", days(age))
 		return nil
+	}
+	cands := make([]pruneCandidate, len(plan.Candidates))
+	for i, p := range plan.Candidates {
+		cands[i].PruneCandidate = p
 	}
 	measure(cands)
 	printCandidates(os.Stdout, cands, time.Now())
@@ -82,48 +93,79 @@ func RunPrune(args []string) error {
 		return nil
 	}
 	fmt.Println()
-	askEach(os.Stdin, os.Stdout, cands, func(verb string, c pruneCandidate) error {
-		return runWs(pruneArgs(verb, c.w)...)
+	return askEach(os.Stdin, os.Stdout, cands, func(verb string, cand pruneCandidate) error {
+		return pruneAnswer(ctx, c, pruneArgs(verb, cand))
 	})
-	return nil
 }
 
-// pruneArgs is the wisp command prune runs for an answer: a task is
-// archived whole, and one repo's worktree is removed.
-func pruneArgs(verb string, w *task.Worktree) []string {
+// pruneArgs is the wisp command an answer is: a task is archived whole,
+// and one repo's worktree is removed.
+func pruneArgs(verb string, c pruneCandidate) []string {
 	if verb == "archive" {
-		return []string{"archive", w.SessionName()}
+		return []string{"archive", c.Task}
 	}
-	return []string{verb, w.Address()}
+	return []string{verb, c.Worktree}
 }
 
-// pruneCandidates picks the worktrees with no session whose last activity
-// or commit is older than age, and those whose worktree is gone.
-func pruneCandidates(all []*task.Worktree, live map[string]bool, lastCommit func(string) time.Time, isWorktree func(string) bool, now time.Time, age time.Duration) []pruneCandidate {
-	var out []pruneCandidate
-	for _, w := range all {
-		if live[w.SessionName()] {
-			continue
-		}
-		if !isWorktree(w.Path) {
-			out = append(out, pruneCandidate{w: w, state: "worktree gone", idle: w.LastActivity})
-			continue
-		}
-		commit := lastCommit(w.Path)
-		if !task.Dormant(now, age, false, w.LastActivity, commit) {
-			continue
-		}
-		idle := w.LastActivity
-		if commit.After(idle) {
-			idle = commit
-		}
-		state := "dormant"
-		if w.Archived {
-			state = "archived"
-		}
-		out = append(out, pruneCandidate{w: w, state: state, idle: idle})
+// pruneAnswer runs wisp args… (pruneArgs) in wispd, its request built as
+// that command builds it (archiveRequest, removeRequest), and watches its
+// run into a buffer: it says nothing when the run succeeds, and is wisp
+// <args>: and the last line the command would have said when it fails. A
+// signal while it runs goes to the run, as the command's would (Decision
+// 29); once the run is done with, it ends wisp prune (errPruneStopped),
+// saying only that a run goes on unwatched.
+func pruneAnswer(ctx context.Context, c *client.Client, args []string) error {
+	path, in, err := answerRequest(args)
+	if err != nil {
+		return err
 	}
-	return out
+	sigs := make(chan os.Signal, 4)
+	stop := notifySignals(sigs)
+	toRun := make(chan os.Signal, 4)
+	var signalled atomic.Bool
+	relayed := make(chan struct{})
+	go func() {
+		defer close(relayed)
+		for sig := range sigs {
+			signalled.Store(true)
+			select {
+			case toRun <- sig:
+			default:
+			}
+		}
+	}()
+	var out bytes.Buffer
+	_, stopped, err := runThroughWispdTo(ctx, c, path, in, toRun, &out, &out)
+	stop()
+	close(sigs) // no signal comes once stop returns
+	<-relayed
+	if signalled.Load() {
+		if e, ok := errors.AsType[*errs.Error](err); stopped && ok && !e.Quiet {
+			fmt.Fprintln(os.Stderr, "wisp:", err) // the run goes on: say where
+		}
+		return errPruneStopped
+	}
+	if err == nil {
+		return nil
+	}
+	said := out.String()
+	// What the command would have said last, as it exited (apps/cli's
+	// Message): nothing more for a quiet error.
+	if e, ok := err.(*errs.Error); !ok || !e.Quiet {
+		said += "wisp: " + err.Error() + "\n"
+	}
+	return fmt.Errorf("wisp %s: %s", strings.Join(args, " "), lastLine(said))
+}
+
+// answerRequest is wisp args…'s path and request, an answer's archive or
+// remove.
+func answerRequest(args []string) (string, any, error) {
+	if args[0] == "archive" {
+		in, err := archiveRequest(args[1:])
+		return wire.PathArchiveTask, in, err
+	}
+	in, err := removeRequest(args[1:])
+	return wire.PathRemoveTask, in, err
 }
 
 // measure reads each candidate's unsaved work and disk use, a few at once:
@@ -133,7 +175,7 @@ func measure(cands []pruneCandidate) {
 	sem := make(chan struct{}, 8)
 	for i := range cands {
 		c := &cands[i]
-		if c.state == "worktree gone" {
+		if c.State == prune.Gone {
 			continue
 		}
 		wg.Add(1)
@@ -141,8 +183,8 @@ func measure(cands []pruneCandidate) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			c.dirty, c.unpushed, c.checkErr = gitUnsaved(c.w.Path)
-			if out, err := process.DiskKB(c.w.Path); err == nil {
+			c.dirty, c.unpushed, c.checkErr = gitUnsaved(c.Path)
+			if out, err := process.DiskKB(c.Path); err == nil {
 				if f := strings.Fields(string(out)); len(f) > 0 {
 					c.sizeKB, _ = strconv.ParseInt(f[0], 10, 64)
 				}
@@ -157,10 +199,10 @@ func printCandidates(out io.Writer, cands []pruneCandidate, now time.Time) {
 	fmt.Fprintln(w, "WORKTREE\tSTATE\tIDLE\tWORK\tDISK")
 	for _, c := range cands {
 		idle := "-"
-		if !c.idle.IsZero() {
-			idle = days(now.Sub(c.idle))
+		if !c.Idle.IsZero() {
+			idle = days(now.Sub(c.Idle))
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", c.w.Address(), c.state, idle, workLine(c), aboutSize(c.sizeKB))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", c.Worktree, c.State, idle, workLine(c), aboutSize(c.sizeKB))
 	}
 	w.Flush()
 	fmt.Fprintln(out, "Disk is what du counts; pnpm's shared files make it more than removing frees.")
@@ -185,27 +227,29 @@ func workLine(c pruneCandidate) string {
 
 // askEach asks about each candidate in turn. Removing goes through wisp
 // remove's checks: prune never forces, so a worktree with work on it can
-// only be archived or skipped here.
-func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb string, c pruneCandidate) error) {
+// only be archived or skipped here. An answer that ends prune
+// (errPruneStopped) stops the asking there, and is its error; any other
+// failure is said, and the next is asked about.
+func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb string, c pruneCandidate) error) error {
 	r := bufio.NewReader(in)
 	for _, c := range cands {
-		name := c.w.Address()
+		name := c.Worktree
 		for {
 			opts := "[a]rchive, [r]emove, [s]kip"
-			if c.w.Archived || c.state == "worktree gone" {
+			if c.Archived || c.State == prune.Gone {
 				opts = "[r]emove, [s]kip"
 			}
-			fmt.Fprintf(out, "%s (%s, %s): %s? ", name, c.state, workLine(c), opts)
+			fmt.Fprintf(out, "%s (%s, %s): %s? ", name, c.State, workLine(c), opts)
 			line, err := r.ReadString('\n')
 			answer := strings.TrimSpace(strings.ToLower(line))
 			if err != nil && answer == "" {
 				fmt.Fprintln(out)
-				return
+				return nil
 			}
 			verb := ""
 			switch answer {
 			case "a":
-				if !c.w.Archived && c.state != "worktree gone" {
+				if !c.Archived && c.State != prune.Gone {
 					verb = "archive"
 				}
 			case "r":
@@ -221,13 +265,17 @@ func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb 
 				continue
 			}
 			if verb != "skip" {
-				if err := act(verb, c); err != nil {
+				switch err := act(verb, c); {
+				case errors.Is(err, errPruneStopped):
+					return err
+				case err != nil:
 					fmt.Fprintf(out, "wisp: %v\n", err)
 				}
 			}
 			break
 		}
 	}
+	return nil
 }
 
 // parseAge reads --older-than: days, as 45 or 45d, or weeks, as 8w.

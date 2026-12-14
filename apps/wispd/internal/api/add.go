@@ -14,9 +14,10 @@ import (
 
 // taskRoutes are the task commands wispd runs: POST /v1/tasks/add,
 // /v1/tasks/remove, /v1/tasks/archive and /v1/tasks/rename, POST
-// /v1/tasks/about and /v1/tasks/done, which run no workflow, and wisp
-// migrate's: GET /v1/migrate, and POST /v1/migrate/undo, /v1/migrate/run
-// and /v1/migrate/trash.
+// /v1/tasks/about and /v1/tasks/done, which run no workflow, wisp
+// resume's: POST /v1/tasks/resume and GET /v1/restore, wisp prune's
+// plan, GET /v1/prune, and wisp migrate's: GET /v1/migrate, and POST
+// /v1/migrate/undo, /v1/migrate/run and /v1/migrate/trash.
 func (d Deps) taskRoutes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		http.MethodPost + " " + wire.PathAddTask:      d.addTask,
@@ -27,6 +28,7 @@ func (d Deps) taskRoutes() map[string]http.HandlerFunc {
 		http.MethodPost + " " + wire.PathDoneTask:     d.doneTask,
 		http.MethodPost + " " + wire.PathResumeTask:   d.resumeTask,
 		http.MethodGet + " " + wire.PathRestore:       d.restorePlan,
+		http.MethodGet + " " + wire.PathPrune:         d.prunePlan,
 		http.MethodGet + " " + wire.PathMigrate:       d.migratePlan,
 		http.MethodPost + " " + wire.PathMigrateUndo:  d.migrateUndo,
 		http.MethodPost + " " + wire.PathMigrateRun:   d.migrateRun,

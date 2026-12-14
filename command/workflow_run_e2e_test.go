@@ -3,6 +3,7 @@ package command
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,7 +69,7 @@ func (s *sandbox) start(env []string, args ...string) *runningWisp {
 // startIn is start, in dir.
 func (s *sandbox) startIn(dir string, env []string, args ...string) *runningWisp {
 	s.t.Helper()
-	return s.launch(dir, env, nil, args...)
+	return s.launch(dir, env, nil, nil, args...)
 }
 
 // startGroup is start, with wisp leading a process group of its own, as
@@ -76,11 +77,18 @@ func (s *sandbox) startIn(dir string, env []string, args ...string) *runningWisp
 // process it starts in its group, as Ctrl-C in a terminal does.
 func (s *sandbox) startGroup(env []string, args ...string) *runningWisp {
 	s.t.Helper()
-	return s.launch(s.home, env, &syscall.SysProcAttr{Setpgid: true}, args...)
+	return s.launch(s.home, env, &syscall.SysProcAttr{Setpgid: true}, nil, args...)
 }
 
-// launch starts wisp args… in dir, with attr (nil for none).
-func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, args ...string) *runningWisp {
+// startWithInput is start, with stdin read from input.
+func (s *sandbox) startWithInput(env []string, input string, args ...string) *runningWisp {
+	s.t.Helper()
+	return s.launch(s.home, env, nil, strings.NewReader(input), args...)
+}
+
+// launch starts wisp args… in dir, with attr (nil for none) and stdin
+// (nil for none).
+func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, stdin io.Reader, args ...string) *runningWisp {
 	s.t.Helper()
 	s.startWispd()
 	w := &runningWisp{s: s, exited: make(chan struct{})}
@@ -89,6 +97,7 @@ func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, ar
 	w.cmd.Env = slices.Concat(s.env, forbidStoreFor(args), s.cliEnv, env)
 	w.cmd.Stdout, w.cmd.Stderr = w, w
 	w.cmd.SysProcAttr = attr
+	w.cmd.Stdin = stdin
 	if err := w.cmd.Start(); err != nil {
 		s.t.Fatal(err)
 	}

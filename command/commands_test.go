@@ -58,8 +58,8 @@ var commandClass = map[string]string{
 
 	// It names only the agent's own conversation.
 	"title": open,
-	// Each answer runs archive or remove as a child, which the scope table
-	// checks.
+	// It lists what wispd plans, and posts each answer's archive or remove
+	// to wispd, which checks it as the caller.
 	"prune": open,
 	// It only empties the trash a checked add or remove filled; add and
 	// remove start it, an agent's add as that agent.

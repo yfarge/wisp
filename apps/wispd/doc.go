@@ -258,6 +258,13 @@
 // started fresh in its pane (agent.ResumeFailed); a watch asked for once
 // wispd has begun to stop starts nothing (compose.Watches).
 //
+// GET /v1/prune?older-than=<days> is wisp prune's plan (prune.Plan,
+// wire.PrunePlan): the worktrees with no session untouched for that long,
+// and those whose worktree is gone, which anyone may read. wisp prune
+// asks about each, and posts each answer as wisp archive or wisp remove
+// would (POST /v1/tasks/archive, /v1/tasks/remove): a run of its own,
+// checked as the caller. wispd never prunes on its own.
+//
 // wisp about, wisp done and wisp title run no workflow: each asks one
 // request and says the lines wispd answers (wire.Said), the config's
 // warnings first for about and done, which also say them before a
