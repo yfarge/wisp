@@ -335,6 +335,13 @@ func waiting(out <-chan pick.Feed) (pick.Feed, bool) {
 	}
 }
 
+// listLines is the picker's frame without its bottom line: the rows and
+// the detail pane.
+func listLines(m *pick.Model) []string {
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	return lines[:len(lines)-1]
+}
+
 // pickerWithFirstList is the picker RunPick runs, given the first list
 // wispd's watch brings, through c on the real clock; its feed then stops.
 // Its clock is now.
@@ -604,13 +611,19 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	addTaskWorktree(t, st, "backend", "a")
+	addTaskWorktree(t, st, "backend", "b")
 	st.Close()
 	c := client.New(w.Socket, client.WithKind("picker"))
-	m := pickerWithFirstList(t, c, w.Paths, time.Now)
+	at := time.Now() // one clock for both frames, so the ages match
+	m := pickerWithFirstList(t, c, w.Paths, func() time.Time { return at })
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // its worktree's folder isn't there
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // their worktrees' folders aren't there
 	if it := m.Selected(); it == nil || it.Name != "a" {
 		t.Fatalf("the picker selected %+v, want a", it)
+	}
+	rows := listLines(m)
+	if text := strings.Join(rows, "\n"); !strings.Contains(text, " a") || !strings.Contains(text, " b") {
+		t.Fatalf("the picker's rows don't show a and b:\n%s", text)
 	}
 
 	w.stop(t)
@@ -648,6 +661,9 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 	}
 	if it := m.Selected(); it == nil || it.Name != "a" {
 		t.Errorf("the picker selected %+v with wispd down, want a still", it)
+	}
+	if after := listLines(m); !slices.Equal(after, rows) {
+		t.Errorf("with wispd down the rows are\n%s\nwant them as they were\n%s", strings.Join(after, "\n"), strings.Join(rows, "\n"))
 	}
 	if m.Restart() {
 		t.Error("the picker restarts with wispd down")
