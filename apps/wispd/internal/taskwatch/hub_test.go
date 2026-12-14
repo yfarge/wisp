@@ -692,6 +692,63 @@ func TestRunWaitsForItsRead(t *testing.T) {
 	}
 }
 
+// A read that never returns, as one stuck on a hung tmux, holds Run's end
+// for StopWait at most. As wispd stops: Stop gives the watchers their
+// stopping frames at once, then the ctx ends, and Run logs that it stops
+// without the read and returns.
+func TestRunStopsWithoutAReadThatNeverReturns(t *testing.T) {
+	const stopWait = time.Second
+	r := start(t, func(o *Options) { o.StopWait = stopWait })
+	r.gate(true)
+	t.Cleanup(func() { close(r.reads.gate) }) // after Run has returned
+	w := r.watch(t.Context())
+	r.reads.waitRead(t, 1)
+
+	r.hub.Stop("wispd restarts")
+	if f := queued(t, w); f.Stopping != "wispd restarts" {
+		t.Errorf("frame = %+v, want stopping: wispd restarts", f)
+	}
+	closes(t, w)
+	r.cancel()
+	limit := r.clock.Now().Add(stopWait)
+	r.clock.waitArmed(t, limit)
+	r.clock.advance(stopWait - time.Millisecond)
+	settle()
+	select {
+	case <-r.ran:
+		t.Fatal("Run returned before StopWait passed")
+	default:
+	}
+
+	r.clock.advance(time.Millisecond)
+	select {
+	case <-r.ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run didn't return once StopWait passed")
+	}
+	want := "watch: the read in flight didn't return within 1s; stopping without it"
+	if got := r.logs.all(); !slices.Equal(got, []string{want}) {
+		t.Errorf("logs = %q, want %q", got, want)
+	}
+}
+
+// With no StopWait set, Run's end waits 2 s for the read in flight.
+func TestStopWaitIsTwoSecondsByDefault(t *testing.T) {
+	r := start(t, func(o *Options) { o.Every = 0 }) // no timer of its own at 2 s
+	r.gate(true)
+	t.Cleanup(func() { close(r.reads.gate) })
+	r.watch(t.Context())
+	r.reads.waitRead(t, 1)
+	r.cancel()
+	r.clock.waitArmed(t, r.clock.Now().Add(2*time.Second))
+	r.clock.advance(2 * time.Second)
+	select {
+	case <-r.ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run didn't return 2 s after its ctx ended")
+	}
+}
+
 func TestAFailedReadKeepsTheRowsAndClearsWhenOneSucceeds(t *testing.T) {
 	r := start(t)
 	r.reads.set(State{Tasks: []wire.Task{task("a", ""), task("b", "")}})

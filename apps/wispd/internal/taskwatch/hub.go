@@ -28,13 +28,19 @@ type Options struct {
 	Gap   time.Duration                            // 250 ms: least time between two reads' starts (0 means 250 ms)
 	Every time.Duration                            // 2 s: a read while anyone watches; 0 for none
 	Queue int                                      // 64 frames a watcher (0 means 64)
-	Logf  func(format string, args ...any)         // nil logs nothing
+	// StopWait is how long Run, once its ctx ends, waits for the read in
+	// flight (0 means 2 s).
+	StopWait time.Duration
+	Logf     func(format string, args ...any) // nil logs nothing
 }
 
 const (
 	defaultDelay = 100 * time.Millisecond
 	defaultGap   = 250 * time.Millisecond
 	defaultQueue = 64
+	// defaultStopWait keeps wispd's stop well inside its server's 5 s
+	// grace, and launchd's patience.
+	defaultStopWait = 2 * time.Second
 	// slowRead is how long a read takes before the hub logs it, at most
 	// once every slowLogEvery.
 	slowRead     = 500 * time.Millisecond
@@ -100,6 +106,9 @@ func New(o Options) *Hub {
 	}
 	if o.Queue <= 0 {
 		o.Queue = defaultQueue
+	}
+	if o.StopWait <= 0 {
+		o.StopWait = defaultStopWait
 	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
@@ -205,7 +214,7 @@ func (w *watcher) drop() {
 
 // Run reads and sends until ctx ends. Then it sends every watcher a
 // stopping frame, unless Stop did, and returns once its read in flight
-// has returned.
+// has returned, or StopWait has passed.
 func (h *Hub) Run(ctx context.Context) {
 	h.mu.Lock()
 	h.started = true
@@ -478,7 +487,9 @@ func (r *run) stopAll(why string) {
 }
 
 // end stops every watcher, unless Stop did, then waits for the read in
-// flight.
+// flight, for StopWait at most. A read still running then, such as one
+// stuck on a hung tmux, is left to return into reads, which has room for
+// it, and nobody takes its result.
 func (r *run) end() {
 	r.h.mu.Lock()
 	r.h.ended = true
@@ -487,8 +498,13 @@ func (r *run) end() {
 	}
 	r.h.mu.Unlock()
 	close(r.h.over)
-	if r.reading {
-		<-r.h.reads
+	if !r.reading {
+		return
+	}
+	select {
+	case <-r.h.reads:
+	case <-r.o.Clock.After(r.o.StopWait):
+		r.o.Logf("watch: the read in flight didn't return within %v; stopping without it", r.o.StopWait)
 	}
 }
 
