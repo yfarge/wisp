@@ -48,7 +48,7 @@ func TestTheConfigTestRouteReachesTheWatch(t *testing.T) {
 	opts.ManualChores = true
 	opts.ConfigEvery = tick // manual chores turn it off
 	start(t, opts)
-	fs := watchTasks(t, p.Socket)
+	fs := clienttest.WatchFrames(t, p.Socket, "b-test")
 	snapshotOf(t, fs)
 
 	writeConfig(t, opts.ConfigPath, "tasks_dir = [\n")
