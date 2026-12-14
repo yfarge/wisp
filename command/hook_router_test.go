@@ -19,7 +19,6 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/domain-repo/permissions"
 	taskconfig "wisp/lib/domain-task/config"
-	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -166,17 +165,15 @@ func hookLogText(t *testing.T) string {
 	return string(b)
 }
 
-// A call no repo can be about is still sent to wispd, which keeps every
-// tool's calls in flight (7b.40 ruling (b)), with what names it and of its
-// input only its timeout; wispd answers no repo, so it runs no hook and
-// says nothing. Another event, or input that isn't JSON for an event
-// other than PreToolUse (which is the router's own error), isn't sent.
-func TestTheRouterSendsWispdEveryToolsCall(t *testing.T) {
+// A call no repo can be about is answered without asking wispd: another
+// tool, another event, or input that isn't JSON for an event other than
+// PreToolUse (which is the router's own error).
+func TestTheRouterAsksWispdNothingForACallNoRepoCanBeAbout(t *testing.T) {
 	stub := &stubWispd{t: t}
 	_, d := routerTest(t, stub, time.Second)
 	for event, in := range map[string]string{
-		"PreToolUse":       `{"tool_name": "mcp__linear__save_issue", "tool_use_id": "U1", "session_id": "S", "cwd": "/tasks/feat/backend", "tool_input": {"title": "a secret"}}`,
-		"PostToolUse":      `{"tool_name": "WebFetch", "tool_use_id": "U2", "session_id": "S", "cwd": "/tasks/feat/backend", "tool_input": {"url": "a secret"}, "tool_response": "a secret"}`,
+		"PreToolUse":       `{"tool_name": "mcp__linear__save_issue", "cwd": "/tasks/feat/backend", "tool_input": {}}`,
+		"PostToolUse":      `{"tool_name": "WebFetch", "cwd": "/tasks/feat/backend", "tool_input": {}}`,
 		"UserPromptSubmit": `{"prompt": "hi", "cwd": "/tasks/feat/backend"}`,
 		"Stop":             `not json`,
 	} {
@@ -184,96 +181,33 @@ func TestTheRouterSendsWispdEveryToolsCall(t *testing.T) {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 0 and nothing", event, exit, out, errOut)
 		}
 	}
-	calls, _ := stub.sent()
-	if len(calls) != 2 {
-		t.Fatalf("asked wispd %+v, want the two tool calls", calls)
-	}
-	for _, c := range calls {
-		if strings.Contains(string(c.Input), "secret") {
-			t.Errorf("sent wispd %s, which holds the input of a call no repo can be about", c.Input)
-		}
-		var sent wire.RouterToolCall
-		if err := json.Unmarshal(c.Input, &sent); err != nil || sent.ToolUseID == "" || sent.Fingerprint == "" {
-			t.Errorf("sent wispd %s, want what names the call and its fingerprint", c.Input)
-		}
+	if calls, _ := stub.sent(); len(calls) != 0 {
+		t.Errorf("asked wispd %+v, want nothing", calls)
 	}
 }
 
 // _hook sends wispd only what it decides by: the event, the folder, and
-// the call's tool, its input and its folder, and what names the call for
-// the calls in flight (Decision 37, F16, the 7b.40 ruling): its
-// conversation, its tool_use_id, from a subagent the subagent, its
-// fingerprint, and whether its job runs on. Never Claude's raw input,
-// which holds the transcript and, after the call, its result.
+// the call's tool, its input and its folder. Never Claude's raw input,
+// which holds the session, the transcript and, after the call, its result.
 func TestTheRouterSendsWispdOnlyWhatItDecidesBy(t *testing.T) {
-	for _, c := range []struct{ name, more string }{
-		{name: "the conversation"},
-		{name: "a subagent", more: `, "agent_id": "sub-1", "agent_type": "Explore"`},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			stub := &stubWispd{t: t}
-			_, d := routerTest(t, stub, time.Second)
-			in := `{"session_id": "S", "transcript_path": "/t.jsonl", "hook_event_name": "PostToolUse", "tool_name": "Bash",
-				"tool_use_id": "U", "cwd": "/tasks/feat", "tool_input": {"command": "make", "timeout": 5}, "tool_response": {"stdout": "a secret"}` + c.more + `}`
-			if exit, _, _ := runRouter(d, "PostToolUse", []byte(in)); exit != 0 {
-				t.Errorf("exit %d, want 0", exit)
-			}
-			calls, _ := stub.sent()
-			if len(calls) != 1 || calls[0].Event != "PostToolUse" || calls[0].Cwd != "/tasks/feat" {
-				t.Fatalf("asked wispd %+v, want PostToolUse from /tasks/feat", calls)
-			}
-			var sent map[string]any
-			if err := json.Unmarshal(calls[0].Input, &sent); err != nil {
-				t.Fatal(err)
-			}
-			want := map[string]any{"tool_name": "Bash", "cwd": "/tasks/feat", "tool_input": map[string]any{"command": "make", "timeout": float64(5)},
-				"session_id": "S", "tool_use_id": "U", "fingerprint": claude.Fingerprint("Bash", json.RawMessage(`{"command": "make", "timeout": 5}`))}
-			if c.more != "" {
-				want["agent_id"] = "sub-1"
-			}
-			if !reflect.DeepEqual(sent, want) {
-				t.Errorf("sent wispd %v, want %v", sent, want)
-			}
-		})
-	}
-}
-
-// A PostToolUse whose result names a background task (a call moved to
-// the background with Ctrl+B) is sent as a background call, without its
-// result.
-func TestTheRouterSendsACallMovedToTheBackground(t *testing.T) {
 	stub := &stubWispd{t: t}
 	_, d := routerTest(t, stub, time.Second)
-	in := `{"session_id": "S", "tool_name": "Bash", "tool_use_id": "U", "cwd": "/tasks/feat", "tool_input": {"command": "npm run dev"},
-		"tool_response": {"stdout": "a secret", "backgroundTaskId": "b1"}}`
+	in := `{"session_id": "S", "transcript_path": "/t.jsonl", "hook_event_name": "PostToolUse", "tool_name": "Bash",
+		"tool_use_id": "U", "cwd": "/tasks/feat", "tool_input": {"command": "make", "timeout": 5}, "tool_response": {"stdout": "a secret"}}`
 	if exit, _, _ := runRouter(d, "PostToolUse", []byte(in)); exit != 0 {
 		t.Errorf("exit %d, want 0", exit)
 	}
 	calls, _ := stub.sent()
-	var sent wire.RouterToolCall
-	if len(calls) != 1 || json.Unmarshal(calls[0].Input, &sent) != nil || !sent.Background || strings.Contains(string(calls[0].Input), "secret") {
-		t.Errorf("sent wispd %+v, want the call as a background one, without its result", calls)
+	if len(calls) != 1 || calls[0].Event != "PostToolUse" || calls[0].Cwd != "/tasks/feat" {
+		t.Fatalf("asked wispd %+v, want PostToolUse from /tasks/feat", calls)
 	}
-}
-
-// A call wispd failed (5xx: it is up, and couldn't record the call) is
-// the router's failure, not a miss, whatever the tool: PreToolUse asks
-// you, nothing is spooled or kicked, and the failure is posted as
-// router_error, which marks the agents unsure (N1).
-func TestACallWispdFailedAsksAndIsReported(t *testing.T) {
-	stub := &stubWispd{t: t, status: http.StatusInternalServerError}
-	ht, d := routerTest(t, stub, time.Second)
-	in := `{"session_id": "S", "tool_name": "Read", "tool_use_id": "U", "cwd": "/tasks/feat", "tool_input": {"file_path": "/tasks/feat/a"}}`
-	if exit, out, _ := runRouter(d, "PreToolUse", []byte(in)); exit != 0 || out != askJSON {
-		t.Errorf("exit %d, stdout %q; want 0 and %s", exit, out, askJSON)
+	var sent map[string]any
+	if err := json.Unmarshal(calls[0].Input, &sent); err != nil {
+		t.Fatal(err)
 	}
-	_, posted := stub.sent()
-	var failed wire.RouterFailed
-	if len(posted) != 1 || posted[0].Event != wire.EventRouterError || json.Unmarshal(posted[0].Payload, &failed) != nil || failed.Event != "PreToolUse" {
-		t.Errorf("posted %+v, want the PreToolUse's router_error", posted)
-	}
-	if n := len(ht.spooled()); n != 0 || ht.kicks != 0 {
-		t.Errorf("spooled %d, kicked %d; want neither", n, ht.kicks)
+	want := map[string]any{"tool_name": "Bash", "cwd": "/tasks/feat", "tool_input": map[string]any{"command": "make", "timeout": float64(5)}}
+	if !reflect.DeepEqual(sent, want) {
+		t.Errorf("sent wispd %v, want %v", sent, want)
 	}
 }
 
@@ -294,12 +228,10 @@ func TestTheRouterLetsACallThroughWhenWispdFindsNoTask(t *testing.T) {
 const askJSON = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"wisp couldn't reach wispd; asking you"}}`
 
 // When wispd gives no answer, PreToolUse asks you: it never allows, since
-// no repo's rules were read. A miss (down, past the router's budget, or a
-// wispd without the route or of another API) spools the call and kicks
+// no repo's rules were read. A miss (down, past the router's budget, a
+// wispd without the route or of another API, or one failing) kicks
 // launchd; a refusal (any other 4xx) or an answer this build can't read
-// doesn't, since wispd is up. A failure (5xx) is the router's own, which
-// it reports: here wispd fails that post too, so the router_error is
-// what is spooled (7b.40 N1). Each is logged without the call's input
+// doesn't, since wispd is up. Either is logged without the call's input
 // (F10, F16: the budget is pinned by a listener that never answers, not by
 // a clock).
 func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
@@ -312,13 +244,12 @@ func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
 		name    string
 		h       http.Handler
 		paths   func(t *testing.T) client.Paths
-		refused bool   // wispd is up: no kick
-		spools  string // the event spooled, when not the call's
+		refused bool // wispd is up: no kick
 	}{
 		{name: "wispd down"},
 		{name: "404", h: replying(http.StatusNotFound, wire.Error{Code: wire.CodeNotFound, Message: "no route"})},
 		{name: "426", h: replying(http.StatusUpgradeRequired, wire.Error{Code: wire.CodeAPIMismatch, Message: "api"})},
-		{name: "500", h: replying(http.StatusInternalServerError, wire.Error{Code: wire.CodeInternal, Message: "database is locked"}), spools: wire.EventRouterError},
+		{name: "500", h: replying(http.StatusInternalServerError, wire.Error{Code: wire.CodeInternal, Message: "database is locked"})},
 		{name: "never answers", paths: neverAnswering},
 		{name: "400", h: replying(http.StatusBadRequest, wire.Error{Code: "usage", Message: "the request's body isn't a router call"}), refused: true},
 		{name: "413", h: replying(http.StatusRequestEntityTooLarge, wire.Error{Code: "usage", Message: "too large"}), refused: true},
@@ -328,7 +259,6 @@ func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
 			ht, d := routerTest(t, c.h, client.RouterBudget)
 			if c.paths != nil {
 				d.reach.paths = c.paths(t)
-				ht.reach.paths = d.reach.paths // where it spools
 			}
 			ran := false
 			d.run = func(string, []string, string, []byte, time.Duration) (int, []byte, []byte) {
@@ -346,18 +276,8 @@ func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
 			if wantKicks := map[bool]int{false: 1, true: 0}[c.refused]; ht.kicks != wantKicks {
 				t.Errorf("kicks = %d, want %d", ht.kicks, wantKicks)
 			}
-			// A miss spools the call, for the calls in flight (F16); a
-			// refusal is wispd's, which is up.
-			ids := ht.spooled()
-			if got, want := len(ids), map[bool]int{false: 1, true: 0}[c.refused]; got != want {
-				t.Errorf("spooled %d envelopes, want %d", got, want)
-			}
-			if want := map[bool]string{true: c.spools, false: "PreToolUse"}[c.spools != ""]; len(ids) == 1 && !c.refused {
-				b, err := os.ReadFile(filepath.Join(ht.reach.paths.Spool, "new", ids[0]+".json"))
-				var e wire.HookEnvelope
-				if err != nil || json.Unmarshal(b, &e) != nil || e.Event != want {
-					t.Errorf("spooled %s (%v), want a %s envelope", b, err, want)
-				}
+			if got := ht.spooled(); len(got) != 0 {
+				t.Errorf("spooled %v, want nothing: PreToolUse has nothing to apply later", got)
 			}
 			log := hookLogText(t)
 			if !strings.Contains(log, "PreToolUse") || !strings.Contains(log, "wispd") {
@@ -404,79 +324,11 @@ func TestPostToolUseIsSpooledWhenWispdMissesIt(t *testing.T) {
 	}
 	var p map[string]any
 	payloadOf(t, e, &p)
-	if want := map[string]any{"tool_name": "Write", "tool_use_id": "U", "session_id": "S", "cwd": "/tasks/feat", "tool_input": map[string]any{},
-		"fingerprint": claude.Fingerprint("Write", json.RawMessage(`{"file_path": "/tasks/feat/backend/a", "content": "a secret"}`))}; !reflect.DeepEqual(p, want) {
+	if want := map[string]any{"tool_name": "Write", "tool_use_id": "U", "session_id": "S", "cwd": "/tasks/feat"}; !reflect.DeepEqual(p, want) {
 		t.Errorf("payload = %v, want %v", p, want)
 	}
 	if ht.kicks != 1 {
 		t.Errorf("kicks = %d, want 1", ht.kicks)
-	}
-}
-
-// When wispd misses a PreToolUse, the router still asks you, and spools
-// the call for wispd, which applies it before it serves (Decision 37,
-// F16): with what names the call and how long it runs, never its command.
-// A spooled call counts as approved only once a PermissionRequest for it
-// comes: the router's ask isn't one.
-func TestAPreToolUseWispdMissedIsSpooled(t *testing.T) {
-	ht, d := routerTest(t, nil, client.RouterBudget)
-	in := `{"session_id": "S", "transcript_path": "/t.jsonl", "tool_name": "Bash", "tool_use_id": "U", "cwd": "/tasks/feat",
-		"agent_id": "sub-1", "tool_input": {"command": "cat a-secret", "description": "a secret too", "timeout": 5000, "run_in_background": true}}`
-	if exit, out, _ := runRouter(d, "PreToolUse", []byte(in)); exit != 0 || out != askJSON {
-		t.Errorf("exit %d, stdout %q; want 0 and %s", exit, out, askJSON)
-	}
-	ids := ht.spooled()
-	if len(ids) != 1 {
-		t.Fatalf("spool/new holds %v, want one envelope", ids)
-	}
-	b, err := os.ReadFile(filepath.Join(ht.reach.paths.Spool, "new", ids[0]+".json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(b), "secret") {
-		t.Errorf("the spooled envelope holds the call's command:\n%s", b)
-	}
-	var e wire.HookEnvelope
-	if err := json.Unmarshal(b, &e); err != nil {
-		t.Fatal(err)
-	}
-	if e.Harness != wire.HarnessRouter || e.Event != "PreToolUse" {
-		t.Errorf("spooled %s/%s, want router/PreToolUse", e.Harness, e.Event)
-	}
-	var p map[string]any
-	payloadOf(t, e, &p)
-	want := map[string]any{"tool_name": "Bash", "tool_use_id": "U", "session_id": "S", "cwd": "/tasks/feat", "agent_id": "sub-1",
-		"tool_input": map[string]any{"timeout": float64(5000)}, "background": true,
-		"fingerprint": claude.Fingerprint("Bash", json.RawMessage(`{"command": "cat a-secret", "description": "a secret too", "timeout": 5000, "run_in_background": true}`))}
-	if !reflect.DeepEqual(p, want) {
-		t.Errorf("payload = %v, want %v", p, want)
-	}
-	if ht.kicks != 1 {
-		t.Errorf("kicks = %d, want 1", ht.kicks)
-	}
-}
-
-// When wispd misses a PreToolUse no repo can be about, the call goes
-// through, as before, and is spooled for wispd's calls in flight. When it
-// can't be spooled either, the router asks you: wispd would never hear
-// the call.
-func TestACallNoRepoCanBeAboutIsSpooledWhenWispdMissesIt(t *testing.T) {
-	ht, d := routerTest(t, nil, client.RouterBudget)
-	in := `{"session_id": "S", "tool_name": "mcp__db__query", "tool_use_id": "U", "cwd": "/tasks/feat", "tool_input": {"sql": "a secret"}}`
-	if exit, out, _ := runRouter(d, "PreToolUse", []byte(in)); exit != 0 || out != "" {
-		t.Errorf("exit %d, stdout %q; want 0 and nothing", exit, out)
-	}
-	if ids := ht.spooled(); len(ids) != 1 {
-		t.Errorf("spool/new holds %v, want the call", ids)
-	}
-	d.reach.paths.Spool = ""
-	if exit, out, _ := runRouter(d, "PreToolUse", []byte(in)); exit != 0 || out != askJSON {
-		t.Errorf("with nowhere to spool: exit %d, stdout %q; want 0 and %s", exit, out, askJSON)
-	}
-	// And it says so, for a wispd that answers by then to mark its agents
-	// unsure: hook.log has it either way.
-	if log := hookLogText(t); !strings.Contains(log, "couldn't spool the call") {
-		t.Errorf("hook.log = %q, want the failed spool", log)
 	}
 }
 

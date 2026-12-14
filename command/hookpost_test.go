@@ -18,7 +18,6 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	agentcaller "wisp/lib/domain-agent/caller"
-	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -335,27 +334,5 @@ func TestAClaudeHooksApplyErrorReachesItsStderr(t *testing.T) {
 				t.Errorf("spooled %v, want nothing: wispd took it", ids)
 			}
 		})
-	}
-}
-
-// An interrupted call's PostToolUseFailure changes no status, but ends
-// the call in flight (Decision 37): wisp hook posts it, with the call's
-// tool_use_id. An event that does neither still posts nothing.
-func TestAnInterruptedCallsFailureIsPosted(t *testing.T) {
-	in, err := claude.ParseInput(strings.NewReader(`{"session_id":"C","tool_name":"Bash","tool_use_id":"U","is_interrupt":true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hookPosts("PostToolUseFailure", in) {
-		t.Error("an interrupted call's failure isn't posted")
-	}
-	if b, _ := json.Marshal(in); !strings.Contains(string(b), `"tool_use_id":"U"`) {
-		t.Errorf("the hook's payload %s has no tool_use_id", b)
-	}
-	if hookPosts("PostToolUseFailure", claude.Input{IsInterrupt: true}) {
-		t.Error("an interrupted failure that names no call is posted")
-	}
-	if hookPosts("Notification", claude.Input{NotificationType: "idle_prompt"}) {
-		t.Error("an idle notification is posted")
 	}
 }

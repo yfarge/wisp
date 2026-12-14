@@ -3623,11 +3623,8 @@ func TestMigration23Schema(t *testing.T) {
 		"pane_id|TEXT|1||0", "status_since|TEXT|1||0", "due_at|TEXT|1||0"})
 	// F17: 7b.40's calls in flight, in this migration so one backup covers
 	// both; typed, its key never NULL, and its flags 0 or 1 (fix round 1).
-	// 7b.40 adds subagent, the agent_id of a subagent's call, which
-	// outlives its turn's Stop, and fingerprint, which a prompt matches.
 	wantColumns(t, st.DB, "tool_call", []string{"agent_id|TEXT|1||1", "session_id|TEXT|1||0", "tool_use_id|TEXT|1||2",
-		"started_at|TEXT|1||0", "until|TEXT|0||0", "approved|INTEGER|1|0|0", "background|INTEGER|1|0|0", "subagent|TEXT|1|''|0",
-		"fingerprint|TEXT|1|''|0"})
+		"started_at|TEXT|1||0", "until|TEXT|0||0", "approved|INTEGER|1|0|0", "background|INTEGER|1|0|0"})
 	for table, want := range map[string]map[string]string{
 		"setup_run":            {"worktree_id": "worktree(id) CASCADE"},
 		"status":               {"agent_id": "agent(id) CASCADE", "setup_run_id": "setup_run(id) CASCADE"},

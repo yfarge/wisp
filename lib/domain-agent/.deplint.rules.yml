@@ -3,5 +3,5 @@ allow:
   conversation: [agent, harness]
   turn: [agent, harness]
   harness: ['-']
-  caller: [agent, harness, turn]
+  caller: [agent, harness]
   config: ['-']

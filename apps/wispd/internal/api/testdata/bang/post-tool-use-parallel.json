@@ -1,1 +1,0 @@
-{"session_id":"C","transcript_path":"","cwd":"/t/feat","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"git push","description":"Push the branch"},"tool_response":{"stdout":"","stderr":"","interrupted":false},"tool_use_id":"toolu_01B","duration_ms":2140}

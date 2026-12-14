@@ -24,7 +24,7 @@ import (
 // routed routes one call as wispd and _hook do between them: wispd builds
 // its answer's repos with wire.NewRouterRepo, as here.
 func routed(event string, in []byte, repos []permissions.RepoDir, settings func(dir string) ([]byte, error), run taskhook.Runner) taskhook.Result {
-	sent, _ := routerInput(event, in)
+	sent, _ := routerInput(in)
 	var ans wire.RouterAnswer
 	for _, r := range permissions.Route(event, sent, repos, settings) {
 		ans.Repos = append(ans.Repos, wire.NewRouterRepo(r.Name, r.Dir, r.Hooks, r.Error, r.Decision, r.Rule))

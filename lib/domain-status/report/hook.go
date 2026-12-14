@@ -88,15 +88,6 @@ type Result struct {
 //     pane's agent or the end of its last one. It touches the task; the
 //     status.changed it records carries whether a note is asked for.
 //   - SessionEnd, other than /clear's and /resume's, ends the pane's agent.
-//   - The pane's open agent's calls in flight follow the hook (Decision
-//     37): a call's PostToolUse or PostToolUseFailure ends it, or marks
-//     it background when its result says so, a PermissionRequest
-//     approves the one unapproved call its fingerprint matches, Stop ends
-//     the turn's, and SessionEnd the conversation's, or forgets all when
-//     Claude quit. A SessionStart of a Claude that started or resumed a
-//     conversation forgets what was seen (turn.Restarted). A hook with an
-//     agent_id is a subagent's; one with only an agent_type, a main
-//     session started with --agent, is the Claude's own.
 //   - UserPromptSubmit records turn.started; when posted, it answers with
 //     the title (TitleAnswer). Stop records turn.ended.
 //   - SessionStart and Stop record the conversation; its transcript is
@@ -121,23 +112,6 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 	}
 	by := log.Source{Kind: actor.Agent, TaskID: taskID, Task: name, Pane: paneID}
 	act := status.Map(h.Event, in)
-	// Claude quit: its calls go with it. A subagent's hook has an agent_id;
-	// a main session started with --agent has only an agent_type.
-	quit := h.Event == "SessionEnd" && in.Reason != "clear" && in.Reason != "resume" && in.AgentID == ""
-
-	// The calls in flight first, by the pane's open agent before this hook
-	// ends it: they tell a ! command from the agent's own (Decision 37).
-	if keepsCalls(h.Event) {
-		cur, open, err := agent.CurrentIn(tx, pane.ID(paneID))
-		if err != nil {
-			return Result{}, err
-		}
-		if open {
-			if err := callsOf(tx, cur, h.Event, in, when, quit); err != nil {
-				return Result{}, err
-			}
-		}
-	}
 
 	// Resume records come first: a compaction's SessionStart changes no
 	// status but may change the conversation.
@@ -145,19 +119,12 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 	stale := false  // a SessionStart older than the agent's current conversation
 	switch h.Event {
 	case "SessionStart":
-		// A subagent's hook has an agent_id; a main session started with
-		// --agent has only an agent_type, and is a Claude like any other.
-		if in.AgentID == "" {
+		if in.AgentType == "" {
 			id, ok, err := startClaude(tx, p, h)
 			if err != nil {
 				return Result{}, err
 			}
 			res.Started, applies = id, ok
-			if ok && restarts(in) {
-				if err := turn.Restarted(tx, id, when); err != nil {
-					return Result{}, err
-				}
-			}
 			if ok && !at.IsZero() {
 				if stale, err = conversation.EnteredAfter(tx, pane.ID(paneID), at); err != nil {
 					return Result{}, err
@@ -193,7 +160,7 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 
 	// Claude quit: its agent ends. /clear and /resume end a session too,
 	// but the same agent goes on in another conversation.
-	if quit {
+	if h.Event == "SessionEnd" && in.Reason != "clear" && in.Reason != "resume" && in.AgentType == "" {
 		if err := agent.EndIn(tx, pane.ID(paneID), when, when); err != nil {
 			return Result{}, err
 		}

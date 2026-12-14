@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"wisp/lib/common/qid"
-	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/turn"
 	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-notification/channel"
@@ -242,45 +240,23 @@ func TestTheEventsChoreRunsHourlyAndKeepsAWeek(t *testing.T) {
 
 // The events chore also deletes the tool calls whose end, or timeout, came
 // more than a day before (turn.CallsKeep, F17): those still in flight, and
-// a background call's, which has no end, stay. So do each agent's latest
-// end, which dates its calls (turn.InFlight.Since). Every call of an agent
-// that ended goes (fix round 1 M3).
+// a background call's, which has no end, stay.
 func TestTheEventsChoreForgetsToolCallsADayAfterTheyEnd(t *testing.T) {
 	if turn.CallsKeep != day {
 		t.Errorf("turn.CallsKeep = %v, want a day", turn.CallsKeep)
 	}
 	f := newEventsFixture(t)
-	agentOf := func(n uint64, ended bool) string {
-		t.Helper()
-		task, id := qidtest.ID[qid.Task](n), qidtest.ID[qid.Agent](n)
-		var endedAt any
-		if ended {
-			endedAt = sqlite.Stamp(t0.Add(-time.Hour))
-		}
-		if _, err := f.st.DB.Exec(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?)`,
-			string(task), task.DisplayID(), fmt.Sprintf("t%d", n), fmt.Sprintf("/t/%d", n), sqlite.Stamp(t0.Add(-4*day))); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.st.DB.Exec(`INSERT INTO agent (id, display_id, task_id, harness, started_at, ended_at) VALUES (?, ?, ?, 'claude', ?, ?)`,
-			string(id), id.DisplayID(), string(task), sqlite.Stamp(t0.Add(-4*day)), endedAt); err != nil {
-			t.Fatal(err)
-		}
-		return string(id)
-	}
-	open, gone := agentOf(1, false), agentOf(2, true)
-	callOf := func(agentID, id string, until *time.Time) {
+	call := func(id string, until *time.Time) {
 		t.Helper()
 		var u any
 		if until != nil {
 			u = sqlite.Stamp(*until)
 		}
 		if _, err := f.st.DB.Exec(`INSERT INTO tool_call (agent_id, session_id, tool_use_id, started_at, until)
-			VALUES (?, 's1', ?, ?, ?)`, agentID, id, sqlite.Stamp(t0.Add(-3*day)), u); err != nil {
+			VALUES ('qid::agent:a', 's1', ?, ?, ?)`, id, sqlite.Stamp(t0.Add(-3*day)), u); err != nil {
 			t.Fatal(err)
 		}
 	}
-	call := func(id string, until *time.Time) { t.Helper(); callOf(open, id, until) }
-	callOf(gone, "of-an-agent-that-ended", nil)
 	at := func(d time.Duration) *time.Time { x := t0.Add(d); return &x }
 	call("ended-two-days-ago", at(-2*day))
 	call("timed-out-a-day-and-a-minute-ago", at(-day-time.Minute))

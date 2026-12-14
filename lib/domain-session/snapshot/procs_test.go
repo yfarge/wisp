@@ -79,16 +79,3 @@ func TestAStartTimeInLocalTimeStillMatches(t *testing.T) {
 		t.Error("the same UTC start time doesn't match")
 	}
 }
-
-// ParseStart reads ps's lstart in UTC, padded or not, to the second.
-func TestParseStartReadsPsStartTimes(t *testing.T) {
-	for _, s := range []string{"Mon Dec  4 10:00:07 2026", "Fri Dec 4 10:00:07 2026"} {
-		got, err := ParseStart(s)
-		if err != nil || !got.Equal(time.Date(2026, 12, 4, 10, 0, 7, 0, time.UTC)) {
-			t.Errorf("ParseStart(%q) = %v, %v; want 10:00:07 UTC on 4 December 2026", s, got, err)
-		}
-	}
-	if _, err := ParseStart("yesterday"); err == nil {
-		t.Error("ParseStart read a time that isn't ps's")
-	}
-}

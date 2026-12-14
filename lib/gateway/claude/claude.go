@@ -27,22 +27,9 @@ type Input struct {
 	Source           string `json:"source"`
 	Reason           string `json:"reason"` // SessionEnd: clear, resume, logout, prompt_input_exit or other
 	Error            any    `json:"error"`
-	AgentType        string `json:"agent_type"`   // a subagent's, or a main session's started with --agent
+	AgentType        string `json:"agent_type"`   // set in a subagent's hooks
 	NewCwd           string `json:"new_cwd"`      // CwdChanged
 	IsInterrupt      bool   `json:"is_interrupt"` // PostToolUseFailure: you pressed Esc
-	// ToolUseID names a tool call (PostToolUse, PostToolUseFailure), whose
-	// end wispd's calls in flight wait for.
-	ToolUseID string `json:"tool_use_id,omitempty"`
-	// AgentID is the subagent the hook fires in; "" in the conversation's
-	// own. A main session started with --agent has an agent_type and no
-	// agent_id.
-	AgentID string `json:"agent_id,omitempty"`
-	// Fingerprint and Background are what ParseInput reads of the call's
-	// input and result (Fingerprint, Background), which are never kept:
-	// a PermissionRequest approves the call with its fingerprint, and a
-	// PostToolUse whose call went to the background marks it.
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Background  bool   `json:"background,omitempty"`
 }
 
 // ParseInput reads a hook's stdin. Empty input is fine.
@@ -52,22 +39,7 @@ func ParseInput(r io.Reader) (Input, error) {
 	if err != nil || len(bytes.TrimSpace(data)) == 0 {
 		return in, err
 	}
-	if err := json.Unmarshal(data, &in); err != nil {
-		return in, err
-	}
-	var call struct {
-		Input    json.RawMessage `json:"tool_input"`
-		Response json.RawMessage `json:"tool_response"`
-	}
-	if err := json.Unmarshal(data, &call); err != nil {
-		return in, err
-	}
-	in.Fingerprint, in.Background = "", false // wisp's, never Claude's
-	if in.ToolName != "" {
-		in.Fingerprint = Fingerprint(in.ToolName, call.Input)
-		in.Background = Background(in.ToolName, call.Input, call.Response)
-	}
-	return in, nil
+	return in, json.Unmarshal(data, &in)
 }
 
 // TranscriptInfo is what the picker shows of an agent.

@@ -2,7 +2,6 @@ package snapshot
 
 import (
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -84,23 +83,4 @@ func SameStart(recorded, now string) bool {
 	}
 	t, err := time.ParseInLocation(StartLayout, now, time.UTC)
 	return err == nil && t.In(time.Local).Format(StartLayout) == recorded
-}
-
-// StartOf is when process pid started, from ps, to the second, in UTC. A
-// process that doesn't run is an error: it has no start to compare.
-func StartOf(pid int) (time.Time, error) {
-	started, err := process.Started(pid)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if started == "" {
-		return time.Time{}, fmt.Errorf("process %d isn't running", pid)
-	}
-	return ParseStart(started)
-}
-
-// ParseStart reads a start time as ps prints lstart in UTC and the C
-// locale: "Mon Dec  4 10:00:00 2026", its spaces as ps pads them.
-func ParseStart(lstart string) (time.Time, error) {
-	return time.ParseInLocation(StartLayout, strings.Join(strings.Fields(lstart), " "), time.UTC)
 }

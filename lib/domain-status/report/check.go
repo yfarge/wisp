@@ -9,7 +9,6 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	claudeh "wisp/lib/domain-agent/harness/claude"
-	"wisp/lib/domain-agent/turn"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/status"
@@ -190,7 +189,7 @@ func (c Check) Run(st *sqlite.Store, now time.Time) {
 			c.Logf.err("clearing pane "+lp.ID, err)
 			if ch.Changed {
 				icon(ch.Window)
-				c.Logf.err("ending the agent of "+string(row.ID), endAgent(st, row.ID, read.Since, c.ReadAt))
+				c.Logf.err("ending the agent of "+string(row.ID), agent.EndIn(st.DB, row.ID, read.Since, c.ReadAt))
 			}
 			continue
 		}
@@ -345,21 +344,4 @@ func ClearExitedOwners(st *sqlite.Store, procs []snapshot.Proc, live map[string]
 			logf.err("clearing the resume of "+string(r.PaneID), agent.ClearResume(st, r.PaneID))
 		}
 	}
-}
-
-// endAgent ends the pane's open agent, started by startedBy, as of
-// endedAt: its Claude quit without SessionEnd. Its calls in flight go with
-// it (turn.Quit), so an agent reopened later starts with none seen.
-func endAgent(st *sqlite.Store, paneID pane.ID, startedBy, endedAt time.Time) error {
-	id, open, err := agent.Current(st, paneID)
-	if err != nil || !open {
-		return err
-	}
-	if err := agent.EndIn(st.DB, paneID, startedBy, endedAt); err != nil {
-		return err
-	}
-	if _, still, err := agent.Current(st, paneID); err != nil || still {
-		return err // started since: it isn't the one that quit
-	}
-	return turn.Quit(st.DB, id)
 }

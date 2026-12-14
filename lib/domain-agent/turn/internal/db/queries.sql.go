@@ -7,7 +7,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 )
 
 const addToInbox = `-- name: AddToInbox :execrows
@@ -31,160 +30,19 @@ func (q *Queries) AddToInbox(ctx context.Context, arg AddToInboxParams) (int64, 
 	return result.RowsAffected()
 }
 
-const approveCall = `-- name: ApproveCall :exec
-UPDATE tool_call SET approved = 1 WHERE agent_id = ?1 AND tool_use_id = ?2
-`
-
-type ApproveCallParams struct {
-	AgentID   string
-	ToolUseID string
-}
-
-func (q *Queries) ApproveCall(ctx context.Context, arg ApproveCallParams) error {
-	_, err := q.db.ExecContext(ctx, approveCall, arg.AgentID, arg.ToolUseID)
-	return err
-}
-
-const beginCall = `-- name: BeginCall :exec
-
-INSERT INTO tool_call (agent_id, session_id, tool_use_id, started_at, until, background, subagent, fingerprint)
-VALUES (?1, ?2, ?3, ?4, ?5,
-  ?6, ?7, ?8)
-ON CONFLICT (agent_id, tool_use_id) DO UPDATE SET background = 1, until = NULL
-WHERE excluded.background = 1
-`
-
-type BeginCallParams struct {
-	AgentID     string
-	SessionID   string
-	ToolUseID   string
-	StartedAt   string
-	Until       sql.NullString
-	Background  int64
-	Subagent    string
-	Fingerprint string
-}
-
-// The calls in flight (calls.go): a row is a tool call wispd heard the
-// PreToolUse of. until is when it stops counting as in flight: its
-// timeout, or its end once it ended. A background call's is NULL until its
-// agent ends. A row with no session is wispd's mark that it may have
-// missed a call (Unsure).
-// A copy replayed from the spool changes nothing, except that a background
-// call's mark is kept whatever came first: a PostToolUse that says the
-// call went to the background inserts it too.
-func (q *Queries) BeginCall(ctx context.Context, arg BeginCallParams) error {
-	_, err := q.db.ExecContext(ctx, beginCall,
-		arg.AgentID,
-		arg.SessionID,
-		arg.ToolUseID,
-		arg.StartedAt,
-		arg.Until,
-		arg.Background,
-		arg.Subagent,
-		arg.Fingerprint,
-	)
-	return err
-}
-
-const callsInFlight = `-- name: CallsInFlight :one
-SELECT CAST(COALESCE(SUM(session_id <> ''), 0) AS INTEGER) AS seen,
-  CAST(COALESCE(SUM(until IS NULL OR until > CAST(?1 AS TEXT)), 0) AS INTEGER) AS calls,
-  CAST(COALESCE(SUM((until IS NULL OR until > CAST(?1 AS TEXT)) AND approved = 0), 0) AS INTEGER) AS unapproved,
-  CAST(COALESCE(SUM(until IS NULL AND background = 1), 0) AS INTEGER) AS background,
-  CAST(COALESCE(MAX(started_at), '') AS TEXT) AS last_start,
-  CAST(COALESCE(MAX(CASE WHEN until <= CAST(?1 AS TEXT) THEN until END), '') AS TEXT) AS last_end
-FROM tool_call WHERE agent_id = ?2
-`
-
-type CallsInFlightParams struct {
-	Now     string
-	AgentID string
-}
-
-type CallsInFlightRow struct {
-	Seen       int64
-	Calls      int64
-	Unapproved int64
-	Background int64
-	LastStart  string
-	LastEnd    string
-}
-
-// A call is heard when it has a session: wispd's marks aren't.
-func (q *Queries) CallsInFlight(ctx context.Context, arg CallsInFlightParams) (CallsInFlightRow, error) {
-	row := q.db.QueryRowContext(ctx, callsInFlight, arg.Now, arg.AgentID)
-	var i CallsInFlightRow
-	err := row.Scan(
-		&i.Seen,
-		&i.Calls,
-		&i.Unapproved,
-		&i.Background,
-		&i.LastStart,
-		&i.LastEnd,
-	)
-	return i, err
-}
-
-const endCall = `-- name: EndCall :exec
-UPDATE tool_call SET until = MIN(until, CAST(?1 AS TEXT))
-WHERE agent_id = ?2 AND tool_use_id = ?3 AND background = 0
-`
-
-type EndCallParams struct {
-	At        string
-	AgentID   string
-	ToolUseID string
-}
-
-// A call ends at its end, or earlier when it ended earlier. A background
-// call's mark stays: its job runs on.
-func (q *Queries) EndCall(ctx context.Context, arg EndCallParams) error {
-	_, err := q.db.ExecContext(ctx, endCall, arg.At, arg.AgentID, arg.ToolUseID)
-	return err
-}
-
-const forgetAgentCalls = `-- name: ForgetAgentCalls :exec
-DELETE FROM tool_call WHERE agent_id = ?1
-`
-
-func (q *Queries) ForgetAgentCalls(ctx context.Context, agentID string) error {
-	_, err := q.db.ExecContext(ctx, forgetAgentCalls, agentID)
-	return err
-}
-
 const forgetCalls = `-- name: ForgetCalls :execrows
-DELETE FROM tool_call
-WHERE agent_id NOT IN (SELECT id FROM agent WHERE ended_at IS NULL)
-  OR (until IS NOT NULL AND until < CAST(?1 AS TEXT)
-    AND until < (SELECT MAX(k.until) FROM tool_call k WHERE k.agent_id = tool_call.agent_id))
+DELETE FROM tool_call WHERE until IS NOT NULL AND until < CAST(?1 AS TEXT)
 `
 
 // The tool calls whose end, or whose timeout, came before `before`: until
 // is when a call stops counting as in flight. A call with no until (a
-// background call's, until its agent ends) stays, and so does each agent's
-// latest end, which CallsInFlight's since reads. Every call of an agent
-// that ended, or has no row, goes: nothing reads them.
+// background call's, until SessionEnd) stays.
 func (q *Queries) ForgetCalls(ctx context.Context, before string) (int64, error) {
 	result, err := q.db.ExecContext(ctx, forgetCalls, before)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const forgetEndedCalls = `-- name: ForgetEndedCalls :exec
-DELETE FROM tool_call WHERE agent_id = ?1 AND until IS NOT NULL AND until <= CAST(?2 AS TEXT)
-`
-
-type ForgetEndedCallsParams struct {
-	AgentID string
-	At      string
-}
-
-func (q *Queries) ForgetEndedCalls(ctx context.Context, arg ForgetEndedCallsParams) error {
-	_, err := q.db.ExecContext(ctx, forgetEndedCalls, arg.AgentID, arg.At)
-	return err
 }
 
 const forgetInbox = `-- name: ForgetInbox :execrows
@@ -213,127 +71,4 @@ func (q *Queries) InInbox(ctx context.Context, id string) (bool, error) {
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
-}
-
-const keepCallsInFlight = `-- name: KeepCallsInFlight :exec
-UPDATE tool_call SET background = 1, until = NULL WHERE agent_id = ?1
-`
-
-// What is left after ForgetEndedCalls is in flight: kept as background,
-// never to time out into something seen.
-func (q *Queries) KeepCallsInFlight(ctx context.Context, agentID string) error {
-	_, err := q.db.ExecContext(ctx, keepCallsInFlight, agentID)
-	return err
-}
-
-const matchingInFlight = `-- name: MatchingInFlight :many
-SELECT tool_use_id FROM tool_call
-WHERE agent_id = ?1 AND session_id = ?2 AND session_id <> ''
-  AND subagent = ?3 AND fingerprint = ?4 AND fingerprint <> ''
-  AND started_at <= CAST(?5 AS TEXT) AND (until IS NULL OR until > CAST(?5 AS TEXT))
-ORDER BY tool_use_id LIMIT 2
-`
-
-type MatchingInFlightParams struct {
-	AgentID     string
-	SessionID   string
-	Subagent    string
-	Fingerprint string
-	At          string
-}
-
-// The conversation's calls in flight at `at`, of the subagent, whose
-// fingerprint is the prompt's, at most two: a prompt approves only the
-// one.
-func (q *Queries) MatchingInFlight(ctx context.Context, arg MatchingInFlightParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, matchingInFlight,
-		arg.AgentID,
-		arg.SessionID,
-		arg.Subagent,
-		arg.Fingerprint,
-		arg.At,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var tool_use_id string
-		if err := rows.Scan(&tool_use_id); err != nil {
-			return nil, err
-		}
-		items = append(items, tool_use_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const stopCalls = `-- name: StopCalls :exec
-UPDATE tool_call SET until = MIN(until, CAST(?1 AS TEXT))
-WHERE agent_id = ?2 AND (session_id = ?3 OR session_id = '')
-  AND background = 0 AND subagent = '' AND started_at <= CAST(?1 AS TEXT)
-`
-
-type StopCallsParams struct {
-	At        string
-	AgentID   string
-	SessionID string
-}
-
-// A turn's end ends the conversation's own calls that began by then, and
-// wispd's marks that it may have missed one: not a background call's mark,
-// nor a subagent's call, which may run on.
-func (q *Queries) StopCalls(ctx context.Context, arg StopCallsParams) error {
-	_, err := q.db.ExecContext(ctx, stopCalls, arg.At, arg.AgentID, arg.SessionID)
-	return err
-}
-
-const unsure = `-- name: Unsure :exec
-INSERT INTO tool_call (agent_id, session_id, tool_use_id, started_at, until)
-VALUES (?1, '', ?2, ?3, CAST(?4 AS TEXT))
-ON CONFLICT (agent_id, tool_use_id) DO NOTHING
-`
-
-type UnsureParams struct {
-	AgentID   string
-	ToolUseID string
-	StartedAt string
-	Until     string
-}
-
-// The mark for one agent, whose router call wispd couldn't read.
-func (q *Queries) Unsure(ctx context.Context, arg UnsureParams) error {
-	_, err := q.db.ExecContext(ctx, unsure,
-		arg.AgentID,
-		arg.ToolUseID,
-		arg.StartedAt,
-		arg.Until,
-	)
-	return err
-}
-
-const unsureAll = `-- name: UnsureAll :exec
-INSERT INTO tool_call (agent_id, session_id, tool_use_id, started_at, until)
-SELECT id, '', CAST(?1 AS TEXT), CAST(?2 AS TEXT), CAST(?3 AS TEXT)
-FROM agent WHERE ended_at IS NULL
-ON CONFLICT (agent_id, tool_use_id) DO NOTHING
-`
-
-type UnsureAllParams struct {
-	ToolUseID string
-	StartedAt string
-	Until     string
-}
-
-// wispd's mark that it may have missed a call of each open agent: a call
-// in flight with no session, which no prompt approves and Stop ends.
-func (q *Queries) UnsureAll(ctx context.Context, arg UnsureAllParams) error {
-	_, err := q.db.ExecContext(ctx, unsureAll, arg.ToolUseID, arg.StartedAt, arg.Until)
-	return err
 }

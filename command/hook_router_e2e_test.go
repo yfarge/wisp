@@ -98,7 +98,6 @@ func TestTheRouterRunsARepoHookOnlyForWorkInThatRepo(t *testing.T) {
 		"hooks": [{"type": "command", "command": "echo \"$CLAUDE_PROJECT_DIR\" > \"$CLAUDE_PROJECT_DIR/ran\"; echo no casting >&2; exit 2"}]}]}}`)
 	edit := func(path string) map[string]any {
 		return map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Edit", "cwd": s.path("worktrees/ENG-1"),
-			"session_id": "S", "tool_use_id": "toolu_" + filepath.Base(filepath.Dir(path)),
 			"tool_input": map[string]any{"file_path": path, "old_string": "a", "new_string": "b"}}
 	}
 
@@ -172,8 +171,7 @@ func TestTheRouterRunsTheReposHooksFromWispdsAnswer(t *testing.T) {
 
 // With wispd down, PreToolUse asks you, and runs no repo hook: it has no
 // answer to run them from. It exits 0 with only the "ask" JSON, at the
-// router's real budget (F16: no clock). It spools what names the call,
-// never its input, for wispd's calls in flight (the 7b.40 ruling).
+// router's real budget (F16: no clock).
 func TestTheRouterAsksWhenWispdIsDown(t *testing.T) {
 	s := taskSandbox(t, "")
 	backend := s.path("worktrees/ENG-1/backend")
@@ -188,8 +186,8 @@ func TestTheRouterAsksWhenWispdIsDown(t *testing.T) {
 	if exists(filepath.Join(backend, "ran")) {
 		t.Error("backend's hook ran without wispd's answer")
 	}
-	if got := s.spooled(); len(got) != 1 || strings.Contains(got[0], "a.go") {
-		t.Errorf("spool/new holds %q, want the call without its input", got)
+	if got := s.spooled(); len(got) != 0 {
+		t.Errorf("spool/new holds %d envelopes, want none", len(got))
 	}
 }
 
