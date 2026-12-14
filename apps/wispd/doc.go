@@ -37,10 +37,11 @@
 // newest event, the hook inbox's ids more than a week old, and the tool
 // calls that ended or timed out more than a day ago; the purge at start,
 // hourly and when a remove, an add or a migrate pokes it, which runs wisp
-// _purge as wispd's child at background priority and waits for it; the
-// daily backup at start and hourly, which takes backups/wisp-<date>.db
-// once a day and keeps seven; the snapshots, 500 ms after the last POST
-// /v1/snapshot (wisp snapshot, from tmux's hooks); the status history at
+// _purge as wispd's child at background priority and waits for it, up to
+// an hour, then stops it; the daily backup at start and hourly, which
+// takes backups/wisp-<date>.db once a day and keeps seven; the snapshots,
+// 500 ms after the last POST /v1/snapshot (wisp snapshot, from tmux's
+// hooks), and as wispd stops when one was asked for; the status history at
 // start and hourly, which keeps seven days; the run sweep at start and
 // hourly, which deletes the runs that ended more than 30 days ago; the
 // config reload, which looks at config.toml every 2 s and, when its inode

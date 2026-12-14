@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -35,7 +34,7 @@ func TestTheLogIsRotatedPastTenMegabytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, l := newFakeTimers(t0), &logged{}
-	g := &Logs{Path: path}
+	g := &Logs{Path: path, Logf: l.logf}
 	c := g.Chore()
 	if c.Name != "logs" || c.Every != LogsEvery || !c.AtStart {
 		t.Errorf("the log chore = %q every %v, at start %v; want logs, daily, at start", c.Name, c.Every, c.AtStart)
@@ -74,8 +73,8 @@ func TestTheLogIsRotatedPastTenMegabytes(t *testing.T) {
 	if b, err := os.ReadFile(path); err != nil || string(b) != "after the rotation\n" {
 		t.Errorf("wispd.log = %q, %v; want launchd's next line at its start", b, err)
 	}
-	if got := l.all(); len(got) != 0 && !strings.Contains(got[0], "rotated") {
-		t.Errorf("logged %q", got)
+	if got := l.all(); len(got) != 1 || got[0] != "rotated "+path+" to "+path+".1" {
+		t.Errorf("logged %q, want the rotation once", got)
 	}
 	if _, err := os.Stat(path + ".1.tmp"); !os.IsNotExist(err) {
 		t.Errorf("the copy's temporary file is left: %v", err)

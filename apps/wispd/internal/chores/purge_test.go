@@ -2,9 +2,11 @@ package chores
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -98,5 +100,45 @@ func TestTrashIsPurgedAfterARemoveAndHourly(t *testing.T) {
 	}
 	if got := l.all(); len(got) != 0 {
 		t.Errorf("logged %q, want nothing", got)
+	}
+}
+
+// A purge that runs past its limit (PurgeLimit, an hour) is stopped, so
+// one stuck on a hung disk doesn't hold back every later purge, and the
+// chore says so; the next purge starts afresh. One stopped as wispd stops
+// isn't past its limit.
+func TestAPurgePastItsLimitIsStopped(t *testing.T) {
+	if PurgeLimit != time.Hour {
+		t.Errorf("PurgeLimit = %v, want 1h", PurgeLimit)
+	}
+	trash := filepath.Join(t.TempDir(), ".trash")
+	if err := os.MkdirAll(filepath.Join(trash, "backend-old-20260101-000000"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var ended error
+	hangs := func(ctx context.Context, argv []string) error { // a _purge that never finishes
+		<-ctx.Done()
+		ended = ctx.Err()
+		return errors.New("signal: terminated")
+	}
+	p := &Purge{Dirs: func() []string { return []string{trash} }, Command: func() []string { return []string{"wisp", "_purge"} },
+		Start: hangs, Limit: 50 * time.Millisecond}
+	began := time.Now()
+	err := p.Run(context.Background())
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("the purge ran %s, want it stopped at its limit", took)
+	}
+	if !errors.Is(ended, context.DeadlineExceeded) {
+		t.Errorf("the purge's context ended with %v, want its deadline", ended)
+	}
+	if err == nil || !strings.Contains(err.Error(), "ran past its limit of 50ms") {
+		t.Errorf("Run = %v, want it to say the purge ran past its limit", err)
+	}
+
+	ctx, stop := context.WithCancel(context.Background())
+	p.Limit = time.Hour
+	go stop()
+	if err := p.Run(ctx); err != nil && strings.Contains(err.Error(), "limit") {
+		t.Errorf("a purge stopped with wispd: %v, want no word of its limit", err)
 	}
 }

@@ -286,8 +286,9 @@ Commands:
              installs: install (--dry-run prints it), uninstall, status, logs (-n lines,
              -f follows)
   doctor     What wispd knows: its build and uptime against this wisp, launchd's state, the
-             spool's counts, and parked and interrupted runs; it doesn't start wispd, and
-             exits 1 when it doesn't answer
+             spool's counts, parked and interrupted runs, failing event consumers, and a
+             config.toml that no longer decodes; it doesn't start wispd, and exits 1 when
+             it doesn't answer, a consumer is failing or config.toml doesn't decode
 
 A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
 of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.

@@ -30,8 +30,9 @@ import (
 // time. Every is its period, 0 for no timer; AtStart runs it as Schedule
 // starts, else first after Every. A Poke runs it at once, or, when After
 // is set, once no poke has come for After, so a burst of pokes is one
-// run. The period counts from the start of a run its timer began, and a
-// poke's run leaves the timer as it is.
+// run; one still settling as Schedule's context ends runs then. The
+// period counts from the start of a run its timer began, and a poke's run
+// leaves the timer as it is.
 type Chore struct {
 	Name    string
 	Every   time.Duration
@@ -76,7 +77,8 @@ func (s *Scheduler) Poke(name string) {
 	}
 }
 
-// Wait waits for every chore to stop, once Schedule's context has ended.
+// Wait waits for every chore to stop, once Schedule's context has ended:
+// a chore poked and still settling (After) runs once more first.
 func (s *Scheduler) Wait() { s.wg.Wait() }
 
 // loop runs c on its timer and its pokes until ctx ends.
@@ -109,6 +111,12 @@ func loop(ctx context.Context, c Chore, poke <-chan struct{}, clock timers, o *o
 	for {
 		select {
 		case <-ctx.Done():
+			if settled != nil {
+				// A run asked for and still settling is run now, as
+				// wispd stops: the snapshot tmux's hooks last asked for.
+				err := c.Run(context.WithoutCancel(ctx))
+				o.result(logf, c.Name, err)
+			}
 			return
 		case <-chanOf(due):
 			began := clock.Now()

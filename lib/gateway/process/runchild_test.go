@@ -36,3 +36,17 @@ func TestRunChildStopsItsChildWithItsContext(t *testing.T) {
 		t.Errorf("RunChild took %s, want it to stop the child at once", took)
 	}
 }
+
+// A child that ignores SIGTERM is killed childStopWait after it.
+func TestRunChildKillsAChildThatIgnoresTheStop(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	// Its sleeps are short, so none outlives the shell.
+	if err := RunChild(ctx, []string{"sh", "-c", "trap '' TERM; while :; do sleep 0.1; done"}); err == nil {
+		t.Error("a child killed after its stop: no error")
+	}
+	if took := time.Since(began); took < childStopWait || took > childStopWait+3*time.Second {
+		t.Errorf("RunChild took %s, want it to kill the child %s after the stop", took, childStopWait)
+	}
+}

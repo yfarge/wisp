@@ -18,13 +18,15 @@ const (
 
 // Logs is the log chore: at wispd's start and daily, a wispd.log past
 // LogMax is copied to wispd.log.1, in place of the one before, and
-// truncated. launchd opened it to append wispd's output, so its file
-// stays the one launchd writes to; what wispd logs between the copy and
-// the truncation is lost. The copy is written beside it and renamed into
-// place, so a rotation cut short leaves the log whole, for the next.
+// truncated, and the rotation is logged in the new log. launchd opened it
+// to append wispd's output, so its file stays the one launchd writes to;
+// what wispd logs between the copy and the truncation is lost. The copy
+// is written beside it and renamed into place, so a rotation cut short
+// leaves the log whole, for the next.
 type Logs struct {
 	Path string // wispd.log
 	Max  int64  // LogMax when 0
+	Logf func(format string, args ...any)
 }
 
 // Run rotates the log once, if it is past Max.
@@ -45,6 +47,9 @@ func (l *Logs) Run(context.Context) error {
 	}
 	if err := os.Truncate(l.Path, 0); err != nil {
 		return fmt.Errorf("truncate %s: %w", l.Path, err)
+	}
+	if l.Logf != nil {
+		l.Logf("rotated %s to %s.1", l.Path, l.Path)
 	}
 	return nil
 }

@@ -2,13 +2,21 @@ package chores
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"wisp/lib/domain-worktree/trash"
 )
 
-// PurgeEvery is how often the purge chore empties the trash.
-const PurgeEvery = time.Hour
+const (
+	// PurgeEvery is how often the purge chore empties the trash.
+	PurgeEvery = time.Hour
+	// PurgeLimit is how long one purge may run: past it the chore stops
+	// it (SIGTERM, then SIGKILL 2 s on, process.RunChild), so a purge
+	// stuck on a hung disk doesn't hold back the next.
+	PurgeLimit = time.Hour
+)
 
 // Purge is the purge chore. It runs wisp _purge (trash.PurgeCommand), at
 // background priority, as wispd's child, and waits for it, so one runs at
@@ -23,14 +31,30 @@ type Purge struct {
 	Dirs func() []string
 	// Command is the purge's command line (trash.PurgeCommand).
 	Command func() []string
-	// Start runs a command as wispd's child and waits for it
-	// (process.RunChild).
+	// Start runs a command as wispd's child and waits for it, stopping it
+	// once ctx ends (process.RunChild).
 	Start func(ctx context.Context, argv []string) error
+	// Limit is how long one purge may run; PurgeLimit when 0.
+	Limit time.Duration
 }
 
-// Run runs the purge once, if the trash holds anything.
+// Run runs the purge once, if the trash holds anything. A purge still
+// running at its Limit is stopped, and Run says so; the next starts
+// afresh.
 func (p *Purge) Run(ctx context.Context) error {
-	return trash.StartPurge(p.Dirs(), func() error { return p.Start(ctx, p.Command()) })
+	limit := p.Limit
+	if limit <= 0 {
+		limit = PurgeLimit
+	}
+	return trash.StartPurge(p.Dirs(), func() error {
+		run, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		err := p.Start(run, p.Command())
+		if err != nil && ctx.Err() == nil && errors.Is(run.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("_purge ran past its limit of %v; stopped it: %w", limit, err)
+		}
+		return err
+	})
 }
 
 // Chore is the purge chore: at its start, every PurgeEvery, and poked.

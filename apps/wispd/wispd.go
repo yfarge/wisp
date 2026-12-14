@@ -565,7 +565,7 @@ func wispdChores(opts Options, st *sqlite.Store, shared *compose.Shared, disp *c
 		(&chores.History{Store: st, Now: opts.Now}).Chore(),
 		(&chores.Sweep{Store: st, Now: opts.Now, Logf: opts.Logf}).Chore(),
 		reload.Chore(),
-		(&chores.Logs{Path: opts.Paths.Log}).Chore(),
+		(&chores.Logs{Path: opts.Paths.Log, Logf: opts.Logf}).Chore(),
 	)
 }
 
