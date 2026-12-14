@@ -103,7 +103,7 @@ func TestTheWatchSnapshotIsWhatTasksReads(t *testing.T) {
 	start(t, opts)
 
 	snap := snapshotOf(t, clienttest.WatchFrames(t, p.Socket, "b-test"))
-	tasks, _, err := client.New(p.Socket, client.WithBuild("b-test")).Tasks(context.Background(), 5*time.Second)
+	tasks, err := client.New(p.Socket, client.WithBuild("b-test")).Tasks(context.Background(), 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

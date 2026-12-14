@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -718,6 +719,22 @@ func TestThePickerRidesAWispdRestart(t *testing.T) {
 	if it := m.Selected(); it == nil || it.Name != "b" {
 		t.Fatalf("the picker selected %+v, want b", it)
 	}
+	rows := rowNamesOf(m)
+	if len(rows) != 2 || !slices.Contains(rows, "a") || !slices.Contains(rows, "b") {
+		t.Fatalf("the picker's rows are %v, want a and b", rows)
+	}
+	// A list may come at any point (a change just before the stopping
+	// frame, a late snapshot request): the picker takes it, and the test
+	// asserts only on the problem, the rows and the selection.
+	kept := func(when string) {
+		t.Helper()
+		if got := rowNamesOf(m); !slices.Equal(got, rows) {
+			t.Errorf("%s the picker's rows are %v, want %v", when, got, rows)
+		}
+		if it := m.Selected(); it == nil || it.Name != "b" {
+			t.Errorf("%s the picker selected %+v, want b still", when, it)
+		}
+	}
 
 	// Back within 2 s.
 	before := pid()
@@ -726,7 +743,10 @@ func TestThePickerRidesAWispdRestart(t *testing.T) {
 	clock.waitSleeping(t, 1) // the stream ended, and the next attempt failed
 	s.restartWispd()
 	if f, ok := waiting(out); ok {
-		t.Fatalf("before the clock moved the feed sent %+v; want nothing", f)
+		if f.Problem != "" {
+			t.Fatalf("before the clock moved the feed sent problem %q; want none", f.Problem)
+		}
+		m.Update(f)
 	}
 	clock.advanceToNext(t)
 	f := feedWhere(t, out, "the new wispd's list", hasList)
@@ -737,9 +757,7 @@ func TestThePickerRidesAWispdRestart(t *testing.T) {
 		t.Errorf("the list came from wispd pid %d, the one before the restart", after)
 	}
 	m.Update(f)
-	if it := m.Selected(); it == nil || it.Name != "b" {
-		t.Errorf("after the restart the picker selected %+v, want b still", it)
-	}
+	kept("after the restart")
 
 	// Back after 2 s.
 	start = clock.Now()
@@ -748,18 +766,21 @@ func TestThePickerRidesAWispdRestart(t *testing.T) {
 	for {
 		clock.waitSleeping(t, 1)
 		if f, ok := waiting(out); ok {
-			problem = f
-			break
+			m.Update(f)
+			if f.Problem != "" {
+				problem = f
+				break
+			}
 		}
 		if clock.Now().Sub(start) > 4*time.Second {
 			t.Fatal("no problem within 4 s of fake time")
 		}
 		clock.advanceToNext(t)
 	}
-	if elapsed := clock.Now().Sub(start); problem.Problem != "wispd is restarting; trying again" || problem.List != nil || elapsed < 2*time.Second {
-		t.Errorf("at %v of fake time the feed sent %+v; want, past 2 s, only that wispd is restarting", elapsed, problem)
+	if elapsed := clock.Now().Sub(start); problem.Problem != "wispd is restarting; trying again" || elapsed < 2*time.Second {
+		t.Errorf("at %v of fake time the feed's problem is %q; want, past 2 s, that wispd is restarting", elapsed, problem.Problem)
 	}
-	m.Update(problem)
+	kept("with wispd restarting")
 	if line := ansi.Strip(m.View()); !strings.Contains(line, "wispd is restarting; trying again") {
 		t.Errorf("the picker doesn't say wispd is restarting:\n%s", line)
 	}
@@ -773,9 +794,24 @@ func TestThePickerRidesAWispdRestart(t *testing.T) {
 	if frame := ansi.Strip(m.View()); strings.Contains(frame, "restarting") {
 		t.Errorf("the list didn't clear the problem:\n%s", frame)
 	}
-	if it := m.Selected(); it == nil || it.Name != "b" {
-		t.Errorf("after the second restart the picker selected %+v, want b still", it)
+	kept("after the second restart")
+}
+
+// rowNamesOf is the names of the picker's task rows, top to bottom, read
+// from its frame: a row is a list line with one space, its icon and its
+// name; section headers, outcome lines and the collapsed line aren't.
+func rowNamesOf(m *pick.Model) []string {
+	var out []string
+	for _, line := range strings.Split(ansi.Strip(m.View()), "\n") {
+		left, _, _ := strings.Cut(line, "│")
+		f := strings.Fields(left)
+		if !strings.HasPrefix(left, " ") || strings.HasPrefix(left, "  ") || len(f) < 2 ||
+			utf8.RuneCountInString(f[0]) != 1 || strings.Contains(left, "more (. to show)") {
+			continue
+		}
+		out = append(out, f[1])
 	}
+	return out
 }
 
 // The feed restarts the picker, to run the wisp on disk, once wispd's
