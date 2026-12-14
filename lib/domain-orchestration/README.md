@@ -2,13 +2,13 @@
 
 Only coordination: the workflows behind each command, and the read composer.
 
-Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add`, `remove`, `migrate`, `archive` and `rename` run on the workflow engine (`domain-platform-workflow`).
+Owns the workflows behind add, archive, remove, rename, restore, resume, migrate and prune, and `view`, the read composer. `add`, `remove`, `migrate`, `archive` and `rename` run on the workflow engine (`domain-platform-workflow`), in wispd: each command's endpoint calls its workflow's `Prepare` as the request's caller, starts the run, and the command watches it (`apps/wispd/internal/api`, `apps/wispd/internal/runner`). No wisp command runs a workflow itself.
 It is the only code that changes several domains at once. `prune` reuses archive and remove.
 It owns no data of its own and no tables.
 
-`restore`, `resume` and `prune` have no workflow until stage 7b (Decision 17); `resume.Rebuild` rebuilds a stopped task's session, from its snapshot or from `[[windows]]`, and gives the agents to start (`agent.Starts`), for wisp resume, restore and the workflows' steps that bring a session back. wisp resume and wisp resume --all only go forward, and running them again picks up where they stopped; they start agents, which 7b changes, and restore at login becomes the daemon's. wisp setup waits too: its runs report to the daemon in 7b. `prune` runs `wisp archive` and `wisp remove`, one per answer, so each answer is a run of its own already.
+`restore`, `resume` and `prune` have no workflow yet (Decision 17); `resume.Rebuild` rebuilds a stopped task's session, from its snapshot or from `[[windows]]`, and gives the agents to start (`agent.Starts`), for wisp resume, restore and the workflows' steps that bring a session back. wisp resume and wisp resume --all only go forward, and running them again picks up where they stopped; they start agents, which 7b changes, and restore at login becomes the daemon's. wisp setup waits too: its runs report to the daemon in 7b. `prune` runs `wisp archive` and `wisp remove`, one per answer, so each answer is a run of its own already.
 
-## `Steps`: what stays in wisp's command
+## Steps: where each workflow's work lives
 
 `add`, `remove`, `archive`, `rename` and `migrate` have no `Steps`: wispd runs them, and their steps live here (`<workflow>/steps.go`), each with a `Deps` and an unexported `steps` that tests stand in for. Their activities call domain services, each in its domain's `service.go`, for records, git, the trash, teardown, stopping a session or closing windows, and ports. What a session is made of is `session.Layout` and `session.Open`, rebuilding a stopped session is `resume.Rebuild` with `agent.Starts`, and the task's Claude settings are `claude.WriteTaskSettings`; `migrate`'s steps call those, and link Claude's folders for a moved task's conversations (`claude.LinkConversations`). Each step checks `task/migrate` first, with the caller from its context, as the domain services do, and refuses with no caller.
 

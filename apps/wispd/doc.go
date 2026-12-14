@@ -111,7 +111,11 @@
 // wait, it waits 5 s at most (Options.ReleaseWait). A watch of a run it
 // has released gets no update until wispd stops serving, which cuts it
 // short: the watcher reads the run again from the next wispd. Its
-// headers go at once, so the watcher doesn't wait for them in vain.
+// headers go at once, so the watcher doesn't wait for them in vain. A
+// run's lines go only to its watchers, and are kept no longer than its
+// execution: wispd's log has a line for each run it resumes, leaves or
+// stops to restart, never a run's own lines, and wisp workflow show reads
+// each activity's state and error from the store.
 //
 // POST /v1/runs/{id}/resume, cancel, abandon and meet act on a run of a
 // workflow wispd runs, each checked as the caller (workflow/resume,
