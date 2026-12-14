@@ -16,6 +16,7 @@ const (
 	pathTestStatus   = "/v1/test/chores/status"
 	pathTestNotify   = "/v1/test/chores/notify"
 	pathTestSnapshot = "/v1/test/chores/snapshot"
+	pathTestConfig   = "/v1/test/chores/config"
 )
 
 // registerTestRoutes serves the test routes:
@@ -25,8 +26,10 @@ const (
 //     far are scheduled, the notify chore, then the consumers again, so
 //     what it requested is posted;
 //   - POST /v1/test/chores/snapshot captures the running sessions now, as
-//     the snapshot chore does 500 ms after wisp snapshot asks.
-func registerTestRoutes(srv *server.Server, disp *consumer.Dispatcher, status, notes, snapshot func(context.Context)) {
+//     the snapshot chore does 500 ms after wisp snapshot asks;
+//   - POST /v1/test/chores/config runs the config chore once: it reads
+//     config.toml again if it changed, which pokes the task watch.
+func registerTestRoutes(srv *server.Server, disp *consumer.Dispatcher, status, notes, snapshot, config func(context.Context)) {
 	run := func(steps ...func(context.Context)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			for _, step := range steps {
@@ -41,4 +44,5 @@ func registerTestRoutes(srv *server.Server, disp *consumer.Dispatcher, status, n
 	srv.Handle(http.MethodPost+" "+pathTestStatus, run(status, disp.Pass))
 	srv.Handle(http.MethodPost+" "+pathTestNotify, run(disp.Pass, notes, disp.Pass))
 	srv.Handle(http.MethodPost+" "+pathTestSnapshot, run(snapshot))
+	srv.Handle(http.MethodPost+" "+pathTestConfig, run(config))
 }

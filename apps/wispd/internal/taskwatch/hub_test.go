@@ -977,3 +977,28 @@ func TestAReadCutShortByShutdownSendsNoError(t *testing.T) {
 		}
 	}
 }
+
+// A poke during a new watcher's first read asks for one more read after
+// it, as any poke during a read does: what changed after that read began
+// still reaches the watcher, as a change.
+func TestAPokeDuringTheFirstReadReadsAgain(t *testing.T) {
+	r := start(t, func(o *Options) { o.Every = 0 })
+	r.gate(false)
+	r.reads.set(State{Tasks: []wire.Task{task("a", "one")}})
+	ch := r.watch(t.Context())
+	r.reads.waitRead(t, 1)
+	began := r.reads.times()[0]
+	r.poke() // a.two is written as the snapshot's read goes on
+	r.reads.release(t)
+	if f := next(t, ch); f.Snapshot == nil || !slices.Equal(outcomes(f.Snapshot.Tasks), []string{"a:one"}) {
+		t.Fatalf("first frame = %+v, want the snapshot with a:one", f)
+	}
+	r.reads.set(State{Tasks: []wire.Task{task("a", "two")}})
+	r.clock.waitArmed(t, began.Add(gap))
+	r.clock.advance(began.Add(gap).Sub(r.clock.Now()))
+	r.reads.waitRead(t, 2)
+	r.reads.release(t)
+	if c := next(t, ch); c.Change == nil || !slices.Equal(outcomes(c.Change.Tasks), []string{"a:two"}) || c.Seq != 1 {
+		t.Errorf("after the poke = %+v, want a change with a:two, seq 1", c)
+	}
+}

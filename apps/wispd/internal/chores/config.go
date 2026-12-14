@@ -43,13 +43,16 @@ func (s Stamp) same(o Stamp) bool {
 // its reads and its composer use; the warnings are logged. A file that
 // doesn't decode leaves Shared as it was: the error is the chore's, logged
 // once, and Error, which wisp doctor shows, until the file decodes. Each
-// command reads config.toml for itself, and fails on such a file.
+// command reads config.toml for itself, and fails on such a file. After
+// each read of a changed file, good or bad, Run calls Changed (nil for
+// none) once Error says what it read: wispd pokes its task watch with it.
 type Reload struct {
-	Path   string
-	Seen   Stamp // the file as wispd read it last: its start's ConfigStamp
-	Read   func() (compose.Config, []string, error)
-	Shared *compose.Shared
-	Logf   func(format string, args ...any)
+	Path    string
+	Seen    Stamp // the file as wispd read it last: its start's ConfigStamp
+	Read    func() (compose.Config, []string, error)
+	Shared  *compose.Shared
+	Logf    func(format string, args ...any)
+	Changed func()
 
 	mu  sync.Mutex
 	err error // the last read's, nil once one decodes
@@ -58,20 +61,29 @@ type Reload struct {
 // Run reads config.toml again if it changed since it was last read. While
 // it doesn't decode, Run gives the error each time.
 func (r *Reload) Run(context.Context) error {
+	read, err := r.check()
+	if read && r.Changed != nil {
+		r.Changed() // outside r.mu: it may read Error
+	}
+	return err
+}
+
+// check is Run's work, under r.mu: read says whether it read the file.
+func (r *Reload) check() (read bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if now := ConfigStamp(r.Path); !now.same(r.Seen) {
 		r.Seen = now
-		cfg, warnings, err := r.Read()
-		r.err = err
-		if err == nil {
+		cfg, warnings, rerr := r.Read()
+		r.err, read = rerr, true
+		if rerr == nil {
 			r.reloaded(cfg, warnings)
 		}
 	}
 	if r.err != nil {
-		return fmt.Errorf("%s: %w; wispd keeps the previous config", r.Path, r.err)
+		return read, fmt.Errorf("%s: %w; wispd keeps the previous config", r.Path, r.err)
 	}
-	return nil
+	return read, nil
 }
 
 // reloaded puts cfg in force, and logs it with its warnings.

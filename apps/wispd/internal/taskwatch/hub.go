@@ -2,6 +2,7 @@ package taskwatch
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -376,12 +377,16 @@ func (r *run) finish(res readResult) {
 	if change != nil {
 		r.seq++
 	}
+	// The timers come before the frames, so a test that has a frame
+	// knows the timers this read arms are armed. The watchers this read
+	// is the snapshot of count as watching, so a poke during the read
+	// still asks for the next.
 	snapshot := r.inflight
 	r.inflight = nil
-
-	// The timers come before the frames, so a test that has a frame
-	// knows the timers this read arms are armed.
+	before := r.active
+	r.active = slices.Concat(before, snapshot)
 	r.arm()
+	r.active = before
 	if change != nil {
 		r.sendAll(wire.WatchFrame{Epoch: r.o.Epoch, Seq: r.seq, Change: change})
 	}

@@ -69,6 +69,7 @@ type Dispatcher struct {
 	logf   func(string, ...any)
 	wake   chan struct{}
 	passMu sync.Mutex // one pass, or PlaceNew, at a time
+	after  func()     // called after a pass that handled an event; nil for none
 
 	mu sync.Mutex // guards each state's failure, which Failing reads
 }
@@ -147,6 +148,10 @@ func (d *Dispatcher) Wake() {
 	}
 }
 
+// AfterHandled sets f, called after a pass in which any consumer handled
+// an event (wispd pokes its task watch with it). Set it before Run.
+func (d *Dispatcher) AfterHandled(f func()) { d.after = f }
+
 // Run passes every 1 s and on Wake until ctx ends.
 func (d *Dispatcher) Run(ctx context.Context) { d.RunEvery(ctx, Every) }
 
@@ -190,13 +195,21 @@ func (d *Dispatcher) Failing() []Failure {
 func (d *Dispatcher) Pass(ctx context.Context) { d.pass(ctx) }
 
 // pass hands each consumer that isn't waiting to retry the events past its
-// place.
+// place, then calls AfterHandled's f if any consumer handled one.
 func (d *Dispatcher) pass(ctx context.Context) {
+	if d.handOut(ctx) > 0 && d.after != nil {
+		d.after()
+	}
+}
+
+// handOut is pass's work, under passMu: it says how many events the
+// consumers were handed.
+func (d *Dispatcher) handOut(ctx context.Context) (handled int) {
 	d.passMu.Lock()
 	defer d.passMu.Unlock()
 	for _, s := range d.cs {
 		if ctx.Err() != nil {
-			return
+			return handled
 		}
 		d.mu.Lock()
 		wait := s.failing && d.now().Before(s.retryAt)
@@ -204,7 +217,8 @@ func (d *Dispatcher) pass(ctx context.Context) {
 		if wait {
 			continue
 		}
-		err := d.catchUp(ctx, s)
+		n, err := d.catchUp(ctx, s)
+		handled += n
 		switch {
 		case ctx.Err() != nil: // stopping: not the consumer's failure
 		case err != nil:
@@ -213,20 +227,21 @@ func (d *Dispatcher) pass(ctx context.Context) {
 			d.recovered(s)
 		}
 	}
+	return handled
 }
 
 // catchUp hands s every event past its place, one transaction each, and
-// stops at the first that fails.
-func (d *Dispatcher) catchUp(ctx context.Context, s *state) error {
+// stops at the first that fails. n is how many it handed s.
+func (d *Dispatcher) catchUp(ctx context.Context, s *state) (n int, err error) {
 	if !s.placed {
 		if err := d.place(s); err != nil {
-			return fmt.Errorf("its place: %w", err)
+			return 0, fmt.Errorf("its place: %w", err)
 		}
 	}
 	for {
 		evs, err := log.After(d.st.DB, s.seq, batch)
 		if err != nil {
-			return fmt.Errorf("read the events after %d: %w", s.seq, err)
+			return n, fmt.Errorf("read the events after %d: %w", s.seq, err)
 		}
 		var passed *log.Envelope // the last event it doesn't read, not yet saved as its place
 		for i := range evs {
@@ -236,18 +251,19 @@ func (d *Dispatcher) catchUp(ctx context.Context, s *state) error {
 				continue
 			}
 			if err := d.hand(ctx, s, e); err != nil {
-				return fmt.Errorf("event %d (%s): %w", e.Seq, e.Type, err)
+				return n, fmt.Errorf("event %d (%s): %w", e.Seq, e.Type, err)
 			}
+			n++
 			s.seq, passed = e.Seq, nil
 		}
 		if passed != nil {
 			if err := d.save(ctx, d.st.DB, s, *passed); err != nil {
-				return fmt.Errorf("move past event %d: %w", passed.Seq, err)
+				return n, fmt.Errorf("move past event %d: %w", passed.Seq, err)
 			}
 			s.seq = passed.Seq
 		}
 		if len(evs) < batch {
-			return nil
+			return n, nil
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"wisp/apps/wispd/internal/hooks"
 	"wisp/apps/wispd/internal/runner"
 	"wisp/apps/wispd/internal/server"
+	"wisp/apps/wispd/internal/taskwatch"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-events/consumer"
@@ -74,6 +75,9 @@ type Deps struct {
 	Purge       func()
 	Snapshot    func()
 	ConfigError func() string
+	// Watch is the task watch's hub, whose frames GET /v1/watch streams;
+	// nil answers it with an error.
+	Watch *taskwatch.Hub
 }
 
 // wake is Wake, when there is one.
@@ -85,8 +89,8 @@ func (d Deps) wake() {
 
 // Register adds the routes, each behind the edge, which decides who is
 // calling when a handler asks: the reads, GET /v1/tasks, /v1/tasks/{ref},
-// /v1/runs, /v1/runs/{id} (?watch streams it), /v1/doctor, /v1/queue and
-// /v1/explain/{ref}; POST /v1/import, /v1/runs/{id}/resume, cancel and
+// /v1/watch (the task watch's stream), /v1/runs, /v1/runs/{id} (?watch
+// streams it), /v1/doctor, /v1/queue and /v1/explain/{ref}; POST /v1/import, /v1/runs/{id}/resume, cancel and
 // abandon, /v1/tasks/add, /v1/agents,
 // /v1/agents/own and /v1/agents/title; and /v1/hooks/{harness}, /v1/router
 // and /v1/snapshot, which never ask. Health, version and restart are the
@@ -95,6 +99,7 @@ func Register(s *server.Server, d Deps) {
 	for pattern, h := range map[string]http.HandlerFunc{
 		http.MethodGet + " " + wire.PathTasks:                d.tasks,
 		http.MethodGet + " " + wire.PathTask:                 d.task,
+		http.MethodGet + " " + wire.PathWatch:                d.watchTasks,
 		http.MethodGet + " " + wire.PathRuns:                 d.runs,
 		http.MethodGet + " " + wire.PathRun:                  d.run,
 		http.MethodGet + " " + wire.PathDoctor:               d.doctor,

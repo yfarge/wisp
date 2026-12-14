@@ -18,9 +18,11 @@ import (
 	"wisp/apps/wispd/internal/instance"
 	"wisp/apps/wispd/internal/runner"
 	"wisp/apps/wispd/internal/server"
+	"wisp/apps/wispd/internal/taskwatch"
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-notification/desktop"
 	"wisp/lib/domain-platform-workflow/run"
@@ -47,9 +49,12 @@ var (
 
 const (
 	defaultWatchEvery = 10 * time.Second
-	defaultDrainEvery = 2 * time.Second
-	defaultSweepAfter = time.Hour
-	defaultLockWait   = 2 * time.Second
+	// defaultWatchTaskEvery is the task watch's timer: while anyone
+	// watches, the hub reads the tasks this often.
+	defaultWatchTaskEvery = 2 * time.Second
+	defaultDrainEvery     = 2 * time.Second
+	defaultSweepAfter     = time.Hour
+	defaultLockWait       = 2 * time.Second
 	// defaultReleaseWait is how long a stopping wispd waits for its runs.
 	defaultReleaseWait = 5 * time.Second
 	// lockRetryEvery is how often Run tries a held lock again.
@@ -74,9 +79,16 @@ type Options struct {
 	UID, PID   int
 	Exe        string        // the wisp executable, watched for changes; "" turns the watch off
 	WatchEvery time.Duration // 10 s: the executable and the socket file
-	DrainEvery time.Duration // 2 s
-	SweepAfter time.Duration // 1 h: stale files in spool/tmp
-	LockWait   time.Duration // 2 s: how long a held lock is tried again before ErrRunning
+	// WatchTaskEvery is the task watch's timer (2 s): while anyone watches
+	// GET /v1/watch, the hub reads the tasks this often, for the changes
+	// that poke it with nothing (a session killed with tmux, a branch, a
+	// task turning dormant). 0 turns it off. DefaultOptions turns it off
+	// with ManualChores, unless a test build's WISP_TEST_WATCH_TASK_EVERY
+	// sets it.
+	WatchTaskEvery time.Duration
+	DrainEvery     time.Duration // 2 s
+	SweepAfter     time.Duration // 1 h: stale files in spool/tmp
+	LockWait       time.Duration // 2 s: how long a held lock is tried again before ErrRunning
 	// Consumers are the event consumers wispd runs, besides the note
 	// consumers (status/notify and desktop), which it runs when Notifier is
 	// set. DispatchEvery is how often the dispatcher passes when nothing
@@ -201,6 +213,7 @@ func DefaultOptions() (Options, error) {
 		ManualChores:    manualChores(),
 		ManualResume:    manualResume(),
 		FailedStartWait: failedStartWait(),
+		WatchTaskEvery:  watchTaskEvery(manualChores()),
 	}, nil
 }
 
@@ -277,13 +290,16 @@ var releaseLock = (*instance.Instance).Release
 // sweep the spool (at start, then every DrainEvery), Listen, resume the runs
 // a stopped process left (runner.ResumeUnfinished), serve health, version
 // and the reads (api.Register); run the consumers (a pass at start, every
-// DispatchEvery and on each wake); watch Exe, the socket file and the
-// store's file every WatchEvery. Returns nil when ctx ends, ErrRunning when
-// the lock is still held after LockWait, ErrRestart when the executable,
-// socket or store's file changed or a client asked it to restart (POST
-// /v1/restart), once its runs are released. A store that won't open, or a
-// config.toml it can't read, is its error before it listens. It logs every
-// error it returns, so its caller needn't.
+// DispatchEvery and on each wake); run the task watch's hub, which GET
+// /v1/watch streams and each wake, each consumer pass that handled an
+// event, each POST /v1/snapshot and each read of a changed config.toml
+// pokes; watch Exe, the socket file and the store's file every
+// WatchEvery. Returns nil when ctx ends, ErrRunning when the lock is still
+// held after LockWait, ErrRestart when the executable, socket or store's
+// file changed or a client asked it to restart (POST /v1/restart), once
+// its runs are released and each watcher is told it stops. A store that
+// won't open, or a config.toml it can't read, is its error before it
+// listens. It logs every error it returns, so its caller needn't.
 func Run(ctx context.Context, opts Options) (err error) {
 	opts = opts.withDefaults()
 	p := opts.Paths
@@ -340,6 +356,20 @@ func Run(ctx context.Context, opts Options) (err error) {
 	// What the chores, the reads and the composer use: cfg, then each
 	// config.toml the config chore reads again that decodes (F12).
 	shared := compose.NewShared(cfg)
+	// One composer, for wispd's life, so its caches last: the reads and
+	// the task watch share it. Then the config chore, and the task watch's
+	// hub, which reads with both: they come before anything that wakes
+	// (F11).
+	composer := compose.Composer(st, shared, opts.Logf)
+	reload := &chores.Reload{Path: opts.ConfigPath, Seen: seen, Shared: shared, Logf: opts.Logf,
+		Read: func() (compose.Config, []string, error) { return compose.ReadConfig(opts.ConfigPath, opts.Home) }}
+	hub := taskwatch.New(taskwatch.Options{
+		Epoch: newEpoch(),
+		Read:  readTasks(composer, opts.Now, reload.Error),
+		Every: opts.WatchTaskEvery,
+		Logf:  opts.Logf,
+	})
+	reload.Changed = hub.Poke
 	// The old JSON records, before anything reads the tasks (7b-5 F25).
 	compose.ImportLegacy(ctx, st, opts.LegacyDir, cfg.Worktree.OldRoot, opts.Logf)
 	self, err := owner(opts.PID)
@@ -359,6 +389,10 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if err := place(ctx, disp); err != nil {
 		return err
 	}
+	// What wispd changes reaches the task watch: each wake after a commit,
+	// and each pass in which a consumer handled an event.
+	wake := func() { disp.Wake(); hub.Poke() }
+	disp.AfterHandled(hub.Poke)
 	applier := hooks.Deps{
 		Store:   st,
 		Now:     opts.Now,
@@ -366,12 +400,12 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Pane:    opts.PaneInfo,
 		TagPane: tagPane,
 		SetIcon: setIcon,
-		Wake:    disp.Wake,
+		Wake:    wake,
 	}
 	if opts.Apply == nil {
 		opts.Apply = func(ctx context.Context, envs []wire.HookEnvelope) error { return hooks.ApplyAll(ctx, applier, envs) }
 	}
-	d := &daemon{opts: opts, st: st, spool: sp, disp: disp}
+	d := &daemon{opts: opts, st: st, spool: sp, wake: wake}
 	began := time.Now()
 	d.drain(ctx)
 	opts.Logf("the start drain took %s", time.Since(began).Round(time.Millisecond))
@@ -409,7 +443,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 	// One status chore, whose Capturer takes the runs' snapshots too
 	// (F18), whether or not a test's StatusPass stands in for its pass.
-	chore := statusChore(opts, st, disp)
+	chore := statusChore(opts, st, wake)
 	capturer := chore.Capturer()
 	// The watches of the agents the runs resumed end with wispd, before
 	// the store closes: a restart forgets them.
@@ -428,7 +462,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Self:   self,
 		Alive:  opts.Alive,
 		Now:    opts.Now,
-		Wake:   disp.Wake,
+		Wake:   wake,
 		Logf:   opts.Logf,
 		Config: loadConfig,
 	})
@@ -455,12 +489,10 @@ func Run(ctx context.Context, opts Options) (err error) {
 			}
 		},
 	})
-	reload := &chores.Reload{Path: opts.ConfigPath, Seen: seen, Shared: shared, Logf: opts.Logf,
-		Read: func() (compose.Config, []string, error) { return compose.ReadConfig(opts.ConfigPath, opts.Home) }}
 	api.Register(srv, api.Deps{
 		Store:       st,
 		Config:      shared.Get,
-		Composer:    compose.Composer(st, shared, opts.Logf),
+		Composer:    composer,
 		Now:         opts.Now,
 		Alive:       opts.Alive,
 		Session:     opts.Session,
@@ -470,7 +502,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Panes:       tmux.ListPanes,
 		TagPane:     tagPane,
 		Logf:        opts.Logf,
-		Wake:        disp.Wake,
+		Wake:        wake,
 		Failing:     disp.Failing,
 		Hooks:       &applier,
 		Exe:         process.Self(),
@@ -479,17 +511,23 @@ func Run(ctx context.Context, opts Options) (err error) {
 		LegacyDir:   opts.LegacyDir,
 		StartWithin: opts.StartWithin,
 		Purge:       func() { pokes.poke("purge") },
-		Snapshot:    func() { pokes.poke("snapshot") },
+		Snapshot:    func() { pokes.poke("snapshot"); hub.Poke() },
 		ConfigError: reload.Error,
+		Watch:       hub,
 	})
-	statusPass, notifyPass := passes(opts, st, disp, chore, capturer)
+	statusPass, notifyPass := passes(opts, st, wake, chore, capturer)
 	capture := opts.Snapshot
 	if capture == nil {
 		capture = func() { procs, _ := snapshot.Procs(); capturer.Capture(st, procs) } // none when ps fails
 	}
-	registerTestRoutes(srv, disp, statusPass, notifyPass, func(context.Context) { capture() })
+	registerTestRoutes(srv, disp, statusPass, notifyPass, func(context.Context) { capture() },
+		func(ctx context.Context) { _ = reload.Run(ctx) })
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
+	var background sync.WaitGroup // the hub, the dispatcher and the chores, stopped before the store closes
+	// The hub runs before wispd serves; a watch's request context is a
+	// child of its (F4).
+	background.Go(func() { hub.Run(serveCtx) })
 	var serveErr error
 	served := make(chan struct{}) // closed once Serve returns serveErr
 	go func() {
@@ -500,7 +538,6 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if opts.ManualChores {
 		every = 0
 	}
-	var background sync.WaitGroup // the dispatcher and the chores, stopped before the store closes
 	background.Go(func() { disp.RunEvery(serveCtx, every) })
 	sched := chores.Schedule(serveCtx, timed(opts, wispdChores(opts, st, shared, disp, statusPass, notifyPass, capture, reload)), opts.Now, opts.Logf)
 	pokes.start(sched)
@@ -516,6 +553,10 @@ func Run(ctx context.Context, opts Options) (err error) {
 		opts.Logf("wispd restarting: %s; releasing its runs first", why)
 	}
 	release(ctx, runs, opts)
+	// Each watcher's stopping frame, once the runs released have reached
+	// it, before the server stops (Decision 11). When ctx ended, the hub
+	// has sent them itself, and this does nothing.
+	hub.Stop(why)
 	stopServing()
 	<-served
 	background.Wait() // before the store closes
@@ -657,8 +698,9 @@ func noteConsumers(opts Options) []consumer.Consumer {
 }
 
 // statusChore is wispd's status chore over st, reading and tagging panes
-// in its tmux server: the runs take their snapshots with its Capturer.
-func statusChore(opts Options, st *sqlite.Store, disp *consumer.Dispatcher) *chores.Status {
+// in its tmux server, and waking with wake: the runs take their
+// snapshots with its Capturer.
+func statusChore(opts Options, st *sqlite.Store, wake func()) *chores.Status {
 	return &chores.Status{
 		Store: st, Now: opts.Now, Logf: opts.Logf,
 		ListPanes: tmux.ListPanes, ReadPane: opts.PaneInfo,
@@ -670,15 +712,16 @@ func statusChore(opts Options, st *sqlite.Store, disp *consumer.Dispatcher) *cho
 		Procs:        snapshot.Procs,
 		StartTimes:   snapshot.StartTimes,
 		ProjectsDir:  chores.ClaudeProjectsDir(),
-		Wake:         disp.Wake,
+		Wake:         wake,
 	}
 }
 
 // passes are one pass of the status chore and of the notify chore: opts'
 // StatusPass and NotifyPass, or the chores themselves, the status chore
 // being chore, capturing with capturer, the runs' Capturer too. The
-// notify chore is nil without a Notifier.
-func passes(opts Options, st *sqlite.Store, disp *consumer.Dispatcher, chore *chores.Status, capturer snapshot.Capturer) (status, notes func(context.Context)) {
+// notify chore is nil without a Notifier. The notify chore wakes with
+// wake.
+func passes(opts Options, st *sqlite.Store, wake func(), chore *chores.Status, capturer snapshot.Capturer) (status, notes func(context.Context)) {
 	status, notes = opts.StatusPass, opts.NotifyPass
 	if status == nil {
 		chore.Capture = capturer.Capture
@@ -687,7 +730,7 @@ func passes(opts Options, st *sqlite.Store, disp *consumer.Dispatcher, chore *ch
 	if notes == nil && opts.Notifier != nil {
 		read := opts.PaneInfo
 		c := &chores.Notify{
-			Store: st, Now: opts.Now, Logf: opts.Logf, Wake: disp.Wake,
+			Store: st, Now: opts.Now, Logf: opts.Logf, Wake: wake,
 			Look: func(tmuxPane string) (string, bool, error) {
 				p, err := read(tmuxPane)
 				return p.Session, p.Looking, err
@@ -761,12 +804,13 @@ func ExitCode(err error) int {
 	}
 }
 
-// daemon is a running wispd: its store, its spool and its dispatcher.
+// daemon is a running wispd: its store, its spool, and its wake, which
+// asks the dispatcher for a pass and pokes the task watch.
 type daemon struct {
 	opts  Options
 	st    *sqlite.Store
 	spool *spool.Spool
-	disp  *consumer.Dispatcher
+	wake  func()
 	// failing is each step's last error logged, so a lasting one is logged
 	// once. A step's entry goes when the step next succeeds.
 	failing map[string]string
@@ -807,7 +851,7 @@ func (d *daemon) drain(ctx context.Context) {
 	n, err := d.spool.Drain(ctx, drainBatch, d.opts.Apply)
 	if n > 0 {
 		logf("applied %d spooled hook events", n)
-		d.disp.Wake()
+		d.wake()
 	}
 	if ctx.Err() == nil {
 		d.result("drain the spool", err)
@@ -862,4 +906,22 @@ func release(ctx context.Context, runs *runner.Runner, opts Options) {
 	stop := context.AfterFunc(ctx, func() { time.AfterFunc(opts.ReleaseWait, cancel) })
 	defer stop()
 	runs.ReleaseAll(wait)
+}
+
+// readTasks is the task watch's read: every task's row as GET /v1/tasks
+// gives it (the composer's Gather, Assemble at now, api.TaskOf), and the
+// config's error.
+func readTasks(c *view.Composer, now func() time.Time, configError func() string) func(context.Context) (taskwatch.State, error) {
+	return func(ctx context.Context) (taskwatch.State, error) {
+		f, err := c.Gather(ctx)
+		if err != nil {
+			return taskwatch.State{}, err
+		}
+		items := view.Assemble(f, now())
+		st := taskwatch.State{Tasks: make([]wire.Task, 0, len(items)), Config: configError()}
+		for _, it := range items {
+			st.Tasks = append(st.Tasks, api.TaskOf(it))
+		}
+		return st, nil
+	}
 }

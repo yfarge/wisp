@@ -676,3 +676,36 @@ func TestADeliveryThatStopsAtItsTimeoutIsTakenAtItsWord(t *testing.T) {
 		t.Errorf("place = %d, want %d", got, seq)
 	}
 }
+
+// AfterHandled's f is called after a pass in which a consumer handled an
+// event, once, and not after a pass that handled none: one with nothing
+// new, or only events of a type no consumer reads.
+func TestAfterHandledIsCalledOnlyWhenAnEventWasHandled(t *testing.T) {
+	st := openStore(t)
+	c, l := &clock{t: t0}, &logs{}
+	s := &seen{}
+	d := newDispatcher(t, st, c, l, Consumer{Name: "watcher", Types: []string{typeA}, Handle: s.handle})
+	calls := 0
+	d.AfterHandled(func() { calls++ })
+
+	d.pass(context.Background())
+	if calls != 0 {
+		t.Fatalf("a pass with nothing new called f %d times, want 0", calls)
+	}
+	add(t, st, typeB, "1")
+	d.pass(context.Background())
+	if calls != 0 {
+		t.Fatalf("a pass over a type nobody reads called f %d times, want 0", calls)
+	}
+	add(t, st, typeA, "2")
+	d.pass(context.Background())
+	if calls != 1 {
+		t.Fatalf("a pass that handled one event called f %d times, want 1", calls)
+	}
+	add(t, st, typeA, "3")
+	add(t, st, typeA, "4")
+	d.Pass(context.Background())
+	if calls != 2 {
+		t.Errorf("a pass that handled two events called f %d times in all, want 2", calls)
+	}
+}

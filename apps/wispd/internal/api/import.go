@@ -21,7 +21,7 @@ import (
 // then adopts the worktrees under worktree_dir that have no record, as
 // archived. It answers the lines wisp import says: the import's, then the
 // config's warnings, then the adoption's. A failure after the import keeps
-// the import's lines.
+// the import's lines. One that isn't a dry run wakes (Wake) as it ends.
 func (d Deps) importRecords(w http.ResponseWriter, r *http.Request) {
 	var in wire.Import
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -36,6 +36,9 @@ func (d Deps) importRecords(w http.ResponseWriter, r *http.Request) {
 	if dir == "" {
 		d.reply(w, nil, errs.New(errs.Internal, "this wispd has no folder of old records"))
 		return
+	}
+	if !in.DryRun {
+		defer d.wake() // what it wrote reaches the task watch
 	}
 	save := migrate.SaveOldLayout(d.Store)
 	rep, err := task.Import(d.Store, dir, worktree.IsWorktree, save, in.DryRun)
