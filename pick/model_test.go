@@ -792,140 +792,17 @@ func TestOpeningThePickerSelectsWhereYouCameFrom(t *testing.T) {
 	}
 }
 
-// nestedItem makes a live item for the nesting tests: id is its task id, key its
-// name, parent its parent's id.
-func nestedItem(id, parent string, agents ...view.AgentRow) view.Item {
+// subTask makes a running task for the sub task tests: id is its task id and
+// its name, parent its parent's id.
+func subTask(id, parent string, agents ...view.AgentRow) view.Item {
 	it := item(id, true, agents...)
 	it.ID, it.ParentID = id, parent
 	return it
 }
 
-type rowKey struct {
-	key   string
-	depth int
-}
-
-func rowKeys(m *Model) []rowKey {
-	var out []rowKey
-	for _, r := range m.rows() {
-		if r.it != nil {
-			out = append(out, rowKey{r.it.Name, r.depth})
-		}
-	}
-	return out
-}
-
-func nestItems() []view.Item {
-	items := []view.Item{
-		nestedItem("P", ""),
-		nestedItem("C", "P", agent("c", status.NeedsYou, 2*time.Hour)),
-		nestedItem("D", "C", agent("d", status.Working, time.Minute)),
-		nestedItem("E", "P", agent("e", status.Done, time.Minute)),
-		nestedItem("U", "", agent("u", status.NeedsYou, 3*time.Hour)),
-	}
-	items = sorted(items)
-	return items
-}
-
-func TestRowsNestSubTasksUnderTheirLiveParent(t *testing.T) {
-	m, _ := newModel(t, nestItems())
-	rows := m.rows()
-	if rows[0].header != "NEEDS YOU · 5" {
-		t.Errorf("header = %q, want NEEDS YOU · 5", rows[0].header)
-	}
-	want := []rowKey{{"U", 0}, {"P", 0}, {"C", 1}, {"D", 2}, {"E", 1}}
-	if got := rowKeys(m); !reflect.DeepEqual(got, want) {
-		t.Errorf("rows = %v, want %v", got, want)
-	}
-}
-
-func sectionOf(m *Model, key string) string {
-	section := ""
-	for _, r := range m.rows() {
-		if r.header != "" {
-			section = r.header
-		}
-		if r.it != nil && r.it.Name == key {
-			return section
-		}
-	}
-	return ""
-}
-
-// A family sits under its most urgent member's section, which nest reads
-// from the members' urgency: here a sub task that needs you, with no
-// agents to say so, takes its idle parent under NEEDS YOU.
-func TestFamilySectionIsItsMostUrgentMember(t *testing.T) {
-	p := nestedItem("P", "")
-	c := nestedItem("C", "P")
-	c.Attention, c.Urgency = string(status.NeedsYou), status.Rank(status.NeedsYou)
-	m, _ := newModel(t, []view.Item{c, p})
-	if got, want := rowKeys(m), []rowKey{{"P", 0}, {"C", 1}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("rows = %v, want %v", got, want)
-	}
-	for _, name := range []string{"P", "C"} {
-		if s := sectionOf(m, name); s != "NEEDS YOU · 2" {
-			t.Errorf("%s is under %q, want NEEDS YOU · 2", name, s)
-		}
-	}
-}
-
-func TestASubTaskOfAStoppedParentStandsAlone(t *testing.T) {
-	items := nestItems()
-	p := named(t, items, "P")
-	p.Live = false
-	settle(p)
-	items = sorted(items)
-	m, _ := newModel(t, items)
-	if got := rowKeys(m); !slices.Contains(got, rowKey{"C", 0}) {
-		t.Errorf("C should stand alone at depth 0: %v", got)
-	}
-	if s := sectionOf(m, "C"); !strings.HasPrefix(s, "NEEDS YOU") {
-		t.Errorf("C is under %q, want NEEDS YOU", s)
-	}
-	press(m, ".")
-	if s := sectionOf(m, "P"); !strings.HasPrefix(s, "NO SESSION") {
-		t.Errorf("P is under %q, want NO SESSION", s)
-	}
-}
-
-func TestAnArchivedSubTaskStandsAlone(t *testing.T) {
-	items := nestItems()
-	e := named(t, items, "E")
-	e.Archived = true
-	settle(e)
-	items = sorted(items)
-	m, _ := newModel(t, items)
-	press(m, ".")
-	if got := rowKeys(m); !slices.Contains(got, rowKey{"E", 0}) {
-		t.Errorf("E should stand alone at depth 0: %v", got)
-	}
-	if s := sectionOf(m, "E"); !strings.HasPrefix(s, "ARCHIVED") {
-		t.Errorf("E is under %q, want ARCHIVED", s)
-	}
-}
-
-func TestASubTaskWhoseParentIsFilteredOutStandsAlone(t *testing.T) {
-	m, _ := newModel(t, nestItems())
-	m.filter = "C"
-	if got, want := rowKeys(m), []rowKey{{"C", 0}}; !reflect.DeepEqual(got, want) {
-		t.Errorf("rows = %v, want %v", got, want)
-	}
-}
-
-func TestNestSurvivesACycle(t *testing.T) {
-	a, b := nestedItem("A", "B", agent("a", status.Working, time.Minute)), nestedItem("B", "A", agent("b", status.Working, time.Hour))
-	items := []view.Item{a, b}
-	items = sorted(items)
-	got := nest([]*view.Item{&items[0], &items[1]})
-	if len(got) != 2 || got[0].it == got[1].it {
-		t.Errorf("nest = %v, want each of A and B once", got)
-	}
-}
-
-// rowsText is the list's rows as the old, unnested rows() made them from
-// sorted items: a header where the section changes, then each item, all at
-// depth 0. It is what rows() must still give when no task has a parent.
+// rowsText is the list's rows: "# <header>" for a section's header, a
+// task's name, then " ↳ <parent>" when its row names its parent, and
+// "+<n>" for the collapsed line.
 func rowsText(rows []row) []string {
 	var out []string
 	for _, r := range rows {
@@ -934,14 +811,96 @@ func rowsText(rows []row) []string {
 			out = append(out, "# "+r.header)
 		case r.more > 0:
 			out = append(out, fmt.Sprintf("+%d", r.more))
+		case r.parent != "":
+			out = append(out, r.it.Name+" ↳ "+r.parent)
 		default:
-			out = append(out, fmt.Sprintf("%s@%d", r.it.Name, r.depth))
+			out = append(out, r.it.Name)
 		}
 	}
 	return out
 }
 
-func unnestedRows(sorted []view.Item, showAll bool) []string {
+// subTasks is P, idle, with sub tasks C, which needs you, and E, done; D,
+// working, is C's sub task. U needs you and has no parent.
+func subTasks() []view.Item {
+	return sorted([]view.Item{
+		subTask("P", ""),
+		subTask("C", "P", agent("c", status.NeedsYou, 2*time.Hour)),
+		subTask("D", "C", agent("d", status.Working, time.Minute)),
+		subTask("E", "P", agent("e", status.Done, time.Minute)),
+		subTask("U", "", agent("u", status.NeedsYou, 3*time.Hour)),
+	})
+}
+
+// Every task sits in the section of its own status, in Assemble's order,
+// and a header counts only the tasks in its section. A sub task whose
+// parent is running names it.
+func TestASubTaskSitsInItsOwnSectionAndNamesItsLiveParent(t *testing.T) {
+	m, _ := newModel(t, subTasks())
+	want := []string{"# NEEDS YOU · 2", "U", "C ↳ P", "# DONE · 1", "E ↳ P", "# WORKING · 1", "D ↳ C", "# IDLE · 1", "P"}
+	if got := rowsText(m.rows()); !reflect.DeepEqual(got, want) {
+		t.Errorf("rows = %q\nwant %q", got, want)
+	}
+}
+
+// An idle parent whose sub task is done sits under IDLE, not DONE, and
+// DONE counts only the sub task.
+func TestAParentAndItsSubTaskSitInTheirOwnSections(t *testing.T) {
+	p := subTask("P", "")
+	c := subTask("C", "P", agent("c", status.Done, time.Minute))
+	m, _ := newModel(t, sorted([]view.Item{p, c}))
+	want := []string{"# DONE · 1", "C ↳ P", "# IDLE · 1", "P"}
+	if got := rowsText(m.rows()); !reflect.DeepEqual(got, want) {
+		t.Errorf("rows = %q\nwant %q", got, want)
+	}
+}
+
+// A sub task whose parent has no session names no parent. Its own sub task,
+// whose parent is running, still names it.
+func TestASubTaskOfAStoppedParentNamesNoParent(t *testing.T) {
+	items := subTasks()
+	p := named(t, items, "P")
+	p.Live = false
+	settle(p)
+	m, _ := newModel(t, sorted(items))
+	want := []string{"# NEEDS YOU · 2", "U", "C", "# DONE · 1", "E", "# WORKING · 1", "D ↳ C", "+1"}
+	if got := rowsText(m.rows()); !reflect.DeepEqual(got, want) {
+		t.Errorf("rows = %q\nwant %q", got, want)
+	}
+	press(m, ".")
+	want = []string{"# NEEDS YOU · 2", "U", "C", "# DONE · 1", "E", "# WORKING · 1", "D ↳ C", "# NO SESSION · 1", "P"}
+	if got := rowsText(m.rows()); !reflect.DeepEqual(got, want) {
+		t.Errorf("rows with . = %q\nwant %q", got, want)
+	}
+}
+
+// A sub task whose parent is archived names no parent. The archived task
+// sits under ARCHIVED, and names its own parent, which is running.
+func TestASubTaskOfAnArchivedParentNamesNoParent(t *testing.T) {
+	items := subTasks()
+	c := named(t, items, "C")
+	c.Live, c.Archived = false, true
+	settle(c)
+	m, _ := newModel(t, sorted(items))
+	press(m, ".")
+	want := []string{"# NEEDS YOU · 1", "U", "# DONE · 1", "E ↳ P", "# WORKING · 1", "D", "# IDLE · 1", "P", "# ARCHIVED · 1", "C ↳ P"}
+	if got := rowsText(m.rows()); !reflect.DeepEqual(got, want) {
+		t.Errorf("rows = %q\nwant %q", got, want)
+	}
+}
+
+// A sub task whose parent / filters out names no parent.
+func TestASubTaskWhoseParentIsFilteredOutNamesNoParent(t *testing.T) {
+	m, _ := newModel(t, subTasks())
+	m.filter = "C"
+	if got, want := rowsText(m.rows()), []string{"# NEEDS YOU · 1", "C"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("rows = %q, want %q", got, want)
+	}
+}
+
+// rowsWithoutParents is what rows() gives from sorted items when no task
+// has a parent: a header where the section changes, then each item.
+func rowsWithoutParents(sorted []view.Item, showAll bool) []string {
 	sectionOf := func(it view.Item) (string, string) {
 		switch {
 		case it.Archived:
@@ -971,7 +930,7 @@ func unnestedRows(sorted []view.Item, showAll bool) []string {
 			last = section
 			out = append(out, fmt.Sprintf("# %s · %d", title, count[section]))
 		}
-		out = append(out, it.Name+"@0")
+		out = append(out, it.Name)
 	}
 	if hidden > 0 && !showAll {
 		out = append(out, fmt.Sprintf("+%d", hidden))
@@ -992,55 +951,51 @@ func TestRowsWithNoParentsKeepSortsOrder(t *testing.T) {
 	}
 	items = sorted(items)
 	m, _ := newModel(t, items)
-	if got, want := rowsText(m.rows()), unnestedRows(items, false); !reflect.DeepEqual(got, want) {
+	if got, want := rowsText(m.rows()), rowsWithoutParents(items, false); !reflect.DeepEqual(got, want) {
 		t.Errorf("rows = %v\nwant %v", got, want)
 	}
 	press(m, ".")
-	if got, want := rowsText(m.rows()), unnestedRows(items, true); !reflect.DeepEqual(got, want) {
+	if got, want := rowsText(m.rows()), rowsWithoutParents(items, true); !reflect.DeepEqual(got, want) {
 		t.Errorf("rows with . = %v\nwant %v", got, want)
 	}
 }
 
-// Parent links that loop still list each item once. A loop is placed from
-// its member Assemble puts first, and the rest follow it, deeper each step. A
-// task that is its own parent stands alone.
+// Parent links that loop still list each task once, in Assemble's order,
+// each naming its parent. A task that is its own parent names none.
 func TestRowsPlaceEachItemOfACycleOnce(t *testing.T) {
 	working := func(id, parent string, ago time.Duration) view.Item {
-		return nestedItem(id, parent, agent(strings.ToLower(id), status.Working, ago))
+		return subTask(id, parent, agent(strings.ToLower(id), status.Working, ago))
 	}
 	for _, c := range []struct {
 		name  string
 		items []view.Item
-		want  []rowKey
+		want  []string
 	}{
 		{"two", []view.Item{working("A", "B", time.Minute), working("B", "A", 2*time.Minute)},
-			[]rowKey{{"A", 0}, {"B", 1}}},
-		// A's parent is B, B's is C and C's is A, so C is A's sub task, and
-		// B is C's.
+			[]string{"# WORKING · 2", "A ↳ B", "B ↳ A"}},
 		{"three", []view.Item{working("A", "B", time.Minute), working("B", "C", 2*time.Minute), working("C", "A", 3*time.Minute)},
-			[]rowKey{{"A", 0}, {"C", 1}, {"B", 2}}},
-		// D hangs off the loop, under A.
+			[]string{"# WORKING · 3", "A ↳ B", "B ↳ C", "C ↳ A"}},
 		{"three with a tail", []view.Item{working("A", "B", time.Minute), working("B", "C", 2*time.Minute),
 			working("C", "A", 3*time.Minute), working("D", "A", 4*time.Minute)},
-			[]rowKey{{"A", 0}, {"C", 1}, {"B", 2}, {"D", 1}}},
+			[]string{"# WORKING · 4", "A ↳ B", "B ↳ C", "C ↳ A", "D ↳ A"}},
 		{"its own parent", []view.Item{working("S", "S", time.Minute), working("T", "S", 2*time.Minute)},
-			[]rowKey{{"S", 0}, {"T", 1}}},
+			[]string{"# WORKING · 2", "S", "T ↳ S"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, _ := newModel(t, sorted(c.items))
-			if got := rowKeys(m); !reflect.DeepEqual(got, c.want) {
-				t.Errorf("rows = %v, want %v", got, c.want)
+			if got := rowsText(m.rows()); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("rows = %q, want %q", got, c.want)
 			}
 		})
 	}
 }
 
-// enter and x act on a nested row's own task, not its parent's.
-func TestEnterAndRemoveActOnANestedRow(t *testing.T) {
-	m, acts := newModel(t, nestItems())
-	press(m, "j", "j") // U, P, then C under P
+// enter and x act on a sub task's own task, not its parent's.
+func TestEnterAndRemoveActOnASubTasksOwnTask(t *testing.T) {
+	m, acts := newModel(t, subTasks())
+	press(m, "j") // U, then C
 	if got := m.Selected().Name; got != "C" {
-		t.Fatalf("selected %q, want C: rows %v", got, rowKeys(m))
+		t.Fatalf("selected %q, want C: rows %q", got, rowsText(m.rows()))
 	}
 	press(m, "enter")
 	press(m, "x")

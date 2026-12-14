@@ -10,7 +10,7 @@
   - `worktree` gains `added_by`;
   - both are backfilled from the event log;
   - an agent's `wisp add` of a new task records its parent;
-  - the picker nests sub tasks under a live parent, and `wisp info` lists the parent and the sub tasks.
+  - the picker names a sub task's live parent (Decision 12), and `wisp info` lists the parent and the sub tasks.
 - **3f-2, scope and `wisp done`** (no migration):
   - an agent's task comes from its process's pane;
   - the `Actor` carries the agent's scope;
@@ -115,11 +115,11 @@ Not in this plan, and why:
     | An agent marks a task outside its scope | (new) | `agents can't mark that task ready to remove: it's outside their task and its sub tasks; ask the user` |
 
 11. **`wisp done [<task>] --clear` withdraws a mark.** The design doesn't name it. Without it a mark made by mistake stays until the task is removed. You may mark and clear any task. Marking again replaces the reason and time.
-12. **The picker groups each family together.** A family is a live task and the live sub tasks nested under it.
-    - A sub task is nested only when both it and its parent are live (session running, not archived) and both are shown. Otherwise it stands alone.
-    - The family goes in the section of its most urgent member (`status.MostUrgent`), so a sub task that needs you is never filed under IDLE.
-    - Inside a family, each sub task follows its parent, in `Sort`'s order. Each row keeps its own icon.
-    - Each level indents the name two spaces.
+12. **The picker puts every task in its own section and names a sub task's live parent.** This replaced the first rule, which nested a sub task, indented, under its live parent and put the family in its most urgent member's section: an idle parent then sat under DONE because its sub task was done, and DONE counted it.
+    - Every task goes in the section of its own status, in `Sort`'s order. A header counts only the tasks in its section. Nothing is indented.
+    - A sub task whose parent is live (session running, not archived) and shown names it after its own name on its title line, dimmed: `✓ fix-leak  ↳ ENG-1`.
+    - A sub task whose parent isn't live, is archived, or isn't in the list names no parent.
+    - When the name and the parent's name are too long for the list, the parent's name is cut first, then the name, so the age keeps its column.
 13. **`wisp done` reuses `x`.**
     - The picker's second line under a marked task reads `ready to remove: <reason>` in place of the outcome line.
     - `x` keeps its one-key-and-confirm flow, and the confirmation names the reason.
@@ -141,7 +141,7 @@ Not in this plan, and why:
 ## Global Constraints
 
 - **No user-visible change except these:**
-  - sub tasks: the picker nests them, and `wisp info` shows `parent` and `sub task` rows;
+  - sub tasks: the picker names a sub task's live parent, and `wisp info` shows `parent` and `sub task` rows;
   - `wisp done`: the command, `wisp info`'s `done` row, the picker's line and the `x` confirmation;
   - the scope table: agents may now act on their sub tasks, and the refusals in Decision 10;
   - focus drops a pending notification (Decision 16).
@@ -393,6 +393,8 @@ Not in this plan, and why:
 - [ ] **Step 5:** Commit: `add: an agent's new task is its sub task; worktrees record who added them`.
 
 ### Task 64: The picker nests sub tasks under a live parent
+
+> Replaced: the picker no longer nests sub tasks. Decision 12 has the rule it follows now, and `pick/model.go`'s `liveParents` replaced `nest`.
 
 **Files:**
 - Modify: `pick/data.go` (`Item.ParentID`; `Load` reads `task.All`), `pick/model.go` (`rows`, new `nest`), `pick/view.go` (`viewList`)

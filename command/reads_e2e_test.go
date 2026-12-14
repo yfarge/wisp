@@ -30,9 +30,10 @@ import (
 // reads.golden pins what wisp list, wisp info and the picker show for one
 // fixture of tasks in every state. It was written from the c3adde7 build,
 // in Task 94. After that it changes only in a commit that makes one of
-// the composer's visible changes, stage 5's Decisions 9–14 or stage 6's
-// Decision 28, and only in the cases that Decision names: any other diff
-// in it is a bug in the change.
+// the composer's visible changes, stage 5's Decisions 9–14, stage 6's
+// Decision 28 or stage 3f's revised Decision 12 (the picker's sub tasks),
+// and only in the cases that Decision names: any other diff in it is a bug
+// in the change.
 //
 // Every time the fixture records is fixed, or set relative to fixNow, the
 // minute the fixture starts. Ages, which only the picker draws, come from

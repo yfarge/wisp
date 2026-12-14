@@ -602,17 +602,17 @@ agent      claude working in %90
 $ wisp pick   [160×50, keys: none]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ P  ! needs you                                                                                                  
+ NEEDS YOU · 1                                │ P  ! needs you                                                                                                  
  ! P                                     20m  │ backend    P                                                                                                    
    ship the importer                          │ frontend   P  setup failed                                                                                      
- ✓   Q                                    1h  │                                                                                                                 
-     ready to remove: merged                  │   ! fix the parser  backend:terminal                                                                 waiting 20m
-                                              │     → approval                                                                                                  
- IDLE · 1                                     │     ※ recap · 10m                                                                                               
- ○ S                                      7m  │     Found the parser drops the last field of a quoted row; the fix is ready and wants approval to run the       
- ─ 7 more (. to show)                         │     importer's tests.                                                                                           
                                               │                                                                                                                 
-                                              │   ◐ backend:terminal                                                                                  working 5m
+ DONE · 1                                     │   ! fix the parser  backend:terminal                                                                 waiting 20m
+ ✓ Q  ↳ P                                 1h  │     → approval                                                                                                  
+   ready to remove: merged                    │     ※ recap · 10m                                                                                               
+                                              │     Found the parser drops the last field of a quoted row; the fix is ready and wants approval to run the       
+ IDLE · 1                                     │     importer's tests.                                                                                           
+ ○ S                                      7m  │                                                                                                                 
+ ─ 7 more (. to show)                         │   ◐ backend:terminal                                                                                  working 5m
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -658,17 +658,19 @@ exit 0
 $ wisp pick   [160×50, keys: .]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ P  ! needs you                                                                                                  
+ NEEDS YOU · 1                                │ P  ! needs you                                                                                                  
  ! P                                     20m  │ backend    P                                                                                                    
    ship the importer                          │ frontend   P  setup failed                                                                                      
- ✓   Q                                    1h  │                                                                                                                 
-     ready to remove: merged                  │   ! fix the parser  backend:terminal                                                                 waiting 20m
-                                              │     → approval                                                                                                  
- IDLE · 1                                     │     ※ recap · 10m                                                                                               
- ○ S                                      7m  │     Found the parser drops the last field of a quoted row; the fix is ready and wants approval to run the       
-                                              │     importer's tests.                                                                                           
+                                              │                                                                                                                 
+ DONE · 1                                     │   ! fix the parser  backend:terminal                                                                 waiting 20m
+ ✓ Q  ↳ P                                 1h  │     → approval                                                                                                  
+   ready to remove: merged                    │     ※ recap · 10m                                                                                               
+                                              │     Found the parser drops the last field of a quoted row; the fix is ready and wants approval to run the       
+ IDLE · 1                                     │     importer's tests.                                                                                           
+ ○ S                                      7m  │                                                                                                                 
+                                              │   ◐ backend:terminal                                                                                  working 5m
  NO SESSION · 6                               │                                                                                                                 
- · M                                     24h  │   ◐ backend:terminal                                                                                  working 5m
+ · M                                     24h  │                                                                                                                 
  · R                                      2d  │                                                                                                                 
  · G                                      5d  │                                                                                                                 
  · I                                      6d  │                                                                                                                 
@@ -677,8 +679,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -714,11 +714,13 @@ exit 0
 $ wisp pick   [160×50, keys: . down×1]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ Q  ✓ done                                                                                                       
+ NEEDS YOU · 1                                │ Q  ✓ done                                                                                                       
  ! P                                     20m  │ ready to remove: merged · 3h                                                                                    
    ship the importer                          │ backend    Q                                                                                                    
- ✓   Q                                    1h  │                                                                                                                 
-     ready to remove: merged                  │   ✓ write the tests  backend:terminal                                                                    done 1h
+                                              │                                                                                                                 
+ DONE · 1                                     │   ✓ write the tests  backend:terminal                                                                    done 1h
+ ✓ Q  ↳ P                                 1h  │                                                                                                                 
+   ready to remove: merged                    │                                                                                                                 
                                               │                                                                                                                 
  IDLE · 1                                     │                                                                                                                 
  ○ S                                      7m  │                                                                                                                 
@@ -733,8 +735,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -770,11 +770,13 @@ exit 0
 $ wisp pick   [160×50, keys: . down×2]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ S  idle                                                                                                         
+ NEEDS YOU · 1                                │ S  idle                                                                                                         
  ! P                                     20m  │ backend    S  setup running                                                                                     
    ship the importer                          │                                                                                                                 
- ✓   Q                                    1h  │ No agent running here.                                                                                          
-     ready to remove: merged                  │                                                                                                                 
+                                              │ No agent running here.                                                                                          
+ DONE · 1                                     │                                                                                                                 
+ ✓ Q  ↳ P                                 1h  │                                                                                                                 
+   ready to remove: merged                    │                                                                                                                 
                                               │                                                                                                                 
  IDLE · 1                                     │                                                                                                                 
  ○ S                                      7m  │                                                                                                                 
@@ -789,8 +791,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -826,11 +826,13 @@ exit 0
 $ wisp pick   [160×50, keys: . down×3]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ M  no session                                                                                                   
+ NEEDS YOU · 1                                │ M  no session                                                                                                   
  ! P                                     20m  │ backend    M                                                                                                    
    ship the importer                          │ frontend   M                                                                                                    
- ✓   Q                                    1h  │                                                                                                                 
-     ready to remove: merged                  │ No session. Enter starts it.                                                                                    
+                                              │                                                                                                                 
+ DONE · 1                                     │ No session. Enter starts it.                                                                                    
+ ✓ Q  ↳ P                                 1h  │                                                                                                                 
+   ready to remove: merged                    │                                                                                                                 
                                               │                                                                                                                 
  IDLE · 1                                     │                                                                                                                 
  ○ S                                      7m  │                                                                                                                 
@@ -845,8 +847,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -882,11 +882,13 @@ exit 0
 $ wisp pick   [160×50, keys: . down×4]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ R  no session                                                                                                   
+ NEEDS YOU · 1                                │ R  no session                                                                                                   
  ! P                                     20m  │ backend    R                                                                                                    
    ship the importer                          │                                                                                                                 
- ✓   Q                                    1h  │ No session. Enter starts it.                                                                                    
-     ready to remove: merged                  │                                                                                                                 
+                                              │ No session. Enter starts it.                                                                                    
+ DONE · 1                                     │                                                                                                                 
+ ✓ Q  ↳ P                                 1h  │                                                                                                                 
+   ready to remove: merged                    │                                                                                                                 
                                               │                                                                                                                 
  IDLE · 1                                     │                                                                                                                 
  ○ S                                      7m  │                                                                                                                 
@@ -901,8 +903,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -938,11 +938,13 @@ exit 0
 $ wisp pick   [160×50, keys: . down×5]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ G  no session                                                                                                   
+ NEEDS YOU · 1                                │ G  no session                                                                                                   
  ! P                                     20m  │ backend      worktree gone                                                                                      
    ship the importer                          │                                                                                                                 
- ✓   Q                                    1h  │ Its worktree is gone, so it can't start. x removes it.                                                          
-     ready to remove: merged                  │                                                                                                                 
+                                              │ Its worktree is gone, so it can't start. x removes it.                                                          
+ DONE · 1                                     │                                                                                                                 
+ ✓ Q  ↳ P                                 1h  │                                                                                                                 
+   ready to remove: merged                    │                                                                                                                 
                                               │                                                                                                                 
  IDLE · 1                                     │                                                                                                                 
  ○ S                                      7m  │                                                                                                                 
@@ -957,8 +959,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -994,11 +994,13 @@ exit 0
 $ wisp pick   [160×50, keys: . down×6]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ I  no session                                                                                                   
+ NEEDS YOU · 1                                │ I  no session                                                                                                   
  ! P                                     20m  │ backend    I                                                                                                    
    ship the importer                          │                                                                                                                 
- ✓   Q                                    1h  │ No session. Enter starts it.                                                                                    
-     ready to remove: merged                  │                                                                                                                 
+                                              │ No session. Enter starts it.                                                                                    
+ DONE · 1                                     │                                                                                                                 
+ ✓ Q  ↳ P                                 1h  │                                                                                                                 
+   ready to remove: merged                    │                                                                                                                 
                                               │                                                                                                                 
  IDLE · 1                                     │                                                                                                                 
  ○ S                                      7m  │                                                                                                                 
@@ -1013,8 +1015,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -1050,11 +1050,13 @@ exit 0
 $ wisp pick   [160×50, keys: . down×7]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ backend/old  no session                                                                                         
+ NEEDS YOU · 1                                │ backend/old  no session                                                                                         
  ! P                                     20m  │ backend      worktree gone                                                                                      
    ship the importer                          │                                                                                                                 
- ✓   Q                                    1h  │ Its worktree is gone, so it can't start. x removes it.                                                          
-     ready to remove: merged                  │                                                                                                                 
+                                              │ Its worktree is gone, so it can't start. x removes it.                                                          
+ DONE · 1                                     │                                                                                                                 
+ ✓ Q  ↳ P                                 1h  │                                                                                                                 
+   ready to remove: merged                    │                                                                                                                 
                                               │                                                                                                                 
  IDLE · 1                                     │                                                                                                                 
  ○ S                                      7m  │                                                                                                                 
@@ -1069,8 +1071,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -1106,11 +1106,13 @@ exit 0
 $ wisp pick   [160×50, keys: . down×8]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ D  no session  ☾ dormant                                                                                        
+ NEEDS YOU · 1                                │ D  no session  ☾ dormant                                                                                        
  ! P                                     20m  │ backend    D                                                                                                    
    ship the importer                          │                                                                                                                 
- ✓   Q                                    1h  │ No session. Enter starts it.                                                                                    
-     ready to remove: merged                  │                                                                                                                 
+                                              │ No session. Enter starts it.                                                                                    
+ DONE · 1                                     │                                                                                                                 
+ ✓ Q  ↳ P                                 1h  │                                                                                                                 
+   ready to remove: merged                    │                                                                                                                 
                                               │                                                                                                                 
  IDLE · 1                                     │                                                                                                                 
  ○ S                                      7m  │                                                                                                                 
@@ -1125,8 +1127,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
@@ -1162,11 +1162,13 @@ exit 0
 $ wisp pick   [160×50, keys: . down×9]
 exit 0
 --- stdout
- NEEDS YOU · 2                                │ A  archived                                                                                                     
+ NEEDS YOU · 1                                │ A  archived                                                                                                     
  ! P                                     20m  │ backend    A                                                                                                    
    ship the importer                          │                                                                                                                 
- ✓   Q                                    1h  │ Archived. Enter resumes it.                                                                                     
-     ready to remove: merged                  │                                                                                                                 
+                                              │ Archived. Enter resumes it.                                                                                     
+ DONE · 1                                     │                                                                                                                 
+ ✓ Q  ↳ P                                 1h  │                                                                                                                 
+   ready to remove: merged                    │                                                                                                                 
                                               │                                                                                                                 
  IDLE · 1                                     │                                                                                                                 
  ○ S                                      7m  │                                                                                                                 
@@ -1181,8 +1183,6 @@ exit 0
                                               │                                                                                                                 
  ARCHIVED · 1                                 │                                                                                                                 
  ▫ A                                      3d  │                                                                                                                 
-                                              │                                                                                                                 
-                                              │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
                                               │                                                                                                                 
