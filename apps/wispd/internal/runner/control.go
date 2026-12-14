@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-platform-workflow/run"
 )
 
@@ -14,15 +15,39 @@ import (
 // wispd executes, one another live process runs, one that has ended, and
 // one of a workflow wispd doesn't run are conflicts, and stay as they
 // are; so is every run while ReleaseAll runs. The caller's policy check
-// (workflow/resume) is the request's.
+// (workflow/resume) is the request's. A workflow's Ready check runs first,
+// as the resumer, with the resumer's environment: its refusal leaves the
+// run as it is. A run of a OneAtATime workflow may wait its turn: Resume
+// returns it queued (Queued).
 func (r *Runner) Resume(ctx context.Context, id run.ID, c Command) (run.Run, error) {
+	if err := r.ready(ctx, id, c); err != nil {
+		return run.Run{}, err
+	}
 	x, err := r.claimFor(id, c, func(e *run.Engine, x *execution) func() (run.Run, error) {
 		return func() (run.Run, error) { return e.Execute(r.ctx, id, x.sig) }
 	})
 	if err != nil {
 		return run.Run{}, err
 	}
-	return r.claimed(ctx, x)
+	return r.claimed(ctx, x, id)
+}
+
+// ready runs the Ready check of the run id's workflow, if it has one, as
+// ctx's caller with c.Env as its environment, unless this wispd executes
+// the run already, or it can't be read: Resume gives those errors.
+func (r *Runner) ready(ctx context.Context, id run.ID, c Command) error {
+	if r.executing(id) != nil || r.restarting() {
+		return nil
+	}
+	got, err := run.Get(r.d.Store.DB, id)
+	if err != nil {
+		return nil
+	}
+	w, ok := r.d.Workflows(c.Config).Get(got.Workflow, got.Version)
+	if !ok || w.Ready == nil {
+		return nil
+	}
+	return w.Ready(stdio.WithEnv(ctx, c.Env), r.d.Store, got)
 }
 
 // Cancel cancels a run, and returns it as it was. Of a run this wispd
@@ -45,6 +70,7 @@ func (r *Runner) Cancel(ctx context.Context, id run.ID, c Command) (run.Run, err
 	}
 	if x := r.executing(id); x != nil {
 		x.signal(run.Cancel)
+		x.cancelOnce.Do(func() { close(x.cancelled) })
 		return got, r.control(c).RequestCancel(ctx, id)
 	}
 	if err := r.runs(c, got); err != nil {
@@ -63,7 +89,7 @@ func (r *Runner) Cancel(ctx context.Context, id run.ID, c Command) (run.Run, err
 	if err != nil {
 		return got, err
 	}
-	if _, err := r.claimed(ctx, x); err != nil {
+	if _, err := r.claimed(ctx, x, id); err != nil {
 		return got, err
 	}
 	return got, nil
@@ -136,11 +162,15 @@ func (r *Runner) runs(c Command, got run.Run) error {
 	return nil
 }
 
-// claimed waits until x has claimed its run, and gives the run as
-// claimed; the execution's error when it stopped first (another process
-// claimed the run, or a check refused it); ctx's when it ends first.
-func (r *Runner) claimed(ctx context.Context, x *execution) (run.Run, error) {
+// claimed waits until x has claimed its run, or waits its turn to, and
+// gives the run as claimed, or as it is while it waits; the execution's
+// error when it stopped first (another process claimed the run, or a
+// check refused it); ctx's when it ends first.
+func (r *Runner) claimed(ctx context.Context, x *execution, id run.ID) (run.Run, error) {
 	if x.waitClaim(ctx) {
+		if x.first.ID == "" {
+			return run.Get(r.d.Store.DB, id)
+		}
 		return x.first, nil
 	}
 	if err := ctx.Err(); err != nil {

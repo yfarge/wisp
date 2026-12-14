@@ -24,7 +24,7 @@ func (d Deps) runRoutes() map[string]http.HandlerFunc {
 
 // resumeRun is POST /v1/runs/{id}/resume: wispd executes the parked or
 // interrupted run again (runner.Resume), and answers wire.Started, to
-// watch. An agent may resume only a run an agent of its own task started
+// watch: Queued, saying so, when it waits its turn (waiting). An agent may resume only a run an agent of its own task started
 // (workflow/resume).
 func (d Deps) resumeRun(w http.ResponseWriter, r *http.Request) {
 	x, c, err := d.runAction(r, func(x run.Run) error {
@@ -39,7 +39,8 @@ func (d Deps) resumeRun(w http.ResponseWriter, r *http.Request) {
 		d.reply(w, nil, err)
 		return
 	}
-	d.reply(w, wire.Started{ID: string(got.ID.Qid()), DisplayID: got.DisplayID}, nil)
+	queued, lines := d.waiting(got.ID, got.Workflow)
+	d.reply(w, wire.Started{ID: string(got.ID.Qid()), DisplayID: got.DisplayID, Lines: lines, Queued: queued}, nil)
 }
 
 // cancelRun is POST /v1/runs/{id}/cancel: wispd cancels the run

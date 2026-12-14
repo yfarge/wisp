@@ -139,11 +139,12 @@
 // stored environment, which holds no secret-named variable: none is
 // added. A run stored with no environment gets wispd's own, less every
 // secret-named variable and an agent's variables. A parked run waits for
-// you, and a run of a workflow wispd doesn't run yet (stage 6's, until its
-// command moves here) is left as it is, for the CLI. A start that meets an interrupted run holding its
+// you, and a run of a workflow wispd doesn't run is left as it is, for
+// the CLI. A start that meets an interrupted run holding its
 // task resumes that run the same way and is told the task is busy
-// (conflict: <task> is busy). The registry holds add (compose.Workflows,
-// with wisp's path and wispd's log); in a test build it has test/steps too, which POST
+// (conflict: <task> is busy). The registry holds add, remove, archive,
+// rename and migrate (compose.Workflows, with wisp's path and wispd's
+// log); in a test build it has test/steps too, which POST
 // /v1/test/run starts, and WISP_FAIL_ACTIVITY comes from the request's
 // environment.
 //
@@ -184,6 +185,24 @@
 // terminal on the session to another first. rename's hooks run in wispd
 // with no terminal. Once either run completes, it says on stdout how to
 // bring the task back.
+//
+// wisp migrate is a client of four endpoints, and moves one task per
+// request, as it plans them. GET /v1/migrate is its plan, read as the
+// caller, whose tmux pane says which task is its own (migrate.PlanMoves,
+// wire.MigratePlan), with the config's warnings first. POST
+// /v1/migrate/undo finishes each migrate run whose undo is under way,
+// saying so, and answers the tasks of those that didn't finish
+// (wire.MigrateDone.Stuck). POST /v1/migrate/run (wire.MigrateTask)
+// starts one task's move (migrate.Prepare): a fresh run, or the one a
+// migrate cut short, resumed; a check that fails before a run cut short
+// that did something undoes that run first, and says what it said. The
+// move of the caller's own task answers InOwnSession, with the line that
+// says the migrate goes on in wispd last. POST /v1/migrate/trash moves
+// the old trash into the trash, and starts wisp _purge when any moved.
+// wispd executes one migrate run at a time (run.Workflow.OneAtATime): a
+// start or resume that waits its turn answers Queued, with the line
+// `wisp: waiting for wisp migrate`, and a cancel of a run still waiting
+// ends it at once.
 //
 // Every task endpoint starts the same way (internal/api's startTask), its
 // command's Prepare the only difference. It gives the config's warnings

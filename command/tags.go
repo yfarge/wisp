@@ -70,13 +70,6 @@ func setSessionTag(session string, taskID task.ID) error {
 	return tmux.SetSessionOption(session, sessionTag, string(taskID))
 }
 
-// tagIfUntagged tags name, the task's session found by its name, with the
-// task's id when no running session is tagged with it
-// (session.TagIfUntagged).
-func tagIfUntagged(name string, taskID task.ID) error {
-	return session.TagIfUntagged(name, taskID.Qid())
-}
-
 // sessionTagOf reads a session's @ws_session as tmux has it (session.TagOf).
 func sessionTagOf(name string) string { return session.TagOf(name) }
 

@@ -5,6 +5,6 @@ allow:
   rename: ['-']
   restore: ['-']
   resume: ['-']
-  migrate: ['-']
+  migrate: [resume]
   prune: [archive, remove]
   view: ['-']

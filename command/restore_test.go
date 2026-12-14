@@ -657,23 +657,6 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 	}
 }
 
-// Decision 8: when migrate can't build a task's session again because its
-// setup run can't be recorded, that is the error of its rebuild step,
-// which parks the run, and wisp migrate reports it as that task's failure.
-func TestMigrateResumeSessionFailsOnASetupRunThatCantBegin(t *testing.T) {
-	isolatedState(t)
-	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "A")
-	failSetup(t, st, w)
-	noSetupRuns(t, st)
-	noTmux(t)
-	ctx := actor.With(context.Background(), actor.Actor{Kind: actor.User})
-	err := migrateSteps(st, &config.Config{Setup: []string{"true"}}).ResumeSession(ctx, w.TaskID)
-	if err == nil || !strings.Contains(err.Error(), "no setup runs") {
-		t.Errorf("ResumeSession: %v, want …no setup runs…", err)
-	}
-}
-
 func TestSkipLineNamesTheTaskOnce(t *testing.T) {
 	for _, c := range []struct{ err, want string }{
 		{"a has a parked add run: wisp workflow show x", "a has a parked add run: wisp workflow show x"},

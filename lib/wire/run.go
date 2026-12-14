@@ -111,7 +111,9 @@ type RunCommand struct {
 // completes ("" for none), as wisp add does. InOwnSession is a run that
 // closes the window the command runs in, as wisp remove from inside the
 // task's session does: the client says the Lines and leaves the run to
-// wispd, unwatched.
+// wispd, unwatched. After are lines the client says once the run
+// completes. Queued is a run that waits its turn, as one wisp migrate
+// does while another executes.
 type Started struct {
 	ID           string `json:"id"`
 	DisplayID    string `json:"display_id"`
@@ -119,6 +121,8 @@ type Started struct {
 	NoRun        bool   `json:"no_run,omitempty"`
 	Attach       string `json:"attach,omitempty"`
 	InOwnSession bool   `json:"in_own_session,omitempty"`
+	After        []Line `json:"after,omitempty"`
+	Queued       bool   `json:"queued,omitempty"`
 }
 
 // Line is a line a command says, on its stream (StreamOut or StreamErr).

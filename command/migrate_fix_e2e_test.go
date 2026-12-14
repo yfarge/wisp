@@ -1,67 +1,17 @@
 package command
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
-	"wisp/config"
 	"wisp/lib/domain-agent/agent"
 	domainpane "wisp/lib/domain-session/pane"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 )
-
-// An agent idle when the plan was made can start a turn while earlier
-// tasks move: migrate checks again just before stopping its session.
-func TestMigrateChecksAgainForAgentsBeforeStoppingASession(t *testing.T) {
-	s := migrateSandbox(t, "")
-	s.repo("backend")
-	old := s.oldLone("backend", "feat")
-	s.oldSession("backend/feat", old)
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	t.Setenv("TMUX", "")
-	t.Setenv("TMUX_PANE", "")
-	pane := s.pane("backend/feat", "terminal")
-	s.tmux("set-option", "-p", "-t", pane, "@ws_pane", fakePane(1))
-	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := s.store()
-	defer st.Close()
-
-	steps, err := migratePlan(st, cfg, func(*task.Worktree) []string { return nil }) // planned while it was idle
-	if err != nil || len(steps) != 1 || steps[0].Skip != "" {
-		t.Fatalf("plan: %+v, %v", steps, err)
-	}
-	tk, _ := task.FindTask(st, "backend/feat")
-	if err := domainpane.Register(st, domainpane.Pane{ID: domainpane.ID(fakePane(1)), SessionID: tk.ID.Qid(), TmuxPane: pane}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := agent.Start(st, domainpane.ID(fakePane(1)), tk.ID.Qid(), "claude", agent.SourceStartup, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := status.Set(st, status.Change{PaneID: domainpane.ID(fakePane(1)), Status: status.Working, Source: status.SourceHook}); err != nil {
-		t.Fatal(err)
-	}
-
-	err = migrateTask(st, cfg, steps[0], func() bool { return false })
-
-	if err == nil || !strings.Contains(err.Error(), "working") {
-		t.Errorf("migrateTask: %v, want it skipped for the agent now working", err)
-	}
-	if got := s.query("SELECT count(*) FROM workflow_run"); got != "0" {
-		t.Errorf("%s runs, want none: the check comes before the run starts", got)
-	}
-	if !s.hasSession("backend/feat") || !exists(old) {
-		t.Error("the task was stopped or moved while its agent worked")
-	}
-}
 
 // A move that fails after the session stopped puts the session back, at
 // the old place, rather than leaving a task wisp can't start.
@@ -114,32 +64,6 @@ func TestMigrateFailsAStepWhoseRepoCantBeFound(t *testing.T) {
 	}
 	if !s.hasSession("backend/feat") {
 		t.Error("its session was stopped")
-	}
-}
-
-func TestMigrateRefusesToRunTwiceAtOnce(t *testing.T) {
-	s := migrateSandbox(t, "")
-	s.repo("backend")
-	old := s.oldLone("backend", "feat")
-	if err := os.MkdirAll(s.path("state/wisp"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.OpenFile(s.path("state/wisp/migrate.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		t.Fatal(err)
-	}
-
-	out, err := s.wisp(s.home, "migrate", "--yes")
-
-	if err == nil || !strings.Contains(out, "already running") {
-		t.Errorf("wisp migrate beside another: %v, want a refusal\n%s", err, out)
-	}
-	if !exists(old) {
-		t.Error("it moved the worktree")
 	}
 }
 
@@ -317,70 +241,6 @@ func TestMigrateKeepsAParkedRunWithNothingToUndoWhenACheckFails(t *testing.T) {
 	}
 	if got := s.query("SELECT state || ' ' || json_extract(input, '$.name') FROM workflow_run WHERE workflow = 'migrate'"); got != "parked feat-b" {
 		t.Errorf("the converted run is %q, want it left parked, moving as feat-b", got)
-	}
-}
-
-// A Ctrl-C while wisp migrate checks a task, before its run starts, stops
-// the migrate there: no run starts, and nothing moves.
-func TestMigrateStoppedDuringATasksChecksStartsNoRun(t *testing.T) {
-	s := migrateSandbox(t, "")
-	s.repo("backend")
-	old := s.oldLone("backend", "feat")
-	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := s.store()
-	defer st.Close()
-	steps, err := migratePlan(st, cfg, func(*task.Worktree) []string { return nil })
-	if err != nil || len(steps) != 1 || steps[0].Skip != "" {
-		t.Fatalf("plan: %+v, %v", steps, err)
-	}
-
-	err = migrateTask(st, cfg, steps[0], func() bool { return true }) // a Ctrl-C came
-
-	if !errors.Is(err, errMigrateStopped) {
-		t.Errorf("migrateTask: %v, want it stopped", err)
-	}
-	if got := s.query("SELECT count(*) FROM workflow_run"); got != "0" {
-		t.Errorf("%s runs, want none", got)
-	}
-	if !exists(old) || !s.hasRecord(old) {
-		t.Error("the task moved")
-	}
-}
-
-// A Ctrl-C reaches the git and lsof wisp migrate runs to check a task,
-// which then fail: that is the Ctrl-C, not a failed check, so the migrate
-// stops and leaves the run cut short as it was, rather than undo it for
-// that check.
-func TestMigrateStoppedWhileACheckFailsLeavesTheRunAsItWas(t *testing.T) {
-	s := migrateSandbox(t, "")
-	s.repo("backend")
-	old := s.oldLone("backend", "feat")
-	s.at19(`UPDATE task SET migrate_rebuild = 1 WHERE name = 'backend/feat'`)
-	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := s.store() // migration 20 runs here
-	defer st.Close()
-	os.RemoveAll(s.path("src/backend/.git/worktrees/feat")) // the repo check fails
-	steps, err := migratePlan(st, cfg, func(*task.Worktree) []string { return nil })
-	if err != nil || len(steps) != 1 || steps[0].Run == nil {
-		t.Fatalf("plan: %+v, %v", steps, err)
-	}
-
-	err = migrateTask(st, cfg, steps[0], func() bool { return true }) // a Ctrl-C came
-
-	if !errors.Is(err, errMigrateStopped) {
-		t.Errorf("migrateTask: %v, want it stopped", err)
-	}
-	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'migrate'"); got != "parked" {
-		t.Errorf("the converted run is %q, want it left parked", got)
-	}
-	if !exists(old) {
-		t.Error("the worktree moved")
 	}
 }
 

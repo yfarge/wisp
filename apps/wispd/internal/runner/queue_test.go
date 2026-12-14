@@ -1,0 +1,162 @@
+package runner_test
+
+import (
+	"context"
+	"testing"
+
+	"wisp/apps/wispd/internal/runner"
+	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
+	"wisp/lib/common/stdio"
+	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/gateway/sqlite"
+)
+
+// oneAtATime is test/steps, executed one run at a time (OneAtATime).
+func oneAtATime(t *testing.T, g *gates) run.Workflow {
+	w := testSteps(t, g, nil)
+	w.OneAtATime = true
+	return w
+}
+
+// A run of a workflow executed one at a time waits, queued, while another
+// executes, and executes once that one ends: the second run's first
+// activity starts only after the first run completed.
+func TestAOneAtATimeRunWaitsForTheOneExecuting(t *testing.T) {
+	gs := newGates("1:one", "2:one")
+	g := newRig(t, oneAtATime(t, gs))
+	first := g.start(begin(1))
+	gs.at(t, "1:one")
+	second := g.start(begin(2))
+	if g.r.Queued(first) || !g.r.Queued(second) {
+		t.Fatalf("queued: first %v, second %v; want the second alone", g.r.Queued(first), g.r.Queued(second))
+	}
+	if got := g.get(second); got.State != run.Running || got.Activities[0].State != activity.Pending {
+		t.Errorf("the queued run is %s, its first activity %s; want running, nothing started", got.State, got.Activities[0].State)
+	}
+	gs.open("1:one")
+	if e := end(t, all(t, g.watch(first))); e.Error != nil {
+		t.Fatalf("the first run ended %+v, want completed", e.Error)
+	}
+	gs.at(t, "2:one")
+	if g.r.Queued(second) {
+		t.Error("the second run is queued still, once executing")
+	}
+	gs.open("2:one")
+	if e := end(t, all(t, g.watch(second))); e.Error != nil {
+		t.Errorf("the second run ended %+v, want completed", e.Error)
+	}
+}
+
+// Cancelling a queued run that has done nothing ends it at once,
+// cancelled, while the one executing goes on.
+func TestCancellingAQueuedRunEndsItAtOnce(t *testing.T) {
+	gs := newGates("1:one")
+	g := newRig(t, oneAtATime(t, gs))
+	first := g.start(begin(1))
+	gs.at(t, "1:one")
+	second := g.start(begin(2))
+	ch := g.watch(second)
+	if _, err := g.r.Cancel(actor.With(context.Background(), user), second, runner.Command{}); err != nil {
+		t.Fatal(err)
+	}
+	all(t, ch)
+	if got := g.get(second); got.State != run.Cancelled {
+		t.Errorf("the queued run is %s once cancelled, want cancelled", got.State)
+	}
+	if got := g.get(first); got.State != run.Running {
+		t.Errorf("the executing run is %s, want running still", got.State)
+	}
+	gs.open("1:one")
+	if e := end(t, all(t, g.watch(first))); e.Error != nil {
+		t.Errorf("the first run ended %+v, want completed", e.Error)
+	}
+}
+
+// Resuming a run while another of its workflow executes answers once the
+// resume is queued, the run as it was: it waits its turn.
+func TestAResumedRunWaitsItsTurn(t *testing.T) {
+	gs := newGates("1:one", "2:one")
+	g := newRig(t, oneAtATime(t, gs))
+	parked := g.start(begin(2))
+	gs.at(t, "2:one")
+	if err := g.r.Signal(parked, run.Park); err != nil {
+		t.Fatal(err)
+	}
+	gs.open("2:one")
+	all(t, g.watch(parked))
+	if got := g.get(parked); got.State != run.Parked {
+		t.Fatalf("the run is %s, want parked", got.State)
+	}
+	first := g.start(begin(1))
+	gs.at(t, "1:one")
+
+	got, err := g.r.Resume(actor.With(context.Background(), user), parked, runner.Command{})
+	if err != nil || got.ID != parked || !g.r.Queued(parked) {
+		t.Fatalf("Resume = %+v, %v, queued %v; want the run, queued", got.ID, err, g.r.Queued(parked))
+	}
+	gs.open("1:one")
+	all(t, g.watch(first))
+	if e := end(t, all(t, g.watch(parked))); e.Error != nil {
+		t.Errorf("the resumed run ended %+v, want completed", e.Error)
+	}
+}
+
+// A queued run released, as wispd restarts, executes nothing: the next
+// wispd finds it as it was.
+func TestAReleasedQueuedRunExecutesNothing(t *testing.T) {
+	gs := newGates("1:one")
+	g := newRig(t, oneAtATime(t, gs))
+	first := g.start(begin(1))
+	gs.at(t, "1:one")
+	second := g.start(begin(2))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		g.r.ReleaseAll(ctx)
+	}()
+	gs.open("1:one")
+	<-done
+	if got := g.get(second); got.Activities[0].State != activity.Pending {
+		t.Errorf("the queued run's first activity is %s, want pending: it executed nothing", got.Activities[0].State)
+	}
+	_ = first
+}
+
+// A workflow's Ready check refusing a resume leaves the run as it was, and
+// is the resume's error; it runs as the resumer, with the resumer's
+// environment.
+func TestAResumeTheWorkflowsReadyCheckRefusesLeavesTheRun(t *testing.T) {
+	gs := newGates("1:one")
+	w := testSteps(t, gs, nil)
+	var env string
+	w.Ready = func(ctx context.Context, _ *sqlite.Store, r run.Run) error {
+		env = stdio.Getenv(ctx, "WISP_READY_TEST")
+		if a, ok := actor.From(ctx); !ok || a.Kind != actor.User {
+			t.Errorf("Ready ran as %+v, want the user", a)
+		}
+		return errs.New(errs.Conflict, "not ready: %s", r.Task)
+	}
+	g := newRig(t, w)
+	id := g.start(begin(1))
+	gs.at(t, "1:one")
+	if err := g.r.Signal(id, run.Park); err != nil {
+		t.Fatal(err)
+	}
+	gs.open("1:one")
+	all(t, g.watch(id))
+
+	_, err := g.r.Resume(actor.With(context.Background(), user), id, runner.Command{Env: []string{"WISP_READY_TEST=yes"}})
+	if errs.CodeOf(err) != errs.Conflict || err.Error() != "not ready: feat-1" {
+		t.Errorf("Resume = %v, want Ready's conflict", err)
+	}
+	if got := g.get(id); got.State != run.Parked {
+		t.Errorf("the run is %s, want parked as it was", got.State)
+	}
+	if env != "yes" {
+		t.Errorf("Ready saw WISP_READY_TEST=%q, want the resumer's", env)
+	}
+}

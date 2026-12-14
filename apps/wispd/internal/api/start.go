@@ -16,16 +16,22 @@ import (
 )
 
 // plan is what a command's checks planned, for startTask: the run to
-// begin and the lines to say first, which a refusal says too. NoRun is a
-// command with nothing to run, Attach the session its caller attaches to
-// once the run completes (wisp add's), and InOwnSession a run that stops
-// or closes the caller's own session or window.
+// begin, or Resume, a run cut short to finish, and the lines to say
+// first, which a refusal says too, and After, once the run completes.
+// NoRun is a command with nothing to run, Attach the session its caller
+// attaches to once the run completes (wisp add's), and InOwnSession a run
+// that stops or closes the caller's own session or window. SaidConfig is
+// a command whose config warnings were said already, by an earlier
+// request of the same command (wisp migrate's plan): they are logged.
 type plan struct {
 	Begin        run.Begin
+	Resume       run.ID
 	Lines        []wire.Line
+	After        []wire.Line
 	NoRun        bool
 	Attach       string
 	InOwnSession bool
+	SaidConfig   bool
 }
 
 // prepareFunc checks and plans a command as ctx's caller, in the folder
@@ -40,13 +46,15 @@ type prepareFunc func(ctx context.Context, cfg compose.Config, cwd string) (plan
 // with the caller's environment, its terminal's, for its git and tmux
 // reads. A run that holds the task is met as Start meets one
 // (runner.Meet): interrupted, wispd resumes it, and the task is busy. It
-// starts the run with the caller's environment (runner.Start) while its
-// caller still waits (startInTime), and answers wire.Started, with the
-// config's warnings (configLines) and then the lines prepare said. A
-// refusal says the same lines before its error (replyAfter). A plan with
-// NoRun starts nothing, and answers its lines. An InOwnSession run's
-// caller leaves it to wispd, unwatched: the last line says it goes on
-// there.
+// starts the run with the caller's environment (runner.Start), or resumes
+// the plan's run cut short with the caller's secret-named variables
+// (runner.Resume), while its caller still waits (startInTime), and
+// answers wire.Started, with the config's warnings (configLines) and then
+// the lines prepare said; Queued, saying so, when the run waits its turn
+// (waiting). A refusal
+// says the same lines before its error (replyAfter). A plan with NoRun
+// starts nothing, and answers its lines. An InOwnSession run's caller
+// leaves it to wispd, unwatched: the last line says it goes on there.
 func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in any, rc *wire.RunCommand, prepare prepareFunc) {
 	begun := time.Now()
 	if err := json.NewDecoder(r.Body).Decode(in); err != nil {
@@ -69,6 +77,10 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		err = d.Runner.Meet(ctx, busy.Holder, cmd)
 	}
 	lines := append(configLines(warnings), p.Lines...)
+	if p.SaidConfig {
+		d.logWarnings(warnings)
+		lines = p.Lines
+	}
 	if err != nil {
 		d.replyAfter(w, lines, err)
 		return
@@ -82,21 +94,29 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		d.replyAfter(w, lines, err)
 		return
 	}
-	p.Begin.Env = rc.Env
-	id, err := d.Runner.Start(r.Context(), p.Begin, cmd)
+	id, err := p.Resume, error(nil)
+	if id != "" {
+		cmd.Env = rc.Env
+		_, err = d.Runner.Resume(ctx, id, cmd)
+	} else {
+		p.Begin.Env = rc.Env
+		id, err = d.Runner.Start(r.Context(), p.Begin, cmd)
+	}
 	if err != nil {
 		d.replyAfter(w, lines, err)
 		return
 	}
-	started := wire.Started{ID: string(id.Qid()), DisplayID: id.DisplayID(), Lines: lines, Attach: p.Attach, InOwnSession: p.InOwnSession}
+	queued, waiting := d.waiting(id, name)
+	started := wire.Started{ID: string(id.Qid()), DisplayID: id.DisplayID(), Lines: append(lines, waiting...), After: p.After,
+		Attach: p.Attach, InOwnSession: p.InOwnSession, Queued: queued}
 	if p.InOwnSession {
 		started.Lines = append(started.Lines, lineOn("wisp: "+name+" goes on in wispd: wisp workflow show "+id.DisplayID(), false))
 	}
 	d.reply(w, started, nil)
 }
 
-// prepareLine is a line a workflow's Prepare says: add.Line, remove.Line
-// and rename.Line.
+// prepareLine is a line a workflow's Prepare says: add.Line, remove.Line,
+// rename.Line and migrate.Line.
 type prepareLine = struct {
 	Text   string
 	Stdout bool
@@ -110,6 +130,15 @@ func linesOf[L ~prepareLine](ls []L) []wire.Line {
 		out = append(out, lineOn(pl.Text, pl.Stdout))
 	}
 	return out
+}
+
+// waiting reports whether the run id waits its turn (runner.Queued), as
+// one migrate run waits for another's, and the line that says so.
+func (d Deps) waiting(id run.ID, workflow string) (bool, []wire.Line) {
+	if !d.Runner.Queued(id) {
+		return false, nil
+	}
+	return true, []wire.Line{lineOn("wisp: waiting for wisp "+workflow, false)}
 }
 
 // configLines are the config's warnings, each a line on stderr, as a

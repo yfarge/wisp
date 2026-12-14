@@ -32,12 +32,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"wisp/apps/wispd/internal/compose"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/stdio"
+	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-task/subtasks"
 	"wisp/lib/domain-task/task"
@@ -87,6 +89,10 @@ type Runner struct {
 	mu        sync.Mutex
 	live      map[run.ID]*execution
 	releasing bool
+	// turns hold, for each OneAtATime workflow, the turn of the one run
+	// of it that executes; inLine counts its runs executing or queued.
+	turns  map[string]chan struct{}
+	inLine map[string]int
 }
 
 // execution is a run this wispd executes.
@@ -103,6 +109,14 @@ type execution struct {
 	claimOnce sync.Once
 	first     run.Run // the run as its claim left it, when it could be read; set before claimed closes
 	err       error   // Execute's; set before done closes
+
+	// A run of a OneAtATime workflow waits its turn, queued: waiting
+	// closes once it does, and cancelled once a Cancel comes meanwhile.
+	queued     atomic.Bool
+	waiting    chan struct{}
+	waitOnce   sync.Once
+	cancelled  chan struct{}
+	cancelOnce sync.Once
 }
 
 // maxSignals is how many Cancels and Parks wait for the engine; more are
@@ -111,15 +125,19 @@ const maxSignals = 4
 
 func newExecution() *execution {
 	return &execution{b: newBroadcast(), sig: make(chan run.Signal), done: make(chan struct{}),
-		signals: make(chan run.Signal, maxSignals), released: make(chan struct{}), claimed: make(chan struct{})}
+		signals: make(chan run.Signal, maxSignals), released: make(chan struct{}), claimed: make(chan struct{}),
+		waiting: make(chan struct{}), cancelled: make(chan struct{})}
 }
 
-// waitClaim waits until the execution has claimed its run, or has stopped
-// without (another process claimed it first), or ctx ends. It reports
-// whether the execution claimed the run.
+// waitClaim waits until the execution has claimed its run, or waits its
+// turn to (queued), or has stopped without (another process claimed it
+// first), or ctx ends. It reports whether the execution claimed the run,
+// or waits its turn.
 func (x *execution) waitClaim(ctx context.Context) bool {
 	select {
 	case <-x.claimed:
+		return true
+	case <-x.waiting:
 		return true
 	case <-x.done:
 		select {
@@ -196,7 +214,8 @@ func New(d Deps) *Runner {
 	if d.Scope == nil {
 		d.Scope = scopeOf(d.Logf)
 	}
-	return &Runner{d: d, ctx: context.Background(), live: map[run.ID]*execution{}}
+	return &Runner{d: d, ctx: context.Background(), live: map[run.ID]*execution{},
+		turns: map[string]chan struct{}{}, inLine: map[string]int{}}
 }
 
 // scopeOf is a run's caller's scope, worked out again: an agent's task
@@ -392,9 +411,17 @@ func (r *Runner) resume(got run.Run, reg *run.Registry) *execution {
 }
 
 // begin registers x, an execution of the run id, and starts it: do, then
-// its end to its watchers. r.mu is held.
+// its end to its watchers. A run of a OneAtATime workflow is queued when
+// another executes or waits. r.mu is held.
 func (r *Runner) begin(e *run.Engine, w run.Workflow, x *execution, id run.ID, env []string, do func() (run.Run, error)) {
 	r.live[id] = x
+	if w.OneAtATime {
+		x.queued.Store(r.inLine[w.Name] > 0)
+		r.inLine[w.Name]++
+		if r.turns[w.Name] == nil {
+			r.turns[w.Name] = make(chan struct{}, 1)
+		}
+	}
 	go x.forward()
 	go r.execute(e, w, x, id, env, do)
 }
@@ -457,6 +484,22 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 		close(x.done)
 	}()
 	defer x.b.close()
+	if w.OneAtATime {
+		defer func() {
+			r.mu.Lock()
+			r.inLine[w.Name]--
+			r.mu.Unlock()
+		}()
+		took, goOn := r.takeTurn(w.Name, x, id)
+		if !goOn {
+			x.err = run.ErrReleased
+			r.d.Logf("wispd: run %s, queued, stopped: %v", id.DisplayID(), run.ErrReleased)
+			return
+		}
+		if took {
+			defer func() { <-r.turns[w.Name] }()
+		}
+	}
 	got, err := do()
 	x.err = err
 	r.d.Wake()
@@ -468,6 +511,56 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 		r.completed(w, x, got, env)
 	}
 	x.b.add(wire.RunUpdate{End: endOf(err)})
+}
+
+// takeTurn waits until x, an execution of the run id of the OneAtATime
+// workflow name, may execute: its turn, once the run executing ends. A
+// run released meanwhile goes no further (goOn false), and one cancelled
+// that has done nothing goes on without its turn (took false), to end
+// cancelled at once: it undoes nothing.
+func (r *Runner) takeTurn(name string, x *execution, id run.ID) (took, goOn bool) {
+	r.mu.Lock()
+	turn := r.turns[name]
+	r.mu.Unlock()
+	defer x.queued.Store(false)
+	select {
+	case turn <- struct{}{}:
+		return true, true
+	default:
+	}
+	x.queued.Store(true)
+	x.waitOnce.Do(func() { close(x.waiting) })
+	cancelled := x.cancelled
+	for {
+		select {
+		case turn <- struct{}{}:
+			return true, true
+		case <-x.released:
+			return false, false
+		case <-cancelled:
+			if got, err := run.Get(r.d.Store.DB, id); err == nil && nothingStarted(got) {
+				return false, true
+			}
+			cancelled = nil // it waits its turn to undo what it did
+		}
+	}
+}
+
+// nothingStarted reports whether none of got's activities has started.
+func nothingStarted(got run.Run) bool {
+	for _, a := range got.Activities {
+		if a.State != activity.Pending {
+			return false
+		}
+	}
+	return true
+}
+
+// Queued reports whether the run id waits its turn in this wispd: a run
+// of a OneAtATime workflow while another executes.
+func (r *Runner) Queued(id run.ID) bool {
+	x := r.executing(id)
+	return x != nil && x.queued.Load()
 }
 
 // completed runs w.Completed for got, which completed: as its caller, its

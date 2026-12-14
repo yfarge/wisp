@@ -23,6 +23,14 @@ type Workflow struct {
 	// once the run has ended, as the run's caller, with the run's
 	// environment, writing to the run's stderr (out) and stdout.
 	Completed func(ctx context.Context, st *sqlite.Store, r Run, out, stdout io.Writer)
+	// OneAtATime makes wispd's runner execute one run of this workflow at
+	// a time: a run started or resumed while another executes waits,
+	// queued, for it to end.
+	OneAtATime bool
+	// Ready, when set, checks a run before it is resumed by hand, as its
+	// caller (ctx), what its first activity would check again: a refusal
+	// leaves the run as it is.
+	Ready func(ctx context.Context, st *sqlite.Store, r Run) error
 }
 
 // def is the activity a plan's step names; "checkout:backend" is

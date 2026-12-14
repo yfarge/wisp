@@ -13,11 +13,9 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/actor"
-	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/migrate"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-workflow/activity"
-	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -56,91 +54,6 @@ func oldLoneRecord(t *testing.T, st *sqlite.Store, cfg *config.Config, repo, nam
 		t.Fatal(err)
 	}
 	return w
-}
-
-func TestMigratePlanSkipsTasksWithAgentsWorkingOrWaiting(t *testing.T) {
-	st, cfg := migrateFixture(t)
-	working := oldLoneRecord(t, st, cfg, "backend", "busy")
-	waiting := oldLoneRecord(t, st, cfg, "backend", "asking")
-	quiet := oldLoneRecord(t, st, cfg, "backend", "quiet")
-	statuses := map[task.ID][]string{
-		working.TaskID: {"idle", "working"},
-		waiting.TaskID: {"needs_you"},
-		quiet.TaskID:   {"done", "idle"},
-	}
-
-	steps, err := migratePlan(st, cfg, func(w *task.Worktree) []string { return statuses[w.TaskID] })
-	if err != nil {
-		t.Fatal(err)
-	}
-	byTask := map[string]migrateStep{}
-	for _, s := range steps {
-		byTask[s.Task] = s
-	}
-	if len(byTask) != 3 {
-		t.Fatalf("steps = %+v, want one for each of busy, asking and quiet", steps)
-	}
-	if skip := byTask["busy"].Skip; !strings.Contains(skip, "working") {
-		t.Errorf("busy's skip = %q, want it skipped for its working agent", skip)
-	}
-	if skip := byTask["asking"].Skip; !strings.Contains(skip, "waiting on you") {
-		t.Errorf("asking's skip = %q, want it skipped for its agent waiting on you", skip)
-	}
-	q := byTask["quiet"]
-	if q.Skip != "" {
-		t.Errorf("quiet is skipped: %s", q.Skip)
-	}
-	if want := filepath.Join(cfg.TasksDir, "quiet", "backend"); q.From != quiet.Path || q.To != want {
-		t.Errorf("quiet moves %s → %s, want %s → %s", q.From, q.To, quiet.Path, want)
-	}
-}
-
-func TestMigratePlanSkipsTwoLoneWorktreesWithOneName(t *testing.T) {
-	st, cfg := migrateFixture(t)
-	oldLoneRecord(t, st, cfg, "backend", "feat")
-	oldLoneRecord(t, st, cfg, "frontend", "feat")
-	oldLoneRecord(t, st, cfg, "frontend", "other")
-
-	steps, err := migratePlan(st, cfg, func(*task.Worktree) []string { return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "two worktrees called feat (in backend, frontend) would become one task: rename one first; rerun with --name backend/feat=feat-backend"
-	n := 0
-	for _, s := range steps {
-		switch s.Task {
-		case "feat":
-			n++
-			if s.Skip != want {
-				t.Errorf("%s's skip = %q, want %q", s.From, s.Skip, want)
-			}
-		case "other":
-			if s.Skip != "" {
-				t.Errorf("other is skipped: %s", s.Skip)
-			}
-		}
-	}
-	if n != 2 {
-		t.Errorf("steps = %+v, want both feats", steps)
-	}
-}
-
-// What's already at the destination is never overwritten or merged into.
-func TestMigratePlanSkipsADestinationThatsTaken(t *testing.T) {
-	st, cfg := migrateFixture(t)
-	w := oldLoneRecord(t, st, cfg, "backend", "feat")
-	taken := filepath.Join(cfg.TasksDir, "feat", "backend")
-	if err := os.MkdirAll(taken, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	steps, err := migratePlan(st, cfg, func(*task.Worktree) []string { return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(steps) != 1 || !strings.Contains(steps[0].Skip, taken+" already exists") {
-		t.Fatalf("steps = %+v, want %s skipped because %s exists", steps, w.Path, taken)
-	}
 }
 
 func TestAMovePutsAgentsAtTheTaskFolderAndNamesWindowsByRepo(t *testing.T) {
@@ -206,7 +119,7 @@ func moveRecordsAs(st *sqlite.Store, cfg *config.Config, taskID task.ID, name st
 	if err != nil {
 		return err
 	}
-	records := migrate.Workflow(migrateConfig(st, cfg), migrate.Steps{}).Activities["records"]
+	records := migrateWorkflow(st, cfg).Activities["records"]
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err
@@ -286,19 +199,6 @@ func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 	}
 }
 
-func TestMigrateLockHeldIsAConflict(t *testing.T) {
-	isolatedState(t)
-	held, err := migrateLock(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-
-	_, err = migrateLock(false)
-
-	codeErr(t, err, errs.Conflict, "a wisp migrate is already running (it may be moving the task you ran it from); run it again once it's done")
-}
-
 // A step that fails is said on its own line, and once every step has run,
 // migrate says to run it again and exits 1, with nothing more.
 func TestMigrateWithAFailedStepFailsQuietly(t *testing.T) {
@@ -321,31 +221,5 @@ func TestMigrateWithAFailedStepFailsQuietly(t *testing.T) {
 	}
 	if !exists(old) || !s.hasRecord(old) {
 		t.Error("the worktree or its record moved")
-	}
-}
-
-// A migrate run whose undo doesn't finish is given back, by its task,
-// for wisp migrate to skip. Its child already said why, so a quiet
-// error, wrapped or not, adds no line of its own.
-func TestFinishMigrateUndosGivesBackOneThatDoesntFinish(t *testing.T) {
-	st, cfg := storeAndConfig(t)
-	w := addTaskIn(t, st, cfg, "ENG-1")
-	held := undoingRun(t, st, cfg, run.Begin{Workflow: migrate.Name, Plan: migrate.Plan(), LockKey: string(w.TaskID),
-		TaskID: w.TaskID.Qid(), Task: "ENG-1", Input: migrate.Input{TaskID: w.TaskID, Name: "ENG-1"}})
-	saved := resumeInChild
-	resumeInChild = func(run.Run) error { return fmt.Errorf("the child: %w", errs.Quiet(errs.Internal)) }
-	t.Cleanup(func() { resumeInChild = saved })
-
-	var stuck map[task.ID]run.Run
-	var err error
-	said := stderrOf(t, func() { stuck, err = finishMigrateUndos(st) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h, ok := stuck[w.TaskID]; !ok || h.ID != held.ID {
-		t.Errorf("stuck = %v; want ENG-1's run %s", stuck, held.DisplayID)
-	}
-	if want := "wisp: finishing the undo of the migrate of ENG-1 first (run " + held.DisplayID + ")\n"; said != want {
-		t.Errorf("stderr %q, want %q", said, want)
 	}
 }

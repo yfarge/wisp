@@ -120,6 +120,20 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		{RenameTask{RunCommand: RunCommand{Env: []string{}}, TaskRef: TaskRef{Ref: "feat-x"}, To: "feat-y", Branch: true},
 			`{"env":[],"ref":"feat-x","to":"feat-y","branch":true}`},
 		{RenameTask{RunCommand: RunCommand{Env: []string{}}, TaskRef: TaskRef{Ref: "feat-x"}, To: "feat-y"}, `{"env":[],"ref":"feat-x","to":"feat-y"}`},
+		{Started{ID: "qid::run:r", DisplayID: "r", Queued: true, After: []Line{{Text: "wisp: restart it", Stream: StreamOut}}},
+			`{"id":"qid::run:r","display_id":"r","after":[{"text":"wisp: restart it","stream":"out"}],"queued":true}`},
+		{MigrateTask{RunCommand: RunCommand{Env: []string{}}, Task: "qid::task:t", Names: []string{"acme/feat=feat-x"}},
+			`{"env":[],"task":"qid::task:t","names":["acme/feat=feat-x"]}`},
+		{MigrateStep{TaskID: "qid::task:t", Task: "feat-x", OldName: "backend/feat-x", From: "/o", To: "/n/backend", Folder: "/n",
+			Skip: "s", Live: true, Finish: true, Renamed: true, Own: true, Undoing: "r1"},
+			`{"task_id":"qid::task:t","task":"feat-x","old_name":"backend/feat-x","from":"/o","to":"/n/backend","folder":"/n",` +
+				`"skip":"s","live":true,"finish":true,"renamed":true,"own":true,"undoing":"r1"}`},
+		{MigratePlan{Steps: []MigrateStep{}, TasksDir: "/n", OldRoot: "/o", TrashDir: "/n/.trash", Trash: []string{"/o/.trash/a"},
+			Unmanaged: []string{"/o/x"}, Lines: []Line{{Text: "wisp: warning: w", Stream: StreamErr}}},
+			`{"steps":[],"tasks_dir":"/n","old_root":"/o","trash_dir":"/n/.trash","trash":["/o/.trash/a"],"unmanaged":["/o/x"],` +
+				`"lines":[{"text":"wisp: warning: w","stream":"err"}]}`},
+		{MigrateDone{Lines: []Line{{Text: "l", Stream: StreamErr}}, Stuck: []string{"qid::task:t"}, Moved: 2},
+			`{"lines":[{"text":"l","stream":"err"}],"stuck":["qid::task:t"],"moved":2}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {
@@ -140,6 +154,12 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 	}
 	if PathRenameTask != "/v1/tasks/rename" {
 		t.Errorf("PathRenameTask = %q", PathRenameTask)
+	}
+	for got, want := range map[string]string{PathMigrate: "/v1/migrate", PathMigrateUndo: "/v1/migrate/undo",
+		PathMigrateRun: "/v1/migrate/run", PathMigrateTrash: "/v1/migrate/trash"} {
+		if got != want {
+			t.Errorf("migrate path %q, want %q", got, want)
+		}
 	}
 	if got := RunAction("qid::run:r", RunCancel); got != "/v1/runs/qid::run:r/cancel" {
 		t.Errorf("RunAction = %q", got)

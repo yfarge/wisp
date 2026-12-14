@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"syscall"
@@ -409,40 +408,4 @@ func TestStartRunFinishesAnInterruptedUndoFirst(t *testing.T) {
 		"wisp: the " + held.Workflow + " of " + held.Task + " is undone; going on\n"; said != want {
 		t.Errorf("stderr %q, want %q", said, want)
 	}
-}
-
-// undoingRun starts b as the user, then leaves it as a run cut short
-// partway through its undo: cancelled, undoing, with no owner. Its
-// activities were never done, so finishing the undo undoes nothing and
-// ends the run cancelled.
-func undoingRun(t *testing.T, st *sqlite.Store, cfg *config.Config, b run.Begin) run.Run {
-	t.Helper()
-	e, err := newEngine(st, cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := e.Start(actor.With(context.Background(), actor.Actor{Kind: actor.User}), b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec("UPDATE workflow_run SET state = 'undoing', undo = 1, cancel = 1, owner_pid = NULL, owner_started = NULL WHERE id = ?",
-		string(r.ID)); err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-// addTaskIn records a task called name with a backend worktree, in
-// cfg's tasks folder, so commands don't take it for the old layout.
-func addTaskIn(t *testing.T, st *sqlite.Store, cfg *config.Config, name string) *task.Worktree {
-	t.Helper()
-	dir := filepath.Join(cfg.TasksDir, name)
-	if err := os.MkdirAll(filepath.Join(dir, "backend"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(dir, "backend")}
-	if err := recordAdd(st, w, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
-		t.Fatal(err)
-	}
-	return w
 }

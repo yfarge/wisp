@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -84,11 +85,19 @@ func renameWorkflow(st *sqlite.Store, cfg *config.Config) run.Workflow {
 		Config: rename.Config{Task: s.Task, Repo: s.Repo, Setup: s.Setup}})
 }
 
+// migrateWorkflow is migrate as the CLI's registry holds it: wispd runs
+// wisp migrate, and the CLI reads its runs.
+func migrateWorkflow(st *sqlite.Store, cfg *config.Config) run.Workflow {
+	s := cfg.Sections()
+	return migrate.Workflow(migrate.Deps{Store: st, Exe: process.Self(), Logf: hookLogf, Capturer: cliCapturer(st),
+		Config: migrate.Config{Task: s.Task, Worktree: s.Worktree, Repo: s.Repo, Session: s.Session, Agent: s.Agent}})
+}
+
 // workflows is the registry every command uses: add, remove, migrate,
 // archive and rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
 	ws := []run.Workflow{addWorkflow(st, cfg), removeWorkflow(st, cfg),
-		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg)), archiveWorkflow(st), renameWorkflow(st, cfg)}
+		migrateWorkflow(st, cfg), archiveWorkflow(st), renameWorkflow(st, cfg)}
 	for _, w := range testWorkflows {
 		ws = append(ws, w(st, cfg))
 	}
@@ -304,12 +313,25 @@ func runsLog() string { return stateLog("runs.log") }
 // replaces so it never starts the test binary.
 var spawnRun = spawnDetached
 
+// spawnDetached starts this wisp with args in a session of its own, so it
+// outlives the terminal and the tmux session it may stop, with env as its
+// environment (nil: this process's), its output appended to logPath.
+func spawnDetached(args, env []string, logPath string) error {
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		return err
+	}
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	return process.SpawnSelfDetached(args, env, logFile)
+}
+
 // handOff releases a run this process owns from Start, so the child may
 // claim it, runs it in a detached `wisp _run` (detach), and says which
 // run goes on there (Decision 26). A run it fails to spawn reads as
-// interrupted, and the next command finishes it. remove hands off;
-// migrate and archive release and detach themselves, as each says what
-// it does in its own words (Decision 27 for archive).
+// interrupted, and the next command finishes it.
 func handOff(e *run.Engine, r run.Run) error {
 	if err := e.Release(r.ID); err != nil {
 		return err
@@ -410,24 +432,6 @@ func RunRunner(args []string) error {
 	if err != nil {
 		return err
 	}
-	if r.Workflow == migrate.Name {
-		// One migrate at a time (finding 32): a wisp migrate holds the
-		// lock until it returns, so the run of its own task, detached,
-		// waits for it, as does one wisp workflow resume finishes.
-		lock, err := waitForMigrateLock()
-		if err != nil {
-			return err
-		}
-		defer lock.Close()
-		if !detached {
-			// wisp workflow resume, or a command finishing a run cut
-			// short: wisp migrate's own checks first. A detached run's
-			// wisp migrate checked it just before.
-			if err := migrateRunReady(st, r); err != nil {
-				return err
-			}
-		}
-	}
 	if detached {
 		fmt.Printf("%s running %s of %s (run %s)\n", time.Now().Format(time.RFC3339), r.Workflow, r.Task, r.DisplayID)
 	}
@@ -456,40 +460,6 @@ func RunRunner(args []string) error {
 		removeWorkflow(st, cfg).Completed(ctx, st, got, os.Stderr, os.Stdout)
 	}
 	return err
-}
-
-// migrateRunReady checks, before r, a migrate run, goes on, what wisp
-// migrate checks before it resumes one (readySession): until its records
-// move, an agent mid-turn or waiting on you in the task's running session
-// refuses, with wisp migrate's message, and the run stays as it is; a
-// session of the task's name with no tag is tagged with its id.
-func migrateRunReady(st *sqlite.Store, r run.Run) error {
-	p, err := migrate.ProgressOf(r)
-	if err != nil || p.Moved {
-		return err
-	}
-	id, err := task.ParseID(string(r.TaskID))
-	if err != nil {
-		return err
-	}
-	members, err := task.Members(st, id)
-	if err != nil || len(members) == 0 {
-		return err
-	}
-	_, err = readySession(st, members[0])
-	return err
-}
-
-// waitForMigrateLock takes the migrate lock for a migrate run's _run or
-// cancel, which move the task's folders. When a wisp migrate holds it,
-// it says so, then waits for it.
-func waitForMigrateLock() (*os.File, error) {
-	lock, err := migrateLock(false)
-	if errs.CodeOf(err) == errs.Conflict {
-		fmt.Fprintln(os.Stderr, "wisp: waiting for wisp migrate")
-		lock, err = migrateLock(true)
-	}
-	return lock, err
 }
 
 // couldntFinish is Decision 11's message for a detached run that failed
