@@ -99,8 +99,10 @@
 // and a seq that counts the changes. One hub reads for every watcher,
 // with the reads' composer (Gather, then Assemble) and the config chore's
 // error. It starts before wispd serves, and reads only while someone
-// watches: 100 ms after the first poke, at least 250 ms after the last
-// read began, one read at a time. wispd pokes it with every wake: a
+// watches: a new watcher's read starts at once; after that, 100 ms after
+// the first poke and at least 250 ms after the last read began, one read
+// at a time. A poke with nobody watching reads nothing. wispd pokes it
+// with every wake: a
 // hook's apply, the API's writes (a non-dry import included), each of a
 // run's commits, a drain that applied something, each pass of the status
 // chore and each note the notify chore asks for. It pokes it too after
