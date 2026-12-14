@@ -1163,13 +1163,15 @@ DROP TABLE setup_run_map;
 -- command you typed from the agent's own (Decision 37; 7b-5 F16, F17).
 -- It is in this migration so one backup, wisp-before-23.db, covers 7b-5.
 -- F17's columns and key, typed (fix round 1): ids and times are TEXT, as
--- elsewhere, the key is never NULL, and the flags are 0 or 1.
+-- elsewhere, the key, the session and the start are never NULL (every
+-- PreToolUse carries a session id, and its start is known: F16), and the
+-- flags are 0 or 1.
 -- 7b.40 writes and reads it.
 CREATE TABLE tool_call (
   agent_id    TEXT NOT NULL,
-  session_id  TEXT,
+  session_id  TEXT NOT NULL,
   tool_use_id TEXT NOT NULL,
-  started_at  TEXT,
+  started_at  TEXT NOT NULL,
   until       TEXT,
   approved    INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
   background  INTEGER NOT NULL DEFAULT 0 CHECK (background IN (0, 1)),

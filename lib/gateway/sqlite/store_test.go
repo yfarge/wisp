@@ -3623,8 +3623,8 @@ func TestMigration23Schema(t *testing.T) {
 		"pane_id|TEXT|1||0", "status_since|TEXT|1||0", "due_at|TEXT|1||0"})
 	// F17: 7b.40's calls in flight, in this migration so one backup covers
 	// both; typed, its key never NULL, and its flags 0 or 1 (fix round 1).
-	wantColumns(t, st.DB, "tool_call", []string{"agent_id|TEXT|1||1", "session_id|TEXT|0||0", "tool_use_id|TEXT|1||2",
-		"started_at|TEXT|0||0", "until|TEXT|0||0", "approved|INTEGER|1|0|0", "background|INTEGER|1|0|0"})
+	wantColumns(t, st.DB, "tool_call", []string{"agent_id|TEXT|1||1", "session_id|TEXT|1||0", "tool_use_id|TEXT|1||2",
+		"started_at|TEXT|1||0", "until|TEXT|0||0", "approved|INTEGER|1|0|0", "background|INTEGER|1|0|0"})
 	for table, want := range map[string]map[string]string{
 		"setup_run":            {"worktree_id": "worktree(id) CASCADE"},
 		"status":               {"agent_id": "agent(id) CASCADE", "setup_run_id": "setup_run(id) CASCADE"},
@@ -3667,10 +3667,13 @@ func TestMigration23Schema(t *testing.T) {
 		}
 	}
 
-	call := func(agent, toolUse any, approved, background any) error {
+	callIn := func(agent, session, toolUse, started any, approved, background any) error {
 		_, err := st.DB.Exec(`INSERT INTO tool_call (agent_id, session_id, tool_use_id, started_at, approved, background)
-			VALUES (?, 's', ?, ?, ?, ?)`, agent, toolUse, at17("09:00"), approved, background)
+			VALUES (?, ?, ?, ?, ?, ?)`, agent, session, toolUse, started, approved, background)
 		return err
+	}
+	call := func(agent, toolUse any, approved, background any) error {
+		return callIn(agent, "s", toolUse, at17("09:00"), approved, background)
 	}
 	if err := call("a", "toolu_1", 0, 1); err != nil {
 		t.Fatal(err)
@@ -3682,6 +3685,8 @@ func TestMigration23Schema(t *testing.T) {
 		"approved 2":         call("a", "toolu_3", 2, 0),
 		"background NULL":    call("a", "toolu_4", 0, nil),
 		"approved as text 1": call("a", "toolu_5", "yes", 0),
+		"a NULL session":     callIn("a", nil, "toolu_6", at17("09:00"), 0, 0),
+		"a NULL start":       callIn("a", "s", "toolu_7", nil, 0, 0),
 	} {
 		if err == nil {
 			t.Errorf("tool_call took %s", name)

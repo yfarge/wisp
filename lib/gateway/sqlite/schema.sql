@@ -131,9 +131,9 @@ CREATE TABLE task_member (
 
 CREATE TABLE tool_call (
   agent_id    TEXT NOT NULL,
-  session_id  TEXT,
+  session_id  TEXT NOT NULL,
   tool_use_id TEXT NOT NULL,
-  started_at  TEXT,
+  started_at  TEXT NOT NULL,
   until       TEXT,
   approved    INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
   background  INTEGER NOT NULL DEFAULT 0 CHECK (background IN (0, 1)),
