@@ -19,9 +19,7 @@ import (
 	"time"
 
 	"wisp/lib/client"
-	"wisp/lib/common/errs"
 	"wisp/lib/common/testenv"
-	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/sqlite"
 )
@@ -83,12 +81,6 @@ func TestMain(m *testing.M) {
 	}
 	if err := os.Setenv("PATH", noLaunchd+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		panic(err)
-	}
-	// os.Executable is this test binary: a test that reached runInChild
-	// would run it again as `wisp _run`. A test that wants a child stubs
-	// resumeInChild itself.
-	resumeInChild = func(r run.Run) error {
-		return errs.New(errs.Internal, "test: resumeInChild would run the test binary as wisp _run %s", r.DisplayID)
 	}
 	code := testenv.Run(m)
 	os.RemoveAll(sockDir)

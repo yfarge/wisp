@@ -13,13 +13,45 @@ import (
 	"wisp/lib/wire"
 )
 
-// runRoutes are POST /v1/runs/{id}/resume, cancel and abandon.
+// runRoutes are POST /v1/runs/{id}/resume, cancel, abandon and meet.
 func (d Deps) runRoutes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunResume:  d.resumeRun,
 		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunCancel:  d.cancelRun,
 		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunAbandon: d.abandonRun,
+		http.MethodPost + " " + wire.PathRun + "{id}/" + wire.RunMeet:    d.meetRun,
 	}
+}
+
+// meetRun is POST /v1/runs/{id}/meet: wisp resume met the run, cut short,
+// holding the task it resumes (F14). wispd resumes it as its stored
+// caller, with its stored environment, whoever asks, as a start resumes
+// the run that holds its task (runner.Meet), and answers it as a run to
+// follow (Following), as it does one it executes already. A parked run
+// is its ParkedError, and one another process runs is busy. The caller
+// must be allowed to resume the run's task (task/resume); the run's own
+// rule (workflow/resume) isn't asked, as wispd would finish the run as it
+// started anyway.
+func (d Deps) meetRun(w http.ResponseWriter, r *http.Request) {
+	x, c, err := d.runAction(r, func(x run.Run) error {
+		return check.Check(r.Context(), "task", "resume", check.Facts{Task: string(x.TaskID)})
+	})
+	if err == nil && x.State == run.Parked {
+		err = &run.ParkedError{Run: x, Held: true}
+	}
+	if err != nil {
+		d.reply(w, nil, err)
+		return
+	}
+	err = d.Runner.Meet(r.Context(), x, c)
+	if d.Runner.Runs(x.ID) {
+		d.reply(w, wire.Started{ID: string(x.ID.Qid()), DisplayID: x.DisplayID, Following: true}, nil)
+		return
+	}
+	if err == nil {
+		err = errs.New(errs.Conflict, "run %s isn't cut short: wisp workflow show %s", x.DisplayID, x.DisplayID)
+	}
+	d.reply(w, nil, err)
 }
 
 // resumeRun is POST /v1/runs/{id}/resume: wispd executes the parked or

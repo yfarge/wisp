@@ -61,7 +61,7 @@ func RunResume(args []string) error {
 	// finished, and a parked or busy one is the error: an archive going on
 	// would stop the session this brings back. The finished run may have
 	// archived the task, or removed it, so it is read again.
-	if h, err := meetTaskHolder(st, by, t.Task.ID); err != nil {
+	if h, err := meetTaskHolder(st, t.Task.ID); err != nil {
 		return err
 	} else if h != nil {
 		if t, err = lookupChange(st, cfg, name); err != nil {

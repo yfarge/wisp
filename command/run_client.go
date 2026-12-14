@@ -13,20 +13,20 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/add"
-	"wisp/lib/domain-orchestration/archive"
-	"wisp/lib/domain-orchestration/migrate"
-	"wisp/lib/domain-orchestration/remove"
-	"wisp/lib/domain-orchestration/rename"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/wire"
 	"wisp/log"
 )
 
-// inWispd are the workflows wispd runs: a command resumes, cancels and
-// abandons a run of one through wispd, and a run of any other itself,
-// until its command moves to wispd. A test build adds test/steps.
-var inWispd = map[string]bool{add.Name: true, remove.Name: true, archive.Name: true, rename.Name: true, migrate.Name: true}
+// hidden are a test build's commands (workflow_test_wisptest.go): its
+// _test-run. wisp itself has none.
+var hidden = map[string]func(args []string) error{}
+
+// Hidden is the command name runs when main.go's switch doesn't know it.
+func Hidden(name string) (func(args []string) error, bool) {
+	f, ok := hidden[name]
+	return f, ok
+}
 
 // reconnectEvery is how long a watch waits before it reaches wispd again
 // once its stream stopped short.

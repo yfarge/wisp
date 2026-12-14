@@ -33,9 +33,6 @@ var commandClass = map[string]string{
 	"setup":   scoped, // --run too, by the run's task
 	"about":   scopedInWispd,
 	"done":    scopedInWispd,
-	// wisp starts it, once it has checked the run, without an agent's
-	// variables; an agent may not run it itself.
-	"_run": userOnly,
 	// list and show read; an agent may resume or cancel only its own
 	// task's runs, and never abandon one.
 	"workflow": scoped,

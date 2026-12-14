@@ -1011,30 +1011,6 @@ func TestStartRecordsItsProcessAsTheOwner(t *testing.T) {
 	}
 }
 
-// Release leaves a run this process owns with no owner, so another
-// process may claim it: what a hand-off does before it spawns. A run this
-// process doesn't own is a conflict, and stays as it is.
-func TestReleaseHandsARunOn(t *testing.T) {
-	r := newRig(t, Workflow{Name: "test", Version: 1, Activities: map[string]activity.Def{"a": checked(func(context.Context, activity.Call) (any, error) { return nil, nil })}})
-	r.o.Alive = func(o Owner) (bool, error) { return o == self || o == other, nil }
-	run := r.start("test", steps("a"))
-	r.o.Self = other
-	if err := r.engine().Release(run.ID); errs.CodeOf(err) != errs.Conflict || r.get(run.ID).Owner != self {
-		t.Errorf("Release by another process = %v, owner %+v; want a conflict, the owner kept", err, r.get(run.ID).Owner)
-	}
-	r.o.Self = self
-	if err := r.engine().Release(run.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.get(run.ID); got.Owner != (Owner{}) || got.State != Running || !r.lockHeld(run.ID) {
-		t.Errorf("released, owner %+v, state %s; want unowned, running, the lock held", got.Owner, got.State)
-	}
-	r.o.Self = other
-	if got, err := r.execute(run.ID); err != nil || got.State != Completed {
-		t.Errorf("another process's Execute = %v, state %s; want completed", err, got.State)
-	}
-}
-
 // A local activity's checkpoint and the end of the run carry the epoch
 // too: once another process has claimed the run, neither commits.
 func TestALocalCheckpointAndTheEndCheckTheEpoch(t *testing.T) {

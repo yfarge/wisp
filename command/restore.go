@@ -410,15 +410,14 @@ func resumeAll(noAttach bool) error {
 }
 
 // settleRestorable meets the run that holds each task resume --all would
-// restore (meetTaskHolder), as the user: one cut short is finished first,
-// which may change what is restorable. It gives, by task, why a task a
-// parked or busy run holds is skipped.
+// restore (meetTaskHolder): wispd finishes one cut short first, which may
+// change what is restorable. It gives, by task, why a task a parked or
+// busy run holds is skipped.
 func settleRestorable(st *sqlite.Store) map[string]string {
 	_, ws, _ := restorable(st)
-	by := currentActor(st)
 	held := map[string]string{}
 	for sid, members := range ws {
-		if _, err := meetTaskHolder(st, by, task.ID(sid)); err != nil {
+		if _, err := meetTaskHolder(st, task.ID(sid)); err != nil {
 			held[sid] = skipLine(members[0].SessionName(), err)
 		}
 	}

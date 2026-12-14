@@ -113,7 +113,7 @@
 // short: the watcher reads the run again from the next wispd. Its
 // headers go at once, so the watcher doesn't wait for them in vain.
 //
-// POST /v1/runs/{id}/resume, cancel and abandon act on a run of a
+// POST /v1/runs/{id}/resume, cancel, abandon and meet act on a run of a
 // workflow wispd runs, each checked as the caller (workflow/resume,
 // workflow/cancel; workflow/abandon, the user's alone, whatever the run),
 // each taking a wire.RunCommand: the caller's environment and -v. resume
@@ -126,8 +126,15 @@
 // restart, is asked to cancel, and its owner or the next wispd undoes it;
 // a parked or interrupted run is undone in an execution of its own, to
 // watch. abandon ends a run past its pivot failed, undoing
-// nothing, and answers it as it ends. A run of a workflow wispd doesn't
-// run is a conflict: the CLI acts on it.
+// nothing, and answers it as it ends. meet, checked as task/resume on the
+// run's task, is wisp resume's: it resumes an interrupted run that holds
+// the task, as its stored caller with its stored environment, whoever
+// asks, as a start that meets it does, and answers wire.Started with
+// Following, to watch; a parked run is its *run.ParkedError, and one
+// another process runs is busy. A run of a workflow or version wispd
+// doesn't run, as a newer build's once an older one is installed again,
+// is a conflict (wispd doesn't run <workflow> v<n>). Every workflow runs
+// in wispd: no wisp command runs one itself.
 //
 // When it starts, after the start drain and before it serves, wispd
 // executes again every running or undoing run of a workflow it runs whose
@@ -139,8 +146,14 @@
 // stored environment, which holds no secret-named variable: none is
 // added. A run stored with no environment gets wispd's own, less every
 // secret-named variable and an agent's variables. A parked run waits for
-// you, and a run of a workflow wispd doesn't run is left as it is, for
-// the CLI. A start that meets an interrupted run holding its
+// you, and a run of a workflow or version wispd doesn't run is left as it
+// is, and logged (wispd: leaving <display id> (<workflow> of <task>):
+// this wispd doesn't run <workflow> v<n>). A run an older build left,
+// interrupted, or handed off to its `wisp _run`, which this build doesn't
+// have, and so released with no owner, is resumed the same way. A test
+// build's wispd started with WISP_TEST_RESUME=manual resumes nothing as
+// it starts (Options.ManualResume), so a test can see a run as it stored
+// it. A start that meets an interrupted run holding its
 // task resumes that run the same way and is told the task is busy
 // (conflict: <task> is busy). The registry holds add, remove, archive,
 // rename and migrate (compose.Workflows, with wisp's path and wispd's

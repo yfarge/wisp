@@ -957,3 +957,25 @@ func TestARestartReleasesRunsThenExits75(t *testing.T) {
 		t.Errorf("one ran %d times and two %d, want once each", g.runs("one"), g.runs("two"))
 	}
 }
+
+// With ManualResume, wispd leaves the runs a stopped process left as they
+// are, and says so once: a test's fixture keeps its interrupted runs.
+func TestManualResumeLeavesTheUnfinishedRuns(t *testing.T) {
+	p := clienttest.Paths(t)
+	g := &gate{reached: make(chan struct{}), opened: make(chan struct{}), ran: map[string]int{}}
+	close(g.opened)
+	id := storeInterrupted(t, p)
+	opts := options(t, p)
+	opts.Workflows = []run.Workflow{gateFlow(g)}
+	opts.ManualResume = true
+	l := &logs{}
+	opts.Logf = l.logf
+	start(t, opts)
+	time.Sleep(100 * time.Millisecond) // a resumed run would have run one by now
+	if got := readRun(t, p, id); got.State != run.Running || g.runs("one") != 0 {
+		t.Errorf("the run is %s, one ran %d times; want it left running, nothing run", got.State, g.runs("one"))
+	}
+	if want := "wispd: leaving the unfinished runs as they are (WISP_TEST_RESUME=manual)"; !strings.Contains(l.String(), want) {
+		t.Errorf("wispd's log lacks %q:\n%s", want, l)
+	}
+}

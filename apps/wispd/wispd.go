@@ -81,6 +81,12 @@ type Options struct {
 	// timer off, so the dispatcher passes only on a wake. DefaultOptions
 	// sets ManualChores only in a test build run with
 	// WISP_TEST_CHORES=manual.
+	//
+	// ManualResume leaves the runs a stopped process left as they are when
+	// wispd starts (runner.ResumeUnfinished doesn't run), so a test's
+	// interrupted runs stay interrupted; a start that meets one still
+	// resumes it. DefaultOptions sets it only in a test build run with
+	// WISP_TEST_RESUME=manual.
 	Consumers     []consumer.Consumer
 	Notifier      gwnotify.Notifier
 	DispatchEvery time.Duration
@@ -88,6 +94,7 @@ type Options struct {
 	NotifyEvery   time.Duration
 	EventsEvery   time.Duration
 	ManualChores  bool
+	ManualResume  bool
 	// StatusPass and NotifyPass are one pass of each chore; nil is the
 	// chore itself (package chores). Tests count them.
 	StatusPass func(context.Context)
@@ -163,6 +170,7 @@ func DefaultOptions() (Options, error) {
 		NotifyEvery:     chores.NotifyEvery,
 		EventsEvery:     chores.EventsEvery,
 		ManualChores:    manualChores(),
+		ManualResume:    manualResume(),
 		FailedStartWait: failedStartWait(),
 	}, nil
 }
@@ -383,7 +391,9 @@ func Run(ctx context.Context, opts Options) (err error) {
 	})
 	// The runs a stopped process left go on before wispd serves, so a
 	// command that meets one finds it running here: busy.
-	if _, err := runs.ResumeUnfinished(ctx); err != nil {
+	if opts.ManualResume {
+		opts.Logf("wispd: leaving the unfinished runs as they are (WISP_TEST_RESUME=manual)")
+	} else if _, err := runs.ResumeUnfinished(ctx); err != nil {
 		opts.Logf("wispd: resuming the unfinished runs: %v", err)
 	}
 

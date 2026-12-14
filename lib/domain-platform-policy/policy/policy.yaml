@@ -118,11 +118,6 @@ workflow/abandon:
   deny:
     - roles: [agent]
       reason: it leaves the work half done
-workflow/run:
-  what: run a workflow by its id
-  deny:
-    - roles: [agent]
-      reason: only wisp starts it, once it has checked the run
 agent/start:
   what: start an agent in a pane
   deny:

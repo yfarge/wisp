@@ -138,7 +138,7 @@ const RenameHook = "after-worktree-rename"
 // RunRenameHooks runs w's commands, the after-worktree-rename hooks, in
 // turn, in w.Dir, with its variables and WISP_OLD_NAME, through
 // scripts.RunContext: in a process group of their own, with no terminal
-// input (scripts.InBackground), ended past ctx's deadline. A hook that
+// input, ended past ctx's deadline. A hook that
 // fails is a warning on out, naming the worktree by its new name, as it
 // always was: the rename is done. It checks task/rename on w's task.
 func RunRenameHooks(ctx context.Context, w TeardownTarget, oldName, newName string, out io.Writer) error {
@@ -147,7 +147,7 @@ func RunRenameHooks(ctx context.Context, w TeardownTarget, oldName, newName stri
 	}
 	env := w.Env
 	env.OldName = oldName
-	if err := scripts.RunContext(scripts.InBackground(ctx), RenameHook, w.Commands, nil, w.Dir, env); err != nil {
+	if err := scripts.RunContext(ctx, RenameHook, w.Commands, nil, w.Dir, env); err != nil {
 		renamed := w.Worktree
 		renamed.Name = newName
 		fmt.Fprintf(out, "wisp: warning: %s: %v\n", renamed.Qualified(), err)

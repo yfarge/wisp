@@ -70,7 +70,8 @@ type daemon struct {
 
 // fixture seeds a store and starts wispd on it, with the clock at now, the
 // owner live alive and every other dead, and pane %1 of tmux server socket
-// in feat-x's session.
+// in feat-x's session. wispd leaves the runs it seeds as they are as it
+// starts (ManualResume).
 // It has feat-x (backend, frontend), other (backend) and a record from
 // the old layout, backend/old, each with its folder on disk.
 func fixture(t *testing.T, seed ...func(st *sqlite.Store)) daemon {
@@ -139,6 +140,9 @@ func fixtureWith(t *testing.T, opt func(*wispd.Options), seed ...func(st *sqlite
 		},
 		Logf:  t.Logf,
 		Ready: func() { close(ready) },
+		// The runs a test stores stay as it stored them: wispd's resuming
+		// them as it starts is the runner's tests'.
+		ManualResume: true,
 	}
 	if opt != nil {
 		opt(&opts)
@@ -347,7 +351,7 @@ func runAt(n uint64, state run.State, owner run.Owner) run.Run {
 	id := qidtest.ID[qid.Run](n)
 	started := now.Add(-time.Hour).Add(time.Duration(n) * time.Minute)
 	r := run.Run{
-		ID: id, DisplayID: id.DisplayID(), Workflow: "remove", Version: 2, // a newer build's, which wispd leaves alone
+		ID: id, DisplayID: id.DisplayID(), Workflow: "remove", Version: 1, // left as stored (ManualResume)
 		TaskID: qidtest.ID[qid.Task](n).Qid(), Task: fmt.Sprintf("T%d", n), Caller: actor.Actor{Kind: actor.User},
 		State: state, Owner: owner, StartedAt: started, UpdatedAt: started,
 		Activities: []activity.Row{{Seq: 1, Name: "records", Kind: activity.Local, State: activity.Started, StartedAt: started}},

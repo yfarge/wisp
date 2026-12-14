@@ -14,12 +14,14 @@ import (
 )
 
 // WISP_TEST_CHORES=manual turns the dispatcher's timer off only in a test
-// build (-tags wisptest). This test runs in a production build, which
-// ignores it (F5).
+// build (-tags wisptest), and WISP_TEST_RESUME=manual the resuming of
+// unfinished runs as wispd starts. This test runs in a production build,
+// which ignores both (F5).
 func TestAProductionBuildIgnoresWISP_TEST_CHORES(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("WISP_TEST_CHORES", "manual")
+	t.Setenv("WISP_TEST_RESUME", "manual")
 	t.Setenv("WISP_TEST_WATCH_EVERY", "100ms")
 	opts, err := DefaultOptions()
 	if err != nil {
@@ -27,6 +29,9 @@ func TestAProductionBuildIgnoresWISP_TEST_CHORES(t *testing.T) {
 	}
 	if opts.ManualChores {
 		t.Error("ManualChores is set in a production build")
+	}
+	if opts.ManualResume {
+		t.Error("ManualResume is set in a production build")
 	}
 	if opts.WatchEvery != 10*time.Second {
 		t.Errorf("WatchEvery = %v in a production build, want 10s whatever WISP_TEST_WATCH_EVERY says", opts.WatchEvery)

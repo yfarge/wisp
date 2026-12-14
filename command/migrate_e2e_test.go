@@ -853,9 +853,6 @@ func TestMigrateRunFromInsideATaskMovesItLast(t *testing.T) {
 	if b, err := os.ReadFile(out); err != nil || !strings.Contains(string(b), "wisp: migrate goes on in wispd: wisp workflow show "+id+"\n") {
 		t.Errorf("wisp migrate said (%v):\n%s\nwant the line saying feat's move goes on in wispd", err, b)
 	}
-	if exists(s.path("state/wisp/logs/runs.log")) {
-		t.Error("runs.log was written: no wisp _run ran the move")
-	}
 	if exists(s.path("state/wisp/logs/migrate.log")) {
 		t.Error("migrate.log was written")
 	}

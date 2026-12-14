@@ -326,7 +326,7 @@ func TestACancelWhileWispdRestartsIsTheNextWispds(t *testing.T) {
 }
 
 // wispd cancels and abandons only runs of the workflows it runs: one of
-// another workflow is the CLI's, a conflict, and stays as it is.
+// another workflow, as a newer build's, is a conflict, and stays as it is.
 func TestCancelAndAbandonOfAWorkflowWispdDoesntRunAreConflicts(t *testing.T) {
 	j := newJournal()
 	g := resumeRig(t, j)

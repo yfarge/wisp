@@ -144,10 +144,15 @@ type Line struct {
 //     what it does; one another process runs is asked to cancel; a parked
 //     or interrupted one is undone by wispd, to watch.
 //   - RunAbandon: the Run as it ends, failed, undoing nothing.
+//   - RunMeet, with a RunCommand: Started, Following. wisp resume met the
+//     run, cut short, holding the task it resumes: wispd resumes it as
+//     its stored caller, with its stored environment, as a start resumes
+//     the run that holds its task, and the client follows it.
 const (
 	RunResume  = "resume"
 	RunCancel  = "cancel"
 	RunAbandon = "abandon"
+	RunMeet    = "meet"
 )
 
 // RunAction is the path of an action on the run id names, by its qid or

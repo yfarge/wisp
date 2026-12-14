@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +24,7 @@ import (
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
@@ -139,7 +143,7 @@ func TestCancelAndAbandonThroughWispd(t *testing.T) {
 // Each action is checked as its caller: an agent may resume or cancel
 // only a run an agent of its own task started, and may never abandon one,
 // whatever the run. A run that isn't one is not found; one of a workflow
-// wispd doesn't run (the CLI's, until its command moves) is a conflict.
+// wispd doesn't run (a newer build's) is a conflict.
 func TestTheRunActionsAreCheckedAsTheCaller(t *testing.T) {
 	d := withOne(t, parkedOne(14, true, true))
 	id := qidtest.ID[qid.Run](14).DisplayID()
@@ -173,10 +177,17 @@ func TestTheRunActionsAreCheckedAsTheCaller(t *testing.T) {
 	}
 }
 
-// A run of a workflow this wispd doesn't run is the CLI's: resume is a
-// conflict, and the run stays as it is.
+// A run of a workflow this wispd doesn't run, as a newer build's left
+// once the older one is installed again, is a conflict to resume, and
+// stays as it is.
 func TestResumeOfARunWispdDoesntRunIsAConflict(t *testing.T) {
-	d := fixture(t, withParkedAndInterrupted(t))
+	d := fixture(t, func(st *sqlite.Store) {
+		newer := runAt(1, run.Parked, run.Owner{})
+		newer.Version = 2
+		if err := run.Insert(st.DB, newer); err != nil {
+			t.Fatal(err)
+		}
+	})
 	id := qidtest.ID[qid.Run](1).DisplayID()
 	err := post(d.client(d.home, "", ""), wire.RunAction(id, wire.RunResume), wire.RunCommand{}, nil)
 	var we *wire.Error
@@ -246,5 +257,118 @@ func TestAnAgentActsOnItsOwnTasksRun(t *testing.T) {
 	}
 	if _, _, us := d.watch(t, cancelled.DisplayID()); func() string { s, _ := lastOf(us); return s }() != "cancelled" {
 		t.Errorf("the cancelled run's watch = %+v, want it cancelled", us)
+	}
+}
+
+// testWho is test/who: one checked activity, one, which records who ran
+// it in *who.
+func testWho(who *actor.Actor) run.Workflow {
+	return run.Workflow{Name: "test/who", Version: 1, Activities: map[string]activity.Def{"one": {
+		Kind: activity.Checked,
+		Do: func(ctx context.Context, _ activity.Call) (any, error) {
+			*who, _ = actor.From(ctx)
+			return nil, nil
+		},
+		Probe: func(context.Context, activity.Call) (probe.Outcome, error) { return probe.NotHappened, nil },
+	}}}
+}
+
+// agentOf is a client as the agent of task name, known by its token, in
+// pane %n of the task's session; seed registers it.
+func agentOf(t *testing.T, st *sqlite.Store, name string, n uint64) func(d daemon) *client.Client {
+	t.Helper()
+	x, err := task.FindTask(st, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT OR IGNORE INTO session (id, key, tmux_name) VALUES (?, ?, ?)`, string(x.ID), string(x.ID), name); err != nil {
+		t.Fatal(err)
+	}
+	paneID := qidtest.ID[qid.Pane](n)
+	if err := pane.Register(st, pane.Pane{ID: paneID, SessionID: x.ID.Qid(), TmuxPane: fmt.Sprintf("%%%d", n), Window: fmt.Sprintf("@%d", n)}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := agent.Start(st, paneID, x.ID.Qid(), "claude", agent.SourceStartup, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+	if err == nil {
+		err = agent.SetTokenHash(st.DB, id, hash)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(d daemon) *client.Client {
+		return client.New(d.paths.Socket, client.WithBuild(build), client.WithCwd(d.home),
+			client.WithEnv(func(k string) string {
+				if k == wire.EnvAgent {
+					return tok
+				}
+				return ""
+			}))
+	}
+}
+
+// POST /v1/runs/{id}/meet is wisp resume meeting the run that holds the
+// task it resumes, cut short (F14): wispd resumes it as its stored
+// caller, as a start resumes its task's holder, whoever asks, and answers
+// it as a run to follow. An agent that may resume the task may ask,
+// though the user started the run; one that may not resume it is
+// refused, and the run stays as it is.
+func TestMeetResumesAnInterruptedRunAsItsCaller(t *testing.T) {
+	var who actor.Actor
+	id := qidtest.ID[qid.Run](31)
+	var feat, other func(daemon) *client.Client
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testWho(&who)} }, func(st *sqlite.Store) {
+		feat, other = agentOf(t, st, "feat-x", 7), agentOf(t, st, "other", 8)
+		x, err := task.FindTask(st, "feat-x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub := tasktest.MustMakeTask(t, st, "sub", filepath.Join(t.TempDir(), "sub"), now.Add(-time.Hour), x.ID)
+		r := runAt(31, run.Running, run.Owner{PID: 200, Started: "Sat Dec 12 08:00:00 2026"}) // cut short
+		r.Workflow, r.TaskID, r.Task = "test/who", sub.Qid(), "sub"
+		r.Activities[0].Name, r.Activities[0].Kind, r.Activities[0].State = "one", activity.Checked, activity.Pending
+		if err := run.Insert(st.DB, r); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	err := post(other(d), wire.RunAction(id.DisplayID(), wire.RunMeet), wire.RunCommand{Env: []string{}}, nil)
+	var we *wire.Error
+	const refusal = "agents can't resume a task: it restarts every agent in the task; ask the user"
+	if !errors.As(err, &we) || we.Code != string(errs.RefusedForAgent) || we.Message != refusal {
+		t.Errorf("another task's agent's meet = %v, want %q", err, refusal)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+id.DisplayID(), &got); err != nil || got.State != "interrupted" {
+		t.Fatalf("after the refusal the run is %+v (%v), want it interrupted still", got, err)
+	}
+
+	var started wire.Started
+	if err := post(feat(d), wire.RunAction(id.DisplayID(), wire.RunMeet), wire.RunCommand{Env: []string{}}, &started); err != nil {
+		t.Fatalf("the meet of feat-x's agent, whose sub task it is: %v", err)
+	}
+	if started.ID != string(id.Qid()) || started.DisplayID != id.DisplayID() || !started.Following {
+		t.Errorf("meet answered %+v, want run 31 to follow", started)
+	}
+	if _, _, us := d.watch(t, started.ID); func() string { s, _ := lastOf(us); return s }() != "completed" {
+		t.Errorf("the met run's watch = %+v, want it completed", us)
+	}
+	if who.Kind != actor.User {
+		t.Errorf("the met run ran as %+v, want its stored caller, the user", who)
+	}
+}
+
+// A meet of a run a live process runs is that process's: busy, and
+// wispd leaves it.
+func TestMeetOfARunAnotherProcessRunsIsBusy(t *testing.T) {
+	d := fixture(t, withParkedAndInterrupted(t))
+	id := qidtest.ID[qid.Run](3)
+	err := post(d.client(d.home, "", ""), wire.RunAction(id.DisplayID(), wire.RunMeet), wire.RunCommand{}, nil)
+	var we *wire.Error
+	if !errors.As(err, &we) || we.Code != string(errs.Conflict) || !strings.Contains(we.Message, "is busy") {
+		t.Errorf("meet of a live run = %v, want busy", err)
 	}
 }

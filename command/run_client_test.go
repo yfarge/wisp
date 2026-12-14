@@ -22,7 +22,7 @@ import (
 
 // fakeWispd is a wispd for the client's tests: POST /v1/test/start
 // answers the run started, its watch answers the updates given, and its
-// cancel is counted.
+// cancel and meet are counted.
 type fakeWispd struct {
 	mu      sync.Mutex
 	watches int
@@ -36,6 +36,10 @@ type fakeWispd struct {
 	down int
 	// run answers GET /v1/runs/{id}, when set.
 	run func() wire.Run
+	// meets counts POST /v1/runs/{id}/meet, which answers the run to
+	// follow, or refuse when set.
+	meets  int
+	refuse *wire.Error
 }
 
 const fakeStart = "/v1/test/start"
@@ -58,6 +62,17 @@ func (f *fakeWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(wire.Run{ID: started.ID, DisplayID: started.DisplayID, State: "parked"})
+	case r.Method == http.MethodPost && r.URL.Path == wire.RunAction(started.ID, wire.RunMeet):
+		f.mu.Lock()
+		f.meets++
+		_ = json.NewDecoder(r.Body).Decode(&f.body)
+		f.mu.Unlock()
+		if f.refuse != nil {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(f.refuse)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(wire.Started{ID: started.ID, DisplayID: started.DisplayID, Following: true})
 	case r.Method == http.MethodGet && r.URL.Path == wire.PathRun+started.ID && !r.URL.Query().Has("watch") && f.run != nil:
 		_ = json.NewEncoder(w).Encode(f.run())
 	case r.Method == http.MethodGet && r.URL.Query().Has("watch"):

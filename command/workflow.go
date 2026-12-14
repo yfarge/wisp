@@ -12,13 +12,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
 
@@ -28,12 +26,11 @@ const workflowUsage = "usage: wisp workflow list [--all] | show <id> | resume <i
 const showEvery = 250 * time.Millisecond
 
 // RunWorkflow is `wisp workflow list [--all] | show <id> | resume <id> | cancel <id> [--abandon]`.
-// <id> is a run's display id or qid. Each reads the run through wispd. A
-// run of a workflow wispd runs (inWispd) is resumed, cancelled and
-// abandoned there; a run of any other, here, until its command moves to
-// wispd. Each checks the policy as the caller, with the run's caller as
-// RunTask: an agent may resume or cancel only a run an agent of its own
-// task started, and may never abandon one.
+// <id> is a run's display id or qid. Each reads the run through wispd,
+// and resumes, cancels and abandons it there (actInWispd), which checks
+// the policy as the caller, with the run's caller as RunTask: an agent
+// may resume or cancel only a run an agent of its own task started, and
+// may never abandon one.
 func RunWorkflow(args []string) error {
 	if len(args) == 0 {
 		return errs.UsageText(workflowUsage)
@@ -87,29 +84,7 @@ func RunWorkflow(args []string) error {
 	if err != nil {
 		return fromWire(err)
 	}
-	if inWispd[r.Workflow] {
-		return actInWispd(ctx, c, sub, r, abandon)
-	}
-
-	// The CLI runs the rest until their commands move to wispd.
-	st, err := openStore()
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	x, err := run.Find(st.DB, r.ID)
-	if err != nil {
-		return err
-	}
-	cfg, err := loadConfig()
-	if err != nil {
-		return err
-	}
-	ctx = actor.With(ctx, currentActor(st))
-	if sub == "resume" {
-		return resumeRun(ctx, c, st, cfg, x)
-	}
-	return cancelRun(ctx, c, st, cfg, x, r, abandon)
+	return actInWispd(ctx, c, sub, r, abandon)
 }
 
 // actInWispd resumes, cancels or abandons r, a run wispd runs, through
@@ -173,64 +148,6 @@ func followCancel(ctx context.Context, c *client.Client, r wire.Run, sigs <-chan
 		return err
 	}
 	return cancelOutcome(last)
-}
-
-// resumeRun finishes r, a parked or interrupted run of a workflow the CLI
-// runs, in a foreground `wisp _run`, then shows it. An ended run, or one
-// a live process runs, is a conflict.
-func resumeRun(ctx context.Context, c *client.Client, st *sqlite.Store, cfg *config.Config, r run.Run) error {
-	if err := policycheck.Check(ctx, "workflow", "resume", policycheck.Facts{RunTask: run.RunTask(r)}); err != nil {
-		return err
-	}
-	e, err := newEngine(st, cfg, os.Stderr)
-	if err != nil {
-		return err
-	}
-	if err := e.Claimable(r); err != nil {
-		return err
-	}
-	if err := resumeInChild(r); err != nil {
-		return err
-	}
-	return showAgain(ctx, c, string(r.ID))
-}
-
-// cancelRun cancels r, a run of a workflow the CLI runs, checked as the
-// caller (workflow/cancel); w is r as wispd reads it. A run a live
-// process runs is asked to cancel (RequestCancel), and shown until it
-// ends; a parked or interrupted one is undone here (CancelParked). With
-// abandon, which the engine checks as workflow/abandon, the user's alone,
-// a run parked in its undo, or a parked or interrupted run past its
-// pivot, ends failed, undoing nothing (Abandon). Each then shows it.
-func cancelRun(ctx context.Context, c *client.Client, st *sqlite.Store, cfg *config.Config, r run.Run, w wire.Run, abandon bool) error {
-	if !abandon {
-		if err := policycheck.Check(ctx, "workflow", "cancel", policycheck.Facts{RunTask: run.RunTask(r)}); err != nil {
-			return err
-		}
-	}
-	e, err := newEngine(st, cfg, os.Stderr)
-	if err != nil {
-		return err
-	}
-	switch {
-	case abandon:
-		if _, err := e.Abandon(ctx, r.ID); err != nil {
-			return err
-		}
-	case ownerRuns(w):
-		if err := e.RequestCancel(ctx, r.ID); err != nil {
-			return err
-		}
-		sigs := make(chan os.Signal, 1)
-		signal.Notify(sigs, os.Interrupt)
-		defer signal.Stop(sigs)
-		return followCancel(ctx, c, w, sigs)
-	default:
-		if _, err := e.CancelParked(ctx, r.ID); err != nil {
-			return err
-		}
-	}
-	return showAgain(ctx, c, string(r.ID))
 }
 
 // cancelOutcome is nil when a run asked to cancel was cancelled; else the

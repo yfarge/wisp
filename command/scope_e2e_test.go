@@ -313,8 +313,7 @@ func (s *sandbox) latestRun(taskName, repo string) string {
 }
 
 // wisp's internal commands follow the scope table too: setup --run is
-// checked against its run's task and must name that run's worktree, and
-// _run, which only wisp starts, refuses an agent.
+// checked against its run's task and must name that run's worktree.
 func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 	s, agent := scopeSandbox(t)
 	uRun := s.latestRun("U", "backend")
@@ -325,7 +324,6 @@ func TestAnAgentsInternalCommandsFollowTheScopeTable(t *testing.T) {
 	}{
 		{[]string{"setup", "--run", uRun, "U/backend"}, "agents can't rerun that task's setup: it's outside their task and its sub tasks; ask the user"},
 		{[]string{"setup", "--run", uRun, "C/backend"}, "setup run " + uRun + " isn't C/backend's"},
-		{[]string{"_run", "x"}, "agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user"},
 	} {
 		out, err := s.asAgentIn(agent, "", nil, c.args...)
 		refused(t, c.args, out, err, c.want)

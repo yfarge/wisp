@@ -26,26 +26,16 @@ func runCtx(env []string) (context.Context, *bytes.Buffer, *bytes.Buffer) {
 func TestRunContextUsesTheRunsEnvironmentAndOutput(t *testing.T) {
 	t.Setenv("X_ONLY_HERE", "wispd")
 	env := []string{"PATH=" + os.Getenv("PATH"), "X_FROM_SHELL=1", "WISP_NUMBER=9"}
-	for _, c := range []struct {
-		name string
-		ctx  func(context.Context) context.Context
-	}{
-		{"in its own group", func(ctx context.Context) context.Context { return ctx }},
-		{"in the foreground", InForeground},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			ctx, out, errOut := runCtx(env)
-			script := `echo "shell=$X_FROM_SHELL here=$X_ONLY_HERE number=$WISP_NUMBER name=$WISP_NAME"; echo oops >&2`
-			if err := RunContext(c.ctx(ctx), "teardown", []string{script}, nil, t.TempDir(), Env{Name: "feat-x"}); err != nil {
-				t.Fatal(err)
-			}
-			if got, want := out.String(), "shell=1 here= number= name=feat-x\n"; got != want {
-				t.Errorf("stdout = %q, want %q", got, want)
-			}
-			if got := errOut.String(); got != "oops\n" {
-				t.Errorf("stderr = %q, want oops", got)
-			}
-		})
+	ctx, out, errOut := runCtx(env)
+	script := `echo "shell=$X_FROM_SHELL here=$X_ONLY_HERE number=$WISP_NUMBER name=$WISP_NAME"; echo oops >&2`
+	if err := RunContext(ctx, "teardown", []string{script}, nil, t.TempDir(), Env{Name: "feat-x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "shell=1 here= number= name=feat-x\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if got := errOut.String(); got != "oops\n" {
+		t.Errorf("stderr = %q, want oops", got)
 	}
 }
 

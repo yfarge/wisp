@@ -20,6 +20,7 @@ import (
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -119,7 +120,9 @@ func moveRecordsAs(st *sqlite.Store, cfg *config.Config, taskID task.ID, name st
 	if err != nil {
 		return err
 	}
-	records := migrateWorkflow(st, cfg).Activities["records"]
+	c := cfg.Sections()
+	records := migrate.Workflow(migrate.Deps{Store: st, Exe: process.Self(), Logf: hookLogf, Capturer: cliCapturer(st),
+		Config: migrate.Config{Task: c.Task, Worktree: c.Worktree, Repo: c.Repo, Session: c.Session, Agent: c.Agent}}).Activities["records"]
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err

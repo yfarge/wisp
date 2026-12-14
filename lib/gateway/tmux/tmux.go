@@ -551,16 +551,6 @@ func ShowMessage(text string) error {
 	return run("display-message", text)
 }
 
-// ShowMessageUntilKey shows text on a client ("" for the current one) until
-// a key is pressed, as display-message -d 0 does.
-func ShowMessageUntilKey(client, text string) error {
-	args := []string{"display-message"}
-	if client != "" {
-		args = append(args, "-c", client)
-	}
-	return run(append(args, "-d", "0", text)...)
-}
-
 // ListSessions prints format for every session.
 func ListSessions(format string) (string, error) {
 	return output("list-sessions", "-F", format)

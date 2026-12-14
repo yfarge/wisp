@@ -124,9 +124,8 @@ func unknown(format string, a ...any) (probe.Outcome, error) {
 }
 
 // teardown runs a repo's teardown commands in its worktree
-// (runs.Teardown): in wisp's own process group with its stdin when the
-// run is in the foreground (scripts.InForeground), else in a group of
-// their own. It checks every key the run needs first (mayRemove).
+// (runs.Teardown): in a process group of their own, with no terminal
+// input. It checks every key the run needs first (mayRemove).
 // Unchecked, so it is never tried again. What it did can't be undone: its
 // undo says so, and how to set the worktree up again.
 func teardown() activity.Def {

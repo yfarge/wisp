@@ -308,16 +308,16 @@ func TestAParkedRunWaits(t *testing.T) {
 	}
 }
 
-// A run of a workflow wispd doesn't run (the CLI's, until its command
-// moves to wispd) is left for the CLI, untouched, and a start that meets
-// it gets the interrupted holder, as before.
+// A run of a workflow wispd doesn't run (a newer build's, once an older
+// one is installed again) is left, untouched, and logged, and a start
+// that meets it gets the interrupted holder.
 func TestARunOfAWorkflowWispdDoesntRunIsLeft(t *testing.T) {
 	j := newJournal()
 	g := resumeRig(t, j)
 	key := qid.NewOf[qid.Task](time.Now())
 	id := store(t, g.st, storedRun{task: "feat-1", taskID: key.Qid(), by: user, state: run.Running, owner: gone,
 		pivot: 2, one: activity.Done, flow: "remove", version: 1})
-	// The CLI runs this one now: it isn't left, and isn't logged.
+	// A live process runs this one: it isn't left, and isn't logged.
 	running := store(t, g.st, storedRun{task: "feat-2", taskID: qid.NewOf[qid.Task](time.Now()).Qid(), by: user,
 		state: run.Running, owner: other, pivot: 2, one: activity.Done, flow: "remove", version: 1})
 	was := g.get(id)

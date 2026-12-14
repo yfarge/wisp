@@ -241,9 +241,9 @@ func scopeOf(logf func(string, ...any)) func(q sqlite.Tx, a actor.Actor) (actor.
 // goroutine. It returns once the run is stored, with Start's errors (a
 // *run.BusyError, a *run.ParkedError, a refusal). An interrupted run that
 // holds the task is resumed (resume), and the start is told the task is
-// busy, as with a run wispd executes already; one wispd doesn't run stays
-// interrupted, for the CLI. While ReleaseAll runs it starts nothing: a
-// conflict.
+// busy, as with a run wispd executes already; one wispd doesn't run, as a
+// newer build's, stays interrupted. While ReleaseAll runs it starts
+// nothing: a conflict.
 func (r *Runner) Start(ctx context.Context, b run.Begin, c Command) (run.ID, error) {
 	id, holder, err := r.start(ctx, b, c)
 	if holder != nil {
@@ -286,8 +286,9 @@ func (r *Runner) start(ctx context.Context, b run.Begin, c Command) (run.ID, *ex
 // locks the task id its own plan gave (add.Prepare): an interrupted
 // holder is resumed, as Start resumes one that holds its task, and the
 // start is told the task is busy once wispd's execution claims it; any
-// other holder is busy as it is. A holder wispd doesn't run stays
-// interrupted, for the CLI. While ReleaseAll runs it resumes nothing.
+// other holder is busy as it is. A holder wispd doesn't run, as a newer
+// build's, stays interrupted. wisp resume's meet (POST RunMeet) calls it
+// too. While ReleaseAll runs it resumes nothing.
 func (r *Runner) Meet(ctx context.Context, holder run.Run, c Command) error {
 	met := &run.BusyError{Holder: holder, Interrupted: run.Interrupted(holder, r.d.Alive)}
 	if !met.Interrupted {

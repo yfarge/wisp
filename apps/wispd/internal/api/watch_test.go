@@ -98,7 +98,7 @@ func TestWatchOfARunAnotherProcessRunsFollowsItToItsEnd(t *testing.T) {
 	}
 	defer st.Close()
 	records := activity.Def{Kind: activity.Local, Do: func(context.Context, activity.Call) (any, error) { return nil, nil }}
-	e := run.New(st, run.NewRegistry(run.Workflow{Name: "remove", Version: 2, Activities: map[string]activity.Def{"records": records}}),
+	e := run.New(st, run.NewRegistry(run.Workflow{Name: "remove", Version: 1, Activities: map[string]activity.Def{"records": records}}),
 		run.Options{Self: live, Alive: func(o run.Owner) (bool, error) { return o == live, nil }})
 	if _, err := e.Execute(actor.With(context.Background(), actor.Actor{Kind: actor.User}), qidtest.ID[qid.Run](3), nil); err != nil {
 		t.Fatal(err)

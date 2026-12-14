@@ -722,24 +722,6 @@ exit 1
 --- stdout
 --- stderr
 wisp: agents can't abandon a run: it leaves the work half done; ask the user
-=== usage _run
-$ wisp _run
-exit 1
---- stdout
---- stderr
-usage: wisp _run <run id> [--detached]
-=== refused: _run
-$ wisp _run x   [env: AI_AGENT=claude-code]
-exit 1
---- stdout
---- stderr
-wisp: agents can't run a workflow by its id: only wisp starts it, once it has checked the run; ask the user
-=== usage: _run's id
-$ wisp _run nosuch
-exit 1
---- stdout
---- stderr
-wisp: not a run id: nosuch
 === setup: start a run
 $ wisp setup P/backend   [env: HOME=$HOME/setuphome]
 exit 0

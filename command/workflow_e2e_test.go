@@ -22,7 +22,8 @@ func TestAnAgentCantResumeTheUsersRun(t *testing.T) {
 		t.Fatalf("wisp add T: %v\n%s", err, out)
 	}
 	agent := s.pane("T", "agent")
-	users := killedAtStep2(t, s)
+	users := s.path("one")
+	cutShortAtStep2(t, s, users)
 	id := s.query("SELECT display_id FROM workflow_run WHERE task = 'K'")
 	before := s.query("SELECT state, owner_pid, epoch, cancel FROM workflow_run WHERE task = 'K'")
 	for _, c := range []struct {
@@ -316,7 +317,8 @@ func TestWorkflowResumeFillsSecretsFromTheResumer(t *testing.T) {
 // it cancelled.
 func TestCancelOfAnInterruptedRunUndoesItInWispd(t *testing.T) {
 	s := newSandbox(t, "")
-	dir := killedAtStep2(t, s)
+	dir := s.path("one")
+	cutShortAtStep2(t, s, dir)
 	id := s.query("SELECT display_id FROM workflow_run WHERE task = 'K'")
 	runsInWispd(s)
 	out, code := s.start(nil, "workflow", "cancel", id).wait()

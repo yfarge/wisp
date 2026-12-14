@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-orchestration/rename"
 	"wisp/lib/domain-platform-workflow/activity"
@@ -209,7 +208,7 @@ func renameRecords(st *sqlite.Store, taskID task.ID, newName, newTaskName, oldFo
 	if err != nil {
 		return err
 	}
-	records := renameWorkflow(st, &config.Config{}).Activities["records"]
+	records := rename.Workflow(rename.Deps{Store: st, Logf: hookLogf}).Activities["records"]
 	tx, err := st.DB.Begin()
 	if err != nil {
 		return err

@@ -217,8 +217,13 @@ Each change needs the owner's answer (Question 4) and is pinned by a golden case
     - A move that fails no longer leaves an empty task folder behind (ledger 231). (`TestAFailedMoveLeavesNoEmptyTaskFolder`)
     - A check that fails before a run cut short whose stop failed partway undoes that run, as for one whose stop stopped the session (ledger 259). (`TestUndoableCountsAFailedStop`)
     - A session of the task's name with no tag is tagged by the run's stop, as its first check, so a run wispd resumes on its own meets it too; an agent mid-turn or waiting there is a conflict, the same message and exit code. (`TestAnUntaggedSessionOfTheTasksNameIsTaggedAndStopped`, `TestResumingAMigrateRunChecksForAgentsFirst`, `TestAMigrateRunsStopChecksForAgentsItself`)
-    - `wisp resume` of a task a migrate run holds no longer finishes that run itself: `<task> is being moved by migrate run <id>, which wispd finishes: wisp workflow show <id>`, a conflict, exit 1. (`TestAMigrateRunHoldingATaskIsWispds`)
-    - `_notify` and `_run` are gone; `exits.golden` loses `usage _run`, `refused: _run` and `usage: _run's id`.
+    - `wisp resume` (and `resume --all`) that meets an interrupted run holding the task has wispd finish it (POST `/v1/runs/{id}/meet`) and follows it, saying `wisp: finishing the <workflow> of <task> that was cut short (run <id>)` as before, in place of a `wisp _run` child; a migrate run included, so `<task> is being moved by migrate run <id>, which wispd finishes: wisp workflow show <id>` is gone (F14, 7b.31). (`TestResumeHasWispdFinishARunCutShortHoldingItsTask`, `TestAnInterruptedHolderIsFinishedInWispd`)
+    - An agent's `wisp resume` that meets an interrupted run another caller started no longer says `<task> has an unfinished <workflow> started by <caller>; ask the user`: wispd finishes it as its stored caller, as a start that meets it does (7b.24), when the agent may resume that task (`task/resume`). (`TestMeetResumesAnInterruptedRunAsItsCaller`)
+    - A run `wisp resume` finishes runs with the environment stored with it, not the resuming shell's. (`TestResumeHasWispdFinishARunCutShortHoldingItsTask`)
+    - A signal while `wisp resume` follows a run it met only stops it following, a quiet exit 1, and the run goes on in wispd; before, the terminal's Ctrl-C reached the `wisp _run` child and cancelled or parked the run. (`TestASignalStopsFollowingTheHolder`)
+    - A run an older build left, interrupted or handed off for its `wisp _run` and so released with no owner, is finished by wispd as it starts, or by the next start or `wisp resume` that meets it. (`TestARunAnOlderBuildLeftIsFinishedByWispdAsItStarts`, `TestAStartThatMeetsAnOlderBuildsRunHasWispdFinishIt`)
+    - `wisp workflow resume|cancel|abandon` of a run of a workflow no wisp command has (only a newer build could store one) is wispd's conflict, `wispd doesn't run <workflow> v<n>`, and the run stays as it is; before, the CLI parked it (`this build has no <workflow> v<n>`). (`TestResumeOfARunWispdDoesntRunIsAConflict`)
+    - `_notify` and `_run` are gone; `exits.golden` loses `usage _run`, `refused: _run` and `usage: _run's id`, and the policy loses `workflow/run`. `wisp _run` is an unknown command, exit 1. `runs.log` is never written.
     - `wisp explain` shows 7 days of history, not 90.
     - `wisp doctor` is new.
     - The setup window runs `wisp _setup <id> <task>/<repo>` in place of `wisp setup --run …` (Decision 36).
@@ -1291,7 +1296,7 @@ Tasks 7b.23–7b.25 build the runner and the client. Tasks 7b.26–7b.29 move on
 - Test: as named
 
 **Interfaces:**
-- `TestOnlyWispdOpensTheStore` walks the AST of every non-test file outside `apps/wispd`, `lib/gateway/sqlite` and `tools`, and fails on a call to `sqlite.Open`, `sqlite.OpenCurrent`, `openStore` or `quietStore` in a function not on its list. The list, in the test, names each remaining caller with the 7b-5 task that removes it: `RunResume` (7b.35), `RunSetup` (7b.36), `RunPrune` (7b.37), `RunSnapshot`, `RunWatchAgent`, `RunTmuxInit`, `RunPurge` (7b.38), `RunImport`, `RunDB`, `RunExplain` (7b.39). A caller on the list that no longer opens the store also fails it, so the list only shrinks.
+- `TestOnlyWispdOpensTheStore` walks the AST of every non-test file outside `apps/wispd`, `lib/gateway/sqlite` and `tools`, and fails on a call to `sqlite.Open`, `sqlite.OpenCurrent`, `openStore` or `quietStore` in a function not on its list. The list, in the test, names each remaining caller with the 7b-5 task that removes it, found transitively (F16): `RunResume`, `resumeAll` (7b.35), `RunSetup`, `rerun`, `runInWindow` (7b.36), `RunPrune` (7b.37), `RunSnapshot`, `RunWatchAgent` (7b.38), `RunImport`, `RunExplain`, `linkEveryTaskSkills` (7b.39). A caller on the list that no longer opens the store also fails it, so the list only shrinks.
 
 - [ ] **Step 1: Write the failing test** `TestOnlyWispdOpensTheStore`, and the `exits.golden` change.
 - [ ] **Step 2:** Run `go test . ./command -run 'OnlyWispd|Exits' -count=1`. Expected: FAIL.
@@ -1433,7 +1438,7 @@ On `b5fab06` only `command` imports the root `config` package (`git grep -ln '"w
 ### Task 7b.39: The last store openers; `wisp doctor` complete
 
 **Files:**
-- Modify: `command/import.go` (`POST /v1/import`), `command/status.go` (`RunExplain` reads `GET /v1/explain/{ref}`), `command/db.go` (Decision 2's restore through wispd, below), `command/store.go` (`openStore` and `quietStore` go; the legacy import runs in wispd's `compose.Open`), `main_store_test.go` (the list is empty)
+- Modify: `command/import.go` (`POST /v1/import`), `command/status.go` (`RunExplain` reads `GET /v1/explain/{ref}`), `command/task_skills.go` (`linkEveryTaskSkills`, which install-hooks calls, reads the tasks through wispd; F16), `command/db.go` (Decision 2's restore through wispd, below), `command/store.go` (`openStore` and `quietStore` go; the legacy import runs in wispd's `compose.Open`), `main_store_test.go` (the list is empty)
 - Modify: `apps/wispd/internal/api` (`import.go`, `explain.go`, `db.go`, `doctor.go`), `lib/wire/doctor.go` (`Consumers`, `Config`)
 - Test: `command/db_test.go`, `command/doctor_test.go`, `main_store_test.go`
 

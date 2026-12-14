@@ -161,7 +161,7 @@ func (r *Runner) claimFor(id run.ID, c Command, do func(e *run.Engine, x *execut
 }
 
 // runs is nil when wispd runs got's workflow under c's config, else the
-// conflict: a run of any other is the CLI's.
+// conflict: a run of any other, as a newer build's, is left as it is.
 func (r *Runner) runs(c Command, got run.Run) error {
 	if _, ok := r.d.Workflows(c.Config).Get(got.Workflow, got.Version); !ok {
 		return errs.New(errs.Conflict, "wispd doesn't run %s v%d", got.Workflow, got.Version)
