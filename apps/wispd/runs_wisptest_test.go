@@ -97,7 +97,7 @@ func TestATestRunRunsInWispdWithTheClientsEnvironment(t *testing.T) {
 		}
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "step1"))
-	if err != nil || string(b) != "caller=user task= secret= token=from-the-cli\n" {
+	if err != nil || string(b) != "caller=user task= secret= token=from-the-cli mark=\n" {
 		t.Errorf("step1 wrote %q (%v), want the user and the client's token", b, err)
 	}
 }

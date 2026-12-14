@@ -62,7 +62,7 @@ func TestAnInterruptedHolderIsFinishedInWispd(t *testing.T) {
 			t.Errorf("%s: said %q, want %q", workflow, stderr, want)
 		}
 		if f.meets != 1 || len(f.body.Env) == 0 {
-			t.Errorf("%s: %d meets, with env %v; want one, with this command's environment", workflow, f.meets, f.body.Env)
+			t.Errorf("%s: %d meets, with env %v; want one, with this command's environment, whose secret-named variables wispd fills in for the run's own caller", workflow, f.meets, f.body.Env)
 		}
 	}
 }
@@ -140,24 +140,49 @@ func TestASignalStopsFollowingTheHolder(t *testing.T) {
 	f := &fakeWispd{watch: func(int) ([]wire.RunUpdate, bool) { return nil, true }}
 	c := clientOf(t, f)
 	sigs := signals(t)
-	done := make(chan error, 1)
-	go func() {
-		done <- meetHolder(context.Background(), cutShort("archive"), func(context.Context) (*client.Client, error) { return c, nil })
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for w, _ := f.counts(); w == 0 && time.Now().Before(deadline); w, _ = f.counts() {
-		time.Sleep(10 * time.Millisecond)
-	}
-	sigs <- syscall.SIGTERM
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Error("meetHolder = nil, want the command stopped")
+	var err error
+	_, stderr := captured(t, func() {
+		done := make(chan error, 1)
+		go func() {
+			done <- meetHolder(context.Background(), cutShort("archive"), func(context.Context) (*client.Client, error) { return c, nil })
+		}()
+		deadline := time.Now().Add(5 * time.Second)
+		for w, _ := f.counts(); w == 0 && time.Now().Before(deadline); w, _ = f.counts() {
+			time.Sleep(10 * time.Millisecond)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a signal didn't stop it")
+		sigs <- syscall.SIGTERM
+		select {
+		case err = <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a signal didn't stop it")
+		}
+	})
+	var e *errs.Error
+	if !errors.As(err, &e) || !e.Quiet || errs.CodeOf(err) != errs.Internal {
+		t.Errorf("meetHolder = %#v, want a quiet internal error: exit 1, saying nothing more", err)
+	}
+	if want := "wisp: finishing the archive of T that was cut short (run rrrr1111)\n"; stderr != want {
+		t.Errorf("said %q, want only %q: nothing after the signal", stderr, want)
 	}
 	if _, cancels := f.counts(); cancels != 0 {
 		t.Errorf("%d cancels, want none: it only follows", cancels)
+	}
+}
+
+// A met run that waits its turn, as a migrate run waits for another's,
+// says what wispd answered (wisp: waiting for wisp migrate) before its
+// own lines.
+func TestAMetRunThatWaitsItsTurnSaysSo(t *testing.T) {
+	f := &fakeWispd{
+		meetLines: []wire.Line{{Text: "wisp: waiting for wisp migrate", Stream: wire.StreamErr}},
+		watch:     endedAs("completed", nil, wire.RunUpdate{Line: "wisp: moved T", Stream: wire.StreamErr}),
+		run:       func() wire.Run { return wire.Run{ID: started.ID, DisplayID: started.DisplayID, State: "completed"} },
+	}
+	_, stderr, err := meetWith(t, f, cutShort("migrate"))
+	if err != nil {
+		t.Errorf("meetHolder = %v, want nil", err)
+	}
+	if want := "wisp: finishing the migrate of T that was cut short (run rrrr1111)\nwisp: waiting for wisp migrate\nwisp: moved T\n"; stderr != want {
+		t.Errorf("said %q, want %q", stderr, want)
 	}
 }

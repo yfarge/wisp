@@ -287,8 +287,7 @@ func (r *Runner) start(ctx context.Context, b run.Begin, c Command) (run.ID, *ex
 // holder is resumed, as Start resumes one that holds its task, and the
 // start is told the task is busy once wispd's execution claims it; any
 // other holder is busy as it is. A holder wispd doesn't run, as a newer
-// build's, stays interrupted. wisp resume's meet (POST RunMeet) calls it
-// too. While ReleaseAll runs it resumes nothing.
+// build's, stays interrupted. While ReleaseAll runs it resumes nothing.
 func (r *Runner) Meet(ctx context.Context, holder run.Run, c Command) error {
 	met := &run.BusyError{Holder: holder, Interrupted: run.Interrupted(holder, r.d.Alive)}
 	if !met.Interrupted {
@@ -331,8 +330,8 @@ func (r *Runner) busy(ctx context.Context, h *execution, met error) error {
 // caller, its scope worked out again before each activity, with its
 // stored environment (resumeEnv): the run's row holds no secret-named
 // variable, and none is added. A parked run waits for you, and an
-// interrupted run of a workflow wispd doesn't run is logged and left for
-// the CLI. It returns once each has been
+// interrupted run of a workflow or version wispd doesn't run, as a newer
+// build's, is logged and left. It returns once each has been
 // claimed, with how many were; a run another process claimed first isn't
 // counted.
 func (r *Runner) ResumeUnfinished(ctx context.Context) (int, error) {
@@ -354,7 +353,7 @@ func (r *Runner) ResumeUnfinished(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return n, err
 		}
-		// Only one left interrupted: a live process (the CLI) runs the rest.
+		// Only one left interrupted: a live process runs the rest.
 		if _, ok := reg.Get(got.Workflow, got.Version); !ok && resumable(got) && run.Interrupted(got, r.d.Alive) {
 			r.d.Logf("wispd: leaving %s (%s of %s): this wispd doesn't run %s v%d", got.DisplayID, got.Workflow, got.Task,
 				got.Workflow, got.Version)

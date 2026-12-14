@@ -49,8 +49,10 @@ func meetTaskHolder(st *sqlite.Store, id task.ID) (*run.Run, error) {
 // and 14, F14): a parked h is a *run.ParkedError, and one whose owner
 // runs a *run.BusyError. An interrupted one wispd finishes (POST
 // RunMeet), as its stored caller, whoever asks, as wispd would as it
-// starts; this says so, and follows it to its end, a signal only
-// stopping it following. nil means h is finished: completed, or, cut
+// starts. This sends its environment and -v (runCommand): wispd takes the
+// run's secret-named variables from it only when this command's caller is
+// the run's own. It says so, and follows the run to its end, a signal
+// only stopping it following. nil means h is finished: completed, or, cut
 // short while it was undone, its undo ended it.
 func meetHolder(ctx context.Context, h run.Run, wispd func(context.Context) (*client.Client, error)) error {
 	switch {
@@ -74,6 +76,9 @@ func meetHolder(ctx context.Context, h run.Run, wispd func(context.Context) (*cl
 		fmt.Fprintf(os.Stderr, "wisp: finishing the undo of the %s of %s first (run %s)\n", h.Workflow, h.Task, h.DisplayID)
 	} else {
 		fmt.Fprintf(os.Stderr, "wisp: finishing the %s of %s that was cut short (run %s)\n", h.Workflow, h.Task, h.DisplayID)
+	}
+	for _, l := range s.Lines { // a run that waits its turn says so
+		printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, os.Stdout, os.Stderr)
 	}
 	stopped, werr := watchCommand(ctx, c, s, sigs, os.Stdout, os.Stderr)
 	if stopped {

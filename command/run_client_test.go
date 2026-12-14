@@ -37,9 +37,10 @@ type fakeWispd struct {
 	// run answers GET /v1/runs/{id}, when set.
 	run func() wire.Run
 	// meets counts POST /v1/runs/{id}/meet, which answers the run to
-	// follow, or refuse when set.
-	meets  int
-	refuse *wire.Error
+	// follow, with meetLines to say first, or refuse when set.
+	meets     int
+	meetLines []wire.Line
+	refuse    *wire.Error
 }
 
 const fakeStart = "/v1/test/start"
@@ -72,7 +73,7 @@ func (f *fakeWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(f.refuse)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(wire.Started{ID: started.ID, DisplayID: started.DisplayID, Following: true})
+		_ = json.NewEncoder(w).Encode(wire.Started{ID: started.ID, DisplayID: started.DisplayID, Following: true, Lines: f.meetLines})
 	case r.Method == http.MethodGet && r.URL.Path == wire.PathRun+started.ID && !r.URL.Query().Has("watch") && f.run != nil:
 		_ = json.NewEncoder(w).Encode(f.run())
 	case r.Method == http.MethodGet && r.URL.Query().Has("watch"):

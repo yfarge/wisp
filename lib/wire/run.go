@@ -146,8 +146,11 @@ type Line struct {
 //   - RunAbandon: the Run as it ends, failed, undoing nothing.
 //   - RunMeet, with a RunCommand: Started, Following. wisp resume met the
 //     run, cut short, holding the task it resumes: wispd resumes it as
-//     its stored caller, with its stored environment, as a start resumes
-//     the run that holds its task, and the client follows it.
+//     its stored caller, with its stored environment, and the client
+//     follows it. The run's secret-named variables come from the
+//     command's environment only when its caller is the run's own, as
+//     RunResume's do; another caller's are left out. Its -v is the
+//     run's, as RunResume's is.
 const (
 	RunResume  = "resume"
 	RunCancel  = "cancel"

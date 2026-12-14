@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"wisp/lib/common/probe"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-platform-workflow/activity"
@@ -370,5 +372,219 @@ func TestMeetOfARunAnotherProcessRunsIsBusy(t *testing.T) {
 	var we *wire.Error
 	if !errors.As(err, &we) || we.Code != string(errs.Conflict) || !strings.Contains(we.Message, "is busy") {
 		t.Errorf("meet of a live run = %v, want busy", err)
+	}
+}
+
+// sawEnv is what test/env saw, by task: the run's X_TOKEN, a secret's
+// name, and X_PLAIN, which a run stores.
+type sawEnv struct {
+	mu   sync.Mutex
+	runs map[string]string
+}
+
+func (s *sawEnv) of(task string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.runs[task]
+}
+
+// testEnv is test/env: one checked activity, one, which records the
+// X_TOKEN and X_PLAIN it runs with, by its Args (the run's task, as
+// cutShortOn stores it), in saw.
+func testEnv(saw *sawEnv) run.Workflow {
+	return run.Workflow{Name: "test/env", Version: 1, Activities: map[string]activity.Def{"one": {
+		Kind: activity.Checked,
+		Do: func(ctx context.Context, c activity.Call) (any, error) {
+			saw.mu.Lock()
+			defer saw.mu.Unlock()
+			saw.runs[string(c.Args)] = "token=" + stdio.Getenv(ctx, "X_TOKEN") + " plain=" + stdio.Getenv(ctx, "X_PLAIN")
+			return nil, nil
+		},
+		Probe: func(context.Context, activity.Call) (probe.Outcome, error) { return probe.NotHappened, nil },
+	}}}
+}
+
+// cutShortOn stores run n of workflow, cut short at its one activity, on
+// the task named, started by by, with X_PLAIN=stored as its environment.
+func cutShortOn(t *testing.T, st *sqlite.Store, n uint64, workflow, name string, by actor.Actor) {
+	t.Helper()
+	x, err := task.FindTask(st, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := runAt(n, run.Running, run.Owner{PID: 200, Started: "Sat Dec 12 08:00:00 2026"})
+	r.Workflow, r.TaskID, r.Task, r.Caller, r.Env = workflow, x.ID.Qid(), name, by, []string{"X_PLAIN=stored"}
+	r.Activities[0].Name, r.Activities[0].Kind, r.Activities[0].State = "one", activity.Checked, activity.Pending
+	r.Activities[0].Args = []byte(`"` + name + `"`)
+	if err := run.Insert(st.DB, r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// meetAndWatch posts the meet of run n as c, and watches it to its end.
+func meetAndWatch(t *testing.T, d daemon, c *client.Client, n uint64) {
+	t.Helper()
+	id := qidtest.ID[qid.Run](n)
+	var started wire.Started
+	if err := post(c, wire.RunAction(id.DisplayID(), wire.RunMeet), wire.RunCommand{Env: []string{"X_TOKEN=meeter", "X_PLAIN=meeter"}}, &started); err != nil {
+		t.Fatalf("meet of run %d: %v", n, err)
+	}
+	if !started.Following || started.ID != string(id.Qid()) {
+		t.Errorf("meet of run %d answered %+v, want it to follow", n, started)
+	}
+	if _, _, us := d.watch(t, started.ID); func() string { s, _ := lastOf(us); return s }() != "completed" {
+		t.Errorf("run %d's watch = %+v, want it completed", n, us)
+	}
+}
+
+// A meet fills the meeter's secret-named variables only when the meeter
+// is the run's stored caller, as wisp workflow resume does: the user's
+// own run, or an agent's of its own task. Another caller's meet runs the
+// run with its stored environment alone. Neither takes the meeter's
+// other variables.
+func TestMeetFillsSecretsOnlyForTheRunsOwnCaller(t *testing.T) {
+	saw := &sawEnv{runs: map[string]string{}}
+	var feat func(daemon) *client.Client
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testEnv(saw)} }, func(st *sqlite.Store) {
+		feat = agentOf(t, st, "feat-x", 7)
+		x, err := task.FindTask(st, "feat-x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasktest.MustMakeTask(t, st, "mine", filepath.Join(t.TempDir(), "mine"), now.Add(-time.Hour), x.ID)
+		tasktest.MustMakeTask(t, st, "users", filepath.Join(t.TempDir(), "users"), now.Add(-time.Hour), x.ID)
+		cutShortOn(t, st, 41, "test/env", "feat-x", actor.Actor{Kind: actor.User})
+		cutShortOn(t, st, 42, "test/env", "mine", actor.Actor{Kind: actor.Agent, Task: "feat-x", TaskID: string(x.ID)})
+		cutShortOn(t, st, 43, "test/env", "users", actor.Actor{Kind: actor.User})
+	})
+	meetAndWatch(t, d, d.client(d.home, "", ""), 41) // the user's own run
+	meetAndWatch(t, d, feat(d), 42)                  // the agent's own run, on its sub task
+	meetAndWatch(t, d, feat(d), 43)                  // the user's run, on the agent's sub task
+	for task, want := range map[string]string{
+		"feat-x": "token=meeter plain=stored",
+		"mine":   "token=meeter plain=stored",
+		"users":  "token= plain=stored",
+	} {
+		if got := saw.of(`"` + task + `"`); got != want {
+			t.Errorf("the run on %s saw %q, want %q", task, got, want)
+		}
+	}
+}
+
+// A run that ends as soon as wispd claims it is still followed: the meet
+// answers Following, never busy, however soon the run ends after wispd's
+// execution claims it. Each run here ends at once.
+func TestAMeetOfARunThatEndsAtOnceIsFollowed(t *testing.T) {
+	const runs = 40
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testOne()} }, func(st *sqlite.Store) {
+		for n := uint64(100); n < 100+runs; n++ {
+			r := runAt(n, run.Running, run.Owner{PID: 200, Started: "Sat Dec 12 08:00:00 2026"})
+			r.Workflow = "test/one"
+			r.Activities[0].Name, r.Activities[0].Kind, r.Activities[0].State = "one", activity.Checked, activity.Pending
+			if err := run.Insert(st.DB, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	for n := uint64(100); n < 100+runs; n++ {
+		id := qidtest.ID[qid.Run](n)
+		var started wire.Started
+		err := post(d.client(d.home, "", ""), wire.RunAction(id.DisplayID(), wire.RunMeet), wire.RunCommand{}, &started)
+		if err != nil || !started.Following {
+			t.Fatalf("meet of run %d = %+v, %v; want it followed", n, started, err)
+		}
+	}
+}
+
+// A meet of a parked run is its ParkedError, held: wisp resume says the
+// task is held by a parked run, and wispd leaves it.
+func TestMeetOfAParkedRunIsItsParkedError(t *testing.T) {
+	d := withOne(t, parkedOne(14, true, true))
+	id := qidtest.ID[qid.Run](14).DisplayID()
+	err := post(d.client(d.home, "", ""), wire.RunAction(id, wire.RunMeet), wire.RunCommand{}, nil)
+	var we *wire.Error
+	if !errors.As(err, &we) || we.Code != string(errs.Parked) {
+		t.Errorf("meet of a parked run = %v, want its parked error", err)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+id, &got); err != nil || got.State != "parked" {
+		t.Errorf("the run is %+v (%v), want it parked still", got, err)
+	}
+}
+
+// An agent may meet a run only on one of its sub tasks, as it may resume
+// only those (task/resume): a run on its own task is refused, and stays.
+func TestAnAgentsMeetOfARunOnItsOwnTaskIsRefused(t *testing.T) {
+	var who actor.Actor
+	var feat func(daemon) *client.Client
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testWho(&who)} }, func(st *sqlite.Store) {
+		feat = agentOf(t, st, "feat-x", 7)
+		cutShortOn(t, st, 44, "test/who", "feat-x", actor.Actor{Kind: actor.User})
+	})
+	id := qidtest.ID[qid.Run](44).DisplayID()
+	err := post(feat(d), wire.RunAction(id, wire.RunMeet), wire.RunCommand{}, nil)
+	var we *wire.Error
+	const refusal = "agents can't resume a task: it restarts every agent in the task; ask the user"
+	if !errors.As(err, &we) || we.Code != string(errs.RefusedForAgent) || we.Message != refusal {
+		t.Errorf("the agent's meet of a run on its own task = %v, want %q", err, refusal)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+id, &got); err != nil || got.State != "interrupted" {
+		t.Errorf("the run is %+v (%v), want it interrupted still", got, err)
+	}
+}
+
+// A meet of a run of a workflow or version wispd doesn't run, as a newer
+// build's after a rollback, says so, and wispd leaves it.
+func TestMeetOfARunWispdDoesntRunIsAConflict(t *testing.T) {
+	d := fixture(t, func(st *sqlite.Store) {
+		newer := runAt(1, run.Running, run.Owner{PID: 200, Started: "Sat Dec 12 08:00:00 2026"})
+		newer.Version = 2
+		if err := run.Insert(st.DB, newer); err != nil {
+			t.Fatal(err)
+		}
+	})
+	id := qidtest.ID[qid.Run](1).DisplayID()
+	err := post(d.client(d.home, "", ""), wire.RunAction(id, wire.RunMeet), wire.RunCommand{}, nil)
+	var we *wire.Error
+	if !errors.As(err, &we) || we.Code != string(errs.Conflict) || we.Message != "wispd doesn't run remove v2" {
+		t.Errorf("meet of a remove v2 run = %v, want the conflict", err)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+id, &got); err != nil || got.State != "interrupted" {
+		t.Errorf("the run is %+v (%v), want it interrupted still", got, err)
+	}
+}
+
+// testGated is test/gated: one checked activity, one, which ends only
+// once gate is closed.
+func testGated(gate chan struct{}) run.Workflow {
+	return run.Workflow{Name: "test/gated", Version: 1, Activities: map[string]activity.Def{"one": {
+		Kind:  activity.Checked,
+		Do:    func(context.Context, activity.Call) (any, error) { <-gate; return nil, nil },
+		Probe: func(context.Context, activity.Call) (probe.Outcome, error) { return probe.NotHappened, nil },
+	}}}
+}
+
+// A run the meet resumed is followed while it runs on: the run's end is
+// held until the meet has answered, and the watch then gives it.
+func TestAMeetIsAnsweredBeforeTheRunEnds(t *testing.T) {
+	gate := make(chan struct{})
+	d := fixtureWith(t, func(o *wispd.Options) { o.Workflows = []run.Workflow{testGated(gate)} }, func(st *sqlite.Store) {
+		cutShortOn(t, st, 45, "test/gated", "feat-x", actor.Actor{Kind: actor.User})
+	})
+	id := qidtest.ID[qid.Run](45)
+	var started wire.Started
+	if err := post(d.client(d.home, "", ""), wire.RunAction(id.DisplayID(), wire.RunMeet), wire.RunCommand{}, &started); err != nil || !started.Following {
+		close(gate)
+		t.Fatalf("meet = %+v, %v; want it followed", started, err)
+	}
+	var got wire.Run
+	if err := d.get(t, d.home, wire.PathRun+id.DisplayID(), &got); err != nil || !got.EndedAt.IsZero() || got.Activities[0].State != "started" {
+		t.Errorf("once the meet answered the run is %+v (%v), want it at one still", got, err)
+	}
+	close(gate)
+	if _, _, us := d.watch(t, started.ID); func() string { s, _ := lastOf(us); return s }() != "completed" {
+		t.Errorf("the watch = %+v, want the run completed", us)
 	}
 }

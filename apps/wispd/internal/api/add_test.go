@@ -102,7 +102,15 @@ func TestAnAddsGitReadsUseTheCallersEnvironment(t *testing.T) {
 func TestAnAddWithNothingToRunAnswersItsLines(t *testing.T) {
 	label := fmt.Sprintf("wisp-api-add-%d", os.Getpid())
 	t.Setenv("WISP_TMUX_SOCKET", label)
-	t.Cleanup(func() { _ = tmux.KillServer() })
+	dir := os.Getenv("TMUX_TMPDIR")
+	if dir == "" {
+		dir = "/tmp"
+	}
+	socket := filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), label)
+	t.Cleanup(func() {
+		_ = tmux.KillServer()
+		_ = os.Remove(socket) // tmux leaves its socket file behind
+	})
 	d := fixture(t)
 	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "feat-x", Window: "w", Dir: d.home, Format: "#{pane_id}"}); err != nil {
 		t.Fatal(err)

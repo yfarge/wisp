@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"io/fs"
 	"maps"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -40,7 +41,7 @@ type storeFunc struct {
 	pos        string
 	givesStore bool
 	opens      bool     // it names sqlite.Open or sqlite.OpenCurrent
-	names      []string // its package's functions and methods it names, as pkg.Name
+	names      []string // the functions and methods it names, its package's and wisp's others', as pkg.Name
 }
 
 // Only wispd opens the store (Decision 31), and the commands 7b-5 moves
@@ -64,7 +65,7 @@ func TestOnlyWispdOpensTheStore(t *testing.T) {
 		}
 		if d.IsDir() {
 			switch {
-			case path == "apps/wispd", path == "lib/gateway/sqlite", path == "tools", path == "prototype",
+			case path == "apps/wispd", path == "lib/gateway/sqlite", path == "tools",
 				d.Name() == "testdata", path != "." && strings.HasPrefix(d.Name(), "."):
 				return filepath.SkipDir
 			}
@@ -91,24 +92,7 @@ func TestOnlyWispdOpensTheStore(t *testing.T) {
 		readStoreFuncs(fset, pkg, files, funcs)
 	}
 
-	openers := map[string]bool{}
-	for changed := true; changed; {
-		changed = false
-		for name, f := range funcs {
-			if openers[name] || !f.givesStore {
-				continue
-			}
-			if f.opens || slices.ContainsFunc(f.names, func(n string) bool { return openers[n] }) {
-				openers[name], changed = true, true
-			}
-		}
-	}
-	callers := map[string]bool{}
-	for name, f := range funcs {
-		if !openers[name] && (f.opens || slices.ContainsFunc(f.names, func(n string) bool { return openers[n] })) {
-			callers[name] = true
-		}
-	}
+	openers, callers := storeOpeners(funcs)
 	for _, name := range slices.Sorted(maps.Keys(callers)) {
 		if _, ok := storeCallers[name]; !ok {
 			t.Errorf("%s (%s) opens the store: only wispd does (Decision 31)", name, funcs[name].pos)
@@ -124,9 +108,72 @@ func TestOnlyWispdOpensTheStore(t *testing.T) {
 	}
 }
 
+// An opener in one package is found from another that calls it: a
+// caller in package b of a's exported opener, and of b's own opener that
+// calls a's, opens the store as much as one in a.
+func TestStoreOpenersAreFoundAcrossPackages(t *testing.T) {
+	fset := token.NewFileSet()
+	parse := func(src string) *ast.File {
+		f, err := parser.ParseFile(fset, "x.go", src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	funcs := map[string]*storeFunc{}
+	readStoreFuncs(fset, "lib/a", []*ast.File{parse(`package a
+import "wisp/lib/gateway/sqlite"
+func Open() (*sqlite.Store, error) { return sqlite.Open("x") }
+`)}, funcs)
+	readStoreFuncs(fset, "command", []*ast.File{parse(`package command
+import (
+	db "wisp/lib/gateway/sqlite"
+	other "wisp/lib/a"
+)
+func viaA() { other.Open() }
+func mine() (*db.Store, error) { return other.Open() }
+func viaMine() { mine() }
+func none() { other.Close() }
+`)}, funcs)
+	openers, callers := storeOpeners(funcs)
+	if want := []string{"command.mine", "lib/a.Open"}; !slices.Equal(slices.Sorted(maps.Keys(openers)), want) {
+		t.Errorf("openers = %v, want %v", slices.Sorted(maps.Keys(openers)), want)
+	}
+	if want := []string{"command.viaA", "command.viaMine"}; !slices.Equal(slices.Sorted(maps.Keys(callers)), want) {
+		t.Errorf("callers = %v, want %v", slices.Sorted(maps.Keys(callers)), want)
+	}
+}
+
+// storeOpeners are, of funcs, the openers (functions that open the store,
+// or call an opener, and give it back) and the callers (any other that
+// opens the store or calls an opener).
+func storeOpeners(funcs map[string]*storeFunc) (openers, callers map[string]bool) {
+	openers = map[string]bool{}
+	for changed := true; changed; {
+		changed = false
+		for name, f := range funcs {
+			if openers[name] || !f.givesStore {
+				continue
+			}
+			if f.opens || slices.ContainsFunc(f.names, func(n string) bool { return openers[n] }) {
+				openers[name], changed = true, true
+			}
+		}
+	}
+	callers = map[string]bool{}
+	for name, f := range funcs {
+		if !openers[name] && (f.opens || slices.ContainsFunc(f.names, func(n string) bool { return openers[n] })) {
+			callers[name] = true
+		}
+	}
+	return openers, callers
+}
+
 // readStoreFuncs adds the functions and methods of one package's files
 // to funcs, keyed pkg.Name, pkg being its folder (main for wisp's own):
 // methods by their name alone, so a call through any receiver finds them.
+// A name of another of wisp's packages (x.Name, x imported as wisp/<dir>)
+// is <dir>.Name, so an opener in one package is found from another.
 func readStoreFuncs(fset *token.FileSet, pkg string, files []*ast.File, funcs map[string]*storeFunc) {
 	declared := map[string]bool{}
 	for _, f := range files {
@@ -138,13 +185,21 @@ func readStoreFuncs(fset *token.FileSet, pkg string, files []*ast.File, funcs ma
 	}
 	for _, f := range files {
 		sqliteName := ""
+		wispPkgs := map[string]string{} // by the name the file imports it as: its folder
 		for _, imp := range f.Imports {
-			if p, _ := strconv.Unquote(imp.Path.Value); p == "wisp/lib/gateway/sqlite" {
-				sqliteName = "sqlite"
-				if imp.Name != nil {
-					sqliteName = imp.Name.Name
-				}
+			p, _ := strconv.Unquote(imp.Path.Value)
+			dir, ok := strings.CutPrefix(p, "wisp/")
+			if !ok {
+				continue
 			}
+			as := path.Base(p)
+			if imp.Name != nil {
+				as = imp.Name.Name
+			}
+			if p == "wisp/lib/gateway/sqlite" {
+				sqliteName = as
+			}
+			wispPkgs[as] = dir
 		}
 		for _, d := range f.Decls {
 			fn, ok := d.(*ast.FuncDecl)
@@ -170,6 +225,10 @@ func readStoreFuncs(fset *token.FileSet, pkg string, files []*ast.File, funcs ma
 						if n.Sel.Name == "Open" || n.Sel.Name == "OpenCurrent" {
 							sf.opens = true
 						}
+						return false
+					}
+					if x, ok := n.X.(*ast.Ident); ok && wispPkgs[x.Name] != "" {
+						sf.names = append(sf.names, wispPkgs[x.Name]+"."+n.Sel.Name)
 						return false
 					}
 					if declared[n.Sel.Name] {

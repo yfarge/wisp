@@ -236,9 +236,16 @@ func stoppedOwner() run.Owner {
 	return run.Owner{PID: os.Getpid(), Started: "Thu Jan  1 00:00:00 1970"}
 }
 
+// olderBuilds is what storeSteps writes in the files of the steps it
+// stores done: no step of test/steps writes it, so a step done again
+// shows.
+const olderBuilds = "written by the older build\n"
+
 // storeSteps stores a test/steps run of the user's on lock key key, its
 // task id, named task, with step1 and step2 done and their files written
-// in dir, as owner left it, owner zero for none. It holds its lock.
+// in dir (olderBuilds), as owner left it, owner zero for none. Its
+// environment is the sandbox's with WISP_TEST_MARK=stored. It holds its
+// lock.
 func (s *sandbox) storeSteps(dir, key, task string, owner run.Owner) run.Run {
 	s.t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -248,7 +255,7 @@ func (s *sandbox) storeSteps(dir, key, task string, owner run.Owner) run.Run {
 	id := qid.NewOf[qid.Run](now)
 	r := run.Run{
 		ID: id, DisplayID: id.DisplayID(), Workflow: "test/steps", Version: 1, TaskID: qid.Qid(key), Task: task,
-		Caller: actor.Actor{Kind: actor.User}, Env: s.env, State: run.Running, Pivot: 3, Owner: owner, Epoch: 1,
+		Caller: actor.Actor{Kind: actor.User}, Env: append(slices.Clone(s.env), "WISP_TEST_MARK=stored"), State: run.Running, Pivot: 3, Owner: owner, Epoch: 1,
 		StartedAt: now, UpdatedAt: now,
 	}
 	for i, name := range steps {
@@ -260,7 +267,7 @@ func (s *sandbox) storeSteps(dir, key, task string, owner run.Owner) run.Run {
 		a := activity.Row{Seq: i + 1, Name: name, Kind: activity.Checked, Args: args, State: activity.Pending}
 		if i < 2 {
 			a.State, a.Attempts, a.StartedAt, a.FinishedAt = activity.Done, 1, now, now
-			if err := os.WriteFile(file, []byte("caller=user task= secret= token=\n"), 0o600); err != nil {
+			if err := os.WriteFile(file, []byte(olderBuilds), 0o600); err != nil {
 				s.t.Fatal(err)
 			}
 		}
@@ -300,10 +307,24 @@ func TestARunAnOlderBuildLeftIsFinishedByWispdAsItStarts(t *testing.T) {
 	}
 	s.restartWispd()
 	s.waitFor("the next wispd to finish the run", func() bool { return s.query("SELECT state FROM workflow_run") == "completed" })
+	finishedAsStored(t, dir)
+}
+
+// finishedAsStored fails unless the steps in dir were finished as
+// storeSteps stored their run: step1 and step2 as the older build left
+// them, not done again, and step3 and step4 written as the user, with
+// the run's stored environment.
+func finishedAsStored(t *testing.T, dir string) {
+	t.Helper()
 	got := stepFiles(dir)
-	for _, step := range steps {
-		if !strings.HasPrefix(got[step], "caller=user ") {
-			t.Errorf("%s holds %q, want it written as the user", step, got[step])
+	for _, step := range []string{"step1", "step2"} {
+		if got[step] != strings.TrimSuffix(olderBuilds, "\n") {
+			t.Errorf("%s holds %q, want it as the older build left it: done, so not done again", step, got[step])
+		}
+	}
+	for _, step := range []string{"step3", "step4"} {
+		if !strings.HasPrefix(got[step], "caller=user ") || !strings.HasSuffix(got[step], " mark=stored") {
+			t.Errorf("%s holds %q, want it written as the user with the run's stored WISP_TEST_MARK", step, got[step])
 		}
 	}
 }
@@ -329,7 +350,7 @@ func TestAStartThatMeetsAnOlderBuildsRunHasWispdFinishIt(t *testing.T) {
 	s.waitFor("wispd to finish the run", func() bool {
 		return s.query("SELECT state FROM workflow_run WHERE id = '"+string(r.ID)+"'") == "completed"
 	})
-	wantSteps(t, one, steps...)
+	finishedAsStored(t, one)
 	if out, code := s.start(nil, "_test-run", "K", s.path("two")).wait(); code != 0 {
 		t.Errorf("the start after it exited %d:\n%s", code, out)
 	}
@@ -337,8 +358,10 @@ func TestAStartThatMeetsAnOlderBuildsRunHasWispdFinishIt(t *testing.T) {
 }
 
 // wisp resume meets a run cut short that holds its task by having wispd
-// finish it, as its stored caller, with the environment it stored
-// (F14); it follows it to its end, then resumes the task.
+// finish it, as its stored caller, with the environment it stored (F14),
+// and, as the user resumes the user's own run, the user's secret-named
+// variables, as wisp workflow resume would; it follows it to its end,
+// then resumes the task.
 func TestResumeHasWispdFinishARunCutShortHoldingItsTask(t *testing.T) {
 	s := newSandbox(t, "")
 	s.repo("backend")
@@ -348,7 +371,7 @@ func TestResumeHasWispdFinishARunCutShortHoldingItsTask(t *testing.T) {
 	tid := s.query("SELECT id FROM task WHERE name = 'T'")
 	dir := s.path("one")
 	r := s.storeSteps(dir, tid, "T", stoppedOwner())
-	_, stderr, code := s.wispSplit("wisp resume T", s.home, []string{"WISP_TEST_TOKEN=the-resumer"}, "", "resume", "T", "--no-attach")
+	_, stderr, code := s.wispSplit("wisp resume T", s.home, []string{"WISP_TEST_TOKEN=the-resumer", "WISP_TEST_MARK=the-resumer"}, "", "resume", "T", "--no-attach")
 	if code != 0 {
 		t.Fatalf("wisp resume T exited %d:\n%s", code, stderr)
 	}
@@ -358,10 +381,10 @@ func TestResumeHasWispdFinishARunCutShortHoldingItsTask(t *testing.T) {
 	if got := s.query("SELECT state FROM workflow_run WHERE id = '" + string(r.ID) + "'"); got != "completed" {
 		t.Errorf("the run is %q, want completed", got)
 	}
-	got := stepFiles(dir)
-	for _, step := range []string{"step3", "step4"} {
-		if !strings.HasPrefix(got[step], "caller=user ") || !strings.HasSuffix(got[step], " token=") {
-			t.Errorf("%s holds %q, want it written by wispd as the user, with no token: the run's own environment", step, got[step])
+	finishedAsStored(t, dir)
+	for step, text := range stepFiles(dir) {
+		if (step == "step3" || step == "step4") && !strings.Contains(text, " token=the-resumer ") {
+			t.Errorf("%s holds %q, want the resumer's WISP_TEST_TOKEN: the user's own run", step, text)
 		}
 	}
 }

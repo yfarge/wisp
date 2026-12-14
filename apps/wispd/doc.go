@@ -128,10 +128,13 @@
 // watch. abandon ends a run past its pivot failed, undoing
 // nothing, and answers it as it ends. meet, checked as task/resume on the
 // run's task, is wisp resume's: it resumes an interrupted run that holds
-// the task, as its stored caller with its stored environment, whoever
-// asks, as a start that meets it does, and answers wire.Started with
-// Following, to watch; a parked run is its *run.ParkedError, and one
-// another process runs is busy. A run of a workflow or version wispd
+// the task as resume does, as its stored caller with its stored
+// environment, whoever asks, and answers wire.Started with Following, to
+// watch, once wispd's execution has claimed the run; the meeter's
+// secret-named variables are added only when it is the run's own caller
+// (the user of the user's run, an agent of a run an agent of its task
+// started); a parked run is its *run.ParkedError, and one another
+// process runs is busy. A run of a workflow or version wispd
 // doesn't run, as a newer build's once an older one is installed again,
 // is a conflict (wispd doesn't run <workflow> v<n>). Every workflow runs
 // in wispd: no wisp command runs one itself.
