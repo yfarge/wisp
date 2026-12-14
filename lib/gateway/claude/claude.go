@@ -30,6 +30,9 @@ type Input struct {
 	AgentType        string `json:"agent_type"`   // set in a subagent's hooks
 	NewCwd           string `json:"new_cwd"`      // CwdChanged
 	IsInterrupt      bool   `json:"is_interrupt"` // PostToolUseFailure: you pressed Esc
+	// ToolUseID names a tool call (PostToolUse, PostToolUseFailure), whose
+	// end wispd's calls in flight wait for.
+	ToolUseID string `json:"tool_use_id,omitempty"`
 }
 
 // ParseInput reads a hook's stdin. Empty input is fine.

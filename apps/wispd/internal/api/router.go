@@ -2,10 +2,12 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 
+	"wisp/apps/wispd/internal/caller"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-repo/permissions"
 	"wisp/lib/domain-task/task"
@@ -24,7 +26,12 @@ const maxRouterBytes = 32 << 20
 // router runs the hooks itself. A call outside any task is about no repo.
 //
 // It never decides who is calling: the router can't wait for ps and tmux
-// (F8). Neither the call nor its input is stored or logged.
+// (F8). A Bash call's PreToolUse and PostToolUse begin and end it in the
+// calls in flight of the agent open in the router's pane, before wispd
+// answers, so the call's command never runs unrecorded (Decision 37,
+// hooks.RouterCall): that reads the one pane the request names. Of the
+// call only what names it is stored (wire.RouterToolCall), and nothing is
+// logged.
 func (d Deps) router(w http.ResponseWriter, r *http.Request) {
 	var call wire.RouterCall
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRouterBytes)).Decode(&call); err != nil {
@@ -39,6 +46,17 @@ func (d Deps) router(w http.ResponseWriter, r *http.Request) {
 	if !permissions.MayTarget(call.Event, call.Input) || call.Cwd == "" {
 		write(w, ans, nil)
 		return
+	}
+	if d.Hooks != nil {
+		ev, _ := caller.FromContext(r.Context())
+		if err := d.Hooks.RouterCall(context.WithoutCancel(r.Context()), call.Event, call.Input, ev.TmuxPane, ev.TmuxSocket); err != nil {
+			if errs.CodeOf(err) != errs.Usage {
+				d.logf("router: recording a %s call in flight: %v", call.Event, err)
+				err = errs.New(errs.Internal, "recording the call in flight: %w", err)
+			}
+			d.reply(w, nil, err)
+			return
+		}
 	}
 	t, err := task.Current(d.Store.DB, call.Cwd)
 	if errors.Is(err, task.ErrNotInTask) {

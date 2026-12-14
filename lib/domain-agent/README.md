@@ -18,6 +18,7 @@ graph TD
   agent --> harness
   caller --> agent
   caller --> harness
+  caller --> turn
   config
   conversation --> agent
   conversation --> harness

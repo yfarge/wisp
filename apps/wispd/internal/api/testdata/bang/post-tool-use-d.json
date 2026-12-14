@@ -1,0 +1,1 @@
+{"session_id":"D","transcript_path":"","cwd":"/t/feat","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"a","stderr":"","interrupted":false},"tool_use_id":"toolu_01D","duration_ms":9}

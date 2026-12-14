@@ -107,3 +107,85 @@ func TestSpooledHooksApplyOnceAtStart(t *testing.T) {
 		}
 	}
 }
+
+// A Bash call that began while wispd was down is in flight once wispd
+// serves: the router spooled its PreToolUse, which wispd applies before
+// it listens (Decision 37, 7b-5 F16). The ask the router answered with is
+// no approval: the call counts as approved only once a PermissionRequest
+// for it comes.
+func TestSpooledPreToolUseIsAppliedBeforeWispdServes(t *testing.T) {
+	for _, prompted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no prompt", true: "a prompt"}[prompted], func(t *testing.T) {
+			p := clienttest.Paths(t)
+			featID, featPane := qidtest.ID[qid.Task](1), qidtest.ID[qid.Pane](1)
+			const socket = "/tmp/tmux-501/wisp-test"
+			st, err := sqlite.Open(p.DB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'feat', '/t/feat', ?)`, []any{string(featID), featID.DisplayID(), sqlite.Now()}},
+				{`INSERT INTO session (id, key, tmux_name) VALUES (?, ?, 'feat')`, []any{string(featID), string(featID)}},
+			} {
+				if _, err := st.DB.Exec(q.sql, q.args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := pane.Register(st, pane.Pane{ID: featPane, SessionID: featID.Qid(), TmuxPane: "%1", Window: "@1"}); err != nil {
+				t.Fatal(err)
+			}
+			id, err := agent.Start(st, featPane, featID.Qid(), "claude", agent.SourceStartup, "C")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			pre, err := wire.NewEnvelope(wire.HarnessRouter, "PreToolUse",
+				[]byte(`{"tool_name":"Bash","tool_use_id":"toolu_01A","session_id":"C","cwd":"/t/feat","tool_input":{"timeout":120000}}`), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			envs := []wire.HookEnvelope{pre}
+			if prompted {
+				pr, err := wire.NewEnvelope("claude", "PermissionRequest", []byte(`{"session_id":"C","cwd":"/t/feat","tool_name":"Bash"}`), now.Add(time.Millisecond))
+				if err != nil {
+					t.Fatal(err)
+				}
+				envs = append(envs, pr)
+			}
+			s := openSpool(t, p)
+			for _, e := range envs {
+				e.Pane, e.TmuxSocket, e.WsPane = "%1", socket, string(featPane)
+				if err := s.Put(e); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			opts := options(t, p)
+			opts.PaneInfo = func(target string) (tmux.Pane, error) {
+				return tmux.Pane{ID: "%1", Window: "@1", Session: "feat", WsPane: string(featPane), WsSession: string(featID), Socket: socket}, nil
+			}
+			var got turn.InFlight
+			opts.Ready = func() {
+				st, err := sqlite.OpenCurrent(p.DB)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer st.Close()
+				if got, err = turn.CallsInFlight(st.DB, string(id), time.Now()); err != nil {
+					t.Error(err)
+				}
+			}
+			start(t, opts)
+			if want := (turn.InFlight{Seen: true, Calls: 1, Approved: prompted}); got != want {
+				t.Errorf("when wispd served, the agent's calls in flight = %+v, want %+v", got, want)
+			}
+		})
+	}
+}

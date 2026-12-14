@@ -12,6 +12,7 @@ import (
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/caller"
+	"wisp/lib/domain-agent/turn"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/tmux"
 )
@@ -393,5 +394,119 @@ func TestACallerThatHasGoneIsAnAgentWithNoTask(t *testing.T) {
 	e.Self, e.TmuxPane, e.TmuxSocket = 999, "%1", socket
 	if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, noTask) {
 		t.Errorf("Decide = %+v, want %+v", got, noTask)
+	}
+}
+
+// withCalls is l with agentA's calls in flight as f, and every other
+// agent's as none seen.
+func withCalls(l caller.Lookups, f turn.InFlight) caller.Lookups {
+	l.CallsInFlight = func(agentID string) (turn.InFlight, error) {
+		if agentID == string(agentA) {
+			return f, nil
+		}
+		return turn.InFlight{Approved: true}, nil
+	}
+	return l
+}
+
+// bang is a command you type with ! in Claude in pane A: the shell Claude
+// runs it in, under Claude.
+var bang = chain(100, "-zsh", "claude", "/bin/zsh -c wisp title x", "wisp title x")
+
+// Decision 37 (7b-5 F16): a caller in an agent's process tree is you when
+// wispd has seen that agent's Bash calls, none is a background job's, and
+// every call in flight had a permission prompt: none in flight counts.
+// Then it is you in the agent's pane and task.
+func TestABangCommandIsTheUsers(t *testing.T) {
+	l := withCalls(lookups([32]byte{}), turn.InFlight{Seen: true, Approved: true})
+	if got := decide(t, evidence(bang), l); !reflect.DeepEqual(got, userInA) {
+		t.Errorf("a ! command with no Bash call in flight = %+v, want %+v", got, userInA)
+	}
+}
+
+// A Bash call in flight that had no prompt is the agent's: wisp can't
+// tell its commands from yours.
+func TestAToolCallIsTheAgents(t *testing.T) {
+	l := withCalls(lookups([32]byte{}), turn.InFlight{Seen: true, Calls: 1})
+	if got := decide(t, evidence(bang), l); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("a caller beside a call in flight = %+v, want %+v", got, agentInA)
+	}
+}
+
+// A call you approved at a permission prompt is yours.
+func TestAnApprovedToolCallIsTheUsers(t *testing.T) {
+	l := withCalls(lookups([32]byte{}), turn.InFlight{Seen: true, Calls: 1, Approved: true})
+	if got := decide(t, evidence(bang), l); !reflect.DeepEqual(got, userInA) {
+		t.Errorf("a caller beside an approved call = %+v, want %+v", got, userInA)
+	}
+}
+
+// One unapproved call beside approved ones keeps the agent: every call in
+// flight must have been approved.
+func TestAnUnapprovedParallelCallKeepsTheAgent(t *testing.T) {
+	l := withCalls(lookups([32]byte{}), turn.InFlight{Seen: true, Calls: 2})
+	if got := decide(t, evidence(bang), l); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("a caller beside an unapproved parallel call = %+v, want %+v", got, agentInA)
+	}
+}
+
+// A conversation that started a background Bash job stays the agent's,
+// whatever else is in flight: the job runs on after its call.
+func TestABackgroundCallKeepsTheConversationTheAgents(t *testing.T) {
+	l := withCalls(lookups([32]byte{}), turn.InFlight{Seen: true, Approved: true, Background: true})
+	if got := decide(t, evidence(bang), l); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("a caller in a conversation with a background job = %+v, want %+v", got, agentInA)
+	}
+}
+
+// An agent whose Bash calls wispd never saw (its folder loads no router,
+// or it hasn't run one yet) stays the agent: no call in flight says
+// nothing then.
+func TestAConversationWispdNeverHeardIsTheAgents(t *testing.T) {
+	l := withCalls(lookups([32]byte{}), turn.InFlight{Approved: true})
+	if got := decide(t, evidence(bang), l); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("a caller of an agent wispd never heard = %+v, want %+v", got, agentInA)
+	}
+}
+
+// A ! command's shell holds the agent's token, which Claude's children
+// inherit: the rule runs after the token too, and still reads neither ps
+// nor tmux.
+func TestABangCommandWithTheTokenIsTheUsers(t *testing.T) {
+	tok, hash, err := caller.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := caller.Evidence{
+		Token: caller.ClaimOf(tok),
+		Procs: notRead[[]snapshot.Proc](t, "the process table"),
+		Panes: notRead[[]tmux.Pane](t, "tmux's panes"),
+	}
+	if got := decide(t, e, withCalls(lookups(hash), turn.InFlight{Seen: true, Approved: true})); !reflect.DeepEqual(got, userInA) {
+		t.Errorf("a ! command with the token = %+v, want %+v", got, userInA)
+	}
+	if got := decide(t, e, withCalls(lookups(hash), turn.InFlight{Seen: true, Calls: 1})); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("the token beside a call in flight = %+v, want %+v", got, agentInA)
+	}
+}
+
+// Every signal only restricts: calls in flight that can't be read keep
+// the agent, and say why; so does a decider with no calls to read (the
+// CLI's), and AI_AGENT with no harness between the caller and its pane,
+// which isn't in the agent's tree.
+func TestCallsInFlightOnlyEverMakeTheUser(t *testing.T) {
+	l := lookups([32]byte{})
+	l.CallsInFlight = func(string) (turn.InFlight, error) { return turn.InFlight{}, errors.New("database is locked") }
+	got, err := caller.Decide(evidence(bang), l)
+	if !reflect.DeepEqual(got, agentInA) || err == nil || !strings.Contains(err.Error(), "database is locked") {
+		t.Errorf("with calls that can't be read, Decide = %+v, %v; want %+v and the error", got, err, agentInA)
+	}
+	if got := decide(t, evidence(bang), lookups([32]byte{})); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("with no calls to read, Decide = %+v, want %+v", got, agentInA)
+	}
+	e := evidence(chain(100, "-zsh", "wisp title x"))
+	e.AIAgent = true
+	if got := decide(t, e, withCalls(lookups([32]byte{}), turn.InFlight{Seen: true, Approved: true})); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("AI_AGENT outside a harness = %+v, want %+v", got, agentInA)
 	}
 }

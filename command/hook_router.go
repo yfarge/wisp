@@ -179,13 +179,18 @@ func callError(kind string, input []byte) string {
 }
 
 // routerInput is what _hook sends wispd of a call: its tool_name,
-// tool_input and cwd, the fields wispd decides by, never the rest of
-// Claude's input (F15). Its error holds none of the call.
+// tool_input and cwd, the fields wispd decides by, and its conversation,
+// tool_use_id and subagent, which name it for the calls in flight
+// (wire.RouterToolCall, Decision 37); never the rest of Claude's input
+// (F15). Its error holds none of the call.
 func routerInput(input []byte) (json.RawMessage, error) {
 	var in struct {
-		Tool  string          `json:"tool_name"`
-		Input json.RawMessage `json:"tool_input,omitempty"`
-		Cwd   string          `json:"cwd"`
+		Tool      string          `json:"tool_name"`
+		Input     json.RawMessage `json:"tool_input,omitempty"`
+		Cwd       string          `json:"cwd"`
+		SessionID string          `json:"session_id,omitempty"`
+		ToolUseID string          `json:"tool_use_id,omitempty"`
+		AgentID   string          `json:"agent_id,omitempty"`
 	}
 	if json.Unmarshal(input, &in) != nil {
 		return nil, errors.New("reading the call")
@@ -207,22 +212,34 @@ func routerAnswer(a wire.RouterAnswer) taskhook.Answer {
 }
 
 // missed answers a call wispd missed, and logs why, without the call's
-// input. PreToolUse asks you and kicks launchd; PostToolUse spools the
-// call, with only the fields that name it, for wispd to apply when it
-// starts (and kicks). Neither runs a repo hook.
+// input. PreToolUse asks you and kicks launchd; PostToolUse runs no repo
+// hook. PostToolUse, and a Bash call's PreToolUse, spool the call, with
+// only the fields that name it (and of a PreToolUse how long it may run),
+// for wispd to apply before it serves, and kick: wispd's calls in flight
+// need them (Decision 37). The ask is no approval: a spooled call counts
+// as approved only once a PermissionRequest for it comes.
 func (d hookRouterDeps) missed(hookEvent string, input []byte, stdout io.Writer, why error) {
-	if hookEvent != "PostToolUse" {
+	var payload any
+	if hookEvent == "PostToolUse" {
+		logHook(fmt.Sprintf("%s: wispd didn't answer (%v); spooled the call and ran no repo hook", hookEvent, why), "")
+		var call wire.RouterPostToolUse
+		_ = json.Unmarshal(input, &call) // input is JSON: what doesn't fit is left out
+		payload = call
+	} else {
 		_, _ = io.WriteString(stdout, routerAsk)
-		logHook(fmt.Sprintf("%s: wispd didn't answer (%v); asked you", hookEvent, why), "")
-		if d.reach.paths.Spool != "" {
-			kickQuietly(d.reach.paths, d.reach.kick, d.reach.now())
+		var call wire.RouterToolCall
+		_ = json.Unmarshal(input, &call) // input is JSON: what doesn't fit is left out
+		if call.ToolName != "Bash" {
+			logHook(fmt.Sprintf("%s: wispd didn't answer (%v); asked you", hookEvent, why), "")
+			if d.reach.paths.Spool != "" {
+				kickQuietly(d.reach.paths, d.reach.kick, d.reach.now())
+			}
+			return
 		}
-		return
+		logHook(fmt.Sprintf("%s: wispd didn't answer (%v); asked you and spooled the call", hookEvent, why), "")
+		payload = call
 	}
-	logHook(fmt.Sprintf("%s: wispd didn't answer (%v); spooled the call and ran no repo hook", hookEvent, why), "")
-	var call wire.RouterPostToolUse
-	_ = json.Unmarshal(input, &call) // input is JSON: what doesn't fit is left out
-	env, err := d.envelope(hookEvent, call)
+	env, err := d.envelope(hookEvent, payload)
 	if err != nil {
 		logErr("spooling "+hookEvent, err)
 		return

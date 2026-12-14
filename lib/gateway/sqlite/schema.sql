@@ -137,6 +137,7 @@ CREATE TABLE tool_call (
   until       TEXT,
   approved    INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
   background  INTEGER NOT NULL DEFAULT 0 CHECK (background IN (0, 1)),
+  subagent    INTEGER NOT NULL DEFAULT 0 CHECK (subagent IN (0, 1)),
   PRIMARY KEY (agent_id, tool_use_id));
 
 CREATE TABLE workflow_activity (

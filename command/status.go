@@ -188,6 +188,17 @@ func RunHook(args []string) error {
 	return runHook(args[1], os.Stdin, defaultHookReach, tmux.ReadPane)
 }
 
+// hookPosts reports whether wisp hook gives wispd a Claude hook: one that
+// changes the pane's status, records its resume command, or ends a tool
+// call in flight (an interrupted call's PostToolUseFailure, which changes
+// no status).
+func hookPosts(event string, in claude.Input) bool {
+	if status.Map(event, in).Kind != status.KindIgnore || event == "SessionStart" || event == "CwdChanged" {
+		return true
+	}
+	return event == "PostToolUseFailure" && in.ToolUseID != ""
+}
+
 // runHook is RunHook for event, its input on stdin, reaching wispd
 // through reach and reading its tmux pane with read.
 func runHook(event string, stdin io.Reader, reach func() (hookReach, error), read func(target string) (tmux.Pane, error)) error {
@@ -207,8 +218,7 @@ func runHook(event string, stdin io.Reader, reach func() (hookReach, error), rea
 		return nil
 	}
 	act := status.Map(event, in)
-	resume := event == "SessionStart" || event == "CwdChanged"
-	if act.Kind == status.KindIgnore && !resume {
+	if !hookPosts(event, in) {
 		return nil
 	}
 	// A `claude -p` run in the pane, started by its agent or a script, has

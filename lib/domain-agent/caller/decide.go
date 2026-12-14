@@ -8,6 +8,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/harness"
+	"wisp/lib/domain-agent/turn"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/tmux"
 )
@@ -29,10 +30,15 @@ type Evidence struct {
 // Lookups are the store reads Decide needs; wispd and the CLI pass the
 // same ones. PaneOf reads a tmux pane's @ws_pane and @ws_session tags as
 // the pane's id and its task's id and name: "" for each it can't name.
+//
+// CallsInFlight reads an agent's Bash calls in flight (turn.CallsInFlight).
+// With none to read (nil), as in the CLI, a caller in an agent's tree is
+// the agent.
 type Lookups struct {
 	AgentByID       func(id agent.ID) (agent.Agent, bool, error)
 	OpenAgentInPane func(paneID string) (agent.ID, bool, error)
 	PaneOf          func(tmuxPane, wsPane, wsSession string) (paneID, taskID, taskName string, err error)
+	CallsInFlight   func(agentID string) (turn.InFlight, error)
 }
 
 // Decide is who is calling: you, or an agent and which one. It returns
@@ -51,6 +57,14 @@ type Lookups struct {
 //     a client is alive mid-request.
 //   - Anyone else is you, with the task and pane of TmuxPane's tags when
 //     TmuxPane is a pane of the server Panes lists.
+//   - A caller in an agent's tree, the agent named by its token or by the
+//     harness between it and its pane, is you, in the agent's pane and
+//     task, when it is a command you typed with ! (Decision 37, F16):
+//     wispd has seen the agent's Bash calls (InFlight.Seen), none ran in
+//     the background, and every call in flight had a permission prompt,
+//     none in flight counting. That rule comes last, after the token and
+//     after the pane, and only a call it can read makes you: AI_AGENT
+//     with no harness on the way keeps the agent.
 //
 // When a read fails, Decide still returns the caller as it decided it
 // without that read, and an error saying what failed. A process table
@@ -60,7 +74,8 @@ type Lookups struct {
 // and AI_AGENT need neither read, so they still make an agent.
 func Decide(e Evidence, l Lookups) (actor.Actor, error) {
 	if e.Token.Sent {
-		return byToken(e.Token, l)
+		a, err := byToken(e.Token, l)
+		return yours(a, err, l)
 	}
 	panes, err := e.Panes()
 	if errors.Is(err, tmux.ErrNoServer) {
@@ -80,7 +95,10 @@ func Decide(e Evidence, l Lookups) (actor.Actor, error) {
 			return a, err
 		}
 		a, lookErr := inPane(a, *own, l)
-		return a, errors.Join(err, lookErr)
+		if !harnessed {
+			return a, errors.Join(err, lookErr) // no harness on the way: not in the agent's tree
+		}
+		return yours(a, errors.Join(err, lookErr), l)
 	}
 	a := actor.Actor{Kind: actor.User}
 	if hint := hinted(e, panes); hint != nil {
@@ -119,6 +137,24 @@ func byToken(claim TokenClaim, l Lookups) (actor.Actor, error) {
 		err = fmt.Errorf("reading the token's agent's pane: %w", err)
 	}
 	return a, err
+}
+
+// yours is a, an agent Decide found, or you when the caller is a command
+// you typed with ! in the agent's harness: the agent's calls in flight
+// say so (see Decide). Anything it can't read keeps the agent, with the
+// error added to err.
+func yours(a actor.Actor, err error, l Lookups) (actor.Actor, error) {
+	if a.Kind != actor.Agent || a.AgentID == "" || l.CallsInFlight == nil {
+		return a, err
+	}
+	f, callsErr := l.CallsInFlight(a.AgentID)
+	if callsErr != nil {
+		return a, errors.Join(err, fmt.Errorf("reading the agent's calls in flight: %w", callsErr))
+	}
+	if !f.Seen || f.Background || (f.Calls > 0 && !f.Approved) {
+		return a, err
+	}
+	return actor.Actor{Kind: actor.User, Task: a.Task, TaskID: a.TaskID, Pane: a.Pane}, err
 }
 
 // errGone is ownPane's when the process table doesn't list the caller:

@@ -14,6 +14,14 @@ A caller is an agent when any of three things is true:
 
 `CLAUDECODE` alone is not evidence: it is you.
 
+A command you type with `!` in Claude runs under Claude, as the agent's own commands do, and inherits `WISP_AGENT` and `AI_AGENT`, but fires no hook (Decision 37). So last, after the token and after the pane, a caller in an agent's tree (named by its token, or with a harness between it and its pane) is you, in the agent's pane and task, when the agent's calls in flight (`Lookups.CallsInFlight`, `turn.CallsInFlight`) say all of:
+
+- wispd has seen a Bash `PreToolUse` from the agent since its Claude last started or resumed a conversation (`Seen`);
+- no background Bash call ran (`Background`);
+- every call in flight had a permission prompt (`Approved`); none in flight counts.
+
+Otherwise it stays the agent, as it does when the calls can't be read, when there are none to read (the CLI's own checks), and for `AI_AGENT` with no harness on the way. So a `!` command is still the agent's before the conversation's first Bash call, in a Claude not started in a task folder (no router), beside an unapproved call, and in a session that started before the router sent its calls.
+
 A caller the process table doesn't list has gone before it was decided: its connection outlived it. With panes listed, so the table is read, it is an agent with no task. That only restricts: a client is alive mid-request.
 
 Anyone else is you, in the pane the `TmuxPane` hint names when that pane is on the hint's tmux server (`TmuxSocket`). An agent's pane is the one found from its processes, never the hint. The CLI and wispd's edge give no hint without `$TMUX`: a `$TMUX_PANE` outside tmux is a stale copy.

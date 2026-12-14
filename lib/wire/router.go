@@ -7,8 +7,10 @@ import "encoding/json"
 const PathRouter = "/v1/router"
 
 // RouterCall is a tool call the router asks wispd about. Input is the
-// call's tool_name, tool_input and cwd, the fields wispd decides by, never
-// Claude's raw hook input; wispd neither stores nor logs it.
+// call's tool_name, tool_input and cwd, the fields wispd decides by, and
+// the fields of RouterToolCall, which name the call for the calls in
+// flight (Decision 37); never Claude's raw hook input. wispd neither logs
+// it nor stores more of it than a RouterToolCall.
 type RouterCall struct {
 	Event string          `json:"event"` // PreToolUse | PostToolUse
 	Cwd   string          `json:"cwd"`
@@ -58,8 +60,9 @@ type RouterAnswer struct {
 
 // HarnessRouter is the harness of the router's own envelopes, posted to
 // POST /v1/hooks/router and spooled as any hook's: its blocks, its own
-// failures, and a PostToolUse wispd didn't answer (Event "PostToolUse",
-// payload RouterPostToolUse).
+// failures, and a PreToolUse or PostToolUse wispd didn't answer (Event
+// "PreToolUse", payload RouterToolCall; "PostToolUse", payload
+// RouterPostToolUse).
 const HarnessRouter = "router"
 
 // The router's events besides PostToolUse.
@@ -91,6 +94,30 @@ type RouterFailed struct {
 	Event string `json:"event"`
 	Error string `json:"error"`
 	Cwd   string `json:"cwd,omitempty"`
+}
+
+// RouterToolCall is what names a tool call for wispd's calls in flight,
+// which tell a command you typed with ! from the agent's (Decision 37,
+// 7b-5 F16): its conversation, its tool_use_id, the subagent that made it
+// (Claude's agent_id, "" for the conversation's own), and of its
+// tool_input only how long it may run (timeout, in milliseconds) and
+// whether it runs in the background, each as Claude sent it. The router
+// sends these fields in a RouterCall's Input, beside the rest, and a
+// PreToolUse it spools when wispd misses it keeps only them: never the
+// command.
+type RouterToolCall struct {
+	ToolName  string          `json:"tool_name"`
+	ToolUseID string          `json:"tool_use_id,omitempty"`
+	SessionID string          `json:"session_id,omitempty"`
+	AgentID   string          `json:"agent_id,omitempty"`
+	Cwd       string          `json:"cwd,omitempty"`
+	ToolInput RouterToolInput `json:"tool_input"`
+}
+
+// RouterToolInput is what a RouterToolCall keeps of the call's tool_input.
+type RouterToolInput struct {
+	Timeout    json.RawMessage `json:"timeout,omitempty"`
+	Background json.RawMessage `json:"run_in_background,omitempty"`
 }
 
 // RouterPostToolUse is what a spooled PostToolUse keeps of the call: the

@@ -111,8 +111,14 @@
 // from a clock ahead of wispd's as of now. Neither path logs a token. The
 // hook router's envelopes (harness router) are its blocks and its own
 // failures, which wispd records as hook_blocked and router_error by the
-// agent open in the router's pane, and a PostToolUse wispd didn't answer,
-// which records nothing.
+// agent open in the router's pane, and a Bash PreToolUse or PostToolUse
+// wispd didn't answer, which begins or ends a call in flight of that agent
+// (Decision 37). POST /v1/router begins and ends a posted Bash call the
+// same way, before it answers, reading the one tmux pane the request
+// names. The edge's caller.Decide reads an agent's calls in flight: a
+// wisp command in the agent's tree is yours when wispd has seen the
+// agent's Bash calls, none ran in the background, and every call in
+// flight had a permission prompt (a command you typed with ! in Claude).
 //
 // It executes workflow runs (internal/runner). A run starts as the
 // request's caller, with the request's environment less

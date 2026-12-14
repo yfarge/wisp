@@ -3,9 +3,10 @@
 // once each, through domain-status/report. Claude's hooks, wisp's own
 // pane commands (harness wisp) and the hook router's envelopes (harness
 // router: its blocks, recorded as hook_blocked, and its own failures, as
-// router_error) are hooks alike. A router's PostToolUse, spooled when
-// wispd didn't answer it, records nothing: it only takes its place in the
-// inbox. It holds no hook logic of its own.
+// router_error) are hooks alike. A router's PreToolUse or PostToolUse,
+// spooled when wispd didn't answer it, begins or ends a Bash call in
+// flight (report.ApplyToolCall), as one posted to POST /v1/router does
+// (RouterCall). It holds no hook logic of its own.
 package hooks
 
 import (
@@ -223,14 +224,23 @@ type applyFunc func(tx *sql.Tx, p tmux.Pane) (wire.HookAnswer, report.Result, er
 // of the router's events (report.ApplyRouter).
 func (d Deps) applier(env wire.HookEnvelope, req *Request) (applyFunc, error) {
 	if env.Harness == wire.HarnessRouter {
-		h, record, err := routerHook(env)
+		if env.Event == "PreToolUse" || env.Event == "PostToolUse" {
+			c, ok, err := toolCallOf(env.Event, env.Payload, env.At)
+			if err != nil {
+				return nil, errs.New(errs.Usage, "reading the router's spooled call: %v", err)
+			}
+			return func(tx *sql.Tx, p tmux.Pane) (wire.HookAnswer, report.Result, error) {
+				if !ok {
+					return wire.HookAnswer{}, report.Result{}, nil
+				}
+				return wire.HookAnswer{}, report.Result{}, report.ApplyToolCall(tx, p, c)
+			}, nil
+		}
+		h, err := routerHook(env)
 		if err != nil {
 			return nil, err
 		}
 		return func(tx *sql.Tx, p tmux.Pane) (wire.HookAnswer, report.Result, error) {
-			if !record {
-				return wire.HookAnswer{}, report.Result{}, nil
-			}
 			return wire.HookAnswer{}, report.Result{}, report.ApplyRouter(tx, p, h)
 		}, nil
 	}
@@ -327,34 +337,30 @@ func paneHook(env wire.HookEnvelope) (report.PaneHook, error) {
 	return h, nil
 }
 
-// routerHook reads one of the router's envelopes. record is false for a
-// spooled PostToolUse, which records nothing yet: it only keeps the call's
-// place (a later stage reads calls in flight).
-func routerHook(env wire.HookEnvelope) (h report.RouterHook, record bool, err error) {
+// routerHook reads one of the router's blocks or failures.
+func routerHook(env wire.HookEnvelope) (h report.RouterHook, err error) {
 	switch env.Event {
-	case "PostToolUse":
-		return h, false, nil
 	case wire.EventRouterBlocked:
 		var in wire.RouterBlocked
 		if err := json.Unmarshal(env.Payload, &in); err != nil {
-			return h, false, errs.New(errs.Usage, "reading the router's block: %v", err)
+			return h, errs.New(errs.Usage, "reading the router's block: %v", err)
 		}
 		h = report.RouterHook{At: env.At, Event: in.Event, Cwd: in.Cwd, Tool: in.Tool}
 		for _, b := range in.Blocks {
 			h.Blocks = append(h.Blocks, report.RouterBlock{Repo: b.Repo, Hook: b.Hook, Target: b.Target})
 		}
-		return h, true, nil
+		return h, nil
 	case wire.EventRouterError:
 		var in wire.RouterFailed
 		if err := json.Unmarshal(env.Payload, &in); err != nil {
-			return h, false, errs.New(errs.Usage, "reading the router's error: %v", err)
+			return h, errs.New(errs.Usage, "reading the router's error: %v", err)
 		}
 		if in.Error == "" {
 			in.Error = "the router failed and gave no reason"
 		}
-		return report.RouterHook{At: env.At, Event: in.Event, Cwd: in.Cwd, Error: in.Error}, true, nil
+		return report.RouterHook{At: env.At, Event: in.Event, Cwd: in.Cwd, Error: in.Error}, nil
 	}
-	return h, false, errs.New(errs.Usage, "wispd applies no router event %q", env.Event)
+	return h, errs.New(errs.Usage, "wispd applies no router event %q", env.Event)
 }
 
 // routerPane is the pane a router's envelope ran in, as paneOf reads a

@@ -88,6 +88,12 @@ type Result struct {
 //     pane's agent or the end of its last one. It touches the task; the
 //     status.changed it records carries whether a note is asked for.
 //   - SessionEnd, other than /clear's and /resume's, ends the pane's agent.
+//   - The pane's open agent's calls in flight follow the hook (Decision
+//     37): a Bash call's PostToolUse or PostToolUseFailure ends it, a
+//     PermissionRequest approves the conversation's one unapproved call,
+//     Stop ends the turn's, and SessionEnd the conversation's, or forgets
+//     all when Claude quit. A SessionStart of a Claude that started or
+//     resumed a conversation forgets what was seen (turn.Restarted).
 //   - UserPromptSubmit records turn.started; when posted, it answers with
 //     the title (TitleAnswer). Stop records turn.ended.
 //   - SessionStart and Stop record the conversation; its transcript is
@@ -112,6 +118,21 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 	}
 	by := log.Source{Kind: actor.Agent, TaskID: taskID, Task: name, Pane: paneID}
 	act := status.Map(h.Event, in)
+	quit := h.Event == "SessionEnd" && in.Reason != "clear" && in.Reason != "resume" && in.AgentType == ""
+
+	// The calls in flight first, by the pane's open agent before this hook
+	// ends it: they tell a ! command from the agent's own (Decision 37).
+	if keepsCalls(h.Event) {
+		cur, open, err := agent.CurrentIn(tx, pane.ID(paneID))
+		if err != nil {
+			return Result{}, err
+		}
+		if open {
+			if err := callsOf(tx, cur, h.Event, in, when, quit); err != nil {
+				return Result{}, err
+			}
+		}
+	}
 
 	// Resume records come first: a compaction's SessionStart changes no
 	// status but may change the conversation.
@@ -125,6 +146,11 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 				return Result{}, err
 			}
 			res.Started, applies = id, ok
+			if ok && restarts(in) {
+				if err := turn.Restarted(tx, id, when); err != nil {
+					return Result{}, err
+				}
+			}
 			if ok && !at.IsZero() {
 				if stale, err = conversation.EnteredAfter(tx, pane.ID(paneID), at); err != nil {
 					return Result{}, err
@@ -160,7 +186,7 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 
 	// Claude quit: its agent ends. /clear and /resume end a session too,
 	// but the same agent goes on in another conversation.
-	if h.Event == "SessionEnd" && in.Reason != "clear" && in.Reason != "resume" && in.AgentType == "" {
+	if quit {
 		if err := agent.EndIn(tx, pane.ID(paneID), when, when); err != nil {
 			return Result{}, err
 		}

@@ -1,0 +1,1 @@
+{"session_id":"C","transcript_path":"","cwd":"/t/feat","permission_mode":"default","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git push","description":"Push the branch"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"git push"}],"behavior":"allow","destination":"localSettings"}]}

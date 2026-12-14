@@ -187,27 +187,40 @@ func TestTheRouterAsksWispdNothingForACallNoRepoCanBeAbout(t *testing.T) {
 }
 
 // _hook sends wispd only what it decides by: the event, the folder, and
-// the call's tool, its input and its folder. Never Claude's raw input,
-// which holds the session, the transcript and, after the call, its result.
+// the call's tool, its input and its folder, and what names the call for
+// the calls in flight (Decision 37, F16): its conversation, its
+// tool_use_id and, from a subagent, the subagent. Never Claude's raw
+// input, which holds the transcript and, after the call, its result.
 func TestTheRouterSendsWispdOnlyWhatItDecidesBy(t *testing.T) {
-	stub := &stubWispd{t: t}
-	_, d := routerTest(t, stub, time.Second)
-	in := `{"session_id": "S", "transcript_path": "/t.jsonl", "hook_event_name": "PostToolUse", "tool_name": "Bash",
-		"tool_use_id": "U", "cwd": "/tasks/feat", "tool_input": {"command": "make", "timeout": 5}, "tool_response": {"stdout": "a secret"}}`
-	if exit, _, _ := runRouter(d, "PostToolUse", []byte(in)); exit != 0 {
-		t.Errorf("exit %d, want 0", exit)
-	}
-	calls, _ := stub.sent()
-	if len(calls) != 1 || calls[0].Event != "PostToolUse" || calls[0].Cwd != "/tasks/feat" {
-		t.Fatalf("asked wispd %+v, want PostToolUse from /tasks/feat", calls)
-	}
-	var sent map[string]any
-	if err := json.Unmarshal(calls[0].Input, &sent); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"tool_name": "Bash", "cwd": "/tasks/feat", "tool_input": map[string]any{"command": "make", "timeout": float64(5)}}
-	if !reflect.DeepEqual(sent, want) {
-		t.Errorf("sent wispd %v, want %v", sent, want)
+	for _, c := range []struct{ name, more string }{
+		{name: "the conversation"},
+		{name: "a subagent", more: `, "agent_id": "sub-1", "agent_type": "Explore"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stub := &stubWispd{t: t}
+			_, d := routerTest(t, stub, time.Second)
+			in := `{"session_id": "S", "transcript_path": "/t.jsonl", "hook_event_name": "PostToolUse", "tool_name": "Bash",
+				"tool_use_id": "U", "cwd": "/tasks/feat", "tool_input": {"command": "make", "timeout": 5}, "tool_response": {"stdout": "a secret"}` + c.more + `}`
+			if exit, _, _ := runRouter(d, "PostToolUse", []byte(in)); exit != 0 {
+				t.Errorf("exit %d, want 0", exit)
+			}
+			calls, _ := stub.sent()
+			if len(calls) != 1 || calls[0].Event != "PostToolUse" || calls[0].Cwd != "/tasks/feat" {
+				t.Fatalf("asked wispd %+v, want PostToolUse from /tasks/feat", calls)
+			}
+			var sent map[string]any
+			if err := json.Unmarshal(calls[0].Input, &sent); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{"tool_name": "Bash", "cwd": "/tasks/feat", "tool_input": map[string]any{"command": "make", "timeout": float64(5)},
+				"session_id": "S", "tool_use_id": "U"}
+			if c.more != "" {
+				want["agent_id"] = "sub-1"
+			}
+			if !reflect.DeepEqual(sent, want) {
+				t.Errorf("sent wispd %v, want %v", sent, want)
+			}
+		})
 	}
 }
 
@@ -259,6 +272,7 @@ func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
 			ht, d := routerTest(t, c.h, client.RouterBudget)
 			if c.paths != nil {
 				d.reach.paths = c.paths(t)
+				ht.reach.paths = d.reach.paths // where it spools
 			}
 			ran := false
 			d.run = func(string, []string, string, []byte, time.Duration) (int, []byte, []byte) {
@@ -276,8 +290,10 @@ func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
 			if wantKicks := map[bool]int{false: 1, true: 0}[c.refused]; ht.kicks != wantKicks {
 				t.Errorf("kicks = %d, want %d", ht.kicks, wantKicks)
 			}
-			if got := ht.spooled(); len(got) != 0 {
-				t.Errorf("spooled %v, want nothing: PreToolUse has nothing to apply later", got)
+			// A miss spools the call, for the calls in flight (F16); a
+			// refusal is wispd's, which is up.
+			if got, want := len(ht.spooled()), map[bool]int{false: 1, true: 0}[c.refused]; got != want {
+				t.Errorf("spooled %d envelopes, want %d", got, want)
 			}
 			log := hookLogText(t)
 			if !strings.Contains(log, "PreToolUse") || !strings.Contains(log, "wispd") {
@@ -325,6 +341,48 @@ func TestPostToolUseIsSpooledWhenWispdMissesIt(t *testing.T) {
 	var p map[string]any
 	payloadOf(t, e, &p)
 	if want := map[string]any{"tool_name": "Write", "tool_use_id": "U", "session_id": "S", "cwd": "/tasks/feat"}; !reflect.DeepEqual(p, want) {
+		t.Errorf("payload = %v, want %v", p, want)
+	}
+	if ht.kicks != 1 {
+		t.Errorf("kicks = %d, want 1", ht.kicks)
+	}
+}
+
+// When wispd misses a PreToolUse, the router still asks you, and spools
+// the call for wispd, which applies it before it serves (Decision 37,
+// F16): with what names the call and how long it runs, never its command.
+// A spooled call counts as approved only once a PermissionRequest for it
+// comes: the router's ask isn't one.
+func TestAPreToolUseWispdMissedIsSpooled(t *testing.T) {
+	ht, d := routerTest(t, nil, client.RouterBudget)
+	in := `{"session_id": "S", "transcript_path": "/t.jsonl", "tool_name": "Bash", "tool_use_id": "U", "cwd": "/tasks/feat",
+		"agent_id": "sub-1", "tool_input": {"command": "cat a-secret", "description": "a secret too", "timeout": 5000, "run_in_background": true}}`
+	if exit, out, _ := runRouter(d, "PreToolUse", []byte(in)); exit != 0 || out != askJSON {
+		t.Errorf("exit %d, stdout %q; want 0 and %s", exit, out, askJSON)
+	}
+	ids := ht.spooled()
+	if len(ids) != 1 {
+		t.Fatalf("spool/new holds %v, want one envelope", ids)
+	}
+	b, err := os.ReadFile(filepath.Join(ht.reach.paths.Spool, "new", ids[0]+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "secret") {
+		t.Errorf("the spooled envelope holds the call's command:\n%s", b)
+	}
+	var e wire.HookEnvelope
+	if err := json.Unmarshal(b, &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Harness != wire.HarnessRouter || e.Event != "PreToolUse" {
+		t.Errorf("spooled %s/%s, want router/PreToolUse", e.Harness, e.Event)
+	}
+	var p map[string]any
+	payloadOf(t, e, &p)
+	want := map[string]any{"tool_name": "Bash", "tool_use_id": "U", "session_id": "S", "cwd": "/tasks/feat", "agent_id": "sub-1",
+		"tool_input": map[string]any{"timeout": float64(5000), "run_in_background": true}}
+	if !reflect.DeepEqual(p, want) {
 		t.Errorf("payload = %v, want %v", p, want)
 	}
 	if ht.kicks != 1 {
