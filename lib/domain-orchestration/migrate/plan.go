@@ -51,6 +51,11 @@ type Step struct {
 	// (parked, or left with no live owner), which wisp migrate resumes
 	// rather than start another; nil for none.
 	Run *run.Run
+	// Going is the task's migrate run that is under way (Deps.Going),
+	// forward or undoing, which wisp migrate follows to its end rather
+	// than start, resume or undo one; nil for none. It is never cut
+	// short, and nothing skips it.
+	Going *run.Run
 	// Undoing is the display id of the task's migrate run whose undo is
 	// under way, cut short or parked partway: wisp migrate --yes finishes
 	// that undo first, and the task moves in a fresh run.
@@ -83,13 +88,14 @@ func (c Config) TrashDir() string { return trash.Dirs(c.Task.TasksDir, c.Worktre
 // whether it stopped the session (Live). The task of the session ctx's
 // caller runs in (session.CallerOf) is Own. Two steps that would become
 // one task are both skipped: migrate asks rather than merge.
-func PlanMoves(ctx context.Context, st *sqlite.Store, cfg Config, names []string) (Moves, error) {
-	return planMoves(ctx, st, cfg, names, liveAgentStatuses(st))
+func PlanMoves(ctx context.Context, d Deps, names []string) (Moves, error) {
+	return planMoves(ctx, d, names, liveAgentStatuses(d.Store))
 }
 
 // planMoves is PlanMoves, with statusOf giving the statuses of a task's
 // live agents.
-func planMoves(ctx context.Context, st *sqlite.Store, cfg Config, names []string, statusOf func(*task.Worktree) []string) (Moves, error) {
+func planMoves(ctx context.Context, d Deps, names []string, statusOf func(*task.Worktree) []string) (Moves, error) {
+	st, cfg := d.Store, d.Config
 	all, err := task.List(st)
 	if err != nil {
 		return Moves{}, err
@@ -110,13 +116,16 @@ func planMoves(ctx context.Context, st *sqlite.Store, cfg Config, names []string
 	recorded := map[int]string{} // the name a migrate cut short moves under, by step
 	for _, id := range ids {
 		members := byTask[id]
-		var cut *run.Run
+		var cut, going *run.Run
 		var progress Progress
 		undoing := ""
 		// A run whose undo is under way moves nothing more: wisp migrate
 		// --yes finishes its undo first, and the task moves in a fresh
-		// run, under any name.
+		// run, under any name. A run under way, either way, is followed.
 		if r, ok := unfinished[id.Qid()]; ok && r.Workflow == Name {
+			if d.going(r) {
+				going = &r
+			}
 			if r.Undo {
 				undoing = r.DisplayID
 			} else {
@@ -126,11 +135,18 @@ func planMoves(ctx context.Context, st *sqlite.Store, cfg Config, names []string
 				cut = &r
 			}
 		}
+		// Each field read of members[0] is the task's, not its worktree's
+		// (its id, its name, its session), so which comes first doesn't
+		// matter; task.List gives a task only with a member.
 		first := members[0]
+		resume := cut
+		if going != nil {
+			resume = nil
+		}
 		if progress.Moved {
 			f := first.Folder
 			steps = append(steps, Step{TaskID: id, Task: first.TaskName, OldName: first.TaskName, From: f, To: f, Folder: f,
-				Finish: true, Live: progress.Stopped, Run: cut, worktrees: members})
+				Finish: true, Live: progress.Stopped, Run: resume, Going: going, worktrees: members})
 			continue
 		}
 		old := false
@@ -140,7 +156,7 @@ func planMoves(ctx context.Context, st *sqlite.Store, cfg Config, names []string
 		if !old {
 			continue
 		}
-		s := Step{TaskID: id, worktrees: members, Task: oldName(first), OldName: first.SessionName(), Run: cut, Undoing: undoing}
+		s := Step{TaskID: id, worktrees: members, Task: oldName(first), OldName: first.SessionName(), Run: resume, Going: going, Undoing: undoing}
 		if cut != nil {
 			s.Task = progress.Name
 			recorded[len(steps)] = progress.Name
@@ -159,9 +175,16 @@ func planMoves(ctx context.Context, st *sqlite.Store, cfg Config, names []string
 		}
 		s.place(cfg)
 		s.Renamed = s.Task != oldName(s.worktrees[0])
+		if r, ok := recorded[i]; ok && r != s.Task && s.Going != nil {
+			return Moves{}, errs.New(errs.Conflict, "%s is moving as %s, in migrate run %s, under way, and --name gives %s: "+
+				"run wisp migrate again without --name for it", s.OldName, r, s.Going.DisplayID, s.Task)
+		}
 		if r, ok := recorded[i]; ok && r != s.Task {
 			return Moves{}, errs.New(errs.Conflict, "%[1]s is moving as %[2]s, in a migrate cut short (run %[3]s), and --name gives %[4]s: "+
 				"run wisp migrate again without --name for it, or wisp workflow cancel %[3]s first", s.OldName, r, s.Run.DisplayID, s.Task)
+		}
+		if s.Going != nil {
+			continue
 		}
 		skip, err := skipOf(st, cfg, *s, statusOf)
 		if err != nil {

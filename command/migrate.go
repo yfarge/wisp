@@ -24,19 +24,24 @@ const migrateUsage = "usage: wisp migrate [--yes] [--name <old>=<new>]…"
 // RunMigrate is `wisp migrate [--yes]`: it moves every lone worktree and
 // task from the old layout into tasks_dir. Without --yes it prints the
 // plan (wispd's: GET /v1/migrate) and changes nothing. With it, wispd
-// first finishes the migrate runs whose undo is under way, and their
-// tasks move in fresh runs (POST /v1/migrate/undo); then each task moves
-// in a run of the migrate workflow in wispd (POST /v1/migrate/run), which
-// this watches to its end, one at a time, as planned. wispd executes one
-// migrate run at a time: a run started while another executes waits its
-// turn, and this says so. The task this runs in moves last, and goes on
-// in wispd unwatched: its stop switches this terminal away. The old trash
-// then moves into the trash (POST /v1/migrate/trash).
+// first takes on the migrate runs whose undo is under way, which this
+// follows to their ends, and their tasks move in fresh runs (POST
+// /v1/migrate/undo); then each task moves in a run of the migrate
+// workflow in wispd (POST /v1/migrate/run), which this watches to its
+// end, one at a time, as planned. wispd executes one migrate run at a
+// time: a run started while another executes waits its turn, and this
+// says so. A task whose run is under way already, another wisp migrate's
+// or one wispd resumed as it started, is followed to that run's end, then
+// asked for again. The task this runs in moves last, and goes on in wispd
+// unwatched: its stop switches this terminal away. The old trash then
+// moves into the trash (POST /v1/migrate/trash).
 //
 // A Ctrl-C asks wispd to cancel the run in hand, which undoes it before
 // its records move; a second one, a hang-up or a shutdown stops watching,
-// and the run goes on in wispd. Either way the migrate stops once that
-// run is done with: the tasks after it wait for the next wisp migrate.
+// and the run goes on in wispd. A run this follows, which it didn't
+// start, is never cancelled: any signal stops watching. Either way the
+// migrate stops once that run is done with: the tasks after it wait for
+// the next wisp migrate.
 func RunMigrate(args []string) error {
 	args, yes := takeFlag(args, "--yes")
 	args, names, ok := takeValues(args, "--name")
@@ -51,14 +56,31 @@ func RunMigrate(args []string) error {
 	if err != nil {
 		return err
 	}
+
+	// One relay for the whole migrate: a signal goes to the run in hand
+	// (watchCommand), and ends the migrate once that run is done with.
+	sigs := make(chan os.Signal, 4)
+	stop := notifySignals(sigs)
+	defer stop()
+	toRun := make(chan os.Signal, 4)
+	var signalled atomic.Bool
+	go func() {
+		for sig := range sigs {
+			signalled.Store(true)
+			select {
+			case toRun <- sig:
+			default:
+			}
+		}
+	}()
+
 	stuck := map[string]bool{}
 	if yes {
-		var done wire.MigrateDone
-		if err := postMigrate(ctx, c, wire.PathMigrateUndo, &done); err != nil {
+		if err := finishUndos(ctx, c, toRun, stuck); err != nil {
 			return err
 		}
-		for _, id := range done.Stuck {
-			stuck[id] = true
+		if signalled.Load() {
+			return migrateStopped()
 		}
 	}
 	plan, err := migratePlan(ctx, c, names)
@@ -84,23 +106,6 @@ func RunMigrate(args []string) error {
 		fmt.Println("wisp: wisp migrate --yes moves them")
 		return nil
 	}
-
-	// One relay for the whole migrate: a signal goes to the run in hand
-	// (watchCommand), and ends the migrate once that run is done with.
-	sigs := make(chan os.Signal, 4)
-	stop := notifySignals(sigs)
-	defer stop()
-	toRun := make(chan os.Signal, 4)
-	var signalled atomic.Bool
-	go func() {
-		for sig := range sigs {
-			signalled.Store(true)
-			select {
-			case toRun <- sig:
-			default:
-			}
-		}
-	}()
 
 	cwd, _ := os.Getwd()
 	var own *wire.MigrateStep
@@ -190,6 +195,40 @@ func migratePlan(ctx context.Context, c *client.Client, names []string) (wire.Mi
 	return plan, fromWire(err)
 }
 
+// finishUndos has wispd take on the migrate runs whose undo is under way
+// (POST /v1/migrate/undo), and follows each to its end (watchCommand),
+// with sigs as its signals, which only stop it watching. Once the undo
+// has ended a run, cancelled or failed, it says the task goes on, to move
+// in a fresh run; else the task is stuck, for the plan to skip, as is
+// each wispd couldn't take on. A signal stops it.
+func finishUndos(ctx context.Context, c *client.Client, sigs <-chan os.Signal, stuck map[string]bool) error {
+	var done wire.MigrateDone
+	if err := postMigrate(ctx, c, wire.PathMigrateUndo, &done); err != nil {
+		return err
+	}
+	for _, id := range done.Stuck {
+		stuck[id] = true
+	}
+	for _, u := range done.Undos {
+		sayLines(nil, u.Run.Lines)
+		stopped, werr := watchCommand(ctx, c, u.Run, sigs, os.Stdout, os.Stderr)
+		if stopped {
+			return nil
+		}
+		got, err := c.Run(ctx, readBudget, u.Run.ID)
+		if err == nil && (got.State == "cancelled" || got.State == "failed") {
+			fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", got.Workflow, u.Task)
+			continue
+		}
+		if werr == nil {
+			werr = errs.New(errs.Internal, "the undo of run %s didn't finish", u.Run.DisplayID)
+		}
+		fmt.Fprintf(os.Stderr, "wisp: %s: %v\n", u.Task, werr)
+		stuck[u.TaskID] = true
+	}
+	return nil
+}
+
 // postMigrate posts this command's run command to path, wisp migrate's
 // undo or trash, into done, and says the lines wispd answered.
 func postMigrate(ctx context.Context, c *client.Client, path string, done *wire.MigrateDone) error {
@@ -224,19 +263,33 @@ func startMigrate(ctx context.Context, c *client.Client, s wire.MigrateStep, nam
 // sigs as its signals. A run that waits for another wisp migrate's says
 // so (wispd's line). Once the run completes, it says the lines wispd kept for then, as
 // of a Claude Code you started yourself in the task's folder: it isn't
-// wisp's to resume.
+// wisp's to resume. A run of the task under way, which another wisp
+// migrate started or wispd resumed as it started, is followed to its end
+// (Started.Following), and the task is asked for again: what that run
+// left is moved, and a task it moved has nothing left to migrate.
 func migrateTask(ctx context.Context, c *client.Client, s wire.MigrateStep, names []string, sigs <-chan os.Signal) error {
-	started, err := startMigrate(ctx, c, s, names)
-	if err != nil {
-		return err
+	followed := false
+	for {
+		started, err := startMigrate(ctx, c, s, names)
+		if followed && errs.CodeOf(err) == errs.NotFound {
+			return nil // the run it followed moved it
+		}
+		if err != nil {
+			return err
+		}
+		stopped, err := watchCommand(ctx, c, started, sigs, os.Stdout, os.Stderr)
+		if started.Following && !stopped {
+			followed = true
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, l := range started.After {
+			printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, os.Stdout, os.Stderr)
+		}
+		return nil
 	}
-	if _, err := watchCommand(ctx, c, started, sigs, os.Stdout, os.Stderr); err != nil {
-		return err
-	}
-	for _, l := range started.After {
-		printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, os.Stdout, os.Stderr)
-	}
-	return nil
 }
 
 // migrateStopped says wisp migrate stopped, on a Ctrl-C, hang-up or
@@ -256,12 +309,18 @@ func printPlan(plan wire.MigratePlan) {
 			continue
 		}
 		line := fmt.Sprintf("  %s → %s", s.OldName, s.To)
-		if s.Finish {
+		switch {
+		case s.Finish && s.Going != "":
+			line = fmt.Sprintf("  %s: finishing its move", s.Task)
+		case s.Finish:
 			line = fmt.Sprintf("  %s: finishing a move a run cut short", s.Task)
 		}
 		var notes []string
-		if s.Undoing != "" {
+		switch {
+		case s.Undoing != "":
 			notes = append(notes, fmt.Sprintf("once the undo of its migrate run %s finishes", s.Undoing))
+		case s.Going != "":
+			notes = append(notes, fmt.Sprintf("its migrate run %s is under way: this follows it", s.Going))
 		}
 		switch {
 		case s.Live && s.Finish:

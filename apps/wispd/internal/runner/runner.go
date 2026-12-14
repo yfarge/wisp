@@ -475,7 +475,10 @@ func (r *Runner) committed(x *execution, id run.ID) {
 // execute runs do, which takes the run id to its end (Execute, or
 // CancelParked's undo), then Completed when the run completed, and gives
 // its watchers its end. A run released or taken over has no end here:
-// its watchers' streams stop, and they read it again.
+// its watchers' streams stop, and they read it again. A run of a
+// OneAtATime workflow waits its turn first (takeTurn), and gives it back
+// before its end goes, so the next run a watcher starts at that end
+// doesn't wait.
 func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID, env []string, do func() (run.Run, error)) {
 	defer func() {
 		r.mu.Lock()
@@ -484,20 +487,28 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 		close(x.done)
 	}()
 	defer x.b.close()
+	leave := func() {}
 	if w.OneAtATime {
-		defer func() {
-			r.mu.Lock()
-			r.inLine[w.Name]--
-			r.mu.Unlock()
-		}()
-		took, goOn := r.takeTurn(w.Name, x, id)
+		turn, goOn, cancelNow := r.takeTurn(w.Name, x, id)
+		var once sync.Once
+		leave = func() {
+			once.Do(func() {
+				if turn != nil {
+					<-turn
+				}
+				r.mu.Lock()
+				r.inLine[w.Name]--
+				r.mu.Unlock()
+			})
+		}
+		defer leave()
 		if !goOn {
 			x.err = run.ErrReleased
 			r.d.Logf("wispd: run %s, queued, stopped: %v", id.DisplayID(), run.ErrReleased)
 			return
 		}
-		if took {
-			defer func() { <-r.turns[w.Name] }()
+		if cancelNow {
+			do = r.cancelQueued(e, id, do)
 		}
 	}
 	got, err := do()
@@ -510,22 +521,24 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 	if err == nil && got.State == run.Completed && w.Completed != nil {
 		r.completed(w, x, got, env)
 	}
+	leave()
 	x.b.add(wire.RunUpdate{End: endOf(err)})
 }
 
 // takeTurn waits until x, an execution of the run id of the OneAtATime
-// workflow name, may execute: its turn, once the run executing ends. A
-// run released meanwhile goes no further (goOn false), and one cancelled
-// that has done nothing goes on without its turn (took false), to end
-// cancelled at once: it undoes nothing.
-func (r *Runner) takeTurn(name string, x *execution, id run.ID) (took, goOn bool) {
+// workflow name, may execute: its turn, once the run executing ends. It
+// gives the turn it took (nil for none), to give back once the run ends.
+// A run released meanwhile goes no further (goOn false). A run cancelled
+// meanwhile is undone now (cancelNow): one that has done nothing at once,
+// without its turn, and one parked, not claimed yet, once its turn comes.
+func (r *Runner) takeTurn(name string, x *execution, id run.ID) (turn chan struct{}, goOn, cancelNow bool) {
 	r.mu.Lock()
-	turn := r.turns[name]
+	turns := r.turns[name]
 	r.mu.Unlock()
 	defer x.queued.Store(false)
 	select {
-	case turn <- struct{}{}:
-		return true, true
+	case turns <- struct{}{}:
+		return turns, true, false
 	default:
 	}
 	x.queued.Store(true)
@@ -533,16 +546,46 @@ func (r *Runner) takeTurn(name string, x *execution, id run.ID) (took, goOn bool
 	cancelled := x.cancelled
 	for {
 		select {
-		case turn <- struct{}{}:
-			return true, true
+		case turns <- struct{}{}:
+			got, err := run.Get(r.d.Store.DB, id)
+			return turns, true, isClosed(x.cancelled) && err == nil && got.State == run.Parked
 		case <-x.released:
-			return false, false
+			return nil, false, false
 		case <-cancelled:
 			if got, err := run.Get(r.d.Store.DB, id); err == nil && nothingStarted(got) {
-				return false, true
+				return nil, true, true
 			}
 			cancelled = nil // it waits its turn to undo what it did
 		}
+	}
+}
+
+// isClosed reports whether ch is closed.
+func isClosed(ch chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+// cancelQueued is do for a run cancelled while it waited its turn: it is
+// undone as a parked or interrupted one is (CancelParked), its end as
+// Execute's would be. One past its pivot, which a cancel doesn't undo,
+// runs do, to its end.
+func (r *Runner) cancelQueued(e *run.Engine, id run.ID, do func() (run.Run, error)) func() (run.Run, error) {
+	return func() (run.Run, error) {
+		got, err := e.CancelParked(r.ctx, id)
+		if err == nil {
+			return got, run.EndErr(got)
+		}
+		now, gerr := run.Get(r.d.Store.DB, id)
+		going := now.State == run.Running || now.State == run.Undoing || now.State == run.Parked
+		if gerr == nil && errs.CodeOf(err) == errs.Conflict && going && now.Owner != r.d.Self {
+			return do() // past its pivot: CancelParked claimed nothing
+		}
+		return got, err
 	}
 }
 
@@ -555,6 +598,10 @@ func nothingStarted(got run.Run) bool {
 	}
 	return true
 }
+
+// Runs reports whether this wispd has the run id: executing it, or
+// queued to.
+func (r *Runner) Runs(id run.ID) bool { return r.executing(id) != nil }
 
 // Queued reports whether the run id waits its turn in this wispd: a run
 // of a OneAtATime workflow while another executes.

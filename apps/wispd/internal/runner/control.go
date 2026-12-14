@@ -51,10 +51,11 @@ func (r *Runner) ready(ctx context.Context, id run.ID, c Command) error {
 }
 
 // Cancel cancels a run, and returns it as it was. Of a run this wispd
-// executes, it sends the execution Cancel, whose engine says on the run's
-// stream what it does (cancelling, or past the point of no return,
-// finishing), and asks it to cancel as RequestCancel does, with its
-// conflicts: undoing already, or past its pivot. Of one another live
+// executes, it asks it to cancel as RequestCancel does, with its
+// conflicts (undoing already, or past its pivot), and sends the execution
+// Cancel, whose engine says on the run's stream what it does (cancelling,
+// or past the point of no return, finishing). One queued and parked, not
+// claimed yet, isn't asked: takeTurn undoes it. Of one another live
 // process runs, or one this wispd has released to restart, it asks it to
 // cancel (RequestCancel): its owner, or the next wispd, undoes it. A
 // run of a workflow wispd doesn't run is a conflict. A parked or
@@ -69,9 +70,15 @@ func (r *Runner) Cancel(ctx context.Context, id run.ID, c Command) (run.Run, err
 		return got, err
 	}
 	if x := r.executing(id); x != nil {
+		// A queued run is marked first, so it is undone however its turn
+		// comes (takeTurn); a parked one, not claimed yet, can't be marked.
+		var err error
+		if !x.queued.Load() || got.State != run.Parked {
+			err = r.control(c).RequestCancel(ctx, id)
+		}
 		x.signal(run.Cancel)
 		x.cancelOnce.Do(func() { close(x.cancelled) })
-		return got, r.control(c).RequestCancel(ctx, id)
+		return got, err
 	}
 	if err := r.runs(c, got); err != nil {
 		return got, err

@@ -26,13 +26,15 @@ type Line struct {
 }
 
 // Prepared is a task's move as Prepare planned it: the run to begin, or
-// Resume, the run a migrate cut short going forward, to finish; the lines
-// to say once the run completes (After); and InOwnSession, a move of the
-// task whose session the caller runs in, which stop switches the
+// Resume, the run a migrate cut short going forward, to finish, or
+// Follow, the task's migrate run under way, to follow to its end; the
+// lines to say once the run completes (After); and InOwnSession, a move
+// of the task whose session the caller runs in, which stop switches the
 // caller's terminal away from.
 type Prepared struct {
 	Begin        run.Begin
 	Resume       run.ID
+	Follow       run.ID
 	Lines        []Line
 	After        []Line
 	InOwnSession bool
@@ -54,8 +56,10 @@ func (e *CutShortError) Unwrap() error { return e.Err }
 // Prepare checks and plans one task's move, as ctx's caller, with ctx's
 // environment, the caller's, for the session it runs in: task/migrate
 // refuses every agent. It plans every move (PlanMoves), as wisp migrate
-// does, and takes req.Task's: one skipped now, or whose undo is under
-// way, is a conflict saying why. Before a run that hasn't moved the
+// does, and takes req.Task's. A task whose migrate run is under way
+// (Deps.Going), forward or undoing, is that run's to Follow: nothing is
+// checked, started or undone. Any other skipped now, or whose undo is
+// under way, is a conflict saying why. Before a run that hasn't moved the
 // records it checks what the workflow can't (ready); a check that fails
 // is a *CutShortError when the run cut short has something to undo
 // (undoable). Each Claude Code you started yourself in the task's folder
@@ -67,7 +71,7 @@ func Prepare(ctx context.Context, d Deps, req Request) (Prepared, error) {
 	if err := check.CheckWhy(ctx, check.Migrate, string(req.Task)); err != nil {
 		return Prepared{}, err
 	}
-	moves, err := PlanMoves(ctx, d.Store, d.Config, req.Names)
+	moves, err := PlanMoves(ctx, d, req.Names)
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -77,6 +81,8 @@ func Prepare(ctx context.Context, d Deps, req Request) (Prepared, error) {
 	}
 	s := moves.Steps[i]
 	switch {
+	case s.Going != nil:
+		return Prepared{Follow: s.Going.ID}, nil
 	case s.Skip != "":
 		return Prepared{}, errs.New(errs.Conflict, "%s", s.Skip)
 	case s.Undoing != "":

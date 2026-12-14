@@ -14,6 +14,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
+	"wisp/lib/domain-orchestration/migrate"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
@@ -407,5 +408,22 @@ func TestStartRunFinishesAnInterruptedUndoFirst(t *testing.T) {
 	if want := "wisp: finishing the undo of the " + held.Workflow + " of " + held.Task + " first (run " + held.DisplayID + ")\n" +
 		"wisp: the " + held.Workflow + " of " + held.Task + " is undone; going on\n"; said != want {
 		t.Errorf("stderr %q, want %q", said, want)
+	}
+}
+
+// A migrate run holding a task is wispd's to finish, never this
+// command's: wispd may have it queued behind another, still owned by the
+// wispd before it. wisp resume meets it as a conflict saying so.
+func TestAMigrateRunHoldingATaskIsWispds(t *testing.T) {
+	h := run.Run{Workflow: migrate.Name, State: run.Running, Task: "feat", DisplayID: "abc", Caller: actor.Actor{Kind: actor.User}}
+	for _, by := range []actor.Actor{{Kind: actor.Agent, Task: "other", TaskID: "qid::task:other"}, {Kind: actor.User}} {
+		err := meetHolder(by, h)
+		const want = "feat is being moved by migrate run abc, which wispd finishes: wisp workflow show abc"
+		if errs.CodeOf(err) != errs.Conflict || err.Error() != want {
+			t.Errorf("meetHolder as %s = %v, want %q", by.Kind, err, want)
+		}
+		if by.Kind == actor.Agent && t.Failed() {
+			return // the user's would run the migrate here
+		}
 	}
 }

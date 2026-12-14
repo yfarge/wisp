@@ -9,8 +9,9 @@ package wire
 const PathMigrate = "/v1/migrate"
 
 // PathMigrateUndo finishes the migrate runs whose undo is under way: POST
-// RunCommand, answered with MigrateDone, whose Stuck are the tasks of
-// those that didn't finish.
+// RunCommand, answered with MigrateDone, whose Undos are those runs, for
+// the client to follow to their ends, and whose Stuck are the tasks of
+// those wispd couldn't take on.
 const PathMigrateUndo = "/v1/migrate/undo"
 
 // PathMigrateRun moves one task: POST MigrateTask, answered with Started.
@@ -40,7 +41,9 @@ type MigratePlan struct {
 // skipped ("" to move); whether its session runs (Live); whether a run
 // cut short moved its records already (Finish); whether it moves under
 // another name (Renamed); whether the caller runs in its session (Own);
-// and the display id of its migrate run whose undo is under way.
+// the display id of its migrate run whose undo is under way; and the
+// display id of its migrate run under way (Going), which wisp migrate
+// follows to its end rather than start another.
 type MigrateStep struct {
 	TaskID  string `json:"task_id"`
 	Task    string `json:"task"`
@@ -54,6 +57,7 @@ type MigrateStep struct {
 	Renamed bool   `json:"renamed,omitempty"`
 	Own     bool   `json:"own,omitempty"`
 	Undoing string `json:"undoing,omitempty"`
+	Going   string `json:"going,omitempty"`
 }
 
 // MigrateTask is POST PathMigrateRun's body: the task to move (its qid),
@@ -65,10 +69,22 @@ type MigrateTask struct {
 }
 
 // MigrateDone is what PathMigrateUndo and PathMigrateTrash did: the lines
-// they say, each on its stream; the tasks (qids) whose undo didn't finish;
-// how many of the old trash's entries moved.
+// they say, each on its stream; the undos under way, for the client to
+// follow; the tasks (qids) whose undo wispd couldn't take on; how many of
+// the old trash's entries moved.
 type MigrateDone struct {
-	Lines []Line   `json:"lines,omitempty"`
-	Stuck []string `json:"stuck,omitempty"`
-	Moved int      `json:"moved"`
+	Lines []Line        `json:"lines,omitempty"`
+	Undos []MigrateUndo `json:"undos,omitempty"`
+	Stuck []string      `json:"stuck,omitempty"`
+	Moved int           `json:"moved"`
+}
+
+// MigrateUndo is a migrate run whose undo is under way in wispd (Run,
+// Following), which the client follows to its end, and its task: its
+// qid (TaskID) and its name. Once the undo has ended it, cancelled or
+// failed, the task moves in a fresh run; else it is skipped.
+type MigrateUndo struct {
+	Run    Started `json:"run"`
+	TaskID string  `json:"task_id"`
+	Task   string  `json:"task"`
 }

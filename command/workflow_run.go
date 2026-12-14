@@ -184,12 +184,16 @@ func startRun(ctx context.Context, st *sqlite.Store, cfg *config.Config, by acto
 // meetHolder is what a new run does about h, an unfinished run that holds
 // what it needs, as Start would meet it (Decisions 12 and 14): a parked
 // h is a *run.ParkedError, one whose owner runs a *run.BusyError, and an
-// interrupted one is finished first (finishInterrupted). nil means h is
+// interrupted one is finished first (finishInterrupted). A migrate run is
+// wispd's to finish, never this command's: wispd may have it queued
+// behind another, still owned by the wispd before it. nil means h is
 // finished.
 func meetHolder(by actor.Actor, h run.Run) error {
 	switch {
 	case h.State == run.Parked:
 		return &run.ParkedError{Run: h, Held: true}
+	case h.Workflow == migrate.Name:
+		return errs.New(errs.Conflict, "%[1]s is being moved by migrate run %[2]s, which wispd finishes: wisp workflow show %[2]s", h.Task, h.DisplayID)
 	case !run.Interrupted(h, ownerAlive):
 		return &run.BusyError{Holder: h}
 	}

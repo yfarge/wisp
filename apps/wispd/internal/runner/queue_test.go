@@ -62,8 +62,9 @@ func TestCancellingAQueuedRunEndsItAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	all(t, ch)
-	if got := g.get(second); got.State != run.Cancelled {
-		t.Errorf("the queued run is %s once cancelled, want cancelled", got.State)
+	if got := g.get(second); got.State != run.Cancelled || got.Activities[0].State != activity.Pending || got.Activities[1].State != activity.Pending {
+		t.Errorf("the queued run is %s once cancelled, its activities %s and %s; want cancelled, nothing started",
+			got.State, got.Activities[0].State, got.Activities[1].State)
 	}
 	if got := g.get(first); got.State != run.Running {
 		t.Errorf("the executing run is %s, want running still", got.State)
@@ -158,5 +159,78 @@ func TestAResumeTheWorkflowsReadyCheckRefusesLeavesTheRun(t *testing.T) {
 	}
 	if env != "yes" {
 		t.Errorf("Ready saw WISP_READY_TEST=%q, want the resumer's", env)
+	}
+}
+
+// Cancelling a parked run resumed behind another, which has done
+// nothing, ends it at once, cancelled, without an error: it isn't
+// claimed yet, so it still reads parked.
+func TestCancellingAQueuedParkedRunEndsItAtOnce(t *testing.T) {
+	gs := newGates("1:one")
+	w := oneAtATime(t, gs)
+	g := newRig(t, w)
+	theirs := run.New(g.st, run.NewRegistry(w), run.Options{Self: other,
+		Alive: func(o run.Owner) (bool, error) { return o == other, nil }})
+	r, err := theirs.Start(actor.With(context.Background(), user), begin(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.DB.Exec("UPDATE workflow_run SET state = 'parked', owner_pid = NULL, owner_started = NULL WHERE id = ?", string(r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	first := g.start(begin(1))
+	gs.at(t, "1:one")
+	if _, err := g.r.Resume(actor.With(context.Background(), user), r.ID, runner.Command{}); err != nil || !g.r.Queued(r.ID) {
+		t.Fatalf("Resume = %v, queued %v; want it queued", err, g.r.Queued(r.ID))
+	}
+	ch := g.watch(r.ID)
+	if _, err := g.r.Cancel(actor.With(context.Background(), user), r.ID, runner.Command{}); err != nil {
+		t.Errorf("Cancel = %v, want nil", err)
+	}
+	all(t, ch)
+	if got := g.get(r.ID); got.State != run.Cancelled || got.Activities[0].State != activity.Pending {
+		t.Errorf("the queued run is %s, its first activity %s; want cancelled, nothing started", got.State, got.Activities[0].State)
+	}
+	gs.open("1:one")
+	if e := end(t, all(t, g.watch(first))); e.Error != nil {
+		t.Errorf("the first run ended %+v, want completed", e.Error)
+	}
+}
+
+// Once a run's end is sent, the next run of its workflow doesn't wait:
+// the turn is given back, and nothing is queued, before the end goes.
+func TestTheNextRunAfterAnEndIsntQueued(t *testing.T) {
+	for i := range 20 {
+		gs := newGates()
+		g := newRig(t, oneAtATime(t, gs))
+		first := g.start(begin(2 * i))
+		for u := range g.watch(first) {
+			if u.End != nil {
+				break // as a client does, at the end
+			}
+		}
+		second := g.start(begin(2*i + 1))
+		if g.r.Queued(second) {
+			t.Fatalf("try %d: the run started once the first ended is queued", i)
+		}
+		all(t, g.watch(second))
+	}
+}
+
+// Runs reports whether this wispd has the run: executing it, or queued.
+func TestRunsIsWhatThisWispdHas(t *testing.T) {
+	gs := newGates("1:one")
+	g := newRig(t, oneAtATime(t, gs))
+	first := g.start(begin(1))
+	gs.at(t, "1:one")
+	second := g.start(begin(2))
+	if !g.r.Runs(first) || !g.r.Runs(second) {
+		t.Errorf("Runs: executing %v, queued %v; want both", g.r.Runs(first), g.r.Runs(second))
+	}
+	gs.open("1:one")
+	all(t, g.watch(first))
+	all(t, g.watch(second))
+	if g.r.Runs(first) {
+		t.Error("Runs of an ended run, want false")
 	}
 }

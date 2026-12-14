@@ -26,9 +26,10 @@ import (
 // (migrate's runs are OneAtATime), and moves the old trash. task/migrate
 // refuses every agent, at each.
 
-// migrateDeps are migrate's Deps for a request under cfg.
+// migrateDeps are migrate's Deps for a request under cfg: a run under
+// way is one this wispd has, or a live process runs (going).
 func (d Deps) migrateDeps(cfg compose.Config) migrate.Deps {
-	return migrate.Deps{Store: d.Store, Config: compose.MigrateConfig(cfg), Logf: d.Logf, Procs: d.Procs}
+	return migrate.Deps{Store: d.Store, Config: compose.MigrateConfig(cfg), Logf: d.Logf, Procs: d.Procs, Going: d.going}
 }
 
 // mayMigrate checks task/migrate as the request's caller.
@@ -59,7 +60,7 @@ func (d Deps) migratePlan(w http.ResponseWriter, r *http.Request) {
 		ctx = stdio.WithEnv(ctx, []string{"TMUX=" + ev.TmuxSocket + ",0,0", "TMUX_PANE=" + ev.TmuxPane})
 	}
 	md := d.migrateDeps(cfg)
-	moves, err := migrate.PlanMoves(ctx, d.Store, md.Config, r.URL.Query()["name"])
+	moves, err := migrate.PlanMoves(ctx, md, r.URL.Query()["name"])
 	if err != nil {
 		d.replyAfter(w, configLines(warnings), err)
 		return
@@ -70,13 +71,18 @@ func (d Deps) migratePlan(w http.ResponseWriter, r *http.Request) {
 	for _, s := range moves.Steps {
 		p.Steps = append(p.Steps, wire.MigrateStep{TaskID: string(s.TaskID), Task: s.Task, OldName: s.OldName, From: s.From, To: s.To,
 			Folder: s.Folder, Skip: s.Skip, Live: s.Live, Finish: s.Finish, Renamed: s.Renamed, Own: s.Own, Undoing: s.Undoing})
+		if s.Going != nil {
+			p.Steps[len(p.Steps)-1].Going = s.Going.DisplayID
+		}
 	}
 	d.reply(w, p, nil)
 }
 
 // migrateRun is POST /v1/migrate/run: one task's move, started as every
 // task command is (startTask), with migrate.Prepare's checks and plan: a
-// fresh run, or the run a migrate cut short, resumed. A check that fails
+// fresh run, or the run a migrate cut short, resumed. The task's migrate
+// run under way, which Prepare finds or the start meets, is followed:
+// another wisp migrate's, or one wispd resumed as it started. A check that fails
 // before a run cut short that did something undoes that run first
 // (migrate.CutShortError), its lines before the error. The config's
 // warnings were said with the plan. A move of the caller's own task is
@@ -97,7 +103,7 @@ func (d Deps) migrateRun(w http.ResponseWriter, r *http.Request) {
 			}
 			return plan{Lines: lines, SaidConfig: true}, err
 		}
-		return plan{Begin: p.Begin, Resume: p.Resume, Lines: linesOf(p.Lines), After: linesOf(p.After),
+		return plan{Begin: p.Begin, Resume: p.Resume, Follow: p.Follow, FollowTaken: true, Lines: linesOf(p.Lines), After: linesOf(p.After),
 			InOwnSession: p.InOwnSession, SaidConfig: true}, err
 	})
 }
@@ -155,12 +161,13 @@ func (d Deps) readRunCommand(r *http.Request) (wire.RunCommand, compose.Config, 
 	return in, cfg, nil
 }
 
-// migrateUndo is POST /v1/migrate/undo: it finishes each migrate run
-// whose undo is under way (migrate.Undoing), in turn, saying so, with
-// what the run says: the task is then as it was before the run, for a
-// fresh one to move. A run wispd executes already is followed; any other
-// is resumed. One that doesn't finish says why, and its task is Stuck,
-// for wisp migrate to skip.
+// migrateUndo is POST /v1/migrate/undo: it takes on each migrate run
+// whose undo is under way (migrate.Undoing): resumed, unless it is under
+// way already (going), and answers them, Following, for the caller to
+// follow to their ends, each saying so first, and saying it waits its
+// turn when it does: the task is then as it was before the run, for a
+// fresh one to move. One wispd can't resume says why, and its task is
+// Stuck, for wisp migrate to skip.
 func (d Deps) migrateUndo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if err := mayMigrate(ctx); err != nil {
@@ -178,45 +185,22 @@ func (d Deps) migrateUndo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var done wire.MigrateDone
-	say := func(format string, a ...any) {
-		done.Lines = append(done.Lines, lineOn(fmt.Sprintf(format, a...), false))
-	}
 	c := runner.Command{Config: cfg, Verbose: in.Verbose, Env: in.Env}
 	for _, h := range undoing {
-		say("wisp: finishing the undo of the %s of %s first (run %s)", h.Workflow, h.Task, h.DisplayID)
-		lines, err := d.finishUndo(ctx, h, c)
-		done.Lines = append(done.Lines, lines...)
-		if err != nil {
-			say("wisp: %s: %v", h.Task, err)
-			done.Stuck = append(done.Stuck, string(h.TaskID))
-			continue
+		first := lineOn(fmt.Sprintf("wisp: finishing the undo of the %s of %s first (run %s)", h.Workflow, h.Task, h.DisplayID), false)
+		if !d.going(h) {
+			if _, err := d.Runner.Resume(ctx, h.ID, c); err != nil && !d.Runner.Runs(h.ID) {
+				done.Lines = append(done.Lines, first, lineOn(fmt.Sprintf("wisp: %s: %v", h.Task, err), false))
+				done.Stuck = append(done.Stuck, string(h.TaskID))
+				continue
+			}
 		}
-		say("wisp: the %s of %s is undone; going on", h.Workflow, h.Task)
+		queued, waiting := d.waiting(h.ID, h.Workflow)
+		done.Undos = append(done.Undos, wire.MigrateUndo{TaskID: string(h.TaskID), Task: h.Task,
+			Run: wire.Started{ID: string(h.ID.Qid()), DisplayID: h.DisplayID, Lines: append([]wire.Line{first}, waiting...),
+				Queued: queued, Following: true}})
 	}
 	d.reply(w, done, nil)
-}
-
-// finishUndo takes h, a migrate run being undone, to its end: resumed
-// (runner.Resume) unless wispd executes it already, then watched. It is
-// nil once the undo has ended it, cancelled or failed.
-func (d Deps) finishUndo(ctx context.Context, h run.Run, c runner.Command) ([]wire.Line, error) {
-	if _, err := d.Runner.Resume(ctx, h.ID, c); err != nil && !d.executes(h.ID) {
-		return nil, err
-	}
-	lines, err := d.linesUntilEnd(ctx, h.ID)
-	if got, gerr := run.Get(d.Store.DB, h.ID); gerr == nil && (got.State == run.Cancelled || got.State == run.Failed) {
-		return lines, nil
-	}
-	if err == nil {
-		err = errs.New(errs.Internal, "the undo of run %s didn't finish", h.DisplayID)
-	}
-	return lines, err
-}
-
-// executes reports whether this wispd executes the run id.
-func (d Deps) executes(id run.ID) bool {
-	got, err := run.Get(d.Store.DB, id)
-	return err == nil && got.Owner.PID != 0 && !run.Interrupted(got, d.Alive)
 }
 
 // migrateTrash is POST /v1/migrate/trash: it moves the old trash's

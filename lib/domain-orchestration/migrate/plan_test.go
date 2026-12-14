@@ -30,7 +30,7 @@ func (r *rig) loneRecord(repo, name string) made {
 // statuses.
 func (r *rig) plan(statuses map[task.ID][]string, names ...string) Moves {
 	r.t.Helper()
-	m, err := planMoves(context.Background(), r.st, r.deps().Config, names, func(w *task.Worktree) []string { return statuses[w.TaskID] })
+	m, err := planMoves(context.Background(), r.deps(), names, func(w *task.Worktree) []string { return statuses[w.TaskID] })
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -239,5 +239,49 @@ func TestPrepareGivesTheRunCutShortToUndoWhenACheckFails(t *testing.T) {
 	var cut *CutShortError
 	if !errors.As(err, &cut) || cut.Run.ID != got.ID || !strings.Contains(err.Error(), "can't find the mobile repo") {
 		t.Errorf("Prepare = %v, want the check's error, with run %s to undo", err, got.DisplayID)
+	}
+}
+
+// A migrate run under way (Deps.Going: a live process runs it, or wispd
+// has it queued) is never one cut short. The plan names it and skips
+// nothing, and Prepare follows it: it checks nothing, starts and resumes
+// nothing, and undoes nothing, even when a check would fail. The same
+// goes for one whose undo is under way.
+func TestARunUnderWayIsFollowed(t *testing.T) {
+	r := newRig(t)
+	m := r.lone("mobile", "feat")
+	got := r.start(asUser, m, "feat-b")
+	r.cutShort(got) // stop done, move started: a cancel would undo it
+	// git can't follow the move: the repo is gone, so ready would fail.
+	if err := os.Rename(r.repos["mobile"], r.repos["mobile"]+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	d := r.deps()
+	d.Going = func(x run.Run) bool { return x.ID == got.ID }
+	ctx := actor.With(context.Background(), asUser)
+
+	moves, err := PlanMoves(ctx, d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ok := byTask(moves)["feat-b"]
+	if !ok || s.Going == nil || s.Going.ID != got.ID || s.Run != nil || s.Skip != "" || s.Finish {
+		t.Errorf("steps = %+v, want feat-b moving in run %s, under way, and nothing cut short or skipped", moves.Steps, got.DisplayID)
+	}
+	for _, state := range []string{"running", "undoing"} {
+		if _, err := r.st.DB.Exec("UPDATE workflow_run SET state = ?, undo = ? WHERE id = ?", state, state == "undoing", string(got.ID)); err != nil {
+			t.Fatal(err)
+		}
+		p, err := Prepare(ctx, d, Request{Task: m.id})
+		if err != nil || p.Follow != got.ID || p.Resume != "" || p.Begin.Workflow != "" {
+			t.Errorf("Prepare while %s = %+v, %v; want run %s followed", state, p, err, got.DisplayID)
+		}
+	}
+	now, err := run.Get(r.st.DB, got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := r.activity(now, "stop"); a.State != activity.Done {
+		t.Errorf("stop is %s, want done: nothing undone", a.State)
 	}
 }

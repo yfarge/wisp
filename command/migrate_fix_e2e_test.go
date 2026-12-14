@@ -282,6 +282,51 @@ func TestResumingAMigrateRunChecksForAgentsFirst(t *testing.T) {
 	}
 }
 
+// The run's stop checks for agents itself, as its first check: a migrate
+// run that wispd resumes as it starts, which no Ready check met, fails
+// at its stop when an agent in the task's session is working, and stops
+// and moves nothing.
+func TestAMigrateRunsStopChecksForAgentsItself(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	old := s.oldLone("backend", "feat")
+	s.oldSession("backend/feat", old)
+	s.at19(`UPDATE task SET migrate_name = 'feat' WHERE name = 'backend/feat'`)
+	st := s.store() // migration 20 runs here
+	pane := s.pane("backend/feat", "terminal")
+	s.tmux("set-option", "-p", "-t", pane, "@ws_pane", fakePane(1))
+	tk, _ := task.FindTask(st, "backend/feat")
+	if err := domainpane.Register(st, domainpane.Pane{ID: domainpane.ID(fakePane(1)), SessionID: tk.ID.Qid(), TmuxPane: pane}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.Start(st, domainpane.ID(fakePane(1)), tk.ID.Qid(), "claude", agent.SourceStartup, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := status.Set(st, status.Change{PaneID: domainpane.ID(fakePane(1)), Status: status.Working, Source: status.SourceHook}); err != nil {
+		t.Fatal(err)
+	}
+	// Cut short, with no owner: the next wispd resumes it as it starts.
+	if _, err := st.DB.Exec("UPDATE workflow_run SET state = 'running', owner_pid = NULL, owner_started = NULL WHERE workflow = 'migrate'"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	s.restartWispd()
+	s.waitFor("the run to end", func() bool {
+		return s.query("SELECT count(*) FROM workflow_run WHERE workflow = 'migrate' AND ended_at IS NULL") == "0"
+	})
+
+	if got := s.query("SELECT state || ': ' || error FROM workflow_run WHERE workflow = 'migrate'"); !strings.HasPrefix(got, "failed: ") || !strings.Contains(got, "an agent in it is working") {
+		t.Errorf("the run is %q, want failed at its stop, for the agent working", got)
+	}
+	if got := s.query("SELECT a.state FROM workflow_activity a JOIN workflow_run r ON r.id = a.run_id WHERE r.workflow = 'migrate' AND a.name = 'move'"); got != "pending" {
+		t.Errorf("move is %q, want pending", got)
+	}
+	if !s.hasSession("backend/feat") || !exists(old) {
+		t.Error("the task was stopped or moved while its agent worked")
+	}
+}
+
 // wisp workflow resume of a migrate run tags a running session of the
 // task's name that has no tag, made before sessions were tagged, as wisp
 // migrate does, so the run stops it as the task's.
@@ -309,5 +354,34 @@ func TestResumingAMigrateRunTagsAnUntaggedSessionOfItsName(t *testing.T) {
 	}
 	if !s.hasRecord(s.path("worktrees/feat/backend")) || !s.hasSession("feat") || s.hasSession("backend/feat") {
 		t.Errorf("feat wasn't moved, or its session wasn't stopped and started again as feat:\n%s", s.tmux("list-sessions"))
+	}
+}
+
+// A terminal the run's stop switched away that can't be switched back
+// once the session runs again is a warning, never the run's error: the
+// move completes, and the terminal stays where it went.
+func TestATerminalMigrateCantSwitchBackIsAWarning(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.repo("backend")
+	feat := s.oldLone("backend", "feat")
+	s.oldSession("backend/feat", feat)
+	s.attach("backend/feat")
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// wispd's tmux, first on its PATH, can't switch a terminal to feat.
+	s.write("bin/tmux", "#!/bin/sh\ncase \"$*\" in *switch-client*=feat:*) echo 'no switching to feat' >&2; exit 1;; esac\nexec '"+real+"' \"$@\"\n")
+
+	out := s.migrate("--yes")
+
+	if want := "wisp: warning: switching the terminals back to feat: "; !strings.Contains(out, want) || !strings.Contains(out, "no switching to feat") {
+		t.Errorf("wisp migrate doesn't warn %q…:\n%s", want, out)
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'migrate'"); got != "completed" || !s.hasRecord(s.path("worktrees/feat/backend")) {
+		t.Errorf("the run is %q, want completed, feat moved:\n%s", got, out)
+	}
+	if got, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients", "-F", "#{client_session}"); got != "keep" {
+		t.Errorf("the terminal shows %q, want keep, where it went", got)
 	}
 }

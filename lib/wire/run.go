@@ -113,7 +113,10 @@ type RunCommand struct {
 // task's session does: the client says the Lines and leaves the run to
 // wispd, unwatched. After are lines the client says once the run
 // completes. Queued is a run that waits its turn, as one wisp migrate
-// does while another executes.
+// does while another executes. Following is a run the command found
+// under way, which it didn't start, as wisp migrate follows another's
+// move of a task: the client follows it to its end, and a signal only
+// stops it watching, never cancels it.
 type Started struct {
 	ID           string `json:"id"`
 	DisplayID    string `json:"display_id"`
@@ -123,6 +126,7 @@ type Started struct {
 	InOwnSession bool   `json:"in_own_session,omitempty"`
 	After        []Line `json:"after,omitempty"`
 	Queued       bool   `json:"queued,omitempty"`
+	Following    bool   `json:"following,omitempty"`
 }
 
 // Line is a line a command says, on its stream (StreamOut or StreamErr).

@@ -190,19 +190,26 @@
 // request, as it plans them. GET /v1/migrate is its plan, read as the
 // caller, whose tmux pane says which task is its own (migrate.PlanMoves,
 // wire.MigratePlan), with the config's warnings first. POST
-// /v1/migrate/undo finishes each migrate run whose undo is under way,
-// saying so, and answers the tasks of those that didn't finish
-// (wire.MigrateDone.Stuck). POST /v1/migrate/run (wire.MigrateTask)
-// starts one task's move (migrate.Prepare): a fresh run, or the one a
-// migrate cut short, resumed; a check that fails before a run cut short
-// that did something undoes that run first, and says what it said. The
+// /v1/migrate/undo takes on each migrate run whose undo is under way,
+// resumed unless it is under way already, and answers them
+// (wire.MigrateDone.Undos) for wisp migrate to follow to their ends, and
+// the tasks of those it couldn't resume (Stuck). POST /v1/migrate/run
+// (wire.MigrateTask) starts one task's move (migrate.Prepare): a fresh
+// run, or the one a migrate cut short, resumed; a check that fails
+// before a run cut short that did something undoes that run first, and
+// says what it said. A migrate run of the task under way, which this
+// wispd has or a live process runs (another wisp migrate's, or one wispd
+// resumed as it started), is never one cut short: the request follows it,
+// answering Started.Following, also when it meets it only as it starts
+// its own, and wisp migrate, once it ends, asks for the task again. The
 // move of the caller's own task answers InOwnSession, with the line that
 // says the migrate goes on in wispd last. POST /v1/migrate/trash moves
 // the old trash into the trash, and starts wisp _purge when any moved.
 // wispd executes one migrate run at a time (run.Workflow.OneAtATime): a
 // start or resume that waits its turn answers Queued, with the line
 // `wisp: waiting for wisp migrate`, and a cancel of a run still waiting
-// ends it at once.
+// that has done nothing ends it at once; one that has waits its turn to be
+// undone. A run gives its turn back before its end goes to its watchers.
 //
 // Every task endpoint starts the same way (internal/api's startTask), its
 // command's Prepare the only difference. It gives the config's warnings

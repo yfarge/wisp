@@ -125,9 +125,12 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		{MigrateTask{RunCommand: RunCommand{Env: []string{}}, Task: "qid::task:t", Names: []string{"acme/feat=feat-x"}},
 			`{"env":[],"task":"qid::task:t","names":["acme/feat=feat-x"]}`},
 		{MigrateStep{TaskID: "qid::task:t", Task: "feat-x", OldName: "backend/feat-x", From: "/o", To: "/n/backend", Folder: "/n",
-			Skip: "s", Live: true, Finish: true, Renamed: true, Own: true, Undoing: "r1"},
+			Skip: "s", Live: true, Finish: true, Renamed: true, Own: true, Undoing: "r1", Going: "r2"},
 			`{"task_id":"qid::task:t","task":"feat-x","old_name":"backend/feat-x","from":"/o","to":"/n/backend","folder":"/n",` +
-				`"skip":"s","live":true,"finish":true,"renamed":true,"own":true,"undoing":"r1"}`},
+				`"skip":"s","live":true,"finish":true,"renamed":true,"own":true,"undoing":"r1","going":"r2"}`},
+		{Started{ID: "qid::run:r", DisplayID: "r", Following: true}, `{"id":"qid::run:r","display_id":"r","following":true}`},
+		{MigrateDone{Undos: []MigrateUndo{{Run: Started{ID: "qid::run:r", DisplayID: "r", Following: true}, TaskID: "qid::task:t", Task: "feat-x"}}},
+			`{"undos":[{"run":{"id":"qid::run:r","display_id":"r","following":true},"task_id":"qid::task:t","task":"feat-x"}],"moved":0}`},
 		{MigratePlan{Steps: []MigrateStep{}, TasksDir: "/n", OldRoot: "/o", TrashDir: "/n/.trash", Trash: []string{"/o/.trash/a"},
 			Unmanaged: []string{"/o/x"}, Lines: []Line{{Text: "wisp: warning: w", Stream: StreamErr}}},
 			`{"steps":[],"tasks_dir":"/n","old_root":"/o","trash_dir":"/n/.trash","trash":["/o/.trash/a"],"unmanaged":["/o/x"],` +

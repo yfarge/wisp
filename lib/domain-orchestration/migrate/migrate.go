@@ -70,7 +70,9 @@ func (c Config) agentWindow(name string) bool {
 // for bookkeeping that failed and doesn't fail the migrate, Capturer,
 // which saves the running sessions' snapshots (snapshot.Capturer), and
 // Procs, the process table, which says which Claude Codes you started
-// yourself (nil: snapshot.Procs).
+// yourself (nil: snapshot.Procs). Going reports whether a migrate run is
+// under way: a live process runs it, or wispd has it queued (nil: none
+// is).
 type Deps struct {
 	Store    *sqlite.Store
 	Config   Config
@@ -78,7 +80,11 @@ type Deps struct {
 	Logf     func(format string, args ...any)
 	Capturer snapshot.Capturer
 	Procs    func() ([]snapshot.Proc, error)
+	Going    func(run.Run) bool
 }
+
+// going reports whether r is under way (Deps.Going).
+func (d Deps) going(r run.Run) bool { return d.Going != nil && d.Going(r) }
 
 // procs is the process table, none when it can't be read.
 func (d Deps) procs() []snapshot.Proc {

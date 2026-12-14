@@ -23,6 +23,8 @@
 //
 // wispd plans wisp migrate (PlanMoves) and checks each task again just
 // before its run (Prepare); wisp migrate is its client, and moves one
-// task per request. Undoing lists the runs whose undo wispd finishes
-// first, and MoveOldTrash moves the old trash into the trash.
+// task per request. A task's migrate run under way (Deps.Going: wispd
+// has it, or a live process runs it) is never one cut short: Prepare
+// follows it. Undoing lists the runs whose undo wispd finishes first,
+// and MoveOldTrash moves the old trash into the trash.
 package migrate

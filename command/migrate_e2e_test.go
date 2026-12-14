@@ -319,9 +319,15 @@ func pauseMigrate(step string) string { return "WISP_FAIL_ACTIVITY=migrate/" + s
 // the next wisp starts another, which finishes the run as it starts.
 func (s *sandbox) killMigrateAt(step string, args ...string) {
 	s.t.Helper()
+	s.killMigrateWith(nil, step, args...)
+}
+
+// killMigrateWith is killMigrateAt, with env added to the wisp migrate's.
+func (s *sandbox) killMigrateWith(env []string, step string, args ...string) {
+	s.t.Helper()
 	s.startWispd()
 	old := s.wispd
-	w := s.start([]string{"WISP_FAIL_ACTIVITY=migrate/" + step + "=die"}, append([]string{"migrate", "--yes"}, args...)...)
+	w := s.start(append([]string{"WISP_FAIL_ACTIVITY=migrate/" + step + "=die"}, env...), append([]string{"migrate", "--yes"}, args...)...)
 	if code := old.exitCode(s.t); code != -1 {
 		s.t.Fatalf("wispd exited %d, want -1: killed after %s", code, step)
 	}

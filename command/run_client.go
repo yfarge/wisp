@@ -96,7 +96,9 @@ func runThroughWispd(ctx context.Context, c *client.Client, path string, in any)
 //   - the second stops watching, and the run goes on in wispd;
 //   - SIGHUP and SIGTERM stop watching, saying nothing.
 //
-// stopped is set when a signal stopped it watching: the run goes on.
+// A run it follows, which it didn't start (Started.Following), is never
+// cancelled: any signal stops watching, saying nothing. stopped is set
+// when a signal stopped it watching: the run goes on.
 func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-chan os.Signal, stdout, stderr io.Writer) (stopped bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -121,7 +123,7 @@ func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-
 			}
 			return false, nil
 		case sig := <-sigs:
-			if sig != os.Interrupt {
+			if sig != os.Interrupt || s.Following {
 				cancel()
 				<-done
 				return true, errs.Quiet(errs.Internal)

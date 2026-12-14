@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -23,9 +24,14 @@ import (
 // that stops or closes the caller's own session or window. SaidConfig is
 // a command whose config warnings were said already, by an earlier
 // request of the same command (wisp migrate's plan): they are logged.
+// Follow is a run of the command under way, which holds the task: the
+// caller follows it. FollowTaken is a command that follows such a run
+// too when it meets it only as it starts its own, the task's holder.
 type plan struct {
 	Begin        run.Begin
 	Resume       run.ID
+	Follow       run.ID
+	FollowTaken  bool
 	Lines        []wire.Line
 	After        []wire.Line
 	NoRun        bool
@@ -54,7 +60,10 @@ type prepareFunc func(ctx context.Context, cfg compose.Config, cwd string) (plan
 // (waiting). A refusal
 // says the same lines before its error (replyAfter). A plan with NoRun
 // starts nothing, and answers its lines. An InOwnSession run's caller
-// leaves it to wispd, unwatched: the last line says it goes on there.
+// leaves it to wispd, unwatched: the last line says it goes on there. A
+// plan's run to Follow, or one under way it meets as it starts its own
+// (FollowTaken), is answered Following, saying so: the caller follows
+// that run, which it didn't start.
 func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in any, rc *wire.RunCommand, prepare prepareFunc) {
 	begun := time.Now()
 	if err := json.NewDecoder(r.Body).Decode(in); err != nil {
@@ -95,20 +104,31 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		return
 	}
 	id, err := p.Resume, error(nil)
-	if id != "" {
+	following := p.Follow != ""
+	switch {
+	case following:
+		id = p.Follow
+	case id != "":
 		cmd.Env = rc.Env
 		_, err = d.Runner.Resume(ctx, id, cmd)
-	} else {
+	default:
 		p.Begin.Env = rc.Env
 		id, err = d.Runner.Start(r.Context(), p.Begin, cmd)
+	}
+	if h := d.taken(err, id, name); h != "" && p.FollowTaken {
+		id, err, following = h, nil, true
 	}
 	if err != nil {
 		d.replyAfter(w, lines, err)
 		return
 	}
+	if following {
+		lines = append(lines, d.followLine(id))
+		p.After, p.InOwnSession = nil, false
+	}
 	queued, waiting := d.waiting(id, name)
 	started := wire.Started{ID: string(id.Qid()), DisplayID: id.DisplayID(), Lines: append(lines, waiting...), After: p.After,
-		Attach: p.Attach, InOwnSession: p.InOwnSession, Queued: queued}
+		Attach: p.Attach, InOwnSession: p.InOwnSession, Queued: queued, Following: following}
 	if p.InOwnSession {
 		started.Lines = append(started.Lines, lineOn("wisp: "+name+" goes on in wispd: wisp workflow show "+id.DisplayID(), false))
 	}
@@ -130,6 +150,44 @@ func linesOf[L ~prepareLine](ls []L) []wire.Line {
 		out = append(out, lineOn(pl.Text, pl.Stdout))
 	}
 	return out
+}
+
+// taken is the run of the workflow name under way that err, a start's or
+// a resume's of the run id, met: the task's holder, a run of name that
+// this wispd has (runner.Runs) or a live process runs, or the run id
+// itself, which this wispd has already. "" for none.
+func (d Deps) taken(err error, id run.ID, name string) run.ID {
+	if err == nil {
+		return ""
+	}
+	if busy, ok := errors.AsType[*run.BusyError](err); ok {
+		if h := busy.Holder; h.Workflow == name && d.going(h) {
+			return h.ID
+		}
+		return ""
+	}
+	if id != "" && errs.CodeOf(err) == errs.Conflict && d.Runner.Runs(id) {
+		return id
+	}
+	return ""
+}
+
+// going reports whether the run r is under way: this wispd has it
+// (runner.Runs), executing or queued, or a live process runs it.
+func (d Deps) going(r run.Run) bool {
+	if d.Runner != nil && d.Runner.Runs(r.ID) {
+		return true
+	}
+	return (r.State == run.Running || r.State == run.Undoing) && !run.Interrupted(r, d.Alive)
+}
+
+// followLine says the caller follows the run id, under way.
+func (d Deps) followLine(id run.ID) wire.Line {
+	got, err := run.Get(d.Store.DB, id)
+	if err != nil {
+		return lineOn("wisp: run "+id.DisplayID()+" is under way; following it", false)
+	}
+	return lineOn(fmt.Sprintf("wisp: the %s of %s is under way (run %s); following it", got.Workflow, got.Task, got.DisplayID), false)
 }
 
 // waiting reports whether the run id waits its turn (runner.Queued), as

@@ -178,7 +178,9 @@ func TestRenameBranch(t *testing.T) {
 
 // A worktree moved by hand is still git's: SameWorktree tells it from
 // another checkout, LinkedAt says git has it at its old place until
-// Repair tells git where it is now.
+// Repair tells git where it is now. Moved back, as a migrate's undo moves
+// it, Repair follows it back: with the repo's worktree.useRelativePaths
+// too, whose links git rewrites relative to the old place (ledger 232).
 func TestRepairFollowsAMove(t *testing.T) {
 	for _, relative := range []bool{false, true} {
 		t.Run(map[bool]string{false: "absolute gitdir", true: "relative gitdir"}[relative], func(t *testing.T) {
@@ -186,7 +188,7 @@ func TestRepairFollowsAMove(t *testing.T) {
 			from, to := filepath.Join(dir, "old", "feat"), filepath.Join(dir, "tasks", "feat", "repo")
 			args := []string{"worktree", "add", "-q", "-b", "feat"}
 			if relative {
-				args = append([]string{"-c", "worktree.useRelativePaths=true"}, args...)
+				gittest.Run(t, repo, "config", "worktree.useRelativePaths", "true")
 			}
 			gittest.Run(t, repo, append(args, from)...)
 			other := filepath.Join(dir, "other")
@@ -221,6 +223,30 @@ func TestRepairFollowsAMove(t *testing.T) {
 			}
 			if got := Branch(to); got != "feat" {
 				t.Errorf("Branch after the repair = %q, want feat", got)
+			}
+
+			// Moved back, as a migrate's undo moves it.
+			if err := os.Rename(to, from); err != nil {
+				t.Fatal(err)
+			}
+			if err := Repair(asUser, check.Migrate, taskP, to, from); err != nil {
+				t.Fatalf("Repair of the move back = %v", err)
+			}
+			if got := LinkedAt(from); got != probe.Happened {
+				t.Errorf("moved back: LinkedAt = %s, want %s", got, probe.Happened)
+			}
+			if list := gittest.Run(t, repo, "worktree", "list", "--porcelain"); !strings.Contains(list, "worktree "+paths.Real(from)+"\n") || strings.Contains(list, "prunable") {
+				t.Errorf("git lists\n%s\nwant %s, and nothing prunable", list, from)
+			}
+			if got := Branch(from); got != "feat" {
+				t.Errorf("Branch after the move back = %q, want feat", got)
+			}
+			link, err := os.ReadFile(filepath.Join(from, ".git"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gitdir := strings.TrimSpace(strings.TrimPrefix(string(link), "gitdir:")); filepath.IsAbs(gitdir) == relative {
+				t.Errorf("the worktree's link is %q, want it relative %v", gitdir, relative)
 			}
 		})
 	}

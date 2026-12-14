@@ -8,8 +8,10 @@ import (
 )
 
 // Two clients racing for one task through wispd: two wisp add feat-x at
-// once make one task, and the loser, if one fails, fails with today's name
-// conflict and undoes nothing the winner made. Then a wisp remove feat-x
+// once make one task, and the loser fails and undoes nothing the winner
+// made. It fails with today's name conflict when the winner's run has
+// ended, and as before wispd, with feat-x busy, when it meets that run
+// still holding the name. Then a wisp remove feat-x
 // while wisp archive feat-x runs, paused at snapshot (its first activity
 // that can pause: archive is local), is told the task is busy, and the
 // archive completes.
@@ -47,8 +49,8 @@ func TestTwoClientsRacingOneTaskThroughWispd(t *testing.T) {
 			t.Errorf("the loser said:\n%s\nwant the name conflict, or that feat-x is busy", r.stderr)
 		}
 	}
-	if won == 0 {
-		t.Fatalf("both adds failed: %+v", results)
+	if won != 1 {
+		t.Fatalf("%d adds completed, want one: %+v", won, results)
 	}
 	wt := s.path("worktrees/feat-x/backend")
 	if !s.hasRecord(wt) || !exists(wt) {
