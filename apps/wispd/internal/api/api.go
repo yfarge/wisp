@@ -57,6 +57,9 @@ type Deps struct {
 	// Hooks applies the hooks POST /v1/hooks/{harness} takes; nil
 	// answers that route with an error.
 	Hooks *hooks.Deps
+	// Exe is the wisp executable, which the setup windows wisp setup
+	// opens run (wisp _setup).
+	Exe string
 	// Runner executes wispd's runs, and gives GET /v1/runs/{id}?watch
 	// their updates; nil answers a watch with an error.
 	Runner *runner.Runner
@@ -95,6 +98,9 @@ func Register(s *server.Server, d Deps) {
 		s.Handle(pattern, edge(d, h))
 	}
 	for pattern, h := range d.taskRoutes() {
+		s.Handle(pattern, edge(d, h))
+	}
+	for pattern, h := range d.setupRoutes() {
 		s.Handle(pattern, edge(d, h))
 	}
 	for pattern, h := range d.testRoutes() {

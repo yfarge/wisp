@@ -159,7 +159,8 @@ var exitCases = []exitCase{
 	// P/backend in its setup window; a setup window for P/frontend then
 	// can't run it. These come last: the window runs on after its case.
 	{name: "setup: start a run", env: setupHomeEnv, prep: setupHome, args: []string{"setup", "P/backend"}},
-	{name: "usage: another worktree's setup run", prep: latestSetupRun("P", "backend"), args: []string{"setup", "--run", "$SETUP_RUN", "P/frontend"}},
+	{name: "usage: another worktree's setup run", prep: func(s *sandbox) { withoutSetup(s); latestSetupRun("P", "backend")(s) },
+		args: []string{"_setup", "$SETUP_RUN", "P/frontend"}},
 	// A task's unfinished run holds it (Decisions 14, 22 and 29). Each case
 	// makes a task of its own, with backend, for its run, and comes after
 	// the rest, which its task and run would change. The busy run's owner
@@ -187,11 +188,32 @@ func thisTest(t *testing.T) run.Owner {
 }
 
 // setupHome writes a second home, $HOME/setuphome, whose config is the
-// fixture's with a setup command.
+// fixture's with a setup command, which wisp setup runs as. wispd, which
+// starts the run, reads its own config, the fixture's: it gets the setup
+// command too, until withoutSetup takes it away.
 func setupHome(s *sandbox) {
 	s.t.Helper()
 	s.write("setuphome/.config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+
 		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	cfg, err := os.ReadFile(s.path(".config/wisp/config.toml"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.write(".config/wisp/config.toml", setupHomeLine+string(cfg))
+}
+
+// setupHomeLine is the setup command setupHome gives wispd's config.
+const setupHomeLine = "setup = [\"true\"]\n"
+
+// withoutSetup takes setupHome's setup command out of wispd's config, so
+// the cases after it add tasks with no setup, as the fixture does.
+func withoutSetup(s *sandbox) {
+	s.t.Helper()
+	cfg, err := os.ReadFile(s.path(".config/wisp/config.toml"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.write(".config/wisp/config.toml", strings.TrimPrefix(string(cfg), setupHomeLine))
 }
 
 var setupHomeEnv = []string{"HOME=$HOME/setuphome"}

@@ -228,9 +228,14 @@ func (d Deps) steps() steps {
 			return true, nil
 		},
 		// OpenSetupWindow opens a repo's setup window, running setupRun.
+		// An agent's add to a task whose session stopped since the add
+		// was planned opens none: the user's resume sets the repo up.
 		OpenSetupWindow: func(ctx context.Context, in Input, repo string, setupRun runs.ID) error {
 			if err := check.Check(ctx, "task", "setup", check.Facts{Task: string(in.TaskID)}); err != nil {
 				return err
+			}
+			if in.Agent && !in.New && session.Tagged(in.TaskID.Qid()) == "" && !tmux.SessionExists(in.Name) {
+				return nil // stopped meanwhile: the user's resume sets it up
 			}
 			w, err := addedWorktree(st, in, repo)
 			if err != nil {

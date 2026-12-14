@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,8 +15,10 @@ import (
 	"syscall"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-setup/ports"
 	"wisp/lib/domain-setup/runs/internal/db"
@@ -41,7 +44,7 @@ type ID = qid.Of[qid.SetupRun]
 type Run struct {
 	ID             ID
 	WorktreeID     worktree.ID
-	PaneID         pane.ID // the setup window's pane, once SetPane recorded it
+	PaneID         pane.ID // the setup window's pane, once Started recorded it
 	StartedAt      time.Time
 	FinishedAt     *time.Time
 	ExitCode       *int
@@ -107,30 +110,34 @@ func begin(tx sqlite.Tx, t *Target) (id ID, took bool, err error) {
 	return id, took, nil
 }
 
-// SetPane records the pane of the setup window run id runs in, as the
-// window starts it. A setup window's status shows the newest run recorded
+// Started records, in tx, that run id starts running cmds, its script,
+// in the setup window whose pane is paneID ("" for a run in a terminal,
+// which has none). A setup window's status shows the newest run recorded
 // in its pane.
-func SetPane(st *sqlite.Store, id ID, paneID pane.ID) error {
-	return db.New(st.DB).SetRunPane(background, setPaneParams(id, paneID))
+func Started(tx sqlite.Tx, id ID, paneID pane.ID, cmds []string) error {
+	q := db.New(tx)
+	if err := q.SetRunScript(background, scriptParams(id, cmds)); err != nil {
+		return err
+	}
+	if paneID == "" {
+		return nil
+	}
+	return q.SetRunPane(background, setPaneParams(id, paneID))
 }
 
-// Execute runs the commands of run id in order, each under a heading,
+// RunScript runs cmds in order, each under a heading, in env's worktree,
 // with the environment of ctx's run (package stdio), writing to out and to
-// the run's log. It records the commands as the run's script before it
-// runs them, and stops at the first failure. On
-// success it records the lockfile hashes. The returned error is for wisp's
-// own failures; a failing command shows in the run's exit code.
-func Execute(ctx context.Context, st *sqlite.Store, id ID, cmds []string, env scripts.Env, out io.Writer) (*Run, error) {
-	r, err := Get(st, id)
-	if err != nil {
-		return nil, err
+// the log at logPath, and stops at the first failure. It touches no store:
+// the setup window's process runs it, and wispd records the run's start
+// (Started) and end (Finished). It gives the exit code, 0 when every
+// command succeeded; its error is for wisp's own failures.
+func RunScript(ctx context.Context, cmds []string, env scripts.Env, logPath string, out io.Writer) (int, error) {
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		return 0, err
 	}
-	if err := db.New(st.DB).SetRunScript(background, scriptParams(id, cmds)); err != nil {
-		return nil, err
-	}
-	logf, err := os.OpenFile(r.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer logf.Close()
 	w := io.MultiWriter(out, logf)
@@ -148,18 +155,60 @@ func Execute(ctx context.Context, st *sqlite.Store, id ID, cmds []string, env sc
 	if code == 0 {
 		fmt.Fprintf(w, "\n\033[32m✓ setup done in %s\033[0m\n", time.Since(started).Round(time.Second))
 	}
+	return code, nil
+}
 
+// SetupFailed is the type of the event Finished records for a run that
+// failed, with a FailedPayload. Its partition key is the run's id.
+// domain-status consumes it: the run's setup window needs you.
+const SetupFailed = "setup.failed"
+
+// FailedPayload is a setup.failed event's payload: the run, the setup
+// window's pane it ran in ("" for a run in a terminal), and its exit
+// code.
+type FailedPayload struct {
+	SetupRun ID      `json:"setup_run"`
+	PaneID   pane.ID `json:"pane_id,omitempty"`
+	Exit     int     `json:"exit"`
+}
+
+func init() {
+	log.Register(SetupFailed, func(payload json.RawMessage) string {
+		var p FailedPayload
+		_ = json.Unmarshal(payload, &p) // Append wrote it, so it is an object
+		return string(p.SetupRun)
+	})
+}
+
+// Finished records, in tx, that run id ended at at with exit code code,
+// and on success the hashes of the lockfiles in dir, its worktree. A run
+// that failed raises setup.failed (SetupFailed), as wisp itself. done is false
+// when the run had finished already, and nothing is recorded: its end may
+// come twice, posted and spooled.
+func Finished(tx sqlite.Tx, id ID, code int, at time.Time, dir string) (done bool, err error) {
+	q := db.New(tx)
+	row, err := q.GetRun(background, string(id))
+	if err != nil {
+		return false, fmt.Errorf("setup run %s: %w", id.DisplayID(), err)
+	}
+	r := fromRow(row)
+	if r.Finished() {
+		return false, nil
+	}
 	var hashes map[string]string
 	if code == 0 {
-		hashes = LockfileHashes(env.WorktreePath)
+		hashes = LockfileHashes(dir)
 	}
-	if err := db.New(st.DB).FinishRun(background, finishParams(id, time.Now(), code, hashes)); err != nil {
-		return nil, err
+	if err := q.FinishRun(background, finishParams(id, at, code, hashes)); err != nil {
+		return false, err
 	}
-	if err := prune(st, r.WorktreeID); err != nil {
-		fmt.Fprintf(out, "wisp: warning: pruning old setup runs: %v\n", err)
+	if code != 0 {
+		p := FailedPayload{SetupRun: id, PaneID: r.PaneID, Exit: code}
+		if _, err := log.Append(tx, SetupFailed, p, log.Source{Kind: actor.System, Pane: string(r.PaneID)}, at); err != nil {
+			return false, err
+		}
 	}
-	return Get(st, id)
+	return true, nil
 }
 
 func exitCode(err error, w io.Writer) int {
@@ -341,12 +390,20 @@ var ErrRunning = errs.New(errs.Conflict, "setup is already running")
 // Lock marks a worktree's setup as running until release is called or
 // the process exits (the kernel drops the lock with it), so a second wisp
 // setup can't start beside it, and StateOf can tell a run still going
-// from one that died. Whoever runs the commands holds it.
+// from one that died. Whoever runs the commands holds it: wisp setup in a
+// terminal holds it by its path (LockFile), which wispd gives it, through
+// Hold.
 func Lock(st *sqlite.Store, worktreeID worktree.ID) (release func(), err error) {
-	if err := os.MkdirAll(LogDir(st), 0o700); err != nil {
+	return Hold(LockFile(st, worktreeID))
+}
+
+// Hold takes the setup lock in the file at path, a worktree's LockFile,
+// as Lock does: ErrRunning when another process holds it.
+func Hold(path string) (release func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(lockPath(st, worktreeID), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -371,10 +428,12 @@ func Locked(st *sqlite.Store, worktreeID worktree.ID) bool {
 	return false
 }
 
-// lockPath is named by the worktree's display id, which is the id a build
-// from before qids named it by, so a setup running across an upgrade keeps
-// its lock. An id that isn't a qid has no display id and names it itself.
-func lockPath(st *sqlite.Store, worktreeID worktree.ID) string {
+// LockFile is the file a worktree's setup lock is held in (Lock), in
+// LogDir. It is named by the worktree's display id, which is the id a
+// build from before qids named it by, so a setup running across an
+// upgrade keeps its lock. An id that isn't a qid has no display id and
+// names it itself.
+func LockFile(st *sqlite.Store, worktreeID worktree.ID) string {
 	name := worktreeID.DisplayID()
 	if name == "" {
 		name = string(worktreeID)
@@ -399,33 +458,12 @@ func StaleFrom(lastSuccess *Run, hashesNow map[string]string) bool {
 	return false
 }
 
-// Wait blocks until the worktree's latest run succeeds. With no runs it
-// returns at once. A failed run keeps it waiting for the retry.
-func Wait(st *sqlite.Store, worktreeID worktree.ID, poll time.Duration, out io.Writer) error {
-	said := ""
-	for {
-		r, err := Latest(st, worktreeID)
-		if err != nil {
-			return err
-		}
-		if r == nil || r.Succeeded() {
-			return nil
-		}
-		msg := "wisp: waiting for setup to finish…"
-		if r.Finished() {
-			msg = "wisp: setup failed; waiting for it to be rerun (see the setup window)…"
-		}
-		if msg != said {
-			fmt.Fprintln(out, msg)
-			said = msg
-		}
-		time.Sleep(poll)
-	}
-}
-
 // Get reads the run with this id.
-func Get(st *sqlite.Store, id ID) (*Run, error) {
-	row, err := db.New(st.DB).GetRun(background, string(id))
+func Get(st *sqlite.Store, id ID) (*Run, error) { return GetIn(st.DB, id) }
+
+// GetIn is Get in the caller's transaction.
+func GetIn(q sqlite.DBTX, id ID) (*Run, error) {
+	row, err := db.New(q).GetRun(background, string(id))
 	if err != nil {
 		return nil, fmt.Errorf("setup run %s: %w", id.DisplayID(), err)
 	}
@@ -443,8 +481,9 @@ func ByDisplayID(q sqlite.Tx, displayID string) (ID, error) {
 	return ID(id), err
 }
 
-// prune keeps the last Keep runs of a worktree and deletes older logs.
-func prune(st *sqlite.Store, worktreeID worktree.ID) error {
+// Prune keeps the last Keep runs of a worktree and deletes older logs:
+// wispd prunes once a run's end is recorded.
+func Prune(st *sqlite.Store, worktreeID worktree.ID) error {
 	q := db.New(st.DB)
 	olds, err := q.RunsPastKeep(background, db.RunsPastKeepParams{WorktreeID: string(worktreeID), Keep: Keep})
 	if err != nil {
@@ -480,5 +519,5 @@ func LogFiles(st *sqlite.Store, worktreeID worktree.ID) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(paths, lockPath(st, worktreeID)), nil
+	return append(paths, LockFile(st, worktreeID)), nil
 }

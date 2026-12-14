@@ -36,6 +36,25 @@ func (t Target) Worktrees() []*Worktree {
 	return t.Members
 }
 
+// One is the one worktree the target names, as wisp's own commands name
+// one (wisp _setup, wisp setup --wait): a task with one worktree names
+// it too. A task with more is a usage error.
+func (t Target) One() (*Worktree, error) {
+	switch {
+	case t.Worktree != nil:
+		return t.Worktree, nil
+	case len(t.Members) == 1:
+		return t.Members[0], nil
+	}
+	return nil, MoreThanOne(t.Task.Name, t.Members[0].Address())
+}
+
+// MoreThanOne is the usage error of a task named where one worktree must
+// be: first is the address of its first worktree.
+func MoreThanOne(name, first string) error {
+	return errs.New(errs.Usage, "%s has more than one worktree; name one, as %s", name, first)
+}
+
 // OldLayout reports whether any worktree the target names is in the old
 // layout (InOldLayout): a command that changes things refuses it.
 func (t Target) OldLayout(tasksDir string) bool {

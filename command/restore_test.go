@@ -1,15 +1,14 @@
 package command
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
@@ -22,7 +21,6 @@ import (
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -483,11 +481,11 @@ func failSetup(t *testing.T, st *sqlite.Store, w *task.Worktree) {
 	if err := os.MkdirAll(w.Path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	id, err := setupruns.Begin(st, setupTarget(w))
+	id, err := resume.BeginSetup(st, w, func(string, error) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setupruns.Execute(context.Background(), st, id, []string{"exit 1"}, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
+	if _, err := setupruns.Finished(st.DB, id, 1, time.Now(), w.Path); err != nil {
 		t.Fatal(err)
 	}
 	if !setupruns.NeedsRerun(st, w.ID) {

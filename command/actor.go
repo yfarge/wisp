@@ -1,7 +1,6 @@
 package command
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -9,7 +8,6 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
-	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
@@ -175,15 +173,6 @@ func agentScope(st *sqlite.Store, taskID string) actor.Scope {
 	}
 	logErr("reading the acting task's scope", err) // an empty scope: the agent may act on nothing
 	return actor.Scope{}
-}
-
-// recordEvent adds an event to the log, by the given actor. Failing to record never
-// fails the command that changed the task: it warns and carries on.
-func recordEvent(st *sqlite.Store, by actor.Actor, e eventlog.Event) {
-	e.Actor = by
-	if err := eventlog.Record(st.DB, e); err != nil {
-		fmt.Fprintf(os.Stderr, "wisp: warning: recording %s for %s: %v\n", e.Kind, e.Task, err)
-	}
 }
 
 // withoutAgentVars is a shell command line that runs line without an

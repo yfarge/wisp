@@ -234,3 +234,17 @@ func TestARepoWindowsSessionMadeAgainIsTaggedWithTheTask(t *testing.T) {
 		t.Errorf("the session tagged with X's task is %q, want X", got)
 	}
 }
+
+// An agent's add to a task whose session stopped since the add was
+// planned opens no setup window: the user's resume sets the repo up, as
+// before stage 6. Opening one would start a session of a lone window.
+func TestAnAgentsAddOpensNoSetupWindowOnceItsSessionIsGone(t *testing.T) {
+	r := newRig(t)
+	in := r.newTask("X", "backend")
+	in.Repos[0].HasSetup = true
+	in.New, in.Agent = false, true
+	ctx := actor.With(context.Background(), asUser)
+	if err := (Deps{Store: r.st, Exe: "/bin/wisp"}).steps().OpenSetupWindow(ctx, in, "backend", qidtest.ID[qid.SetupRun](1)); err != nil {
+		t.Errorf("OpenSetupWindow with the session gone = %v, want nothing done", err)
+	}
+}

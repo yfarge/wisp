@@ -671,6 +671,18 @@ func LastUsed(st *sqlite.Store, paneID pane.ID) time.Time {
 	return t
 }
 
+// LatestRunOfPane is the newest setup run recorded in a setup window's
+// pane, the run whose status the window shows; "" when none is. It reads
+// setup_run's table, which domain-setup owns, until stage 7, as history
+// does.
+func LatestRunOfPane(q sqlite.DBTX, paneID pane.ID) (qid.Qid, error) {
+	run, err := db.New(q).LatestRunOfPane(background, sqlite.Value(string(paneID)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return qid.Qid(run), err
+}
+
 // ClearEarlierRuns deletes the statuses of the setup runs of runID's
 // worktree that came before it. A new run starts with no status, and a
 // failed run's needs you, hidden behind it, would otherwise stay. It reads

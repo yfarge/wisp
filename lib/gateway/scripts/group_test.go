@@ -167,13 +167,14 @@ func TestRunHookReturnsWhileABackgroundProcessHoldsUnreadStdin(t *testing.T) {
 
 // RunContext hands exec only files (stdin is /dev/null; output is wisp's
 // own), so a process its script leaves in the background never holds up
-// its return, and isn't signalled.
+// its return, and isn't signalled. This one's output goes nowhere, so it
+// doesn't hold go test's output open after the test.
 func TestRunContextReturnsWhenItsScriptDoes(t *testing.T) {
 	signalled, _ := watchSignals(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	start := time.Now()
-	err := RunContext(ctx, "teardown", []string{`exec 3<&0; sleep 3 & exit 0`}, nil, t.TempDir(), Env{})
+	err := RunContext(ctx, "teardown", []string{`exec 3<&0; sleep 3 >/dev/null 2>&1 & exit 0`}, nil, t.TempDir(), Env{})
 	if err != nil || time.Since(start) > time.Second || len(signalled()) != 0 {
 		t.Errorf("RunContext = %v after %v, signalled %v; want nil at once, nothing signalled", err, time.Since(start), signalled())
 	}

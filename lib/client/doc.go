@@ -10,7 +10,9 @@
 // Wisp-Held-Tokens, and tells a miss (ErrMissed: no daemon, no answer
 // within the budget, 404, 426 or 5xx), which the hook spools, from
 // wispd's refusal. PostRouter (POST /v1/router) asks wispd about a tool
-// call for the router, and tells a miss the same way. Watch (GET
+// call for the router, and tells a miss the same way, as SetupFinished
+// (POST /v1/setup/{id}/finished) does for a setup run's end, which
+// its caller spools. Watch (GET
 // /v1/runs/{id}?watch) gives a run's updates as they come, with no
 // budget: a stream that stops before the run's end is ErrCutShort, and
 // the caller reads the run again. Ensure is the one call that waits

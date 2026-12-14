@@ -237,6 +237,15 @@ Each change needs the owner's answer (Question 4) and is pinned by a golden case
     - `wisp doctor` is new.
     - The setup window runs `wisp _setup <id> <task>/<repo>` in place of `wisp setup --run …` (Decision 36).
     - A `!` command is yours (Decision 37).
+    - Unruled (7b.36): `wisp setup --run` is gone. `wisp setup --run …` is the usage error `usage: wisp setup [<task>[/<repo>]]`; `wisp _setup` takes `<setup run> <task>/<repo>` and is otherwise `usage: wisp _setup <setup run> <task>/<repo>`. `exits.golden`'s `usage: another worktree's setup run` runs `wisp _setup $SETUP_RUN P/frontend`, and prints the same line. (`TestSetupRejectsArgumentsWithAUsageError`, `TestExitsMatchTheGoldenFile`)
+    - Unruled (7b.36): a setup window needs wispd. One whose wispd can't start says `wisp: <why>`, waits for `q close`, and exits 1 with nothing more; before, the window ran with no wispd. (`setupInWindow`)
+    - Unruled (7b.36): a failed setup's needs-you and its note come from wispd's `status/setup` consumer of `setup.failed`, a moment after wispd records the end, not in the window's own write; the icon redraws after it. A window closed (`q`) before the consumer runs stays clear. (`TestAFailedSetupRaisesSetupFailedAndNeedsYou`, `TestASetupFailureDoesntParkTheAdd`)
+    - Unruled (7b.36): an end the setup's process can't post, with wispd down, is tried for 10 s, then spooled, saying nothing; wispd records it when it next starts, as of when it was spooled, by the user, and the needs-you of a failed run comes then. A failed window still offers `r retry · q close`; `r` with wispd down says why and waits for `q close`. (`TestSetupFinishedSpoolsWhenWispdIsDown`)
+    - Unruled (7b.36): a retry or a close that wispd refuses, or can't be reached for, is said: `wisp: <err>`, then the window waits for `q close`; before, a failed retry ended the window with the error and a close wrote the status itself. An end wispd refuses is `wisp: recording the setup run's end: <err>`.
+    - Unruled (7b.36): `setup_finished`'s `seconds` counts from when wispd began the run (for a window, before it opened), not from when its commands started; its time is wispd's when the end arrives.
+    - Unruled (7b.36): a failure to prune a worktree's old setup runs is a line in wispd's log, `pruning old setup runs: <err>`, not `wisp: warning: pruning old setup runs: <err>` in the window or terminal.
+    - Unruled (7b.36): an agent's `wisp add` of a repo to a task whose session stopped since the add was planned opens no setup window (which would start a session of that one window); the user's next resume sets the repo up, as before stage 6 (ledger 149). (`TestAnAgentsAddOpensNoSetupWindowOnceItsSessionIsGone`)
+    - Unruled (7b.36): a hook whose input couldn't all be written to it, for a reason other than its exiting without reading it (EPIPE), fails with code 1 and `writing the hook's input: <err>` on stderr; before, the write's error was dropped. (`TestTheStdinWriterReportsAllButEPIPE`)
 
 ### Design differences, recorded
 
@@ -252,6 +261,8 @@ Each change needs the owner's answer (Question 4) and is pinned by a golden case
     - A setup that a resume of a running session can't open again is the resume's error, exit 1, as before (I2 item 4, reverted): the step is no longer best effort, and its error is its output's, which the run's result gives (`Result.Error`), so the run completes holding no lock. (`TestASetupThatFailsIsTheResumesError`, `TestAResumeWhoseSetupCantRunAgainFails`)
     - The `agents` step types each line only into a pane whose `@ws_pane` is still the one the rebuild tagged; another is that start's problem (M9). (`TestAnAgentsLineGoesOnlyToItsOwnPane`)
     - A completed run's result is the workflow's (`run.Workflow.Result`), read from its activities' outputs, and served on `GET /v1/runs/{id}` (`wire.Run.Result`); only resume has one.
+    - `wisp setup` runs no workflow (F26): in a running session wispd begins each worktree's run and opens its setup window, and the window does the work, posting its moments (`started`, `finished`, `retry`, `closed`) as design call 4 has add's setup do; with no session the client runs it in your terminal, holding the worktree's lock (7b.36).
+    - `wisp prune` stays a CLI loop of archive and remove runs, not the spec's forward-only `prune` workflow: each answer is a run of its own (F26, 7b.37).
 
 ### Shipping
 

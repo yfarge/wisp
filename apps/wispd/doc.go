@@ -9,8 +9,10 @@
 // copies: then wisp.db was moved aside to be restored, and Run fails to
 // start, logging why, rather than make an empty one hooks would write into.
 //
-// It runs the event consumers with a consumer.Dispatcher: Options.Consumers,
-// and with a Notifier the note consumers, status/notify, which schedules
+// It runs the event consumers with a consumer.Dispatcher: first the setup
+// consumers, status/setup, which makes a failed setup run's window need
+// you, and status/setup-icon, which redraws its icon; then
+// Options.Consumers, and with a Notifier the note consumers, status/notify, which schedules
 // the note a status.changed owes, and desktop, which posts each
 // notification.requested, best effort. A consumer's name is its place in
 // the log: a new one starts at the end. Each consumer gets its place
@@ -267,6 +269,23 @@
 // (wire.Title) asks the name of the conversation of the open agent in
 // the pane the edge decided is the caller's, from you or an agent; it
 // names no pane itself.
+//
+// wispd is the only writer of a setup run; the process that runs its
+// commands posts each moment (internal/api's setup.go). POST
+// /v1/tasks/setup is wisp setup (wire.SetupTask), checked as task/setup:
+// for each worktree with a setup, wispd begins a run and opens its setup
+// window when the session runs, and otherwise answers a step the client
+// runs in your terminal, holding the worktree's setup lock, after asking
+// for its run (Here). The window's wisp _setup posts
+// /v1/setup/{id}/started, which records the window's pane and the
+// script, read from the config now, and sets the window working;
+// finished, which records the run's end (report.FinishSetup), the
+// lockfiles' hashes, setup_finished, and setup.failed for a non-zero
+// exit; retry, which begins the next run in the window; and closed,
+// which clears the window's status. Each is checked as task/setup on the
+// run's task. An end the process couldn't post comes spooled, a wisp
+// envelope of event setup-finished, which the hooks applier records the
+// same way.
 //
 // Every task endpoint starts the same way (internal/api's startTask), its
 // command's Prepare the only difference. It gives the config's warnings

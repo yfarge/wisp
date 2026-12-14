@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"wisp/apps/wispd/internal/caller"
+	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/runner"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
@@ -68,12 +69,17 @@ func (d Deps) task(w http.ResponseWriter, r *http.Request) {
 // resolve is task.Resolve in one read-only transaction, so it reads the
 // database at one moment.
 func (d Deps) resolve(ctx context.Context, ref, cwd, session string) (task.Target, error) {
+	return d.resolveIn(ctx, d.Config(), ref, cwd, session)
+}
+
+// resolveIn is resolve under cfg, a config read for the request.
+func (d Deps) resolveIn(ctx context.Context, cfg compose.Config, ref, cwd, session string) (task.Target, error) {
 	tx, err := d.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return task.Target{}, err
 	}
 	defer func() { _ = tx.Rollback() }() // nothing was written
-	return task.Resolve(tx, d.Config().Task.TasksDir, ref, cwd, session)
+	return task.Resolve(tx, cfg.Task.TasksDir, ref, cwd, session)
 }
 
 // items gathers every fact and assembles the items at Now.

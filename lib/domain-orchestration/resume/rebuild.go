@@ -25,6 +25,7 @@ import (
 	"wisp/lib/domain-status/status"
 	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -178,19 +179,40 @@ func (d Deps) OpenSetupWindow(w *task.Worktree, id runs.ID) error {
 }
 
 // beginSetup records a new setup run of m when its repo has a setup
-// (runs.Begin), "" when it has none. The new run starts with no status,
-// so the earlier runs' statuses go: a failed run's needs you would
-// otherwise stay behind it.
+// (BeginSetup), "" when it has none.
 func (d Deps) beginSetup(m *task.Worktree) (runs.ID, error) {
 	if len(d.Config.Repo.SetupFor(m.Repo)) == 0 {
 		return "", nil
 	}
-	id, err := runs.Begin(d.Store, &runs.Target{ID: m.ID, TaskID: m.TaskID.Qid(), Label: m.Qualified(), Path: m.Path})
+	return BeginSetup(d.Store, m, d.logErr)
+}
+
+// BeginSetup records a new setup run of m (runs.Begin): resume, wisp setup
+// and a setup window's retry begin one. The new run starts with no status,
+// so the earlier runs' statuses go: a failed run's needs you would
+// otherwise stay behind it. Failing that is logged through logErr.
+func BeginSetup(st *sqlite.Store, m *task.Worktree, logErr func(what string, err error)) (runs.ID, error) {
+	id, err := runs.Begin(st, &runs.Target{ID: m.ID, TaskID: m.TaskID.Qid(), Label: m.Qualified(), Path: m.Path})
 	if err != nil {
 		return "", err
 	}
-	d.logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(d.Store, id.Qid()))
+	logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(st, id.Qid()))
 	return id, nil
+}
+
+// SetupEnv is what w's setup runs in: exec is the config's exec prefix,
+// number the task's, from ports (Number).
+func SetupEnv(exec string, w *task.Worktree, number int) scripts.Env {
+	return scripts.Env{
+		Name:          w.Name,
+		Repo:          w.Repo,
+		WorktreePath:  w.Path,
+		SessionName:   w.SessionName(),
+		Exec:          exec,
+		Number:        number,
+		TaskQID:       string(w.TaskID),
+		TaskDisplayID: w.TaskID.DisplayID(),
+	}
 }
 
 // Records reads every resume record of the given sessions, marking gone

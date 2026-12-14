@@ -19,13 +19,11 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
-	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/domain-orchestration/resume"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
-	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
@@ -180,43 +178,6 @@ func (r hookReach) postPane(event string, h wire.PaneHook, p tmux.Pane, owner *w
 // a wisp session.
 func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
 	return resumeDeps(st, resume.Config{}).RegisterPane(target)
-}
-
-// report applies a status change to the pane target (report.Report) and
-// updates the window's icon. Its status.changed carries the change's
-// Notify, for wispd's status/notify consumer to schedule the note. A status is held by the
-// pane's agent, so a change in a pane with no open agent starts one,
-// named by the harness the change names, if any. A setup window's status
-// is its setup run's. Panes outside wisp sessions are left alone.
-func report(st *sqlite.Store, target string, c status.Change) (bool, error) {
-	return reportFrom(st, target, c, agent.SourceHook, "")
-}
-
-// reportFrom is report, with the source and the harness's conversation
-// that agent.StartIn gets when the change needs the pane's agent.
-func reportFrom(st *sqlite.Store, target string, c status.Change, source, conversationID string) (bool, error) {
-	p, err := paneInfo(st, target)
-	if err != nil {
-		return false, err
-	}
-	if p, err = statusreport.Tag(p, claimPaneTag); err != nil || p.WsPane == "" {
-		return false, err
-	}
-	ch, err := statusreport.Report(st, p, c, source, conversationID, hookLogf)
-	if err != nil || !ch.Changed {
-		return false, err
-	}
-	refreshIcon(st, ch.Window)
-	return true, nil
-}
-
-func refreshIcon(st *sqlite.Store, window string) {
-	statusreport.RefreshIcon(st, window, setWindowIcon)
-}
-
-// setWindowIcon sets a window's @ws_icon.
-func setWindowIcon(window, icon string) error {
-	return tmux.SetWindowOption(window, "@ws_icon", icon)
 }
 
 // hookLogf is logErr for report's Logf: a line in hook.log.

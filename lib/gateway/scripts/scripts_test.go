@@ -346,3 +346,45 @@ func TestRunContextRunsLikeRunWithNoInput(t *testing.T) {
 		t.Error("a command ran after one failed")
 	}
 }
+
+// A hook may exit without reading its input: the write then fails with
+// EPIPE, which is no failure of the hook's. Any other error writing its
+// input is reported: the hook ran on input it didn't all get.
+func TestTheStdinWriterReportsAllButEPIPE(t *testing.T) {
+	big := []byte(strings.Repeat("x", 1<<20)) // more than a pipe holds
+	code, _, stderr := RunHook(Hook{Command: "exit 0", Dir: t.TempDir(), Stdin: big, Timeout: 10 * time.Second})
+	if code != 0 || len(stderr) != 0 {
+		t.Errorf("a hook that reads none of its input: code %d, stderr %q; want 0 and nothing", code, stderr)
+	}
+
+	real := writeStdin
+	t.Cleanup(func() { writeStdin = real })
+	writeStdin = func(w *os.File, b []byte) error {
+		_, _ = w.Write(b)
+		return syscall.EIO
+	}
+	code, _, stderr = RunHook(Hook{Command: "cat >/dev/null", Dir: t.TempDir(), Stdin: []byte("{}"), Timeout: 10 * time.Second})
+	if code != 1 || !strings.Contains(string(stderr), "writing the hook's input: "+syscall.EIO.Error()) {
+		t.Errorf("a hook whose input couldn't be written: code %d, stderr %q; want 1 and the error", code, stderr)
+	}
+}
+
+// wispd sends a setup's variables to the process that runs it, which reads
+// them back as the Env they came from (EnvFrom), its exec prefix apart.
+func TestAnEnvsVarsReadBackAsTheEnv(t *testing.T) {
+	for _, e := range []Env{
+		{Name: "feat", Repo: "github.com/acme/backend", WorktreePath: "/w/feat/backend", SessionName: "feat",
+			Number: 3, TaskQID: "qid::task:x", TaskDisplayID: "abcdefgh"},
+		{Name: "feat", WorktreePath: "/w", SessionName: "feat"},
+	} {
+		got := EnvFrom(e.Map(), "env A=1")
+		want := e
+		want.Exec = "env A=1"
+		if got != want {
+			t.Errorf("EnvFrom(%v) = %+v, want %+v", e.Map(), got, want)
+		}
+		if len(e.Map()) != len(e.Vars()) {
+			t.Errorf("Map() = %v, want each of Vars() %v", e.Map(), e.Vars())
+		}
+	}
+}

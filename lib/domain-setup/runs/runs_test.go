@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,12 +69,36 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) run(t *testing.T, exec string, cmds ...string) *Run {
 	t.Helper()
-	id, err := Begin(f.st, f.ws)
+	return runOf(t, f.st, f.ws, scripts.Env{WorktreePath: f.ws.Path, Exec: exec}, f.out, cmds...)
+}
+
+// runOf runs cmds as a setup run of w, as wispd and the setup window
+// share it: Begin, Started, RunScript, Finished, then Prune. It returns
+// the run.
+func runOf(t *testing.T, st *sqlite.Store, w *Target, env scripts.Env, out io.Writer, cmds ...string) *Run {
+	t.Helper()
+	id, err := Begin(st, w)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Execute(context.Background(), f.st, id, cmds, scripts.Env{WorktreePath: f.ws.Path, Exec: exec}, f.out)
+	if err := Started(st.DB, id, "", cmds); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Get(st, id)
 	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := RunScript(context.Background(), cmds, env, r.LogPath, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Finished(st.DB, id, code, time.Now(), w.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := Prune(st, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = Get(st, id); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -85,7 +111,7 @@ func (f *fixture) write(t *testing.T, name, body string) {
 	}
 }
 
-func TestExecuteRecordsASuccessfulRunWithLockfileHashes(t *testing.T) {
+func TestASuccessfulRunRecordsItsLockfileHashes(t *testing.T) {
 	f := newFixture(t)
 	f.write(t, "pnpm-lock.yaml", "lock v1")
 
@@ -111,7 +137,7 @@ func TestExecuteRecordsASuccessfulRunWithLockfileHashes(t *testing.T) {
 	}
 }
 
-func TestExecuteStopsAtTheFirstFailure(t *testing.T) {
+func TestRunScriptStopsAtTheFirstFailure(t *testing.T) {
 	f := newFixture(t)
 	r := f.run(t, "", "exit 3", "echo never")
 
@@ -133,7 +159,7 @@ func TestExecuteStopsAtTheFirstFailure(t *testing.T) {
 	}
 }
 
-func TestExecuteRunsBehindTheExecPrefix(t *testing.T) {
+func TestRunScriptRunsBehindTheExecPrefix(t *testing.T) {
 	f := newFixture(t)
 	r := f.run(t, "env SETUP_WRAPPED=1", `test "$SETUP_WRAPPED" = 1`)
 	if !r.Succeeded() {
@@ -308,42 +334,6 @@ func TestKeepsTheLastTwentyRunsAndTheirLogs(t *testing.T) {
 	}
 }
 
-func TestWaitReturnsOnceTheRunSucceeds(t *testing.T) {
-	f := newFixture(t)
-	id, err := Begin(f.st, f.ws)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Wait may return before Execute does, so the test waits for both:
-	// the store and folders go when it ends.
-	executed := make(chan error, 1)
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		_, err := Execute(context.Background(), f.st, id, []string{"true"}, scripts.Env{WorktreePath: f.ws.Path}, &bytes.Buffer{})
-		executed <- err
-	}()
-	done := make(chan error)
-	go func() { done <- Wait(f.st, f.ws.ID, 10*time.Millisecond, &bytes.Buffer{}) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Error(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Error("Wait didn't return after the run succeeded")
-	}
-	if err := <-executed; err != nil {
-		t.Error(err)
-	}
-}
-
-func TestWaitReturnsAtOnceWithNoRuns(t *testing.T) {
-	f := newFixture(t)
-	if err := Wait(f.st, f.ws.ID, time.Hour, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestRemoveLogsDeletesEveryRunsLog(t *testing.T) {
 	f := newFixture(t)
 	a := f.run(t, "", "true")
@@ -409,7 +399,7 @@ func TestFirstSetupTakesTheLowestFreeNumber(t *testing.T) {
 
 // A setup window records its pane on each run it starts; another run keeps
 // its own.
-func TestSetPaneRecordsTheWindowARunsIn(t *testing.T) {
+func TestStartedRecordsTheWindowARunsIn(t *testing.T) {
 	f := newFixture(t)
 	first, err := Begin(f.st, f.ws)
 	if err != nil {
@@ -420,7 +410,7 @@ func TestSetPaneRecordsTheWindowARunsIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	paneID := qidtest.ID[qid.Pane](1)
-	if err := SetPane(f.st, retry, paneID); err != nil {
+	if err := Started(f.st.DB, retry, paneID, []string{"true"}); err != nil {
 		t.Fatal(err)
 	}
 	for id, want := range map[ID]string{first: "", retry: string(paneID)} {
@@ -482,7 +472,7 @@ func TestDeleteRunsForDeletesOnlyThatWorktreesRuns(t *testing.T) {
 	}
 }
 
-// A run is recorded in a pane by SetPane. The newest is the one with the
+// A run is recorded in a pane by Started. The newest is the one with the
 // highest seq, the same run domain-status shows for the pane, even when a
 // lower seq started later.
 func TestLatestRunOfAPane(t *testing.T) {
@@ -538,15 +528,7 @@ func TestErrRunningIsAConflict(t *testing.T) {
 // runOn runs cmd as a setup run of w and returns it.
 func runOn(t *testing.T, st *sqlite.Store, w *Target, cmd string) *Run {
 	t.Helper()
-	id, err := Begin(st, w)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := Execute(context.Background(), st, id, []string{cmd}, scripts.Env{WorktreePath: w.Path}, &bytes.Buffer{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r
+	return runOf(t, st, w, scripts.Env{WorktreePath: w.Path}, &bytes.Buffer{}, cmd)
 }
 
 func TestLatestForKeepsEachWorktreesNewestRun(t *testing.T) {
@@ -754,12 +736,130 @@ func TestTheNewestRunIsTheLastBegunInOneMillisecond(t *testing.T) {
 	}
 }
 
-// Execute records the commands it runs, one per line, as the run's script.
-func TestExecuteRecordsTheScript(t *testing.T) {
+// Started records the commands the run runs, one per line, as its script.
+func TestStartedRecordsTheScript(t *testing.T) {
 	f := newFixture(t)
 	r := f.run(t, "", "true", "echo two")
 	var script sql.NullString
 	if err := f.st.DB.QueryRow(`SELECT script FROM setup_run WHERE id = ?`, r.ID).Scan(&script); err != nil || script.String != "true\necho two" {
 		t.Errorf("script = %q, %v; want the two commands", script.String, err)
+	}
+}
+
+// failedEvents are the setup.failed events in the log, as their payloads.
+func failedEvents(t *testing.T, st *sqlite.Store) []FailedPayload {
+	t.Helper()
+	rows, err := st.DB.Query(`SELECT payload, partition_key FROM event WHERE type = ? ORDER BY seq`, SetupFailed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []FailedPayload
+	for rows.Next() {
+		var payload, key string
+		if err := rows.Scan(&payload, &key); err != nil {
+			t.Fatal(err)
+		}
+		var p FailedPayload
+		if err := json.Unmarshal([]byte(payload), &p); err != nil {
+			t.Fatal(err)
+		}
+		if key != string(p.SetupRun) {
+			t.Errorf("a setup.failed event's partition key is %q, want its run %s", key, p.SetupRun)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// Finished writes a run's end. A run that failed raises setup.failed,
+// naming the run, the window it ran in and its exit code; one that
+// succeeded raises nothing, and records the lockfiles' hashes. A run
+// finished already is left as it is: the setup window posts its end, and
+// may spool it as well when wispd was slow to answer.
+func TestFinishedRaisesSetupFailedForANonZeroExit(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, "uv.lock", "v1")
+	paneID := qidtest.ID[qid.Pane](3)
+	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+
+	failed, err := Begin(f.st, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Started(f.st.DB, failed, paneID, []string{"exit 3"}); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := Finished(f.st.DB, failed, 3, at, f.ws.Path); err != nil || !done {
+		t.Fatalf("Finished = %v, %v; want it recorded", done, err)
+	}
+	r, err := Get(f.st, failed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ExitCode == nil || *r.ExitCode != 3 || r.FinishedAt == nil || !r.FinishedAt.Equal(at) || len(r.LockfileHashes) != 0 {
+		t.Errorf("the failed run = %+v, want exit 3 at %v with no hashes", r, at)
+	}
+	if got := failedEvents(t, f.st); len(got) != 1 || got[0] != (FailedPayload{SetupRun: failed, PaneID: paneID, Exit: 3}) {
+		t.Errorf("setup.failed events = %+v, want one for run %s in %s, exit 3", got, failed, paneID)
+	}
+	if done, err := Finished(f.st.DB, failed, 0, at.Add(time.Second), f.ws.Path); err != nil || done {
+		t.Errorf("Finished again = %v, %v; want nothing recorded", done, err)
+	}
+	if r, _ := Get(f.st, failed); r.ExitCode == nil || *r.ExitCode != 3 {
+		t.Errorf("a second Finished changed the run: %+v", r)
+	}
+
+	succeeded, err := Begin(f.st, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := Finished(f.st.DB, succeeded, 0, at, f.ws.Path); err != nil || !done {
+		t.Fatalf("Finished = %v, %v; want it recorded", done, err)
+	}
+	if r, _ := Get(f.st, succeeded); r.LockfileHashes["uv.lock"] == "" {
+		t.Errorf("the run that succeeded = %+v, want uv.lock's hash", r)
+	}
+	if got := failedEvents(t, f.st); len(got) != 1 {
+		t.Errorf("setup.failed events = %+v, want only the failed run's", got)
+	}
+}
+
+// RunScript runs the commands with no store: the setup window's process
+// runs it, and writes the log wispd named.
+func TestRunScriptWritesTheLogItIsGiven(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "logs", "setup.log")
+	var out bytes.Buffer
+	code, err := RunScript(context.Background(), []string{"echo one", "exit 4", "echo never"}, scripts.Env{WorktreePath: dir}, log, &out)
+	if err != nil || code != 4 {
+		t.Fatalf("RunScript = %d, %v; want 4", code, err)
+	}
+	got, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != out.String() || !strings.Contains(out.String(), "one\n") || strings.Contains(out.String(), "never") {
+		t.Errorf("out %q, log %q; want the same, and the run stopped at exit 4", out.String(), got)
+	}
+}
+
+// The lock is a file wispd names (LockFile), which the process that runs
+// the commands holds by its path (Hold), as Lock holds it.
+func TestHoldTakesTheLockLockFileNames(t *testing.T) {
+	f := newFixture(t)
+	release, err := Hold(LockFile(f.st, f.ws.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Locked(f.st, f.ws.ID) {
+		t.Error("not locked while Hold holds the lock file")
+	}
+	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, ErrRunning) {
+		t.Errorf("Lock while Hold holds it = %v, want ErrRunning", err)
+	}
+	release()
+	if Locked(f.st, f.ws.ID) {
+		t.Error("locked after release")
 	}
 }

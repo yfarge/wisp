@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -19,10 +18,10 @@ import (
 	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
+	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-orchestration/view"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 	"wisp/pick"
@@ -175,7 +174,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		return sandboxItem(t, s, st, "feat").Repos[0].Setup
 	}
 
-	id, _, err := beginSetupRun(st, w)
+	id, err := resume.BeginSetup(st, w, func(string, error) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +188,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	}
 	// wisp setup on a worktree with no session runs in a terminal, with
 	// no window, holding the setup lock.
-	release, err := setupruns.Lock(st, w.ID)
+	release, err := setupruns.Hold(setupruns.LockFile(st, w.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +196,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 		t.Errorf("a setup running in a terminal: %+v, want running", got)
 	}
 	release()
-	if _, err := setupruns.Execute(context.Background(), st, id, []string{"exit 3"}, scripts.Env{}, io.Discard); err != nil {
+	if _, err := setupruns.Finished(st.DB, id, 3, time.Now(), w.Path); err != nil {
 		t.Fatal(err)
 	}
 	if got := state(); got.State != "failed" || !got.Failed || !got.Rerun {

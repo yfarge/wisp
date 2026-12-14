@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 
-	"wisp/lib/common/errs"
 	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
@@ -33,42 +32,6 @@ func lookupTarget(st *sqlite.Store, cfg taskconfig.Section, arg string) (target,
 	}
 	defer func() { _ = tx.Rollback() }() // nothing was written
 	return task.Resolve(tx, cfg.TasksDir, arg, cwd, session)
-}
-
-// refuseOldLayout is the gate for the commands that change things: a
-// record from the old layout is refused (task.Target.RefuseOldLayout).
-func refuseOldLayout(cfg taskconfig.Section, t target) error {
-	return t.RefuseOldLayout(cfg.TasksDir)
-}
-
-// lookupChange is lookupTarget for a command that changes things: a record
-// from the old layout is refused.
-func lookupChange(st *sqlite.Store, cfg taskconfig.Section, arg string) (target, error) {
-	t, err := lookupTarget(st, cfg, arg)
-	if err != nil {
-		return target{}, err
-	}
-	if err := refuseOldLayout(cfg, t); err != nil {
-		return target{}, err
-	}
-	return t, nil
-}
-
-// lookupWorktree resolves an argument that names one worktree, as wisp's
-// own commands pass it (setup --wait, setup --run); a task with
-// one worktree names it too.
-func lookupWorktree(st *sqlite.Store, cfg taskconfig.Section, arg string) (*task.Worktree, error) {
-	t, err := lookupTarget(st, cfg, arg)
-	if err != nil {
-		return nil, err
-	}
-	switch {
-	case t.Worktree != nil:
-		return t.Worktree, nil
-	case len(t.Members) == 1:
-		return t.Members[0], nil
-	}
-	return nil, errs.New(errs.Usage, "%s has more than one worktree; name one, as %s", t.Task.Name, t.Members[0].Address())
 }
 
 // findTask is the task of this name, or nil when there's none.

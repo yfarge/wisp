@@ -99,6 +99,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunList(rest)
 	case "setup":
 		err = command.RunSetup(rest)
+	case "_setup":
+		err = command.RunInternalSetup(rest)
 	case "pane":
 		err = command.RunPane(rest)
 	case "hook":

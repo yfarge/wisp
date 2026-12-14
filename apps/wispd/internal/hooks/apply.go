@@ -12,10 +12,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-agent/turn"
@@ -180,9 +183,13 @@ func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, 
 		return ans, res, false, err
 	}
 	var p tmux.Pane
-	if env.Harness == wire.HarnessRouter {
+	switch {
+	case env.Harness == wire.HarnessRouter:
 		p = d.routerPane(env)
-	} else {
+	case setupFinished(env):
+		// A setup run's end names its run, not a pane: the run knows its
+		// window.
+	default:
 		var dropped string
 		if p, dropped, err = d.paneOf(env, req != nil); err != nil {
 			return ans, res, false, err
@@ -227,6 +234,26 @@ func (d Deps) applier(env wire.HookEnvelope, req *Request) (applyFunc, error) {
 			return wire.HookAnswer{}, report.Result{}, report.ApplyRouter(tx, p, h)
 		}, nil
 	}
+	if setupFinished(env) {
+		var in wire.SetupFinishedEvent
+		if err := json.Unmarshal(env.Payload, &in); err != nil {
+			return nil, errs.New(errs.Usage, "reading the setup run's end: %v", err)
+		}
+		id, err := qid.ParseOf[qid.SetupRun](in.Run)
+		if err != nil {
+			return nil, errs.New(errs.Usage, "reading the setup run's end: %v", err)
+		}
+		return func(tx *sql.Tx, _ tmux.Pane) (wire.HookAnswer, report.Result, error) {
+			// The setup window's process is yours: wisp opens it without
+			// an agent's variables.
+			res, err := report.FinishSetup(tx, id, in.Exit, env.At, actor.Actor{Kind: actor.User}, d.Logf)
+			if errors.Is(err, sql.ErrNoRows) || errs.CodeOf(err) == errs.NotFound {
+				d.logf("dropping hook %s: %v", nameOf(env), err) // its worktree went meanwhile
+				return wire.HookAnswer{}, report.Result{}, nil
+			}
+			return wire.HookAnswer{}, res, err
+		}, nil
+	}
 	if env.Harness == wire.HarnessWisp {
 		h, err := paneHook(env)
 		if err != nil {
@@ -266,6 +293,12 @@ func (d Deps) applier(env wire.HookEnvelope, req *Request) (applyFunc, error) {
 		}
 		return ans, res, nil
 	}, nil
+}
+
+// setupFinished reports whether env is a setup run's end its window
+// spooled (wire.EventSetupFinished).
+func setupFinished(env wire.HookEnvelope) bool {
+	return env.Harness == wire.HarnessWisp && env.Event == wire.EventSetupFinished
 }
 
 // paneCommands are the wisp pane commands, by their envelope's event.

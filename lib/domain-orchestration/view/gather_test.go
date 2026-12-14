@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,7 +28,6 @@ import (
 	"wisp/lib/domain-task/task/tasktest"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git/gittest"
-	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -140,11 +138,10 @@ func (g *gatherFixture) beginSetup(t *testing.T, w *task.Worktree) runs.ID {
 	return id
 }
 
-// finishSetup finishes run id with no commands: it succeeds, and records
-// w's lockfiles' hashes.
+// finishSetup records run id's success, with w's lockfiles' hashes.
 func (g *gatherFixture) finishSetup(t *testing.T, w *task.Worktree, id runs.ID) {
 	t.Helper()
-	if _, err := runs.Execute(context.Background(), g.st, id, nil, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
+	if _, err := runs.Finished(g.st.DB, id, 0, time.Now(), w.Path); err != nil {
 		t.Fatal(err)
 	}
 }

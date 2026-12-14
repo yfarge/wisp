@@ -724,7 +724,7 @@ exit 0
 wisp: setup started in P:backend:setup
 --- stderr
 === usage: another worktree's setup run
-$ wisp setup --run $SETUP_RUN P/frontend
+$ wisp _setup $SETUP_RUN P/frontend
 exit 1
 --- stdout
 --- stderr

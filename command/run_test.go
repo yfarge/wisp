@@ -12,7 +12,6 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	claudeh "wisp/lib/domain-agent/harness/claude"
-	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -322,70 +321,9 @@ func TestSetupRejectsArgumentsWithAUsageError(t *testing.T) {
 	isolatedState(t)
 	const want = "usage: wisp setup [<task>[/<repo>]]"
 	usageErr(t, RunSetup([]string{"--bogus"}), want)
-	usageErr(t, RunSetup([]string{"--run", "x", "y"}), want)
-}
-
-// The setup window's process names its run by qid; a person may name it by
-// its display id. Either names the run, which must be the worktree's.
-func TestSetupRunNamesItsRunByQidOrDisplayID(t *testing.T) {
-	home := isolatedState(t)
-	t.Setenv("AI_AGENT", "")
-	recordTaskOf(t, home, "P", "backend", "frontend")
-	st, err := sqlite.Open(sqlite.DefaultPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := loadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	w, err := lookupWorktree(st, cfg.Task, "P/backend")
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := setupruns.Begin(st, setupTarget(w))
-	st.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "setup run " + id.DisplayID() + " isn't P/frontend's"
-	for _, ref := range []string{string(id), id.DisplayID()} {
-		codeErr(t, RunSetup([]string{"--run", ref, "P/frontend"}), errs.Usage, want)
-	}
-}
-
-func TestSetupWaitForATaskOfTwoIsUsage(t *testing.T) {
-	home := isolatedState(t)
-	t.Setenv("AI_AGENT", "")
-	recordTaskOf(t, home, "P", "backend", "frontend")
-	codeErr(t, RunSetup([]string{"--wait", "P"}), errs.Usage, "P has more than one worktree; name one, as P/backend")
-}
-
-// With no session, wisp setup runs each worktree's setup here. It goes on
-// past the first that fails, says why each failed, and then fails with
-// nothing more to say.
-func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
-	home := isolatedState(t, `setup = ["false"]`)
-	t.Setenv("AI_AGENT", "")
-	folder := recordTaskOf(t, home, "P", "backend", "frontend")
-	for _, r := range []string{"backend", "frontend"} {
-		if err := os.MkdirAll(filepath.Join(folder, r), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var err error
-	stderr := stderrOf(t, func() { stdoutOf(t, func() { err = RunSetup([]string{"P"}) }) })
-	for _, r := range []string{"backend", "frontend"} {
-		if !strings.Contains(stderr, "wisp: setup failed for P/"+r+" (exit 1); log: ") {
-			t.Errorf("stderr %q, want a line saying P/%s's setup failed", stderr, r)
-		}
-	}
-	if n := strings.Count(stderr, "wisp: "); n != 2 {
-		t.Errorf("stderr %q has %d wisp: lines, want 2", stderr, n)
-	}
-	e, ok := err.(*errs.Error)
-	if !ok || !e.Quiet || e.Code != errs.Internal {
-		t.Errorf("error %v (%T), want a quiet internal error", err, err)
+	usageErr(t, RunSetup([]string{"--run", "x", "y"}), want) // the setup window's process is wisp _setup now
+	for _, args := range [][]string{nil, {"x", "y"}, {"abcdefgh"}, {"abcdefgh", "P/backend", "z"}} {
+		usageErr(t, RunInternalSetup(args), "usage: wisp _setup <setup run> <task>/<repo>")
 	}
 }
 

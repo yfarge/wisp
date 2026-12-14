@@ -185,6 +185,33 @@ func (e Env) Vars() []string {
 	return vars
 }
 
+// Map is Vars by name: what wispd sends the process that runs a setup.
+func (e Env) Map() map[string]string {
+	m := map[string]string{}
+	for _, kv := range e.Vars() {
+		k, v, _ := strings.Cut(kv, "=")
+		m[k] = v
+	}
+	return m
+}
+
+// EnvFrom reads back the Env whose Map vars is, with exec, the exec
+// prefix, which isn't a variable.
+func EnvFrom(vars map[string]string, exec string) Env {
+	n, _ := strconv.Atoi(vars["WISP_NUMBER"])
+	return Env{
+		Name:          vars["WISP_NAME"],
+		Repo:          vars["WISP_REPO"],
+		WorktreePath:  vars["WISP_WORKTREE_PATH"],
+		SessionName:   vars["WISP_SESSION_NAME"],
+		Exec:          exec,
+		Number:        n,
+		OldName:       vars["WISP_OLD_NAME"],
+		TaskQID:       vars["WISP_TASK_QID"],
+		TaskDisplayID: vars["WISP_TASK_DISPLAY_ID"],
+	}
+}
+
 func runOne(ctx context.Context, label, cmdStr, workdir string, env Env) error {
 	cmd := command(ctx, cmdStr, workdir, env)
 	cmd.Stdout = os.Stdout
@@ -224,7 +251,8 @@ type Hook struct {
 // Past its timeout the hook and anything it started are killed, and it
 // fails with code 1 and "timed out after" on stderr. A hook that can't
 // start, or that a signal ended, also fails with code 1 and the error on
-// stderr.
+// stderr, as does one whose input couldn't all be written to it, unless
+// that was because it exited without reading it (EPIPE).
 func RunHook(h Hook) (code int, stdout, stderr []byte) {
 	ctx, cancel := context.WithTimeout(context.Background(), h.Timeout)
 	defer cancel()
@@ -266,8 +294,14 @@ func RunHook(h Hook) (code int, stdout, stderr []byte) {
 	}
 	drained := make(chan struct{})
 	var copies sync.WaitGroup
+	var inErr error // written before copies.Wait returns, read after <-drained
 	copies.Go(func() {
-		_, _ = inW.Write(h.Stdin)
+		// A hook that exits without reading its input (EPIPE) is no
+		// failure, and a pipe closed here (os.ErrClosed) is RunHook giving
+		// up on a hook it has its answer for already.
+		if err := writeStdin(inW, h.Stdin); err != nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, os.ErrClosed) {
+			inErr = err
+		}
 		inW.Close()
 	})
 	copies.Go(func() { _, _ = io.Copy(&outBuf, pipes[1][0]) })
@@ -280,6 +314,10 @@ func RunHook(h Hook) (code int, stdout, stderr []byte) {
 		fmt.Fprintf(&errBuf, "timed out after %v", h.Timeout)
 		return 1, outBuf.Bytes(), errBuf.Bytes()
 	}
+	if inErr != nil {
+		fmt.Fprintf(&errBuf, "writing the hook's input: %v", inErr)
+		return 1, outBuf.Bytes(), errBuf.Bytes()
+	}
 	c, isExit := ExitCode(err)
 	switch {
 	case err == nil:
@@ -289,6 +327,13 @@ func RunHook(h Hook) (code int, stdout, stderr []byte) {
 	}
 	fmt.Fprintf(&errBuf, "%v", err)
 	return 1, outBuf.Bytes(), errBuf.Bytes()
+}
+
+// writeStdin writes a hook's input to the write end of its stdin pipe;
+// tests stand in for it.
+var writeStdin = func(w *os.File, b []byte) error {
+	_, err := w.Write(b)
+	return err
 }
 
 // closeAll closes each pipe's two ends; one closed already is left so.

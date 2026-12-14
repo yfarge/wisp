@@ -8,11 +8,12 @@ import (
 )
 
 // OpenWindow opens a worktree's setup window (WindowName) in session, in
-// dir, running setup run id with exe (`wisp setup --run <qid> <address>`).
-// The window carries the variables that point wisp at its state, which
-// it would otherwise take from the tmux server.
+// dir, running setup run id with exe (`wisp _setup <qid> <address>`),
+// which reports the run to wispd. The window carries the variables that
+// point wisp at its state, which it would otherwise take from the tmux
+// server.
 func OpenWindow(session, window, dir, exe string, id ID, address string) error {
-	cmd := strings.Join([]string{quote(exe), "setup", "--run", quote(string(id)), quote(address)}, " ")
+	cmd := strings.Join([]string{quote(exe), "_setup", quote(string(id)), quote(address)}, " ")
 	return tmux.RunInWindow(session, window, dir, cmd, passThroughEnv())
 }
 
@@ -25,6 +26,7 @@ func passThroughEnv() map[string]string {
 			env[k] = v
 		}
 	}
+	testWindowEnv(env)
 	return env
 }
 

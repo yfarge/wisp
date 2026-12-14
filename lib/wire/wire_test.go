@@ -137,6 +137,20 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 				`"lines":[{"text":"wisp: warning: w","stream":"err"}]}`},
 		{MigrateDone{Lines: []Line{{Text: "l", Stream: StreamErr}}, Stuck: []string{"qid::task:t"}, Moved: 2},
 			`{"lines":[{"text":"l","stream":"err"}],"stuck":["qid::task:t"],"moved":2}`},
+		{SetupTask{TaskRef: TaskRef{Ref: "feat-x/backend"}, Here: true}, `{"ref":"feat-x/backend","here":true}`},
+		{SetupTask{}, `{"ref":""}`},
+		{SetupSteps{Steps: []SetupStep{{Lines: []Line{{Text: "wisp: setup started in feat-x:setup", Stream: StreamOut}}},
+			{Failed: true}, {Here: &SetupHere{Address: "feat-x/backend", Lock: "/s/setup-abcdefgh.lock"}}}},
+			`{"steps":[{"lines":[{"text":"wisp: setup started in feat-x:setup","stream":"out"}]},{"failed":true},` +
+				`{"here":{"address":"feat-x/backend","lock":"/s/setup-abcdefgh.lock"}}]}`},
+		{SetupStarted{TaskRef: TaskRef{Ref: "feat-x/backend"}, Pane: "%3"}, `{"ref":"feat-x/backend","pane":"%3"}`},
+		{SetupScript{Script: []string{"make"}, Env: map[string]string{"WISP_NAME": "feat-x"}, Exec: "env A=1", Log: "/l/1.log"},
+			`{"script":["make"],"env":{"WISP_NAME":"feat-x"},"exec":"env A=1","log":"/l/1.log"}`},
+		{SetupFinished{Exit: 3}, `{"exit":3}`},
+		{SetupFinished{}, `{"exit":0}`},
+		{SetupRun{ID: "qid::setup_run:r", DisplayID: "r", SetupScript: SetupScript{Script: []string{}, Log: "/l"}},
+			`{"id":"qid::setup_run:r","display_id":"r","script":[],"log":"/l"}`},
+		{SetupFinishedEvent{Run: "qid::setup_run:r", SetupFinished: SetupFinished{Exit: 1}}, `{"run":"qid::setup_run:r","exit":1}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {
@@ -164,6 +178,21 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		if got != want {
 			t.Errorf("migrate path %q, want %q", got, want)
 		}
+	}
+	if PathSetupTask != "/v1/tasks/setup" || PathSetup != "/v1/setup/" || EventSetupFinished != "setup-finished" {
+		t.Errorf("setup's paths %q and %q, its spooled event %q", PathSetupTask, PathSetup, EventSetupFinished)
+	}
+	for action, want := range map[string]string{SetupStartedAction: "started", SetupFinishedAction: "finished",
+		SetupRetryAction: "retry", SetupClosedAction: "closed"} {
+		if action != want {
+			t.Errorf("setup action %q, want %q", action, want)
+		}
+	}
+	if got := SetupAction("qid::setup_run:r", SetupFinishedAction); got != "/v1/setup/qid::setup_run:r/finished" {
+		t.Errorf("SetupAction = %q", got)
+	}
+	if got := SetupAction("a/b", SetupRetryAction); got != "/v1/setup/a%2Fb/retry" {
+		t.Errorf("SetupAction of an id with a slash = %q, want it escaped", got)
 	}
 	if got := RunAction("qid::run:r", RunCancel); got != "/v1/runs/qid::run:r/cancel" {
 		t.Errorf("RunAction = %q", got)

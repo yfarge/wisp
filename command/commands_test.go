@@ -30,9 +30,11 @@ var commandClass = map[string]string{
 	"archive": scopedInWispd,
 	"rename":  scopedInWispd,
 	"resume":  scopedInWispd, // --all is user only: it resumes every task
-	"setup":   scoped,        // --run too, by the run's task
-	"about":   scopedInWispd,
-	"done":    scopedInWispd,
+	"setup":   scopedInWispd, // --wait reads
+	// The setup window's process: wispd checks the run's task.
+	"_setup": scopedInWispd,
+	"about":  scopedInWispd,
+	"done":   scopedInWispd,
 	// list and show read; an agent may resume or cancel only its own
 	// task's runs, and never abandon one.
 	"workflow": scoped,

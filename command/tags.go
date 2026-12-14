@@ -24,22 +24,11 @@ func resolveTags(st *sqlite.Store, p tmux.Pane) (tmux.Pane, error) {
 	return statusreport.ResolveTags(st.DB, p, setPaneTag, hookLogf)
 }
 
-// paneInfo reads one pane, with its tags as qids.
-func paneInfo(st *sqlite.Store, target string) (tmux.Pane, error) {
-	return statusreport.PaneInfo(st.DB, target, tmux.PaneInfo, setPaneTag, hookLogf)
-}
-
 // livePanes lists every pane on the server, with its tags as qids
 // (report.LivePanes). It fails rather than leave a pane whose id isn't
 // known: it would look gone, and its agent with it.
 func livePanes(st *sqlite.Store) ([]tmux.Pane, error) {
 	return statusreport.LivePanes(st.DB, listPanes, setPaneTag, hookLogf)
-}
-
-// claimPaneTag tags a pane with id unless it's tagged already, and returns
-// the tag it holds, as tmux has it.
-func claimPaneTag(tmuxPane, id string) (string, error) {
-	return tmux.ClaimPaneOption(tmuxPane, paneTag, id)
 }
 
 // setPaneTag tags a pane with its id.

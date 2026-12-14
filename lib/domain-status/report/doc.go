@@ -1,8 +1,14 @@
 // Package report applies what a harness reports about a pane: a Claude
 // hook (ApplyHook), a wisp pane command (ApplyPane) or a status change
-// (Report). wispd applies posted and spooled hooks and pane commands
-// through it; the CLI's setup window reports through Report. Each caller
-// brings its own tmux and ps reads.
+// (Report), and a setup run's: its window's status (SetRunStatus) and its
+// end (FinishSetup). wispd applies posted and spooled hooks, pane commands
+// and setup runs' moments through it; the check reports through Report.
+// Each caller brings its own tmux and ps reads.
+//
+// SetupConsumers are wispd's readers of setup.failed: status/setup makes
+// a failed run's window need you, with a note owed, as of the run's end,
+// unless the window shows a newer run or its status changed since (it
+// was closed); status/setup-icon then redraws the window's icon.
 //
 // ApplyHook runs in the caller's transaction and reads neither tmux nor
 // ps: the hook's pane, its tags as tmux holds them, its time and the

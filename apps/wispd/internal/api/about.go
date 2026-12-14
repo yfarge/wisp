@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"wisp/apps/wispd/internal/caller"
+	"wisp/apps/wispd/internal/compose"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-agent/conversation"
@@ -24,30 +25,44 @@ import (
 // config is read for the request, its warnings are the lines to say
 // first, which a refusal says too. A failure is answered, and ok is false.
 func (d Deps) changeOf(w http.ResponseWriter, r *http.Request, name string, in any, ref *string) (t task.Target, lines []wire.Line, ok bool) {
+	t, _, lines, ok = d.changeOfConfig(w, r, name, in, ref)
+	return t, lines, ok
+}
+
+// changeOfConfig is changeOf, with the config it read.
+func (d Deps) changeOfConfig(w http.ResponseWriter, r *http.Request, name string, in any, ref *string) (t task.Target, cfg compose.Config, lines []wire.Line, ok bool) {
 	if err := json.NewDecoder(r.Body).Decode(in); err != nil {
 		d.reply(w, nil, errs.New(errs.Usage, "reading the %s: %v", name, err))
-		return t, nil, false
+		return t, cfg, nil, false
 	}
-	if d.LoadConfig == nil {
-		d.reply(w, nil, errs.New(errs.Internal, "this wispd reads no config"))
-		return t, nil, false
+	if cfg, lines, ok = d.requestConfig(w); !ok {
+		return t, cfg, nil, false
 	}
-	cfg, warnings, err := d.LoadConfig()
-	if err != nil {
-		d.reply(w, nil, err)
-		return t, nil, false
-	}
-	lines = configLines(warnings)
 	session := ""
 	if ev, found := caller.FromContext(r.Context()); found && *ref == "" && ev.TmuxPane != "" && d.Session != nil {
 		session = d.Session(ev.TmuxSocket, ev.TmuxPane)
 	}
-	t, err = task.ResolveChange(d.Store, cfg.Task.TasksDir, *ref, r.Header.Get(wire.HeaderCwd), session)
+	t, err := task.ResolveChange(d.Store, cfg.Task.TasksDir, *ref, r.Header.Get(wire.HeaderCwd), session)
 	if err != nil {
 		d.replyAfter(w, lines, err)
-		return t, nil, false
+		return t, cfg, nil, false
 	}
-	return t, lines, true
+	return t, cfg, lines, true
+}
+
+// requestConfig reads the config for a request; its warnings are the
+// lines to say first. A failure is answered, and ok is false.
+func (d Deps) requestConfig(w http.ResponseWriter) (cfg compose.Config, lines []wire.Line, ok bool) {
+	if d.LoadConfig == nil {
+		d.reply(w, nil, errs.New(errs.Internal, "this wispd reads no config"))
+		return cfg, nil, false
+	}
+	cfg, warnings, err := d.LoadConfig()
+	if err != nil {
+		d.reply(w, nil, err)
+		return cfg, nil, false
+	}
+	return cfg, configLines(warnings), true
 }
 
 // aboutTask is POST /v1/tasks/about, wisp about: it sets the outcome line

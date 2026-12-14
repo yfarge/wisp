@@ -67,14 +67,24 @@ func TestTheOldLayoutGateNamesTheTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codeErr(t, refuseOldLayout(f.cfg, old), errs.Conflict, "backend/old is in the old layout: run wisp migrate first")
+	codeErr(t, old.RefuseOldLayout(f.cfg.TasksDir), errs.Conflict, "backend/old is in the old layout: run wisp migrate first")
 	feat, err := lookupTarget(f.st, f.cfg, "feat")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := refuseOldLayout(f.cfg, feat); err != nil {
+	if err := feat.RefuseOldLayout(f.cfg.TasksDir); err != nil {
 		t.Errorf("feat: %v", err)
 	}
+}
+
+// lookedUp looks arg up (lookupTarget), then checks the target with
+// check.
+func lookedUp(f *targetFixture, arg string, check func(target) error) error {
+	t, err := lookupTarget(f.st, f.cfg, arg)
+	if err != nil {
+		return err
+	}
+	return check(t)
 }
 
 // What the wrappers add to task.Resolve, whose own errors are tested in
@@ -91,8 +101,12 @@ func TestTheWrappersErrorsHaveCodes(t *testing.T) {
 		code errs.Code
 		text string
 	}{
-		{"old layout", func() error { _, err := lookupChange(f.st, f.cfg, "old"); return err }, errs.Conflict, "backend/old is in the old layout: run wisp migrate first"},
-		{"two worktrees", func() error { _, err := lookupWorktree(f.st, f.cfg, "two"); return err }, errs.Usage, "two has more than one worktree; name one, as two/backend"},
+		{"old layout", func() error {
+			return lookedUp(f, "old", func(t target) error { return t.RefuseOldLayout(f.cfg.TasksDir) })
+		},
+			errs.Conflict, "backend/old is in the old layout: run wisp migrate first"},
+		{"two worktrees", func() error { return lookedUp(f, "two", func(t target) error { _, err := t.One(); return err }) },
+			errs.Usage, "two has more than one worktree; name one, as two/backend"},
 		{"not in a task", func() error { _, err := lookupTarget(f.st, f.cfg, ""); return err }, errs.NotFound, "you're not in a task; name one"},
 	}
 	for _, tt := range tests {

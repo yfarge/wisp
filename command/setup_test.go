@@ -13,7 +13,6 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/resume"
-	setupconfig "wisp/lib/domain-setup/config"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
@@ -33,8 +32,8 @@ func TestTaskNumberSaysWhoseNumberItReads(t *testing.T) {
 	}
 }
 
-// beginSetupRun returns the number Begin gave the task, the one ports
-// keeps, and setupEnv passes it on as WISP_NUMBER.
+// The setup run resume.BeginSetup begins gives the task its number, the
+// one ports keeps, and resume.SetupEnv passes it on as WISP_NUMBER.
 func TestSetupStillGetsItsNumber(t *testing.T) {
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
@@ -52,19 +51,23 @@ func TestSetupStillGetsItsNumber(t *testing.T) {
 	if n, err := ports.Number(st.DB, w.TaskID.Qid()); err != nil || n != 0 {
 		t.Fatalf("number %d, %v before setup, want none", n, err)
 	}
-	id, n, err := beginSetupRun(st, w)
+	id, err := resume.BeginSetup(st, w, func(what string, err error) {
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := ports.Number(st.DB, w.TaskID.Qid())
+	n, err := resume.Number(st, w.TaskID, w.SessionName())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want != 1 || n != want {
-		t.Errorf("beginSetupRun gave number %d and ports.Number reads %d; want both 1", n, want)
+	if n != 1 {
+		t.Errorf("the task's number after its first setup run = %d, want 1", n)
 	}
-	if env := setupEnv(setupconfig.Section{}, w, n); env.Number != want {
-		t.Errorf("setupEnv's number = %d, want %d", env.Number, want)
+	if env := resume.SetupEnv("", w, n); env.Number != n {
+		t.Errorf("SetupEnv's number = %d, want %d", env.Number, n)
 	}
 	// The log lands at logs/setup-<repo>--<name>-<time>-<id>.log.
 	r, err := setupruns.Latest(st, w.ID)

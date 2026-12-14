@@ -305,10 +305,12 @@ const sandboxHookBudget = 10 * time.Second
 
 // daemonEnv is the environment of the sandbox's wispd: the sandbox's,
 // with notes written to notes.log, where the tests read them (s.notes),
-// and no chores on a timer behind the tests' backs (F5): a test runs one
-// through its test route (s.chore).
+// no chores on a timer behind the tests' backs (F5): a test runs one
+// through its test route (s.chore), and setup windows whose wisp _setup
+// may not open the store (WISP_TEST_WINDOW_FORBID_STORE).
 func (s *sandbox) daemonEnv() []string {
-	return slices.Concat(s.env, []string{"WISP_NOTIFIER=log:" + s.path("notes.log"), "WISP_TEST_CHORES=manual"})
+	return slices.Concat(s.env, []string{"WISP_NOTIFIER=log:" + s.path("notes.log"), "WISP_TEST_CHORES=manual",
+		"WISP_TEST_WINDOW_FORBID_STORE=1"})
 }
 
 // restartWispd stops the sandbox's wispd, if it runs, and starts another
@@ -353,10 +355,10 @@ func (s *sandbox) wispdFailsToStart() {
 // forbidStoreFor is what a wisp command with args runs with besides the
 // sandbox's environment: WISP_FORBID_STORE=1 for the commands that run
 // through wispd (wisp add, remove, archive, rename, migrate and resume)
-// and those that ask it (wisp about, done and title), so every test of
-// one shows it never opened the store itself.
+// and those that ask it (wisp about, done, title, setup and _setup), so
+// every test of one shows it never opened the store itself.
 func forbidStoreFor(args []string) []string {
-	if len(args) > 0 && slices.Contains([]string{"add", "remove", "archive", "rename", "migrate", "resume", "about", "done", "title"}, args[0]) {
+	if len(args) > 0 && slices.Contains([]string{"add", "remove", "archive", "rename", "migrate", "resume", "about", "done", "title", "setup", "_setup"}, args[0]) {
 		return []string{"WISP_FORBID_STORE=1"}
 	}
 	return nil

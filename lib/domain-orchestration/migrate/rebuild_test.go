@@ -2,15 +2,14 @@ package migrate
 
 import (
 	"context"
-	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"wisp/lib/common/actor"
 	repoconfig "wisp/lib/domain-repo/config"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
-	"wisp/lib/gateway/scripts"
 )
 
 // Decision 8: when migrate can't build a task's session again because its
@@ -29,7 +28,7 @@ func TestResumeSessionFailsOnASetupRunThatCantBegin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setupruns.Execute(context.Background(), r.st, id, []string{"exit 1"}, scripts.Env{WorktreePath: w.Path}, io.Discard); err != nil {
+	if _, err := setupruns.Finished(r.st.DB, id, 1, time.Now(), w.Path); err != nil {
 		t.Fatal(err)
 	}
 	// A setup run can't be recorded, as a database that can't be written.
