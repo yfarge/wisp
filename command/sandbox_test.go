@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"wisp/lib/client"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/common/testenv"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/sqlite"
@@ -518,11 +519,11 @@ func (s *sandbox) agentStart(pane, dir string, env []string, nohup bool, args ..
 	s.startWispd()
 	words := slices.Concat([]string{"env", agentEnv}, forbidStoreFor(args))
 	for _, w := range slices.Concat(env, []string{s.bin}, args) {
-		words = append(words, shellQuote(w))
+		words = append(words, shellquote.Quote(w))
 	}
 	command := strings.Join(words, " ")
 	if dir != "" {
-		command = "cd " + shellQuote(dir) + " && " + command
+		command = "cd " + shellquote.Quote(dir) + " && " + command
 	}
 	return s.startTyped(pane, command, nohup, fmt.Sprint("wisp ", args))
 }
@@ -543,8 +544,8 @@ func (s *sandbox) startTyped(pane, command string, nohup bool, what string) func
 	outFile, codeFile := s.path(fmt.Sprintf("agent-%d.out", n)), s.path(fmt.Sprintf("agent-%d.code", n))
 	channel := fmt.Sprintf("wisp-agent-%d", n)
 	script := fmt.Sprintf("{ %s; } >%s 2>&1; echo $? >%s; tmux -L %s wait-for -S %s",
-		command, shellQuote(outFile), shellQuote(codeFile), shellQuote(s.sock), channel)
-	run := "sh -c " + shellQuote(script) + " </dev/null >/dev/null 2>&1 &"
+		command, shellquote.Quote(outFile), shellquote.Quote(codeFile), shellquote.Quote(s.sock), channel)
+	run := "sh -c " + shellquote.Quote(script) + " </dev/null >/dev/null 2>&1 &"
 	if nohup {
 		run = "nohup " + run
 	}

@@ -51,8 +51,18 @@ func (q Qid) Time() time.Time {
 	return time.UnixMilli(ms).UTC()
 }
 
+// displayAlphabet is a display id's: lowercase base32.
+const displayAlphabet = "abcdefghijklmnopqrstuvwxyz234567"
+
 // displayEncoding is lowercase base32; 5 bytes make exactly 8 characters.
-var displayEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+var displayEncoding = base32.NewEncoding(displayAlphabet).WithPadding(base32.NoPadding)
+
+// displayIDPattern is a display id: 8 characters of displayAlphabet.
+var displayIDPattern = regexp.MustCompile(`^[a-z2-7]{8}$`)
+
+// IsDisplayID reports whether s has a display id's form, as DisplayID and
+// NewDisplayID make them: 8 lowercase base32 characters.
+func IsDisplayID(s string) bool { return displayIDPattern.MatchString(s) }
 
 // DisplayID returns the base32 of the UUID's last 5 bytes, or "" when q isn't a qid.
 func (q Qid) DisplayID() string {
@@ -88,13 +98,12 @@ func randomBytes() [10]byte {
 // NewDisplayID returns a short random id: 8 lowercase base32 characters. It now
 // only names setup logs; qids carry their own display ids.
 func NewDisplayID() string {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
 	for i := range b {
-		b[i] = alphabet[int(b[i])%len(alphabet)]
+		b[i] = displayAlphabet[int(b[i])%len(displayAlphabet)]
 	}
 	return string(b)
 }

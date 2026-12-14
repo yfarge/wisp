@@ -232,6 +232,12 @@ func (d Deps) startRun(ctx context.Context, cfg compose.Config, id runs.ID, wt *
 	if err != nil {
 		return wire.SetupScript{}, err
 	}
+	// A run that ended keeps its script, pane and window as they were: a
+	// start posted again, as by a wisp _setup run by hand, would mark the
+	// window working with no end to follow.
+	if run.Finished() {
+		return wire.SetupScript{}, errs.New(errs.Conflict, "setup run %s has ended", id.DisplayID())
+	}
 	// The run's number is the task's, which Begin gave it.
 	number, err := resume.Number(d.Store, wt.TaskID, wt.SessionName())
 	if err != nil {

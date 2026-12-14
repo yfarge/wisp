@@ -124,6 +124,10 @@ func apply(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, fai
 	born := bornAt(env, now)
 	keep := later(now, born)
 	switch {
+	case req != nil && setupFinished(env):
+		// Only the spool's replay applies a setup run's end: a live end
+		// goes to POST /v1/setup/{id}/finished, which checks task/setup.
+		return wire.HookAnswer{}, none, errs.New(errs.Usage, "a setup run's end is posted to %s, not as a hook", wire.PathSetup+"{id}/"+wire.SetupFinishedAction)
 	case env.Harness != "claude" && env.Harness != wire.HarnessWisp && env.Harness != wire.HarnessRouter:
 		err = errs.New(errs.Usage, "wispd applies claude's, wisp's and the router's hooks, not %q's", env.Harness)
 		if req != nil {
@@ -328,8 +332,9 @@ func paneHook(env wire.HookEnvelope) (report.PaneHook, error) {
 }
 
 // routerHook reads one of the router's envelopes. record is false for a
-// spooled PostToolUse, which records nothing yet: it only keeps the call's
-// place (a later stage reads calls in flight).
+// spooled PostToolUse, which records nothing: the inbox keeps its id, so
+// a copy of it applies once, and nothing reads tool calls (tool_call
+// stays empty since 7b.40 was dropped).
 func routerHook(env wire.HookEnvelope) (h report.RouterHook, record bool, err error) {
 	switch env.Event {
 	case "PostToolUse":

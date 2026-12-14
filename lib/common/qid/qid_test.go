@@ -126,3 +126,21 @@ func TestStringsAndOfAllConvertEveryIDAndKeepNilEmpty(t *testing.T) {
 		t.Errorf("OfAll(nil) = %#v, want an empty non-nil slice", got)
 	}
 }
+
+// Every display id DisplayID and NewDisplayID make has IsDisplayID's
+// form, and a qid, a short id or another alphabet's doesn't.
+func TestIsDisplayIDTakesWhatTheyMake(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		q := NewOf[Task](time.Now())
+		for _, id := range []string{q.DisplayID(), NewDisplayID()} {
+			if !IsDisplayID(id) {
+				t.Fatalf("IsDisplayID(%q) = false", id)
+			}
+		}
+	}
+	for _, s := range []string{"", "abcdefg", "abcdefgh2", "ABCDEFGH", "abcdefg1", "abcdefg8", string(NewOf[Task](time.Now()))} {
+		if IsDisplayID(s) {
+			t.Errorf("IsDisplayID(%q) = true", s)
+		}
+	}
+}

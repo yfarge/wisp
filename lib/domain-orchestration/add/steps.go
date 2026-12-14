@@ -12,6 +12,7 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/domain-agent/agent"
 	agentconfig "wisp/lib/domain-agent/config"
 	"wisp/lib/domain-agent/harness/claude"
@@ -328,7 +329,7 @@ func teardownFailed(ctx context.Context, err error) error {
 func withBrief(ws []session.Window, path string) bool {
 	for i, w := range ws {
 		if w.Agent {
-			ws[i].Command = w.Command + ` "$(cat ` + session.ShellQuote(path) + `)"`
+			ws[i].Command = w.Command + ` "$(cat ` + shellquote.Quote(path) + `)"`
 			return true
 		}
 	}

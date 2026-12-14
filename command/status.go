@@ -17,14 +17,13 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/shellquote"
 	agentcaller "wisp/lib/domain-agent/caller"
 	claudeh "wisp/lib/domain-agent/harness/claude"
-	"wisp/lib/domain-orchestration/resume"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -157,13 +156,6 @@ func (r hookReach) postPane(event string, h wire.PaneHook, p tmux.Pane, owner *w
 		return nil
 	}
 	return fromWire(ans.Error)
-}
-
-// registerPane tags a pane in a wisp session with @ws_pane and records it
-// (resume.Deps.RegisterPane). It returns the pane, with WsPane "" when it isn't in
-// a wisp session.
-func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
-	return resumeDeps(st, resume.Config{}).RegisterPane(target)
 }
 
 // hookLogf is logErr for report's Logf: a line in hook.log.
@@ -602,7 +594,7 @@ func RunExplain(args []string) error {
 // hooks and keys, and refusing it would stop tmux setting up on a server
 // started under Claude Code.
 func RunTmuxInit(args []string) error {
-	ws := shellQuote(process.Self())
+	ws := shellquote.Quote(process.Self())
 	option := func(name, value string) func() error {
 		return func() error { return tmux.SetGlobalOption(name, value) }
 	}

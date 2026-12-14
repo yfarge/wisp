@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"wisp/lib/common/shellquote"
 )
 
 // Note is one notification. Pane is the tmux pane (%N) a click jumps to.
@@ -134,14 +136,14 @@ func notifierAppArgs(n Note, tmuxPath string, sock []string, terminalApp string)
 // terminalNotifierArgs groups notes per pane (a new one replaces the old),
 // and a click switches tmux to the pane and brings the terminal forward.
 func terminalNotifierArgs(n Note, tmuxPath string, sock []string, terminalApp string) []string {
-	jump := []string{quote(tmuxPath)}
+	jump := []string{shellquote.Quote(tmuxPath)}
 	for i, s := range sock {
 		if i%2 == 1 {
-			s = quote(s)
+			s = shellquote.Quote(s)
 		}
 		jump = append(jump, s)
 	}
-	jump = append(jump, "switch-client", "-t", quote(n.Pane))
+	jump = append(jump, "switch-client", "-t", shellquote.Quote(n.Pane))
 	args := []string{
 		"-title", n.Title, "-message", n.Message, "-group", "wisp-" + n.Pane,
 		"-execute", strings.Join(jump, " "),
@@ -158,5 +160,3 @@ func appleScript(n Note) string {
 	}
 	return "display notification " + esc(n.Message) + " with title " + esc(n.Title)
 }
-
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

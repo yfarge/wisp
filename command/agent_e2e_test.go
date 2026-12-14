@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-session/snapshot"
@@ -499,7 +500,7 @@ func (s *sandbox) wrapped(pane, script string) string {
 	s.t.Helper()
 	n := agentRuns.Add(1)
 	errFile, done := s.path(fmt.Sprintf("wrapped-%d.err", n)), s.path(fmt.Sprintf("wrapped-%d.done", n))
-	s.typeIn(pane, shellQuote(s.bin)+" agent claude -- sh -c "+shellQuote(script)+" 2>"+shellQuote(errFile)+"; touch "+shellQuote(done))
+	s.typeIn(pane, shellquote.Quote(s.bin)+" agent claude -- sh -c "+shellquote.Quote(script)+" 2>"+shellquote.Quote(errFile)+"; touch "+shellquote.Quote(done))
 	s.waitFor("wisp agent's command to finish", func() bool { return exists(done) })
 	b, err := os.ReadFile(errFile)
 	if err != nil {
@@ -568,7 +569,7 @@ func (s *sandbox) decideToken(tok string) actor.Actor {
 func (s *sandbox) tokenStaysOut(tmuxPane, secret string, sessions ...string) {
 	s.t.Helper()
 	shell := s.path(fmt.Sprintf("shell-%d", agentRuns.Add(1)))
-	s.typeIn(tmuxPane, `printf %s "${WISP_AGENT-unset}" > `+shellQuote(shell)+`.tmp && mv `+shellQuote(shell)+`.tmp `+shellQuote(shell))
+	s.typeIn(tmuxPane, `printf %s "${WISP_AGENT-unset}" > `+shellquote.Quote(shell)+`.tmp && mv `+shellquote.Quote(shell)+`.tmp `+shellquote.Quote(shell))
 	s.waitFor("the pane's shell", func() bool { return exists(shell) })
 	if b, _ := os.ReadFile(shell); string(b) != "unset" {
 		s.t.Errorf("the pane's shell has WISP_AGENT=%q", b)
@@ -598,7 +599,7 @@ func (s *sandbox) tokenStaysOut(tmuxPane, secret string, sessions ...string) {
 func TestAgentExecsWithTheToken(t *testing.T) {
 	s, pane := inAgentPane(t)
 	out := s.path("out")
-	if stderr := s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellQuote(out)); stderr != "" {
+	if stderr := s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellquote.Quote(out)); stderr != "" {
 		t.Errorf("wisp agent wrote to stderr: %s", stderr)
 	}
 	s.tokenIn(out, pane)
@@ -612,7 +613,7 @@ func TestTheTokenStaysOutOfThePanesShell(t *testing.T) {
 	out := s.path("out")
 	// The agent adds a sub task, which stores a run, with the token in
 	// its environment.
-	s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellQuote(out)+` && cd `+shellQuote(s.path("src/backend"))+` && `+shellQuote(s.bin)+` add feat-sub --no-attach`)
+	s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellquote.Quote(out)+` && cd `+shellquote.Quote(s.path("src/backend"))+` && `+shellquote.Quote(s.bin)+` add feat-sub --no-attach`)
 	tok := s.tokenIn(out, pane)
 	_, secret, _ := agentcaller.Parse(tok)
 	if !s.hasSession("feat-sub") {
@@ -639,7 +640,7 @@ func TestAgentWithoutWispdStillStarts(t *testing.T) {
 		"outside tmux": nil,
 	} {
 		ran := s.path(strings.ReplaceAll(name, " ", "-"))
-		stdout, stderr, code := s.wispSplit(name, s.home, env, "", "agent", "claude", "--", "sh", "-c", `printf %s "${WISP_AGENT-none}" > `+shellQuote(ran))
+		stdout, stderr, code := s.wispSplit(name, s.home, env, "", "agent", "claude", "--", "sh", "-c", `printf %s "${WISP_AGENT-none}" > `+shellquote.Quote(ran))
 		if code != 0 {
 			t.Errorf("%s: exit %d\n%s%s", name, code, stdout, stderr)
 		}
@@ -667,7 +668,7 @@ func TestAgentOutsideAWispPaneOrAsAnAgentStartsWithoutAToken(t *testing.T) {
 		{"an agent", asAgent([]string{"TMUX=" + socket + ",1,0", "TMUX_PANE=" + pane}), "agents can't start an agent in a pane"},
 	} {
 		ran := s.path(strings.ReplaceAll(c.name, " ", "-"))
-		_, stderr, code := s.wispSplit(c.name, s.home, c.env, "", "agent", "claude", "--", "sh", "-c", `printf %s "${WISP_AGENT-none}" > `+shellQuote(ran))
+		_, stderr, code := s.wispSplit(c.name, s.home, c.env, "", "agent", "claude", "--", "sh", "-c", `printf %s "${WISP_AGENT-none}" > `+shellquote.Quote(ran))
 		if code != 0 || !strings.HasPrefix(stderr, "wisp: starting without a wisp token: ") || !strings.Contains(stderr, c.why) {
 			t.Errorf("%s: exit %d, stderr %q; want 0 and why: %s", c.name, code, stderr, c.why)
 		}
@@ -686,13 +687,13 @@ func TestAWrappedStartIsOneAgent(t *testing.T) {
 	s.claudeHook(pane, "SessionStart", `"source":"startup"`)         // a Claude you started, in conversation C
 	s.claudeHook(pane, "SessionEnd", `"reason":"prompt_input_exit"`) // it quits: its agent ends
 	out := s.path("out")
-	script := `printf %s "$WISP_AGENT" > ` + shellQuote(out)
+	script := `printf %s "$WISP_AGENT" > ` + shellquote.Quote(out)
 	for _, c := range []struct{ name, fields string }{
 		{"startup.json", `"session_id":"D","source":"startup"`},
 		{"resume.json", `"session_id":"C","source":"resume"`},
 	} {
 		s.write(c.name, `{`+c.fields+`,"transcript_path":"`+s.path("c.jsonl")+`","cwd":"`+s.path("worktrees/feat/backend")+`"}`)
-		script += ` && ` + shellQuote(s.bin) + ` hook claude SessionStart < ` + shellQuote(s.path(c.name))
+		script += ` && ` + shellquote.Quote(s.bin) + ` hook claude SessionStart < ` + shellquote.Quote(s.path(c.name))
 	}
 	s.wrapped(pane, script)
 	s.tokenIn(out, pane)
@@ -711,12 +712,12 @@ func (s *sandbox) sessionStartIn(pane, envFile, fields string, env ...string) (s
 	s.write(name, `{`+fields+`,"transcript_path":"`+s.path("c.jsonl")+`","cwd":"`+s.path("worktrees/feat/backend")+`"}`)
 	words := []string{"env", agentEnv}
 	if envFile != "" {
-		words = append(words, shellQuote("CLAUDE_ENV_FILE="+envFile))
+		words = append(words, shellquote.Quote("CLAUDE_ENV_FILE="+envFile))
 	}
 	for _, w := range append(env, s.bin, "hook", "claude", "SessionStart") {
-		words = append(words, shellQuote(w))
+		words = append(words, shellquote.Quote(w))
 	}
-	return s.runTyped(pane, strings.Join(words, " ")+" < "+shellQuote(s.path(name)), false, "SessionStart")
+	return s.runTyped(pane, strings.Join(words, " ")+" < "+shellquote.Quote(s.path(name)), false, "SessionStart")
 }
 
 // envTokens are the tokens Claude's env file exports as WISP_AGENT, one
@@ -891,8 +892,8 @@ func TestAWrappedSessionStartRemovesADeadTokenFromClaudesEnvFile(t *testing.T) {
 	// A's token dies, and runs Claude with the new one.
 	s.write("resume.json", `{"session_id":"A","source":"resume","transcript_path":"`+s.path("c.jsonl")+`","cwd":"`+s.path("worktrees/feat/backend")+`"}`)
 	out := s.path("out")
-	script := "env " + agentEnv + " CLAUDE_ENV_FILE=" + shellQuote(envFile) + " " + shellQuote(s.bin) + " hook claude SessionStart < " + shellQuote(s.path("resume.json")) +
-		" && . " + shellQuote(envFile) + ` && printf %s "$WISP_AGENT" > ` + shellQuote(out)
+	script := "env " + agentEnv + " CLAUDE_ENV_FILE=" + shellquote.Quote(envFile) + " " + shellquote.Quote(s.bin) + " hook claude SessionStart < " + shellquote.Quote(s.path("resume.json")) +
+		" && . " + shellquote.Quote(envFile) + ` && printf %s "$WISP_AGENT" > ` + shellquote.Quote(out)
 	if stderr := s.wrapped(pane, script); stderr != "" {
 		t.Errorf("wisp agent wrote to stderr:\n%s", stderr)
 	}
@@ -914,7 +915,7 @@ func TestAWrappedSessionStartRemovesADeadTokenFromClaudesEnvFile(t *testing.T) {
 func TestAgentRunsAProgramItCantFindThroughTheShell(t *testing.T) {
 	s := newSandbox(t, "").withoutDaemon()
 	out := s.path("ran")
-	s.write("fake-shell", "#!/bin/sh\nmy_claude() { printf '%s' \"$1 ${WISP_AGENT-none}\" > "+shellQuote(out)+"; }\n[ \"$1\" = -c ] || exit 9\neval \"$2\"\n")
+	s.write("fake-shell", "#!/bin/sh\nmy_claude() { printf '%s' \"$1 ${WISP_AGENT-none}\" > "+shellquote.Quote(out)+"; }\n[ \"$1\" = -c ] || exit 9\neval \"$2\"\n")
 	if err := os.Chmod(s.path("fake-shell"), 0o755); err != nil {
 		t.Fatal(err)
 	}

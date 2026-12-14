@@ -16,8 +16,9 @@ ON CONFLICT (id) DO NOTHING;
 DELETE FROM hook_inbox WHERE applied_at < sqlc.arg(before);
 
 -- The tool calls whose end, or whose timeout, came before `before`: until
--- is when a call stops counting as in flight. A call with no until (a
--- background call's, until SessionEnd) stays.
+-- is when a call stops counting as in flight, and a call with no until
+-- stays. Nothing records a tool call (7b.40 was dropped), so this deletes
+-- nothing; the events chore runs it for a later attempt's rows.
 -- name: ForgetCalls :execrows
 DELETE FROM tool_call WHERE until IS NOT NULL AND until < CAST(sqlc.arg(before) AS TEXT);
 

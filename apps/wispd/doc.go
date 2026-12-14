@@ -322,7 +322,8 @@
 // for its run (Here). The window's wisp _setup posts
 // /v1/setup/{id}/started, which records the window's pane, which must be
 // in the run's task's session, and the script, read from the config now,
-// and sets the window working; finished, which records the run's end
+// and sets the window working (a run that ended is a conflict); finished,
+// which records the run's end
 // (report.FinishSetup), the lockfiles' hashes, setup_finished, and
 // setup.failed for a non-zero exit; retry, which begins the next run in
 // the window, once the run ended and while it is the worktree's latest;
@@ -330,7 +331,8 @@
 // task/setup on the run's task, and a run that's gone is a conflict. An
 // end the process couldn't post comes spooled, a wisp envelope of event
 // setup-finished, which the hooks applier records the same way as it
-// drains the spool. GET /v1/setup?ref= is wisp setup --wait's read: where
+// drains the spool; posted live to /v1/hooks/wisp, which checks no
+// caller, it is refused. GET /v1/setup?ref= is wisp setup --wait's read: where
 // one worktree's setup stands (wire.SetupState), reading only it.
 //
 // Every task endpoint starts the same way (internal/api's startTask), its

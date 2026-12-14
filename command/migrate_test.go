@@ -121,7 +121,7 @@ func moveRecordsAs(st *sqlite.Store, cfg *config.Config, taskID task.ID, name st
 		return err
 	}
 	c := cfg.Sections()
-	records := migrate.Workflow(migrate.Deps{Store: st, Exe: process.Self(), Logf: hookLogf, Capturer: cliCapturer(st),
+	records := migrate.Workflow(migrate.Deps{Store: st, Exe: process.Self(), Logf: hookLogf, Capturer: testCapturer(st),
 		Config: migrate.Config{Task: c.Task, Worktree: c.Worktree, Repo: c.Repo, Session: c.Session, Agent: c.Agent}}).Activities["records"]
 	tx, err := st.DB.Begin()
 	if err != nil {

@@ -114,9 +114,6 @@ func (d Deps) steps() steps {
 	}
 }
 
-// goneWorktrees names the task's worktrees whose folders are gone, ""
-// for none.
-
 // switchClients switches each of clients to the session name, as an
 // older wisp migrate's run of its own task asked (Input.Clients). One it
 // can't switch, such as one closed since, is a warning on out.

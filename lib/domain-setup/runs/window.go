@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 
+	"wisp/lib/common/shellquote"
 	"wisp/lib/gateway/tmux"
 )
 
@@ -13,7 +14,7 @@ import (
 // point wisp at its state, which it would otherwise take from the tmux
 // server.
 func OpenWindow(session, window, dir, exe string, id ID, address string) error {
-	cmd := strings.Join([]string{quote(exe), "_setup", quote(string(id)), quote(address)}, " ")
+	cmd := strings.Join([]string{shellquote.Quote(exe), "_setup", shellquote.Quote(string(id)), shellquote.Quote(address)}, " ")
 	return tmux.RunInWindow(session, window, dir, cmd, passThroughEnv())
 }
 
@@ -28,8 +29,4 @@ func passThroughEnv() map[string]string {
 	}
 	testWindowEnv(env)
 	return env
-}
-
-func quote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

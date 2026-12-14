@@ -1,14 +1,17 @@
 package api_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-setup/runs"
@@ -243,5 +246,55 @@ func TestSetupStateReadsOneWorktreesSetup(t *testing.T) {
 	}
 	if _, err := state("feat-x"); !isCode(err, errs.Usage) || !strings.Contains(err.Error(), "feat-x has more than one worktree") {
 		t.Errorf("feat-x's setup = %v, want the usage error", err)
+	}
+}
+
+// A start posted for a run that ended is a conflict: the run keeps its
+// script and pane, and its window isn't marked working with no end to
+// follow.
+func TestStartingASetupRunThatEndedIsAConflict(t *testing.T) {
+	d := fixture(t)
+	d.setupConfig(t)
+	id := d.beginRun(t, "feat-x", "backend")
+	start := wire.SetupStarted{TaskRef: wire.TaskRef{Ref: "feat-x/backend"}}
+	if err := d.action(id, wire.SetupStartedAction, nil, start, &wire.SetupRun{}); err != nil {
+		t.Fatalf("the run's start = %v", err)
+	}
+	if err := d.action(id, wire.SetupFinishedAction, nil, wire.SetupFinished{Exit: 0}, &wire.Said{}); err != nil {
+		t.Fatal(err)
+	}
+	ended := d.runOf(t, id)
+	err := d.action(id, wire.SetupStartedAction, nil, start, &wire.SetupRun{})
+	if !isCode(err, errs.Conflict) || !strings.Contains(err.Error(), "setup run "+id.DisplayID()+" has ended") {
+		t.Errorf("a start of the ended run = %v, want a conflict saying it ended", err)
+	}
+	if r := d.runOf(t, id); !r.Finished() || !reflect.DeepEqual(r, ended) {
+		t.Errorf("the refused start changed the run: %+v, was %+v", r, ended)
+	}
+}
+
+// A setup run's end posted live as a wisp hook is refused, whoever posts
+// it: only the spool's replay applies that envelope, and a live end goes
+// to /v1/setup/{id}/finished, which checks task/setup.
+func TestALiveSetupEndHookIsRefused(t *testing.T) {
+	d := fixture(t)
+	d.setupConfig(t)
+	id := d.beginRun(t, "feat-x", "backend")
+	payload, err := json.Marshal(wire.SetupFinishedEvent{Run: string(id), SetupFinished: wire.SetupFinished{Exit: 0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := wire.NewEnvelope(wire.HarnessWisp, wire.EventSetupFinished, payload, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for who, c := range map[string]*client.Client{"you": d.client(d.home, "", ""), "an agent": d.clientWithEnv(agentOutside)} {
+		err := post(c, wire.PathHooks+wire.HarnessWisp, env, &wire.HookAnswer{})
+		if !isCode(err, errs.Usage) || !strings.Contains(err.Error(), "/v1/setup/{id}/finished") {
+			t.Errorf("%s posting a setup run's end as a hook = %v, want refused", who, err)
+		}
+	}
+	if r := d.runOf(t, id); r.Finished() {
+		t.Errorf("a refused hook ended the run: %+v", r)
 	}
 }

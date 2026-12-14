@@ -15,6 +15,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/shellquote"
 	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
@@ -116,18 +117,16 @@ func TestSetupWithNoSessionRunsOnceAtATime(t *testing.T) {
 	}
 }
 
+// shellquote.Quote's words come back from sh as they were.
 func TestShellQuoteSurvivesTheShell(t *testing.T) {
-	for _, s := range []string{"plain", "with space", "it's", `a"b$c`} {
-		out, err := exec.Command("sh", "-c", "printf %s "+shellQuote(s)).Output()
+	for _, s := range []string{"plain", "with space", "it's", `a"b$c`, ""} {
+		out, err := exec.Command("sh", "-c", "printf %s "+shellquote.Quote(s)).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if string(out) != s {
-			t.Errorf("shellQuote(%q) came back as %q", s, out)
+			t.Errorf("shellquote.Quote(%q) came back as %q", s, out)
 		}
-	}
-	if !strings.HasPrefix(shellQuote("x"), "'") {
-		t.Error("not single-quoted")
 	}
 }
 

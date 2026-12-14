@@ -9,10 +9,7 @@ import (
 
 	"wisp/lib/common/errs"
 	claudeh "wisp/lib/domain-agent/harness/claude"
-	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-session/snapshot"
-	"wisp/lib/gateway/process"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -22,19 +19,6 @@ import (
 func processes() []snapshot.Proc {
 	procs, _ := snapshot.Procs()
 	return procs
-}
-
-// cliCapturer is snapshot's Capturer over st, reading the pane tags as
-// the CLI does.
-func cliCapturer(st *sqlite.Store) snapshot.Capturer {
-	return snapshot.Capturer{
-		Resolve: func(p tmux.Pane) (tmux.Pane, error) { return resolveTags(st, p) },
-		Register: func(tmuxPane string) (string, error) {
-			p, err := registerPane(st, tmuxPane)
-			return p.WsPane, err
-		},
-		Logf: hookLogf,
-	}
 }
 
 // RunSnapshot is `wisp snapshot`, which tmux hooks run when windows and
@@ -132,15 +116,6 @@ func setResume(r hookReach, rerr error, target string, args []string, read func(
 		owner, _ = claudeh.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
 	}
 	return r.postPane(wire.EventPaneSetResume, wire.PaneHook{Command: cmd}, p, hookOwner(owner, nil), cwd)
-}
-
-// resumeDeps is resume's Deps for wisp's command: its tmux stand-ins
-// (listPanes, setPaneTag) and hook.log for what fails along the way.
-func resumeDeps(st *sqlite.Store, cfg resume.Config) resume.Deps {
-	d := resume.Deps{Store: st, Exe: process.Self(), Logf: hookLogf,
-		ListPanes: func() ([]tmux.Pane, error) { return listPanes() }, SetPaneTag: setPaneTag}
-	d.Config = cfg
-	return d
 }
 
 func exists(p string) bool {

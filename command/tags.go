@@ -17,13 +17,6 @@ const (
 	paneTag    = pane.Tag
 )
 
-// resolveTags gives p's tags as qids (report.ResolveTags): a tag set
-// before migration 16 holds a display id, and a pane tag that names no row
-// is replaced in tmux by a new pane qid.
-func resolveTags(st *sqlite.Store, p tmux.Pane) (tmux.Pane, error) {
-	return statusreport.ResolveTags(st.DB, p, setPaneTag, hookLogf)
-}
-
 // livePanes lists every pane on the server, with its tags as qids
 // (report.LivePanes). It fails rather than leave a pane whose id isn't
 // known: it would look gone, and its agent with it.

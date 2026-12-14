@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -314,14 +313,11 @@ var execSelf = func() error {
 	return syscall.Exec(process.Self(), os.Args, os.Environ())
 }
 
-// displayIDPattern is a display id: 8 characters of lowercase base32.
-var displayIDPattern = regexp.MustCompile(`^[a-z2-7]{8}$`)
-
 // isSetupRunRef reports whether s names a setup run: its qid, or a display
 // id.
 func isSetupRunRef(s string) bool {
 	_, err := qid.ParseOf[qid.SetupRun](s)
-	return err == nil || displayIDPattern.MatchString(s)
+	return err == nil || qid.IsDisplayID(s)
 }
 
 // waitKey shows the keys and reads one keypress, without needing Enter.
@@ -347,10 +343,6 @@ func waitKey(keys string) byte {
 			return 'q'
 		}
 	}
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func loadConfig() (config.Sections, error) {

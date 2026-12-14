@@ -430,7 +430,7 @@ func TestCaptureSnapshotsKeepsSessionsTaggedBefore16Running(t *testing.T) {
 	}
 	defer st.Close()
 
-	cliCapturer(st).Capture(st, processes())
+	testCapturer(st).Capture(st, processes())
 	if got := b.read("SELECT stopped FROM session WHERE id = '" + b.taskQid + "'"); got != "0" {
 		t.Errorf("session.stopped = %s, want 0", got)
 	}

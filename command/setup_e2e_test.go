@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wisp/lib/common/shellquote"
 )
 
 // setupConfig writes setup as the sandbox's setup command, in the config
@@ -188,7 +190,7 @@ func TestARefusedStartKeepsTheSetupWindowOpen(t *testing.T) {
 	backendRun := s.latestRun("feat", "backend")
 	display := s.idOf(`SELECT display_id FROM setup_run WHERE id = ?`, backendRun)
 	pane := s.pane("feat", "frontend:terminal")
-	s.typeIn(pane, "env WISP_FORBID_STORE=1 "+shellQuote(s.bin)+" _setup "+backendRun+" feat/frontend; echo exit=$?")
+	s.typeIn(pane, "env WISP_FORBID_STORE=1 "+shellquote.Quote(s.bin)+" _setup "+backendRun+" feat/frontend; echo exit=$?")
 	shows := func() string { return s.tmux("capture-pane", "-p", "-t", pane) }
 	s.waitFor("the refusal and q close", func() bool {
 		return strings.Contains(shows(), "wisp: setup run "+display+" isn't feat/frontend's") && strings.Contains(shows(), "q close")

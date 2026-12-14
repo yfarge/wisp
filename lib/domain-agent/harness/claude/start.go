@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"wisp/lib/common/shellquote"
 	"wisp/lib/common/stdio"
 )
 
@@ -24,7 +25,7 @@ func StartCommand(ctx context.Context, cmd, exe string) string {
 	if _, err := stdio.LookPath(ctx, f[0]); err != nil {
 		return cmd
 	}
-	return shellQuote(exe) + " agent claude -- " + cmd
+	return shellquote.Quote(exe) + " agent claude -- " + cmd
 }
 
 // shellWords are the builtins and keywords that run the command after

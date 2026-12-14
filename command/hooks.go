@@ -13,6 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/shellquote"
 	claudeh "wisp/lib/domain-agent/harness/claude"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/process"
@@ -220,7 +221,7 @@ func installHooks(settings []byte, exePath string, remove bool) ([]byte, error) 
 		for _, h := range claudeHooks {
 			g := map[string]any{"hooks": []any{map[string]any{
 				"type":    "command",
-				"command": shellQuote(exePath) + ourHook + h.event,
+				"command": shellquote.Quote(exePath) + ourHook + h.event,
 				"timeout": 10,
 			}}}
 			if h.matcher != "" {
