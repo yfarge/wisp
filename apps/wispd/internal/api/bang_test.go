@@ -444,8 +444,10 @@ func TestARouterCallWispdCantRecordFails(t *testing.T) {
 }
 
 // A call from a pane wispd can't read fails the router's call, whatever
-// its tool, so the router asks you and spools it: the call would
-// otherwise run unheard, and the agent's commands in it pass for yours.
+// its tool, so the router asks you and reports its failure. The call runs
+// unrecorded, so every open agent is unsure until its turn ends: a !
+// command is the agent's until its Stop, though tmux reads the pane again
+// (7b.40 N1).
 func TestACallFromAPaneWispdCantReadFails(t *testing.T) {
 	f := bangFixture(t)
 	f.route(t, "PreToolUse", "pre-tool-use")
@@ -459,6 +461,13 @@ func TestACallFromAPaneWispdCantReadFails(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Errorf("a call from a pane wispd can't read: %d %s, want 500", rec.Code, rec.Body)
 		}
+	}
+	if got := f.whoRuns(t, ""); got != actor.Agent {
+		t.Errorf("after a call wispd couldn't tie to an agent, a wisp command is %s's, want the agent's", got)
+	}
+	f.hookOf(t, "Stop", "stop")
+	if got := f.whoRuns(t, ""); got != actor.User {
+		t.Errorf("after the turn's Stop, a ! command is %s's, want the user's", got)
 	}
 }
 

@@ -256,6 +256,27 @@ func TestTheRouterSendsACallMovedToTheBackground(t *testing.T) {
 	}
 }
 
+// A call wispd failed (5xx: it is up, and couldn't record the call) is
+// the router's failure, not a miss, whatever the tool: PreToolUse asks
+// you, nothing is spooled or kicked, and the failure is posted as
+// router_error, which marks the agents unsure (N1).
+func TestACallWispdFailedAsksAndIsReported(t *testing.T) {
+	stub := &stubWispd{t: t, status: http.StatusInternalServerError}
+	ht, d := routerTest(t, stub, time.Second)
+	in := `{"session_id": "S", "tool_name": "Read", "tool_use_id": "U", "cwd": "/tasks/feat", "tool_input": {"file_path": "/tasks/feat/a"}}`
+	if exit, out, _ := runRouter(d, "PreToolUse", []byte(in)); exit != 0 || out != askJSON {
+		t.Errorf("exit %d, stdout %q; want 0 and %s", exit, out, askJSON)
+	}
+	_, posted := stub.sent()
+	var failed wire.RouterFailed
+	if len(posted) != 1 || posted[0].Event != wire.EventRouterError || json.Unmarshal(posted[0].Payload, &failed) != nil || failed.Event != "PreToolUse" {
+		t.Errorf("posted %+v, want the PreToolUse's router_error", posted)
+	}
+	if n := len(ht.spooled()); n != 0 || ht.kicks != 0 {
+		t.Errorf("spooled %d, kicked %d; want neither", n, ht.kicks)
+	}
+}
+
 // A call outside any task goes through: wispd answers no repo.
 func TestTheRouterLetsACallThroughWhenWispdFindsNoTask(t *testing.T) {
 	stub := &stubWispd{t: t}
@@ -273,10 +294,12 @@ func TestTheRouterLetsACallThroughWhenWispdFindsNoTask(t *testing.T) {
 const askJSON = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"wisp couldn't reach wispd; asking you"}}`
 
 // When wispd gives no answer, PreToolUse asks you: it never allows, since
-// no repo's rules were read. A miss (down, past the router's budget, a
-// wispd without the route or of another API, or one failing) kicks
+// no repo's rules were read. A miss (down, past the router's budget, or a
+// wispd without the route or of another API) spools the call and kicks
 // launchd; a refusal (any other 4xx) or an answer this build can't read
-// doesn't, since wispd is up. Either is logged without the call's input
+// doesn't, since wispd is up. A failure (5xx) is the router's own, which
+// it reports: here wispd fails that post too, so the router_error is
+// what is spooled (7b.40 N1). Each is logged without the call's input
 // (F10, F16: the budget is pinned by a listener that never answers, not by
 // a clock).
 func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
@@ -289,12 +312,13 @@ func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
 		name    string
 		h       http.Handler
 		paths   func(t *testing.T) client.Paths
-		refused bool // wispd is up: no kick
+		refused bool   // wispd is up: no kick
+		spools  string // the event spooled, when not the call's
 	}{
 		{name: "wispd down"},
 		{name: "404", h: replying(http.StatusNotFound, wire.Error{Code: wire.CodeNotFound, Message: "no route"})},
 		{name: "426", h: replying(http.StatusUpgradeRequired, wire.Error{Code: wire.CodeAPIMismatch, Message: "api"})},
-		{name: "500", h: replying(http.StatusInternalServerError, wire.Error{Code: wire.CodeInternal, Message: "database is locked"})},
+		{name: "500", h: replying(http.StatusInternalServerError, wire.Error{Code: wire.CodeInternal, Message: "database is locked"}), spools: wire.EventRouterError},
 		{name: "never answers", paths: neverAnswering},
 		{name: "400", h: replying(http.StatusBadRequest, wire.Error{Code: "usage", Message: "the request's body isn't a router call"}), refused: true},
 		{name: "413", h: replying(http.StatusRequestEntityTooLarge, wire.Error{Code: "usage", Message: "too large"}), refused: true},
@@ -324,8 +348,16 @@ func TestTheRouterAsksWhenWispdMissesTheCall(t *testing.T) {
 			}
 			// A miss spools the call, for the calls in flight (F16); a
 			// refusal is wispd's, which is up.
-			if got, want := len(ht.spooled()), map[bool]int{false: 1, true: 0}[c.refused]; got != want {
+			ids := ht.spooled()
+			if got, want := len(ids), map[bool]int{false: 1, true: 0}[c.refused]; got != want {
 				t.Errorf("spooled %d envelopes, want %d", got, want)
+			}
+			if want := map[bool]string{true: c.spools, false: "PreToolUse"}[c.spools != ""]; len(ids) == 1 && !c.refused {
+				b, err := os.ReadFile(filepath.Join(ht.reach.paths.Spool, "new", ids[0]+".json"))
+				var e wire.HookEnvelope
+				if err != nil || json.Unmarshal(b, &e) != nil || e.Event != want {
+					t.Errorf("spooled %s (%v), want a %s envelope", b, err, want)
+				}
 			}
 			log := hookLogText(t)
 			if !strings.Contains(log, "PreToolUse") || !strings.Contains(log, "wispd") {
@@ -440,6 +472,11 @@ func TestACallNoRepoCanBeAboutIsSpooledWhenWispdMissesIt(t *testing.T) {
 	d.reach.paths.Spool = ""
 	if exit, out, _ := runRouter(d, "PreToolUse", []byte(in)); exit != 0 || out != askJSON {
 		t.Errorf("with nowhere to spool: exit %d, stdout %q; want 0 and %s", exit, out, askJSON)
+	}
+	// And it says so, for a wispd that answers by then to mark its agents
+	// unsure: hook.log has it either way.
+	if log := hookLogText(t); !strings.Contains(log, "couldn't spool the call") {
+		t.Errorf("hook.log = %q, want the failed spool", log)
 	}
 }
 

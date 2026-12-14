@@ -33,8 +33,10 @@ func (c *Client) PostHook(ctx context.Context, budget time.Duration, env wire.Ho
 
 // PostRouter is POST /v1/router: it asks wispd, within budget, which of
 // the call's repos' hooks the router runs, and what their rules say. A
-// miss wraps ErrMissed and its cause, as PostHook's does: the router then
-// asks you (PreToolUse) or spools the call (PostToolUse). A 2xx this build
+// miss wraps ErrMissed and its cause, as PostHook's does, except a 5xx:
+// wispd, up, failed the call, as one it can't record, which is an error,
+// not a miss, so the router reports it (7b.40 N1). On a miss the router
+// spools the call and asks you (PreToolUse). A 2xx this build
 // can't read is an error, not a miss: wispd answered, but its rules can't
 // be read from the answer, so it is no answer of no repo. Any other reply
 // is wispd refusing the call, a *wire.Error. With an error, the answer is
@@ -47,6 +49,11 @@ func (c *Client) PostRouter(ctx context.Context, budget time.Duration, call wire
 	}
 	if rep.status >= 200 && rep.status <= 299 {
 		return wire.RouterAnswer{}, fmt.Errorf("wispd's answer can't be read: %w", err)
+	}
+	if rep.status >= 500 {
+		// wispd is up and failed the call, as one it can't record: the
+		// router's failure, which it reports, not a miss (7b.40 N1).
+		return wire.RouterAnswer{}, fmt.Errorf("wispd failed the call: %w", err)
 	}
 	return wire.RouterAnswer{}, missed(ctx, rep, err)
 }

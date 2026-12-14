@@ -65,12 +65,14 @@ const routerAsk = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissi
 // Every tool's call is sent to wispd, which keeps its calls in flight (the
 // 7b.40 ruling); of a call no repo can be about (MayTarget) only what
 // names it, and wispd answers it no repo. When wispd misses the call
-// (down, past the budget, a wispd without the route or of another API,
-// or one failing), it is spooled for wispd and runs no hook: wispd's
-// answer is the list of hooks to run. PreToolUse then asks you, unless no
-// repo can be about the call and it was spooled. When wispd refuses the
-// call (any other 4xx) or answers with what this build can't read,
-// PreToolUse asks you too. So do the router's own failures before any
+// (down, past the budget, or a wispd without the route or of another
+// API), it is spooled for wispd and runs no hook: wispd's answer is the
+// list of hooks to run. PreToolUse then asks you, unless no repo can be
+// about the call and it was spooled; one it couldn't spool is also
+// reported as router_error. When wispd refuses the call (any other 4xx),
+// fails it (5xx: as a call it can't record), or answers with what this
+// build can't read, PreToolUse asks you too, and the failure is reported
+// as router_error, so wispd marks the agents unsure (7b.40 N1). So do the router's own failures before any
 // repo's rules were read: a bad argument count, a stdin it can't read,
 // input that isn't JSON, a tool call with no cwd, and a crash
 // before the answer is written. No path skips a repo's rules and lets the
@@ -269,6 +271,10 @@ func (d hookRouterDeps) missed(hookEvent string, input []byte, stdout io.Writer,
 	if err != nil {
 		logErr("spooling "+hookEvent, err)
 		spooled = "couldn't spool the call"
+		if hookEvent == "PreToolUse" {
+			// A wispd that answers by now marks its agents unsure.
+			d.post(wire.EventRouterError, wire.RouterFailed{Event: hookEvent, Error: "wispd missed the call, and it couldn't be spooled", Cwd: call.Cwd})
+		}
 	}
 	switch {
 	case hookEvent == "PostToolUse":

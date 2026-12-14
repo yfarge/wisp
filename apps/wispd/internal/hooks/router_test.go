@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"reflect"
@@ -136,5 +137,92 @@ func TestASpooledPostToolUseRecordsNothing(t *testing.T) {
 	}
 	if done, err := turn.Applied(f.st.DB, e.ID); err != nil || !done {
 		t.Errorf("Applied = %v, %v; want the id claimed", done, err)
+	}
+}
+
+// marks counts the unsure marks (turn.Unsure) each agent holds, by agent.
+func (f *fixture) marks() map[string]int {
+	f.t.Helper()
+	rows, err := f.st.DB.Query(`SELECT agent_id, COUNT(*) FROM tool_call WHERE session_id = '' GROUP BY agent_id`)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			f.t.Fatal(err)
+		}
+		got[id] = n
+	}
+	return got
+}
+
+// A spooled PreToolUse wispd can't tie to an agent, as one whose pane it
+// can't be sure of (it names none, or its pane's tag changed), marks every
+// open agent unsure: the call may be any agent's, and it ran unrecorded
+// (N1). One from another tmux server is no agent's here, and marks none.
+func TestASpooledPreToolUseWispdCantTieToAnAgentMarksEveryAgentUnsure(t *testing.T) {
+	call := map[string]any{"tool_name": "Bash", "tool_use_id": "U", "session_id": "S", "cwd": "/x"}
+	for _, c := range []struct {
+		name  string
+		env   func(f *fixture) wire.HookEnvelope
+		marks int
+	}{
+		{"no pane", func(f *fixture) wire.HookEnvelope { return f.routerEnv("", "PreToolUse", call) }, 1},
+		{"a pane retagged", func(f *fixture) wire.HookEnvelope {
+			e := f.routerEnv("%1", "PreToolUse", call)
+			e.WsPane = "qid::pane:another"
+			return e
+		}, 1},
+		{"another tmux server", func(f *fixture) wire.HookEnvelope {
+			e := f.routerEnv("%1", "PreToolUse", call)
+			e.TmuxSocket = "/tmp/tmux-501/other"
+			return e
+		}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.hook("%1", "SessionStart", at(1), nil)
+			open := f.open("%1")
+			f.replay(c.env(f))
+			if got := f.marks()[string(open)]; got != c.marks {
+				t.Errorf("the agent's unsure marks = %d, want %d", got, c.marks)
+			}
+		})
+	}
+}
+
+// A router failure on a PreToolUse that names no agent marks every open
+// agent unsure (N1); a PostToolUse's marks none: its call, if heard, is
+// in flight until its turn's Stop.
+func TestARouterFailureWithNoAgentMarksEveryAgentUnsure(t *testing.T) {
+	f := newFixture(t)
+	f.hook("%1", "SessionStart", at(1), nil)
+	open := f.open("%1")
+	f.post(f.routerEnv("", wire.EventRouterError, wire.RouterFailed{Event: "PostToolUse", Error: "wispd failed"}), Request{})
+	if got := f.marks()[string(open)]; got != 0 {
+		t.Errorf("after a PostToolUse failure, the agent's unsure marks = %d, want 0", got)
+	}
+	f.post(f.routerEnv("", wire.EventRouterError, wire.RouterFailed{Event: "PreToolUse", Error: "wispd failed"}), Request{})
+	if got := f.marks()[string(open)]; got != 1 {
+		t.Errorf("after a PreToolUse failure, the agent's unsure marks = %d, want 1", got)
+	}
+}
+
+// A posted call from a pane wispd can't read fails, and marks every open
+// agent unsure first: its call runs unrecorded, whoever's it is (N1).
+func TestARouterCallFromAPaneWispdCantReadMarksEveryAgentUnsure(t *testing.T) {
+	f := newFixture(t)
+	f.hook("%1", "SessionStart", at(1), nil)
+	open := f.open("%1")
+	in := json.RawMessage(`{"tool_name": "Bash", "tool_use_id": "U", "session_id": "S", "cwd": "/x"}`)
+	if err := f.d.RouterCall(context.Background(), "PreToolUse", in, "%9", tmuxSocket); err == nil {
+		t.Error("a call from a pane wispd can't read was recorded")
+	}
+	if got := f.marks()[string(open)]; got != 1 {
+		t.Errorf("the agent's unsure marks = %d, want 1", got)
 	}
 }

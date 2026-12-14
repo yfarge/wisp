@@ -118,7 +118,9 @@ func TestPostHookToAWispdThatNeverAnswersIsAMissAtTheBudget(t *testing.T) {
 }
 
 // The router's call goes to POST /v1/router, kind router, and gives
-// wispd's answer; a miss is told from a refusal as a hook's is.
+// wispd's answer; a miss is told from a refusal as a hook's is, except a
+// 5xx: wispd, up, failed the call, which is the router's failure, not a
+// miss (N1): the router reports it, and wispd marks its agents unsure.
 func TestPostRouterSendsTheCallAndTellsAMissFromARefusal(t *testing.T) {
 	var got wire.RouterCall
 	var path, kind string
@@ -139,7 +141,7 @@ func TestPostRouterSendsTheCallAndTellsAMissFromARefusal(t *testing.T) {
 	for _, c := range []struct {
 		status int
 		missed bool
-	}{{http.StatusNotFound, true}, {http.StatusUpgradeRequired, true}, {http.StatusInternalServerError, true}, {http.StatusBadRequest, false}} {
+	}{{http.StatusNotFound, true}, {http.StatusUpgradeRequired, true}, {http.StatusInternalServerError, false}, {http.StatusBadGateway, false}, {http.StatusBadRequest, false}} {
 		p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(c.status)
 			_ = json.NewEncoder(w).Encode(wire.Error{Code: "usage", Message: "no"})

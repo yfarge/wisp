@@ -115,7 +115,10 @@
 // tool wispd didn't answer, which begins or ends a call in flight of that
 // agent (Decision 37). A router failure on a PreToolUse marks the agent
 // unsure (turn.Unsure), and so does wispd's start, for every open agent
-// (turn.UnsureAll), after its first drain and before it listens. POST
+// (turn.UnsureAll), after its first drain and before it listens. A router
+// PreToolUse wispd can't tie to an agent (a pane it can't read, a spooled
+// one with no pane or a changed tag, a failure naming no agent) marks
+// every open agent unsure too. POST
 // /v1/router begins and ends a posted call of any tool the same way,
 // before it answers, reading the one tmux pane the request names, and
 // counts the requests under way (api.Deps.Routing). The edge's

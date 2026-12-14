@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-agent/turn"
 	"wisp/lib/domain-status/report"
 	"wisp/lib/wire"
 )
@@ -24,7 +25,9 @@ const maxTimeout = 365 * 24 * time.Hour
 // that one pane from tmux, and records nothing for a call with no pane, a
 // pane of another server, or one outside a wisp task. A pane it can't
 // read is an error, as is one from the store: it fails the router's call,
-// which then asks you and spools it, so no call runs unheard.
+// which then asks you and reports its failure. A PreToolUse from a pane
+// it can't read first marks every open agent unsure (turn.UnsureAll): the
+// call runs unrecorded, and may be any agent's.
 func (d Deps) RouterCall(ctx context.Context, event string, input json.RawMessage, tmuxPane, tmuxSocket string) error {
 	if event != "PreToolUse" && event != "PostToolUse" {
 		return nil
@@ -38,7 +41,15 @@ func (d Deps) RouterCall(ctx context.Context, event string, input json.RawMessag
 	}
 	p, err := d.Pane(tmuxPane)
 	if err != nil {
-		return errs.New(errs.Internal, "reading pane %s: %v", tmuxPane, err)
+		// The call is no agent's wispd can name, and runs unrecorded:
+		// every open agent is unsure until its turn ends (7b.40 N1).
+		err = errs.New(errs.Internal, "reading pane %s: %v", tmuxPane, err)
+		if event == "PreToolUse" {
+			if uerr := turn.UnsureAll(d.Store.DB, d.now()); uerr != nil {
+				err = errors.Join(err, uerr)
+			}
+		}
+		return err
 	}
 	if p.Socket != tmuxSocket {
 		return nil

@@ -16,9 +16,10 @@ import (
 )
 
 // Evidence is what is known about a caller: its process, what it sent,
-// and readers for the process table and tmux's panes. Decide reads Procs
-// and Panes only when the caller sent no token, so a caller with one costs
-// no ps.
+// and readers for the process table, tmux's panes and a process's start.
+// Decide reads Procs and Panes, each at most once, when the caller sent
+// no token, and, with a token, only to tell a command you typed with !
+// in Claude (the last rule); it reads StartOf only for that rule.
 type Evidence struct {
 	Self       int                             // the calling process
 	Procs      func() ([]snapshot.Proc, error) // the process table, with args
@@ -35,9 +36,10 @@ type Evidence struct {
 // same ones. PaneOf reads a tmux pane's @ws_pane and @ws_session tags as
 // the pane's id and its task's id and name: "" for each it can't name.
 //
-// CallsInFlight reads an agent's Bash calls in flight (turn.CallsInFlight).
-// With none to read (nil), as in the CLI, a caller in an agent's tree is
-// the agent.
+// CallsInFlight reads an agent's calls in flight, of every tool
+// (turn.CallsInFlight), and Unapplied whether wispd holds hooks it hasn't
+// applied: envelopes in the spool, or router requests under way. With
+// either nil, as in the CLI, a caller in an agent's tree is the agent.
 type Lookups struct {
 	AgentByID       func(id agent.ID) (agent.Agent, bool, error)
 	OpenAgentInPane func(paneID string) (agent.ID, bool, error)
@@ -64,12 +66,18 @@ type Lookups struct {
 //     TmuxPane is a pane of the server Panes lists.
 //   - A caller in an agent's tree, the agent named by its token or by the
 //     harness between it and its pane, is you, in the agent's pane and
-//     task, when it is a command you typed with ! (Decision 37, F16):
-//     wispd has seen the agent's Bash calls (InFlight.Seen), none ran in
-//     the background, and every call in flight had a permission prompt,
-//     none in flight counting. That rule comes last, after the token and
-//     after the pane, and only a call it can read makes you: AI_AGENT
-//     with no harness on the way keeps the agent.
+//     task, when it is a command you typed with ! (Decision 37, F16, the
+//     7b.40 ruling), and only when all of these hold: (a) its parent is a
+//     shell run with -c whose parent is the agent's own harness process,
+//     with no other harness between it and the agent's pane, and the shell
+//     started after the agent's latest call began or ended
+//     (InFlight.Since, StartOf, to the second); (b) wispd has heard the
+//     agent's calls (InFlight.Seen) and none of any tool is in flight
+//     unapproved; (c) none ran in the background; (d) nothing is left to
+//     apply (Unapplied); (e) each call in flight was approved by a prompt
+//     that matched it alone, none in flight counting. That rule comes
+//     last, after the token and after the pane, and any read it can't
+//     make keeps the agent: AI_AGENT with no harness on the way does too.
 //
 // When a read fails, Decide still returns the caller as it decided it
 // without that read, and an error saying what failed. A process table

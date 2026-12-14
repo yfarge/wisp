@@ -187,7 +187,15 @@ func applyOne(ctx context.Context, d Deps, env wire.HookEnvelope, req *Request, 
 	var p tmux.Pane
 	switch {
 	case env.Harness == wire.HarnessRouter:
-		p = d.routerPane(env)
+		var lost bool
+		p, lost = d.routerPane(env)
+		if lost && env.Event == "PreToolUse" {
+			// A call wispd can't tie to an agent ran unrecorded: every
+			// open agent is unsure until its turn ends (7b.40 N1).
+			if err := turn.UnsureAll(d.Store.DB, d.now()); err != nil {
+				return ans, res, false, err
+			}
+		}
 	case setupFinished(env):
 		// A setup run's end names its run, not a pane: the run knows its
 		// window.
@@ -367,13 +375,16 @@ func routerHook(env wire.HookEnvelope) (h report.RouterHook, err error) {
 // routerPane is the pane a router's envelope ran in, as paneOf reads a
 // spooled hook's, posted or not: its event is recorded by the pane's
 // agent only while wispd can be sure the pane is the one it ran in. It
-// never tags a pane. With none, the event is recorded all the same.
-func (d Deps) routerPane(env wire.HookEnvelope) tmux.Pane {
+// never tags a pane. With none, the event is recorded all the same. lost
+// says wispd can't be sure whose the envelope is: it names no pane, its
+// pane can't be read, or its tag changed. A pane of another tmux server
+// is no agent's here, and isn't lost.
+func (d Deps) routerPane(env wire.HookEnvelope) (p tmux.Pane, lost bool) {
 	p, dropped, _ := d.paneOf(env, false) // only a posted hook's tagging fails
-	if dropped != "" {
-		return tmux.Pane{}
+	if dropped == "" {
+		return p, false
 	}
-	return p
+	return tmux.Pane{}, p.Socket == "" || p.Socket == env.TmuxSocket
 }
 
 // claimOnly puts env's id in the inbox by itself, kept as of keep.
