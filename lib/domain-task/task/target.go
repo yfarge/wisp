@@ -1,6 +1,8 @@
 package task
 
 import (
+	"context"
+	"database/sql"
 	"strings"
 
 	"wisp/lib/common/errs"
@@ -63,6 +65,25 @@ func Resolve(q sqlite.Tx, tasksDir, arg, cwd, session string) (Target, error) {
 		}
 	}
 	return t, err
+}
+
+// ResolveChange is Resolve in one read-only transaction of st's, for a
+// command that changes what arg names: a record of the old layout is
+// refused, as only wisp migrate changes one.
+func ResolveChange(st *sqlite.Store, tasksDir, arg, cwd, session string) (Target, error) {
+	tx, err := st.DB.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Target{}, err
+	}
+	defer func() { _ = tx.Rollback() }() // nothing was written
+	t, err := Resolve(tx, tasksDir, arg, cwd, session)
+	if err != nil {
+		return t, err
+	}
+	if t.OldLayout(tasksDir) {
+		return Target{}, errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", t.Name())
+	}
+	return t, nil
 }
 
 // resolve is Resolve without the session.

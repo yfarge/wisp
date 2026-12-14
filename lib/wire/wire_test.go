@@ -115,6 +115,11 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 			`{"env":[],"ref":"feat-x/backend","force":true,"allow_unpushed":true,"delete_branch":true}`},
 		{RemoveTask{RunCommand: RunCommand{Env: []string{}}, TaskRef: TaskRef{Ref: "feat-x"}}, `{"env":[],"ref":"feat-x"}`},
 		{Started{ID: "qid::run:r", DisplayID: "r", InOwnSession: true}, `{"id":"qid::run:r","display_id":"r","in_own_session":true}`},
+		{ArchiveTask{RunCommand: RunCommand{Env: []string{}}, TaskRef: TaskRef{Ref: "feat-x"}}, `{"env":[],"ref":"feat-x"}`},
+		{ArchiveTask{RunCommand: RunCommand{Env: []string{}}}, `{"env":[],"ref":""}`},
+		{RenameTask{RunCommand: RunCommand{Env: []string{}}, TaskRef: TaskRef{Ref: "feat-x"}, To: "feat-y", Branch: true},
+			`{"env":[],"ref":"feat-x","to":"feat-y","branch":true}`},
+		{RenameTask{RunCommand: RunCommand{Env: []string{}}, TaskRef: TaskRef{Ref: "feat-x"}, To: "feat-y"}, `{"env":[],"ref":"feat-x","to":"feat-y"}`},
 	} {
 		b, err := json.Marshal(c.v)
 		if err != nil {
@@ -129,6 +134,12 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 	}
 	if PathRemoveTask != "/v1/tasks/remove" {
 		t.Errorf("PathRemoveTask = %q", PathRemoveTask)
+	}
+	if PathArchiveTask != "/v1/tasks/archive" {
+		t.Errorf("PathArchiveTask = %q", PathArchiveTask)
+	}
+	if PathRenameTask != "/v1/tasks/rename" {
+		t.Errorf("PathRenameTask = %q", PathRenameTask)
 	}
 	if got := RunAction("qid::run:r", RunCancel); got != "/v1/runs/qid::run:r/cancel" {
 		t.Errorf("RunAction = %q", got)

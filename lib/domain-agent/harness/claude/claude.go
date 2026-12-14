@@ -1,4 +1,4 @@
-// Package claude is the adapter for Claude Code: its resume command, its command line and its processes.
+// Package claude is the adapter for Claude Code: its resume command, its command line and its processes, a task folder's settings, and, when a task's folder moves, links that keep its conversations found (LinkConversations).
 package claude
 
 import (

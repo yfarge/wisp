@@ -432,25 +432,6 @@ func undoingRun(t *testing.T, st *sqlite.Store, cfg *config.Config, b run.Begin)
 	return r
 }
 
-// finishInThisProcess has resumeInChild execute the run here, as the
-// wisp _run child would, failing as runInChild does for a run that
-// doesn't complete.
-func finishInThisProcess(t *testing.T, st *sqlite.Store, cfg *config.Config) {
-	t.Helper()
-	saved := resumeInChild
-	resumeInChild = func(r run.Run) error {
-		e, err := newEngine(st, cfg, nil)
-		if err != nil {
-			return err
-		}
-		if _, err := e.Execute(context.Background(), r.ID, nil); err != nil {
-			return errs.Quiet(errs.Internal)
-		}
-		return nil
-	}
-	t.Cleanup(func() { resumeInChild = saved })
-}
-
 // addTaskIn records a task called name with a backend worktree, in
 // cfg's tasks folder, so commands don't take it for the old layout.
 func addTaskIn(t *testing.T, st *sqlite.Store, cfg *config.Config, name string) *task.Worktree {

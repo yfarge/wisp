@@ -39,7 +39,7 @@ var (
 	asUser = actor.Actor{Kind: actor.User}
 )
 
-// fakes are the Steps wisp's command fills: each records its call with
+// fakes stand in for the rename's steps: each records its call with
 // the caller from its context, refusing with no caller as the real ones
 // do, and fails with linksErr or hooksErr when set.
 type fakes struct {
@@ -65,15 +65,15 @@ func (f *fakes) called() []string {
 	return slices.Clone(f.calls)
 }
 
-func (f *fakes) steps() Steps {
-	return Steps{
-		LinkConversations: func(ctx context.Context, taskID task.ID, from, to string) error {
+func (f *fakes) steps() steps {
+	return steps{
+		LinkConversations: func(ctx context.Context, taskID task.ID, from, to string, _ io.Writer) error {
 			if err := f.call(ctx, "links %s to %s", filepath.Base(from), filepath.Base(to)); err != nil {
 				return err
 			}
 			return f.linksErr
 		},
-		RunRenameHooks: func(ctx context.Context, taskID task.ID, oldName string) error {
+		RunRenameHooks: func(ctx context.Context, taskID task.ID, oldName string, _ io.Writer) error {
 			if err := f.call(ctx, "hooks from %s", oldName); err != nil {
 				return err
 			}
@@ -83,7 +83,7 @@ func (f *fakes) steps() Steps {
 }
 
 // rig is a temp store, two clones with a remote (mobile and tools, on
-// main), a tasks folder, and the fake Steps.
+// main), a tasks folder, and the fake steps.
 type rig struct {
 	t     *testing.T
 	st    *sqlite.Store
@@ -212,7 +212,7 @@ func (r *rig) input(m made, to string, branch bool) Input {
 
 // engine runs rename with the fakes.
 func (r *rig) engine() *run.Engine {
-	return run.New(r.st, run.NewRegistry(Workflow(r.f.steps())), run.Options{
+	return run.New(r.st, run.NewRegistry(workflow(r.f.steps())), run.Options{
 		Self:    self,
 		Alive:   func(o run.Owner) (bool, error) { return o == self, nil },
 		Scope:   scope,
@@ -375,7 +375,7 @@ func TestPlan(t *testing.T) {
 	if got := Plan(r.input(m, "Y", false)).Steps; len(got) != 5 || slices.ContainsFunc(got, func(s run.Step) bool { return strings.HasPrefix(s.Name, "branch") }) {
 		t.Errorf("without --branch, steps %+v; want no branch step", got)
 	}
-	acts := Workflow(Steps{}).Activities
+	acts := workflow(steps{}).Activities
 	for name, want := range map[string]activity.Kind{
 		"move": activity.Checked, "repair": activity.Checked, "records": activity.Local,
 		"branch": activity.Unchecked, "links": activity.Unchecked, "hooks": activity.Unchecked,
@@ -658,7 +658,7 @@ func TestEveryRenameActivityRefusesWithoutACaller(t *testing.T) {
 	asAgent := actor.With(context.Background(), actor.Actor{Kind: actor.Agent, TaskID: string(m.id),
 		Scope: actor.Scope{Tasks: []string{string(m.id)}}})
 	args := map[string]json.RawMessage{"branch": json.RawMessage(`{"repo":"mobile"}`)}
-	for name, d := range Workflow(r.f.steps()).Activities {
+	for name, d := range workflow(r.f.steps()).Activities {
 		for who, ctx := range map[string]context.Context{"an agent": asAgent, "no caller": context.Background()} {
 			want := func(err error) bool { return errs.CodeOf(err) == errs.RefusedForAgent }
 			if who == "no caller" {

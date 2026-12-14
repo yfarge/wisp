@@ -17,6 +17,8 @@
 // runs its teardown commands through scripts.RunContext, DeleteRunsFor
 // deletes its runs in the caller's transaction, and RemoveLogFiles deletes
 // the setup files LogFiles named while they were recorded; each checks
-// worktree/remove on it (TeardownTarget).
+// worktree/remove on it (TeardownTarget). RunRenameHooks runs a renamed
+// worktree's after-worktree-rename hooks the same way, with
+// WISP_OLD_NAME, checking task/rename, and warns of one that fails.
 // Get reads one run, which wisp setup --run checks is its worktree's.
 package runs

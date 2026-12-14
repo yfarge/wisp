@@ -3,6 +3,7 @@ package run
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -289,5 +290,32 @@ func TestAnEndedRunTakesNoCheckpointNorASecondEnd(t *testing.T) {
 	}
 	if got.State != Completed || got.Error != "" || !got.EndedAt.Equal(at.Add(time.Hour)) {
 		t.Errorf("the run is %s, error %q, ended %v; want completed as first ended", got.State, got.Error, got.EndedAt)
+	}
+}
+
+// Held meets the unfinished run that holds a task, as Start meets one:
+// none is nil, a parked one is the parked error, naming the run, and any
+// other is busy, which wispd's runner meets (an interrupted one it
+// resumes).
+func TestHeldMeetsATasksHolder(t *testing.T) {
+	st := openStore(t)
+	running, parked, done := newRun(1, 0), newRun(2, 0), newRun(3, 0)
+	parked.State = Parked
+	done.State, done.EndedAt = Completed, at
+	insert(t, st, running, parked, done)
+
+	if err := Held(st.DB, done.TaskID); err != nil {
+		t.Errorf("Held of a task whose run ended = %v, want nil", err)
+	}
+	if err := Held(st.DB, "qid::task:none"); err != nil {
+		t.Errorf("Held of a task no run holds = %v, want nil", err)
+	}
+	var pe *ParkedError
+	if err := Held(st.DB, parked.TaskID); !errors.As(err, &pe) || !pe.Held || pe.Run.ID != parked.ID {
+		t.Errorf("Held of a parked run's task = %v, want the parked error", err)
+	}
+	var be *BusyError
+	if err := Held(st.DB, running.TaskID); !errors.As(err, &be) || be.Holder.ID != running.ID {
+		t.Errorf("Held of a running run's task = %v, want busy", err)
 	}
 }

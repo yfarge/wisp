@@ -25,6 +25,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-repo/repo"
+	"wisp/lib/domain-session/session"
 	statusreport "wisp/lib/domain-status/report"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
@@ -705,18 +706,9 @@ func movedHere(s migrateStep) bool {
 }
 
 // runningSession is the name of a task's running session, "" when it
-// isn't running: the one tagged with its id, or one of its name that
-// isn't another's.
+// isn't running (session.RunningOf).
 func runningSession(w *task.Worktree) string {
-	if s := tmux.SessionWithID(string(w.TaskID)); s != "" {
-		return s
-	}
-	if name := w.SessionName(); tmux.SessionExists(name) {
-		if tag := sessionTagOf(name); tag == "" || tagNames(tag, w.TaskID) {
-			return name
-		}
-	}
-	return ""
+	return session.RunningOf(w.TaskID.Qid(), w.SessionName())
 }
 
 // liveAgentStatuses gives the statuses of a task's agents in panes tmux

@@ -2,6 +2,7 @@ package rename
 
 import (
 	"context"
+	"io"
 	"strings"
 
 	"wisp/lib/domain-platform-workflow/activity"
@@ -50,17 +51,19 @@ func (in Input) oldSession() string {
 	return strings.TrimSuffix(in.NewSession, in.NewName) + in.OldName
 }
 
-// Steps are what stays in wisp's command until the daemon (Decision 16).
-// Each checks task/rename first, as the caller ctx carries, and refuses
-// with no caller.
-type Steps struct {
+// steps are what the rename's activities do outside its records, folder
+// and git: linking Claude's folders, and the rename hooks. Each checks
+// task/rename first, as the caller ctx carries, and refuses with no
+// caller; each says what failed on out, the run's lines. Tests stand in
+// for them.
+type steps struct {
 	// LinkConversations links Claude's folders for the task's
 	// conversations started in from to their place in to, so Claude
 	// finds them there.
-	LinkConversations func(ctx context.Context, taskID task.ID, from, to string) error
+	LinkConversations func(ctx context.Context, taskID task.ID, from, to string, out io.Writer) error
 	// RunRenameHooks runs the after-worktree-rename hooks in each of the
-	// task's worktrees, with WISP_OLD_NAME, through scripts.RunContext.
-	RunRenameHooks func(ctx context.Context, taskID task.ID, oldName string) error
+	// task's worktrees, with WISP_OLD_NAME.
+	RunRenameHooks func(ctx context.Context, taskID task.ID, oldName string, out io.Writer) error
 }
 
 // Plan moves the task's folder, tells git where its worktrees went, and
@@ -86,8 +89,8 @@ func Plan(in Input) run.Plan {
 	return p
 }
 
-// Workflow is rename, with s for the steps that stay in wisp's command.
-func Workflow(s Steps) run.Workflow {
+// workflow is rename, with s for its steps.
+func workflow(s steps) run.Workflow {
 	return run.Workflow{Name: Name, Version: Version, Activities: map[string]activity.Def{
 		"move":    move(),
 		"repair":  repair(),

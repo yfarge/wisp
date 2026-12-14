@@ -41,6 +41,30 @@ type RemoveTask struct {
 	DeleteBranch  bool `json:"delete_branch,omitempty"`
 }
 
+// PathArchiveTask is wisp archive: POST ArchiveTask, answered with
+// Started.
+const PathArchiveTask = "/v1/tasks/archive"
+
+// ArchiveTask is POST PathArchiveTask's body: the task to archive, ""
+// for the one the caller is in (its folder, the Wisp-Cwd header, else its
+// tmux session).
+type ArchiveTask struct {
+	RunCommand
+	TaskRef
+}
+
+// PathRenameTask is wisp rename: POST RenameTask, answered with Started.
+const PathRenameTask = "/v1/tasks/rename"
+
+// RenameTask is POST PathRenameTask's body: the task to rename, its new
+// name (To), and wisp rename's --branch.
+type RenameTask struct {
+	RunCommand
+	TaskRef
+	To     string `json:"to"`
+	Branch bool   `json:"branch,omitempty"`
+}
+
 // Task is a task as the reads show it: view.Item on the wire, with the same
 // fields and the same JSON names.
 type Task struct {

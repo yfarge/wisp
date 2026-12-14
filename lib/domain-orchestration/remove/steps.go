@@ -97,11 +97,7 @@ func (d Deps) steps() steps {
 			if err := check.Check(ctx, "session", "stop", check.Facts{Task: string(taskID)}); err != nil {
 				return err
 			}
-			procs, err := snapshot.Procs()
-			if err != nil && d.Logf != nil {
-				d.Logf("reading the process table for %s's snapshot: %v", taskID.DisplayID(), err)
-			}
-			d.Capturer.Capture(st, procs)
+			d.Capturer.CaptureNow(st)
 			return nil
 		},
 		// ResumeSession rebuilds the task's stopped session from its

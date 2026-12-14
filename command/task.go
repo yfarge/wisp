@@ -37,17 +37,6 @@ func meetTaskHolder(st *sqlite.Store, by actor.Actor, id task.ID) (*run.Run, err
 	return &h, meetHolder(by, h)
 }
 
-// completed reports whether h, a run meetTaskHolder met and finished,
-// went forward and completed. One that was being undone ends cancelled
-// or failed: it did nothing, and the command still has its own to do.
-func completed(st *sqlite.Store, h *run.Run) (bool, error) {
-	got, err := run.Get(st.DB, h.ID)
-	if err != nil {
-		return false, err
-	}
-	return got.State == run.Completed, nil
-}
-
 // writeTaskSettings writes the task folder's .claude/settings.json
 // (claude.WriteTaskSettings): the [task] settings and the hook router.
 // Anything it can't do is a warning on w.

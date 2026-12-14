@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 
@@ -17,7 +19,7 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// The services wisp's add and remove call. Each checks the policy first, as
+// The services wisp's add, remove and rename call. Each checks the policy first, as
 // the caller ctx carries (actor.With), and refuses with no caller
 // (check.ErrNoCaller).
 
@@ -74,7 +76,8 @@ func DeleteRun(ctx context.Context, tx sqlite.Tx, t *Target, id int64, freeBlock
 // anything changes: the worktree, with who added it, and its task; the
 // folder teardown runs in (the worktree while it's there); its commands,
 // each global then repo (config's TeardownFor); and the variables they
-// get.
+// get. wisp rename's hooks (RunRenameHooks) take one too: its commands
+// are the after-worktree-rename hooks, run in the worktree.
 type TeardownTarget struct {
 	Worktree worktree.Worktree
 	TaskID   qid.Qid
@@ -126,4 +129,28 @@ func RemoveLogFiles(ctx context.Context, w TeardownTarget, files []string) error
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// RenameHook is the hook wisp rename runs in each of the task's
+// worktrees, once it has renamed the task.
+const RenameHook = "after-worktree-rename"
+
+// RunRenameHooks runs w's commands, the after-worktree-rename hooks, in
+// turn, in w.Dir, with its variables and WISP_OLD_NAME, through
+// scripts.RunContext: in a process group of their own, with no terminal
+// input (scripts.InBackground), ended past ctx's deadline. A hook that
+// fails is a warning on out, naming the worktree by its new name, as it
+// always was: the rename is done. It checks task/rename on w's task.
+func RunRenameHooks(ctx context.Context, w TeardownTarget, oldName, newName string, out io.Writer) error {
+	if err := check.CheckWhy(ctx, check.Rename, string(w.TaskID)); err != nil {
+		return err
+	}
+	env := w.Env
+	env.OldName = oldName
+	if err := scripts.RunContext(scripts.InBackground(ctx), RenameHook, w.Commands, nil, w.Dir, env); err != nil {
+		renamed := w.Worktree
+		renamed.Name = newName
+		fmt.Fprintf(out, "wisp: warning: %s: %v\n", renamed.Qualified(), err)
+	}
+	return nil
 }

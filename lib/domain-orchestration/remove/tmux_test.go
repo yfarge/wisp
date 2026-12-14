@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"wisp/lib/common/qid"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
@@ -21,7 +20,6 @@ import (
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/gateway/tmux"
-	"wisp/lib/gateway/tmux/tmuxtest"
 )
 
 // tmuxServer points tmux at a server of this test's own (tmux -L), which
@@ -454,34 +452,4 @@ func (r *rig) parkAfterStop(in Input) run.Run {
 	}
 	r.fail = nil
 	return got
-}
-
-// A stop that fails after it switched the terminals away switches them
-// back: the remove is undone, and nobody's terminal stays moved. One
-// that stops the session leaves them where they went.
-func TestStopSwitchesTheTerminalsBackWhenTheSessionWontStop(t *testing.T) {
-	r := newRig(t)
-	tmuxServer(t, r)
-	x := r.makeTask("X", "backend")
-	r.openSession(x)
-	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "other", Window: "w", Dir: "/", Format: "#{window_id}"}); err != nil {
-		t.Fatal(err)
-	}
-	client := tmuxtest.Attach(t, "X")
-	ctx := actor.With(context.Background(), asUser)
-	key := x.id.Qid()
-	wontStop := func(context.Context, qid.Qid) error { return errors.New("lost server") }
-	if moved, err := stopSwitched(ctx, key, "X", wontStop); err == nil || moved != nil {
-		t.Fatalf("stopSwitched with a stop that fails = %+v, %v; want its error", moved, err)
-	}
-	if got := tmuxtest.Showing(client); got != "X" {
-		t.Errorf("after a stop that failed, the terminal shows %q, want X again", got)
-	}
-	moved, err := stopSwitched(ctx, key, "X", session.Stop)
-	if err != nil || len(moved) != 1 || moved[0].Client != client || moved[0].To != "other" {
-		t.Fatalf("stopSwitched = %+v, %v; want the terminal moved to other", moved, err)
-	}
-	if got := tmuxtest.Showing(client); got != "other" || tmux.SessionExists("X") {
-		t.Errorf("after the stop, the terminal shows %q and X runs %v; want other, and X gone", got, tmux.SessionExists("X"))
-	}
 }

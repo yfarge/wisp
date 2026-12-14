@@ -146,62 +146,41 @@ func TestCtrlCBeforeTheRecordsUndoesTheRename(t *testing.T) {
 	}
 }
 
-// renameCutShort archives ENG-1, then starts wisp rename ENG-1 ENG-2 and
-// hangs it up (SIGHUP, to the pid the test started) after repair, before
-// the records: its run is left running with no owner. It gives the run's
-// display id.
-func renameCutShort(t *testing.T, s *sandbox) string {
-	t.Helper()
+// A terminal closed mid-rename only stops the command watching: the run
+// goes on in wispd, and completes, renaming the task once.
+func TestAHungUpRenameGoesOnInWispd(t *testing.T) {
+	s := taskSandbox(t, "")
 	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 	w := s.start([]string{"WISP_FAIL_ACTIVITY=rename/repair=pause"}, "rename", "ENG-1", "ENG-2")
 	pause := s.waitForPause()
 	w.signal(syscall.SIGHUP)
-	os.Remove(pause)
 	if out, code := w.wait(); code == 0 {
-		t.Fatalf("the hung-up rename exited 0:\n%s", out)
+		t.Errorf("the hung-up rename exited 0:\n%s", out)
 	}
-	if got := s.query("SELECT state, owner_pid IS NULL FROM workflow_run WHERE workflow = 'rename'"); got != "running|1" {
-		t.Fatalf("the run is %q, want running with no owner", got)
-	}
-	return s.query("SELECT display_id FROM workflow_run WHERE workflow = 'rename'")
-}
-
-// A rename meeting a rename of the task to the same name, cut short by a
-// closed terminal, finishes that one and starts no second run: nothing is
-// left to do.
-func TestRenameFinishesARenameCutShortAndStartsNoOther(t *testing.T) {
-	s := taskSandbox(t, "")
-	id := renameCutShort(t, s)
-
-	stdout, stderr, code := s.wispSplit("the next rename", s.home, nil, "", "rename", "ENG-1", "ENG-2")
-	if code != 0 {
-		t.Fatalf("the next rename exited %d:\n%s", code, stderr)
-	}
-	if want := "wisp: finishing the rename of ENG-1 that was cut short (run " + id + ")\n"; !strings.HasPrefix(stderr, want) {
-		t.Errorf("the next rename said:\n%s\nwant it to start %q", stderr, want)
-	}
-	if want := "wisp: renamed ENG-1 to ENG-2\nwisp: bring it back with wisp resume ENG-2\n"; stdout != want {
-		t.Errorf("stdout %q, want %q", stdout, want)
-	}
-	if got := s.query("SELECT group_concat(state) FROM workflow_run WHERE workflow = 'rename'"); got != "completed" {
-		t.Errorf("the rename runs are %q, want one, completed", got)
+	os.Remove(pause)
+	s.waitFor("the run to complete", func() bool {
+		return s.query("SELECT state FROM workflow_run WHERE workflow = 'rename'") == "completed"
+	})
+	if got := s.query("SELECT count(*) FROM workflow_run WHERE workflow = 'rename'"); got != "1" {
+		t.Errorf("%s rename runs, want one", got)
 	}
 	if exists(s.path("worktrees/ENG-1")) || !exists(s.path("worktrees/ENG-2/backend")) {
 		t.Error("the folder isn't at its new place")
 	}
 }
 
-// The rename hooks never read the terminal: a rename cut short and
-// finished by the next command, in a foreground wisp _run, runs them with
-// no stdin, as wisp rename always has.
-func TestRenameHooksFinishedInAChildGetNoStdin(t *testing.T) {
+// The rename hooks never read the terminal: they run in wispd, with no
+// stdin, whatever is typed at the terminal wisp rename runs in, as wisp
+// rename always ran them.
+func TestRenameHooksGetNoStdin(t *testing.T) {
 	s := taskSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nafter-worktree-rename = [\"cat >> $HOME/hook-stdin\"]\n")
-	renameCutShort(t, s)
-
-	if _, stderr, code := s.wispSplit("the next rename", s.home, nil, "typed at the terminal\n", "rename", "ENG-1", "ENG-2"); code != 0 {
-		t.Fatalf("the next rename exited %d:\n%s", code, stderr)
+	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
+		t.Fatalf("wisp archive: %v\n%s", err, out)
+	}
+	if _, stderr, code := s.wispSplit("wisp rename", s.home, nil, "typed at the terminal\n", "rename", "ENG-1", "ENG-2"); code != 0 {
+		t.Fatalf("wisp rename exited %d:\n%s", code, stderr)
 	}
 	b, err := os.ReadFile(s.path("hook-stdin"))
 	if err != nil {

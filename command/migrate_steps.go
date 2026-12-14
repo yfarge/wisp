@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"wisp/config"
 	"wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/domain-orchestration/migrate"
 	"wisp/lib/domain-orchestration/resume"
 	policycheck "wisp/lib/domain-platform-policy/check"
@@ -104,9 +106,9 @@ func migrateSteps(st *sqlite.Store, cfg *config.Config) migrate.Steps {
 				return err
 			}
 			transcripts, _ := conversation.TranscriptsOf(st.DB, taskID.Qid())
-			linkClaudeProjects(transcripts, from, folder)
+			warnLinks(claude.LinkConversations(transcripts, from, folder))
 			if to != folder {
-				linkClaudeProjects(transcripts, from, to)
+				warnLinks(claude.LinkConversations(transcripts, from, to))
 			}
 			return nil
 		},
@@ -124,5 +126,16 @@ func migrateSteps(st *sqlite.Store, cfg *config.Config) migrate.Steps {
 			}
 			return nil
 		},
+	}
+}
+
+// warnLinks warns on stderr of each link to Claude's conversations that
+// claude.LinkConversations couldn't make, a line each.
+func warnLinks(err error) {
+	if err == nil {
+		return
+	}
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		fmt.Fprintf(os.Stderr, "wisp: warning: %s\n", line)
 	}
 }

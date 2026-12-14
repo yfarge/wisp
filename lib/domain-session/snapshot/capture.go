@@ -96,6 +96,16 @@ func (c Capturer) Capture(st *sqlite.Store, procs []Proc) {
 	}
 }
 
+// CaptureNow is Capture with the process table read now (Procs). One ps
+// can't give is logged, and the snapshots are taken without it.
+func (c Capturer) CaptureNow(st *sqlite.Store) {
+	procs, err := Procs()
+	if err != nil {
+		c.logf("reading the process table for the snapshots: %v", err)
+	}
+	c.Capture(st, procs)
+}
+
 func (c Capturer) logf(format string, args ...any) {
 	if c.Logf != nil {
 		c.Logf(format, args...)

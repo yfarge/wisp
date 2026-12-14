@@ -2,18 +2,15 @@ package remove
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/paths"
-	"wisp/lib/common/stdio"
 	rebuild "wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
@@ -25,7 +22,6 @@ import (
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
-	"wisp/lib/gateway/tmux"
 )
 
 // Usage is wisp remove's usage line.
@@ -67,15 +63,15 @@ type Prepared struct {
 // changes before the run.
 func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd string) (Prepared, error) {
 	var p Prepared
-	pane := paneOf(ctx)
-	t, err := resolve(st, cfg, req.Ref, cwd, pane.session)
+	pane := session.CallerOf(ctx)
+	t, err := task.ResolveChange(st, cfg.Task.TasksDir, req.Ref, cwd, pane.Session)
 	if err != nil {
 		return p, err
 	}
 	if err := mayPlan(ctx, t, req.Force || req.AllowUnpushed); err != nil {
 		return p, err
 	}
-	if err := meetHolder(st, t.Task.ID); err != nil {
+	if err := run.Held(st.DB, t.Task.ID.Qid()); err != nil {
 		return p, err
 	}
 	targets := t.Worktrees()
@@ -99,8 +95,8 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 	// Removing closes windows: the whole session if it goes, else each
 	// repo's own. Only the session tagged with the task's id closes
 	// (in.Running): one that only has its name keeps running.
-	if in.Running && pane.session != "" && pane.session == in.Session && (in.TaskGoes || closesWindow(targets, pane.window)) {
-		if in.TaskGoes && !otherSession(in.Session) {
+	if in.Running && pane.Session != "" && pane.Session == in.Session && (in.TaskGoes || closesWindow(targets, pane.Window)) {
+		if in.TaskGoes && !session.AnotherRuns(in.Session) {
 			return Prepared{}, errs.New(errs.Internal, "failed to switch away from session: no other tmux session to switch to")
 		}
 		p.InOwnSession = true
@@ -109,54 +105,6 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 		}
 	}
 	return p, nil
-}
-
-// callerPane is where the caller runs in tmux: its pane's session and
-// window, from its environment's TMUX_PANE. Empty outside tmux, in a pane
-// of another tmux server than wisp's, or when tmux can't say.
-type callerPane struct{ session, window string }
-
-// paneOf is the caller's pane, when its TMUX names the server wisp's tmux
-// talks to: pane ids repeat across servers (tmux -L, a nested tmux), so
-// the pane is asked for its server's socket too, which must be the first
-// field of TMUX.
-func paneOf(ctx context.Context) callerPane {
-	id := stdio.Getenv(ctx, "TMUX_PANE")
-	socket, _, _ := strings.Cut(stdio.Getenv(ctx, "TMUX"), ",")
-	if id == "" || socket == "" {
-		return callerPane{}
-	}
-	out, err := tmux.DisplayMessage(id, "#{socket_path}\t#{session_name}\t#{window_name}")
-	if err != nil {
-		return callerPane{}
-	}
-	parts := strings.SplitN(strings.TrimRight(out, "\n"), "\t", 3)
-	if len(parts) != 3 || parts[0] != socket {
-		return callerPane{}
-	}
-	return callerPane{session: parts[1], window: parts[2]}
-}
-
-// resolve is what ref names (task.Resolve), in one read-only transaction:
-// with none, the task cwd is in, else the one of the caller's session. A
-// record of the old layout is refused: only wisp migrate changes it.
-func resolve(st *sqlite.Store, cfg Config, ref, cwd, sessionName string) (task.Target, error) {
-	if ref != "" {
-		sessionName = ""
-	}
-	tx, err := st.DB.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return task.Target{}, err
-	}
-	defer func() { _ = tx.Rollback() }() // nothing was written
-	t, err := task.Resolve(tx, cfg.Task.TasksDir, ref, cwd, sessionName)
-	if err != nil {
-		return t, err
-	}
-	if t.OldLayout(cfg.Task.TasksDir) {
-		return task.Target{}, errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", t.Name())
-	}
-	return t, nil
 }
 
 // mayPlan asks the policy, as ctx's caller, what removing t needs:
@@ -185,24 +133,6 @@ func worktreeFacts(w *task.Worktree) check.Facts {
 	return f
 }
 
-// meetHolder is Decisions 12 and 14 for an unfinished run that holds the
-// task: parked, it is the parked error; else busy, which wispd's runner
-// meets (an interrupted one it resumes).
-func meetHolder(st *sqlite.Store, id task.ID) error {
-	unfinished, err := run.Unfinished(st.DB)
-	if err != nil {
-		return err
-	}
-	h, held := unfinished[id.Qid()]
-	switch {
-	case !held:
-		return nil
-	case h.State == run.Parked:
-		return &run.ParkedError{Run: h, Held: true}
-	}
-	return &run.BusyError{Holder: h}
-}
-
 // refuseMainCheckout keeps remove from deleting a whole repository: a
 // record can point at a main checkout (wisp once adopted them), and even
 // --force doesn't delete one.
@@ -218,21 +148,6 @@ func refuseMainCheckout(w *task.Worktree) error {
 func closesWindow(targets []*task.Worktree, window string) bool {
 	for _, w := range targets {
 		if w.InTask && session.IsRepoWindow(window, w.RepoName) {
-			return true
-		}
-	}
-	return false
-}
-
-// otherSession reports whether a session other than name runs, for a
-// terminal to switch to.
-func otherSession(name string) bool {
-	running, err := session.Running()
-	if err != nil {
-		return true // the switch says what's wrong
-	}
-	for s := range running {
-		if s != name {
 			return true
 		}
 	}

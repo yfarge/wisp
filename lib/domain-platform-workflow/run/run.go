@@ -130,6 +130,25 @@ func one(q sqlite.Tx, rows []db.WorkflowRun, name string) (Run, error) {
 	return r, err
 }
 
+// Held is Decisions 12 and 14 for the unfinished run that holds the task
+// taskID, met before a command plans: nil for none, the parked error for
+// a parked one, else busy, which wispd's runner meets (an interrupted one
+// it resumes, as Start does).
+func Held(q sqlite.Tx, taskID qid.Qid) error {
+	unfinished, err := Unfinished(q)
+	if err != nil {
+		return err
+	}
+	h, held := unfinished[taskID]
+	switch {
+	case !held:
+		return nil
+	case h.State == Parked:
+		return &ParkedError{Run: h, Held: true}
+	}
+	return &BusyError{Holder: h}
+}
+
 // Unfinished reads every running, undoing or parked run, with its
 // activities, by task id.
 func Unfinished(q sqlite.Tx) (map[qid.Qid]Run, error) {

@@ -68,12 +68,27 @@ func removeWorkflow(st *sqlite.Store, cfg *config.Config) run.Workflow {
 		Config: remove.Config{Task: s.Task, Worktree: s.Worktree, Repo: s.Repo, Setup: s.Setup, Session: s.Session, Agent: s.Agent}})
 }
 
+// archiveWorkflow is archive as the CLI's registry holds it: wispd runs
+// wisp archive, and the CLI finishes only a run of it cut short before
+// 7b-4. Its snapshots read and register panes as the CLI does.
+func archiveWorkflow(st *sqlite.Store) run.Workflow {
+	return archive.Workflow(archive.Deps{Store: st, Capturer: cliCapturer(st)})
+}
+
+// renameWorkflow is rename as the CLI's registry holds it: wispd runs
+// wisp rename, and the CLI finishes only a run of it cut short before
+// 7b-4.
+func renameWorkflow(st *sqlite.Store, cfg *config.Config) run.Workflow {
+	s := cfg.Sections()
+	return rename.Workflow(rename.Deps{Store: st, Logf: hookLogf,
+		Config: rename.Config{Task: s.Task, Repo: s.Repo, Setup: s.Setup}})
+}
+
 // workflows is the registry every command uses: add, remove, migrate,
 // archive and rename.
 func workflows(st *sqlite.Store, cfg *config.Config) *run.Registry {
 	ws := []run.Workflow{addWorkflow(st, cfg), removeWorkflow(st, cfg),
-		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg)), archive.Workflow(archiveSteps(st)),
-		rename.Workflow(renameSteps(st, cfg))}
+		migrate.Workflow(migrateConfig(st, cfg), migrateSteps(st, cfg)), archiveWorkflow(st), renameWorkflow(st, cfg)}
 	for _, w := range testWorkflows {
 		ws = append(ws, w(st, cfg))
 	}

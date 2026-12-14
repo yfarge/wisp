@@ -27,8 +27,8 @@ const (
 var commandClass = map[string]string{
 	"add":     scopedInWispd,
 	"remove":  scopedInWispd,
-	"archive": scoped,
-	"rename":  scoped,
+	"archive": scopedInWispd,
+	"rename":  scopedInWispd,
 	"resume":  scoped, // --all is user only: it resumes every task
 	"setup":   scoped, // --run too, by the run's task
 	"about":   scoped,

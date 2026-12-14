@@ -171,10 +171,23 @@
 // caller runs in, InOwnSession, with the line that says the remove goes
 // on in wispd last: the caller leaves without watching. Teardown runs in
 // wispd with no terminal: no stdin, its output through the run's stream,
-// and a cancel lets a running teardown finish before the undo. Both task
-// endpoints give the config's warnings as their first lines, on stderr,
-// and on a refusal as the error's lines (wire.Error.Lines). Both answer
-// within wire.StartWithin (Options.StartWithin in tests): checks that
+// and a cancel lets a running teardown finish before the undo.
+//
+// POST /v1/tasks/archive is wisp archive (wire.ArchiveTask) and POST
+// /v1/tasks/rename is wisp rename (wire.RenameTask), each the same way:
+// the config loaded for the request, the checks and plan as the caller in
+// the Wisp-Cwd folder with the request's environment (archive.Prepare,
+// rename.Prepare), and the run started with that environment; an
+// unfinished run that holds the task is met as for a remove. An archive
+// from inside the session it stops answers InOwnSession, with the line
+// that says the archive goes on in wispd last; its stop switches every
+// terminal on the session to another first. rename's hooks run in wispd
+// with no terminal. Once either run completes, it says on stdout how to
+// bring the task back.
+//
+// Every task endpoint gives the config's warnings as its first lines, on
+// stderr, and on a refusal as the error's lines (wire.Error.Lines). Each
+// answers within wire.StartWithin (Options.StartWithin in tests): checks that
 // take longer start nothing, and say so, so a client, which waits
 // longer (client.StartBudget), never leaves a run going it doesn't know
 // of.

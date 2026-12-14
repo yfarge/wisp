@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
@@ -297,5 +298,47 @@ func TestSwitchBackLeavesATerminalYouMovedSince(t *testing.T) {
 	}
 	if got := clientSession(second); got != elsewhere {
 		t.Errorf("the terminal you moved to %s is on %s, want it left there", elsewhere, got)
+	}
+}
+
+// SwitchAwayAndStop switches each terminal off the session before it stops
+// it, and says where each went; when the session won't stop, it switches
+// them back before it fails (moved from wisp remove's stop).
+func TestSwitchAwayAndStopSwitchesBackWhenTheSessionWontStop(t *testing.T) {
+	sandboxServer(t)
+	t.Cleanup(func() { _ = tmux.KillServer() })
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "X", Window: "agent", Dir: t.TempDir(),
+		Format: "#{window_id}", ID: string(task1)}); err != nil {
+		t.Fatal(err)
+	}
+	newSession(t, "other", "w")
+	client := tmuxtest.Attach(t, "X")
+	wontStop := func(context.Context, qid.Qid) error { return errors.New("lost server") }
+	if moved, err := switchAwayAndStop(asUser, task1, "X", wontStop); err == nil || moved != nil {
+		t.Fatalf("switchAwayAndStop with a stop that fails = %+v, %v; want its error", moved, err)
+	}
+	if got := tmuxtest.Showing(client); got != "X" {
+		t.Errorf("after a stop that failed, the terminal shows %q, want X again", got)
+	}
+	moved, err := SwitchAwayAndStop(asUser, task1, "X")
+	if err != nil || len(moved) != 1 || moved[0].Client != client || moved[0].To != "other" {
+		t.Fatalf("SwitchAwayAndStop = %+v, %v; want the terminal moved to other", moved, err)
+	}
+	if got := tmuxtest.Showing(client); got != "other" || tmux.SessionExists("X") {
+		t.Errorf("after the stop, the terminal shows %q and X runs %v; want other, and X gone", got, tmux.SessionExists("X"))
+	}
+	// Refused, it moves no terminal and stops nothing.
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "Y", Window: "agent", Dir: t.TempDir(),
+		Format: "#{window_id}", ID: string(task2)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tmux.SwitchClient(client, tmux.SessionTarget("Y")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SwitchAwayAndStop(asAgentOfT1, task2, "Y"); errs.CodeOf(err) != errs.RefusedForAgent {
+		t.Errorf("SwitchAwayAndStop of another task's session as an agent = %v, want refused", err)
+	}
+	if got := tmuxtest.Showing(client); got != "Y" || !tmux.SessionExists("Y") {
+		t.Errorf("after a refusal the terminal shows %q and Y runs %v; want Y, running", got, tmux.SessionExists("Y"))
 	}
 }

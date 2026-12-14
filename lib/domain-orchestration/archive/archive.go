@@ -34,10 +34,11 @@ type Input struct {
 	Session string  `json:"session"`
 }
 
-// Steps are what stays in wisp's command until the daemon (Decision 16).
-// Each checks the policy first, as the caller ctx carries, and refuses
-// with no caller.
-type Steps struct {
+// steps are what the archive's activities do outside its records and
+// tmux: the session's snapshot, and reading whether the task is still
+// archived. Each checks the policy first, as the caller ctx carries, and
+// refuses with no caller. Tests stand in for them.
+type steps struct {
 	// CaptureSnapshot saves the task's running session, so wisp resume
 	// can rebuild it as it was.
 	CaptureSnapshot func(ctx context.Context, taskID task.ID) error
@@ -60,8 +61,8 @@ func Plan() run.Plan {
 	return p
 }
 
-// Workflow is archive, with s for the steps that stay in wisp's command.
-func Workflow(s Steps) run.Workflow {
+// workflow is archive, with s for its steps.
+func workflow(s steps) run.Workflow {
 	return run.Workflow{Name: Name, Version: Version, Activities: map[string]activity.Def{
 		"archive":  archive(),
 		"snapshot": snapshot(s),
@@ -168,14 +169,14 @@ func archivedIn(tx sqlite.Tx, id task.ID) (bool, error) {
 	return task.Archived(ws), nil
 }
 
-// snapshot saves the task's session (Steps.CaptureSnapshot) while the one
+// snapshot saves the task's session (steps.CaptureSnapshot) while the one
 // tagged with its id runs; with none running, the snapshot the task has
 // is of the session as it last ran, and stays. A tmux error is its error,
 // never "none running". Unchecked and best effort (preflight finding 29):
 // a snapshot is safe to take again, and wisp archive has always stopped
 // the session when it couldn't take one. Nothing to undo: it describes
 // the session, which runs on.
-func snapshot(s Steps) activity.Def {
+func snapshot(s steps) activity.Def {
 	return activity.Def{
 		Kind:       activity.Unchecked,
 		BestEffort: true,
@@ -197,16 +198,20 @@ func snapshot(s Steps) activity.Def {
 }
 
 // stop ends the task's session, the one tagged with its id, under
-// whatever name it has now, and every agent in it (session.Stop). A tmux
-// error is its error, never "none running". The pivot, and the last step:
-// there is nothing after it to finish. Its probe: no session tagged with
-// the task's id runs (session.IsRunning).
+// whatever name it has now, and every agent in it. Every terminal showing
+// the session is switched to another first, so none is left detached
+// (session.SwitchAwayAndStop): wisp archive from inside the session
+// leaves the run to wispd, which moves its terminal. A tmux error is its
+// error, never "none running". The pivot, and the last step: there is
+// nothing after it to finish. Its probe: no session tagged with the
+// task's id runs (session.IsRunning).
 //
-// It first checks that the task is still archived (Steps.Archived): wisp
+// It first checks that the task is still archived (steps.Archived): wisp
 // resume doesn't take the task's lock, so it may have brought the task
 // back since archive ran, and its session is then yours. That is a
-// conflict, and the run is undone, leaving the session running.
-func stop(s Steps) activity.Def {
+// conflict, and the run is undone, leaving the session running and every
+// terminal where it was.
+func stop(s steps) activity.Def {
 	return activity.Def{
 		Kind: activity.Checked,
 		Do: func(ctx context.Context, c activity.Call) (any, error) {
@@ -224,10 +229,15 @@ func stop(s Steps) activity.Def {
 			if !archived {
 				return nil, errs.New(errs.Conflict, "%s was resumed while it was being archived", in.Task)
 			}
-			if _, err := session.FindTagged(in.TaskID.Qid()); err != nil {
+			tagged, err := session.FindTagged(in.TaskID.Qid())
+			if err != nil {
 				return nil, err
 			}
-			return nil, session.Stop(ctx, in.TaskID.Qid())
+			if tagged == "" {
+				return nil, session.Stop(ctx, in.TaskID.Qid())
+			}
+			_, err = session.SwitchAwayAndStop(ctx, in.TaskID.Qid(), tagged)
+			return nil, err
 		},
 		Probe: func(_ context.Context, c activity.Call) (probe.Outcome, error) {
 			in, err := inputOf(c)

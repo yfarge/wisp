@@ -6,13 +6,16 @@ import (
 	"testing"
 
 	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/archive"
 	"wisp/lib/domain-orchestration/remove"
+	"wisp/lib/domain-orchestration/rename"
 )
 
-// wispd runs add and remove, each at the version its command starts.
+// wispd runs add, remove, archive and rename, each at the version its
+// command starts.
 func TestWorkflowsAreTheOnesWispdRuns(t *testing.T) {
 	reg := Workflows(nil, Config{}, Host{Exe: "/bin/wisp"})
-	for name, version := range map[string]int{add.Name: add.Version, remove.Name: remove.Version} {
+	for name, version := range map[string]int{add.Name: add.Version, remove.Name: remove.Version, archive.Name: archive.Version, rename.Name: rename.Version} {
 		if _, ok := reg.Get(name, version); !ok {
 			t.Errorf("wispd doesn't run %s v%d", name, version)
 		}

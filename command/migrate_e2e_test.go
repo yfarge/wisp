@@ -13,6 +13,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
+	claudeh "wisp/lib/domain-agent/harness/claude"
 	eventlog "wisp/lib/domain-platform-events/log"
 	repopkg "wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/pane"
@@ -234,7 +235,7 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	// The agent pane, with Claude's record of its conversation, kept in
 	// the project folder Claude names after the folder it ran in.
 	projects := s.path(".claude/projects")
-	transcript := filepath.Join(projects, claudeFolderName(old), "abc.jsonl")
+	transcript := filepath.Join(projects, claudeh.ProjectFolderName(old), "abc.jsonl")
 	s.write(strings.TrimPrefix(transcript, s.home+"/"), "{}\n")
 	tmuxPane := s.pane("backend/feat", "agent")
 	s.tmux("set-option", "-p", "-t", tmuxPane, "@ws_pane", fakePane(1))
@@ -257,9 +258,9 @@ func TestMigrateResumesAgentsInTheirConversations(t *testing.T) {
 	s.migrate("--yes")
 
 	folder := s.path("worktrees/feat")
-	link := filepath.Join(projects, claudeFolderName(folder))
-	if got, err := os.Readlink(link); err != nil || got != claudeFolderName(old) {
-		t.Errorf("%s links to %q (%v), want %s", link, got, err, claudeFolderName(old))
+	link := filepath.Join(projects, claudeh.ProjectFolderName(folder))
+	if got, err := os.Readlink(link); err != nil || got != claudeh.ProjectFolderName(old) {
+		t.Errorf("%s links to %q (%v), want %s", link, got, err, claudeh.ProjectFolderName(old))
 	}
 	s.waitFor("the agent to resume", func() bool { return strings.Contains(s.argv(), "--resume abc") })
 	if got, want := strings.TrimSpace(s.argv()), folder+" --resume abc"; got != want {

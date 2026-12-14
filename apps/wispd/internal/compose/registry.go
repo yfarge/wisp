@@ -2,7 +2,9 @@ package compose
 
 import (
 	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/archive"
 	"wisp/lib/domain-orchestration/remove"
+	"wisp/lib/domain-orchestration/rename"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
@@ -21,7 +23,8 @@ type Host struct {
 
 // Workflows is the registry of the workflows wispd runs over st, under
 // cfg, the config the request that starts a run loaded: wisp's own that
-// have moved here (add, remove), then extra, a test build's. The rest
+// have moved here (add, remove, archive, rename), then extra, a test
+// build's. The rest
 // move here one by one, each with the task that moves its command to
 // wispd; until then the CLI runs and finishes them, and wispd leaves their
 // runs alone.
@@ -29,6 +32,8 @@ func Workflows(st *sqlite.Store, cfg Config, h Host, extra ...run.Workflow) *run
 	own := []run.Workflow{
 		add.Workflow(add.Deps{Store: st, Config: AddConfig(cfg), Exe: h.Exe, Logf: h.Logf}),
 		remove.Workflow(remove.Deps{Store: st, Config: RemoveConfig(cfg), Exe: h.Exe, Logf: h.Logf, Capturer: h.Capturer}),
+		archive.Workflow(archive.Deps{Store: st, Capturer: h.Capturer}),
+		rename.Workflow(rename.Deps{Store: st, Config: RenameConfig(cfg), Logf: h.Logf}),
 	}
 	return run.NewRegistry(append(own, extra...)...)
 }
@@ -41,4 +46,12 @@ func AddConfig(cfg Config) add.Config {
 // RemoveConfig is the sections of cfg remove reads.
 func RemoveConfig(cfg Config) remove.Config {
 	return remove.Config{Task: cfg.Task, Worktree: cfg.Worktree, Repo: cfg.Repo, Setup: cfg.Setup, Session: cfg.Session, Agent: cfg.Agent}
+}
+
+// ArchiveConfig is the sections of cfg archive reads.
+func ArchiveConfig(cfg Config) archive.Config { return archive.Config{Task: cfg.Task} }
+
+// RenameConfig is the sections of cfg rename reads.
+func RenameConfig(cfg Config) rename.Config {
+	return rename.Config{Task: cfg.Task, Repo: cfg.Repo, Setup: cfg.Setup}
 }

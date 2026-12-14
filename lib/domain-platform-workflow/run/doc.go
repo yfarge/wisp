@@ -4,6 +4,9 @@
 // with its caller, its environment, its state and its owner. A run's
 // activities are activity's rows and its lock is lock's; deleting a run
 // deletes both. A run outlives its task: task_id has no foreign key.
+// Held meets the unfinished run that holds a task before a command plans,
+// as Start would: parked is the parked error (ParkedError), else busy
+// (BusyError).
 //
 // The engine (Engine) starts a run with its whole plan, its caller and
 // its environment, less secret-named variables (Storable), owned by the

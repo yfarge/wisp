@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"strings"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/stdio"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -171,6 +173,68 @@ func clientSession(client string) string {
 		}
 	}
 	return ""
+}
+
+// SwitchAwayAndStop switches every terminal showing the session name, the
+// task key's, away (SwitchAway), then stops the session (Stop), and gives
+// the terminals it moved. A terminal with no other session to go to
+// stays, and is detached. A refusal is its error before any terminal
+// moves. When the session won't stop, it switches the terminals back
+// (SwitchBack) before it fails: a step that fails has no output to tell
+// its undo which they were.
+func SwitchAwayAndStop(ctx context.Context, key qid.Qid, name string) ([]Moved, error) {
+	return switchAwayAndStop(ctx, key, name, Stop)
+}
+
+// switchAwayAndStop is SwitchAwayAndStop, stopping with stopIt.
+func switchAwayAndStop(ctx context.Context, key qid.Qid, name string, stopIt func(context.Context, qid.Qid) error) ([]Moved, error) {
+	if err := check.Check(ctx, "session", "stop", check.Facts{Task: string(key)}); err != nil {
+		return nil, err
+	}
+	var moved []Moved
+	for _, cl := range ClientsOn(name) {
+		m, err := SwitchAway(ctx, key, cl)
+		if errs.CodeOf(err) == errs.RefusedForAgent || errors.Is(err, check.ErrNoCaller) {
+			return nil, err
+		}
+		if err == nil {
+			moved = append(moved, m)
+		}
+	}
+	if err := stopIt(ctx, key); err != nil {
+		if back := SwitchBack(ctx, key, moved, name); back != nil {
+			err = fmt.Errorf("%w; switching the terminals back to %s: %v", err, name, back)
+		}
+		return nil, err
+	}
+	return moved, nil
+}
+
+// Caller is where a command's caller runs in tmux: its pane's session and
+// window. Empty outside tmux, in a pane of another tmux server than
+// wisp's, or when tmux can't say.
+type Caller struct{ Session, Window string }
+
+// CallerOf is the caller's pane, from ctx's environment, the caller's
+// (stdio.Env): its TMUX_PANE, when its TMUX names the server wisp's tmux
+// talks to. Pane ids repeat across servers (tmux -L, a nested tmux), so
+// the pane is asked for its server's socket too, which must be the first
+// field of TMUX. A read: it checks nothing.
+func CallerOf(ctx context.Context) Caller {
+	id := stdio.Getenv(ctx, "TMUX_PANE")
+	socket, _, _ := strings.Cut(stdio.Getenv(ctx, "TMUX"), ",")
+	if id == "" || socket == "" {
+		return Caller{}
+	}
+	out, err := tmux.DisplayMessage(id, "#{socket_path}\t#{session_name}\t#{window_name}")
+	if err != nil {
+		return Caller{}
+	}
+	parts := strings.SplitN(strings.TrimRight(out, "\n"), "\t", 3)
+	if len(parts) != 3 || parts[0] != socket {
+		return Caller{}
+	}
+	return Caller{Session: parts[1], Window: parts[2]}
 }
 
 // IsRepoWindow reports whether a task session's window belongs to a repo:

@@ -18,12 +18,14 @@ import (
 	"wisp/lib/wire"
 )
 
-// taskRoutes are the task commands wispd runs: POST /v1/tasks/add and
-// POST /v1/tasks/remove.
+// taskRoutes are the task commands wispd runs: POST /v1/tasks/add,
+// /v1/tasks/remove, /v1/tasks/archive and /v1/tasks/rename.
 func (d Deps) taskRoutes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
-		http.MethodPost + " " + wire.PathAddTask:    d.addTask,
-		http.MethodPost + " " + wire.PathRemoveTask: d.removeTask,
+		http.MethodPost + " " + wire.PathAddTask:     d.addTask,
+		http.MethodPost + " " + wire.PathRemoveTask:  d.removeTask,
+		http.MethodPost + " " + wire.PathArchiveTask: d.archiveTask,
+		http.MethodPost + " " + wire.PathRenameTask:  d.renameTask,
 	}
 }
 

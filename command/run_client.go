@@ -14,7 +14,9 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/add"
+	"wisp/lib/domain-orchestration/archive"
 	"wisp/lib/domain-orchestration/remove"
+	"wisp/lib/domain-orchestration/rename"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/wire"
 	"wisp/log"
@@ -23,7 +25,7 @@ import (
 // inWispd are the workflows wispd runs: a command resumes, cancels and
 // abandons a run of one through wispd, and a run of any other itself,
 // until its command moves to wispd. A test build adds test/steps.
-var inWispd = map[string]bool{add.Name: true, remove.Name: true}
+var inWispd = map[string]bool{add.Name: true, remove.Name: true, archive.Name: true, rename.Name: true}
 
 // reconnectEvery is how long a watch waits before it reaches wispd again
 // once its stream stopped short.
