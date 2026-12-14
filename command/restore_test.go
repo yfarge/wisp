@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	domainconv "wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-orchestration/resume"
+	repoconfig "wisp/lib/domain-repo/config"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -601,7 +602,7 @@ func TestBuildSessionReturnsASetupRunThatCantBegin(t *testing.T) {
 	failSetup(t, st, w)
 	noSetupRuns(t, st)
 	noTmux(t)
-	cfg := &config.Config{Setup: []string{"true"}}
+	cfg := resume.Config{Repo: repoconfig.Section{Setup: []string{"true"}}}
 	starts, err := buildSession(st, cfg, []*task.Worktree{w}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "no setup runs") {
 		t.Errorf("buildSession: %v, want the setup run's error, no setup runs", err)

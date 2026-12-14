@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
@@ -138,28 +137,27 @@ func setResume(r hookReach, rerr error, target string, args []string, read func(
 
 // resumeDeps is resume's Deps for wisp's command: its tmux stand-ins
 // (listPanes, setPaneTag) and hook.log for what fails along the way.
-func resumeDeps(st *sqlite.Store, cfg *config.Config) resume.Deps {
+func resumeDeps(st *sqlite.Store, cfg resume.Config) resume.Deps {
 	d := resume.Deps{Store: st, Exe: process.Self(), Logf: hookLogf,
 		ListPanes: func() ([]tmux.Pane, error) { return listPanes() }, SetPaneTag: setPaneTag}
-	if cfg != nil {
-		s := cfg.Sections()
-		d.Config = resume.Config{Repo: s.Repo, Session: s.Session, Agent: s.Agent}
-	}
+	d.Config = cfg
 	return d
 }
 
 // loadRecords reads every resume record of the given sessions
 // (resume.Deps.Records).
 func loadRecords(st *sqlite.Store, sessionIDs []string) map[string]*agent.Record {
-	return resumeDeps(st, nil).Records(sessionIDs)
+	return resumeDeps(st, resume.Config{}).Records(sessionIDs)
 }
 
 // liveTest is resume.Deps.LiveTest: whether a recorded pane is live now.
-func liveTest(st *sqlite.Store) func(agent.Resume) bool { return resumeDeps(st, nil).LiveTest() }
+func liveTest(st *sqlite.Store) func(agent.Resume) bool {
+	return resumeDeps(st, resume.Config{}).LiveTest()
+}
 
 // buildSession creates a task's session that isn't running
 // (resume.Rebuild). Agents are returned, not started.
-func buildSession(st *sqlite.Store, cfg *config.Config, members []*task.Worktree, snap *snapshot.Snapshot, recs map[string]*agent.Record) ([]agent.ToStart, error) {
+func buildSession(st *sqlite.Store, cfg resume.Config, members []*task.Worktree, snap *snapshot.Snapshot, recs map[string]*agent.Record) ([]agent.ToStart, error) {
 	return resume.Rebuild(context.Background(), resumeDeps(st, cfg), members, snap, recs)
 }
 
@@ -357,7 +355,7 @@ func resumeAll(noAttach bool) error {
 	// Records from the old layout come back once wisp migrate moves them.
 	var old []string
 	for sid, members := range ws {
-		if err := refuseOldLayout(cfg, target{Task: &task.Task{Name: members[0].SessionName()}, Members: members}); err != nil {
+		if err := refuseOldLayout(cfg.Task, target{Task: &task.Task{Name: members[0].SessionName()}, Members: members}); err != nil {
 			old = append(old, err.Error())
 			delete(snaps, qid.Qid(sid))
 			delete(ws, sid)
@@ -382,7 +380,7 @@ func resumeAll(noAttach bool) error {
 	for _, sid := range order {
 		members := ws[sid]
 		snap := snaps[qid.Qid(sid)]
-		s, err := buildSession(st, cfg, members, &snap, recs)
+		s, err := buildSession(st, resume.Config{Repo: cfg.Repo, Session: cfg.Session, Agent: cfg.Agent}, members, &snap, recs)
 		starts = append(starts, s...)
 		switch name := members[0].SessionName(); {
 		case err != nil && !tmux.SessionExists(name):

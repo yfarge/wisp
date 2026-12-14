@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/resume"
+	setupconfig "wisp/lib/domain-setup/config"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
@@ -63,7 +63,7 @@ func TestSetupStillGetsItsNumber(t *testing.T) {
 	if want != 1 || n != want {
 		t.Errorf("beginSetupRun gave number %d and ports.Number reads %d; want both 1", n, want)
 	}
-	if env := setupEnv(&config.Config{}, w, n); env.Number != want {
+	if env := setupEnv(setupconfig.Section{}, w, n); env.Number != want {
 		t.Errorf("setupEnv's number = %d, want %d", env.Number, want)
 	}
 	// The log lands at logs/setup-<repo>--<name>-<time>-<id>.log.

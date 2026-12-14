@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 )
@@ -17,9 +17,10 @@ import (
 // folders exist (each with a lib folder), and a record from the old layout
 // under the old root.
 type targetFixture struct {
-	st   *sqlite.Store
-	cfg  *config.Config
-	root string
+	st      *sqlite.Store
+	cfg     taskconfig.Section
+	oldRoot string
+	root    string
 }
 
 func newTargetFixture(t *testing.T, tasks map[string][]string) *targetFixture {
@@ -33,10 +34,8 @@ func newTargetFixture(t *testing.T, tasks map[string][]string) *targetFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	f := &targetFixture{st: st, root: root, cfg: &config.Config{
-		TasksDir: filepath.Join(root, "tasks"),
-		OldRoot:  filepath.Join(root, "old"),
-	}}
+	f := &targetFixture{st: st, root: root, cfg: taskconfig.Section{TasksDir: filepath.Join(root, "tasks")},
+		oldRoot: filepath.Join(root, "old")}
 	for name, repos := range tasks {
 		folder := filepath.Join(f.cfg.TasksDir, name)
 		for _, r := range repos {
@@ -49,7 +48,7 @@ func newTargetFixture(t *testing.T, tasks map[string][]string) *targetFixture {
 			}
 		}
 	}
-	old := &task.Worktree{Name: "old", Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(f.cfg.OldRoot, "backend", "old"), CreatedAt: time.Now().UTC()}
+	old := &task.Worktree{Name: "old", Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(f.oldRoot, "backend", "old"), CreatedAt: time.Now().UTC()}
 	if err := saveOldLayout(st)(old); err != nil {
 		t.Fatal(err)
 	}

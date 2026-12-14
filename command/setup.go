@@ -14,7 +14,9 @@ import (
 	"wisp/lib/domain-orchestration/resume"
 	eventlog "wisp/lib/domain-platform-events/log"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	repoconfig "wisp/lib/domain-repo/config"
 	"wisp/lib/domain-session/pane"
+	setupconfig "wisp/lib/domain-setup/config"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
@@ -50,7 +52,7 @@ func RunSetup(args []string) error {
 		if err != nil {
 			return err
 		}
-		w, err := lookupWorktree(st, cfg, args[1])
+		w, err := lookupWorktree(st, cfg.Task, args[1])
 		if err != nil {
 			return err
 		}
@@ -81,7 +83,7 @@ func rerun(name string) error {
 	if err != nil {
 		return err
 	}
-	t, err := lookupChange(st, cfg, name)
+	t, err := lookupChange(st, cfg.Task, name)
 	if err != nil {
 		return err
 	}
@@ -90,7 +92,7 @@ func rerun(name string) error {
 	}
 	failed := false
 	for _, w := range t.Worktrees() {
-		if err := rerunOne(st, cfg, w); err != nil {
+		if err := rerunOne(st, cfg.Repo, cfg.Setup, w); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 			failed = true
 		}
@@ -101,8 +103,8 @@ func rerun(name string) error {
 	return nil
 }
 
-func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
-	cmds := cfg.SetupFor(w.Repo)
+func rerunOne(st *sqlite.Store, repos repoconfig.Section, setup setupconfig.Section, w *task.Worktree) error {
+	cmds := repos.SetupFor(w.Repo)
 	if len(cmds) == 0 {
 		fmt.Printf("wisp: no setup configured for %s (add setup = [...] to config.toml)\n", w.Address())
 		return nil
@@ -142,7 +144,7 @@ func rerunOne(st *sqlite.Store, cfg *config.Config, w *task.Worktree) error {
 		return err
 	}
 	started := time.Now()
-	r, err := setupruns.Execute(context.Background(), st, id, cmds, setupEnv(cfg, w, number), os.Stdout)
+	r, err := setupruns.Execute(context.Background(), st, id, cmds, setupEnv(setup, w, number), os.Stdout)
 	if err != nil {
 		return err
 	}
@@ -177,7 +179,7 @@ func runInWindow(id int64, name string) error {
 	if err != nil {
 		return err
 	}
-	w, err := lookupWorktree(st, cfg, name)
+	w, err := lookupWorktree(st, cfg.Task, name)
 	if err != nil {
 		return err
 	}
@@ -197,8 +199,8 @@ func runInWindow(id int64, name string) error {
 	if err != nil {
 		return err
 	}
-	cmds := cfg.SetupFor(w.Repo)
-	env := setupEnv(cfg, w, number)
+	cmds := cfg.Repo.SetupFor(w.Repo)
+	env := setupEnv(cfg.Setup, w, number)
 
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", w.Address())
 	tmuxPane := os.Getenv("TMUX_PANE")
@@ -290,8 +292,8 @@ func waitKey(keys string) byte {
 // beginSetup records a run before the session is built, for wisp add and wisp
 // resume (0 when no setup is configured). It comes before the session's
 // windows so wait_for_setup windows find the run and wait for it.
-func beginSetup(st *sqlite.Store, cfg *config.Config, w *task.Worktree) (int64, error) {
-	if len(cfg.SetupFor(w.Repo)) == 0 {
+func beginSetup(st *sqlite.Store, repos repoconfig.Section, w *task.Worktree) (int64, error) {
+	if len(repos.SetupFor(w.Repo)) == 0 {
 		return 0, nil
 	}
 	id, _, err := beginSetupRun(st, w)
@@ -324,13 +326,13 @@ func openSetupWindow(w *task.Worktree, id int64) error {
 
 // setupEnv is what setup, teardown and hook scripts run in: number is the
 // task's, from ports.
-func setupEnv(cfg *config.Config, w *task.Worktree, number int) scripts.Env {
+func setupEnv(setup setupconfig.Section, w *task.Worktree, number int) scripts.Env {
 	return scripts.Env{
 		Name:          w.Name,
 		Repo:          w.Repo,
 		WorktreePath:  w.Path,
 		SessionName:   w.SessionName(),
-		Exec:          cfg.Exec,
+		Exec:          setup.Exec,
 		Number:        number,
 		TaskQID:       string(w.TaskID),
 		TaskDisplayID: w.TaskID.DisplayID(),
@@ -341,10 +343,10 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func loadConfig() (*config.Config, error) {
+func loadConfig() (config.Sections, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, errs.New(errs.Internal, "failed to load config: %w", err)
+		return config.Sections{}, errs.New(errs.Internal, "failed to load config: %w", err)
 	}
-	return cfg, nil
+	return cfg.Sections(), nil
 }

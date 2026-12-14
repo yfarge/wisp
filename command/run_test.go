@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"wisp/config"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	claudeh "wisp/lib/domain-agent/harness/claude"
@@ -400,7 +399,7 @@ func TestPickOutsideTmuxIsUsage(t *testing.T) {
 func TestPurgeThatFailsIsQuiet(t *testing.T) {
 	isolatedState(t)
 	old := purgeAll
-	purgeAll = func(*config.Config, io.Writer) error { return errors.New("can't delete") }
+	purgeAll = func([]string, io.Writer) error { return errors.New("can't delete") }
 	t.Cleanup(func() { purgeAll = old })
 	err := RunPurge(nil)
 	e, ok := err.(*errs.Error)

@@ -8,6 +8,8 @@ import (
 
 	"wisp/config"
 	"wisp/lib/common/errs"
+	taskconfig "wisp/lib/domain-task/config"
+	worktreeconfig "wisp/lib/domain-worktree/config"
 	"wisp/lib/domain-worktree/trash"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -15,16 +17,20 @@ import (
 
 // trashDir is where remove moves worktrees, for _purge to delete. It's
 // inside the tasks folder, so the move is a rename on the same disk.
-func trashDir(cfg *config.Config) string { return trashDirs(cfg)[0] }
+func trashDir(tasks taskconfig.Section, worktrees worktreeconfig.Section) string {
+	return trashDirs(tasks, worktrees)[0]
+}
 
 // trashDirs are the trashes _purge empties (trash.Dirs).
-func trashDirs(cfg *config.Config) []string { return trash.Dirs(cfg.TasksDir, cfg.OldRoot) }
+func trashDirs(tasks taskconfig.Section, worktrees worktreeconfig.Section) []string {
+	return trash.Dirs(tasks.TasksDir, worktrees.OldRoot)
+}
 
 // purgeAll purges each trash in turn, returning the first failure. Tests
 // replace it.
-var purgeAll = func(cfg *config.Config, log io.Writer) error {
+var purgeAll = func(dirs []string, log io.Writer) error {
 	var first error
-	for _, d := range trashDirs(cfg) {
+	for _, d := range dirs {
 		if _, err := trash.Purge(d, log); err != nil && first == nil {
 			first = err
 		}
@@ -42,8 +48,8 @@ func stateLog(name string) string {
 
 // startPurge starts _purge, detached so it outlives this command and the
 // terminal, when the trash holds anything.
-func startPurge(cfg *config.Config) {
-	_ = trash.StartPurge(trashDirs(cfg), func() error { // best effort; the next remove tries again
+func startPurge(tasks taskconfig.Section, worktrees worktreeconfig.Section) {
+	_ = trash.StartPurge(trashDirs(tasks, worktrees), func() error { // best effort; the next remove tries again
 		return process.SpawnDetached(context.Background(), trash.PurgeCommand(process.Self(), process.LookPath))
 	})
 }
@@ -66,7 +72,8 @@ func RunPurge(args []string) error {
 		return err
 	}
 	defer f.Close()
-	if err := purgeAll(cfg, f); err != nil {
+	s := cfg.Sections()
+	if err := purgeAll(trashDirs(s.Task, s.Worktree), f); err != nil {
 		return errs.Quiet(errs.Internal)
 	}
 	return nil

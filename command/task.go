@@ -7,13 +7,13 @@ import (
 	"net/http"
 	"os"
 
-	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
 	setupruns "wisp/lib/domain-setup/runs"
+	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
@@ -107,6 +107,6 @@ func ownerAlive(w run.Owner) (bool, error) { return process.Alive(w.PID, w.Start
 // writeTaskSettings writes the task folder's .claude/settings.json
 // (claude.WriteTaskSettings): the [task] settings and the hook router.
 // Anything it can't do is a warning on w.
-func writeTaskSettings(cfg *config.Config, folder string, w io.Writer) {
+func writeTaskSettings(cfg taskconfig.Section, folder string, w io.Writer) {
 	claudeh.WriteTaskSettings(cfg.Task.Settings, folder, process.Self(), w)
 }

@@ -22,6 +22,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/domain-orchestration/resume"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
 	statusreport "wisp/lib/domain-status/report"
@@ -178,7 +179,7 @@ func (r hookReach) postPane(event string, h wire.PaneHook, p tmux.Pane, owner *w
 // (resume.Deps.RegisterPane). It returns the pane, with WsPane "" when it isn't in
 // a wisp session.
 func registerPane(st *sqlite.Store, target string) (tmux.Pane, error) {
-	return resumeDeps(st, nil).RegisterPane(target)
+	return resumeDeps(st, resume.Config{}).RegisterPane(target)
 }
 
 // report applies a status change to the pane target (report.Report) and
@@ -638,7 +639,7 @@ func RunExplain(args []string) error {
 			if err != nil {
 				return err
 			}
-			t, err := lookupTarget(st, cfg, arg)
+			t, err := lookupTarget(st, cfg.Task, arg)
 			if err != nil {
 				return err
 			}
@@ -681,7 +682,8 @@ func RunExplain(args []string) error {
 // started under Claude Code.
 func RunTmuxInit(args []string) error {
 	if cfg, err := config.Load(); err == nil {
-		startPurge(cfg) // finishes deletions a remove left unfinished
+		s := cfg.Sections()
+		startPurge(s.Task, s.Worktree) // finishes deletions a remove left unfinished
 	}
 	ws := shellQuote(process.Self())
 	option := func(name, value string) func() error {

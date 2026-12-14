@@ -6,8 +6,8 @@ import (
 	"errors"
 	"os"
 
-	"wisp/config"
 	"wisp/lib/common/errs"
+	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
@@ -21,7 +21,7 @@ type target = task.Target
 // lookupTarget resolves a command's argument (task.Resolve), in one
 // read-only transaction. With none, it's the task you're in: by the
 // current folder, else by the tmux session you're in.
-func lookupTarget(st *sqlite.Store, cfg *config.Config, arg string) (target, error) {
+func lookupTarget(st *sqlite.Store, cfg taskconfig.Section, arg string) (target, error) {
 	cwd, _ := os.Getwd()
 	session := ""
 	if arg == "" {
@@ -37,7 +37,7 @@ func lookupTarget(st *sqlite.Store, cfg *config.Config, arg string) (target, err
 
 // refuseOldLayout is the gate for the commands that change things: a
 // record from the old layout gets only display and migrate.
-func refuseOldLayout(cfg *config.Config, t target) error {
+func refuseOldLayout(cfg taskconfig.Section, t target) error {
 	if t.OldLayout(cfg.TasksDir) {
 		return errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", t.Name())
 	}
@@ -46,7 +46,7 @@ func refuseOldLayout(cfg *config.Config, t target) error {
 
 // lookupChange is lookupTarget for a command that changes things: a record
 // from the old layout is refused.
-func lookupChange(st *sqlite.Store, cfg *config.Config, arg string) (target, error) {
+func lookupChange(st *sqlite.Store, cfg taskconfig.Section, arg string) (target, error) {
 	t, err := lookupTarget(st, cfg, arg)
 	if err != nil {
 		return target{}, err
@@ -60,7 +60,7 @@ func lookupChange(st *sqlite.Store, cfg *config.Config, arg string) (target, err
 // lookupWorktree resolves an argument that names one worktree, as wisp's
 // own commands pass it (setup --wait, setup --run); a task with
 // one worktree names it too.
-func lookupWorktree(st *sqlite.Store, cfg *config.Config, arg string) (*task.Worktree, error) {
+func lookupWorktree(st *sqlite.Store, cfg taskconfig.Section, arg string) (*task.Worktree, error) {
 	t, err := lookupTarget(st, cfg, arg)
 	if err != nil {
 		return nil, err
