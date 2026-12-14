@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+// StartWithin is how long wispd takes, at most, to answer a command that
+// starts a run (AddTask, RemoveTask) from when it reads the request: a
+// command whose checks take longer starts nothing, and says so. The
+// client waits longer than this (client.StartBudget), so it always has
+// wispd's answer: a run it started, which it watches, or none.
+const StartWithin = 90 * time.Second
+
 // Caller is who started a run. AgentID is the agent's qid, when wisp knew
 // which agent it was.
 type Caller struct {

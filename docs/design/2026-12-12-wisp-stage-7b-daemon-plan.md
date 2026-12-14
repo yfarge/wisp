@@ -195,7 +195,11 @@ Each change needs the owner's answer (Question 4) and is pinned by a golden case
     - `CLAUDECODE=1` alone is you: a command typed in an IDE terminal is no longer refused. (`TestClaudecodeAloneIsTheUser`)
     - `wisp agent claude -- …` is new, and agent windows type it (Decision 13).
     - `install-hooks` installs wispd (Decision 9).
-    - `remove`, `archive` and `migrate` from inside their own session say `wisp: <verb> goes on in wispd: wisp workflow show <display id>` in place of the `runs.log` lines. (`TestAFailedRemoveFromInsideTheSessionIsShown`, rewritten)
+    - `remove`, `archive` and `migrate` from inside their own session say `wisp: <verb> goes on in wispd: wisp workflow show <display id>` in place of the `runs.log` lines. A failure there is no longer shown in a tmux message (ledger 65 deletes `ShowMessageUntilKey`): `wisp workflow show` shows it. (`TestAFailedRemoveFromInsideTheSessionIsShown`, rewritten)
+    - Removing a task switches every terminal showing its session to its last session, or the next, before the session stops, not only the one that ran the command (F8). (`TestRemovingATaskSwitchesEveryTerminalShowingIt`)
+    - A remove undone after its stop switches those terminals back to the session it brings back, each still where it was moved to; one you moved since stays. (`TestAnUndoneRemoveSwitchesTheTerminalBack`, `TestSwitchBackLeavesATerminalYouMovedSince`)
+    - A wisp whose executable was replaced since it started no longer restarts the new build's wispd: it fails with `<skew>; <path> was replaced since this wisp started: run the command again`, and a run it watches goes on, `the run goes on: wisp workflow show <id>` (F21). (`TestEnsureLeavesTheWispdOfTheBuildThatReplacedThisWisp`)
+    - A command that starts a run (`add`, `remove`) waits up to `client.StartBudget` for wispd's checks, not 2 s; checks that take longer than `wire.StartWithin` start nothing, and say so. (`TestARemoveWhoseChecksTakeTooLongStartsNothing`)
     - Teardown runs in wispd: it no longer reads your terminal, its output comes through a pipe, and Ctrl-C lets a running teardown finish before undoing (F26). (`TestCtrlCFromTheTerminalLetsTeardownFinish`)
     - `_notify` and `_run` are gone; `exits.golden` loses `usage _run`, `refused: _run` and `usage: _run's id`.
     - `wisp explain` shows 7 days of history, not 90.

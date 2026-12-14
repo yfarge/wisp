@@ -32,7 +32,7 @@ func TestRemovingARepoFromItsOwnWindowInATaskFinishes(t *testing.T) {
 	s := taskSandbox(t, "")
 	wt := s.path("worktrees/ENG-1/backend")
 
-	s.typeIn(s.pane("ENG-1", "backend:terminal"), s.bin+" remove --force backend") // the repo, from inside the task
+	s.typeIn(s.pane("ENG-1", "backend:terminal"), "env WISP_FORBID_STORE=1 "+s.bin+" remove --force backend") // the repo, from inside the task
 
 	s.waitFor("backend's record to go", func() bool { return !s.hasRecord(wt) })
 	s.waitFor("backend's worktree to go", func() bool { return !exists(wt) })
@@ -99,7 +99,7 @@ func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
 // goes, so a remove run from inside it is watched to its end, as from
 // anywhere else: it says it left the session, and the client stays on it
 // rather than being switched away.
-func TestRemovingFromAnUntaggedSessionRunsInTheForeground(t *testing.T) {
+func TestRemovingFromAnUntaggedSessionIsWatchedToItsEnd(t *testing.T) {
 	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 	s.repo("backend")
 	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--no-attach"); err != nil {
@@ -110,15 +110,15 @@ func TestRemovingFromAnUntaggedSessionRunsInTheForeground(t *testing.T) {
 	s.attach("other")
 	s.tmux("switch-client", "-t", "=X")
 
-	s.typeIn(s.pane("X", "backend:terminal"), s.bin+" remove --force X > $HOME/remove.out 2>&1; touch $HOME/removed")
+	s.typeIn(s.pane("X", "backend:terminal"), "env WISP_FORBID_STORE=1 "+s.bin+" remove --force X > $HOME/remove.out 2>&1; touch $HOME/removed")
 	s.waitFor("the remove to end", func() bool { return exists(s.path("removed")) })
 
 	out, _ := os.ReadFile(s.path("remove.out"))
 	if !strings.Contains(string(out), "wisp: left the session X as it is: it isn't tagged with X's id\n") {
 		t.Errorf("the remove didn't say it left the session:\n%s", out)
 	}
-	if strings.Contains(string(out), "finishing in the background") {
-		t.Errorf("the remove handed off:\n%s", out)
+	if strings.Contains(string(out), "goes on in wispd") {
+		t.Errorf("the remove wasn't watched:\n%s", out)
 	}
 	if got := s.tmux("list-clients", "-F", "#{client_session}"); got != "X" {
 		t.Errorf("the client is on %q, want it left on X", got)
@@ -163,7 +163,7 @@ func TestAFailedRemoveFromInsideTheSessionIsShown(t *testing.T) {
 	s.attach("feat")
 	stderr := s.path("remove.err")
 
-	s.typeIn(s.pane("feat", "backend:terminal"), s.bin+" remove --force feat 2>"+stderr+".tmp; mv "+stderr+".tmp "+stderr)
+	s.typeIn(s.pane("feat", "backend:terminal"), "env WISP_FORBID_STORE=1 "+s.bin+" remove --force feat 2>"+stderr+".tmp; mv "+stderr+".tmp "+stderr)
 
 	s.waitFor("the remove's stderr", func() bool { return exists(stderr) })
 	id := s.query("SELECT display_id FROM workflow_run WHERE workflow = 'remove'")
@@ -199,7 +199,7 @@ func TestRemovingFromInsideTheSessionGoesOnInWispd(t *testing.T) {
 	out, errOut := s.path("remove.out"), s.path("remove.err")
 
 	s.typeIn(s.pane("feat", "backend:terminal"),
-		"env "+pauseRemove("teardown:backend")+" "+s.bin+" remove feat >"+out+".tmp 2>"+errOut+"; mv "+out+".tmp "+out)
+		"env WISP_FORBID_STORE=1 "+pauseRemove("teardown:backend")+" "+s.bin+" remove feat >"+out+".tmp 2>"+errOut+"; mv "+out+".tmp "+out)
 
 	pause := s.waitForPause()
 	s.waitFor("the remove's output", func() bool { return exists(out) })
@@ -1135,5 +1135,59 @@ func TestListWarnsAboutTheConfigOnce(t *testing.T) {
 	}
 	if n := strings.Count(out, "wisp: config: before-worktree-remove is now teardown"); n != 1 {
 		t.Errorf("the warning printed %d times, want once:\n%s", n, out)
+	}
+}
+
+// A remove wispd refuses says the config's warnings first, then its
+// error, as wisp remove did when it read config.toml itself.
+func TestARefusedRemoveSaysTheConfigsWarningsFirst(t *testing.T) {
+	s := newSandbox(t, "bogus = 1\n")
+	_, stderr, code := s.wispSplit("remove nosuch", s.home, nil, "", "remove", "nosuch")
+	if code == 0 || !strings.HasPrefix(stderr, "wisp: warning: unknown config key \"bogus\"\n") || !strings.Contains(stderr, "nosuch") {
+		t.Errorf("wisp remove nosuch: exit %d, stderr %q; want the warning, then the error", code, stderr)
+	}
+}
+
+// Removing a task switches every terminal showing its session to its last
+// session, or the next, before the session stops, not only the one that
+// ran the command: none is detached.
+func TestRemovingATaskSwitchesEveryTerminalShowingIt(t *testing.T) {
+	s := tornDownSandbox(t)
+	s.attach("X")
+	s.attach("X")
+	if out, err := s.wisp(s.home, "remove", "X"); err != nil {
+		t.Fatalf("wisp remove X: %v\n%s", err, out)
+	}
+	s.gone("X")
+	if got := s.tmux("list-clients", "-F", "#{client_session}"); got != "keep\nkeep" {
+		t.Errorf("the terminals are on %q, want both switched to keep", got)
+	}
+}
+
+// A remove undone after its stop, here by new work in the worktree at the
+// first trash, brings the session back and switches back the terminal it
+// moved away.
+func TestAnUndoneRemoveSwitchesTheTerminalBack(t *testing.T) {
+	s := tornDownSandbox(t)
+	s.attach("X")
+	t.Cleanup(s.removePauses) // a failure below leaves the run paused
+	w := s.start([]string{pauseRemove("stop")}, "remove", "X")
+	pause := s.waitForPause()
+	if got := s.tmux("list-clients", "-F", "#{client_session}"); got != "keep" {
+		t.Fatalf("after stop the terminal is on %q, want keep", got)
+	}
+	s.write("worktrees/X/backend/new.txt", "work nobody saved\n")
+	os.Remove(pause)
+	if out, code := w.wait(); code == 0 {
+		t.Fatalf("the remove of X with new work exited 0:\n%s", out)
+	}
+	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'"); got != "failed" {
+		t.Errorf("the run is %q, want failed, undone", got)
+	}
+	if !s.hasSession("X") {
+		t.Fatal("X's session didn't come back")
+	}
+	if got := s.tmux("list-clients", "-F", "#{client_session}"); got != "X" {
+		t.Errorf("the terminal is on %q, want it switched back to X", got)
 	}
 }

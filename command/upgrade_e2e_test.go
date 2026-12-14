@@ -39,7 +39,9 @@ func copyWisp(t *testing.T, dst string) {
 // the run and exits to restart (75). The next wispd, which launchd starts
 // once the command kicks it, resumes the run from the next activity, so
 // stop and teardown run once, and the command, watching across the
-// restart, ends as the run does.
+// restart, ends as the run does. The copy is this build again: a real
+// upgrade's command meets a wispd of another build, and stops watching
+// with "the run goes on: wisp workflow show <id>" (the F21 check).
 func TestAnUpgradeMidRunFinishesInTheNextWispd(t *testing.T) {
 	s := tornDownSandbox(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -55,7 +57,8 @@ func TestAnUpgradeMidRunFinishesInTheNextWispd(t *testing.T) {
 
 	w := s.start([]string{pauseRemove("stop")}, "remove", "X")
 	pause := s.waitForPause()
-	copyWisp(t, exe) // the upgrade
+	kicked := s.launchctl.Kicked() // the command's kick is one after this
+	copyWisp(t, exe)               // the upgrade
 	// The pause goes once the old wispd has seen the upgrade, and waits
 	// for stop to end to release the run.
 	s.waitFor("the old wispd to see the upgrade", func() bool {
@@ -68,7 +71,7 @@ func TestAnUpgradeMidRunFinishesInTheNextWispd(t *testing.T) {
 	if got := s.query("SELECT state, owner_pid IS NULL FROM workflow_run WHERE workflow = 'remove'"); got != "running|1" {
 		t.Errorf("the released run is %q, want running with no owner", got)
 	}
-	s.waitFor("the command to kick launchd", func() bool { return s.launchctl.Kicked() > 0 })
+	s.waitFor("the command to kick launchd", func() bool { return s.launchctl.Kicked() > kicked })
 	s.restartWispd() // what launchd does
 
 	out, code := w.wait()

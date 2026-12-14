@@ -60,6 +60,10 @@ const (
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Lines are what a command says before its error, each on its
+	// stream: the config's warnings, which a refused start says first,
+	// as the command did when it read config.toml itself.
+	Lines []Line `json:"lines,omitempty"`
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%s: %s", e.Code, e.Message) }

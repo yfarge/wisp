@@ -112,21 +112,29 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 }
 
 // callerPane is where the caller runs in tmux: its pane's session and
-// window, from its environment's TMUX_PANE. Empty outside tmux, or when
-// tmux can't say.
+// window, from its environment's TMUX_PANE. Empty outside tmux, in a pane
+// of another tmux server than wisp's, or when tmux can't say.
 type callerPane struct{ session, window string }
 
+// paneOf is the caller's pane, when its TMUX names the server wisp's tmux
+// talks to: pane ids repeat across servers (tmux -L, a nested tmux), so
+// the pane is asked for its server's socket too, which must be the first
+// field of TMUX.
 func paneOf(ctx context.Context) callerPane {
 	id := stdio.Getenv(ctx, "TMUX_PANE")
-	if id == "" || stdio.Getenv(ctx, "TMUX") == "" {
+	socket, _, _ := strings.Cut(stdio.Getenv(ctx, "TMUX"), ",")
+	if id == "" || socket == "" {
 		return callerPane{}
 	}
-	out, err := tmux.DisplayMessage(id, "#{session_name}\t#{window_name}")
+	out, err := tmux.DisplayMessage(id, "#{socket_path}\t#{session_name}\t#{window_name}")
 	if err != nil {
 		return callerPane{}
 	}
-	s, w, _ := strings.Cut(strings.TrimRight(out, "\n"), "\t")
-	return callerPane{session: s, window: w}
+	parts := strings.SplitN(strings.TrimRight(out, "\n"), "\t", 3)
+	if len(parts) != 3 || parts[0] != socket {
+		return callerPane{}
+	}
+	return callerPane{session: parts[1], window: parts[2]}
 }
 
 // resolve is what ref names (task.Resolve), in one read-only transaction:

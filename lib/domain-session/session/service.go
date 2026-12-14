@@ -118,30 +118,59 @@ func ClientsOn(name string) []string {
 	return cs
 }
 
-// SwitchAway moves the terminal client, showing the task key's session, to
-// its last session, or the next, so stopping the session doesn't detach
-// it. It checks session/stop first. With no other session there is
-// nowhere to go: tmux's error is its error, and the terminal stays.
-func SwitchAway(ctx context.Context, key qid.Qid, client string) error {
-	if err := check.Check(ctx, "session", "stop", check.Facts{Task: string(key)}); err != nil {
-		return err
-	}
-	return tmux.SwitchToLast(client)
+// Moved is a terminal SwitchAway moved off a task's session: Client, its
+// tmux client name, left showing the session To.
+type Moved struct {
+	Client string `json:"client"`
+	To     string `json:"to"`
 }
 
-// SwitchBack switches the terminals clients to the session name, the task
-// key's, again: the undo of switching them away (SwitchAway), which it
-// checks as. One it can't switch, such as one closed since, is in its
-// error.
-func SwitchBack(ctx context.Context, key qid.Qid, clients []string, name string) error {
+// SwitchAway moves the terminal client, showing the task key's session, to
+// its last session, or the next, so stopping the session doesn't detach
+// it, and says where to. It checks session/stop first. With no other
+// session there is nowhere to go: tmux's error is its error, and the
+// terminal stays.
+func SwitchAway(ctx context.Context, key qid.Qid, client string) (Moved, error) {
+	if err := check.Check(ctx, "session", "stop", check.Facts{Task: string(key)}); err != nil {
+		return Moved{}, err
+	}
+	if err := tmux.SwitchToLast(client); err != nil {
+		return Moved{}, err
+	}
+	return Moved{Client: client, To: clientSession(client)}, nil
+}
+
+// SwitchBack switches the terminals SwitchAway moved to the session name,
+// the task key's, again: its undo, which it checks as. Only a terminal
+// still showing the session it was moved to goes back: one you have
+// moved since, or closed, is left. One it can't switch is in its error.
+func SwitchBack(ctx context.Context, key qid.Qid, moved []Moved, name string) error {
 	if err := check.Check(ctx, "session", "stop", check.Facts{Task: string(key)}); err != nil {
 		return err
 	}
 	var failed []error
-	for _, c := range clients {
-		failed = append(failed, tmux.SwitchClient(c, tmux.SessionTarget(name)))
+	for _, m := range moved {
+		if m.To == "" || clientSession(m.Client) != m.To {
+			continue
+		}
+		failed = append(failed, tmux.SwitchClient(m.Client, tmux.SessionTarget(name)))
 	}
 	return errors.Join(failed...)
+}
+
+// clientSession is the session the terminal client shows: "" for a
+// client tmux doesn't have, or when tmux can't say.
+func clientSession(client string) string {
+	out, err := tmux.ListClients("", "#{client_name}\t#{client_session}")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if name, s, _ := strings.Cut(line, "\t"); name == client {
+			return s
+		}
+	}
+	return ""
 }
 
 // IsRepoWindow reports whether a task session's window belongs to a repo:

@@ -14,6 +14,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/sqlite"
@@ -267,6 +268,7 @@ func TestAWatchWhileWispdRestartsWaits(t *testing.T) {
 		g.r.ReleaseAll(context.Background())
 		close(released)
 	}()
+	g.releasing()
 	gs.open("1:one")
 	<-released
 	ctx, cancel := context.WithCancel(context.Background())
@@ -301,6 +303,7 @@ func TestACancelWhileWispdRestartsIsTheNextWispds(t *testing.T) {
 		g.r.ReleaseAll(context.Background())
 		close(released)
 	}()
+	g.releasing()
 	gs.open("1:one")
 	<-released
 	was, err := g.r.Cancel(asUser(), id, runner.Command{})
@@ -345,4 +348,22 @@ func TestCancelAndAbandonOfAWorkflowWispdDoesntRunAreConflicts(t *testing.T) {
 			}
 		}
 	}
+}
+
+// releasing waits until ReleaseAll has begun, and its release has had a
+// moment to reach the engine, which takes it once the activity at its
+// gate ends: opened sooner, on a loaded machine, the run could go on to
+// its next activity, and end, before the release came.
+func (g *rig) releasing() {
+	g.t.Helper()
+	nosuch := qidtest.ID[qid.Run](999)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := g.r.Resume(asUser(), nosuch, runner.Command{}); err != nil && strings.Contains(err.Error(), "wispd is restarting") {
+			break
+		}
+		if time.Now().After(deadline) {
+			g.t.Fatal("ReleaseAll didn't begin")
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
 }

@@ -428,6 +428,7 @@ func (s *sandbox) repo(name string) string {
 // attach attaches a client to the server, as a terminal would.
 func (s *sandbox) attach(session string) {
 	s.t.Helper()
+	before := s.clientCount()
 	// BSD script takes the command after the log file; util-linux's takes it
 	// as one -c string.
 	cmd := exec.Command("script", "-q", "/dev/null", "tmux", "-L", s.sock, "attach", "-t", "="+session)
@@ -445,10 +446,13 @@ func (s *sandbox) attach(session string) {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() }) // teardown: the process may be gone already
-	s.waitFor("a client attached", func() bool {
-		out, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients")
-		return out != ""
-	})
+	s.waitFor("a client attached", func() bool { return s.clientCount() > before })
+}
+
+// clientCount is how many terminals are attached to the sandbox's tmux.
+func (s *sandbox) clientCount() int {
+	out, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients", "-F", "#{client_name}")
+	return len(strings.Fields(out))
 }
 
 // pane is the pane of a session's window with this name.
@@ -515,7 +519,7 @@ func (s *sandbox) asAgentStarting(pane, dir string, env []string, args ...string
 func (s *sandbox) agentStart(pane, dir string, env []string, nohup bool, args ...string) func() (string, error) {
 	s.t.Helper()
 	s.startWispd()
-	words := []string{"env", agentEnv}
+	words := slices.Concat([]string{"env", agentEnv}, forbidStoreFor(args))
 	for _, w := range slices.Concat(env, []string{s.bin}, args) {
 		words = append(words, shellQuote(w))
 	}

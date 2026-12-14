@@ -116,6 +116,10 @@ type Options struct {
 	Session func(tmuxSocket, tmuxPane string) string
 	Logf    func(format string, args ...any)
 	Ready   func() // tests: called once it serves
+	// StartWithin is how long a command that starts a run may take to
+	// check and plan it before wispd answers that it started nothing;
+	// wire.StartWithin when 0.
+	StartWithin time.Duration
 	// Workflows are run besides wispd's own and a test build's
 	// (test/steps); tests add theirs.
 	Workflows []run.Workflow
@@ -360,8 +364,11 @@ func Run(ctx context.Context, opts Options) (err error) {
 		}
 		return cfg, err
 	}
-	// The runs' snapshots are taken as the status chore takes them.
-	host := compose.Host{Exe: process.Self(), Logf: opts.Logf, Capturer: statusChore(opts, st, disp).Capturer()}
+	// One status chore, whose Capturer takes the runs' snapshots too
+	// (F18), whether or not a test's StatusPass stands in for its pass.
+	chore := statusChore(opts, st, disp)
+	capturer := chore.Capturer()
+	host := compose.Host{Exe: process.Self(), Logf: opts.Logf, Capturer: capturer}
 	runs := runner.New(runner.Deps{
 		Store: st,
 		Workflows: func(cfg compose.Config) *run.Registry {
@@ -396,25 +403,26 @@ func Run(ctx context.Context, opts Options) (err error) {
 		},
 	})
 	api.Register(srv, api.Deps{
-		Store:      st,
-		Config:     func() compose.Config { return cfg },
-		Composer:   compose.Composer(st, cfg, opts.Logf),
-		Now:        opts.Now,
-		Alive:      opts.Alive,
-		Session:    opts.Session,
-		Version:    srv.Version(),
-		Schema:     sqlite.Schema(),
-		Procs:      snapshot.Procs,
-		Panes:      tmux.ListPanes,
-		TagPane:    tagPane,
-		Logf:       opts.Logf,
-		Wake:       disp.Wake,
-		Failing:    disp.Failing,
-		Hooks:      &applier,
-		Runner:     runs,
-		LoadConfig: readConfig,
+		Store:       st,
+		Config:      func() compose.Config { return cfg },
+		Composer:    compose.Composer(st, cfg, opts.Logf),
+		Now:         opts.Now,
+		Alive:       opts.Alive,
+		Session:     opts.Session,
+		Version:     srv.Version(),
+		Schema:      sqlite.Schema(),
+		Procs:       snapshot.Procs,
+		Panes:       tmux.ListPanes,
+		TagPane:     tagPane,
+		Logf:        opts.Logf,
+		Wake:        disp.Wake,
+		Failing:     disp.Failing,
+		Hooks:       &applier,
+		Runner:      runs,
+		LoadConfig:  readConfig,
+		StartWithin: opts.StartWithin,
 	})
-	statusPass, notifyPass := passes(opts, st, disp)
+	statusPass, notifyPass := passes(opts, st, disp, chore, capturer)
 	// Only the consumers this wispd runs hold pruning back (F24).
 	eventsPass := (&chores.Events{Store: st, Now: opts.Now, Logf: opts.Logf, Consumers: disp.Names()}).Pass
 	registerTestRoutes(srv, disp, statusPass, notifyPass)
@@ -544,14 +552,14 @@ func statusChore(opts Options, st *sqlite.Store, disp *consumer.Dispatcher) *cho
 }
 
 // passes are one pass of the status chore and of the notify chore: opts'
-// StatusPass and NotifyPass, or the chores themselves. The notify chore
-// is nil without a Notifier.
-func passes(opts Options, st *sqlite.Store, disp *consumer.Dispatcher) (status, notes func(context.Context)) {
+// StatusPass and NotifyPass, or the chores themselves, the status chore
+// being chore, capturing with capturer, the runs' Capturer too. The
+// notify chore is nil without a Notifier.
+func passes(opts Options, st *sqlite.Store, disp *consumer.Dispatcher, chore *chores.Status, capturer snapshot.Capturer) (status, notes func(context.Context)) {
 	status, notes = opts.StatusPass, opts.NotifyPass
 	if status == nil {
-		c := statusChore(opts, st, disp)
-		c.Capture = c.Capturer().Capture
-		status = c.Pass
+		chore.Capture = capturer.Capture
+		status = chore.Pass
 	}
 	if notes == nil && opts.Notifier != nil {
 		read := opts.PaneInfo

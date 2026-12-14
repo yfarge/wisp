@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/runner"
@@ -39,6 +40,7 @@ func (d Deps) taskRoutes() map[string]http.HandlerFunc {
 // Each add also starts wisp _purge, finishing what a remove left in the
 // trash (startPurge).
 func (d Deps) addTask(w http.ResponseWriter, r *http.Request) {
+	begun := time.Now()
 	var in wire.AddTask
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		d.reply(w, nil, errs.New(errs.Usage, "reading the add: %v", err))
@@ -62,11 +64,11 @@ func (d Deps) addTask(w http.ResponseWriter, r *http.Request) {
 	if busy, ok := errors.AsType[*run.BusyError](err); ok {
 		err = d.Runner.Meet(ctx, busy.Holder, cmd)
 	}
+	lines := configLines(warnings)
 	if err != nil {
-		d.reply(w, nil, err)
+		d.replyAfter(w, lines, err)
 		return
 	}
-	lines := configLines(warnings)
 	for _, l := range p.Lines {
 		lines = append(lines, lineOn(l.Text, l.Stdout))
 	}
@@ -75,10 +77,14 @@ func (d Deps) addTask(w http.ResponseWriter, r *http.Request) {
 		d.reply(w, wire.Started{Lines: lines, NoRun: true}, nil)
 		return
 	}
+	if err := d.startInTime(r, begun, "wisp add"); err != nil {
+		d.replyAfter(w, configLines(warnings), err)
+		return
+	}
 	p.Begin.Env = in.Env
 	id, err := d.Runner.Start(r.Context(), p.Begin, cmd)
 	if err != nil {
-		d.reply(w, nil, err)
+		d.replyAfter(w, configLines(warnings), err)
 		return
 	}
 	d.reply(w, wire.Started{ID: string(id.Qid()), DisplayID: id.DisplayID(), Lines: lines, Attach: p.Attach}, nil)
@@ -116,6 +122,30 @@ func lineOn(text string, stdout bool) wire.Line {
 		return wire.Line{Text: text, Stream: wire.StreamOut}
 	}
 	return wire.Line{Text: text, Stream: wire.StreamErr}
+}
+
+// startInTime is nil while a command that wispd began reading at begun
+// may still start its run: within StartWithin (wire.StartWithin when 0),
+// its caller still waiting. Past that its client may have given up, so
+// wispd starts nothing, and says so: the client waits longer
+// (client.StartBudget), and has the error.
+func (d Deps) startInTime(r *http.Request, begun time.Time, command string) error {
+	limit := d.StartWithin
+	if limit == 0 {
+		limit = wire.StartWithin
+	}
+	if r.Context().Err() != nil || time.Since(begun) > limit {
+		return errs.New(errs.Internal, "%s's checks took longer than %s, so wispd started nothing: run it again", command, limit)
+	}
+	return nil
+}
+
+// replyAfter answers err, with lines, the config's warnings, said before
+// it, as the command said them before its own error.
+func (d Deps) replyAfter(w http.ResponseWriter, lines []wire.Line, err error) {
+	err = d.Store.Explain(err)
+	code := errs.CodeOf(err)
+	writeJSON(w, statusOf(code), wire.Error{Code: string(code), Message: err.Error(), Lines: lines})
 }
 
 // logWarnings logs the config's warnings, for a request that says

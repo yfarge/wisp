@@ -54,7 +54,8 @@ func runCommand() wire.RunCommand {
 // run and answers wire.Started, says the lines wispd answered first, each
 // on its stream, then watches the run (watchCommand), printing its lines
 // to stdout and stderr as it wrote them, and returns what wispd answered,
-// and the run's end as an error. With nothing to run (NoRun) the lines
+// and the run's end as an error; a start wispd refuses says the lines its
+// error carries first. With nothing to run (NoRun) the lines
 // are all; so too for a run in the caller's own session (InOwnSession),
 // which goes on in wispd unwatched: its window closes as it runs. A
 // signal that comes while the post is sent is handled once the run is
@@ -64,7 +65,13 @@ func runThroughWispd(ctx context.Context, c *client.Client, path string, in any)
 	stop := notifySignals(sigs)
 	defer stop()
 	var started wire.Started
-	if err := c.Do(ctx, client.CommandBudget, http.MethodPost, path, in, &started); err != nil {
+	if err := c.Do(ctx, client.StartBudget, http.MethodPost, path, in, &started); err != nil {
+		// What wispd says before its error, as the config's warnings.
+		if we, ok := errors.AsType[*wire.Error](err); ok {
+			for _, l := range we.Lines {
+				printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, os.Stdout, os.Stderr)
+			}
+		}
 		return started, fromWire(err)
 	}
 	for _, l := range started.Lines {

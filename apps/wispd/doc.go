@@ -172,7 +172,12 @@
 // on in wispd last: the caller leaves without watching. Teardown runs in
 // wispd with no terminal: no stdin, its output through the run's stream,
 // and a cancel lets a running teardown finish before the undo. Both task
-// endpoints give the config's warnings as their first lines, on stderr.
+// endpoints give the config's warnings as their first lines, on stderr,
+// and on a refusal as the error's lines (wire.Error.Lines). Both answer
+// within wire.StartWithin (Options.StartWithin in tests): checks that
+// take longer start nothing, and say so, so a client, which waits
+// longer (client.StartBudget), never leaves a run going it doesn't know
+// of.
 //
 // POST /v1/router answers the hook router (wisp _hook) about one tool
 // call: the call's task, and for each repo of the task the call is about,

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"wisp/apps/wispd/internal/compose"
 	"wisp/apps/wispd/internal/runner"
@@ -26,6 +27,7 @@ import (
 // line that says the remove goes on in wispd last: the caller says the
 // lines and leaves, rather than watch the run and die with its window.
 func (d Deps) removeTask(w http.ResponseWriter, r *http.Request) {
+	begun := time.Now()
 	var in wire.RemoveTask
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		d.reply(w, nil, errs.New(errs.Usage, "reading the remove: %v", err))
@@ -47,18 +49,21 @@ func (d Deps) removeTask(w http.ResponseWriter, r *http.Request) {
 	if busy, ok := errors.AsType[*run.BusyError](err); ok {
 		err = d.Runner.Meet(ctx, busy.Holder, cmd)
 	}
-	if err != nil {
-		d.reply(w, nil, err)
-		return
+	if err == nil {
+		err = d.startInTime(r, begun, "wisp remove")
 	}
 	lines := configLines(warnings)
+	if err != nil {
+		d.replyAfter(w, lines, err)
+		return
+	}
 	for _, l := range p.Lines {
 		lines = append(lines, lineOn(l.Text, l.Stdout))
 	}
 	p.Begin.Env = in.Env
 	id, err := d.Runner.Start(r.Context(), p.Begin, cmd)
 	if err != nil {
-		d.reply(w, nil, err)
+		d.replyAfter(w, configLines(warnings), err)
 		return
 	}
 	started := wire.Started{ID: string(id.Qid()), DisplayID: id.DisplayID(), Lines: lines, InOwnSession: p.InOwnSession}

@@ -27,9 +27,12 @@ type Deps struct {
 	// so a run uses the config as it is when it starts. warnings are its
 	// warnings, a line each, which a command says on stderr.
 	LoadConfig func() (cfg compose.Config, warnings []string, err error)
-	Composer   *view.Composer // one for wispd's life, so its caches last
-	Now        func() time.Time
-	Alive      func(run.Owner) (bool, error) // whether a run's owner still runs
+	// StartWithin is how long a command that starts a run may take to
+	// check and plan it (startInTime); wire.StartWithin when 0.
+	StartWithin time.Duration
+	Composer    *view.Composer // one for wispd's life, so its caches last
+	Now         func() time.Time
+	Alive       func(run.Owner) (bool, error) // whether a run's owner still runs
 	// Session is the pane's session when the socket is wispd's own tmux
 	// server's; "" when it isn't, or there's none.
 	Session func(tmuxSocket, tmuxPane string) string

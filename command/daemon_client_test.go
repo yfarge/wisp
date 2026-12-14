@@ -18,6 +18,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/launchd/launchdtest"
+	"wisp/lib/gateway/process"
 	"wisp/lib/wire"
 )
 
@@ -283,5 +284,21 @@ func TestDetachedKickRunsLaunchctlKickstart(t *testing.T) {
 	f.WaitCalls(1)
 	if f.Kicked() != 1 {
 		t.Errorf("Kicked = %d, want 1", f.Kicked())
+	}
+}
+
+// This wisp's executable is read as the process starts, before any
+// command reaches wispd, and compared as wispd's watch compares it: while
+// the file stays, it wasn't replaced.
+func TestThisWispIsReadAtStartAndNotReplacedWhileItStays(t *testing.T) {
+	id, err := process.FileIDOf(process.Self())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !selfReadAtStart || selfAtStart != id {
+		t.Errorf("selfAtStart = %+v (read %v), want %+v", selfAtStart, selfReadAtStart, id)
+	}
+	if selfReplaced() {
+		t.Error("selfReplaced with the executable as it started")
 	}
 }

@@ -126,7 +126,15 @@ func TestAnAddWithNothingToRunSaysWispdsLines(t *testing.T) {
 // test started would inherit it, deaf to the hangups those tests send.
 func TestAWatchStartedUnderNohupIgnoresTheHangup(t *testing.T) {
 	if os.Getenv("WISP_TEST_DEAF_TO_HANGUPS") == "" {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestAWatchStartedUnderNohupIgnoresTheHangup$", "-test.count=1")
+		ctx := context.Background()
+		if deadline, ok := t.Deadline(); ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline)
+			defer cancel()
+		}
+		ctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAWatchStartedUnderNohupIgnoresTheHangup$", "-test.count=1")
 		cmd.Env = append(os.Environ(), "WISP_TEST_DEAF_TO_HANGUPS=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("the test, deaf to hangups: %v\n%s", err, out)

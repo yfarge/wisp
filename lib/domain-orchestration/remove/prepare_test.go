@@ -21,6 +21,7 @@ import (
 	worktreeconfig "wisp/lib/domain-worktree/config"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/tmux"
+	"wisp/lib/gateway/tmux/tmuxtest"
 )
 
 // prepareCfg is the config Prepare reads in these tests: tasks in the
@@ -172,6 +173,7 @@ func TestPrepareTellsARemoveInItsOwnSession(t *testing.T) {
 	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "other", Window: "w", Dir: "/", Format: "#{window_id}"}); err != nil {
 		t.Fatal(err)
 	}
+	inTmux := "TMUX=" + socketOf(t, "=X:agent") + ",1,0"
 	for _, c := range []struct {
 		name, ref, window string
 		want              bool
@@ -183,7 +185,7 @@ func TestPrepareTellsARemoveInItsOwnSession(t *testing.T) {
 		{"a repo, from another repo's window", "X/backend", "frontend:terminal", false, nil},
 		{"a repo, from the agent window", "X/backend", "agent", false, nil},
 	} {
-		ctx := stdio.WithEnv(actor.With(context.Background(), asUser), []string{"TMUX=/tmp/x,1,0", "TMUX_PANE=" + paneOf(c.window)})
+		ctx := stdio.WithEnv(actor.With(context.Background(), asUser), []string{inTmux, "TMUX_PANE=" + paneOf(c.window)})
 		p, err := Prepare(ctx, r.st, r.prepareCfg(), Request{Ref: c.ref, Force: true}, r.root)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
@@ -197,10 +199,34 @@ func TestPrepareTellsARemoveInItsOwnSession(t *testing.T) {
 	if err := tmux.KillSession("other"); err != nil {
 		t.Fatal(err)
 	}
-	ctx := stdio.WithEnv(actor.With(context.Background(), asUser), []string{"TMUX=/tmp/x,1,0", "TMUX_PANE=" + paneOf("agent")})
+	ctx := stdio.WithEnv(actor.With(context.Background(), asUser), []string{inTmux, "TMUX_PANE=" + paneOf("agent")})
 	const want = "failed to switch away from session: no other tmux session to switch to"
 	if _, err := Prepare(ctx, r.st, r.prepareCfg(), Request{Ref: "X", Force: true}, r.root); err == nil || err.Error() != want {
 		t.Errorf("with no other session = %v, want %q", err, want)
+	}
+}
+
+// Pane ids repeat across tmux servers: a caller in a pane of another
+// server, whose id a pane of the task's session has in wisp's, isn't in
+// the task's session, and its remove is watched.
+func TestPrepareTellsAPaneOfAnotherTmuxServerFromTheTasks(t *testing.T) {
+	r := newRig(t)
+	tmuxServer(t, r)
+	x := r.makeTask("X", "backend")
+	r.openSession(x)
+	if _, err := tmux.NewSession(tmux.NewSessionOptions{Name: "other", Window: "w", Dir: "/", Format: "#{window_id}"}); err != nil {
+		t.Fatal(err)
+	}
+	pane, err := tmux.DisplayMessage("=X:agent", "#{pane_id}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane = strings.TrimSpace(pane)
+	theirs := tmuxtest.OtherServerWithPane(t, pane)
+	ctx := stdio.WithEnv(actor.With(context.Background(), asUser), []string{"TMUX=" + theirs + ",1,0", "TMUX_PANE=" + pane})
+	p, err := Prepare(ctx, r.st, r.prepareCfg(), Request{Ref: "X", Force: true}, r.root)
+	if err != nil || p.InOwnSession || len(p.Lines) != 0 {
+		t.Errorf("from pane %s of another server: InOwnSession %v, lines %+v, err %v; want neither", pane, p.InOwnSession, p.Lines, err)
 	}
 }
 

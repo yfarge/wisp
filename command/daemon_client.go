@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"wisp/lib/client"
@@ -37,7 +36,6 @@ func defaultReach() (reach, error) {
 		return reach{}, err
 	}
 	uid := os.Getuid()
-	selfBuiltAt()
 	return reach{
 		paths: p,
 		launch: client.Launcher{
@@ -51,13 +49,25 @@ func defaultReach() (reach, error) {
 	}, nil
 }
 
-// selfBuiltAt is when this wisp's executable was last written, read the
-// first time a command reaches wispd: as it started.
-var selfBuiltAt = sync.OnceValue(func() time.Time { return modTime(process.Self()) })
+// selfAtStart is this wisp's executable as the process started (the
+// package's init, before main), compared as wispd's watch compares it
+// (process.FileID); ok is false when it couldn't be read.
+var selfAtStart, selfReadAtStart = func() (process.FileID, bool) {
+	id, err := process.FileIDOf(process.Self())
+	return id, err == nil
+}()
 
-// selfReplaced reports whether this wisp's executable was written since
-// it started (selfBuiltAt): an install put another build in its place.
-func selfReplaced() bool { return !modTime(process.Self()).Equal(selfBuiltAt()) }
+// selfReplaced reports whether this wisp's executable is no longer the
+// file it started from (selfAtStart): an install put another build in its
+// place, whatever time it kept, or is putting it there, the file gone
+// for now. Unread at start, it can't tell: false.
+func selfReplaced() bool {
+	if !selfReadAtStart {
+		return false
+	}
+	id, err := process.FileIDOf(process.Self())
+	return err != nil || id != selfAtStart
+}
 
 // launchdProgram reads the wisp launchd runs as wispd from launchctl print:
 // "" when the agent isn't loaded.
