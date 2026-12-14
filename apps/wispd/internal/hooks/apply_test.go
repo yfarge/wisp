@@ -698,8 +698,9 @@ func TestAPostedSessionStartJudgesTheHeldTokens(t *testing.T) {
 	if ans.Tokens == nil || len(ans.Tokens.Dead) != 1 || ans.Tokens.Dead[0] != 0 {
 		t.Errorf("after /clear, the answer's tokens = %+v, want only the first dead", ans.Tokens)
 	}
-	// A subagent's SessionStart records no agent, so it judges nothing.
-	if ans := f.post(f.env("%1", "SessionStart", at(3), map[string]any{"agent_type": "Explore"}), Request{Held: held(dead)}); ans.Tokens != nil {
+	// A subagent's SessionStart (its hooks carry an agent_id) records no
+	// agent, so it judges nothing.
+	if ans := f.post(f.env("%1", "SessionStart", at(3), map[string]any{"agent_id": "sub-1", "agent_type": "Explore"}), Request{Held: held(dead)}); ans.Tokens != nil {
 		t.Errorf("a subagent's answer judged the tokens: %+v", ans.Tokens)
 	}
 }

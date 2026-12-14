@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"wisp/apps/wispd/internal/compose"
@@ -51,6 +52,15 @@ type Deps struct {
 	Procs   func() ([]snapshot.Proc, error)
 	Panes   func() ([]tmux.Pane, error)
 	TagPane func(tmuxPane, id string) (string, error)
+	// StartOf reads when a process started (snapshot.StartOf): a !
+	// command's shell starts after the agent's last call. Routing counts
+	// the router calls being recorded, and Spooled the envelopes the
+	// spool holds unapplied: while either is above 0, wispd may not have
+	// heard every call (caller.Lookups.Unapplied). Nil Spooled or Routing
+	// counts as unapplied.
+	StartOf func(pid int) (time.Time, error)
+	Routing *atomic.Int64
+	Spooled func() (int, error)
 	Logf    func(format string, args ...any) // logs nothing when nil
 	// Wake asks the event dispatcher for a pass soon: a handler calls it
 	// after it commits a write. Failing lists the consumers whose last try

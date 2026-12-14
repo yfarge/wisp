@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
@@ -76,11 +77,16 @@ func chain(first int, args ...string) []snapshot.Proc {
 // and no pane hint.
 func evidence(procs []snapshot.Proc) caller.Evidence {
 	return caller.Evidence{
-		Self:  procs[len(procs)-1].PID,
-		Procs: func() ([]snapshot.Proc, error) { return procs, nil },
-		Panes: func() ([]tmux.Pane, error) { return panes, nil },
+		Self:    procs[len(procs)-1].PID,
+		Procs:   func() ([]snapshot.Proc, error) { return procs, nil },
+		Panes:   func() ([]tmux.Pane, error) { return panes, nil },
+		StartOf: func(int) (time.Time, error) { return shellStart, nil },
 	}
 }
+
+// shellStart is when every process evidence lists started, as ps gives
+// it: to the second.
+var shellStart = time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 
 var (
 	agentInA = actor.Actor{Kind: actor.Agent, Task: "feat-a", TaskID: taskA, Pane: paneA, AgentID: string(agentA)}
@@ -406,6 +412,7 @@ func withCalls(l caller.Lookups, f turn.InFlight) caller.Lookups {
 		}
 		return turn.InFlight{Approved: true}, nil
 	}
+	l.Unapplied = func() (bool, error) { return false, nil }
 	return l
 }
 
@@ -470,23 +477,122 @@ func TestAConversationWispdNeverHeardIsTheAgents(t *testing.T) {
 }
 
 // A ! command's shell holds the agent's token, which Claude's children
-// inherit: the rule runs after the token too, and still reads neither ps
-// nor tmux.
+// inherit: the rule runs after the token too. Its parents are read only
+// when the calls in flight would make it you.
 func TestABangCommandWithTheTokenIsTheUsers(t *testing.T) {
+	tok, hash := tokenOfA(t)
+	e := evidence(bang)
+	e.Token = caller.ClaimOf(tok)
+	if got := decide(t, e, withCalls(lookups(hash), turn.InFlight{Seen: true, Approved: true})); !reflect.DeepEqual(got, userInA) {
+		t.Errorf("a ! command with the token = %+v, want %+v", got, userInA)
+	}
+	e.Procs, e.Panes = notRead[[]snapshot.Proc](t, "the process table"), notRead[[]tmux.Pane](t, "tmux's panes")
+	if got := decide(t, e, withCalls(lookups(hash), turn.InFlight{Seen: true, Calls: 1})); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("the token beside a call in flight = %+v, want %+v", got, agentInA)
+	}
+}
+
+// tokenOfA is a token for agentA, and the hash its row holds.
+func tokenOfA(t *testing.T) (string, [32]byte) {
+	t.Helper()
 	tok, hash, err := caller.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := caller.Evidence{
-		Token: caller.ClaimOf(tok),
-		Procs: notRead[[]snapshot.Proc](t, "the process table"),
-		Panes: notRead[[]tmux.Pane](t, "tmux's panes"),
+	return tok, hash
+}
+
+// quiet is what wispd knows of agentA when a ! command would be yours.
+var quiet = turn.InFlight{Seen: true, Approved: true}
+
+// A caller is you only when its parents are a shell and, above it, the
+// agent's own Claude, directly (7b.40 ruling (a)). A job the agent's call
+// left behind (nohup ... &), handed to launchd once the call's shell
+// exited, holds the agent's token and is the agent's; with no token, the
+// walk reaches no pane, so only the token could name an agent at all.
+func TestAJobLeftBehindIsTheAgents(t *testing.T) {
+	tok, hash := tokenOfA(t)
+	procs := append(chain(100, "-zsh", "claude"),
+		snapshot.Proc{PID: 300, PPID: 1, Args: "sh -c sleep 2; wisp remove other"},
+		snapshot.Proc{PID: 301, PPID: 300, Args: "wisp remove other"})
+	e := evidence(procs)
+	e.Token = caller.ClaimOf(tok)
+	if got := decide(t, e, withCalls(lookups(hash), quiet)); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("a job left behind with the token = %+v, want %+v", got, agentInA)
 	}
-	if got := decide(t, e, withCalls(lookups(hash), turn.InFlight{Seen: true, Approved: true})); !reflect.DeepEqual(got, userInA) {
-		t.Errorf("a ! command with the token = %+v, want %+v", got, userInA)
+}
+
+// What runs a wisp command under Claude, other than a shell Claude
+// started, is the agent's: an MCP server's child, a nested claude -p's
+// command, wisp run by Claude with no shell, and a shell under a shell.
+func TestOnlyAShellOfTheAgentsOwnClaudeIsYours(t *testing.T) {
+	tok, hash := tokenOfA(t)
+	for name, procs := range map[string][]snapshot.Proc{
+		"an MCP server's child": chain(100, "-zsh", "claude", "node /opt/mcp/server.js", "/bin/sh -c wisp title x", "wisp title x"),
+		"a nested claude -p's":  chain(100, "-zsh", "claude", "/bin/zsh -c claude -p go", "claude -p go", "/bin/zsh -c wisp title x", "wisp title x"),
+		"no shell":              chain(100, "-zsh", "claude", "wisp title x"),
+		"a subshell":            chain(100, "-zsh", "claude", "/bin/zsh -c (wisp title x) &", "/bin/zsh -c (wisp title x) &", "wisp title x"),
+		"a node under Claude":   chain(100, "-zsh", "claude", "node x.js", "wisp title x"),
+	} {
+		for _, token := range []bool{false, true} {
+			e := evidence(procs)
+			if token {
+				e.Token = caller.ClaimOf(tok)
+			}
+			if got := decide(t, e, withCalls(lookups(hash), quiet)); !reflect.DeepEqual(got, agentInA) {
+				t.Errorf("%s (token %v) = %+v, want %+v", name, token, got, agentInA)
+			}
+		}
 	}
-	if got := decide(t, e, withCalls(lookups(hash), turn.InFlight{Seen: true, Calls: 1})); !reflect.DeepEqual(got, agentInA) {
-		t.Errorf("the token beside a call in flight = %+v, want %+v", got, agentInA)
+}
+
+// A ! command's shell starts after every call wispd heard began or ended
+// (InFlight.Since). A shell that started before is one a call ran: a
+// background job's (run_in_background, Ctrl+B, Monitor), one that lived
+// on past its call's end or kill, or a long-lived one Claude started (an
+// MCP server's). ps gives the start to the second, so the shell must
+// start in a later second than Since.
+func TestAShellThatStartedBeforeTheLastCallIsTheAgents(t *testing.T) {
+	for _, c := range []struct {
+		since time.Time
+		want  actor.Actor
+	}{
+		{shellStart.Add(-time.Nanosecond), userInA},
+		{shellStart, agentInA},
+		{shellStart.Add(500 * time.Millisecond), agentInA},
+		{shellStart.Add(time.Hour), agentInA},
+	} {
+		f := quiet
+		f.Since = c.since
+		if got := decide(t, evidence(bang), withCalls(lookups([32]byte{}), f)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("a shell started at %s, the last call at %s = %+v, want %+v", shellStart, c.since, got, c.want)
+		}
+	}
+	e := evidence(bang)
+	e.StartOf = func(int) (time.Time, error) { return time.Time{}, errors.New("ps: no such process") }
+	got, err := caller.Decide(e, withCalls(lookups([32]byte{}), quiet))
+	if !reflect.DeepEqual(got, agentInA) || err == nil {
+		t.Errorf("with the shell's start unread, Decide = %+v, %v; want %+v and the error", got, err, agentInA)
+	}
+}
+
+// While wispd holds a hook it hasn't applied (one spooled, or a router
+// call it is still recording), the calls in flight may be missing one: a
+// caller in the agent's tree is the agent (7b.40 ruling (d)).
+func TestUnappliedHooksKeepTheAgent(t *testing.T) {
+	l := withCalls(lookups([32]byte{}), quiet)
+	l.Unapplied = func() (bool, error) { return true, nil }
+	if got := decide(t, evidence(bang), l); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("with a hook unapplied, Decide = %+v, want %+v", got, agentInA)
+	}
+	l.Unapplied = func() (bool, error) { return false, errors.New("reading the spool: permission denied") }
+	got, err := caller.Decide(evidence(bang), l)
+	if !reflect.DeepEqual(got, agentInA) || err == nil {
+		t.Errorf("with the spool unread, Decide = %+v, %v; want %+v and the error", got, err, agentInA)
+	}
+	l.Unapplied = nil
+	if got := decide(t, evidence(bang), l); !reflect.DeepEqual(got, agentInA) {
+		t.Errorf("with no spool to read, Decide = %+v, want %+v", got, agentInA)
 	}
 }
 
@@ -495,7 +601,7 @@ func TestABangCommandWithTheTokenIsTheUsers(t *testing.T) {
 // CLI's), and AI_AGENT with no harness between the caller and its pane,
 // which isn't in the agent's tree.
 func TestCallsInFlightOnlyEverMakeTheUser(t *testing.T) {
-	l := lookups([32]byte{})
+	l := withCalls(lookups([32]byte{}), quiet)
 	l.CallsInFlight = func(string) (turn.InFlight, error) { return turn.InFlight{}, errors.New("database is locked") }
 	got, err := caller.Decide(evidence(bang), l)
 	if !reflect.DeepEqual(got, agentInA) || err == nil || !strings.Contains(err.Error(), "database is locked") {

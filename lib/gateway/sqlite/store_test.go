@@ -3623,9 +3623,11 @@ func TestMigration23Schema(t *testing.T) {
 		"pane_id|TEXT|1||0", "status_since|TEXT|1||0", "due_at|TEXT|1||0"})
 	// F17: 7b.40's calls in flight, in this migration so one backup covers
 	// both; typed, its key never NULL, and its flags 0 or 1 (fix round 1).
-	// 7b.40 adds subagent: a subagent's call outlives its turn's Stop.
+	// 7b.40 adds subagent, the agent_id of a subagent's call, which
+	// outlives its turn's Stop, and fingerprint, which a prompt matches.
 	wantColumns(t, st.DB, "tool_call", []string{"agent_id|TEXT|1||1", "session_id|TEXT|1||0", "tool_use_id|TEXT|1||2",
-		"started_at|TEXT|1||0", "until|TEXT|0||0", "approved|INTEGER|1|0|0", "background|INTEGER|1|0|0", "subagent|INTEGER|1|0|0"})
+		"started_at|TEXT|1||0", "until|TEXT|0||0", "approved|INTEGER|1|0|0", "background|INTEGER|1|0|0", "subagent|TEXT|1|''|0",
+		"fingerprint|TEXT|1|''|0"})
 	for table, want := range map[string]map[string]string{
 		"setup_run":            {"worktree_id": "worktree(id) CASCADE"},
 		"status":               {"agent_id": "agent(id) CASCADE", "setup_run_id": "setup_run(id) CASCADE"},
@@ -3679,8 +3681,6 @@ func TestMigration23Schema(t *testing.T) {
 	if err := call("a", "toolu_1", 0, 1); err != nil {
 		t.Fatal(err)
 	}
-	_, subagent2 := st.DB.Exec(`INSERT INTO tool_call (agent_id, session_id, tool_use_id, started_at, subagent)
-		VALUES ('a', 's', 'toolu_8', ?, 2)`, at17("09:00"))
 	for name, err := range map[string]error{
 		"a NULL agent":       call(nil, "toolu_2", 0, 0),
 		"a NULL tool use":    call("a", nil, 0, 0),
@@ -3688,7 +3688,6 @@ func TestMigration23Schema(t *testing.T) {
 		"approved 2":         call("a", "toolu_3", 2, 0),
 		"background NULL":    call("a", "toolu_4", 0, nil),
 		"approved as text 1": call("a", "toolu_5", "yes", 0),
-		"subagent 2":         subagent2,
 		"a NULL session":     callIn("a", nil, "toolu_6", at17("09:00"), 0, 0),
 		"a NULL start":       callIn("a", "s", "toolu_7", nil, 0, 0),
 	} {

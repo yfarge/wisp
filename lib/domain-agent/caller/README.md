@@ -14,13 +14,15 @@ A caller is an agent when any of three things is true:
 
 `CLAUDECODE` alone is not evidence: it is you.
 
-A command you type with `!` in Claude runs under Claude, as the agent's own commands do, and inherits `WISP_AGENT` and `AI_AGENT`, but fires no hook (Decision 37). So last, after the token and after the pane, a caller in an agent's tree (named by its token, or with a harness between it and its pane) is you, in the agent's pane and task, when the agent's calls in flight (`Lookups.CallsInFlight`, `turn.CallsInFlight`) say all of:
+A command you type with `!` in Claude runs under Claude, as the agent's own commands do, and inherits `WISP_AGENT` and `AI_AGENT`, but fires no hook (Decision 37). So last, after the token and after the pane, a caller in an agent's tree (named by its token, or with a harness between it and its pane) is you, in the agent's pane and task, only when all five hold (the 7b.40 ruling):
 
-- wispd has seen a Bash `PreToolUse` from the agent since its Claude last started or resumed a conversation (`Seen`);
-- no background Bash call ran (`Background`);
-- every call in flight had a permission prompt (`Approved`); none in flight counts.
+- **(a) A shell of the agent's own Claude.** Its live parent chain is `wisp` ← a shell run with `-c` (`sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`) ← a harness process, which leads to the agent's pane with no other harness between (`Evidence.Procs`, `Evidence.Panes`). And the shell started after the agent's latest call began or ended (`Evidence.StartOf`, `InFlight.Since`), to the second. So a job a call left behind (`nohup … &`, reparented to launchd), a shell an MCP server, a `Monitor` or a nested `claude` started, and a shell that outlived its call are the agent's.
+- **(b) Every call heard, none unapproved.** wispd has heard a tool call of the agent since its Claude last started or resumed a conversation (`Seen`), and no call of any tool is in flight unapproved.
+- **(c) No background mark** (`Background`): no call ran in the background (`run_in_background`, a `Monitor`, a call moved there with Ctrl+B).
+- **(d) Nothing unapplied** (`Lookups.Unapplied`): the spool holds no envelope, and no router request is being handled.
+- **(e) Exact approval** (`Approved`): each call in flight was approved by a `PermissionRequest` that matched it alone (`turn.Approve`); none in flight counts. Approved means a `PermissionRequest` fired for the call, not that you said yes: a call you denied, one your own `PermissionRequest` hook allowed or denied, and one Claude denied count too.
 
-Otherwise it stays the agent, as it does when the calls can't be read, when there are none to read (the CLI's own checks), and for `AI_AGENT` with no harness on the way. So a `!` command is still the agent's before the conversation's first Bash call, in a Claude not started in a task folder (no router), beside an unapproved call, and in a session that started before the router sent its calls.
+Otherwise it stays the agent, as it does when any of these can't be read, when there are none to read (the CLI's own checks), and for `AI_AGENT` with no harness on the way. So a `!` command is still the agent's before the conversation's first tool call, in a Claude not started in a task folder (no router), beside an unapproved call, in a session that started before the router sent its calls, until the turn's `Stop` after wispd started or the router failed, and in `bypassPermissions` and auto mode while a call runs, since those never prompt. A command a skill runs as it loads (`` !`cmd` ``) runs as yours do and may count as yours. An agent that forges `wisp hook` posts (a `Stop`, say) can make itself look idle; rule (a) still holds.
 
 A caller the process table doesn't list has gone before it was decided: its connection outlived it. With panes listed, so the table is read, it is an agent with no task. That only restricts: a client is alive mid-request.
 

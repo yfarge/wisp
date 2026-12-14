@@ -1,6 +1,7 @@
 package turn
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -28,13 +29,51 @@ func begin(t *testing.T, st *sqlite.Store, id string, at time.Time, c Call) {
 	}
 }
 
+// inFlight is callAgent's calls in flight at now, Since left out (since
+// reads it).
 func inFlight(t *testing.T, st *sqlite.Store, now time.Time) InFlight {
 	t.Helper()
-	f, err := CallsInFlight(st.DB, string(callAgent), now)
+	f := inFlightOf(t, st, callAgent, now)
+	f.Since = time.Time{}
+	return f
+}
+
+func since(t *testing.T, st *sqlite.Store, now time.Time) time.Time {
+	t.Helper()
+	return inFlightOf(t, st, callAgent, now).Since
+}
+
+func inFlightOf(t *testing.T, st *sqlite.Store, id agent.ID, now time.Time) InFlight {
+	t.Helper()
+	f, err := CallsInFlight(st.DB, string(id), now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// openAgent stores an agent, open unless ended, in a task of its own.
+func openAgent(t *testing.T, st *sqlite.Store, n int, ended bool) agent.ID {
+	t.Helper()
+	task, id := qidtest.ID[qid.Task](uint64(n)), qidtest.ID[qid.Agent](uint64(n))
+	var endedAt any
+	if ended {
+		endedAt = sqlite.Stamp(t0)
+	}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, ?, ?, ?)`,
+			[]any{string(task), task.DisplayID(), fmt.Sprintf("t%d", n), fmt.Sprintf("/t/%d", n), sqlite.Stamp(t0)}},
+		{`INSERT INTO agent (id, display_id, task_id, harness, started_at, ended_at) VALUES (?, ?, ?, 'claude', ?, ?)`,
+			[]any{string(id), id.DisplayID(), string(task), sqlite.Stamp(t0), endedAt}},
+	} {
+		if _, err := st.DB.Exec(q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return agent.ID(id)
 }
 
 // An agent wispd never heard a Bash call of is not seen: wispd can't tell
@@ -160,7 +199,7 @@ func TestABackgroundCallKeepsTheConversationTheAgents(t *testing.T) {
 func TestStopEndsTheTurnsCallsButASubagents(t *testing.T) {
 	st := openStore(t)
 	begin(t, st, "toolu_main", t0, Call{})
-	begin(t, st, "toolu_sub", t0, Call{Subagent: true})
+	begin(t, st, "toolu_sub", t0, Call{Subagent: "sub1"})
 	begin(t, st, "toolu_other", t0, Call{SessionID: "T"})
 	begin(t, st, "toolu_next", t0.Add(2*time.Second), Call{})
 	if err := Stopped(st.DB, callAgent, "S", t0.Add(time.Second)); err != nil {
@@ -177,43 +216,162 @@ func TestStopEndsTheTurnsCallsButASubagents(t *testing.T) {
 	}
 }
 
-// A permission prompt approves the conversation's one unapproved call in
-// flight. With two, which one it was for can't be told (Claude's
-// PermissionRequest names no tool_use_id), so neither is approved.
-func TestAPromptApprovesTheOnlyUnapprovedCall(t *testing.T) {
+// A permission prompt approves only the call in flight it is for: the
+// one, of the conversation and the same subagent (Claude's agent_id, ""
+// for the conversation's own), whose tool and input hash to the prompt's
+// (its fingerprint). With two such calls, or none, it approves nothing
+// (7b.40 ruling (e)): an unrecorded call's prompt never approves another.
+func TestAPromptApprovesOnlyTheCallItMatches(t *testing.T) {
 	st := openStore(t)
-	approve := func(at time.Time) bool {
+	approve := func(subagent, fingerprint string, at time.Time) bool {
 		t.Helper()
-		ok, err := Approve(st.DB, callAgent, "S", at)
+		ok, err := Approve(st.DB, callAgent, "S", subagent, fingerprint, at)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return ok
 	}
-	if approve(t0) {
+	if approve("", "fa", t0) {
 		t.Error("a prompt with no call in flight approved one")
 	}
-	begin(t, st, "toolu_1", t0, Call{})
-	begin(t, st, "toolu_2", t0, Call{})
-	begin(t, st, "toolu_other", t0, Call{SessionID: "T"})
-	if approve(t0.Add(time.Second)) {
-		t.Error("a prompt approved one of two calls in flight")
+	begin(t, st, "toolu_a", t0, Call{Fingerprint: "fa"})
+	begin(t, st, "toolu_b", t0, Call{Fingerprint: "fb"})
+	begin(t, st, "toolu_other", t0, Call{SessionID: "T", Fingerprint: "fo"})
+	if approve("", "fc", t0.Add(time.Second)) {
+		t.Error("a prompt that matches no call approved one")
 	}
-	if err := End(st.DB, callAgent, "toolu_2", t0.Add(time.Second)); err != nil {
+	if approve("", "fo", t0.Add(time.Second)) {
+		t.Error("a prompt approved another conversation's call")
+	}
+	if !approve("", "fb", t0.Add(time.Second)) {
+		t.Fatal("a prompt didn't approve the call it matches")
+	}
+	if got := inFlight(t, st, t0.Add(2*time.Second)); got.Approved {
+		t.Errorf("with one of two calls approved, InFlight = %+v, want not all approved", got)
+	}
+	if err := End(st.DB, callAgent, "toolu_a", t0.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if !approve(t0.Add(2 * time.Second)) {
-		t.Fatal("a prompt didn't approve the one call in flight")
-	}
-	if err := End(st.DB, callAgent, "toolu_other", t0.Add(time.Second)); err != nil {
+	if err := End(st.DB, callAgent, "toolu_other", t0.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if got := inFlight(t, st, t0.Add(3*time.Second)); got != (InFlight{Seen: true, Calls: 1, Approved: true}) {
-		t.Errorf("InFlight = %+v, want one approved call", got)
+		t.Errorf("InFlight = %+v, want the approved call alone in flight", got)
 	}
-	begin(t, st, "toolu_3", t0.Add(3*time.Second), Call{})
-	if got := inFlight(t, st, t0.Add(4*time.Second)); got.Approved {
-		t.Errorf("beside an unapproved call, InFlight = %+v, want not all approved", got)
+	begin(t, st, "toolu_c", t0.Add(3*time.Second), Call{Fingerprint: "same"})
+	begin(t, st, "toolu_d", t0.Add(3*time.Second), Call{Fingerprint: "same"})
+	if approve("", "same", t0.Add(4*time.Second)) {
+		t.Error("a prompt approved one of two calls with the same command")
+	}
+	begin(t, st, "toolu_e", t0.Add(3*time.Second), Call{Subagent: "sub1", Fingerprint: "fe"})
+	if approve("", "fe", t0.Add(4*time.Second)) {
+		t.Error("the conversation's own prompt approved a subagent's call")
+	}
+	if !approve("sub1", "fe", t0.Add(4*time.Second)) {
+		t.Error("the subagent's prompt didn't approve its call")
+	}
+	begin(t, st, "toolu_none", t0.Add(3*time.Second), Call{})
+	if approve("", "", t0.Add(4*time.Second)) {
+		t.Error("a prompt with no fingerprint approved a call with none")
+	}
+}
+
+// Since is when the latest of the agent's calls began or ended, a call
+// that timed out ending at its timeout: a ! command's shell must start
+// after it. A call still in flight counts from its start.
+func TestSinceIsWhenTheLatestCallBeganOrEnded(t *testing.T) {
+	st := openStore(t)
+	if got := since(t, st, t0); !got.IsZero() {
+		t.Errorf("with no call, Since = %v, want none", got)
+	}
+	begin(t, st, "toolu_1", t0, Call{})
+	begin(t, st, "toolu_2", t0.Add(3*time.Second), Call{})
+	if got := since(t, st, t0.Add(4*time.Second)); !got.Equal(t0.Add(3 * time.Second)) {
+		t.Errorf("with two calls in flight, Since = %v, want the later start", got)
+	}
+	if err := End(st.DB, callAgent, "toolu_1", t0.Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := since(t, st, t0.Add(6*time.Second)); !got.Equal(t0.Add(5 * time.Second)) {
+		t.Errorf("after a call ended, Since = %v, want its end", got)
+	}
+	timeout := t0.Add(3*time.Second + HookAllowance + DefaultTimeout)
+	if got := since(t, st, timeout.Add(time.Second)); !got.Equal(timeout) {
+		t.Errorf("after a call timed out, Since = %v, want its timeout %v", got, timeout)
+	}
+}
+
+// When wispd can't be sure it heard every call (it starts, so it may have
+// missed some while down, or a router call it can't read), each open
+// agent gets a call in flight that no prompt approves, which its next
+// Stop ends: until then a caller in its tree is the agent. It isn't a
+// call heard, so it never makes the agent seen.
+func TestAnUnsureAgentIsTheAgentsUntilItsTurnEnds(t *testing.T) {
+	st := openStore(t)
+	a, b := openAgent(t, st, 1, false), openAgent(t, st, 2, true)
+	if err := UnsureAll(st.DB, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got := inFlight(t, st, t0.Add(time.Second)); got != (InFlight{Calls: 1}) {
+		t.Errorf("after wispd started, InFlight = %+v, want one unapproved call and nothing seen", got)
+	}
+	if got := inFlightOf(t, st, b, t0.Add(time.Second)); got.Calls != 0 {
+		t.Errorf("an agent that ended: InFlight = %+v, want nothing", got)
+	}
+	if ok, err := Approve(st.DB, a, "", "", "", t0.Add(time.Second)); err != nil || ok {
+		t.Errorf("Approve = %v, %v; want the unsure call never approved", ok, err)
+	}
+	if err := Unsure(st.DB, a, t0.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Stopped(st.DB, a, "S", t0.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := inFlight(t, st, t0.Add(4*time.Second)); got != (InFlight{Approved: true}) {
+		t.Errorf("after its Stop, InFlight = %+v, want none in flight and nothing seen", got)
+	}
+	if got := since(t, st, t0.Add(4*time.Second)); !got.Equal(t0.Add(3 * time.Second)) {
+		t.Errorf("after its Stop, Since = %v, want the Stop", got)
+	}
+}
+
+// The events chore's ForgetCalls deletes calls that ended more than a day
+// before, but keeps each agent's latest end, which Since reads, and
+// deletes every call of an agent that ended (or has no row), which
+// nothing reads.
+func TestForgetCallsKeepsEachAgentsLatestEnd(t *testing.T) {
+	st := openStore(t)
+	a, b := openAgent(t, st, 1, false), openAgent(t, st, 2, true)
+	day := 24 * time.Hour
+	for _, c := range []struct {
+		agent agent.ID
+		id    string
+		end   time.Duration
+	}{{a, "old", 3 * day}, {a, "latest", 2 * day}, {b, "of-the-ended", time.Hour}, {"qid::agent:gone", "of-none", time.Hour}} {
+		begin(t, st, c.id, t0.Add(-4*day), Call{})
+		if _, err := st.DB.Exec(`UPDATE tool_call SET agent_id = ?, until = ? WHERE tool_use_id = ?`,
+			string(c.agent), sqlite.Stamp(t0.Add(-c.end)), c.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ForgetCalls(st.DB, t0.Add(-day)); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	rows, err := st.DB.Query(`SELECT tool_use_id FROM tool_call ORDER BY tool_use_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		left = append(left, id)
+	}
+	if fmt.Sprint(left) != "[latest]" {
+		t.Errorf("calls left = %q, want only the open agent's latest", left)
 	}
 }
 

@@ -79,12 +79,21 @@ func (r hookReach) spool(env wire.HookEnvelope) {
 		logHook("spooling hook "+env.ID+" ("+env.Event+"): no state folder to spool to", "")
 		return
 	}
+	logErr("spooling hook "+env.ID+" ("+env.Event+")", r.put(env))
+}
+
+// put is spool, saying whether it spooled env: it fails with no state
+// folder to spool to. It kicks launchd either way, unless there is none.
+func (r hookReach) put(env wire.HookEnvelope) error {
+	if r.paths.Spool == "" {
+		return errors.New("no state folder to spool to")
+	}
 	sp, err := spool.Open(r.paths.Spool)
 	if err == nil {
 		err = sp.Put(env)
 	}
-	logErr("spooling hook "+env.ID+" ("+env.Event+")", err)
 	kickQuietly(r.paths, r.kick, r.now())
+	return err
 }
 
 // ownToken asks wispd, once, within client.ProbeBudget, for a token of

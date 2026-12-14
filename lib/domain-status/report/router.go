@@ -8,6 +8,7 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-agent/agent"
+	"wisp/lib/domain-agent/turn"
 	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-task/task"
@@ -36,7 +37,9 @@ type RouterHook struct {
 type RouterBlock struct{ Repo, Hook, Target string }
 
 // ApplyRouter records a router's event in the caller's transaction: its
-// failure as router_error, else each block as a hook_blocked event.
+// failure as router_error, else each block as a hook_blocked event. A
+// failure on a PreToolUse marks the agent unsure (turn.Unsure): the
+// router asked you and recorded no call.
 // Each is in the task whose folder holds the call's (router_error may have
 // none), by the agent open in tmux pane p, whose tags are as tmux holds
 // them: a router runs as the agent whose tool call it routes. With no
@@ -51,6 +54,17 @@ func ApplyRouter(tx *sql.Tx, p tmux.Pane, h RouterHook) error {
 	t, err := callTask(tx, h.Cwd)
 	if err != nil {
 		return err
+	}
+	if h.Error != "" && h.Event == "PreToolUse" && by.AgentID != "" {
+		// The router asked you and recorded no call: wispd can't be sure it
+		// heard every call of the agent until its turn ends.
+		at := h.At
+		if at.IsZero() {
+			at = time.Now()
+		}
+		if err := turn.Unsure(tx, agent.ID(by.AgentID), at); err != nil {
+			return err
+		}
 	}
 	if h.Error != "" {
 		e := log.Event{At: h.At, Kind: log.RouterError, Actor: by, Detail: map[string]any{"event": h.Event, "error": h.Error}}

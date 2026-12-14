@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
 	"wisp/lib/common/errs"
+	"wisp/lib/domain-agent/turn"
 	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-notification/desktop"
 	"wisp/lib/domain-platform-workflow/run"
@@ -375,6 +377,12 @@ func Run(ctx context.Context, opts Options) (err error) {
 	began := time.Now()
 	d.drain(ctx)
 	opts.Logf("the start drain took %s", time.Since(began).Round(time.Millisecond))
+	// wispd may have missed calls while it was down, whose PreToolUse no
+	// spool holds: each open agent is unsure until its turn ends, so a !
+	// command waits for its Stop (Decision 37, the 7b.40 ruling).
+	if err := turn.UnsureAll(st.DB, opts.Now()); err != nil {
+		return fmt.Errorf("marking the open agents' calls unsure: %w", err)
+	}
 
 	ln, err := inst.Listen(p.Socket)
 	if err != nil {
@@ -458,16 +466,23 @@ func Run(ctx context.Context, opts Options) (err error) {
 	reload := &chores.Reload{Path: opts.ConfigPath, Seen: seen, Shared: shared, Logf: opts.Logf,
 		Read: func() (compose.Config, []string, error) { return compose.ReadConfig(opts.ConfigPath, opts.Home) }}
 	api.Register(srv, api.Deps{
-		Store:       st,
-		Config:      shared.Get,
-		Composer:    compose.Composer(st, shared, opts.Logf),
-		Now:         opts.Now,
-		Alive:       opts.Alive,
-		Session:     opts.Session,
-		Version:     srv.Version(),
-		Schema:      sqlite.Schema(),
-		Procs:       snapshot.Procs,
-		Panes:       tmux.ListPanes,
+		Store:    st,
+		Config:   shared.Get,
+		Composer: compose.Composer(st, shared, opts.Logf),
+		Now:      opts.Now,
+		Alive:    opts.Alive,
+		Session:  opts.Session,
+		Version:  srv.Version(),
+		Schema:   sqlite.Schema(),
+		Procs:    snapshot.Procs,
+		Panes:    tmux.ListPanes,
+		StartOf:  snapshot.StartOf,
+		Routing:  new(atomic.Int64),
+		// An envelope being written (tmp/) or not yet applied (new/).
+		Spooled: func() (int, error) {
+			c, err := sp.Count()
+			return c.New + c.Tmp, err
+		},
 		TagPane:     tagPane,
 		Logf:        opts.Logf,
 		Wake:        disp.Wake,

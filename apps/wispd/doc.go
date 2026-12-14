@@ -111,14 +111,21 @@
 // from a clock ahead of wispd's as of now. Neither path logs a token. The
 // hook router's envelopes (harness router) are its blocks and its own
 // failures, which wispd records as hook_blocked and router_error by the
-// agent open in the router's pane, and a Bash PreToolUse or PostToolUse
-// wispd didn't answer, which begins or ends a call in flight of that agent
-// (Decision 37). POST /v1/router begins and ends a posted Bash call the
-// same way, before it answers, reading the one tmux pane the request
-// names. The edge's caller.Decide reads an agent's calls in flight: a
-// wisp command in the agent's tree is yours when wispd has seen the
-// agent's Bash calls, none ran in the background, and every call in
-// flight had a permission prompt (a command you typed with ! in Claude).
+// agent open in the router's pane, and a PreToolUse or PostToolUse of any
+// tool wispd didn't answer, which begins or ends a call in flight of that
+// agent (Decision 37). A router failure on a PreToolUse marks the agent
+// unsure (turn.Unsure), and so does wispd's start, for every open agent
+// (turn.UnsureAll), after its first drain and before it listens. POST
+// /v1/router begins and ends a posted call of any tool the same way,
+// before it answers, reading the one tmux pane the request names, and
+// counts the requests under way (api.Deps.Routing). The edge's
+// caller.Decide reads an agent's calls in flight, ps's start times
+// (snapshot.StartOf) and what is left to apply (the spool's new/ and the
+// router requests under way): a wisp command in the agent's tree is yours
+// only from a shell of the agent's own Claude that started after its
+// latest call, when wispd has heard its calls, none ran in the
+// background, each in flight matched a prompt, and nothing is left to
+// apply (a command you typed with ! in Claude).
 //
 // It executes workflow runs (internal/runner). A run starts as the
 // request's caller, with the request's environment less

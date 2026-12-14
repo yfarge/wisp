@@ -112,7 +112,10 @@ func TestSpooledHooksApplyOnceAtStart(t *testing.T) {
 // serves: the router spooled its PreToolUse, which wispd applies before
 // it listens (Decision 37, 7b-5 F16). The ask the router answered with is
 // no approval: the call counts as approved only once a PermissionRequest
-// for it comes.
+// that matches it comes. wispd, starting, can't be sure it heard every
+// call while it was down, so it also marks each open agent unsure
+// (turn.UnsureAll): a call in flight no prompt approves, until the
+// agent's Stop.
 func TestSpooledPreToolUseIsAppliedBeforeWispdServes(t *testing.T) {
 	for _, prompted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "no prompt", true: "a prompt"}[prompted], func(t *testing.T) {
@@ -146,13 +149,13 @@ func TestSpooledPreToolUseIsAppliedBeforeWispdServes(t *testing.T) {
 			}
 			now := time.Now()
 			pre, err := wire.NewEnvelope(wire.HarnessRouter, "PreToolUse",
-				[]byte(`{"tool_name":"Bash","tool_use_id":"toolu_01A","session_id":"C","cwd":"/t/feat","tool_input":{"timeout":120000}}`), now)
+				[]byte(`{"tool_name":"Bash","tool_use_id":"toolu_01A","session_id":"C","cwd":"/t/feat","tool_input":{"timeout":120000},"fingerprint":"fp-make"}`), now)
 			if err != nil {
 				t.Fatal(err)
 			}
 			envs := []wire.HookEnvelope{pre}
 			if prompted {
-				pr, err := wire.NewEnvelope("claude", "PermissionRequest", []byte(`{"session_id":"C","cwd":"/t/feat","tool_name":"Bash"}`), now.Add(time.Millisecond))
+				pr, err := wire.NewEnvelope("claude", "PermissionRequest", []byte(`{"session_id":"C","cwd":"/t/feat","tool_name":"Bash","fingerprint":"fp-make"}`), now.Add(time.Millisecond))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -171,6 +174,7 @@ func TestSpooledPreToolUseIsAppliedBeforeWispdServes(t *testing.T) {
 				return tmux.Pane{ID: "%1", Window: "@1", Session: "feat", WsPane: string(featPane), WsSession: string(featID), Socket: socket}, nil
 			}
 			var got turn.InFlight
+			var approved, marks int
 			opts.Ready = func() {
 				st, err := sqlite.OpenCurrent(p.DB)
 				if err != nil {
@@ -181,10 +185,20 @@ func TestSpooledPreToolUseIsAppliedBeforeWispdServes(t *testing.T) {
 				if got, err = turn.CallsInFlight(st.DB, string(id), time.Now()); err != nil {
 					t.Error(err)
 				}
+				if err := st.DB.QueryRow(`SELECT approved FROM tool_call WHERE tool_use_id = 'toolu_01A'`).Scan(&approved); err != nil {
+					t.Error(err)
+				}
+				if err := st.DB.QueryRow(`SELECT COUNT(*) FROM tool_call WHERE agent_id = ? AND session_id = ''`, string(id)).Scan(&marks); err != nil {
+					t.Error(err)
+				}
 			}
 			start(t, opts)
-			if want := (turn.InFlight{Seen: true, Calls: 1, Approved: prompted}); got != want {
-				t.Errorf("when wispd served, the agent's calls in flight = %+v, want %+v", got, want)
+			got.Since = time.Time{}
+			if want := (turn.InFlight{Seen: true, Calls: 2}); got != want {
+				t.Errorf("when wispd served, the agent's calls in flight = %+v, want %+v: the spooled call and wispd's mark", got, want)
+			}
+			if approved != map[bool]int{false: 0, true: 1}[prompted] || marks != 1 {
+				t.Errorf("the spooled call approved = %d, marks = %d; want %v and one mark", approved, marks, prompted)
 			}
 		})
 	}

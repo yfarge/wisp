@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"wisp/apps/wispd/internal/caller"
 	"wisp/lib/common/actor"
@@ -80,7 +82,8 @@ func newEdgeFixture(t *testing.T) *edgeFixture {
 	procs := []snapshot.Proc{
 		{PID: 100, PPID: 1, Args: "-zsh"},
 		{PID: 101, PPID: 100, Args: "claude"},
-		{PID: 102, PPID: 101, Args: "wisp"},
+		{PID: 104, PPID: 101, Args: "/bin/zsh -c wisp title x"},
+		{PID: 102, PPID: 104, Args: "wisp"},
 		{PID: 103, PPID: 100, Args: "wisp"},
 		{PID: 300, PPID: 1, Args: "wisp"},
 	}
@@ -88,6 +91,11 @@ func newEdgeFixture(t *testing.T) *edgeFixture {
 		Store: st,
 		Procs: func() ([]snapshot.Proc, error) { *f.reads++; return procs, nil },
 		Panes: func() ([]tmux.Pane, error) { *f.reads++; return f.panes, nil },
+		// Every shell started after the calls a test makes, which are as
+		// of now, unless a test says otherwise.
+		StartOf: func(int) (time.Time, error) { return time.Now().Add(time.Hour).Truncate(time.Second), nil },
+		Routing: new(atomic.Int64),
+		Spooled: func() (int, error) { return 0, nil },
 		TagPane: func(tmuxPane, id string) (string, error) {
 			t.Errorf("tagged %s: every pane here is tagged", tmuxPane)
 			return id, nil

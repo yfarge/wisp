@@ -1,9 +1,9 @@
 package hooks
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"time"
 
@@ -17,14 +17,18 @@ import (
 const maxTimeout = 365 * 24 * time.Hour
 
 // RouterCall keeps the calls in flight as a call the router posted to
-// POST /v1/router says (Decision 37): a Bash PreToolUse begins it, its
-// PostToolUse ends it, for the agent open in the router's tmux pane
+// POST /v1/router says (Decision 37): a PreToolUse of any tool begins it,
+// its PostToolUse ends it (and marks it a background call when its job
+// runs on), for the agent open in the router's tmux pane
 // (tmuxPane on the server tmuxSocket, which the request named). It reads
 // that one pane from tmux, and records nothing for a call with no pane, a
 // pane of another server, or one outside a wisp task. A pane it can't
 // read is an error, as is one from the store: it fails the router's call,
-// which then asks you and spools it, so no Bash call runs unheard.
+// which then asks you and spools it, so no call runs unheard.
 func (d Deps) RouterCall(ctx context.Context, event string, input json.RawMessage, tmuxPane, tmuxSocket string) error {
+	if event != "PreToolUse" && event != "PostToolUse" {
+		return nil
+	}
 	c, ok, err := toolCallOf(event, input, d.now())
 	if err != nil {
 		return errs.New(errs.Usage, "reading the call: %v", err)
@@ -50,27 +54,26 @@ func (d Deps) RouterCall(ctx context.Context, event string, input json.RawMessag
 	return tx.Commit()
 }
 
-// toolCallOf reads a Bash call from what the router sent (a RouterCall's
-// Input) or spooled (a wire.RouterToolCall), as of at; ok is false for
-// another tool's, or one with no tool_use_id to end it by. What can't be
-// read as Claude sends it restricts: a timeout that isn't a number is
-// Bash's longest default, and a run_in_background that isn't false is a
-// background call.
+// toolCallOf reads a tool call from what the router sent (a RouterCall's
+// Input) or spooled (a wire.RouterToolCall), as of at: any tool's. ok is
+// false for a PostToolUse with no tool_use_id to end a call by. A
+// PreToolUse with none, or whose naming fields aren't what Claude sends,
+// is an error: the router then asks you and reports its failure, which
+// leaves the agent unsure (report.ApplyRouter). A timeout that isn't a
+// positive number is Bash's longest default.
 func toolCallOf(event string, payload []byte, at time.Time) (c report.ToolCall, ok bool, err error) {
-	var tool struct {
-		Name string `json:"tool_name"`
-	}
-	if json.Unmarshal(payload, &tool) != nil || tool.Name != "Bash" {
-		return c, false, nil // another tool's: wispd keeps no calls of it
-	}
 	var in wire.RouterToolCall
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return c, false, err
 	}
 	if in.ToolUseID == "" {
+		if event == "PreToolUse" {
+			return c, false, errors.New("the call has no tool_use_id")
+		}
 		return c, false, nil
 	}
-	c = report.ToolCall{Event: event, SessionID: in.SessionID, ToolUseID: in.ToolUseID, At: at, Subagent: in.AgentID != ""}
+	c = report.ToolCall{Event: event, SessionID: in.SessionID, ToolUseID: in.ToolUseID, At: at, Subagent: in.AgentID,
+		Fingerprint: in.Fingerprint, Background: in.Background}
 	var ms float64
 	if json.Unmarshal(in.ToolInput.Timeout, &ms) == nil && ms > 0 {
 		c.Timeout = maxTimeout
@@ -78,7 +81,5 @@ func toolCallOf(event string, payload []byte, at time.Time) (c report.ToolCall, 
 			c.Timeout = time.Duration(math.Ceil(ms)) * time.Millisecond
 		}
 	}
-	bg := bytes.TrimSpace(in.ToolInput.Background)
-	c.Background = len(bg) > 0 && !bytes.Equal(bg, []byte("false")) && !bytes.Equal(bg, []byte("null"))
 	return c, true, nil
 }

@@ -4,9 +4,10 @@
 // pane commands (harness wisp) and the hook router's envelopes (harness
 // router: its blocks, recorded as hook_blocked, and its own failures, as
 // router_error) are hooks alike. A router's PreToolUse or PostToolUse,
-// spooled when wispd didn't answer it, begins or ends a Bash call in
-// flight (report.ApplyToolCall), as one posted to POST /v1/router does
-// (RouterCall). It holds no hook logic of its own.
+// spooled when wispd didn't answer it, begins or ends a call in flight of
+// any tool (report.ApplyToolCall), as one posted to POST /v1/router does
+// (RouterCall); a router failure on a PreToolUse marks the agent unsure.
+// It holds no hook logic of its own.
 package hooks
 
 import (

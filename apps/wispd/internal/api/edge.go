@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 
 	"wisp/apps/wispd/internal/caller"
@@ -52,6 +53,7 @@ func (d Deps) decide(ev caller.Evidence) actor.Actor {
 		AIAgent:    ev.AIAgent,
 		TmuxPane:   hint,
 		TmuxSocket: ev.TmuxSocket,
+		StartOf:    d.StartOf,
 	}, d.lookups())
 	if err != nil {
 		d.logf("deciding who called (pid %d, %s): %v", ev.Peer.PID, ev.Token, err)
@@ -73,7 +75,8 @@ func (d Deps) decide(ev caller.Evidence) actor.Actor {
 // lookups are caller.Decide's store reads. wispd only reads tmux's tags
 // (report.PaneOf): a pane tag that names no row is no pane (the CLI
 // re-tags it when it registers the pane). An agent's calls in flight are
-// as of now (turn.CallsInFlight): they tell a ! command from the agent's.
+// as of now (turn.CallsInFlight), and what wispd hasn't applied yet
+// (unapplied): they tell a ! command from the agent's.
 func (d Deps) lookups() agentcaller.Lookups {
 	return agentcaller.Lookups{
 		AgentByID: func(id agent.ID) (agent.Agent, bool, error) { return agent.ByID(d.Store.DB, id) },
@@ -86,6 +89,7 @@ func (d Deps) lookups() agentcaller.Lookups {
 		CallsInFlight: func(agentID string) (turn.InFlight, error) {
 			return turn.CallsInFlight(d.Store.DB, agentID, d.now())
 		},
+		Unapplied: d.unapplied,
 	}
 }
 
@@ -94,4 +98,21 @@ func (d Deps) logf(format string, args ...any) {
 	if d.Logf != nil {
 		d.Logf(format, args...)
 	}
+}
+
+// unapplied reports whether wispd may not have heard every call: a router
+// call is being recorded (Routing), or the spool holds an envelope it
+// hasn't applied (Spooled). Either not wired counts as unapplied.
+func (d Deps) unapplied() (bool, error) {
+	if d.Routing == nil || d.Spooled == nil {
+		return true, nil
+	}
+	if d.Routing.Load() > 0 {
+		return true, nil
+	}
+	n, err := d.Spooled()
+	if err != nil {
+		return true, fmt.Errorf("reading the spool: %w", err)
+	}
+	return n > 0, nil
 }

@@ -40,7 +40,13 @@ func (f *edgeFixture) withHooks() {
 // hookEnv is a Claude hook's envelope from %1, as its hook sends it.
 func hookEnv(t *testing.T, event, payload string) wire.HookEnvelope {
 	t.Helper()
-	e, err := wire.NewEnvelope("claude", event, []byte(payload), time.Now())
+	return hookEnvOf(t, "claude", event, payload)
+}
+
+// hookEnvOf is a hook's envelope of harness from %1.
+func hookEnvOf(t *testing.T, harness, event, payload string) wire.HookEnvelope {
+	t.Helper()
+	e, err := wire.NewEnvelope(harness, event, []byte(payload), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -59,7 +59,7 @@ func routerAnswer(t *testing.T, rec *httptest.ResponseRecorder) wire.RouterAnswe
 }
 
 func routerInput(tool, cwd string, input map[string]any) json.RawMessage {
-	b, _ := json.Marshal(map[string]any{"tool_name": tool, "cwd": cwd, "tool_input": input})
+	b, _ := json.Marshal(map[string]any{"tool_name": tool, "cwd": cwd, "tool_input": input, "session_id": "S", "tool_use_id": "toolu_01X"})
 	return b
 }
 
@@ -70,6 +70,7 @@ func routerInput(tool, cwd string, input map[string]any) json.RawMessage {
 // call.
 func TestTheRouterRouteAnswersWithEachTargetReposDecision(t *testing.T) {
 	f := newEdgeFixture(t)
+	f.withHooks()
 	folder := f.withRouterTask(t,
 		`{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.sh", "timeout": 5}]}]},
 		  "permissions": {"deny": ["Bash(rm *)"]}}`,
@@ -103,6 +104,7 @@ func TestTheRouterRouteAnswersWithEachTargetReposDecision(t *testing.T) {
 // A call outside any task, or about no repo, is answered with none.
 func TestTheRouterRouteAnswersNoRepoOutsideATask(t *testing.T) {
 	f := newEdgeFixture(t)
+	f.withHooks()
 	folder := f.withRouterTask(t, "", "")
 	for _, c := range []wire.RouterCall{
 		{Event: "PreToolUse", Cwd: t.TempDir(), Input: routerInput("Bash", "/elsewhere", map[string]any{"command": "make"})},

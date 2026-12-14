@@ -1166,8 +1166,12 @@ DROP TABLE setup_run_map;
 -- elsewhere, the key, the session and the start are never NULL (every
 -- PreToolUse carries a session id, and its start is known: F16), and the
 -- flags are 0 or 1.
--- 7b.40 writes and reads it, and adds subagent: a subagent's call may run
--- on past its turn's Stop, which ends the conversation's own.
+-- 7b.40 writes and reads it, and adds subagent, the subagent that made
+-- the call (Claude's agent_id; '' for the conversation's own), whose call
+-- may run on past its turn's Stop, and fingerprint, a hash of the call's
+-- tool and input, by which a permission prompt approves only its own call.
+-- A row with no session is wispd's own mark that it may have missed a call
+-- (turn.Unsure): never a call heard.
 CREATE TABLE tool_call (
   agent_id    TEXT NOT NULL,
   session_id  TEXT NOT NULL,
@@ -1176,7 +1180,8 @@ CREATE TABLE tool_call (
   until       TEXT,
   approved    INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
   background  INTEGER NOT NULL DEFAULT 0 CHECK (background IN (0, 1)),
-  subagent    INTEGER NOT NULL DEFAULT 0 CHECK (subagent IN (0, 1)),
+  subagent    TEXT NOT NULL DEFAULT '',
+  fingerprint TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (agent_id, tool_use_id));
 `},
 }
