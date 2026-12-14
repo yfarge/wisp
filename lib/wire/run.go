@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"encoding/json"
 	"net/url"
 	"time"
 )
@@ -56,6 +57,10 @@ type Run struct {
 	UpdatedAt  time.Time  `json:"updated_at"`
 	EndedAt    time.Time  `json:"ended_at,omitzero"`
 	Activities []Activity `json:"activities"`
+	// Result is what a completed run of a workflow that gives one did, as
+	// its workflow reads it from its activities' outputs: a resume's is
+	// Resumed. Absent for any other run.
+	Result json.RawMessage `json:"result,omitempty"`
 }
 
 // Runs is the reply to PathRuns.
@@ -116,7 +121,9 @@ type RunCommand struct {
 // does while another executes. Following is a run the command found
 // under way, which it didn't start, as wisp migrate follows another's
 // move of a task: the client follows it to its end, and a signal only
-// stops it watching, never cancels it.
+// stops it watching, never cancels it. Again is a run the command met
+// holding its task, cut short, which wispd finishes first, as wisp resume
+// meets one: once it has followed it, the client asks again.
 type Started struct {
 	ID           string `json:"id"`
 	DisplayID    string `json:"display_id"`
@@ -127,6 +134,7 @@ type Started struct {
 	After        []Line `json:"after,omitempty"`
 	Queued       bool   `json:"queued,omitempty"`
 	Following    bool   `json:"following,omitempty"`
+	Again        bool   `json:"again,omitempty"`
 }
 
 // Line is a line a command says, on its stream (StreamOut or StreamErr).

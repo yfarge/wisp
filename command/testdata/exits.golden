@@ -456,11 +456,6 @@ Examples:
 --- stderr
 unknown command: bogus
 
-=== _watch-agent bad args
-$ wisp _watch-agent
-exit 1
---- stdout
---- stderr
 === not found: task
 $ wisp info nosuch
 exit 1

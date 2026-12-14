@@ -6,17 +6,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	domainconv "wisp/lib/domain-agent/conversation"
+	"wisp/lib/domain-orchestration/restore"
 	"wisp/lib/domain-orchestration/resume"
-	repoconfig "wisp/lib/domain-repo/config"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
 	"wisp/lib/domain-session/snapshot"
@@ -54,13 +51,13 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 		}
 	}
 
-	snaps, ws, _ := restorable(st)
+	snaps, ws, _ := restore.Restorable(st)
 	var got []string
 	for id := range snaps {
 		got = append(got, ws[string(id)][0].Name)
 	}
 	if len(got) != 1 || got[0] != "a" {
-		t.Errorf("restorable = %v, want only a", got)
+		t.Errorf("Restorable = %v, want only a", got)
 	}
 }
 
@@ -94,13 +91,13 @@ func TestResumeAllSkipsOnlyArchivedTasks(t *testing.T) {
 		}
 	}
 
-	snaps, ws, _ := restorable(st)
+	snaps, ws, _ := restore.Restorable(st)
 	var got []string
 	for id := range snaps {
 		got = append(got, ws[string(id)][0].SessionName())
 	}
 	if len(got) != 1 || got[0] != "part" {
-		t.Errorf("restorable = %v, want only part", got)
+		t.Errorf("Restorable = %v, want only part", got)
 	}
 }
 
@@ -141,6 +138,7 @@ exec `+realTmux+` "$@"
 	}
 	s.tmux("kill-session", "-t", "=feat")
 	s.write("fail-tmux", "")
+	s.restartWispd("PATH=" + s.path("bin") + ":" + os.Getenv("PATH")) // wispd runs tmux, and the shim
 	marker := s.path("agent-started")
 	agentBin := s.path("bin/agentx")
 	s.write("bin/agentx", "#!/bin/sh\ntouch "+marker+"\n")
@@ -179,73 +177,6 @@ exec `+realTmux+` "$@"
 		t.Fatalf("resume failed, but not where the shim fails it:\n%s", out)
 	}
 	s.waitFor("the agent to start", func() bool { return exists(marker) })
-}
-
-// resume --all switches to the most recently active session it restored:
-// one it skipped doesn't exist.
-func TestResumeAllSwitchesToASessionItRestored(t *testing.T) {
-	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.tmux("new-session", "-d", "-s", "b")
-	ws := map[string][]*task.Worktree{
-		"1": {{Name: "a", RepoName: "backend", TaskName: "a"}},
-		"2": {{Name: "b", RepoName: "backend", TaskName: "b"}},
-	}
-	if got := firstRestored([]string{"1", "2"}, ws); got != "b" {
-		t.Errorf("firstRestored = %q, want b (a was skipped)", got)
-	}
-	if got := firstRestored([]string{"1"}, ws); got != "" {
-		t.Errorf("firstRestored = %q with nothing restored, want none", got)
-	}
-}
-
-// A resumed agent failed when it's back at the shell soon after it
-// started, or never starts; a shell slow to start (many at once on
-// resume --all) isn't a failure, and neither is an agent quit later.
-func TestResumeFailedTellsASlowStartFromAnExit(t *testing.T) {
-	sec := func(f float64) time.Duration { return time.Duration(f * float64(time.Second)) }
-	// pane gives the pane's foreground command at each moment.
-	cases := []struct {
-		name   string
-		pane   func(at time.Duration) string
-		failed bool
-	}{
-		{"the shell takes 4 s to start, then the agent runs", func(at time.Duration) string {
-			if at < sec(4) {
-				return "zsh"
-			}
-			return "claude"
-		}, false},
-		{"the agent exits a second after it started", func(at time.Duration) string {
-			if at >= sec(0.5) && at < sec(1.5) {
-				return "claude"
-			}
-			return "zsh"
-		}, true},
-		{"the agent never starts", func(time.Duration) string { return "zsh" }, true},
-		{"you quit the agent after 10 s", func(at time.Duration) string {
-			if at >= sec(0.5) && at < sec(10) {
-				return "claude"
-			}
-			return "-zsh"
-		}, false},
-		{"the pane is gone", func(time.Duration) string { return "" }, false},
-	}
-	for _, c := range cases {
-		var at time.Duration
-		start := time.Unix(0, 0)
-		foreground := func() (string, error) {
-			if cmd := c.pane(at); cmd != "" {
-				return cmd, nil
-			}
-			return "", os.ErrNotExist
-		}
-		now := func() time.Time { return start.Add(at) }
-		sleep := func(d time.Duration) { at += d }
-		if got := resumeFailed(foreground, now, sleep); got != c.failed {
-			t.Errorf("%s: failed = %v, want %v", c.name, got, c.failed)
-		}
-	}
 }
 
 // Two panes on one conversation: the one you used last resumes it. After
@@ -309,7 +240,7 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	recs := loadRecords(st, []string{s1})
+	recs := resumeDeps(st, resume.Config{}).Records([]string{s1})
 	if recs[p2].Duplicate || !recs[p1].Duplicate {
 		t.Errorf("p1 duplicate %v, p2 duplicate %v: want p2, used last, to resume", recs[p1].Duplicate, recs[p2].Duplicate)
 	}
@@ -544,21 +475,6 @@ func TestRestoreFromASnapshotTakenBefore16(t *testing.T) {
 	}
 }
 
-// A _watch-agent started by a build from before migration 16 names its
-// pane by the display id it had then. When the resume it watches fails
-// after the new build is installed, it still marks that pane's restore
-// failed.
-func TestWatchAgentStartedBeforeTheUpgradeFindsItsPane(t *testing.T) {
-	st, restoring, _ := twoConversations(t)
-	if err := agent.MarkRestore(st, pane.ID(restoring), agent.RestoreTried); err != nil {
-		t.Fatal(err)
-	}
-	markResumeFailed(st, displayOf(restoring), "%1", "")
-	if r, err := agent.GetResume(st, pane.ID(restoring)); err != nil || r.RestoreState != agent.RestoreFailed {
-		t.Errorf("restore state = %q, %v; want %q", r.RestoreState, err, agent.RestoreFailed)
-	}
-}
-
 // failSetup records a setup run of w whose command failed.
 func failSetup(t *testing.T, st *sqlite.Store, w *task.Worktree) {
 	t.Helper()
@@ -586,45 +502,23 @@ func noSetupRuns(t *testing.T, st *sqlite.Store) {
 	}
 }
 
-// noTmux leaves no tmux on PATH: should a session be built after all, it
-// fails at once rather than start a tmux server.
-func noTmux(t *testing.T) {
-	t.Helper()
-	t.Setenv("PATH", t.TempDir())
-}
-
-// Decision 8: a setup run that can't be recorded is buildSession's error,
-// returned before any window is made.
-func TestBuildSessionReturnsASetupRunThatCantBegin(t *testing.T) {
-	isolatedState(t)
-	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "A")
-	failSetup(t, st, w)
-	noSetupRuns(t, st)
-	noTmux(t)
-	cfg := resume.Config{Repo: repoconfig.Section{Setup: []string{"true"}}}
-	starts, err := buildSession(st, cfg, []*task.Worktree{w}, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "no setup runs") {
-		t.Errorf("buildSession: %v, want the setup run's error, no setup runs", err)
-	}
-	if len(starts) != 0 {
-		t.Errorf("%d agents to start, want none", len(starts))
-	}
-}
-
 // Decision 8: resume --all lists a task whose setup run can't be recorded
-// as skipped, with why, and goes on to the next.
+// as skipped, with why, and goes on to the next: the rebuild fails before
+// any window is made.
 func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
-	home := isolatedState(t, `setup = ["true"]`)
-	st, err := sqlite.Open(sqlite.DefaultPath())
-	if err != nil {
-		t.Fatal(err)
+	s := newSandbox(t, "setup = [\"true\"]\n")
+	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	s.repo("backend")
+	for _, name := range []string{"a", "b"} {
+		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+			t.Fatalf("wisp add: %v\n%s", err, out)
+		}
+		s.tmux("kill-session", "-t", "="+name)
 	}
-	t.Cleanup(func() { st.Close() })
-	for _, name := range []string{"A", "B"} {
-		folder := filepath.Join(home, "tasks", name)
-		w := &task.Worktree{Name: name, Repo: "github.com/acme/backend", RepoName: "backend", Path: filepath.Join(folder, "backend")}
-		if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+	st := s.store()
+	for _, name := range []string{"a", "b"} {
+		w, err := task.ResolveWorktree(st, "backend/"+name, "")
+		if err != nil {
 			t.Fatal(err)
 		}
 		// Running when an earlier tmux server died; none runs now.
@@ -635,12 +529,10 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 	}
 	noSetupRuns(t, st)
 	st.Close()
-	noTmux(t)
 
-	var resumeErr error
-	out := stdoutOf(t, func() { resumeErr = resumeAll(true) })
-	if resumeErr != nil {
-		t.Errorf("resume --all: %v, want the tasks skipped and no error", resumeErr)
+	out, err := s.wisp(s.home, "resume", "--all", "--no-attach")
+	if err != nil {
+		t.Errorf("resume --all: %v, want the tasks skipped and no error\n%s", err, out)
 	}
 	skipped := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
@@ -651,21 +543,12 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"A", "B"} {
+	for _, name := range []string{"a", "b"} {
 		if why, ok := skipped[name]; !ok || !strings.Contains(why, "no setup runs") {
 			t.Errorf("%s skipped for %q, want no setup runs; resume --all printed:\n%s", name, why, out)
 		}
-	}
-}
-
-func TestSkipLineNamesTheTaskOnce(t *testing.T) {
-	for _, c := range []struct{ err, want string }{
-		{"a has a parked add run: wisp workflow show x", "a has a parked add run: wisp workflow show x"},
-		{"database is locked", "a: database is locked"},
-		{"ab has a parked add run", "a: ab has a parked add run"},
-	} {
-		if got := skipLine("a", fmt.Errorf("%s", c.err)); got != c.want {
-			t.Errorf("skipLine(%q) = %q, want %q", c.err, got, c.want)
+		if s.hasSession(name) {
+			t.Errorf("resume --all built %s, want no window made", name)
 		}
 	}
 }

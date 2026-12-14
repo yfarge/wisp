@@ -433,7 +433,7 @@ The exits that aren't a command's error stay in `main.go`:
 - An unknown command prints `unknown command: <x>` and a blank line on stderr, then the usage block on stdout, and exits 1.
 - `_daemon` exits with `wispd.ExitCode` (0, 75 or 1), which launchd reads. 75 means "start me again".
 - `_hook` exits with the router's answer to Claude Code: 0 for the router's own failures, which on PreToolUse print the answer that asks you, or a repo hook's own code, so a repo hook's 2 still blocks, as that repo meant.
-- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached or in a child (`hook`, `pane`, `status-line`, `snapshot`, `_watch-agent`, `_purge`, `_hook` and `_daemon`). `_daemon` moves ws's state itself, before wispd opens the database: a failed move stops it starting, exit 1, with the reason in `logs/wispd.log`.
+- A command in `main.go`'s `background` set, or Tab completion, whose move of ws's old state fails exits 0 and prints nothing. The set is the commands you don't type: Claude Code's and tmux's hooks, the status line and what wisp starts detached or in a child (`hook`, `pane`, `status-line`, `snapshot`, `_purge`, `_hook` and `_daemon`). `_daemon` moves ws's state itself, before wispd opens the database: a failed move stops it starting, exit 1, with the reason in `logs/wispd.log`.
 
 Hooks never exit 2 except to pass on a repo hook's own answer. A panic in `wisp hook` exits 0 with the panic on stderr, so a bug in wisp can't block Claude Code; other commands keep Go's default for a panic.
 

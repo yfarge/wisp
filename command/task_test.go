@@ -151,6 +151,20 @@ func recordAdd(st *sqlite.Store, w *task.Worktree, folder string, by actor.Actor
 	return nil
 }
 
+// setTaskArchived archives or brings back every worktree of a task, as
+// the user (task.SetArchivedIn), in one transaction.
+func setTaskArchived(st *sqlite.Store, id task.ID, archived bool) error {
+	tx, err := st.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	if err := task.SetArchivedIn(actor.With(context.Background(), actor.Actor{Kind: actor.User}), tx, id, archived); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func TestSetTaskArchivedSetsEveryMemberAndNoOther(t *testing.T) {
 	st := openTestStore(t)
 	a := addTaskWorktree(t, st, "backend", "ENG-1")

@@ -36,7 +36,7 @@ Deleting a run deletes its activities and its lock. A run is unfinished (`runnin
 
 ## Where runs execute
 
-wispd executes every run (`apps/wispd/internal/runner`); no wisp command runs one itself. A command asks wispd to start one and watches it, and wisp resume, which starts no run, has wispd resume an interrupted run that holds the task it resumes (`meetHolder`, POST `/v1/runs/{id}/meet`), as its stored caller, with its stored environment, and follows it.
+wispd executes every run (`apps/wispd/internal/runner`); no wisp command runs one itself. A command asks wispd to start one and watches it, and a resume run's start that meets an interrupted run holding its task has wispd resume that run first, as its stored caller, with its stored environment (`meet`), and the command follows it, then asks again.
 
 - **Interrupted runs.** A run is interrupted when it is running or undoing and its owner has stopped, or it has no owner (`run.Interrupted`). wispd resumes each as it starts, and a start or wisp resume that meets one has wispd resume it, as its stored caller, whoever asks. A run an older build left, interrupted, or released for its `wisp _run`, which this build doesn't have, is resumed the same way. A run cut short in its undo finishes its undo, then wisp resume says it goes on and does. `run.ResumeEnv` keeps an agent's variables (`actor.AgentVars`) out of a resumed run's environment, and a run never stores `WISP_AGENT`.
 - **One run per task.** A run that holds the task, busy or parked, is the new command's error (`*run.BusyError`, `*run.ParkedError`), naming the run and how to finish it.

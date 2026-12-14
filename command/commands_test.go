@@ -29,8 +29,8 @@ var commandClass = map[string]string{
 	"remove":  scopedInWispd,
 	"archive": scopedInWispd,
 	"rename":  scopedInWispd,
-	"resume":  scoped, // --all is user only: it resumes every task
-	"setup":   scoped, // --run too, by the run's task
+	"resume":  scopedInWispd, // --all is user only: it resumes every task
+	"setup":   scoped,        // --run too, by the run's task
 	"about":   scopedInWispd,
 	"done":    scopedInWispd,
 	// list and show read; an agent may resume or cancel only its own
@@ -69,12 +69,11 @@ var commandClass = map[string]string{
 	// Claude Code's hooks run these as the agent, and they change only
 	// pane status and what's recorded about the agent and its pane. Stage
 	// 7's caller check scopes them.
-	"pane":         open,
-	"hook":         open,
-	"_hook":        open,
-	"_watch-agent": open,
-	"snapshot":     open,
-	"status-line":  open,
+	"pane":        open,
+	"hook":        open,
+	"_hook":       open,
+	"snapshot":    open,
+	"status-line": open,
 	// launchd runs it; it opens no database and answers only health and
 	// version.
 	"_daemon": open,

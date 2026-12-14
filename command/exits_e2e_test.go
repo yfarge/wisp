@@ -73,7 +73,6 @@ var exitCases = []exitCase{
 	{name: "no arguments"},
 	{name: "help", args: []string{"help"}},
 	{name: "unknown command", args: []string{"bogus"}},
-	{name: "_watch-agent bad args", args: []string{"_watch-agent"}},
 	{name: "not found: task", args: []string{"info", "nosuch"}},
 	{name: "not found: archive", args: []string{"archive", "nosuch"}},
 	{name: "not found: remove", args: []string{"remove", "nosuch"}},

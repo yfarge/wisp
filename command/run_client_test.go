@@ -22,7 +22,7 @@ import (
 
 // fakeWispd is a wispd for the client's tests: POST /v1/test/start
 // answers the run started, its watch answers the updates given, and its
-// cancel and meet are counted.
+// cancels are counted.
 type fakeWispd struct {
 	mu      sync.Mutex
 	watches int
@@ -36,11 +36,8 @@ type fakeWispd struct {
 	down int
 	// run answers GET /v1/runs/{id}, when set.
 	run func() wire.Run
-	// meets counts POST /v1/runs/{id}/meet, which answers the run to
-	// follow, with meetLines to say first, or refuse when set.
-	meets     int
-	meetLines []wire.Line
-	refuse    *wire.Error
+	// conflict, when set, answers each cancel: a run past its pivot.
+	conflict *wire.Error
 }
 
 const fakeStart = "/v1/test/start"
@@ -62,18 +59,12 @@ func (f *fakeWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = conn.Close()
 			return
 		}
-		_ = json.NewEncoder(w).Encode(wire.Run{ID: started.ID, DisplayID: started.DisplayID, State: "parked"})
-	case r.Method == http.MethodPost && r.URL.Path == wire.RunAction(started.ID, wire.RunMeet):
-		f.mu.Lock()
-		f.meets++
-		_ = json.NewDecoder(r.Body).Decode(&f.body)
-		f.mu.Unlock()
-		if f.refuse != nil {
+		if f.conflict != nil {
 			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(f.refuse)
+			_ = json.NewEncoder(w).Encode(f.conflict)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(wire.Started{ID: started.ID, DisplayID: started.DisplayID, Following: true, Lines: f.meetLines})
+		_ = json.NewEncoder(w).Encode(wire.Run{ID: started.ID, DisplayID: started.DisplayID, State: "parked"})
 	case r.Method == http.MethodGet && r.URL.Path == wire.PathRun+started.ID && !r.URL.Query().Has("watch") && f.run != nil:
 		_ = json.NewEncoder(w).Encode(f.run())
 	case r.Method == http.MethodGet && r.URL.Query().Has("watch"):
@@ -231,6 +222,70 @@ func TestTheFirstCtrlCAsksToCancelAndTheSecondStopsWatching(t *testing.T) {
 	}
 	if _, cancels := f.counts(); cancels != 1 {
 		t.Errorf("wispd was asked to cancel %d times, want once", cancels)
+	}
+}
+
+// waitFor waits up to 5 s for ok.
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A Ctrl-C on a run past its pivot that no process runs now, as one
+// wispd released, says it finishes: no engine runs it to say so. One a
+// process runs says nothing here: its engine says it on the run's stream.
+func TestCtrlCOnAReleasedRunPastItsPivotSaysSo(t *testing.T) {
+	for state, want := range map[string]string{"interrupted": "wisp: past the point of no return; finishing\n", "running": ""} {
+		t.Run(state, func(t *testing.T) {
+			sigs := signals(t)
+			f := &fakeWispd{
+				watch: func(int) ([]wire.RunUpdate, bool) { return nil, true },
+				run: func() wire.Run {
+					return wire.Run{ID: started.ID, DisplayID: started.DisplayID, State: state, OwnerPID: 1}
+				},
+				conflict: &wire.Error{Code: string(errs.Conflict), Message: "run rrrr1111 is past the point of no return"},
+			}
+			c := clientOf(t, f)
+			done := make(chan struct{})
+			var stderr string
+			go func() {
+				defer close(done)
+				_, stderr = captured(t, func() { _, _ = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+			}()
+			sigs <- os.Interrupt
+			waitFor(t, "the cancel", func() bool { _, cancels := f.counts(); return cancels == 1 })
+			time.Sleep(100 * time.Millisecond) // for the line, if any
+			sigs <- os.Interrupt
+			<-done
+			if got := strings.TrimSuffix(stderr, "wisp: stopped watching; the run goes on: wisp workflow show rrrr1111\n"); got != want {
+				t.Errorf("stderr %q, want %q", stderr, want)
+			}
+		})
+	}
+}
+
+// A run wispd's runner left interrupted ends its watch with an end that
+// says so: the command's error, and the watch stops there.
+func TestTheEndOfARunLeftInterruptedIsTheCommandsError(t *testing.T) {
+	signals(t)
+	msg := "database or disk is full; the run is interrupted: wisp workflow resume rrrr1111 finishes it"
+	f := &fakeWispd{watch: func(int) ([]wire.RunUpdate, bool) {
+		return []wire.RunUpdate{{End: &wire.End{Error: &wire.Error{Code: string(errs.Internal), Message: msg}}}}, false
+	}}
+	c := clientOf(t, f)
+	var err error
+	captured(t, func() { _, err = runThroughWispd(context.Background(), c, fakeStart, runCommand()) })
+	if err == nil || err.Error() != msg {
+		t.Errorf("err = %v, want %q", err, msg)
+	}
+	if watches, _ := f.counts(); watches != 1 {
+		t.Errorf("watched %d times, want once: the end is the end", watches)
 	}
 }
 

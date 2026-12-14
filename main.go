@@ -38,8 +38,8 @@ func takeVerbose(args []string) (rest []string, verbose bool) {
 // hooks, the status line, and what wisp starts detached.
 var background = map[string]bool{
 	"hook": true, "pane": true, "status-line": true, "snapshot": true,
-	"_watch-agent": true, "_purge": true,
-	"_hook": true, "_daemon": true,
+	"_purge": true,
+	"_hook":  true, "_daemon": true,
 }
 
 // isBackground reports whether wisp runs for a hook or for Tab completion
@@ -129,8 +129,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = command.RunTitle(rest)
 	case "snapshot":
 		err = command.RunSnapshot(rest)
-	case "_watch-agent":
-		err = command.RunWatchAgent(rest)
 	case "pick":
 		err = command.RunPick(rest)
 	case "info":

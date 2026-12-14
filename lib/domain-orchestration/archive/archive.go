@@ -206,9 +206,10 @@ func snapshot(s steps) activity.Def {
 // nothing after it to finish. Its probe: no session tagged with the
 // task's id runs (session.IsRunning).
 //
-// It first checks that the task is still archived (steps.Archived): wisp
-// resume doesn't take the task's lock, so it may have brought the task
-// back since archive ran, and its session is then yours. That is a
+// It first checks that the task is still archived (steps.Archived): the
+// task may have come back since archive ran, outside the run's lock (a
+// session started in tmux by hand, or a store written by a build from
+// before wisp resume took the lock), and its session is then yours. That is a
 // conflict, and the run is undone, leaving the session running and every
 // terminal where it was.
 func stop(s steps) activity.Def {

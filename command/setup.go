@@ -320,17 +320,6 @@ func waitKey(keys string) byte {
 	}
 }
 
-// beginSetup records a run before the session is built, for wisp add and wisp
-// resume ("" when no setup is configured). It comes before the session's
-// windows so wait_for_setup windows find the run and wait for it.
-func beginSetup(st *sqlite.Store, repos repoconfig.Section, w *task.Worktree) (setupruns.ID, error) {
-	if len(repos.SetupFor(w.Repo)) == 0 {
-		return "", nil
-	}
-	id, _, err := beginSetupRun(st, w)
-	return id, err
-}
-
 // setupTarget is the worktree as the setup runs see it. Begin fills in
 // its number.
 func setupTarget(w *task.Worktree) *setupruns.Target {

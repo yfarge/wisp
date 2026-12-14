@@ -25,12 +25,15 @@ import (
 // a command whose config warnings were said already, by an earlier
 // request of the same command (wisp migrate's plan): they are logged.
 // Follow is a run of the command under way, which holds the task: the
-// caller follows it. FollowTaken is a command that follows such a run
+// caller follows it. Again is a Follow the plan's checks finished
+// themselves, a run cut short holding the task, whose Lines say so: the
+// caller follows it, then asks again. FollowTaken is a command that follows such a run
 // too when it meets it only as it starts its own, the task's holder.
 type plan struct {
 	Begin        run.Begin
 	Resume       run.ID
 	Follow       run.ID
+	Again        bool
 	FollowTaken  bool
 	Lines        []wire.Line
 	After        []wire.Line
@@ -63,7 +66,7 @@ type prepareFunc func(ctx context.Context, cfg compose.Config, cwd string) (plan
 // leaves it to wispd, unwatched: the last line says it goes on there. A
 // plan's run to Follow, or one under way it meets as it starts its own
 // (FollowTaken), is answered Following, saying so: the caller follows
-// that run, which it didn't start.
+// that run, which it didn't start; Again too, when the plan finished it.
 func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in any, rc *wire.RunCommand, prepare prepareFunc) {
 	begun := time.Now()
 	if err := json.NewDecoder(r.Body).Decode(in); err != nil {
@@ -123,12 +126,14 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		return
 	}
 	if following {
-		lines = append(lines, d.followLine(id))
+		if !p.Again {
+			lines = append(lines, d.followLine(id))
+		}
 		p.After, p.InOwnSession = nil, false
 	}
 	queued, waiting := d.waiting(id, name)
 	started := wire.Started{ID: string(id.Qid()), DisplayID: id.DisplayID(), Lines: append(lines, waiting...), After: p.After,
-		Attach: p.Attach, InOwnSession: p.InOwnSession, Queued: queued, Following: following}
+		Attach: p.Attach, InOwnSession: p.InOwnSession, Queued: queued, Following: following, Again: p.Again}
 	if p.InOwnSession {
 		started.Lines = append(started.Lines, lineOn("wisp: "+name+" goes on in wispd: wisp workflow show "+id.DisplayID(), false))
 	}

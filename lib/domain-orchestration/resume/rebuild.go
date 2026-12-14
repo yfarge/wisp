@@ -23,29 +23,35 @@ import (
 	"wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/report"
 	"wisp/lib/domain-status/status"
+	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
 
-// Config is what a rebuild reads of config.toml: each repo's setup, the
-// session's windows and the agents restore may start.
+// Config is what a resume reads of config.toml: where tasks' folders are
+// and their settings, each repo's setup, the session's windows and the
+// agents restore may start. wispd reads it for each request, and
+// converts it from its own.
 type Config struct {
+	Task    taskconfig.Section
 	Repo    repoconfig.Section
 	Session sessionconfig.Section
 	Agent   agentconfig.Section
 }
 
-// Deps are what Rebuild and the rest of this file work with: the store,
-// the config, wisp's path (Exe), which windows that wait for setup and
-// agents' lines run, and Logf, for bookkeeping that failed and doesn't
-// stop the rebuild. ListPanes and SetPaneTag are tmux's when nil; tests
-// stand in for them.
+// Deps are what Rebuild, the resume workflow and the rest of this
+// package work with: the store, the config, wisp's path (Exe), which
+// windows that wait for setup and agents' lines run, Logf, for
+// bookkeeping that failed and doesn't stop the rebuild, and Watch, which
+// watches each agent the resume resumed (agent.Starts; none when nil).
+// ListPanes and SetPaneTag are tmux's when nil; tests stand in for them.
 type Deps struct {
 	Store      *sqlite.Store
 	Config     Config
 	Exe        string
 	Logf       func(format string, args ...any)
+	Watch      agent.Watcher
 	ListPanes  func() ([]tmux.Pane, error)
 	SetPaneTag func(tmuxPane, id string) error
 }
@@ -171,6 +177,22 @@ func (d Deps) OpenSetupWindow(w *task.Worktree, id runs.ID) error {
 	return runs.OpenWindow(w.SessionName(), runs.WindowName(w.RepoName, w.InTask), w.Path, d.Exe, id, w.Address())
 }
 
+// beginSetup records a new setup run of m when its repo has a setup
+// (runs.Begin), "" when it has none. The new run starts with no status,
+// so the earlier runs' statuses go: a failed run's needs you would
+// otherwise stay behind it.
+func (d Deps) beginSetup(m *task.Worktree) (runs.ID, error) {
+	if len(d.Config.Repo.SetupFor(m.Repo)) == 0 {
+		return "", nil
+	}
+	id, err := runs.Begin(d.Store, &runs.Target{ID: m.ID, TaskID: m.TaskID.Qid(), Label: m.Qualified(), Path: m.Path})
+	if err != nil {
+		return "", err
+	}
+	d.logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(d.Store, id.Qid()))
+	return id, nil
+}
+
 // Records reads every resume record of the given sessions, marking gone
 // transcripts and the duplicates of a conversation.
 func (d Deps) Records(sessionIDs []string) map[string]*agent.Record {
@@ -244,17 +266,14 @@ func Rebuild(ctx context.Context, d Deps, members []*task.Worktree, snap *snapsh
 	w := members[0]
 	setups := map[*task.Worktree]runs.ID{}
 	for _, m := range members {
-		if runs.NeedsRerun(st, m.ID) && len(d.Config.Repo.SetupFor(m.Repo)) > 0 {
-			t := &runs.Target{ID: m.ID, TaskID: m.TaskID.Qid(), Label: m.Qualified(), Path: m.Path}
-			id, err := runs.Begin(st, t)
+		if runs.NeedsRerun(st, m.ID) {
+			id, err := d.beginSetup(m)
 			if err != nil {
 				return nil, err
 			}
-			// The new run starts with no status, so the earlier runs'
-			// statuses go: a failed run's needs you would otherwise stay
-			// behind it.
-			d.logErr("clearing the statuses of earlier setup runs", status.ClearEarlierRuns(st, id.Qid()))
-			setups[m] = id
+			if id != "" {
+				setups[m] = id
+			}
 		}
 	}
 	// Read after the setup runs begin: the first one gives the task its

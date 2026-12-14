@@ -159,7 +159,8 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		t.Errorf("PathRenameTask = %q", PathRenameTask)
 	}
 	for got, want := range map[string]string{PathMigrate: "/v1/migrate", PathMigrateUndo: "/v1/migrate/undo",
-		PathMigrateRun: "/v1/migrate/run", PathMigrateTrash: "/v1/migrate/trash"} {
+		PathMigrateRun: "/v1/migrate/run", PathMigrateTrash: "/v1/migrate/trash",
+		PathResumeTask: "/v1/tasks/resume", PathRestore: "/v1/restore"} {
 		if got != want {
 			t.Errorf("migrate path %q, want %q", got, want)
 		}

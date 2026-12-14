@@ -120,15 +120,6 @@ func TestInfoOfAnUnknownTaskIsNotFound(t *testing.T) {
 	codeErr(t, RunInfo([]string{"nosuch"}), errs.NotFound, "no task called nosuch")
 }
 
-func TestWatchAgentWithBadArgumentsIsQuiet(t *testing.T) {
-	isolatedState(t)
-	err := RunWatchAgent([]string{"only", "two"})
-	e, ok := err.(*errs.Error)
-	if !ok || e.Code != errs.Usage || !e.Quiet {
-		t.Errorf("error %v (%T), want a quiet usage error", err, err)
-	}
-}
-
 func TestSmallWritersRejectArgumentsWithAUsageError(t *testing.T) {
 	isolatedState(t)
 	usageErr(t, RunAbout(nil), `usage: wisp about [<task>] "<outcome>" | wisp about [<task>] --clear`)

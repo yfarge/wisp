@@ -47,6 +47,7 @@ type Deps struct {
 	Exe      string
 	Logf     func(format string, args ...any)
 	Capturer snapshot.Capturer
+	Watch    agent.Watcher // watches each agent a step resumed
 }
 
 // rebuilder is resume's Deps for d.
@@ -120,7 +121,7 @@ func (d Deps) steps() steps {
 			}
 			snap, _ := snapshot.Get(st, taskID.Qid())
 			starts, err := rebuild.Rebuild(ctx, rb, ms, snap, rb.Records([]string{string(taskID)}))
-			agent.Starts(ctx, starts, d.Exe, tmux.SendLine)
+			agent.Starts(ctx, starts, d.Exe, tmux.SendLine, d.Watch.For(ctx))
 			return err
 		},
 		// OpenRepoWindows opens a repo's windows in the task's session, the

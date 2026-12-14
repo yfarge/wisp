@@ -376,7 +376,14 @@ func Run(ctx context.Context, opts Options) (err error) {
 	// (F18), whether or not a test's StatusPass stands in for its pass.
 	chore := statusChore(opts, st, disp)
 	capturer := chore.Capturer()
-	host := compose.Host{Exe: process.Self(), Logf: opts.Logf, Capturer: capturer}
+	// The watches of the agents the runs resumed end with wispd, before
+	// the store closes: a restart forgets them.
+	var watches sync.WaitGroup
+	defer watches.Wait()
+	watchLife, endWatches := context.WithCancel(ctx)
+	defer endWatches() // first, then the wait above
+	host := compose.Host{Exe: process.Self(), Logf: opts.Logf, Capturer: capturer,
+		Watch: compose.Watcher(watchLife, &watches, st, process.Self(), opts.Logf)}
 	runs := runner.New(runner.Deps{
 		Store: st,
 		Workflows: func(cfg compose.Config) *run.Registry {
@@ -467,6 +474,8 @@ func Run(ctx context.Context, opts Options) (err error) {
 	stopServing()
 	<-served
 	background.Wait() // before the store closes
+	endWatches()
+	watches.Wait()
 	switch {
 	case err != nil:
 	case serveErr != nil:

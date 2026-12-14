@@ -416,8 +416,9 @@ func trashIt() activity.Def {
 // stopped, forced or not: a conflict when the task goes and its session,
 // the one tagged with its id, runs; or when it stays and a target's
 // windows are open in it. A run parked after stop, or cut short, may go
-// on after you brought them back by hand (wisp resume doesn't take the
-// task's lock): trashing the worktrees then would pull them from under
+// on after you brought them back by hand, outside the run's lock (in
+// tmux; wisp resume takes the lock, and is refused while the run holds
+// it): trashing the worktrees then would pull them from under
 // the agents, and what they write after would be purged. The conflict
 // undoes the run, and stop's undo leaves a session, or windows, running.
 func refuseRunningAgain(in Input) error {

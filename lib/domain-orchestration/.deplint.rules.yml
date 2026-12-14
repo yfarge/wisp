@@ -3,7 +3,7 @@ allow:
   archive: ['-']
   remove: [resume]
   rename: ['-']
-  restore: ['-']
+  restore: [resume]
   resume: ['-']
   migrate: [resume]
   prune: [archive, remove]

@@ -3,8 +3,6 @@ package migrate
 import (
 	"context"
 	"fmt"
-	"os"
-	"strings"
 
 	"wisp/lib/common/stdio"
 	"wisp/lib/domain-agent/agent"
@@ -73,13 +71,13 @@ func (d Deps) steps() steps {
 			if err != nil || len(members) == 0 || runningSession(members[0]) != "" {
 				return err
 			}
-			if gone := goneWorktrees(members); gone != "" {
+			if gone := resume.GoneWorktrees(members); gone != "" {
 				fmt.Fprintf(stdio.Stdout(ctx), "wisp: %s's session isn't started again: the worktree of %s is gone\n", members[0].SessionName(), gone)
 				return nil
 			}
 			snap, _ := snapshot.Get(st, taskID.Qid())
 			starts, err := resume.Rebuild(ctx, rb, members, snap, rb.Records([]string{string(taskID)}))
-			agent.Starts(ctx, starts, d.Exe, tmux.SendLine)
+			agent.Starts(ctx, starts, d.Exe, tmux.SendLine, d.Watch.For(ctx))
 			return err
 		},
 		// LinkConversations links Claude's folders for the task's
@@ -118,15 +116,6 @@ func (d Deps) steps() steps {
 
 // goneWorktrees names the task's worktrees whose folders are gone, ""
 // for none.
-func goneWorktrees(members []*task.Worktree) string {
-	var gone []string
-	for _, m := range members {
-		if _, err := os.Stat(m.Path); err != nil {
-			gone = append(gone, m.Qualified())
-		}
-	}
-	return strings.Join(gone, ", ")
-}
 
 // switchClients switches each of clients to the session name, as an
 // older wisp migrate's run of its own task asked (Input.Clients). One it

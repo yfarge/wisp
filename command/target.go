@@ -36,12 +36,9 @@ func lookupTarget(st *sqlite.Store, cfg taskconfig.Section, arg string) (target,
 }
 
 // refuseOldLayout is the gate for the commands that change things: a
-// record from the old layout gets only display and migrate.
+// record from the old layout is refused (task.Target.RefuseOldLayout).
 func refuseOldLayout(cfg taskconfig.Section, t target) error {
-	if t.OldLayout(cfg.TasksDir) {
-		return errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", t.Name())
-	}
-	return nil
+	return t.RefuseOldLayout(cfg.TasksDir)
 }
 
 // lookupChange is lookupTarget for a command that changes things: a record

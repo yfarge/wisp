@@ -47,6 +47,15 @@ func (t Target) OldLayout(tasksDir string) bool {
 	return false
 }
 
+// RefuseOldLayout is the conflict of a target in the old layout
+// (OldLayout), which only wisp migrate changes; nil for one that isn't.
+func (t Target) RefuseOldLayout(tasksDir string) error {
+	if t.OldLayout(tasksDir) {
+		return errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", t.Name())
+	}
+	return nil
+}
+
 // ErrNotInTask is Current's answer for a folder outside every task.
 var ErrNotInTask = errs.New(errs.NotFound, "you're not in a task; name one")
 
@@ -80,8 +89,8 @@ func ResolveChange(st *sqlite.Store, tasksDir, arg, cwd, session string) (Target
 	if err != nil {
 		return t, err
 	}
-	if t.OldLayout(tasksDir) {
-		return Target{}, errs.New(errs.Conflict, "%s is in the old layout: run wisp migrate first", t.Name())
+	if err := t.RefuseOldLayout(tasksDir); err != nil {
+		return Target{}, err
 	}
 	return t, nil
 }

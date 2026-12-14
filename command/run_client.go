@@ -140,8 +140,10 @@ func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-
 }
 
 // askToCancel posts the run's cancel. A conflict (it is past its point of
-// no return, or undoing already) says nothing: the run's engine says it on
-// its stream. A wispd that doesn't answer, as while it restarts, is asked
+// no return, or undoing already) says nothing when an engine runs the
+// run: it says it on the run's stream. A run past its pivot that no
+// process runs now, as one wispd released (interrupted), has no engine to
+// say it, so this says it finishes. A wispd that doesn't answer, as while it restarts, is asked
 // again every 200 ms until it does or ctx ends, so the Ctrl-C isn't lost:
 // the next wispd, resuming the run, cancels it. Any other failure is said
 // on stderr.
@@ -149,7 +151,12 @@ func askToCancel(ctx context.Context, c *client.Client, s wire.Started, stderr i
 	for {
 		err := fromWire(c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(s.ID, wire.RunCancel), runCommand(), nil))
 		switch {
-		case err == nil || ctx.Err() != nil || errs.CodeOf(err) == errs.Conflict:
+		case errs.CodeOf(err) == errs.Conflict:
+			if got, rerr := c.Run(ctx, readBudget, s.ID); rerr == nil && got.State == "interrupted" && !got.Undoing {
+				fmt.Fprintln(stderr, "wisp: past the point of no return; finishing")
+			}
+			return
+		case err == nil || ctx.Err() != nil:
 			return
 		case errors.Is(err, client.ErrUnavailable):
 			select {

@@ -1,7 +1,8 @@
-// Package restore will own the workflow behind wisp resume --all, which
-// rebuilds the sessions tmux lost. It has none until stage 7b (Decision
-// 17): restore only goes forward, and running it again picks up where it
-// stopped. It starts agents, which 7b changes, and in 7b it becomes what
-// the daemon does at login. Until then wisp's command does it, and shares
-// its steps with the workflows' Steps.
+// Package restore plans wisp resume --all, which brings back the
+// sessions tmux lost (PlanOf): the tasks whose session ran when the last
+// tmux server died and doesn't run now (Restorable), most recently active
+// first, and why each other one is skipped (SkipLine): its worktree is
+// gone, a parked or live run holds it, or it is in the old layout. It has
+// no workflow of its own: the command starts one resume run for each task
+// in the plan, so a Ctrl-C finishes the task in hand and stops.
 package restore

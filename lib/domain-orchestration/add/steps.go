@@ -55,6 +55,7 @@ type Deps struct {
 	Config Config
 	Exe    string
 	Logf   func(format string, args ...any)
+	Watch  agent.Watcher // watches each agent a step resumed
 }
 
 // rebuilder is resume's Deps for d.
@@ -223,7 +224,7 @@ func (d Deps) steps() steps {
 			if err != nil {
 				return true, err
 			}
-			agent.Starts(ctx, starts, d.Exe, tmux.SendLine)
+			agent.Starts(ctx, starts, d.Exe, tmux.SendLine, d.Watch.For(ctx))
 			return true, nil
 		},
 		// OpenSetupWindow opens a repo's setup window, running setupRun.

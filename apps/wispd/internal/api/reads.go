@@ -129,7 +129,11 @@ func (d Deps) run(w http.ResponseWriter, r *http.Request) {
 		d.watch(w, r, x.ID)
 		return
 	}
-	d.reply(w, runner.RunOf(x, run.Interrupted(x, d.Alive)), nil)
+	got := runner.RunOf(x, run.Interrupted(x, d.Alive))
+	if d.Runner != nil {
+		got.Result = d.Runner.Result(x)
+	}
+	d.reply(w, got, nil)
 }
 
 // watch streams the run id's updates (runner.Watch), newline-delimited

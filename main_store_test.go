@@ -21,14 +21,11 @@ import (
 // TestOnlyWispdOpensTheStore, and so does one on it that no longer opens
 // the store.
 var storeCallers = map[string]string{
-	"command.RunResume":           "7b.35",
-	"command.resumeAll":           "7b.35",
 	"command.RunSetup":            "7b.36",
 	"command.rerun":               "7b.36",
 	"command.runInWindow":         "7b.36",
 	"command.RunPrune":            "7b.37",
 	"command.RunSnapshot":         "7b.38",
-	"command.RunWatchAgent":       "7b.38",
 	"command.RunImport":           "7b.39",
 	"command.RunExplain":          "7b.39",
 	"command.linkEveryTaskSkills": "7b.39", // install-hooks

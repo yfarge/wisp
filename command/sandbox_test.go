@@ -210,7 +210,7 @@ func newSandbox(t *testing.T, config string) *sandbox {
 }
 
 // waitForDetached waits for the wisp processes a test left running
-// (_purge, _run, _watch-agent), which would write into
+// (_purge, _run), which would write into
 // the sandbox after it's gone. It never signals them: one still running
 // after a while fails the test, naming its pid. Tests run one at a time,
 // so every one running the binary is this test's. A wispd (wisp _daemon)
@@ -352,10 +352,11 @@ func (s *sandbox) wispdFailsToStart() {
 
 // forbidStoreFor is what a wisp command with args runs with besides the
 // sandbox's environment: WISP_FORBID_STORE=1 for the commands that run
-// through wispd (wisp add, remove, archive, rename and migrate) and those that ask it (wisp about, done and title), so every test of
+// through wispd (wisp add, remove, archive, rename, migrate and resume)
+// and those that ask it (wisp about, done and title), so every test of
 // one shows it never opened the store itself.
 func forbidStoreFor(args []string) []string {
-	if len(args) > 0 && slices.Contains([]string{"add", "remove", "archive", "rename", "migrate", "about", "done", "title"}, args[0]) {
+	if len(args) > 0 && slices.Contains([]string{"add", "remove", "archive", "rename", "migrate", "resume", "about", "done", "title"}, args[0]) {
 		return []string{"WISP_FORBID_STORE=1"}
 	}
 	return nil

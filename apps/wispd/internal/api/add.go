@@ -25,6 +25,8 @@ func (d Deps) taskRoutes() map[string]http.HandlerFunc {
 		http.MethodPost + " " + wire.PathRenameTask:   d.renameTask,
 		http.MethodPost + " " + wire.PathAboutTask:    d.aboutTask,
 		http.MethodPost + " " + wire.PathDoneTask:     d.doneTask,
+		http.MethodPost + " " + wire.PathResumeTask:   d.resumeTask,
+		http.MethodGet + " " + wire.PathRestore:       d.restorePlan,
 		http.MethodGet + " " + wire.PathMigrate:       d.migratePlan,
 		http.MethodPost + " " + wire.PathMigrateUndo:  d.migrateUndo,
 		http.MethodPost + " " + wire.PathMigrateRun:   d.migrateRun,
