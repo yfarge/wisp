@@ -16,6 +16,7 @@ type fakeClock struct {
 	now     time.Time
 	waiting []fakeTimer
 	made    int
+	hold    chan struct{} // while set, Now waits for it to close
 }
 
 type fakeTimer struct {
@@ -27,8 +28,29 @@ func newFakeClock(at time.Time) *fakeClock { return &fakeClock{now: at} }
 
 func (f *fakeClock) Now() time.Time {
 	f.mu.Lock()
+	hold := f.hold
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.now
+}
+
+// holdNow makes Now wait until the returned func is called, so a test
+// can keep Run busy.
+func (f *fakeClock) holdNow() (release func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	hold := make(chan struct{})
+	f.hold = hold
+	return func() {
+		f.mu.Lock()
+		f.hold = nil
+		f.mu.Unlock()
+		close(hold)
+	}
 }
 
 func (f *fakeClock) After(d time.Duration) <-chan time.Time {

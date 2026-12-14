@@ -24,8 +24,8 @@
 // stopping frame and closes its channel, and returns once every frame is
 // queued; a later Watch gets only that frame. When Run's ctx ends without
 // a Stop, Run sends the stopping frames itself ("wispd stopped"), then
-// returns once its read in flight has returned; a Stop after that does
-// nothing. Closing a watcher's channel never drops a frame already queued
+// returns once its read in flight has returned, sending and logging
+// nothing of that read; a Stop after that does nothing. Closing a watcher's channel never drops a frame already queued
 // in it, except when it fell behind. A watcher whose ctx ends leaves:
 // its channel closes and the others go on.
 package taskwatch

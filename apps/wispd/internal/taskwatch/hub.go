@@ -67,9 +67,12 @@ type Hub struct {
 	lastSeq uint64     // the seq the stopping frames carry
 }
 
+// watcher is one Watch. Until Run takes it from the inbox, only h.mu's
+// holder touches it; after, only Run's goroutine does.
 type watcher struct {
+	ctx     context.Context
 	out     chan wire.WatchFrame // Queue frames, and room for a last one
-	release func() bool          // stops the ctx's AfterFunc
+	release func() bool          // stops the ctx's AfterFunc; set by take
 	closed  bool
 }
 
@@ -129,13 +132,7 @@ func (h *Hub) Poke() {
 // called; then changes. It closes after a start-over or stopping frame,
 // or when ctx ends. It never blocks.
 func (h *Hub) Watch(ctx context.Context) <-chan wire.WatchFrame {
-	w := &watcher{out: make(chan wire.WatchFrame, h.o.Queue+1)}
-	w.release = context.AfterFunc(ctx, func() {
-		select {
-		case h.leaves <- w:
-		case <-h.over:
-		}
-	})
+	w := &watcher{ctx: ctx, out: make(chan wire.WatchFrame, h.o.Queue+1)}
 	h.mu.Lock()
 	if h.why != "" {
 		h.final(w, h.stopping(h.why, h.lastSeq))
@@ -251,7 +248,7 @@ type run struct {
 	active   []*watcher // had their snapshot; get changes
 
 	have bool   // last holds a read
-	last State  // the rows the active watchers have
+	last State  // the rows the active watchers have; kept while the hub lives (Decision 13)
 	seq  uint64 // change frames sent this epoch
 
 	reading   bool
@@ -269,11 +266,21 @@ func (r *run) watching() bool {
 }
 
 // take moves the watchers Watch queued into waiting, each asking for a
-// read at once (no Delay; still Gap after the last).
+// read at once (no Delay; still Gap after the last). Only now does a
+// watcher's ctx ending reach Run, so a watcher Run never took has no
+// goroutine waiting to leave, and Run's goroutine alone sets release.
 func (r *run) take() {
 	r.h.mu.Lock()
 	inbox := r.h.inbox
 	r.h.inbox = nil
+	for _, w := range inbox {
+		w.release = context.AfterFunc(w.ctx, func() {
+			select {
+			case r.h.leaves <- w:
+			case <-r.h.over:
+			}
+		})
+	}
 	r.h.mu.Unlock()
 	if len(inbox) == 0 {
 		return
@@ -335,6 +342,11 @@ func (r *run) begin() {
 // watchers whose read it was.
 func (r *run) finish(res readResult) {
 	r.reading = false
+	if r.ctx.Err() != nil {
+		// The read was cut short by the hub's own end: it sends and logs
+		// nothing, and end's stopping frames follow.
+		return
+	}
 	now := r.o.Clock.Now()
 	if d := now.Sub(r.lastStart); d > slowRead && (r.slowLogged.IsZero() || now.Sub(r.slowLogged) >= slowLogEvery) {
 		r.o.Logf("watch: reading the tasks took %v", d.Round(time.Millisecond))
@@ -347,6 +359,9 @@ func (r *run) finish(res readResult) {
 			r.o.Logf("watch: reading the tasks: %v", res.err)
 			r.errLogged = msg
 		}
+		// Decision 13: the last good rows stay, with the error. The hub
+		// keeps them for as long as it lives, so a new watcher whose
+		// first read fails gets them too.
 		st = r.last
 		st.Error = res.err.Error()
 	} else {
@@ -418,9 +433,6 @@ func (r *run) leave(w *watcher) {
 	if r.ctx.Err() != nil {
 		return
 	}
-	r.h.mu.Lock()
-	r.h.inbox = without(r.h.inbox, w)
-	r.h.mu.Unlock()
 	r.waiting = without(r.waiting, w)
 	r.inflight = without(r.inflight, w)
 	r.active = without(r.active, w)

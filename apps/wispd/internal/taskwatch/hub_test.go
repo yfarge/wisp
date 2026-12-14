@@ -49,6 +49,7 @@ func (r *reads) read(ctx context.Context) (State, error) {
 			select {
 			case <-gate:
 			case <-ctx.Done():
+				return State{}, ctx.Err() // as a real read cut short does
 			}
 		}
 	}
@@ -834,9 +835,145 @@ func TestPokeAndWatchBeforeRunNeverBlock(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go h.Run(ctx)
+	ran := make(chan struct{})
+	go func() {
+		h.Run(ctx)
+		close(ran)
+	}()
 	if f := next(t, w); f.Snapshot == nil {
 		t.Errorf("first frame = %+v, want a snapshot", f)
+	}
+	cancel()
+	select {
+	case <-ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run didn't return after its ctx ended")
+	}
+}
+
+func TestStopBeforeRunStopsTheWatchers(t *testing.T) {
+	clock := newFakeClock(t0)
+	rd := &reads{clock: clock, began: make(chan int, 10)}
+	h := New(Options{Epoch: "e1", Read: rd.read, Clock: clock, Delay: delay, Gap: gap, Queue: 64})
+	ctx, cancel := context.WithCancel(t.Context())
+	early := h.Watch(t.Context())
+	gone := h.Watch(ctx)
+	cancel() // a watcher whose ctx ends before Run starts
+
+	h.Stop("wispd restarts")
+
+	for i, w := range []<-chan wire.WatchFrame{early, gone} {
+		if f := queued(t, w); f.Stopping != "wispd restarts" || f.Seq != 0 || f.Epoch != "e1" {
+			t.Errorf("watcher %d's frame = %+v, want stopping: wispd restarts, seq 0", i+1, f)
+		}
+		closes(t, w)
+	}
+
+	runCtx, stop := context.WithCancel(t.Context())
+	ran := make(chan struct{})
+	go func() {
+		h.Run(runCtx)
+		close(ran)
+	}()
+	late := h.Watch(t.Context())
+	if f := next(t, late); f.Stopping != "wispd restarts" {
+		t.Errorf("a Watch after Stop got %+v, want stopping: wispd restarts", f)
+	}
+	closes(t, late)
+	h.Poke()
+	settle()
+	if n := rd.count(); n != 0 {
+		t.Errorf("%d reads after Stop, want 0", n)
+	}
+	stop()
+	select {
+	case <-ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run didn't return after its ctx ended")
+	}
+}
+
+func TestAWatchWhoseContextHasEndedCloses(t *testing.T) {
+	r := start(t)
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	var chans []<-chan wire.WatchFrame
+	for range 50 {
+		chans = append(chans, r.hub.Watch(ended))
+	}
+	for _, ch := range chans {
+		// It may get a snapshot before it closes, never anything else.
+		for f := range ch {
+			if f.Snapshot == nil {
+				t.Fatalf("frame = %+v, want at most a snapshot", f)
+			}
+		}
+	}
+
+	_, f := r.watchFresh(t.Context())
+	if f.Snapshot == nil {
+		t.Errorf("first frame = %+v, want a snapshot", f)
+	}
+}
+
+func TestAWatchRacingAStopNeverPanics(t *testing.T) {
+	r := start(t)
+	w, _ := r.watchFresh(t.Context())
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	var wg sync.WaitGroup
+	chans := make(chan (<-chan wire.WatchFrame), 200)
+	for range 100 {
+		wg.Go(func() { chans <- r.hub.Watch(ended) })
+		wg.Go(func() { chans <- r.hub.Watch(t.Context()) })
+	}
+	r.hub.Stop("wispd restarts")
+	wg.Wait()
+	close(chans)
+
+	for ch := range chans {
+		for f := range ch { // every one closes
+			if f.Change != nil || f.StartOver != "" {
+				t.Fatalf("frame = %+v, want only a snapshot or the stopping frame", f)
+			}
+		}
+	}
+	if f := next(t, w); f.Stopping != "wispd restarts" {
+		t.Errorf("frame = %+v, want stopping: wispd restarts", f)
+	}
+	closes(t, w)
+}
+
+func TestAReadCutShortByShutdownSendsNoError(t *testing.T) {
+	// Run's ctx ending and its read returning are both ready when Run
+	// next chooses; select picks either, so try enough times for both.
+	for i := range 20 {
+		r := start(t, func(o *Options) { o.Every = 0 })
+		r.reads.set(State{Tasks: []wire.Task{task("a", "")}})
+		w, _ := r.watchFresh(t.Context())
+		r.gate(false)
+		r.readAfterPoke() // in flight until the ctx ends
+
+		release := r.clock.holdNow()
+		r.poke() // Run waits in Now while handling it
+		r.cancel()
+		for deadline := time.Now().Add(5 * time.Second); len(r.hub.reads) == 0; {
+			if time.Now().After(deadline) {
+				t.Fatal("the read never returned")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		release()
+
+		if f := next(t, w); f.Stopping != "wispd stopped" {
+			t.Fatalf("try %d: frame = %+v, want stopping: wispd stopped", i, f)
+		}
+		closes(t, w)
+		<-r.ran
+		if got := r.logs.all(); len(got) != 0 {
+			t.Fatalf("try %d: logs = %q, want none", i, got)
+		}
 	}
 }
