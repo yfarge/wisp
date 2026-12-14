@@ -421,7 +421,11 @@ Starts from `origin/main` after `pick/split-families` merges (Question 5). Its c
 
 ---
 
-## Questions for the owner
+## Answers (2026-12-14)
+
+The owner answered 1 and 3: the timer reads every **2 s**, only while the picker watches; Decision 24's visible changes are **all accepted**, with the config error **above the list**. The rest were ruled on the owner's standing instruction to decide and note it, each as recommended: 2 (bursts at most four reads a second, 250 ms apart) yes; 4 (selection by task id) yes; 5 merge order 8-1, then `pick/split-families`, then 8-2; 6 the move to `apps/picker` is a later stage of its own; 7 the two carried `list`/`info` items go in a small PR after stage 8.
+
+## Questions for the owner (answered above)
 
 1. **How soon should a change wispd hears nothing of show?** (a session killed with tmux, a branch checked out, a deleted folder, setup's lock, a task turning dormant.) Today: within 1 s. Recommended: **2 s**, read only while the picker watches, which halves wispd's idle reads; 1 s keeps today's freshness at today's cost; 5 s would lean on the status chore alone.
 2. **Bursts: a read 100 ms after the first poke, at least 250 ms apart (at most four a second).** Recommended: **yes**. Under a storm of hooks that is up to four reads a second where the picker reads one today; in quiet times it is one every 2 s.
