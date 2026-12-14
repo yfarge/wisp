@@ -22,7 +22,7 @@ import (
 
 // Actions are what the picker does to the world. The real ones drive tmux
 // and run wisp; tests record the calls. The item they're given stays
-// valid after the next reload, which replaces the picker's items rather
+// valid after the next list, which replaces the picker's items rather
 // than changing them.
 type Actions interface {
 	// Start starts the item's session when it isn't running, resuming it
@@ -50,29 +50,52 @@ type Refusal string
 
 func (r Refusal) Error() string { return string(r) }
 
+// Feed is what the picker is told about the tasks.
+type Feed struct {
+	List    *List  // a new list; nil when this only says Problem or Restart
+	Problem string // replaces the bottom line's problem; "" clears it. A Restart-only Feed leaves it
+	Restart bool   // wispd runs another build: restart once nothing is in flight
+}
+
+// List is the tasks, as wispd's watch last gave them.
+type List struct {
+	Items  []view.Item // in Assemble's order
+	Config string      // why config.toml doesn't decode; "" when it does
+}
+
+// restartOnly reports whether f says nothing but Restart, so it leaves
+// the problem the picker shows.
+func (f Feed) restartOnly() bool { return f.Restart && f.List == nil && f.Problem == "" }
+
 // Options configure a picker.
 type Options struct {
 	// Serve keeps the picker running in the _wisp session: leaving switches
 	// the client back instead of quitting.
 	Serve   bool
 	Actions Actions
-	// Load reads the items, in Assemble's order (Decision 6).
-	Load func() ([]view.Item, error)
+	// Feed brings each list, and what's wrong while none comes. nil: the
+	// rows come only from SetItems (tests).
+	Feed <-chan Feed
 	// From is the session the picker was opened from (prefix + s records
 	// it), selected when the picker opens; nil or "" selects the first row.
 	From func() string
-	// Restart reports that a newer wisp is installed, or that wispd runs
-	// another build, checked on each reload.
+	// Restart reports that a newer wisp is on disk; checked each tick.
 	Restart func() bool
 	Now     func() time.Time
 }
 
 // Model is the picker.
 type Model struct {
-	opt   Options
-	items []view.Item // the picker's own copy of the last load
+	opt    Options
+	items  []view.Item // the picker's own copy of the last list
+	loaded bool        // a list came (or SetItems was called)
 
-	sel     string // the selected row: an item's session, or moreRow
+	// problem is what's wrong while wispd can't give a list, or why its
+	// last read failed; config why config.toml doesn't decode. Both come
+	// with the feed, and stay until it says otherwise.
+	problem, config string
+
+	sel     string // the selected row: an item's task id, or moreRow
 	showAll bool   // show items with no session and archived ones
 
 	filter, agentFilter  string
@@ -88,6 +111,8 @@ type Model struct {
 	toastAt              time.Time
 	w, h                 int
 	restart              bool
+	// restarting says a restart waits for the actions in flight.
+	restarting bool
 	// moves counts where you've asked to go (Enter, Esc, prefix + s), so
 	// a session that finishes starting after you've moved on doesn't pull
 	// you into it.
@@ -116,10 +141,14 @@ func (m *Model) Restart() bool { return m.restart }
 // wisp list (Decision 6).
 func (m *Model) SetItems(items []view.Item) {
 	m.items = slices.DeleteFunc(slices.Clone(items), func(it view.Item) bool { return len(it.Repos) == 0 })
+	m.loaded = true
 	m.fixSelection()
 }
 
-type reloadMsg struct{}
+// tickMsg redraws: ages and the toast's 4 s are drawn on the picker's
+// clock. Each also checks Options.Restart.
+type tickMsg struct{}
+
 type doneMsg struct {
 	text string
 	err  error
@@ -135,39 +164,83 @@ type startedMsg struct {
 	err   error
 }
 
-func reloadSoon() tea.Cmd {
-	return tea.Tick(time.Second, func(time.Time) tea.Msg { return reloadMsg{} })
+func tick() tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
+// Init starts the tick, and waits for the feed's first Feed.
 func (m *Model) Init() tea.Cmd {
-	if m.opt.Load != nil {
-		m.reload()
-		return reloadSoon()
-	}
-	return nil
+	return tea.Batch(tick(), m.wait())
 }
 
-func (m *Model) reload() {
-	if items, err := m.opt.Load(); err == nil {
-		m.SetItems(items)
-	} else {
-		m.say("reload: " + err.Error())
+// wait is the command that waits for the next Feed; nil with no feed.
+// Only Init and a handled Feed return it, so one waits at a time.
+func (m *Model) wait() tea.Cmd {
+	feed := m.opt.Feed
+	if feed == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		f, ok := <-feed
+		if !ok {
+			return nil
+		}
+		return f
 	}
 }
 
-// reset puts a serving picker back to a fresh list, as prefix + s opens it.
+// take applies a Feed: its list replaces the rows, keeping the selection,
+// and its problem the bottom line's; a Restart restarts once nothing is
+// in flight.
+func (m *Model) take(f Feed) tea.Cmd {
+	if f.List != nil {
+		m.SetItems(f.List.Items)
+		m.config = f.List.Config
+	}
+	if !f.restartOnly() {
+		m.problem = strings.ReplaceAll(strings.TrimSpace(f.Problem), "\n", "; ")
+	}
+	if f.Restart {
+		m.restarting = true
+	}
+	if quit := m.restartNow(); quit != nil {
+		return quit
+	}
+	return m.wait()
+}
+
+// restartNow quits so a newer wisp can replace the picker, when one waits
+// and nothing is in flight: the restart replaces this process, which
+// would cut off the wisp commands an action is running.
+func (m *Model) restartNow() tea.Cmd {
+	if !m.restarting || m.inFlight > 0 {
+		return nil
+	}
+	m.restart = true
+	return tea.Quit
+}
+
+// reset puts a serving picker back to a fresh list, as prefix + s opens
+// it, from the rows it has: it asks wispd nothing.
 func (m *Model) reset() {
 	m.moves++
 	m.sel, m.showAll = "", false
 	if m.opt.From != nil {
-		m.sel = m.opt.From() // kept if it's a row, else the first row
+		m.sel = m.idOf(m.opt.From()) // kept if it's a row, else the first row
 	}
 	m.filter, m.agentFilter, m.typing, m.typingAgents = "", "", false, false
 	m.inAgents, m.agentSel, m.help, m.confirm, m.creating, m.toast = false, 0, false, nil, nil, ""
-	if m.opt.Load != nil {
-		m.reload()
-	}
 	m.fixSelection()
+}
+
+// idOf is the task id of the item whose session is session; "" for none.
+func (m *Model) idOf(session string) string {
+	for _, it := range m.items {
+		if session != "" && it.Session == session {
+			return it.ID
+		}
+	}
+	return ""
 }
 
 // say shows a message for a few seconds, on one line: errors joined by
@@ -190,7 +263,7 @@ func (r row) id() string {
 		return moreRow
 	}
 	if r.it != nil {
-		return r.it.Session
+		return r.it.ID
 	}
 	return ""
 }
@@ -288,8 +361,8 @@ func (m *Model) rows() []row {
 	return rows
 }
 
-// selIndex finds the selected row by identity, so the cursor follows the
-// worktree when rows reorder.
+// selIndex finds the selected row by its task id, so the cursor follows
+// the task when rows reorder, or it is renamed.
 func (m *Model) selIndex(rows []row) int {
 	first := -1
 	for i, r := range rows {
@@ -386,15 +459,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
-	case reloadMsg:
-		// The restart replaces this process, which would cut off the wisp
-		// commands an action is running, so it waits until there are none.
-		if m.inFlight == 0 && m.opt.Restart != nil && m.opt.Restart() {
-			m.restart = true
-			return m, tea.Quit
+	case Feed:
+		return m, m.take(msg)
+	case tickMsg:
+		if m.opt.Restart != nil && m.opt.Restart() {
+			m.restarting = true
 		}
-		m.reload()
-		return m, reloadSoon()
+		if quit := m.restartNow(); quit != nil {
+			return m, quit
+		}
+		return m, tick()
 	case doneMsg:
 		m.inFlight--
 		if msg.err != nil {
@@ -405,9 +479,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.quit {
 			return m, tea.Quit
 		}
-		if m.opt.Load != nil {
-			m.reload()
-		}
+		return m, m.restartNow()
 	case startedMsg:
 		m.inFlight--
 		switch {
@@ -418,9 +490,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		default:
 			return m, m.switchCmd(msg.it, msg.pane)
 		}
-		if m.opt.Load != nil {
-			m.reload()
-		}
+		return m, m.restartNow()
 	case tea.KeyMsg:
 		// A paste comes as one event holding all its text: with bracketed
 		// paste it's marked, and its name is "[text]"; without, it's a
@@ -768,7 +838,7 @@ func (m *Model) nextWaiting() {
 		m.say("nothing is waiting on you")
 		return
 	}
-	m.sel, m.inAgents, m.agentSel = best.Session, false, 0
+	m.sel, m.inAgents, m.agentSel = best.ID, false, 0
 }
 
 // ago is a short age: now, 5m, 3h, 2d.

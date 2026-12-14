@@ -377,3 +377,41 @@ func TestTheRunRowKeepsItsCommandBeforeALongReason(t *testing.T) {
 		t.Errorf("the run row lacks its command, then the reason on one line:\n%s", frame)
 	}
 }
+
+// A config.toml wispd couldn't reload shows on the list's first line, in
+// doctor's words, cut to the list's width, above the filter line; the rows
+// below it keep the cursor in view. A list whose config decodes removes it.
+func TestAConfigErrorShowsAboveTheList(t *testing.T) {
+	const want = "config.toml: line 3: bad (wispd's chores keep the previous one; commands fail until it's fixed)"
+	m, _, _ := feedModel(t, Options{})
+	m.Update(Feed{List: &List{Items: sample(), Config: "line 3: bad"}})
+	if first := strings.TrimSpace(strings.Split(ansi.Strip(m.viewList(200, 20)), "\n")[0]); first != want {
+		t.Errorf("a wide list's first line is %q, want %q", first, want)
+	}
+	lines := listText(m)
+	if !strings.HasPrefix(strings.TrimSpace(lines[0]), "config.toml: line 3: bad") || !strings.HasSuffix(lines[0], "…") {
+		t.Errorf("the list's first line is %q, want the config's error cut to the list's width", lines[0])
+	}
+	if w := ansi.StringWidth(lines[0]); w > m.listWidth() {
+		t.Errorf("the config line is %d wide, wider than the list's %d", w, m.listWidth())
+	}
+
+	press(m, "/", "f", "i", "n", "enter")
+	lines = listText(m)
+	if !strings.HasPrefix(strings.TrimSpace(lines[0]), "config.toml:") || strings.TrimSpace(lines[1]) != "/ fin" {
+		t.Errorf("with a filter, the list starts %q, want the config line, then the filter's", lines[:2])
+	}
+
+	press(m, "esc")
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 8})
+	press(m, ".", "G") // the last task, under the hidden ones
+	if name := m.Selected().Name; !strings.Contains(strings.Join(listText(m), "\n"), name) {
+		t.Errorf("on a short screen the selected %s is out of view:\n%s", name, strings.Join(listText(m), "\n"))
+	}
+
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.Update(Feed{List: &List{Items: sample()}})
+	if text := strings.Join(listText(m), "\n"); strings.Contains(text, "config.toml") {
+		t.Errorf("a list whose config decodes still shows the config line:\n%s", text)
+	}
+}

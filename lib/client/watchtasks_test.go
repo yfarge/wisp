@@ -147,6 +147,18 @@ func TestWatchTasksStartsOverOnAGap(t *testing.T) {
 	}
 }
 
+// A frame that doesn't decode is ErrStartOver, which is ErrUnavailable:
+// the caller watches again from a new snapshot.
+func TestWatchTasksStartsOverOnAGarbledFrame(t *testing.T) {
+	got, err := watchTasks(t, context.Background(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		frames("b1", snapshot("e1", 0, taskA))(w, r)
+		_, _ = w.Write([]byte("{\"epoch\":\njunk\n"))
+	}))
+	if !errors.Is(err, client.ErrStartOver) || !errors.Is(err, client.ErrUnavailable) || len(got) != 1 {
+		t.Errorf("a garbled frame: WatchTasks = %v after %d lists, want ErrStartOver after 1", err, len(got))
+	}
+}
+
 // A start-over frame is ErrStartOver, and a stopping frame a
 // *StoppingError with wispd's why; both are ErrUnavailable.
 func TestWatchTasksEndsOnStartOverAndStopping(t *testing.T) {

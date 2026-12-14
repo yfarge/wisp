@@ -96,7 +96,8 @@ func (m *Model) viewList(lw, h int) string {
 	if m.filter != "" && !m.typing {
 		lines = append(lines, " "+accent.Render("/ "+m.filter), "")
 	}
-	if len(rows) == 0 {
+	// Before the first list there is nothing to say (Decision 20).
+	if len(rows) == 0 && m.loaded {
 		msg := "No tasks yet. c creates one."
 		if m.filter != "" {
 			msg = "Nothing matches \"" + m.filter + "\"."
@@ -168,6 +169,12 @@ func (m *Model) viewList(lw, h int) string {
 		if second != "" {
 			lines = append(lines, second)
 		}
+	}
+	if m.config != "" && h > 0 {
+		// A config.toml wispd couldn't reload: doctor's words, above the
+		// filter line, taking a line from the rows.
+		text := "config.toml: " + oneLine(m.config) + " (wispd's chores keep the previous one; commands fail until it's fixed)"
+		return lipgloss.NewStyle().Width(lw).Render(warn.Render(trunc(" "+text, lw)) + "\n" + crop(lines, cursor, h-1))
 	}
 	return lipgloss.NewStyle().Width(lw).Render(crop(lines, cursor, h))
 }
@@ -355,6 +362,8 @@ func (m *Model) bottomLine() string {
 		return trunc(dim.Render(" filter tasks: ")+m.filter+"█", m.w)
 	case m.toast != "" && m.opt.Now().Sub(m.toastAt) < 4*time.Second:
 		return trunc(" "+bold.Render(m.toast), m.w)
+	case m.problem != "":
+		return trunc(" "+warn.Render(m.problem), m.w)
 	}
 
 	var keys []string
