@@ -98,8 +98,11 @@
 // then gets its workflow's Completed. GET /v1/runs/{id}?watch streams a
 // run's updates as newline-delimited JSON (wire.RunUpdate): for a run
 // executing here, every line and state since its execution began, then
-// each new one, then its end; for one that has ended or is parked, its
-// state and its end at once; for one running elsewhere or with no owner,
+// each new one, then its end; for one whose execution here ended in the
+// last 60 s (runner.Deps.KeepEnded), the same, kept, so a client that
+// posts a start and then opens the watch sees every line of a quick run;
+// for one that has ended or is parked otherwise, its state and its end
+// at once; for one running elsewhere or with no owner,
 // its state as it changes, polled every 250 ms. A line goes to the
 // watchers once it ends, at a \n or a \r (a line ended at a \r alone is
 // marked Redraw, once the next byte shows it), and an execution keeps its last
@@ -112,8 +115,8 @@
 // has released gets no update until wispd stops serving, which cuts it
 // short: the watcher reads the run again from the next wispd. Its
 // headers go at once, so the watcher doesn't wait for them in vain. A
-// run's lines go only to its watchers, and are kept no longer than its
-// execution: wispd's log has a line for each run it resumes, leaves or
+// run's lines go only to its watchers, and are kept no longer than 60 s
+// after its execution ends (none for a run released to restart): wispd's log has a line for each run it resumes, leaves or
 // stops to restart, never a run's own lines, and wisp workflow show reads
 // each activity's state and error from the store.
 //

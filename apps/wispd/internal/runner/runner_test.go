@@ -297,9 +297,14 @@ func TestWatchStreamsLinesThenTheEnd(t *testing.T) {
 	}
 }
 
-// A watch of a run that has ended answers its state and end at once.
+// keepNone keeps no ended execution's lines (KeepEnded): a late watch
+// reads the run from the store.
+func keepNone(d *runner.Deps) { d.KeepEnded = time.Nanosecond }
+
+// A watch of a run that has ended, once its lines are no longer kept,
+// answers its state and end at once.
 func TestWatchOfAnEndedRun(t *testing.T) {
-	g := newRig(t, testSteps(t, newGates(), nil))
+	g := newRig(t, testSteps(t, newGates(), nil), keepNone)
 	id := g.start(begin(1))
 	all(t, g.watch(id))
 
@@ -464,8 +469,8 @@ func TestWatchOfARunAnotherProcessRuns(t *testing.T) {
 	}
 }
 
-// A parked run waits for you: its watch answers its state and the park,
-// and closes.
+// A parked run waits for you: its watch, once its lines are no longer
+// kept, answers its state and the park, and closes.
 func TestWatchOfAParkedRun(t *testing.T) {
 	w := testSteps(t, newGates(), func(_ context.Context, c activity.Call) error {
 		var a stepArgs
@@ -475,7 +480,7 @@ func TestWatchOfAParkedRun(t *testing.T) {
 		}
 		return nil
 	})
-	g := newRig(t, w)
+	g := newRig(t, w, keepNone)
 	b := begin(1)
 	b.Plan = run.Plan{Pivot: "one", Steps: []run.Step{{Name: "one", Args: stepArgs{Gate: "1:one"}}, {Name: "two", Args: stepArgs{Gate: "1:two"}}}}
 	id := g.start(b)
@@ -621,5 +626,23 @@ func TestTheLogSaysTheNextWispdFinishesAReleasedRun(t *testing.T) {
 	want := "wispd: run " + id.DisplayID() + " stopped: released as wispd stopped; the next wispd finishes the run\n"
 	if !strings.Contains(g.logged.String(), want) {
 		t.Errorf("the log is %q, want %q", g.logged.String(), want)
+	}
+}
+
+// A watch that comes only after the run ended, as a client's that posted
+// the start of a quick run and then opened the watch, gets every line the
+// run wrote, on its stream, then its end, as one there from the start.
+func TestAWatchAfterTheRunEndedGetsItsLinesAndEnd(t *testing.T) {
+	g := newRig(t, testSteps(t, newGates(), nil))
+	id := g.start(begin(1))
+	for g.r.Runs(id) {
+		time.Sleep(time.Millisecond)
+	}
+	us := all(t, g.watch(id))
+	if want := []string{"err: wisp: at 1:one", "out: did 1:one", "err: wisp: at 1:two", "out: did 1:two"}; !slices.Equal(lines(us), want) {
+		t.Errorf("lines = %q, want %q", lines(us), want)
+	}
+	if e := end(t, us); e.Error != nil {
+		t.Errorf("end = %+v, want completed", e.Error)
 	}
 }

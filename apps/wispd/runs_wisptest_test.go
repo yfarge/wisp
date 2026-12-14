@@ -75,9 +75,21 @@ func watchRun(t *testing.T, p client.Paths, id string) ([]string, *wire.End) {
 	return lines, end
 }
 
+// endedRun waits until the run id has ended, read through GET
+// /v1/runs/{id}.
+func endedRun(t *testing.T, p client.Paths, id string) {
+	t.Helper()
+	eventually(t, "the run to end", func() bool {
+		var got wire.Run
+		err := client.New(p.Socket).Do(context.Background(), client.CommandBudget, http.MethodGet, wire.PathRun+id, nil, &got)
+		return err == nil && (got.State == string(run.Completed) || got.State == string(run.Failed) || got.State == string(run.Cancelled))
+	})
+}
+
 // A test run started through wispd runs there as its caller, with the
 // client's environment, and its watch gives each step's lines on their
-// streams, then its end.
+// streams, then its end: even a watch that comes only once the run has
+// ended, as a client's may after a quick run.
 func TestATestRunRunsInWispdWithTheClientsEnvironment(t *testing.T) {
 	p := clienttest.Paths(t)
 	start(t, options(t, p))
@@ -86,6 +98,7 @@ func TestATestRunRunsInWispdWithTheClientsEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endedRun(t, p, id)
 	lines, end := watchRun(t, p, id)
 	if end == nil || end.Error != nil {
 		t.Fatalf("end = %+v, want completed; lines %q", end, lines)

@@ -65,6 +65,11 @@ type Deps struct {
 	Wake      func()                                                // wakes the event dispatcher; default none
 	Logf      func(format string, args ...any)                      // wispd's log; default none
 	PollEvery time.Duration                                         // a watch's poll of a run another process runs; default 250ms
+	// KeepEnded is how long a run's lines and end are kept once its
+	// execution here ends, for a watch that comes late: a client posts a
+	// start, then opens the watch, and a quick run may end between.
+	// Default keepEnded, 60 s.
+	KeepEnded time.Duration
 	// Config is the config a run wispd resumes on its own runs under
 	// (ResumeUnfinished): config.toml as it reads now. nil is the defaults.
 	Config func() (compose.Config, error)
@@ -93,6 +98,9 @@ type Runner struct {
 	// of it that executes; inLine counts its runs executing or queued.
 	turns  map[string]chan struct{}
 	inLine map[string]int
+	// ended holds, for KeepEnded, each execution here that ended with an
+	// end: its broadcast, closed, for a watch that comes late.
+	ended map[run.ID]endedExecution
 }
 
 // execution is a run this wispd executes.
@@ -213,11 +221,14 @@ func New(d Deps) *Runner {
 	if d.PollEvery == 0 {
 		d.PollEvery = 250 * time.Millisecond
 	}
+	if d.KeepEnded == 0 {
+		d.KeepEnded = keepEnded
+	}
 	if d.Scope == nil {
 		d.Scope = scopeOf(d.Logf)
 	}
 	return &Runner{d: d, ctx: context.Background(), live: map[run.ID]*execution{},
-		turns: map[string]chan struct{}{}, inLine: map[string]int{}}
+		turns: map[string]chan struct{}{}, inLine: map[string]int{}, ended: map[run.ID]endedExecution{}}
 }
 
 // scopeOf is a run's caller's scope, worked out again: an agent's task
@@ -417,6 +428,7 @@ func (r *Runner) resume(got run.Run, reg *run.Registry) *execution {
 // another executes or waits. r.mu is held.
 func (r *Runner) begin(e *run.Engine, w run.Workflow, x *execution, id run.ID, env []string, do func() (run.Run, error)) {
 	r.live[id] = x
+	delete(r.ended, id) // the run goes on: its last end here is over
 	if w.OneAtATime {
 		x.queued.Store(r.inLine[w.Name] > 0)
 		r.inLine[w.Name]++
@@ -484,9 +496,13 @@ func (r *Runner) committed(x *execution, id run.ID) {
 // before its end goes, so the next run a watcher starts at that end
 // doesn't wait.
 func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID, env []string, do func() (run.Run, error)) {
+	ended := false // its end went to its watchers
 	defer func() {
 		r.mu.Lock()
 		delete(r.live, id)
+		if ended {
+			r.keep(id, x)
+		}
 		r.mu.Unlock()
 		close(x.done)
 	}()
@@ -528,6 +544,7 @@ func (r *Runner) execute(e *run.Engine, w run.Workflow, x *execution, id run.ID,
 	}
 	leave()
 	x.b.add(wire.RunUpdate{End: endOf(err)})
+	ended = true
 }
 
 // unstrand releases the run id when do stopped on err with the run still
@@ -670,7 +687,10 @@ func endOf(err error) *wire.End {
 // Watch streams a run's updates. Of a run this wispd executes: its
 // updates since its execution began (the last maxKept, 10000), then each
 // new one, then its end; a line goes once it ends, at a \n or a \r. Of
-// one that has ended or is parked: its state and its end (a parked run's
+// one whose execution here ended with an end within KeepEnded: the same,
+// kept, so a watch that comes late, as a client's after it posted the
+// start of a quick run, misses no line. Of one that has ended or is
+// parked otherwise: its state and its end (a parked run's
 // is the park's error). Of one running or undoing elsewhere, or with no
 // owner: its state, then each change, polled, until it ends here or
 // there. The channel closes after the end, when ctx ends, or with no end
@@ -681,6 +701,11 @@ func endOf(err error) *wire.End {
 func (r *Runner) Watch(ctx context.Context, id run.ID) (<-chan wire.RunUpdate, error) {
 	if x := r.executing(id); x != nil {
 		return x.b.watch(ctx), nil
+	}
+	// Checked after executing: an execution that ends moves from live to
+	// ended in one step.
+	if b := r.endedHere(id); b != nil {
+		return b.watch(ctx), nil
 	}
 	got, err := run.Get(r.d.Store.DB, id)
 	if err != nil {
@@ -712,6 +737,60 @@ func (r *Runner) executing(id run.ID) *execution {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.live[id]
+}
+
+// keepEnded is KeepEnded's default.
+const keepEnded = 60 * time.Second
+
+// maxEnded bounds how many ended executions are kept at once; past it the
+// oldest goes first.
+const maxEnded = 64
+
+// endedExecution is an execution that ended here, kept for a late watch.
+type endedExecution struct {
+	b  *broadcast
+	at time.Time
+}
+
+// keep keeps x, an execution of the run id that ended with an end, for
+// KeepEnded, dropping what has been kept longer, and the oldest past
+// maxEnded. A run released, or taken over, has no end here and isn't
+// kept. r.mu is held.
+func (r *Runner) keep(id run.ID, x *execution) {
+	now := r.d.Now()
+	r.pruneEnded(now)
+	for len(r.ended) >= maxEnded {
+		var oldest run.ID
+		for k, e := range r.ended {
+			if oldest == "" || e.at.Before(r.ended[oldest].at) {
+				oldest = k
+			}
+		}
+		delete(r.ended, oldest)
+	}
+	r.ended[id] = endedExecution{b: x.b, at: now}
+}
+
+// pruneEnded drops each ended execution kept for KeepEnded or longer.
+// r.mu is held.
+func (r *Runner) pruneEnded(now time.Time) {
+	for id, e := range r.ended {
+		if now.Sub(e.at) >= r.d.KeepEnded {
+			delete(r.ended, id)
+		}
+	}
+}
+
+// endedHere is the broadcast of the run id's execution here that ended
+// within KeepEnded, or nil.
+func (r *Runner) endedHere(id run.ID) *broadcast {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneEnded(r.d.Now())
+	if e, ok := r.ended[id]; ok {
+		return e.b
+	}
+	return nil
 }
 
 // poll gives got's state, then each change, until it ends or parks, or
