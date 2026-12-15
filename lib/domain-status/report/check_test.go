@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-agent/agent"
-	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
@@ -89,7 +89,7 @@ func TestTheChecksConversationDoesntMakeALaterResumeStale(t *testing.T) {
 	Check{
 		Panes:  []tmux.Pane{feat1},
 		Agents: []claude.Agent{claudeB}, AgentsOK: true, ReadAt: t0.Add(2 * time.Second),
-		Procs: []snapshot.Proc{{PID: 500, PPID: 100}}, // no command line: the check records no resume
+		Procs: []proc.Proc{{PID: 500, PPID: 100}}, // no command line: the check records no resume
 	}.Run(st, time.Now())
 
 	applyHook(t, st, Hook{Event: "SessionStart", Input: claude.Input{Source: "resume", SessionID: "B"}, At: t0.Add(3 * time.Second),
@@ -122,7 +122,7 @@ func TestTheCheckTagsAnUntaggedPaneItCorrects(t *testing.T) {
 	Check{
 		Panes:  []tmux.Pane{untagged},
 		Agents: []claude.Agent{waiting}, AgentsOK: true, ReadAt: time.Now(),
-		Procs: []snapshot.Proc{{PID: 500, PPID: 100}},
+		Procs: []proc.Proc{{PID: 500, PPID: 100}},
 		Tag: func(tmuxPane, id string) (string, error) {
 			claimed = append(claimed, tmuxPane)
 			return string(featPane), nil
@@ -158,7 +158,7 @@ func TestTheCheckStartsNoAgentAfterAQuitItDidntSee(t *testing.T) {
 			Check{
 				Panes:  []tmux.Pane{feat1},
 				Agents: []claude.Agent{c.a}, AgentsOK: true, ReadAt: t0.Add(2 * time.Second),
-				Procs: []snapshot.Proc{{PID: 500, PPID: 100}},
+				Procs: []proc.Proc{{PID: 500, PPID: 100}},
 			}.Run(st, time.Now())
 			if got := open(t, st); got != "" {
 				t.Errorf("%%1's agent = %s, want none: Claude quit after it was listed", got)
@@ -175,13 +175,13 @@ func TestTheCheckStartsNoAgentAfterAQuitItDidntSee(t *testing.T) {
 func TestAnEmptyAgentsListWithAClaudeInAPaneClearsNothing(t *testing.T) {
 	for _, c := range []struct {
 		name    string
-		procs   []snapshot.Proc
+		procs   []proc.Proc
 		cleared bool
 	}{
-		{"a Claude still in a pane", []snapshot.Proc{{PID: 500, PPID: 100, Args: "claude --resume A"}}, false},
-		{"a Claude after an interpreter", []snapshot.Proc{{PID: 500, PPID: 100, Args: "node /usr/local/bin/claude"}}, false},
-		{"no Claude process", []snapshot.Proc{{PID: 500, PPID: 100, Args: "vim a.go"}}, true},
-		{"a Claude outside wisp's panes", []snapshot.Proc{{PID: 500, PPID: 42, Args: "claude"}}, true},
+		{"a Claude still in a pane", []proc.Proc{{PID: 500, PPID: 100, Args: "claude --resume A"}}, false},
+		{"a Claude after an interpreter", []proc.Proc{{PID: 500, PPID: 100, Args: "node /usr/local/bin/claude"}}, false},
+		{"no Claude process", []proc.Proc{{PID: 500, PPID: 100, Args: "vim a.go"}}, true},
+		{"a Claude outside wisp's panes", []proc.Proc{{PID: 500, PPID: 42, Args: "claude"}}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st := newStore(t)

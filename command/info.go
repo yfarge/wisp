@@ -9,10 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
-	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-status/status"
+	"wisp/lib/wire"
 )
 
 const infoUsage = "usage: wisp info [<task>[/<repo>]]"
@@ -39,9 +40,9 @@ func RunInfo(args []string) error {
 	if len(args) == 1 {
 		name = args[0]
 	}
-	got, err := c.Task(ctx, readBudget, name)
+	got, err := c.Task(ctx, client.ReadBudget, name)
 	if err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	printInfo(os.Stdout, itemOf(got.Task), got.Worktree)
 	return nil
@@ -113,7 +114,7 @@ func printInfo(out io.Writer, it view.Item, only string) {
 			row("state", "worktree missing")
 		}
 		row("setup", setupLine(r.Setup))
-		if r.Setup.State != setupruns.NotRun.String() {
+		if r.Setup.State != wire.SetupNotRun {
 			row("setup log", r.Setup.Log)
 		}
 	}
@@ -148,13 +149,13 @@ func setupLine(s view.SetupRow) string {
 	ended := s.FinishedAt.Local().Format("Jan 2 15:04")
 	var line string
 	switch s.State {
-	case setupruns.NotRun.String():
+	case wire.SetupNotRun:
 		return "never run by wisp"
-	case setupruns.Running.String():
+	case wire.SetupRunning:
 		line = "running since " + started
-	case setupruns.Died.String():
+	case wire.SetupDied:
 		line = "ended without finishing (started " + started + ")"
-	case setupruns.Succeeded.String():
+	case wire.SetupSucceeded:
 		line = fmt.Sprintf("ok in %s, %s", took, ended)
 	default:
 		line = fmt.Sprintf("failed (exit %d) after %s, %s", s.ExitCode, took, ended)

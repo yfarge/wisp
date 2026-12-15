@@ -204,11 +204,11 @@ func TestEveryCommandHasAClass(t *testing.T) {
 			t.Errorf("wisp %s has no class in commandClass: read, scoped, user only or open", name)
 			continue
 		}
-		checks := run != "" && reaches(graph, run, "refuseAgent", "policycheck.Check", "policycheck.CheckActor")
+		checks := run != "" && reaches(graph, run, "policycheck.Check", "policycheck.CheckActor")
 		switch class {
 		case scoped, userOnly:
 			if !checks {
-				t.Errorf("wisp %s is %s, but %s never asks the policy (refuseAgent, policycheck.Check or policycheck.CheckActor)", name, class, run)
+				t.Errorf("wisp %s is %s, but %s never asks the policy (policycheck.Check or policycheck.CheckActor)", name, class, run)
 			}
 		case scopedInWispd:
 			if checks || !reaches(graph, run, "daemon") {

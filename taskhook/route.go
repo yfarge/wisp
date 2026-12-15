@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"wisp/lib/gateway/claude"
 )
 
 // Runner runs one hook command in dir with stdin, within timeout, with
@@ -29,10 +31,6 @@ type Block struct{ Repo, Hook, Target string }
 // Code's default for command hooks.
 const DefaultTimeout = 600 * time.Second
 
-// SettingsFile is where a worktree keeps its Claude Code settings. It is
-// permissions.SettingsFile, pinned equal by a test in command.
-const SettingsFile = ".claude/settings.json"
-
 // Answer is what was decided of one call before it is run: each repo the
 // call is about, in order (wispd's answer to the router).
 type Answer struct {
@@ -51,22 +49,8 @@ type Repo struct {
 	Decision, Rule string
 }
 
-// hookSpec is one hook of a repo's, as its settings write it.
-type hookSpec struct {
-	Type      string   `json:"type"`
-	Command   string   `json:"command"`
-	Args      []string `json:"args"` // present: the exec form, no shell
-	Timeout   float64  `json:"timeout"`
-	OnFailure string   `json:"onFailure"` // "block": a failure blocks the call
-}
-
-// HookSpec is hookSpec, by a name a test in command can reach: it pins
-// the shape to permissions.HookSpec, by which wispd reads a settings
-// file's hooks and refuses one whose hooks don't fit.
-type HookSpec = hookSpec
-
-// name is how a hook is named in a block's record: its command line.
-func (h hookSpec) name() string {
+// hookName is how a hook is named in a block's record: its command line.
+func hookName(h claude.HookSpec) string {
 	if h.Type != "command" && h.Type != "" {
 		return h.Type + " hook"
 	}
@@ -98,7 +82,7 @@ func Run(event string, a Answer, input []byte, run Runner) Result {
 	for _, repo := range a.Repos {
 		hooks, err := repo.hooks()
 		if err != nil {
-			c.block(repo.Name, SettingsFile, what, err.Error())
+			c.block(repo.Name, claude.SettingsFile, what, err.Error())
 			if pre {
 				return c.result(event)
 			}
@@ -107,7 +91,7 @@ func Run(event string, a Answer, input []byte, run Runner) Result {
 		for _, h := range hooks {
 			if h.Type != "command" && h.Type != "" {
 				// Its check can't be made here, so the call can't pass it.
-				c.block(repo.Name, h.name(), what, fmt.Sprintf("wisp can't run its %s hook, so it can't check this call; "+
+				c.block(repo.Name, hookName(h), what, fmt.Sprintf("wisp can't run its %s hook, so it can't check this call; "+
 					"move the hook to a command hook or to the task's settings", h.Type))
 				c.log = append(c.log, fmt.Sprintf("%s: can't run its %s hook (%s on %s); blocked the call", repo.Name, h.Type, event, tool))
 				if pre {
@@ -145,16 +129,16 @@ func Run(event string, a Answer, input []byte, run Runner) Result {
 
 // hooks reads the repo's hooks, or says why it can't be checked: its
 // settings couldn't be read, or its hooks as given can't be.
-func (r Repo) hooks() ([]hookSpec, error) {
+func (r Repo) hooks() ([]claude.HookSpec, error) {
 	if r.Error != "" {
-		return nil, fmt.Errorf("can't read %s: %s", SettingsFile, r.Error)
+		return nil, fmt.Errorf("can't read %s: %s", claude.SettingsFile, r.Error)
 	}
-	var hooks []hookSpec
+	var hooks []claude.HookSpec
 	if len(bytes.TrimSpace(r.Hooks)) == 0 {
 		return nil, nil
 	}
 	if err := json.Unmarshal(r.Hooks, &hooks); err != nil {
-		return nil, fmt.Errorf("can't read its hooks from %s: %v", SettingsFile, err)
+		return nil, fmt.Errorf("can't read its hooks from %s: %v", claude.SettingsFile, err)
 	}
 	return hooks, nil
 }
@@ -187,7 +171,7 @@ func (c *combined) block(repo, hook, target, msg string) {
 	c.blocks = append(c.blocks, Block{Repo: repo, Hook: hook, Target: target})
 }
 
-func (c *combined) add(repo string, h hookSpec, target string, exit int, stdout, stderr []byte) {
+func (c *combined) add(repo string, h claude.HookSpec, target string, exit int, stdout, stderr []byte) {
 	prefixed := func(msg string) string { return repo + ": " + strings.TrimSpace(msg) }
 	var out struct {
 		Decision string `json:"decision"`
@@ -203,21 +187,21 @@ func (c *combined) add(repo string, h hookSpec, target string, exit int, stdout,
 	// only shows it in the transcript).
 	badJSON := exit == 0 && len(trimmed) > 0 && trimmed[0] == '{' && json.Unmarshal(trimmed, &out) != nil
 	if exit == 2 {
-		c.block(repo, h.name(), target, string(stderr))
+		c.block(repo, hookName(h), target, string(stderr))
 		return
 	}
 	if exit != 0 || badJSON {
 		msg := strings.TrimSpace(string(stderr))
 		if h.OnFailure == "block" {
 			// As Claude Code does: the failure blocks as exit 2 would.
-			why := h.name() + ` failed; blocking because onFailure is "block"`
+			why := hookName(h) + ` failed; blocking because onFailure is "block"`
 			if badJSON {
-				why = h.name() + ` printed JSON that can't be read; blocking because onFailure is "block"`
+				why = hookName(h) + ` printed JSON that can't be read; blocking because onFailure is "block"`
 			}
 			if msg != "" {
 				why += ": " + msg
 			}
-			c.block(repo, h.name(), target, why)
+			c.block(repo, hookName(h), target, why)
 			return
 		}
 		if msg != "" {
@@ -230,7 +214,7 @@ func (c *combined) add(repo string, h hookSpec, target string, exit int, stdout,
 	}
 	if out.Decision == "block" {
 		// The same as exiting 2 with the reason on stderr, on either event.
-		c.block(repo, h.name(), target, out.Reason)
+		c.block(repo, hookName(h), target, out.Reason)
 		return
 	}
 	if ctx := strings.TrimSpace(out.Specific.Context); ctx != "" {
@@ -244,7 +228,7 @@ func (c *combined) add(repo string, h hookSpec, target string, exit int, stdout,
 		return
 	}
 	if d == "deny" {
-		c.blocks = append(c.blocks, Block{Repo: repo, Hook: h.name(), Target: target})
+		c.blocks = append(c.blocks, Block{Repo: repo, Hook: hookName(h), Target: target})
 	}
 	c.decide(d, prefixed(reason))
 }

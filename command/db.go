@@ -21,7 +21,7 @@ func RunDB(args []string) (err error) {
 	if len(args) < 1 || args[0] != "restore" || len(args) > 2 {
 		return errs.UsageText(dbUsage)
 	}
-	if err := refuseAgent(caller(), "database", "restore", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(caller(), "database", "restore", policycheck.Facts{}); err != nil {
 		return err
 	}
 

@@ -9,7 +9,7 @@ allow:
   apps/hooks: [wire, client, common/*]
   apps/picker: [wire, client, common/*]
   wire: [common/*]
-  client: [wire, common/*]
+  client: [wire, common/*, gateway/launchd, gateway/process]
   # The tests' kit: the sandbox and the test wispd. Only test files import
   # it (lint's "testkit is for tests"), so any unit's tests may.
   testkit: [client, wire, gateway/*, common/*]
@@ -36,6 +36,8 @@ allow:
 
   gateway/*: [common/*]
   common/*: ['-']
+  # The agent token's text checks its agent id is an agent's qid.
+  common/actor: [common/qid]
   tools/deplint: ['-']
 
   # legacy: today's packages, as they are; each stage shortens this list
@@ -45,7 +47,7 @@ allow:
   log: ['-']
   pick: [domain-orchestration, domain-status]
   skill: ['-']
-  taskhook: ['-']
+  taskhook: [gateway/claude]
 
 exec:
   - gateway/*

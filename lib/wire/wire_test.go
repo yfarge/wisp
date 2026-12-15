@@ -210,6 +210,38 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 	}
 }
 
+// An agent's glyph and words travel with it: the glyph is left out when
+// it has none (idle, no status), the words never are.
+func TestTaskAgentRoundTrips(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		a    TaskAgent
+		want string
+	}{
+		{TaskAgent{Pane: "p1", TmuxPane: "%3", Window: "shell", Harness: "claude", Status: StatusNeedsYou, Reason: ReasonApproval,
+			Glyph: "!", Said: "needs you (approval)", Since: at},
+			`{"pane":"p1","tmux_pane":"%3","window":"shell","harness":"claude","status":"needs_you","reason":"approval",` +
+				`"glyph":"!","said":"needs you (approval)","since":"2026-12-01T00:00:00Z"}`},
+		{TaskAgent{Pane: "p2", Status: StatusIdle, Said: "idle", Since: at},
+			`{"pane":"p2","tmux_pane":"","window":"","harness":"","status":"idle","said":"idle","since":"2026-12-01T00:00:00Z"}`},
+	} {
+		b, err := json.Marshal(c.a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != c.want {
+			t.Errorf("%+v = %s, want %s", c.a, b, c.want)
+		}
+		var back TaskAgent
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		if back != c.a {
+			t.Errorf("round trip = %+v, want %+v", back, c.a)
+		}
+	}
+}
+
 // wisp explain's and wisp import's bodies keep their JSON names.
 func TestExplainAndImportKeepTheirJSONNames(t *testing.T) {
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)

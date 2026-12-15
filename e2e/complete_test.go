@@ -47,7 +47,7 @@ func TestCompletionNamesTasksThroughWispd(t *testing.T) {
 }
 
 // With wispd down, Tab still offers the commands, and no names; it kicks
-// launchd without waiting for it. kickQuietly's tests, with their own
+// launchd without waiting for it. client.KickQuietly's tests, with their own
 // clock, cover the kicks' 2 s spacing.
 func TestCompletionWithWispdDownOffersCommandsOnly(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

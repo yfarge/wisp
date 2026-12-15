@@ -22,6 +22,8 @@ graph TD
   apps/wispd --> gateway/*
   apps/wispd --> wire
   client --> common/*
+  client --> gateway/launchd
+  client --> gateway/process
   client --> wire
   command --> client
   command --> common/*
@@ -51,6 +53,7 @@ graph TD
   command --> testkit
   command --> wire
   common/*
+  common/actor --> common/qid
   config --> domain-agent
   config --> domain-platform-config
   config --> domain-repo
@@ -134,7 +137,7 @@ graph TD
   pick --> domain-orchestration
   pick --> domain-status
   skill
-  taskhook
+  taskhook --> gateway/claude
   testkit --> client
   testkit --> common/*
   testkit --> gateway/*

@@ -2,6 +2,7 @@
 package process
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -116,5 +117,31 @@ func TestStartedDoesntDependOnTheTimeZone(t *testing.T) {
 	t.Setenv("LC_ALL", "fr_FR.UTF-8")
 	if other, err := Started(os.Getpid()); err != nil || other != utc {
 		t.Errorf("Started under TZ=Asia/Tokyo = %q, %v; want %q", other, err, utc)
+	}
+}
+
+// ps prints start times in the local time zone: a recorded agent mustn't
+// look like a different process after the Mac changes zone.
+func TestStartTimesDontDependOnTheTimeZone(t *testing.T) {
+	pid := os.Getpid()
+	t.Setenv("TZ", "America/Chicago")
+	chicago := StartTimesOf(context.Background(), []int{pid})[pid]
+	t.Setenv("TZ", "Asia/Tokyo")
+	tokyo := StartTimesOf(context.Background(), []int{pid})[pid]
+	if chicago == "" || chicago != tokyo {
+		t.Errorf("start time %q in Chicago, %q in Tokyo", chicago, tokyo)
+	}
+}
+
+// ps formats start times by the locale too, and a hook and the check can
+// run with different ones.
+func TestStartTimesDontDependOnTheLocale(t *testing.T) {
+	pid := os.Getpid()
+	t.Setenv("LC_ALL", "en_US.UTF-8")
+	us := StartTimesOf(context.Background(), []int{pid})[pid]
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	de := StartTimesOf(context.Background(), []int{pid})[pid]
+	if us == "" || us != de {
+		t.Errorf("start time %q in en_US, %q in de_DE", us, de)
 	}
 }

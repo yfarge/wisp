@@ -14,12 +14,12 @@ import (
 
 	"wisp/apps/wispd/internal/caller"
 	"wisp/lib/common/actor"
+	"wisp/lib/common/proc"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-session/pane"
-	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -68,7 +68,7 @@ func newEdgeFixture(t *testing.T) *edgeFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+	tok, hash, err := actor.Issue(string(id), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func newEdgeFixture(t *testing.T) *edgeFixture {
 	}
 	f := &edgeFixture{agent: id, token: tok, reads: new(int), logs: &bytes.Buffer{}}
 	f.panes = []tmux.Pane{{ID: "%1", PID: 100, Window: "@1", Session: "feat", WsPane: string(featPane), WsSession: string(featID), Socket: tmuxSocket}}
-	procs := []snapshot.Proc{
+	procs := []proc.Proc{
 		{PID: 100, PPID: 1, Args: "-zsh"},
 		{PID: 101, PPID: 100, Args: "claude"},
 		{PID: 102, PPID: 101, Args: "wisp"},
@@ -86,7 +86,7 @@ func newEdgeFixture(t *testing.T) *edgeFixture {
 	}
 	f.d = Deps{
 		Store: st,
-		Procs: func() ([]snapshot.Proc, error) { *f.reads++; return procs, nil },
+		Procs: func() ([]proc.Proc, error) { *f.reads++; return procs, nil },
 		Panes: func() ([]tmux.Pane, error) { *f.reads++; return f.panes, nil },
 		TagPane: func(tmuxPane, id string) (string, error) {
 			t.Errorf("tagged %s: every pane here is tagged", tmuxPane)
@@ -144,7 +144,7 @@ func TestEveryHandlerSeesTheEdgesActor(t *testing.T) {
 // on nothing.
 func TestAStolenAgentIDWithoutItsSecretHasNoScope(t *testing.T) {
 	f := newEdgeFixture(t)
-	stolen, _, err := agentcaller.Issue(string(f.agent), rand.Reader)
+	stolen, _, err := actor.Issue(string(f.agent), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

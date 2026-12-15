@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/lib/common/proc"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane"
 )
@@ -43,17 +44,10 @@ func (s Snapshot) Same(o Snapshot) bool {
 	return s.Server == o.Server && reflect.DeepEqual(s.Windows, o.Windows)
 }
 
-// Proc is a process from ps.
-type Proc struct {
-	PID, PPID int
-	Stat      string
-	Args      string
-}
-
 // ForegroundCommand is the command line running in the foreground of a
 // pane whose shell is panePid, or "" when the shell itself is in front.
-func ForegroundCommand(panePid int, procs []Proc) string {
-	var best *Proc
+func ForegroundCommand(panePid int, procs []proc.Proc) string {
+	var best *proc.Proc
 	for i := range procs {
 		p := &procs[i]
 		if p.PPID == panePid && strings.Contains(p.Stat, "+") && (best == nil || p.PID < best.PID) {

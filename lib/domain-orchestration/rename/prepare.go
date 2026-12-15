@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-repo/repo"
@@ -18,9 +19,6 @@ import (
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
-
-// Usage is wisp rename's usage line.
-const Usage = "usage: wisp rename <old> <new> [--branch]"
 
 // Request is a wisp rename as its caller asked for it: the task to
 // rename, its new name, and --branch, which renames each branch named as
@@ -103,7 +101,7 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 	in := Input{TaskID: first.TaskID, OldName: oldName, NewName: newName, NewSession: newSession,
 		OldFolder: oldFolder, NewFolder: newFolder}
 	for _, m := range t.Members {
-		mv := Move{Worktree: m.ID, Repo: m.RepoName, From: m.Path, To: task.MovePath(m.Path, oldFolder, newFolder)}
+		mv := Move{Worktree: m.ID, Repo: m.RepoName, From: m.Path, To: paths.Moved(m.Path, oldFolder, newFolder)}
 		if worktree.IsWorktree(m.Path) {
 			mv.RepoDir = repo.MainCheckout(ctx, m.Path)
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
@@ -116,7 +117,7 @@ func HeldBy(q sqlite.DBTX, claim agentcaller.TokenClaim) (agent.ID, error) {
 // DeadTokens names, by their place in held, the tokens that don't hold for
 // the pane's open agent: they name another agent, or one with no token,
 // or don't match its hash. With no open agent, none holds.
-func DeadTokens(q sqlite.Tx, paneID pane.ID, held []agentcaller.HeldToken) ([]int, error) {
+func DeadTokens(q sqlite.Tx, paneID pane.ID, held []actor.HeldToken) ([]int, error) {
 	dead := []int{}
 	if len(held) == 0 {
 		return dead, nil

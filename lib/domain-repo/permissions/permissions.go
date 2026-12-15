@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"wisp/lib/gateway/claude"
 )
 
 // Permissions are a settings file's permission rules, as Claude Code
@@ -1059,7 +1061,7 @@ func runsOtherCommands(words []string) bool {
 // toolPath is the file or folder a file tool works on, made absolute
 // against cwd: "" for a call without one.
 func toolPath(tool string, ti map[string]any, cwd string) string {
-	key := pathTools[tool]
+	key := claude.PathKey(tool)
 	if key == "" {
 		return ""
 	}

@@ -179,6 +179,8 @@ type TaskAgent struct {
 	Harness    string    `json:"harness"`
 	Status     string    `json:"status"`
 	Reason     string    `json:"reason,omitempty"`
+	Glyph      string    `json:"glyph,omitempty"` // status.Glyph(Status, Reason): ! ? ✗ ✓ ●, "" for idle and none
+	Said       string    `json:"said"`            // status.Describe(Status, Reason): "needs you (approval)", "working", "no status"
 	Since      time.Time `json:"since"`
 	Title      string    `json:"title,omitempty"`
 	Recap      string    `json:"recap,omitempty"`

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wisp/lib/gateway/claude"
 )
 
 // The routing tests, which decide with permissions and run with Run, are
@@ -69,7 +71,7 @@ func TestRunBlocksOnARepoWhoseSettingsCantBeRead(t *testing.T) {
 	if res.Exit != 2 || string(res.Stderr) != "backend: can't read .claude/settings.json: permission denied" {
 		t.Errorf("Exit = %d, Stderr = %q; want 2 naming backend's settings", res.Exit, res.Stderr)
 	}
-	if want := []Block{{Repo: "backend", Hook: SettingsFile, Target: "make"}}; !reflect.DeepEqual(res.Blocks, want) {
+	if want := []Block{{Repo: "backend", Hook: claude.SettingsFile, Target: "make"}}; !reflect.DeepEqual(res.Blocks, want) {
 		t.Errorf("Blocks = %+v, want %+v", res.Blocks, want)
 	}
 	// Hooks that can't be read can't be run, so they block too.

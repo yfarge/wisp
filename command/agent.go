@@ -13,8 +13,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
-	"wisp/lib/domain-agent/harness"
-	claudeh "wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/lib/wire"
 )
@@ -80,7 +79,7 @@ func shellArgv(getenv func(string) string, argv []string) []string {
 // agentArgs splits wisp agent's arguments into a harness wisp knows and
 // the command after --.
 func agentArgs(args []string) (name string, argv []string, err error) {
-	if len(args) < 3 || args[1] != "--" || !slices.ContainsFunc(harness.Adapters(), func(a harness.Adapter) bool { return a.Name() == args[0] }) {
+	if len(args) < 3 || args[1] != "--" || !slices.Contains(wire.Harnesses, args[0]) {
 		return "", nil, errs.UsageText(agentUsage)
 	}
 	return args[0], args[2:], nil
@@ -100,8 +99,8 @@ func agentToken(ctx context.Context, name string, argv []string) (token, why str
 		return "", why
 	}
 	in := wire.AgentStart{Harness: name, Pane: pane}
-	if name == (claudeh.Adapter{}).Name() {
-		in.Session = claudeh.ResumedSession(argv)
+	if name == wire.HarnessClaude {
+		in.Session = claude.ResumedSession(argv)
 	}
 	got, err := c.StartAgent(ctx, client.CommandBudget, in)
 	var we *wire.Error

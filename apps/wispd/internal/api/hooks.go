@@ -8,8 +8,8 @@ import (
 
 	"wisp/apps/wispd/internal/caller"
 	"wisp/apps/wispd/internal/hooks"
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/wire"
 )
 
@@ -51,7 +51,7 @@ func (d Deps) hook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ev, _ := caller.FromContext(r.Context())
-	req := hooks.Request{Claim: ev.Token, Held: agentcaller.ParseHeld(r.Header.Get(wire.HeaderHeldTokens))}
+	req := hooks.Request{Claim: ev.Token, Held: actor.ParseHeld(r.Header.Get(wire.HeaderHeldTokens))}
 	ans, after, err := hooks.Apply(context.WithoutCancel(r.Context()), *d.Hooks, env, req)
 	if err != nil {
 		d.reply(w, nil, err)

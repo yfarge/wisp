@@ -2,12 +2,10 @@ package command
 
 import (
 	"encoding/json"
-	"errors"
 	"reflect"
 	"testing"
 	"time"
 
-	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/wire"
 )
@@ -58,27 +56,5 @@ func TestItemOfUndoesTaskOf(t *testing.T) {
 	}
 	if got := itemOf(w); !reflect.DeepEqual(got, it) {
 		t.Errorf("itemOf(wire) = %+v\nwant %+v", got, it)
-	}
-}
-
-func TestFromWireKeepsTheCode(t *testing.T) {
-	for _, c := range errs.Codes() {
-		err := fromWire(&wire.Error{Code: string(c), Message: "m"})
-		if errs.CodeOf(err) != c || err.Error() != "m" {
-			t.Errorf("%s: got %v with code %s", c, err, errs.CodeOf(err))
-		}
-	}
-	for _, code := range []string{wire.CodeAPIMismatch, wire.CodeNotOwner, "something_new"} {
-		err := fromWire(&wire.Error{Code: code, Message: "m"})
-		if errs.CodeOf(err) != errs.Internal || err.Error() != "wispd: m" {
-			t.Errorf("%s: got %v with code %s", code, err, errs.CodeOf(err))
-		}
-	}
-	plain := errors.New("plain")
-	if fromWire(plain) != plain {
-		t.Error("a non-wire error must pass through")
-	}
-	if fromWire(nil) != nil {
-		t.Error("nil must stay nil")
 	}
 }

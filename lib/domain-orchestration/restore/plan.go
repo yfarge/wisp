@@ -5,8 +5,8 @@ import (
 	"maps"
 	"slices"
 	"sort"
-	"strings"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-platform-policy/check"
@@ -44,7 +44,7 @@ type Task struct {
 // allowed to resume any task (task/resume, no task): an agent's is
 // refused. It reads the restorable tasks once (Restorable). A task a
 // parked run holds, or a run a live process runs (alive), is skipped,
-// saying so (SkipLine); one a run cut short holds stays, for its resume
+// saying so (errs.Line); one a run cut short holds stays, for its resume
 // to finish that run first. A task in the old layout is skipped until
 // wisp migrate moves it. The skipped are said in that order: a gone
 // worktree's first, then the held, then the old layout's.
@@ -63,9 +63,9 @@ func PlanOf(ctx context.Context, st *sqlite.Store, cfg Config, alive func(run.Ow
 		switch {
 		case !ok:
 		case h.State == run.Parked:
-			held[sid] = SkipLine(members[0].SessionName(), &run.ParkedError{Run: h, Held: true})
+			held[sid] = errs.Line(members[0].SessionName(), &run.ParkedError{Run: h, Held: true})
 		case !run.Interrupted(h, alive):
-			held[sid] = SkipLine(members[0].SessionName(), &run.BusyError{Holder: h})
+			held[sid] = errs.Line(members[0].SessionName(), &run.BusyError{Holder: h})
 		}
 	}
 	for _, sid := range slices.Sorted(maps.Keys(held)) {
@@ -127,14 +127,4 @@ func Restorable(st *sqlite.Store) (map[qid.Qid]snapshot.Snapshot, map[string][]*
 		ws[string(s.ID)] = members
 	}
 	return snaps, ws, skipped
-}
-
-// SkipLine says why the task name is skipped, for err. The busy, parked
-// and conflict errors already start with the task's name; any other
-// error doesn't.
-func SkipLine(name string, err error) string {
-	if strings.HasPrefix(err.Error(), name+" ") {
-		return err.Error()
-	}
-	return name + ": " + err.Error()
 }

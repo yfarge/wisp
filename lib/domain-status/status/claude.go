@@ -1,11 +1,6 @@
 package status
 
-import (
-	"fmt"
-	"strings"
-
-	"wisp/lib/gateway/claude"
-)
+import "wisp/lib/gateway/claude"
 
 // Kind is what a hook event does to the pane.
 type Kind int
@@ -24,63 +19,31 @@ type Action struct {
 	Reason string
 }
 
-// Map turns a hook event into an action on the pane's status.
+// Map turns a hook event into an action on the pane's status, by what
+// the event signals (claude.SignalOf).
 func Map(event string, in claude.Input) Action {
 	set := func(s Status, reason string) Action { return Action{Kind: KindSet, Status: s, Reason: reason} }
-	switch event {
-	case "UserPromptSubmit", "PostToolUse":
+	switch claude.SignalOf(event, in) {
+	case claude.Prompted, claude.ToolRan, claude.Answered:
 		return set(Working, "")
-	case "PostToolUseFailure": // PostToolUse fires only for a tool that succeeded
-		if !in.IsInterrupt {
-			return set(Working, "")
-		}
-	case "PreToolUse":
-		if in.ToolName == "AskUserQuestion" {
-			return set(NeedsYou, ReasonQuestion)
-		}
-	case "PermissionRequest":
+	case claude.Asked:
+		return set(NeedsYou, ReasonQuestion)
+	case claude.NeedsApproval:
 		return set(NeedsYou, ReasonApproval)
-	case "Notification":
-		switch in.NotificationType {
-		case "permission_prompt":
-			return set(NeedsYou, ReasonApproval)
-		case "elicitation_dialog", "elicitation_url_dialog":
-			return set(NeedsYou, ReasonQuestion)
-		case "elicitation_response", "elicitation_complete":
-			return set(Working, "") // you answered; the tool runs on
-		}
-	case "Stop":
+	case claude.Stopped:
 		return Action{Kind: KindStop, Status: Done}
-	case "StopFailure":
+	case claude.StopFailed:
 		reason := ReasonFailed
-		if e := errorText(in.Error); e != "" {
+		if e := claude.ErrorText(in.Error); e != "" {
 			reason += ": " + e
 		}
 		return set(NeedsYou, reason)
-	case "SessionStart":
-		if in.Source != "compact" { // compaction happens mid-turn
-			return set(Idle, "")
-		}
-	case "SessionEnd":
+	case claude.Started:
+		return set(Idle, "")
+	case claude.Ended:
 		return Action{Kind: KindClear}
 	}
 	return Action{Kind: KindIgnore}
-}
-
-func errorText(v any) string {
-	switch e := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return e
-	case map[string]any:
-		for _, k := range []string{"type", "code", "message"} {
-			if s, ok := e[k].(string); ok && s != "" {
-				return s
-			}
-		}
-	}
-	return strings.Trim(fmt.Sprint(v), "{}[]")
 }
 
 // Correct checks a pane's status against what Claude itself reports, and

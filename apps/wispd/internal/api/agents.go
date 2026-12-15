@@ -14,7 +14,6 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
-	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-agent/harness"
 	"wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/pane"
@@ -63,7 +62,7 @@ func (d Deps) startAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	var tok string
 	id, err := agent.StartWithToken(d.Store, paneID, taskID.Qid(), in.Harness, source, in.Session, func(id agent.ID) (hash [32]byte, err error) {
-		tok, hash, err = agentcaller.Issue(string(id), rand.Reader)
+		tok, hash, err = actor.Issue(string(id), rand.Reader)
 		return hash, err
 	})
 	if err != nil {
@@ -93,7 +92,7 @@ func (d Deps) ownAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := agent.ID(a.AgentID)
-	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+	tok, hash, err := actor.Issue(string(id), rand.Reader)
 	var stored bool
 	if err == nil {
 		stored, err = agent.SetFirstTokenHash(d.Store.DB, id, hash)

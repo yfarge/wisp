@@ -11,8 +11,7 @@ import (
 	"wisp/lib/client/spool"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	agentcaller "wisp/lib/domain-agent/caller"
-	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -35,7 +34,7 @@ func defaultHookReach() (hookReach, error) {
 	if err != nil {
 		return hookReach{}, err
 	}
-	return hookReach{paths: p, kick: detachedKick, budget: hookBudget(), now: time.Now, getenv: os.Getenv}, nil
+	return hookReach{paths: p, kick: client.KickDetached, budget: hookBudget(), now: time.Now, getenv: os.Getenv}, nil
 }
 
 // client is a hook's client of wispd, sending r's environment.
@@ -52,7 +51,7 @@ func (r hookReach) clientAs(kind string) *client.Client {
 // gives wispd's answer and true when wispd took the hook, a refusal (a
 // 4xx) in the answer's Error. On a miss (client.ErrMissed: wispd down,
 // slow, without the route, of another API, or failing) it spools env for
-// wispd to apply when it starts, kicks launchd (kickQuietly), and gives
+// wispd to apply when it starts, kicks launchd (client.KickQuietly), and gives
 // false. It never fails its caller: what goes wrong spooling goes to
 // hook.log.
 func (r hookReach) postHook(ctx context.Context, env wire.HookEnvelope, held string) (wire.HookAnswer, bool) {
@@ -72,7 +71,7 @@ func (r hookReach) postHook(ctx context.Context, env wire.HookEnvelope, held str
 }
 
 // spool keeps env for wispd to apply when it starts (spool.Put), and kicks
-// launchd (kickQuietly). With no state folder known it can do neither.
+// launchd (client.KickQuietly). With no state folder known it can do neither.
 // What goes wrong goes to hook.log.
 func (r hookReach) spool(env wire.HookEnvelope) {
 	if r.paths.Spool == "" {
@@ -84,7 +83,7 @@ func (r hookReach) spool(env wire.HookEnvelope) {
 		err = sp.Put(env)
 	}
 	logErr("spooling hook "+env.ID+" ("+env.Event+")", err)
-	kickQuietly(r.paths, r.kick, r.now())
+	client.KickQuietly(r.paths, r.kick, r.now())
 }
 
 // ownToken asks wispd, once, within client.ProbeBudget, for a token of
@@ -112,7 +111,7 @@ func (r hookReach) newHookEnvelope(harness, event string, payload any, p tmux.Pa
 	}
 	env.Pane, env.TmuxSocket, env.WsPane, env.PPID = p.ID, p.Socket, p.WsPane, os.Getppid()
 	env.Cwd, _ = os.Getwd()
-	if id, _, ok := agentcaller.Parse(r.getenv(actor.EnvToken)); ok {
+	if id, _, ok := actor.Parse(r.getenv(actor.EnvToken)); ok {
 		env.Agent = id
 	}
 	return env, nil
@@ -123,5 +122,5 @@ func hookOwner(owner int, args []string) *wire.HookOwner {
 	if owner == 0 {
 		return nil
 	}
-	return &wire.HookOwner{PID: owner, Started: snapshot.StartTimes([]int{owner})[owner], Args: args}
+	return &wire.HookOwner{PID: owner, Started: process.StartTimesOf(context.Background(), []int{owner})[owner], Args: args}
 }

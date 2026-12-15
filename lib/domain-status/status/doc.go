@@ -8,5 +8,5 @@
 //
 // Its statements are in queries.sql, run through sqlc. Its readers (Get, ByTmuxPane, Live, Placed, SessionPanes, Queue) read pane, agent and setup_run rows by joins until stage 7: hooks read one pane at a time, and the status line isn't an Item. They find a pane's latest agent by a copy of domain-agent's subquery. A pane belongs to the session in pane.session_id: SessionPanes lists a session's panes by it, and each status_history row and Queue entry name the pane's session by its tmux name, read from session's table. Each pane carries its latest agent's id, empty for a setup window. Reporting, the placed panes that have a status, takes the caller's transaction. It joins the same rows, and keeps its joins until stage 7: the composer (domain-orchestration/view) reads panes through it, and calls Before, MostUrgent and Rank for an Item's agents and attention. Pane registration is in domain-session/pane.
 //
-// claude.go maps Claude hook events and Claude's own report to statuses. That becomes domain-agent/turn (turn events status consumes) and the Claude adapter.
+// claude.go maps what a Claude hook event signals (claude.SignalOf, in gateway/claude) and Claude's own report to statuses. That becomes domain-agent/turn (turn events status consumes) and the Claude adapter.
 package status

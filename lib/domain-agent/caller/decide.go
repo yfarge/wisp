@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/harness"
-	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/tmux"
 )
 
@@ -17,9 +17,9 @@ import (
 // and Panes only when the caller sent no token, so a caller with one costs
 // no ps.
 type Evidence struct {
-	Self       int                             // the calling process
-	Procs      func() ([]snapshot.Proc, error) // the process table, with args
-	Panes      func() ([]tmux.Pane, error)     // every pane on the server, with #{pane_pid} and wisp's tags
+	Self       int                         // the calling process
+	Procs      func() ([]proc.Proc, error) // the process table, with args
+	Panes      func() ([]tmux.Pane, error) // every pane on the server, with #{pane_pid} and wisp's tags
 	Token      TokenClaim
 	AIAgent    bool   // AI_AGENT was set
 	TmuxPane   string // a hint only: the pane the caller says it is in
@@ -137,7 +137,7 @@ func ownPane(e Evidence, panes []tmux.Pane) (*tmux.Pane, bool, error) {
 	if err != nil {
 		return nil, false, fmt.Errorf("reading this process's parents: %w", err)
 	}
-	byPID := make(map[int]snapshot.Proc, len(procs))
+	byPID := make(map[int]proc.Proc, len(procs))
 	for _, p := range procs {
 		byPID[p.PID] = p
 	}

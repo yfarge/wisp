@@ -18,8 +18,6 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/prune"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/process"
 	"wisp/lib/wire"
 )
@@ -52,7 +50,7 @@ var errPruneStopped = errs.Quiet(errs.Internal)
 // never prunes on its own.
 func RunPrune(args []string) error {
 	args, yes := takeFlag(args, "--yes")
-	age := task.DormantAfter
+	age := wire.DormantAfter
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--older-than" && i+1 < len(args) {
 			d, err := parseAge(args[i+1])
@@ -76,7 +74,7 @@ func RunPrune(args []string) error {
 	var plan wire.PrunePlan
 	path := wire.PathPrune + "?older-than=" + strconv.Itoa(int(age/(24*time.Hour)))
 	if err := c.Do(ctx, client.StartBudget, http.MethodGet, path, nil, &plan); err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	if len(plan.Candidates) == 0 {
 		fmt.Printf("wisp: nothing untouched for %s\n", days(age))
@@ -175,7 +173,7 @@ func measure(cands []pruneCandidate) {
 	sem := make(chan struct{}, 8)
 	for i := range cands {
 		c := &cands[i]
-		if c.State == prune.Gone {
+		if c.State == wire.PruneGone {
 			continue
 		}
 		wg.Add(1)
@@ -236,7 +234,7 @@ func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb 
 		name := c.Worktree
 		for {
 			opts := "[a]rchive, [r]emove, [s]kip"
-			if c.Archived || c.State == prune.Gone {
+			if c.Archived || c.State == wire.PruneGone {
 				opts = "[r]emove, [s]kip"
 			}
 			fmt.Fprintf(out, "%s (%s, %s): %s? ", name, c.State, workLine(c), opts)
@@ -249,7 +247,7 @@ func askEach(in io.Reader, out io.Writer, cands []pruneCandidate, act func(verb 
 			verb := ""
 			switch answer {
 			case "a":
-				if !c.Archived && c.State != prune.Gone {
+				if !c.Archived && c.State != wire.PruneGone {
 					verb = "archive"
 				}
 			case "r":

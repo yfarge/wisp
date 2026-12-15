@@ -196,6 +196,39 @@ func TestOnlyWispdImportsDomains(t *testing.T) {
 	}
 }
 
+// An app's local check (Decision 8) may import exactly two domain
+// packages, when its rules list their units: who is calling, and the
+// policy's check. Any other package of those domains is still wispd's.
+func TestAppsImportOnlyTheTwoLocalCheckPackages(t *testing.T) {
+	root := allow(map[string][]string{
+		"apps/cli":               {"domain-agent", "domain-platform-policy"},
+		"apps/picker":            {"-"},
+		"domain-agent":           {"-"},
+		"domain-platform-policy": {"-"},
+	})
+	domains := map[string]Rules{"domain-agent": {}, "domain-platform-policy": {}}
+	const (
+		callerPath = "wisp/lib/domain-agent/caller"
+		checkPath  = "wisp/lib/domain-platform-policy/check"
+		agentPath  = "wisp/lib/domain-agent/agent"
+	)
+	for name, c := range map[string]struct {
+		p    Package
+		want []Violation
+	}{
+		"caller":                      {pkg("wisp/apps/cli", callerPath), nil},
+		"check":                       {pkg("wisp/apps/cli", checkPath), nil},
+		"caller, from a test":         {Package{ImportPath: "wisp/apps/cli", XTestImports: []string{callerPath}}, nil},
+		"another package of a domain": {pkg("wisp/apps/cli", agentPath), []Violation{{"wisp/apps/cli", agentPath, "only wispd imports domains"}}},
+		"caller, rules without it":    {pkg("wisp/apps/picker", callerPath), []Violation{{"wisp/apps/picker", callerPath, "not allowed by .deplint.rules.yml"}}},
+	} {
+		pkgs := []Package{c.p, pkg(callerPath), pkg(checkPath), pkg(agentPath)}
+		if vs := Lint(root, domains, pkgs); !slices.Equal(vs, c.want) {
+			t.Errorf("%s: got %+v, want %+v", name, vs, c.want)
+		}
+	}
+}
+
 // Only the root main package imports an app, even when the rules allow it:
 // everything else reaches wispd through client.
 func TestNothingImportsAnApp(t *testing.T) {

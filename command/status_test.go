@@ -2,7 +2,9 @@ package command
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +14,6 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
-	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
@@ -93,6 +94,42 @@ func TestHookOnlyFailsOnItsUsage(t *testing.T) {
 	}
 }
 
+// The hook posts only the events wisp acts on (claude.SignalOf): a
+// PreToolUse of Bash sends wispd nothing, one of AskUserQuestion sends its
+// envelope.
+func TestAPlainPreToolUsePostsNothing(t *testing.T) {
+	for _, c := range []struct {
+		tool  string
+		posts int
+	}{
+		{"Bash", 0},
+		{"AskUserQuestion", 1},
+	} {
+		t.Run(c.tool, func(t *testing.T) {
+			posts := 0
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == wire.PathHooks+"claude" {
+					posts++
+				}
+				_ = json.NewEncoder(w).Encode(wire.HookAnswer{})
+			})
+			ht := newHookTest(t, h, time.Second)
+			ht.envMap["TMUX_PANE"] = "%5"
+			reach := func() (hookReach, error) { return ht.reach, nil }
+			in := strings.NewReader(`{"session_id":"C","tool_name":"` + c.tool + `"}`)
+			if err := runHook("PreToolUse", in, reach, paneIn("/tmp/tmux-test/default")); err != nil {
+				t.Fatal(err)
+			}
+			if posts != c.posts {
+				t.Errorf("PreToolUse of %s posted %d envelopes, want %d", c.tool, posts, c.posts)
+			}
+			if ids := ht.spooled(); len(ids) != 0 {
+				t.Errorf("spooled %v, want nothing", ids)
+			}
+		})
+	}
+}
+
 func TestPaneStatusOutsideAPaneIsNotFound(t *testing.T) {
 	isolatedState(t)
 	codeErr(t, RunPane([]string{"status", "working"}), errs.NotFound, "not in a tmux pane (no $TMUX_PANE); pass --pane")
@@ -107,7 +144,7 @@ func TestPaneStatusOutsideAPaneIsNotFound(t *testing.T) {
 // writes nothing. The file is 0600, whoever made it.
 func TestWriteClaudeTokenKeepsOnlyATokenThatWorks(t *testing.T) {
 	issue := func() string {
-		tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
+		tok, _, err := actor.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +274,7 @@ func TestTokenForClaudeAsksOnlyWithoutATokenAndLogsNoConflict(t *testing.T) {
 // the token.
 func TestASymlinkedClaudeEnvFileIsLeftAlone(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
+	tok, _, err := actor.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

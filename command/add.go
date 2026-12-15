@@ -8,14 +8,13 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/add"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
 
-const addUsage = add.Usage
+const addUsage = wire.UsageAdd
 
 // RunAdd is `wisp add <task> [base-ref] [--repos a,b] [--about "<outcome>"]
 // [--brief <file>] [--no-attach]`: it makes the task with the repo you're

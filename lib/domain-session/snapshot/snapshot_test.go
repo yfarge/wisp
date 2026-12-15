@@ -4,12 +4,13 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/proc"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 )
 
 func TestForegroundCommand(t *testing.T) {
-	procs := []Proc{
+	procs := []proc.Proc{
 		{PID: 10, PPID: 1, Stat: "Ss", Args: "-zsh"},
 		{PID: 11, PPID: 10, Stat: "S+", Args: "nvim ."},
 		{PID: 20, PPID: 1, Stat: "Ss+", Args: "-zsh"},

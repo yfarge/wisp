@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
-	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/wire"
 )
 
@@ -180,11 +180,11 @@ func TestASpooledHookHoldsNoSecret(t *testing.T) {
 	s.StopWispd()
 	s.NoDaemon = true // until the hook has spooled
 	issue := func() (tok, id, secret string) {
-		tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
+		tok, _, err := actor.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
-		id, secret, _ = agentcaller.Parse(tok)
+		id, secret, _ = actor.Parse(tok)
 		return tok, id, secret
 	}
 	own, ownID, ownSecret := issue()

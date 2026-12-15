@@ -19,6 +19,7 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/common/probe"
 	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-policy/check"
@@ -204,7 +205,7 @@ func (r *rig) input(m made, to string, branch bool) Input {
 	}
 	for repo, p := range m.paths {
 		in.Moves = append(in.Moves, Move{Worktree: m.ids[repo], Repo: repo, RepoDir: r.repos[repo], From: p,
-			To: task.MovePath(p, in.OldFolder, in.NewFolder), RenameBranch: branch})
+			To: paths.Moved(p, in.OldFolder, in.NewFolder), RenameBranch: branch})
 	}
 	sort.Slice(in.Moves, func(i, j int) bool { return in.Moves[i].Repo < in.Moves[j].Repo })
 	return in
@@ -273,7 +274,7 @@ func (r *rig) renamed(m made, in Input) {
 		r.t.Fatal(err)
 	}
 	for _, w := range ws {
-		want := task.MovePath(m.paths[w.RepoName], in.OldFolder, in.NewFolder)
+		want := paths.Moved(m.paths[w.RepoName], in.OldFolder, in.NewFolder)
 		if w.Path != want || w.Name != in.NewName {
 			r.t.Errorf("%s's record is %s at %s, want %s at %s", w.RepoName, w.Name, w.Path, in.NewName, want)
 		}

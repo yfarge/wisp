@@ -7,13 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"time"
 
 	"wisp/lib/client"
-	"wisp/lib/domain-repo/permissions"
+	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -37,7 +36,7 @@ func RunHookRouter(args []string) int {
 	if err != nil {
 		// No state folder: wispd misses every call, and nothing spools.
 		logErr("finding wispd", err)
-		reach = hookReach{kick: detachedKick, budget: hookBudget(), now: time.Now, getenv: os.Getenv}
+		reach = hookReach{kick: client.KickDetached, budget: hookBudget(), now: time.Now, getenv: os.Getenv}
 	}
 	return hookRouter(args, os.Stdin, os.Stdout, os.Stderr,
 		hookRouterDeps{reach: reach, budget: routerBudget(), run: runRepoHook, pane: tmux.ReadPane})
@@ -106,7 +105,7 @@ func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer, d hook
 		d.unread(hookEvent, pre, out, "", "", callError("the call isn't JSON", input), "")
 		return 0
 	}
-	if !permissions.MayTarget(hookEvent, input) {
+	if !claude.MayTarget(hookEvent, input) {
 		return 0
 	}
 	var in struct {
@@ -215,7 +214,7 @@ func (d hookRouterDeps) missed(hookEvent string, input []byte, stdout io.Writer,
 		_, _ = io.WriteString(stdout, routerAsk)
 		logHook(fmt.Sprintf("%s: wispd didn't answer (%v); asked you", hookEvent, why), "")
 		if d.reach.paths.Spool != "" {
-			kickQuietly(d.reach.paths, d.reach.kick, d.reach.now())
+			client.KickQuietly(d.reach.paths, d.reach.kick, d.reach.now())
 		}
 		return
 	}
@@ -320,20 +319,7 @@ func logErr(what string, err error) {
 
 // logHook adds a line to hook.log, and more (a stack) under it. It
 // can't fail the call: a log it can't write is dropped.
-func logHook(line, more string) {
-	if os.MkdirAll(filepath.Dir(hookLog()), 0o700) != nil {
-		return
-	}
-	f, err := os.OpenFile(hookLog(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	fmt.Fprintf(f, "%s %s\n", time.Now().Format(time.RFC3339), line)
-	if more = strings.TrimSpace(more); more != "" {
-		fmt.Fprintf(f, "%s\n", more)
-	}
-}
+func logHook(line, more string) { client.AppLog(hookLog(), line, more) }
 
 // runRepoHook runs a repo's hook command as Claude Code would: with sh
 // (or, in the exec form, given args, the command itself with them and no

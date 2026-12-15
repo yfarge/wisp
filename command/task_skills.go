@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"wisp/lib/client"
 	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-task/task"
@@ -16,13 +17,13 @@ import (
 // before wisp linked skills get theirs, and says which tasks' links
 // changed. It reads the tasks through r's wispd (GET /v1/tasks), which
 // install-hooks has just installed; a read that fails is a warning.
-func linkEveryTaskSkills(ctx context.Context, r reach) {
-	c, err := r.daemon(ctx)
+func linkEveryTaskSkills(ctx context.Context, r client.Reach) {
+	c, err := r.Daemon(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: not linking the tasks' skills: %v\n", err)
 		return
 	}
-	all, err := items(ctx, c, readBudget)
+	all, err := items(ctx, c, client.ReadBudget)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: not linking the tasks' skills: %v\n", err)
 		return

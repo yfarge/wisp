@@ -66,3 +66,10 @@ func TestFromRunsADeciderOnceWhenAsked(t *testing.T) {
 		t.Errorf("From(With(decider ctx, user)) = %+v, want %+v", got, user)
 	}
 }
+
+func TestWithoutAgentVarsRunsTheLineWithoutThem(t *testing.T) {
+	const want = "env -u CLAUDECODE -u AI_AGENT -u WISP_AGENT /bin/wisp jump"
+	if got := WithoutAgentVars("/bin/wisp jump"); got != want {
+		t.Errorf("WithoutAgentVars = %q, want %q", got, want)
+	}
+}

@@ -12,10 +12,11 @@ import (
 	"syscall"
 
 	"wisp/config"
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
-	claudeh "wisp/lib/domain-agent/harness/claude"
 	policycheck "wisp/lib/domain-platform-policy/check"
+	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/skill"
 )
@@ -44,11 +45,11 @@ const installHooksUsage = "usage: wisp install-hooks [--remove]"
 // status hooks to Claude Code's user settings, or takes them out. Without
 // --remove it also installs or updates wispd's launch agent.
 func RunInstallHooks(args []string) error {
-	return runInstallHooks(args, defaultReach)
+	return runInstallHooks(args, client.DefaultReach)
 }
 
 // runInstallHooks is RunInstallHooks reaching wispd as reachFn says.
-func runInstallHooks(args []string, reachFn func() (reach, error)) error {
+func runInstallHooks(args []string, reachFn func() (client.Reach, error)) error {
 	remove := false
 	for _, a := range args {
 		if a != "--remove" {
@@ -56,7 +57,7 @@ func runInstallHooks(args []string, reachFn func() (reach, error)) error {
 		}
 		remove = true
 	}
-	if err := refuseAgent(caller(), "hooks", "install", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(caller(), "hooks", "install", policycheck.Facts{}); err != nil {
 		return err
 	}
 	path, err := claudeSettingsPath()
@@ -93,7 +94,7 @@ func runInstallHooks(args []string, reachFn func() (reach, error)) error {
 	if !remove {
 		if cfg, err := config.Load(); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: not trusting the tasks folder: %v\n", err)
-		} else if did, err := claudeh.TrustTasksFolder(cfg.TasksDir); err != nil {
+		} else if did, err := claude.TrustTasksFolder(cfg.TasksDir); err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: warning: trusting %s for Claude Code: %v\n", cfg.TasksDir, err)
 		} else if did {
 			dir := cfg.TasksDir

@@ -16,7 +16,6 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/wire"
 )
 
@@ -67,9 +66,9 @@ func RunWorkflow(args []string) error {
 	}
 	switch sub {
 	case "list":
-		got, err := c.Runs(ctx, readBudget, all)
+		got, err := c.Runs(ctx, client.ReadBudget, all)
 		if err != nil {
-			return fromWire(err)
+			return client.FromWire(err)
 		}
 		printRuns(os.Stdout, got.Runs, time.Now())
 		return nil
@@ -80,9 +79,9 @@ func RunWorkflow(args []string) error {
 		_, _, err := watchStates(ctx, c, rest[0], sigs, os.Stdout)
 		return err
 	}
-	r, err := c.Run(ctx, readBudget, rest[0])
+	r, err := c.Run(ctx, client.ReadBudget, rest[0])
 	if err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	return actInWispd(ctx, c, sub, r, abandon)
 }
@@ -98,7 +97,7 @@ func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, a
 	case abandon:
 		var got wire.Run
 		if err := c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(r.ID, wire.RunAbandon), runCommand(), &got); err != nil {
-			return fromWire(err)
+			return client.FromWire(err)
 		}
 		printRun(os.Stdout, got, time.Now())
 		return nil
@@ -113,7 +112,7 @@ func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, a
 	defer stop()
 	var was wire.Run
 	if err := c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(r.ID, wire.RunCancel), runCommand(), &was); err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	if ownerRuns(was) {
 		return followCancel(ctx, c, was, sigs)
@@ -125,13 +124,13 @@ func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, a
 	if stopped {
 		return err
 	}
-	got, rerr := c.Run(ctx, readBudget, r.ID)
+	got, rerr := c.Run(ctx, client.ReadBudget, r.ID)
 	switch {
-	case rerr == nil && got.State == string(run.Cancelled):
+	case rerr == nil && got.State == wire.RunCancelled:
 	case err != nil:
 		return err
 	case rerr != nil:
-		return fromWire(rerr)
+		return client.FromWire(rerr)
 	}
 	printRun(os.Stdout, got, time.Now())
 	return nil
@@ -156,11 +155,11 @@ func followCancel(ctx context.Context, c *client.Client, r wire.Run, sigs <-chan
 func cancelOutcome(r wire.Run) error {
 	id := r.DisplayID
 	switch r.State {
-	case string(run.Cancelled):
+	case wire.RunCancelled:
 		return nil
-	case string(run.Parked):
+	case wire.RunParked:
 		return errs.New(errs.Parked, "%s: %s parked at %s: %s; wisp workflow show %s", r.Task, r.Workflow, r.At, r.Reason, id)
-	case "interrupted":
+	case wire.RunInterrupted:
 		if r.Undoing {
 			return errs.New(errs.Conflict, "run %[1]s was cut short while it was undone: wisp workflow cancel %[1]s finishes the undo", id)
 		}
@@ -171,9 +170,9 @@ func cancelOutcome(r wire.Run) error {
 
 // showAgain reads the run id names through wispd and shows it.
 func showAgain(ctx context.Context, c *client.Client, id string) error {
-	r, err := c.Run(ctx, readBudget, id)
+	r, err := c.Run(ctx, client.ReadBudget, id)
 	if err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	printRun(os.Stdout, r, time.Now())
 	return nil
@@ -182,7 +181,7 @@ func showAgain(ctx context.Context, c *client.Client, id string) error {
 // ownerRuns reports whether a live process runs r, as its state says: an
 // interrupted run's owner has gone.
 func ownerRuns(r wire.Run) bool {
-	return r.State == string(run.Running) || r.State == string(run.Undoing)
+	return r.State == wire.RunRunning || r.State == wire.RunUndoing
 }
 
 // watchStates shows the run ref names, its display id or qid, as its

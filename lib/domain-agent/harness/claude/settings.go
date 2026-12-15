@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 
 	"wisp/lib/common/shellquote"
-	"wisp/lib/domain-repo/permissions"
+	claudegw "wisp/lib/gateway/claude"
 )
 
 // RouterTimeout is how long Claude Code gives the router, in seconds. The
@@ -20,7 +20,7 @@ const RouterTimeout = 1800
 
 // TaskSettings is <task>/.claude/settings.json: base (the [task] settings
 // file, may be nil) plus one router entry, matcher "*", for each event the
-// router is registered for (permissions.ToolEvents, the ones about a tool
+// router is registered for (claude.ToolEvents, the ones about a tool
 // call, which can be routed to a repo), running exe's _hook. The base's
 // keys keep their order, and its own hooks stay ahead of the router.
 func TaskSettings(base []byte, exe string) ([]byte, error) {
@@ -32,7 +32,7 @@ func TaskSettings(base []byte, exe string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hooks: %w", err)
 	}
-	for _, event := range permissions.ToolEvents {
+	for _, event := range claudegw.ToolEvents {
 		var groups []json.RawMessage
 		if raw := hooks.get(event); raw != nil {
 			if err := json.Unmarshal(raw, &groups); err != nil {

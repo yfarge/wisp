@@ -12,16 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
-	agentcaller "wisp/lib/domain-agent/caller"
-	claudeh "wisp/lib/domain-agent/harness/claude"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
@@ -93,12 +89,12 @@ func runPane(args []string, reach func() (hookReach, error), read func(target st
 		if len(args) < 2 {
 			return usage
 		}
-		s := status.Status(args[1])
+		s := args[1]
 		if s == "none" {
-			s = status.None
+			s = wire.StatusNone
 		}
 		switch s {
-		case status.None, status.Working, status.NeedsYou, status.Done, status.Idle:
+		case wire.StatusNone, wire.StatusWorking, wire.StatusNeedsYou, wire.StatusDone, wire.StatusIdle:
 		default:
 			return usage
 		}
@@ -132,7 +128,7 @@ func runPane(args []string, reach func() (hookReach, error), read func(target st
 		if p.WsSession == "" {
 			return nil // panes outside wisp sessions are left alone
 		}
-		return r.postPane(wire.EventPaneStatus, wire.PaneHook{Status: string(s), Reason: reason, Agent: agent}, p, nil, "")
+		return r.postPane(wire.EventPaneStatus, wire.PaneHook{Status: s, Reason: reason, Agent: agent}, p, nil, "")
 	default:
 		return usage
 	}
@@ -155,7 +151,7 @@ func (r hookReach) postPane(event string, h wire.PaneHook, p tmux.Pane, owner *w
 	if !ok || ans.Error == nil {
 		return nil
 	}
-	return fromWire(ans.Error)
+	return client.FromWire(ans.Error)
 }
 
 const hookUsage = "usage: wisp hook claude <event>"
@@ -195,21 +191,21 @@ func runHook(event string, stdin io.Reader, reach func() (hookReach, error), rea
 	if target == "" {
 		return nil
 	}
-	act := status.Map(event, in)
+	signal := claude.SignalOf(event, in)
 	resume := event == "SessionStart" || event == "CwdChanged"
-	if act.Kind == status.KindIgnore && !resume {
+	if signal == claude.Nothing && !resume {
 		return nil
 	}
 	// A `claude -p` run in the pane, started by its agent or a script, has
 	// the pane's $TMUX_PANE, so its hooks come here too. It isn't the pane's
 	// agent: its status and conversation aren't the pane's.
 	procs := processes()
-	if claudeh.UnderPrintRun(os.Getppid(), procs) {
+	if claude.UnderPrintRun(os.Getppid(), procs) {
 		return nil
 	}
 	p, err := read(target)
 	if err != nil {
-		if act.Kind != status.KindIgnore {
+		if signal != claude.Nothing {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 		}
 		return nil
@@ -227,7 +223,7 @@ func runHook(event string, stdin io.Reader, reach func() (hookReach, error), rea
 	if event == "SessionStart" {
 		// ps gives a command line, not argv: an argument with a space in
 		// it comes back split.
-		env.Owner = hookOwner(claudeh.AgentArgs(os.Getppid(), p.PID, procs))
+		env.Owner = hookOwner(claude.AgentArgs(os.Getppid(), p.PID, procs))
 		if envFile = r.getenv("CLAUDE_ENV_FILE"); envFile != "" {
 			held, err = readClaudeTokens(envFile)
 			logErr("reading Claude's env file", err)
@@ -246,10 +242,10 @@ func runHook(event string, stdin io.Reader, reach func() (hookReach, error), rea
 	if ans.Error != nil {
 		// A status event says so, as it always has; a resume record only
 		// logs.
-		if act.Kind != status.KindIgnore {
-			fmt.Fprintf(os.Stderr, "wisp: %v\n", fromWire(ans.Error))
+		if signal != claude.Nothing {
+			fmt.Fprintf(os.Stderr, "wisp: %v\n", client.FromWire(ans.Error))
 		} else {
-			logErr("recording "+event, fromWire(ans.Error))
+			logErr("recording "+event, client.FromWire(ans.Error))
 		}
 		return nil
 	}
@@ -286,11 +282,11 @@ func (toks claudeTokens) header() string {
 	if len(toks) == 0 {
 		return ""
 	}
-	held := make([]agentcaller.HeldToken, len(toks))
+	held := make([]actor.HeldToken, len(toks))
 	for i, tok := range toks {
-		held[i], _ = agentcaller.HeldOf(tok) // one that isn't a token holds nothing
+		held[i], _ = actor.HeldOf(tok) // one that isn't a token holds nothing
 	}
-	return agentcaller.FormatHeld(held)
+	return actor.FormatHeld(held)
 }
 
 // holds is wispd's verdict on the tokens, as writeClaudeToken takes it: a
@@ -373,7 +369,7 @@ func writeClaudeToken(file string, holds func(tok string) bool, own func() (stri
 	if err != nil {
 		return err
 	}
-	if _, _, ok := agentcaller.Parse(tok); !ok {
+	if _, _, ok := actor.Parse(tok); !ok {
 		return errs.New(errs.Internal, "wispd's answer isn't an agent's token")
 	}
 	return appendLine(file, claudeTokenLine+tok+"\n")
@@ -479,7 +475,7 @@ func appendLine(file, line string) error {
 // redraw (every 5 s). It prints the sessions waiting on you as wispd's
 // queue has them (GET /v1/queue), within client.RouterBudget. It only
 // reads: wispd's status chore keeps the statuses current. When wispd
-// doesn't answer it prints nothing, and kicks launchd (kickQuietly). It
+// doesn't answer it prints nothing, and kicks launchd (client.KickQuietly). It
 // never fails: tmux would draw the error in the bar.
 //
 // Agents may run it: it only reads.
@@ -488,7 +484,7 @@ func RunStatusLine(args []string) error {
 	if err != nil {
 		return nil
 	}
-	q, err := readQueue(p, client.RouterBudget)
+	q, err := p.ReadQueue(client.RouterBudget)
 	if err != nil {
 		return nil
 	}
@@ -496,39 +492,22 @@ func RunStatusLine(args []string) error {
 	return nil
 }
 
-// readQueue reads wispd's queue within budget. On a miss (queueMissed)
-// it kicks launchd (kickQuietly), so wispd starts for the next read.
-func readQueue(p client.Paths, budget time.Duration) (wire.Queue, error) {
-	q, err := client.New(p.Socket, client.WithKind("cli")).Queue(context.Background(), budget)
-	if queueMissed(err) {
-		kickQuietly(p, detachedKick, time.Now())
-	}
-	return q, err
-}
-
-// queueMissed reports whether err is wispd not answering: down, slow, or
-// of another build's API.
-func queueMissed(err error) bool {
-	var skew *client.SkewError
-	return errors.Is(err, client.ErrUnavailable) || errors.As(err, &skew)
-}
-
 // RunJump is `wisp jump` (prefix + N): switch to the pane waiting longest,
 // as wispd's queue has it (GET /v1/queue). When wispd doesn't answer it
 // says so, kicks launchd, and fails.
 // It's the user's: prefix + N runs it without an agent's variables
-// (withoutAgentVars), so a tmux server started under an agent doesn't make
-// it an agent's.
+// (actor.WithoutAgentVars), so a tmux server started under an agent
+// doesn't make it an agent's.
 func RunJump(args []string) error {
-	if err := refuseAgent(caller(), "pane", "jump", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(caller(), "pane", "jump", policycheck.Facts{}); err != nil {
 		return err
 	}
 	p, err := client.DefaultPaths()
 	if err != nil {
 		return err
 	}
-	q, err := readQueue(p, client.CommandBudget)
-	if queueMissed(err) {
+	q, err := p.ReadQueue(client.CommandBudget)
+	if client.Missed(err) {
 		return errs.New(errs.Internal, "wispd isn't answering")
 	}
 	if err != nil {
@@ -555,10 +534,10 @@ func RunExplain(args []string) error {
 	if err != nil {
 		return err
 	}
-	got, err := c.Explain(ctx, readBudget, args[0])
+	got, err := c.Explain(ctx, client.ReadBudget, args[0])
 	sayLines(err, got.Lines)
 	if err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	for _, p := range got.Panes {
 		where := p.TmuxPane
@@ -607,7 +586,7 @@ func RunTmuxInit(args []string) error {
 		hook("pane-focus-in[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
 		hook("client-session-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
 		hook("session-window-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
-		func() error { return tmux.BindRunShell("N", withoutAgentVars(ws+" jump")) },
+		func() error { return tmux.BindRunShell("N", actor.WithoutAgentVars(ws+" jump")) },
 	}
 	// Snapshots are saved at once when windows and panes come, go or are
 	// renamed; the 5-second check catches the rest.

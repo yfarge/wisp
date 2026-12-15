@@ -15,7 +15,6 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/paths"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/wire"
 )
 
@@ -48,7 +47,7 @@ func RunMigrate(args []string) error {
 	if !ok || len(args) != 0 {
 		return errs.UsageText(migrateUsage)
 	}
-	if err := refuseAgent(caller(), "task", "migrate", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(caller(), "task", "migrate", policycheck.Facts{}); err != nil {
 		return err
 	}
 	ctx := context.Background()
@@ -141,7 +140,7 @@ func RunMigrate(args []string) error {
 			fmt.Printf("wisp: moved %s to %s\n", s.OldName, s.To)
 		}
 		if cwd == s.From || paths.Inside(cwd, s.From) {
-			fmt.Printf("wisp: your shell's folder moved: cd %s\n", task.MovePath(cwd, s.From, s.To))
+			fmt.Printf("wisp: your shell's folder moved: cd %s\n", paths.Moved(cwd, s.From, s.To))
 		}
 	}
 	if signalled.Load() {
@@ -190,9 +189,9 @@ func migratePlan(ctx context.Context, c *client.Client, names []string) (wire.Mi
 		path += "?" + url.Values{"name": names}.Encode()
 	}
 	var plan wire.MigratePlan
-	err := c.Do(ctx, readBudget, http.MethodGet, path, nil, &plan)
+	err := c.Do(ctx, client.ReadBudget, http.MethodGet, path, nil, &plan)
 	sayLines(err, plan.Lines)
-	return plan, fromWire(err)
+	return plan, client.FromWire(err)
 }
 
 // finishUndos has wispd take on the migrate runs whose undo is under way
@@ -215,8 +214,8 @@ func finishUndos(ctx context.Context, c *client.Client, sigs <-chan os.Signal, s
 		if stopped {
 			return nil
 		}
-		got, err := c.Run(ctx, readBudget, u.Run.ID)
-		if err == nil && (got.State == "cancelled" || got.State == "failed") {
+		got, err := c.Run(ctx, client.ReadBudget, u.Run.ID)
+		if err == nil && (got.State == wire.RunCancelled || got.State == wire.RunFailed) {
 			fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", got.Workflow, u.Task)
 			continue
 		}
@@ -234,7 +233,7 @@ func finishUndos(ctx context.Context, c *client.Client, sigs <-chan os.Signal, s
 func postMigrate(ctx context.Context, c *client.Client, path string, done *wire.MigrateDone) error {
 	err := c.Do(ctx, client.StartBudget, http.MethodPost, path, runCommand(), done)
 	sayLines(err, done.Lines)
-	return fromWire(err)
+	return client.FromWire(err)
 }
 
 // sayLines says lines, each on its stream, or, for err, the lines wispd
@@ -255,7 +254,7 @@ func startMigrate(ctx context.Context, c *client.Client, s wire.MigrateStep, nam
 	err := c.Do(ctx, client.StartBudget, http.MethodPost, wire.PathMigrateRun,
 		wire.MigrateTask{RunCommand: runCommand(), Task: s.TaskID, Names: names}, &started)
 	sayLines(err, started.Lines)
-	return started, fromWire(err)
+	return started, client.FromWire(err)
 }
 
 // migrateTask moves one task (s) in a run of the migrate workflow in

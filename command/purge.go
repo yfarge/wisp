@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 
 	"wisp/config"
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	taskconfig "wisp/lib/domain-task/config"
 	worktreeconfig "wisp/lib/domain-worktree/config"
 	"wisp/lib/domain-worktree/trash"
-	"wisp/lib/gateway/sqlite"
 )
 
 // trashDir is where remove moves worktrees, for _purge to delete. It's
@@ -39,9 +39,15 @@ var purgeAll = func(dirs []string, log io.Writer) error {
 // purgeLog is the purge's log, in logs/ beside wisp.db.
 func purgeLog() string { return stateLog("purge.log") }
 
-// stateLog is a log file in wisp's state folder.
+// stateLog is a log file in logs/ in wisp's state folder. With no
+// XDG_STATE_HOME and no home folder, the folder is relative, as the
+// store's is.
 func stateLog(name string) string {
-	return filepath.Join(filepath.Dir(sqlite.DefaultPath()), "logs", name)
+	p, err := client.DefaultPaths()
+	if err != nil {
+		p = client.PathsIn(filepath.Join(".local", "state", "wisp"))
+	}
+	return p.LogFile(name)
 }
 
 // RunPurge is the internal _purge: it empties the trash, logging to

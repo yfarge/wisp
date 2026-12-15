@@ -3,7 +3,9 @@ package client
 import (
 	"errors"
 	"fmt"
+	"strings"
 
+	"wisp/lib/common/errs"
 	"wisp/lib/wire"
 )
 
@@ -52,4 +54,38 @@ func SkewAdvice(program, self string) string {
 	default:
 		return fmt.Sprintf("launchd runs %s, not this wisp (%s); wisp daemon install would point launchd at this wisp", program, self)
 	}
+}
+
+// FromWire turns a reply's *wire.Error back into the typed error it came
+// from. Codes wisp knows keep their code and text. Others, not_owner and
+// api_mismatch included, become internal, said to come from wispd.
+func FromWire(err error) error {
+	var we *wire.Error
+	if !errors.As(err, &we) {
+		return err
+	}
+	// A usage line prints as it is, as the command's own would.
+	if we.Code == string(errs.Usage) && strings.HasPrefix(we.Message, "usage: ") {
+		return errs.UsageText(we.Message)
+	}
+	for _, c := range errs.Codes() {
+		if string(c) == we.Code {
+			return errs.New(c, "%s", we.Message)
+		}
+	}
+	return errs.New(errs.Internal, "wispd: %s", we.Message)
+}
+
+// Refused reports whether err is wispd's answer refusing the request, not
+// a miss: no wispd, no answer in time, or wispd's own failure.
+func Refused(err error) bool {
+	var we *wire.Error
+	return errors.As(err, &we) && we.Code != string(errs.Internal)
+}
+
+// Missed reports whether err is wispd not answering: down, slow, or of
+// another build's API.
+func Missed(err error) bool {
+	var skew *SkewError
+	return errors.Is(err, ErrUnavailable) || errors.As(err, &skew)
 }

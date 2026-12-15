@@ -5,7 +5,9 @@
 // their own with no terminal input. RunContext and RunCommand take the
 // environment and the output of the run in their context (package
 // stdio): in wispd, the run's caller's and its watchers'; elsewhere,
-// wisp's own.
+// wisp's own. RunLogged is setup's runner: it writes each command's
+// output to the terminal and a log. HoldLock takes setup's lock in a
+// file (ErrRunning when another process holds it).
 //
 // A deadline, or a hook's timeout, kills the command's process group: its
 // shell and what it started in that group. It doesn't reach a process

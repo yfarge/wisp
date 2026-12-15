@@ -8,15 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"wisp/lib/common/actor"
-	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-session/pane"
@@ -125,39 +122,6 @@ func Started(tx sqlite.Tx, id ID, paneID pane.ID, cmds []string) error {
 	return q.SetRunPane(background, setPaneParams(id, paneID))
 }
 
-// RunScript runs cmds in order, each under a heading, in env's worktree,
-// with the environment of ctx's run (package stdio), writing to out and to
-// the log at logPath, and stops at the first failure. It touches no store:
-// the setup window's process runs it, and wispd records the run's start
-// (Started) and end (Finished). It gives the exit code, 0 when every
-// command succeeded; its error is for wisp's own failures.
-func RunScript(ctx context.Context, cmds []string, env scripts.Env, logPath string, out io.Writer) (int, error) {
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
-		return 0, err
-	}
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return 0, err
-	}
-	defer logf.Close()
-	w := io.MultiWriter(out, logf)
-
-	code := 0
-	started := time.Now()
-	for _, c := range cmds {
-		fmt.Fprintf(w, "\n\033[1m▶ %s\033[0m\n", c)
-		code = exitCode(scripts.RunCommand(ctx, c, env.WorktreePath, env, w), w)
-		if code != 0 {
-			fmt.Fprintf(w, "\n\033[31m✗ %s failed (exit %d)\033[0m\n", c, code)
-			break
-		}
-	}
-	if code == 0 {
-		fmt.Fprintf(w, "\n\033[32m✓ setup done in %s\033[0m\n", time.Since(started).Round(time.Second))
-	}
-	return code, nil
-}
-
 // SetupFailed is the type of the event Finished records for a run that
 // failed, with a FailedPayload. Its partition key is the run's id.
 // domain-status consumes it: the run's setup window needs you.
@@ -209,20 +173,6 @@ func Finished(tx sqlite.Tx, id ID, code int, at time.Time, dir string) (done boo
 		}
 	}
 	return true, nil
-}
-
-func exitCode(err error, w io.Writer) int {
-	if err == nil {
-		return 0
-	}
-	if c, ok := scripts.ExitCode(err); ok {
-		if c > 0 {
-			return c
-		}
-		return 1 // killed by a signal
-	}
-	fmt.Fprintf(w, "%v\n", err)
-	return 127
 }
 
 // LockfileHashes hashes the lockfiles present in dir.
@@ -384,37 +334,14 @@ func WindowName(repoName string, inTask bool) string {
 	return pane.SetupWindowName(repoName, inTask)
 }
 
-// ErrRunning is Lock's answer when setup is already running.
-var ErrRunning = errs.New(errs.Conflict, "setup is already running")
-
 // Lock marks a worktree's setup as running until release is called or
 // the process exits (the kernel drops the lock with it), so a second wisp
 // setup can't start beside it, and StateOf can tell a run still going
 // from one that died. Whoever runs the commands holds it: wisp setup in a
 // terminal holds it by its path (LockFile), which wispd gives it, through
-// Hold.
+// scripts.HoldLock. Another holder is scripts.ErrRunning.
 func Lock(st *sqlite.Store, worktreeID worktree.ID) (release func(), err error) {
-	return Hold(LockFile(st, worktreeID))
-}
-
-// Hold takes the setup lock in the file at path, a worktree's LockFile,
-// as Lock does: ErrRunning when another process holds it.
-func Hold(path string) (release func(), err error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, ErrRunning
-		}
-		return nil, err
-	}
-	return func() { f.Close() }, nil
+	return scripts.HoldLock(LockFile(st, worktreeID))
 }
 
 // Locked reports whether a process holds the worktree's setup lock. A lock
@@ -422,7 +349,7 @@ func Hold(path string) (release func(), err error) {
 func Locked(st *sqlite.Store, worktreeID worktree.ID) bool {
 	release, err := Lock(st, worktreeID)
 	if err != nil {
-		return errors.Is(err, ErrRunning)
+		return errors.Is(err, scripts.ErrRunning)
 	}
 	release()
 	return false

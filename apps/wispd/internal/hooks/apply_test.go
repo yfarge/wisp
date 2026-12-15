@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"wisp/lib/client/spool"
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
@@ -636,7 +637,7 @@ func TestALateHookAfterAClearBringsNoStatusBack(t *testing.T) {
 // issue gives %1's open agent a token, as wisp agent's start does.
 func (f *fixture) issue(id agent.ID) string {
 	f.t.Helper()
-	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+	tok, hash, err := actor.Issue(string(id), rand.Reader)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -659,7 +660,7 @@ func TestASessionStartKeepsTheAgentItsCallerHolds(t *testing.T) {
 	if got := f.open("%1"); got != id {
 		t.Fatalf("a posted startup with the agent's token: agent = %s, want %s kept", got, id)
 	}
-	forged, _, _ := agentcaller.Issue(string(id), rand.Reader)
+	forged, _, _ := actor.Issue(string(id), rand.Reader)
 	f.post(f.env("%1", "SessionStart", at(2), nil), Request{Claim: agentcaller.ClaimOf(forged)})
 	if got := f.open("%1"); got == id {
 		t.Fatal("a token that doesn't hold kept the agent")
@@ -681,10 +682,10 @@ func TestAPostedSessionStartJudgesTheHeldTokens(t *testing.T) {
 	f := newFixture(t)
 	old := f.startAgent(at(0), "startup")
 	dead := f.issue(old)
-	held := func(toks ...string) []agentcaller.HeldToken {
-		var out []agentcaller.HeldToken
+	held := func(toks ...string) []actor.HeldToken {
+		var out []actor.HeldToken
 		for _, tok := range toks {
-			h, _ := agentcaller.HeldOf(tok)
+			h, _ := actor.HeldOf(tok)
 			out = append(out, h)
 		}
 		return out

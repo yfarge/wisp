@@ -225,7 +225,8 @@ func windowNamesOf(running map[string][]session.RunningWindow) map[string]string
 }
 
 // agentRows are the task's panes with a status, most urgent first
-// (status.Before; Decision 11). A pane's window is named from any running
+// (status.Before; Decision 11), each with its glyph (status.Glyph) and
+// its words (status.Describe). A pane's window is named from any running
 // session's windows (windowNames), as a pane can sit in a window moved to
 // another session; one not found shows its id.
 func agentRows(f Facts, windowNames map[string]string, id task.ID) []AgentRow {
@@ -242,6 +243,7 @@ func agentRows(f Facts, windowNames map[string]string, id task.ID) []AgentRow {
 		row := AgentRow{
 			Pane: string(p.ID), TmuxPane: p.TmuxPane, Window: window, Harness: p.Agent,
 			Status: string(p.Status), Reason: p.Reason, Since: p.StatusSince,
+			Glyph: status.Glyph(p.Status, p.Reason), Said: status.Describe(p.Status, p.Reason),
 		}
 		if p.AgentID != "" {
 			c := f.Conversations[p.AgentID]

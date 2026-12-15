@@ -86,3 +86,18 @@ func TestAboutSetsTheOutcomeAndRecordsIt(t *testing.T) {
 		t.Errorf("the picker's item has outcome %q, line %q; want Do the thing", it.Outcome, it.Line)
 	}
 }
+
+// events reads the sandbox's event log.
+func (s *sandbox) events(kind, taskName, repo string) []eventlog.Event {
+	s.T.Helper()
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
+	if err != nil {
+		s.T.Fatal(err)
+	}
+	defer st.Close()
+	got, err := eventlog.Find(st.DB, kind, taskName, repo, "")
+	if err != nil {
+		s.T.Fatal(err)
+	}
+	return got
+}

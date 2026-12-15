@@ -4,28 +4,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"strings"
 
 	"wisp/lib/domain-task/task/internal/db"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
-
-// MovePath gives a path's new place after the folder from moved to to; a
-// path outside from is unchanged.
-func MovePath(p, from, to string) string {
-	if p == "" || from == "" {
-		return p
-	}
-	if p == from {
-		return to
-	}
-	if strings.HasPrefix(p, from+string(filepath.Separator)) {
-		return to + p[len(from):]
-	}
-	return p
-}
 
 // RenameConflicts lists what stops a task's worktrees taking a new
 // name: another worktree of the same repo with it, another task with the

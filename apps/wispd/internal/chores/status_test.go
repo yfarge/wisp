@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-status/report"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
@@ -49,9 +49,9 @@ func newStatusChore(f *fixture) *statusChore {
 			c.listedAt = c.clock.now()
 			return nil, nil
 		},
-		Procs:      func(context.Context) ([]snapshot.Proc, error) { return nil, nil },
+		Procs:      func(context.Context) ([]proc.Proc, error) { return nil, nil },
 		StartTimes: func(context.Context, []int) map[int]string { return map[int]string{} },
-		Capture:    func(context.Context, *sqlite.Store, []snapshot.Proc) { c.captures++ },
+		Capture:    func(context.Context, *sqlite.Store, []proc.Proc) { c.captures++ },
 		Wake:       func() { c.wakes++ },
 	}
 	c.runCheck = func(_ *sqlite.Store, ch report.Check, _ time.Time) { c.checks = append(c.checks, ch) }
@@ -110,8 +110,8 @@ func TestAnEmptyAgentsListWithAClaudeInAPaneIsLoggedOnce(t *testing.T) {
 	c.ListPanes = func(context.Context) ([]tmux.Pane, error) {
 		return []tmux.Pane{{ID: "%1", PID: 100, Window: "@1", WsPane: string(featPane), WsSession: string(featID)}}, nil
 	}
-	c.Procs = func(context.Context) ([]snapshot.Proc, error) {
-		return []snapshot.Proc{{PID: 500, PPID: 100, Args: "claude"}}, nil
+	c.Procs = func(context.Context) ([]proc.Proc, error) {
+		return []proc.Proc{{PID: 500, PPID: 100, Args: "claude"}}, nil
 	}
 	c.Pass(context.Background())
 	c.Pass(context.Background())
@@ -161,8 +161,8 @@ func TestAStatusPassHandsItsContextToTmuxAndPs(t *testing.T) {
 		}
 	}
 	c.ListPanes = func(ctx context.Context) ([]tmux.Pane, error) { saw("ListPanes", ctx); return nil, nil }
-	c.Procs = func(ctx context.Context) ([]snapshot.Proc, error) { saw("Procs", ctx); return nil, nil }
-	c.Capture = func(ctx context.Context, _ *sqlite.Store, _ []snapshot.Proc) { saw("Capture", ctx) }
+	c.Procs = func(ctx context.Context) ([]proc.Proc, error) { saw("Procs", ctx); return nil, nil }
+	c.Capture = func(ctx context.Context, _ *sqlite.Store, _ []proc.Proc) { saw("Capture", ctx) }
 	c.Focused = func(ctx context.Context) map[string]bool { saw("Focused", ctx); return nil }
 	c.StartTimes = func(ctx context.Context, _ []int) map[int]string { saw("StartTimes", ctx); return nil }
 	c.ClaimPaneTag = func(ctx context.Context, _, id string) (string, error) { saw("ClaimPaneTag", ctx); return id, nil }

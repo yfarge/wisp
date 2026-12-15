@@ -120,6 +120,7 @@ func TestCheckFollowsTheScopeTable(t *testing.T) {
 		{"task/archive", Facts{Task: "GC"}, ""},
 		{"task/archive", Facts{Task: "P"}, "agents can't archive a task: it stops every agent in the task; ask the user"},
 		{"task/archive", Facts{Task: "U"}, "agents can't archive a task: it stops every agent in the task; ask the user"},
+		{"task/archive", Facts{}, "agents can't archive a task: it stops every agent in the task; ask the user"},
 		{"worktree/remove", Facts{Task: "P", Worktree: "wP", AddedByTask: "P"}, ""},
 		{"worktree/remove", Facts{Task: "P", Worktree: "wP2"}, "agents can't remove that worktree: their task's agents didn't add it; ask the user"},
 		{"worktree/remove", Facts{Task: "C", Worktree: "wC"}, ""},

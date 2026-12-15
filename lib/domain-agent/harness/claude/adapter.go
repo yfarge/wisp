@@ -1,5 +1,7 @@
 package claude
 
+import claudegw "wisp/lib/gateway/claude"
+
 // Adapter is Claude Code's harness.Adapter.
 type Adapter struct{}
 
@@ -7,5 +9,5 @@ type Adapter struct{}
 func (Adapter) Name() string { return "claude" }
 
 // Recognises reports whether a process's command line, split into words,
-// runs Claude Code.
-func (Adapter) Recognises(args []string) bool { return IsClaude(args) }
+// runs Claude Code (claude.IsClaude).
+func (Adapter) Recognises(args []string) bool { return claudegw.IsClaude(args) }

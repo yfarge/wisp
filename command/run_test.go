@@ -11,9 +11,9 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
 )
@@ -153,7 +153,7 @@ func TestInstallHooksSaysNothingMoreWhenItFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Every path install-hooks writes must be under the test's HOME.
-	for _, f := range []func() (string, error){claudeSettingsPath, claudeConfigDir, claudeh.StatePath} {
+	for _, f := range []func() (string, error){claudeSettingsPath, claudeConfigDir, claude.StatePath} {
 		p, err := f()
 		if err != nil || !strings.HasPrefix(p, home) {
 			t.Fatalf("path %q (%v) is not under HOME %q", p, err, home)

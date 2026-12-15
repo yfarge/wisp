@@ -186,7 +186,7 @@ func (d Deps) doctor(w http.ResponseWriter, r *http.Request) {
 		switch wr := runner.RunOf(x, run.Interrupted(x, d.Alive)); wr.State {
 		case string(run.Parked):
 			out.Parked = append(out.Parked, wr)
-		case "interrupted":
+		case wire.RunInterrupted:
 			out.Interrupted = append(out.Interrupted, wr)
 		}
 	}

@@ -12,14 +12,14 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/common/paths"
-	"wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-repo/repo"
 	"wisp/lib/domain-session/session"
-	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
+	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -141,7 +141,7 @@ func repoDir(ctx context.Context, st *sqlite.Store, w *task.Worktree, s Step) st
 // handStarted lists the Claude Codes in procs running in dir or below
 // that aren't under the panes of session (whose agents migrate resumes):
 // a Claude you started yourself isn't wisp's to resume.
-func handStarted(procs []snapshot.Proc, dir, sessionName string) []int {
+func handStarted(procs []proc.Proc, dir, sessionName string) []int {
 	panes := map[int]bool{}
 	if sessionName != "" {
 		out, _ := tmux.ListSessionPanes(sessionName, "#{pane_pid}")

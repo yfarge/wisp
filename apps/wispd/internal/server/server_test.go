@@ -20,7 +20,7 @@ import (
 	"wisp/apps/wispd/internal/server"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
-	agentcaller "wisp/lib/domain-agent/caller"
+	"wisp/lib/common/actor"
 	"wisp/lib/wire"
 )
 
@@ -203,7 +203,7 @@ func TestACallerWithAnotherUIDIsRefused(t *testing.T) {
 	s.Handle("/v1/test", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran.Store(true) }))
 	socket, _ := serve(t, s)
 
-	tok, _, err := agentcaller.Issue(agent7, rand.Reader)
+	tok, _, err := actor.Issue(agent7, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestACallerWithAnotherUIDIsRefused(t *testing.T) {
 			t.Errorf("log doesn't name %q:\n%s", want, out)
 		}
 	}
-	if _, secret, _ := agentcaller.Parse(tok); strings.Contains(out, secret) {
+	if _, secret, _ := actor.Parse(tok); strings.Contains(out, secret) {
 		t.Errorf("log prints the token's secret:\n%s", out)
 	}
 }
@@ -300,7 +300,7 @@ func TestHandlersSeeTheCallersEvidence(t *testing.T) {
 	}))
 	socket, _ := serve(t, s)
 
-	tok, hash, err := agentcaller.Issue(agent1, rand.Reader)
+	tok, hash, err := actor.Issue(agent1, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

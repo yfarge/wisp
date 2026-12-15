@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
@@ -42,7 +43,7 @@ func placeOf(c Config, q sqlite.Tx, in Input) (Place, []*task.Worktree, error) {
 }
 
 // newPath is where a worktree's folder goes.
-func (p Place) newPath(w *task.Worktree) string { return task.MovePath(w.Path, p.From, p.To) }
+func (p Place) newPath(w *task.Worktree) string { return paths.Moved(w.Path, p.From, p.To) }
 
 // moves are ws' git worktrees, each from its folder to its new place.
 func (p Place) moves(ws []*task.Worktree) []worktree.Move {

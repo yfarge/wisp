@@ -35,4 +35,23 @@
 // stays unavailable is the caller's call. HoldLock holds wispd's lock file
 // (Paths.Lock): wispd for its whole life, and wisp db restore while it
 // restores with wispd down, so no wispd starts meanwhile.
+//
+// Reach is how an app reaches wispd: its files, its Launcher and how long
+// it waits. DefaultReach is wispd in the state folder, run by launchd,
+// waited for 2 s; Reach.Daemon (a cli client) and Reach.Ensure (one of the
+// kind given) call Ensure and, when wispd can't be reached, give the
+// app's error: not installed, no launchd, a StaleError, or not answering
+// with the end of wispd's log. KickDetached has launchd start wispd
+// without waiting, and KickQuietly is the kick of the hooks, the picker
+// and Tab completion: at most once every 2 s, its errors logged to
+// hook.log. Paths.ReadQueue reads the queue for jump and the status line,
+// and kicks on a miss. ReadBudget is how long the reads of list, info and
+// workflow wait.
+//
+// What every app does with wispd's answers is here too. FromWire turns a
+// *wire.Error back into the typed error it came from; Refused tells wispd
+// refusing a request from a miss, and Missed is wispd not answering: down,
+// slow, or of another build's API. AppLog adds a line to an app's log
+// (Paths.LogFile: hook.log, beside wispd's log), and never fails its
+// caller.
 package client

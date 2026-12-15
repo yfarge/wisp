@@ -14,7 +14,6 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/restore"
 	"wisp/lib/wire"
 )
 
@@ -79,7 +78,7 @@ func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs 
 		err := c.Do(ctx, client.StartBudget, http.MethodPost, wire.PathResumeTask, in, &started)
 		sayLines(err, started.Lines)
 		if err != nil {
-			return got, false, fromWire(err)
+			return got, false, client.FromWire(err)
 		}
 		if started.NoRun {
 			return got, false, nil
@@ -101,9 +100,9 @@ func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs 
 		if werr != nil {
 			return got, false, werr
 		}
-		x, err := c.Run(ctx, readBudget, started.ID)
+		x, err := c.Run(ctx, client.ReadBudget, started.ID)
 		if err != nil {
-			return got, false, fromWire(err)
+			return got, false, client.FromWire(err)
 		}
 		if len(x.Result) > 0 {
 			if err := json.Unmarshal(x.Result, &got); err != nil {
@@ -122,13 +121,13 @@ func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs 
 // ended it, cancelled or failed, saying so. A holder that parks again,
 // or ends any other way, is the resume's error, with its own reason.
 func goOnAfter(ctx context.Context, c *client.Client, started wire.Started, werr error) error {
-	x, err := c.Run(ctx, readBudget, started.ID)
+	x, err := c.Run(ctx, client.ReadBudget, started.ID)
 	switch {
 	case err != nil:
-		return fromWire(err)
-	case x.State == "completed":
+		return client.FromWire(err)
+	case x.State == wire.RunCompleted:
 		return nil
-	case started.Undoing && (x.State == "cancelled" || x.State == "failed"):
+	case started.Undoing && (x.State == wire.RunCancelled || x.State == wire.RunFailed):
 		fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", x.Workflow, x.Task)
 		return nil
 	case werr != nil:
@@ -160,10 +159,10 @@ func resumeAll(ctx context.Context, c *client.Client, sigs <-chan os.Signal, noA
 	}()
 
 	var plan wire.RestorePlan
-	err := c.Do(ctx, readBudget, http.MethodGet, wire.PathRestore, nil, &plan)
+	err := c.Do(ctx, client.ReadBudget, http.MethodGet, wire.PathRestore, nil, &plan)
 	sayLines(err, plan.Lines)
 	if err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	sum := summary{skipped: plan.Skipped}
 	if len(plan.Tasks) == 0 {
@@ -212,7 +211,7 @@ func (s *summary) add(task string, got wire.Resumed, err error) {
 	switch {
 	case err != nil:
 		if e, ok := errors.AsType[*errs.Error](err); !ok || !e.Quiet {
-			s.skipped = append(s.skipped, restore.SkipLine(task, err))
+			s.skipped = append(s.skipped, errs.Line(task, err))
 		}
 		return
 	case got.Error != "" && !got.Running:

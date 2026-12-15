@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/archive"
 	"wisp/lib/wire"
 )
 
@@ -40,7 +39,7 @@ func RunArchive(args []string) error {
 // environment included. wisp prune's archives are built here too.
 func archiveRequest(args []string) (wire.ArchiveTask, error) {
 	if len(args) > 1 {
-		return wire.ArchiveTask{}, errs.UsageText(archive.Usage)
+		return wire.ArchiveTask{}, errs.UsageText(wire.UsageArchive)
 	}
 	in := wire.ArchiveTask{RunCommand: runCommand()}
 	if len(args) == 1 {

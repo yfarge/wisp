@@ -2,14 +2,12 @@ package testkit
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"testing"
 	"time"
 
-	"wisp/lib/common/errs"
-	"wisp/lib/wire"
+	"wisp/lib/client"
 )
 
 // Exists reports whether there is a file or folder at path.
@@ -20,10 +18,7 @@ func Exists(path string) bool {
 
 // Refused reports whether err is wispd's answer refusing the request, not
 // a miss: no wispd, no answer in time, or wispd's own failure.
-func Refused(err error) bool {
-	var we *wire.Error
-	return errors.As(err, &we) && we.Code != string(errs.Internal)
-}
+func Refused(err error) bool { return client.Refused(err) }
 
 // RunSelf is the test binary again, with args, for a test that must run in
 // a process of its own. It is stopped at the test's deadline, or after a

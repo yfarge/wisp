@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/lib/common/proc"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
@@ -36,7 +37,7 @@ type Check struct {
 	ReadAt   time.Time
 	// Procs is the process table, which finds each Claude's pane and
 	// command line; StartTimes reads when processes started.
-	Procs      []snapshot.Proc
+	Procs      []proc.Proc
 	StartTimes func(pids []int) map[int]string
 	// Focused gives the sessions a client is looking at.
 	Focused func() map[string]bool
@@ -65,7 +66,7 @@ func (c Check) MissedClaude() error {
 	}
 	parents, panePids := snapshot.Parents(c.Procs), c.panePids()
 	for _, p := range c.Procs {
-		if claudeh.IsClaude(strings.Fields(p.Args)) && pane.Of(p.PID, parents, panePids) != "" {
+		if claude.IsClaude(strings.Fields(p.Args)) && pane.Of(p.PID, parents, panePids) != "" {
 			return ErrMissedClaude
 		}
 	}
@@ -207,10 +208,10 @@ func (c Check) Run(st *sqlite.Store, now time.Time) {
 	}
 	// Agents wisp hasn't heard from: their conversation and resume command.
 	if len(byPane) > 0 {
-		var procs map[int]snapshot.Proc
+		var procs map[int]proc.Proc
 		procOf := func(pid int) ([]string, string) {
 			if procs == nil {
-				procs = map[int]snapshot.Proc{}
+				procs = map[int]proc.Proc{}
 				for _, p := range c.Procs {
 					procs[p.PID] = p
 				}
@@ -315,7 +316,7 @@ func recordRunning(st *sqlite.Store, paneID pane.ID, a claude.Agent, proc func(p
 // agent has exited while tmux runs, so a Claude you quit isn't revived.
 // procs is the process table, live the live panes by tmux pane, their
 // tags as qids, and startTimes reads when processes started.
-func ClearExitedOwners(st *sqlite.Store, procs []snapshot.Proc, live map[string]tmux.Pane, startTimes func(pids []int) map[int]string, logf Logf) {
+func ClearExitedOwners(st *sqlite.Store, procs []proc.Proc, live map[string]tmux.Pane, startTimes func(pids []int) map[int]string, logf Logf) {
 	recs, err := agent.Recorded(st)
 	if err != nil {
 		return

@@ -15,9 +15,9 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/client/spool"
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
-	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -226,7 +226,7 @@ func TestPaneStatusReportsWispdsErrorAndSpoolsOnlyOnAMiss(t *testing.T) {
 // issueToken is a well-formed agent token for a new agent id.
 func issueToken(t *testing.T) string {
 	t.Helper()
-	tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
+	tok, _, err := actor.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,14 +264,14 @@ func TestASessionStartsTokensFollowWispdsVerdict(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tok := range []string{live, dead} {
-		_, secret, _ := agentcaller.Parse(tok)
+		_, secret, _ := actor.Parse(tok)
 		if strings.Contains(held, secret) {
 			t.Errorf("Wisp-Held-Tokens %q holds a secret", held)
 		}
 	}
-	h0, _ := agentcaller.HeldOf(dead)
-	h1, _ := agentcaller.HeldOf(live)
-	if want := agentcaller.FormatHeld([]agentcaller.HeldToken{h0, h1}); held != want {
+	h0, _ := actor.HeldOf(dead)
+	h1, _ := actor.HeldOf(live)
+	if want := actor.FormatHeld([]actor.HeldToken{h0, h1}); held != want {
 		t.Errorf("Wisp-Held-Tokens = %q, want %q", held, want)
 	}
 	if strings.Join(order, " ") != wire.PathHooks+"claude "+wire.PathOwnAgent {
@@ -302,7 +302,7 @@ func TestASessionStartsTokensFollowWispdsVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, secret, _ := agentcaller.Parse(live)
+	id, secret, _ := actor.Parse(live)
 	var e wire.HookEnvelope
 	if err := json.Unmarshal(b, &e); err != nil || strings.Contains(string(b), secret) || e.Agent != id {
 		t.Errorf("the spooled envelope %s (%v): want agent %s and no secret", b, err, id)

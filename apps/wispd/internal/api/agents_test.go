@@ -59,7 +59,7 @@ func TestAgentStartIssuesATokenAndStoresItsHash(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST %s: %d %+v", wire.PathAgents, rec.Code, e)
 	}
-	id, _, ok := agentcaller.Parse(got.Token)
+	id, _, ok := actor.Parse(got.Token)
 	if !ok || id != got.AgentID {
 		t.Fatalf("token %q for agent %s: parsed %q, %v", got.Token, got.AgentID, id, ok)
 	}
@@ -80,7 +80,7 @@ func TestAgentStartIssuesATokenAndStoresItsHash(t *testing.T) {
 	if err := f.d.Store.DB.QueryRow(`SELECT token_hash FROM agent WHERE id = ?`, got.AgentID).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
-	if _, secret, _ := agentcaller.Parse(got.Token); strings.Contains(stored, secret) || strings.Contains(f.logs.String(), secret) {
+	if _, secret, _ := actor.Parse(got.Token); strings.Contains(stored, secret) || strings.Contains(f.logs.String(), secret) {
 		t.Error("the secret is stored or logged")
 	}
 	if n := f.openAgents(t, featPane); n != 1 {

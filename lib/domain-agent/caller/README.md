@@ -1,6 +1,6 @@
 # domain-agent/caller
 
-Who is calling: you, or an agent and which one. Agent tokens live here too.
+Who is calling: you, or an agent and which one. A token's claim lives here too; the token's text is `common/actor`'s.
 
 ## Deciding
 
@@ -20,9 +20,15 @@ Anyone else is you, in the pane the `TmuxPane` hint names when that pane is on t
 
 Every signal can only restrict. When a read fails, `Decide` returns the caller as decided without it, and an error that says what failed: a process table that can't be read leaves the parent signal out, and a token and `AI_AGENT` need neither read.
 
+## Deciding for this process
+
+`Local()` is `Decide` for the process that calls it, from its own evidence: `WISP_AGENT`, `AI_AGENT`, `$TMUX` and `$TMUX_PANE`, the process table and tmux's panes, with no store. It says you or an agent, never which agent, which is enough for a rule that always refuses an agent. The apps check it for the commands refused to agents before wispd is reached (`db restore`, `daemon install|uninstall`, `install-hooks`, `pick`, `jump`, `migrate`, `import`, `workflow cancel --abandon`), since some of them run while wispd is down. deplint lets an app import this package and `domain-platform-policy/check`, and no other domain package.
+
+`Local` decides once per set of environment variables, so a command reads ps and tmux once, and returns the error with the decision each time; the app writes it to `hook.log` as `deciding who is calling: <err>`. `ForgetLocal` drops the decision, for tests.
+
 ## Tokens
 
-A token is `wa1.<agent id>.<secret>`. `Issue` makes one and the sha256 of its secret; only the hash is stored (`agent.token_hash`). `ClaimOf` reads a header, and `Matches` compares in constant time.
+A token is `wa1.<agent id>.<secret>`. `common/actor`'s `Issue` makes one and the sha256 of its secret, and its `Parse` reads one; only the hash is stored (`agent.token_hash`). `ClaimOf` reads a header, and `Matches` compares in constant time.
 
 - A reopened agent (restore, or a resume of a conversation whose agent ended) holds no token: it is cleared when the agent reopens.
 - An ended agent's token names an agent with no task.

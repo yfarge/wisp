@@ -24,9 +24,6 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// Usage is wisp remove's usage line.
-const Usage = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"
-
 // Request is a wisp remove as its caller asked for it: what to remove
 // (<task>, or <task>/<repo>), and its flags. AllowUnpushed is the
 // picker's: you confirmed the unpushed commits, which stay on the branch;

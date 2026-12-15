@@ -190,7 +190,7 @@ func stateOf(t *testing.T, id run.ID) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := c.Run(context.Background(), readBudget, string(id.Qid()))
+	r, err := c.Run(context.Background(), client.ReadBudget, string(id.Qid()))
 	if err != nil {
 		t.Fatal(err)
 	}

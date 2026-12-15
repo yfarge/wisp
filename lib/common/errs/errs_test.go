@@ -68,3 +68,15 @@ func TestCodes(t *testing.T) {
 		t.Errorf("Codes() = %v, want %v", got, want)
 	}
 }
+
+func TestLineNamesTheNameOnce(t *testing.T) {
+	for _, c := range []struct{ err, want string }{
+		{"a has a parked add run: wisp workflow show x", "a has a parked add run: wisp workflow show x"},
+		{"database is locked", "a: database is locked"},
+		{"ab has a parked add run", "a: ab has a parked add run"},
+	} {
+		if got := Line("a", fmt.Errorf("%s", c.err)); got != c.want {
+			t.Errorf("Line(%q) = %q, want %q", c.err, got, c.want)
+		}
+	}
+}

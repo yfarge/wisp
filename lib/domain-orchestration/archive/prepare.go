@@ -11,9 +11,6 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// Usage is wisp archive's usage line.
-const Usage = "usage: wisp archive [<task>]"
-
 // Request is a wisp archive as its caller asked for it: the task to
 // archive, "" for the one the caller's folder, or else its tmux session,
 // is in.

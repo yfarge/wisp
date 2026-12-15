@@ -28,7 +28,8 @@ import (
 	"wisp/lib/gateway/tmux"
 )
 
-// Usage is wisp add's usage line.
+// Usage is wisp add's usage line. wire.UsageAdd is the CLI's copy, which
+// wispd's TestWireVocabularyMatchesTheDomains keeps the same.
 const Usage = `usage: wisp add <task> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]`
 
 // Request is a wisp add as its caller asked for it: the task (empty, with

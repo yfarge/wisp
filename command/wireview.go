@@ -1,10 +1,6 @@
 package command
 
 import (
-	"errors"
-	"strings"
-
-	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/wire"
 )
@@ -43,24 +39,4 @@ func itemOf(t wire.Task) view.Item {
 		}
 	}
 	return it
-}
-
-// fromWire turns a reply's *wire.Error back into the typed error it came
-// from. Codes wisp knows keep their code and text. Others, not_owner and
-// api_mismatch included, become internal, said to come from wispd.
-func fromWire(err error) error {
-	var we *wire.Error
-	if !errors.As(err, &we) {
-		return err
-	}
-	// A usage line prints as it is, as the command's own would.
-	if we.Code == string(errs.Usage) && strings.HasPrefix(we.Message, "usage: ") {
-		return errs.UsageText(we.Message)
-	}
-	for _, c := range errs.Codes() {
-		if string(c) == we.Code {
-			return errs.New(c, "%s", we.Message)
-		}
-	}
-	return errs.New(errs.Internal, "wispd: %s", we.Message)
 }

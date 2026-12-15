@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/paths"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-orchestration/addtest"
@@ -205,7 +206,7 @@ func renameRecords(st *sqlite.Store, taskID task.ID, newName, newTaskName, oldFo
 	in := rename.Input{TaskID: taskID, OldName: members[0].Name, NewName: newName, NewSession: newTaskName,
 		OldFolder: oldFolder, NewFolder: newFolder}
 	for _, w := range members {
-		in.Moves = append(in.Moves, rename.Move{Worktree: w.ID, Repo: w.RepoName, From: w.Path, To: task.MovePath(w.Path, oldFolder, newFolder)})
+		in.Moves = append(in.Moves, rename.Move{Worktree: w.ID, Repo: w.RepoName, From: w.Path, To: paths.Moved(w.Path, oldFolder, newFolder)})
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {

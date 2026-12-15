@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -130,5 +131,33 @@ func TestTestDaemonsWispdAsksOnlyTheTestsTmuxServer(t *testing.T) {
 		if !strings.Contains(line, "-L "+os.Getenv("WISP_TMUX_SOCKET")+" ") {
 			t.Errorf("wispd ran tmux without the test's socket: %s", line)
 		}
+	}
+}
+
+// The test binary and the wisp it builds both report build devel (R1), so
+// a command run by a test finds the test's wispd already on its build.
+func TestTheTestBuildAndTheBuiltWispdSeeNoSkew(t *testing.T) {
+	testkit.Wisp(t) // before HOME moves: go build keeps its caches under HOME
+	home := t.TempDir()
+	state, p := testkit.DaemonState(t)
+	testkit.StartDaemon(t, testkit.WispdEnv(home, state))
+	testkit.WaitHealthy(t, p.Socket)
+
+	var kicks, restarts atomic.Int32
+	r := client.Reach{
+		Paths: p,
+		Launcher: client.Launcher{
+			Kick:    func() error { kicks.Add(1); return nil },
+			Restart: func() error { restarts.Add(1); return nil },
+			Program: func() (string, error) { return "/opt/wisp/bin/wisp", nil },
+			Self:    "/opt/wisp/bin/wisp",
+		},
+		Wait: 200 * time.Millisecond,
+	}
+	if _, err := r.Daemon(context.Background()); err != nil {
+		t.Fatalf("Daemon = %v, want the test's wispd", err)
+	}
+	if kicks.Load() != 0 || restarts.Load() != 0 {
+		t.Errorf("kicks %d, restarts %d; want none: the builds differ", kicks.Load(), restarts.Load())
 	}
 }

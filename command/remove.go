@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/remove"
-	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/git"
 	"wisp/lib/wire"
 )
@@ -54,17 +52,17 @@ func removeRequest(args []string) (wire.RemoveTask, error) {
 	args, in.DeleteBranch = takeFlag(args, "--delete-branch")
 	args, _ = takeFlag(args, "--task")
 	if len(args) != 1 {
-		return wire.RemoveTask{}, errs.UsageText(remove.Usage)
+		return wire.RemoveTask{}, errs.UsageText(wire.UsageRemove)
 	}
 	in.Ref = args[0]
 	return in, nil
 }
 
 // gitUnsaved counts a worktree's uncommitted changes and its commits that
-// no remote has (worktree.UnsavedIn). err says git couldn't tell, which is
+// no remote has (git.UnsavedIn). err says git couldn't tell, which is
 // no reason to think nothing would be lost.
 func gitUnsaved(path string) (dirty, unpushed int, err error) {
-	u, err := worktree.UnsavedIn(context.Background(), path)
+	u, err := git.UnsavedIn(context.Background(), path)
 	return u.Dirty, u.Unpushed, err
 }
 

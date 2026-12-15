@@ -433,8 +433,8 @@ func TestAWatchStopsWhenWispdCantBeThisBuild(t *testing.T) {
 		DaemonMinAPI: wire.API, DaemonAPI: wire.API}, Program: "/bin/wisp", Self: "/bin/wisp"}
 	for name, cause := range map[string]error{
 		"stale":         errs.New(errs.Internal, "%w", stale),
-		"not installed": errs.New(errs.Internal, "%w", explained{"wispd isn't installed", launchd.ErrNotInstalled}),
-		"no launchctl":  errs.New(errs.Internal, "%w", explained{"wispd isn't running", launchd.ErrNoLaunchctl}),
+		"not installed": errs.New(errs.Internal, "wispd isn't installed: %w", launchd.ErrNotInstalled),
+		"no launchctl":  errs.New(errs.Internal, "wispd isn't running: %w", launchd.ErrNoLaunchctl),
 	} {
 		t.Run(name, func(t *testing.T) {
 			signals(t)

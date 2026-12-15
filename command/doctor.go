@@ -95,7 +95,7 @@ func doctorMain(ctx context.Context, args []string, stdout, stderr io.Writer, no
 		fmt.Fprintf(stdout, "warning: %s; %s\n", skew.Summary(), client.SkewAdvice(st.Program, self))
 	}
 	var d wire.Doctor
-	if err := c.Do(ctx, readBudget, "GET", wire.PathDoctor, nil, &d); err != nil {
+	if err := c.Do(ctx, client.ReadBudget, "GET", wire.PathDoctor, nil, &d); err != nil {
 		fmt.Fprintf(stdout, "runs:    can't read them from wispd: %v\n", err)
 		return 1
 	}

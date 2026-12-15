@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"wisp/lib/common/proc"
 )
 
 // TableWithArgs is every process's pid, parent pid, state and arguments.
@@ -33,6 +35,33 @@ func StartTimesContext(ctx context.Context, pids []string) ([]byte, error) {
 	cmd := psContext(ctx, "-o", "pid=,lstart=", "-p", strings.Join(pids, ","))
 	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
 	return cmd.Output()
+}
+
+// Procs lists every process with its parent, state and arguments, from
+// ps, killing ps once ctx ends.
+func Procs(ctx context.Context) ([]proc.Proc, error) {
+	out, err := TableWithArgsContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return proc.Parse(out)
+}
+
+// StartTimesOf reads when each process started, in UTC and the C locale,
+// so a reused pid isn't mistaken for the agent that had it, and a change
+// of time zone or language doesn't make every agent look like another
+// process. A process ps doesn't list has none; once ctx ends, killing ps,
+// no process has one.
+func StartTimesOf(ctx context.Context, pids []int) map[int]string {
+	if len(pids) == 0 {
+		return map[int]string{}
+	}
+	ids := make([]string, len(pids))
+	for i, p := range pids {
+		ids[i] = strconv.Itoa(p)
+	}
+	out, _ := StartTimesContext(ctx, ids)
+	return proc.ParseStartTimes(out)
 }
 
 // psKillWait is how long a ps that psContext killed may keep its output

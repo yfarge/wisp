@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/testkit"
@@ -32,13 +33,13 @@ func TestACommandWithWispdDownKicksAndFails(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", state)
 	f := launchdtest.NewFake(t)
-	r, err := defaultReach()
+	r, err := client.DefaultReach()
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.wait = 100 * time.Millisecond // nothing starts wispd: no need to wait 2 s for it
+	r.Wait = 100 * time.Millisecond // nothing starts wispd: no need to wait 2 s for it
 
-	if _, err = r.daemon(context.Background()); err == nil {
+	if _, err = r.Daemon(context.Background()); err == nil {
 		t.Fatal("daemon reached a wispd with wispd down")
 	}
 	if errs.CodeOf(err) != errs.Internal || !strings.HasPrefix(err.Error(), "wispd isn't answering (") ||

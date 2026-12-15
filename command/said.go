@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/wire"
 )
 
@@ -12,9 +13,9 @@ import (
 // done and title) and answers wire.Said, and says the lines wispd
 // answered, each on its stream; a refusal says the lines its error
 // carries first (the config's warnings), then fails as wispd's error. It
-// waits readBudget for the answer.
+// waits client.ReadBudget for the answer.
 func askWispd(path string, in any) error {
-	return askWispdWithin(readBudget, path, in)
+	return askWispdWithin(client.ReadBudget, path, in)
 }
 
 // askWispdWithin is askWispd, waiting budget for the answer: wisp import's
@@ -28,5 +29,5 @@ func askWispdWithin(budget time.Duration, path string, in any) error {
 	var said wire.Said
 	err = c.Do(ctx, budget, http.MethodPost, path, in, &said)
 	sayLines(err, said.Lines)
-	return fromWire(err)
+	return client.FromWire(err)
 }

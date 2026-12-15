@@ -1,12 +1,14 @@
 // Package errs is wisp's typed errors: a failure with a code saying what
 // kind it is. Code below the apps returns them rather than exiting; main.go,
 // through apps/cli, turns them into an exit code and the text on stderr.
-// Over the socket the code travels as wire.Error's.
+// Over the socket the code travels as wire.Error's. Line words an error
+// as a line about a name, such as a task resume skips.
 package errs
 
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Code says what kind of failure an error is.
@@ -81,4 +83,14 @@ func CodeOf(err error) Code {
 		return c.ErrCode()
 	}
 	return Internal
+}
+
+// Line is err as a line about name: err's text when it already starts
+// with name and a space, as a busy, parked or conflict error about a task
+// does, and "name: " before it otherwise.
+func Line(name string, err error) string {
+	if strings.HasPrefix(err.Error(), name+" ") {
+		return err.Error()
+	}
+	return name + ": " + err.Error()
 }
