@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"wisp/lib/client/spool"
 	"wisp/lib/wire"
 )
 
@@ -29,6 +30,27 @@ func (c *Client) PostHook(ctx context.Context, budget time.Duration, env wire.Ho
 	var ans wire.HookAnswer
 	rep, err := c.do(ctx, budget, http.MethodPost, wire.PathHooks+env.Harness, header, env, &ans)
 	return ans, missed(ctx, rep, err)
+}
+
+// SpoolHook keeps env, a hook's envelope wispd missed, in p's spool for
+// wispd to apply when it starts (spool.Put), and kicks launchd
+// (KickQuietly) with kick, now being the time. With no state folder known
+// it can do neither. What goes wrong spooling goes to hook.log in the
+// default state folder (DefaultLogFile); it never fails its caller.
+func SpoolHook(p Paths, env wire.HookEnvelope, kick func() error, now time.Time) {
+	what := "spooling hook " + env.ID + " (" + env.Event + ")"
+	if p.Spool == "" {
+		AppLog(DefaultLogFile("hook.log"), what+": no state folder to spool to", "")
+		return
+	}
+	sp, err := spool.Open(p.Spool)
+	if err == nil {
+		err = sp.Put(env)
+	}
+	if err != nil {
+		AppLog(DefaultLogFile("hook.log"), what+": "+err.Error(), "")
+	}
+	KickQuietly(p, kick, now)
 }
 
 // PostRouter is POST /v1/router: it asks wispd, within budget, which of

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"wisp/lib/client"
-	"wisp/lib/client/spool"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/process"
@@ -70,21 +69,9 @@ func (r hookReach) postHook(ctx context.Context, env wire.HookEnvelope, held str
 	return wire.HookAnswer{}, false
 }
 
-// spool keeps env for wispd to apply when it starts (spool.Put), and kicks
-// launchd (client.KickQuietly). With no state folder known it can do neither.
-// What goes wrong goes to hook.log.
-func (r hookReach) spool(env wire.HookEnvelope) {
-	if r.paths.Spool == "" {
-		logHook("spooling hook "+env.ID+" ("+env.Event+"): no state folder to spool to", "")
-		return
-	}
-	sp, err := spool.Open(r.paths.Spool)
-	if err == nil {
-		err = sp.Put(env)
-	}
-	logErr("spooling hook "+env.ID+" ("+env.Event+")", err)
-	client.KickQuietly(r.paths, r.kick, r.now())
-}
+// spool keeps env for wispd to apply when it starts, and kicks launchd
+// (client.SpoolHook).
+func (r hookReach) spool(env wire.HookEnvelope) { client.SpoolHook(r.paths, env, r.kick, r.now()) }
 
 // ownToken asks wispd, once, within client.ProbeBudget, for a token of
 // the open agent of this hook's pane (POST /v1/agents/own, which finds the

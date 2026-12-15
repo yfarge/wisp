@@ -7,6 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,5 +207,50 @@ func TestPostRouterToAWispdThatNeverAnswersIsAMissAtTheBudget(t *testing.T) {
 	_, err = client.New(p.Socket).PostRouter(context.Background(), client.RouterBudget, wire.RouterCall{Event: "PreToolUse", Input: json.RawMessage(`{}`)})
 	if !errors.Is(err, client.ErrMissed) || !errors.Is(err, client.ErrTimeout) {
 		t.Errorf("err = %v, want a miss at the budget", err)
+	}
+}
+
+// A hook wispd missed is spooled for wispd to apply when it starts, and
+// launchd is kicked to start it.
+func TestSpoolHookPutsTheEnvelopeAndKicks(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // hook.log
+	_, p := daemonState(t)
+	var k kicks
+	env := hookEnvelope(t)
+	client.SpoolHook(p, env, k.kick, time.Now())
+	got, err := os.ReadDir(filepath.Join(p.Spool, "new"))
+	if err != nil || len(got) != 1 || got[0].Name() != env.ID+".json" {
+		t.Fatalf("spool/new = %v (%v), want %s", got, err, env.ID)
+	}
+	if k.count() != 1 {
+		t.Errorf("kicked %d times, want 1", k.count())
+	}
+}
+
+// What goes wrong spooling goes to hook.log, naming the hook; with no
+// state folder known there is nowhere to spool to, and nothing is kicked.
+func TestSpoolHookLogsWhatWentWrong(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	log := filepath.Join(state, "wisp", "logs", "hook.log")
+	env := hookEnvelope(t)
+
+	var k kicks
+	client.SpoolHook(client.Paths{}, env, k.kick, time.Now())
+	b, _ := os.ReadFile(log)
+	if want := "spooling hook " + env.ID + " (Stop): no state folder to spool to\n"; !strings.HasSuffix(string(b), want) || k.count() != 0 {
+		t.Errorf("hook.log = %q, kicks %d; want a line ending %q and no kick", b, k.count(), want)
+	}
+
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := client.PathsIn(t.TempDir())
+	p.Spool = filepath.Join(file, "spool") // a file where its folder would be
+	client.SpoolHook(p, env, k.kick, time.Now())
+	b, _ = os.ReadFile(log)
+	if want := "spooling hook " + env.ID + " (Stop): "; !strings.Contains(string(b), want) || k.count() != 1 {
+		t.Errorf("hook.log = %q, kicks %d; want a line with %q and a kick", b, k.count(), want)
 	}
 }
