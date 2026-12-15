@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"wisp/lib/common/errs"
@@ -399,6 +402,8 @@ func TestAFirstInstallTrustsAfterWispdStarts(t *testing.T) {
 	}
 	defer file.Close()
 	oldOut, oldErr := os.Stdout, os.Stderr
+	restore := func() { os.Stdout, os.Stderr = oldOut, oldErr }
+	t.Cleanup(restore) // a fatal failure below still prints its message
 	os.Stdout, os.Stderr = file, file
 	done := make(chan error, 1)
 	go func() { done <- runInstallHooks(nil, f.reach) }()
@@ -406,14 +411,14 @@ func TestAFirstInstallTrustsAfterWispdStarts(t *testing.T) {
 	if got := f.verbs(); !slices.Equal(got, []string{"print", "bootstrap"}) {
 		release()
 		runErr := <-done
-		os.Stdout, os.Stderr = oldOut, oldErr
+		restore()
 		t.Fatalf("launchctl calls = %q (install-hooks: %v), want print, then the held bootstrap", got, runErr)
 	}
 	d := testkit.StartDaemon(t, testkit.WispdEnv(f.home, f.state))
 	testkit.WaitHealthy(t, f.paths.Socket)
 	release()
 	runErr := <-done
-	os.Stdout, os.Stderr = oldOut, oldErr
+	restore()
 	if runErr != nil {
 		t.Fatal(runErr)
 	}
@@ -460,5 +465,89 @@ func TestInstallHooksWithWispdDownWarnsAndWritesSettings(t *testing.T) {
 	}
 	if settings, err := os.ReadFile(filepath.Join(f.home, ".claude", "settings.json")); err != nil || !strings.Contains(string(settings), " hook claude ") {
 		t.Errorf("the hooks aren't written: %v\n%s", err, settings)
+	}
+}
+
+// serveUpgrade is a wispd of an older build on the fixture's socket: it
+// answers health and its version, but has no GET /v1/config. Asked to
+// restart, it becomes this build, which answers the config with
+// report, and no tasks. before and after count the config reads before
+// the restart and after it.
+func (f *daemonFixture) serveUpgrade(t *testing.T, report wire.ConfigReport) (before, after *atomic.Int32) {
+	t.Helper()
+	before, after = new(atomic.Int32), new(atomic.Int32)
+	var restarted atomic.Bool
+	if err := os.MkdirAll(filepath.Dir(f.paths.Socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", f.paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply := func(v any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		switch {
+		case r.URL.Path == wire.PathHealth:
+			reply(wire.Health{OK: true})
+		case r.URL.Path == wire.PathVersion:
+			v := thisBuild(4242)
+			if !restarted.Load() {
+				v.Build = "oldbuild"
+			}
+			w.Header().Set(wire.HeaderBuild, v.Build)
+			reply(v)
+		case r.Method == http.MethodPost && r.URL.Path == wire.PathRestart:
+			restarted.Store(true)
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte("{}\n"))
+		case r.URL.Path == wire.PathConfig && !restarted.Load():
+			before.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		case r.URL.Path == wire.PathConfig:
+			after.Add(1)
+			reply(report)
+		case r.URL.Path == wire.PathTasks && restarted.Load():
+			reply(wire.Tasks{Tasks: []wire.Task{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return before, after
+}
+
+// On the upgrade to a build with GET /v1/config, the older wispd running
+// answers health but not the config. install-hooks then reads the config
+// again once installDaemon has restarted wispd as this build: the
+// config's warnings and the trust line follow wispd's lines, as on a
+// first install (Decision 22), and the folder is trusted.
+func TestAnUpgradeTrustsAfterWispdRestarts(t *testing.T) {
+	f := installHooksFixture(t, false)
+	tasks := filepath.Join(f.home, "tasks")
+	warning := "wisp: warning: unknown config key \"bogus\""
+	before, after := f.serveUpgrade(t, wire.ConfigReport{TasksDir: tasks, Warnings: []string{warning}})
+	// Install's own look finds nothing loaded; after the bootstrap, launchd runs this wisp.
+	f.launchctl.Queue("print", "", 113)
+	f.launchctl.Answer("print", loadedPrint(f.self, 4242), 0)
+
+	var err error
+	out := outputOf(t, func() { err = runInstallHooks(nil, f.reach) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Load() != 1 || after.Load() != 1 {
+		t.Errorf("config reads: %d of the old build, %d of the new; want 1 and 1", before.Load(), after.Load())
+	}
+	settings, wispd := installedLines(f, "", 4242)
+	trust := "wisp: Claude Code now trusts " + tasks + ", so new tasks' agents start without the trust prompt\n"
+	if want := settings + wispd + warning + "\n" + trust; out != want {
+		t.Errorf("install-hooks wrote\n%s\nwant\n%s", out, want)
+	}
+	if !trusts(t, f, tasks) {
+		t.Errorf("Claude Code doesn't trust %s", tasks)
 	}
 }

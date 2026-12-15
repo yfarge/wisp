@@ -46,9 +46,9 @@
 // and Tab completion: at most once every 2 s, its errors logged to
 // hook.log. SpoolHook keeps a hook's envelope wispd missed in the spool,
 // for wispd to apply when it starts, and kicks it so: the hooks and a
-// setup run's end spool through it. Paths.ReadQueue reads the queue for jump and the status line,
-// and kicks on a miss. ReadBudget is how long the reads of list, info and
-// workflow wait.
+// setup run's end spool through it. Paths.ReadQueue reads the queue for
+// jump and the status line, and kicks on a miss. ReadBudget is how long
+// the reads of list, info and workflow wait.
 //
 // What every app does with wispd's answers is here too. FromWire turns a
 // *wire.Error back into the typed error it came from; Refused tells wispd
