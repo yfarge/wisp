@@ -2,6 +2,9 @@ package command
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"time"
 
 	"wisp/lib/client"
@@ -27,4 +30,22 @@ func items(ctx context.Context, c *client.Client, budget time.Duration) ([]wire.
 		return nil, client.FromWire(err)
 	}
 	return got.Tasks, nil
+}
+
+// sayConfig asks c's wispd for config.toml as it reads now (GET
+// /v1/config) and says its warnings on stderr, a line each, as list and
+// info always have. A file that doesn't decode is the error "failed to
+// load config: " and the decoder's own.
+func sayConfig(ctx context.Context, c *client.Client) error {
+	rep, err := c.Config(ctx, client.ReadBudget)
+	if err != nil {
+		return client.FromWire(err)
+	}
+	for _, line := range rep.Warnings {
+		fmt.Fprintln(os.Stderr, line)
+	}
+	if rep.Error != "" {
+		return errs.New(errs.Internal, "failed to load config: %w", errors.New(rep.Error))
+	}
+	return nil
 }

@@ -90,9 +90,9 @@ func (d Deps) wake() {
 // Register adds the routes, each behind the edge, which decides who is
 // calling when a handler asks: the reads, GET /v1/tasks, /v1/tasks/{ref},
 // /v1/watch (the task watch's stream), /v1/runs, /v1/runs/{id} (?watch
-// streams it), /v1/doctor, /v1/queue and /v1/explain/{ref}; POST
-// /v1/import, /v1/runs/{id}/resume, cancel and abandon, /v1/tasks/add,
-// /v1/agents, /v1/agents/own and /v1/agents/title; and
+// streams it), /v1/doctor, /v1/queue, /v1/explain/{ref} and /v1/config;
+// POST /v1/import, /v1/runs/{id}/resume, cancel and abandon,
+// /v1/tasks/add, /v1/agents, /v1/agents/own and /v1/agents/title; and
 // /v1/hooks/{harness}, /v1/router and /v1/snapshot, which never ask.
 // Health, version and restart are the server's own, and don't pass the
 // edge.
@@ -106,6 +106,7 @@ func Register(s *server.Server, d Deps) {
 		http.MethodGet + " " + wire.PathDoctor:               d.doctor,
 		http.MethodGet + " " + wire.PathQueue:                d.queue,
 		http.MethodGet + " " + wire.PathExplain:              d.explain,
+		http.MethodGet + " " + wire.PathConfig:               d.config,
 		http.MethodPost + " " + wire.PathImport:              d.importRecords,
 		http.MethodPost + " " + wire.PathAgents:              d.startAgent,
 		http.MethodPost + " " + wire.PathOwnAgent:            d.ownAgent,

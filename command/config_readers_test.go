@@ -14,16 +14,14 @@ import (
 )
 
 // rootConfigReaders are the functions that may still name the root config
-// package's Load, LoadFromPath or Config. Every other command function
-// that needs config takes the section it uses (a domain's config type),
-// from loadConfig. Each entry must still name one of them.
+// package's Load, LoadFromPath or Config. Every other command reads the
+// config through wispd (GET /v1/config). Each entry must still name one of
+// them.
 //
 // RunPurge reads the trashes from config.toml itself, as wispd's purge
 // chore runs it (7b-5 F10). openStore's legacy import went to wispd's
 // start in 7b.39 (F25).
 var rootConfigReaders = []string{
-	"loadConfig",
-	"runInstallHooks",
 	"RunPurge",
 }
 

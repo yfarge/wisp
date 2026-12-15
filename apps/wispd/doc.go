@@ -90,10 +90,13 @@
 // owner is gone reads as interrupted; GET /v1/queue, the sessions waiting
 // on you, which `wisp status-line` prints and `wisp jump` goes to; GET
 // /v1/explain/{ref}, a pane's status and its recent status events, which
-// `wisp explain` prints; and GET /v1/doctor, which `wisp doctor`
-// prints: wispd's version, the schema it runs, the parked and interrupted
-// runs, the failing event consumers, and a config.toml that no longer
-// decodes. A failure answers as wire.Error with
+// `wisp explain` prints; GET /v1/config, config.toml as it reads at the
+// request (never the config chore's copy): the tasks folder and the
+// warnings that `wisp list`, `wisp info` and `wisp install-hooks` say, or
+// the decoder's error when it doesn't decode; and GET /v1/doctor, which
+// `wisp doctor` prints: wispd's version, the schema it runs, the parked
+// and interrupted runs, the failing event consumers, and a config.toml
+// that no longer decodes. A failure answers as wire.Error with
 // its errs code, and a read that finds the database damaged gives the
 // recovery steps. A tmux error while reading is logged once for each
 // change of its text.

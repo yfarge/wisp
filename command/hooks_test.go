@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 	"wisp/skill"
 )
@@ -283,5 +285,180 @@ func TestInstallHooksInstallsWispdBeforeLinkingTaskSkills(t *testing.T) {
 	}
 	if strings.Contains(out, "linked") || strings.Contains(errOut, "not linking") {
 		t.Errorf("the skills were linked, or tried, before wispd was installed:\n%s\n%s", out, errOut)
+	}
+}
+
+// wispdWarnings is a config.toml with two warnings, an unknown key and a
+// renamed one, and the lines wisp says for them, a line each, in order.
+func wispdWarnings(home string) (toml, lines string) {
+	path := filepath.Join(home, ".config", "wisp", "config.toml")
+	toml = fmt.Sprintf("tasks_dir = %q\nbogus = 1\n[hooks]\nafter-workspace-rename = [\"x\"]\n", filepath.Join(home, "tasks"))
+	lines = "wisp: warning: unknown config key \"bogus\"\n" +
+		"wisp: config: after-workspace-rename is now after-worktree-rename; rename it in " + path + "\n"
+	return toml, lines
+}
+
+// installedLines are install-hooks' lines for the settings, the skill and
+// the trust of the folder trusted ("" for no trust line), in a fixture's
+// empty Claude folder, and wispd's two lines, for a wispd of pid.
+func installedLines(f *daemonFixture, trusted string, pid int) (settings, wispd string) {
+	claudeDir := filepath.Join(f.home, ".claude")
+	settings = "wisp: installed the status hooks in " + filepath.Join(claudeDir, "settings.json") + "\n" +
+		"wisp: installed the skill in " + skillPath(claudeDir) + "\n"
+	if trusted != "" {
+		settings += "wisp: Claude Code now trusts " + trusted + ", so new tasks' agents start without the trust prompt\n"
+	}
+	wispd = "wisp: installed wispd's launch agent at " + f.plist + "\n" +
+		fmt.Sprintf("wisp: wispd is running build %s (pid %d) on %s\n", wire.ThisBuild(), pid, f.paths.Socket)
+	return settings, wispd
+}
+
+// trusts reports whether Claude Code's state file in the fixture's Claude
+// folder trusts dir.
+func trusts(t *testing.T, f *daemonFixture, dir string) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(f.home, ".claude", ".claude.json"))
+	if os.IsNotExist(err) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Projects map[string]struct {
+			Trusted bool `json:"hasTrustDialogAccepted"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(b, &state); err != nil {
+		t.Fatal(err)
+	}
+	return state.Projects[dir].Trusted
+}
+
+// withWispd is installHooksFixture with config.toml holding toml(HOME)
+// and a wispd of the test build answering on it before install-hooks
+// runs.
+func withWispd(t *testing.T, toml func(home string) string) (*daemonFixture, *testkit.DaemonProc) {
+	t.Helper()
+	testkit.Wisp(t) // before HOME moves: go build keeps its caches under HOME
+	f := installHooksFixture(t, false)
+	writeConfig(t, f.home, toml(f.home))
+	d := testkit.StartDaemon(t, testkit.WispdEnv(f.home, f.state))
+	testkit.WaitHealthy(t, f.paths.Socket)
+	return f, d
+}
+
+// install-hooks trusts the tasks folder wispd's config names: this
+// process's HOME holds no config.toml, so only wispd's read, with its
+// home for ~, names elsewhere.
+func TestInstallHooksTrustsTheTasksFolderWispdNames(t *testing.T) {
+	f, _ := withWispd(t, func(string) string { return "tasks_dir = \"~/elsewhere\"\n" })
+	t.Setenv("HOME", t.TempDir())
+	var err error
+	outputOf(t, func() { err = runInstallHooks(nil, f.reach) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(f.home, "elsewhere"); !trusts(t, f, want) {
+		t.Errorf("Claude Code doesn't trust %s", want)
+	}
+}
+
+// With wispd answering before it runs, install-hooks says what it always
+// has, in the same order: the config's warnings as it reads the config,
+// then the settings, the skill and the trust, then wispd's lines.
+func TestInstallHooksKeepsItsOrderWithWispdUp(t *testing.T) {
+	f, d := withWispd(t, func(home string) string { toml, _ := wispdWarnings(home); return toml })
+	_, warnings := wispdWarnings(f.home)
+	var err error
+	out := outputOf(t, func() { err = runInstallHooks(nil, f.reach) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, wispd := installedLines(f, filepath.Join(f.home, "tasks"), d.Pid())
+	if want := warnings + settings + wispd; out != want {
+		t.Errorf("install-hooks wrote\n%s\nwant\n%s", out, want)
+	}
+}
+
+// On a first install, with no wispd answering until install-hooks starts
+// it, the tasks folder is trusted through wispd once it answers: the
+// config's warnings and the trust line follow wispd's lines (Decision 22).
+func TestAFirstInstallTrustsAfterWispdStarts(t *testing.T) {
+	testkit.Wisp(t)
+	f := installHooksFixture(t, false)
+	toml, warnings := wispdWarnings(f.home)
+	writeConfig(t, f.home, toml)
+	release := f.launchctl.Hold("bootstrap")
+
+	// install-hooks runs while launchd holds its bootstrap; wispd starts,
+	// as launchd would start it, before the bootstrap returns.
+	file, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = file, file
+	done := make(chan error, 1)
+	go func() { done <- runInstallHooks(nil, f.reach) }()
+	f.launchctl.WaitCalls(2)
+	if got := f.verbs(); !slices.Equal(got, []string{"print", "bootstrap"}) {
+		release()
+		runErr := <-done
+		os.Stdout, os.Stderr = oldOut, oldErr
+		t.Fatalf("launchctl calls = %q (install-hooks: %v), want print, then the held bootstrap", got, runErr)
+	}
+	d := testkit.StartDaemon(t, testkit.WispdEnv(f.home, f.state))
+	testkit.WaitHealthy(t, f.paths.Socket)
+	release()
+	runErr := <-done
+	os.Stdout, os.Stderr = oldOut, oldErr
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	out, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks := filepath.Join(f.home, "tasks")
+	settings, wispd := installedLines(f, "", d.Pid())
+	trust := "wisp: Claude Code now trusts " + tasks + ", so new tasks' agents start without the trust prompt\n"
+	if want := settings + wispd + warnings + trust; string(out) != want {
+		t.Errorf("install-hooks wrote\n%s\nwant\n%s", out, want)
+	}
+	if !trusts(t, f, tasks) {
+		t.Errorf("Claude Code doesn't trust %s", tasks)
+	}
+}
+
+// When wispd can't be installed, install-hooks still writes the settings
+// and fails as it always has, but doesn't trust the tasks folder, nor say
+// the config's warnings: only wispd reads the config (Decision 22).
+func TestInstallHooksWithWispdDownWarnsAndWritesSettings(t *testing.T) {
+	f := installHooksFixture(t, false) // launchd never starts wispd
+	toml, _ := wispdWarnings(f.home)
+	writeConfig(t, f.home, toml)
+	f.writeLog(t, 3)
+	var err error
+	out := outputOf(t, func() { err = runInstallHooks(nil, f.reach) })
+	var coded *errs.Error
+	if !errors.As(err, &coded) || coded.Code != errs.Internal || !coded.Quiet {
+		t.Fatalf("err = %v, want a quiet Internal error (exit 1, nothing more printed)", err)
+	}
+	settings, _ := installedLines(f, "", 0)
+	want := settings + "wisp: installed wispd's launch agent at " + f.plist + "\n" +
+		"wisp: wispd didn't answer within 200ms: "
+	if !strings.HasPrefix(out, want) || !strings.HasSuffix(out, "  line 01\n  line 02\n  line 03\n") {
+		t.Errorf("install-hooks wrote\n%s\nwant it to start\n%s\nand end with the log's lines", out, want)
+	}
+	if strings.Contains(out, "bogus") || strings.Contains(out, "trusts") {
+		t.Errorf("install-hooks said the config's warnings or trust with wispd down:\n%s", out)
+	}
+	if tasks := filepath.Join(f.home, "tasks"); trusts(t, f, tasks) {
+		t.Errorf("Claude Code trusts %s, with wispd down", tasks)
+	}
+	if settings, err := os.ReadFile(filepath.Join(f.home, ".claude", "settings.json")); err != nil || !strings.Contains(string(settings), " hook claude ") {
+		t.Errorf("the hooks aren't written: %v\n%s", err, settings)
 	}
 }

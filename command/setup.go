@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
@@ -335,12 +334,4 @@ func waitKey(keys string) byte {
 			return 'q'
 		}
 	}
-}
-
-func loadConfig() (config.Sections, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return config.Sections{}, errs.New(errs.Internal, "failed to load config: %w", err)
-	}
-	return cfg.Sections(), nil
 }

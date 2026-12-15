@@ -11,13 +11,13 @@ import (
 	"strings"
 	"syscall"
 
-	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
+	"wisp/lib/wire"
 	"wisp/skill"
 )
 
@@ -89,16 +89,16 @@ func runInstallHooks(args []string, reachFn func() (client.Reach, error)) error 
 	}
 	// Trusting the tasks folder lets a new task's agent start without
 	// Claude Code's trust prompt. --remove leaves the trust alone: you
-	// may well have given it yourself.
-	trustLine := ""
+	// may well have given it yourself. The tasks folder is the one
+	// wispd's config names: when wispd already answers, it is read here,
+	// as the CLI read config.toml itself; when it doesn't, once
+	// installDaemon has it answering (Decision 22).
+	trustLine, trustLater := "", false
+	var r client.Reach
+	var reachErr error
 	if !remove {
-		if cfg, err := config.Load(); err != nil {
-			fmt.Fprintf(os.Stderr, "wisp: warning: not trusting the tasks folder: %v\n", err)
-		} else if did, err := claude.TrustTasksFolder(cfg.TasksDir); err != nil {
-			fmt.Fprintf(os.Stderr, "wisp: warning: trusting %s for Claude Code: %v\n", cfg.TasksDir, err)
-		} else if did {
-			dir := cfg.TasksDir
-			trustLine = "wisp: Claude Code now trusts " + dir + ", so new tasks' agents start without the trust prompt"
+		if r, reachErr = reachFn(); reachErr == nil {
+			trustLine, trustLater = trustEarly(context.Background(), r)
 		}
 	}
 	// The skill and trust lines are said only when the command succeeds.
@@ -116,12 +116,16 @@ func runInstallHooks(args []string, reachFn func() (client.Reach, error)) error 
 		// installed, the hooks stay written.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		r, err := reachFn()
-		if err != nil {
-			return errs.New(errs.Internal, "%w", err)
+		if reachErr != nil {
+			return errs.New(errs.Internal, "%w", reachErr)
 		}
 		if err := installDaemon(ctx, r, os.Stdout, os.Stderr); err != nil {
 			return err
+		}
+		if trustLater {
+			if line := trustTasksFolder(ctx, wispdClient(r)); line != "" {
+				fmt.Println(line)
+			}
 		}
 		// Tasks made before wisp linked their repos' skills get them.
 		linkEveryTaskSkills(ctx, r)
@@ -155,6 +159,62 @@ func runInstallHooks(args []string, reachFn func() (client.Reach, error)) error 
 		fmt.Printf("wisp: the previous file is kept in %s.wisp-bak\n", path)
 	}
 	return sayRest()
+}
+
+// wispdClient is a cli client of r's wispd, which may not answer.
+func wispdClient(r client.Reach) *client.Client {
+	return client.New(r.Paths.Socket, client.WithKind("cli"))
+}
+
+// trustEarly is trustTasksFolder, when r's wispd already answers and
+// gives its config: the line to say, and later false. Otherwise it says
+// nothing, and later is true: install-hooks trusts once installDaemon
+// has a wispd of this build answering.
+func trustEarly(ctx context.Context, r client.Reach) (line string, later bool) {
+	c := wispdClient(r)
+	if !c.Up(ctx, client.ProbeBudget) {
+		return "", true
+	}
+	rep, err := c.Config(ctx, client.ReadBudget)
+	if err != nil {
+		return "", true // as from a wispd of a build without GET /v1/config
+	}
+	return trustReported(rep), false
+}
+
+// trustTasksFolder asks c's wispd for config.toml as it reads now (GET
+// /v1/config) and trusts the tasks folder it names (trustReported). A
+// read that fails is a warning.
+func trustTasksFolder(ctx context.Context, c *client.Client) string {
+	rep, err := c.Config(ctx, client.ReadBudget)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: not trusting the tasks folder: %v\n", client.FromWire(err))
+		return ""
+	}
+	return trustReported(rep)
+}
+
+// trustReported says rep's warnings on stderr, a line each, then has
+// Claude Code trust rep's tasks folder (claude.TrustTasksFolder). It
+// gives the line to say when that changed anything; a config that
+// doesn't decode, or a trust that fails, is a warning.
+func trustReported(rep wire.ConfigReport) string {
+	for _, line := range rep.Warnings {
+		fmt.Fprintln(os.Stderr, line)
+	}
+	if rep.Error != "" {
+		fmt.Fprintf(os.Stderr, "wisp: warning: not trusting the tasks folder: %s\n", rep.Error)
+		return ""
+	}
+	did, err := claude.TrustTasksFolder(rep.TasksDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "wisp: warning: trusting %s for Claude Code: %v\n", rep.TasksDir, err)
+		return ""
+	}
+	if !did {
+		return ""
+	}
+	return "wisp: Claude Code now trusts " + rep.TasksDir + ", so new tasks' agents start without the trust prompt"
 }
 
 // claudeConfigDir is Claude Code's user config folder: CLAUDE_CONFIG_DIR, or

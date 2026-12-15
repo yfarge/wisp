@@ -3,8 +3,8 @@
 //
 // A call has a budget: the longest it waits, from dialing to reading the
 // reply; a budget of 0 has no cap. The client never retries inside a
-// budget. Tasks, Task, Runs, Run, Queue and Explain are the reads; Task,
-// Run and Explain escape the ref or id they put in the path. StartAgent
+// budget. Tasks, Task, Runs, Run, Queue, Explain and Config are the reads;
+// Task, Run and Explain escape the ref or id they put in the path. StartAgent
 // (POST /v1/agents, which `wisp agent` asks) and OwnAgent (POST
 // /v1/agents/own, which Claude's SessionStart hook asks) give an agent's
 // token. PostHook (POST /v1/hooks/{harness}) gives a hook's envelope, with

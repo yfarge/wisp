@@ -29,9 +29,9 @@ func RunInfo(args []string) error {
 	if err != nil {
 		return err
 	}
-	// wispd reads config.toml for itself; info reads it too, as it always
-	// has, to print its warnings.
-	if _, err := loadConfig(); err != nil {
+	// wispd reads config.toml for itself; info says its warnings, as it
+	// always has.
+	if err := sayConfig(ctx, c); err != nil {
 		return err
 	}
 	name := ""

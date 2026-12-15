@@ -356,3 +356,23 @@ func TestPurgeThatFailsIsQuiet(t *testing.T) {
 		t.Errorf("error %v (%T), want a quiet internal error", err, err)
 	}
 }
+
+// outputOf runs f with stdout and stderr going to one file, and gives
+// what both wrote, in the order they wrote it.
+func outputOf(t *testing.T, f func()) string {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = file, file
+	defer func() { os.Stdout, os.Stderr = oldOut, oldErr }()
+	f()
+	data, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
