@@ -22,6 +22,7 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
+	"wisp/lib/common/errs"
 	"wisp/lib/testkit"
 	"wisp/lib/wire"
 	"wisp/pick"
@@ -979,4 +980,89 @@ func TestJumpElsewhereSwitchesToThePane(t *testing.T) {
 	if session, last := clientState(s, client); session != "A" || last != "B" {
 		t.Errorf("client on %s, last %s; want A, last B", session, last)
 	}
+}
+
+// A worktree deleted by hand after wisp made it shows as gone in wisp
+// list, wisp info and the picker, which doesn't offer to start it.
+func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "gone", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	if out, err := s.Wisp(s.Home, "archive", "gone"); err != nil {
+		t.Fatalf("wisp archive: %v\n%s", err, out)
+	}
+	if err := os.RemoveAll(s.Path("worktrees/gone/backend")); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, _ := s.Wisp(s.Home, "list", "--all"); !strings.Contains(out, "worktree gone") {
+		t.Errorf("wisp list --all doesn't say the worktree is gone:\n%s", out)
+	}
+	if out, _ := s.Wisp(s.Home, "info", "gone"); !strings.Contains(out, "worktree missing") {
+		t.Errorf("wisp info doesn't say the worktree is missing:\n%s", out)
+	}
+	if out, _ := s.Wisp(s.Home, "list", "--all", "--json"); !strings.Contains(out, `"missing": true`) {
+		t.Errorf("wisp list --all --json doesn't say the worktree is missing:\n%s", out)
+	}
+
+	p := client.PathsIn(s.Path("state/wisp"))
+	m := pickerWithFirstList(t, client.New(p.Socket, client.WithKind("picker")), p, time.Now)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // it's archived
+	if it := m.Selected(); it == nil || it.Name != "gone" {
+		t.Fatalf("the picker selected %+v, want gone", it)
+	}
+	frame := ansi.Strip(m.View())
+	for _, want := range []string{"worktree gone", "Its worktree is gone, so it can't start."} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the picker doesn't say %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "enter resume") {
+		t.Errorf("the picker offers to resume a task whose worktree is gone:\n%s", frame)
+	}
+}
+
+// wispd's tmux failing reaches the picker as a task read as not running:
+// the picker never writes on stderr, its screen. The CLI's half, list and
+// info, is TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot.
+func TestThePickerWritesNothingOnStderrWhenWispdsTmuxFails(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "a", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	// wispd's tmux fails: the sandbox's bin/ is first on its PATH.
+	s.Write("bin/tmux", "#!/bin/sh\necho 'tmux broke' >&2\nexit 1\n")
+	s.RestartWispd()
+
+	p := client.PathsIn(s.Path("state/wisp"))
+	var m *pick.Model
+	stderr := stderrOf(t, func() {
+		m = pickerWithFirstList(t, client.New(p.Socket, client.WithKind("picker")), p, time.Now)
+	})
+	if stderr != "" {
+		t.Errorf("the picker wrote %q on stderr; want nothing", stderr)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // a has no session, as wispd reads it
+	if it := m.Selected(); it == nil || it.Name != "a" || it.Live {
+		t.Errorf("the picker selected %+v, want a, read as not running\n%s", it, ansi.Strip(m.View()))
+	}
+}
+
+// Outside tmux the picker has nowhere to run. TMUX, WISP_TMUX_SOCKET and
+// tmux itself are gone, so a picker that went on couldn't reach the
+// developer's tmux server.
+func TestPickOutsideTmuxIsUsage(t *testing.T) {
+	isolatedState(t)
+	t.Setenv("AI_AGENT", "")
+	t.Setenv("TMUX", "")
+	t.Setenv("WISP_TMUX_SOCKET", "")
+	t.Setenv("PATH", t.TempDir())
+	codeErr(t, RunPick(nil), errs.Usage, "wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
 }

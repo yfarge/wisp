@@ -33,7 +33,7 @@ const pickUsage = "usage: wisp pick [--serve]"
 // _wisp session, shown by prefix + s; without, it runs once in the current
 // tmux pane.
 func RunPick(args []string) error {
-	args, serve := takeFlag(args, "--serve")
+	args, serve := cutFlag(args, "--serve")
 	if len(args) > 0 {
 		return errs.UsageText(pickUsage)
 	}
@@ -44,7 +44,7 @@ func RunPick(args []string) error {
 			os.Unsetenv(name)
 		}
 	}
-	if err := policycheck.CheckActor(caller(), "picker", "open", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(localCaller(), "picker", "open", policycheck.Facts{}); err != nil {
 		return err
 	}
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
@@ -469,7 +469,7 @@ func (a *pickActions) Create(from *wire.Task, name string) error {
 		return fmt.Errorf("finding %s's repo: %v", from.Name, err)
 	}
 	if out, err := process.RunSelfIn(dir, "add", "--no-attach", name); err != nil {
-		return fmt.Errorf("creating %s: %s", name, lastLine(string(out)))
+		return fmt.Errorf("creating %s: %s", name, lastOutputLine(string(out)))
 	}
 	// wisp add names the new task's session after it.
 	return a.Switch(&wire.Task{Name: name, Session: name, Live: true}, "")
@@ -480,15 +480,21 @@ func (a *pickActions) Unsaved(it *wire.Task) (dirty, unpushed int, err error) {
 		if r.Gone {
 			continue // nothing to lose, as wisp remove sees it
 		}
-		d, u, err := gitUnsaved(r.Path)
+		// err says git couldn't tell, which is no reason to think nothing
+		// would be lost.
+		u, err := git.UnsavedIn(context.Background(), r.Path)
 		if err != nil {
 			return 0, 0, err
 		}
-		if u > 0 && !onBranch(r.Path) {
+		if u.Unpushed > 0 && !git.OnBranch(context.Background(), r.Path) {
 			// The confirm would say the branch keeps them; none does.
-			return 0, 0, pick.Refusal(fmt.Sprintf("has %d %s on a detached HEAD, which no branch keeps", u, plural(u, "commit", "commits")))
+			commits := "commits"
+			if u.Unpushed == 1 {
+				commits = "commit"
+			}
+			return 0, 0, pick.Refusal(fmt.Sprintf("has %d %s on a detached HEAD, which no branch keeps", u.Unpushed, commits))
 		}
-		dirty, unpushed = dirty+d, unpushed+u
+		dirty, unpushed = dirty+u.Dirty, unpushed+u.Unpushed
 	}
 	return dirty, unpushed, nil
 }
@@ -496,14 +502,9 @@ func (a *pickActions) Unsaved(it *wire.Task) (dirty, unpushed int, err error) {
 func runWs(args ...string) error {
 	out, err := process.RunSelf(args...)
 	if err != nil {
-		return fmt.Errorf("wisp %s: %s", strings.Join(args, " "), lastLine(string(out)))
+		return fmt.Errorf("wisp %s: %s", strings.Join(args, " "), lastOutputLine(string(out)))
 	}
 	return nil
-}
-
-func lastLine(s string) string {
-	ls := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimPrefix(ls[len(ls)-1], "wisp: ")
 }
 
 // pickBinding is prefix + s: it records the client, where it came from and

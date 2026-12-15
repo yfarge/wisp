@@ -7,62 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
-
-	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 	"wisp/log"
 )
-
-// A worktree deleted by hand after wisp made it shows as gone in wisp
-// list, wisp info and the picker, which doesn't offer to start it.
-func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
-	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
-	s.Repo("backend")
-	if out, err := s.Wisp(s.Path("src/backend"), "add", "gone", "--no-attach"); err != nil {
-		t.Fatalf("wisp add: %v\n%s", err, out)
-	}
-	if out, err := s.Wisp(s.Home, "archive", "gone"); err != nil {
-		t.Fatalf("wisp archive: %v\n%s", err, out)
-	}
-	if err := os.RemoveAll(s.Path("worktrees/gone/backend")); err != nil {
-		t.Fatal(err)
-	}
-
-	if out, _ := s.Wisp(s.Home, "list", "--all"); !strings.Contains(out, "worktree gone") {
-		t.Errorf("wisp list --all doesn't say the worktree is gone:\n%s", out)
-	}
-	if out, _ := s.Wisp(s.Home, "info", "gone"); !strings.Contains(out, "worktree missing") {
-		t.Errorf("wisp info doesn't say the worktree is missing:\n%s", out)
-	}
-	if out, _ := s.Wisp(s.Home, "list", "--all", "--json"); !strings.Contains(out, `"missing": true`) {
-		t.Errorf("wisp list --all --json doesn't say the worktree is missing:\n%s", out)
-	}
-
-	p := client.PathsIn(s.Path("state/wisp"))
-	m := pickerWithFirstList(t, client.New(p.Socket, client.WithKind("picker")), p, time.Now)
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // it's archived
-	if it := m.Selected(); it == nil || it.Name != "gone" {
-		t.Fatalf("the picker selected %+v, want gone", it)
-	}
-	frame := ansi.Strip(m.View())
-	for _, want := range []string{"worktree gone", "Its worktree is gone, so it can't start."} {
-		if !strings.Contains(frame, want) {
-			t.Errorf("the picker doesn't say %q:\n%s", want, frame)
-		}
-	}
-	if strings.Contains(frame, "enter resume") {
-		t.Errorf("the picker offers to resume a task whose worktree is gone:\n%s", frame)
-	}
-}
 
 // The table's "worktree gone" is the Item's Gone, which Assemble works
 // out: list doesn't work it out again from the repos.
@@ -237,9 +188,10 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 	}
 }
 
-// tmux failing reads as nothing running in list, info and the picker.
-// wispd, which asks tmux, logs why, once; the commands say nothing of it,
-// with -v or without, and the picker never writes on stderr, its screen.
+// tmux failing reads as nothing running in list and info. wispd, which
+// asks tmux, logs why, once; the commands say nothing of it, with -v or
+// without. The picker's half is the picker's
+// TestThePickerWritesNothingOnStderrWhenWispdsTmuxFails.
 func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 	// wispd's tmux fails.
 	bin := t.TempDir()
@@ -260,10 +212,6 @@ func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 		for name, run := range map[string]func() error{
 			"list": func() error { return RunList(nil) },
 			"info": func() error { return RunInfo([]string{"a"}) },
-			"picker": func() error {
-				pickerWithFirstList(t, client.New(w.Socket, client.WithKind("picker")), w.Paths, time.Now)
-				return nil
-			},
 		} {
 			var runErr error
 			stderr := stderrOf(t, func() {

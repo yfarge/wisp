@@ -65,8 +65,3 @@ func gitUnsaved(path string) (dirty, unpushed int, err error) {
 	u, err := git.UnsavedIn(context.Background(), path)
 	return u.Dirty, u.Unpushed, err
 }
-
-// onBranch reports whether a worktree's HEAD is on a branch, not detached.
-func onBranch(path string) bool {
-	return git.OnBranch(context.Background(), path)
-}

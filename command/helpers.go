@@ -2,6 +2,8 @@
 package command
 
 import (
+	"strings"
+
 	"wisp/lib/common/actor"
 	agentcaller "wisp/lib/domain-agent/caller"
 )
@@ -28,4 +30,11 @@ func caller() actor.Actor {
 	a, err := agentcaller.Local()
 	logErr("deciding who is calling", err)
 	return a
+}
+
+// lastLine is the last line of a wisp command's output, without its
+// "wisp: ".
+func lastLine(s string) string {
+	ls := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimPrefix(ls[len(ls)-1], "wisp: ")
 }

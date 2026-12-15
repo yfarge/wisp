@@ -50,7 +50,10 @@ func TestCompleteOffersCommandsThenNames(t *testing.T) {
 // <task>/<repo>, and a record from the old layout by its old name.
 func TestCompletionNamesAreTasksAndTheirWorktrees(t *testing.T) {
 	items := []wire.Task{
-		*taskItem(),
+		{Name: "feat-x", Session: "feat-x", Repos: []wire.TaskRepo{
+			{Repo: "backend", Address: "feat-x/backend", Path: "/wt/feat-x/backend"},
+			{Repo: "frontend", Address: "feat-x/frontend", Path: "/wt/feat-x/frontend"},
+		}},
 		{Name: "backend/bench", Repos: []wire.TaskRepo{{Repo: "backend", Address: "backend/bench", OldLayout: true}}},
 		{Name: "empty"}, // no worktree: no row in list or the picker either
 	}
