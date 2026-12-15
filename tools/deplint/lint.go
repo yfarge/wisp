@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -14,6 +15,12 @@ const testkitUnit = "testkit"
 // addtestPath is the workflows' tests' way to record an add. Only test
 // files import it, though the domain's rules let its workflows do.
 const addtestPath = "wisp/lib/domain-orchestration/addtest"
+
+// localChecks are the two domain packages an app other than wispd may
+// import, when its rules allow their units: who is calling, and the
+// policy's check, for the commands refused to agents before wispd is
+// reached (Decision 8). Neither opens the store.
+var localChecks = []string{"wisp/lib/domain-agent/caller", "wisp/lib/domain-platform-policy/check"}
 
 // forTestsOnly returns the name of what imp is when only test files may
 // import it ("testkit", "addtest"), or "".
@@ -146,7 +153,7 @@ func importProblem(root Rules, domains map[string]Rules, unit, folder, imp strin
 	if strings.HasPrefix(unit, "gateway/") && strings.HasPrefix(toUnit, "gateway/") && unit != toUnit {
 		return "gateways never import each other"
 	}
-	if strings.HasPrefix(unit, "apps/") && unit != "apps/wispd" && strings.HasPrefix(toUnit, "domain-") {
+	if strings.HasPrefix(unit, "apps/") && unit != "apps/wispd" && strings.HasPrefix(toUnit, "domain-") && !slices.Contains(localChecks, imp) {
 		return "only wispd imports domains"
 	}
 	// The root main package is the binary's composition root: it routes

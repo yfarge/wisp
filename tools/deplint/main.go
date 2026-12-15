@@ -1,6 +1,8 @@
 // Command deplint checks which wisp package may import which, against the
 // .deplint.rules.yml files. Each package's rules file lists the packages it may import.
-// Only test files may import lib/testkit, whatever the rules allow.
+// Only test files may import lib/testkit, whatever the rules allow. Only
+// wispd imports domains, but for two packages an app's rules may allow:
+// domain-agent/caller and domain-platform-policy/check, its local check.
 package main
 
 import (
