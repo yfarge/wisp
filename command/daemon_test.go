@@ -19,9 +19,9 @@ import (
 	"time"
 
 	"wisp/lib/client"
+	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/launchd/launchdtest"
-	"wisp/lib/gateway/tmux"
 	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
@@ -49,15 +49,12 @@ func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire
 	t.Setenv("HOME", f.home)
 	t.Setenv("XDG_STATE_HOME", f.state)
 	t.Setenv("AI_AGENT", "")
-	t.Setenv("WISP_TMUX_SOCKET", "")
 	f.launchctl.Answer("print", "", 113)
-	// With no WISP_TMUX_SOCKET, tmux would ask the developer's server, and
-	// the parent check would find the Claude running the tests in one of
-	// its panes: who calls is decided with no pane instead.
-	oldPanes := listPanes
-	listPanes = func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }
-	forgetActor()
-	t.Cleanup(func() { listPanes = oldPanes; forgetActor() })
+	// WISP_TMUX_SOCKET stays testkit.Main's, where no server runs: who
+	// calls is decided with no pane, never from the developer's server,
+	// where the parent check would find the Claude running the tests.
+	agentcaller.ForgetLocal()
+	t.Cleanup(agentcaller.ForgetLocal)
 
 	oldUp := daemonUp
 	t.Cleanup(func() { daemonUp = oldUp })

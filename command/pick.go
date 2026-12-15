@@ -45,7 +45,7 @@ func RunPick(args []string) error {
 			os.Unsetenv(name)
 		}
 	}
-	if err := refuseAgent(caller(), "picker", "open", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(caller(), "picker", "open", policycheck.Facts{}); err != nil {
 		return err
 	}
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {

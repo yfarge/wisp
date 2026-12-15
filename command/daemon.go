@@ -101,7 +101,7 @@ func loadDaemonSetup() (daemonSetup, error) {
 // daemon/install covers both. The kind is enough, so it asks before the
 // store is open.
 func refuseDaemon(stderr io.Writer) bool {
-	err := refuseAgent(caller(), "daemon", "install", policycheck.Facts{})
+	err := policycheck.CheckActor(caller(), "daemon", "install", policycheck.Facts{})
 	if err == nil {
 		return false
 	}

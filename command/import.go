@@ -24,7 +24,7 @@ func RunImport(args []string) error {
 			return errs.UsageText(importUsage)
 		}
 	}
-	if err := refuseAgent(caller(), "database", "import", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(caller(), "database", "import", policycheck.Facts{}); err != nil {
 		return err
 	}
 	return askWispdWithin(client.StartBudget, wire.PathImport, wire.Import{DryRun: dryRun})

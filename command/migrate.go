@@ -47,7 +47,7 @@ func RunMigrate(args []string) error {
 	if !ok || len(args) != 0 {
 		return errs.UsageText(migrateUsage)
 	}
-	if err := refuseAgent(caller(), "task", "migrate", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(caller(), "task", "migrate", policycheck.Facts{}); err != nil {
 		return err
 	}
 	ctx := context.Background()

@@ -57,7 +57,7 @@ func runInstallHooks(args []string, reachFn func() (client.Reach, error)) error 
 		}
 		remove = true
 	}
-	if err := refuseAgent(caller(), "hooks", "install", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(caller(), "hooks", "install", policycheck.Facts{}); err != nil {
 		return err
 	}
 	path, err := claudeSettingsPath()

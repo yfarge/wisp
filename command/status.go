@@ -499,7 +499,7 @@ func RunStatusLine(args []string) error {
 // (actor.WithoutAgentVars), so a tmux server started under an agent
 // doesn't make it an agent's.
 func RunJump(args []string) error {
-	if err := refuseAgent(caller(), "pane", "jump", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(caller(), "pane", "jump", policycheck.Facts{}); err != nil {
 		return err
 	}
 	p, err := client.DefaultPaths()
