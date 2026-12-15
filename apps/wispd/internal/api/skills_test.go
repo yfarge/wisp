@@ -25,7 +25,7 @@ func TestLinkSkillsLinksEveryTasksSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := wire.SkillsLinked{Tasks: []wire.LinkedSkills{{Name: "feat-x", Linked: 1}}}
+	want := wire.SkillsLinked{Tasks: []wire.LinkedSkills{{Name: "feat-x", Linked: 1, Changed: true}}}
 	if len(got.Tasks) != 1 || got.Tasks[0].Name != "feat-x" || got.Tasks[0].Linked != 1 || !got.Tasks[0].Changed || len(got.Tasks[0].Warnings) != 0 {
 		t.Errorf("link = %+v, want %+v", got, want)
 	}
